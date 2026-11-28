@@ -300,3 +300,21 @@ fn three_player_full_ranges_add_up() {
         }
     }
 }
+
+#[test]
+fn three_player_river_solved_on_the_spot_leaves_little_to_gain_there() {
+    use super::exact::{score, score_solved};
+    let (tree, abs) = game(&["AsKd7c4h"], 2.0, 12.0, "66", "100");
+    let policy = Scramble(&tree);
+    let chance = Chance::Sample { turn: 0, river: 2 };
+    let pot = tree.config.starting_pot();
+    let plain = score(&tree, &abs, &policy, chance, 5).unwrap();
+    let t0 = std::time::Instant::now();
+    let solved = score_solved(&tree, &abs, &policy, chance, 5, 150).unwrap();
+    let (before, after) = (plain.gain_from()[2] / pot, solved.gain_from()[2] / pot);
+    eprintln!("gain on the river, share of the pot: scrambled play {before:.4}, solved {after:.4} ({:.1} s)", t0.elapsed().as_secs_f64());
+    assert!(before > 0.05 && after < 0.01, "{before} {after}");
+    // The three seats' values still add up to the same pot.
+    let (a, b): (f64, f64) = (solved.value.iter().sum(), plain.value.iter().sum());
+    assert!((a - b).abs() < 1e-3, "{a} {b}");
+}

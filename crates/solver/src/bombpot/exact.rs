@@ -53,7 +53,7 @@ pub fn score(tree: &BpTree, abs: &Abstraction, policy: &dyn Policy, chance: Chan
 /// As `score`. With `river_iters` above 0 the strategy scored is the
 /// policy's on the flop and turn and, on the river, the solution of each
 /// river spot for the ranges the policy arrives with (see
-/// `Walker::river_iters`; two players only).
+/// `Walker::river_iters` and `Walker3::river_iters`).
 pub fn score_solved(
     tree: &BpTree,
     abs: &Abstraction,
@@ -63,10 +63,8 @@ pub fn score_solved(
     river_iters: u32,
 ) -> Result<ExactValues, String> {
     if tree.players() == 3 {
-        if river_iters > 0 {
-            return Err("with three players the river is not solved on the spot".into());
-        }
-        let w = Walker3::new(tree, abs)?;
+        let mut w = Walker3::new(tree, abs)?;
+        w.river_iters = river_iters;
         let v = w.run(policy, chance, true, None, None, &mut Rng::new(seed));
         let reach = w.root_reach();
         let deals = w.root_triples();

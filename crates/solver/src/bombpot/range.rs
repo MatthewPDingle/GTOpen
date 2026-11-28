@@ -179,15 +179,15 @@ pub struct Walker<'a> {
 }
 
 /// What a river solve keeps for one decision, as `[action * 1326 + hand]`.
-struct RiverNode {
-    regret: Vec<f32>,
-    sum: Vec<f32>,
+pub(super) struct RiverNode {
+    pub(super) regret: Vec<f32>,
+    pub(super) sum: Vec<f32>,
 }
 
 /// The strategy a river solve ends with.
-struct RiverPlay<'a> {
-    tree: &'a BpTree,
-    rows: std::collections::HashMap<u32, Vec<f32>>,
+pub(super) struct RiverPlay<'a> {
+    pub(super) tree: &'a BpTree,
+    pub(super) rows: std::collections::HashMap<u32, Vec<f32>>,
 }
 
 impl Policy for RiverPlay<'_> {

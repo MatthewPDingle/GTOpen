@@ -18,12 +18,13 @@
 //!
 //! Strategies come from a `range::Policy`, decisions go to a
 //! `range::Recorder`, and cards to come are tried or drawn as in `range`.
-//! No range inputs and no river solve on the spot.
+//! No range inputs. The river betting can be solved on the spot for the
+//! ranges that arrive (`Walker3::river_iters`), as in `range`.
 
 use rayon::prelude::*;
 
 use super::abstraction::{strengths, Abstraction, Rng, Runout};
-use super::range::{all_zero, pick_draws, At, Chance, NodeView, Policy, Recorder};
+use super::range::{all_zero, pick_draws, At, Chance, NodeView, Policy, Recorder, RiverNode, RiverPlay};
 use super::tree::*;
 use crate::cards::{combo_from_index, combo_index, Card, NUM_COMBOS};
 
@@ -150,6 +151,11 @@ pub struct Walker3<'a> {
     pub abs: &'a Abstraction,
     c1: [u8; NUM_COMBOS],
     c2: [u8; NUM_COMBOS],
+    /// Above 0: the policy plays the flop and the turn only, and the betting
+    /// of each river spot is solved on the spot, in this many rounds, for
+    /// the three ranges that arrive there. No decision on the river is
+    /// then shown to a recorder.
+    pub river_iters: u32,
 }
 
 fn others(p: usize) -> (usize, usize) {
@@ -161,7 +167,7 @@ impl<'a> Walker3<'a> {
         if tree.players() != NP {
             return Err("three-player whole-range play needs exactly three players".into());
         }
-        let mut w = Walker3 { tree, abs, c1: [0; NUM_COMBOS], c2: [0; NUM_COMBOS] };
+        let mut w = Walker3 { tree, abs, c1: [0; NUM_COMBOS], c2: [0; NUM_COMBOS], river_iters: 0 };
         for h in 0..NUM_COMBOS {
             let (a, b) = combo_from_index(h);
             w.c1[h] = a;
@@ -605,7 +611,11 @@ impl<'a> Walker3<'a> {
                 }
             }
             let river = (next == 2).then(|| self.river(&ro));
-            let mut v = self.eval(cx, rec, rng, node_idx, next, &r, &ro, used | mask, river.as_ref());
+            let solve = next == 2 && self.river_iters > 0 && self.tree.nodes[node_idx as usize].kind == KIND_ACTION;
+            let mut v = match (solve, river.as_ref()) {
+                (true, Some(rv)) => self.solve_river(cx, node_idx, &r, &ro, used | mask, rv),
+                _ => self.eval(cx, rec, rng, node_idx, next, &r, &ro, used | mask, river.as_ref()),
+            };
             for h in 0..NUM_COMBOS {
                 if self.hits(h, mask) {
                     for p in 0..NP {
@@ -641,8 +651,11 @@ impl<'a> Walker3<'a> {
             acc
         };
         // The first cards dealt fan out over the threads, unless a recorder
-        // is listening (it takes the decisions in order).
-        let mut sum = if have == self.abs.root_street as usize && rec.is_none() {
+        // is listening (it takes the decisions in order). So do river cards
+        // whose betting is solved on the spot: no decision below them is
+        // shown to the recorder.
+        let solved = next == 2 && self.river_iters > 0;
+        let mut sum = if (have == self.abs.root_street as usize && rec.is_none()) || solved {
             let seeds: Vec<u64> = draws.iter().map(|_| rng.next_u64()).collect();
             draws
                 .par_iter()
@@ -663,6 +676,137 @@ impl<'a> Walker3<'a> {
             }
         }
         sum
+    }
+
+    /// Solve the river betting that starts at `node_idx` for the ranges
+    /// that arrive there, and return what every hand earns in the solution
+    /// (and, when asked, with a perfect reply to it).
+    fn solve_river(&self, cx: &Cx, node_idx: u32, reach: &[Vec<f32>; NP], runout: &Runout, used: u64, river: &River) -> Vals3 {
+        let mut tabs = std::collections::HashMap::new();
+        // How often a hand takes each line of the river betting itself,
+        // whether or not it is in the range that arrives: so hands outside
+        // the range get a worked-out strategy too, and a fair value.
+        let valid: Vec<f32> = (0..NUM_COMBOS).map(|h| if self.hits(h, used) { 0.0 } else { 1.0 }).collect();
+        let sub = [valid.clone(), valid.clone(), valid];
+        for t in 1..=self.river_iters {
+            self.river_round(&mut tabs, t, node_idx, reach, &sub, river, [false; NP]);
+        }
+        let rows = tabs
+            .into_iter()
+            .map(|(k, tab)| {
+                let na = tab.sum.len() / NUM_COMBOS;
+                let mut row = vec![1.0 / na as f32; tab.sum.len()];
+                for h in 0..NUM_COMBOS {
+                    let total: f32 = (0..na).map(|a| tab.sum[a * NUM_COMBOS + h]).sum();
+                    if total > 0.0 {
+                        for a in 0..na {
+                            row[a * NUM_COMBOS + h] = tab.sum[a * NUM_COMBOS + h] / total;
+                        }
+                    }
+                }
+                (k, row)
+            })
+            .collect();
+        let play = RiverPlay { tree: self.tree, rows };
+        let local = Cx { policy: &play, chance: Chance::All, want_best: cx.want_best, want: cx.want, seed: 0 };
+        self.eval(&local, &mut None, &mut Rng::new(0), node_idx, 2, reach, runout, used, Some(river))
+    }
+
+    /// One round of a river solve (regrets and average discounted as in
+    /// `range`: round t's positive regrets by t^1.5 / (t^1.5 + 1), negative
+    /// ones halved, the average by (t / (t + 1))^2). Returns the values of
+    /// the seats in `acted`, those that made a decision on the way here in
+    /// this river's betting: only their decisions above use them. The other
+    /// seats' vectors are empty.
+    #[allow(clippy::too_many_arguments)]
+    fn river_round(
+        &self,
+        tabs: &mut std::collections::HashMap<u32, RiverNode>,
+        t: u32,
+        node_idx: u32,
+        reach: &[Vec<f32>; NP],
+        sub: &[Vec<f32>; NP],
+        river: &River,
+        acted: [bool; NP],
+    ) -> [Vec<f32>; NP] {
+        let node = &self.tree.nodes[node_idx as usize];
+        let empty: [bool; NP] = std::array::from_fn(|p| all_zero(&reach[p]));
+        // A seat's values are zero once either opponent's range is empty.
+        let alive = |p: usize| {
+            let (q, r) = others(p);
+            !empty[q] && !empty[r]
+        };
+        let zeros = |on: [bool; NP]| -> [Vec<f32>; NP] { std::array::from_fn(|p| if on[p] { vec![0.0f32; NUM_COMBOS] } else { Vec::new() }) };
+        if !(0..NP).any(alive) {
+            return zeros(acted);
+        }
+        if node.kind != KIND_ACTION {
+            let wanted = |p: usize| acted[p] && alive(p);
+            let dense: [Option<Dense>; NP] =
+                std::array::from_fn(|o| (0..NP).any(|p| p != o && wanted(p)).then(|| self.dense(&reach[o])));
+            return std::array::from_fn(|p| {
+                if wanted(p) {
+                    self.terminal(node_idx, p, reach, &dense, Some(river))
+                } else if acted[p] {
+                    vec![0.0f32; NUM_COMBOS]
+                } else {
+                    Vec::new()
+                }
+            });
+        }
+        let actor = node.player as usize;
+        let na = node.num_children as usize;
+        let mut tab = tabs
+            .remove(&node_idx)
+            .unwrap_or_else(|| RiverNode { regret: vec![0.0; na * NUM_COMBOS], sum: vec![0.0; na * NUM_COMBOS] });
+        let mut sigma = vec![1.0 / na as f32; na * NUM_COMBOS];
+        for h in 0..NUM_COMBOS {
+            let total: f32 = (0..na).map(|a| tab.regret[a * NUM_COMBOS + h].max(0.0)).sum();
+            if total > 0.0 {
+                for a in 0..na {
+                    sigma[a * NUM_COMBOS + h] = tab.regret[a * NUM_COMBOS + h].max(0.0) / total;
+                }
+            }
+        }
+        let mut below = acted;
+        below[actor] = true;
+        let mut out = zeros(below);
+        let mut action_vals: Vec<Vec<f32>> = Vec::with_capacity(na);
+        let mut child_reach = reach.clone();
+        let mut child_sub = sub.clone();
+        for a in 0..na {
+            let sa = &sigma[a * NUM_COMBOS..(a + 1) * NUM_COMBOS];
+            child_reach[actor] = (0..NUM_COMBOS).map(|h| reach[actor][h] * sa[h]).collect();
+            child_sub[actor] = (0..NUM_COMBOS).map(|h| sub[actor][h] * sa[h]).collect();
+            let mut v = self.river_round(tabs, t, self.tree.child(node, a), &child_reach, &child_sub, river, below);
+            for p in 0..NP {
+                if p == actor {
+                    for h in 0..NUM_COMBOS {
+                        out[p][h] += sa[h] * v[p][h];
+                    }
+                } else if acted[p] {
+                    for h in 0..NUM_COMBOS {
+                        out[p][h] += v[p][h];
+                    }
+                }
+            }
+            action_vals.push(std::mem::take(&mut v[actor]));
+        }
+        let tf = (t as f32).powf(1.5);
+        let (pos, avg) = (tf / (tf + 1.0), (t as f32 / (t as f32 + 1.0)).powi(2));
+        for a in 0..na {
+            for h in 0..NUM_COMBOS {
+                let i = a * NUM_COMBOS + h;
+                let r = tab.regret[i] + action_vals[a][h] - out[actor][h];
+                tab.regret[i] = r * if r > 0.0 { pos } else { 0.5 };
+                tab.sum[i] = (tab.sum[i] + sub[actor][h] * sigma[i]) * avg;
+            }
+        }
+        tabs.insert(node_idx, tab);
+        if !acted[actor] {
+            out[actor] = Vec::new();
+        }
+        out
     }
 }
 

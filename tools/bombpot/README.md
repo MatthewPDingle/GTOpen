@@ -150,8 +150,13 @@ taking turns (`specs/3p_one_flop.json`, scored on
 - The score is what one seat gains by changing its own play alone, averaged
   over the three seats, as a share of the starting pot. Two seats working
   together are not looked at.
-- The river is not solved on the spot (`river_solve` and `--river-solve`
-  are for two players): the nets play all three streets, so `keep` needs a
+- The river can be solved on the spot as with two players (`river_solve`
+  in a whole-range spec, `--river-solve N` for `score`, `tables` and the
+  loop; not with dealt hands). It is exact but slow: a river card has
+  about 100 spots where river betting starts, and 50 solve rounds for all
+  of them cost about 45 core-seconds, so it suits scoring on sampled cards
+  (`--turns 8 --rivers 8`) and one asked spot, not yet every self-play
+  walk. Without it the nets play the river themselves and keep a small
   share of river examples.
 - No range inputs (`--range` stays off).
 

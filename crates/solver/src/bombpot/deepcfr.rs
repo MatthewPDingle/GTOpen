@@ -51,7 +51,7 @@ pub enum Play<'a> {
 }
 
 impl<'a> Play<'a> {
-    /// `river_iters`: see `Walker::river_iters` (two players only).
+    /// `river_iters`: see `Walker::river_iters` and `Walker3::river_iters`.
     pub fn new(tree: &'a BpTree, abs: &'a Abstraction, river_iters: u32) -> Result<Play<'a>, String> {
         match tree.players() {
             2 => {
@@ -59,8 +59,11 @@ impl<'a> Play<'a> {
                 w.river_iters = river_iters;
                 Ok(Play::Two(w))
             }
-            3 if river_iters > 0 => Err("with three players the river is not solved on the spot".into()),
-            3 => Ok(Play::Three(Walker3::new(tree, abs)?)),
+            3 => {
+                let mut w = Walker3::new(tree, abs)?;
+                w.river_iters = river_iters;
+                Ok(Play::Three(w))
+            }
             _ => Err("whole-range play needs two or three players".into()),
         }
     }
@@ -691,8 +694,11 @@ pub fn generate(
     if spec.dealt.is_none() && seats != 2 && seats != 3 {
         return Err("whole-range self-play needs two or three players".into());
     }
-    if (seats != 2 || spec.dealt.is_some()) && (range_on || spec.river_solve > 0) {
-        return Err("the range inputs and the river solve are for whole-range play with two players".into());
+    if (seats != 2 || spec.dealt.is_some()) && range_on {
+        return Err("the range inputs are for whole-range play with two players".into());
+    }
+    if spec.dealt.is_some() && spec.river_solve > 0 {
+        return Err("the river solve is for whole-range play".into());
     }
     let mut rng = Rng::new(seed);
     let games: Vec<(BpConfig, u64)> =
