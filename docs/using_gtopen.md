@@ -10,7 +10,7 @@ The details behind the [README](../README.md)'s tour: units, preflop sizes and v
 
 ## Preflop Lab
 
-**Ranges from.** Leave this on **GTOpen's solver** to work out the ranges for the game you set up. The other choice, **Canonical GTO charts**, shows ready-made charts in place of a solve. The chart files are not part of GTOpen, so that choice only works if you have them on your computer.
+**Ranges from.** Leave this on **GTOpen's solver (Leafnet model)** to work out the ranges for the game you set up. The other choice, **Pre-solved GTO charts**, shows ready-made charts in place of a solve. The chart files are not part of GTOpen, so that choice only works if you have them on your computer.
 
 ### Raise sizes
 
@@ -28,7 +28,7 @@ The details behind the [README](../README.md)'s tour: units, preflop sizes and v
 
 The Preflop Lab does not play out the flop, turn and river. It estimates what each hand is worth once the flop comes:
 
-- **Two-player flops** use **learned flop values**: a neural net (the leaf net, `cache/leaf_net_v3.bin`) trained on exact flop solves. It values hands by how they play after the flop and counts rake on the final pot.
+- **Two-player flops** use **learned flop values**: a neural net (the leaf net, `cache/leaf_net_v4.bin`) trained on exact flop solves. It values hands by how they play after the flop and counts rake on the final pot.
 - **Pots with three or more players, all-in pots and games with tournament payouts** use a simpler estimate.
 - **Blockers** are on for every new cash game: each hand accounts for the cards it takes away from the other players' ranges.
 
@@ -44,7 +44,7 @@ Before you build, the lab shows how much RAM and GPU memory the game needs and w
 
 ### Tournament payouts (ICM)
 
-Tick **tournament payouts (ICM)** under the rake boxes and choose the stage. The rest (players at other tables, their stacks, your own payout list) sits under **Advanced tournament settings**. Games solve on the GPU or CPU, from final tables to a 1,000-player bubble. A flop sent to the postflop solver from a tournament game keeps its payouts, and the Setup and 3-Way pages have the same tick box. [ICM details](technical_reference.md#icm-payoffs-tournaments).
+Tick **tournament payouts (ICM)** under the rake boxes and choose the stage. The rest (players at other tables, their stacks, your own payout list) sits under **Advanced tournament settings**. Games solve on the GPU or CPU, from final tables to a 1,000-player bubble. A flop sent to the postflop solver from a tournament game keeps its payouts, and the Postflop Setup & Solve page has the same tick box, for two or three players. [ICM details](technical_reference.md#icm-payoffs-tournaments).
 
 ### Player models
 
@@ -92,7 +92,7 @@ Files stay in the repository's `saves/` directory:
 | `saves/scenarios/` | Preflop Lab scenarios |
 | `saves/profiles/` | Saved player models |
 | `saves/reports/` | Reports and their per-node summaries |
-| `saves/3way/` | 3-way solves |
+| `saves/3way/` | Three-player postflop solves (they show in the same saved-solves list, marked "3 players") |
 
 Saved solves use GTOpen's own format.
 
@@ -102,4 +102,4 @@ Saved solves use GTOpen's own format.
 - **Preflop** uses an approximate continuation model (see [How hands are valued](#how-hands-are-valued)). It does not solve the full multiway game through the river, and overlapping tight ranges in pots of three or more can still expose card-removal errors. [Model details](technical_reference.md#preflop-continuation-model).
 - **Rare preflop lines are not solved**; see [Lines the solution never plays](#lines-the-solution-never-plays).
 - **Player models** combine observations and inference. Sparse or unsupported situations need estimates; a dataset label is not proof that every displayed hand frequency was observed.
-- **3-way postflop** is in beta.
+- **3-way postflop** is in beta. Set **Players** to 3 on the Postflop Setup & Solve page. Node locking, find best size, the runouts report and Reports are for two players only for now.

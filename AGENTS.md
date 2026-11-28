@@ -33,6 +33,7 @@ cargo build --release -p server --features gpu   # the desktop: native Windows +
 GTOpen.cmd                                       # Windows launcher: builds, puts nvrtc on PATH, serves :3737, opens the browser
 cargo test --release -p solver                   # full suite; keep green
 cargo test --release --features gpu --test gpu --test preflop_gpu -- --test-threads=1   # GPU equivalence suites
+cargo test --release --features gpu -p solver --lib multiway -- --ignored --test-threads=1   # three-player GPU tests (ignored without a card)
 ```
 
 - Home desktop (2026-09): Windows 11, Ryzen 5950X (16 solver threads), 128 GB,
@@ -136,7 +137,7 @@ game). Config shape (see `PreflopConfig` in
 - Per-seat overrides: `open_raises_by_seat`/`raise_mults_by_seat` (len-6 lists
   of lists; empty inner list = use global). Lets one seat explore a size menu
   while others stay pinned. `call_only_seats` bans raising for listed seats.
-- `realization`: new UI scenarios use "leafnet" with `leaf_net: "v3"`
+- `realization`: new UI scenarios use "leafnet" with `leaf_net: "v4"`
   ("learned flop values", on by default since 2026-11): the balanced model
   plus a net's correction at heads-up flop leaves, trained on exact flop
   solves. Unticked, and always with ICM payouts, they use "balanced"
@@ -214,11 +215,21 @@ over-limps regs. Range ORDER comes from `preflop/reference.rs` (a clean
 with `cargo run --release -p solver --example reference_order`), blended
 toward raw card appeal by naiveté — never from the current solve.
 
-### Canonical GTO charts (Range Lab data)
+The player-model editor paints these ranges by hand ("The ranges this player
+plays"). Its brush is a mix: a percent each for call, raise and jam, the rest
+folds (checks where checking is free), and a click or drag gives every hand
+exactly that mix. A name (FOLD / CALL / RAISE / JAM) sets a brush that only
+does that; right-click copies a hand's mix into the brush. A `BucketPolicy`
+already stores `call` / `raise` / `jam` per class, so this is page-only
+(`web/js/preflop_brush.js`, `node tools/test_preflop_brush.mjs`).
+
+### Pre-solved GTO charts (Range Lab data)
 
 The Preflop Lab's "Ranges from" choice can walk ready-made charts instead of
-solving. The app calls them "Canonical GTO charts" everywhere a user reads
-(never "Range Lab", which nobody outside the project knows); they come from
+solving. The app calls them "Pre-solved GTO charts" everywhere a user reads
+(never "Range Lab", which nobody outside the project knows, and no longer
+"Canonical GTO charts"); the other choice reads "GTOpen's solver (Leafnet
+model)". The charts come from
 Pan's Range Lab trainer and code names keep `rangelab`
 (`web/js/rangelab_ref.js`, `crates/server/src/rangelab.rs`). The data
 is private and is NEVER committed (this repo is public): the
@@ -256,6 +267,22 @@ finished report at any node — `a<i>` per action, `c` per any-card step). The
 web UI at :3737 drives all of it. `/api/stop` returns when the solve has ended;
 a stopped solve measures its exploitability once more, so `exploit_pct` and the
 last `history` point belong to the iteration it stopped at.
+
+Three-player postflop (`crates/server/src/multiway_api.rs`, solver in
+`crates/solver/src/multiway/`): `/api/mw/spot` takes `{board, ranges[3],
+starting_pot, stacks[3], sizes[3 streets]{bet, raise}, rake_pct, rake_cap,
+max_raises, allin_threshold (a percent), add_allin, seats[3]?, icm?}`;
+`/api/mw/solve` (adds `engine`: `auto|gpu|cpu`, `algorithm`), `stop`, `status`
+(echoes `spot_request`), `node {path}` and `exploit {path, exploiter}` in the
+heads-up reply shapes with three `players` (plus `put`, `live`, `ev_skipped`),
+`save|load {name}`, `saves`. No locks, runouts or reports. ONE postflop spot is
+loaded at a time: `/api/spot`, `/api/load`, `/api/mw/spot` and `/api/mw/load`
+each drop the other kind's session. Per-hand `eq` is showdown equity against
+both other ranges; EVs are pot-share, so the three range EVs sum to the pot
+without rake. On big trees EVs at root-street nodes are cut back (`ev_skipped`:
+`others` = actor only, `all` = none). The page (`web/js/api.js`) routes the
+same calls by which kind is loaded; the Players switch on Setup & Solve picks
+the kind to build (`node tools/test_three_players.mjs`).
 
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with

@@ -23,6 +23,12 @@
   --c-call: #5ca75f;
   --c-range: #f28c26;
 
+  /* dark edge round text that sits on a coloured grid cell (see .cell .tag) */
+  --cell-text-edge:
+    1px 0 0 rgba(0,0,0,.75), -1px 0 0 rgba(0,0,0,.75), 0 1px 0 rgba(0,0,0,.75), 0 -1px 0 rgba(0,0,0,.75),
+    1px 1px 0 rgba(0,0,0,.6), -1px 1px 0 rgba(0,0,0,.6), 1px -1px 0 rgba(0,0,0,.6), -1px -1px 0 rgba(0,0,0,.6),
+    0 0 3px rgba(0,0,0,.9), 0 1px 4px rgba(0,0,0,.8);
+
   --font-data: "IBM Plex Mono", ui-monospace, monospace;
   --font-body: "IBM Plex Sans", system-ui, sans-serif;
   --font-disp: "Archivo", system-ui, sans-serif;
@@ -372,24 +378,30 @@ textarea {
 .cell .bars { position: absolute; left: 0; right: 0; bottom: 0; height: 100%; display: flex; }
 .cell .bars div { height: 100%; }
 
+/* The hand name and the number under it sit on fills of any colour (bright
+   yellow and green in EV and EQ, orange in the range editor) and, in a part
+   filled cell, on the dark cell behind. White text with a dark edge all round
+   the letters reads on every one of them; on the dark part the edge does not
+   show, so those cells look as they always did. A plain drop shadow is not
+   enough on yellow, so keep the name and the number on --cell-text-edge. */
 .cell .tag {
   position: absolute; top: 3px; left: 5px;
   font-family: var(--font-data); font-size: 14px; font-weight: 400;
-  color: var(--ink); text-shadow: 0 1px 3px rgba(0,0,0,.85);
+  color: #fff; text-shadow: var(--cell-text-edge);
   letter-spacing: .02em;
   pointer-events: none;
 }
 .cell .sub {
   position: absolute; bottom: 2px; right: 5px;
-  font-family: var(--font-data); font-size: 11px; font-weight: 400;
-  color: rgba(255,255,255,.9); text-shadow: 0 1px 3px rgba(0,0,0,.9);
+  font-family: var(--font-data); font-size: 11px; font-weight: 500;
+  color: #fff; text-shadow: var(--cell-text-edge);
   pointer-events: none;
 }
 /* Grayed-out cells (hand not in range, or zero reach at this node): recess the
    background instead of fading the whole cell, so the rank label stays legible.
    Bars/fill are already hidden (opacity 0) for these, so no content is revealed. */
 .cell.empty { background: #131313; }
-.cell.empty .tag { color: var(--ink-dim); text-shadow: 0 1px 2px rgba(0,0,0,.7); }
+.cell.empty .tag { color: #a8a8a8; text-shadow: 0 1px 2px rgba(0,0,0,.7); }
 
 /* range weights use the range-editor orange */
 .matrix.editor .cell .fill { background: linear-gradient(180deg, #f89c3a, #e07d18); }
@@ -1368,11 +1380,29 @@ button.lb-go:hover { background: var(--panel2); }
 #pfl-editor { margin: 8px 0; padding: 8px; background: var(--bg2);
   border: 1px solid var(--line2); border-radius: 4px; }
 #pfl-editor .field-grid label { font-size: 10px; }
-.pfl-palette button.active { outline: 1px solid var(--accent); }
-/* Give the four paint buttons equal
-   width and centered text so flex shrink can't clip the labels */
-.pfl-palette { flex: 1 1 auto; }
-.pfl-palette button { flex: 1 1 0; padding: 5px 4px; text-align: center; }
+/* The range editor's brush: one tile per action, its name (a click makes the
+   brush only that) and its share of the mix. The bar along the bottom is as
+   wide as the share; the swatch beside the tiles is what a click paints. */
+.pfe-brush { align-items: stretch; flex-wrap: nowrap; gap: 6px; }
+.pfe-brush-parts { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 4px; }
+.pfe-part { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  padding: 3px 6px 6px; border: 1px solid var(--line2); border-radius: 4px; background: var(--bg2); overflow: hidden; }
+.pfe-part::after { content: ''; position: absolute; left: 0; bottom: 0; height: 3px; width: var(--share, 0%);
+  background: var(--tone, var(--accent)); transition: width .12s ease-out; }
+.pfe-part.on { border-color: var(--tone, var(--accent)); background: var(--panel2); }
+.pfe-part button { font-family: var(--font-disp); font-weight: 700; font-size: 11px; letter-spacing: .1em;
+  background: none; border: 0; color: var(--ink-dim); padding: 3px 0; cursor: pointer; }
+.pfe-part button:hover:not(:disabled), .pfe-part.on button { color: var(--ink); }
+.pfe-part button:disabled { opacity: .4; cursor: default; }
+.pfe-part label { display: flex; align-items: center; gap: 2px; color: var(--ink-dim); font-size: 10px; }
+.pfe-part input[type="number"] { width: 46px; min-width: 0; padding: 2px 3px; text-align: right;
+  font-family: var(--font-data); font-size: 12px; }
+.pfe-part input[readonly] { background: none; border-color: transparent; color: var(--ink-dim); }
+.pfe-part output { font-family: var(--font-data); font-size: 12px; color: var(--ink-dim); padding-right: 2px; }
+.pfe-brush-swatch { flex: 0 0 34px; display: flex; overflow: hidden; border: 1px solid var(--line2); border-radius: 4px; background: #131313; cursor: help; }
+.pfe-brush-swatch div { height: 100%; }
+#pfe-paint-totals { max-width: 520px; }
+#pfe-paint-totals .key i { border: 1px solid var(--line2); }
 #pfl-paint { max-width: 100%; margin-top: 6px; }
 #pfl-paint .cell { cursor: crosshair; }
 /* ~22px cells: the browse-grid tag styling (14px, offset from top-left)
@@ -1381,6 +1411,8 @@ button.lb-go:hover { background: var(--panel2); }
   top: 0; left: 0; right: 0; bottom: 0;
   display: flex; align-items: center; justify-content: center;
   font-size: 9px; letter-spacing: 0;
+  /* letters this small clog under the hard edge: a soft dark glow instead */
+  text-shadow: 0 0 2px rgba(0,0,0,.95), 0 0 2px rgba(0,0,0,.8), 0 1px 2px rgba(0,0,0,.8);
 }
 .pfl-btncol { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .pfl-btncol .btn { width: 100%; }
@@ -1410,7 +1442,7 @@ button.lb-go:hover { background: var(--panel2); }
 #pfl-legend { max-width: 940px; }
 #pfl-legend .key.dim { color: var(--ink-dim); }
 #pfl-export { width: 100%; }
-/* Canonical GTO charts as the range source: a seat without a chart is folded
+/* Pre-solved GTO charts as the range source: a seat without a chart is folded
    automatically; "no chart" stays readable while the rest of the seat dims */
 #pfl-ribbon .hist-seg.forced { border-style: dashed; }
 #pfl-ribbon .hist-seg.forced .hist-head span, #pfl-ribbon .hist-seg.forced .hist-chip { opacity: .55; }
@@ -1570,37 +1602,43 @@ label.icm-rake-off input { opacity: .45; pointer-events: none; }
 .pfl-icm .pfl-icm-adv p { margin:7px 0 0; overflow-wrap:anywhere; }
 .pfl-saved-value-note { margin:8px 0; color:#e4c377; font-size:11px; line-height:1.4; }
 
-/* ------------------------------- 3-WAY -------------------------------- */
+/* --------------------- 2 or 3 players (Setup & Solve) ------------------ */
 
-.mw-grid { display: grid; grid-template-columns: minmax(360px, 460px) 1fr; gap: 12px; align-items: start; }
-.mw-left { display: flex; flex-direction: column; gap: 12px; }
-.mw-player { margin-top: 10px; }
-.mw-player-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.mw-player-head .mw-name { width: 70px; }
-.mw-player-head .mw-stack { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-dim); }
-.mw-player-head .mw-stack input { width: 80px; }
-.mw-player textarea { min-height: 54px; margin-top: 4px; }
-.mw-browse { min-height: 520px; }
-.mw-line { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
-.mw-head { display: flex; gap: 16px; align-items: center; margin-bottom: 8px; font-size: 12px; }
-.mw-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; font-size: 13px; }
-.mw-body { display: grid; grid-template-columns: minmax(320px, 620px) minmax(220px, 1fr); gap: 12px; }
-.mw-matrix-col { min-width: 0; }
-.mw-detail { font-size: 12px; max-height: 620px; overflow-y: auto; min-width: 0; }
-.mw-detail-head { font-weight: 600; margin-bottom: 6px; }
-.mw-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 6px; }
-.mw-key { display: inline-flex; align-items: center; gap: 4px; }
-.mw-key i { width: 10px; height: 10px; display: inline-block; border-radius: 2px; }
-.mw-combo { display: grid; grid-template-columns: 48px 1fr 56px; gap: 6px; align-items: center; padding: 1px 0; }
-.mw-combo span:last-child { text-align: right; }
-.mw-bar { display: flex; height: 10px; background: var(--bg2); border-radius: 2px; overflow: hidden; }
-.mw-bar i { display: block; height: 100%; }
-.mw-cards { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
-.mw-card { cursor: pointer; }
-.mw-card:hover { outline: 1px solid var(--accent); }
-@media (max-width: 1100px) {
-  .mw-grid, .mw-body { grid-template-columns: 1fr; }
+/* The Players switch shows one set of fields or the other. */
+#view-setup:not(.players-3) .only-3 { display: none; }
+#view-setup.players-3 .only-2 { display: none; }
+.setup-format { display: flex; align-items: center; gap: 12px; }
+.setup-format .seg button { padding: 5px 13px; }
+.setup-format .seg small { font-size: 8px; letter-spacing: .12em; opacity: .75; margin-left: 2px; }
+/* A stack box named after its seat; the name is typed in place. */
+#view-setup.players-3 #panel-money .field-group:first-of-type {
+  flex-basis: 100%; grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+.seat-stack > span { display: flex; align-items: baseline; gap: 5px; }
+#view-setup .seat-stack input.seat-name {
+  width: 4.2em; padding: 0 2px 1px; background: none; border: 0;
+  border-bottom: 1px dotted var(--line2); border-radius: 0;
+  color: var(--ink); font: inherit; letter-spacing: .04em;
+}
+@supports (field-sizing: content) {
+  #view-setup .seat-stack input.seat-name { field-sizing: content; width: auto; min-width: 1.6em; max-width: 5.2em; }
+}
+.seat-stack input.seat-name:focus { border-bottom-color: var(--accent); }
+.solve-adv { margin-top: 8px; }
+.solve-adv > summary { cursor: pointer; font-size: 11px; color: var(--ink-faint); letter-spacing: .08em; text-transform: uppercase; }
+.solve-adv > summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
+.solve-adv .field-grid { margin-top: 8px; }
+/* Browse tools that are for two players only for now: in view, greyed. */
+.two-only { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 10px;
+  font: 10px var(--font-data); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-faint); opacity: .7; }
+.two-only .info-dot { margin-left: auto; opacity: 1; }
+.seg button.out { opacity: .5; }
+/* Three range cards beside the equity chart: one row of numbers each. */
+.eqchart-stats.three .eqstat { padding: 5px 8px; }
+.eqchart-stats.three .eqstat-head { margin-bottom: 3px; }
+.eqchart-stats.three .eqstat-head small { margin-left: auto; font: 10px var(--font-data); color: var(--ink-faint); letter-spacing: 0; text-transform: none; }
+.eqchart-stats.three .eqstat-grid { grid-template-columns: 1fr 1fr 1fr; gap: 2px 6px; }
+.eqchart-stats.three .eqstat-grid div { font-size: 12px; }
 
 /* Postflop tournament payouts (ICM) panel, SETUP and 3-WAY */
 .postflop-icm { margin: 10px 0 0; }
@@ -1609,6 +1647,7 @@ label.icm-rake-off input { opacity: .45; pointer-events: none; }
 .postflop-icm label.check input { width: auto; }
 .postflop-icm .pfl-grid2[hidden] { display: none; }
 .postflop-icm .pfl-grid2 label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--ink-dim); }
+.postflop-icm .pfl-grid2 label[hidden] { display: none; }
 .postflop-icm .pfl-grid2 input { width: 100%; min-width: 0; box-sizing: border-box; }
 .postflop-icm textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 48px; margin-top: 0; }
 

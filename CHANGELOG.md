@@ -2,6 +2,48 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.10.1 - 2026-11-25
+
+- Hand grids: the hand names and the numbers in the cells now have a dark edge round the letters, so they stay easy to read on bright green, yellow and orange cells. This covers every view in Browse (STRAT, EV, EQ, EXPLOIT), the Preflop Lab grid and the range editors.
+- Hands that are not in the range show in a slightly lighter grey.
+- Page only: update and refresh the page, no restart needed.
+
+## 1.10.0 - 2026-11-25
+
+- Three-player postflop spots now live on the Postflop Setup & Solve and Browse pages. The separate Beta 3-Way tab is gone.
+- Setup & Solve has a new switch at the top right: Players 2 or 3. On 2 the page is as it was. On 3 you get a third range tab with the seat names, one stack per player, a Max raises box, and one Bet row and one Raise row that all three players use. "Solve on" (Auto, GPU, CPU) and the algorithm sit under "Advanced" in step 05. Click a seat name beside a stack to rename it.
+- Three-player ranges are painted with the same editor as two-player ones, and the board picker and the progress chart work for them too.
+- Browse shows a three-player spot like any other: the line on top, HANDS OF with three names, STRAT and EV, the hand tiles, SUMMARY, FILTERS and BLOCKERS. New for three players: EQ (with the equity chart and one range card per player) and EXPLOIT, the best reply of one player to the other two as they play now.
+- Node locking, find best size, the runouts report and Reports are for two players only for now. On a three-player spot they stay in view, greyed, with a tooltip.
+- One list of saved solves holds both kinds; three-player ones are marked "3 players". Loading one fills in the form, seat names included for solves saved from now on.
+- Preflop Lab's SEND for a three-player flop lands on Setup & Solve with Players on 3.
+- Only one postflop spot is loaded at a time. Building or loading a three-player spot replaces a two-player one and the other way round, with the usual question about an unsaved solve.
+- Browse can be opened while a three-player solve runs on the CPU. Before, it waited for the solve to finish.
+- Rebuild and restart GTOpen for this one, then refresh the page.
+
+## 1.9.1 - 2026-11-25
+
+- Preflop Lab: the two "Ranges from" choices have clearer names. "GTOpen's solver (Leafnet model)" solves your exact game, with the Leafnet model supplying the flop values. "Pre-solved GTO charts" are the ready-made charts for a few standard games.
+- "Pre-solved GTO charts" replaces "Canonical GTO charts" everywhere in the app.
+- Update and refresh the page. Two notes that come from the program itself show the new name after a rebuild and restart.
+
+## 1.9.0 - 2026-11-25
+
+- Player models: the brush in "The ranges this player plays" can now mix actions. CALL, RAISE and JAM each have their own percent box, so a hand can call 60% and raise 40%. Whatever is left folds. Clicking a name still gives a brush that only does that.
+- Right-click a hand to copy its mix into the brush. Undo now takes back a whole drag at once. The colour key under the grid shows what the grid adds up to.
+- Page only: update and refresh the page, no restart needed.
+
+## 1.8.0 - 2026-11-25
+
+- Preflop Lab: new games use a new set of learned flop values (leaf net v4). It was trained to value the hands just outside a range properly. Older nets priced those hands too low, which kept some of them out of calling ranges. On six test games the net never saw, that error is about half what it was, and the hands a range does play are valued as accurately as before.
+- What changes in solves: the big blind defends a little more against opens, and openers call 3-bets a little more (14% against 12% in a six-max test game; the canonical GTO charts say 19%). Calls from the seats between the opener and the button are still well under the charts.
+- Two known costs. Against a small 3-bet from the blinds the opener can call a few points too often (29% in one test spot, where exact flop solves support about 23 to 26%). And in a game without rake the small blind limps more than it should (about 56%, where a reference solution has 49%). Solves also need about a quarter more iterations to settle.
+- Games you solved before keep the values they were solved with. Rebuild and restart GTOpen to get the new net.
+
+## 1.7.1 - 2026-11-22
+
+- Preflop: two players holding the same hand class now split all-in equity exactly equally, including when an older cached table is loaded. Other matchups keep their existing estimates. Rebuild and restart to use the correction.
+
 ## 1.7.0 - 2026-11-19
 
 - Preflop Lab: the raise settings now sit together. Max raises, "All-in as a raise size" (the old "all-in option", unchanged) and a new box: "Jam if a raise commits over 30 % of stack".
