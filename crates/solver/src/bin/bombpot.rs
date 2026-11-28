@@ -27,9 +27,9 @@ use std::time::Instant;
 
 use solver::bombpot::exact::Exact2;
 use solver::bombpot::net::Net;
-use solver::bombpot::AbsConfig;
 use solver::bombpot::solver::{BpConfig, BpSolver, Challenger};
 use solver::bombpot::tree::{KIND_ACTION, MAX_ACTIONS};
+use solver::bombpot::AbsConfig;
 use solver::tree::Action;
 
 fn arg<T: std::str::FromStr>(args: &[String], name: &str, default: T) -> T {
@@ -92,7 +92,11 @@ fn report(s: &BpSolver) -> serde_json::Value {
         let mut at = 0u32;
         for &a in &line {
             let nd = &s.tree.nodes[at as usize];
-            names.push(format!("{}:{}", nd.player, label(&s.tree.node_actions(nd)[a])));
+            names.push(format!(
+                "{}:{}",
+                nd.player,
+                label(&s.tree.node_actions(nd)[a])
+            ));
             at = s.tree.child(nd, a);
         }
         let na = node.num_children as usize;
@@ -105,7 +109,10 @@ fn report(s: &BpSolver) -> serde_json::Value {
                 continue;
             }
             s.average(node, h, &mut row);
-            strat.push(serde_json::json!(row[..na].iter().map(|x| (*x * 1e4).round() / 1e4).collect::<Vec<f32>>()));
+            strat.push(serde_json::json!(row[..na]
+                .iter()
+                .map(|x| (*x * 1e4).round() / 1e4)
+                .collect::<Vec<f32>>()));
         }
         nodes.push(serde_json::json!({
             "line": names,
@@ -130,13 +137,18 @@ fn fail(e: String) -> ! {
 }
 
 fn pool(threads: usize) {
-    rayon::ThreadPoolBuilder::new().num_threads(threads).build_global().ok();
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global()
+        .ok();
 }
 
 fn gen(args: &[String], threads: usize) {
     use solver::bombpot::deepcfr::{generate, GenSpec};
-    let text = std::fs::read_to_string(&args[2]).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
-    let spec: GenSpec = serde_json::from_str(&text).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
+    let text =
+        std::fs::read_to_string(&args[2]).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
+    let spec: GenSpec =
+        serde_json::from_str(&text).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
     let out: String = arg(args, "--out", String::new());
     let iter: u32 = arg(args, "--iter", 1);
     let seed: u64 = arg(args, "--seed", 1);
@@ -145,17 +157,36 @@ fn gen(args: &[String], threads: usize) {
         fail("gen needs --out PREFIX".into());
     }
     pool(threads);
-    let net = if net_path.is_empty() { None } else { Some(Net::load(&net_path).unwrap_or_else(|e| fail(e))) };
+    let net = if net_path.is_empty() {
+        None
+    } else {
+        Some(Net::load(&net_path).unwrap_or_else(|e| fail(e)))
+    };
     // The strategy net whose ranges the range inputs describe.
     let ctx_path: String = arg(args, "--context", String::new());
-    let context = if ctx_path.is_empty() { None } else { Some(Net::load(&ctx_path).unwrap_or_else(|e| fail(e))) };
+    let context = if ctx_path.is_empty() {
+        None
+    } else {
+        Some(Net::load(&ctx_path).unwrap_or_else(|e| fail(e)))
+    };
     let t = Instant::now();
     let seat: i64 = arg(args, "--seat", -1);
     let only = if seat >= 0 { Some(seat as usize) } else { None };
     let seed = seed ^ (iter as u64) << 32 ^ ((seat + 1) as u64) << 56;
-    let (adv, strat) = generate(&spec, net.as_ref(), context.as_ref(), range_on(args), only, seed).unwrap_or_else(|e| fail(e));
-    adv.write(&format!("{out}.adv.bps"), iter).unwrap_or_else(|e| fail(e));
-    strat.write(&format!("{out}.strat.bps"), iter).unwrap_or_else(|e| fail(e));
+    let (adv, strat) = generate(
+        &spec,
+        net.as_ref(),
+        context.as_ref(),
+        range_on(args),
+        only,
+        seed,
+    )
+    .unwrap_or_else(|e| fail(e));
+    adv.write(&format!("{out}.adv.bps"), iter)
+        .unwrap_or_else(|e| fail(e));
+    strat
+        .write(&format!("{out}.strat.bps"), iter)
+        .unwrap_or_else(|e| fail(e));
     println!(
         "{}",
         serde_json::json!({ "event": "gen", "iter": iter, "seat": seat, "games": spec.games, "walks": spec.walks,
@@ -174,21 +205,33 @@ fn mix(args: &[String], threads: usize) {
     use solver::bombpot::exact::score;
     use solver::bombpot::net::NetPolicy;
     use solver::bombpot::range::Chance;
-    let text = std::fs::read_to_string(&args[2]).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
-    let cfg: BpConfig = serde_json::from_str(&text).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
+    let text =
+        std::fs::read_to_string(&args[2]).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
+    let cfg: BpConfig =
+        serde_json::from_str(&text).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
     let list: String = arg(args, "--nets", String::new());
     let avg_path: String = arg(args, "--net", String::new());
-    let chance = Chance::Sample { turn: arg(args, "--turns", 6), river: arg(args, "--rivers", 6) };
+    let chance = Chance::Sample {
+        turn: arg(args, "--turns", 6),
+        river: arg(args, "--rivers", 6),
+    };
     let seed: u64 = arg(args, "--seed", 1);
     pool(threads);
     let nets: Vec<Option<Net>> = list
         .split(',')
-        .map(|p| if p == "none" { None } else { Some(Net::load(p).unwrap_or_else(|e| fail(e))) })
+        .map(|p| {
+            if p == "none" {
+                None
+            } else {
+                Some(Net::load(p).unwrap_or_else(|e| fail(e)))
+            }
+        })
         .collect();
     let refs: Vec<Option<&Net>> = nets.iter().map(|n| n.as_ref()).collect();
     let game = GameCtx::new(&cfg).unwrap_or_else(|e| fail(e));
     let pot = cfg.tree.starting_pot();
-    let mixture = Mixture::build(&game, &refs, range_on(args), chance, seed).unwrap_or_else(|e| fail(e));
+    let mixture =
+        Mixture::build(&game, &refs, range_on(args), chance, seed).unwrap_or_else(|e| fail(e));
     let m = score(&game.tree, &game.abs, &mixture, chance, seed).unwrap_or_else(|e| fail(e));
     let mut out = serde_json::json!({ "event": "mix", "half_rounds": nets.len(),
         "mixture_gain_pct": m.gain_from().map(|g| 100.0 * g / pot) });
@@ -207,9 +250,14 @@ fn tables(args: &[String], threads: usize) {
     use solver::bombpot::deepcfr::{GameCtx, Noisy, Powers, TableRun};
     use solver::bombpot::exact::score_solved;
     use solver::bombpot::range::Chance;
-    let text = std::fs::read_to_string(&args[2]).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
-    let cfg: BpConfig = serde_json::from_str(&text).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
-    let chance = Chance::Sample { turn: arg(args, "--turns", 6), river: arg(args, "--rivers", 6) };
+    let text =
+        std::fs::read_to_string(&args[2]).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
+    let cfg: BpConfig =
+        serde_json::from_str(&text).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
+    let chance = Chance::Sample {
+        turn: arg(args, "--turns", 6),
+        river: arg(args, "--rivers", 6),
+    };
     let seed: u64 = arg(args, "--seed", 1);
     let rounds: usize = arg(args, "--rounds", 40);
     let every: usize = arg(args, "--every", 10);
@@ -217,9 +265,16 @@ fn tables(args: &[String], threads: usize) {
     let game = GameCtx::new(&cfg).unwrap_or_else(|e| fail(e));
     let pot = cfg.tree.starting_pot();
     let t = Instant::now();
-    let powers = Powers { regret: arg(args, "--regret-power", 1.0), average: arg(args, "--avg-power", 1.0) };
+    let powers = Powers {
+        regret: arg(args, "--regret-power", 1.0),
+        average: arg(args, "--avg-power", 1.0),
+    };
     let walks: usize = arg(args, "--walks", 0);
-    let noisy = (walks > 0).then(|| Noisy { walks, turn_draws: arg(args, "--turn-draws", 3), river_draws: arg(args, "--river-draws", 2) });
+    let noisy = (walks > 0).then(|| Noisy {
+        walks,
+        turn_draws: arg(args, "--turn-draws", 3),
+        river_draws: arg(args, "--river-draws", 2),
+    });
     let river: u32 = arg(args, "--river-solve", 0);
     TableRun::run(&game, chance, seed, powers, noisy, river, rounds, every, |round, policy| {
         let v = score_solved(&game.tree, &game.abs, policy, chance, seed, river).unwrap_or_else(|e| fail(e));
@@ -237,8 +292,10 @@ fn score_net(args: &[String], threads: usize) {
     use solver::bombpot::exact::score_solved;
     use solver::bombpot::net::NetPolicy;
     use solver::bombpot::range::Chance;
-    let text = std::fs::read_to_string(&args[2]).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
-    let cfg: BpConfig = serde_json::from_str(&text).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
+    let text =
+        std::fs::read_to_string(&args[2]).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
+    let cfg: BpConfig =
+        serde_json::from_str(&text).unwrap_or_else(|e| fail(format!("{}: {e}", args[2])));
     let net_path: String = arg(args, "--net", String::new());
     let turns: usize = arg(args, "--turns", 0);
     let rivers: usize = arg(args, "--rivers", 0);
@@ -251,10 +308,14 @@ fn score_net(args: &[String], threads: usize) {
     let chance = if turns == 0 && rivers == 0 {
         Chance::All
     } else {
-        Chance::Sample { turn: if turns == 0 { 52 } else { turns }, river: if rivers == 0 { 52 } else { rivers } }
+        Chance::Sample {
+            turn: if turns == 0 { 52 } else { turns },
+            river: if rivers == 0 { 52 } else { rivers },
+        }
     };
     let river: u32 = arg(args, "--river-solve", 0);
-    let v = score_solved(&game.tree, &game.abs, &policy, chance, seed, river).unwrap_or_else(|e| fail(e));
+    let v = score_solved(&game.tree, &game.abs, &policy, chance, seed, river)
+        .unwrap_or_else(|e| fail(e));
     let pot = cfg.tree.starting_pot();
     let gain = v.gain();
     println!(
@@ -297,14 +358,23 @@ fn netcheck(args: &[String]) {
         for (k, h) in hand.iter_mut().enumerate() {
             *h = f(r + 24 + k * 4);
         }
-        out.push(net.example(&pub_row, &board, cards[0], cards[1], &hand).to_vec());
+        out.push(
+            net.example(&pub_row, &board, cards[0], cards[1], &hand)
+                .to_vec(),
+        );
     }
     println!("{}", serde_json::json!(out));
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let threads: usize = arg(&args, "--threads", std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4));
+    let threads: usize = arg(
+        &args,
+        "--threads",
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4),
+    );
     match args.get(1).map(|s| s.as_str()) {
         Some("gen") if args.len() >= 3 => return gen(&args, threads),
         Some("score") if args.len() >= 3 => return score_net(&args, threads),
@@ -329,17 +399,24 @@ fn main() {
     let report_path: String = arg(&args, "--report", String::new());
     // `--fine river,turn_strength,turn_draw,top`: the challenger tells hands
     // apart this finely instead of using the solve's own grouping.
-    let fine: Option<AbsConfig> = args.iter().position(|a| a == "--fine").and_then(|i| args.get(i + 1)).map(|v| {
-        let p: Vec<f64> = v.split(',').map(|x| x.parse().expect("--fine takes four numbers")).collect();
-        AbsConfig {
-            river_groups: p[0] as usize,
-            turn_strength_groups: p[1] as usize,
-            turn_draw_groups: p[2] as usize,
-            top: p[3],
-            per_board: false,
-            lossless: false,
-        }
-    });
+    let fine: Option<AbsConfig> = args
+        .iter()
+        .position(|a| a == "--fine")
+        .and_then(|i| args.get(i + 1))
+        .map(|v| {
+            let p: Vec<f64> = v
+                .split(',')
+                .map(|x| x.parse().expect("--fine takes four numbers"))
+                .collect();
+            AbsConfig {
+                river_groups: p[0] as usize,
+                turn_strength_groups: p[1] as usize,
+                turn_draw_groups: p[2] as usize,
+                top: p[3],
+                per_board: false,
+                lossless: false,
+            }
+        });
 
     let t0 = Instant::now();
     let mut s = match BpSolver::new(&cfg, (max_gb * 1e9) as u64) {
@@ -374,7 +451,14 @@ fn main() {
             let mut ses = Vec::new();
             for seat in 0..n {
                 let c: Challenger = s
-                    .train_challenger(seat, fine.as_ref(), challenge, threads, seed + 1000 + seat as u64, (max_gb * 1e9) as u64)
+                    .train_challenger(
+                        seat,
+                        fine.as_ref(),
+                        challenge,
+                        threads,
+                        seed + 1000 + seat as u64,
+                        (max_gb * 1e9) as u64,
+                    )
                     .expect("challenger");
                 let v = s.sampled_values(2_000_000, threads, seed + 77, Some(&c));
                 gains.push(v[seat].0 - base[seat].0);
@@ -400,7 +484,8 @@ fn main() {
             if !report_path.is_empty() && r != rounds {
                 // Keep a report per check so two runs can be compared as they go.
                 let path = format!("{report_path}.round{r}");
-                std::fs::write(&path, serde_json::to_string(&report(&s)).unwrap()).expect("write report");
+                std::fs::write(&path, serde_json::to_string(&report(&s)).unwrap())
+                    .expect("write report");
             }
         }
     }
@@ -408,6 +493,7 @@ fn main() {
         check(&s, solve_s);
     }
     if !report_path.is_empty() {
-        std::fs::write(&report_path, serde_json::to_string(&report(&s)).unwrap()).expect("write report");
+        std::fs::write(&report_path, serde_json::to_string(&report(&s)).unwrap())
+            .expect("write report");
     }
 }

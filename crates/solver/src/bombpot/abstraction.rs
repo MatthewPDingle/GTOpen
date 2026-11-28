@@ -199,7 +199,9 @@ pub fn strengths(board5: &[Card], dead: u64) -> Vec<u32> {
 /// (ties count half). Negative for hands that cannot be held.
 fn river_percentiles(board5: &[Card], dead: u64) -> Vec<f32> {
     let st = strengths(board5, dead);
-    let mut order: Vec<u16> = (0..NUM_COMBOS as u16).filter(|&h| st[h as usize] != 0).collect();
+    let mut order: Vec<u16> = (0..NUM_COMBOS as u16)
+        .filter(|&h| st[h as usize] != 0)
+        .collect();
     order.sort_unstable_by_key(|&h| st[h as usize]);
     let n = order.len();
     let mut out = vec![-1.0f32; NUM_COMBOS];
@@ -268,13 +270,18 @@ impl Abstraction {
             } else if cfg.lossless {
                 // One slot per hand and per sequence of cards dealt since the root.
                 let cards_dealt = later * nb;
-                let seqs = 52usize.checked_pow(cards_dealt as u32).ok_or("lossless game too large")?;
-                seqs.checked_mul(NUM_COMBOS).ok_or("lossless game too large")?
+                let seqs = 52usize
+                    .checked_pow(cards_dealt as u32)
+                    .ok_or("lossless game too large")?;
+                seqs.checked_mul(NUM_COMBOS)
+                    .ok_or("lossless game too large")?
             } else {
                 let per_board = if st == 1 { turn_groups } else { river_groups };
                 let groups = per_board.pow(nb as u32);
                 if cfg.per_board {
-                    let seqs = 52usize.checked_pow((later * nb) as u32).ok_or("per-board game too large")?;
+                    let seqs = 52usize
+                        .checked_pow((later * nb) as u32)
+                        .ok_or("per-board game too large")?;
                     seqs.checked_mul(groups).ok_or("per-board game too large")?
                 } else {
                     groups
@@ -295,7 +302,11 @@ impl Abstraction {
             feats: None,
         };
         if features {
-            a.feats = Some(HandFeats { flop: Vec::new(), turn: Vec::new(), river: Vec::new() });
+            a.feats = Some(HandFeats {
+                flop: Vec::new(),
+                turn: Vec::new(),
+                river: Vec::new(),
+            });
         }
         if (!cfg.lossless && root_street < 2) || features {
             a.build_tables();
@@ -410,9 +421,11 @@ impl Abstraction {
                     (row, raw)
                 })
                 .collect();
-            self.turn_tab.push(rows.iter().flat_map(|r| r.0.iter().copied()).collect());
+            self.turn_tab
+                .push(rows.iter().flat_map(|r| r.0.iter().copied()).collect());
             if let Some(f) = self.feats.as_mut() {
-                f.turn.push(rows.iter().flat_map(|r| r.1.iter().copied()).collect());
+                f.turn
+                    .push(rows.iter().flat_map(|r| r.1.iter().copied()).collect());
                 // Flop: average and spread over every pair of cards to come.
                 let mut flop = vec![0.0f32; NUM_COMBOS * 2];
                 for h in 0..NUM_COMBOS {
@@ -469,7 +482,8 @@ impl Abstraction {
         let mut g = 0usize;
         if street == 1 {
             for b in 0..nb {
-                g = g * self.turn_groups + self.turn_tab[b][runout[b][0] as usize * NUM_COMBOS + hand] as usize;
+                g = g * self.turn_groups
+                    + self.turn_tab[b][runout[b][0] as usize * NUM_COMBOS + hand] as usize;
             }
         } else {
             for b in 0..nb {
@@ -482,7 +496,11 @@ impl Abstraction {
             }
         }
         if self.cfg.per_board {
-            let per = if street == 1 { self.turn_groups } else { self.river_groups };
+            let per = if street == 1 {
+                self.turn_groups
+            } else {
+                self.river_groups
+            };
             g += seq * per.pow(nb as u32);
         }
         g as u32
@@ -583,8 +601,16 @@ mod tests {
 
     #[test]
     fn deals_never_repeat_a_card_and_two_boards_get_pair_groups() {
-        let boards = vec![parse_cards("AsKd7c").unwrap(), parse_cards("9h8h2d").unwrap()];
-        let cfg = AbsConfig { river_groups: 12, turn_strength_groups: 6, turn_draw_groups: 2, ..Default::default() };
+        let boards = vec![
+            parse_cards("AsKd7c").unwrap(),
+            parse_cards("9h8h2d").unwrap(),
+        ];
+        let cfg = AbsConfig {
+            river_groups: 12,
+            turn_strength_groups: 6,
+            turn_draw_groups: 2,
+            ..Default::default()
+        };
         let a = Abstraction::new(&boards, &cfg).unwrap();
         assert_eq!(a.slots, [1326, 144, 144]);
         let mut rng = Rng::new(7);

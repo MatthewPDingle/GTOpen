@@ -54,8 +54,18 @@ fn default_max_raises() -> u8 {
 }
 
 impl BpTreeConfig {
-    pub fn uniform(players: usize, ante: f64, stack: f64, bets: &[BetSize], raises: &[BetSize]) -> Self {
-        let s = StreetSizing { bet: bets.to_vec(), raise: raises.to_vec(), donk: Vec::new() };
+    pub fn uniform(
+        players: usize,
+        ante: f64,
+        stack: f64,
+        bets: &[BetSize],
+        raises: &[BetSize],
+    ) -> Self {
+        let s = StreetSizing {
+            bet: bets.to_vec(),
+            raise: raises.to_vec(),
+            donk: Vec::new(),
+        };
         BpTreeConfig {
             players,
             ante,
@@ -161,7 +171,11 @@ fn dedupe(v: &mut Vec<f64>) {
 }
 
 impl<'a> BpTreeBuilder<'a> {
-    pub fn build(cfg: &'a BpTreeConfig, root_street: u8, max_nodes: usize) -> Result<BpTree, String> {
+    pub fn build(
+        cfg: &'a BpTreeConfig,
+        root_street: u8,
+        max_nodes: usize,
+    ) -> Result<BpTree, String> {
         let n = cfg.players;
         if !(2..=MAX_PLAYERS).contains(&n) {
             return Err(format!("players must be 2 to {MAX_PLAYERS}"));
@@ -187,7 +201,9 @@ impl<'a> BpTreeBuilder<'a> {
                         BetSize::AllIn => continue,
                     };
                     if !v.is_finite() || v <= 0.0 {
-                        return Err(format!("street {st} {what}: size {v} must be a positive finite number"));
+                        return Err(format!(
+                            "street {st} {what}: size {v} must be a positive finite number"
+                        ));
                     }
                 }
             }
@@ -241,7 +257,10 @@ impl<'a> BpTreeBuilder<'a> {
     }
 
     fn high_bet(&self, st: &St) -> f64 {
-        (0..self.n).filter(|&i| st.live & (1 << i) != 0).map(|i| st.street_bet[i]).fold(0.0, f64::max)
+        (0..self.n)
+            .filter(|&i| st.live & (1 << i) != 0)
+            .map(|i| st.street_bet[i])
+            .fold(0.0, f64::max)
     }
 
     fn legal_actions(&self, st: &St) -> Vec<Action> {
@@ -252,7 +271,14 @@ impl<'a> BpTreeBuilder<'a> {
         let others_can_act = (0..self.n).any(|i| i != me && Self::can_act(st, i));
         let cover = (0..self.n)
             .filter(|&i| i != me && st.live & (1 << i) != 0)
-            .map(|i| st.street_bet[i] + if st.allin & (1 << i) != 0 { 0.0 } else { self.behind(st, i) })
+            .map(|i| {
+                st.street_bet[i]
+                    + if st.allin & (1 << i) != 0 {
+                        0.0
+                    } else {
+                        self.behind(st, i)
+                    }
+            })
             .fold(0.0, f64::max);
         let own_max = st.street_bet[me] + behind;
         let max_to = own_max.min(cover.max(hi));
@@ -357,7 +383,9 @@ impl<'a> BpTreeBuilder<'a> {
         let acts = self.legal_actions(&st);
         let na = acts.len();
         if na == 0 || na > MAX_ACTIONS {
-            return Err(format!("a node offers {na} actions; the most allowed is {MAX_ACTIONS}"));
+            return Err(format!(
+                "a node offers {na} actions; the most allowed is {MAX_ACTIONS}"
+            ));
         }
         let idx = self.push(KIND_ACTION, &st, na as u8)?;
         self.action_nodes[st.street as usize] += 1;
@@ -422,12 +450,16 @@ impl<'a> BpTreeBuilder<'a> {
 
     fn street_over(&self, st: &St) -> bool {
         let hi = self.high_bet(st);
-        (0..self.n)
-            .all(|i| !Self::can_act(st, i) || (st.acted & (1 << i) != 0 && (st.street_bet[i] - hi).abs() < 1e-7))
+        (0..self.n).all(|i| {
+            !Self::can_act(st, i)
+                || (st.acted & (1 << i) != 0 && (st.street_bet[i] - hi).abs() < 1e-7)
+        })
     }
 
     fn next_actor(&self, st: &St, from: usize) -> Option<usize> {
-        (1..=self.n).map(|k| (from + k) % self.n).find(|&j| Self::can_act(st, j))
+        (1..=self.n)
+            .map(|k| (from + k) % self.n)
+            .find(|&j| Self::can_act(st, j))
     }
 
     fn street_end(&mut self, mut st: St) -> Result<u32, String> {
@@ -454,10 +486,14 @@ mod tests {
 
     #[test]
     fn three_player_tree_matches_the_exact_solver_tree() {
-        use crate::multiway::tree::{MwTreeBuilder, MwTreeConfig, KIND_ACTION as MW_ACTION, KIND_CHANCE};
-        for (bets, raises, max_raises, add_allin) in
-            [("66", "100", 2u8, false), ("33,100", "60", 1, false), ("50", "2.5x", 2, true)]
-        {
+        use crate::multiway::tree::{
+            MwTreeBuilder, MwTreeConfig, KIND_ACTION as MW_ACTION, KIND_CHANCE,
+        };
+        for (bets, raises, max_raises, add_allin) in [
+            ("66", "100", 2u8, false),
+            ("33,100", "60", 1, false),
+            ("50", "2.5x", 2, true),
+        ] {
             let b = parse_sizes(bets).unwrap();
             let r = parse_sizes(raises).unwrap();
             let mut mw = MwTreeConfig::uniform(6.0, 98.0, &b, &r);
@@ -472,7 +508,11 @@ mod tests {
             cfg.max_raises = max_raises;
             cfg.add_allin = add_allin;
             let ours = BpTreeBuilder::build(&cfg, 2, usize::MAX).unwrap();
-            assert_eq!(ours.nodes.len(), exact.nodes.len(), "river tree size for {bets} / {raises}");
+            assert_eq!(
+                ours.nodes.len(),
+                exact.nodes.len(),
+                "river tree size for {bets} / {raises}"
+            );
             for (a, e) in ours.nodes.iter().zip(&exact.nodes) {
                 assert_eq!(a.num_children, e.num_children);
                 assert_eq!(a.live as u8, e.live);
@@ -483,8 +523,16 @@ mod tests {
             let mask = board.iter().fold(0u64, |m, &c| m | 1u64 << c);
             let exact = MwTreeBuilder::build(&mw, mask, 1, [100, 100, 100], None).unwrap();
             let ours = BpTreeBuilder::build(&cfg, 1, usize::MAX).unwrap();
-            let turn_exact = exact.nodes.iter().filter(|n| n.kind == MW_ACTION && n.street == 1).count() as u64;
-            let river_exact = exact.nodes.iter().filter(|n| n.kind == MW_ACTION && n.street == 2).count() as u64;
+            let turn_exact = exact
+                .nodes
+                .iter()
+                .filter(|n| n.kind == MW_ACTION && n.street == 1)
+                .count() as u64;
+            let river_exact = exact
+                .nodes
+                .iter()
+                .filter(|n| n.kind == MW_ACTION && n.street == 2)
+                .count() as u64;
             let chance = exact.nodes.iter().filter(|n| n.kind == KIND_CHANCE).count() as u64;
             assert!(chance > 0);
             assert_eq!(ours.action_nodes[1], turn_exact);
@@ -504,9 +552,15 @@ mod tests {
                 continue;
             }
             showdowns += 1;
-            let live: Vec<f32> = (0..6).filter(|&p| n.live & (1 << p) != 0).map(|p| t.put(i as u32, p)).collect();
+            let live: Vec<f32> = (0..6)
+                .filter(|&p| n.live & (1 << p) != 0)
+                .map(|p| t.put(i as u32, p))
+                .collect();
             assert!(live.len() >= 2);
-            assert!(live.iter().all(|&x| (x - live[0]).abs() < 1e-4), "side pot at node {i}");
+            assert!(
+                live.iter().all(|&x| (x - live[0]).abs() < 1e-4),
+                "side pot at node {i}"
+            );
         }
         assert!(showdowns > 1000);
     }

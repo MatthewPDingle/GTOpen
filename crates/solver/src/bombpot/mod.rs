@@ -16,21 +16,21 @@
 
 pub mod abstraction;
 pub mod dealt;
+#[cfg(test)]
+mod dealt_tests;
 pub mod deepcfr;
 pub mod exact;
 pub mod net;
-pub mod range;
-pub mod range3;
-pub mod solver;
-pub mod tree;
 #[cfg(test)]
 mod net_tests;
-#[cfg(test)]
-mod dealt_tests;
+pub mod range;
+pub mod range3;
 #[cfg(test)]
 mod range3_tests;
+pub mod solver;
 #[cfg(test)]
 mod tests;
+pub mod tree;
 
 pub use abstraction::AbsConfig;
 pub use solver::{BpConfig, BpSolver};

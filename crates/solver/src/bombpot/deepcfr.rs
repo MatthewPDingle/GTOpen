@@ -36,11 +36,20 @@ pub struct GameCtx {
 
 impl GameCtx {
     pub fn new(cfg: &BpConfig) -> Result<GameCtx, String> {
-        let boards: Vec<Vec<Card>> = cfg.boards.iter().map(|b| parse_cards(b)).collect::<Result<_, _>>()?;
+        let boards: Vec<Vec<Card>> = cfg
+            .boards
+            .iter()
+            .map(|b| parse_cards(b))
+            .collect::<Result<_, _>>()?;
         let abs = Abstraction::with_features(&boards, &cfg.groups)?;
         let tree = BpTreeBuilder::build(&cfg.tree, abs.root_street, 50_000_000)?;
         let pubf = PublicFeats::build(&tree, boards.len())?;
-        Ok(GameCtx { cfg: cfg.clone(), tree, abs, pubf })
+        Ok(GameCtx {
+            cfg: cfg.clone(),
+            tree,
+            abs,
+            pubf,
+        })
     }
 }
 
@@ -52,7 +61,11 @@ pub enum Play<'a> {
 
 impl<'a> Play<'a> {
     /// `river_iters`: see `Walker::river_iters` and `Walker3::river_iters`.
-    pub fn new(tree: &'a BpTree, abs: &'a Abstraction, river_iters: u32) -> Result<Play<'a>, String> {
+    pub fn new(
+        tree: &'a BpTree,
+        abs: &'a Abstraction,
+        river_iters: u32,
+    ) -> Result<Play<'a>, String> {
         match tree.players() {
             2 => {
                 let mut w = Walker::new(tree, abs)?;
@@ -70,7 +83,15 @@ impl<'a> Play<'a> {
 
     /// Walk the game once for a recorder of one seat's decisions (`only`)
     /// or of every seat's.
-    pub fn record(&self, policy: &dyn Policy, context: Option<&dyn Policy>, chance: Chance, only: Option<usize>, rec: &mut dyn Recorder, rng: &mut Rng) {
+    pub fn record(
+        &self,
+        policy: &dyn Policy,
+        context: Option<&dyn Policy>,
+        chance: Chance,
+        only: Option<usize>,
+        rec: &mut dyn Recorder,
+        rng: &mut Rng,
+    ) {
         match self {
             Play::Two(w) => {
                 w.run(policy, context, chance, false, Some(rec), rng);
@@ -262,11 +283,26 @@ const SAMPLE_MAGIC: &[u8; 4] = b"BPS1";
 
 impl SampleBuf {
     pub fn new(kind: u32) -> SampleBuf {
-        SampleBuf { kind, pub_rows: Vec::new(), recs: Vec::new(), n: 0 }
+        SampleBuf {
+            kind,
+            pub_rows: Vec::new(),
+            recs: Vec::new(),
+            n: 0,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn push(&mut self, cards: &[u8; 12], mask: u8, street: u8, player: u8, weight: f32, pub_idx: u32, hand: &[f32; HAND], target: &[f32; MENU]) {
+    pub(super) fn push(
+        &mut self,
+        cards: &[u8; 12],
+        mask: u8,
+        street: u8,
+        player: u8,
+        weight: f32,
+        pub_idx: u32,
+        hand: &[f32; HAND],
+        target: &[f32; MENU],
+    ) {
         self.recs.extend_from_slice(cards);
         self.recs.extend_from_slice(&[mask, street, player, 0]);
         self.recs.extend_from_slice(&weight.to_le_bytes());
@@ -342,7 +378,13 @@ pub struct RangeRecorder<'a> {
 pub(super) const THIN: f32 = 0.05;
 
 impl<'a> RangeRecorder<'a> {
-    pub fn new(game: &'a GameCtx, keep: [f32; 3], weight_power: f32, only: Option<usize>, seed: u64) -> RangeRecorder<'a> {
+    pub fn new(
+        game: &'a GameCtx,
+        keep: [f32; 3],
+        weight_power: f32,
+        only: Option<usize>,
+        seed: u64,
+    ) -> RangeRecorder<'a> {
         let free = 52.0 - game.abs.dead.count_ones() as f32;
         let mut norm = (free - 2.0) * (free - 3.0) / 2.0;
         if game.tree.players() == 3 {
@@ -419,7 +461,16 @@ impl Recorder for RangeRecorder<'_> {
                     for a in 0..na {
                         t[slots[a] as usize] = (v.action_vals[a][h] - v.node_val[h]) * scale;
                     }
-                    self.adv.push(&cards, mask, street as u8, v.actor as u8, w.max(THIN), v.node_idx, &hf, &t);
+                    self.adv.push(
+                        &cards,
+                        mask,
+                        street as u8,
+                        v.actor as u8,
+                        w.max(THIN),
+                        v.node_idx,
+                        &hf,
+                        &t,
+                    );
                 }
             }
             // The mix played, weighted by how often the hand gets here.
@@ -435,7 +486,16 @@ impl Recorder for RangeRecorder<'_> {
                     for a in 0..na {
                         t[slots[a] as usize] = v.sigma[a * NUM_COMBOS + h];
                     }
-                    self.strat.push(&cards, mask, street as u8, v.actor as u8, r.max(THIN), v.node_idx, &hf, &t);
+                    self.strat.push(
+                        &cards,
+                        mask,
+                        street as u8,
+                        v.actor as u8,
+                        r.max(THIN),
+                        v.node_idx,
+                        &hf,
+                        &t,
+                    );
                 }
             }
         }
@@ -470,7 +530,10 @@ struct MixRecorder<'a> {
 }
 
 fn mix_key(node_idx: u32, runout: &Runout) -> (u32, [u8; 4]) {
-    (node_idx, [runout[0][0], runout[0][1], runout[1][0], runout[1][1]])
+    (
+        node_idx,
+        [runout[0][0], runout[0][1], runout[1][0], runout[1][1]],
+    )
 }
 
 impl Recorder for MixRecorder<'_> {
@@ -479,10 +542,15 @@ impl Recorder for MixRecorder<'_> {
             return;
         }
         let na = v.action_vals.len();
-        let row = self.into.sums.entry(mix_key(v.node_idx, v.runout)).or_insert_with(|| vec![0.0; na * NUM_COMBOS]);
+        let row = self
+            .into
+            .sums
+            .entry(mix_key(v.node_idx, v.runout))
+            .or_insert_with(|| vec![0.0; na * NUM_COMBOS]);
         for a in 0..na {
             for h in 0..NUM_COMBOS {
-                row[a * NUM_COMBOS + h] += self.weight * v.own_reach[h] * v.sigma[a * NUM_COMBOS + h];
+                row[a * NUM_COMBOS + h] +=
+                    self.weight * v.own_reach[h] * v.sigma[a * NUM_COMBOS + h];
             }
         }
     }
@@ -498,7 +566,11 @@ impl Policy for Mixture {
         for h in 0..NUM_COMBOS {
             let total: f32 = (0..na).map(|a| row[a * NUM_COMBOS + h]).sum();
             for a in 0..na {
-                out[a * NUM_COMBOS + h] = if total > 0.0 { row[a * NUM_COMBOS + h] / total } else { 1.0 / na as f32 };
+                out[a * NUM_COMBOS + h] = if total > 0.0 {
+                    row[a * NUM_COMBOS + h] / total
+                } else {
+                    1.0 / na as f32
+                };
             }
         }
     }
@@ -508,13 +580,21 @@ impl Mixture {
     /// `nets[j]` is what was played in half round `j + 1` (`None`: every
     /// action equally likely); the seat learning there is `j % 2` and the
     /// round's weight is its number.
-    pub fn build(game: &GameCtx, nets: &[Option<&Net>], range_on: bool, chance: Chance, seed: u64) -> Result<Mixture, String> {
+    pub fn build(
+        game: &GameCtx,
+        nets: &[Option<&Net>],
+        range_on: bool,
+        chance: Chance,
+        seed: u64,
+    ) -> Result<Mixture, String> {
         let walker = Walker::new(&game.tree, &game.abs)?;
         let parts: Vec<Mixture> = nets
             .par_iter()
             .enumerate()
             .map(|(j, net)| {
-                let mut m = Mixture { sums: Default::default() };
+                let mut m = Mixture {
+                    sums: Default::default(),
+                };
                 let uniform = UniformPolicy(&game.tree);
                 let netp;
                 let policy: &dyn Policy = match net {
@@ -524,12 +604,25 @@ impl Mixture {
                     }
                     None => &uniform,
                 };
-                let mut rec = MixRecorder { seat: j % 2, weight: (j / 2 + 1) as f32, into: &mut m };
-                walker.run(policy, None, chance, false, Some(&mut rec), &mut Rng::new(seed));
+                let mut rec = MixRecorder {
+                    seat: j % 2,
+                    weight: (j / 2 + 1) as f32,
+                    into: &mut m,
+                };
+                walker.run(
+                    policy,
+                    None,
+                    chance,
+                    false,
+                    Some(&mut rec),
+                    &mut Rng::new(seed),
+                );
                 m
             })
             .collect();
-        let mut all = Mixture { sums: Default::default() };
+        let mut all = Mixture {
+            sums: Default::default(),
+        };
         for part in parts {
             for (k, row) in part.sums {
                 match all.sums.entry(k) {
@@ -598,14 +691,24 @@ impl Recorder for TableRecorder<'_> {
         }
         let na = v.action_vals.len();
         let key = mix_key(v.node_idx, v.runout);
-        let regret = self.into.regret.entry(key).or_insert_with(|| vec![0.0; na * NUM_COMBOS]);
-        let sum = self.into.sum.entry(key).or_insert_with(|| vec![0.0; na * NUM_COMBOS]);
+        let regret = self
+            .into
+            .regret
+            .entry(key)
+            .or_insert_with(|| vec![0.0; na * NUM_COMBOS]);
+        let sum = self
+            .into
+            .sum
+            .entry(key)
+            .or_insert_with(|| vec![0.0; na * NUM_COMBOS]);
         for a in 0..na {
             for h in 0..NUM_COMBOS {
                 if v.opp_mass[h] > 0.0 {
-                    regret[a * NUM_COMBOS + h] += self.weight * (v.action_vals[a][h] - v.node_val[h]) as f64;
+                    regret[a * NUM_COMBOS + h] +=
+                        self.weight * (v.action_vals[a][h] - v.node_val[h]) as f64;
                 }
-                sum[a * NUM_COMBOS + h] += self.weight_avg * (v.own_reach[h] * v.sigma[a * NUM_COMBOS + h]) as f64;
+                sum[a * NUM_COMBOS + h] +=
+                    self.weight_avg * (v.own_reach[h] * v.sigma[a * NUM_COMBOS + h]) as f64;
             }
         }
     }
@@ -621,8 +724,11 @@ impl TableRun {
                     for h in 0..NUM_COMBOS {
                         let total: f64 = (0..na).map(|a| row[a * NUM_COMBOS + h].max(0.0)).sum();
                         for a in 0..na {
-                            out[a * NUM_COMBOS + h] =
-                                if total > 0.0 { (row[a * NUM_COMBOS + h].max(0.0) / total) as f32 } else { 1.0 / na as f32 };
+                            out[a * NUM_COMBOS + h] = if total > 0.0 {
+                                (row[a * NUM_COMBOS + h].max(0.0) / total) as f32
+                            } else {
+                                1.0 / na as f32
+                            };
                         }
                     }
                     (*k, out)
@@ -646,18 +752,28 @@ impl TableRun {
     ) -> Result<(), String> {
         let play = Play::new(&game.tree, &game.abs, river_iters)?;
         let seats = game.tree.players();
-        let mut t = TableRun { regret: Default::default(), sum: Default::default() };
+        let mut t = TableRun {
+            regret: Default::default(),
+            sum: Default::default(),
+        };
         for round in 1..=rounds {
             for seat in 0..seats {
                 let policy = TableRun::play(&t.regret);
                 let r = round as f64;
                 let (walks, turn, river) = match (noisy, chance) {
-                    (Some(n), Chance::Sample { turn, river }) => (n.walks.max(1), [turn, n.turn_draws], [river, n.river_draws]),
+                    (Some(n), Chance::Sample { turn, river }) => {
+                        (n.walks.max(1), [turn, n.turn_draws], [river, n.river_draws])
+                    }
                     _ => (1, [0; 2], [0; 2]),
                 };
                 for walk in 0..walks {
                     let look = match noisy {
-                        Some(_) => Chance::Subset { turn, river, pick: Rng::new(seed ^ ((round * seats + seat) * 1000 + walk) as u64).next_u64() },
+                        Some(_) => Chance::Subset {
+                            turn,
+                            river,
+                            pick: Rng::new(seed ^ ((round * seats + seat) * 1000 + walk) as u64)
+                                .next_u64(),
+                        },
                         None => chance,
                     };
                     let mut rec = TableRecorder {
@@ -666,7 +782,14 @@ impl TableRun {
                         weight_avg: r.powf(powers.average) / walks as f64,
                         into: &mut t,
                     };
-                    play.record(&policy, None, look, Some(seat), &mut rec, &mut Rng::new(seed));
+                    play.record(
+                        &policy,
+                        None,
+                        look,
+                        Some(seat),
+                        &mut rec,
+                        &mut Rng::new(seed),
+                    );
                 }
             }
             if round % every == 0 || round == rounds {
@@ -701,9 +824,13 @@ pub fn generate(
         return Err("the river solve is for whole-range play".into());
     }
     let mut rng = Rng::new(seed);
-    let games: Vec<(BpConfig, u64)> =
-        (0..spec.games).map(|i| spec.draw_game(&mut rng, i).map(|g| (g, rng.next_u64()))).collect::<Result<_, _>>()?;
-    let chance = Chance::Sample { turn: spec.turn_draws, river: spec.river_draws };
+    let games: Vec<(BpConfig, u64)> = (0..spec.games)
+        .map(|i| spec.draw_game(&mut rng, i).map(|g| (g, rng.next_u64())))
+        .collect::<Result<_, _>>()?;
+    let chance = Chance::Sample {
+        turn: spec.turn_draws,
+        river: spec.river_draws,
+    };
     let parts: Vec<Result<(SampleBuf, SampleBuf), String>> = games
         .par_iter()
         .map(|(cfg, gseed)| {
@@ -715,7 +842,11 @@ pub fn generate(
                     let p = NetPolicy::new(&game.tree, &game.abs, &game.pubf, n, range_on);
                     // Dealt hands come back to the same decisions on the
                     // same cards; whole-range walks do not.
-                    netp = if spec.dealt.is_some() { p.remember_spots() } else { p };
+                    netp = if spec.dealt.is_some() {
+                        p.remember_spots()
+                    } else {
+                        p
+                    };
                     &netp
                 }
                 None => &uniform,
@@ -725,7 +856,14 @@ pub fn generate(
                 let mut strat = SampleBuf::new(KIND_POLICY);
                 for seat in 0..seats {
                     if only.map_or(true, |s| s == seat) {
-                        let (a, s) = super::dealt::play(&game, policy, d, spec.keep, seat, gseed.wrapping_add(seat as u64))?;
+                        let (a, s) = super::dealt::play(
+                            &game,
+                            policy,
+                            d,
+                            spec.keep,
+                            seat,
+                            gseed.wrapping_add(seat as u64),
+                        )?;
                         adv.append(a);
                         strat.append(s);
                     }
@@ -748,13 +886,26 @@ pub fn generate(
                 .into_par_iter()
                 .map(|k| {
                     let s = gseed.wrapping_add(k as u64 * 0x9E37_79B9_7F4A_7C15);
-                    let mut rec = RangeRecorder::new(&game, spec.keep, spec.weight_power, only, s ^ 0x5EED);
+                    let mut rec =
+                        RangeRecorder::new(&game, spec.keep, spec.weight_power, only, s ^ 0x5EED);
                     let chance = match spec.spread {
-                        true => Chance::Spread { turn: spec.turn_draws, river: spec.river_draws, walk: k, deck: *gseed },
+                        true => Chance::Spread {
+                            turn: spec.turn_draws,
+                            river: spec.river_draws,
+                            walk: k,
+                            deck: *gseed,
+                        },
                         false => chance,
                     };
                     let cards = spec.fixed_cards.unwrap_or(s);
-                    play.record(policy, context, chance, only, &mut rec, &mut Rng::new(cards));
+                    play.record(
+                        policy,
+                        context,
+                        chance,
+                        only,
+                        &mut rec,
+                        &mut Rng::new(cards),
+                    );
                     (rec.adv, rec.strat)
                 })
                 .collect();

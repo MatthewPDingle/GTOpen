@@ -11,7 +11,13 @@ use crate::tree::parse_sizes;
 fn game(boards: &[&str], ante: f64, stack: f64, bets: &str, raises: &str) -> (BpTree, Abstraction) {
     let cards: Vec<Vec<Card>> = boards.iter().map(|b| parse_cards(b).unwrap()).collect();
     let abs = Abstraction::new(&cards, &AbsConfig::default()).unwrap();
-    let cfg = BpTreeConfig::uniform(3, ante, stack, &parse_sizes(bets).unwrap(), &parse_sizes(raises).unwrap());
+    let cfg = BpTreeConfig::uniform(
+        3,
+        ante,
+        stack,
+        &parse_sizes(bets).unwrap(),
+        &parse_sizes(raises).unwrap(),
+    );
     let tree = BpTreeBuilder::build(&cfg, abs.root_street, 1_000_000).unwrap();
     (tree, abs)
 }
@@ -23,12 +29,20 @@ struct Scramble<'a>(&'a BpTree);
 impl Policy for Scramble<'_> {
     fn strategies(&self, at: &At, out: &mut [f32]) {
         let na = self.0.nodes[at.node_idx as usize].num_children as usize;
-        let cards = at.runout.iter().flatten().fold(0u64, |m, &c| m * 64 + c as u64 + 1);
+        let cards = at
+            .runout
+            .iter()
+            .flatten()
+            .fold(0u64, |m, &c| m * 64 + c as u64 + 1);
         for h in 0..NUM_COMBOS {
             let mut rng = Rng::new((at.node_idx as u64) << 40 ^ cards << 12 ^ h as u64);
             let mut w = [0.0f32; MAX_ACTIONS];
             for x in w.iter_mut().take(na) {
-                *x = if rng.below(5) == 0 { 0.0 } else { 0.05 + rng.f32() };
+                *x = if rng.below(5) == 0 {
+                    0.0
+                } else {
+                    0.05 + rng.f32()
+                };
             }
             w[rng.below(na as u32) as usize] += 0.1;
             let total: f32 = w[..na].iter().sum();
@@ -69,7 +83,11 @@ impl Slow<'_> {
         let mut won = 0.0;
         for st in st {
             let mine = st[held[p]];
-            let best = (0..3).filter(|&s| live(s)).map(|s| st[held[s]]).max().unwrap();
+            let best = (0..3)
+                .filter(|&s| live(s))
+                .map(|s| st[held[s]])
+                .max()
+                .unwrap();
             if mine == best {
                 let sharers = (0..3).filter(|&s| live(s) && st[held[s]] == best).count();
                 won += node.pot_net as f64 / nb as f64 / sharers as f64;
@@ -81,11 +99,24 @@ impl Slow<'_> {
     /// Seat `p`'s value per hand; `w[i * n + j]` is the weight of the other
     /// two seats holding their hands number i and j.
     #[allow(clippy::too_many_arguments)]
-    fn walk(&self, p: usize, best: bool, node_idx: u32, have: usize, runout: &Runout, used: u64, w: &[f64]) -> Vec<f64> {
+    fn walk(
+        &self,
+        p: usize,
+        best: bool,
+        node_idx: u32,
+        have: usize,
+        runout: &Runout,
+        used: u64,
+        w: &[f64],
+    ) -> Vec<f64> {
         let node = &self.tree.nodes[node_idx as usize];
         let (q, r) = ((p + 1) % 3, (p + 2) % 3);
         let (hp, hq, hr) = (&self.hands[p], &self.hands[q], &self.hands[r]);
-        let need = if node.kind == KIND_SHOWDOWN { 2 } else { node.street as usize };
+        let need = if node.kind == KIND_SHOWDOWN {
+            2
+        } else {
+            node.street as usize
+        };
         if node.kind != KIND_FOLD && have < need {
             let nb = self.abs.num_boards();
             assert_eq!(nb, 1, "the slow walk deals one board");
@@ -114,7 +145,9 @@ impl Slow<'_> {
         }
         if node.kind != KIND_ACTION {
             let st: Vec<Vec<u32>> = match node.kind {
-                KIND_SHOWDOWN => (0..self.abs.num_boards()).map(|b| strengths(&self.abs.full_board(b, runout), 0)).collect(),
+                KIND_SHOWDOWN => (0..self.abs.num_boards())
+                    .map(|b| strengths(&self.abs.full_board(b, runout), 0))
+                    .collect(),
                 _ => Vec::new(),
             };
             return hp
@@ -141,8 +174,23 @@ impl Slow<'_> {
         let actor = node.player as usize;
         let na = node.num_children as usize;
         let mut sigma = vec![0.0f32; na * NUM_COMBOS];
-        self.policy.strategies(&At { node_idx, runout, used, range: None }, &mut sigma);
-        let mut out = vec![if best && actor == p { f64::NEG_INFINITY } else { 0.0 }; hp.len()];
+        self.policy.strategies(
+            &At {
+                node_idx,
+                runout,
+                used,
+                range: None,
+            },
+            &mut sigma,
+        );
+        let mut out = vec![
+            if best && actor == p {
+                f64::NEG_INFINITY
+            } else {
+                0.0
+            };
+            hp.len()
+        ];
         for a in 0..na {
             let child = self.tree.child(node, a);
             if actor == p {
@@ -179,7 +227,15 @@ impl Slow<'_> {
                 w.push(a * b);
             }
         }
-        self.walk(p, best, 0, self.abs.root_street as usize, &[[0; 2]; 2], self.abs.dead, &w)
+        self.walk(
+            p,
+            best,
+            0,
+            self.abs.root_street as usize,
+            &[[0; 2]; 2],
+            self.abs.dead,
+            &w,
+        )
     }
 }
 
@@ -218,14 +274,44 @@ fn compare(boards: &[&str], ante: f64, stack: f64, per_seat: usize, seed: u64) {
         v
     });
     // The slow walk reads the weights the walker reads.
-    let hands: [Vec<(usize, f64)>; 3] = std::array::from_fn(|p| hands[p].iter().map(|&(h, _)| (h, reach[p][h] as f64)).collect());
-    let slow = Slow { tree: &tree, abs: &abs, policy: &policy, hands };
-    let fast = walker.run_from(&reach, &policy, Chance::All, true, None, None, &mut Rng::new(1));
-    let kinds: std::collections::BTreeSet<(u8, u16)> =
-        tree.nodes.iter().filter(|n| n.kind != KIND_ACTION).map(|n| (n.kind, n.live)).collect();
+    let hands: [Vec<(usize, f64)>; 3] = std::array::from_fn(|p| {
+        hands[p]
+            .iter()
+            .map(|&(h, _)| (h, reach[p][h] as f64))
+            .collect()
+    });
+    let slow = Slow {
+        tree: &tree,
+        abs: &abs,
+        policy: &policy,
+        hands,
+    };
+    let fast = walker.run_from(
+        &reach,
+        &policy,
+        Chance::All,
+        true,
+        None,
+        None,
+        &mut Rng::new(1),
+    );
+    let kinds: std::collections::BTreeSet<(u8, u16)> = tree
+        .nodes
+        .iter()
+        .filter(|n| n.kind != KIND_ACTION)
+        .map(|n| (n.kind, n.live))
+        .collect();
     let mut seen = 0;
     for p in 0..3 {
-        let one = walker.run_from(&reach, &policy, Chance::All, false, Some(p), None, &mut Rng::new(1));
+        let one = walker.run_from(
+            &reach,
+            &policy,
+            Chance::All,
+            false,
+            Some(p),
+            None,
+            &mut Rng::new(1),
+        );
         assert!(one.avg[(p + 1) % 3].is_empty());
         for (best, got) in [(false, &fast.avg[p]), (true, &fast.best[0][p])] {
             let want = slow.values(p, best);
@@ -244,7 +330,10 @@ fn compare(boards: &[&str], ante: f64, stack: f64, per_seat: usize, seed: u64) {
             }
         }
     }
-    eprintln!("{boards:?}: {} nodes, ends {kinds:?}, {seen} values agree", tree.nodes.len());
+    eprintln!(
+        "{boards:?}: {} nodes, ends {kinds:?}, {seen} values agree",
+        tree.nodes.len()
+    );
 }
 
 #[test]
@@ -279,17 +368,41 @@ fn three_player_full_ranges_add_up() {
     assert!((walker.root_norm() as f64 - pairs).abs() < 1.0);
     // The quick way to a pair mass against the plain formula, on uneven ranges.
     let mut rng = Rng::new(9);
-    let uneven: [Vec<f32>; 2] = std::array::from_fn(|_| reach.iter().map(|&r| if rng.below(3) == 0 { 0.0 } else { r * rng.f32() }).collect());
-    let (quick, plain) = (walker.pair_mass(&uneven[0], &uneven[1]), walker.pair_mass_plain(&uneven[0], &uneven[1]));
+    let uneven: [Vec<f32>; 2] = std::array::from_fn(|_| {
+        reach
+            .iter()
+            .map(|&r| {
+                if rng.below(3) == 0 {
+                    0.0
+                } else {
+                    r * rng.f32()
+                }
+            })
+            .collect()
+    });
+    let (quick, plain) = (
+        walker.pair_mass(&uneven[0], &uneven[1]),
+        walker.pair_mass_plain(&uneven[0], &uneven[1]),
+    );
     for h in 0..NUM_COMBOS {
-        assert!((quick[h] - plain[h]).abs() < 1e-6 * plain[h].abs().max(1.0), "hand {h}: {} against {}", quick[h], plain[h]);
+        assert!(
+            (quick[h] - plain[h]).abs() < 1e-6 * plain[h].abs().max(1.0),
+            "hand {h}: {} against {}",
+            quick[h],
+            plain[h]
+        );
     }
     assert!((walker.root_triples() - 1081.0 * pairs).abs() < 1.0);
     // No rake: what the seats win and lose adds up to nothing, and a perfect
     // reply never does worse than the strategy it replaces.
     for policy in [&UniformPolicy(&tree) as &dyn Policy, &Scramble(&tree)] {
         let v = walker.run(policy, Chance::All, true, None, None, &mut Rng::new(1));
-        let total = |x: &[f32]| (0..NUM_COMBOS).map(|h| reach[h] as f64 * x[h] as f64).sum::<f64>() / walker.root_triples();
+        let total = |x: &[f32]| {
+            (0..NUM_COMBOS)
+                .map(|h| reach[h] as f64 * x[h] as f64)
+                .sum::<f64>()
+                / walker.root_triples()
+        };
         let value: Vec<f64> = (0..3).map(|p| total(&v.avg[p])).collect();
         let best: Vec<f64> = (0..3).map(|p| total(&v.best[0][p])).collect();
         eprintln!("values {value:?} best {best:?}");

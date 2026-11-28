@@ -76,7 +76,10 @@ fn deal_board(game: &GameCtx, rng: &mut Rng) -> Board {
             row[street] = draw(rng);
         }
     }
-    let mut b = Board { seen: [[[0; 2]; 2]; 3], used: [abs.dead; 3] };
+    let mut b = Board {
+        seen: [[[0; 2]; 2]; 3],
+        used: [abs.dead; 3],
+    };
     for street in 1..3 {
         for i in 0..nb {
             for st in 0..street {
@@ -127,7 +130,9 @@ impl DealWalk<'_> {
                 out[h as usize] = -put;
             }
             for key in keys {
-                let rivals = (0..g.tree.players()).filter(|&s| s != p && live(s)).map(|s| key[self.held[s]]);
+                let rivals = (0..g.tree.players())
+                    .filter(|&s| s != p && live(s))
+                    .map(|s| key[self.held[s]]);
                 let top = rivals.clone().max().unwrap_or(0);
                 let tied = rivals.filter(|&k| k == top).count() as f32;
                 for &h in &self.fits {
@@ -144,7 +149,12 @@ impl DealWalk<'_> {
         let actor = node.player as usize;
         let na = node.num_children as usize;
         let street = node.street as usize;
-        let at = At { node_idx, runout: &board.seen[street], used: board.used[street], range: None };
+        let at = At {
+            node_idx,
+            runout: &board.seen[street],
+            used: board.used[street],
+            range: None,
+        };
         if actor != p {
             let mut probs = [0.0f32; MAX_ACTIONS];
             self.policy.one_hand(&at, self.held[actor], &mut probs);
@@ -164,7 +174,9 @@ impl DealWalk<'_> {
         let vals: Vec<Vec<f32>> = (0..na).map(|a| self.walk(g.tree.child(node, a))).collect();
         for &h in &self.fits {
             let h = h as usize;
-            out[h] = (0..na).map(|a| sigma[a * NUM_COMBOS + h] * vals[a][h]).sum();
+            out[h] = (0..na)
+                .map(|a| sigma[a * NUM_COMBOS + h] * vals[a][h])
+                .sum();
         }
         let slots = &g.pubf.slots[node_idx as usize];
         let mask = slots[..na].iter().fold(0u8, |m, &s| m | 1 << s);
@@ -180,7 +192,8 @@ impl DealWalk<'_> {
             for a in 0..na {
                 t[slots[a] as usize] = (vals[a][h] - out[h]) / node.pot;
             }
-            self.adv.push(&cards, mask, street as u8, p as u8, 1.0, node_idx, &hf, &t);
+            self.adv
+                .push(&cards, mask, street as u8, p as u8, 1.0, node_idx, &hf, &t);
         }
         out
     }
@@ -219,7 +232,12 @@ impl StrategyWalk<'_> {
         }
         let street = node.street as usize;
         let board = self.board;
-        let at = At { node_idx, runout: &board.seen[street], used: board.used[street], range: None };
+        let at = At {
+            node_idx,
+            runout: &board.seen[street],
+            used: board.used[street],
+            range: None,
+        };
         let mut sigma = vec![0.0f32; na * NUM_COMBOS];
         self.policy.strategies(&at, &mut sigma);
         let slots = &g.pubf.slots[node_idx as usize];
@@ -236,7 +254,16 @@ impl StrategyWalk<'_> {
             for a in 0..na {
                 t[slots[a] as usize] = sigma[a * NUM_COMBOS + h];
             }
-            self.strat.push(&cards, mask, street as u8, self.learner as u8, r.max(THIN), node_idx, &hf, &t);
+            self.strat.push(
+                &cards,
+                mask,
+                street as u8,
+                self.learner as u8,
+                r.max(THIN),
+                node_idx,
+                &hf,
+                &t,
+            );
         }
         for a in 0..na {
             let sa = &sigma[a * NUM_COMBOS..(a + 1) * NUM_COMBOS];
@@ -255,7 +282,14 @@ fn hand_mask(h: usize) -> u64 {
 
 /// Play one game's run and return its examples (advantages, strategies)
 /// for the decisions of `learner`.
-pub fn play(game: &GameCtx, policy: &dyn Policy, d: &Dealt, keep: [f32; 3], learner: usize, seed: u64) -> Result<(SampleBuf, SampleBuf), String> {
+pub fn play(
+    game: &GameCtx,
+    policy: &dyn Policy,
+    d: &Dealt,
+    keep: [f32; 3],
+    learner: usize,
+    seed: u64,
+) -> Result<(SampleBuf, SampleBuf), String> {
     if game.abs.root_street != 0 {
         return Err("dealt self-play starts on the flop".into());
     }
@@ -281,7 +315,9 @@ pub fn play(game: &GameCtx, policy: &dyn Policy, d: &Dealt, keep: [f32; 3], lear
             let board = deal_board(game, &mut rng);
             let nb = game.abs.num_boards();
             let all = board.used[2];
-            let key: Vec<Vec<u32>> = (0..nb).map(|b| strengths(&game.abs.full_board(b, &board.seen[2]), all)).collect();
+            let key: Vec<Vec<u32>> = (0..nb)
+                .map(|b| strengths(&game.abs.full_board(b, &board.seen[2]), all))
+                .collect();
             let mut adv = SampleBuf::new(KIND_ADVANTAGE);
             for _ in 0..d.hands.max(1) {
                 let mut deck: Vec<Card> = (0..52u8).filter(|&c| all >> c & 1 == 0).collect();
@@ -295,8 +331,21 @@ pub fn play(game: &GameCtx, policy: &dyn Policy, d: &Dealt, keep: [f32; 3], lear
                         taken |= 1u64 << a | 1u64 << b;
                     }
                 }
-                let fits: Vec<u16> = (0..NUM_COMBOS as u16).filter(|&h| hand_mask(h as usize) & taken == 0).collect();
-                let mut w = DealWalk { game, policy, learner, board: &board, key: &key, held, fits, keep, adv: &mut adv, rng: &mut rng };
+                let fits: Vec<u16> = (0..NUM_COMBOS as u16)
+                    .filter(|&h| hand_mask(h as usize) & taken == 0)
+                    .collect();
+                let mut w = DealWalk {
+                    game,
+                    policy,
+                    learner,
+                    board: &board,
+                    key: &key,
+                    held,
+                    fits,
+                    keep,
+                    adv: &mut adv,
+                    rng: &mut rng,
+                };
                 w.walk(0);
             }
             adv
@@ -307,10 +356,27 @@ pub fn play(game: &GameCtx, policy: &dyn Policy, d: &Dealt, keep: [f32; 3], lear
         .map(|i| {
             let mut rng = Rng::new(seed ^ (i as u64 + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93));
             let board = deal_board(game, &mut rng);
-            let reach: Vec<f32> = (0..NUM_COMBOS).map(|h| if hand_mask(h) & board.used[2] == 0 { 1.0 } else { 0.0 }).collect();
+            let reach: Vec<f32> = (0..NUM_COMBOS)
+                .map(|h| {
+                    if hand_mask(h) & board.used[2] == 0 {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
             let mut strat = SampleBuf::new(KIND_POLICY);
             let keep = d.strategy_keep.unwrap_or(keep);
-            let mut w = StrategyWalk { game, policy, learner, board: &board, all: d.strategy_all, keep, strat: &mut strat, rng: &mut rng };
+            let mut w = StrategyWalk {
+                game,
+                policy,
+                learner,
+                board: &board,
+                all: d.strategy_all,
+                keep,
+                strat: &mut strat,
+                rng: &mut rng,
+            };
             w.walk(0, &reach);
             strat
         })

@@ -24,7 +24,9 @@
 use rayon::prelude::*;
 
 use super::abstraction::{strengths, Abstraction, Rng, Runout};
-use super::range::{all_zero, pick_draws, At, Chance, NodeView, Policy, Recorder, RiverNode, RiverPlay};
+use super::range::{
+    all_zero, pick_draws, At, Chance, NodeView, Policy, Recorder, RiverNode, RiverPlay,
+};
 use super::tree::*;
 use crate::cards::{combo_from_index, combo_index, Card, NUM_COMBOS};
 
@@ -59,7 +61,10 @@ struct Sums {
 
 impl Sums {
     fn new() -> Sums {
-        Sums { t: 0.0, s: [0.0; 52] }
+        Sums {
+            t: 0.0,
+            s: [0.0; 52],
+        }
     }
     #[inline]
     fn add(&mut self, a: usize, b: usize, w: f64) {
@@ -89,8 +94,21 @@ struct Seen {
 impl Seen {
     /// `keep(strength)` says which hands are in the set.
     #[inline]
-    fn new(d: &Dense, sums: &Sums, a: usize, b: usize, strength: Option<&[u32]>, keep: impl Fn(u32) -> bool) -> Seen {
-        let mut v = Seen { xa: [0.0; 52], xb: [0.0; 52], e: [0.0; 52], t: 0.0, pab: 0.0 };
+    fn new(
+        d: &Dense,
+        sums: &Sums,
+        a: usize,
+        b: usize,
+        strength: Option<&[u32]>,
+        keep: impl Fn(u32) -> bool,
+    ) -> Seen {
+        let mut v = Seen {
+            xa: [0.0; 52],
+            xb: [0.0; 52],
+            e: [0.0; 52],
+            t: 0.0,
+            pab: 0.0,
+        };
         let (ra, rb) = (&d.m[a * 52..a * 52 + 52], &d.m[b * 52..b * 52 + 52]);
         match strength {
             Some(st) => {
@@ -167,7 +185,13 @@ impl<'a> Walker3<'a> {
         if tree.players() != NP {
             return Err("three-player whole-range play needs exactly three players".into());
         }
-        let mut w = Walker3 { tree, abs, c1: [0; NUM_COMBOS], c2: [0; NUM_COMBOS], river_iters: 0 };
+        let mut w = Walker3 {
+            tree,
+            abs,
+            c1: [0; NUM_COMBOS],
+            c2: [0; NUM_COMBOS],
+            river_iters: 0,
+        };
         for h in 0..NUM_COMBOS {
             let (a, b) = combo_from_index(h);
             w.c1[h] = a;
@@ -183,7 +207,15 @@ impl<'a> Walker3<'a> {
 
     /// Every hand that fits the starting boards, with weight 1.
     pub fn root_reach(&self) -> Vec<f32> {
-        (0..NUM_COMBOS).map(|h| if self.hits(h, self.abs.dead) { 0.0 } else { 1.0 }).collect()
+        (0..NUM_COMBOS)
+            .map(|h| {
+                if self.hits(h, self.abs.dead) {
+                    0.0
+                } else {
+                    1.0
+                }
+            })
+            .collect()
     }
 
     /// Number of ways to deal three hands at the root.
@@ -200,7 +232,11 @@ impl<'a> Walker3<'a> {
     }
 
     fn dense(&self, reach: &[f32]) -> Dense {
-        let mut d = Dense { m: vec![0.0; 52 * 52], t: 0.0, s: [0.0; 52] };
+        let mut d = Dense {
+            m: vec![0.0; 52 * 52],
+            t: 0.0,
+            s: [0.0; 52],
+        };
         for h in 0..NUM_COMBOS {
             let w = reach[h] as f64;
             if w != 0.0 {
@@ -283,7 +319,11 @@ impl<'a> Walker3<'a> {
         (0..NUM_COMBOS)
             .map(|h| {
                 let (a, b) = (self.c1[h] as usize, self.c2[h] as usize);
-                mass(&Seen::new(&dq, &sq, a, b, None, |_| true), &Seen::new(&dr, &sr, a, b, None, |_| true), k)
+                mass(
+                    &Seen::new(&dq, &sq, a, b, None, |_| true),
+                    &Seen::new(&dr, &sr, a, b, None, |_| true),
+                    k,
+                )
             })
             .collect()
     }
@@ -292,10 +332,16 @@ impl<'a> Walker3<'a> {
         let nb = self.abs.num_boards();
         let fulls: Vec<[Card; 5]> = (0..nb).map(|b| self.abs.full_board(b, runout)).collect();
         let all = fulls.iter().flatten().fold(0u64, |m, &c| m | 1u64 << c);
-        let mut r = River { key: Vec::new(), order: Vec::new(), by_pair: Vec::new() };
+        let mut r = River {
+            key: Vec::new(),
+            order: Vec::new(),
+            by_pair: Vec::new(),
+        };
         for full in &fulls {
             let key = strengths(full, all);
-            let mut order: Vec<u16> = (0..NUM_COMBOS as u16).filter(|&h| key[h as usize] != 0).collect();
+            let mut order: Vec<u16> = (0..NUM_COMBOS as u16)
+                .filter(|&h| key[h as usize] != 0)
+                .collect();
             order.sort_unstable_by_key(|&h| key[h as usize]);
             let mut by_pair = vec![0u32; 52 * 52];
             for a in 0..52u8 {
@@ -314,10 +360,20 @@ impl<'a> Walker3<'a> {
 
     /// What every hand of seat `p` earns at the end of a line, summed over
     /// the other two seats' ranges.
-    fn terminal(&self, node_idx: u32, p: usize, reach: &[Vec<f32>; NP], dense: &[Option<Dense>; NP], river: Option<&River>) -> Vec<f32> {
+    fn terminal(
+        &self,
+        node_idx: u32,
+        p: usize,
+        reach: &[Vec<f32>; NP],
+        dense: &[Option<Dense>; NP],
+        river: Option<&River>,
+    ) -> Vec<f32> {
         let node = &self.tree.nodes[node_idx as usize];
         let (q, r) = others(p);
-        let (dq, dr) = (dense[q].as_ref().expect("range by card"), dense[r].as_ref().expect("range by card"));
+        let (dq, dr) = (
+            dense[q].as_ref().expect("range by card"),
+            dense[r].as_ref().expect("range by card"),
+        );
         if dq.t == 0.0 || dr.t == 0.0 {
             return vec![0.0; NUM_COMBOS];
         }
@@ -326,7 +382,11 @@ impl<'a> Walker3<'a> {
         let put = self.tree.put(node_idx, p) as f64;
         let live = |s: usize| node.live >> s & 1 != 0;
         if node.kind == KIND_FOLD || !live(p) {
-            let gain = if live(p) { node.pot_net as f64 - put } else { -put };
+            let gain = if live(p) {
+                node.pot_net as f64 - put
+            } else {
+                -put
+            };
             return base.iter().map(|&m| (gain * m) as f32).collect();
         }
         let river = river.expect("river strengths");
@@ -366,8 +426,14 @@ impl<'a> Walker3<'a> {
                             [Some(Seen::new(ds[o], &all[o], a, c, None, |_| true)), None]
                         } else {
                             [
-                                (low[o].t != 0.0).then(|| Seen::new(ds[o], &low[o], a, c, Some(by_pair), |k| k != 0 && k < s)),
-                                (tie[o].t != 0.0).then(|| Seen::new(ds[o], &tie[o], a, c, Some(by_pair), |k| k == s)),
+                                (low[o].t != 0.0).then(|| {
+                                    Seen::new(ds[o], &low[o], a, c, Some(by_pair), |k| {
+                                        k != 0 && k < s
+                                    })
+                                }),
+                                (tie[o].t != 0.0).then(|| {
+                                    Seen::new(ds[o], &tie[o], a, c, Some(by_pair), |k| k == s)
+                                }),
                             ]
                         }
                     });
@@ -377,7 +443,8 @@ impl<'a> Walker3<'a> {
                         for y in 0..2 {
                             let Some(sy) = &seen[1][y] else { continue };
                             // Tied opponents split the pot with the hand.
-                            let ties = (!folded[0] && x == 1) as usize + (!folded[1] && y == 1) as usize;
+                            let ties =
+                                (!folded[0] && x == 1) as usize + (!folded[1] && y == 1) as usize;
                             let k = match (folded[0], folded[1]) {
                                 (false, false) if x != y => 0.0,
                                 (false, _) => [k_low, k_tie][x],
@@ -426,15 +493,37 @@ impl<'a> Walker3<'a> {
         rng: &mut Rng,
     ) -> Vals3 {
         let want = std::array::from_fn(|p| only.map_or(true, |s| s == p));
-        let cx = Cx { policy, chance, want_best, want, seed: rng.next_u64() };
+        let cx = Cx {
+            policy,
+            chance,
+            want_best,
+            want,
+            seed: rng.next_u64(),
+        };
         let root = self.abs.root_street as usize;
         let runout: Runout = [[0; 2]; 2];
         let river = (root == 2).then(|| self.river(&runout));
-        self.eval(&cx, &mut rec, rng, 0, root, reach, &runout, self.abs.dead, river.as_ref())
+        self.eval(
+            &cx,
+            &mut rec,
+            rng,
+            0,
+            root,
+            reach,
+            &runout,
+            self.abs.dead,
+            river.as_ref(),
+        )
     }
 
     fn zeros(&self, cx: &Cx) -> Vals3 {
-        let avg: [Vec<f32>; NP] = std::array::from_fn(|p| if cx.want[p] { vec![0.0f32; NUM_COMBOS] } else { Vec::new() });
+        let avg: [Vec<f32>; NP] = std::array::from_fn(|p| {
+            if cx.want[p] {
+                vec![0.0f32; NUM_COMBOS]
+            } else {
+                Vec::new()
+            }
+        });
         let best = self.best_like(cx, &avg);
         Vals3 { avg, best }
     }
@@ -470,13 +559,20 @@ impl<'a> Walker3<'a> {
         if !(0..NP).any(alive) {
             return self.zeros(cx);
         }
-        let need = if node.kind == KIND_SHOWDOWN { 2 } else { node.street as usize };
+        let need = if node.kind == KIND_SHOWDOWN {
+            2
+        } else {
+            node.street as usize
+        };
         if node.kind != KIND_FOLD && have < need {
             return self.deal_street(cx, rec, rng, node_idx, have, reach, runout, used);
         }
         if node.kind != KIND_ACTION {
-            let dense: [Option<Dense>; NP] =
-                std::array::from_fn(|o| (0..NP).any(|p| p != o && alive(p)).then(|| self.dense(&reach[o])));
+            let dense: [Option<Dense>; NP] = std::array::from_fn(|o| {
+                (0..NP)
+                    .any(|p| p != o && alive(p))
+                    .then(|| self.dense(&reach[o]))
+            });
             let avg: [Vec<f32>; NP] = std::array::from_fn(|p| {
                 if alive(p) {
                     self.terminal(node_idx, p, reach, &dense, river)
@@ -493,7 +589,15 @@ impl<'a> Walker3<'a> {
         let na = node.num_children as usize;
         let street = node.street as usize;
         let mut sigma = vec![0.0f32; na * NUM_COMBOS];
-        cx.policy.strategies(&At { node_idx, runout, used, range: None }, &mut sigma);
+        cx.policy.strategies(
+            &At {
+                node_idx,
+                runout,
+                used,
+                range: None,
+            },
+            &mut sigma,
+        );
         let mut out = self.zeros(cx);
         if cx.want_best && cx.want[actor] {
             // A reply that starts on a later street plays the mix here.
@@ -514,7 +618,17 @@ impl<'a> Walker3<'a> {
                 continue;
             }
             child_reach[actor] = r;
-            let v = self.eval(cx, rec, rng, self.tree.child(node, a), have, &child_reach, runout, used, river);
+            let v = self.eval(
+                cx,
+                rec,
+                rng,
+                self.tree.child(node, a),
+                have,
+                &child_reach,
+                runout,
+                used,
+                river,
+            );
             for p in 0..NP {
                 if !cx.want[p] {
                     continue;
@@ -557,7 +671,11 @@ impl<'a> Walker3<'a> {
         if recording {
             if let Some(r) = rec.as_deref_mut() {
                 let (q, o) = others(actor);
-                let opp_mass: Vec<f32> = self.pair_mass(&reach[q], &reach[o]).iter().map(|&m| m as f32).collect();
+                let opp_mass: Vec<f32> = self
+                    .pair_mass(&reach[q], &reach[o])
+                    .iter()
+                    .map(|&m| m as f32)
+                    .collect();
                 r.node(&NodeView {
                     node_idx,
                     runout,
@@ -592,7 +710,11 @@ impl<'a> Walker3<'a> {
         let next = have + 1;
         // Cards left once the three hands are out of the deck.
         let left = (52 - used.count_ones()) as f64 - 6.0;
-        let prob = if nb == 1 { 1.0 / left } else { 1.0 / (left * (left - 1.0)) };
+        let prob = if nb == 1 {
+            1.0 / left
+        } else {
+            1.0 / (left * (left - 1.0))
+        };
         let (draws, total) = pick_draws(self.abs, cx.chance, cx.seed, have, runout, used);
         let scale = (prob * total as f64 / draws.len() as f64) as f32;
         let one = |draw: &[Card; 2], rec: &mut Option<&mut dyn Recorder>, rng: &mut Rng| -> Vals3 {
@@ -611,10 +733,22 @@ impl<'a> Walker3<'a> {
                 }
             }
             let river = (next == 2).then(|| self.river(&ro));
-            let solve = next == 2 && self.river_iters > 0 && self.tree.nodes[node_idx as usize].kind == KIND_ACTION;
+            let solve = next == 2
+                && self.river_iters > 0
+                && self.tree.nodes[node_idx as usize].kind == KIND_ACTION;
             let mut v = match (solve, river.as_ref()) {
                 (true, Some(rv)) => self.solve_river(cx, node_idx, &r, &ro, used | mask, rv),
-                _ => self.eval(cx, rec, rng, node_idx, next, &r, &ro, used | mask, river.as_ref()),
+                _ => self.eval(
+                    cx,
+                    rec,
+                    rng,
+                    node_idx,
+                    next,
+                    &r,
+                    &ro,
+                    used | mask,
+                    river.as_ref(),
+                ),
             };
             for h in 0..NUM_COMBOS {
                 if self.hits(h, mask) {
@@ -681,12 +815,22 @@ impl<'a> Walker3<'a> {
     /// Solve the river betting that starts at `node_idx` for the ranges
     /// that arrive there, and return what every hand earns in the solution
     /// (and, when asked, with a perfect reply to it).
-    fn solve_river(&self, cx: &Cx, node_idx: u32, reach: &[Vec<f32>; NP], runout: &Runout, used: u64, river: &River) -> Vals3 {
+    fn solve_river(
+        &self,
+        cx: &Cx,
+        node_idx: u32,
+        reach: &[Vec<f32>; NP],
+        runout: &Runout,
+        used: u64,
+        river: &River,
+    ) -> Vals3 {
         let mut tabs = std::collections::HashMap::new();
         // How often a hand takes each line of the river betting itself,
         // whether or not it is in the range that arrives: so hands outside
         // the range get a worked-out strategy too, and a fair value.
-        let valid: Vec<f32> = (0..NUM_COMBOS).map(|h| if self.hits(h, used) { 0.0 } else { 1.0 }).collect();
+        let valid: Vec<f32> = (0..NUM_COMBOS)
+            .map(|h| if self.hits(h, used) { 0.0 } else { 1.0 })
+            .collect();
         let sub = [valid.clone(), valid.clone(), valid];
         for t in 1..=self.river_iters {
             self.river_round(&mut tabs, t, node_idx, reach, &sub, river, [false; NP]);
@@ -707,9 +851,28 @@ impl<'a> Walker3<'a> {
                 (k, row)
             })
             .collect();
-        let play = RiverPlay { tree: self.tree, rows };
-        let local = Cx { policy: &play, chance: Chance::All, want_best: cx.want_best, want: cx.want, seed: 0 };
-        self.eval(&local, &mut None, &mut Rng::new(0), node_idx, 2, reach, runout, used, Some(river))
+        let play = RiverPlay {
+            tree: self.tree,
+            rows,
+        };
+        let local = Cx {
+            policy: &play,
+            chance: Chance::All,
+            want_best: cx.want_best,
+            want: cx.want,
+            seed: 0,
+        };
+        self.eval(
+            &local,
+            &mut None,
+            &mut Rng::new(0),
+            node_idx,
+            2,
+            reach,
+            runout,
+            used,
+            Some(river),
+        )
     }
 
     /// One round of a river solve (regrets and average discounted as in
@@ -736,14 +899,25 @@ impl<'a> Walker3<'a> {
             let (q, r) = others(p);
             !empty[q] && !empty[r]
         };
-        let zeros = |on: [bool; NP]| -> [Vec<f32>; NP] { std::array::from_fn(|p| if on[p] { vec![0.0f32; NUM_COMBOS] } else { Vec::new() }) };
+        let zeros = |on: [bool; NP]| -> [Vec<f32>; NP] {
+            std::array::from_fn(|p| {
+                if on[p] {
+                    vec![0.0f32; NUM_COMBOS]
+                } else {
+                    Vec::new()
+                }
+            })
+        };
         if !(0..NP).any(alive) {
             return zeros(acted);
         }
         if node.kind != KIND_ACTION {
             let wanted = |p: usize| acted[p] && alive(p);
-            let dense: [Option<Dense>; NP] =
-                std::array::from_fn(|o| (0..NP).any(|p| p != o && wanted(p)).then(|| self.dense(&reach[o])));
+            let dense: [Option<Dense>; NP] = std::array::from_fn(|o| {
+                (0..NP)
+                    .any(|p| p != o && wanted(p))
+                    .then(|| self.dense(&reach[o]))
+            });
             return std::array::from_fn(|p| {
                 if wanted(p) {
                     self.terminal(node_idx, p, reach, &dense, Some(river))
@@ -756,12 +930,15 @@ impl<'a> Walker3<'a> {
         }
         let actor = node.player as usize;
         let na = node.num_children as usize;
-        let mut tab = tabs
-            .remove(&node_idx)
-            .unwrap_or_else(|| RiverNode { regret: vec![0.0; na * NUM_COMBOS], sum: vec![0.0; na * NUM_COMBOS] });
+        let mut tab = tabs.remove(&node_idx).unwrap_or_else(|| RiverNode {
+            regret: vec![0.0; na * NUM_COMBOS],
+            sum: vec![0.0; na * NUM_COMBOS],
+        });
         let mut sigma = vec![1.0 / na as f32; na * NUM_COMBOS];
         for h in 0..NUM_COMBOS {
-            let total: f32 = (0..na).map(|a| tab.regret[a * NUM_COMBOS + h].max(0.0)).sum();
+            let total: f32 = (0..na)
+                .map(|a| tab.regret[a * NUM_COMBOS + h].max(0.0))
+                .sum();
             if total > 0.0 {
                 for a in 0..na {
                     sigma[a * NUM_COMBOS + h] = tab.regret[a * NUM_COMBOS + h].max(0.0) / total;
@@ -778,7 +955,15 @@ impl<'a> Walker3<'a> {
             let sa = &sigma[a * NUM_COMBOS..(a + 1) * NUM_COMBOS];
             child_reach[actor] = (0..NUM_COMBOS).map(|h| reach[actor][h] * sa[h]).collect();
             child_sub[actor] = (0..NUM_COMBOS).map(|h| sub[actor][h] * sa[h]).collect();
-            let mut v = self.river_round(tabs, t, self.tree.child(node, a), &child_reach, &child_sub, river, below);
+            let mut v = self.river_round(
+                tabs,
+                t,
+                self.tree.child(node, a),
+                &child_reach,
+                &child_sub,
+                river,
+                below,
+            );
             for p in 0..NP {
                 if p == actor {
                     for h in 0..NUM_COMBOS {
@@ -812,5 +997,7 @@ impl<'a> Walker3<'a> {
 
 /// The likelihood of the same two cards being in both ranges.
 fn same(reach_q: &[f32], reach_r: &[f32]) -> f64 {
-    (0..NUM_COMBOS).map(|h| reach_q[h] as f64 * reach_r[h] as f64).sum()
+    (0..NUM_COMBOS)
+        .map(|h| reach_q[h] as f64 * reach_r[h] as f64)
+        .sum()
 }

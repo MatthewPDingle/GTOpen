@@ -36,7 +36,9 @@ impl Table {
         let mut v = std::mem::ManuallyDrop::new(vec![0u32; len]);
         // SAFETY: AtomicU32 has the same size, alignment and bit validity as
         // u32, and the vector's allocation is handed over unchanged.
-        Table(unsafe { Vec::from_raw_parts(v.as_mut_ptr() as *mut AtomicU32, v.len(), v.capacity()) })
+        Table(unsafe {
+            Vec::from_raw_parts(v.as_mut_ptr() as *mut AtomicU32, v.len(), v.capacity())
+        })
     }
     #[inline]
     pub fn get(&self, i: usize) -> f32 {
@@ -68,7 +70,9 @@ impl SumTable {
     pub fn zeroed(len: usize) -> SumTable {
         let mut v = std::mem::ManuallyDrop::new(vec![0u64; len]);
         // SAFETY: as for `Table`, with AtomicU64 and u64.
-        SumTable(unsafe { Vec::from_raw_parts(v.as_mut_ptr() as *mut AtomicU64, v.len(), v.capacity()) })
+        SumTable(unsafe {
+            Vec::from_raw_parts(v.as_mut_ptr() as *mut AtomicU64, v.len(), v.capacity())
+        })
     }
     #[inline]
     pub fn get(&self, i: usize) -> f64 {
@@ -166,8 +170,11 @@ pub fn table_bytes(tree: &BpTree, abs: &Abstraction) -> u64 {
 
 impl BpSolver {
     pub fn new(cfg: &BpConfig, max_bytes: u64) -> Result<BpSolver, String> {
-        let boards: Vec<Vec<Card>> =
-            cfg.boards.iter().map(|b| crate::cards::parse_cards(b)).collect::<Result<_, _>>()?;
+        let boards: Vec<Vec<Card>> = cfg
+            .boards
+            .iter()
+            .map(|b| crate::cards::parse_cards(b))
+            .collect::<Result<_, _>>()?;
         let abs = Abstraction::new(&boards, &cfg.groups)?;
         let need = 2 * cfg.tree.players + boards.len() * (2 - abs.root_street as usize);
         if 52 - abs.dead.count_ones() as usize - need < 1 {
@@ -192,8 +199,19 @@ impl BpSolver {
             }
         }
         let regret = sizes.iter().map(|&s| Table::zeroed(s as usize)).collect();
-        let strat = sizes.iter().map(|&s| SumTable::zeroed(s as usize)).collect();
-        Ok(BpSolver { tree, abs, boards, regret, strat, rounds: 0, deals: 0 })
+        let strat = sizes
+            .iter()
+            .map(|&s| SumTable::zeroed(s as usize))
+            .collect();
+        Ok(BpSolver {
+            tree,
+            abs,
+            boards,
+            regret,
+            strat,
+            rounds: 0,
+            deals: 0,
+        })
     }
 
     pub fn players(&self) -> usize {
@@ -295,7 +313,8 @@ impl BpSolver {
                 let share = deals / threads as u64 + u64::from((t as u64) < deals % threads as u64);
                 let round = this.rounds as u64;
                 sc.spawn(move || {
-                    let mut rng = Rng::new(seed ^ round.wrapping_mul(0x9E37_79B9) ^ (t as u64) << 40);
+                    let mut rng =
+                        Rng::new(seed ^ round.wrapping_mul(0x9E37_79B9) ^ (t as u64) << 40);
                     for _ in 0..share {
                         let deal = this.abs.deal(n, &mut rng);
                         for trav in 0..n {
@@ -312,7 +331,12 @@ impl BpSolver {
     #[inline]
     pub fn average(&self, node: &BpNode, bucket: u32, out: &mut [f32; MAX_ACTIONS]) {
         let p = node.player as usize;
-        normalise(&self.strat[p], self.slot_base(node, bucket), node.num_children as usize, out);
+        normalise(
+            &self.strat[p],
+            self.slot_base(node, bucket),
+            node.num_children as usize,
+            out,
+        );
     }
 
     /// Follow a line of action indices from the root.
@@ -343,7 +367,11 @@ pub struct Challenger {
 impl Challenger {
     #[inline]
     fn base(&self, node_idx: u32, node: &BpNode, deal: &Deal) -> usize {
-        let b = self.abs.bucket(node.street as usize, deal.hand[self.seat] as usize, &deal.runout);
+        let b = self.abs.bucket(
+            node.street as usize,
+            deal.hand[self.seat] as usize,
+            &deal.runout,
+        );
         self.offsets[node_idx as usize] as usize + b as usize * node.num_children as usize
     }
 }
@@ -352,7 +380,13 @@ impl BpSolver {
     /// Play one dealt hand to the end with every seat drawing from its
     /// average strategy, and add each seat's result to `out`. A challenger
     /// plays its best action so far instead.
-    pub fn playout(&self, deal: &Deal, rng: &mut Rng, challenger: Option<&Challenger>, out: &mut [f64]) {
+    pub fn playout(
+        &self,
+        deal: &Deal,
+        rng: &mut Rng,
+        challenger: Option<&Challenger>,
+        out: &mut [f64],
+    ) {
         let mut idx = 0u32;
         loop {
             let node = &self.tree.nodes[idx as usize];
@@ -389,13 +423,20 @@ impl BpSolver {
     }
 
     /// Each seat's average result over `deals` playouts, with its standard error.
-    pub fn sampled_values(&self, deals: u64, threads: usize, seed: u64, challenger: Option<&Challenger>) -> Vec<(f64, f64)> {
+    pub fn sampled_values(
+        &self,
+        deals: u64,
+        threads: usize,
+        seed: u64,
+        challenger: Option<&Challenger>,
+    ) -> Vec<(f64, f64)> {
         let n = self.players();
         let threads = threads.max(1);
         let parts: Vec<(Vec<f64>, Vec<f64>, u64)> = std::thread::scope(|sc| {
             let hs: Vec<_> = (0..threads)
                 .map(|t| {
-                    let share = deals / threads as u64 + u64::from((t as u64) < deals % threads as u64);
+                    let share =
+                        deals / threads as u64 + u64::from((t as u64) < deals % threads as u64);
                     sc.spawn(move || {
                         let mut rng = Rng::new(seed ^ 0xABCD_EF01 ^ (t as u64) << 40);
                         let mut sum = vec![0.0f64; n];
@@ -451,9 +492,17 @@ impl BpSolver {
             }
         }
         if size * 4 > max_bytes {
-            return Err(format!("the challenger needs {:.1} GB, over the limit", size as f64 * 4.0 / 1e9));
+            return Err(format!(
+                "the challenger needs {:.1} GB, over the limit",
+                size as f64 * 4.0 / 1e9
+            ));
         }
-        let c = Challenger { seat, abs, offsets, regret: Table::zeroed(size as usize) };
+        let c = Challenger {
+            seat,
+            abs,
+            offsets,
+            regret: Table::zeroed(size as usize),
+        };
         let n = self.players();
         let threads = threads.max(1);
         let cref = &c;

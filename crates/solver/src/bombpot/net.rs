@@ -67,7 +67,10 @@ impl PublicFeats {
             return Err(format!("the net describes at most {NET_SEATS} seats"));
         }
         let n = tree.nodes.len();
-        let mut f = PublicFeats { rows: vec![0.0; n * PUB], slots: vec![[0; MAX_ACTIONS]; n] };
+        let mut f = PublicFeats {
+            rows: vec![0.0; n * PUB],
+            slots: vec![[0; MAX_ACTIONS]; n],
+        };
         let st = PubState {
             street: tree.root_street,
             street_bet: [0.0; MAX_PLAYERS],
@@ -85,7 +88,13 @@ impl PublicFeats {
         &self.rows[node_idx as usize * PUB..(node_idx as usize + 1) * PUB]
     }
 
-    fn visit(&mut self, tree: &BpTree, boards: usize, idx: u32, st: PubState) -> Result<(), String> {
+    fn visit(
+        &mut self,
+        tree: &BpTree,
+        boards: usize,
+        idx: u32,
+        st: PubState,
+    ) -> Result<(), String> {
         let node = &tree.nodes[idx as usize];
         if node.kind != KIND_ACTION {
             return Ok(());
@@ -97,7 +106,10 @@ impl PublicFeats {
         let street = node.street as usize;
         let pot = node.pot;
         let live = |p: usize| node.live >> p & 1 != 0;
-        let hi = (0..n).filter(|&p| live(p)).map(|p| st.street_bet[p]).fold(0.0f32, f32::max);
+        let hi = (0..n)
+            .filter(|&p| live(p))
+            .map(|p| st.street_bet[p])
+            .fold(0.0f32, f32::max);
         let facing = hi - st.street_bet[hero];
         let behind = stack - (tree.put(idx, hero) - ante);
         let acts = tree.node_actions(node);
@@ -147,7 +159,11 @@ impl PublicFeats {
         for s in 0..3 {
             row[15 + s * 3] = st.raises[s] as f32 / 4.0;
             row[16 + s * 3] = if st.aggr[s] == hero as i8 { 1.0 } else { 0.0 };
-            row[17 + s * 3] = if st.aggr[s] >= 0 && st.aggr[s] != hero as i8 { 1.0 } else { 0.0 };
+            row[17 + s * 3] = if st.aggr[s] >= 0 && st.aggr[s] != hero as i8 {
+                1.0
+            } else {
+                0.0
+            };
         }
         for k in 1..n {
             let p = (hero + k) % n;
@@ -260,14 +276,30 @@ unsafe fn gemv_avx2(w: &[f32], x: &[f32], b: &[f32], out: &mut [f32]) {
     for (j, o) in out.iter_mut().enumerate() {
         let row = w.as_ptr().add(j * n);
         let xp = x.as_ptr();
-        let (mut a0, mut a1, mut a2, mut a3) =
-            (_mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps());
+        let (mut a0, mut a1, mut a2, mut a3) = (
+            _mm256_setzero_ps(),
+            _mm256_setzero_ps(),
+            _mm256_setzero_ps(),
+            _mm256_setzero_ps(),
+        );
         for c in 0..chunks {
             let i = c * 32;
             a0 = _mm256_fmadd_ps(_mm256_loadu_ps(row.add(i)), _mm256_loadu_ps(xp.add(i)), a0);
-            a1 = _mm256_fmadd_ps(_mm256_loadu_ps(row.add(i + 8)), _mm256_loadu_ps(xp.add(i + 8)), a1);
-            a2 = _mm256_fmadd_ps(_mm256_loadu_ps(row.add(i + 16)), _mm256_loadu_ps(xp.add(i + 16)), a2);
-            a3 = _mm256_fmadd_ps(_mm256_loadu_ps(row.add(i + 24)), _mm256_loadu_ps(xp.add(i + 24)), a3);
+            a1 = _mm256_fmadd_ps(
+                _mm256_loadu_ps(row.add(i + 8)),
+                _mm256_loadu_ps(xp.add(i + 8)),
+                a1,
+            );
+            a2 = _mm256_fmadd_ps(
+                _mm256_loadu_ps(row.add(i + 16)),
+                _mm256_loadu_ps(xp.add(i + 16)),
+                a2,
+            );
+            a3 = _mm256_fmadd_ps(
+                _mm256_loadu_ps(row.add(i + 24)),
+                _mm256_loadu_ps(xp.add(i + 24)),
+                a3,
+            );
         }
         let s = _mm256_add_ps(_mm256_add_ps(a0, a1), _mm256_add_ps(a2, a3));
         let mut buf = [0.0f32; 8];
@@ -320,11 +352,17 @@ impl Mlp {
         if bytes.len() < 36 || &bytes[..4] != NET_MAGIC {
             return Err("not a bomb pot net file".into());
         }
-        let u = |i: usize| u32::from_le_bytes(bytes[4 + i * 4..8 + i * 4].try_into().unwrap()) as usize;
-        let (version, h, layers, dense, emb_rows, menu, residual, kind) = (u(0), u(1), u(2), u(3), u(4), u(5), u(6), u(7));
+        let u =
+            |i: usize| u32::from_le_bytes(bytes[4 + i * 4..8 + i * 4].try_into().unwrap()) as usize;
+        let (version, h, layers, dense, emb_rows, menu, residual, kind) =
+            (u(0), u(1), u(2), u(3), u(4), u(5), u(6), u(7));
         // Nets from before the range inputs have fewer inputs: the missing
         // ones are last and get no weight.
-        if version != 1 || (dense != DENSE && dense != DENSE - (HAND - HAND_STATIC)) || emb_rows != EMB_ROWS || menu != MENU {
+        if version != 1
+            || (dense != DENSE && dense != DENSE - (HAND - HAND_STATIC))
+            || emb_rows != EMB_ROWS
+            || menu != MENU
+        {
             return Err(format!(
                 "net file is for other inputs (version {version}, {dense} inputs, {emb_rows} card slots, {menu} actions)"
             ));
@@ -335,7 +373,10 @@ impl Mlp {
         }
         let mut at = 36;
         let mut take = |n: usize| -> Vec<f32> {
-            let v = bytes[at..at + n * 4].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+            let v = bytes[at..at + n * 4]
+                .chunks_exact(4)
+                .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+                .collect();
             at += n * 4;
             v
         };
@@ -357,7 +398,19 @@ impl Mlp {
             }
         }
         let fast = fast_math();
-        Ok(Mlp { h, kind: kind as u32, residual: residual != 0, emb, wd, b0, w, b, wo, bo, fast })
+        Ok(Mlp {
+            h,
+            kind: kind as u32,
+            residual: residual != 0,
+            emb,
+            wd,
+            b0,
+            w,
+            b,
+            wo,
+            bo,
+            fast,
+        })
     }
 
     #[inline]
@@ -388,7 +441,15 @@ impl Mlp {
     }
 
     /// Finish one hand: `x` starts as the node base and is used as scratch.
-    pub fn forward(&self, x: &mut Vec<f32>, tmp: &mut Vec<f32>, c1: u8, c2: u8, hand: &[f32; HAND], out: &mut [f32; MENU]) {
+    pub fn forward(
+        &self,
+        x: &mut Vec<f32>,
+        tmp: &mut Vec<f32>,
+        c1: u8,
+        c2: u8,
+        hand: &[f32; HAND],
+        out: &mut [f32; MENU],
+    ) {
         let h = self.h;
         for c in [c1 as usize, c2 as usize] {
             let row = &self.emb[c * h..(c + 1) * h];
@@ -443,7 +504,13 @@ impl Tower {
         EMB_ROWS * h + h * n_in + h + layers * (h * h + h) + n_out * h + n_out
     }
 
-    fn read(take: &mut dyn FnMut(usize) -> Vec<f32>, h: usize, layers: usize, n_in: usize, n_out: usize) -> Tower {
+    fn read(
+        take: &mut dyn FnMut(usize) -> Vec<f32>,
+        h: usize,
+        layers: usize,
+        n_in: usize,
+        n_out: usize,
+    ) -> Tower {
         let emb = take(EMB_ROWS * h);
         let rows = take(h * n_in);
         let b0 = take(h);
@@ -461,10 +528,28 @@ impl Tower {
                 wd[d * h + j] = rows[j * n_in + d];
             }
         }
-        Tower { h, n_out, emb, wd, b0, w, b, wo, bo }
+        Tower {
+            h,
+            n_out,
+            emb,
+            wd,
+            b0,
+            w,
+            b,
+            wo,
+            bo,
+        }
     }
 
-    fn run(&self, fast: bool, rows: &[usize], dense: &[f32], x: &mut Vec<f32>, tmp: &mut Vec<f32>, out: &mut [f32]) {
+    fn run(
+        &self,
+        fast: bool,
+        rows: &[usize],
+        dense: &[f32],
+        x: &mut Vec<f32>,
+        tmp: &mut Vec<f32>,
+        out: &mut [f32],
+    ) {
         let h = self.h;
         x.clear();
         x.extend_from_slice(&self.b0);
@@ -514,16 +599,22 @@ impl TwoNet {
         if bytes.len() < 40 {
             return Err("net file has the wrong length".into());
         }
-        let u = |i: usize| u32::from_le_bytes(bytes[4 + i * 4..8 + i * 4].try_into().unwrap()) as usize;
+        let u =
+            |i: usize| u32::from_le_bytes(bytes[4 + i * 4..8 + i * 4].try_into().unwrap()) as usize;
         // Version 1 has one size for both sides; version 2 gives the
         // situation side its own.
         let version = u(0);
         let (h, layers, sh, sl, d, at) = match version {
             1 => (u(1), u(2), u(1), u(2), u(3), 4),
             2 if bytes.len() >= 48 => (u(1), u(2), u(3), u(4), u(5), 6),
-            _ => return Err(format!("net file version {version} is not one this tool reads")),
+            _ => {
+                return Err(format!(
+                    "net file version {version} is not one this tool reads"
+                ))
+            }
         };
-        let (n_pub, n_hand, emb_rows, menu, kind) = (u(at), u(at + 1), u(at + 2), u(at + 3), u(at + 4));
+        let (n_pub, n_hand, emb_rows, menu, kind) =
+            (u(at), u(at + 1), u(at + 2), u(at + 3), u(at + 4));
         if n_pub != PUB || n_hand != HAND || emb_rows != EMB_ROWS || menu != MENU {
             return Err(format!("net file is for other inputs ({n_pub}+{n_hand} inputs, {emb_rows} card slots, {menu} actions)"));
         }
@@ -534,31 +625,57 @@ impl TwoNet {
         }
         let mut at = start;
         let mut take = |n: usize| -> Vec<f32> {
-            let v = bytes[at..at + n * 4].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+            let v = bytes[at..at + n * 4]
+                .chunks_exact(4)
+                .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+                .collect();
             at += n * 4;
             v
         };
         let hand = Tower::read(&mut take, h, layers, HAND, d);
         let spot = Tower::read(&mut take, sh, sl, PUB, MENU * (d + 1));
-        Ok(TwoNet { kind: kind as u32, d, hand, spot, fast: fast_math() })
+        Ok(TwoNet {
+            kind: kind as u32,
+            d,
+            hand,
+            spot,
+            fast: fast_math(),
+        })
     }
 
     /// The hand side for one hand: `d` numbers into `out`.
-    pub fn hand_side(&self, c1: u8, c2: u8, board_rows: &[usize], hand: &[f32; HAND], x: &mut Vec<f32>, tmp: &mut Vec<f32>, out: &mut [f32]) {
+    pub fn hand_side(
+        &self,
+        c1: u8,
+        c2: u8,
+        board_rows: &[usize],
+        hand: &[f32; HAND],
+        x: &mut Vec<f32>,
+        tmp: &mut Vec<f32>,
+        out: &mut [f32],
+    ) {
         let mut rows = [0usize; 12];
         rows[0] = c1 as usize;
         rows[1] = c2 as usize;
         rows[2..2 + board_rows.len()].copy_from_slice(board_rows);
-        self.hand.run(self.fast, &rows[..2 + board_rows.len()], hand, x, tmp, out);
+        self.hand
+            .run(self.fast, &rows[..2 + board_rows.len()], hand, x, tmp, out);
     }
 
     /// The situation side at one decision: `MENU * d` weights (one row per
     /// menu slot) and `MENU` offsets.
-    pub fn spot_side(&self, pub_row: &[f32], board_rows: &[usize], weights: &mut Vec<f32>, offsets: &mut [f32; MENU]) {
+    pub fn spot_side(
+        &self,
+        pub_row: &[f32],
+        board_rows: &[usize],
+        weights: &mut Vec<f32>,
+        offsets: &mut [f32; MENU],
+    ) {
         let d = self.d;
         let (mut x, mut tmp) = (Vec::new(), Vec::new());
         let mut raw = vec![0.0f32; MENU * (d + 1)];
-        self.spot.run(self.fast, board_rows, pub_row, &mut x, &mut tmp, &mut raw);
+        self.spot
+            .run(self.fast, board_rows, pub_row, &mut x, &mut tmp, &mut raw);
         let scale = 1.0 / (d as f32).sqrt();
         weights.clear();
         for a in 0..MENU {
@@ -568,7 +685,13 @@ impl TwoNet {
     }
 
     #[inline]
-    pub fn combine(&self, weights: &[f32], offsets: &[f32; MENU], hand_side: &[f32], out: &mut [f32; MENU]) {
+    pub fn combine(
+        &self,
+        weights: &[f32],
+        offsets: &[f32; MENU],
+        hand_side: &[f32],
+        out: &mut [f32; MENU],
+    ) {
         gemv(self.fast, weights, hand_side, offsets, out);
     }
 }
@@ -601,7 +724,14 @@ impl Net {
     }
 
     /// The outputs for one hand at one decision.
-    pub fn example(&self, pub_row: &[f32], board_rows: &[usize], c1: u8, c2: u8, hand: &[f32; HAND]) -> [f32; MENU] {
+    pub fn example(
+        &self,
+        pub_row: &[f32],
+        board_rows: &[usize],
+        c1: u8,
+        c2: u8,
+        hand: &[f32; HAND],
+    ) -> [f32; MENU] {
         let mut raw = [0.0f32; MENU];
         match self {
             Net::One(n) => {
@@ -610,7 +740,15 @@ impl Net {
             }
             Net::Two(n) => {
                 let mut side = vec![0.0f32; n.d];
-                n.hand_side(c1, c2, board_rows, hand, &mut Vec::new(), &mut Vec::new(), &mut side);
+                n.hand_side(
+                    c1,
+                    c2,
+                    board_rows,
+                    hand,
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                    &mut side,
+                );
                 let mut weights = Vec::new();
                 let mut offsets = [0.0f32; MENU];
                 n.spot_side(pub_row, board_rows, &mut weights, &mut offsets);
@@ -625,14 +763,24 @@ impl Net {
 /// A walk meets the same board on every betting line, so the table is kept
 /// for as long as the policy lives.
 #[derive(Default)]
-pub struct HandSides(std::sync::RwLock<std::collections::HashMap<(u8, [u8; 4]), std::sync::Arc<Vec<f32>>>>);
+pub struct HandSides(
+    std::sync::RwLock<std::collections::HashMap<(u8, [u8; 4]), std::sync::Arc<Vec<f32>>>>,
+);
 
 /// Tables kept at most (a full deck of turn and river cards on one flop
 /// is 2,402).
 const HAND_SIDES_KEPT: usize = 2600;
 
 impl HandSides {
-    fn get(&self, net: &TwoNet, abs: &Abstraction, street: usize, runout: &Runout, used: u64, rows: &[usize]) -> std::sync::Arc<Vec<f32>> {
+    fn get(
+        &self,
+        net: &TwoNet,
+        abs: &Abstraction,
+        street: usize,
+        runout: &Runout,
+        used: u64,
+        rows: &[usize],
+    ) -> std::sync::Arc<Vec<f32>> {
         let mut cards = [255u8; 4];
         for b in 0..abs.num_boards() {
             for st in 1..=street {
@@ -653,7 +801,15 @@ impl HandSides {
                 continue;
             }
             hand_feats(abs, street, h, runout, None, &mut hf);
-            net.hand_side(c1, c2, rows, &hf, &mut x, &mut tmp, &mut table[h * d..(h + 1) * d]);
+            net.hand_side(
+                c1,
+                c2,
+                rows,
+                &hf,
+                &mut x,
+                &mut tmp,
+                &mut table[h * d..(h + 1) * d],
+            );
         }
         let table = std::sync::Arc::new(table);
         let mut map = self.0.write().unwrap();
@@ -686,7 +842,16 @@ const RIVER_SPOTS_KEPT: usize = 20_000;
 const EARLY_SPOTS_KEPT: usize = 60_000;
 
 impl SpotSides {
-    fn get(&self, net: &TwoNet, abs: &Abstraction, node_idx: u32, street: usize, runout: &Runout, pub_row: &[f32], rows: &[usize]) -> Spot {
+    fn get(
+        &self,
+        net: &TwoNet,
+        abs: &Abstraction,
+        node_idx: u32,
+        street: usize,
+        runout: &Runout,
+        pub_row: &[f32],
+        rows: &[usize],
+    ) -> Spot {
         let mut cards = [255u8; 4];
         for b in 0..abs.num_boards() {
             for st in 1..=street {
@@ -694,7 +859,11 @@ impl SpotSides {
             }
         }
         let key = (node_idx, cards);
-        let (map, kept) = if street == 2 { (&self.river, RIVER_SPOTS_KEPT) } else { (&self.early, EARLY_SPOTS_KEPT) };
+        let (map, kept) = if street == 2 {
+            (&self.river, RIVER_SPOTS_KEPT)
+        } else {
+            (&self.early, EARLY_SPOTS_KEPT)
+        };
         if let Some(v) = map.read().unwrap().get(&key) {
             return v.clone();
         }
@@ -714,7 +883,13 @@ impl SpotSides {
 /// Turn the net's outputs at one decision into probabilities over the
 /// node's own actions.
 #[inline]
-pub fn outputs_to_probs(kind: u32, raw: &[f32; MENU], slots: &[u8; MAX_ACTIONS], na: usize, out: &mut [f32; MAX_ACTIONS]) {
+pub fn outputs_to_probs(
+    kind: u32,
+    raw: &[f32; MENU],
+    slots: &[u8; MAX_ACTIONS],
+    na: usize,
+    out: &mut [f32; MAX_ACTIONS],
+) {
     if kind == KIND_POLICY {
         let mut top = f32::NEG_INFINITY;
         for a in 0..na {
@@ -780,8 +955,22 @@ pub struct NetPolicy<'a> {
 }
 
 impl<'a> NetPolicy<'a> {
-    pub fn new(tree: &'a BpTree, abs: &'a Abstraction, pubf: &'a PublicFeats, net: &'a Net, range_on: bool) -> NetPolicy<'a> {
-        NetPolicy { tree, abs, pubf, net, range_on, sides: HandSides::default(), spots: None }
+    pub fn new(
+        tree: &'a BpTree,
+        abs: &'a Abstraction,
+        pubf: &'a PublicFeats,
+        net: &'a Net,
+        range_on: bool,
+    ) -> NetPolicy<'a> {
+        NetPolicy {
+            tree,
+            abs,
+            pubf,
+            net,
+            range_on,
+            sides: HandSides::default(),
+            spots: None,
+        }
     }
 
     /// Keep the situation side of every decision met (two-sided nets): for
@@ -792,7 +981,14 @@ impl<'a> NetPolicy<'a> {
         self
     }
 
-    fn spot(&self, n: &TwoNet, node_idx: u32, street: usize, runout: &Runout, rows: &[usize]) -> Spot {
+    fn spot(
+        &self,
+        n: &TwoNet,
+        node_idx: u32,
+        street: usize,
+        runout: &Runout,
+        rows: &[usize],
+    ) -> Spot {
         let pub_row = self.pubf.row(node_idx);
         match &self.spots {
             Some(kept) => kept.get(n, self.abs, node_idx, street, runout, pub_row, rows),
@@ -825,11 +1021,20 @@ impl Policy for NetPolicy<'_> {
             Net::Two(n) => {
                 let sides = self.sides.get(n, self.abs, street, runout, used, &rows);
                 let spot = self.spot(n, node_idx, street, runout, &rows);
-                n.combine(&spot.0, &spot.1, &sides[hand * n.d..(hand + 1) * n.d], &mut raw);
+                n.combine(
+                    &spot.0,
+                    &spot.1,
+                    &sides[hand * n.d..(hand + 1) * n.d],
+                    &mut raw,
+                );
                 outputs_to_probs(n.kind, &raw, slots, na, out);
             }
             Net::One(net) => {
-                let range = if self.range_on { Some(at.range.expect("range inputs")) } else { None };
+                let range = if self.range_on {
+                    Some(at.range.expect("range inputs"))
+                } else {
+                    None
+                };
                 let mut x = net.node_base(self.pubf.row(node_idx), &rows);
                 let mut hf = [0.0f32; HAND];
                 hand_feats(self.abs, street, hand, runout, range, &mut hf);
@@ -841,7 +1046,11 @@ impl Policy for NetPolicy<'_> {
 
     fn strategies(&self, at: &At, out: &mut [f32]) {
         let (node_idx, runout, used) = (at.node_idx, at.runout, at.used);
-        let range = if self.range_on { Some(at.range.expect("range inputs")) } else { None };
+        let range = if self.range_on {
+            Some(at.range.expect("range inputs"))
+        } else {
+            None
+        };
         let node = &self.tree.nodes[node_idx as usize];
         let na = node.num_children as usize;
         let street = node.street as usize;
@@ -870,7 +1079,10 @@ impl Policy for NetPolicy<'_> {
                 return;
             }
         };
-        let base = net.node_base(self.pubf.row(node_idx), &board_rows(self.abs, street, runout));
+        let base = net.node_base(
+            self.pubf.row(node_idx),
+            &board_rows(self.abs, street, runout),
+        );
         let mut x = Vec::with_capacity(base.len());
         let mut tmp = Vec::new();
         let mut hf = [0.0f32; HAND];

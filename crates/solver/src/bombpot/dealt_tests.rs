@@ -47,7 +47,17 @@ impl Recorder for Keep {
         self.adv = v
             .action_vals
             .iter()
-            .map(|a| (0..NUM_COMBOS).map(|h| if v.opp_mass[h] > 0.0 { (a[h] - v.node_val[h]) / (v.opp_mass[h] * pot) } else { 0.0 }).collect())
+            .map(|a| {
+                (0..NUM_COMBOS)
+                    .map(|h| {
+                        if v.opp_mass[h] > 0.0 {
+                            (a[h] - v.node_val[h]) / (v.opp_mass[h] * pot)
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect()
+            })
             .collect();
         self.sigma = v.sigma.to_vec();
         self.reach = v.own_reach.to_vec();
@@ -58,7 +68,13 @@ impl Recorder for Keep {
 fn dealt_examples_average_to_the_whole_range_advantages() {
     let cfg = BpConfig {
         boards: vec!["AsKd7c".into()],
-        tree: BpTreeConfig::uniform(3, 2.0, 3.0, &parse_sizes("66").unwrap(), &parse_sizes("100").unwrap()),
+        tree: BpTreeConfig::uniform(
+            3,
+            2.0,
+            3.0,
+            &parse_sizes("66").unwrap(),
+            &parse_sizes("100").unwrap(),
+        ),
         groups: AbsConfig::default(),
     };
     let game = GameCtx::new(&cfg).unwrap();
@@ -72,11 +88,29 @@ fn dealt_examples_average_to_the_whole_range_advantages() {
     let slots = game.pubf.slots[spot as usize];
 
     let walker = Walker3::new(&game.tree, &game.abs).unwrap();
-    let mut exact = Keep { node: spot, adv: Vec::new(), sigma: Vec::new(), reach: Vec::new() };
-    walker.run(&policy, Chance::All, false, Some(1), Some(&mut exact), &mut Rng::new(1));
+    let mut exact = Keep {
+        node: spot,
+        adv: Vec::new(),
+        sigma: Vec::new(),
+        reach: Vec::new(),
+    };
+    walker.run(
+        &policy,
+        Chance::All,
+        false,
+        Some(1),
+        Some(&mut exact),
+        &mut Rng::new(1),
+    );
     assert_eq!(exact.adv.len(), na);
 
-    let d = Dealt { runouts: 5_000, hands: 4, strategy_runouts: 40, strategy_all: true, strategy_keep: Some([1.0, 0.0, 0.0]) };
+    let d = Dealt {
+        runouts: 5_000,
+        hands: 4,
+        strategy_runouts: 40,
+        strategy_all: true,
+        strategy_keep: Some([1.0, 0.0, 0.0]),
+    };
     let (adv, strat) = play(&game, &policy, &d, [0.25, 0.0, 0.0], 1, 7).unwrap();
     let hand_of = |r: &[u8]| combo_index(r[0], r[1]);
     let target = |r: &[u8], slot: usize| {
@@ -120,7 +154,10 @@ fn dealt_examples_average_to_the_whole_range_advantages() {
     let (err, size) = (err / (hands * na) as f64, size / (hands * na) as f64);
     let (alike, slope) = (xy / (xx * yy).sqrt(), xy / yy);
     eprintln!("dealt against exact at node {spot}: mean error {err:.4} on advantages of mean size {size:.4}, alike {alike:.4}, slope {slope:.4}, {hands} hands");
-    assert!(alike > 0.97 && (slope - 1.0).abs() < 0.03, "alike {alike}, slope {slope}");
+    assert!(
+        alike > 0.97 && (slope - 1.0).abs() < 0.03,
+        "alike {alike}, slope {slope}"
+    );
 
     // Strategy examples: the mix played, weighted by how often the hand
     // gets there, whatever the other seats do.
@@ -131,7 +168,9 @@ fn dealt_examples_average_to_the_whole_range_advantages() {
             let h = hand_of(r);
             assert!((weight(r) - exact.reach[h].max(0.05)).abs() < 1e-5);
             for a in 0..na {
-                assert!((target(r, slots[a] as usize) - exact.sigma[a * NUM_COMBOS + h]).abs() < 1e-6);
+                assert!(
+                    (target(r, slots[a] as usize) - exact.sigma[a * NUM_COMBOS + h]).abs() < 1e-6
+                );
             }
             seen += 1;
         }
