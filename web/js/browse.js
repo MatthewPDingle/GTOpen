@@ -2135,6 +2135,20 @@ export class Browser {
     el.appendChild(b);
   }
 
+  /** Lowest and highest EV among the combos the EV grid shows (in range here
+   *  and passing the filters): the two ends of its red-to-green scale. The
+   *  combo tiles use the same scale, so a tile has its cell's colour. */
+  evRange(p) {
+    let min = Infinity, max = -Infinity;
+    this.handsFor(p).forEach((h, hi) => {
+      if (h.reach > 1e-9 && h.ev != null && this.handMatches(p, hi)) {
+        if (h.ev < min) min = h.ev;
+        if (h.ev > max) max = h.ev;
+      }
+    });
+    return { min, span: max - min };
+  }
+
   /** Per-combo data for a cell (present + filter-matching, with reach): for the
    *  per-combo EV/EQ columns. */
   cellCombosData(i, j, p) {
@@ -2247,16 +2261,7 @@ export class Browser {
       return Math.min(1, perCombo / maxReach);
     };
     // EV colour ramp range across the displayed (filtered) combos
-    let evMin = Infinity, evMax = -Infinity;
-    if (effMode === 'ev') {
-      this.handsFor(p).forEach((h, hi) => {
-        if (h.reach > 1e-9 && h.ev != null && this.handMatches(p, hi)) {
-          if (h.ev < evMin) evMin = h.ev;
-          if (h.ev > evMax) evMax = h.ev;
-        }
-      });
-    }
-    const evSpan = evMax - evMin;
+    const evRange = effMode === 'ev' ? this.evRange(p) : null;
     // EXPLOIT with the other player to act: grey = nothing to gain, greener =
     // more to gain with the best reply from here on
     let gainMax = 0;
@@ -2272,11 +2277,8 @@ export class Browser {
       const t = Math.min(1, g / gainMax);
       return `hsl(130 ${(25 + 40 * t).toFixed(0)}% ${(30 + 16 * t).toFixed(0)}%)`;
     };
-    const evColor = (ev) => {
-      const t = evSpan > 1e-6 ? Math.max(0, Math.min(1, (ev - evMin) / evSpan)) : 0.5;
-      return `hsl(${(t * 130).toFixed(0)} 70% 50%)`;
-    };
-    const eqColor = (eq) => `hsl(${(eq * 130).toFixed(0)} 75% 52%)`;
+    const evColor = (ev) => evHeat(ev, evRange);
+    const eqColor = eqHeat;
     // render each combo as its own bottom-anchored vertical column
     const renderCols = (bars, fill, sub, list, colorFn, aggText) => {
       fill.style.opacity = 0;
@@ -2747,9 +2749,19 @@ export class Browser {
       if (h.reach > cellMaxReach) cellMaxReach = h.reach;
       cand.push([h, a, b, this.handMatches(p, hi)]);
     }
+    // In the EV and EQ views the tiles show what the grid shows: the combo's
+    // EV or equity, on the grid's own colour scale.
+    let val = null;
+    if (this.mode === 'ev') {
+      const range = this.evRange(p);
+      val = { mode: 'ev', color: ev => evHeat(ev, range) };
+    } else if (this.mode === 'eq') {
+      val = { mode: 'eq', color: eqHeat };
+    }
     return {
       cand,
       best,
+      val,
       // a best reply holds for a combo however rarely it gets here: no dimming
       minReach: best ? 0 : Math.max(1e-9, cellMaxReach * 0.01),
       isActor: this.view.node_type === 'action' && this.view.player === p,
@@ -2758,12 +2770,12 @@ export class Browser {
     };
   }
 
-  handTilesHtml({ cand, best, minReach, isActor, colors, acts }, mini = false) {
+  handTilesHtml({ cand, best, val, minReach, isActor, colors, acts }, mini = false) {
     // Layout: 2 columns up to 4 combos, 3 columns beyond.
     const cols3 = cand.length > 4;
     const tiles = cand.map(([h, a, b, m]) =>
       this.handTile(h, a, b, isActor, colors, acts, cols3,
-        !m || h.reach < minReach, mini, best));
+        !m || h.reach < minReach, mini, best, val));
     return `<div class="hand-tiles${cols3 ? ' cols3' : ''}">${tiles.join('')}</div>`;
   }
 
@@ -2804,14 +2816,37 @@ export class Browser {
     return shortAction(act.label).toUpperCase();
   }
 
-  handTile(h, a, b, isActor, colors, acts, compact, dimmed, mini = false, best = false) {
+  handTile(h, a, b, isActor, colors, acts, compact, dimmed, mini = false, best = false, val = null) {
     const name =
       `<span class="suit-${SUITS[suit(a)]}">${RANKS[rank(a)]}${SUIT_GLYPH[SUITS[suit(a)]]}</span>` +
       `<span class="suit-${SUITS[suit(b)]}">${RANKS[rank(b)]}${SUIT_GLYPH[SUITS[suit(b)]]}</span>`;
-    const meta = best ? 'best reply' : (h.eq != null ? `${(h.eq * 100).toFixed(0)}% eq` : '');
+    let meta = best ? 'best reply' : (h.eq != null ? `${(h.eq * 100).toFixed(0)}% eq` : '');
     let body;
     let heads = '';
-    if (isActor && h.strategy) {
+    if (val) {
+      // EV / EQ view: the tile is the grid cell for one combo. Its colour is
+      // the cell's colour and the number is the EV or the equity. In EV, the
+      // player to act also gets what each action is worth.
+      const isEq = val.mode === 'eq';
+      const v = isEq ? h.eq : h.ev;
+      const lines = [];
+      if (!isEq && isActor && h.evs) {
+        for (let k = acts.length - 1; k >= 0; k--) {
+          lines.push(`<div class="hand-line"><span class="hl-lab">${mini ? this.miniLabel(acts[k]) : acts[k].label}</span>` +
+            `<span class="hl-ev">${h.evs[k] != null ? fmt(h.evs[k]) : '—'}</span></div>`);
+        }
+      }
+      const tip = isEq
+        ? 'This hand\'s equity here: the colour and the number the grid shows in EQ.'
+        : 'What this hand is worth here, in the same units as the pot: the colour and the number the grid shows in EV.' +
+          (lines.length ? ' Under it, what each action is worth to this hand.' : '');
+      // the top line's small note gives the other number, not the same one twice
+      if (isEq) meta = h.ev != null ? `EV ${fmt(h.ev)}` : '';
+      body = `<div class="htb-h val${compact ? ' short' : ''}"${v != null ? ` style="background:${val.color(v)}"` : ''} data-tip="${tip}">` +
+        `<div class="hand-lines"><div class="hand-line hv-main"><span class="hl-lab">${isEq ? 'Equity' : 'EV'}</span>` +
+        `<span class="hv-num">${v == null ? '—' : isEq ? (v * 100).toFixed(1) + '%' : fmt(v)}</span></div>` +
+        `${lines.join('')}</div></div>`;
+    } else if (isActor && h.strategy) {
       // Horizontal split, aggressive actions on the left; over it a small
       // table, one row per action: name, how often, EV. The two column
       // heads sit right above the numbers (in the popup: in the tile's top
@@ -3440,6 +3475,19 @@ export function freqPct(f) {
   if (p >= 99.95) return '100%';
   if (p < 0.05) return '0%';
   return `${p.toFixed(1)}%`;
+}
+
+/** The EV view's colour for one value: red at the lowest EV on the grid,
+ *  green at the highest (`range` from `evRange`). */
+function evHeat(ev, range) {
+  const t = range && range.span > 1e-6
+    ? Math.max(0, Math.min(1, (ev - range.min) / range.span)) : 0.5;
+  return `hsl(${(t * 130).toFixed(0)} 70% 50%)`;
+}
+
+/** The EQ view's colour: red at 0% equity, green at 100%. */
+function eqHeat(eq) {
+  return `hsl(${(eq * 130).toFixed(0)} 75% 52%)`;
 }
 
 function fmt(x) {
