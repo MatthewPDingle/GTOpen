@@ -588,7 +588,7 @@ struct SpotRequest {
     rake_pct: f64,
     #[serde(default)]
     rake_cap: f64,
-    /// Percent, e.g. 85. This HTTP field is a percent of the effective stack,
+    /// Percent, e.g. 67. This HTTP field is a percent of the effective stack,
     /// unlike `TreeConfig::allin_threshold`, whose CLI and `bench_spot.json`
     /// values are a 0..1 fraction. Use {"percent": 0.85} for an intentional
     /// threshold below 1%; a bare 0.85 is rejected as a likely unit mistake.
@@ -621,8 +621,16 @@ fn clean_positions(positions: Option<[String; 2]>) -> Option<[String; 2]> {
     names.iter().any(|name| !name.is_empty()).then_some(names)
 }
 
+/// The all-in threshold of a new postflop setup, as a percent. The page's
+/// field starts on it (`cfg-allinthr` in web/index.html) and a request that
+/// leaves the field out gets it, with two players or three. Saved solves
+/// carry their own value. The solver's file formats (`TreeConfig`, CLI spot
+/// files) keep their own default of 0.85 so files without the field still
+/// build the tree they always did.
+pub(crate) const DEFAULT_ALLIN_THRESHOLD_PCT: f64 = 67.0;
+
 fn default_allin_threshold() -> f64 {
-    85.0
+    DEFAULT_ALLIN_THRESHOLD_PCT
 }
 
 /// Validate the `allin_threshold` percent range and name the unit explicitly.
@@ -5772,9 +5780,22 @@ mod allin_threshold_tests {
     }
 
     #[test]
-    fn defaults_to_85_when_absent() {
+    fn defaults_to_67_when_absent() {
         let req: SpotRequest = serde_json::from_str(BASE).unwrap();
-        assert_eq!(req.allin_threshold, 85.0);
+        assert_eq!(req.allin_threshold, 67.0);
+        assert_eq!(req.to_spot_config().unwrap().tree.allin_threshold, 0.67);
+    }
+
+    /// The page's field starts on the same number a request without the
+    /// field gets, so a new setup means one thing everywhere.
+    #[test]
+    fn page_field_starts_on_the_default() {
+        let page = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/index.html"),
+        )
+        .unwrap();
+        let field = format!("id=\"cfg-allinthr\" value=\"{DEFAULT_ALLIN_THRESHOLD_PCT}\"");
+        assert!(page.contains(&field), "web/index.html should hold {field}");
     }
 
     #[test]
@@ -5827,7 +5848,7 @@ mod allin_threshold_tests {
             }
         }
         let req: SpotRequest = serde_json::from_str(BASE).unwrap();
-        assert_eq!(req.to_spot_config().unwrap().tree.allin_threshold, 0.85);
+        assert_eq!(req.to_spot_config().unwrap().tree.allin_threshold, 0.67);
     }
 
     #[test]
@@ -5870,16 +5891,26 @@ mod allin_threshold_tests {
                 tree.actions[start..start + root.num_children as usize].to_vec(),
             )
         };
+        // Left out, the threshold is 67: the same tree as asking for 67.
         let normal = summarize(&req);
         assert_eq!(
             normal,
+            (
+                1_345_971,
+                vec![Action::Check, Action::Bet(19.8), Action::Bet(45.0)]
+            )
+        );
+        req.allin_threshold = 67.0;
+        assert_eq!(summarize(&req), normal);
+        // 85, the default before, still builds the tree it always did.
+        req.allin_threshold = 85.0;
+        assert_eq!(
+            summarize(&req),
             (
                 1_454_457,
                 vec![Action::Check, Action::Bet(19.8), Action::Bet(45.0)]
             )
         );
-        req.allin_threshold = 85.0;
-        assert_eq!(summarize(&req), normal);
         // Bypass the new wire validation to reproduce the pre-fix 0.85 / 100.
         req.allin_threshold = 0.85;
         assert_eq!(
