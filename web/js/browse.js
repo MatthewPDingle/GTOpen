@@ -139,6 +139,10 @@ export class Browser {
       const saved = localStorage.getItem('gtopen.freezeLine');
       if (saved != null) this.freezeLine = saved === '1';
     } catch { /* storage off */ }
+    // The lock box is folded away under its heading until it is opened; the
+    // choice is remembered across reloads.
+    this.lockOpen = false;
+    try { this.lockOpen = localStorage.getItem('gtopen.lockOpen') === '1'; } catch { /* storage off */ }
     // Hands picked in the grid for the lock box (cells "i,j" at the viewed
     // node), the numbers typed there, and the list of every lock.
     this.lockSel = new Set();
@@ -1425,14 +1429,28 @@ export class Browser {
     const cur = target ? mixOf(target.combos.map(c => c.hi)) : whole;
 
     const wrap = document.createElement('div');
-    wrap.className = 'lock-panel';
+    // folded: only the heading shows. It still says what is locked here and,
+    // with hands picked in the grid, that they wait in the box.
+    const nPicked = target?.kind === 'picked' ? this.lockSel.size : 0;
+    const pickedText = nPicked === 1 && target.names.length === 1 ? `${target.names[0]} picked`
+      : `${nPicked} hand${nPicked === 1 ? '' : 's'} picked`;
+    wrap.className = 'lock-panel' + (this.lockOpen ? '' : ' collapsed');
     wrap.innerHTML = `
-      <div class="lock-head">NODE LOCKING <button type="button" class="info-dot" aria-label="How node locking works" data-tip="A lock fixes how ${who} plays at this decision until you remove it. Then EXPLOIT shows the other player's best reply at once, and RE-SOLVE lets both players adjust. On a turn or river, a lock also covers the runouts that differ only by suit.">?</button>${summary ? ` <span class="lock-badge" data-lock-summary data-tip="What is locked at this decision now.">${summary}</span>` : ''}${this.view.fit ? ' <span class="lock-badge">FITTING</span>' : ''}<span class="lock-history"></span>${locked ? '<button type="button" class="btn ghost xs lock-unlock" data-tip="Remove the lock at this decision. Locks elsewhere stay.">unlock this decision</button>' : ''}</div>
+      <div class="lock-head"><button type="button" class="lock-toggle" aria-expanded="${this.lockOpen}" data-tip="Show or hide the lock box."><span class="lock-caret" aria-hidden="true">▸</span>NODE LOCKING</button> <button type="button" class="info-dot" aria-label="How node locking works" data-tip="A lock fixes how ${who} plays at this decision until you remove it. Then EXPLOIT shows the other player's best reply at once, and RE-SOLVE lets both players adjust. On a turn or river, a lock also covers the runouts that differ only by suit.">?</button>${summary ? ` <span class="lock-badge" data-lock-summary data-tip="What is locked at this decision now.">${summary}</span>` : ''}${this.view.fit ? ' <span class="lock-badge">FITTING</span>' : ''}${nPicked ? ` <span class="lock-badge lock-picked" data-tip="Picked in the grid for the lock box. Click to open it.">${pickedText}</span>` : ''}<span class="lock-history"></span>${locked ? '<button type="button" class="btn ghost xs lock-unlock" data-tip="Remove the lock at this decision. Locks elsewhere stay.">unlock this decision</button>' : ''}</div>
       <div class="lk-for"></div>
       <div class="lock-body"></div>`;
     const body = wrap.querySelector('.lock-body');
     const forEl = wrap.querySelector('.lk-for');
     this.paintLockHistory(wrap.querySelector('.lock-history'));
+    // the heading opens and closes the box; its own buttons keep their job
+    const toggle = wrap.querySelector('.lock-toggle');
+    wrap.querySelector('.lock-head').addEventListener('click', e => {
+      if (e.target.closest('button') && !e.target.closest('.lock-toggle')) return;
+      this.lockOpen = !this.lockOpen;
+      try { localStorage.setItem('gtopen.lockOpen', this.lockOpen ? '1' : '0'); } catch { /* storage off */ }
+      wrap.classList.toggle('collapsed', !this.lockOpen);
+      toggle.setAttribute('aria-expanded', String(this.lockOpen));
+    });
     wrap.querySelector('.lock-unlock')?.addEventListener('click', async () => {
       try {
         const out = await api.unlock(this.path);
