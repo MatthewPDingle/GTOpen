@@ -280,6 +280,9 @@ fn profile_compiles_are_undoable_and_reported_per_player() {
         raise_bet: 8.0,
         donk: 10.0,
         bet_size: "min".into(),
+        lead: None,
+        stab: None,
+        bet_pct: None,
     };
     let summary = solver
         .record_lock_edit(|s| Ok((s.lock_profile(1, &stats, Some(1))?, "Profile".to_string())))

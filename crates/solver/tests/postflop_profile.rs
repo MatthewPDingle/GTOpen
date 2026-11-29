@@ -53,6 +53,9 @@ fn stats() -> PostflopStats {
         raise_bet: 8.0,
         donk: 10.0,
         bet_size: "min".into(),
+        lead: None,
+        stab: None,
+        bet_pct: None,
     }
 }
 
@@ -237,4 +240,318 @@ fn profile_locks_hit_targets_and_expose_the_fish() {
     let cleared = s.clear_profile_locks();
     assert_eq!(cleared, again.locked);
     assert_eq!(s.list_locks().len(), 1, "manual lock remains");
+}
+
+// ---- usual bet size, and leading apart from stabbing ----------------------
+
+/// A flop with a real choice of sizes: bets of 33% and 75% of the pot or
+/// all-in (four times the pot), raises of 60% or all-in.
+fn menu_spot() -> Spot {
+    // later streets also let OOP lead into the player who bet the last one
+    let later = || StreetSizing {
+        donk: parse_sizes("75").unwrap(),
+        ..sizing("75", "")
+    };
+    let s = |_p: usize| [sizing("33,75,a", "60,a"), later(), later()];
+    Spot::new(SpotConfig {
+        board: "Qs7h2d".to_string(),
+        range_oop: "AA,KK,QQ,99,77,55,AQs,KQs,QJs,T9s,87s,AQo,KQo,A5s".to_string(),
+        range_ip: "AA,KK,QQ,JJ,TT,88,66,AKs,AQs,KQs,JTs,98s,76s,AKo,AJo".to_string(),
+        tree: TreeConfig {
+            starting_pot: 10.0,
+            effective_stack: 40.0,
+            oop: s(0),
+            ip: s(1),
+            ..Default::default()
+        },
+    })
+    .unwrap()
+}
+
+fn menu_solver() -> Solver {
+    let mut solver = Solver::new(Arc::new(menu_spot()));
+    for _ in 0..80 {
+        solver.iterate();
+    }
+    solver
+}
+
+/// Reach-weighted share of each action at a node, by its label.
+fn shares(s: &Solver, path: &[PathStep]) -> Vec<(String, f64)> {
+    let view = s.node_view(path).unwrap();
+    let p = view.player.expect("action node") as usize;
+    let mut out: Vec<(String, f64)> = view
+        .actions
+        .iter()
+        .map(|a| (a.label.clone(), 0.0))
+        .collect();
+    let mut den = 0f64;
+    for h in &view.players[p].hands {
+        den += h.reach as f64;
+        for (a, f) in h.strategy.as_ref().unwrap().iter().enumerate() {
+            out[a].1 += h.reach as f64 * *f as f64;
+        }
+    }
+    for o in &mut out {
+        o.1 /= den.max(1e-12);
+    }
+    out
+}
+
+fn share_of(shares: &[(String, f64)], what: &str) -> f64 {
+    shares
+        .iter()
+        .filter(|(l, _)| l.contains(what))
+        .map(|x| x.1)
+        .sum()
+}
+
+const CHECK: PathStep = PathStep::Action { index: 0 };
+
+#[test]
+fn a_usual_bet_size_takes_the_nearest_size_on_the_menu() {
+    let mut s = menu_solver();
+    let mut maniac = stats();
+    maniac.cbet = [80.0, 60.0, 40.0];
+    maniac.raise_bet = 20.0;
+    maniac.fold_to_bet = [20.0, 20.0, 20.0];
+
+    // 75% of the pot is on the menu: every bet goes there, none all-in
+    maniac.bet_pct = Some(75.0);
+    s.lock_profile(1, &maniac, Some(1)).unwrap();
+    let bets = shares(&s, &[CHECK]);
+    assert!(
+        (share_of(&bets, "(75%)") - 0.80).abs() < 0.03,
+        "c-bet 80% at the 75% size: {bets:?}"
+    );
+    assert!(
+        share_of(&bets, "(33%)") < 1e-6 && share_of(&bets, "All-in") < 1e-6,
+        "{bets:?}"
+    );
+    // facing OOP's 75% bet the raises are 60% of the pot or all-in (130%)
+    let raises = shares(&s, &[PathStep::Action { index: 2 }]);
+    assert!(
+        (share_of(&raises, "Raise") - 0.20).abs() < 0.03 && share_of(&raises, "All-in") < 1e-6,
+        "raise 20% at the 60% size: {raises:?}"
+    );
+
+    // a pot-sized habit: still the 75% bet (all-in is four pots away), but
+    // the raise nearest to a pot is now the all-in
+    maniac.bet_pct = Some(100.0);
+    s.lock_profile(1, &maniac, Some(1)).unwrap();
+    let bets = shares(&s, &[CHECK]);
+    assert!((share_of(&bets, "(75%)") - 0.80).abs() < 0.03, "{bets:?}");
+    let raises = shares(&s, &[PathStep::Action { index: 2 }]);
+    assert!(
+        (share_of(&raises, "All-in") - 0.20).abs() < 0.03 && share_of(&raises, "Raise") < 1e-6,
+        "{raises:?}"
+    );
+
+    // small and huge habits reach the ends of the menu
+    maniac.bet_pct = Some(20.0);
+    s.lock_profile(1, &maniac, Some(1)).unwrap();
+    assert!((share_of(&shares(&s, &[CHECK]), "(33%)") - 0.80).abs() < 0.03);
+    maniac.bet_pct = Some(500.0);
+    s.lock_profile(1, &maniac, Some(1)).unwrap();
+    assert!((share_of(&shares(&s, &[CHECK]), "All-in") - 0.80).abs() < 0.03);
+
+    // halfway between two sizes goes to the smaller one
+    maniac.bet_pct = Some(54.0);
+    s.lock_profile(1, &maniac, Some(1)).unwrap();
+    assert!((share_of(&shares(&s, &[CHECK]), "(33%)") - 0.80).abs() < 0.03);
+}
+
+#[test]
+fn a_usual_bet_size_bets_the_hands_the_solve_bets_at_any_size() {
+    let mut s = menu_solver();
+    // how much the solve bets each hand after a check, all sizes together
+    let solved: Vec<f32> = s.node_view(&[CHECK]).unwrap().players[1]
+        .hands
+        .iter()
+        .map(|h| h.strategy.as_ref().unwrap()[1..].iter().sum())
+        .collect();
+    let mut p = stats();
+    p.cbet = [50.0, 50.0, 50.0];
+    p.bet_pct = Some(400.0); // all-in, a size the solve hardly uses here
+    s.lock_profile(1, &p, Some(1)).unwrap();
+    let view = s.node_view(&[CHECK]).unwrap();
+    let jam: Vec<f32> = view.players[1]
+        .hands
+        .iter()
+        .map(|h| *h.strategy.as_ref().unwrap().last().unwrap())
+        .collect();
+    // order kept: a hand the solve bets more never jams less
+    let mut pairs: Vec<(f32, f32)> = solved.iter().copied().zip(jam.iter().copied()).collect();
+    pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    for w in pairs.windows(2) {
+        assert!(
+            w[1].1 >= w[0].1 - 1e-4,
+            "bets more in the solve ({} vs {}) but jams less ({} vs {})",
+            w[1].0,
+            w[0].0,
+            w[1].1,
+            w[0].1
+        );
+    }
+}
+
+#[test]
+fn old_profiles_keep_the_smallest_or_largest_size() {
+    let mut s = menu_solver();
+    let mut p = stats(); // bet_size "min", no usual bet
+    s.lock_profile(1, &p, Some(1)).unwrap();
+    let small = shares(&s, &[CHECK]);
+    assert!(
+        share_of(&small, "(75%)") < 1e-6 && share_of(&small, "All-in") < 1e-6,
+        "{small:?}"
+    );
+    assert!(share_of(&small, "(33%)") > 0.5, "{small:?}");
+    p.bet_size = "max".into();
+    s.lock_profile(1, &p, Some(1)).unwrap();
+    let big = shares(&s, &[CHECK]);
+    assert!(
+        share_of(&big, "(33%)") < 1e-6 && share_of(&big, "(75%)") < 1e-6,
+        "{big:?}"
+    );
+    assert!(share_of(&big, "All-in") > 0.5, "{big:?}");
+}
+
+#[test]
+fn leading_into_the_raiser_and_stabbing_have_their_own_rates() {
+    let turn = PathStep::Card { card: "3c".into() };
+    let bet = |s: &Solver, path: &[PathStep]| 1.0 - share_of(&shares(s, path), "Check");
+
+    // OOP is the player; IP raised last before the flop
+    let mut s = menu_solver();
+    let mut p = stats();
+    p.donk = 99.0; // must not be read once lead and stab are set
+    p.lead = Some(5.0);
+    p.stab = Some(60.0);
+    let summary = s.lock_profile(0, &p, Some(1)).unwrap();
+    // the flop: betting into the raiser is a lead
+    assert!(
+        (bet(&s, &[]) - 0.05).abs() < 0.03,
+        "flop lead {}",
+        bet(&s, &[])
+    );
+    // the raiser checked the flop back: the turn bet is a stab
+    let probe = [CHECK, CHECK, turn.clone()];
+    assert!(
+        (bet(&s, &probe) - 0.60).abs() < 0.08,
+        "turn stab {}",
+        bet(&s, &probe)
+    );
+    // the raiser bet the flop and was called: the turn bet is a lead again
+    let called = [
+        CHECK,
+        PathStep::Action { index: 1 },
+        PathStep::Action { index: 1 },
+        turn.clone(),
+    ];
+    assert!(
+        (bet(&s, &called) - 0.05).abs() < 0.04,
+        "turn lead {}",
+        bet(&s, &called)
+    );
+    let row = |label: &str| {
+        summary
+            .rows
+            .iter()
+            .find(|r| r.label == label)
+            .unwrap_or_else(|| panic!("missing row {label}: {:?}", summary.rows))
+    };
+    assert_eq!(row("lead (into the raiser)").target, 5.0);
+    assert_eq!(row("stab (after a check)").target, 60.0);
+    assert!(
+        s.list_locks().iter().any(|l| l.contains("flop lead 5%"))
+            && s.list_locks().iter().any(|l| l.contains("turn stab 60%")),
+        "{:?}",
+        s.list_locks()
+    );
+
+    // (a new profile first clears the last one, so one solve serves them all)
+    // IP is the player and OOP raised last: betting after his check is a stab
+    s.lock_profile(1, &p, Some(0)).unwrap();
+    assert!(
+        (bet(&s, &[CHECK]) - 0.60).abs() < 0.05,
+        "stab {}",
+        bet(&s, &[CHECK])
+    );
+
+    // nobody raised before the flop: no one to lead into, so a stab
+    s.lock_profile(0, &p, None).unwrap();
+    assert!(
+        (bet(&s, &[]) - 0.60).abs() < 0.05,
+        "limped pot {}",
+        bet(&s, &[])
+    );
+
+    // an old profile has one number for both
+    let mut old = stats();
+    old.donk = 30.0;
+    let summary = s.lock_profile(0, &old, Some(1)).unwrap();
+    assert!((bet(&s, &[]) - 0.30).abs() < 0.04);
+    assert!((bet(&s, &probe) - 0.30).abs() < 0.08);
+    assert!(summary.rows.iter().filter(|r| r.target == 30.0).count() >= 2);
+}
+
+#[test]
+fn new_fields_are_optional_in_saved_profiles_and_checked() {
+    // a profile saved before the new boxes existed
+    let old: PostflopStats = serde_json::from_str(
+        r#"{"cbet":[65,55,45],"fold_to_bet":[45,48,52],"raise_bet":9,"donk":8,"bet_size":"max"}"#,
+    )
+    .unwrap();
+    assert!(old.lead.is_none() && old.stab.is_none() && old.bet_pct.is_none());
+    let text = serde_json::to_string(&old).unwrap();
+    assert!(
+        !text.contains("lead") && !text.contains("stab") && !text.contains("bet_pct"),
+        "{text}"
+    );
+    let new: PostflopStats = serde_json::from_str(
+        r#"{"cbet":[65,55,45],"fold_to_bet":[45,48,52],"raise_bet":9,"donk":8,"lead":4,"stab":40,"bet_pct":75}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        (new.lead, new.stab, new.bet_pct),
+        (Some(4.0), Some(40.0), Some(75.0))
+    );
+
+    let mut s = menu_solver();
+    let locks = s.list_locks();
+    for bad in [
+        PostflopStats {
+            bet_pct: Some(-1.0),
+            ..stats()
+        },
+        PostflopStats {
+            bet_pct: Some(f32::NAN),
+            ..stats()
+        },
+        PostflopStats {
+            lead: Some(101.0),
+            ..stats()
+        },
+        PostflopStats {
+            stab: Some(-5.0),
+            ..stats()
+        },
+    ] {
+        assert!(s.lock_profile(1, &bad, Some(1)).is_err());
+    }
+    assert_eq!(locks, s.list_locks(), "a refused profile changes nothing");
+}
+
+#[test]
+fn built_in_types_bet_a_real_size_and_lead_less_than_they_stab() {
+    for name in ["Whale", "Nit", "Calling station", "LAG", "Maniac", "TAG"] {
+        let p = solver::preflop::archetype_postflop(name);
+        p.validate().unwrap();
+        let (lead, stab) = (p.lead.unwrap(), p.stab.unwrap());
+        assert!(lead < stab, "{name}: lead {lead} stab {stab}");
+        assert!(
+            p.bet_pct.is_some_and(|b| (25.0..=100.0).contains(&b)),
+            "{name}"
+        );
+    }
 }
