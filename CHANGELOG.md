@@ -2,10 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.13.2 - 2026-11-29
+## 1.13.3 - 2026-11-29
 
 - The tabs at the top have new names: **0 · Preflop Lab**, **1 · Setup/Solve Postflop**, **2 · Browse Postflop**, **3 · Postflop Reports**. The pages themselves are unchanged.
 - On windows narrower than 1600 pixels the tab names sit a little closer together, so the longer names still fit on one line.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.13.2 - 2026-11-29
+
+- Browse: the **Node locking** box under the action tiles now folds away, and it starts closed. Click its heading to open or close it. Your choice is remembered after a refresh.
+- Closed, the heading still tells you what matters: what is locked at this decision, "unlock this decision", Undo and Redo, and a small "picked" mark when hands are picked in the grid for the box.
+- The action tiles above it and Find best size below it are as before, always in view.
 - Page only: update and refresh the page, no restart needed for this change.
 
 ## 1.13.1 - 2026-11-29
