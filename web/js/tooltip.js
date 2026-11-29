@@ -16,6 +16,8 @@
 //     data-tip="THE EXPLANATION">?</button>
 // (aria-label names the subject; the tip stays the explanation.)
 
+import { placeGridTip } from './tip_place.js';
+
 let tipEl = null;
 let showTimer = null;
 let currentTarget = null;
@@ -131,6 +133,10 @@ function position(t) {
   const tw = tipEl.offsetWidth;
   const th = tipEl.offsetHeight;
   const follow = pointer && t.hasAttribute('data-tip-follow-pointer');
+  // a hand in a grid: the tip keeps to the grid's panel and to the side that
+  // covers the fewest hands of the range (below the hand when all are equal)
+  if (!follow && t.classList.contains('cell') &&
+    placeGridTip(t, tipEl, { sides: ['below', 'above', 'right', 'left'], first: 'center', gap: 9, inset: 0 })) return;
   const proposedX = follow ? pointer.x + 14 : r.left + r.width / 2 - tw / 2;
   const x = Math.max(8, Math.min(proposedX, window.innerWidth - tw - 8));
   let y = follow ? pointer.y + 16 : r.bottom + 9;
