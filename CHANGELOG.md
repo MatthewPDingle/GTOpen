@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.13.4 - 2026-11-29
+
+- Hand grids: the hand names and the numbers in the cells are now plain **black or white**, whichever is easier to read on the colour behind them. The dark outline round the letters is gone. In practice: white on the action colours and on the dark cell, black on the bright yellows and greens of EV and EQ.
+- Where a name or a number sits half on a bright bar and half on the dark cell, its letters change colour where the bar ends, so every part of it stays readable.
+- The combo tiles in the hover pop-up and under HANDS follow the same rule in EV and EQ: black letters on a bright tile, white on the others, no outline.
+- This goes for Browse (three players too), the Preflop Lab grid, the player editor's grid and the range editor.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.13.3 - 2026-11-29
 
 - The tabs at the top have new names: **0 · Preflop Lab**, **1 · Setup/Solve Postflop**, **2 · Browse Postflop**, **3 · Postflop Reports**. The pages themselves are unchanged.

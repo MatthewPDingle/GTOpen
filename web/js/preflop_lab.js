@@ -12,6 +12,7 @@ import { RARE_STEP, HOW_LABEL, frequencyText, frequencyDetail, lineStatus, lineN
 import { studyTarget, studyGuide, studyEditorHint } from './preflop_study.js';
 import { publishedIteration, publicationKey, publicationLabel, showsPublicationBanner, supportsEarlyPreview, earlyPreviewRequest } from './preflop_preview.js';
 import { cellInfo } from './cards.js';
+import { paintGridText } from './cell_text.js';
 import { actionText, formatPreflopView } from './preflop_actions.js';
 import { blindSizes, blindPosts, smallBlindBb, unraisedWinner } from './preflop_blinds.js';
 import { renderModelEvidence, renderEvidenceLink } from './model_evidence.js';
@@ -3297,6 +3298,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         cell.dataset.tip = 'Solver-managed range · paint a hand to create a fixed policy';
         cell.setAttribute('aria-label', cell.dataset.tip);
       }
+      paintGridText(document.getElementById('pfl-paint'));
       return;
     }
     for (let i = 0; i < 13; i++) {
@@ -3319,6 +3321,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         cell.setAttribute('aria-label', cell.dataset.tip);
       }
     }
+    paintGridText(document.getElementById('pfl-paint'));
   }
 
   els.exportBtn.addEventListener('click', async () => {
@@ -3442,6 +3445,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         cell.querySelector('.sub').textContent = mixed ? `${Math.round(cont * 100)}%` : '';
       }
     }
+    paintGridText(els.grid);
   }
 
 
