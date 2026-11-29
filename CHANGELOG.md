@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.11.2 - 2026-11-29
+
+- Browse: the pop-up you get when you hover a hand in the grid now stays inside the grid. It never lies over the panels on the right (the action tiles, node locking, HANDS) any more.
+- The pop-up never covers the hand it is about. Where the hands beside it are outside the range, it sits over those, so nothing of the range is hidden. In a full part of the grid something has to be covered: there it stays on the right of the hand as before (on the left near the right edge), and moves only when another side hides clearly fewer hands.
+- Preflop Lab: the tooltip of a hand in the grid follows the same rule and stays inside the grid's panel.
+- Page only: update and refresh the page, no restart needed.
+
 ## 1.11.1 - 2026-11-29
 
 - Browse, FILTERS tab: while you point at a row (Flush, Top pair, a suit button and so on), the hands of that group now show only their matching combos in the grid. The colours and the number of a hand are for those combos alone, in STRAT, EV, EQ and EXPLOIT. Before, a hand such as AKs kept the colours of all its combos, so it could look mostly check while its flushes mostly bet. The other hands stay dimmed as before.

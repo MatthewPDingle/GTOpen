@@ -294,6 +294,13 @@ them to the save header (`Solver::positions`; older saves load without). The
 page fills them from a Preflop Lab export or the two SETUP boxes, and Browse
 (`posLabel`) falls back to OOP / IP for a player with no name.
 
+Hover tips on the hand grids (the Browse combo popup `#hand-pop` and the
+Preflop Lab cell tip) are placed by `web/js/tip_place.js`
+(`node tools/test_tip_place.mjs`): inside the grid's own panel, so never over
+the panel beside it; never on the hovered hand; on a side that covers no hand
+of the range when there is one (`.cell.empty` is free space), else on the
+usual side (Browse right, Lab below) unless another covers two hands less.
+
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with
 `"sweep": {"player": 0|1, "sizes": [25,33,50,75,125], "target": 0.15,

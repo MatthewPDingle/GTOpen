@@ -5,6 +5,7 @@ import { cellInfo, cellCombos, comboIndex, cardToString, cardFromString,
          rank, suit, RANKS, SUIT_GLYPH, SUITS } from './cards.js';
 import { api, toast } from './api.js';
 import { cleanPositions, positionLabel, samePositions } from './positions.js';
+import { placeGridTip } from './tip_place.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
@@ -2822,13 +2823,9 @@ export class Browser {
     const pop = this.handPop;
     pop.innerHTML = this.handTilesHtml(d, true);
     pop.classList.remove('hidden');
-    // beside the hovered cell, flipped/clamped to stay on screen
-    const r = cellEl.getBoundingClientRect();
-    let x = r.right + 10;
-    if (x + pop.offsetWidth > window.innerWidth - 8) x = r.left - pop.offsetWidth - 10;
-    const y = Math.max(8, Math.min(r.top - 8, window.innerHeight - pop.offsetHeight - 8));
-    pop.style.left = `${Math.max(8, x)}px`;
-    pop.style.top = `${y}px`;
+    // beside the hovered cell, inside the grid's panel (never over the
+    // right-hand side), where it covers the fewest hands of the range
+    placeGridTip(cellEl, pop);
   }
 
   hideHandPop() {
