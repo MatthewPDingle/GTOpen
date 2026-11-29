@@ -2,13 +2,23 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.13.4 - 2026-11-29
+## 1.14.1 - 2026-11-29
 
 - Hand grids: the hand names and the numbers in the cells are now plain **black or white**, whichever is easier to read on the colour behind them. The dark outline round the letters is gone. In practice: white on the action colours and on the dark cell, black on the bright yellows and greens of EV and EQ.
 - Where a name or a number sits half on a bright bar and half on the dark cell, its letters change colour where the bar ends, so every part of it stays readable.
 - The combo tiles in the hover pop-up and under HANDS follow the same rule in EV and EQ: black letters on a bright tile, white on the others, no outline.
 - This goes for Browse (three players too), the Preflop Lab grid, the player editor's grid and the range editor.
 - Page only: update and refresh the page, no restart needed for this change.
+
+## 1.14.0 - 2026-11-29
+
+- Player models bet a real size after the flop. In the player editor, **usual bet, % of pot** replaces the old min / max choice: the model bets and raises with the nearest size on your menu. A maniac set to 75 now bets 75% of the pot and only shoves when all-in is the nearest size.
+- **Lead %** and **stab %** replace the single donk / stab number. Lead is betting first into the player who made the last bet or raise. Stab is betting once that player has checked, or when nobody raised.
+- With a usual bet set, the hands that bet are the ones the solve bets most at any size, not only at that one size.
+- The built-in types (Whale, Nit, Calling station, LAG, Maniac, TAG) have their own numbers for all three. They lead rarely and stab more often, and none of them always takes the largest size any more.
+- A model you saved before today plays exactly as it did until you edit it: its lead and stab boxes show the old single number, and the empty size box says "smallest" or "largest".
+- These numbers are used by **Play as model** in Browse and by vs-villain reports.
+- Needs a restart of GTOpen after you update (it rebuilds itself). Until then the header shows "restart GTOpen".
 
 ## 1.13.3 - 2026-11-29
 

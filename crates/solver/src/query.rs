@@ -1260,12 +1260,81 @@ pub struct PostflopStats {
     /// Raise frequency facing a bet (any street, any depth).
     #[serde(default)]
     pub raise_bet: f32,
-    /// Bet frequency WITHOUT the initiative (donk / stab), any street.
+    /// Bet frequency WITHOUT the initiative (donk / stab), any street. The
+    /// one number of profiles from before `lead` and `stab` existed; it is
+    /// what either of those falls back to when unset.
     #[serde(default)]
     pub donk: f32,
-    /// Which size takes the bet/raise mass: "min" | "max".
+    /// Bet frequency when LEADING: betting first into the player who made
+    /// the last bet or raise, before he has checked. Unset = `donk`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<f32>,
+    /// Bet frequency when STABBING: betting without the initiative once the
+    /// player who had it has checked (this street, or the whole last street
+    /// was checked through), or when nobody has it. Unset = `donk`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stab: Option<f32>,
+    /// Which size takes the bet/raise mass: "min" | "max" (the smallest or
+    /// the largest on the menu). Used only while `bet_pct` is unset.
     #[serde(default = "default_bet_size")]
     pub bet_size: String,
+    /// The bet this player usually makes, in percent of the pot. The size on
+    /// the menu nearest to it takes the bet/raise mass (a raise is measured
+    /// against the pot after the call, like the menu's raise sizes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bet_pct: Option<f32>,
+}
+
+impl PostflopStats {
+    /// The rates must be percents and the usual bet a size that exists.
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(data) = &self.contextual_betting {
+            data.validate()?;
+        }
+        if let Some(p) = self.bet_pct {
+            if !p.is_finite() || p < 0.0 {
+                return Err(format!(
+                    "the usual bet must be 0% of the pot or more, got {p}"
+                ));
+            }
+        }
+        for (name, v) in [("lead", self.lead), ("stab", self.stab)] {
+            if let Some(v) = v {
+                if !v.is_finite() || !(0.0..=100.0).contains(&v) {
+                    return Err(format!("{name} must be between 0 and 100, got {v}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// How often the player bets without the initiative: `lead` into a
+    /// player who still holds it, `stab` otherwise.
+    fn no_initiative_pct(&self, leading: bool) -> f32 {
+        if leading { self.lead } else { self.stab }.unwrap_or(self.donk)
+    }
+
+    /// Which of a node's bets or raises takes the aggressive mass.
+    /// `sizes` holds (action index, size in percent of the pot).
+    fn preferred_size(&self, sizes: &[(usize, f64)]) -> Option<usize> {
+        let by = |f: &dyn Fn(f64) -> f64| {
+            // the first of equals: the menu is ascending, so a tie between
+            // two sizes goes to the smaller one
+            let mut best: Option<(usize, f64)> = None;
+            for &(a, pct) in sizes {
+                let d = f(pct);
+                if best.is_none_or(|(_, b)| d < b - 1e-9) {
+                    best = Some((a, d));
+                }
+            }
+            best.map(|x| x.0)
+        };
+        match self.bet_pct {
+            Some(want) => by(&|pct| (pct - want as f64).abs()),
+            None if self.bet_size == "max" => by(&|pct| -pct),
+            None => by(&|pct| pct),
+        }
+    }
 }
 
 /// Reach-weighted target-vs-achieved readback per situation (trust check —
@@ -1339,9 +1408,7 @@ impl Solver {
         if pf_aggressor.is_some_and(|p| p > 1) {
             return Err("aggressor must be 0 (OOP) or 1 (IP)".into());
         }
-        if let Some(data) = &stats.contextual_betting {
-            data.validate()?;
-        }
+        stats.validate()?;
         if self.iteration == 0 {
             return Err("solve the spot first — the profile distorts the solved strategy".into());
         }
@@ -1354,8 +1421,9 @@ impl Solver {
         let eps = root_mass * 1e-6;
         let mut locked = 0usize;
         // slots: 0-2 bet-with-initiative per street, 3-5 fold-vs-bet per
-        // street, 6 raise-vs-bet, 7 bet-without-initiative
-        let mut acc = [(0f64, 0f64); 8];
+        // street, 6 raise-vs-bet, 7 lead (or any bet without the initiative
+        // of a contextual profile), 8 stab
+        let mut acc = [(0f64, 0f64); 9];
         let mut contextual_target = 0f64;
         let mut root_evidence = None;
         self.profile_walk(
@@ -1398,14 +1466,27 @@ impl Solver {
             });
         }
         if acc[7].0 > 0.0 {
+            let contextual = stats.contextual_betting.is_some();
             rows.push(ProfileLockRow {
-                label: "bet (no initiative)".into(),
-                target: if stats.contextual_betting.is_some() {
+                label: if contextual {
+                    "bet (no initiative)"
+                } else {
+                    "lead (into the raiser)"
+                }
+                .into(),
+                target: if contextual {
                     (contextual_target / acc[7].0 * 100.0) as f32
                 } else {
-                    stats.donk
+                    stats.no_initiative_pct(true)
                 },
                 achieved: (acc[7].1 / acc[7].0 * 100.0) as f32,
+            });
+        }
+        if acc[8].0 > 0.0 {
+            rows.push(ProfileLockRow {
+                label: "stab (after a check)".into(),
+                target: stats.no_initiative_pct(false),
+                achieved: (acc[8].1 / acc[8].0 * 100.0) as f32,
             });
         }
         Ok(ProfileLockSummary {
@@ -1426,7 +1507,7 @@ impl Solver {
         stats: &PostflopStats,
         eps: f32,
         locked: &mut usize,
-        acc: &mut [(f64, f64); 8],
+        acc: &mut [(f64, f64); 9],
         pot_type: Option<PostflopPotType>,
         contextual_target: &mut f64,
         root_evidence: &mut Option<ProfileRootEvidence>,
@@ -1585,7 +1666,7 @@ impl Solver {
         villain: usize,
         stats: &PostflopStats,
         locked: &mut usize,
-        acc: &mut [(f64, f64); 8],
+        acc: &mut [(f64, f64); 9],
         pot_type: Option<PostflopPotType>,
         contextual_target: &mut f64,
         root_evidence: &mut Option<ProfileRootEvidence>,
@@ -1607,17 +1688,25 @@ impl Solver {
             }
         }
         let facing = fold_i.is_some();
-        let pref = if stats.bet_size == "max" {
-            aggro
-                .iter()
-                .max_by(|x, y| x.1.partial_cmp(&y.1).unwrap())
-                .map(|x| x.0)
-        } else {
-            aggro
-                .iter()
-                .min_by(|x, y| x.1.partial_cmp(&y.1).unwrap())
-                .map(|x| x.0)
-        };
+        // each size in percent of the pot, the way the menu states it: a bet
+        // against the pot, a raise against the pot once the bet is called
+        let pot = node.put[0] + node.put[1];
+        let owed = (node.put[1 - villain] - node.put[villain]).max(0.0);
+        let call_to = acts.iter().find_map(|a| match a {
+            Action::Call(x) => Some(*x),
+            _ => None,
+        });
+        let sizes: Vec<(usize, f64)> = aggro
+            .iter()
+            .map(|&(a, to)| {
+                let pct = match call_to {
+                    Some(c) => (to - c) / (pot + owed).max(1e-9),
+                    None => to / pot.max(1e-9),
+                };
+                (a, pct * 100.0)
+            })
+            .collect();
+        let pref = stats.preferred_size(&sizes);
 
         // pre-existing manual lock wins (point read > profile), like preflop
         if let Some(lbl) = self.lock_labels.get(&node_idx) {
@@ -1681,10 +1770,11 @@ impl Solver {
             );
         } else {
             let with_init = aggressor == Some(villain);
+            let leading = history.leads_into(villain);
             let bf_pct = if with_init {
                 stats.cbet[st]
             } else {
-                stats.donk
+                stats.no_initiative_pct(leading)
             };
             let mut bf = (bf_pct / 100.0).clamp(0.0, 1.0);
             if pref.is_none() {
@@ -1699,13 +1789,33 @@ impl Solver {
             label = format!(
                 "{PROFILE_LABEL} {} {} {:.0}%",
                 ["flop", "turn", "river"][st],
-                if with_init { "c-bet" } else { "stab" },
+                if with_init {
+                    "c-bet"
+                } else if leading {
+                    "lead"
+                } else {
+                    "stab"
+                },
                 bf * 100.0
             );
         }
 
         let mut sigma = vec![0f32; na * nh];
         self.solved_strategy_into(node, &mut sigma);
+        // A usual bet size names one size, often one the solve hardly uses.
+        // Each hand first moves all its betting onto that size, so who bets
+        // still comes from how much the solve bets the hand at any size,
+        // not from the sliver it put on this one.
+        if let (Some(_), Some(pi)) = (stats.bet_pct, pref) {
+            for h in 0..nh {
+                let mut all = 0f32;
+                for &(a, _) in &aggro {
+                    all += sigma[a * nh + h];
+                    sigma[a * nh + h] = 0.0;
+                }
+                sigma[pi * nh + h] = all;
+            }
+        }
         rake_to_target(&mut sigma, na, nh, reach, &target);
         self.put_lock(node_idx, sigma.clone(), label);
         self.mark_sym_dirty();
@@ -1740,7 +1850,13 @@ impl Solver {
             }
         } else if pref.is_some() {
             let bet_f = freq_of(&is_aggro);
-            let slot = if aggressor == Some(villain) { st } else { 7 };
+            let slot = if aggressor == Some(villain) {
+                st
+            } else if history.leads_into(villain) {
+                7
+            } else {
+                8
+            };
             acc[slot].0 += mass;
             acc[slot].1 += mass * bet_f;
         }
