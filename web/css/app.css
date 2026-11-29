@@ -722,6 +722,12 @@ textarea {
   font-size: 9px; line-height: 1.5; letter-spacing: .06em; text-transform: uppercase;
 }
 .hl-head .hl-f, .hl-head .hl-ev { font-weight: 400; opacity: .85; }
+/* EV / EQ view: one solid block in the grid cell's colour with the number
+   the grid shows; the letters keep the grid's dark edge on bright colours */
+.htb-h.val .hand-line { text-shadow: var(--cell-text-edge); }
+.hand-line.hv-main { font-size: 15px; font-weight: 600; }
+.htb-h.short .hand-line.hv-main { font-size: 13px; }
+.hand-line.hv-main .hv-num { flex: none; text-align: right; }
 .hand-tile .htb { display: flex; }
 .htb.flat {
   flex-direction: row; justify-content: space-between; align-items: center;
@@ -993,6 +999,7 @@ textarea {
 #hand-pop .hth .hl-head span { text-align: right; }
 #hand-pop .hth .hl-head .hl-ev { min-width: 26px; }
 #hand-pop .htb.flat { height: 30px; font-size: 10px; padding: 0 7px; }
+#hand-pop .hand-line.hv-main, #hand-pop .htb-h.short .hand-line.hv-main { font-size: 11px; gap: 10px; }
 
 .summary-row {
   display: flex; align-items: center; gap: 10px;
