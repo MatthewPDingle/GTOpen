@@ -1456,6 +1456,10 @@ const trustDial = initTrust($('trust-panel'), {
   toast,
   villain: () => browser.villainLocked,
   posLabel: p => browser.posLabel(p),
+  // the box hangs under the model's chip in the LOCKS list, which shows the level
+  anchor: () => document.querySelector('#view-browse .lb-chip.model'),
+  evidence: () => browser.modelEvidence(),
+  onChange: () => browser.renderLocksBar(),
   startSweep: async () => {
     // A sweep is a solve: it discards a running or unsaved solve, so it takes
     // the same discard confirms as LOAD and BUILD rather than silently losing work.
@@ -1475,6 +1479,9 @@ const trustDial = initTrust($('trust-panel'), {
   },
 });
 browser.onVillainLocksChange = () => trustDial.refresh();
+browser.modelDial = () => trustDial.chip();
+browser.onModelChip = () => trustDial.toggle();
+browser.onLocksBar = () => trustDial.place();
 // lock edits clear the server's trust readout: resync once
 browser.onLockEdit = () => pollStatus();
 // Browse "find best size": a one-board size sweep of the bet at this node
