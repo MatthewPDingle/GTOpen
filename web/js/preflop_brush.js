@@ -104,3 +104,26 @@ export function rangeTotals(policy, freeCheck = false) {
   }
   return totals;
 }
+
+/** A copy of a whole chart: every hand's call, raise and all-in share. An
+ *  over-full hand is scaled to 1, as the engine reads it. Null without a chart. */
+export function copyChart(policy) {
+  if (!policy) return null;
+  const chart = { call: [], raise: [], jam: [] };
+  for (let index = 0; index < 169; index++) {
+    const raw = BRUSH_ACTIONS.map(a => Math.max(0, Number(policy[a]?.[index]) || 0));
+    const sum = raw[0] + raw[1] + raw[2];
+    BRUSH_ACTIONS.forEach((a, k) => chart[a].push(sum > 1 ? raw[k] / sum : raw[k]));
+  }
+  return chart;
+}
+
+/** A copied chart as another grid stores it. Where checking is free nothing
+ *  folds: what does not raise or go all-in checks (stored as the call share). */
+export function pasteChart(chart, freeCheck = false) {
+  const out = copyChart(chart);
+  if (out && freeCheck) {
+    for (let index = 0; index < 169; index++) out.call[index] = Math.max(0, 1 - out.raise[index] - out.jam[index]);
+  }
+  return out;
+}

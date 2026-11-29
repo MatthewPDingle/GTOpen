@@ -22,7 +22,7 @@ import { createLeafNet, modelFor, valueTip } from './preflop_leafnet.js';
 import { blockersConfig, blockersOf } from './preflop_blockers.js';
 import { anteBy, anteConfig, anteOf, sameAnte, usesBbAnte } from './preflop_ante.js';
 import { JAM_PCT_DEFAULT, jamConfig, jamPct, jamPctOf, sameJam, scenarioJamPct } from './preflop_jam.js';
-import { BRUSH_ACTIONS, DRAW_ORDER, pureBrush, setShare, brushParts, handBrush, brushText, rangeTotals } from './preflop_brush.js';
+import { BRUSH_ACTIONS, DRAW_ORDER, pureBrush, setShare, brushParts, handBrush, brushText, rangeTotals, copyChart, pasteChart } from './preflop_brush.js';
 import { estimateView } from './preflop_memory.js';
 import { statusChips as chipsFor, isStopping, runningLabel, endedLabel } from './preflop_status.js';
 
@@ -43,6 +43,9 @@ const OLD_LEARNED_STORE = 'pfl-leaf';
 // One window-level pointer release for the paint grid: a handler registered
 // per editor open would pile up one more copy on every open.
 let onPaintRelease = null;
+// The chart taken with "copy" in the player editor: { chart, from, who }. It
+// lives here so it outlasts the editor and can go to another tab or player.
+let chartClip = null;
 window.addEventListener('mouseup', () => { if (onPaintRelease) onPaintRelease(); });
 
 const CHIP_STYLE = 'display:inline-block;padding:1px 6px;border:1px solid var(--line2);' +
@@ -2197,7 +2200,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         <button class="btn ghost" id="pfe-copyall" data-tip="Copies these numbers to every other seat and builds each seat's ranges for its position. Painted hands are not copied.">COPY TO ALL SEATS</button>
       </div>
       <div id="pfe-implied" class="mono dim" style="font-size:10px;margin:4px 0 6px" data-tip="What the ranges below actually come to. Compare with the numbers above."></div>
-      </div><div class="pfe-ranges"><div class="pfl-step" style="margin-top:6px" data-tip="What this seat does with each hand in each situation. Built from the numbers above. Pick a brush and click or drag over hands to change them. A brush can mix actions, such as call 60% and raise 40%. Painted hands stay until GENERATE FROM STATS runs again.">THE RANGES THIS PLAYER PLAYS</div>
+      </div><div class="pfe-ranges"><div class="pfl-step" style="margin-top:6px" data-tip="What this seat does with each hand in each situation. Built from the numbers above. Pick a brush and click or drag over hands to change them. A brush can mix actions, such as call 60% and raise 40%. Copy and paste take a whole chart to another tab or another player. Painted hands stay until GENERATE FROM STATS runs again.">THE RANGES THIS PLAYER PLAYS</div>
       <div id="pfe-rangenote"></div>
       <div id="pfe-study-hint" class="pfe-study-hint hidden" role="note"></div>
       <div class="seg" id="pfe-buckets" style="margin-top:8px">${
@@ -2225,6 +2228,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         <span id="pfe-paint-badge" class="hidden" style="background:#4b3a1a;color:#f3dfb2;padding:1px 6px;border-radius:8px;font-size:9px;letter-spacing:.08em">painted</span>
         <button type="button" class="btn ghost xs hidden" id="pfe-paint-undo" data-tip="Undo the last stroke in this bucket. A drag over several hands is one stroke.">undo</button>
         <button type="button" class="btn ghost xs hidden" id="pfe-paint-clear" data-tip="Discard every stroke in this bucket from this session.">clear</button>
+        <button type="button" class="btn ghost xs hidden" id="pfe-chart-copy" data-tip="Copies the chart on show. Open another tab, or another player, and press paste to start from it.">copy</button>
+        <button type="button" class="btn ghost xs hidden" id="pfe-chart-paste">paste</button>
       </div>
       <div id="pfe-paint-controls" class="pfl-gridbar pfe-brush" style="margin-top:6px">
         <div class="pfe-brush-parts" id="pfe-palette" role="group" aria-label="Brush">
@@ -2544,6 +2549,16 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     document.getElementById('pfe-paint-clear').addEventListener('click', () => {
       clearPaint(); paintBucket(); updateRangeNote();
     });
+    document.getElementById('pfe-chart-copy').addEventListener('click', e => {
+      const chart = canCopyChart() ? copyChart(bucketPol()) : null;
+      if (!chart) return;
+      chartClip = { chart, from: paintSituation(), who: editingModel()?.label || '' };
+      // say so on the button for a moment, then show paste beside it
+      e.currentTarget.textContent = 'copied';
+      setTimeout(() => { const b = document.getElementById('pfe-chart-copy'); if (b) b.textContent = 'copy'; }, 1200);
+      renderPaintState();
+    });
+    document.getElementById('pfe-chart-paste').addEventListener('click', pasteCopiedChart);
     document.getElementById('pfe-save').addEventListener('click', async () => {
       const name = document.getElementById('pfe-name').value.trim();
       if (!name) return editorMessage('Give the model a name before saving');
@@ -2970,6 +2985,57 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const canClear = !!m.paintBase?.[key];
     clear.disabled = !canClear;
     clear.dataset.tip = canClear ? 'Discard every stroke in this bucket from this session.' : 'No pre-paint copy in this session.';
+    const copy = document.getElementById('pfe-chart-copy');
+    const paste = document.getElementById('pfe-chart-paste');
+    if (!copy || !paste) return;
+    copy.classList.toggle('hidden', !canCopyChart());
+    paste.classList.toggle('hidden', !chartClip || !canPaint());
+    if (chartClip) {
+      paste.dataset.tip = `Replaces this chart with the one you copied: ${chartClip.from}${chartClip.who ? ` of ${chartClip.who}` : ''}. `
+        + 'Each hand keeps how often it raises, goes all-in and calls (a call is a limp in UNOPENED and VS LIMPS). '
+        + (editorFreeCheck() ? 'Checking is free here, so the folding share checks. ' : '')
+        + 'Undo takes it back.';
+    }
+  }
+
+  /** Hands can be changed in the grid on show (it is not a read-only view). */
+  function canPaint() {
+    return !editorUnopenedNotApplicable() && !editingModel()?.needsGeneration
+      && !(S.editBucket === 4 && editorContextualVersion());
+  }
+  /** There is a chart on show to copy. */
+  function canCopyChart() {
+    return !editorUnopenedNotApplicable() && !editingModel()?.needsGeneration && !!bucketPol();
+  }
+  /** One undo step for a change to the chart on show: `before` is paintSnapshot()
+   *  taken before bucketPol(true) could create the policy. */
+  function rememberPaint(pm, key, before) {
+    const history = (pm.paintHistory ??= {})[key] ??= [];
+    history.push(before);
+    if (history.length > 40) history.shift();
+    (pm.paintBase ??= {})[key] ??= before;
+    (pm.paintedBuckets ??= new Set()).add(key);
+  }
+  /** "paste": the chart on show becomes the copied one, as one undo step. */
+  function pasteCopiedChart() {
+    if (!chartClip || !canPaint()) return;
+    const pm = editingModel();
+    const key = bucketKey();
+    const before = paintSnapshot();
+    const pol = bucketPol(true);
+    if (!pm || !pol) return;
+    pm.painted = true; // stat edits now need explicit GENERATE
+    if (before) rememberPaint(pm, key, before);
+    const chart = pasteChart(chartClip.chart, editorFreeCheck());
+    for (const action of BRUSH_ACTIONS) pol[action] = [...chart[action]];
+    // A pasted cold response must reach the live size-band policies too.
+    if (S.editBucket === 2 && pm.profile.vs_raise_bands) {
+      for (const [, band] of pm.profile.vs_raise_bands) {
+        for (const action of BRUSH_ACTIONS) band[action] = [...chart[action]];
+      }
+    }
+    paintBucket();
+    updateRangeNote();
   }
 
   /** Under the grid: the colour key, with what the grid adds up to. */
@@ -3066,13 +3132,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     if (!pol) return;
     if (pm) {
       pm.painted = true; // stat edits now need explicit GENERATE
-      if (before && strokeStart) {
-        const history = (pm.paintHistory ??= {})[key] ??= [];
-        history.push(before);
-        if (history.length > 40) history.shift();
-        (pm.paintBase ??= {})[key] ??= before;
-        (pm.paintedBuckets ??= new Set()).add(key);
-      }
+      if (before && strokeStart) rememberPaint(pm, key, before);
     }
     strokeStart = false;
     // Where checking is free there is no fold: the brush's remainder checks.

@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.12.0 - 2026-11-29
+
+- Player editor, "The ranges this player plays": two new small buttons beside undo and clear, **copy** and **paste**. Copy takes the chart on show. Open another tab (VS LIMPS, VS RAISE and so on) or another player and press paste: that chart becomes the copied one, ready to edit from there.
+- Every hand keeps how often it raises, goes all-in and calls. A call is a limp in UNOPENED and VS LIMPS. Where checking is free (a blind facing limps), the folding share checks. The raise size of the tab you paste into stays as it was.
+- Undo takes a paste back in one step, and the copied chart stays ready until you copy another one or reload the page. Paste does not show on a grid that cannot be painted.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.11.3 - 2026-11-29
 
 - Browse: the pop-up you get when you hover a hand in the grid now stays inside the grid. It never lies over the panels on the right (the action tiles, node locking, HANDS) any more.
