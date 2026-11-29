@@ -119,6 +119,8 @@ export const api = {
   stop: () => req('POST', mw() ? '/api/mw/stop' : '/api/stop'),
   status: () => mw() ? req('GET', '/api/mw/status').then(mwStatus) : req('GET', '/api/status'),
   version: () => req('GET', '/api/version'),
+  /** Name the two players of the loaded two-player spot (labels only, no rebuild). */
+  setPositions: positions => req('POST', '/api/spot/positions', { positions }),
   node: path => req('POST', mw() ? '/api/mw/node' : '/api/node', { path }),
   exploit: (path, exploiter) => req('POST', mw() ? '/api/mw/exploit' : '/api/exploit', { path, exploiter }),
   pfBuild: (cfg, model) => req('POST', '/api/preflop/spot' + (model ? `?multiway_model=${encodeURIComponent(model)}` : ''), cfg),

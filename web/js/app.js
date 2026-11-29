@@ -14,11 +14,20 @@ import { allinThresholdPercent, allinThresholdRequest } from './threshold.js';
 import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
 import { initPixelGrids } from './pixel_grid.js';
 import { initVersion } from './version.js';
+import { cleanPositions, tabLabel, withPositions } from './positions.js';
 
 const $ = id => document.getElementById(id);
 initTooltips();
 initPixelGrids();
-initVersion($('app-version'), api.version, $('app-restart'));
+const versionInfo = api.version().catch(() => null); // an older server has no /api/version
+initVersion($('app-version'), () => versionInfo, $('app-restart'));
+/** True once the running server is known to keep position names with a spot
+ *  (server level 9). An older one refuses a spot request that carries them,
+ *  so until then the names stay on this page only. */
+let serverKeepsPositions = false;
+const positionsReady = versionInfo.then(info => {
+  serverKeepsPositions = (info?.server_level ?? 0) >= 9;
+});
 
 // ---------------------------------------------------------------------------
 // Tabs
@@ -115,6 +124,60 @@ function syncSeatNames() {
   });
 }
 for (let i = 0; i < 3; i++) $(`cfg-seat-${i}`).addEventListener('input', syncSeatNames);
+
+/** The two-player position names typed in SETUP ([first to act, last to
+ *  act]), or null when both are empty: the players are then OOP and IP. */
+const positionNames = () => cleanPositions([$('cfg-pos-0').value, $('cfg-pos-1').value]);
+
+/** The two range tabs carry the names: "BB · OOP" / "BTN · IP". */
+function syncPositionNames() {
+  const names = positionNames();
+  [0, 1].forEach(p => {
+    const tab = document.querySelector(`.rtab[data-player="${p}"]`);
+    const text = tabLabel(names, p);
+    if (tab && tab.textContent !== text) tab.textContent = text;
+  });
+}
+
+function setPositionFields(names) {
+  const clean = cleanPositions(names);
+  [0, 1].forEach(p => { $(`cfg-pos-${p}`).value = clean?.[p] || ''; });
+  syncPositionNames();
+}
+
+/** Names are labels, so typing one never asks for a rebuild: while SETUP
+ *  still describes the loaded two-player spot, the loaded spot (Browse, and
+ *  the next save of it) takes the new names at once. */
+let positionsTimer = null;
+/** Names typed here are still on their way to the server: a status reply
+ *  from before they land must not put the old ones back. */
+let positionsDirty = false;
+async function pushPositions() {
+  positionsTimer = null;
+  try {
+    if (!state.built || state.building || spotPlayers() !== 2 || setupPlayers !== 2) return;
+    const cfg = currentSpotRequest({ quiet: true });
+    if (!cfg || spotFingerprint(cfg) !== state.builtFingerprint) return;
+    const names = positionNames();
+    browser.setPositions(names);
+    state.builtSpot = withPositions(state.builtSpot, names);
+    try { localStorage.setItem('gtopen-last-spot', JSON.stringify(withPositions(cfg, names))); } catch { /* storage off */ }
+    if (serverKeepsPositions) await api.setPositions(names);
+  } catch (e) {
+    reportError(e, pushPositions, 'position names not saved');
+  } finally {
+    if (positionsTimer == null) positionsDirty = false;
+  }
+}
+for (const p of [0, 1]) {
+  $(`cfg-pos-${p}`).addEventListener('input', () => {
+    syncPositionNames();
+    renderStrip();
+    positionsDirty = true;
+    clearTimeout(positionsTimer);
+    positionsTimer = setTimeout(pushPositions, 400);
+  });
+}
 
 const REPORT_RUN_TIP = $('rep-run').dataset.tip || '';
 /** Switch the form between two and three players. Each count keeps its own
@@ -223,13 +286,10 @@ async function applyExportedSpot(ex) {
   previewNote.classList.toggle('hidden', !ex.publication);
   state.pendingPreflop = ex;
   state.pendingPreflopKey = preflopKey();
-  // the range tabs carry the positions from the lab: "BB · OOP" / "UTG · IP"
-  const rtabs = document.querySelectorAll('.rtab');
-  rtabs.forEach((x, i) => x.classList.toggle('active', i === 0));
-  if (rtabs.length >= 2) {
-    rtabs[0].textContent = `${ex.oop_pos} \u00b7 OOP`;
-    rtabs[1].textContent = `${ex.ip_pos} \u00b7 IP`;
-  }
+  // the positions from the lab: the range tabs read "BB · OOP" / "UTG · IP"
+  // and Browse names the players by them
+  setPositionFields([ex.oop_pos, ex.ip_pos]);
+  document.querySelectorAll('.rtab').forEach((x, i) => x.classList.toggle('active', i === 0));
   showTab('setup');
   refreshSession();
 }
@@ -297,6 +357,7 @@ async function applySpotToSetup(spot, { ranges = true } = {}) {
     return;
   }
   setSetupPlayers(2);
+  setPositionFields(spot.positions);
   if (spot.starting_pot != null) $('cfg-pot').value = spot.starting_pot;
   if (spot.effective_stack != null) $('cfg-stack').value = spot.effective_stack;
   if (spot.rake_pct != null) $('cfg-rake').value = spot.rake_pct;
@@ -550,6 +611,8 @@ function currentSpotRequest({ quiet = false } = {}) {
     oop: collectSizes('oop'),
     ip: collectSizes('ip'),
     ...(icm ? { icm } : {}),
+    // labels only (not part of the fingerprint below): BB, BTN, …
+    ...(serverKeepsPositions && positionNames() ? { positions: positionNames() } : {}),
   };
 }
 
@@ -906,6 +969,7 @@ window.addEventListener('mouseup', scheduleSessionRefresh);
  *  reports' OPEN IN BROWSE build-then-solve. */
 async function buildTree() {
   if (state.building) return false;
+  await positionsReady; // whether the request may carry the position names
   const cfg = currentSpotRequest();
   if (!cfg) {
     if (state.board.length < 3) reportError(new Error('pick at least a 3-card flop'));
@@ -964,17 +1028,17 @@ async function buildTree() {
     // Preflop context for Browse (position labels + ribbon prefix) comes from
     // the last Preflop Lab export — but only while SETUP still matches it. A
     // build with edited ranges/pot/stack is a different spot: drop the stale
-    // lab context (ribbon, positions, villain profiles) for good.
+    // lab context (ribbon, villain profiles) for good. The position names
+    // are SETUP's own fields now, so they stay until they are changed there.
     if (!three && state.pendingPreflop && preflopKey() !== state.pendingPreflopKey) {
       state.pendingPreflop = null;
       state.pendingPreflopKey = null;
-      const rtabs = document.querySelectorAll('.rtab');
-      if (rtabs.length >= 2) { rtabs[0].textContent = 'OOP'; rtabs[1].textContent = 'IP'; }
     }
     browser.seats = three ? cfg.seats.slice() : null; // Browse names three players by seat
+    browser.setPositions(three ? null : positionNames()); // and two by their positions
     if (!three && state.pendingPreflop) {
       const ex = state.pendingPreflop;
-      browser.preflop = { oop: ex.oop_pos, ip: ex.ip_pos, potBb: ex.pot_bb,
+      browser.preflop = { potBb: ex.pot_bb,
         effStackBb: ex.eff_stack_bb, segments: ex.segments || [],
         villains: ex.villains || null, aggressor: ex.aggressor ?? null,
         pot_type: ex.pot_type ?? null };
@@ -1142,6 +1206,14 @@ async function pollStatus() {
   $('mem-info').textContent = st.tree ? detailLine(st.tree, st) : '';
   // Browse names three players by their seats (also after a page reload)
   browser.seats = isThreeWay(st.spot_request) ? (st.spot_request.seats || SEAT_DEFAULTS).slice() : null;
+  // ... and two players by their positions; the server keeps those with the
+  // spot, so they are there after a reload and on a loaded save. (An older
+  // server does not: the names set at BUILD then stay as they are.)
+  if (serverKeepsPositions && !positionsDirty && st.spot_request &&
+      browser.setPositions(isThreeWay(st.spot_request) ? null : st.spot_request.positions) &&
+      $('view-browse').classList.contains('active')) {
+    browser.refresh();
+  }
   refreshSession();
   if (st.state === 'error' && st.error && st.error !== solveErrorShown) {
     solveErrorShown = st.error;
@@ -1331,6 +1403,7 @@ async function loadSolve() {
     try {
       const st = await api.status();
       if (st && st.spot_request) {
+        browser.setPositions(isThreeWay(st.spot_request) ? null : st.spot_request.positions);
         await applySpotToSetup(st.spot_request);
         // a page refresh restores SETUP from this key: left on the last BUILT
         // spot, the refreshed page would call the loaded solve "SETUP changed"
@@ -1524,6 +1597,7 @@ initPreflopLab({
 /** Apply a report's spot + a chosen board into SETUP, then build and solve. */
 async function openReportSpot(spot, board, steps = []) {
   setSetupPlayers(2); // reports are two-player spots
+  setPositionFields(spot.positions);
   $('cfg-pot').value = spot.starting_pot;
   $('cfg-stack').value = spot.effective_stack;
   $('cfg-rake').value = spot.rake_pct;
@@ -1632,6 +1706,13 @@ try {
     await fillThreeWayForm(lastSpot3, { ranges: false }).catch(() => {});
   }
   if (want !== setupPlayers) setSetupPlayers(want);
+  // the server's names for the two-player spot it holds win over the ones
+  // this browser remembered (they may have been typed somewhere else)
+  await positionsReady;
+  const held2 = st?.spot_request && !isThreeWay(st.spot_request) ? st.spot_request : null;
+  if (serverKeepsPositions && held2 && spotFingerprint(held2) === spotFingerprint(lastSpot)) {
+    setPositionFields(held2.positions);
+  }
   refreshSession();
   // initial status poll
   pollStatus();

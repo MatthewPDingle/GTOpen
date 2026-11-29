@@ -96,6 +96,9 @@ pub struct Solver {
     pub locks: std::collections::HashMap<u32, Vec<f32>>,
     /// Display labels for locked nodes (path descriptions), node index keyed.
     pub lock_labels: std::collections::HashMap<u32, String>,
+    /// The two players' position names, first to act first (e.g. BB, BTN).
+    /// Labels only: nothing in the solve reads them. Kept in saves.
+    pub positions: Option<[String; 2]>,
     /// Undo/redo history of lock edits (session only, never saved).
     pub(crate) lock_history: crate::lock_history::LockHistory,
     /// Running least-exploitable fits (node index keyed; session only).
@@ -215,6 +218,7 @@ impl Solver {
             algo: Algorithm::Dcfr,
             locks: std::collections::HashMap::new(),
             lock_labels: std::collections::HashMap::new(),
+            positions: None,
             lock_history: Default::default(),
             fits: std::collections::HashMap::new(),
             trust: None,

@@ -284,6 +284,16 @@ without rake. On big trees EVs at root-street nodes are cut back (`ev_skipped`:
 same calls by which kind is loaded; the Players switch on Setup & Solve picks
 the kind to build (`node tools/test_three_players.mjs`).
 
+Position names of a two-player spot (BB, BTN; `web/js/positions.js`,
+`node tools/test_positions.mjs`): `/api/spot` takes an optional
+`positions: [first to act, last to act]`. They are labels only, never part of
+the tree or the page's spot fingerprint. The server keeps them on the
+session's `spot_request` (echoed by `/api/status`), `POST /api/spot/positions
+{positions}` renames the loaded spot without a rebuild, and `/api/save` writes
+them to the save header (`Solver::positions`; older saves load without). The
+page fills them from a Preflop Lab export or the two SETUP boxes, and Browse
+(`posLabel`) falls back to OOP / IP for a player with no name.
+
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with
 `"sweep": {"player": 0|1, "sizes": [25,33,50,75,125], "target": 0.15,

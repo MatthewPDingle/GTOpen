@@ -608,6 +608,17 @@ struct SpotRequest {
     /// Tournament payouts: terminals pay ICM prize-equity changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     icm: Option<solver::icm::postflop::PostflopIcm>,
+    /// The two players' position names, first to act first (e.g. BB, BTN).
+    /// Labels only: the page shows them in place of OOP / IP. Kept in saves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    positions: Option<[String; 2]>,
+}
+
+/// Position names as they are kept: trimmed, at most 12 characters each, and
+/// `None` when neither player has a name (an empty one means "not named").
+fn clean_positions(positions: Option<[String; 2]>) -> Option<[String; 2]> {
+    let names = positions?.map(|name| name.trim().chars().take(12).collect::<String>());
+    names.iter().any(|name| !name.is_empty()).then_some(names)
 }
 
 fn default_allin_threshold() -> f64 {
@@ -895,8 +906,9 @@ const TREE_BYTES_PER_NODE: f64 = 100.0;
 
 async fn build_spot(
     State(state): State<Arc<AppState>>,
-    Json(req): Json<SpotRequest>,
+    Json(mut req): Json<SpotRequest>,
 ) -> Result<Json<TreeInfo>, ApiError> {
+    req.positions = clean_positions(req.positions.take());
     let config = req.to_spot_config().map_err(bad_request)?;
 
     // Validate-then-swap: build and size-check the NEW spot before touching
@@ -5019,6 +5031,31 @@ struct SaveRequest {
     name: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PositionsRequest {
+    /// `[first to act, last to act]`; null or two empty names clears them.
+    positions: Option<[String; 2]>,
+}
+
+/// Name the two players of the spot that is loaded (BB, BTN, ...). The names
+/// are labels: the tree and the solve are untouched, so this works on a
+/// finished or a running solve alike. They live with the session's spot
+/// request (the page reads them from `/api/status`) and go into its saves.
+async fn set_positions(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<PositionsRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let positions = clean_positions(req.positions);
+    let mut status = state.status.lock().unwrap();
+    let spot = status
+        .spot_request
+        .as_mut()
+        .ok_or_else(|| bad_request("no spot built yet"))?;
+    spot.positions = positions.clone();
+    Ok(Json(serde_json::json!({ "positions": positions })))
+}
+
 async fn save_solve(
     State(state): State<Arc<AppState>>,
     Json(req): Json<SaveRequest>,
@@ -5042,8 +5079,12 @@ async fn save_solve(
     };
     let path = saves_dir().join(format!("{name}.gto"));
     let path_str = path.to_str().unwrap().to_string();
+    // the position names live with the session's spot request
+    let positions = (state.status.lock().unwrap().spot_request.as_ref())
+        .and_then(|spot| spot.positions.clone());
     tokio::task::spawn_blocking(move || {
         let mut s = lock_unpoisoned(&solver);
+        s.positions = positions;
         s.save(&path_str)
     })
     .await
@@ -5221,7 +5262,10 @@ async fn load_solve(
     let spot = &solver.spot;
     let info = tree_info(spot, solver.arena_bytes() as f64 / 1e6);
     let iteration = solver.iteration;
-    let spot_request = spot_request_from_config(&spot.config);
+    let mut spot_request = spot_request_from_config(&spot.config);
+    if let Some(req) = spot_request.as_mut() {
+        req.positions = clean_positions(solver.positions.clone());
+    }
     let session = Session {
         solver: Arc::new(Mutex::new(solver)),
         stop: Arc::new(AtomicBool::new(false)),
@@ -5279,6 +5323,7 @@ fn spot_request_from_config(config: &SpotConfig) -> Option<SpotRequest> {
         oop: conv(&t.oop),
         ip: conv(&t.ip),
         icm: t.icm.clone(),
+        positions: None, // names are not part of the config; the caller adds them
     })
 }
 
@@ -5415,6 +5460,7 @@ async fn main() {
     let app = Router::new()
         .route("/api/version", get(version::get_version))
         .route("/api/spot", post(build_spot))
+        .route("/api/spot/positions", post(set_positions))
         .route("/api/solve", post(start_solve))
         .route("/api/stop", post(stop_solve))
         .route("/api/status", get(get_status))
@@ -5960,6 +6006,97 @@ mod allin_threshold_tests {
             post_json(app.clone(), "/api/locks/redo", serde_json::json!(null)).await;
         assert_eq!(json(&response)["label"], "Unlock · Ks7h2d3c4s root");
         assert_eq!(locks(), 1);
+    }
+
+    /// The players' position names are labels on the loaded spot: sent with
+    /// the build or set afterwards without a rebuild, echoed by the status,
+    /// and kept in the save.
+    #[tokio::test]
+    async fn position_names_follow_the_spot_into_status_and_saves() {
+        let state = Arc::new(AppState::default());
+        let app = Router::new()
+            .route("/api/spot", post(build_spot))
+            .route("/api/spot/positions", post(set_positions))
+            .route("/api/status", get(get_status))
+            .route("/api/save", post(save_solve))
+            .route("/api/load", post(load_solve))
+            .with_state(state.clone());
+        let json = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        let named = || async {
+            let response = app
+                .clone()
+                .oneshot(Request::get("/api/status").body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["spot_request"]["positions"]
+                .clone()
+        };
+
+        // no spot yet: nothing to name
+        let names = serde_json::json!({"positions": ["BB", "BTN"]});
+        let (status, _) = post_json(app.clone(), "/api/spot/positions", names.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        // a spot built without names has none (the page falls back to OOP / IP)
+        let mut body: serde_json::Value = serde_json::from_str(BASE).unwrap();
+        body["board"] = serde_json::json!("Ks7h2d3c4s");
+        let (status, response) = post_json(app.clone(), "/api/spot", body.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert!(named().await.is_null());
+
+        // names sent with the build are trimmed and capped
+        body["positions"] = serde_json::json!(["  BB ", "a-very-long-seat-name"]);
+        let (status, response) = post_json(app.clone(), "/api/spot", body.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(named().await, serde_json::json!(["BB", "a-very-long-"]));
+
+        // renaming needs no rebuild: the session (and a solve on it) stays
+        let solver_before = Arc::as_ptr(&lock_unpoisoned(&state.session).as_ref().unwrap().solver);
+        let (status, response) = post_json(app.clone(), "/api/spot/positions", names).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(
+            json(&response)["positions"],
+            serde_json::json!(["BB", "BTN"])
+        );
+        assert_eq!(named().await, serde_json::json!(["BB", "BTN"]));
+        let solver_after = Arc::as_ptr(&lock_unpoisoned(&state.session).as_ref().unwrap().solver);
+        assert_eq!(solver_before, solver_after);
+
+        // the save keeps them, and a load brings them back
+        let save = format!("positions-test-{}", std::process::id());
+        let name = serde_json::json!({ "name": save });
+        let (status, response) = post_json(app.clone(), "/api/save", name.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        let cleared = serde_json::json!({"positions": ["", " "]});
+        let (_, response) = post_json(app.clone(), "/api/spot/positions", cleared).await;
+        assert!(
+            json(&response)["positions"].is_null(),
+            "two empty names clear them"
+        );
+        assert!(named().await.is_null());
+        let (status, response) = post_json(app.clone(), "/api/load", name.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(named().await, serde_json::json!(["BB", "BTN"]));
+
+        // one name alone is kept; the other player stays unnamed
+        let one = serde_json::json!({"positions": ["", "BTN"]});
+        let (_, response) = post_json(app.clone(), "/api/spot/positions", one).await;
+        assert_eq!(json(&response)["positions"], serde_json::json!(["", "BTN"]));
+
+        // a save made without names loads without them
+        let (_, _) = post_json(
+            app.clone(),
+            "/api/spot/positions",
+            serde_json::json!({"positions": null}),
+        )
+        .await;
+        let (status, _) = post_json(app.clone(), "/api/save", name.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = post_json(app.clone(), "/api/load", name).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(named().await.is_null());
+        std::fs::remove_file(saves_dir().join(format!("{save}.gto"))).unwrap();
     }
 
     #[tokio::test]
