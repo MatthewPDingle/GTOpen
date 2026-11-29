@@ -23,13 +23,15 @@ export const BLACK = '#000';
 const BASE = [26, 26, 26];        // --bg2, a cell with nothing on it
 const RARE_OPACITY = 0.42;        // .cell.rare in app.css
 const FILL_OPACITY = 0.8;         // .cell .fill in app.css
-/** A contrast this high reads at full ease (white on the action reds, greens
- *  and blue is 60 to 95); text on less counts as partly lost, and at LOW or
- *  under (white on yellow, black on the dark cell) as lost. */
-const FULL = 60, LOW = 30;
-/** One colour for a whole name or number when at least this much of it reads,
- *  by area; under that the letters are split. */
-const WHOLE = 0.8;
+/** A contrast this high reads well enough to keep one colour across two
+ *  backgrounds (near the turn from white to black, on the oranges and golds
+ *  of EV and EQ, both colours reach about 50 and neither much more); under
+ *  it text counts as partly lost, and at LOW or under (white on yellow, black
+ *  on the dark cell) as lost. */
+const FULL = 45, LOW = 30;
+/** One colour for a whole name or number when at least this much of every
+ *  character reads, by area; under that the letters are split. */
+const WHOLE = 0.85;
 
 // ----------------------------- colours ---------------------------------
 
@@ -93,50 +95,53 @@ export function textOn(color) {
 
 // ------------------------------ the choice ------------------------------
 
-const NX = 8, NY = 8;
+const NX = 3, NY = 8;   // sample points per character
 const reads = c => Math.max(0, Math.min(1, (c - LOW) / (FULL - LOW)));
 
 /**
  * The colour for one piece of text.
  * `regions`: what is painted in the cell, later ones on top, each
  * `{ x0, x1, y0, y1, rgb }` in fractions of the cell (y from the top).
- * `box`: where the text's ink is, the same way. `base`: the bare cell.
+ * `box`: where the text's ink is, the same way; `chars`: how many characters
+ * it holds, side by side. `base`: the bare cell.
  * Returns `{ color }` for one colour, or `{ split: [...] }`: the regions
  * behind the text, each with the `color` its part of the letters takes
  * (the rest of the letters, over the bare cell, takes `rest`).
  */
-export function pickText(regions, box, base = BASE) {
+export function pickText(regions, box, chars = 1, base = BASE) {
   const near = regions.filter(r => r.x1 > box.x0 && r.x0 < box.x1 && r.y1 > box.y0 && r.y0 < box.y1);
   if (!near.length) return { color: textOn(base) };
-  // what is behind the ink, by area
-  const seen = new Map();
-  for (let a = 0; a < NX; a++) {
-    const x = box.x0 + (a + 0.5) / NX * (box.x1 - box.x0);
-    for (let b = 0; b < NY; b++) {
-      const y = box.y0 + (b + 0.5) / NY * (box.y1 - box.y0);
-      let rgb = base;
-      for (let k = near.length - 1; k >= 0; k--) {
-        const r = near[k];
-        if (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1) { rgb = r.rgb; break; }
+  // How much of each character reads in white and in black: every bit of its
+  // area counts in full at a contrast of FULL, not at all at LOW, in part
+  // between. A colour is judged by the character it serves worst, so that no
+  // single letter or digit is lost.
+  const n = Math.max(1, chars), cw = (box.x1 - box.x0) / n;
+  const seen = new Set();
+  let white = 1, black = 1, whiteRaw = 0, blackRaw = 0;
+  for (let c = 0; c < n; c++) {
+    let w = 0, k = 0;
+    for (let a = 0; a < NX; a++) {
+      const x = box.x0 + (c + (a + 0.5) / NX) * cw;
+      for (let b = 0; b < NY; b++) {
+        const y = box.y0 + (b + 0.5) / NY * (box.y1 - box.y0);
+        let rgb = base;
+        for (let i = near.length - 1; i >= 0; i--) {
+          const r = near[i];
+          if (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1) { rgb = r.rgb; break; }
+        }
+        seen.add(rgb);
+        const cW = contrast(true, rgb), cK = contrast(false, rgb);
+        w += reads(cW); k += reads(cK);
+        whiteRaw += cW; blackRaw += cK;
       }
-      const key = rgb.map(Math.round).join(',');
-      const e = seen.get(key);
-      if (e) e.n++; else seen.set(key, { rgb, n: 1 });
     }
+    white = Math.min(white, w / (NX * NY));
+    black = Math.min(black, k / (NX * NY));
   }
-  // how much of the text reads in white and in black: each bit of area counts
-  // in full at a contrast of FULL, not at all at LOW, in part between
-  let white = 0, black = 0, whiteRaw = 0, blackRaw = 0;
-  for (const { rgb, n } of seen.values()) {
-    const w = contrast(true, rgb), k = contrast(false, rgb), share = n / (NX * NY);
-    white += share * reads(w);
-    black += share * reads(k);
-    whiteRaw += share * w;
-    blackRaw += share * k;
-  }
-  const useBlack = black > white || (black === white && blackRaw > whiteRaw);
-  if (seen.size === 1 || Math.max(white, black) >= WHOLE) {
-    return { color: useBlack ? BLACK : WHITE };
+  // one thing behind all of it: the better of the two, however good
+  if (seen.size === 1) return { color: blackRaw > whiteRaw ? BLACK : WHITE };
+  if (Math.max(white, black) >= WHOLE) {
+    return { color: black > white || (black === white && blackRaw > whiteRaw) ? BLACK : WHITE };
   }
   return {
     rest: textOn(base),
@@ -243,15 +248,15 @@ const grids = new WeakMap();   // grid element -> { cell, tag, sub, opts }
 const watched = new Set();     // grids to repaint when the fonts arrive
 
 let canvas = null;
-function metrics(el) {
+function metrics(el, probe) {
   const cs = getComputedStyle(el);
   const fs = parseFloat(cs.fontSize) || 12;
   let adv = fs * 0.6, inkAsc = fs * 0.72, inkDesc = 0, fAsc = fs * 1.0, fDesc = fs * 0.28;
   try {
     canvas ||= document.createElement('canvas').getContext('2d');
     canvas.font = `${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
-    const t = canvas.measureText('AKQJT98s%');
-    adv = t.width / 9;
+    const t = canvas.measureText(probe);
+    adv = t.width / probe.length;
     inkAsc = t.actualBoundingBoxAscent;
     inkDesc = t.actualBoundingBoxDescent;
     if (t.fontBoundingBoxAscent) { fAsc = t.fontBoundingBoxAscent; fDesc = t.fontBoundingBoxDescent; }
@@ -288,8 +293,9 @@ function gridState(grid, opts) {
   if (st.cell && !st.tag) {
     const first = grid.firstElementChild;
     const tag = first?.querySelector('.tag'), sub = first?.querySelector('.sub');
-    st.tag = tag ? metrics(tag) : null;
-    st.sub = sub ? metrics(sub) : null;
+    // the height of the letters a name is made of, and of the digits
+    st.tag = tag ? metrics(tag, 'AKJT98s') : null;
+    st.sub = sub ? metrics(sub, '0123456789') : null;
   }
   return st;
 }
@@ -319,10 +325,13 @@ function paintCell(cell, st) {
     return;
   }
   const regions = cellRegions(cell, st.opts);
-  if (tag) apply(tag, pickText(regions, tagBox(st.tag, tag.textContent.length, st.cell)));
+  if (tag) {
+    const n = tag.textContent.length;
+    apply(tag, pickText(regions, tagBox(st.tag, n, st.cell), n));
+  }
   if (sub) {
     const n = sub.textContent.length;
-    apply(sub, n && st.sub ? pickText(regions, subBox(st.sub, n, st.cell)) : null);
+    apply(sub, n && st.sub ? pickText(regions, subBox(st.sub, n, st.cell), n) : null);
   }
 }
 
@@ -340,9 +349,11 @@ export function paintCellText(cell, opts) {
   if (grid) paintCell(cell, gridState(grid, opts));
 }
 
-// the web font has other letter sizes than the stand-in drawn before it loads
-if (typeof document !== 'undefined' && document.fonts?.ready) {
-  document.fonts.ready.then(() => {
+// The web font has other letter sizes than the stand-in drawn before it
+// loads, and a weight loads only when it is first used: measure again and
+// repaint each time fonts have arrived.
+if (typeof document !== 'undefined' && document.fonts?.addEventListener) {
+  document.fonts.addEventListener('loadingdone', () => {
     for (const grid of watched) {
       const st = grids.get(grid);
       if (!st || !grid.isConnected) continue;

@@ -53,8 +53,8 @@ assert.deepEqual(pickText(fromBottom(0.5, yellow), name), { color: WHITE });
 assert.deepEqual(pickText(fromBottom(0.5, yellow), num), { color: BLACK });
 // the bar ends a hair under the top of the name, or covers a sliver of it:
 // still one colour
-assert.deepEqual(pickText(fromBottom(0.89, yellow), name), { color: BLACK });
-assert.deepEqual(pickText(fromBottom(0.77, yellow), name), { color: WHITE });
+assert.deepEqual(pickText(fromBottom(0.89, yellow), name, 3), { color: BLACK });
+assert.deepEqual(pickText(fromBottom(0.77, yellow), name, 3), { color: WHITE });
 // the bar's top edge runs through the middle of the name: no one colour
 // reads, so the letters are split where the background changes
 const cut = pickText(fromBottom(0.83, yellow), name);
@@ -66,9 +66,15 @@ assert.deepEqual(pickText(fromBottom(0.83, green), name), { color: WHITE });
 assert.deepEqual(pickText([{ x0: 0, x1: 0.2, y0: 0, y1: 1, rgb: red }, { x0: 0.2, x1: 1, y0: 0, y1: 1, rgb: green }], name), { color: WHITE });
 // per-combo columns: the number half on the dark cell, half on a yellow column
 const cols = [{ x0: 0, x1: 0.75, y0: 0.97, y1: 1, rgb: red }, { x0: 0.75, x1: 1, y0: 0.3, y1: 1, rgb: yellow }];
-const half = pickText(cols, num);
+const half = pickText(cols, num, 4);
 assert.ok(half.split);
 assert.deepEqual(half.split.map(r => r.color), [BLACK], 'only what is behind the number counts');
+// one digit of four on the dark cell, the rest on a yellow column: black
+// would lose that digit whole, so the number is split although three
+// quarters of it would read
+const one = [{ x0: 0.645, x1: 1, y0: 0.3, y1: 1, rgb: yellow }];
+assert.ok(pickText(one, num, 4).split, 'no digit is lost');
+assert.deepEqual(pickText(one, { ...num, x0: 0.65 }, 3), { color: BLACK }, 'all three digits on the column');
 // a later region lies on top of an earlier one
 assert.deepEqual(pickText([...whole(yellow), ...whole(red)], name), { color: WHITE });
 
