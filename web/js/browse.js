@@ -6,6 +6,7 @@ import { cellInfo, cellCombos, comboIndex, cardToString, cardFromString,
 import { api, toast } from './api.js';
 import { cleanPositions, positionLabel, samePositions } from './positions.js';
 import { placeGridTip } from './tip_place.js';
+import { paintGridText, textOn, BLACK } from './cell_text.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
@@ -2540,6 +2541,8 @@ export class Browser {
         }
       }
     }
+    // the names and numbers in plain black or white, by what is behind them
+    paintGridText(this.els.matrix);
     this.renderFilterState();
   }
 
@@ -2933,7 +2936,10 @@ export class Browser {
           (lines.length ? ' Under it, what each action is worth to this hand.' : '');
       // the top line's small note gives the other number, not the same one twice
       if (isEq) meta = h.ev != null ? `EV ${fmt(h.ev)}` : '';
-      body = `<div class="htb-h val${compact ? ' short' : ''}"${v != null ? ` style="background:${val.color(v)}"` : ''} data-tip="${tip}">` +
+      // plain black letters on a bright colour, white on the others
+      const bg = v != null ? val.color(v) : null;
+      const ink = bg && textOn(bg) === BLACK ? ' ink' : '';
+      body = `<div class="htb-h val${compact ? ' short' : ''}${ink}"${bg ? ` style="background:${bg}"` : ''} data-tip="${tip}">` +
         `<div class="hand-lines"><div class="hand-line hv-main"><span class="hl-lab">${isEq ? 'Equity' : 'EV'}</span>` +
         `<span class="hv-num">${v == null ? '—' : isEq ? (v * 100).toFixed(1) + '%' : fmt(v)}</span></div>` +
         `${lines.join('')}</div></div>`;

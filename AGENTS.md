@@ -319,6 +319,16 @@ the panel beside it; never on the hovered hand; on a side that covers no hand
 of the range when there is one (`.cell.empty` is free space), else on the
 usual side (Browse right, Lab below) unless another covers two hands less.
 
+Text on the hand grids (`.cell .tag` the name, `.cell .sub` the number) is
+plain black or plain white, no outline and no shadow (the user's choice,
+2026-11-29): `web/js/cell_text.js` (`node tools/test_cell_text.mjs`) picks the
+one that reads better on what the cell shows behind that piece of text, and
+splits the letters only where no single colour reads (half on a bright bar,
+half on the dark cell). It reads the `.bars` / `.fill` inline styles the grid
+code wrote, so a grid only calls `paintGridText(grid)` after painting (or
+`paintCellText(cell)`); a new way of filling a cell must stay readable from
+those inline sizes and colours. The EV / EQ combo tiles use `textOn(colour)`.
+
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with
 `"sweep": {"player": 0|1, "sizes": [25,33,50,75,125], "target": 0.15,
