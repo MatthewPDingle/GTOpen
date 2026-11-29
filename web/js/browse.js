@@ -385,6 +385,17 @@ export class Browser {
       };
       content.addEventListener('pointerenter', enter);
       content.addEventListener('pointerleave', leave);
+      // Hover preview: while the pointer is on a filter row or a suit button
+      // the grid shows that group's combos only. Listened for here, on the
+      // panel itself: a click rebuilds the rows under the pointer, and a row
+      // that is replaced never gets its mouseleave.
+      content.addEventListener('mouseover', e => {
+        const row = e.target.closest?.('.filter-row');
+        const btn = row ? null : e.target.closest?.('.suit-btn');
+        this.setFilterPreview(row ? { type: 'cat', key: row.dataset.key }
+          : btn ? { type: 'suit', key: btn.dataset.suit } : null);
+      });
+      content.addEventListener('mouseleave', () => this.setFilterPreview(null));
       content.addEventListener('focusin', enter);
       // defer: during focusout the browser has not moved focus to the next
       // control yet, and rebuilding the panel here would drop it
@@ -901,7 +912,6 @@ export class Browser {
     this.buildEqCurves();
     this.renderEqStats();
     this.drawEquityChart();
-    this.applyFilterPreview(); // clears any stale preview dim
     this.syncSegs();
     // matrix opacity is owned by renderMatrix(): it clears the loading dim on a
     // normal paint and keeps the .45 dim while EXPLOIT data for this node loads
@@ -1991,34 +2001,30 @@ export class Browser {
     return this.filterCats.size > 0 || this.filterSuits.size > 0;
   }
 
-  /** Hover-preview: dim matrix cells with no combos matching the hovered filter. */
-  applyFilterPreview() {
+  /** Does hand index hi of player p belong to the filter row or suit button
+   *  under the pointer? */
+  previewMatches(p, hi) {
     const pv = this.filterPreview;
-    const p = this.player;
-    for (let i = 0; i < 13; i++) {
-      for (let j = 0; j < 13; j++) {
-        const cell = this.cells[i * 13 + j];
-        if (!pv) { cell.classList.remove('pdim'); continue; }
-        let hasMatch = false;
-        for (const [a, b] of cellCombos(cellInfo(i, j))) {
-          const hi = this.handIdx[p].get(comboIndex(a, b));
-          if (hi === undefined) continue;
-          const h = this.view.players[p].hands[hi];
-          if (h.reach <= 1e-9) continue;
-          const c = this.cats[p][hi];
-          const m = pv.type === 'suit'
-            ? c.suits.has(pv.key)
-            : (c.made === pv.key || c.draw === pv.key || c.eqs === pv.key || c.eqa === pv.key);
-          if (m) { hasMatch = true; break; }
-        }
-        cell.classList.toggle('pdim', !hasMatch);
-      }
-    }
+    const c = this.cats[p][hi];
+    return pv.type === 'suit'
+      ? c.suits.has(pv.key)
+      : (c.made === pv.key || c.draw === pv.key || c.eqs === pv.key || c.eqa === pv.key);
   }
 
+  /** Is this combo one the grid draws? With the pointer on a filter row
+   *  (`preview`) that is the row's group alone, whatever filters are on:
+   *  the same hands the bar beside the row describes. Otherwise it is the
+   *  hands that pass the filters. */
+  gridShows(p, hi, preview = false) {
+    return preview ? this.previewMatches(p, hi) : this.handMatches(p, hi);
+  }
+
+  /** Hover preview: while the pointer is on a filter row the grid shows that
+   *  group's combos only (colours and numbers), the other hands dimmed. */
   setFilterPreview(pv) {
+    const same = (pv?.type === this.filterPreview?.type) && (pv?.key === this.filterPreview?.key);
     this.filterPreview = pv;
-    this.applyFilterPreview();
+    if (!same && this.view) this.renderMatrix();
   }
 
   /** Does hand index hi of player p pass the active filters? */
@@ -2160,14 +2166,14 @@ export class Browser {
   }
 
   /** Per-combo data for a cell (present + filter-matching, with reach): for the
-   *  per-combo EV/EQ columns. */
-  cellCombosData(i, j, p) {
+   *  per-combo EV/EQ columns. `preview`: see gridShows. */
+  cellCombosData(i, j, p, preview = false) {
     const idx = this.handIdx[p];
     const hands = this.handsFor(p);
     const out = [];
     for (const [a, b] of cellCombos(cellInfo(i, j))) {
       const hi = idx.get(comboIndex(a, b));
-      if (hi === undefined || !this.handMatches(p, hi)) continue;
+      if (hi === undefined || !this.gridShows(p, hi, preview)) continue;
       const h = hands[hi];
       const reach = this.presence(h, p);
       if (reach <= 1e-9) continue;
@@ -2177,8 +2183,9 @@ export class Browser {
     return out;
   }
 
-  cellAgg(i, j, p) {
-    // Aggregate hands of player p within a cell class.
+  cellAgg(i, j, p, preview = false) {
+    // Aggregate hands of player p within a cell class: the combos the grid
+    // shows only, so a cell's colours and number are theirs alone.
     const combos = cellCombos(cellInfo(i, j));
     const hands = this.handsFor(p);
     const idx = this.handIdx[p];
@@ -2196,7 +2203,7 @@ export class Browser {
       possible++;
       const hi = idx.get(comboIndex(a, b));
       if (hi === undefined) continue;
-      if (!this.handMatches(p, hi)) continue;
+      if (!this.gridShows(p, hi, preview)) continue;
       const h = hands[hi];
       const pr = this.presence(h, p);
       present++;
@@ -2231,9 +2238,19 @@ export class Browser {
     this.els.matrix.style.opacity = '';
     const effMode = this.effMode();
     const hands = this.handsFor(p);
-    const aggs = [];
-    for (let i = 0; i < 13; i++)
-      for (let j = 0; j < 13; j++) aggs.push(this.cellAgg(i, j, p));
+    // With the pointer on a filter row, a cell holding hands of that group
+    // shows those combos alone (`lit`); every other cell keeps what it showed
+    // and is dimmed.
+    const previewing = !!this.filterPreview;
+    const aggs = [], lit = [];
+    for (let i = 0; i < 13; i++) {
+      for (let j = 0; j < 13; j++) {
+        const pv = previewing ? this.cellAgg(i, j, p, true) : null;
+        const on = !!pv && pv.present > 0 && pv.reach > 1e-9;
+        lit.push(on);
+        aggs.push(on ? pv : this.cellAgg(i, j, p));
+      }
+    }
     // lock coverage for this node, painted as a corner dot per cell
     const lockAt = this.lockNodeLabel();
     const lockState = this.lockSummary(lockAt);
@@ -2317,6 +2334,8 @@ export class Browser {
       for (let j = 0; j < 13; j++) {
         const cell = this.cells[i * 13 + j];
         const agg = aggs[i * 13 + j];
+        const pv = lit[i * 13 + j];
+        cell.classList.toggle('pdim', previewing && !pv);
         const bars = cell.querySelector('.bars');
         const fill = cell.querySelector('.fill');
         const sub = cell.querySelector('.sub');
@@ -2359,7 +2378,7 @@ export class Browser {
           if (this.comboRows) {
             // Vertical: one column per combo, height = reach-fill x this combo's
             // frequency for the selected action.
-            const list = this.cellCombosData(i, j, p).filter(c => c.strat);
+            const list = this.cellCombosData(i, j, p, pv).filter(c => c.strat);
             if (!list.length) { bars.style.opacity = 0; sub.textContent = ''; }
             else {
               bars.style.opacity = 1;
@@ -2388,7 +2407,7 @@ export class Browser {
           // one vertical column per combo (cell chopped vertically): column
           // height = its reach, split by that combo's action frequencies with
           // the most aggressive actions (reds) at the bottom
-          const list = this.cellCombosData(i, j, p).filter(c => c.strat);
+          const list = this.cellCombosData(i, j, p, pv).filter(c => c.strat);
           if (!list.length) { bars.style.opacity = 0; sub.textContent = ''; }
           else {
             bars.style.opacity = 1;
@@ -2433,7 +2452,7 @@ export class Browser {
           // STRAT/EQ). Horizontal: one combined bar coloured by aggregate EV.
           const evText = agg.ev != null && agg.reach > 1e-9 ? fmt(agg.ev) : '';
           if (this.comboRows) {
-            const list = this.cellCombosData(i, j, p).filter(c => c.ev != null);
+            const list = this.cellCombosData(i, j, p, pv).filter(c => c.ev != null);
             renderCols(bars, fill, sub, list, c => evColor(c.ev), evText);
           } else {
             renderAgg(bars, fill, sub, agg.ev != null ? evColor(agg.ev) : null,
@@ -2442,7 +2461,7 @@ export class Browser {
         } else if (effMode === 'gain') {
           const gainText = agg.ev != null && agg.reach > 1e-9 && !faded ? fmt(agg.ev) : '';
           if (this.comboRows) {
-            const list = this.cellCombosData(i, j, p).filter(c => c.ev != null);
+            const list = this.cellCombosData(i, j, p, pv).filter(c => c.ev != null);
             renderCols(bars, fill, sub, list, c => gainColor(faded ? 0 : c.ev), gainText);
           } else {
             renderAgg(bars, fill, sub, agg.ev != null ? gainColor(faded ? 0 : agg.ev) : null,
@@ -2451,7 +2470,7 @@ export class Browser {
         } else if (effMode === 'eq') {
           const eqText = agg.eq != null && agg.reach > 1e-9 ? `${Math.round(agg.eq * 100)}%` : '';
           if (this.comboRows) {
-            const list = this.cellCombosData(i, j, p).filter(c => c.eq != null);
+            const list = this.cellCombosData(i, j, p, pv).filter(c => c.eq != null);
             renderCols(bars, fill, sub, list, c => eqColor(c.eq), eqText);
           } else {
             renderAgg(bars, fill, sub, agg.eq != null ? eqColor(agg.eq) : null,
@@ -2941,7 +2960,7 @@ export class Browser {
           `<div style="width:${((s / a.reach) * 100).toFixed(1)}%;background:${colors[k]}"></div>`).join('');
       }
       return `<div class="filter-row${sel ? ' sel' : ''}" data-key="${key}"
-        data-tip="The bar shows how these hands play here.">
+        data-tip="The bar shows how these hands play here. Point at the row and the grid shows these hands only. Click to keep the filter on.">
         <span class="fname">${label}</span>
         <span class="fpct">${pct.toFixed(1)}%</span>
         <span class="fbar">${bar}</span></div>`;
@@ -3000,10 +3019,6 @@ export class Browser {
         else this.filterCats.add(k);
         this.applyFilters();
       });
-      // hover preview: highlight matching hands in the matrix
-      r.addEventListener('mouseenter', () =>
-        this.setFilterPreview({ type: 'cat', key: r.dataset.key }));
-      r.addEventListener('mouseleave', () => this.setFilterPreview(null));
     });
     content.querySelectorAll('.suit-btn').forEach(b => {
       b.addEventListener('click', () => {
@@ -3012,9 +3027,6 @@ export class Browser {
         else this.filterSuits.add(t);
         this.applyFilters();
       });
-      b.addEventListener('mouseenter', () =>
-        this.setFilterPreview({ type: 'suit', key: b.dataset.suit }));
-      b.addEventListener('mouseleave', () => this.setFilterPreview(null));
     });
     content.querySelectorAll('[data-fmode]').forEach(b =>
       b.addEventListener('click', () => {
@@ -3026,8 +3038,12 @@ export class Browser {
       this.filterSuits.clear();
       this.applyFilters();
     });
-    // panel was rebuilt: re-sync the preview dim (hovered row may be gone)
-    this.applyFilterPreview();
+    // the panel was rebuilt: a previewed row that is gone no longer holds the pointer
+    const pv = this.filterPreview;
+    if (pv && !content.querySelector(pv.type === 'suit'
+        ? `.suit-btn[data-suit="${pv.key}"]` : `.filter-row[data-key="${pv.key}"]`)) {
+      this.setFilterPreview(null);
+    }
     if (focusSel) content.querySelector(focusSel)?.focus();
   }
 

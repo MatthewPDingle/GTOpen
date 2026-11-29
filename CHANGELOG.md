@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.11.1 - 2026-11-29
+
+- Browse, FILTERS tab: while you point at a row (Flush, Top pair, a suit button and so on), the hands of that group now show only their matching combos in the grid. The colours and the number of a hand are for those combos alone, in STRAT, EV, EQ and EXPLOIT. Before, a hand such as AKs kept the colours of all its combos, so it could look mostly check while its flushes mostly bet. The other hands stay dimmed as before.
+- Clicking a row keeps the filter on and already showed the matching combos only. The row's tooltip now says so.
+- The dimming no longer stays on the grid after a click on a row.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.11.0 - 2026-11-29
 
 - Browse now names the two players by their positions (BB, BTN and so on) instead of OOP and IP: in the action ribbon, the "Hands of" switch and everywhere else a player is named.
