@@ -15,7 +15,7 @@ import { cellInfo } from './cards.js';
 import { actionText, formatPreflopView } from './preflop_actions.js';
 import { blindSizes, blindPosts, smallBlindBb, unraisedWinner } from './preflop_blinds.js';
 import { renderModelEvidence, renderEvidenceLink } from './model_evidence.js';
-import { editPostflopStats, hasContextualBetting } from './postflop_context.js';
+import { editPostflopBoxes, hasContextualBetting, postflopBoxes } from './postflop_context.js';
 import { defaultGame } from './rangelab_ref.js';
 import { initPreflopTrust } from './preflop_trust.js';
 import { createLeafNet, modelFor, valueTip } from './preflop_leafnet.js';
@@ -2204,8 +2204,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         <label data-tip="How often they fold to a bet or raise on the turn, whatever its size.">fold vs bet turn % <input id="pfe-fb1" type="number" min="0" max="100"></label>
         <label data-tip="How often they fold to a bet or raise on the river, whatever its size.">fold vs bet river % <input id="pfe-fb2" type="number" min="0" max="100"></label>
         <label data-tip="How often they raise when facing a bet or raise, on any street. Fold, raise and call add up to 100. Their strongest hands raise first.">raise vs bet % <input id="pfe-rvb" type="number" min="0" max="100" step="0.5"></label>
-        <label data-tip="How often they bet without the initiative when nobody has bet: leading into the last raiser, or betting after that player checks. One number for all streets.">donk / stab % <input id="pfe-donk" type="number" min="0" max="100"></label>
-        <label data-tip="Whether their bets and raises after the flop use the smallest or the largest size on offer.">bet size <select id="pfe-bsz"><option value="min">min</option><option value="max">max</option></select></label>
+        <label data-tip="How often they bet first into the player who made the last bet or raise, before that player has checked. One number for all streets.">lead % <input id="pfe-lead" type="number" min="0" max="100"></label>
+        <label data-tip="How often they bet without the initiative once the player who had it has checked, or when nobody raised. One number for all streets.">stab % <input id="pfe-stab" type="number" min="0" max="100"></label>
+        <label data-tip="The bet they usually make, as a percent of the pot. They use the nearest size on the menu, for raises too.">usual bet, % of pot <input id="pfe-bpct" type="number" min="0" step="1"></label>
       </div>
       <div class="btn-row" style="margin-top:8px">
         <button class="btn" id="pfe-gen" data-tip="Rebuilds this seat's ranges from the numbers above, replacing any hands you painted. It lights up when the numbers and the ranges disagree.">GENERATE FROM STATS</button>
@@ -2311,14 +2312,23 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     }
     const originalInputs = new Map([...document.querySelectorAll('#pfe-stats input, #pfe-stats select')].map(e => [e.id,e.value]));
     const inputUnchanged = id => document.getElementById(id).value === originalInputs.get(id);
-    const pfDef = { cbet: [65, 55, 45], fold_to_bet: [45, 48, 52], raise_bet: 9, donk: 8, bet_size: 'min' };
+    const pfDef = { cbet: [65, 55, 45], fold_to_bet: [45, 48, 52], raise_bet: 9, donk: 22, lead: 4, stab: 40, bet_size: 'min', bet_pct: 50 };
     const pf = m.postflop || pfDef;
+    const boxes = postflopBoxes(pf);
+    const sizeBox = document.getElementById('pfe-bpct');
+    if (boxes.betPct === '') {
+      // a profile from before the box: say what it does while the box is empty
+      sizeBox.placeholder = boxes.betEmpty;
+      sizeBox.closest('label').dataset.tip += ` Empty: always the ${boxes.betEmpty} size on the menu.`;
+    }
     if (hasContextualBetting(pf)) {
-      const legacy = document.getElementById('pfe-donk');
+      // one disabled box for the old single number; no separate stab box
+      const legacy = document.getElementById('pfe-lead');
       legacy.disabled = true;
       legacy.closest('label').firstChild.textContent = 'legacy donk / stab % ';
       legacy.closest('label').dataset.tip = 'Shown for reference only. This player\u2019s bets without the initiative are estimated for each street and pot type instead.';
-      document.getElementById('pfe-bsz').closest('label').dataset.tip = 'The size they prefer for their other bets and raises. Bets without the initiative keep the solver\u2019s mix of sizes.';
+      document.getElementById('pfe-stab').closest('label').classList.add('hidden');
+      sizeBox.closest('label').dataset.tip = `The bet they usually make with their other bets and raises, as a percent of the pot (the nearest size on the menu is used). Bets without the initiative keep the solver\u2019s mix of sizes.${boxes.betPct === '' ? ` Empty: always the ${boxes.betEmpty} size on the menu.` : ''}`;
       const note = document.createElement('div');
       note.className = 'dim';
       note.style.cssText = 'font-size:10px;line-height:1.4;margin:4px 0';
@@ -2328,16 +2338,18 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     }
     [['pfe-cb0', pf.cbet[0]], ['pfe-cb1', pf.cbet[1]], ['pfe-cb2', pf.cbet[2]],
      ['pfe-fb0', pf.fold_to_bet[0]], ['pfe-fb1', pf.fold_to_bet[1]], ['pfe-fb2', pf.fold_to_bet[2]],
-     ['pfe-rvb', pf.raise_bet], ['pfe-donk', pf.donk], ['pfe-bsz', pf.bet_size || 'min']]
+     ['pfe-rvb', pf.raise_bet], ['pfe-lead', boxes.lead], ['pfe-stab', boxes.stab], ['pfe-bpct', boxes.betPct]]
       .forEach(([id, v]) => { document.getElementById(id).value = typeof v === 'number' ? Math.round(v * 10) / 10 : v; });
     const originalPfInputs = new Map([...document.querySelectorAll('#pfe-pf input')].map(e => [e.id,e.value]));
     const pfValue = (id, original) => document.getElementById(id).value === originalPfInputs.get(id) ? original : +document.getElementById(id).value;
-    const collectPf = () => editPostflopStats(pf, {
+    const collectPf = () => editPostflopBoxes(pf, {
       cbet: pf.cbet.map((v,j) => pfValue(`pfe-cb${j}`,v)),
       fold_to_bet: pf.fold_to_bet.map((v,j) => pfValue(`pfe-fb${j}`,v)),
       raise_bet: pfValue('pfe-rvb',pf.raise_bet),
-      donk: pfValue('pfe-donk',pf.donk),
-      bet_size: document.getElementById('pfe-bsz').value,
+    }, {
+      lead: document.getElementById('pfe-lead').value,
+      stab: document.getElementById('pfe-stab').value,
+      betPct: document.getElementById('pfe-bpct').value,
     });
     document.getElementById('pfe-pf').addEventListener('input', () => {
       m.postflop = collectPf();

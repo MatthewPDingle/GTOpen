@@ -123,6 +123,17 @@ impl BettingHistory {
             ..self
         }
     }
+    /// With nobody having bet this street, would `actor` be LEADING: betting
+    /// into a player who made the last bet or raise and has not checked
+    /// since? Once that player checks (this street, or the last street was
+    /// checked through), or when nobody holds the initiative, a bet is a
+    /// stab instead.
+    pub fn leads_into(self, actor: usize) -> bool {
+        match self.aggressor {
+            Some(a) if a != actor => self.checked & (1 << a) == 0 && !self.previous_checked_through,
+            _ => false,
+        }
+    }
     pub fn kind(self, actor: usize, street: u8) -> Option<BettingKind> {
         if !self.known || self.bet_this_street {
             return None;

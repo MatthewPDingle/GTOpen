@@ -4920,31 +4920,60 @@ pub fn archetypes_all() -> Vec<Archetype> {
 /// the postflop half of the same player (see `query::PostflopStats`).
 pub fn archetype_postflop(name: &str) -> crate::query::PostflopStats {
     use crate::query::PostflopStats;
-    let mk = |cbet: [f32; 3], fold_to_bet: [f32; 3], raise_bet: f32, donk: f32, sz: &str| {
-        PostflopStats {
-            cbet,
-            fold_to_bet,
-            raise_bet,
-            donk,
-            bet_size: sz.into(),
-            contextual_betting: None,
-        }
-    };
+    // lead = betting into the last raiser, stab = betting once he has
+    // checked; bet = the usual bet in percent of the pot (the nearest size on
+    // the menu is used). These are judgment, not measured rates.
+    let mk =
+        |cbet: [f32; 3], fold_to_bet: [f32; 3], raise_bet: f32, lead: f32, stab: f32, bet: f32| {
+            PostflopStats {
+                cbet,
+                fold_to_bet,
+                raise_bet,
+                // the one number older code read; kept between the two
+                donk: (lead + stab) / 2.0,
+                lead: Some(lead),
+                stab: Some(stab),
+                bet_size: "min".into(),
+                bet_pct: Some(bet),
+                contextual_betting: None,
+            }
+        };
     if name.starts_with("Whale") {
         // passive and sticky: rarely barrels, near-never folds or raises
-        mk([45.0, 34.0, 25.0], [28.0, 32.0, 38.0], 4.0, 16.0, "min")
+        mk(
+            [45.0, 34.0, 25.0],
+            [28.0, 32.0, 38.0],
+            4.0,
+            12.0,
+            25.0,
+            33.0,
+        )
     } else if name.starts_with("Nit") {
         // honest: bets when strong, folds when bet at, raises only the nuts
-        mk([50.0, 38.0, 28.0], [55.0, 60.0, 65.0], 4.0, 5.0, "max")
+        mk([50.0, 38.0, 28.0], [55.0, 60.0, 65.0], 4.0, 3.0, 15.0, 66.0)
     } else if name.starts_with("Calling") {
-        mk([40.0, 30.0, 22.0], [18.0, 22.0, 30.0], 3.0, 12.0, "min")
+        mk([40.0, 30.0, 22.0], [18.0, 22.0, 30.0], 3.0, 8.0, 20.0, 33.0)
     } else if name.starts_with("LAG") {
-        mk([75.0, 62.0, 50.0], [35.0, 38.0, 45.0], 13.0, 10.0, "min")
+        mk(
+            [75.0, 62.0, 50.0],
+            [35.0, 38.0, 45.0],
+            13.0,
+            8.0,
+            50.0,
+            66.0,
+        )
     } else if name.starts_with("Maniac") {
-        mk([90.0, 80.0, 70.0], [18.0, 22.0, 28.0], 22.0, 30.0, "max")
+        mk(
+            [90.0, 80.0, 70.0],
+            [18.0, 22.0, 28.0],
+            22.0,
+            15.0,
+            65.0,
+            75.0,
+        )
     } else {
         // TAG / default: near-solver aggression, honest-ish folds
-        mk([65.0, 55.0, 45.0], [42.0, 45.0, 50.0], 9.0, 6.0, "min")
+        mk([65.0, 55.0, 45.0], [42.0, 45.0, 50.0], 9.0, 4.0, 40.0, 50.0)
     }
 }
 

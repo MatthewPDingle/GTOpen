@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.14.0 - 2026-11-29
+## 1.14.1 - 2026-11-29
 
 - Browse: the controls above the hand grid take one line in place of three, so the grid sits higher on the page.
 - The **LOCKS** list moved onto the HANDS OF line. Same chips as before: click one to go to that decision, × to remove it. With more locks than fit, they run onto a second line.
@@ -10,6 +10,16 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - **Trust the read** opens from that chip. Click the chip and the slider, SWEEP, the numbers and the sweep curve drop down over the grid, with the curve drawn larger. The box stays open while you re-solve or sweep. Close it with the chip, its × or Esc. Closed, it takes no room, and the chip still shows the trust level, or the sweep's progress.
 - While there are locks, the whole HANDS OF line stays in view when you scroll down, as the LOCKS list did.
 - Page only: update and refresh the page, no restart needed for this change.
+
+## 1.14.0 - 2026-11-29
+
+- Player models bet a real size after the flop. In the player editor, **usual bet, % of pot** replaces the old min / max choice: the model bets and raises with the nearest size on your menu. A maniac set to 75 now bets 75% of the pot and only shoves when all-in is the nearest size.
+- **Lead %** and **stab %** replace the single donk / stab number. Lead is betting first into the player who made the last bet or raise. Stab is betting once that player has checked, or when nobody raised.
+- With a usual bet set, the hands that bet are the ones the solve bets most at any size, not only at that one size.
+- The built-in types (Whale, Nit, Calling station, LAG, Maniac, TAG) have their own numbers for all three. They lead rarely and stab more often, and none of them always takes the largest size any more.
+- A model you saved before today plays exactly as it did until you edit it: its lead and stab boxes show the old single number, and the empty size box says "smallest" or "largest".
+- These numbers are used by **Play as model** in Browse and by vs-villain reports.
+- Needs a restart of GTOpen after you update (it rebuilds itself). Until then the header shows "restart GTOpen".
 
 ## 1.13.3 - 2026-11-29
 

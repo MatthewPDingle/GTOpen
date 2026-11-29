@@ -153,6 +153,9 @@ fn lifecycle() {
         raise_bet: 8.0,
         donk: 10.0,
         bet_size: "min".into(),
+        lead: None,
+        stab: None,
+        bet_pct: None,
     };
     let mut profiles = Vec::new();
     let mut profile_hash = String::new();

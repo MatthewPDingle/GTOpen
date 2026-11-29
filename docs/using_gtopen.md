@@ -67,6 +67,10 @@ To study such a line, give that seat a player model that takes the action, then 
 - **Locks list.** On the HANDS OF line above the grid, each lock is a chip that says who, where and what. Click one to go there, or remove it with its ×. Undo and redo lock edits with the buttons or Ctrl+Z / Ctrl+Shift+Z.
 - **After a lock,** an amber **OLD SOLVE** line reminds you the strategy on screen is from before the lock, until you press **RE-SOLVE** (both players adjust) or **EXPLOIT** (the best reply, at once).
 - **Play as model.** With a flop sent from the Preflop Lab, a seat's player model can be locked onto every one of its postflop decisions. Once on, the model is the first chip in the locks list. Click it for **trust the read**: the slider, SWEEP and the sweep curve drop down over the grid, and close again with the chip, the × or Esc.
+  - The model's **postflop tendencies** (in the player editor) are used only here and in a vs-villain report. Without Play as model the seat plays the flop like a solver.
+  - **Lead %** is how often the player bets first into whoever made the last bet or raise. **Stab %** is how often they bet once that player has checked, or when nobody raised.
+  - **Usual bet, % of pot** puts their bets and raises on the nearest size on your menu. A player set to 75 shoves only when all-in is the nearest size.
+  - A model saved before these boxes has one number for lead and stab and always uses the smallest or the largest size. It plays as it did until you edit it.
 - **Find best size** (Actions panel, at OOP's first flop decision or IP's after a check) searches for the best single bet size on the current board.
 
 ## Postflop Reports
