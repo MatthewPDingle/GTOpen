@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.11.0 - 2026-11-29
+
+- Browse now names the two players by their positions (BB, BTN and so on) instead of OOP and IP: in the action ribbon, the "Hands of" switch and everywhere else a player is named.
+- A spot sent from the Preflop Lab knows its positions already. For a spot you set up by hand, Setup & Solve has two new boxes under Pot & stack, "OOP position" and "IP position". Type the names there at any time, also on a solve that is already done; nothing is rebuilt or solved again. Leave them empty and the players stay OOP and IP.
+- The positions now stay with the spot: they are still there after a page refresh, and a saved solve keeps them. Solves saved before this version have no positions yet: load one, type them in, and save it again.
+- Needs a restart of GTOpen after updating.
+
 ## 1.10.2 - 2026-11-29
 
 - Three-player solves on the graphics card now also start on 20-series cards (RTX 2060 to 2080) when the ranges are wide. Before, such a solve stopped at once with "showdown kernel needs ... bytes of shared memory".

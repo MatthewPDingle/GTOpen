@@ -4,6 +4,7 @@
 import { cellInfo, cellCombos, comboIndex, cardToString, cardFromString,
          rank, suit, RANKS, SUIT_GLYPH, SUITS } from './cards.js';
 import { api, toast } from './api.js';
+import { cleanPositions, positionLabel, samePositions } from './positions.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
@@ -125,6 +126,7 @@ export class Browser {
     this.lineHistory = null; // cached node history for the whole line (ribbon source)
     this.preflop = null;   // {oop, ip, potBb, effStackBb, segments} from preflop study setup, else null
     this.seats = null;     // seat names of a three-player spot, in the order they act
+    this.positions = null; // [first, last] position names of a two-player spot, else null
     this.view = null;
     this._refreshGen = 0;  // serializes overlapping /api/node refreshes (stale-response guard)
     this.lockHistory = null; // server's lock undo/redo stacks (labels), see setLockHistory
@@ -956,12 +958,20 @@ export class Browser {
     this.renderLocksBar();
   }
 
-  /** Position label for player p: BB/BTN/… from the preflop study setup, else
-   *  the generic OOP/IP. Used everywhere the two players are named. */
+  /** Position label for player p: BB/BTN/… when the spot knows its positions
+   *  (from the Preflop Lab or typed in SETUP), else the generic OOP/IP. Used
+   *  everywhere the two players are named. */
   posLabel(p) {
     if (this.np === 3) return this.seats?.[p] || `P${p + 1}`;
-    if (this.preflop) return p === 0 ? this.preflop.oop : this.preflop.ip;
-    return p === 0 ? 'OOP' : 'IP';
+    return positionLabel(this.positions, p);
+  }
+
+  /** Take the two-player spot's position names; true when they changed. */
+  setPositions(names) {
+    const next = cleanPositions(names);
+    if (samePositions(next, this.positions)) return false;
+    this.positions = next;
+    return true;
   }
 
   /** How many players the spot being browsed has (2 until a node is read). */
@@ -3355,7 +3365,7 @@ export class Browser {
       const p = +b.dataset.v;
       b.classList.toggle('active', p === this.player);
       b.classList.toggle('out', !this.isLive(p)); // folded on the way here
-      b.textContent = this.posLabel(p); // BB/BTN… from preflop setup, else OOP/IP
+      b.textContent = this.posLabel(p); // BB/BTN… when the spot knows them, else OOP/IP
     });
     this.els.segMode.querySelectorAll('button').forEach(b => {
       b.classList.toggle('active', b.dataset.v === this.mode);

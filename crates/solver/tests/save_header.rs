@@ -374,3 +374,31 @@ fn resaving_a_locked_solver_is_stable() {
     std::fs::remove_file(first).ok();
     std::fs::remove_file(second).ok();
 }
+
+/// The players' position names (BB, BTN, ...) are labels that ride in the
+/// header. A save without names has no `positions` key at all, so its header
+/// is the one older versions wrote, and saves from before the field load.
+#[test]
+fn position_names_round_trip_and_stay_out_of_unnamed_saves() {
+    let path = temp_path("positions");
+    let mut solver = Solver::new(Arc::new(Spot::new(tiny_config()).unwrap()));
+    solver.iterate();
+    solver.save(path.to_str().unwrap()).unwrap();
+    assert!(header_json(&path).get("positions").is_none());
+    assert_eq!(
+        Solver::load(path.to_str().unwrap()).unwrap().positions,
+        None
+    );
+
+    let names = ["BB".to_string(), "BTN".to_string()];
+    solver.positions = Some(names.clone());
+    solver.save(path.to_str().unwrap()).unwrap();
+    assert_eq!(
+        header_json(&path)["positions"],
+        serde_json::json!(["BB", "BTN"])
+    );
+    let loaded = Solver::load(path.to_str().unwrap()).unwrap();
+    assert_eq!(loaded.positions, Some(names));
+    assert_eq!(loaded.iteration, solver.iteration);
+    std::fs::remove_file(path).ok();
+}
