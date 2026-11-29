@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.13.1 - 2026-11-29
+
+- The tabs at the top have new names: **0 · Preflop Lab**, **1 · Setup/Solve Postflop**, **2 · Browse Postflop**, **3 · Postflop Reports**. The pages themselves are unchanged.
+- On windows narrower than 1600 pixels the tab names sit a little closer together, so the longer names still fit on one line.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.13.0 - 2026-11-29
 
 - Player editor, "The ranges this player plays": two shortcuts for giving many hands their own mix. Painting itself works as before.

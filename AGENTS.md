@@ -281,7 +281,7 @@ each drop the other kind's session. Per-hand `eq` is showdown equity against
 both other ranges; EVs are pot-share, so the three range EVs sum to the pot
 without rake. On big trees EVs at root-street nodes are cut back (`ev_skipped`:
 `others` = actor only, `all` = none). The page (`web/js/api.js`) routes the
-same calls by which kind is loaded; the Players switch on Setup & Solve picks
+same calls by which kind is loaded; the Players switch on Setup/Solve Postflop picks
 the kind to build (`node tools/test_three_players.mjs`).
 
 Position names of a two-player spot (BB, BTN; `web/js/positions.js`,

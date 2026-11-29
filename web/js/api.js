@@ -73,7 +73,7 @@ function keepLine(keep) {
 }
 
 // One postflop spot is loaded at a time: a heads-up one (/api/*) or a
-// three-player one (/api/mw/*). The Setup & Solve and Browse pages call the
+// three-player one (/api/mw/*). The Setup/Solve Postflop and Browse Postflop pages call the
 // same functions for both; this is the number of players of the loaded spot.
 let players = 2;
 export const spotPlayers = () => players;

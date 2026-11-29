@@ -69,9 +69,9 @@ Big trees need a lot of memory. The app shows the RAM and GPU memory a tree need
 
 ## A tour of the app
 
-The tabs run left to right in study order. Start at Postflop Setup & Solve if you already have ranges; the Preflop Lab is optional.
+The tabs run left to right in study order. Start at Setup/Solve Postflop if you already have ranges; the Preflop Lab is optional.
 
-### 00 · Preflop Lab
+### 0 · Preflop Lab
 
 Build a 2 to 9 handed game and solve it, then click through the action to read each seat's range at every decision.
 
@@ -84,19 +84,19 @@ Build a 2 to 9 handed game and solve it, then click through the action to read e
 - **Accuracy.** Each seat's best-response gap is shown in bb while the game solves.
 - **To postflop.** At a flop with two or three players, **Send to postflop setup** carries the ranges, pot, stacks, rake and payouts over.
 
-### 01 · Postflop Setup & Solve
+### 1 · Setup/Solve Postflop
 
 Paint the ranges or paste them as text (`AA,KQs:0.5,A5s-A2s,AhKh`), or load them from a Preflop Lab spot. Pick a flop, turn or river board, then set the pot, effective stack, rake and cap. The **Players** switch at the top right chooses a heads-up or a three-player spot.
 
-![Postflop Setup & Solve: ranges, board, pot, bet sizes and the solve on one page](docs/screenshots/setup-solve.png)
+![Setup/Solve Postflop: ranges, board, pot, bet sizes and the solve on one page](docs/screenshots/setup-solve.png)
 
 - **Sizes** are per player and per street: bets as % of pot, raises as % of pot or a multiple, donk bets for the out-of-position player, an all-in threshold and an optional all-in everywhere.
 - **Solve** runs to an exploitability target in % of pot (0.3 by default) and plots the convergence. Solves can be stopped, resumed and saved.
 - **Three players (beta).** One range and one stack per seat, side pots and ICM, a raise cap, and one bet menu and one raise menu shared by the three seats. The solve runs on the GPU when the tree fits, a part at a time when it nearly fits, and on the CPU otherwise.
 
-![Postflop Setup & Solve with Players on 3: three ranges, a stack per seat and one size menu](docs/screenshots/three-way.png)
+![Setup/Solve Postflop with Players on 3: three ranges, a stack per seat and one size menu](docs/screenshots/three-way.png)
 
-### 02 · Browse
+### 2 · Browse Postflop
 
 Walk any line of the solved tree, including lines the solution does not take, and any turn or river card.
 
@@ -107,17 +107,17 @@ Walk any line of the solved tree, including lines the solution does not take, an
 
 **Three-player spots (beta)** use the same page: strategy, EV, equity and the equity graph for all three ranges, the per-combo tiles, filters and blockers, and **Exploit** as one seat's best response to the other two. Node locking, best size, the runouts report and Reports are heads-up only for now.
 
-![Browse: a solved three-player turn spot](docs/screenshots/three-way-browse.png)
+![Browse Postflop: a solved three-player turn spot](docs/screenshots/three-way-browse.png)
 
 **Node locking.** Pick combos in the grid, use the hands your filters show, or leave it on the whole range. Type the frequencies and press **Lock**. For a range-level lock, choose how the frequency is spread over hands: scaled evenly, least EV loss, or least exploitable. **Exploit** shows the best response to the opponent as locked, with no solve. **Re-solve** finds the equilibrium of the locked game. A player model can also be locked onto every one of a seat's postflop decisions.
 
-![Browse: the button is locked to a 100% small c-bet, and the big blind's response after a re-solve](docs/screenshots/locking.png)
+![Browse Postflop: the button is locked to a 100% small c-bet, and the big blind's response after a re-solve](docs/screenshots/locking.png)
 
-### 03 · Reports
+### 3 · Postflop Reports
 
 Solve the setup across a 47, 95, 184 or 1,755 flop subset and read strategy, EV, equity and EQR at any node of the line, grouped by flop, high card, texture or hand class.
 
-![Reports: the small blind's strategy in a 3-bet pot on 47 flops](docs/screenshots/reports.png)
+![Postflop Reports: the small blind's strategy in a 3-bet pot on 47 flops](docs/screenshots/reports.png)
 
 - **Compare** puts two reports side by side at the same node, for example two size menus or two rake structures.
 - **Vs modeled villain** runs the report against a player model, with the same trust dial.

@@ -44,7 +44,7 @@ Before you build, the lab shows how much RAM and GPU memory the game needs and w
 
 ### Tournament payouts (ICM)
 
-Tick **tournament payouts (ICM)** under the rake boxes and choose the stage. The rest (players at other tables, their stacks, your own payout list) sits under **Advanced tournament settings**. Games solve on the GPU or CPU, from final tables to a 1,000-player bubble. A flop sent to the postflop solver from a tournament game keeps its payouts, and the Postflop Setup & Solve page has the same tick box, for two or three players. [ICM details](technical_reference.md#icm-payoffs-tournaments).
+Tick **tournament payouts (ICM)** under the rake boxes and choose the stage. The rest (players at other tables, their stacks, your own payout list) sits under **Advanced tournament settings**. Games solve on the GPU or CPU, from final tables to a 1,000-player bubble. A flop sent to the postflop solver from a tournament game keeps its payouts, and the Setup/Solve Postflop page has the same tick box, for two or three players. [ICM details](technical_reference.md#icm-payoffs-tournaments).
 
 ### Player models
 
@@ -60,7 +60,7 @@ The solver works on a spot in proportion to how often hands reach it. The ranges
 
 To study such a line, give that seat a player model that takes the action, then solve again. **How to study this line**, beside the title of such a spot, lists the steps for that exact action: which player type to pick, which tab and brush of its editor to use, then RE-SOLVE. The result is how to play against that player, not the equilibrium of the original game.
 
-## Browse
+## Browse Postflop
 
 - **Lock box.** Click or drag hands in the grid (none picked means the whole range), type how often they take each action, and press **LOCK**. For a whole range, **Scale**, **Least EV loss** and **Least exploitable** are three ways to choose which hands shift; hover each to read what it does.
 - **Lock by group.** Set FILTERS (top pair, flush draws, one suit) and choose "the hands your filters show".
@@ -69,9 +69,9 @@ To study such a line, give that seat a player model that takes the action, then 
 - **Play as model.** With a flop sent from the Preflop Lab, a seat's player model can be locked onto every one of its postflop decisions.
 - **Find best size** (Actions panel, at OOP's first flop decision or IP's after a check) searches for the best single bet size on the current board.
 
-## Reports
+## Postflop Reports
 
-Reports use the configuration in **Postflop Setup & Solve** and solve each flop independently. You do **not** need to build a tree or solve first just to generate a report.
+Reports use the configuration in **Setup/Solve Postflop** and solve each flop independently. You do **not** need to build a tree or solve first just to generate a report.
 
 - **Standard report sizes** replaces Setup's bet menu with a shared report menu. Turn it off to use your Setup sizes.
 - **Vs modeled villain** applies one available player model from the Preflop export. It does not copy Browse's manual locks or lock both players. The current selection prefers OOP when both players have models.
@@ -102,4 +102,4 @@ Saved solves use GTOpen's own format.
 - **Preflop** uses an approximate continuation model (see [How hands are valued](#how-hands-are-valued)). It does not solve the full multiway game through the river, and overlapping tight ranges in pots of three or more can still expose card-removal errors. [Model details](technical_reference.md#preflop-continuation-model).
 - **Rare preflop lines are not solved**; see [Lines the solution never plays](#lines-the-solution-never-plays).
 - **Player models** combine observations and inference. Sparse or unsupported situations need estimates; a dataset label is not proof that every displayed hand frequency was observed.
-- **3-way postflop** is in beta. Set **Players** to 3 on the Postflop Setup & Solve page. Node locking, find best size, the runouts report and Reports are for two players only for now.
+- **3-way postflop** is in beta. Set **Players** to 3 on the Setup/Solve Postflop page. Node locking, find best size, the runouts report and Reports are for two players only for now.
