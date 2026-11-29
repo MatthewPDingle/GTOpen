@@ -279,16 +279,14 @@ export class Browser {
           this.drawEquityChart();
           this.showHandPop(i, j, cell);
         });
-        // keyboard: focus shows the same hand the pointer would, and a visible
-        // ring replaces the transparent outline the grid uses for the mouse
+        // keyboard: focus shows the same hand the pointer would (the ring
+        // round it is the grid's `keys` class, set below)
         cell.addEventListener('focus', () => {
-          cell.style.outline = '2px solid var(--accent)';
           this.hoverCell = [i, j];
           this.renderHandsPanel();
           this.drawEquityChart();
         });
         cell.addEventListener('blur', () => {
-          cell.style.outline = '';
           if (document.activeElement?.closest?.('.matrix')) return;
           this.hoverCell = null;
           this.renderHandsPanel();
@@ -305,6 +303,7 @@ export class Browser {
       if (!cell || cell.parentElement !== m) return;
       const i = +cell.dataset.i, j = +cell.dataset.j;
       const delta = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+      if (delta || e.key === 'Enter' || e.key === ' ') m.classList.add('keys');
       if (delta) {
         e.preventDefault();
         this.focusCell(Math.max(0, Math.min(12, i + delta[0])), Math.max(0, Math.min(12, j + delta[1])));
@@ -314,6 +313,14 @@ export class Browser {
         this.focusCell(i, j);
       }
     });
+    // The ring round the focused hand is for the keyboard only (class `keys`
+    // on the grid: Tab, the arrows, Enter or Space turn it on, a mouse press
+    // turns it off). A mouse press focuses the hand too, and a ring there hid
+    // the lock colour of the hand just picked and stayed on after the hand was
+    // let go. `:focus-visible` will not do: after a click any key, Esc or
+    // Shift, makes it match the clicked hand.
+    document.addEventListener('keydown', e => { if (e.key === 'Tab') m.classList.add('keys'); }, true);
+    document.addEventListener('mousedown', () => m.classList.remove('keys'), true);
     m.style.userSelect = 'none'; // dragging over hands picks them, not their text
     window.addEventListener('mouseup', () => { this.dragPick = null; });
     m.addEventListener('mouseleave', () => {

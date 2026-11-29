@@ -2,12 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.11.2 - 2026-11-29
+## 1.11.3 - 2026-11-29
 
 - Browse: the pop-up you get when you hover a hand in the grid now stays inside the grid. It never lies over the panels on the right (the action tiles, node locking, HANDS) any more.
 - The pop-up never covers the hand it is about. Where the hands beside it are outside the range, it sits over those, so nothing of the range is hidden. In a full part of the grid something has to be covered: there it stays on the right of the hand as before (on the left near the right edge), and moves only when another side hides clearly fewer hands.
 - Preflop Lab: the tooltip of a hand in the grid follows the same rule and stays inside the grid's panel.
 - Page only: update and refresh the page, no restart needed.
+
+## 1.11.2 - 2026-11-29
+
+- Browse grid: a hand you press for the lock box now gets its yellow box at once. Before, the hand pressed last had a thick green box instead, so of two picked hands one was yellow and one green.
+- No green box stays behind on the last hand pressed after you press it again to let it go, or after Esc. That leftover box was also thinner on its right and bottom sides.
+- The boxes in short: thin green is the hand under the pointer, yellow is a hand picked for the lock box, thick green is the hand pinned in HANDS when the grid shows the other player's hands. The thick green box also still follows the arrow keys.
+- Page only: update and refresh the page, no restart needed for this change.
 
 ## 1.11.1 - 2026-11-29
 
