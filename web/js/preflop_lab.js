@@ -22,7 +22,8 @@ import { createLeafNet, modelFor, valueTip } from './preflop_leafnet.js';
 import { blockersConfig, blockersOf } from './preflop_blockers.js';
 import { anteBy, anteConfig, anteOf, sameAnte, usesBbAnte } from './preflop_ante.js';
 import { JAM_PCT_DEFAULT, jamConfig, jamPct, jamPctOf, sameJam, scenarioJamPct } from './preflop_jam.js';
-import { BRUSH_ACTIONS, DRAW_ORDER, pureBrush, setShare, brushParts, handBrush, brushText, rangeTotals, copyChart, pasteChart } from './preflop_brush.js';
+import { BRUSH_ACTIONS, DRAW_ORDER, pureBrush, setShare, brushParts, handBrush, brushText, rangeTotals, copyChart, pasteChart,
+  wheelActions, nudgeHand, rememberMix, mixBrush, sameMix } from './preflop_brush.js';
 import { estimateView } from './preflop_memory.js';
 import { statusChips as chipsFor, isStopping, runningLabel, endedLabel } from './preflop_status.js';
 
@@ -46,6 +47,17 @@ let onPaintRelease = null;
 // The chart taken with "copy" in the player editor: { chart, from, who }. It
 // lives here so it outlasts the editor and can go to another tab or player.
 let chartClip = null;
+// The mixes painted lately, newest first, kept across visits: a click on one
+// gives that brush again.
+const RECENT_MIXES_KEY = 'gtopen-pfe-recent-mixes';
+let recentMixes = [];
+try { recentMixes = rememberMix(JSON.parse(localStorage.getItem(RECENT_MIXES_KEY) || '[]'), null); } catch { recentMixes = []; }
+// A wheel turn that is scrolling the page must not start changing hands when
+// the grid slides under the pointer: the time of the last turn that scrolled.
+let lastScrollWheel = -1e9;
+window.addEventListener('wheel', e => {
+  if (!(e.target instanceof Element && e.target.closest('#pfl-paint .cell'))) lastScrollWheel = performance.now();
+}, { capture: true, passive: true });
 window.addEventListener('mouseup', () => { if (onPaintRelease) onPaintRelease(); });
 
 const CHIP_STYLE = 'display:inline-block;padding:1px 6px;border:1px solid var(--line2);' +
@@ -2200,7 +2212,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         <button class="btn ghost" id="pfe-copyall" data-tip="Copies these numbers to every other seat and builds each seat's ranges for its position. Painted hands are not copied.">COPY TO ALL SEATS</button>
       </div>
       <div id="pfe-implied" class="mono dim" style="font-size:10px;margin:4px 0 6px" data-tip="What the ranges below actually come to. Compare with the numbers above."></div>
-      </div><div class="pfe-ranges"><div class="pfl-step" style="margin-top:6px" data-tip="What this seat does with each hand in each situation. Built from the numbers above. Pick a brush and click or drag over hands to change them. A brush can mix actions, such as call 60% and raise 40%. Copy and paste take a whole chart to another tab or another player. Painted hands stay until GENERATE FROM STATS runs again.">THE RANGES THIS PLAYER PLAYS</div>
+      </div><div class="pfe-ranges"><div class="pfl-step" style="margin-top:6px" data-tip="What this seat does with each hand in each situation. Built from the numbers above. Pick a brush and click or drag over hands to change them. A brush can mix actions, such as call 60% and raise 40%. The mouse wheel over a hand shifts it 10% at a time. Copy and paste take a whole chart to another tab or another player. Painted hands stay until GENERATE FROM STATS runs again.">THE RANGES THIS PLAYER PLAYS</div>
       <div id="pfe-rangenote"></div>
       <div id="pfe-study-hint" class="pfe-study-hint hidden" role="note"></div>
       <div class="seg" id="pfe-buckets" style="margin-top:8px">${
@@ -2240,6 +2252,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         </div>
         <div class="pfe-brush-swatch" id="pfe-brush-swatch" role="img" data-tip-click></div>
       </div>
+      <div id="pfe-recent" class="pfe-recent hidden" role="group" aria-label="Recent mixes"></div>
       <div id="pfe-not-applicable" class="pfe-not-applicable hidden" role="status">
         <strong>Not applicable — everyone folded; the last live blind wins</strong>
         <p>There is no opening or calling range here.</p>
@@ -2646,8 +2659,42 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         paintClass(+cell.dataset.idx);
       } else if (e.key === 'c' || e.key === 'C') {
         pickUpHand(+cell.dataset.idx);
+      } else if (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        strokeStart = true;
+        nudgeClass(+cell.dataset.idx, e.key === '-' || e.key === '_' ? -1 : 1);
       }
     });
+    // The mouse wheel over a hand shifts it one step. A wheel notch is one
+    // step (its size in pixels changes with the zoom, so anything of 30 or
+    // more counts as one, at most one every 60 ms); the small movements of a
+    // trackpad add up to one. A turn that was scrolling the page a moment
+    // ago goes on scrolling.
+    let wheelCell = -1, wheelAt = 0, wheelSum = 0, wheelStepAt = 0;
+    g.addEventListener('wheel', e => {
+      const cell = e.target instanceof Element ? e.target.closest('.cell') : null;
+      if (!cell || !g.contains(cell) || e.ctrlKey || !e.deltaY) return;
+      if (!canPaint() || !bucketPol()) return;
+      const t = performance.now();
+      if (t - lastScrollWheel < 400) { lastScrollWheel = t; return; }
+      e.preventDefault();
+      const idx = +cell.dataset.idx;
+      // one undo step for a run of turns on the same hand
+      if (idx !== wheelCell || t - wheelAt > 700) { wheelSum = 0; strokeStart = true; }
+      wheelCell = idx; wheelAt = t;
+      const delta = e.deltaMode === 0 ? e.deltaY : e.deltaY * 100;
+      let steps = 0;
+      if (Math.abs(delta) >= 30) {
+        wheelSum = 0;
+        if (t - wheelStepAt >= 60) steps = Math.sign(delta);
+      } else {
+        if (Math.sign(delta) !== Math.sign(wheelSum)) wheelSum = 0;
+        wheelSum += delta;
+        if (Math.abs(wheelSum) >= 100) { steps = Math.sign(wheelSum); wheelSum = 0; }
+      }
+      if (steps) wheelStepAt = t;
+      if (steps) nudgeClass(idx, -steps); // wheel up = more
+    }, { passive: false });
   }
   // The window-level mouseup lives at module scope (one handler, not one per
   // editor open).
@@ -3110,7 +3157,45 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       return bar;
     }));
     swatch.setAttribute('aria-label', `Brush: ${text}`);
-    swatch.dataset.tip = `A click or drag paints: ${text}. Right-click a hand to copy its mix into the brush.`;
+    swatch.dataset.tip = `A click or drag paints: ${text}. Right-click a hand to copy its mix into the brush. ${wheelTip(free)}`;
+    renderRecentMixes(free);
+  }
+
+  /** What the mouse wheel does with the brush as it is, in words. */
+  function wheelTip(free) {
+    const name = a => ({ raise: 'raise', jam: 'all-in', call: free ? 'check' : 'call', fold: 'fold' }[a]);
+    const parts = brushParts(S.brush, free);
+    const mixed = DRAW_ORDER.filter(a => parts[a] > 0.0005).length > 1;
+    const { main, other } = wheelActions(S.brush, free);
+    return `The mouse wheel over a hand shifts it 10% at a time: up for more ${name(main)}, down for less, `
+      + (mixed ? `traded with ${name(other)}.` : 'traded with whatever else that hand does most.');
+  }
+
+  /** Under the brush: the mixes painted lately. A click gives that brush again. */
+  function renderRecentMixes(free) {
+    const row = document.getElementById('pfe-recent');
+    if (!row) return;
+    row.classList.toggle('hidden', !recentMixes.length);
+    const label = document.createElement('span');
+    label.textContent = 'recent';
+    row.replaceChildren(label, ...recentMixes.map(mix => {
+      const brush = mixBrush(mix);
+      const parts = brushParts(brush, free);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.classList.toggle('on', sameMix(mix, S.brush));
+      const text = brushText(brush, free);
+      button.setAttribute('aria-label', `Paint with ${text}`);
+      button.dataset.tip = `${text}. Click to paint with this mix again.`;
+      button.replaceChildren(...DRAW_ORDER.filter(a => parts[a] > 0.0005).map(a => {
+        const bar = document.createElement('div');
+        bar.style.width = `${parts[a] * 100}%`;
+        bar.style.background = a === 'fold' ? '#20242a' : PCOLORS[a];
+        return bar;
+      }));
+      button.addEventListener('click', () => { S.brush = brush; brushBase = null; renderBrush(); });
+      return button;
+    }));
   }
 
   /** Right-click (or C on a focused hand): the brush takes that hand's mix. */
@@ -3123,8 +3208,10 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     renderBrush();
   }
 
-  function paintClass(idx) {
-    if (editorUnopenedNotApplicable() || editingModel()?.needsGeneration || (S.editBucket === 4 && editorContextualVersion())) return;
+  /** Gives one hand a new mix, with the undo bookkeeping of a stroke.
+   *  `mixOf(pol)` returns the hand's call, raise and all-in shares. */
+  function changeHand(idx, mixOf) {
+    if (!canPaint()) return;
     const pm = editingModel();
     const key = bucketKey();
     const before = paintSnapshot();
@@ -3135,9 +3222,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       if (before && strokeStart) rememberPaint(pm, key, before);
     }
     strokeStart = false;
-    // Where checking is free there is no fold: the brush's remainder checks.
-    const parts = brushParts(S.brush, editorFreeCheck());
-    for (const action of BRUSH_ACTIONS) pol[action][idx] = parts[action];
+    const mix = mixOf(pol);
+    for (const action of BRUSH_ACTIONS) pol[action][idx] = mix[action];
     // A hand-painted cold response must reach the live size-band policies too.
     if (S.editBucket === 2 && pm?.profile.vs_raise_bands) {
       for (const [, band] of pm.profile.vs_raise_bands) {
@@ -3146,6 +3232,33 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     }
     paintBucket();
     updateRangeNote();
+  }
+
+  function paintClass(idx) {
+    if (!canPaint()) return;
+    if (strokeStart) {
+      // a mix that gets painted joins the row of recent mixes
+      const next = rememberMix(recentMixes, S.brush);
+      if (next.length !== recentMixes.length || next.some((m, k) => !sameMix(m, recentMixes[k]))) {
+        recentMixes = next;
+        try { localStorage.setItem(RECENT_MIXES_KEY, JSON.stringify(recentMixes)); } catch { /* private mode */ }
+      }
+    }
+    // Where checking is free there is no fold: the brush's remainder checks.
+    changeHand(idx, () => brushParts(S.brush, editorFreeCheck()));
+  }
+
+  /** The mouse wheel (or + and -) on a hand: one step more or less of the
+   *  brush's main action. A chart the solver still plays is left alone. */
+  function nudgeClass(idx, direction) {
+    if (!canPaint()) return false;
+    const pol = bucketPol();
+    if (!pol) return false;
+    const now = { call: pol.call[idx] || 0, raise: pol.raise[idx] || 0, jam: pol.jam[idx] || 0 };
+    const next = nudgeHand(now, S.brush, direction, editorFreeCheck());
+    if (BRUSH_ACTIONS.every(a => Math.abs(next[a] - now[a]) < 1e-6)) return true; // already at the end
+    changeHand(idx, () => next);
+    return true;
   }
 
   function paintBucket() {

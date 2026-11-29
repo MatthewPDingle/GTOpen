@@ -127,3 +127,97 @@ export function pasteChart(chart, freeCheck = false) {
   }
   return out;
 }
+
+// ----- the mouse wheel on a hand, and the row of recent mixes -----
+
+const PARTS = ['raise', 'jam', 'call', 'fold'];
+
+/** A hand as shares of 1 that add up to 1: raise, jam, call and fold. An
+ *  over-full hand is scaled to 1; where checking is free nothing folds. */
+function handParts(hand, freeCheck) {
+  let raise = Math.max(0, Number(hand?.raise) || 0);
+  let jam = Math.max(0, Number(hand?.jam) || 0);
+  let call = Math.max(0, Number(hand?.call) || 0);
+  const sum = raise + jam + call;
+  if (sum > 1) { raise /= sum; jam /= sum; call /= sum; }
+  const rest = Math.max(0, 1 - raise - jam - call);
+  return freeCheck ? { raise, jam, call: call + rest, fold: 0 } : { raise, jam, call, fold: rest };
+}
+
+/** The two actions the wheel moves share between on `hand`: `main` is the
+ *  brush's biggest action (wheel up gives the hand more of it), `other` is the
+ *  brush's second action. A brush that does one thing trades with whatever
+ *  else the hand does most: a hand that raises or calls trades those two, a
+ *  hand that raises or folds trades with folding (the choice when the hand
+ *  does nothing else; checking, where that is free). */
+export function wheelActions(brush, freeCheck = false, hand = null) {
+  const parts = brushParts(brush, freeCheck);
+  const order = PARTS.filter(a => parts[a] > 0.0005).sort((a, b) => parts[b] - parts[a]);
+  const main = order[0] || (freeCheck ? 'call' : 'fold');
+  if (order[1]) return { main, other: order[1] };
+  const mine = handParts(hand, freeCheck);
+  const rest = freeCheck ? 'call' : 'fold';
+  const others = [rest, ...PARTS].filter((a, k, all) => a !== main && !(freeCheck && a === 'fold') && all.indexOf(a) === k);
+  return { main, other: others.reduce((a, b) => (mine[b] > mine[a] + 1e-9 ? b : a)) };
+}
+
+/** One step of the wheel on a hand. Up (`direction` > 0) gives the hand more
+ *  of the brush's main action, down gives it less, and the share comes from or
+ *  goes to the brush's other action. The main action lands on a whole step
+ *  (10%, 20% ...), so an odd share such as 37% becomes 40% or 30%. When the
+ *  other action has nothing left to give, folding gives first, then the rest.
+ *  Returns the hand as the profile stores it: call, raise and jam shares of 1. */
+export function nudgeHand(hand, brush, direction, freeCheck = false, step = 0.1) {
+  const parts = handParts(hand, freeCheck);
+  const { main, other } = wheelActions(brush, freeCheck, hand);
+  const units = parts[main] / step;
+  const near = Math.round(units);
+  const onStep = Math.abs(units - near) < 1e-6;
+  const target = Math.max(0, Math.min(1, (direction > 0
+    ? (onStep ? near + 1 : Math.ceil(units))
+    : (onStep ? near - 1 : Math.floor(units))) * step));
+  let move = target - parts[main];
+  if (move > 0) {
+    for (const from of [other, ...['fold', 'call', 'raise', 'jam'].filter(a => a !== main && a !== other)]) {
+      const take = Math.min(move, parts[from]);
+      parts[from] -= take;
+      parts[main] += take;
+      move -= take;
+      if (move <= 1e-9) break;
+    }
+  } else if (move < 0) {
+    parts[main] += move;
+    parts[other] -= move;
+  }
+  const tidy = v => Math.round(Math.max(0, Math.min(1, v)) * 1e4) / 1e4;
+  const out = { call: tidy(parts.call), raise: tidy(parts.raise), jam: tidy(parts.jam) };
+  if (freeCheck) out.call = tidy(1 - out.raise - out.jam);
+  return out;
+}
+
+/** A brush that mixes: more than one of call, raise, jam and fold. The plain
+ *  brushes are a click on a name already, so only these are kept as recent. */
+export function isMixedBrush(brush) {
+  const parts = brushParts(brush);
+  return PARTS.filter(a => parts[a] > 0.0005).length > 1;
+}
+
+const sameMix = (a, b) => BRUSH_ACTIONS.every(k => pct(a?.[k]) === pct(b?.[k]));
+
+/** The recent mixes with `brush` added in front: each mix once, at most `max`,
+ *  the oldest drops out. A brush that does one thing leaves the list as it is. */
+export function rememberMix(recent, brush, max = 8) {
+  const list = Array.isArray(recent) ? recent.filter(m => m && isMixedBrush(m)) : [];
+  if (!brush || !isMixedBrush(brush)) return list.slice(0, max);
+  const mix = { call: pct(brush.call), raise: pct(brush.raise), jam: pct(brush.jam) };
+  // a mix already in the row keeps its place, so the swatches do not jump about
+  if (list.some(m => sameMix(m, mix))) return list.slice(0, max);
+  return [mix, ...list].slice(0, max);
+}
+
+/** The brush a recent mix gives back when it is clicked. */
+export function mixBrush(mix) {
+  return handBrush(pct(mix?.call) / 100, pct(mix?.raise) / 100, pct(mix?.jam) / 100);
+}
+
+export { sameMix };
