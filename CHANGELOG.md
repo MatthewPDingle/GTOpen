@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.10.2 - 2026-11-29
+
+- Three-player solves on the graphics card now also start on 20-series cards (RTX 2060 to 2080) when the ranges are wide. Before, such a solve stopped at once with "showdown kernel needs ... bytes of shared memory".
+- Needs a restart of GTOpen after updating.
+
 ## 1.10.1 - 2026-11-25
 
 - Hand grids: the hand names and the numbers in the cells now have a dark edge round the letters, so they stay easy to read on bright green, yellow and orange cells. This covers every view in Browse (STRAT, EV, EQ, EXPLOIT), the Preflop Lab grid and the range editors.
