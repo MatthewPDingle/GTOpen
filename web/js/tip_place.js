@@ -90,7 +90,7 @@ export function placeGridTip(cellEl, tipEl, opts = {}) {
   const panel = rectOf(grid.closest('.panel') || grid);
   // the bars that stay put at the top of the page while it scrolls
   let bars = 8;
-  for (const bar of document.querySelectorAll('#topbar, #spot-strip, .locks-bar')) {
+  for (const bar of document.querySelectorAll('#topbar, #spot-strip, .browse-top.has-locks')) {
     if (shown(bar)) bars = Math.max(bars, bar.getBoundingClientRect().bottom + 2);
   }
   const edge = 8;

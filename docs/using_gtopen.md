@@ -64,9 +64,9 @@ To study such a line, give that seat a player model that takes the action, then 
 
 - **Lock box.** Click or drag hands in the grid (none picked means the whole range), type how often they take each action, and press **LOCK**. For a whole range, **Scale**, **Least EV loss** and **Least exploitable** are three ways to choose which hands shift; hover each to read what it does.
 - **Lock by group.** Set FILTERS (top pair, flush draws, one suit) and choose "the hands your filters show".
-- **Locks list.** Above the grid, each lock says who, where and what. Click one to go there, or remove it. Undo and redo lock edits with the buttons or Ctrl+Z / Ctrl+Shift+Z.
+- **Locks list.** On the HANDS OF line above the grid, each lock is a chip that says who, where and what. Click one to go there, or remove it with its ×. Undo and redo lock edits with the buttons or Ctrl+Z / Ctrl+Shift+Z.
 - **After a lock,** an amber **OLD SOLVE** line reminds you the strategy on screen is from before the lock, until you press **RE-SOLVE** (both players adjust) or **EXPLOIT** (the best reply, at once).
-- **Play as model.** With a flop sent from the Preflop Lab, a seat's player model can be locked onto every one of its postflop decisions.
+- **Play as model.** With a flop sent from the Preflop Lab, a seat's player model can be locked onto every one of its postflop decisions. Once on, the model is the first chip in the locks list. Click it for **trust the read**: the slider, SWEEP and the sweep curve drop down over the grid, and close again with the chip, the × or Esc.
 - **Find best size** (Actions panel, at OOP's first flop decision or IP's after a check) searches for the best single bet size on the current board.
 
 ## Postflop Reports

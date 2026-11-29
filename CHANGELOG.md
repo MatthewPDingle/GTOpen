@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.14.0 - 2026-11-29
+
+- Browse: the controls above the hand grid take one line in place of three, so the grid sits higher on the page.
+- The **LOCKS** list moved onto the HANDS OF line. Same chips as before: click one to go to that decision, × to remove it. With more locks than fit, they run onto a second line.
+- A player model that is on is now the first chip in LOCKS, for example "CO = Maniac Alt · trust 0%". It replaces the PLAY AS MODEL button while the model is on, and its × turns the model off. With the model off, the PLAY AS MODEL button is where it was.
+- **Trust the read** opens from that chip. Click the chip and the slider, SWEEP, the numbers and the sweep curve drop down over the grid, with the curve drawn larger. The box stays open while you re-solve or sweep. Close it with the chip, its × or Esc. Closed, it takes no room, and the chip still shows the trust level, or the sweep's progress.
+- While there are locks, the whole HANDS OF line stays in view when you scroll down, as the LOCKS list did.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.13.3 - 2026-11-29
 
 - The tabs at the top have new names: **0 · Preflop Lab**, **1 · Setup/Solve Postflop**, **2 · Browse Postflop**, **3 · Postflop Reports**. The pages themselves are unchanged.

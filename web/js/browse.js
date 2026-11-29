@@ -379,11 +379,14 @@ export class Browser {
     const host = document.getElementById('view-browse');
     const top = host?.querySelector('.browse-top');
     if (host && top) {
-      // the list of locks: who, where, what — and what to do next
+      // the list of locks: who, where, what — and what to do next. It sits on
+      // the HANDS OF line, after the view switches, so it costs no row of its own
       this.locksBar = document.createElement('div');
       this.locksBar.className = 'locks-bar';
       this.locksBar.style.display = 'none';
-      host.insertBefore(this.locksBar, top);
+      this.browseTop = top;
+      const modes = top.querySelector('.browse-modes');
+      if (modes) modes.after(this.locksBar); else top.prepend(this.locksBar);
     }
     // A filter/blocker edit must survive the pointer passing over the grid:
     // keep the hover-flip off while the panel holds the pointer or the keyboard.
@@ -506,10 +509,12 @@ export class Browser {
     } catch (e) { this.fail(e); }
   }
 
-  /** The list of locks above the grid: one chip per locked decision (who,
-   *  where, what), click to go there, x to remove. After a lock change it
-   *  also says the solve is older than the locks and offers to solve again
-   *  (the instant answer is the EXPLOIT view, which has its own button). */
+  /** The list of locks on the HANDS OF line: one chip per locked decision
+   *  (who, where, what), click to go there, x to remove. A player model that
+   *  is on comes first, as one chip for all its decisions; trust the read
+   *  hangs off that chip (trust.js). After a lock change the list also says
+   *  the solve is older than the locks and offers to solve again (the instant
+   *  answer is the EXPLOIT view, which has its own button). */
   renderLocksBar() {
     this.renderStaleNote();
     const bar = this.locksBar;
@@ -520,17 +525,37 @@ export class Browser {
     const count = lv ? lv.locks.length + (profile[0] ? 1 : 0) + (profile[1] ? 1 : 0) : labels.length;
     const pending = this.pendingLockEdits > 0;
     const solve = this.solveInfo?.() || { label: 'RE-SOLVE', drift: false, running: false };
-    if (!this.view || (!count && !pending)) {
+    const shown = !!this.view && (count > 0 || pending);
+    // the line stays in view while the page scrolls, as long as it carries locks
+    this.browseTop?.classList.toggle('has-locks', shown);
+    // a model that is on is the chip here, not a second button beside it
+    const modelChip = shown && lv && this.villainLocked !== null && profile[this.villainLocked] &&
+      this.preflop?.villains?.[this.villainLocked === 0 ? 'oop' : 'ip'] ? this.villainLocked : null;
+    if (modelChip !== this._modelChipFor) {
+      this._modelChipFor = modelChip;
+      this.renderVillainLocks();
+    }
+    if (!shown) {
       bar.style.display = 'none';
       bar.innerHTML = '';
       this._locksBarKey = null;
       return;
     }
+    const dial = modelChip !== null ? this.modelDial?.() || null : null;
     // repaint only on a real change: this runs on every status poll, and a
     // rebuilt bar would drop the tooltip or the focus the user has on it
     const key = JSON.stringify([lv, lv ? null : labels, pending, solve, this.path, this.player,
-      this.villainLocked, [...this.lockCells].map(([at, cells]) => [at, cells.size])]);
-    if (key === this._locksBarKey) return;
+      this.villainLocked, dial?.label, [...this.lockCells].map(([at, cells]) => [at, cells.size])]);
+    // open or closed is set on the chip as it stands: a chip rebuilt under
+    // the pointer would leave its tooltip behind
+    const syncModelChip = () => {
+      const main = bar.querySelector('.lb-chip.model .lb-go');
+      if (!main || !dial) return;
+      main.setAttribute('aria-expanded', dial.open ? 'true' : 'false');
+      if (dial.open) delete main.dataset.tip; // the open box says it all, and the tip would cover it
+      else main.dataset.tip = main._tip;
+    };
+    if (key === this._locksBarKey) { syncModelChip(); return; }
     this._locksBarKey = key;
     bar.style.display = 'flex';
     bar.innerHTML = '';
@@ -540,12 +565,13 @@ export class Browser {
     bar.appendChild(head);
 
     const here = JSON.stringify(this.path);
-    const chip = (text, tip, { current = false, go = null, remove = null, removeTip = '' } = {}) => {
+    const chip = (text, tip, { current = false, go = null, remove = null, removeTip = '', model = false } = {}) => {
       const c = document.createElement('span');
-      c.className = 'lb-chip' + (current ? ' current' : '');
+      c.className = 'lb-chip' + (current ? ' current' : '') + (model ? ' model' : '');
       const main = document.createElement(go ? 'button' : 'span');
       main.className = 'lb-go';
       if (go) { main.type = 'button'; main.addEventListener('click', go); }
+      main._tip = tip;
       main.textContent = text;
       main.dataset.tip = tip;
       c.appendChild(main);
@@ -562,6 +588,24 @@ export class Browser {
       bar.appendChild(c);
     };
     if (lv) {
+      profile.forEach((n, p) => {
+        if (!n) return;
+        const who = this.posLabel(p);
+        const v = this.preflop?.villains?.[p === 0 ? 'oop' : 'ip'];
+        const remove = () => (v && this.villainLocked === p ? this.toggleVillainLock(p, v) : this.clearProfileLocks());
+        const removeTip = `Remove the player model from ${who}. Your own locks stay.`;
+        if (modelChip === p) {
+          // the model this page turned on: its chip also opens trust the read
+          chip(`\u{1F512} ${who} = ${v.name}${dial ? ` \u00b7 ${dial.label} \u25be` : ''}`,
+            `Every ${who} decision after the flop is locked to ${v.name}: ${n} decisions, at the model's bet, fold and raise rates.` +
+            (dial ? ' Click for trust the read and SWEEP.' : ''), {
+              model: true, go: dial ? () => this.onModelChip?.() : null, remove, removeTip,
+            });
+          return;
+        }
+        chip(`${who} · every decision · plays like a player model`,
+          `${n} of ${who}'s decisions are locked to the model's bet, fold and raise rates.`, { remove, removeTip });
+      });
       for (const l of lv.locks) {
         const who = this.posLabel(l.player);
         const what = l.kind === 'kept' ? 'kept as solved' : lockMix(l.actions, l.freqs);
@@ -581,17 +625,6 @@ export class Browser {
           removeTip: 'Remove this lock. The other locks stay.',
         });
       }
-      profile.forEach((n, p) => {
-        if (!n) return;
-        const who = this.posLabel(p);
-        const v = this.preflop?.villains?.[p === 0 ? 'oop' : 'ip'];
-        const name = this.villainLocked === p && v?.name ? v.name : 'a player model';
-        chip(`${who} · every decision · plays like ${name}`,
-          `${n} of ${who}'s decisions are locked to the model's bet, fold and raise rates.`, {
-            remove: () => (v && this.villainLocked === p ? this.toggleVillainLock(p, v) : this.clearProfileLocks()),
-            removeTip: `Remove the player model from ${who}. Your own locks stay.`,
-          });
-      });
     } else {
       // an older server only names the locks: restart GTOpen for the full list
       for (const l of labels) chip(l, 'Restart GTOpen to jump to a lock or remove it from here.');
@@ -610,7 +643,8 @@ export class Browser {
       all.addEventListener('click', () => this.clearAllLocks());
       bar.appendChild(all);
     }
-    if (!pending || solve.running) return;
+    syncModelChip();
+    if (!pending || solve.running) { this.onLocksBar?.(); return; }
     // the next step after a lock change sits with the locks; the grid itself
     // says that it is out of date (renderStaleNote)
     const next = document.createElement('span');
@@ -627,6 +661,7 @@ export class Browser {
       next.appendChild(again);
     }
     bar.appendChild(next);
+    this.onLocksBar?.();
   }
 
   /** Is the solve on screen older than the locks? True from a lock change
@@ -2627,19 +2662,22 @@ export class Browser {
     box.setAttribute('aria-busy', task ? 'true' : 'false');
     const pf = this.preflop;
     if (!pf || !pf.villains) return;
-    if (pf.villains.oop || pf.villains.ip) {
+    // a model that is on shows as its chip in LOCKS, with the x that removes
+    // it; here are the models that can be turned on (and one that is changing)
+    const asChip = p => this._modelChipFor === p && this.villainLocked === p && !task;
+    if ([['oop', 0], ['ip', 1]].some(([side, p]) => pf.villains[side] && !asChip(p))) {
       // a caption says what the buttons are: "LOCK BB TO <name>" on its own
       // read as a second way to do what the lock box does
       const cap = document.createElement('span');
       cap.className = 'seg-cap';
       cap.textContent = 'PLAY AS MODEL';
       cap.dataset.tip = 'Make a player play like a saved player model at every decision after the flop: its bet, fold and raise rates. ' +
-        'This is separate from the lock box, which sets one decision. Nothing is locked until you press a button, and a model that is on shows in LOCKS.';
+        'This is separate from the lock box, which sets one decision. Nothing is locked until you press a button. A model that is on moves into LOCKS, where a click on it opens trust the read.';
       box.appendChild(cap);
     }
     for (const [side, p] of [['oop', 0], ['ip', 1]]) {
       const v = pf.villains[side];
-      if (!v) continue;
+      if (!v || asChip(p)) continue;
       const on = this.villainLocked === p;
       const who = this.posLabel(p);
       const b = document.createElement('button');
@@ -2660,14 +2698,6 @@ export class Browser {
       b.addEventListener('click', () => this.toggleVillainLock(p, v));
       box.appendChild(b);
     }
-    if (this.villainLockEvidence && this.villainLocked !== null) {
-      const evidence = document.createElement('div');
-      evidence.className = 'dim';
-      evidence.style.cssText = 'font-size:11px;flex-basis:100%;line-height:1.4';
-      evidence.textContent = rootBettingEvidence(this.villainLockEvidence);
-      evidence.dataset.tip = [this.villainLockEvidence.note, this.villainLockEvidence.source].filter(Boolean).join(' · ');
-      box.appendChild(evidence);
-    }
     if (task) {
       const feedback = document.createElement('div');
       feedback.className = 'vlock-progress';
@@ -2684,6 +2714,16 @@ export class Browser {
       box.appendChild(feedback);
       this.updateVillainLockElapsed();
     }
+  }
+
+  /** What the model's first bet rests on, for the trust the read box: one
+   *  line and its tooltip, or null when no model is on. */
+  modelEvidence() {
+    if (!this.villainLockEvidence || this.villainLocked === null) return null;
+    return {
+      text: rootBettingEvidence(this.villainLockEvidence),
+      tip: [this.villainLockEvidence.note, this.villainLockEvidence.source].filter(Boolean).join(' · '),
+    };
   }
 
   updateVillainLockElapsed() {
