@@ -9,6 +9,11 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - The positions now stay with the spot: they are still there after a page refresh, and a saved solve keeps them. Solves saved before this version have no positions yet: load one, type them in, and save it again.
 - Needs a restart of GTOpen after updating.
 
+## 1.10.3 - 2026-11-29
+
+- Browse: the pop-up on a hand and the HANDS tiles now show what the grid shows. In EQ each combo is a block in its equity colour with its equity. In EV each combo is in its EV colour with its EV, and for the player to act also what each action is worth. STRAT and EXPLOIT are as before.
+- Page only: update and refresh the page, no restart needed.
+
 ## 1.10.2 - 2026-11-29
 
 - Three-player solves on the graphics card now also start on 20-series cards (RTX 2060 to 2080) when the ranges are wide. Before, such a solve stopped at once with "showdown kernel needs ... bytes of shared memory".
