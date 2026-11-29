@@ -3,10 +3,11 @@
 import { api, toast, normalizeError, spotPlayers, isThreeWay } from './api.js';
 import { RangeEditor } from './range_editor.js';
 import { Browser, cardChip } from './browse.js';
-import { RANKS, SUITS, SUIT_GLYPH, cardToString } from './cards.js';
+import { RANKS, SUITS, SUIT_GLYPH, cardToString, weightsToText } from './cards.js';
 import { initTooltips } from './tooltip.js';
 import { initPreflopLab } from './preflop_lab.js';
 import { exportPublicationLabel } from './preflop_preview.js';
+import { findLabExport, labBrowseContext } from './lab_context.js';
 import { initReports } from './reports.js';
 import { initBrowseBestSize } from './best_size.js';
 import { initTrust } from './trust.js';
@@ -260,6 +261,35 @@ $('preset-select').addEventListener('change', async () => {
 function preflopKey() {
   return JSON.stringify([editor.textFor(0), editor.textFor(1),
     +$('cfg-pot').value, +$('cfg-stack').value]);
+}
+
+// A range's text as SETUP sends it (an export's own text is written
+// differently), kept so each export is parsed once.
+const setupTextCache = new Map();
+function setupTextOf(text) {
+  if (!setupTextCache.has(text)) {
+    const p = api.parseRange(text)
+      .then(r => weightsToText(Array.from(Float32Array.from(r.weights))));
+    p.catch(() => setupTextCache.delete(text));
+    setupTextCache.set(text, p);
+  }
+  return setupTextCache.get(text);
+}
+
+/** Give Browse the Preflop Lab hand of the spot the server holds when the
+ *  page no longer has it: after a page refresh, an app restart or a loaded
+ *  save. The exports SEND TO POSTFLOP kept in this browser are matched by
+ *  ranges, pot and stack, so an edited spot stays without one. Looked up
+ *  once per built spot. */
+let labCheckedFor = null;
+async function restoreLabContext() {
+  const fp = state.builtFingerprint, req = state.builtSpot;
+  if (!state.built || !fp || !req || isThreeWay(req) || browser.preflop || labCheckedFor === fp) return;
+  labCheckedFor = fp;
+  const ex = await findLabExport(pflSpots(), req, setupTextOf).catch(() => null);
+  if (!ex || browser.preflop || state.builtFingerprint !== fp) return;
+  browser.preflop = labBrowseContext(ex);
+  if ($('view-browse').classList.contains('active')) browser.refresh();
 }
 
 /** Load a preflop-lab export into SETUP: both ranges, pot, stack, tab labels.
@@ -1036,15 +1066,10 @@ async function buildTree() {
     }
     browser.seats = three ? cfg.seats.slice() : null; // Browse names three players by seat
     browser.setPositions(three ? null : positionNames()); // and two by their positions
-    if (!three && state.pendingPreflop) {
-      const ex = state.pendingPreflop;
-      browser.preflop = { potBb: ex.pot_bb,
-        effStackBb: ex.eff_stack_bb, segments: ex.segments || [],
-        villains: ex.villains || null, aggressor: ex.aggressor ?? null,
-        pot_type: ex.pot_type ?? null };
-    } else {
-      browser.preflop = null;
-    }
+    // (With no export on the page, e.g. after a refresh, the status poll
+    // below looks the spot up among the exports this browser kept.)
+    browser.preflop = !three && state.pendingPreflop ? labBrowseContext(state.pendingPreflop) : null;
+    labCheckedFor = null;
     localStorage.setItem(three ? 'gtopen-last-spot-3' : 'gtopen-last-spot', JSON.stringify(cfg));
     // the server reset its status to "ready" (iteration 0, no history): resync
     // the pill, strip, readouts, chart and header solve bar — after a finished
@@ -1215,6 +1240,7 @@ async function pollStatus() {
     browser.refresh();
   }
   refreshSession();
+  restoreLabContext();
   if (st.state === 'error' && st.error && st.error !== solveErrorShown) {
     solveErrorShown = st.error;
     reportError(new Error(st.error), null, 'solve');
@@ -1396,6 +1422,7 @@ async function loadSolve() {
     state.running = false; // the loaded session is settled, not running
     state.saved = true; // it IS the on-disk copy
     browser.reset(); // different solve: drop any stale browse line
+    labCheckedFor = null; // ... and look its Preflop Lab hand up again
     // SETUP must describe the loaded solve: SOLVE compares SETUP's
     // fingerprint against the session's and rebuilds on a mismatch. Left
     // holding the previous spot, that would throw the loaded solve (and its

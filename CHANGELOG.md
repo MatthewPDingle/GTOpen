@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.14.3 - 2026-11-29
+
+- Browse now **remembers the Preflop Lab hand** a spot came from. The preflop boxes at the left of the action ribbon and the **PLAY AS MODEL** button used to vanish after a page refresh, a GTOpen restart or loading a saved solve, and came back only when the flop was sent from the Preflop Lab again. Now they are there whenever the spot on screen is one you sent from the Preflop Lab.
+- A player model that was on before a page refresh still shows as its chip in LOCKS, with its name and the trust level, and still opens trust the read. Before, the refreshed page showed a chip without the model's name.
+- The page finds the hand among the last 20 flops sent with SEND TO POSTFLOP in this browser, by ranges, pot and stack. A spot whose ranges, pot or stack you changed in Setup is a different spot and gets no preflop boxes, as before.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.14.2 - 2026-11-29
 
 - Browse: the controls above the hand grid take one line in place of three, so the grid sits higher on the page.

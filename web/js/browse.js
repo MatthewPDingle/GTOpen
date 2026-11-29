@@ -904,7 +904,15 @@ export class Browser {
     this.pruneLockCells();
     if (gen !== this._refreshGen) return;
     // lock undo/redo labels: cheap, and kept off the critical path
-    api.lockHistory().then(h => { if (gen === this._refreshGen) this.setLockHistory(h); }).catch(() => {});
+    api.lockHistory().then(h => {
+      if (gen !== this._refreshGen) return;
+      this.setLockHistory(h);
+      // a model that was on before a page refresh is still on: the server
+      // says whose, so its chip and trust the read come back
+      const was = this.villainLocked;
+      if (!this.villainLockTask && Array.isArray(h?.profile_players)) this.syncVillainLocked(h);
+      if (was !== this.villainLocked) { this.renderLocksBar(); this.renderVillainLocks(); }
+    }).catch(() => {});
     this.exploit = null;        // stale for the new node/strategy state
     this._exploitGen++;         // ...and so is any BR request still in flight
     this._exploitHands = null;
