@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.13.1 - 2026-11-29
+
+- Browse: the **Node locking** box under the action tiles now folds away, and it starts closed. Click its heading to open or close it. Your choice is remembered after a refresh.
+- Closed, the heading still tells you what matters: what is locked at this decision, "unlock this decision", Undo and Redo, and a small "picked" mark when hands are picked in the grid for the box.
+- The action tiles above it and Find best size below it are as before, always in view.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.13.0 - 2026-11-29
 
 - Player editor, "The ranges this player plays": two shortcuts for giving many hands their own mix. Painting itself works as before.
