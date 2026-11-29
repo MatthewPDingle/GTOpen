@@ -367,6 +367,8 @@ textarea {
 .cell.selected { outline: 2px solid var(--accent); z-index: 3; }
 /* hands picked for the lock box, in the lock colour */
 .cell.picked { outline: 2px solid #f5c542; z-index: 3; }
+/* the hand the keyboard is on (Browse sets `keys` on the grid; a mouse press never shows this ring) */
+.matrix.keys .cell:focus { outline: 2px solid var(--accent); z-index: 4; }
 /* EXPLOIT shows every hand: the ones the solve rarely brings here are faded */
 .cell.rare .bars, .cell.rare .fill { opacity: .42 !important; }
 
