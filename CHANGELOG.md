@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.13.1 - 2026-11-29
+
+- Postflop setup & solve, "All-in threshold %": a new setup now starts on **67** in place of 85. A bet or raise that puts in two thirds or more of the stack you had when the street began is offered as all-in. It is a common setting among solver users.
+- The page remembers the setup you built last, so a threshold you typed before stays as it is until you change it. Saved solves keep the value they were made with.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.13.0 - 2026-11-29
 
 - Player editor, "The ranges this player plays": two shortcuts for giving many hands their own mix. Painting itself works as before.
