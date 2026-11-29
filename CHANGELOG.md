@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.13.0 - 2026-11-29
+
+- Player editor, "The ranges this player plays": two shortcuts for giving many hands their own mix. Painting itself works as before.
+- **Mouse wheel over a hand** shifts that hand 10% at a time, with no click. Up gives it more of the brush's biggest action, down gives it less. With a brush of two actions (say raise 90% and call 10%) the wheel trades those two, so a hand goes between raise and call. With a brush that does one thing (a click on RAISE) it trades with whatever else that hand does most. A share such as 37% lands on 40% or 30%. On a hand that has the keyboard focus, + and - do the same.
+- **Recent mixes**: under the brush, the mixes you painted last show as small swatches, up to eight. Click one to paint with that mix again. They are still there after a refresh.
+- Undo takes back a whole run of wheel turns on one hand in one step. While the wheel is scrolling the page it keeps scrolling when the chart comes under the pointer; move the pointer off the chart to scroll past it.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.12.0 - 2026-11-29
 
 - Player editor, "The ranges this player plays": two new small buttons beside undo and clear, **copy** and **paste**. Copy takes the chart on show. Open another tab (VS LIMPS, VS RAISE and so on) or another player and press paste: that chart becomes the copied one, ready to edit from there.
