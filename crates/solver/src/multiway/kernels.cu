@@ -271,6 +271,10 @@ __device__ __forceinline__ int count_below(const u32* pos, int n, u32 lim) {
 // prer[mr], cprer[2mr], posq[2mq], posr[2mr]. Launched with up to 256
 // threads (occupancy hides the card-list searches' latency; 256 measured
 // fastest on lean-flop ranges).
+// lean != 0: for cards whose shared memory cannot hold all of that (64 KB a
+// block against up to 80 KB on wide ranges). rank, posq and posr are only
+// copies of device arrays, so they are read where they lie and shared holds
+// Pq, Pr, preq, kpre, cpreq, prer, cprer. The arithmetic is the same.
 extern "C" __global__ void __launch_bounds__(256) mw_up_show(
     const u32* __restrict__ nodes, int start, int count, int p, int q, int r,
     const int* __restrict__ node_class, const float* __restrict__ coef,
@@ -287,7 +291,7 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
     const u32* __restrict__ c1q, const u32* __restrict__ c2q,
     const u32* __restrict__ c1r, const u32* __restrict__ c2r,
     const u32* __restrict__ same_qr,
-    const u32* __restrict__ cs, float* cfv, int nh_p, int nh_q, int nh_r, int nh_max)
+    const u32* __restrict__ cs, float* cfv, int nh_p, int nh_q, int nh_r, int nh_max, int lean)
 {
     extern __shared__ float sh[];
     __shared__ float chunk_sum[257];
@@ -311,21 +315,26 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
 
     float* Pq = sh;
     float* Pr = Pq + 2704;
-    u32* rks = (u32*)(Pr + 2704);
-    float* preq = (float*)(rks + 2704);
+    u32* rks_sh = (u32*)(Pr + 2704);
+    float* preq = lean ? Pr + 2704 : (float*)(rks_sh + 2704);
     float* kpre = preq + mq;
     float* cpreq = kpre + mq;
     float* prer = cpreq + 2 * mq;
     float* cprer = prer + mr;
-    u32* posq = (u32*)(cprer + 2 * mr);
-    u32* posr = posq + 2 * mq;
+    u32* posq_sh = (u32*)(cprer + 2 * mr);
+    u32* posr_sh = posq_sh + 2 * mq;
+    const u32* rks = lean ? rk : rks_sh;
+    const u32* posq = lean ? cposq + cq_base : posq_sh;
+    const u32* posr = lean ? cposr + cr_base : posr_sh;
 
     if (threadIdx.x < 9) coefs[threadIdx.x] = coef[((u64)node_class[n] * 3 + p) * 9 + threadIdx.x];
     for (int k = threadIdx.x; k < 2 * 2704; k += blockDim.x) sh[k] = 0.f;
-    for (int k = threadIdx.x; k < 2704; k += blockDim.x) rks[k] = rk[k];
     for (int k = threadIdx.x; k < 53; k += blockDim.x) { cqo[k] = cq_off[k] - cq_base; cro[k] = cr_off[k] - cr_base; }
-    for (int k = threadIdx.x; k < 2 * mq; k += blockDim.x) posq[k] = cposq[cq_base + k];
-    for (int k = threadIdx.x; k < 2 * mr; k += blockDim.x) posr[k] = cposr[cr_base + k];
+    if (!lean) {
+        for (int k = threadIdx.x; k < 2704; k += blockDim.x) rks_sh[k] = rk[k];
+        for (int k = threadIdx.x; k < 2 * mq; k += blockDim.x) posq_sh[k] = cposq[cq_base + k];
+        for (int k = threadIdx.x; k < 2 * mr; k += blockDim.x) posr_sh[k] = cposr[cr_base + k];
+    }
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) out[i] = 0.f;
     __syncthreads();
     if (threadIdx.x < 3) {
