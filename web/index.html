@@ -15,10 +15,10 @@
   <header id="topbar">
     <div class="wordmark"><span>GTO</span>pen<em>open-source solver</em></div>
     <nav id="tabs">
-      <button class="tab active" data-tab="preflop">00 · PREFLOP LAB</button>
-      <button class="tab" data-tab="setup">01 · POSTFLOP SETUP &amp; SOLVE</button>
-      <button class="tab" data-tab="browse">02 · BROWSE</button>
-      <button class="tab" data-tab="reports">03 · REPORTS</button>
+      <button class="tab active" data-tab="preflop">0 · PREFLOP LAB</button>
+      <button class="tab" data-tab="setup">1 · SETUP/SOLVE POSTFLOP</button>
+      <button class="tab" data-tab="browse">2 · BROWSE POSTFLOP</button>
+      <button class="tab" data-tab="reports">3 · POSTFLOP REPORTS</button>
     </nav>
     <div id="hdr-right">
       <div id="solve-controls" class="hidden">
@@ -31,7 +31,7 @@
     </div>
   </header>
 
-  <!-- Loaded spot + tree/solve state, shared by POSTFLOP SETUP & SOLVE, BROWSE, REPORTS -->
+  <!-- Loaded spot + tree/solve state, shared by SETUP/SOLVE POSTFLOP, BROWSE POSTFLOP, POSTFLOP REPORTS -->
   <div id="spot-strip" class="hidden" role="group" aria-label="Loaded spot">
     <span class="ss-k">SPOT</span>
     <span id="ss-board" class="ss-board"></span>
@@ -52,11 +52,11 @@
     <button id="error-dismiss" class="btn ghost xs" aria-label="Dismiss error">✕</button>
   </div>
 
-  <!-- ======================= POSTFLOP SETUP & SOLVE ======================= -->
+  <!-- ======================= SETUP/SOLVE POSTFLOP ======================= -->
   <!-- One page: set the spot up (01 to 04), then build and solve it (05). -->
   <main id="view-setup" class="view">
     <div class="setup-heading">
-      <div><h1>Postflop setup &amp; solve</h1></div>
+      <div><h1>Setup/Solve Postflop</h1></div>
       <span class="setup-format">
         <span class="seg-cap" data-tip="How many players are in the hand. Two is the heads-up solver. Three is in beta: node locking, find best size, runouts and Reports are for two players only for now.">PLAYERS</span>
         <span class="seg" id="seg-players" role="group" aria-label="Number of players">
@@ -193,7 +193,7 @@
 
   <!-- ============================== BROWSE ============================== -->
   <main id="view-browse" class="view">
-    <h1 class="sr-only">Browse</h1>
+    <h1 class="sr-only">Browse Postflop</h1>
     <div id="history-wrap">
       <button id="hist-left" class="hist-nav hidden" aria-label="scroll history left">‹</button>
       <div id="history-bar" tabindex="0" data-tip="Each box is one decision, and the name on it is the player who acts there. Click an action to go down that line, including ones not taken, or a turn or river card to change it. A padlock marks a locked decision. Scroll with the arrows, wheel, or drag."></div>

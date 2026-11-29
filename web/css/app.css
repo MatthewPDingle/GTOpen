@@ -79,9 +79,9 @@ b { font-weight: inherit; }
   color: var(--ink-faint); display: block; margin-top: 3px; text-transform: uppercase;
 }
 
-/* Spacing is a little tighter than it was with six tabs: "POSTFLOP SETUP &
-   SOLVE" is a long name, and the strip must not take more of the header than
-   before, or the tabs wrap onto two lines while a solve shows its progress. */
+/* Spacing is a little tighter than it was with six tabs: the names are long,
+   and when the strip does not fit beside the solve button, the status and the
+   version, the names wrap onto two lines. */
 #tabs { display: flex; gap: 2px; }
 .tab {
   font-family: var(--font-disp); font-weight: 600; font-size: 12px; letter-spacing: .1em;
@@ -93,6 +93,11 @@ b { font-weight: inherit; }
 .tab.active {
   color: var(--accent); border-color: var(--line2);
   background: var(--accent-soft);
+}
+/* Laptop-width windows: closer letters and less padding, so the four names
+   still fit on one line while a solve shows its progress (down to 1536px). */
+@media (max-width: 1600px) {
+  .tab { letter-spacing: .05em; padding: 6px 8px; }
 }
 
 /* right header cluster: solver controls sit WITH the status pill, away from
@@ -215,7 +220,7 @@ b { font-weight: inherit; }
 }
 .panel h2 .dim { text-transform: none; letter-spacing: 0; font-family: var(--font-body); font-weight: 400; }
 
-/* Postflop Setup & Solve: the spot in two columns (01 Ranges | 02 Board,
+/* Setup/Solve Postflop: the spot in two columns (01 Ranges | 02 Board,
    03 Pot & stack, 04 Bet sizing), then 05 Solve. On a wide window Solve is a
    third column, so the whole flow reads left to right without scrolling; on a
    narrower one it is a band under the other two (see the media queries). */
@@ -1633,7 +1638,7 @@ label.icm-rake-off input { opacity: .45; pointer-events: none; }
 .pfl-icm .pfl-icm-adv p { margin:7px 0 0; overflow-wrap:anywhere; }
 .pfl-saved-value-note { margin:8px 0; color:#e4c377; font-size:11px; line-height:1.4; }
 
-/* --------------------- 2 or 3 players (Setup & Solve) ------------------ */
+/* --------------------- 2 or 3 players (Setup/Solve Postflop) ------------------ */
 
 /* The Players switch shows one set of fields or the other. */
 #view-setup:not(.players-3) .only-3 { display: none; }

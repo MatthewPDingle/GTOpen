@@ -1,4 +1,4 @@
-// App bootstrap: tabs, the postflop setup & solve page, browser wiring.
+// App bootstrap: tabs, the Setup/Solve Postflop page, browser wiring.
 
 import { api, toast, normalizeError, spotPlayers, isThreeWay } from './api.js';
 import { RangeEditor } from './range_editor.js';
@@ -197,7 +197,7 @@ function setSetupPlayers(n) {
   // Reports solve many flops with the two-player solver
   $('rep-run').disabled = three;
   $('rep-run').dataset.tip = three
-    ? 'Reports are for two players only for now. Set Players to 2 on the Setup & Solve page to run one.'
+    ? 'Reports are for two players only for now. Set Players to 2 on the Setup/Solve Postflop page to run one.'
     : REPORT_RUN_TIP;
   try { localStorage.setItem('gtopen-setup-players', String(setupPlayers)); } catch { /* storage off */ }
 }
@@ -826,7 +826,7 @@ function engineToken(st) {
 
 /** The strip's state: what to show, its tone, where clicking it should go
  *  (`target`: 'setup' = BUILD TREE, 'solve' = the SOLVE button; both are on
- *  the Postflop Setup & Solve page), and the phase to announce. `phase` changes only on a real state change, so the
+ *  the Setup/Solve Postflop page), and the phase to announce. `phase` changes only on a real state change, so the
  *  live region does not read the iteration count on every poll. */
 function stripStateInfo() {
   const st = state.status;
@@ -1085,7 +1085,7 @@ async function buildTree() {
 $('btn-build').addEventListener('click', () => { buildTree(); });
 
 // ---------------------------------------------------------------------------
-// Solve (step 05 of the Postflop Setup & Solve page)
+// Solve (step 05 of the Setup/Solve Postflop page)
 // ---------------------------------------------------------------------------
 
 /** SOLVE: rebuild first when SETUP no longer describes the tree, then run.
