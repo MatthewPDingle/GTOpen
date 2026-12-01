@@ -42,4 +42,20 @@ assert.deepEqual(withPositions({ ...spot, positions: ['BB', 'BTN'] }, null), spo
 assert.deepEqual(withPositions({ ...spot, positions: ['BB', 'BTN'] }, ['', '']), spot);
 assert.deepEqual(withPositions(null, null), {});
 
+
+// "Find best size" names the bettor by seat too (web/js/best_size.js): the
+// saved sweep carries its spot, and with it the two position names
+{
+  const { sweepDecision } = await import('../web/js/best_size.js');
+  const rep = (player, positions) => ({
+    sweep: { player }, flops: [{ board: 'JsTh6d' }],
+    spot: { board: 'JsTh6d', ...(positions ? { positions } : {}) },
+  });
+  assert.equal(sweepDecision(rep(0, ['BB', 'BTN'])), "BB's first flop bet");
+  assert.equal(sweepDecision(rep(1, ['BB', 'BTN'])), "BTN's flop bet after a check");
+  assert.equal(sweepDecision(rep(0)), "OOP's first flop bet");
+  assert.equal(sweepDecision(rep(1)), "IP's flop bet after a check");
+  assert.equal(sweepDecision(rep(1, ['BB', ''])), "IP's flop bet after a check");
+}
+
 console.log('positions: ok');

@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.14.6 - 2026-12-01
+
+- Browse, Find best size: a **progress bar** now runs under the box while the sizes solve, and the minutes beside it count up all the time (before, they only moved when the next size started). The bar fills one share per size, with up to three extra solves between the best size's neighbours at the end. Those extra solves are skipped when the best size is the smallest or largest one you gave, so the result can appear while the bar is a little past half.
+- Find best size now names the players **by their seats** (BB, BTN) instead of OOP and IP, when the hand knows them: in "BB's bet here", in "EV of BB in % pot", in the saved report's name and in that report's page in Reports. A spot with no seat names still says OOP and IP.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.14.5 - 2026-12-01
 
 - On a tablet or an unfolded foldable phone (a Galaxy Z Fold, for one) GTOpen now shows **the same page as on a desktop**, shrunk to fit the screen: the top bar on one line and the side panels beside the hand grid, on every tab. Before, such a screen got the narrow-window page, with the tabs folded onto two lines and the panels pushed under a very large grid.
