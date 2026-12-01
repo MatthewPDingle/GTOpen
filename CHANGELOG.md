@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.15.1 - 2026-12-01
+
+- Postflop Reports, best size report: the boards in the **FLOPS** list now show each card in its suit's color (spades white, hearts red, diamonds blue, clubs green), the same colors as the SPOT line at the top. Before, every card was white.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.15.0 - 2026-12-01
 
 - Preflop Lab: **more straddle types**. The UTG straddle tick box is now a **Straddle** list: none, UTG, a double or triple straddle from UTG, the button with the small blind acting first (the Mississippi straddle), the button with UTG acting first, or another seat. It takes the same space in the scenario form as before.

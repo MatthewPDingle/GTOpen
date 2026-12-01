@@ -23,7 +23,10 @@ const esc = s => String(s).replace(/[&<>"']/g, c =>
  *  BTN) when its spot knows the two positions, else OOP / IP. */
 const posName = (rep, p) => positionLabel(rep?.spot?.positions, p);
 const STREETS = ['flop', 'turn', 'river'];
-const fmtBoard = b => (b.match(/.{2}/g) || []).map(c => c[0] + (SUIT_GLYPH[c[1]] || c[1])).join('');
+/** A board as HTML, each card in its suit's color (the .suit-* classes the
+ *  SPOT line and the card pickers use). */
+const boardHtml = b => (b.match(/.{2}/g) || []).map(c =>
+  `<span class="suit-${esc(c[1])}">${esc(c[0])}${SUIT_GLYPH[c[1]] || esc(c[1])}</span>`).join('');
 const fmtSize = s => `${+(+s).toFixed(1)}%`;
 const fmtPct = (x, d = 2) => `${(+x).toFixed(d)}%`;
 const near = (a, b) => Math.abs(a - b) < 1e-6;
@@ -296,7 +299,7 @@ export function initBestSizeView(el, ctx) {
       const sel = S.selected === r.board;
       return `<tr class="bs-flop${sel ? ' active' : ''}" data-board="${esc(r.board)}" style="cursor:default">` +
         `<td class="mono"><button type="button" class="bs-open" data-board="${esc(r.board)}" aria-expanded="${sel}" ` +
-        `data-tip="Show this flop's sizes, EVs and engines." style="${PLAIN_BTN}">${fmtBoard(r.board)}</button></td>` +
+        `data-tip="Show this flop's sizes, EVs and engines." style="${PLAIN_BTN}">${boardHtml(r.board)}</button></td>` +
         `<td><b>${fmtSize(v.best)}</b>${v.edge ? ' <span class="dim" data-tip="Best at the edge of the grid: the true best may lie outside it.">edge</span>' : ''}</td>` +
         `<td>${bandText(v)}</td>` +
         `<td class="mono">${fmtPct(v.best_ev_pct)}</td>` +
