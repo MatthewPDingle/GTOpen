@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.14.4 - 2026-12-01
+
+- Preflop Lab: in a game with a straddle, the straddling seat now reads **UTG (str)** in the action ribbon, in the line under it ("UTG (str) to act") and in the seat chips, so it is clear why that seat acts last. The preflop boxes at the left of Browse's action ribbon show it too.
+- The seat just before HJ is now called **LJ** instead of MP, at 7 and 8 players. With 6 players that seat is UTG and stays UTG. With 9 players nothing changes: LJ was already there and MP is the seat before it.
+- Games you saved earlier and your saved scenarios show LJ as well, and settings you typed for MP under "Sizes by seat" or "Stacks by seat" now sit under LJ. Nothing in the saved files changes.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.14.3 - 2026-11-29
 
 - Browse now **remembers the Preflop Lab hand** a spot came from. The preflop boxes at the left of the action ribbon and the **PLAY AS MODEL** button used to vanish after a page refresh, a GTOpen restart or loading a saved solve, and came back only when the flop was sent from the Preflop Lab again. Now they are there whenever the spot on screen is one you sent from the Preflop Lab.
