@@ -31,6 +31,10 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body { height: 100%; }
+/* tablets and unfolded foldables get the desktop page shrunk to fit
+   (js/viewport.js); a mobile browser would otherwise enlarge some of the text
+   on its own and break the layout */
+html.desktop-fit { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 body {
   background:
