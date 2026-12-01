@@ -1,5 +1,7 @@
 // Thin API layer.
 
+import { readSeatGame, readSeatLibrary, readSeatScenario, readSeatView } from './seat_names.js';
+
 /** Longest error detail the UI will show — the first line of an error body,
  *  clamped, never a whole HTML response. */
 const MAX_DETAIL = 180;
@@ -130,8 +132,8 @@ export const api = {
   pfCapabilities: () => req('GET', '/api/preflop/capabilities'),
   pfLeafNets: () => req('GET', '/api/preflop/leafnets'),
   pfStatus: () => req('GET', '/api/preflop/status'),
-  pfSession: () => req('GET', '/api/preflop/session'),
-  pfNode: path => req('POST', '/api/preflop/node', { path }),
+  pfSession: () => req('GET', '/api/preflop/session').then(readSeatGame),
+  pfNode: path => req('POST', '/api/preflop/node', { path }).then(readSeatView),
   pfExport: path => req('POST', '/api/preflop/export', { path }),
   pfExport3: path => req('POST', '/api/preflop/export3', { path }),
   pfTable: seats => req('POST', '/api/preflop/table', { seats }),
@@ -139,19 +141,19 @@ export const api = {
   pfContextualPreview: (version, cfg, seat, context) => req('POST', '/api/preflop/contextual-preview', { version, cfg, seat, context }),
   pfModelEvidence: body => req('POST', '/api/preflop/model-evidence', body),
   pfArchetypes: () => req('GET', '/api/preflop/archetypes'),
-  rangeLab: () => req('GET', '/api/preflop/rangelab'),
-  rangeLabNode: request => req('POST', '/api/preflop/rangelab/node', request),
+  rangeLab: () => req('GET', '/api/preflop/rangelab').then(readSeatLibrary),
+  rangeLabNode: request => req('POST', '/api/preflop/rangelab/node', request).then(readSeatView),
   rangeLabExport: request => req('POST', '/api/preflop/rangelab/export', request),
   pfHero: seat => req('POST', '/api/preflop/hero', { seat }),
   pfTrust: trust => req('POST', '/api/preflop/trust', { trust }),
   pfProfiles: () => req('GET', '/api/preflop/profiles'),
   pfProfileSave: (name, profile) => req('POST', '/api/preflop/profiles/save', { name, profile }),
   pfProfileGet: name => req('POST', '/api/preflop/profiles/get', { name }),
-  pfScenarios: () => req('GET', '/api/preflop/scenarios'),
+  pfScenarios: () => req('GET', '/api/preflop/scenarios').then(list => Array.isArray(list) ? list.map(readSeatScenario) : list),
   pfScenarioSave: (name, scenario) => req('POST', '/api/preflop/scenarios/save', { name, scenario }),
   pfScenarioDelete: name => req('POST', '/api/preflop/scenarios/delete', { name }),
   pfSaveGame: name => req('POST', '/api/preflop/save', { name }),
-  pfLoadGame: name => req('POST', '/api/preflop/load', { name }),
+  pfLoadGame: name => req('POST', '/api/preflop/load', { name }).then(readSeatGame),
   pfSavedGames: () => req('GET', '/api/preflop/saves'),
   // keep: false = lock this decision only; 'own' = also keep the locked
   // player's earlier decisions on the line as solved; 'all' = both players'

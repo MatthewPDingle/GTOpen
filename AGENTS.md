@@ -122,6 +122,16 @@ game). Config shape (see `PreflopConfig` in
   it faces as a note in brackets ("2.75x", or "3x + callers" when
   `caller_extra` added the callers' money); `web/js/preflop_actions.js`,
   `node tools/test_preflop_actions.mjs`.
+- Seat names come from the page (`positionsFor` in `web/js/seat_names.js`,
+  `node tools/test_seat_names.mjs`); the engine treats them as plain labels.
+  The seat before HJ is `LJ` (UTG when it is the first seat). Up to 1.14.3 it
+  was `MP` at 7 and 8 players, and older saves, sessions and scenarios still
+  say so: the page reads them as LJ on arrival (`readSeatView`,
+  `readSeatGame`, `readSeatScenario`, hooked in `web/js/api.js`), nothing on
+  disk changes. Nine players keep MP (the seat before LJ). The straddling
+  seat shows as "UTG (str)" in the Preflop Lab's results and in Browse's
+  preflop boxes (`straddleLabel`); that is display only, because the page
+  tells seats apart by name.
 - `max_raises` counts ALL raises (open=1 … 5-bet=4). Re-raise TO = to_call ×
   mult, min-raise clamped; sizes ≥ `allin_threshold` of the stack become
   jams (API default 0.85). The form sets it with "Jam if a raise commits
