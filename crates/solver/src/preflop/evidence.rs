@@ -189,7 +189,8 @@ fn sizing_evidence(
         return e;
     };
     let row = d.resolve(cfg, seat).ok();
-    let paid_bb_entry = cfg.has_straddle() && seat + 1 == cfg.posts.len() && policy_key == "unopened";
+    let paid_bb_entry =
+        cfg.has_straddle() && seat + 1 == cfg.posts.len() && policy_key == "unopened";
     let original = row.and_then(|r| {
         if policy_key == "unopened" {
             if paid_bb_entry {
@@ -338,7 +339,8 @@ fn fixed(
     }
     let limits = format_limits(d, cfg);
     let row = d.resolve(cfg, seat).ok();
-    let paid_bb_entry = cfg.has_straddle() && seat + 1 == cfg.posts.len() && policy_key == "unopened";
+    let paid_bb_entry =
+        cfg.has_straddle() && seat + 1 == cfg.posts.len() && policy_key == "unopened";
     if paid_bb_entry {
         result.details.push("BB's unstraddled unopened placeholder is a free check, not evidence for calling a straddle. Newly generated entry ranges use aggregate stats; stored policies retain their chosen probabilities.".into());
     }

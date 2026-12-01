@@ -4093,17 +4093,13 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
             || seats.iter().any(|&q| q + 2 >= n)
             || (1..seats.len()).any(|i| seats[..i].contains(&seats[i]))
         {
-            return Err(
-                "straddle seats must be different seats, none of them a blind".into(),
-            );
+            return Err("straddle seats must be different seats, none of them a blind".into());
         }
         if seats.len() == 1 && seats[0] == 0 {
             return Err("one straddle on the first seat is `utg_straddle`".into());
         }
         if setup.utg_first && seats.len() != 1 {
-            return Err(
-                "the first seat can only start the action around a single straddle".into(),
-            );
+            return Err("the first seat can only start the action around a single straddle".into());
         }
         if cfg.posts[n - 1] <= 0.0
             || cfg.posts[n - 2] <= 0.0

@@ -337,7 +337,12 @@ fn estimator_agrees_and_older_games_do_not_carry_the_setting() {
         let s = PreflopSolver::new(cfg.clone(), eq()).unwrap();
         assert_eq!(estimate.nodes, s.nodes.len() as u64);
         let json = serde_json::to_value(&cfg).unwrap();
-        assert_eq!(serde_json::from_value::<PreflopConfig>(json).unwrap().straddle, cfg.straddle);
+        assert_eq!(
+            serde_json::from_value::<PreflopConfig>(json)
+                .unwrap()
+                .straddle,
+            cfg.straddle
+        );
     }
     // a game without the setting is written exactly as before
     let plain: PreflopConfig = serde_json::from_value(serde_json::json!({
@@ -346,16 +351,22 @@ fn estimator_agrees_and_older_games_do_not_carry_the_setting() {
         "add_allin": false, "realization": "raw"}))
     .unwrap();
     assert!(plain.straddle.is_none());
-    assert!(serde_json::to_value(&plain).unwrap().get("straddle").is_none());
+    assert!(serde_json::to_value(&plain)
+        .unwrap()
+        .get("straddle")
+        .is_none());
     assert_eq!(plain.preflop_order(), vec![1, 2, 3, 4, 5, 0]);
     assert_eq!(plain.straddle_seats(), &[0]);
 }
 
 #[test]
 fn save_and_reload_keep_the_game() {
-    for (i, cfg) in [config(&[(0, 2.0), (1, 4.0)], false), config(&[(BTN, 2.0)], true)]
-        .into_iter()
-        .enumerate()
+    for (i, cfg) in [
+        config(&[(0, 2.0), (1, 4.0)], false),
+        config(&[(BTN, 2.0)], true),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let path = std::env::temp_dir().join(format!(
             "gtopen-straddle-types-{}-{i}.gtop",

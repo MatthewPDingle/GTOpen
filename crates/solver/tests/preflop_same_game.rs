@@ -148,7 +148,11 @@ fn prints(cfg: serde_json::Value) -> (usize, u64, u64) {
     let mut s = PreflopSolver::new(cfg, eq()).unwrap();
     let tree = tree_print(&s);
     // the big game takes seconds per iteration: two are enough to tell
-    let iterations = if s.nodes.len() > 50_000 { 2 } else { ITERATIONS };
+    let iterations = if s.nodes.len() > 50_000 {
+        2
+    } else {
+        ITERATIONS
+    };
     for _ in 0..iterations {
         s.iterate();
     }
@@ -170,7 +174,10 @@ fn games_from_before_straddle_types_are_unchanged() {
     let mut out = Vec::new();
     for (name, cfg) in games() {
         let got = prints(cfg);
-        println!("    ({}, 0x{:016x}, 0x{:016x}), // {name}", got.0, got.1, got.2);
+        println!(
+            "    ({}, 0x{:016x}, 0x{:016x}), // {name}",
+            got.0, got.1, got.2
+        );
         out.push((name, got));
     }
     for ((name, got), want) in out.iter().zip(RECORDED) {
