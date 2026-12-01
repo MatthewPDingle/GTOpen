@@ -35,29 +35,56 @@
     return wantsDesktopPage(screenW, screenH) ? 'width=' + DESKTOP_WIDTH : PHONE;
   }
 
-  function apply() {
+  /** The scale at which the desktop page just fits a window this wide. */
+  function fitScale(windowW) {
+    if (!(windowW > 0)) return 0;
+    // Rounded down: a hair too small still fits, a hair too big would scroll.
+    return Math.floor(windowW / DESKTOP_WIDTH * 10000) / 10000;
+  }
+
+  var shown = null; // true while the desktop page is asked for
+
+  // `live` is false for the first call, made before the page is drawn, and
+  // true when the screen changes under an open page.
+  function apply(live) {
     var doc = root.document, scr = root.screen;
     var meta = doc.querySelector('meta[name="viewport"]');
     if (!meta || !scr) return;
     var desktop = wantsDesktopPage(scr.width, scr.height);
-    var content = viewportContent(scr.width, scr.height);
-    if (meta.getAttribute('content') !== content) meta.setAttribute('content', content);
+    if (desktop === shown) return;
+    shown = desktop;
     // app.css keeps the browser from enlarging some of the text on its own
     // while the page is shrunk (html.desktop-fit).
     doc.documentElement.classList.toggle('desktop-fit', desktop);
+    var content = viewportContent(scr.width, scr.height);
+    // A page that is already open keeps its zoom when only the width changes,
+    // so unfolding the phone would leave it zoomed in on the top left corner.
+    // Naming the scale once makes the browser zoom out to the whole page; the
+    // scale is then taken out again, so that turning the device still fits.
+    var vv = root.visualViewport;
+    var scale = live === true && desktop && vv ? fitScale(vv.width * vv.scale) : 0;
+    if (scale > 0) {
+      meta.setAttribute('content', content + ', initial-scale=' + scale);
+      root.setTimeout(function () {
+        if (shown === true) meta.setAttribute('content', content);
+      }, 0);
+    } else if (meta.getAttribute('content') !== content) {
+      meta.setAttribute('content', content);
+    }
   }
+  function onScreenChange() { apply(true); }
 
   root.GTOpenViewport = {
     DESKTOP_WIDTH: DESKTOP_WIDTH, TABLET_MIN: TABLET_MIN,
-    wantsDesktopPage: wantsDesktopPage, viewportContent: viewportContent, apply: apply,
+    wantsDesktopPage: wantsDesktopPage, viewportContent: viewportContent, fitScale: fitScale,
   };
 
   if (root.document) {
-    apply();
-    // Folding, unfolding and turning the device change the screen's size.
-    root.addEventListener('resize', apply);
+    apply(false);
+    // Folding and unfolding change the screen's size.
+    root.addEventListener('resize', onScreenChange);
     if (root.screen && root.screen.orientation && root.screen.orientation.addEventListener) {
-      root.screen.orientation.addEventListener('change', apply);
+      root.screen.orientation.addEventListener('change', onScreenChange);
     }
   }
 })(typeof window !== 'undefined' ? window : globalThis);

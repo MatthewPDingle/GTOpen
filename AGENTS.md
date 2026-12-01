@@ -347,7 +347,8 @@ or more and the screen is narrower than that, so the browser lays the desktop
 page out and shrinks it to fit. 1640 sits above the widest narrow-window rule
 in `app.css` (1600px); a wider rule needs that number raised, and the test
 says so. Normal phones keep `width=device-width`; desktop browsers ignore the
-tag.
+tag. When the screen changes under an open page (the phone is unfolded), the
+tag names the fitting scale once so the browser zooms out to the whole page.
 
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with
