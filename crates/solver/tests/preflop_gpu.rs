@@ -214,6 +214,35 @@ fn gpu_matches_cpu_live_utg_straddle() {
         run_equivalence(cpu, gs);
     }
 }
+/// The straddle set-ups beyond one UTG straddle change who acts when, and
+/// nothing else: the GPU walks the tree the host built, so it must agree
+/// with the CPU on a double straddle and on a button straddle with either
+/// order of action (four players: seat 1 is the button).
+#[test]
+fn gpu_matches_cpu_straddle_types() {
+    use solver::preflop::StraddleSetup;
+    let setups = [
+        (vec![0, 1], false, vec![2., 4., 0.5, 1.], 8.),
+        (vec![1], false, vec![0., 2., 0.5, 1.], 4.),
+        (vec![1], true, vec![0., 2., 0.5, 1.], 4.),
+    ];
+    for (seats, utg_first, posts, open) in setups {
+        let mut cfg = hu25();
+        cfg.positions = (0..4).map(|i| format!("P{i}")).collect();
+        cfg.posts = posts;
+        cfg.straddle = Some(StraddleSetup { seats, utg_first });
+        cfg.stack = 24.;
+        cfg.open_raises = vec![open];
+        cfg.max_raises = 1;
+        cfg.add_allin = false;
+        cfg.realization = "raw".into();
+        let mut cpu = PreflopSolver::new(cfg.clone(), table()).unwrap();
+        let mut gs = PreflopSolver::new(cfg, table()).unwrap();
+        cpu.prune = false;
+        gs.prune = false;
+        run_equivalence(cpu, gs);
+    }
+}
 /// A big blind ante is dead money from one seat. The pots, the rake on a
 /// fold-win (which must not treat the ante as an uncalled bet) and each
 /// seat's own stake reach the kernels from the host, so the GPU must price
@@ -247,6 +276,7 @@ fn hu25() -> PreflopConfig {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: vec!["SB".into(), "BB".into()],
         stack: 25.0,
         stacks: None,
@@ -527,6 +557,7 @@ fn gpu_push_fold_anchors() {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: vec!["SB".into(), "BB".into()],
         stack: 10.0,
         stacks: None,

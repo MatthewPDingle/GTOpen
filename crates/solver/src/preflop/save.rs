@@ -41,6 +41,11 @@ pub(super) const MAGIC_SIZING: &[u8] = b"GTOPREFLOP7\n";
 // v7 (each earlier feature may be present or not).
 pub(super) const MAGIC_BB_ANTE: &[u8] = b"GTOPREFLOP8\n";
 
+// A straddle set-up beyond the single UTG straddle changes who acts when:
+// an older binary would drop `straddle`, rebuild another tree and misread
+// the arenas, so it must refuse. A superset of v8.
+pub(super) const MAGIC_STRADDLE_SETUP: &[u8] = b"GTOPREFLOP9\n";
+
 fn legacy_multiway_equity_model() -> String {
     "legacy_product".into()
 }
@@ -174,7 +179,9 @@ impl PreflopSolver {
     fn write_game(&self, path: &str) -> Result<(), String> {
         let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
         let mut w = BufWriter::new(file);
-        let magic = if self.cfg.bb_ante != 0.0 {
+        let magic = if self.cfg.straddle.is_some() {
+            MAGIC_STRADDLE_SETUP
+        } else if self.cfg.bb_ante != 0.0 {
             MAGIC_BB_ANTE
         } else if self.cfg.situational_sizing() {
             MAGIC_SIZING
@@ -241,10 +248,13 @@ impl PreflopSolver {
             && magic != MAGIC_ICM
             && magic != MAGIC_SIZING
             && magic != MAGIC_BB_ANTE
+            && magic != MAGIC_STRADDLE_SETUP
         {
             return Err("not a preflop game save".to_string());
         }
-        let bb_ante = magic == MAGIC_BB_ANTE;
+        let setup = magic == MAGIC_STRADDLE_SETUP;
+        // from v9 on a big blind ante is present or not, like the rest
+        let bb_ante = magic == MAGIC_BB_ANTE || setup;
         // from v7 on, the earlier features are each present or not
         let sizing = magic == MAGIC_SIZING || bb_ante;
         let mut line = Vec::new();
@@ -279,7 +289,10 @@ impl PreflopSolver {
             return Err("preflop v4 save is missing its heads-up realization model".into());
         }
         let header: Header = serde_json::from_value(raw_header).map_err(|e| e.to_string())?;
-        if bb_ante != (header.config.bb_ante != 0.0) {
+        if setup != header.config.straddle.is_some() {
+            return Err("straddle set-ups require preflop v9 format and their settings".into());
+        }
+        if !setup && bb_ante != (header.config.bb_ante != 0.0) {
             return Err("big blind ante saves require preflop v8 format and their ante".into());
         }
         if !bb_ante && sizing != header.config.situational_sizing() {
@@ -366,6 +379,7 @@ mod tests {
             raise_mults_oop: None,
             fourbet_mults_oop: None,
             utg_straddle: false,
+            straddle: None,
             positions: vec!["BTN".into(), "SB".into(), "BB".into()],
             stack: 2.0,
             stacks: None,

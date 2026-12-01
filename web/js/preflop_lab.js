@@ -16,6 +16,7 @@ import { cellInfo } from './cards.js';
 import { paintGridText } from './cell_text.js';
 import { actionText, formatPreflopView } from './preflop_actions.js';
 import { blindSizes, blindPosts, smallBlindBb, unraisedWinner } from './preflop_blinds.js';
+import { createStraddle, preflopOrder, straddleConfig, straddleSeats } from './preflop_straddle.js';
 import { renderModelEvidence, renderEvidenceLink } from './model_evidence.js';
 import { editPostflopBoxes, hasContextualBetting, postflopBoxes } from './postflop_context.js';
 import { defaultGame } from './rangelab_ref.js';
@@ -111,6 +112,7 @@ const PRESETS = [
 export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const positionSizing = createPositionSizing(els, positionsFor, () => estSoon());
   const seatStacks = createSeatStacks(els, positionsFor, () => estSoon());
+  const straddle = createStraddle(els, positionsFor, () => estSoon());
   localStorage.removeItem(OLD_LEARNED_STORE);
   const icmControls = createIcmControls(els, positionsFor, () => estSoon());
   const leafNets = createLeafNet();
@@ -583,9 +585,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     els.smallBlind.value = smallBlindBb(p);
     els.bigBlind.value = 1;
     els.players.value = p.players;
-    els.straddleOn.checked = Number(p.straddle || 0) > 0;
-    els.straddle.value = p.straddle || 2;
-    syncStraddleControls();
+    straddle.restore(p);
     els.stack.value = p.stack;
     els.opens.value = p.opens;
     els.mult.value = p.mult;
@@ -612,7 +612,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const currentScenario = () => ({
     players: +els.players.value, stack: +els.stack.value,
     smallBlind: +els.smallBlind.value, bigBlind: 1,
-    straddle: els.straddleOn.checked ? +els.straddle.value : 0,
+    ...straddle.scenario(),
     opens: els.opens.value.trim(), mult: els.mult.value.trim(),
     ...positionSizing.scenario(),
     ...seatStacks.scenario(),
@@ -633,6 +633,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       k === 'jamPct' ? sameJam(s, cur) :
       k === 'ante' || k === 'anteBy' ? sameAnte(s, cur) :
       k === 'straddle' ? Number(s.straddle || 0) === v :
+      k === 'straddleType' || k === 'straddleSeat' || k === 'straddleFirst' || k === 'straddleAmounts' ? String(s[k] || '') === v :
       k === 'opens' || k === 'mult' ? String(s[k]).replace(/\s/g, '') === String(v).replace(/\s/g, '') : s[k] === v);
     const idx = SCENARIOS.findIndex(same);
     if (idx >= 0) {
@@ -756,25 +757,13 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   window.addEventListener('focus', () => estSoon());
   let estT = null;
   const estSoon = () => { clearTimeout(estT); estT = setTimeout(updateEstimate, 350); };
-  function syncStraddleControls() {
-    const n = +els.players.value;
-    els.straddleOn.disabled = n < 3;
-    if (n < 3) els.straddleOn.checked = false;
-    els.straddle.disabled = !els.straddleOn.checked;
-    els.straddleNote.hidden = !els.straddleOn.checked;
-    const amount = +els.straddle.value, positions = positionsFor(n);
-    els.straddleNote.textContent = `${positions[0]} posts ${amount} bb · ${positions[1]} acts first · minimum open ${2 * amount} bb.`;
-  }
-  [els.players, els.straddleOn, els.straddle].forEach(el => el.addEventListener('change', syncStraddleControls));
-  els.straddle.addEventListener('input', syncStraddleControls);
-  syncStraddleControls();
   // Who pays matters only once there is an ante to pay.
   function syncAnteBy() {
     els.anteBy.closest('label').classList.toggle('pfl-off', !(+els.ante.value > 0));
   }
   els.ante.addEventListener('input', syncAnteBy);
   syncAnteBy();
-  [els.players, els.stack, els.smallBlind, els.bigBlind, els.straddleOn, els.straddle, els.opens, els.mult, els.maxRaises,
+  [els.players, els.stack, els.smallBlind, els.bigBlind, els.opens, els.mult, els.maxRaises,
    els.ante, els.anteBy, els.limp, els.allin, els.jamPct].forEach(el => {
     el.addEventListener('input', estSoon);
     el.addEventListener('change', estSoon);
@@ -790,7 +779,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       positions,
       stack: +els.stack.value || 100,
       posts,
-      ...(els.straddleOn.checked ? { utg_straddle: true } : {}),
+      ...straddleConfig(positions, currentScenario()),
       ...anteConfig(els.ante.value, els.anteBy.value),
       limp: els.limp.checked,
       open_raises: nums(els.opens.value),
@@ -1094,9 +1083,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     els.stack.value = cfg.stack;
     els.smallBlind.value = cfg.posts[cfg.positions.indexOf('SB')] ?? 0.5;
     els.bigBlind.value = 1;
-    els.straddleOn.checked = !!cfg.utg_straddle;
-    els.straddle.value = cfg.utg_straddle ? cfg.posts[0] : 2;
-    syncStraddleControls();
+    straddle.load(cfg);
     els.opens.value = (cfg.open_raises || []).join(',');
     els.mult.value = (cfg.raise_mults || []).join(',');
     positionSizing.load(cfg);
@@ -1393,18 +1380,22 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     renderNode();
   }
 
-  /** How the results name a seat: the straddling seat reads "UTG (str)".
+  /** How the results name a seat: a straddling seat reads "UTG (str)".
    *  The pre-solved charts name their straddle seat themselves. */
   function seatShown() {
     const cfg = !canon.on && S.builtCfg ? JSON.parse(S.builtCfg) : {};
-    const straddler = cfg.utg_straddle ? cfg.positions[0] : null;
-    return pos => straddleLabel(pos, straddler);
+    const straddlers = straddleSeats(cfg).map(seat => cfg.positions[seat]);
+    return pos => straddleLabel(pos, straddlers);
   }
+
+  /** The built game's straddles, in the order they were posted: [{pos, label, kind}]. */
+  const straddlePostsOf = cfg =>
+    straddleSeats(cfg).map(seat => ({ pos: cfg.positions[seat], label: `Straddle ${cfg.posts[seat]} bb`, kind: 'straddle' }));
 
   /** Chosen steps of the line up to the cursor: [{pos, label, kind}]. */
   function takenSteps(upTo) {
     const cfg = !canon.on && S.builtCfg ? JSON.parse(S.builtCfg) : {};
-    const out = cfg.utg_straddle ? [{pos: cfg.positions[0], label: `Straddle ${cfg.posts[0]} bb`, kind: 'straddle'}] : [];
+    const out = straddlePostsOf(cfg);
     (S.lineHist || []).slice(0, upTo).forEach(h => {
       if (h.chosen != null && h.actions[h.chosen]) {
         const a = h.actions[h.chosen];
@@ -1425,13 +1416,13 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     el.innerHTML = '';
     const cfg = !canon.on && S.builtCfg ? JSON.parse(S.builtCfg) : {};
     const shown = seatShown();
-    if (cfg.utg_straddle) {
+    straddlePostsOf(cfg).forEach(st => {
       const post = document.createElement('div');
       post.className = 'hist-seg pfl-straddle-post';
-      post.innerHTML = `<div class="hist-head"><span>${esc(shown(cfg.positions[0]))}</span></div><div class="hist-chip">Straddle ${cfg.posts[0]} bb</div>`;
-      post.dataset.tip = 'The straddle. The next seat acts first before the flop.';
+      post.innerHTML = `<div class="hist-head"><span>${esc(shown(st.pos))}</span></div><div class="hist-chip">${esc(st.label)}</div>`;
+      post.dataset.tip = `A straddle. ${cfg.positions[preflopOrder(cfg)[0]]} acts first before the flop.`;
       el.appendChild(post);
-    }
+    });
     const hist = S.lineHist || [];
     const cursor = S.cursor.length;
     // spots the solve never really worked on (pre-solved GTO charts are not a solve: no marks)
@@ -3531,7 +3522,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     }
     els.canonGame.innerHTML = sm.games.map(g => `<option value="${esc(g.tag)}">${esc(g.label)}</option>`).join('');
     if (!sm.games.some(g => g.tag === canon.tag)) {
-      const table = { players: Number(els.players.value), straddle: els.straddleOn.checked, ante: Number(els.ante.value) };
+      const table = { players: Number(els.players.value), straddle: straddle.classic(), ante: Number(els.ante.value) };
       canon.tag = (defaultGame(table, sm.games) || sm.games[0]).tag;
     }
     els.canonGame.value = canon.tag;

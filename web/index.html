@@ -346,10 +346,15 @@
           <label data-tip="Everyone's starting stack. To give seats different stacks, open Stacks by seat below.">Stack (bb) <input id="pfl-stack" type="number" value="100" min="2" step="0.5"></label>
           <label data-tip="The small blind in big blinds, like every amount here: 0.5 for $1/$2, 1 for $2/$2, 0.4 for $2/$5.">Small blind (bb) <input id="pfl-sb" type="number" value="0.5" min="0.01" max="1" step="any"></label>
           <label data-tip="Every amount in the Preflop Lab is in big blinds, so the big blind is always 1.">Big blind (bb) <input id="pfl-bb" type="number" value="1" disabled></label>
-          <label class="pfl-straddle-toggle" data-tip="The seat after the big blind posts a straddle and acts last before the flop. Amounts stay in big blinds.">UTG straddle <input id="pfl-straddle-on" type="checkbox"></label>
-          <label>Straddle (bb) <input id="pfl-straddle" type="number" value="2" min="2" step="0.5" disabled></label>
-          <div id="pfl-straddle-note" class="dim pfl-straddle-note" role="status" hidden></div>
-          <label>Open sizes (bb) <input id="pfl-opens" type="text" value="2.5" data-tip="What an open raises to, in big blinds. Separate several sizes with commas. With a 2 bb straddle use at least 4. Leave empty for no raises (all-in can still be allowed)."></label>
+          <label class="pfl-straddle" data-tip="A blind raise posted before the cards. The straddler acts last before the flop. Pick who posts it: the first seat, two or three seats in a row, the button, or another seat. Amounts stay in big blinds.">Straddle <select id="pfl-straddle-type" aria-label="Straddle"></select>
+            <input id="pfl-straddle" type="number" value="2" min="2" step="0.5" disabled aria-label="Straddle in big blinds" data-tip="The straddle in big blinds, at least 2. With two or three straddles this is the first one, and each one after it is double."> <span>bb</span></label>
+          <details id="pfl-straddle-more" class="pfl-straddle-more" hidden>
+            <summary id="pfl-straddle-note" data-tip="Who posts, who acts first and what a first raise must be. Click to change any of it."></summary>
+            <label data-tip="The seat that posts the straddle.">Posted by <select id="pfl-straddle-seat"></select></label>
+            <label data-tip="Card rooms differ. Either the seat after the straddle starts the action, or the first seat starts as in a hand without a straddle and the straddler waits until the blinds have acted. Either way the straddler acts last before the flop.">First to act <select id="pfl-straddle-first"></select></label>
+            <label data-tip="One amount for each straddle, separated by commas. Each must be at least double the one before.">Amounts (bb) <input id="pfl-straddle-amounts" type="text"></label>
+          </details>
+          <label>Open sizes (bb) <input id="pfl-opens" type="text" value="2.5" data-tip="What an open raises to, in big blinds. Separate several sizes with commas. With a straddle use at least double the straddle. Leave empty for no raises (all-in can still be allowed)."></label>
           <label>3-bet ×prev <input id="pfl-mult" type="text" value="3" data-tip="A 3-bet is this many times the raise it faces: 3 turns a 2.5 bb open into 7.5 bb. Separate several sizes with commas. With the box beside it filled, this is the size in position. Sizes by seat are set below."></label>
           <div class="pfl-raises">
             <label data-tip="How many raises a hand can have. The open is raise 1, a 3-bet is 2, a 4-bet is 3, a 5-bet is 4. The last one can never be re-raised, so a solve leans on it too much: allow one more raise than the last one you want to study.">Max raises <input id="pfl-maxraises" type="number" value="4" min="1" max="8"></label>

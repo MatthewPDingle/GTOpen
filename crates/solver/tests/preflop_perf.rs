@@ -19,6 +19,7 @@ fn config(n: usize) -> PreflopConfig {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: (0..n).map(|p| format!("P{p}")).collect(),
         stack: if n == 8 { 150.0 } else { 100.0 },
         stacks: None,
