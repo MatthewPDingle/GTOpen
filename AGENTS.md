@@ -367,6 +367,18 @@ sweep deletes them. `"boards": [...]` replaces the canonical flop subset (any
 report; Browse uses it for one board). A villain lock works (`villain.player`
 must not be the swept player): the hero re-adapts on every size.
 
+Browse's "find best size" box (`initBrowseBestSize` in `web/js/best_size.js`)
+shows a thin progress bar while its one-board sweep runs. `/api/reports/status`
+only says which solve is running (`step`: "size 50% (3/5)", then "refine 62%
+(1/3)") and its `seconds` moves only when a solve starts, so the page works the
+bar and the minutes out itself (`sweepProgress`,
+`node tools/test_best_size_progress.mjs`): finished solves out of sizes +
+`refine`, plus the clock inside the running solve. No refinement runs when the
+best size is at an edge, so the result can show with the bar near 60%. The box
+and the sweep's Reports view name the players by seat (BB, BTN) when the
+sweep's saved `spot.positions` has them, else OOP / IP; the saved name ends in
+the bettor's name ("Find best size JsTh6d BB").
+
 ## The standard study recipe (used for everything in gtopen-studies)
 
 1. Build the villain-realistic tree; solve a baseline (~400-500 iters); SAVE it.
