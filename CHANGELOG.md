@@ -2,6 +2,18 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.15.0 - 2026-12-01
+
+- Preflop Lab: **more straddle types**. The UTG straddle tick box is now a **Straddle** list: none, UTG, a double or triple straddle from UTG, the button with the small blind acting first (the Mississippi straddle), the button with UTG acting first, or another seat. It takes the same space in the scenario form as before.
+- The line under the list says who posts what, who acts first and the smallest legal open, for example "BTN posts 2 bb · SB acts first · BTN acts last · minimum open 4 bb". Click it to change who posts, who acts first, or each amount (for a double or triple that is not plain doubles, such as 2, 5).
+- In a double or triple straddle each one is at least double the one before, and the first straddler has to call, raise or fold like anyone else. The last straddler acts last and can check or raise. After the flop every seat acts in its usual place.
+- **Button · UTG acts first**: the button is passed over the first time round and acts after the big blind, and keeps that place for the whole preflop round. Card rooms that put the button back in its normal turn once somebody raises are not covered.
+- Every straddling seat reads "(str)" in the results, and the action ribbon starts with each straddle.
+- Games you could already set up, with or without a UTG straddle, are built and solved exactly as before, at the same speed. Your saved games and scenarios still load.
+- Worth knowing: the learned flop values were trained on pots as big as one straddle makes. A double straddle goes somewhat past that and a triple well past it, so read triple-straddle results as rough. The pre-solved charts cover only the 2 bb UTG straddle.
+- A game with one of the new straddles saves in a new format that an older GTOpen refuses to open.
+- Needs a restart of GTOpen after you update (it rebuilds itself). Until then the header shows "restart GTOpen".
+
 ## 1.14.5 - 2026-12-01
 
 - On a tablet or an unfolded foldable phone (a Galaxy Z Fold, for one) GTOpen now shows **the same page as on a desktop**, shrunk to fit the screen: the top bar on one line and the side panels beside the hand grid, on every tab. Before, such a screen got the narrow-window page, with the tabs folded onto two lines and the panels pushed under a very large grid.

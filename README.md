@@ -7,7 +7,7 @@ An open-source GTO solver for no-limit hold'em that runs on your own machine. It
 ## What it does
 
 - **Heads-up postflop, solved to the river.** Start from the flop, turn or river. Discounted CFR over every combo, with exact card removal and no hand or board abstraction. Your bet-size menu is the only abstraction. Exploitability comes from a true best response and is shown as % of pot.
-- **Preflop for 2 to 9 players.** Cash or tournament, with per-seat stacks and side pots, rake and cap, antes or a big blind ante, a UTG straddle, and your own open, 3-bet and 4-bet sizes by seat. Flops are not played out: heads-up flop leaves are priced by a net trained on exact flop solves.
+- **Preflop for 2 to 9 players.** Cash or tournament, with per-seat stacks and side pots, rake and cap, antes or a big blind ante, straddles from UTG, the button or any seat, and your own open, 3-bet and 4-bet sizes by seat. Flops are not played out: heads-up flop leaves are priced by a net trained on exact flop solves.
 - **Node locking.** Lock combos, a hand class or a whole range at any node. Then read the max-exploit best response at once, or re-solve so both players adjust around the lock.
 - **Player models.** Archetypes such as a nit or a calling station, measured Ignition and CoinPoker pools, or your own built from VPIP, PFR, 3-bet and fold-to-3-bet. Solve the max exploit against them, or dial it back toward equilibrium when you are less sure of the read.
 - **Aggregate reports.** One spot across 47, 95, 184 or all 1,755 strategically distinct flops, with strategy, EV, equity and EQR by flop, texture and hand class, and an EV-maximising bet size search.
@@ -78,7 +78,7 @@ Build a 2 to 9 handed game and solve it, then click through the action to read e
 ![Preflop Lab: the big blind's defence against a button open in a 6-max cash game](docs/screenshots/preflop.png)
 
 - **Tree.** Several open sizes, 3-bet and 4-bet multipliers by seat, separate out-of-position sizes, limps on or off, a raise cap and an optional all-in at every decision. Sizes can follow the action: more over limpers, the callers' money added to a squeeze.
-- **Game.** Equal or per-seat stacks with side pots, rake and cap in bb, a per-seat or big blind ante, a UTG straddle, or a built-in scenario.
+- **Game.** Equal or per-seat stacks with side pots, rake and cap in bb, a per-seat or big blind ante, a straddle (UTG, double or triple, button, any seat), or a built-in scenario.
 - **ICM.** Tick **tournament payouts (ICM)** and pick a stage, or enter your own payouts and the stacks at other tables.
 - **Exploits.** Give a seat a player model and re-solve for the max exploit. With a hero seat chosen, the **trust** slider runs from full exploit to equilibrium (Restricted Nash Response).
 - **Accuracy.** Each seat's best-response gap is shown in bb while the game solves.
@@ -154,7 +154,7 @@ Have an NVIDIA GPU that sits idle? GTOpen pools flop solves to train the neural 
 
 | Topic | Guide |
 | --- | --- |
-| Using the app | [Using GTOpen](docs/using_gtopen.md) · [UTG straddles](docs/utg-straddles.md) · [Updating on Windows](docs/windows_updates.md) · [Change log](CHANGELOG.md) |
+| Using the app | [Using GTOpen](docs/using_gtopen.md) · [Straddles](docs/straddles.md) · [Updating on Windows](docs/windows_updates.md) · [Change log](CHANGELOG.md) |
 | Player models | [Player types](docs/player_types.md) · [Ignition](docs/ignition_models.md) · [CoinPoker](docs/coinpoker_models.md) · [Evidence labels](docs/model_evidence.md) |
 | How it works | [Engine, settings, CLI and API](docs/technical_reference.md) · [Preflop values and rake](docs/preflop_balanced_model.md) · [Raise sizing](docs/preflop_action_sizing.md) |
 | Running studies | [Overnight reports](docs/overnight_reports.md) · [Contribute compute](docs/contribute-compute.md) |

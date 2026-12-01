@@ -21,6 +21,7 @@ fn config() -> PreflopConfig {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: vec!["BTN".into(), "SB".into(), "BB".into()],
         stack: 20.0,
         stacks: None,

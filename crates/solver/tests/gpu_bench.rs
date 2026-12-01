@@ -16,6 +16,7 @@ fn bench_gpu_six_max() {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: vec![
             "UTG".into(),
             "HJ".into(),

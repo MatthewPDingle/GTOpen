@@ -181,8 +181,10 @@ impl DatasetModel {
         }
         if cfg.utg_straddle {
             note.push_str(" Live UTG straddle: source histories are unstraddled; transferred hand policies and sizes are estimates, not measured straddle behavior.");
+        } else if cfg.has_straddle() {
+            note.push_str(" Live straddle: source histories are unstraddled; transferred hand policies and sizes are estimates, not measured straddle behavior.");
         }
-        if cfg.utg_straddle {
+        if cfg.has_straddle() {
             note.push_str(" BB unopened entry is inferred from aggregate stats; its unstraddled free-check placeholder is not a paid calling range.");
         }
         if let Some(sb) = self.small_blind_bb {

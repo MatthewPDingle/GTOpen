@@ -31,6 +31,7 @@ fn main() {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: positions.iter().map(|s| s.to_string()).collect(),
         stack: 100.0,
         stacks: None,

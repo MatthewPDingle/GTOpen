@@ -1,6 +1,8 @@
 // A scenario's blinds. Older saved scenarios hold the stakes (2 and 5 for
 // $2/$5); the form shows and saves every amount in bb (small blind 0.4, big
 // blind 1). The engine always uses bb.
+import { preflopOrder, straddlePosts } from './preflop_straddle.js';
+
 export function blindSizes(scenario = {}) {
   return { smallBlind: Number(scenario.smallBlind ?? 1), bigBlind: Number(scenario.bigBlind ?? 2) };
 }
@@ -18,15 +20,11 @@ export function blindPosts(positions, scenario) {
     throw new Error('Blinds must be positive, with the small blind no larger than the big blind.');
   }
   const posts = positions.map(p => p === 'SB' ? smallBlind / bigBlind : p === 'BB' ? 1 : 0);
-  const straddle = Number(scenario.straddle ?? 0);
-  if (!Number.isFinite(straddle) || straddle < 0 || (straddle > 0 &&
-      (positions.length < 3 || straddle < 2 || ['SB', 'BB'].includes(positions[0])))) {
-    throw new Error('A live UTG straddle requires 3+ players and an amount of at least 2 bb.');
-  }
-  if (straddle) posts[0] = straddle;
-  return posts;
+  return straddlePosts(positions, scenario, posts);
 }
 
+/** The seat that wins the blinds when nobody enters: the last to act. */
 export function unraisedWinner(config, positions) {
+  if (config?.straddle) return preflopOrder({ positions, ...config }).at(-1);
   return config?.utg_straddle ? 0 : positions.indexOf('BB');
 }

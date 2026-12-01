@@ -22,7 +22,7 @@ The details behind the [README](../README.md)'s tour: units, preflop sizes and v
 
 **Ante.** The **Paid by** choice beside the Ante box says who pays it: each seat, or the big blind for the whole table, as in most tournaments. The ante is paid on top of the stack either way.
 
-**UTG straddle.** Enable **UTG straddle** and enter its size (default **2 bb**, tables of 3 to 9 players). The next seat acts first and the straddler keeps the final check/raise option. All sizes stay in the original big blind: a 2 bb straddle needs an ordinary opening raise of at least 4 bb. [Straddle rules and model limitations](utg-straddles.md).
+**Straddle.** Pick one in the **Straddle** list and enter its size (default **2 bb**, tables of 3 to 9 players): the first seat (UTG), two or three straddles in a row from UTG, the button with the small blind acting first, the button with UTG acting first, or another seat. The line under the list says who posts, who acts first and the smallest legal open, and opens to change who posts, who acts first and each amount. The last straddler acts last before the flop and keeps the final check/raise option. All sizes stay in the original big blind: a 2 bb straddle needs an ordinary opening raise of at least 4 bb. [Straddle types, rules and limits](straddles.md).
 
 ### How hands are valued
 

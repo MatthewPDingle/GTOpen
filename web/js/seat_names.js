@@ -7,8 +7,8 @@
 // `readSeatRows`), so nothing saved has to change. Nine players already had
 // an LJ: MP there is the seat before it and keeps its name.
 //
-// A seat's name is also how the page tells seats apart, so the mark on the
-// straddling seat ("UTG (str)") is put on only where a name is shown
+// A seat's name is also how the page tells seats apart, so the mark on a
+// straddling seat ("UTG (str)", "BTN (str)") is put on only where a name is shown
 // (`straddleLabel`), never into the names themselves.
 
 const OLD = 'MP', NOW = 'LJ', AFTER = 'HJ';
@@ -89,5 +89,7 @@ export function readSeatScenario(scenario) {
   return out;
 }
 
-/** How the page shows a seat: the straddler reads "UTG (str)". */
-export const straddleLabel = (name, straddler) => name && name === straddler ? `${name} (str)` : name;
+/** How the page shows a seat: a straddler reads "UTG (str)". `straddler`
+ *  is one seat's name or the list of every straddling seat's name. */
+export const straddleLabel = (name, straddler) =>
+  name && (Array.isArray(straddler) ? straddler.includes(name) : name === straddler) ? `${name} (str)` : name;
