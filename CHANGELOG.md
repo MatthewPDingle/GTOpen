@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.14.5 - 2026-12-01
+
+- On a tablet or an unfolded foldable phone (a Galaxy Z Fold, for one) GTOpen now shows **the same page as on a desktop**, shrunk to fit the screen: the top bar on one line and the side panels beside the hand grid, on every tab. Before, such a screen got the narrow-window page, with the tabs folded onto two lines and the panels pushed under a very large grid.
+- The text is small at that size. Pinch to zoom in on a part of the page, as on any web page.
+- A normal phone, a foldable's cover screen and every desktop browser show what they showed before.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.14.4 - 2026-12-01
 
 - Preflop Lab: in a game with a straddle, the straddling seat now reads **UTG (str)** in the action ribbon, in the line under it ("UTG (str) to act") and in the seat chips, so it is clear why that seat acts last. The preflop boxes at the left of Browse's action ribbon show it too.

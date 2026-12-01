@@ -339,6 +339,17 @@ code wrote, so a grid only calls `paintGridText(grid)` after painting (or
 `paintCellText(cell)`); a new way of filling a cell must stay readable from
 those inline sizes and colours. The EV / EQ combo tiles use `textOn(colour)`.
 
+Tablets and unfolded foldable phones get the desktop page, not the
+narrow-window one (the user's wish, 2026-12-01): `web/js/viewport.js`
+(`node tools/test_viewport.mjs`), a plain script in `<head>`, sets the
+viewport tag to `width=1640` when the screen's short side is 600 CSS pixels
+or more and the screen is narrower than that, so the browser lays the desktop
+page out and shrinks it to fit. 1640 sits above the widest narrow-window rule
+in `app.css` (1600px); a wider rule needs that number raised, and the test
+says so. Normal phones keep `width=device-width`; desktop browsers ignore the
+tag. When the screen changes under an open page (the phone is unfolded), the
+tag names the fitting scale once so the browser zooms out to the whole page.
+
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with
 `"sweep": {"player": 0|1, "sizes": [25,33,50,75,125], "target": 0.15,
