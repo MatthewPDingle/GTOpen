@@ -1750,6 +1750,11 @@ label.icm-rake-off input { opacity: .45; pointer-events: none; }
 .bs-browse-row { display: flex; gap: 8px; align-items: center; }
 .bs-browse-row label { display: flex; gap: 6px; align-items: center; color: var(--ink-dim); flex: 1; }
 .bs-browse-row input { flex: 1; min-width: 0; }
+/* its progress bar while the sizes solve: the thin bar of the profile-lock
+   progress; the fill glides between two status polls (2 s apart) */
+.bsb-bar { height: 5px; margin-top: 5px; border-radius: 3px; overflow: hidden; background: var(--line); }
+.bsb-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width 2s linear; }
+@media (prefers-reduced-motion: reduce) { .bsb-bar i { transition: none; } }
 .bs-browse-result { margin-top: 8px; display: grid; gap: 6px; }
 .bs-browse-points { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--ink-dim); }
 .bs-browse-points .bs-best, .bs-browse-points b { color: var(--ink); }
