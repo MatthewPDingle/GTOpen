@@ -152,12 +152,13 @@ taking turns (`specs/3p_one_flop.json`, scored on
   together are not looked at.
 - The river can be solved on the spot as with two players (`river_solve`
   in a whole-range spec, `--river-solve N` for `score`, `tables` and the
-  loop; not with dealt hands). It is exact but slow: a river card has
+  loop; not with dealt hands). It is exact but costly: a river card has
   about 100 spots where river betting starts, and 50 solve rounds for all
-  of them cost about 45 core-seconds, so it suits scoring on sampled cards
-  (`--turns 8 --rivers 8`) and one asked spot, not yet every self-play
-  walk. Without it the nets play the river themselves and keep a small
-  share of river examples.
+  of them cost about 13 core-seconds (45 before the showdown kept running
+  tables, December 2026). Training with it (`3p_one_flop_river_solved.json`)
+  reaches about 5% on AcQd8h and Tc4h4d where nets that play the river
+  themselves stop near 13.5%. Without it the nets play the river
+  themselves and keep a small share of river examples.
 - No range inputs (`--range` stays off).
 
 `bombpot tables game.json --turns 2 --rivers 2 --rounds 120 --regret-power 2

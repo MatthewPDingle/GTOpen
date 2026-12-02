@@ -28,7 +28,9 @@ use super::range::{
     all_zero, pick_draws, At, Chance, NodeView, Policy, Recorder, RiverNode, RiverPlay,
 };
 use super::tree::*;
-use crate::cards::{combo_from_index, combo_index, Card, NUM_COMBOS};
+#[cfg(test)]
+use crate::cards::combo_index;
+use crate::cards::{combo_from_index, Card, NUM_COMBOS};
 
 const NP: usize = 3;
 
@@ -52,6 +54,8 @@ struct Dense {
     s: [f64; 52],
 }
 
+// The sets below serve the slow calculations kept for tests.
+#[cfg(test)]
 /// Total and per-card likelihood of a set of hands.
 #[derive(Clone)]
 struct Sums {
@@ -59,6 +63,7 @@ struct Sums {
     s: [f64; 52],
 }
 
+#[cfg(test)]
 impl Sums {
     fn new() -> Sums {
         Sums {
@@ -80,6 +85,7 @@ impl Sums {
     }
 }
 
+#[cfg(test)]
 /// One set of one opponent's hands as hand (a, b) sees it: the set's hands
 /// through card a and through card b, its likelihood through every other
 /// card among hands that avoid a and b, and the total of those hands.
@@ -91,6 +97,7 @@ struct Seen {
     pab: f64,
 }
 
+#[cfg(test)]
 impl Seen {
     /// `keep(strength)` says which hands are in the set.
     #[inline]
@@ -134,6 +141,7 @@ impl Seen {
     }
 }
 
+#[cfg(test)]
 /// The pair mass of two sets as one hand sees them. `k` is the likelihood
 /// of the same two cards being in both sets, over all hands.
 #[inline]
@@ -147,12 +155,248 @@ fn mass(x: &Seen, y: &Seen, k: f64) -> f64 {
     x.t * y.t - dot + k - z + x.pab * y.pab
 }
 
+/// Running pair-mass tables of two growing sets of hands, X (seat q's) and
+/// Y (seat r's), so the pair mass for any hand is a handful of lookups
+/// (the terms of `Walker3::all_mass`, kept up to date as hands join):
+/// `p` = sum over cards of s[c] u[c], `vsn[i]` = sum of s[c] n[i][c],
+/// `vum[i]` = sum of u[c] m[i][c], `g[i][j]` = sum of m[i][c] n[j][c]
+/// (kept as `gx[i][j] + gy[j][i]`, the parts from hands joining X and Y,
+/// so both are written along rows), and `k` = the likelihood of the same
+/// hand in both sets.
+struct Table {
+    m: Vec<f64>,
+    n: Vec<f64>,
+    s: [f64; 52],
+    u: [f64; 52],
+    t: f64,
+    tu: f64,
+    p: f64,
+    vsn: [f64; 52],
+    vum: [f64; 52],
+    gx: Vec<f64>,
+    gy: Vec<f64>,
+    k: f64,
+}
+
+impl Table {
+    fn new() -> Table {
+        Table {
+            m: vec![0.0; 52 * 52],
+            n: vec![0.0; 52 * 52],
+            s: [0.0; 52],
+            u: [0.0; 52],
+            t: 0.0,
+            tu: 0.0,
+            p: 0.0,
+            vsn: [0.0; 52],
+            vum: [0.0; 52],
+            gx: vec![0.0; 52 * 52],
+            gy: vec![0.0; 52 * 52],
+            k: 0.0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.m.fill(0.0);
+        self.n.fill(0.0);
+        self.gx.fill(0.0);
+        self.gy.fill(0.0);
+        self.s = [0.0; 52];
+        self.u = [0.0; 52];
+        self.vsn = [0.0; 52];
+        self.vum = [0.0; 52];
+        (self.t, self.tu, self.p, self.k) = (0.0, 0.0, 0.0, 0.0);
+    }
+
+    /// All of X at once, into an empty table.
+    fn set_x(&mut self, d: &Dense) {
+        self.m.copy_from_slice(&d.m);
+        self.s = d.s;
+        self.t = d.t;
+    }
+
+    /// All of Y at once, into an empty table.
+    fn set_y(&mut self, d: &Dense) {
+        self.n.copy_from_slice(&d.m);
+        self.u = d.s;
+        self.tu = d.t;
+    }
+
+    #[inline]
+    fn add_x(&mut self, a: usize, b: usize, w: f64) {
+        if w == 0.0 {
+            return;
+        }
+        self.p += w * (self.u[a] + self.u[b]);
+        self.vum[a] += w * self.u[b];
+        self.vum[b] += w * self.u[a];
+        self.k += w * self.n[a * 52 + b];
+        let (na, nb) = (&self.n[a * 52..a * 52 + 52], &self.n[b * 52..b * 52 + 52]);
+        for i in 0..52 {
+            self.vsn[i] += w * (na[i] + nb[i]);
+        }
+        let (ga, gb) = if a < b {
+            let (lo, hi) = self.gx.split_at_mut(b * 52);
+            (&mut lo[a * 52..a * 52 + 52], &mut hi[..52])
+        } else {
+            let (lo, hi) = self.gx.split_at_mut(a * 52);
+            (&mut hi[..52], &mut lo[b * 52..b * 52 + 52])
+        };
+        for j in 0..52 {
+            ga[j] += w * nb[j];
+            gb[j] += w * na[j];
+        }
+        self.m[a * 52 + b] += w;
+        self.m[b * 52 + a] += w;
+        self.s[a] += w;
+        self.s[b] += w;
+        self.t += w;
+    }
+
+    #[inline]
+    fn add_y(&mut self, a: usize, b: usize, w: f64) {
+        if w == 0.0 {
+            return;
+        }
+        self.p += w * (self.s[a] + self.s[b]);
+        self.vsn[a] += w * self.s[b];
+        self.vsn[b] += w * self.s[a];
+        self.k += w * self.m[a * 52 + b];
+        let (ma, mb) = (&self.m[a * 52..a * 52 + 52], &self.m[b * 52..b * 52 + 52]);
+        for i in 0..52 {
+            self.vum[i] += w * (ma[i] + mb[i]);
+        }
+        let (ya, yb) = if a < b {
+            let (lo, hi) = self.gy.split_at_mut(b * 52);
+            (&mut lo[a * 52..a * 52 + 52], &mut hi[..52])
+        } else {
+            let (lo, hi) = self.gy.split_at_mut(a * 52);
+            (&mut hi[..52], &mut lo[b * 52..b * 52 + 52])
+        };
+        for i in 0..52 {
+            ya[i] += w * mb[i];
+            yb[i] += w * ma[i];
+        }
+        self.n[a * 52 + b] += w;
+        self.n[b * 52 + a] += w;
+        self.u[a] += w;
+        self.u[b] += w;
+        self.tu += w;
+    }
+
+    #[inline]
+    fn g(&self, i: usize, j: usize) -> f64 {
+        self.gx[i * 52 + j] + self.gy[j * 52 + i]
+    }
+
+    /// The pair mass of X and Y as hand (a, b) sees it.
+    #[inline]
+    fn query(&self, a: usize, b: usize) -> f64 {
+        let (pq, pr) = (self.m[a * 52 + b], self.n[a * 52 + b]);
+        let tq = self.t - self.s[a] - self.s[b] + pq;
+        let tr = self.tu - self.u[a] - self.u[b] + pr;
+        tq * tr - self.p + self.vum[a] + self.vum[b] + self.vsn[a] + self.vsn[b]
+            - 2.0 * self.g(a, a)
+            - 2.0 * self.g(b, b)
+            - self.g(a, b)
+            - self.g(b, a)
+            + (self.s[a] - pq) * (self.u[a] - pr)
+            + (self.s[b] - pq) * (self.u[b] - pr)
+            + self.k
+            + pq * pr
+    }
+}
+
+/// The pair mass of one strength group of each opponent (both live), for
+/// the hands of that group: the same terms as `Table`, but a group's hands
+/// through any card are few, so each term is a short sum over them.
+struct Ties {
+    /// Per card: the group's hands through it, as (other card, q's
+    /// likelihood, r's likelihood).
+    inc: Vec<Vec<(usize, f64, f64)>>,
+    m: Vec<f64>,
+    n: Vec<f64>,
+    s: [f64; 52],
+    u: [f64; 52],
+}
+
+impl Ties {
+    fn new() -> Ties {
+        Ties {
+            inc: vec![Vec::new(); 52],
+            m: vec![0.0; 52 * 52],
+            n: vec![0.0; 52 * 52],
+            s: [0.0; 52],
+            u: [0.0; 52],
+        }
+    }
+
+    /// `out[g]`: the pair mass of the group's q hands and r hands as group
+    /// hand g sees it.
+    fn masses(&mut self, group: &[(usize, usize, usize, f64, f64)], out: &mut Vec<f64>) {
+        let (mut t, mut tu, mut k) = (0.0f64, 0.0f64, 0.0f64);
+        for &(_, a, b, wq, wr) in group {
+            self.inc[a].push((b, wq, wr));
+            self.inc[b].push((a, wq, wr));
+            self.m[a * 52 + b] = wq;
+            self.m[b * 52 + a] = wq;
+            self.n[a * 52 + b] = wr;
+            self.n[b * 52 + a] = wr;
+            self.s[a] += wq;
+            self.s[b] += wq;
+            self.u[a] += wr;
+            self.u[b] += wr;
+            t += wq;
+            tu += wr;
+            k += wq * wr;
+        }
+        let p: f64 = (0..52).map(|c| self.s[c] * self.u[c]).sum();
+        let (inc, m, n, s, u) = (&self.inc, &self.m, &self.n, &self.s, &self.u);
+        let vum = |i: usize| inc[i].iter().map(|&(c, wq, _)| u[c] * wq).sum::<f64>();
+        let vsn = |i: usize| inc[i].iter().map(|&(c, _, wr)| s[c] * wr).sum::<f64>();
+        let g = |i: usize, j: usize| {
+            inc[i]
+                .iter()
+                .map(|&(c, wq, _)| wq * n[j * 52 + c])
+                .sum::<f64>()
+        };
+        out.clear();
+        for &(_, a, b, _, _) in group {
+            let (pq, pr) = (m[a * 52 + b], n[a * 52 + b]);
+            let tq = t - s[a] - s[b] + pq;
+            let tr = tu - u[a] - u[b] + pr;
+            out.push(
+                tq * tr - p + vum(a) + vum(b) + vsn(a) + vsn(b)
+                    - 2.0 * g(a, a)
+                    - 2.0 * g(b, b)
+                    - g(a, b)
+                    - g(b, a)
+                    + (s[a] - pq) * (u[a] - pr)
+                    + (s[b] - pq) * (u[b] - pr)
+                    + k
+                    + pq * pr,
+            );
+        }
+        for &(_, a, b, _, _) in group {
+            self.inc[a].clear();
+            self.inc[b].clear();
+            self.m[a * 52 + b] = 0.0;
+            self.m[b * 52 + a] = 0.0;
+            self.n[a * 52 + b] = 0.0;
+            self.n[b * 52 + a] = 0.0;
+            self.s[a] = 0.0;
+            self.s[b] = 0.0;
+            self.u[a] = 0.0;
+            self.u[b] = 0.0;
+        }
+    }
+}
+
 /// River showdown strengths on each board: by hand (0 for a hand that
-/// cannot be held), the hands in rising order, and by card pair.
+/// cannot be held), and the hands in rising order.
 struct River {
     key: Vec<Vec<u32>>,
     order: Vec<Vec<u16>>,
-    by_pair: Vec<Vec<u32>>,
 }
 
 struct Cx<'a> {
@@ -335,7 +579,6 @@ impl<'a> Walker3<'a> {
         let mut r = River {
             key: Vec::new(),
             order: Vec::new(),
-            by_pair: Vec::new(),
         };
         for full in &fulls {
             let key = strengths(full, all);
@@ -343,17 +586,8 @@ impl<'a> Walker3<'a> {
                 .filter(|&h| key[h as usize] != 0)
                 .collect();
             order.sort_unstable_by_key(|&h| key[h as usize]);
-            let mut by_pair = vec![0u32; 52 * 52];
-            for a in 0..52u8 {
-                for b in 0..a {
-                    let k = key[combo_index(a, b)];
-                    by_pair[a as usize * 52 + b as usize] = k;
-                    by_pair[b as usize * 52 + a as usize] = k;
-                }
-            }
             r.key.push(key);
             r.order.push(order);
-            r.by_pair.push(by_pair);
         }
         r
     }
@@ -361,6 +595,121 @@ impl<'a> Walker3<'a> {
     /// What every hand of seat `p` earns at the end of a line, summed over
     /// the other two seats' ranges.
     fn terminal(
+        &self,
+        node_idx: u32,
+        p: usize,
+        reach: &[Vec<f32>; NP],
+        dense: &[Option<Dense>; NP],
+        river: Option<&River>,
+    ) -> Vec<f32> {
+        let node = &self.tree.nodes[node_idx as usize];
+        let (q, r) = others(p);
+        let (dq, dr) = (
+            dense[q].as_ref().expect("range by card"),
+            dense[r].as_ref().expect("range by card"),
+        );
+        if dq.t == 0.0 || dr.t == 0.0 {
+            return vec![0.0; NUM_COMBOS];
+        }
+        let put = self.tree.put(node_idx, p) as f64;
+        let live = |s: usize| node.live >> s & 1 != 0;
+        if node.kind == KIND_FOLD || !live(p) {
+            let gain = if live(p) {
+                node.pot_net as f64 - put
+            } else {
+                -put
+            };
+            let base = self.all_mass(dq, dr, same(&reach[q], &reach[r]));
+            return base.iter().map(|&m| (gain * m) as f32).collect();
+        }
+        let river = river.expect("river strengths");
+        let nb = self.abs.num_boards();
+        let win = node.pot_net as f64 / nb as f64;
+        // What the hand puts in, against every pair it can face: the table
+        // holds both whole ranges once the first board is swept (a hand
+        // that cannot be held on the board has no likelihood).
+        let mut out = vec![0.0f64; NUM_COMBOS];
+        let (fq, fr) = (!live(q), !live(r));
+        let (rq, rr) = (&reach[q], &reach[r]);
+        let mut tab = Table::new();
+        let mut ties = Ties::new();
+        let mut group: Vec<(usize, usize, usize, f64, f64)> = Vec::new();
+        let (mut q1, mut qa, mut tt) = (Vec::new(), Vec::new(), Vec::new());
+        for b in 0..nb {
+            let (key, order) = (&river.key[b], &river.order[b]);
+            // A folded opponent's hands are all in from the start; a live
+            // one's join as the sweep passes them.
+            tab.clear();
+            if fq {
+                tab.set_x(dq);
+            }
+            if fr {
+                tab.set_y(dr);
+            }
+            let mut i = 0;
+            while i < order.len() {
+                let s = key[order[i] as usize];
+                group.clear();
+                let mut j = i;
+                while j < order.len() && key[order[j] as usize] == s {
+                    let h = order[j] as usize;
+                    let (a, c) = (self.c1[h] as usize, self.c2[h] as usize);
+                    group.push((h, a, c, rq[h] as f64, rr[h] as f64));
+                    j += 1;
+                }
+                // Below: what the hand sees before its group joins, after
+                // q's part of it joins, and after r's part joins.
+                q1.clear();
+                q1.extend(group.iter().map(|&(_, a, c, _, _)| tab.query(a, c)));
+                if !fq {
+                    for &(_, a, c, wq, _) in &group {
+                        tab.add_x(a, c, wq);
+                    }
+                }
+                qa.clear();
+                qa.extend(group.iter().map(|&(_, a, c, _, _)| tab.query(a, c)));
+                if !fr {
+                    for &(_, a, c, _, wr) in &group {
+                        tab.add_y(a, c, wr);
+                    }
+                }
+                // Pairs of tied hands of both opponents (both live only).
+                if !fq && !fr {
+                    ties.masses(&group, &mut tt);
+                }
+                for (g, &(h, a, c, _, _)) in group.iter().enumerate() {
+                    let q3 = tab.query(a, c);
+                    let share = match (fq, fr) {
+                        // q out: q's whole range against r weaker or tied.
+                        (true, _) => q1[g] + (q3 - q1[g]) / 2.0,
+                        // r out: likewise with the roles turned.
+                        (_, true) => q1[g] + (qa[g] - q1[g]) / 2.0,
+                        (false, false) => {
+                            // Weaker against weaker wins the pot, one tie
+                            // splits it in two, two ties in three: with
+                            // q3 - q1 = (tied q or r) and tt = both tied,
+                            // q1 + (q3 - q1 - tt) / 2 + tt / 3.
+                            q1[g] + (q3 - q1[g]) / 2.0 - tt[g] / 6.0
+                        }
+                    };
+                    out[h] += win * share;
+                }
+                i = j;
+            }
+            if b == 0 {
+                for (h, v) in out.iter_mut().enumerate() {
+                    let (a, c) = (self.c1[h] as usize, self.c2[h] as usize);
+                    *v -= put * tab.query(a, c);
+                }
+            }
+        }
+        out.iter().map(|&v| v as f32).collect()
+    }
+
+    /// `terminal` the slow way: every hand builds its opponents' weaker and
+    /// tied sets afresh.
+    #[cfg(test)]
+    fn terminal_plain(
         &self,
         node_idx: u32,
         p: usize,
@@ -398,7 +747,16 @@ impl<'a> Walker3<'a> {
         let folded = [!live(q), !live(r)];
         let (rq, rr) = (&reach[q], &reach[r]);
         for b in 0..nb {
-            let (key, order, by_pair) = (&river.key[b], &river.order[b], &river.by_pair[b]);
+            let (key, order) = (&river.key[b], &river.order[b]);
+            let mut by_pair = vec![0u32; 52 * 52];
+            for x in 0..52u8 {
+                for y in 0..x {
+                    let k = key[combo_index(x, y)];
+                    by_pair[x as usize * 52 + y as usize] = k;
+                    by_pair[y as usize * 52 + x as usize] = k;
+                }
+            }
+            let by_pair = &by_pair[..];
             let mut low = [Sums::new(), Sums::new()];
             let mut k_low = 0.0f64;
             let mut i = 0;
@@ -1000,4 +1358,81 @@ fn same(reach_q: &[f32], reach_r: &[f32]) -> f64 {
     (0..NUM_COMBOS)
         .map(|h| reach_q[h] as f64 * reach_r[h] as f64)
         .sum()
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+    use crate::bombpot::abstraction::AbsConfig;
+    use crate::cards::parse_cards;
+    use crate::tree::parse_sizes;
+
+    /// The running tables give the same showdown and fold values as the
+    /// slow sets, for full uneven ranges with some hands left out, at every
+    /// end of a river game, single and double board.
+    #[test]
+    fn running_tables_match_the_slow_sets() {
+        for (boards, seed) in [
+            (&["AsKd7c4h2s"][..], 1u64),
+            (&["AsKsQsJsTs"][..], 2),
+            (&["8s8d8c3h3s"][..], 3),
+            (&["AsKd7c4h2s", "QhJh9d6c3c"][..], 4),
+        ] {
+            let cards: Vec<Vec<Card>> = boards.iter().map(|b| parse_cards(b).unwrap()).collect();
+            let abs = Abstraction::new(&cards, &AbsConfig::default()).unwrap();
+            let cfg = BpTreeConfig::uniform(
+                3,
+                2.0,
+                20.0,
+                &parse_sizes("66").unwrap(),
+                &parse_sizes("100").unwrap(),
+            );
+            let tree = BpTreeBuilder::build(&cfg, abs.root_street, 1_000_000).unwrap();
+            let w = Walker3::new(&tree, &abs).unwrap();
+            let mut rng = Rng::new(seed);
+            let reach: [Vec<f32>; NP] = std::array::from_fn(|_| {
+                let mut v = w.root_reach();
+                for x in v.iter_mut() {
+                    if *x != 0.0 {
+                        *x = if rng.below(6) == 0 { 0.0 } else { rng.f32() };
+                    }
+                }
+                v
+            });
+            let dense: [Option<Dense>; NP] = std::array::from_fn(|o| Some(w.dense(&reach[o])));
+            let river = w.river(&[[0; 2]; 2]);
+            let (mut ends, mut fast_s, mut slow_s) = (0, 0.0f64, 0.0f64);
+            for (i, node) in tree.nodes.iter().enumerate() {
+                if node.kind == KIND_ACTION {
+                    continue;
+                }
+                for p in 0..NP {
+                    let t0 = std::time::Instant::now();
+                    let fast = w.terminal(i as u32, p, &reach, &dense, Some(&river));
+                    let t1 = std::time::Instant::now();
+                    let slow = w.terminal_plain(i as u32, p, &reach, &dense, Some(&river));
+                    let t2 = std::time::Instant::now();
+                    if node.kind == KIND_SHOWDOWN {
+                        fast_s += (t1 - t0).as_secs_f64();
+                        slow_s += (t2 - t1).as_secs_f64();
+                    }
+                    let scale = slow.iter().fold(1e-9f32, |m, v| m.max(v.abs()));
+                    for h in 0..NUM_COMBOS {
+                        assert!(
+                            (fast[h] - slow[h]).abs() <= 1e-5 * scale,
+                            "{boards:?} node {i} seat {p} hand {h}: {} against {}",
+                            fast[h],
+                            slow[h]
+                        );
+                    }
+                    ends += 1;
+                }
+            }
+            eprintln!(
+                "{boards:?}: {ends} ends agree; showdowns {:.1} ms running tables, {:.1} ms slow sets",
+                fast_s * 1e3,
+                slow_s * 1e3
+            );
+        }
+    }
 }
