@@ -134,7 +134,7 @@ Solve the setup across a 47, 95, 184 or 1,755 flop subset and read strategy, EV,
 - **Vs modeled villain** runs the report against a player model, with the same trust dial.
 - **Best size sweep** finds the best single size on each flop, marks the sizes the solves cannot separate, and shows the EV given up by always using one size.
 
-*Screenshots are from version 1.17 (December 2026), solved on the CPU.*
+*Screenshots are from version 1.17 (December 2026).*
 
 ## Accuracy and limits
 
