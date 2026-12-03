@@ -687,6 +687,10 @@ textarea {
   display: grid; grid-template-columns: 104px 44px 92px 1fr; gap: 10px; align-items: center;
   padding: 6px 2px; border-top: 1px solid var(--line);
 }
+/* a row is a filter: room on both sides for its mark, the text stays where it was */
+.why-row[data-key] { cursor: pointer; margin: 0 -6px; padding-left: 8px; padding-right: 8px; }
+.why-row[data-key]:hover { background: var(--panel2); }
+.why-row.sel, .why-row.sel:hover { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
 .why-row .n { font-size: 12px; color: var(--ink); }
 .why-row .n small { display: block; font: 10px var(--font-data); color: var(--ink-dim); margin-top: 1px; }
 .why-row .f { font: 600 12px var(--font-data); color: var(--ink); text-align: right; }

@@ -8,7 +8,7 @@ import { cleanPositions, positionLabel, samePositions } from './positions.js';
 import { placeGridTip } from './tip_place.js';
 import { paintGridText, remeasureGridText, textOn, BLACK } from './cell_text.js';
 import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, PART_LABELS, GAIN_NOTES,
-         storyGroup, readWhy, cellStory, handTypeRows, rangeStory, popRows,
+         GROUPS, storyGroup, kindKey, readWhy, cellStory, handTypeRows, rangeStory, popRows,
          popFoot, verbsOf } from './why.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
@@ -406,17 +406,28 @@ export class Browser {
       };
       content.addEventListener('pointerenter', enter);
       content.addEventListener('pointerleave', leave);
-      // Hover preview: while the pointer is on a filter row or a suit button
-      // the grid shows that group's combos only. Listened for here, on the
-      // panel itself: a click rebuilds the rows under the pointer, and a row
-      // that is replaced never gets its mouseleave.
+      // Hover preview: while the pointer is on a filter row, a suit button or
+      // a WHY row the grid shows that group's combos only. Listened for here,
+      // on the panel itself: a click rebuilds the rows under the pointer, and
+      // a row that is replaced never gets its mouseleave.
       content.addEventListener('mouseover', e => {
-        const row = e.target.closest?.('.filter-row');
+        const row = e.target.closest?.('.filter-row, .why-row[data-key]');
         const btn = row ? null : e.target.closest?.('.suit-btn');
         this.setFilterPreview(row ? { type: 'cat', key: row.dataset.key }
           : btn ? { type: 'suit', key: btn.dataset.suit } : null);
       });
       content.addEventListener('mouseleave', () => this.setFilterPreview(null));
+      // A WHY row is a filter too: a click keeps its kind of hand on, as a
+      // click on a FILTERS row does. On the panel, because a repaint of the
+      // WHY tab that changes nothing leaves its rows as they are.
+      content.addEventListener('click', e => {
+        const row = e.target.closest?.('.why-row[data-key]');
+        if (!row) return;
+        const k = row.dataset.key;
+        if (this.filterCats.has(k)) this.filterCats.delete(k);
+        else this.filterCats.add(k);
+        this.applyFilters();
+      });
       content.addEventListener('focusin', enter);
       // defer: during focusout the browser has not moved focus to the next
       // control yet, and rebuilding the panel here would drop it
@@ -2097,7 +2108,8 @@ export class Browser {
     const c = this.cats[p][hi];
     return pv.type === 'suit'
       ? c.suits.has(pv.key)
-      : (c.made === pv.key || c.draw === pv.key || c.eqs === pv.key || c.eqa === pv.key);
+      : (c.made === pv.key || c.draw === pv.key || c.eqs === pv.key || c.eqa === pv.key
+        || kindKey(c) === pv.key);
   }
 
   /** Is this combo one the grid draws? With the pointer on a filter row
@@ -2123,7 +2135,8 @@ export class Browser {
     let match = true;
     if (this.filterCats.size) {
       match = this.filterCats.has(c.made) || this.filterCats.has(c.draw)
-        || this.filterCats.has(c.eqs) || this.filterCats.has(c.eqa);
+        || this.filterCats.has(c.eqs) || this.filterCats.has(c.eqa)
+        || this.filterCats.has(kindKey(c)); // a WHY row
     }
     if (match && this.filterSuits.size) {
       match = [...c.suits].some(t => this.filterSuits.has(t));
@@ -2420,6 +2433,11 @@ export class Browser {
       content.innerHTML = html;
       content._why = html;
       this.wireWhyRetry(content);
+      // a previewed row that is gone no longer holds the pointer
+      const pv = this.filterPreview;
+      if (pv?.type === 'cat' && pv.key.startsWith('kind:') && !content.querySelector(`.why-row[data-key="${pv.key}"]`)) {
+        this.setFilterPreview(null);
+      }
     };
     const block = this.whyBlock();
     if (block) { set(`<div class="why-wrap"><div class="dim why-msg">${block}</div></div>`); return; }
@@ -2434,14 +2452,23 @@ export class Browser {
     }
     const pct = x => `${Math.round(x * 100)}%`;
     const bar = sh => GAINS.map(n => `<div style="width:${(sh[n] * 100).toFixed(1)}%;background:${WHY_COLORS[n]}"></div>`).join('');
+    // every row is a filter, as in the FILTERS tab: point to see its hands, click to keep it
+    const tip = 'Point at the row and the grid shows these hands only. Click to keep the filter on.';
+    const on = key => this.filterCats.has(`kind:${key}`);
     const rows = why.rows.map(r => {
       const gains = r.gains.map(g => `<em>${PART_LABELS[g.part]}:</em> ${g.text}`).join('; ');
       const cost = r.cost ? `Cost: ${r.cost.text}.` : '';
       const text = r.quiet || !gains ? `${v.quiet} ${cost}` : `${gains}. <span class="c">${cost}</span>`;
-      return `<div class="why-row${r.quiet ? ' quiet' : ''}"><div class="n">${r.title}<small>${r.examples.join(' ')}</small></div>` +
+      return `<div class="why-row${r.quiet ? ' quiet' : ''}${on(r.key) ? ' sel' : ''}" data-key="kind:${r.key}">` +
+        `<div class="n" data-tip="${tip}">${r.title}<small>${r.examples.join(' ')}</small></div>` +
         `<div class="f">${pct(r.bet)}<small>${v.count}</small></div><div class="b">${r.quiet ? '' : bar(r.shares)}</div>` +
         `<div class="t">${text}</div></div>`;
-    }).join('');
+    }).join('') +
+      // a kind kept on at another decision that has no line here stays in
+      // sight, so it can be taken off
+      GROUPS.filter(([key]) => on(key) && !why.rows.some(r => r.key === key)).map(([key, title]) =>
+        `<div class="why-row quiet sel" data-key="kind:${key}"><div class="n">${title}</div><div class="f"></div><div class="b"></div>` +
+        `<div class="t">No line here: fewer than two combos. Click to take the filter off.</div></div>`).join('');
     const a = why.all;
     const all = a.any
       ? `<div class="why-all">${GAINS.filter(n => a.shares[n] > 0.005).map(n =>
@@ -3128,9 +3155,12 @@ export class Browser {
       this.els.handsTabs.querySelectorAll('.htab').forEach(x =>
         x.classList.toggle('active', x.dataset.v === eff));
     }
-    if (eff === 'filters') {
+    const filtersOn = () => {
       const n = this.filterCats.size + this.filterSuits.size;
-      label.textContent = n ? `${n} active · ${this.filterMode}` : '';
+      return n ? `${n} active · ${this.filterMode}` : '';
+    };
+    if (eff === 'filters') {
+      label.textContent = filtersOn();
       this.renderFiltersPanel(content);
       return;
     }
@@ -3140,7 +3170,7 @@ export class Browser {
       return;
     }
     if (eff === 'why') {
-      label.textContent = '';
+      label.textContent = filtersOn(); // its rows are filters too
       this.renderWhyPanel(content);
       return;
     }
@@ -3363,7 +3393,7 @@ export class Browser {
     let totalReach = 0;
     hands.forEach((h, i) => {
       totalReach += h.reach;
-      for (const key of [cats[i].made, cats[i].draw, cats[i].eqs, cats[i].eqa]) {
+      for (const key of [cats[i].made, cats[i].draw, cats[i].eqs, cats[i].eqa, kindKey(cats[i])]) {
         if (!key) continue;
         let a = agg.get(key);
         if (!a) { a = { reach: 0, strat: new Array(na).fill(0) }; agg.set(key, a); }
@@ -3412,6 +3442,10 @@ export class Browser {
       ? DRAW_ORDER
       : DRAW_ORDER.filter(k => this.filterCats.has(k));
 
+    // kinds of hand kept on from the WHY tab's rows: shown here while they
+    // are on, so this tab accounts for every filter it counts
+    const kinds = GROUPS.filter(([k]) => this.filterCats.has(`kind:${k}`)).map(([k, l]) => [`kind:${k}`, l]);
+
     content.innerHTML = `
       <div class="filter-top">
         <div class="seg">
@@ -3426,6 +3460,7 @@ export class Browser {
       </div>
       <div class="filter-cols">
         <div>
+          ${section('From the WHY tab', kinds)}
           ${section('Hands', MADE_ORDER.map(k => [k, MADE_LABELS[k]]))}
           ${section('EQ buckets — simple', Object.entries(EQS_LABELS))}
         </div>
