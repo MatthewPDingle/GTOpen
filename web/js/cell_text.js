@@ -238,7 +238,9 @@ export function tagBox(m, n, cell) {
 }
 export function subBox(m, n, cell) {
   const w = n * m.adv;
-  const x1 = cell - m.padR, base = cell - m.padB - m.fDesc;
+  // bottom right, or bottom left where the style sheet starts it there (a
+  // word under the bar it names, in Browse's WHY view)
+  const x1 = m.left ? m.padL + w : cell - m.padR, base = cell - m.padB - m.fDesc;
   return { x0: (x1 - w) / cell, x1: x1 / cell, y0: (base - m.inkAsc) / cell, y1: (base + m.inkDesc) / cell };
 }
 
@@ -266,6 +268,7 @@ function metrics(el, probe) {
     padL: parseFloat(cs.paddingLeft) || 0, padT: parseFloat(cs.paddingTop) || 0,
     padR: parseFloat(cs.paddingRight) || 0, padB: parseFloat(cs.paddingBottom) || 0,
     centre: cs.display === 'flex' && cs.alignItems === 'center',
+    left: cs.display === 'flex' && cs.justifyContent === 'flex-start',
   };
 }
 
@@ -341,6 +344,13 @@ export function paintGridText(grid, opts) {
   if (!grid) return;
   const st = gridState(grid, opts);
   for (const cell of grid.children) paintCell(cell, st);
+}
+
+/** Measure a grid's text again at its next paint: call when a class on the
+ *  grid changes where its text sits or how big it is. */
+export function remeasureGridText(grid) {
+  const st = grids.get(grid);
+  if (st) st.tag = st.sub = null;
 }
 
 /** The same for one cell (a grid that repaints hand by hand). */

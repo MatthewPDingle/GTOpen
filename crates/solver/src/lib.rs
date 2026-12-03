@@ -26,6 +26,7 @@ pub mod multiway;
 pub mod preflop;
 pub mod query;
 pub mod range;
+pub mod reasons;
 pub mod report;
 pub mod rnr;
 pub mod save;

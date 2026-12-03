@@ -104,8 +104,9 @@ Walk any line of the solved tree, including lines the solution does not take, an
 - **Range against range.** An equity distribution graph for nut advantage, and each card's blocker effect on the strategy.
 - **Filters.** Narrow the grid to made-hand and draw classes or one suit.
 - **Best size.** A search for the EV-maximising single bet size on the current board.
+- **Why.** What each hand's bet gains over a check, split exactly into value, bluff, denial and draw, with its costs and the opposing hands behind each. One line per hand class tells the story of the betting range.
 
-**Three-player spots (beta)** use the same page: strategy, EV, equity and the equity graph for all three ranges, the per-combo tiles, filters and blockers, and **Exploit** as one seat's best response to the other two. Node locking, best size, the runouts report and Reports are heads-up only for now.
+**Three-player spots (beta)** use the same page: strategy, EV, equity and the equity graph for all three ranges, the per-combo tiles, filters and blockers, and **Exploit** as one seat's best response to the other two. Node locking, best size, Why, the runouts report and Reports are heads-up only for now.
 
 ![Browse Postflop: a solved three-player turn spot](docs/screenshots/three-way-browse.png)
 

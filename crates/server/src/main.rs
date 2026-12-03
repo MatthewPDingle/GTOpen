@@ -30,6 +30,7 @@ mod multiway_api;
 mod rangelab;
 mod sweep;
 mod version;
+mod why;
 
 #[cfg(all(test, feature = "gpu"))]
 mod report_tests;
@@ -132,6 +133,8 @@ struct AppState {
     /// once (a 184-flop report is ~100 MB of JSON on disk). Holds two, most
     /// recent last, so comparing two reports doesn't reload them in turn.
     report_cache: Mutex<Vec<Arc<LoadedReport>>>,
+    /// Browse's WHY view: the request being worked on and finished ones.
+    why: why::WhyState,
 }
 
 /// A report's per-board line summaries (see solver::report), in memory.
@@ -5449,6 +5452,7 @@ async fn main() {
         report: Mutex::new(ReportStatus::default()),
         report_stop: Arc::new(AtomicBool::new(false)),
         report_cache: Mutex::new(Vec::new()),
+        why: Default::default(),
     });
 
     // The UI is a no-build set of ES modules; without a Cache-Control the
@@ -5474,6 +5478,8 @@ async fn main() {
         .route("/api/status", get(get_status))
         .route("/api/node", post(get_node))
         .route("/api/exploit", post(exploit_view))
+        .route("/api/why", post(why::why_view))
+        .route("/api/why/progress", get(why::why_progress))
         .route("/api/lock", post(lock_node))
         .route(
             "/api/profile_locks",

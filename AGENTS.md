@@ -365,6 +365,30 @@ refresh of the page keeps the tab it was on (kept in `sessionStorage`, read
 with the navigation type `reload`), and a `/#line=...` link opens Browse.
 Do not send a fresh open to another tab because a solve is finished.
 
+Browse's WHY view (why a hand bets; `crates/solver/src/reasons.rs`,
+`crates/server/src/why.rs`, `web/js/why.js`): with both strategies fixed a
+hand's value is linear in the other player's reach, so `POST /api/why {path,
+base?, target?, groups}` runs the EV traversal once per piece of that range (a
+combo with its suit twins) on the check child and on each reply to the bet,
+and returns per hand the bet-minus-check EV split into eight `parts` (gains
+value / denial / bluff / draw; costs lost / pays / bloat / raised, by the
+reply, its sign and who is ahead on raw equity) plus `who`: which of the
+caller's `groups` (one label per hand of the other player, in `/api/node`
+order; the page sends its own hand types) each part comes from. The parts sum
+to the EV gap `/api/node` shows, to rounding (`cargo test --release -p solver
+--test reasons`). `target` defaults to the bet or raise used most, `base` to
+the check or call. It is refused (409) while a solve runs. The work is done
+in short turns so Browse keeps answering; `GET /api/why/progress` is `{running,
+done, total}`; only the newest request is worked on, one in flight ends with a
+409 if the iteration, the locks or the loaded spot change, and the last eight
+answers are kept. A flop is hundreds of pieces (minutes on a few threads), a
+turn or river seconds. Two players only. The page's words, hand-type lines
+and colours are in `web/js/why.js` (`node tools/test_why.mjs`); the bars draw
+value, bluff, denial, draw in that order because red beside orange is hard to
+tell apart for colour-blind readers. The reason word in a cell sits bottom
+left (`.matrix.why`), which `cell_text.js` reads from the style sheet
+(`remeasureGridText`).
+
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with
 `"sweep": {"player": 0|1, "sizes": [25,33,50,75,125], "target": 0.15,

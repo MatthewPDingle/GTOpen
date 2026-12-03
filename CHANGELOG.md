@@ -2,6 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.17.0 - 2026-12-03
+
+- Browse Postflop: a new **WHY** view, after EXPLOIT. It shows why each hand bets: what the bet gains over a check, split into **value** (worse hands put money in), **bluff** (better hands fold), **denial** (worse hands fold instead of seeing a free card) and **draw** (a bigger pot for when it hits).
+- In the grid, the colored part of a hand is how often it bets, colored by those reasons, with the main one written on it. Hover a hand for its gains and its costs in chips, and which of the other player's hands each comes from: "called by top pair", "raised by sets", "folds out air, which pay more after a check".
+- A new **WHY** tab beside HANDS, SUMMARY, FILTERS and BLOCKERS tells the story one line per kind of hand (sets, overpairs, top pair, draws, ace high and so on), with a bar on top for all the bets together.
+- The numbers are exact, not an estimate: for every hand the gains and costs add up to the difference between its bet EV and its check EV, later streets included.
+- With several bet sizes, WHY explains the one used most; click another size's tile to explain that one. Facing a bet it explains the raise compared with the call.
+- Worth knowing: a flop takes a minute or two to work out (a bar shows how far it is), turns and rivers take seconds, and coming back to a spot is instant. It works on two-player spots, once the solve has stopped or finished.
+- Needs a restart of GTOpen after you update (it rebuilds itself). Until then the header shows "restart GTOpen".
+
 ## 1.16.2 - 2026-12-03
 
 - Browse Postflop: the equity graph now has a line on its top, bottom, left and right edges, in the same style as the lines at 25, 50 and 75.

@@ -154,6 +154,10 @@ const round = rs => rs.map(r => ({ ...r, x0: +r.x0.toFixed(3), x1: +r.x1.toFixed
   const s = subBox(m, 4, 70);
   assert.ok(Math.abs(s.x1 * 70 - 65) < 1e-9 && Math.abs(s.x0 * 70 - 30.28) < 1e-9);
   assert.ok(Math.abs(s.y1 * 70 - 64.15) < 1e-9);
+  // a word that starts at the left (Browse's WHY view)
+  const l = subBox({ ...m, left: true }, 5, 70);
+  assert.ok(Math.abs(l.x0 * 70 - 5) < 1e-9 && Math.abs(l.x1 * 70 - 48.4) < 1e-9);
+  assert.ok(Math.abs(l.y1 * 70 - 64.15) < 1e-9);
   const c = tagBox({ ...m, centre: true }, 2, 22);
   assert.ok(Math.abs((c.x0 + c.x1) / 2 - 0.5) < 1e-9, 'the paint grid centres the name');
 }
