@@ -125,6 +125,10 @@ export const api = {
   setPositions: positions => req('POST', '/api/spot/positions', { positions }),
   node: path => req('POST', mw() ? '/api/mw/node' : '/api/node', { path }),
   exploit: (path, exploiter) => req('POST', mw() ? '/api/mw/exploit' : '/api/exploit', { path, exploiter }),
+  /** Why a bet (action `target`) gains over the check, hand by hand; `groups`
+   *  labels the other player's hands. Two-player spots only. */
+  why: (path, target, groups) => req('POST', '/api/why', { path, target, groups }),
+  whyProgress: () => req('GET', '/api/why/progress'),
   pfBuild: (cfg, model) => req('POST', '/api/preflop/spot' + (model ? `?multiway_model=${encodeURIComponent(model)}` : ''), cfg),
   pfEstimate: cfg => req('POST', '/api/preflop/estimate', cfg),
   pfSolve: opts => req('POST', '/api/preflop/solve', opts || {}),

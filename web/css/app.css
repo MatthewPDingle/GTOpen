@@ -662,6 +662,53 @@ textarea {
 }
 .exploit-banner b { color: var(--ink); }
 
+/* WHY: the reasons behind a bet (web/js/why.js). The reason word sits bottom
+   left of a cell, under the bar it names. */
+.matrix.why .cell .sub { justify-content: flex-start; font-size: 10px; font-weight: 400; }
+.legend .why-key { color: var(--ink-dim); }
+.legend .why-key b { color: var(--ink); font-weight: 400; }
+.why-wait { display: inline-flex; align-items: center; gap: 9px; font-size: 11px; color: var(--ink-dim); }
+.why-wait b { color: var(--ink); font-weight: 400; font-family: var(--font-data); }
+.why-wait .info-dot { margin-left: 0; }
+.why-prog { display: inline-block; width: 120px; height: 4px; border-radius: 2px; background: var(--line2); overflow: hidden; }
+.why-prog i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.why-msg { padding: 10px 4px; font-size: 11px; }
+.why-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 2px 2px 8px; }
+.why-head b { font-family: var(--font-disp); font-size: 11px; letter-spacing: .14em; color: var(--ink); text-transform: uppercase; }
+.why-head span { font-family: var(--font-data); font-size: 10.5px; color: var(--ink-dim); }
+.why-head .info-dot { margin-left: 0; align-self: center; }
+.why-all { display: flex; height: 16px; border-radius: 3px; overflow: hidden; margin: 0 2px 4px; gap: 2px; }
+.why-all div {
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+  font: 600 10px var(--font-data); color: #fff; white-space: nowrap;
+}
+.why-sub { font-size: 10.5px; color: var(--ink-dim); margin: 0 2px 10px; }
+.why-row {
+  display: grid; grid-template-columns: 104px 44px 92px 1fr; gap: 10px; align-items: center;
+  padding: 6px 2px; border-top: 1px solid var(--line);
+}
+.why-row .n { font-size: 12px; color: var(--ink); }
+.why-row .n small { display: block; font: 10px var(--font-data); color: var(--ink-dim); margin-top: 1px; }
+.why-row .f { font: 600 12px var(--font-data); color: var(--ink); text-align: right; }
+.why-row .f small { display: block; font: 400 9px var(--font-data); color: var(--ink-dim); letter-spacing: .04em; }
+.why-row .b { display: flex; height: 12px; border-radius: 2px; overflow: hidden; background: #151515; }
+.why-row .t { font-size: 11.5px; line-height: 1.35; color: var(--ink); }
+.why-row .t em { font-style: normal; font-weight: 600; }
+.why-row .t .c { color: var(--ink-dim); }
+.why-row.quiet .n, .why-row.quiet .t { color: var(--ink-dim); }
+#hand-pop.why { width: 430px; padding: 9px 11px 10px; }
+.why-pop .ph { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+.why-pop .ph b { font: 600 14px var(--font-data); color: var(--ink); }
+.why-pop .ph span { font: 10px var(--font-data); color: var(--ink-dim); }
+.why-pop .pr { display: grid; grid-template-columns: 96px 44px 70px 1fr; gap: 8px; align-items: center; padding: 3px 0; font-size: 11.5px; }
+.why-pop .pr .l { color: var(--ink); }
+.why-pop .pr .v { font: 600 11.5px var(--font-data); text-align: right; color: var(--ink); }
+.why-pop .pr .v.cost { color: var(--ink-dim); }
+.why-pop .pr .bar { height: 9px; background: #151515; border-radius: 2px; overflow: hidden; }
+.why-pop .pr .bar i { display: block; height: 100%; }
+.why-pop .pr .w { color: var(--ink-dim); font-size: 11px; line-height: 1.3; }
+.why-pop .pf { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 11px; color: var(--ink-dim); }
+
 /* combo detail */
 #combo-detail { max-height: 460px; overflow-y: auto; }
 .combo-row {

@@ -1,0 +1,297 @@
+// Browse's WHY view: the reasons behind a bet or a raise.
+//
+// The server splits what the bet gains over the check, hand by hand, by what
+// the other player holds and how they answer (POST /api/why,
+// crates/solver/src/reasons.rs). The split is exact: the parts of a hand add
+// up to the difference between its two EVs in Browse. This file turns those
+// numbers into what the page shows: the reason colours of a grid cell, one
+// line per kind of hand, and the words. No DOM here; tools/test_why.mjs.
+
+import { rank, suit, RANKS } from './cards.js';
+
+/** What a bet can gain, in the order the bars draw them (red is never next
+ *  to orange: side by side those two are hard to tell apart for some eyes). */
+export const GAINS = ['value', 'bluff', 'denial', 'draw'];
+/** What a bet can cost. */
+export const COSTS = ['lost', 'pays', 'bloat', 'raised'];
+
+export const WHY_COLORS = { value: '#c24345', bluff: '#7a5cc9', denial: '#b8691f', draw: '#1e96a6' };
+/** The part of a hand that does not bet, and a bet whose reasons are not in yet. */
+export const WHY_REST = '#262d27';
+export const WHY_PENDING = '#555555';
+export const WHY_COST = '#5a5a5a';
+
+export const PART_LABELS = {
+  value: 'Value', bluff: 'Bluff', denial: 'Denial', draw: 'Draw',
+  lost: 'Loses action', pays: 'Pays off', bloat: 'Bigger pot', raised: 'Gets raised',
+};
+/** The key under the grid. */
+export const GAIN_NOTES = {
+  value: 'worse hands put money in',
+  bluff: 'better hands fold',
+  denial: 'worse hands fold, no free card',
+  draw: 'a bigger pot for when it hits',
+};
+
+/** Kinds of hand, in the order the story lists them: [key, row title, name
+ *  inside a sentence]. The keys are classify.js's, with draws for hands that
+ *  have nothing else. A hand's index here is the label sent to the server. */
+export const GROUPS = [
+  ['sf', 'Straight flushes', 'straight flushes'],
+  ['quads', 'Quads', 'quads'],
+  ['boat', 'Full houses', 'full houses'],
+  ['flush', 'Flushes', 'flushes'],
+  ['straight', 'Straights', 'straights'],
+  ['set', 'Sets', 'sets'],
+  ['trips', 'Trips', 'trips'],
+  ['two_pair', 'Two pair', 'two pair'],
+  ['overpair', 'Overpairs', 'overpairs'],
+  ['top_pair', 'Top pair', 'top pair'],
+  ['second_pair', 'Second pair', 'second pair'],
+  ['third_pair', 'Third pair', 'third pair'],
+  ['weak_pair', 'Weak pairs', 'weak pairs'],
+  ['underpair', 'Underpairs', 'underpairs'],
+  ['combo', 'Combo draws', 'combo draws'],
+  ['fd', 'Flush draws', 'flush draws'],
+  ['oesd', 'Open-enders', 'open-enders'],
+  ['gutshot', 'Gutshots', 'gutshots'],
+  ['ace_high', 'Ace high', 'ace high'],
+  ['king_high', 'King high', 'king high'],
+  ['no_made', 'No made hand', 'air'],
+];
+const GROUP_INDEX = new Map(GROUPS.map((g, i) => [g[0], i]));
+const NOTHING = new Set(['ace_high', 'king_high', 'no_made']);
+const REAL_DRAW = { combo: 'combo', nut_fd: 'fd', fd: 'fd', oesd: 'oesd', gutshot: 'gutshot' };
+
+/** The story group of a classified hand ({made, draw} from classify.js), as
+ *  an index into GROUPS: its made hand, or its draw when it has nothing else. */
+export function storyGroup(cat) {
+  const draw = REAL_DRAW[cat?.draw];
+  const key = NOTHING.has(cat?.made) && draw ? draw : cat?.made;
+  return GROUP_INDEX.get(key) ?? GROUP_INDEX.get('no_made');
+}
+
+/** 'AKs', 'T9o', 'QQ' for two cards. */
+export function classLabel(c1, c2) {
+  const [hi, lo] = rank(c1) >= rank(c2) ? [c1, c2] : [c2, c1];
+  const name = RANKS[rank(hi)] + RANKS[rank(lo)];
+  return rank(hi) === rank(lo) ? name : name + (suit(hi) === suit(lo) ? 's' : 'o');
+}
+
+/** The server's reply, with every part under its name. Hands nothing can be
+ *  said about (no holding of the other player goes with them) have no parts. */
+export function readWhy(reply) {
+  const names = reply?.parts || [];
+  const hands = (reply?.hands || []).map(h => {
+    const out = {
+      combo: h.combo, c1: h.c1, c2: h.c2, reach: h.reach || 0,
+      bet: h.freq || 0, base: h.base_freq || 0, gain: h.gain ?? null, parts: null, who: null,
+    };
+    if (Array.isArray(h.parts)) {
+      out.parts = {}; out.who = {};
+      names.forEach((n, k) => {
+        out.parts[n] = h.parts[k] || 0;
+        out.who[n] = h.who?.[k] || [];
+      });
+      for (const n of [...GAINS, ...COSTS]) { out.parts[n] ??= 0; out.who[n] ??= []; }
+    }
+    return out;
+  });
+  return {
+    hands, river: !!reply?.river, target: reply?.target, base: reply?.base,
+    actions: reply?.actions || [], pieces: reply?.pieces || 0,
+  };
+}
+
+/** Several hands as one: how often they bet, and the average split of the
+ *  hands that do (weighted by how often each bets). Hands that hardly ever
+ *  bet are averaged as they come, so their costs can still be read. */
+export function combine(hands) {
+  const live = hands.filter(h => h.parts && h.reach > 1e-9);
+  let reach = 0, betting = 0;
+  for (const h of live) { reach += h.reach; betting += h.reach * h.bet; }
+  const bet = reach > 0 ? betting / reach : 0;
+  const weight = bet > 0.005 ? h => h.reach * h.bet : h => h.reach;
+  const total = live.reduce((s, h) => s + weight(h), 0);
+  const parts = {}, who = {};
+  for (const n of [...GAINS, ...COSTS]) { parts[n] = 0; who[n] = new Map(); }
+  if (total > 0) {
+    for (const h of live) {
+      const w = weight(h) / total;
+      for (const n of [...GAINS, ...COSTS]) {
+        parts[n] += w * h.parts[n];
+        for (const [g, x] of h.who[n]) who[n].set(g, (who[n].get(g) || 0) + w * x);
+      }
+    }
+  }
+  return { combos: reach, bet, parts, who, any: total > 0 };
+}
+
+/** Share of the gain each reason brings (they sum to 1, or all 0). */
+export function sharesOf(parts) {
+  const pos = GAINS.reduce((s, n) => s + Math.max(0, parts[n]), 0);
+  const out = {};
+  for (const n of GAINS) out[n] = pos > 1e-9 ? Math.max(0, parts[n]) / pos : 0;
+  return out;
+}
+
+/** The reason that brings the most, or null when the bet gains nothing. */
+export function mainOf(parts) {
+  let best = null;
+  for (const n of GAINS) if (parts[n] > 1e-9 && (best === null || parts[n] > parts[best])) best = n;
+  return best;
+}
+
+/** Whether the hands named in a part are better or weaker than the hero's
+ *  own, for when they are the same kind ("top pair called by weaker top pair"). */
+const SAME_KIND = {
+  value: 'weaker', denial: 'weaker', lost: 'weaker', bloat: 'weaker',
+  bluff: 'better', pays: 'better', draw: 'better',
+};
+
+/** The kinds of hand a part mostly comes from, biggest first: up to `n`,
+ *  leaving out those under 15% of it. `own`: the hero's own group index. */
+export function whoNames(who, part, { n = 2, own = null } = {}) {
+  const rows = [...(who[part] || [])].filter(([, x]) => Math.abs(x) > 1e-9)
+    .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+  if (!rows.length) return [];
+  const total = rows.reduce((s, [, x]) => s + Math.abs(x), 0);
+  const top = rows.slice(0, n).filter(([, x], k) => k === 0 || Math.abs(x) / total >= 0.15);
+  return top.map(([g]) => {
+    const name = GROUPS[g]?.[2] || 'other hands';
+    const side = g === own ? SAME_KIND[part] : null;
+    return side ? `${side} ${name}` : name;
+  });
+}
+
+export function listOf(words) {
+  if (words.length <= 1) return words[0] || 'the range';
+  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
+/** One part in words. `base`: 'check' or 'call', what the bet is compared with. */
+export function partText(part, names, { base = 'check', river = false } = {}) {
+  const w = listOf(names);
+  switch (part) {
+    case 'value': return `called by ${w}`;
+    case 'bluff': return `folds out ${w}`;
+    case 'denial': return river ? `folds out ${w} before they can bluff` : `folds out ${w} before a free card`;
+    case 'draw': return 'a bigger pot for when it hits';
+    case 'lost': return `folds out ${w}, which pay more after a ${base}`;
+    case 'pays': return `called by better: ${w}`;
+    case 'bloat': return `called by ${w}, and the bigger pot costs it later`;
+    case 'raised': return `raised by ${w}`;
+    default: return '';
+  }
+}
+
+/** The line for a group of hands: its one or two main reasons and its biggest
+ *  cost (null when the cost is small beside the gain). */
+export function storyOf(agg, opts = {}) {
+  const pos = GAINS.reduce((s, n) => s + Math.max(0, agg.parts[n]), 0);
+  const gains = GAINS.filter(n => agg.parts[n] > 1e-9 && agg.parts[n] >= 0.3 * pos)
+    .sort((a, b) => agg.parts[b] - agg.parts[a]).slice(0, 2)
+    .map(part => ({ part, text: partText(part, whoNames(agg.who, part, opts), opts) }));
+  let worst = null;
+  for (const n of COSTS) if (agg.parts[n] < -1e-9 && (worst === null || agg.parts[n] < agg.parts[worst])) worst = n;
+  const cost = worst && -agg.parts[worst] >= 0.1 * Math.max(pos, 1e-9)
+    ? { part: worst, text: partText(worst, whoNames(agg.who, worst, opts), opts) } : null;
+  return { gains, cost };
+}
+
+/** Under this many combos a kind of hand gets no line: too few to say much. */
+export const MIN_COMBOS = 2;
+/** Betting less often than this, a kind of hand "mostly checks". */
+export const QUIET = 0.1;
+
+/** One line per kind of hand. `groupOf(hand, index)`: the hand's own group. */
+export function handTypeRows(hands, groupOf, opts = {}) {
+  const by = new Map();
+  hands.forEach((h, i) => {
+    if (!h.parts || h.reach <= 1e-9) return;
+    const g = groupOf(h, i);
+    if (!by.has(g)) by.set(g, []);
+    by.get(g).push(h);
+  });
+  const rows = [];
+  GROUPS.forEach(([key, title], g) => {
+    const hs = by.get(g);
+    if (!hs) return;
+    const agg = combine(hs);
+    if (agg.combos < MIN_COMBOS) return;
+    // the hand classes that make up most of the group
+    const cls = new Map();
+    for (const h of hs) { const c = classLabel(h.c1, h.c2); cls.set(c, (cls.get(c) || 0) + h.reach); }
+    const examples = [...cls].sort((a, b) => b[1] - a[1]).slice(0, 3).map(c => c[0]);
+    rows.push({
+      key, title, examples, combos: agg.combos, bet: agg.bet, quiet: agg.bet < QUIET,
+      shares: sharesOf(agg.parts), main: mainOf(agg.parts), parts: agg.parts,
+      ...storyOf(agg, { ...opts, own: g }),
+    });
+  });
+  return rows;
+}
+
+/** All the bets of the range together: where the gain comes from. */
+export function rangeStory(hands) {
+  const agg = combine(hands);
+  const shares = sharesOf(agg.parts);
+  return { bet: agg.bet, shares, order: [...GAINS].sort((a, b) => shares[b] - shares[a]), any: agg.any && agg.bet > 0.005 };
+}
+
+/** A grid cell (the combos of one hand the grid shows): how much of it bets,
+ *  the reasons' shares of that, and the main one. */
+export function cellStory(hands) {
+  const agg = combine(hands);
+  return { ...agg, shares: sharesOf(agg.parts), main: mainOf(agg.parts) };
+}
+
+/** The rows of the one-hand popup: gains first, then costs, biggest first;
+ *  parts too small to matter are left out. */
+export function popRows(agg, opts = {}) {
+  const all = [...GAINS, ...COSTS];
+  const max = Math.max(...all.map(n => Math.abs(agg.parts[n])), 0);
+  if (!(max > 1e-6)) return [];
+  return all.filter(n => Math.abs(agg.parts[n]) >= Math.max(0.005, 0.04 * max))
+    .sort((a, b) => (agg.parts[b] > 0) - (agg.parts[a] > 0) || Math.abs(agg.parts[b]) - Math.abs(agg.parts[a]))
+    .map(part => ({
+      part, label: PART_LABELS[part], amount: agg.parts[part], width: Math.abs(agg.parts[part]) / max,
+      text: partText(part, whoNames(agg.who, part, { ...opts, n: 3 }), opts),
+    }));
+}
+
+/** The words for the two actions compared. `target`, `base`: their action
+ *  views ({label, kind}). */
+export function verbsOf(target, base) {
+  const raise = target?.kind === 'raise';
+  const allIn = /^all-?in/i.test(target?.label || '');
+  const amount = (/^(?:Bet|Raise)\s+([\d.,]+)/i.exec(target?.label || '') || [])[1];
+  const call = base?.kind === 'call';
+  return {
+    does: raise ? 'raises' : 'bets',                 // "KK bets 63%"
+    doing: raise ? 'raising' : 'betting',
+    head: allIn ? 'goes all-in' : `${raise ? 'raises' : 'bets'}${amount ? ` ${amount}` : ''}`,
+    count: raise ? 'RAISES' : 'BETS',
+    base: call ? 'call' : 'check',
+    basing: call ? 'calling' : 'checking',
+    rest: call ? 'does not raise' : 'checks',
+    quiet: call ? 'Rarely raises.' : 'Mostly checks.',
+    restKey: call ? 'calls or folds' : 'checks',
+  };
+}
+
+/** The last line of the one-hand popup: how the gains and costs net out. */
+export function popFoot(agg, hand, verbs) {
+  const gain = GAINS.reduce((s, n) => s + Math.max(0, agg.parts[n]), 0);
+  const net = [...GAINS, ...COSTS].reduce((s, n) => s + agg.parts[n], 0);
+  if (Math.abs(net) <= Math.max(0.01, 0.06 * gain)) {
+    return agg.bet > 0.03 && agg.bet < 0.97
+      ? `Gains and costs cancel: ${verbs.doing} and ${verbs.basing} earn ${hand} the same, so it does both.`
+      : `Gains and costs all but cancel for ${hand}.`;
+  }
+  if (net > 0) {
+    return agg.bet >= 0.97 ? `The gains are bigger than the costs, so ${hand} always ${verbs.does}.`
+      : `For the ${hand} combos that do it, the gains are bigger than the costs.`;
+  }
+  return `The costs are bigger than the gains, so ${hand} ${verbs.rest}.`;
+}

@@ -1,0 +1,454 @@
+//! Why a hand bets: what one action gains over another (a bet over a check,
+//! a raise over a call), split by what the opponent holds and how the
+//! opponent answers.
+//!
+//! With both strategies fixed, a hand's counterfactual value is LINEAR in the
+//! opponent's reach. So the opponent's range can be cut into pieces and the
+//! same average-strategy traversal that produces the EVs in Browse run once
+//! per piece: the pieces add back up to the solved EV gap exactly, later
+//! streets included. Nothing here is estimated.
+//!
+//! A piece is one opponent combo together with its suit-symmetric twins (its
+//! orbit under the suit swaps that fix the board and the cards dealt so far).
+//! Keeping the twins together keeps the reach symmetric, which the traversal's
+//! shared chance branches rely on; on a board with no symmetry a piece is a
+//! single combo.
+//!
+//! For every (hand, piece, reply) the gain over the base action falls into one
+//! of eight parts by the reply and its sign, and by who is ahead on raw equity:
+//!
+//! | reply        | gains                         | costs                          |
+//! |--------------|-------------------------------|--------------------------------|
+//! | fold         | ahead: denial, behind: bluff  | lost (pays more after a check) |
+//! | call         | ahead: value, behind: draw    | behind: pays, ahead: bloat     |
+//! | raise        | ahead: value, behind: draw    | raised                         |
+//!
+//! On the river no card is left to draw to: a hand that is raised while
+//! behind and still gains does so by raising back and folding out the better
+//! hand, so there that gain counts as bluff.
+//!
+//! The work is offered in steps (`reasons_plan` / `reasons_step` /
+//! `reasons_finish`) so a server can let other requests at the solver between
+//! steps and report progress; `bet_reasons` runs them all.
+
+use rayon::prelude::*;
+use serde::Serialize;
+
+use crate::{
+    cards::combo_to_string,
+    cfr::Solver,
+    game::Dealt,
+    query::PathStep,
+    tree::{Action, KIND_ACTION},
+};
+
+/// Part names, in the order every `parts` array uses.
+pub const PARTS: [&str; 8] = [
+    "value", "denial", "bluff", "draw", "lost", "pays", "bloat", "raised",
+];
+const VALUE: usize = 0;
+const DENIAL: usize = 1;
+const BLUFF: usize = 2;
+const DRAW: usize = 3;
+const LOST: usize = 4;
+const PAYS: usize = 5;
+const BLOAT: usize = 6;
+const RAISED: usize = 7;
+const NP: usize = PARTS.len();
+
+#[derive(Clone, Copy, PartialEq)]
+enum Reply {
+    Fold,
+    Call,
+    Raise,
+}
+
+/// Everything fixed before the first step: the decision, the two actions
+/// compared, the opponent's replies and the pieces of the opponent's range.
+pub struct ReasonsPlan {
+    pub player: usize,
+    pub base: usize,
+    pub target: usize,
+    /// Solver iteration the plan was made at: a caller that lets the solver
+    /// go between steps compares it to see that nothing moved.
+    pub iteration: u32,
+    /// The decision is on the river.
+    pub river: bool,
+    node_idx: u32,
+    base_child: u32,
+    reply_children: Vec<u32>,
+    reply_kind: Vec<Reply>,
+    /// Opponent's average strategy at the target's child (replies x hands).
+    sigma_o: Vec<f32>,
+    reach_o: Vec<f32>,
+    reach_p: Vec<f32>,
+    /// The acting player's average strategy at the decision (actions x hands).
+    sigma_p: Vec<f32>,
+    dealt: Dealt,
+    /// Opponent hand indexes, one list per piece.
+    orbits: Vec<Vec<u32>>,
+    valid: Vec<f64>,
+    actions: Vec<String>,
+    replies: Vec<String>,
+}
+
+impl ReasonsPlan {
+    /// Number of pieces, i.e. of `reasons_step` units.
+    pub fn len(&self) -> usize {
+        self.orbits.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.orbits.is_empty()
+    }
+}
+
+/// Running sums over the pieces done so far.
+pub struct ReasonsAcc {
+    ng: usize,
+    parts: Vec<f64>,
+    who: Vec<f64>,
+    cfv_base: Vec<f64>,
+    cfv_target: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReasonsHand {
+    pub combo: String,
+    pub c1: u8,
+    pub c2: u8,
+    /// Reach of the hand at the decision.
+    pub reach: f32,
+    /// How often the hand takes the explained action / the base action.
+    pub freq: f32,
+    pub base_freq: f32,
+    /// EV of the explained action minus EV of the base action. `None` when
+    /// no opponent holding is compatible with the hand.
+    pub gain: Option<f32>,
+    /// The gain split into `PARTS`; sums to `gain`.
+    pub parts: Option<[f32; NP]>,
+    /// Per part, the caller's opponent groups that make it up: (group, amount).
+    pub who: Vec<Vec<(u16, f32)>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReasonsView {
+    pub player: u8,
+    pub base: usize,
+    pub target: usize,
+    pub actions: Vec<String>,
+    pub replies: Vec<String>,
+    pub parts: Vec<&'static str>,
+    pub hands: Vec<ReasonsHand>,
+    /// The decision is on the river (no card to come).
+    pub river: bool,
+    /// Pieces the opponent's range was cut into.
+    pub pieces: usize,
+    pub iteration: u32,
+}
+
+impl Solver {
+    /// Set up the split for the decision at `path`. `base` defaults to the
+    /// check (or the call when facing a bet); `target` to the bet or raise the
+    /// range uses most.
+    pub fn reasons_plan(
+        &self,
+        path: &[PathStep],
+        base: Option<usize>,
+        target: Option<usize>,
+    ) -> Result<ReasonsPlan, String> {
+        let spot = &*self.spot;
+        let walk = self.walk_path(path)?;
+        let node = &spot.tree.nodes[walk.node_idx as usize];
+        if node.kind != KIND_ACTION {
+            return Err("nobody acts here".to_string());
+        }
+        let p = node.player as usize;
+        let o = 1 - p;
+        let na = node.num_children as usize;
+        let nh = spot.hands[p].len();
+        let nh_o = spot.hands[o].len();
+        let acts =
+            &spot.tree.actions[node.actions_start as usize..node.actions_start as usize + na];
+        let sigma_p = self.average_strategy(walk.node_idx, node);
+
+        let base = match base {
+            Some(b) if b < na && !acts[b].is_aggressive() && acts[b] != Action::Fold => b,
+            Some(_) => {
+                return Err("the action to compare with must be a check or a call".to_string())
+            }
+            None => acts
+                .iter()
+                .position(|a| matches!(a, Action::Check | Action::Call(_)))
+                .ok_or("no check or call here to compare a bet with")?,
+        };
+        let target = match target {
+            Some(t) if t < na && acts[t].is_aggressive() => t,
+            Some(_) => return Err("the action to explain must be a bet or a raise".to_string()),
+            None => {
+                let mass = |a: usize| -> f64 {
+                    (0..nh)
+                        .map(|i| walk.reach[p][i] as f64 * sigma_p[a * nh + i] as f64)
+                        .sum()
+                };
+                (0..na)
+                    .filter(|&a| acts[a].is_aggressive())
+                    .max_by(|&a, &b| mass(a).total_cmp(&mass(b)).then(b.cmp(&a)))
+                    .ok_or("no bet or raise at this decision")?
+            }
+        };
+        let child = |a: usize| spot.tree.children[node.children_start as usize + a];
+        let target_child = child(target);
+        let tnode = &spot.tree.nodes[target_child as usize];
+        if tnode.kind != KIND_ACTION || tnode.player as usize != o {
+            return Err("the other player has no reply to this action".to_string());
+        }
+        let nr = tnode.num_children as usize;
+        let reply_kind = spot.tree.actions
+            [tnode.actions_start as usize..tnode.actions_start as usize + nr]
+            .iter()
+            .map(|a| match a {
+                Action::Fold => Reply::Fold,
+                Action::Check | Action::Call(_) => Reply::Call,
+                Action::Bet(_) | Action::Raise(_) => Reply::Raise,
+            })
+            .collect();
+        let reply_children = (0..nr)
+            .map(|k| spot.tree.children[tnode.children_start as usize + k])
+            .collect();
+        let sigma_o = self.average_strategy(target_child, tnode);
+        let reach_o = walk.reach[o].clone();
+
+        // Pieces: each opponent combo with its suit-symmetric twins. Without
+        // the shared-branch traversal there is nothing to keep symmetric.
+        let perms = if self.use_isomorphism {
+            spot.perms_fixing(&walk.dealt)
+        } else {
+            vec![0]
+        };
+        let mut seen = vec![false; nh_o];
+        let mut orbits: Vec<Vec<u32>> = Vec::new();
+        for j in 0..nh_o {
+            if seen[j] || reach_o[j] <= 1e-9 {
+                continue;
+            }
+            let mut members: Vec<u32> = Vec::with_capacity(perms.len());
+            for &k in &perms {
+                let m = spot.hand_perm[o][k][j] as usize;
+                if !seen[m] {
+                    seen[m] = true;
+                    members.push(m as u32);
+                }
+            }
+            orbits.push(members);
+        }
+
+        Ok(ReasonsPlan {
+            player: p,
+            base,
+            target,
+            iteration: self.iteration,
+            river: node.street == 2,
+            node_idx: walk.node_idx,
+            base_child: child(base),
+            reply_children,
+            reply_kind,
+            sigma_o,
+            valid: self.valid_opp_sum(p, &reach_o),
+            reach_o,
+            reach_p: walk.reach[p].clone(),
+            sigma_p,
+            dealt: walk.dealt,
+            orbits,
+            actions: self
+                .action_views(walk.node_idx)
+                .into_iter()
+                .map(|a| a.label)
+                .collect(),
+            replies: self
+                .action_views(target_child)
+                .into_iter()
+                .map(|a| a.label)
+                .collect(),
+        })
+    }
+
+    /// Empty sums for `plan`, with room for the caller's `groups` labels (one
+    /// per opponent hand, in the order of the opponent's hand list).
+    pub fn reasons_acc(&self, plan: &ReasonsPlan, groups: &[u16]) -> Result<ReasonsAcc, String> {
+        let nh = self.spot.hands[plan.player].len();
+        let nh_o = self.spot.hands[1 - plan.player].len();
+        if groups.len() != nh_o {
+            return Err(format!(
+                "one group per opponent hand is needed: got {}, the range has {nh_o}",
+                groups.len()
+            ));
+        }
+        let ng = groups.iter().copied().max().map_or(1, |g| g as usize + 1);
+        if ng > 256 {
+            return Err("too many opponent groups (256 at most)".to_string());
+        }
+        Ok(ReasonsAcc {
+            ng,
+            parts: vec![0.0; nh * NP],
+            who: vec![0.0; nh * NP * ng],
+            cfv_base: vec![0.0; nh],
+            cfv_target: vec![0.0; nh],
+        })
+    }
+
+    /// Work through the pieces `range` (indexes below `plan.len()`), in
+    /// parallel, and add them to `acc`.
+    pub fn reasons_step(
+        &self,
+        plan: &ReasonsPlan,
+        range: std::ops::Range<usize>,
+        groups: &[u16],
+        acc: &mut ReasonsAcc,
+    ) {
+        let spot = &*self.spot;
+        let p = plan.player;
+        let nh = spot.hands[p].len();
+        let nh_o = spot.hands[1 - p].len();
+        let nr = plan.reply_children.len();
+        struct Piece {
+            eq: Vec<f32>,
+            base: Vec<f32>,
+            replies: Vec<Vec<f32>>,
+        }
+        let pieces: Vec<Piece> = plan.orbits[range.clone()]
+            .par_iter()
+            .map(|members| {
+                let mut r = vec![0f32; nh_o];
+                for &j in members {
+                    r[j as usize] = plan.reach_o[j as usize];
+                }
+                let eq = self.equity(p, &r, plan.dealt);
+                let base = self.traverse_avg(plan.base_child, p, &r, plan.dealt);
+                let mut rk = vec![0f32; nh_o];
+                let replies = (0..nr)
+                    .map(|k| {
+                        for &j in members {
+                            let j = j as usize;
+                            rk[j] = plan.reach_o[j] * plan.sigma_o[k * nh_o + j];
+                        }
+                        self.traverse_avg(plan.reply_children[k], p, &rk, plan.dealt)
+                    })
+                    .collect();
+                Piece { eq, base, replies }
+            })
+            .collect();
+        for (members, piece) in plan.orbits[range].iter().zip(&pieces) {
+            let j0 = members[0] as usize;
+            let group = groups[j0] as usize;
+            for i in 0..nh {
+                // no compatible holding in this piece: nothing to add
+                if piece.eq[i].is_nan() {
+                    continue;
+                }
+                let ahead = piece.eq[i] > 0.5;
+                let base = piece.base[i] as f64;
+                acc.cfv_base[i] += base;
+                for k in 0..nr {
+                    let v = piece.replies[k][i] as f64;
+                    acc.cfv_target[i] += v;
+                    let g = v - plan.sigma_o[k * nh_o + j0] as f64 * base;
+                    if g == 0.0 {
+                        continue;
+                    }
+                    let part = match (plan.reply_kind[k], g > 0.0, ahead) {
+                        (Reply::Fold, true, true) => DENIAL,
+                        (Reply::Fold, true, false) => BLUFF,
+                        (Reply::Fold, false, _) => LOST,
+                        (Reply::Call, true, true) | (Reply::Raise, true, true) => VALUE,
+                        (Reply::Call, true, false) | (Reply::Raise, true, false) => {
+                            if plan.river {
+                                BLUFF
+                            } else {
+                                DRAW
+                            }
+                        }
+                        (Reply::Call, false, true) => BLOAT,
+                        (Reply::Call, false, false) => PAYS,
+                        (Reply::Raise, false, _) => RAISED,
+                    };
+                    acc.parts[i * NP + part] += g;
+                    acc.who[(i * NP + part) * acc.ng + group] += g;
+                }
+            }
+        }
+    }
+
+    /// Per-hand results from the finished sums, in EV units (the gain is the
+    /// same number as the difference of the two actions' EVs in Browse).
+    pub fn reasons_finish(&self, plan: &ReasonsPlan, acc: &ReasonsAcc) -> ReasonsView {
+        let spot = &*self.spot;
+        let p = plan.player;
+        let nh = spot.hands[p].len();
+        let hands = (0..nh)
+            .map(|i| {
+                let h = &spot.hands[p][i];
+                let v = plan.valid[i];
+                let live = v > 1e-9;
+                let mut parts = [0f32; NP];
+                let mut who: Vec<Vec<(u16, f32)>> = vec![Vec::new(); NP];
+                if live {
+                    for part in 0..NP {
+                        parts[part] = (acc.parts[i * NP + part] / v) as f32;
+                        let row = &acc.who[(i * NP + part) * acc.ng..(i * NP + part + 1) * acc.ng];
+                        who[part] = row
+                            .iter()
+                            .enumerate()
+                            .map(|(g, &x)| (g as u16, (x / v) as f32))
+                            .filter(|&(_, x)| x.abs() >= 5e-4)
+                            .collect();
+                    }
+                }
+                ReasonsHand {
+                    combo: combo_to_string(h.c1, h.c2),
+                    c1: h.c1,
+                    c2: h.c2,
+                    reach: plan.reach_p[i],
+                    freq: plan.sigma_p[plan.target * nh + i],
+                    base_freq: plan.sigma_p[plan.base * nh + i],
+                    gain: live.then(|| ((acc.cfv_target[i] - acc.cfv_base[i]) / v) as f32),
+                    parts: live.then_some(parts),
+                    who,
+                }
+            })
+            .collect();
+        ReasonsView {
+            player: p as u8,
+            base: plan.base,
+            target: plan.target,
+            actions: plan.actions.clone(),
+            replies: plan.replies.clone(),
+            parts: PARTS.to_vec(),
+            hands,
+            river: plan.river,
+            pieces: plan.orbits.len(),
+            iteration: plan.iteration,
+        }
+    }
+
+    /// The whole split in one call. `groups` labels each opponent hand (any
+    /// small numbers the caller likes, e.g. made-hand tiers); the result says
+    /// which groups each part of each hand's gain comes from.
+    pub fn bet_reasons(
+        &self,
+        path: &[PathStep],
+        base: Option<usize>,
+        target: Option<usize>,
+        groups: &[u16],
+    ) -> Result<ReasonsView, String> {
+        let plan = self.reasons_plan(path, base, target)?;
+        let mut acc = self.reasons_acc(&plan, groups)?;
+        self.reasons_step(&plan, 0..plan.len(), groups, &mut acc);
+        Ok(self.reasons_finish(&plan, &acc))
+    }
+
+    /// Tree node of a plan's decision (for callers that key a cache on it).
+    pub fn reasons_node(&self, plan: &ReasonsPlan) -> u32 {
+        plan.node_idx
+    }
+}

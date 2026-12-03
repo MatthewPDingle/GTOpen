@@ -1550,6 +1550,8 @@ $('seg-player').addEventListener('click', e => {
 $('seg-mode').querySelectorAll('button').forEach(b =>
   b.addEventListener('click', () => {
     browser.mode = b.dataset.v;
+    // WHY opens its story beside the grid
+    if (browser.mode === 'why') browser.handsTab = 'why';
     // renderActions too: the EXPLOIT banner lives in the actions panel and
     // must appear/disappear with the mode
     browser.syncSegs(); browser.renderActions(); browser.renderMatrix(); browser.renderLegend();
