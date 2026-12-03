@@ -1,15 +1,16 @@
 # GTOpen
 
-An open-source GTO solver for no-limit hold'em that runs on your own machine. It solves heads-up postflop trees exactly, with node locking and aggregate flop reports, and solves preflop for 2 to 9 players with rake, antes, straddles and ICM. Player models built from online hand histories cover the exploitative side.
+An open-source GTO solver for no-limit hold'em that runs on your own machine. It solves heads-up postflop trees exactly, with node locking, aggregate flop reports and a view that shows why each hand bets, and solves preflop for 2 to 9 players with rake, antes, straddles and ICM. Player models built from online hand histories cover the exploitative side.
 
 ![Browse: the solved strategy for every hand on a flop, with each action's frequency and EV per combo](docs/screenshots/browse.png)
 
 ## What it does
 
 - **Heads-up postflop, solved to the river.** Start from the flop, turn or river. Discounted CFR over every combo, with exact card removal and no hand or board abstraction. Your bet-size menu is the only abstraction. Exploitability comes from a true best response and is shown as % of pot.
-- **Preflop for 2 to 9 players.** Cash or tournament, with per-seat stacks and side pots, rake and cap, antes or a big blind ante, straddles from UTG, the button or any seat, and your own open, 3-bet and 4-bet sizes by seat. Flops are not played out: heads-up flop leaves are priced by a net trained on exact flop solves.
+- **Preflop for 2 to 9 players.** Cash or tournament, with per-seat stacks and side pots, rake and cap, antes or a big blind ante, straddles from UTG, the button or any seat, splash pots, and your own open, 3-bet and 4-bet sizes by seat. Flops are not played out: heads-up flop leaves are priced by a net trained on exact flop solves.
 - **Node locking.** Lock combos, a hand class or a whole range at any node. Then read the max-exploit best response at once, or re-solve so both players adjust around the lock.
-- **Player models.** Archetypes such as a nit or a calling station, measured Ignition and CoinPoker pools, or your own built from VPIP, PFR, 3-bet and fold-to-3-bet. Solve the max exploit against them, or dial it back toward equilibrium when you are less sure of the read.
+- **The reason behind every bet.** For each hand that bets or raises, the EV it gains over checking or calling is split exactly into value, bluff, equity denial and building the pot for a draw, against its costs, with the opposing hands behind each part.
+- **Player models.** Archetypes such as a nit or a calling station, measured Ignition and CoinPoker pools, or your own built from VPIP, PFR, 3-bet and fold-to-3-bet, with postflop c-bet, lead, stab and fold rates and a usual bet size. Solve the max exploit against them, or dial it back toward equilibrium when you are less sure of the read.
 - **Aggregate reports.** One spot across 47, 95, 184 or all 1,755 strategically distinct flops, with strategy, EV, equity and EQR by flop, texture and hand class, and an EV-maximising bet size search.
 - **ICM.** Malmuth-Harville prize equity preflop and postflop, from a final table to a 1,000-player bubble.
 - **3-way postflop (beta).** Three-player flop, turn and river spots with per-seat stacks, side pots and ICM, set up, solved and browsed on the same pages as heads-up spots.
@@ -18,7 +19,7 @@ It runs in your browser from a local server, on an NVIDIA GPU (CUDA) or on the C
 
 ## Get started
 
-Install [Rust](https://www.rust-lang.org/tools/install) and Git, then get the code:
+Install [Rust](https://www.rust-lang.org/tools/install) (1.98 or newer; `rustup update` brings an older install up to date) and Git, then get the code:
 
 ```sh
 git clone https://github.com/MatthewPDingle/GTOpen.git
@@ -78,7 +79,7 @@ Build a 2 to 9 handed game and solve it, then click through the action to read e
 ![Preflop Lab: the big blind's defence against a button open in a 6-max cash game](docs/screenshots/preflop.png)
 
 - **Tree.** Several open sizes, 3-bet and 4-bet multipliers by seat, separate out-of-position sizes, limps on or off, a raise cap and an optional all-in at every decision. Sizes can follow the action: more over limpers, the callers' money added to a squeeze.
-- **Game.** Equal or per-seat stacks with side pots, rake and cap in bb, a per-seat or big blind ante, a straddle (UTG, double or triple, button, any seat), or a built-in scenario.
+- **Game.** Equal or per-seat stacks with side pots, rake and cap in bb, a per-seat or big blind ante, a straddle (UTG, double or triple, button, any seat), a splash pot, or a built-in scenario.
 - **ICM.** Tick **tournament payouts (ICM)** and pick a stage, or enter your own payouts and the stacks at other tables.
 - **Exploits.** Give a seat a player model and re-solve for the max exploit. With a hero seat chosen, the **trust** slider runs from full exploit to equilibrium (Restricted Nash Response).
 - **Accuracy.** Each seat's best-response gap is shown in bb while the game solves.
@@ -104,7 +105,16 @@ Walk any line of the solved tree, including lines the solution does not take, an
 - **Range against range.** An equity distribution graph for nut advantage, and each card's blocker effect on the strategy.
 - **Filters.** Narrow the grid to made-hand and draw classes or one suit.
 - **Best size.** A search for the EV-maximising single bet size on the current board.
-- **Why.** What each hand's bet gains over a check, split exactly into value, bluff, denial and draw, with its costs and the opposing hands behind each. One line per hand class tells the story of the betting range.
+
+**Why a hand bets.** The **WHY** view, after EXPLOIT, takes the EV a hand gains by betting instead of checking and splits it by the villain hands it comes from. Four gains: **value** (worse hands call), **bluff** (better hands fold), **denial** (worse hands fold their equity instead of seeing a free card) and **draw** (a bigger pot for when the hand gets there). Four costs: action lost from hands that fold but would have paid after a check, paying off better hands, calls from worse hands that still cost it in the bigger pot on later streets, and getting raised.
+
+- **Exact.** The parts are computed from the solved strategies of both players and sum to the hand's bet EV minus its check EV, later streets included. Nothing is inferred from hand strength.
+- **Grid.** The colored part of each hand is how often it bets, colored by its reasons, with the main one named. Hover a hand for each gain and cost in chips and the villain hands behind it: "called by top pair", "raised by sets".
+- **WHY tab.** One line per hand class (sets, overpairs, top pair, draws, ace high) tells the story of the betting range, under a bar for all the bets together. Each line also filters the grid, as a row of the FILTERS tab does.
+- **Sizes and raises.** With several bet sizes it explains the one used most; click another size's tile for that one. Facing a bet it explains the raise against the call.
+- **Speed.** A flop takes a minute or two with a progress bar, turns and rivers take seconds, and a spot you come back to is instant.
+
+![Browse Postflop, WHY view: what each of the button's hands gains by betting after the big blind checks, and the story by hand class](docs/screenshots/why.png)
 
 **Three-player spots (beta)** use the same page: strategy, EV, equity and the equity graph for all three ranges, the per-combo tiles, filters and blockers, and **Exploit** as one seat's best response to the other two. Node locking, best size, Why, the runouts report and Reports are heads-up only for now.
 
@@ -124,12 +134,12 @@ Solve the setup across a 47, 95, 184 or 1,755 flop subset and read strategy, EV,
 - **Vs modeled villain** runs the report against a player model, with the same trust dial.
 - **Best size sweep** finds the best single size on each flop, marks the sizes the solves cannot separate, and shows the EV given up by always using one size.
 
-*Screenshots are from versions 1.6 and 1.10 (November 2026), solved on the CPU.*
+*Screenshots are from version 1.17 (December 2026).*
 
 ## Accuracy and limits
 
 - **Heads-up postflop is exact for the tree you give it.** The solution is an equilibrium of your ranges, sizes and rake, as close as the exploitability target you set. Use 0.2 to 0.3% of pot for serious study. Locks change the game being solved, so exploitability then measures the locked game.
-- **Preflop is a model, not a solve through the river.** It works on the 169 hand classes, with a blocker correction for the cards each hand removes from the other ranges. Heads-up flop leaves use learned values that depend on both ranges, the pot, the stack behind and the rake. Multiway leaves are priced as showdown equity with no postflop play, so multiway ranges are the least reliable. ICM games use a simpler estimate without the net.
+- **Preflop is a model, not a solve through the river.** It works on the 169 hand classes, with a blocker correction for the cards each hand removes from the other ranges. Heads-up flop leaves use learned values that depend on both ranges, the pot, the stack behind and the rake. Multiway leaves are priced as showdown equity with no postflop play, so multiway ranges are the least reliable. ICM games use a simpler estimate without the net. A triple straddle or a large splash pot (well over 10 bb) makes flop pots bigger than the ones the net was trained on, so read those results as rough.
 - **Known preflop bias.** Flatting ranges against an open come out tighter than full-tree solutions. Treat close preflop decisions as close.
 - **Low-frequency lines are not converged.** CFR weights a node by how often it is reached, so the ranges behind an action taken under 0.1% of the time mean nothing. The Preflop Lab marks these spots and shows how to study them.
 - **Three or more players.** There is no guarantee of reaching a Nash equilibrium, and a multiway equilibrium is not unique. The best-response gap still measures how much each seat could gain by deviating.
