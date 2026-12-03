@@ -389,6 +389,57 @@ tell apart for colour-blind readers. The reason word in a cell sits bottom
 left (`.matrix.why`), which `cell_text.js` reads from the style sheet
 (`remeasureGridText`).
 
+REPORTS "In short" (`web/js/report_short.js`, `node tools/test_report_short.mjs`):
+the block on top of an open report that says its main points in words at the
+ribbon's decision. It is page only and reads what the report already stores
+per flop (action frequencies, the actor's EV, the `made` hand classes), each
+flop weighted like the page's other aggregates, so it works on old reports
+and solves nothing. `inShort(rows, {names})` returns lines made of pieces
+(`t` text, `b` stressed, `tex` a kind of flop that is also a flop filter key,
+`board` a flop), and the page turns `tex` and `board` into links. A kind of
+flop needs three flops (and 5% of the report's) to be named, and a line shows
+only when its two extremes differ enough; keep the wording plain. Ordinary
+reports name the players with `posName` (the report's `spot.positions`, else
+OOP / IP): never write OOP or IP into a Reports label.
+
+The report queue and time estimate (`crates/server/src/report_queue.rs`,
+`web/js/report_form.js`, `node tools/test_report_form.mjs`): one report runs
+at a time. `POST /api/reports/queue` takes the body of `/api/reports/run`; it
+starts the report when nothing runs and otherwise keeps it in line (`{ok,
+queued, position, id}`; 409 for a name that is running or waiting). A report
+worker starts the next one as its last step, `/api/reports/status` lists the
+line in `queue`, `POST /api/reports/queue/remove {id}` takes one out, and STOP
+stops only the running report. The line is in memory only. `/api/reports/run`
+itself still answers 409 while a report runs (Browse's best size box relies
+on it). `POST /api/reports/estimate` (same body, the name may be empty)
+answers `{flops, estimate?: {seconds, basis, from, why_unknown?}}`: the flops
+times the mean seconds per flop of the newest report of the same spot
+(`basis: "same"`; the spot without board and seat names), else of the newest
+report (`"other"`, rough; always for a sweep). The paces are taken when the
+library is listed. The New report form shows the spot it runs, the estimate,
+and ADD TO QUEUE while a report runs.
+
+Turn cards in reports (`TURN_KINDS` / `turn_kinds` in
+`crates/solver/src/report.rs`, `web/js/report_turns.js`,
+`node tools/test_report_turns.mjs`): at a flop board's first turn decision and
+the replies to it, a line summary also holds `turns`, the node's numbers once
+per kind of turn card (over, pair_top, pair_low, flush, straight, blank; a
+card can be several). The page pools them over flops in the Turn cards view
+and adds a line to In short. The JS test reads the Rust test's cases, so the
+two rules cannot drift apart. Reports from before 1.18 have no `turns`.
+
+WHY in reports (`why_summary` / `STORY` in `crates/solver/src/reasons.rs`,
+`board_why` in the server, `web/js/report_why.js`,
+`node tools/test_report_why.mjs`): a run with `"why": true` also runs Browse's
+WHY at each player's first bet on every board (the root, and the reply to a
+root check) and keeps it by kind of hand as SUMS (`why` on those two line
+summaries), so the page pools flops by adding and reuses `why.js` for shares
+and words. `STORY` must match `GROUPS` in `web/js/why.js` (the test checks).
+The explained bet is each flop's most used size. It is skipped for sweeps and
+with a trust dial, costs run time (`why_seconds` per flop, which the estimate
+counts when a report of the spot has timed it), and STOP is heard between its
+steps.
+
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with
 `"sweep": {"player": 0|1, "sizes": [25,33,50,75,125], "target": 0.15,

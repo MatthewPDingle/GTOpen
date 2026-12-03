@@ -245,3 +245,73 @@ fn a_raise_is_explained_against_the_call() {
             || view.actions[view.target].starts_with("All-in")
     );
 }
+
+#[test]
+fn a_summary_by_kind_of_hand_keeps_the_sums() {
+    use solver::reasons::{story_group, why_summary, STORY};
+    let s = solve("Ks8s4d2c", 60);
+    let p = s.node_view(&[]).unwrap().player.unwrap() as usize;
+    let view = s
+        .bet_reasons(&[], None, None, &s.story_groups(1 - p))
+        .unwrap();
+    let own = s.story_groups(p);
+    let sum = why_summary(&view, &own);
+    assert_eq!((sum.target, sum.base), (view.target, view.base));
+    // every hand with something to say is in exactly one group
+    let reach: f64 = view
+        .hands
+        .iter()
+        .filter(|h| h.parts.is_some() && h.reach > 1e-9)
+        .map(|h| h.reach as f64)
+        .sum();
+    let grouped: f64 = sum.groups.iter().map(|g| g.reach as f64).sum();
+    assert!((reach - grouped).abs() < 1e-2, "{reach} vs {grouped}");
+    // a group's parts are the reach-weighted sums of its hands' parts
+    for g in &sum.groups {
+        for n in 0..PARTS.len() {
+            let (mut all, mut bet) = (0f64, 0f64);
+            for (i, h) in view.hands.iter().enumerate() {
+                let Some(parts) = h.parts else { continue };
+                if own[i] as u8 != g.g || h.reach <= 1e-9 {
+                    continue;
+                }
+                all += h.reach as f64 * parts[n] as f64;
+                bet += h.reach as f64 * h.freq as f64 * parts[n] as f64;
+            }
+            assert!(
+                (g.all[n] as f64 - all).abs() < 2e-3,
+                "{} all",
+                STORY[g.g as usize]
+            );
+            assert!(
+                (g.bet[n] as f64 - bet).abs() < 2e-3,
+                "{} bet",
+                STORY[g.g as usize]
+            );
+            // what the other player's kinds bring adds up to the part
+            let from: f64 = g.who[n].iter().map(|&(_, x)| x as f64).sum();
+            assert!(
+                (from - bet).abs() < 0.05 * bet.abs().max(1.0),
+                "{} part {n}: {from} vs {bet}",
+                STORY[g.g as usize]
+            );
+        }
+    }
+    // the groups are the page's: a made hand, or a draw for a hand with nothing else
+    let name = |made: &str, draw: &str| {
+        let m = solver::report::MADE
+            .iter()
+            .position(|x| *x == made)
+            .unwrap() as u8;
+        let d = solver::report::DRAW
+            .iter()
+            .position(|x| *x == draw)
+            .unwrap() as u8;
+        STORY[story_group(m, d) as usize]
+    };
+    assert_eq!(name("top_pair", "nut_fd"), "top_pair");
+    assert_eq!(name("ace_high", "nut_fd"), "fd");
+    assert_eq!(name("no_made", "combo"), "combo");
+    assert_eq!(name("king_high", "bdfd2"), "king_high");
+    assert_eq!(name("no_made", "no_draw"), "no_made");
+}

@@ -28,6 +28,7 @@ type ApiError = (StatusCode, String);
 
 mod multiway_api;
 mod rangelab;
+mod report_queue;
 mod sweep;
 mod version;
 mod why;
@@ -133,6 +134,9 @@ struct AppState {
     /// once (a 184-flop report is ~100 MB of JSON on disk). Holds two, most
     /// recent last, so comparing two reports doesn't reload them in turn.
     report_cache: Mutex<Vec<Arc<LoadedReport>>>,
+    /// Reports waiting for the running one to end, and the library's pace
+    /// (seconds per flop) for time estimates.
+    report_queue: report_queue::ReportQueue,
     /// Browse's WHY view: the request being worked on and finished ones.
     why: why::WhyState,
 }
@@ -161,6 +165,9 @@ struct ReportStatus {
     step: String,
     error: String,
     seconds: f64,
+    /// Reports waiting for this one to end, next first. Filled in by
+    /// `/api/reports/status` only.
+    queue: Vec<report_queue::QueueEntry>,
 }
 
 struct PreflopSession {
@@ -3149,6 +3156,11 @@ struct ReportRequest {
     /// Set on the per-size variant reports a sweep writes.
     #[serde(skip)]
     sweep_parent: Option<String>,
+    /// Also work out why each kind of hand bets (Browse's WHY) at each
+    /// player's first bet on every board, for the report's Why view. Costs
+    /// run time; not with a size sweep or a "trust the read" below 100%.
+    #[serde(default)]
+    why: bool,
 }
 fn report_dflt_flops() -> usize {
     95
@@ -3235,8 +3247,25 @@ async fn report_run(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ReportRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let path = report_path(&req.name).map_err(bad_request)?;
-    std::fs::create_dir_all("saves/reports").map_err(|e| bad_request(e.to_string()))?;
+    let flops = report_check(&req)?;
+    report_launch(state, req, flops)
+}
+
+/// Everything a report request must pass before it may run or wait in the
+/// queue; returns the boards it covers.
+fn report_check(req: &ReportRequest) -> Result<Vec<(String, u32)>, ApiError> {
+    report_path(&req.name).map_err(bad_request)?;
+    report_check_spot(req)?;
+    let flops = report_boards(req).map_err(bad_request)?;
+    if let Some(spec) = &req.sweep {
+        sweep::validate(spec, req).map_err(bad_request)?;
+    }
+    Ok(flops)
+}
+
+/// The spot and villain half of `report_check` (no name needed: the time
+/// estimate uses it for a form that has no name yet).
+fn report_check_spot(req: &ReportRequest) -> Result<(), ApiError> {
     // validate the config once before going background — the sizing strings
     // AND the parts the tree builder used to discover only inside the worker
     // (ranges, pot/stack, villain seat): by then the claim write below had
@@ -3276,10 +3305,21 @@ async fn report_run(
             data.validate().map_err(bad_request)?;
         }
     }
+    Ok(())
+}
 
-    let flops = report_boards(&req).map_err(bad_request)?;
-    if let Some(spec) = &req.sweep {
-        sweep::validate(spec, &req).map_err(bad_request)?;
+/// Start a checked report now: 409 when another one is running.
+fn report_launch(
+    state: Arc<AppState>,
+    req: ReportRequest,
+    flops: Vec<(String, u32)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let path = report_path(&req.name).map_err(bad_request)?;
+    if state.report.lock().unwrap().running {
+        return Err((StatusCode::CONFLICT, "a report is already running".into()));
+    }
+    std::fs::create_dir_all("saves/reports").map_err(|e| bad_request(e.to_string()))?;
+    if req.sweep.is_some() {
         return sweep::start(state, req, path, flops);
     }
     let lines_dir = report_lines_dir(&req.name).map_err(bad_request)?;
@@ -3339,6 +3379,7 @@ async fn report_run(
                     storage,
                     cap_mb,
                     Some(&lines_dir),
+                    req.why,
                 ) {
                     Ok(b) => b,
                     Err(BoardErr::Stopped) => {
@@ -3379,6 +3420,7 @@ async fn report_run(
             Ok((done, err)) => {
                 r.done = done;
                 r.error = err;
+                drop(r); // the next report in the queue takes this lock
             }
             Err(p) => {
                 // r.done keeps the last flop index the loop published
@@ -3389,6 +3431,7 @@ async fn report_run(
                 mark_report_failed(&path, &msg);
             }
         }
+        report_queue::start_next(&app);
     });
     Ok(Json(serde_json::json!({"ok": true})))
 }
@@ -3460,6 +3503,8 @@ struct BoardSolve {
     seconds: f64,
     lines_seconds: f64,
     n_lines: usize,
+    /// Time the WHY part took (0 when it was not asked for).
+    why_seconds: f64,
     players: Vec<serde_json::Value>,
     root: Option<serde_json::Value>,
     vs_check: serde_json::Value,
@@ -3472,6 +3517,7 @@ impl BoardSolve {
             "board": board, "weight": weight, "iterations": self.iterations,
             "exploit_pct": self.exploit_pct, "seconds": self.seconds, "engine": self.engine,
             "lines_seconds": self.lines_seconds, "n_lines": self.n_lines,
+            "why_seconds": self.why_seconds,
             "players": self.players, "root": self.root, "vs_check": self.vs_check,
             "villain_lock": self.villain_lock,
         })
@@ -3494,6 +3540,7 @@ fn solve_board(
     storage: Storage,
     cap_mb: f64,
     lines_dir: Option<&std::path::Path>,
+    why: bool,
 ) -> Result<BoardSolve, BoardErr> {
     let mut sr = spot.clone();
     sr.board = board.to_string();
@@ -3567,14 +3614,39 @@ fn solve_board(
             }
         }
     }
-    let (mut lines_secs, mut n_lines) = (0.0, 0);
+    let (mut lines_secs, mut n_lines, mut why_secs) = (0.0, 0, 0.0);
     if let Some(dir) = lines_dir {
         // every recorded node of this board, for any-node aggregation
         // (a few MB per board; the solve itself is never kept)
         let lt0 = std::time::Instant::now();
-        let lines = solver.report_lines();
+        let mut lines = solver.report_lines();
         lines_secs = lt0.elapsed().as_secs_f64();
         n_lines = lines.len();
+        // the dial's blend of two villains is not one fixed strategy to explain
+        if why && villain.is_none_or(|v| v.trust.is_none()) {
+            let wt0 = std::time::Instant::now();
+            // each player's first bet: the root, and the reply to a root check
+            let mut spots = vec![(String::new(), Vec::new())];
+            if let Some(ci) = view.actions.iter().position(|a| a.kind == "check") {
+                spots.push((
+                    format!("a{ci}"),
+                    vec![solver::query::PathStep::Action { index: ci }],
+                ));
+            }
+            for (key, path) in spots {
+                match board_why(&solver, &path, stop) {
+                    Err(BoardErr::Stopped) => return Err(BoardErr::Stopped),
+                    // no bet to explain here (a check-only node): nothing to keep
+                    Err(BoardErr::Failed(_)) => {}
+                    Ok(summary) => {
+                        if let Some(line) = lines.get_mut(&key) {
+                            line.why = Some(summary);
+                        }
+                    }
+                }
+            }
+            why_secs = wt0.elapsed().as_secs_f64();
+        }
         let text = serde_json::to_string(&lines)
             .map_err(|e| BoardErr::Failed(format!("{board}: serializing line summaries: {e}")))?;
         std::fs::write(dir.join(format!("{board}.json")), text)
@@ -3589,11 +3661,43 @@ fn solve_board(
         seconds,
         lines_seconds: lines_secs,
         n_lines,
+        why_seconds: why_secs,
         players,
         root: root_strat,
         vs_check,
         villain_lock: lock_summary,
     })
+}
+
+/// Why the actor at `path` bets, by kind of hand (Browse's WHY, pooled for a
+/// report). Done in short steps so a STOP is heard between them.
+fn board_why(
+    solver: &Solver,
+    path: &[solver::query::PathStep],
+    stop: &AtomicBool,
+) -> Result<solver::reasons::WhySummary, BoardErr> {
+    let plan = solver
+        .reasons_plan(path, None, None)
+        .map_err(BoardErr::Failed)?;
+    let groups = solver.story_groups(1 - plan.player);
+    let mut acc = solver
+        .reasons_acc(&plan, &groups)
+        .map_err(BoardErr::Failed)?;
+    let step = 4 * rayon::current_num_threads().max(1);
+    let mut at = 0;
+    while at < plan.len() {
+        if stop.load(Ordering::Relaxed) {
+            return Err(BoardErr::Stopped);
+        }
+        let end = (at + step).min(plan.len());
+        solver.reasons_step(&plan, at..end, &groups, &mut acc);
+        at = end;
+    }
+    let view = solver.reasons_finish(&plan, &acc);
+    Ok(solver::reasons::why_summary(
+        &view,
+        &solver.story_groups(plan.player),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -3848,6 +3952,7 @@ fn write_report(
         "target_pct": req.target,
         "complete": complete,
         "lines": true,
+        "why": req.why,
         "sweep_parent": req.sweep_parent,
         "flops": rows,
     });
@@ -3885,7 +3990,9 @@ fn mark_report_failed(path: &std::path::Path, error: &str) {
 }
 
 async fn report_status(State(state): State<Arc<AppState>>) -> Json<ReportStatus> {
-    Json(state.report.lock().unwrap().clone())
+    let mut status = state.report.lock().unwrap().clone();
+    status.queue = state.report_queue.entries();
+    Json(status)
 }
 
 async fn report_stop_run(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
@@ -4087,7 +4194,13 @@ fn report_summary(v: &serde_json::Value, size: Option<f64>) -> ReportSummary {
     }
 }
 
-async fn report_list() -> Json<serde_json::Value> {
+async fn report_list(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    Json(serde_json::json!(report_library(&state)))
+}
+
+/// The library's entries, newest first. Also notes each report's pace for the
+/// time estimates (`report_queue`).
+fn report_library(state: &AppState) -> Vec<serde_json::Value> {
     // One file is parsed at a time and only its library entry is kept: report
     // files can be a few MB per flop (size sweeps with keep_variants), so a
     // whole library parsed at once would be gigabytes.
@@ -4098,6 +4211,7 @@ async fn report_list() -> Json<serde_json::Value> {
     // entries whose size was not known when they were read (the sweep may come
     // later in the directory listing): patched once every file has been seen
     let mut pending_sizes: Vec<(usize, String)> = Vec::new();
+    let mut pace: Vec<report_queue::Pace> = Vec::new();
     if let Ok(rd) = std::fs::read_dir("saves/reports") {
         for e in rd.flatten() {
             let p = e.path();
@@ -4136,6 +4250,9 @@ async fn report_list() -> Json<serde_json::Value> {
                     pending_sizes.push((out.len(), n.to_string()));
                 }
             }
+            if let Some(p) = report_queue::Pace::of(&v) {
+                pace.push(p);
+            }
             out.push(serde_json::json!({
                 "name": name,
                 "created": v.get("created"),
@@ -4160,7 +4277,8 @@ async fn report_list() -> Json<serde_json::Value> {
         }
     }
     out.sort_by_key(|v| -(v.get("created").and_then(|c| c.as_i64()).unwrap_or(0)));
-    Json(serde_json::json!(out))
+    state.report_queue.set_pace(pace);
+    out
 }
 
 #[derive(Deserialize)]
@@ -5452,6 +5570,7 @@ async fn main() {
         report: Mutex::new(ReportStatus::default()),
         report_stop: Arc::new(AtomicBool::new(false)),
         report_cache: Mutex::new(Vec::new()),
+        report_queue: Default::default(),
         why: Default::default(),
     });
 
@@ -5489,6 +5608,9 @@ async fn main() {
         .route("/api/reports/run", post(report_run))
         .route("/api/reports/status", get(report_status))
         .route("/api/reports/stop", post(report_stop_run))
+        .route("/api/reports/queue", post(report_queue::add))
+        .route("/api/reports/queue/remove", post(report_queue::remove))
+        .route("/api/reports/estimate", post(report_queue::estimate))
         .route("/api/reports", get(report_list))
         .route("/api/reports/get", post(report_get))
         .route("/api/reports/lines", post(report_lines))

@@ -1697,7 +1697,7 @@ const reports = initReports({
   },
   toast,
   onError: reportError,
-  currentSpot: () => (setupPlayers === 3 ? null : currentSpotRequest()),
+  currentSpot: opts => (setupPlayers === 3 ? null : currentSpotRequest(opts)),
   villains: () => {
     const pf = browser.preflop;
     if (!pf || !pf.villains) return null;

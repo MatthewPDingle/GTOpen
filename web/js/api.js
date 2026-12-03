@@ -174,6 +174,10 @@ export const api = {
   profileLocksClear: () => req('DELETE', '/api/profile_locks'),
   trust: trust => req('POST', '/api/trust', { trust }),
   reportsRun: body => req('POST', '/api/reports/run', body),
+  // run now, or wait in line while another report runs (server level 14)
+  reportsQueue: body => req('POST', '/api/reports/queue', body),
+  reportsQueueRemove: id => req('POST', '/api/reports/queue/remove', { id }),
+  reportsEstimate: body => req('POST', '/api/reports/estimate', body),
   reportsStatus: () => req('GET', '/api/reports/status'),
   reportsStop: () => req('POST', '/api/reports/stop'),
   reportsList: () => req('GET', '/api/reports'),

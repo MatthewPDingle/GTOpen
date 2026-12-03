@@ -811,6 +811,13 @@ textarea {
   background: var(--bg2); border: 1px solid var(--line2); border-radius: 4px; color: var(--ink); }
 #rep-library { overflow-y: auto; min-height: 0; padding-right: 3px; }
 #rep-progress { overflow-wrap: anywhere; }
+.rep-spot { font: 11px var(--font-data); color: var(--ink); margin: 2px 0 8px; overflow-wrap: anywhere; }
+.rep-estimate { font-size: 11px; color: var(--ink-dim); margin: 2px 0 8px; cursor: help; }
+.rep-queue { font-size: 11px; margin-top: 8px; }
+.rep-queue-title { color: var(--ink-dim); font: 600 10px var(--font-disp); letter-spacing: .08em; text-transform: uppercase; margin-bottom: 2px; }
+.rep-queue-row { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.rep-queue-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rep-queue-row .report-delete { position: static; opacity: 1; }
 .rep-empty { padding: 18px 8px; font-size: 12px; }
 .rep-empty-state { padding: 28px; color: var(--ink-dim); }
 .rep-empty-state h1 {
@@ -860,6 +867,25 @@ textarea {
   background: var(--bg2); font-size: 12px; font-weight: 600; }
 #rep-detail { background: var(--panel2); padding: 12px; border: 1px solid var(--line2); border-radius: 4px; line-height: 1.8; }
 #rep-legend { padding: 8px 0; line-height: 1.6; }
+#rep-legend .info-dot { margin-left: 4px; }
+.rep-detail-head { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; }
+.rep-detail-head .rep-frequencies { margin-top: 0; font-size: 11px; }
+.rep-detail-head .btn { margin-left: auto; }
+.rep-detail-players { display: flex; gap: 4px 22px; flex-wrap: wrap; font-size: 11px; color: var(--ink-dim); margin-top: 4px; }
+.rep-detail-player b { color: var(--ink); font-weight: 600; margin-right: 4px; }
+/* In short: the report's main points at the point being read */
+.rep-short { margin: 8px 0 10px; padding: 8px 12px; background: var(--panel2); border: 1px solid var(--line2); border-radius: 4px; }
+.rep-short > summary { cursor: pointer; display: flex; align-items: baseline; gap: 10px; font-size: 11px; list-style-position: inside; }
+.rep-short > summary::marker { color: var(--ink-faint); }
+.rep-short-title { font: 600 10px var(--font-disp); letter-spacing: .12em; color: var(--accent); text-transform: uppercase; }
+.rep-short ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.rep-short li { position: relative; padding: 5px 0 5px 16px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.5; color: var(--ink); }
+.rep-short li::before { content: ""; position: absolute; left: 2px; top: 13px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.rep-short li b { color: #fff; font-weight: 600; }
+.rep-short-link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-decoration-color: rgba(47, 194, 110, .4); text-underline-offset: 3px; }
+.rep-short-link:hover { text-decoration-color: var(--accent); }
+.rep-short-board { display: inline-flex; vertical-align: middle; background: none; border: 0; padding: 0; margin: 0 1px; cursor: pointer; }
+.rep-short-board:hover .rep-card { border-color: var(--accent); }
 .report-item {
   display: block; width: 100%; text-align: left; cursor: pointer;
   background: var(--bg2); border: 1px solid var(--line); border-radius: 4px;
@@ -889,6 +915,16 @@ textarea {
 #rep-ribbon .hist-seg:hover { border-color: var(--line); }
 #rep-ribbon .hist-seg.current:hover { border-color: var(--accent); }
 .rep-section { margin-top: 14px; }
+.rep-turn-note { font-size: 10px; margin-left: 4px; }
+#rep-viewer .combo-row.rep-turn-all { background: var(--panel2); }
+.rep-why-key { margin: 2px 0 10px; }
+.rep-why-key i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+#rep-viewer .combo-row .cbar.rep-why-bar { flex: 0 0 190px; }
+#rep-viewer .combo-row.head .cbar.rep-why-bar { background: none; height: auto; }
+#rep-viewer .combo-row.head .cbar { background: none; height: auto; }
+.rep-why-words { flex: 1; min-width: 0; font-size: 12px; color: var(--ink); }
+.combo-row.head .rep-why-words { font-size: 10px; color: var(--ink-faint); }
+.rep-section h3.rep-why-sub { margin-top: 16px; }
 .rep-section h3 { font-size: 10px; letter-spacing: .12em; color: var(--accent); margin: 0 0 6px; font-weight: 600; }
 .rep-cats-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
 .rep-cats-head .seg button { padding: 3px 8px; font-size: 10px; letter-spacing: .06em; }
