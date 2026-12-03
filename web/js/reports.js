@@ -1801,7 +1801,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
         `<span class="cnum" style="min-width:56px">${whole ? '' : `${(100 * r.share).toFixed(0)}%`}</span>` +
         `<span class="cbar">${bar(r.freqs)}</span><span class="cnum">${(100 * num(r)).toFixed(0)}%</span>` +
         `<span class="cnum">${(100 * r.eq[pool.actor]).toFixed(0)}%</span>` +
-        `<span class="cnum" style="${tone}">${whole ? r.ev[pool.actor].toFixed(2) : `${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)}`}</span></div>`;
+        `<span class="cnum" style="${tone}">${whole ? r.ev[pool.actor].toFixed(2) : Math.abs(d) < 0.005 ? '0.00' : `${d > 0 ? '+' : '−'}${Math.abs(d).toFixed(2)}`}</span></div>`;
     };
     turnsEl.innerHTML = `<h3>TURN CARDS <button type="button" class="info-dot" aria-label="About turn cards" data-tip-click data-tip="${esc(who)}'s play at this decision, by what the turn card did to the flop, over the flops shown. A card can be in two lines (an overcard that also brings a flush), so the lines do not add up to 100%. EV is shown against the average turn card.">?</button>` +
       `<span class="rep-section-note">${esc(nodeCaption())} · ${pool.flops} flops</span></h3>` +
