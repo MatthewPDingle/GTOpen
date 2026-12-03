@@ -389,6 +389,19 @@ tell apart for colour-blind readers. The reason word in a cell sits bottom
 left (`.matrix.why`), which `cell_text.js` reads from the style sheet
 (`remeasureGridText`).
 
+REPORTS "In short" (`web/js/report_short.js`, `node tools/test_report_short.mjs`):
+the block on top of an open report that says its main points in words at the
+ribbon's decision. It is page only and reads what the report already stores
+per flop (action frequencies, the actor's EV, the `made` hand classes), each
+flop weighted like the page's other aggregates, so it works on old reports
+and solves nothing. `inShort(rows, {names})` returns lines made of pieces
+(`t` text, `b` stressed, `tex` a kind of flop that is also a flop filter key,
+`board` a flop), and the page turns `tex` and `board` into links. A kind of
+flop needs three flops (and 5% of the report's) to be named, and a line shows
+only when its two extremes differ enough; keep the wording plain. Ordinary
+reports name the players with `posName` (the report's `spot.positions`, else
+OOP / IP): never write OOP or IP into a Reports label.
+
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with
 `"sweep": {"player": 0|1, "sizes": [25,33,50,75,125], "target": 0.15,

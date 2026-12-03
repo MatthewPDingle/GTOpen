@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.18.0 - 2026-12-03
+
+- Postflop Reports: a new **In short** block on top of every report says its main points in words: how often the player bets and with which size, on which kinds of flop the big bet and the check are used most, which hands they come from, where the player does best, and the flops that play unlike the rest. It follows the action ribbon, so it also reads the reply to a bet, or the turn. Click a kind of flop to see those flops, or a flop to pick it. It works on the reports you already have.
+- Reports name the two players by seat (BB, BTN) when the spot knows the seats, instead of OOP and IP.
+- The chart names the flop groups under its bars (A-high, K-high and so on) when it is sorted by board rank. The flop you pick shows its cards in suit colors, with both players' numbers side by side.
+- A report opened while its first flop is still solving no longer shows an error, and an open report fills in while it runs. The report you had open comes back after a page refresh.
+- Page only: no restart needed.
+
 ## 1.17.1 - 2026-12-03
 
 - Browse Postflop, WHY tab: every line is now a filter, as in the FILTERS tab. Point at a kind of hand (Sets, Top pair, Gutshots) and the grid shows those hands only; click to keep it on, click again to take it off. It works in every view (STRAT, EV, EQ, WHY) and with the filters of the FILTERS tab, and the lock box can lock just those hands.
