@@ -267,6 +267,9 @@ fn format_limits(d: &dataset::DatasetModel, cfg: &PreflopConfig) -> Vec<String> 
     if cfg.has_ante() != d.ante {
         out.push("Ante format differs from the source; transfer is unvalidated.".into());
     }
+    if cfg.splash != 0.0 {
+        out.push("Splash pot: source hands have none; transfer is unvalidated.".into());
+    }
     if cfg.utg_straddle {
         out.push("Live UTG straddle: histories are unstraddled; hand policies and sizes are transferred estimates.".into());
     } else if cfg.has_straddle() {

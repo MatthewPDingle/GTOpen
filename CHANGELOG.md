@@ -2,6 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.16.0 - 2026-12-03
+
+- Preflop Lab: **splash pots**. A new **Splash (bb)** box under the rake sets money the card room adds to the pot before the cards are dealt. Nobody pays it and whoever wins the hand takes it, also when everyone folds before the flop.
+- Everything else about the hand is as usual: the same blinds, stacks and raise sizes. Ranges widen because there is more to win. You may want bigger open sizes for a big splash; the sizes stay the ones you set.
+- The splash is raked like the rest of the pot. A flop you send on to the postflop solver starts with the splash in its pot.
+- No splash pot together with tournament payouts: the box is greyed while they are on.
+- Games without a splash are built and solved exactly as before, at the same speed. Your saved games and scenarios still load.
+- Worth knowing: the learned flop values were trained on pots as big as betting makes them. A small splash stays inside that; with a large one (well over 10 bb) read the results as rough.
+- A game with a splash saves in a new format that an older GTOpen refuses to open.
+- Needs a restart of GTOpen after you update (it rebuilds itself). Until then the header shows "restart GTOpen".
+
 ## 1.15.1 - 2026-12-01
 
 - Postflop Reports, best size report: the boards in the **FLOPS** list now show each card in its suit's color (spades white, hearts red, diamonds blue, clubs green), the same colors as the SPOT line at the top. Before, every card was white.

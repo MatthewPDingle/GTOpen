@@ -12,6 +12,7 @@ fn config(n: usize) -> PreflopConfig {
     posts[n - 1] = 1.0;
     PreflopConfig {
         bb_ante: 0.0,
+        splash: 0.0,
         leaf_net: None,
         card_removal: false,
         limper_extra: 0.0,

@@ -266,9 +266,32 @@ fn gpu_matches_cpu_big_blind_ante() {
     gs.prune = false;
     run_equivalence(cpu, gs);
 }
+/// A splash pot: money in the pot that no seat put in. The pot reaches the
+/// kernels from the host with the splash in it and the stakes without, so
+/// the GPU must price it as the CPU does, heads-up and with a third seat.
+#[test]
+fn gpu_matches_cpu_splash_pot() {
+    let mut cfg = hu25();
+    cfg.splash = 5.0;
+    cfg.no_flop_no_drop = false;
+    assert_gpu_matches_cpu(cfg.clone());
+    cfg.positions = (0..3).map(|i| format!("P{i}")).collect();
+    cfg.posts = vec![0., 0.5, 1.];
+    cfg.stack = 12.;
+    cfg.open_raises = vec![2.5];
+    cfg.max_raises = 1;
+    cfg.add_allin = false;
+    cfg.realization = "raw".into();
+    let mut cpu = PreflopSolver::new(cfg.clone(), table()).unwrap();
+    let mut gs = PreflopSolver::new(cfg, table()).unwrap();
+    cpu.prune = false;
+    gs.prune = false;
+    run_equivalence(cpu, gs);
+}
 fn hu25() -> PreflopConfig {
     PreflopConfig {
         bb_ante: 0.0,
+        splash: 0.0,
         leaf_net: None,
         card_removal: false,
         limper_extra: 0.0,
@@ -550,6 +573,7 @@ fn gpu_push_fold_anchors() {
     let eq = table();
     let cfg = PreflopConfig {
         bb_ante: 0.0,
+        splash: 0.0,
         leaf_net: None,
         card_removal: false,
         limper_extra: 0.0,

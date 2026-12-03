@@ -124,6 +124,13 @@ pub struct PreflopConfig {
     /// every older save) leaves the game exactly as it was.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub bb_ante: f64,
+    /// Splash pot: money the house puts in the pot before the cards are
+    /// dealt. No seat pays it, so it is in every node's `pot` and in no
+    /// seat's `invested`; whoever wins the hand wins it, a preflop fold-out
+    /// included, and it is raked like the rest of the pot. Zero (the
+    /// default, and every older save) leaves the game exactly as it was.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub splash: f64,
     /// Allow open-limps / limps behind (calls with no raise pending).
     #[serde(default)]
     pub limp: bool,
@@ -1372,7 +1379,7 @@ impl PreflopSolver {
 
     fn build(&mut self, st: BuildState, lim_nodes: u64, lim_mb: f64) -> Result<u32, String> {
         let live = ((1u32 << self.n) - 1) & !st.folded;
-        let pot: f64 = st.invested.iter().sum();
+        let pot = pot_of(&self.cfg, &st.invested);
 
         // fold-win terminal
         if self.live_count(live) == 1 {
@@ -1404,7 +1411,7 @@ impl PreflopSolver {
             let idx = self.nodes.len() as u32;
             let (invested, pot, side_pots) = match settle_pots(&self.cfg, &st.invested, live) {
                 Some((invested, side_pots)) => {
-                    let pot = invested.iter().sum();
+                    let pot = pot_of(&self.cfg, &invested);
                     (invested, pot, side_pots)
                 }
                 None => (st.invested.clone(), pot, Vec::new()),
@@ -4166,6 +4173,16 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
             cfg.bb_ante
         ));
     }
+    if !cfg.splash.is_finite() || cfg.splash < 0.0 {
+        return Err(format!(
+            "splash must be finite and >= 0, got {}",
+            cfg.splash
+        ));
+    }
+    if cfg.splash != 0.0 && cfg.icm.is_some() {
+        // chips from outside the table would change every prize equity
+        return Err("a splash pot cannot be combined with tournament payouts (ICM)".into());
+    }
     let biggest_post = cfg.posts.iter().cloned().fold(0.0, f64::max);
     if let Some(stacks) = &cfg.stacks {
         if stacks.len() != n {
@@ -4497,14 +4514,26 @@ fn next_state_of(
     ns
 }
 
+/// The pot: what every seat has put in, plus the splash when there is one
+/// (the test keeps a game without one on the sum it always had, bit for bit).
+#[inline]
+fn pot_of(cfg: &PreflopConfig, invested: &[f64]) -> f64 {
+    let bets: f64 = invested.iter().sum();
+    if cfg.splash != 0.0 {
+        bets + cfg.splash
+    } else {
+        bets
+    }
+}
+
 /// Settle a POT_SHARE terminal's money: return the top contributor's
 /// uncalled chips, then split the pot into a main pot and side pots by
 /// all-in level. Returns None when nothing changes and there is one pot
 /// (always so with equal stacks), so those terminals stay bit-identical.
 ///
-/// Antes and folded seats' chips are dead money: antes go to the main pot,
-/// folded chips to every pot their contribution reaches. Each pot is
-/// (amount, mask of live seats eligible to win it).
+/// Antes, a splash and folded seats' chips are dead money: antes and the
+/// splash go to the main pot, folded chips to every pot their contribution
+/// reaches. Each pot is (amount, mask of live seats eligible to win it).
 fn settle_pots(
     cfg: &PreflopConfig,
     invested: &[f64],
@@ -4548,6 +4577,9 @@ fn settle_pots(
             .sum();
         if k == 0 {
             amount += cfg.ante * n as f64 + cfg.bb_ante;
+            if cfg.splash != 0.0 {
+                amount += cfg.splash;
+            }
         }
         let mask = (0..n)
             .filter(|&i| is_live(i) && inv[i] - cfg.ante_of(i) >= level - 1e-9)
@@ -4759,7 +4791,7 @@ impl CountWalk<'_> {
             let invested = settled
                 .as_ref()
                 .map_or(&st.invested, |(invested, _)| invested);
-            let pot: f64 = invested.iter().sum();
+            let pot = pot_of(cfg, invested);
             let left = (0..n)
                 .filter(|&q| live & (1 << q) != 0)
                 .map(|q| cfg.left(q, invested[q]))
@@ -5338,5 +5370,7 @@ mod checkpoint_tests;
 mod equity_invariant_tests;
 #[cfg(test)]
 mod removal_tests;
+#[cfg(test)]
+mod splash_tests;
 #[cfg(test)]
 mod stacks_tests;
