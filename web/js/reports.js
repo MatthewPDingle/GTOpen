@@ -20,6 +20,7 @@ import { MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER, EQA_LABELS } from './
 import { RANKS, cardsOf, texOf, TEX } from './textures.js';
 import { positionLabel } from './positions.js';
 import { inShort } from './report_short.js';
+import { spotLine, estimateLine, queueLine, timeLeft, canQueue } from './report_form.js';
 import { initBestSizeView } from './best_size.js';
 
 const EQA_ORDER = Object.keys(EQA_LABELS);
@@ -611,7 +612,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   const trustRow = document.getElementById('rep-villain-trust-row');
   const trustInput = document.getElementById('rep-villain-trust');
   const trustTip = trustRow ? trustRow.dataset.tip : '';
-  const NO_VILLAIN = 'No modeled villain in this session — build the spot from a PREFLOP LAB export first.';
+  const NO_VILLAIN = 'No player model in this session. Send a spot from the PREFLOP LAB with a modeled seat first.';
   function updateVillainGate() {
     const has = !!villains();
     els.vsVillain.disabled = !has;
@@ -679,21 +680,19 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   // sides of the comparison. Replicated here; the server stays authoritative.
   const sanitizeReportName = s => String(s).replace(/[^\p{L}\p{N} _-]/gu, '').trim();
 
-  els.run.addEventListener('click', async () => {
-    const spot = currentSpot();
-    if (!spot) return toast('configure a spot in SETUP first (ranges + sizes)', true);
-    const name = sanitizeReportName(els.name.value.trim() ||
-      `report ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`);
-    if (!name) return toast('give the report a name (letters, digits, - _ space)', true);
-    if (libraryNames.some(n => sanitizeReportName(n) === name) &&
-        !confirm(`"${name}" already exists — overwrite it?`)) return;
+  /** The run request the form describes now. `quiet` (the spot line and the
+   *  time estimate) never complains: it returns null where a click would. */
+  function formBody({ quiet = false } = {}) {
+    const say = msg => { if (!quiet) toast(msg, true); return null; };
+    const spot = currentSpot({ quiet });
+    if (!spot) return say('set up a two-player spot in SETUP first (ranges, sizes and any flop)');
     if (els.stdSizes && els.stdSizes.checked) {
       spot.oop = STANDARD_SIZES.oop.map(s => ({ ...s }));
       spot.ip = STANDARD_SIZES.ip.map(s => ({ ...s }));
       spot.max_raises = STANDARD_SIZES.max_raises;
     }
     const body = {
-      name, spot,
+      name: '', spot,
       flops: +els.flops.value,
       max_iterations: 600,
       target: 0.35,
@@ -701,7 +700,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     if (sweepToggle?.checked) {
       const sizes = [...new Set((document.getElementById('rep-sweep-sizes').value.match(/[\d.]+/g) || [])
         .map(Number).filter(x => x > 0).map(x => +x.toFixed(3)))].sort((a, b) => a - b);
-      if (!sizes.length) return toast('best size sweep: give at least one size, % pot', true);
+      if (!sizes.length) return say('find the best bet size: give at least one size, % pot');
       body.sweep = {
         player: +document.getElementById('rep-sweep-player').value,
         sizes,
@@ -713,26 +712,93 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       const v = villains();
       if (!v) {
         updateVillainGate();
-        return toast('vs modeled villain: no villain context in this session — rebuild the spot from a PREFLOP LAB export or untick the box', true);
+        return say('against a player model: this session has none. Send the spot from the PREFLOP LAB again or untick the box');
       }
       body.villain = v;
       const trust = Number(document.getElementById('rep-villain-trust')?.value ?? 100);
       if (!Number.isFinite(trust) || trust < 0 || trust > 100) {
-        return toast('trust the read: give a percent from 0 to 100', true);
+        return say('trust the read: give a percent from 0 to 100');
       }
       if (trust < 100) {
         // the name labels the report's villain in the library and Compare
         body.villain = { ...v, name: `${v.name} · trust ${trust}%`, trust: trust / 100 };
       }
     }
+    return body;
+  }
+
+  // The form says which spot it will run and how long that will likely take.
+  const spotEl = document.getElementById('rep-spot');
+  const estimateEl = document.getElementById('rep-estimate');
+  const sweepPlayer = document.getElementById('rep-sweep-player');
+  let estimateTimer = null, estimateSeq = 0;
+  function showForm() {
+    updateVillainGate();
+    const spot = currentSpot({ quiet: true });
+    if (spotEl) {
+      spotEl.textContent = spot ? `Spot: ${spotLine(spot)}` : 'Set up a two-player spot in SETUP first.';
+      spotEl.classList.toggle('dim', !spot);
+    }
+    if (sweepPlayer) {
+      const [first, last] = [0, 1].map(p => positionLabel(spot?.positions, p));
+      sweepPlayer.querySelector('option[value="1"]').textContent = `${last}'s flop bet after a check`;
+      sweepPlayer.querySelector('option[value="0"]').textContent = `${first}'s first flop bet`;
+    }
+    clearTimeout(estimateTimer);
+    estimateTimer = setTimeout(refreshEstimate, 250);
+  }
+  async function refreshEstimate() {
+    if (!estimateEl) return;
+    const seq = ++estimateSeq;
+    const body = formBody({ quiet: true });
+    let line = null;
+    if (body) {
+      // an older server has no estimate: the line just stays away
+      try { line = estimateLine(await api.reportsEstimate(body)); } catch { line = null; }
+    }
+    if (seq !== estimateSeq) return;   // the form changed while the server answered
+    estimateEl.classList.toggle('hidden', !line);
+    estimateEl.textContent = line ? line.text : '';
+    if (line) estimateEl.dataset.tip = line.tip;
+  }
+  {
+    const form = els.run.closest('details');
+    form?.addEventListener('toggle', () => { if (form.open) showForm(); });
+    form?.addEventListener('change', showForm);
+    form?.addEventListener('pointerenter', showForm);
+    document.querySelector('.tab[data-tab="reports"]')?.addEventListener('click', showForm);
+  }
+
+  els.run.addEventListener('click', async () => {
+    const body = formBody();
+    if (!body) return;
+    const name = sanitizeReportName(els.name.value.trim() ||
+      `report ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`);
+    if (!name) return toast('give the report a name (letters, digits, - _ space)', true);
+    if (libraryNames.some(n => sanitizeReportName(n) === name) &&
+        !confirm(`"${name}" already exists — overwrite it?`)) return;
+    body.name = name;
     try {
-      await api.reportsRun(body);
-      els.progress.textContent = 'starting…';
-      toast(`${body.sweep ? 'best size sweep' : 'report'} "${name}" running — ${body.flops} flops` +
-        `${body.sweep ? ` × ${body.sweep.sizes.length + body.sweep.refine} solves` : ''}${body.villain ? ' vs ' + body.villain.name : ''}`);
+      let reply;
+      try {
+        reply = await api.reportsQueue(body);
+      } catch (e) {
+        // a server from before the queue: run it the old way (it refuses while one runs)
+        if (e?.status !== 404 && e?.status !== 405) throw e;
+        reply = await api.reportsRun(body);
+      }
+      const what = `${body.sweep ? 'best size run' : 'report'} "${name}"`;
+      if (reply?.queued) {
+        toast(`${what} added to the queue, place ${reply.position}`);
+      } else {
+        els.progress.textContent = 'starting…';
+        toast(`${what} running — ${body.flops} flops` +
+          `${body.sweep ? ` × ${body.sweep.sizes.length + body.sweep.refine} solves` : ''}${body.villain ? ' vs ' + body.villain.name : ''}`);
+      }
+      els.name.value = '';   // the next report needs a name of its own
       pollStatus(true);
     } catch (e) {
-      els.progress.textContent = '';
+      if (!S.running) els.progress.textContent = '';
       fail(e, () => els.run.click());
       refreshLibrary();
     }
@@ -743,6 +809,44 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   // reported even if the run died before the first tick painted progress —
   // only the init-time call (page load, nothing started) stays quiet.
   let runStep = -1;
+  /** A report ended: say so, and show it when nothing else is open. */
+  function reportEnded(name) {
+    refreshLibrary();
+    const open = S.report?.name || bestSize.name;
+    if (open === name) loadReport(name);      // opened while it was writing
+    else if (!open) { toast(`report "${name}" done`); loadReport(name); }
+    else toastAction(`“${runLabel(name)}” done`, 'OPEN', () => loadReport(name));
+  }
+  // The reports waiting for the running one, each with a way out of the line.
+  const queueEl = document.getElementById('rep-queue');
+  let queueKey = '';
+  function renderQueue(queue) {
+    if (!queueEl) return;
+    const list = Array.isArray(queue) ? queue : [];
+    const key = JSON.stringify(list.map(q => [q.id, q.name]));
+    if (key === queueKey) return;
+    queueKey = key;
+    queueEl.classList.toggle('hidden', !list.length);
+    queueEl.innerHTML = list.length ? '<div class="rep-queue-title">Waiting</div>' : '';
+    list.forEach((entry, i) => {
+      const row = document.createElement('div');
+      row.className = 'rep-queue-row';
+      const text = document.createElement('span');
+      text.textContent = queueLine(entry, i);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'report-delete';
+      remove.textContent = '×';
+      remove.dataset.tip = 'Take this report out of the queue';
+      remove.setAttribute('aria-label', `Take ${entry.name} out of the queue`);
+      remove.addEventListener('click', async () => {
+        try { await api.reportsQueueRemove(entry.id); } catch (e) { fail(e); }
+        pollStatus(true);
+      });
+      row.append(text, remove);
+      queueEl.append(row);
+    });
+  }
   function pollStatus(fromRun = false) {
     if (S.polling) clearInterval(S.polling);
     let active = fromRun;
@@ -750,14 +854,19 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       let st;
       try { st = await api.reportsStatus(); } catch { return; }
       els.stop.classList.toggle('hidden', !st.running);
-      els.run.classList.toggle('hidden', st.running);
+      // with a queue the button stays: a click adds the report behind the running one
+      els.run.classList.toggle('hidden', st.running && !canQueue(st));
+      els.run.textContent = st.running ? 'ADD TO QUEUE' : 'RUN REPORT';
+      renderQueue(st.queue);
       if (st.running) {
         const started = S.running?.name !== st.name;
+        // the queue went straight on to its next report: the one before has ended
+        if (started && S.running) reportEnded(S.running.name);
         active = true;
         S.running = st;
-        const eta = st.done > 0 ? ` · ~${((st.seconds / st.done) * (st.total - st.done) / 60).toFixed(0)} min left` : '';
+        const left = timeLeft(st);
         els.progress.textContent =
-          `${runLabel(st.name)}: ${st.done}/${st.total} · ${st.board}${st.step ? ` · ${st.step}` : ''} · ${(st.seconds / 60).toFixed(1)} min${eta}`;
+          `${runLabel(st.name)}: ${st.done}/${st.total} · ${st.board}${st.step ? ` · ${st.step}` : ''} · ${(st.seconds / 60).toFixed(1)} min${left ? ` · ${left}` : ''}`;
         els.progress.title = st.name;
         if (started) refreshLibrary();   // the run's file has to list as running
         else paintRunning();
@@ -770,15 +879,11 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
         if (active || els.progress.textContent) {
           els.progress.textContent = st.error ? `failed: ${st.error}` : '';
           if (st.error) { fail(st.error); refreshLibrary(); }
-          else if (st.name) {
-            refreshLibrary();
-            const open = S.report?.name || bestSize.name;
-            if (open === st.name) loadReport(st.name);      // opened while it was writing
-            else if (!open) { toast(`report "${st.name}" done`); loadReport(st.name); }
-            else toastAction(`“${runLabel(st.name)}” done`, 'OPEN', () => loadReport(st.name));
-          }
+          else if (st.name) reportEnded(st.name);
         }
         paintRunning();
+        // a waiting report may still start (the slot went to Browse's best size box)
+        if (st.queue?.length) { active = false; return; }
         clearInterval(S.polling);
         S.polling = null;
       }
@@ -1690,5 +1795,6 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     if (last && !S.report && !bestSize.name && !S.loadingName && libraryNames.includes(last)) loadReport(last);
   });
   pollStatus();
-  return { refreshLibrary, openReport: loadReport };
+  showForm();
+  return { refreshLibrary, openReport: loadReport, showForm };
 }

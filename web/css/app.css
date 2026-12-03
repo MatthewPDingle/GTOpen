@@ -811,6 +811,13 @@ textarea {
   background: var(--bg2); border: 1px solid var(--line2); border-radius: 4px; color: var(--ink); }
 #rep-library { overflow-y: auto; min-height: 0; padding-right: 3px; }
 #rep-progress { overflow-wrap: anywhere; }
+.rep-spot { font: 11px var(--font-data); color: var(--ink); margin: 2px 0 8px; overflow-wrap: anywhere; }
+.rep-estimate { font-size: 11px; color: var(--ink-dim); margin: 2px 0 8px; cursor: help; }
+.rep-queue { font-size: 11px; margin-top: 8px; }
+.rep-queue-title { color: var(--ink-dim); font: 600 10px var(--font-disp); letter-spacing: .08em; text-transform: uppercase; margin-bottom: 2px; }
+.rep-queue-row { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.rep-queue-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rep-queue-row .report-delete { position: static; opacity: 1; }
 .rep-empty { padding: 18px 8px; font-size: 12px; }
 .rep-empty-state { padding: 28px; color: var(--ink-dim); }
 .rep-empty-state h1 {

@@ -297,6 +297,7 @@ pub(crate) fn start(
             Ok((done, err)) => {
                 r.done = done;
                 r.error = err;
+                drop(r); // the next report in the queue takes this lock
             }
             Err(p) => {
                 let msg = format!("report crashed: {}", panic_msg(p.as_ref()));
@@ -306,6 +307,7 @@ pub(crate) fn start(
                 mark_report_failed(&path, &msg);
             }
         }
+        crate::report_queue::start_next(&app);
     });
     Ok(Json(
         serde_json::json!({"ok": true, "kind": "sweep", "solves_per_board": solves_per_board}),

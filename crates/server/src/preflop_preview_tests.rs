@@ -359,6 +359,7 @@ async fn rejected_model_does_not_even_access_session_or_stop_path() {
         report: Mutex::new(ReportStatus::default()),
         report_stop: Arc::new(AtomicBool::new(false)),
         report_cache: Mutex::new(Vec::new()),
+        report_queue: Default::default(),
         why: Default::default(),
     });
     // Any attempt to stop/join/build through the session path would panic.
