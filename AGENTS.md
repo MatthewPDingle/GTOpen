@@ -426,7 +426,7 @@ the replies to it, a line summary also holds `turns`, the node's numbers once
 per kind of turn card (over, pair_top, pair_low, flush, straight, blank; a
 card can be several). The page pools them over flops in the Turn cards view
 and adds a line to In short. The JS test reads the Rust test's cases, so the
-two rules cannot drift apart. Reports from before 1.19 have no `turns`.
+two rules cannot drift apart. Reports from before 1.18 have no `turns`.
 
 WHY in reports (`why_summary` / `STORY` in `crates/solver/src/reasons.rs`,
 `board_why` in the server, `web/js/report_why.js`,

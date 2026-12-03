@@ -1783,8 +1783,9 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     if (!pool) {
       const onTurn = rows.some(r => r.street === 1 && r.strat);
       turnsEl.innerHTML = `<h3>TURN CARDS</h3><p class="rep-empty dim">${!rows.length ? 'No flops match this filter. Select ALL to reset.'
-        : onTurn ? 'This report has no turn-card numbers here. They are kept for the first turn decision and the replies to it, in reports run from version 1.19 on: run it again to get them.'
-        : 'This view reads a turn decision by what the turn card did to the flop. Walk the action above past the flop (for example bet, call) to see it.'}</p>`;
+        : onTurn ? 'This report has no turn-card numbers here. They are kept for the first turn decision and the replies to it, in reports run from version 1.18 on: run it again to get them.'
+        : rows.some(r => r.kind === 'chance') ? 'Click “any turn” in the action line above to reach the turn decision.'
+        : 'This view reads a turn decision by what the turn card did to the flop. Walk the action line above past the flop (for example a bet, a call, then “any turn”) to see it.'}</p>`;
       return;
     }
     const who = posName(pool.actor);
@@ -1796,7 +1797,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const line = (r, whole) => {
       const d = r.ev[pool.actor] - pool.all.ev[pool.actor];
       const tone = whole ? '' : d > 0.05 ? 'color:#5ca75f' : d < -0.05 ? 'color:#e8484c' : '';
-      return `<div class="combo-row${whole ? ' rep-turn-all' : ''}"><span class="cname" style="min-width:230px">${esc(r.title)}${r.note ? ` <span class="dim rep-turn-note">${esc(r.note)}</span>` : ''}</span>` +
+      return `<div class="combo-row${whole ? ' rep-turn-all' : ''}"><span class="cname" style="flex:0 0 310px">${esc(r.title)}${r.note ? ` <span class="dim rep-turn-note">${esc(r.note)}</span>` : ''}</span>` +
         `<span class="cnum" style="min-width:56px">${whole ? '' : `${(100 * r.share).toFixed(0)}%`}</span>` +
         `<span class="cbar">${bar(r.freqs)}</span><span class="cnum">${(100 * num(r)).toFixed(0)}%</span>` +
         `<span class="cnum">${(100 * r.eq[pool.actor]).toFixed(0)}%</span>` +
@@ -1804,7 +1805,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     };
     turnsEl.innerHTML = `<h3>TURN CARDS <button type="button" class="info-dot" aria-label="About turn cards" data-tip-click data-tip="${esc(who)}'s play at this decision, by what the turn card did to the flop, over the flops shown. A card can be in two lines (an overcard that also brings a flush), so the lines do not add up to 100%. EV is shown against the average turn card.">?</button>` +
       `<span class="rep-section-note">${esc(nodeCaption())} · ${pool.flops} flops</span></h3>` +
-      `<div class="combo-row head"><span class="cname" style="min-width:230px">Turn card</span><span class="cnum" style="min-width:56px">Comes</span>` +
+      `<div class="combo-row head"><span class="cname" style="flex:0 0 310px">Turn card</span><span class="cnum" style="min-width:56px">Comes</span>` +
       `<span class="cbar">${esc(who)}'s play</span><span class="cnum">${facing ? 'Folds' : 'Bets'}</span><span class="cnum">${esc(who)} EQ</span><span class="cnum">${esc(who)} EV</span></div>` +
       line({ ...pool.all, title: 'Any turn card', note: '' }, true) + pool.rows.map(r => line(r, false)).join('');
   }
@@ -1833,9 +1834,9 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
         (r.cost ? ` <span class="dim">Cost: ${esc(r.cost.text)}.</span>` : '');
     const size = s => (/\((\d+(?:\.\d+)?%)\)/.exec(s.label) || [])[1] || (/^all-?in/i.test(s.label) ? 'all-in' : s.label);
     const sizes = pool.sizes.map(s => `${esc(size(s))} on ${s.flops}`).join(', ');
-    const head = (first, second) => `<div class="combo-row head"><span class="cname" style="min-width:190px">${first}</span>` +
+    const head = (first, second) => `<div class="combo-row head"><span class="cname" style="flex:0 0 250px;text-align:left">${first}</span>` +
       `<span class="cnum" style="min-width:64px">${second}</span><span class="cbar rep-why-bar">Reasons</span><span class="rep-why-words">In words</span></div>`;
-    const row = (name, r, link = '') => `<div class="combo-row">${link || `<span class="cname" style="min-width:190px">${name}</span>`}` +
+    const row = (name, r, link = '') => `<div class="combo-row">${link || `<span class="cname" style="flex:0 0 250px;text-align:left">${name}</span>`}` +
       `<span class="cnum" style="min-width:64px">${(100 * r.bet).toFixed(0)}%</span>` +
       `<span class="cbar rep-why-bar">${r.quiet ? '' : bar(r.shares)}</span><span class="rep-why-words">${words(r)}</span></div>`;
     whyEl.innerHTML =
@@ -1844,7 +1845,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       `<div class="legend rep-why-key">${GAINS.map(n => `<span class="why-key"><i style="background:${WHY_COLORS[n]}"></i><b>${PART_LABELS[n]}</b> ${GAIN_NOTES[n]}</span>`).join('')}</div>` +
       head('All flops', 'Main bet') + row('The whole range', pool.all) +
       (pool.flops.length ? `<h3 class="rep-why-sub">BY KIND OF FLOP</h3>` + head('Flops', 'Main bet') +
-        pool.flops.map(f => row('', f, `<button type="button" class="cname rep-texture-link" style="min-width:190px" data-t="${f.key}" data-tip="Show only these flops">${esc(f.name)} <span class="dim">${f.n}</span></button>`)).join('') : '') +
+        pool.flops.map(f => row('', f, `<button type="button" class="cname rep-texture-link" style="flex:0 0 250px;text-align:left" data-t="${f.key}" data-tip="Show only these flops">${esc(f.name[0].toUpperCase() + f.name.slice(1))} flops <span class="dim rep-turn-note">${f.n}</span></button>`)).join('') : '') +
       `<h3 class="rep-why-sub">BY KIND OF HAND</h3>` + head(`${esc(who)} holds`, 'Main bet') +
       pool.hands.map(h => row(`${esc(h.title)} <span class="dim rep-turn-note">${(100 * h.share).toFixed(0)}% of range</span>`, h)).join('');
     whyEl.querySelectorAll('[data-t]').forEach(b => b.addEventListener('click', () => { S.tex = b.dataset.t; render(); }));

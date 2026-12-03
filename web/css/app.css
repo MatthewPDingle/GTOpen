@@ -918,6 +918,7 @@ textarea {
 .rep-turn-note { font-size: 10px; margin-left: 4px; }
 #rep-viewer .combo-row.rep-turn-all { background: var(--panel2); }
 .rep-why-key { margin: 2px 0 10px; }
+.rep-why-key i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
 #rep-viewer .combo-row .cbar.rep-why-bar { flex: 0 0 190px; }
 #rep-viewer .combo-row.head .cbar.rep-why-bar { background: none; height: auto; }
 #rep-viewer .combo-row.head .cbar { background: none; height: auto; }
