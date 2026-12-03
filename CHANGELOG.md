@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.16.2 - 2026-12-03
+
+- Browse Postflop: the equity graph now has a line on its top, bottom, left and right edges, in the same style as the lines at 25, 50 and 75.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.16.1 - 2026-12-03
 
 - The page is slightly more compact: the dark gaps between the parts of each tab (the top strip, the action boxes, the hand grid and the panels beside it) are a little smaller, on all four tabs. Nothing else about the look changed.

@@ -3231,6 +3231,8 @@ export class Browser {
       ctx.fillText(`${v * 100}`, px(v), H - B + 14);
       ctx.textAlign = 'right';
     }
+    // the same line on all four edges of the plot (0 and 100 on both axes)
+    ctx.strokeRect(px(0), py(1), px(1) - px(0), py(0) - py(1));
     ctx.font = '11px IBM Plex Sans';
     ctx.textAlign = 'center';
     ctx.fillText('% of range', L + (W - L - R) / 2, H - 6);
