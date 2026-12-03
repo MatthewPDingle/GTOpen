@@ -70,18 +70,40 @@ fn check_adds_up(s: &Solver, path: &[PathStep]) -> solver::reasons::ReasonsView 
         };
         seen += 1;
         let sum: f32 = parts.iter().sum();
-        assert!((sum - gain).abs() < 2e-3, "{}: parts {sum} vs gain {gain}", h.combo);
+        assert!(
+            (sum - gain).abs() < 2e-3,
+            "{}: parts {sum} vs gain {gain}",
+            h.combo
+        );
         let evs = n.evs.as_ref().unwrap();
         let gap = evs[view.target].unwrap() - evs[view.base].unwrap();
-        assert!((gap - gain).abs() < 5e-3, "{}: EV gap {gap} vs gain {gain}", h.combo);
+        assert!(
+            (gap - gain).abs() < 5e-3,
+            "{}: EV gap {gap} vs gain {gain}",
+            h.combo
+        );
         // every part is made of the groups listed for it
         for (k, who) in h.who.iter().enumerate() {
             let w: f32 = who.iter().map(|x| x.1).sum();
-            assert!((w - parts[k]).abs() < 2e-2, "{} {}: who {w} vs {}", h.combo, PARTS[k], parts[k]);
+            assert!(
+                (w - parts[k]).abs() < 2e-2,
+                "{} {}: who {w} vs {}",
+                h.combo,
+                PARTS[k],
+                parts[k]
+            );
         }
         // gains are gains and costs are costs
-        assert!(parts[..4].iter().all(|&x| x >= -1e-6), "{}: {parts:?}", h.combo);
-        assert!(parts[4..].iter().all(|&x| x <= 1e-6), "{}: {parts:?}", h.combo);
+        assert!(
+            parts[..4].iter().all(|&x| x >= -1e-6),
+            "{}: {parts:?}",
+            h.combo
+        );
+        assert!(
+            parts[4..].iter().all(|&x| x <= 1e-6),
+            "{}: {parts:?}",
+            h.combo
+        );
     }
     assert!(seen > 20);
     view
@@ -96,7 +118,10 @@ fn the_parts_add_up_to_the_ev_gap_on_a_board_with_no_symmetry() {
     assert!(view.actions[view.base].starts_with("Check"));
     assert!(view.actions[view.target].starts_with("Bet"));
     // one piece per opponent combo that gets here
-    let reaching = s.walk_path(&[act(0)]).unwrap().reach[0].iter().filter(|&&r| r > 1e-9).count();
+    let reaching = s.walk_path(&[act(0)]).unwrap().reach[0]
+        .iter()
+        .filter(|&&r| r > 1e-9)
+        .count();
     assert_eq!(view.pieces, reaching);
     // OOP's own first decision too
     check_adds_up(&s, &[]);
@@ -105,13 +130,21 @@ fn the_parts_add_up_to_the_ev_gap_on_a_board_with_no_symmetry() {
 #[test]
 fn a_board_with_a_suit_symmetry_gives_the_same_gains_in_fewer_pieces() {
     let mut s = solve("Ks8s4s2d", 60);
-    assert!(s.spot.suit_perms.len() > 1, "hearts and clubs should be interchangeable");
+    assert!(
+        s.spot.suit_perms.len() > 1,
+        "hearts and clubs should be interchangeable"
+    );
     let path = [act(0)];
     let fast = check_adds_up(&s, &path);
     // combo by combo, every chance branch walked on its own
     s.use_isomorphism = false;
     let slow = s.bet_reasons(&path, None, None, &groups(&s, 0)).unwrap();
-    assert!(fast.pieces < slow.pieces, "{} vs {}", fast.pieces, slow.pieces);
+    assert!(
+        fast.pieces < slow.pieces,
+        "{} vs {}",
+        fast.pieces,
+        slow.pieces
+    );
     for (a, b) in fast.hands.iter().zip(&slow.hands) {
         match (a.gain, b.gain) {
             (Some(x), Some(y)) => assert!((x - y).abs() < 2e-3, "{}: {x} vs {y}", a.combo),
@@ -122,10 +155,17 @@ fn a_board_with_a_suit_symmetry_gives_the_same_gains_in_fewer_pieces() {
     // the split is the same story either way: the totals per part stay close
     for k in 0..PARTS.len() {
         let tot = |v: &solver::reasons::ReasonsView| -> f32 {
-            v.hands.iter().filter_map(|h| h.parts.map(|p| p[k] * h.reach)).sum()
+            v.hands
+                .iter()
+                .filter_map(|h| h.parts.map(|p| p[k] * h.reach))
+                .sum()
         };
         let (x, y) = (tot(&fast), tot(&slow));
-        assert!((x - y).abs() < 0.05 * (1.0 + y.abs()), "{}: {x} vs {y}", PARTS[k]);
+        assert!(
+            (x - y).abs() < 0.05 * (1.0 + y.abs()),
+            "{}: {x} vs {y}",
+            PARTS[k]
+        );
     }
 }
 
@@ -136,7 +176,10 @@ fn a_river_bet_that_closes_the_action_is_only_value_and_bluff() {
     let path = [act(0), act(0), PathStep::Card { card: "3h".into() }, act(0)];
     let view = check_adds_up(&s, &path);
     let total = |k: usize| -> f32 {
-        view.hands.iter().filter_map(|h| h.parts.map(|p| p[k].abs() * h.reach)).sum()
+        view.hands
+            .iter()
+            .filter_map(|h| h.parts.map(|p| p[k].abs() * h.reach))
+            .sum()
     };
     let name = |n: &str| PARTS.iter().position(|&p| p == n).unwrap();
     // checking back goes to showdown: a fold wins nothing a showdown would
@@ -157,23 +200,37 @@ fn it_says_plainly_what_it_cannot_explain() {
     let mut path = vec![act(0), act(1)];
     loop {
         let node = s.node_view(&path).unwrap();
-        if node.actions.iter().all(|a| a.kind == "fold" || a.kind == "call") {
+        if node
+            .actions
+            .iter()
+            .all(|a| a.kind == "fold" || a.kind == "call")
+        {
             break;
         }
-        let raise = node.actions.iter().rposition(|a| a.kind == "raise").unwrap();
+        let raise = node
+            .actions
+            .iter()
+            .rposition(|a| a.kind == "raise")
+            .unwrap();
         path.push(act(raise));
     }
     let p = s.node_view(&path).unwrap().player.unwrap() as usize;
-    let err = s.bet_reasons(&path, None, None, &groups(&s, 1 - p)).unwrap_err();
+    let err = s
+        .bet_reasons(&path, None, None, &groups(&s, 1 - p))
+        .unwrap_err();
     assert!(err.contains("no bet or raise"), "{err}");
     // the action to explain must be aggressive, the one to compare with passive
     assert!(s.bet_reasons(&[], None, Some(0), &root_groups).is_err());
     assert!(s.bet_reasons(&[], Some(1), None, &root_groups).is_err());
     // one group per opponent hand
-    let err = s.bet_reasons(&[], None, None, &root_groups[1..]).unwrap_err();
+    let err = s
+        .bet_reasons(&[], None, None, &root_groups[1..])
+        .unwrap_err();
     assert!(err.contains("one group per opponent hand"), "{err}");
     // a chance node has no decision
-    assert!(s.bet_reasons(&[act(0), act(0)], None, None, &root_groups).is_err());
+    assert!(s
+        .bet_reasons(&[act(0), act(0)], None, None, &root_groups)
+        .is_err());
 }
 
 #[test]
@@ -183,5 +240,8 @@ fn a_raise_is_explained_against_the_call() {
     let path = [act(0), act(1)];
     let view = check_adds_up(&s, &path);
     assert!(view.actions[view.base].starts_with("Call"));
-    assert!(view.actions[view.target].starts_with("Raise") || view.actions[view.target].starts_with("All-in"));
+    assert!(
+        view.actions[view.target].starts_with("Raise")
+            || view.actions[view.target].starts_with("All-in")
+    );
 }

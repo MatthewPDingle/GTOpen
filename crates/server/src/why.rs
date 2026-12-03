@@ -98,7 +98,9 @@ async fn why_split(
 ) -> Result<Arc<ReasonsView>, ApiError> {
     let (solver, lock_gen) = crate::session_solver(&state)?;
     if lock_unpoisoned(&state.status).state == "running" {
-        return Err(conflict("a solve is running: stop it or let it finish first"));
+        return Err(conflict(
+            "a solve is running: stop it or let it finish first",
+        ));
     }
     let me = state.why.newest.fetch_add(1, Ordering::SeqCst) + 1;
     let app = state.clone();
@@ -129,7 +131,9 @@ fn run(
         let mut s = lock_unpoisoned(solver);
         // the pieces lean on suit-symmetric strategies, as /api/node does
         s.ensure_symmetric();
-        let plan = s.reasons_plan(&req.path, req.base, req.target).map_err(bad_request)?;
+        let plan = s
+            .reasons_plan(&req.path, req.base, req.target)
+            .map_err(bad_request)?;
         let acc = s.reasons_acc(&plan, &req.groups).map_err(bad_request)?;
         (plan, acc)
     };
@@ -142,12 +146,19 @@ fn run(
         iteration: plan.iteration,
         locks,
     };
-    if let Some((_, hit)) = lock_unpoisoned(&app.why.cache).iter().find(|(k, _)| k.same(&key)) {
+    if let Some((_, hit)) = lock_unpoisoned(&app.why.cache)
+        .iter()
+        .find(|(k, _)| k.same(&key))
+    {
         return Ok(hit.clone());
     }
 
     let total = plan.len();
-    set(WhyProgress { running: true, done: 0, total });
+    set(WhyProgress {
+        running: true,
+        done: 0,
+        total,
+    });
     // One turn is about one piece per solver thread, then other requests get in.
     let turn = rayon::current_num_threads().max(1);
     let mut done = 0;
@@ -159,7 +170,10 @@ fn run(
             .as_ref()
             .is_some_and(|s| Arc::ptr_eq(&s.solver, solver));
         let s = lock_unpoisoned(solver);
-        if !still_loaded || s.iteration != plan.iteration || lock_gen.load(Ordering::Relaxed) != locks {
+        if !still_loaded
+            || s.iteration != plan.iteration
+            || lock_gen.load(Ordering::Relaxed) != locks
+        {
             drop(s);
             set(WhyProgress::default());
             return Err(conflict(MOVED));
@@ -171,7 +185,11 @@ fn run(
         s.reasons_step(&plan, done..end, &req.groups, &mut acc);
         drop(s);
         done = end;
-        set(WhyProgress { running: true, done, total });
+        set(WhyProgress {
+            running: true,
+            done,
+            total,
+        });
         // a std mutex is not fair: step aside so a waiting Browse request gets it
         std::thread::sleep(std::time::Duration::from_millis(2));
     };
@@ -179,14 +197,20 @@ fn run(
     let mut cache = lock_unpoisoned(&app.why.cache);
     // splits of spots that are gone, or of strategies that have moved, go first
     cache.retain(|(k, _)| {
-        k.solver.strong_count() > 0 && !(k.solver.ptr_eq(&key.solver) && (k.iteration != key.iteration || k.locks != key.locks))
+        k.solver.strong_count() > 0
+            && !(k.solver.ptr_eq(&key.solver)
+                && (k.iteration != key.iteration || k.locks != key.locks))
     });
     if cache.len() >= CACHE {
         cache.remove(0);
     }
     cache.push((key, result.clone()));
     drop(cache);
-    set(WhyProgress { running: false, done: total, total });
+    set(WhyProgress {
+        running: false,
+        done: total,
+        total,
+    });
     Ok(result)
 }
 
@@ -249,12 +273,22 @@ mod tests {
             .unwrap();
         let node = lock_unpoisoned(&solver).node_view(&path).unwrap();
         let mut seen = 0;
-        for (h, n) in view.hands.iter().zip(&node.players[view.player as usize].hands) {
-            let (Some(gain), Some(parts)) = (h.gain, h.parts) else { continue };
+        for (h, n) in view
+            .hands
+            .iter()
+            .zip(&node.players[view.player as usize].hands)
+        {
+            let (Some(gain), Some(parts)) = (h.gain, h.parts) else {
+                continue;
+            };
             let evs = n.evs.as_ref().unwrap();
             let gap = evs[view.target].unwrap() - evs[view.base].unwrap();
             assert!((gap - gain).abs() < 5e-3, "{}: {gap} vs {gain}", h.combo);
-            assert!((parts.iter().sum::<f32>() - gain).abs() < 2e-3, "{}", h.combo);
+            assert!(
+                (parts.iter().sum::<f32>() - gain).abs() < 2e-3,
+                "{}",
+                h.combo
+            );
             seen += 1;
         }
         assert!(seen > 10);
@@ -300,7 +334,9 @@ mod tests {
         assert!(err.1.contains("solve is running"), "{}", err.1);
         // no spot at all
         let empty = Arc::new(AppState::default());
-        let err = why_split(State(empty), Json(request(&solver, vec![]))).await.unwrap_err();
+        let err = why_split(State(empty), Json(request(&solver, vec![])))
+            .await
+            .unwrap_err();
         assert!(err.1.contains("no spot"), "{}", err.1);
     }
 
@@ -308,13 +344,19 @@ mod tests {
     fn an_older_request_gives_way_and_changed_locks_end_it() {
         let (state, solver) = session();
         let req = request(&solver, vec![]);
-        let lock_gen = lock_unpoisoned(&state.session).as_ref().unwrap().lock_gen.clone();
+        let lock_gen = lock_unpoisoned(&state.session)
+            .as_ref()
+            .unwrap()
+            .lock_gen
+            .clone();
         // a newer request has arrived since this one was numbered
         state.why.newest.store(5, Ordering::SeqCst);
         let err = run(&state, 4, &solver, &lock_gen, &req).unwrap_err();
         assert_eq!(err, conflict(SUPERSEDED));
         // the spot was replaced under it
-        let other = Arc::new(Mutex::new(Solver::new(lock_unpoisoned(&solver).spot.clone())));
+        let other = Arc::new(Mutex::new(Solver::new(
+            lock_unpoisoned(&solver).spot.clone(),
+        )));
         let err = run(&state, 5, &other, &lock_gen, &req).unwrap_err();
         assert_eq!(err, conflict(MOVED));
         assert!(lock_unpoisoned(&state.why.cache).is_empty());

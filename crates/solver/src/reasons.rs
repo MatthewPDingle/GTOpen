@@ -168,12 +168,15 @@ impl Solver {
         let na = node.num_children as usize;
         let nh = spot.hands[p].len();
         let nh_o = spot.hands[o].len();
-        let acts = &spot.tree.actions[node.actions_start as usize..node.actions_start as usize + na];
+        let acts =
+            &spot.tree.actions[node.actions_start as usize..node.actions_start as usize + na];
         let sigma_p = self.average_strategy(walk.node_idx, node);
 
         let base = match base {
             Some(b) if b < na && !acts[b].is_aggressive() && acts[b] != Action::Fold => b,
-            Some(_) => return Err("the action to compare with must be a check or a call".to_string()),
+            Some(_) => {
+                return Err("the action to compare with must be a check or a call".to_string())
+            }
             None => acts
                 .iter()
                 .position(|a| matches!(a, Action::Check | Action::Call(_)))
@@ -201,7 +204,8 @@ impl Solver {
             return Err("the other player has no reply to this action".to_string());
         }
         let nr = tnode.num_children as usize;
-        let reply_kind = spot.tree.actions[tnode.actions_start as usize..tnode.actions_start as usize + nr]
+        let reply_kind = spot.tree.actions
+            [tnode.actions_start as usize..tnode.actions_start as usize + nr]
             .iter()
             .map(|a| match a {
                 Action::Fold => Reply::Fold,
@@ -256,8 +260,16 @@ impl Solver {
             sigma_p,
             dealt: walk.dealt,
             orbits,
-            actions: self.action_views(walk.node_idx).into_iter().map(|a| a.label).collect(),
-            replies: self.action_views(target_child).into_iter().map(|a| a.label).collect(),
+            actions: self
+                .action_views(walk.node_idx)
+                .into_iter()
+                .map(|a| a.label)
+                .collect(),
+            replies: self
+                .action_views(target_child)
+                .into_iter()
+                .map(|a| a.label)
+                .collect(),
         })
     }
 
