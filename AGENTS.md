@@ -359,6 +359,12 @@ says so. Normal phones keep `width=device-width`; desktop browsers ignore the
 tag. When the screen changes under an open page (the phone is unfolded), the
 tag names the fitting scale once so the browser zooms out to the whole page.
 
+The page opens on the Preflop Lab (the user's wish, 2026-12-03), whatever the
+server holds: `web/js/start_tab.js` (`node tools/test_start_tab.mjs`). Only a
+refresh of the page keeps the tab it was on (kept in `sessionStorage`, read
+with the navigation type `reload`), and a `/#line=...` link opens Browse.
+Do not send a fresh open to another tab because a solve is finished.
+
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with
 `"sweep": {"player": 0|1, "sizes": [25,33,50,75,125], "target": 0.15,

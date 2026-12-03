@@ -13,6 +13,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - A game with a splash saves in a new format that an older GTOpen refuses to open.
 - Needs a restart of GTOpen after you update (it rebuilds itself). Until then the header shows "restart GTOpen".
 
+## 1.15.2 - 2026-12-03
+
+- GTOpen now **always opens on the Preflop Lab**. Before, if it was holding a finished postflop solve, the page jumped to Browse Postflop a moment after it opened.
+- Refreshing the page keeps you on the tab you were on, so a refresh in Browse stays in Browse.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.15.1 - 2026-12-01
 
 - Postflop Reports, best size report: the boards in the **FLOPS** list now show each card in its suit's color (spades white, hearts red, diamonds blue, clubs green), the same colors as the SPOT line at the top. Before, every card was white.

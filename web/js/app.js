@@ -16,6 +16,7 @@ import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
 import { initPixelGrids } from './pixel_grid.js';
 import { initVersion } from './version.js';
 import { cleanPositions, tabLabel, withPositions } from './positions.js';
+import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
 
 const $ = id => document.getElementById(id);
 initTooltips();
@@ -35,7 +36,14 @@ const positionsReady = versionInfo.then(info => {
 // ---------------------------------------------------------------------------
 
 const tabs = document.querySelectorAll('.tab');
+// The tab this page was on before a refresh (read before anything shows a
+// tab), and whether a tab has been shown since the page loaded.
+let tabBeforeRefresh = null;
+try { tabBeforeRefresh = sessionStorage.getItem(TAB_STORE); } catch { /* storage off */ }
+let tabShown = false;
 function showTab(name) {
+  tabShown = true;
+  try { sessionStorage.setItem(TAB_STORE, name); } catch { /* storage off */ }
   tabs.forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   document.querySelectorAll('.view').forEach(v =>
     v.classList.toggle('active', v.id === `view-${name}`));
@@ -1263,25 +1271,29 @@ async function pollStatus() {
       state.polling = null;
     }
   }
-  // first poll after a reload: land on Browse when a solve has already
-  // finished (AFTER state.solved is settled above, so the tab switch renders)
+  // first poll after the page loads: the page opens on the Preflop Lab
+  // unless this is a refresh (then the tab it was on) or a link to a Browse
+  // node (start_tab.js). AFTER state.solved is settled above, so the tab
+  // switch renders. A tab the user clicked in the meantime stays.
   if (firstPoll) {
     firstPoll = false;
-    if (st.tree) {
-      // Deep link: open Browse at a node, e.g. /#line=a1,a1,cQh
-      // (a<i> = action index i, c<card> = turn/river card). Honored whenever
-      // a tree exists — done, stopped and mid-solve are all browsable.
-      const m = location.hash.match(/^#line=([a-zA-Z0-9,]+)$/);
-      if (m) {
-        // set the path first: the tab switch does the (single) node fetch,
-        // and a malformed link falls back to the root via refresh()'s recovery
-        browser.path = m[1].split(',').map(t =>
-          t[0] === 'a' ? { type: 'action', index: +t.slice(1) }
-                       : { type: 'card', card: t.slice(1) });
-        showTab('browse');
-      } else if (st.state === 'done') {
-        showTab('browse');
-      }
+    // Deep link: open Browse at a node, e.g. /#line=a1,a1,cQh
+    // (a<i> = action index i, c<card> = turn/river card). Honored whenever
+    // a tree exists — done, stopped and mid-solve are all browsable.
+    const m = location.hash.match(/^#line=([a-zA-Z0-9,]+)$/);
+    const tab = startTab({
+      navType: performance.getEntriesByType?.('navigation')[0]?.type,
+      saved: tabBeforeRefresh, hasTree: !!st.tree, deepLink: !!m,
+    });
+    if (m && st.tree) {
+      // set the path first: the tab switch does the (single) node fetch,
+      // and a malformed link falls back to the root via refresh()'s recovery
+      browser.path = m[1].split(',').map(t =>
+        t[0] === 'a' ? { type: 'action', index: +t.slice(1) }
+                     : { type: 'card', card: t.slice(1) });
+      showTab('browse');
+    } else if (!tabShown && tab !== DEFAULT_TAB) {
+      showTab(tab);
     }
   }
 }
