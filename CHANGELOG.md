@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.16.1 - 2026-12-03
+
+- Browse Postflop: the equity graph now has a line on its top, bottom, left and right edges, in the same style as the lines at 25, 50 and 75.
+- Page only: update and refresh the page, no restart needed for this change.
+
 ## 1.16.0 - 2026-12-03
 
 - Preflop Lab: **splash pots**. A new **Splash (bb)** box under the rake sets money the card room adds to the pot before the cards are dealt. Nobody pays it and whoever wins the hand takes it, also when everyone folds before the flop.
