@@ -44,7 +44,11 @@ pub(crate) struct QueueEntry {
 /// How long a report is likely to take.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Estimate {
+    /// Without the WHY part when `why_unknown`.
     seconds: f64,
+    /// WHY was asked for and no earlier report says how long it takes here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    why_unknown: bool,
     /// "same": going by a report of this spot. "other": by a report of
     /// another spot, or for a size sweep; a rough guide only.
     basis: &'static str,
@@ -60,7 +64,10 @@ pub(crate) struct Pace {
     /// The spot without its board and seat names; `None` when the file's
     /// spot could not be read.
     key: Option<String>,
+    /// Mean seconds per flop without the WHY part.
     secs_per_flop: f64,
+    /// Mean seconds per flop of the WHY part, when the report had one.
+    why_per_flop: Option<f64>,
     villain: bool,
 }
 
@@ -88,22 +95,32 @@ impl Pace {
         if report.get("sweep_parent").is_some_and(|p| !p.is_null()) {
             return None;
         }
-        let times: Vec<f64> = report
+        // (whole seconds, WHY seconds) of each timed flop; flops only: a turn
+        // or river board solves in a fraction of the time
+        let times: Vec<(f64, f64)> = report
             .get("flops")?
             .as_array()?
             .iter()
-            // flops only: a turn or river board solves in a fraction of the time
             .filter(|row| {
                 row.get("board")
                     .and_then(|b| b.as_str())
                     .is_some_and(is_flop)
             })
-            .filter_map(|row| row.get("seconds").and_then(|s| s.as_f64()))
-            .filter(|s| s.is_finite() && *s > 0.0)
+            .filter_map(|row| {
+                let all = row.get("seconds").and_then(|s| s.as_f64())?;
+                let why = row
+                    .get("why_seconds")
+                    .and_then(|s| s.as_f64())
+                    .unwrap_or(0.0);
+                (all.is_finite() && all > 0.0 && why.is_finite())
+                    .then_some((all, why.clamp(0.0, all)))
+            })
             .collect();
         if times.is_empty() {
             return None;
         }
+        let n = times.len() as f64;
+        let why = times.iter().map(|t| t.1).sum::<f64>() / n;
         // read the spot the way a request is read, so both give the same key
         let key = report
             .get("spot")
@@ -114,7 +131,8 @@ impl Pace {
             name: report.get("name")?.as_str()?.to_string(),
             created: report.get("created").and_then(|c| c.as_i64()).unwrap_or(0),
             key,
-            secs_per_flop: times.iter().sum::<f64>() / times.len() as f64,
+            secs_per_flop: times.iter().map(|t| t.0 - t.1).sum::<f64>() / n,
+            why_per_flop: (why > 0.0).then_some(why),
             villain: report.get("villain").is_some_and(|v| !v.is_null()),
         })
     }
@@ -157,8 +175,20 @@ fn estimate_for(paces: &[Pace], req: &ReportRequest, flops: usize) -> Option<Est
         solves = solver::size_sweep::normalize_sizes(&sweep.sizes).len() + sweep.refine;
         basis = "other";
     }
+    // the WHY part: going by a report of this spot that had one
+    let wants_why = req.why && req.sweep.is_none();
+    let why = if wants_why {
+        paces
+            .iter()
+            .filter(|p| key.is_some() && p.key == key && p.why_per_flop.is_some())
+            .max_by_key(|p| p.created)
+            .and_then(|p| p.why_per_flop)
+    } else {
+        Some(0.0)
+    };
     Some(Estimate {
-        seconds: per_flop * flops as f64 * solves.max(1) as f64,
+        seconds: (per_flop * solves.max(1) as f64 + why.unwrap_or(0.0)) * flops as f64,
+        why_unknown: why.is_none(),
         basis,
         from: pace.name.clone(),
     })
@@ -367,6 +397,21 @@ mod tests {
         let mut variant = file(&req, 5, &[10.0], false);
         variant["sweep_parent"] = serde_json::json!("a");
         assert!(Pace::of(&variant).is_none());
+        // the WHY part is timed apart from the solve
+        let mut with_why = file(&req, 5, &[30.0, 50.0], false);
+        with_why["flops"][0]["why_seconds"] = serde_json::json!(10.0);
+        with_why["flops"][1]["why_seconds"] = serde_json::json!(20.0);
+        let pace = Pace::of(&with_why).unwrap();
+        assert_eq!((pace.secs_per_flop, pace.why_per_flop), (25.0, Some(15.0)));
+        let mut wants = request("a", 20.0);
+        wants.why = true;
+        let e = estimate_for(std::slice::from_ref(&pace), &wants, 10).unwrap();
+        assert_eq!((e.seconds, e.why_unknown), (400.0, false));
+        assert_eq!(estimate_for(&[pace], &req, 10).unwrap().seconds, 250.0);
+        // asked for, and no report of this spot has timed it: said, not guessed
+        let plain = Pace::of(&file(&req, 5, &[10.0], false)).unwrap();
+        let e = estimate_for(&[plain], &wants, 10).unwrap();
+        assert_eq!((e.seconds, e.why_unknown), (100.0, true));
         // a river board is no guide to a flop
         let mut river = file(&req, 5, &[10.0, 0.5], false);
         river["flops"][1]["board"] = serde_json::json!("AhKs2d7c3s");

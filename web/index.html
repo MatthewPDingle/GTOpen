@@ -278,6 +278,7 @@
           <label class="pfl-row" style="font-size:11px" data-tip="Extra solves between the two sizes next to the best one, to find the size more exactly. 0 tries only the sizes listed.">Refine <select id="rep-sweep-refine" style="flex:1"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option></select></label>
           <label class="chk" style="font-size:11px" data-tip="Each size is also saved as a report you can open (a few MB per flop per size)."><input type="checkbox" id="rep-sweep-keep" checked> Keep a report per size</label>
         </div>
+        <label class="chk hidden" style="font-size:11px" id="rep-why-row" data-tip="Also works out why each kind of hand bets (the WHY of Browse) on every flop, for the report's Why view. It adds time to each flop, most with wide ranges. Not with a best bet size run."><input type="checkbox" id="rep-why-on"> Explain the bets (WHY)</label>
         <label class="chk" style="font-size:11px" id="rep-villain-row" data-tip="Solves each flop once more against the player model of your Preflop Lab export, so the report shows how to play against that player."><input type="checkbox" id="rep-vsvillain"> Against a player model</label>
         <label class="pfl-row" style="font-size:11px" id="rep-villain-trust-row" data-tip="How sure you are of the player model: at p% the player follows it p% of the time and otherwise plays like a solver. 100% = max exploit, 0% = GTO. Below 100% each flop also records the EV against the read and in the worst case.">Trust the read % <input type="number" id="rep-villain-trust" value="100" min="0" max="100" step="5" style="width:64px"></label>
         <div id="rep-estimate" class="rep-estimate hidden"></div>
@@ -311,6 +312,8 @@
         <div id="rep-cats" class="rep-section hidden"></div>
         <div id="rep-textures" class="rep-section hidden"></div>
         <div id="rep-features" class="rep-section hidden"></div>
+        <div id="rep-turns" class="rep-section hidden"></div>
+        <div id="rep-why" class="rep-section hidden"></div>
         <div id="rep-compare" class="rep-section hidden"></div>
       </section>
       <section class="panel hidden" id="rep-sweep-viewer"></section>

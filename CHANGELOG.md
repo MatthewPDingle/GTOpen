@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.19.0 - 2026-12-03
+
+- Postflop Reports can queue: while a report runs, the button reads ADD TO QUEUE and the new report starts by itself when its turn comes. Waiting reports are listed under the running one, each with a × to take it out. The queue is forgotten when GTOpen is closed.
+- The New report form names the spot it will run and says about how long it will take, going by your last report of that spot (or, marked as rough, by your last report of any spot).
+- New **Turn cards** view: a turn decision by what the turn card did to the flop (overcard, pairs the top card, pairs a lower card, flush card, straight card, blank), over all flops of the report. In short gains a line for it. Reports run before this version need a new run to show it.
+- New **Why** view: tick "Explain the bets (WHY)" in New report and the report also works out why each kind of hand bets on every flop, as in Browse's WHY, added up by kind of flop and by kind of hand. It adds time to each flop.
+- Plainer words in the New report form: "Find the best bet size" and "Against a player model".
+- Needs a restart of GTOpen (it rebuilds itself).
+
 ## 1.18.0 - 2026-12-03
 
 - Postflop Reports: a new **In short** block on top of every report says its main points in words: how often the player bets and with which size, on which kinds of flop the big bet and the check are used most, which hands they come from, where the player does best, and the flops that play unlike the rest. It follows the action ribbon, so it also reads the reply to a bet, or the turn. Click a kind of flop to see those flops, or a flop to pick it. It works on the reports you already have.

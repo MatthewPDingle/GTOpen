@@ -32,7 +32,7 @@
 //! steps and report progress; `bet_reasons` runs them all.
 
 use rayon::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     cards::combo_to_string,
@@ -147,7 +147,151 @@ pub struct ReasonsView {
     pub iteration: u32,
 }
 
+/// Kinds of hand the WHY story is told in: a made hand, or a draw for a hand
+/// that has nothing else (mirrors GROUPS in web/js/why.js — keep the two in
+/// lockstep; a group's index here is its label there).
+pub const STORY: [&str; 21] = [
+    "sf",
+    "quads",
+    "boat",
+    "flush",
+    "straight",
+    "set",
+    "trips",
+    "two_pair",
+    "overpair",
+    "top_pair",
+    "second_pair",
+    "third_pair",
+    "weak_pair",
+    "underpair",
+    "combo",
+    "fd",
+    "oesd",
+    "gutshot",
+    "ace_high",
+    "king_high",
+    "no_made",
+];
+
+/// The `STORY` index of a hand from its `report::classify` categories.
+pub fn story_group(made: u8, draw: u8) -> u16 {
+    let made = crate::report::MADE[made as usize];
+    let draw = match crate::report::DRAW[draw as usize] {
+        "combo" => Some("combo"),
+        "nut_fd" | "fd" => Some("fd"),
+        "oesd" => Some("oesd"),
+        "gutshot" => Some("gutshot"),
+        _ => None,
+    };
+    let nothing = matches!(made, "ace_high" | "king_high" | "no_made");
+    let key = match draw {
+        Some(d) if nothing => d,
+        _ => made,
+    };
+    STORY
+        .iter()
+        .position(|k| *k == key)
+        .unwrap_or(STORY.len() - 1) as u16
+}
+
+/// One kind of hand of the acting player at a decision: sums over its hands,
+/// kept as sums so several boards pool by adding.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WhyGroup {
+    /// Index into `STORY`.
+    pub g: u8,
+    /// Σ reach: how much of the range these hands are.
+    pub reach: f32,
+    /// Σ reach × how often the hand takes the explained action.
+    pub betting: f32,
+    /// Σ reach × part, per `PARTS`: the split whatever the hand does.
+    pub all: [f32; NP],
+    /// Σ reach × frequency × part: the split of the hands that do bet.
+    pub bet: [f32; NP],
+    /// Per part of `bet`, the other player's kinds of hand it comes from:
+    /// (`STORY` index, amount).
+    pub who: Vec<Vec<(u8, f32)>>,
+}
+
+/// A decision's WHY by kind of hand (a report keeps one per flop).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WhySummary {
+    /// The explained action and the one it is compared with, as indexes
+    /// into the decision's actions.
+    pub target: usize,
+    pub base: usize,
+    pub groups: Vec<WhyGroup>,
+    pub pieces: usize,
+}
+
+/// `view` by kind of hand. `own`: the acting player's `STORY` group per hand;
+/// the view's `who` groups must be the other player's `STORY` groups.
+pub fn why_summary(view: &ReasonsView, own: &[u16]) -> WhySummary {
+    let ng = STORY.len();
+    let mut reach = vec![0f64; ng];
+    let mut betting = vec![0f64; ng];
+    let mut all = vec![[0f64; NP]; ng];
+    let mut bet = vec![[0f64; NP]; ng];
+    let mut who = vec![vec![vec![0f64; ng]; NP]; ng];
+    for (i, h) in view.hands.iter().enumerate() {
+        let (Some(parts), true) = (&h.parts, h.reach > 1e-9) else {
+            continue;
+        };
+        let g = (own.get(i).copied().unwrap_or(0) as usize).min(ng - 1);
+        let (r, f) = (h.reach as f64, h.freq as f64);
+        reach[g] += r;
+        betting[g] += r * f;
+        for n in 0..NP {
+            all[g][n] += r * parts[n] as f64;
+            bet[g][n] += r * f * parts[n] as f64;
+            for &(o, x) in &h.who[n] {
+                who[g][n][(o as usize).min(ng - 1)] += r * f * x as f64;
+            }
+        }
+    }
+    let r4 = |x: f64| ((x * 1e4).round() / 1e4) as f32;
+    let groups = (0..ng)
+        .filter(|&g| reach[g] > 1e-9)
+        .map(|g| WhyGroup {
+            g: g as u8,
+            reach: r4(reach[g]),
+            betting: r4(betting[g]),
+            all: all[g].map(r4),
+            bet: bet[g].map(r4),
+            who: who[g]
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .enumerate()
+                        .map(|(o, &x)| (o as u8, r4(x)))
+                        .filter(|&(_, x)| x.abs() >= 1e-3)
+                        .collect()
+                })
+                .collect(),
+        })
+        .collect();
+    WhySummary {
+        target: view.target,
+        base: view.base,
+        groups,
+        pieces: view.pieces,
+    }
+}
+
 impl Solver {
+    /// Each hand of `player` as a `STORY` group, on the spot's own board.
+    pub fn story_groups(&self, player: usize) -> Vec<u16> {
+        let spot = &*self.spot;
+        spot.hands[player]
+            .iter()
+            .map(|h| {
+                let (made, draw) = crate::report::classify(&spot.board, h.c1, h.c2);
+                story_group(made, draw)
+            })
+            .collect()
+    }
+
     /// Set up the split for the decision at `path`. `base` defaults to the
     /// check (or the call when facing a bet); `target` to the bet or raise the
     /// range uses most.

@@ -3156,6 +3156,11 @@ struct ReportRequest {
     /// Set on the per-size variant reports a sweep writes.
     #[serde(skip)]
     sweep_parent: Option<String>,
+    /// Also work out why each kind of hand bets (Browse's WHY) at each
+    /// player's first bet on every board, for the report's Why view. Costs
+    /// run time; not with a size sweep or a "trust the read" below 100%.
+    #[serde(default)]
+    why: bool,
 }
 fn report_dflt_flops() -> usize {
     95
@@ -3374,6 +3379,7 @@ fn report_launch(
                     storage,
                     cap_mb,
                     Some(&lines_dir),
+                    req.why,
                 ) {
                     Ok(b) => b,
                     Err(BoardErr::Stopped) => {
@@ -3497,6 +3503,8 @@ struct BoardSolve {
     seconds: f64,
     lines_seconds: f64,
     n_lines: usize,
+    /// Time the WHY part took (0 when it was not asked for).
+    why_seconds: f64,
     players: Vec<serde_json::Value>,
     root: Option<serde_json::Value>,
     vs_check: serde_json::Value,
@@ -3509,6 +3517,7 @@ impl BoardSolve {
             "board": board, "weight": weight, "iterations": self.iterations,
             "exploit_pct": self.exploit_pct, "seconds": self.seconds, "engine": self.engine,
             "lines_seconds": self.lines_seconds, "n_lines": self.n_lines,
+            "why_seconds": self.why_seconds,
             "players": self.players, "root": self.root, "vs_check": self.vs_check,
             "villain_lock": self.villain_lock,
         })
@@ -3531,6 +3540,7 @@ fn solve_board(
     storage: Storage,
     cap_mb: f64,
     lines_dir: Option<&std::path::Path>,
+    why: bool,
 ) -> Result<BoardSolve, BoardErr> {
     let mut sr = spot.clone();
     sr.board = board.to_string();
@@ -3604,14 +3614,39 @@ fn solve_board(
             }
         }
     }
-    let (mut lines_secs, mut n_lines) = (0.0, 0);
+    let (mut lines_secs, mut n_lines, mut why_secs) = (0.0, 0, 0.0);
     if let Some(dir) = lines_dir {
         // every recorded node of this board, for any-node aggregation
         // (a few MB per board; the solve itself is never kept)
         let lt0 = std::time::Instant::now();
-        let lines = solver.report_lines();
+        let mut lines = solver.report_lines();
         lines_secs = lt0.elapsed().as_secs_f64();
         n_lines = lines.len();
+        // the dial's blend of two villains is not one fixed strategy to explain
+        if why && villain.is_none_or(|v| v.trust.is_none()) {
+            let wt0 = std::time::Instant::now();
+            // each player's first bet: the root, and the reply to a root check
+            let mut spots = vec![(String::new(), Vec::new())];
+            if let Some(ci) = view.actions.iter().position(|a| a.kind == "check") {
+                spots.push((
+                    format!("a{ci}"),
+                    vec![solver::query::PathStep::Action { index: ci }],
+                ));
+            }
+            for (key, path) in spots {
+                match board_why(&solver, &path, stop) {
+                    Err(BoardErr::Stopped) => return Err(BoardErr::Stopped),
+                    // no bet to explain here (a check-only node): nothing to keep
+                    Err(BoardErr::Failed(_)) => {}
+                    Ok(summary) => {
+                        if let Some(line) = lines.get_mut(&key) {
+                            line.why = Some(summary);
+                        }
+                    }
+                }
+            }
+            why_secs = wt0.elapsed().as_secs_f64();
+        }
         let text = serde_json::to_string(&lines)
             .map_err(|e| BoardErr::Failed(format!("{board}: serializing line summaries: {e}")))?;
         std::fs::write(dir.join(format!("{board}.json")), text)
@@ -3626,11 +3661,43 @@ fn solve_board(
         seconds,
         lines_seconds: lines_secs,
         n_lines,
+        why_seconds: why_secs,
         players,
         root: root_strat,
         vs_check,
         villain_lock: lock_summary,
     })
+}
+
+/// Why the actor at `path` bets, by kind of hand (Browse's WHY, pooled for a
+/// report). Done in short steps so a STOP is heard between them.
+fn board_why(
+    solver: &Solver,
+    path: &[solver::query::PathStep],
+    stop: &AtomicBool,
+) -> Result<solver::reasons::WhySummary, BoardErr> {
+    let plan = solver
+        .reasons_plan(path, None, None)
+        .map_err(BoardErr::Failed)?;
+    let groups = solver.story_groups(1 - plan.player);
+    let mut acc = solver
+        .reasons_acc(&plan, &groups)
+        .map_err(BoardErr::Failed)?;
+    let step = 4 * rayon::current_num_threads().max(1);
+    let mut at = 0;
+    while at < plan.len() {
+        if stop.load(Ordering::Relaxed) {
+            return Err(BoardErr::Stopped);
+        }
+        let end = (at + step).min(plan.len());
+        solver.reasons_step(&plan, at..end, &groups, &mut acc);
+        at = end;
+    }
+    let view = solver.reasons_finish(&plan, &acc);
+    Ok(solver::reasons::why_summary(
+        &view,
+        &solver.story_groups(plan.player),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -3885,6 +3952,7 @@ fn write_report(
         "target_pct": req.target,
         "complete": complete,
         "lines": true,
+        "why": req.why,
         "sweep_parent": req.sweep_parent,
         "flops": rows,
     });

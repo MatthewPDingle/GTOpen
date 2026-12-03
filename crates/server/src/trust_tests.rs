@@ -303,6 +303,7 @@ fn board_solve_reports_what_the_dial_bought() {
         Storage::F32,
         4000.0,
         None,
+        false,
     )
     .unwrap_or_else(|_| panic!("board solve failed"));
     let t = &b.villain_lock["trust"];

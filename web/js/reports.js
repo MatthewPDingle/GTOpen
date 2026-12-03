@@ -21,6 +21,9 @@ import { RANKS, cardsOf, texOf, TEX } from './textures.js';
 import { positionLabel } from './positions.js';
 import { inShort } from './report_short.js';
 import { spotLine, estimateLine, queueLine, timeLeft, canQueue } from './report_form.js';
+import { poolTurns, turnsShort } from './report_turns.js';
+import { poolWhy } from './report_why.js';
+import { GAINS, WHY_COLORS, PART_LABELS, GAIN_NOTES } from './why.js';
 import { initBestSizeView } from './best_size.js';
 
 const EQA_ORDER = Object.keys(EQA_LABELS);
@@ -487,7 +490,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
         actor: s.actor, actions: s.actions, kinds: s.kinds, freqs: s.freqs,
         w: players[s.actor].w,
       } : null;
-      return { board: r.board, weight: r.weight, exploit_pct: r.exploit_pct, players, strat, kind: s.kind, pot: s.pot, street: s.street };
+      return { board: r.board, weight: r.weight, exploit_pct: r.exploit_pct, players, strat, kind: s.kind, pot: s.pot, street: s.street,
+        turns: s.turns || null, why: s.why || null };
     });
   }
 
@@ -708,6 +712,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
         keep_variants: document.getElementById('rep-sweep-keep').checked,
       };
     }
+    // an older server refuses a field it does not know: the box only shows on a new one
+    if (whyBox?.checked && !whyRow.classList.contains('hidden') && !body.sweep) body.why = true;
     if (els.vsVillain.checked) {
       const v = villains();
       if (!v) {
@@ -727,6 +733,11 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     return body;
   }
 
+  // "Explain the bets (WHY)" needs a server that knows it (level 14).
+  const whyRow = document.getElementById('rep-why-row');
+  const whyBox = document.getElementById('rep-why-on');
+  api.version().then(info => whyRow?.classList.toggle('hidden', !((info?.server_level ?? 0) >= 14))).catch(() => {});
+
   // The form says which spot it will run and how long that will likely take.
   const spotEl = document.getElementById('rep-spot');
   const estimateEl = document.getElementById('rep-estimate');
@@ -734,6 +745,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   let estimateTimer = null, estimateSeq = 0;
   function showForm() {
     updateVillainGate();
+    if (whyBox) whyBox.disabled = !!sweepToggle?.checked;
+    whyRow?.classList.toggle('dim', !!sweepToggle?.checked);
     const spot = currentSpot({ quiet: true });
     if (spotEl) {
       spotEl.textContent = spot ? `Spot: ${spotLine(spot)}` : 'Set up a two-player spot in SETUP first.';
@@ -964,7 +977,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     }
     for (const el of [document.getElementById('rep-display'), els.controls]) el.classList.toggle('hidden', empty);
     if (empty) {
-      for (const el of [els.aggregate, els.canvas, chartCaption, els.table, els.legend, els.cats, els.textures, els.features, els.compare, els.detail])
+      for (const el of [els.aggregate, els.canvas, chartCaption, els.table, els.legend, els.cats, els.textures, els.features, els.compare, els.detail, turnsEl, whyEl])
         el?.classList.add('hidden');
       return;
     }
@@ -974,7 +987,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       `<div class="seg" id="rep-node">` +
       `<button data-n="root" class="${S.node === 'root' ? 'active' : ''}" data-tip="${esc(posName(0))}'s first decision on the flop.">${esc(posName(0))} FIRST</button>` +
       `<button data-n="vs_check" class="${S.node === 'vs_check' ? 'active' : ''}" data-tip="${esc(posName(1))}'s decision after ${esc(posName(0))} checks.">${esc(posName(1))} AFTER A CHECK</button></div>`;
-    document.getElementById('rep-display').innerHTML = ['chart|Chart', 'table|Table', 'hands|Hand classes', 'textures|Textures', 'compare|Compare']
+    document.getElementById('rep-display').innerHTML = ['chart|Chart', 'table|Table', 'hands|Hand classes', 'textures|Textures', 'turns|Turn cards', 'why|Why', 'compare|Compare']
       .map(item => { const [key, title] = item.split('|'); return `<button type="button" data-display="${key}" aria-pressed="${S.display === key}" class="${S.display === key ? 'active' : ''}">${title}</button>`; }).join('');
     document.querySelectorAll('#rep-display button').forEach(b => b.addEventListener('click', () => { S.display = b.dataset.display; render(); }));
     const groupedView = ['chart', 'table'].includes(S.display);
@@ -1013,9 +1026,11 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     if (S.display === 'hands') renderCategories(rows);
     if (S.display === 'textures') { renderTextures(rows); renderFeatures(rows); }
     if (S.display === 'compare') renderCompare(rows);
+    renderTurns(S.display === 'turns' ? rows : null);
+    renderWhy(S.display === 'why' ? rows : null);
     els.compare.classList.toggle('hidden', S.display !== 'compare');
     els.aggregate.classList.toggle('hidden', S.display === 'compare');
-    els.legend.classList.toggle('hidden', S.display === 'compare');
+    els.legend.classList.toggle('hidden', ['compare', 'why'].includes(S.display));
     els.canvas.classList.toggle('hidden', S.display !== 'chart');
     chartCaption.classList.toggle('hidden', S.display !== 'chart');
     els.table.classList.toggle('hidden', S.display !== 'table');
@@ -1050,6 +1065,9 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const short = inShort(rows, { names: [posName(0), posName(1)] });
     shortEl.classList.toggle('hidden', !short);
     if (!short) { shortEl.innerHTML = ''; return; }
+    // at a turn decision: on which turn cards the play changes most
+    const turnLine = S.mode === 'lines' ? turnsShort(poolTurns(rows), short.who) : null;
+    if (turnLine) short.lines.splice(1, 0, { key: 'turns', parts: turnLine, view: 'turns' });
     const piece = part => part[0] === 'b' ? `<b>${esc(part[1])}</b>`
       : part[0] === 'tex' ? `<button type="button" class="rep-short-link" data-t="${esc(part[1])}" data-tip="Show these flops in the table">${esc(part[2])}</button>`
       : part[0] === 'board' ? `<button type="button" class="rep-short-board rep-board" data-board="${esc(part[1])}" data-tip="Pick this flop">${boardTiles(part[1])}</button>`
@@ -1057,7 +1075,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     shortEl.innerHTML = `<details class="rep-short"${stored(SHORT_KEY) === 'closed' ? '' : ' open'}>` +
       `<summary><span class="rep-short-title">In short</span><span class="dim">${esc(nodeCaption())} · all ${short.flops} flops</span></summary>` +
       `<ul>` + short.lines.map(line => `<li>${line.parts.map(piece).join('')}` +
-        (line.view === 'hands' && S.mode === 'lines' ? ` <button type="button" class="rep-short-link" data-view="hands">hand classes</button>` : '') + `</li>`).join('') +
+        (line.view === 'hands' && S.mode === 'lines' ? ` <button type="button" class="rep-short-link" data-view="hands">hand classes</button>` : '') +
+        (line.view === 'turns' ? ` <button type="button" class="rep-short-link" data-view="turns">turn cards</button>` : '') + `</li>`).join('') +
       `</ul></details>`;
     shortEl.querySelector('details').addEventListener('toggle', e => store(SHORT_KEY, e.target.open ? 'open' : 'closed'));
     shortEl.querySelectorAll('[data-t]').forEach(b => b.addEventListener('click', () => {
@@ -1751,6 +1770,84 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     el.querySelectorAll('[data-t]').forEach(r => r.addEventListener('click', () => {
       S.tex = r.dataset.t; S.display = 'table'; S.grouping = 'flops'; S.selected = null; render();
     }));
+  }
+
+  // ----- Turn cards: a turn decision by what the turn card did to the flop -----
+
+  const turnsEl = document.getElementById('rep-turns');
+  function renderTurns(rows) {
+    if (!turnsEl) return;
+    turnsEl.classList.toggle('hidden', !rows);
+    if (!rows) { turnsEl.innerHTML = ''; return; }
+    const pool = poolTurns(rows);
+    if (!pool) {
+      const onTurn = rows.some(r => r.street === 1 && r.strat);
+      turnsEl.innerHTML = `<h3>TURN CARDS</h3><p class="rep-empty dim">${!rows.length ? 'No flops match this filter. Select ALL to reset.'
+        : onTurn ? 'This report has no turn-card numbers here. They are kept for the first turn decision and the replies to it, in reports run from version 1.19 on: run it again to get them.'
+        : 'This view reads a turn decision by what the turn card did to the flop. Walk the action above past the flop (for example bet, call) to see it.'}</p>`;
+      return;
+    }
+    const who = posName(pool.actor);
+    const colors = stratColors({ actions: pool.actions, kinds: pool.kinds, freqs: pool.all.freqs });
+    const bar = f => revIdx(f.length).map(a => `<div style="width:${(100 * f[a]).toFixed(1)}%;background:${colors[a]}"></div>`).join('');
+    const fold = pool.kinds.indexOf('fold');
+    const facing = fold >= 0;
+    const num = r => facing ? r.freqs[fold] : r.bets;
+    const line = (r, whole) => {
+      const d = r.ev[pool.actor] - pool.all.ev[pool.actor];
+      const tone = whole ? '' : d > 0.05 ? 'color:#5ca75f' : d < -0.05 ? 'color:#e8484c' : '';
+      return `<div class="combo-row${whole ? ' rep-turn-all' : ''}"><span class="cname" style="min-width:230px">${esc(r.title)}${r.note ? ` <span class="dim rep-turn-note">${esc(r.note)}</span>` : ''}</span>` +
+        `<span class="cnum" style="min-width:56px">${whole ? '' : `${(100 * r.share).toFixed(0)}%`}</span>` +
+        `<span class="cbar">${bar(r.freqs)}</span><span class="cnum">${(100 * num(r)).toFixed(0)}%</span>` +
+        `<span class="cnum">${(100 * r.eq[pool.actor]).toFixed(0)}%</span>` +
+        `<span class="cnum" style="${tone}">${whole ? r.ev[pool.actor].toFixed(2) : `${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)}`}</span></div>`;
+    };
+    turnsEl.innerHTML = `<h3>TURN CARDS <button type="button" class="info-dot" aria-label="About turn cards" data-tip-click data-tip="${esc(who)}'s play at this decision, by what the turn card did to the flop, over the flops shown. A card can be in two lines (an overcard that also brings a flush), so the lines do not add up to 100%. EV is shown against the average turn card.">?</button>` +
+      `<span class="rep-section-note">${esc(nodeCaption())} · ${pool.flops} flops</span></h3>` +
+      `<div class="combo-row head"><span class="cname" style="min-width:230px">Turn card</span><span class="cnum" style="min-width:56px">Comes</span>` +
+      `<span class="cbar">${esc(who)}'s play</span><span class="cnum">${facing ? 'Folds' : 'Bets'}</span><span class="cnum">${esc(who)} EQ</span><span class="cnum">${esc(who)} EV</span></div>` +
+      line({ ...pool.all, title: 'Any turn card', note: '' }, true) + pool.rows.map(r => line(r, false)).join('');
+  }
+
+  // ----- Why: Browse's WHY over the report's flops -----
+
+  const whyEl = document.getElementById('rep-why');
+  function renderWhy(rows) {
+    if (!whyEl) return;
+    whyEl.classList.toggle('hidden', !rows);
+    if (!rows) { whyEl.innerHTML = ''; return; }
+    const st = rows.find(r => r.strat)?.strat;
+    const facing = !!st && st.kinds.includes('fold');
+    const pool = poolWhy(rows, { base: facing ? 'call' : 'check' });
+    if (!pool) {
+      const ran = !!S.report?.why;
+      whyEl.innerHTML = `<h3>WHY</h3><p class="rep-empty dim">${!rows.length ? 'No flops match this filter. Select ALL to reset.'
+        : ran ? `The reasons are kept where each player first bets: ${esc(posName(0))}'s first decision, and ${esc(posName(1))}'s after a check. Walk the action above back to one of those.`
+        : 'This report was run without the reasons. Tick “Explain the bets (WHY)” under New report and run it again to see why each kind of hand bets.'}</p>`;
+      return;
+    }
+    const who = posName(st.actor);
+    const bar = shares => GAINS.map(n => `<div style="width:${(100 * shares[n]).toFixed(1)}%;background:${WHY_COLORS[n]}" data-tip="${PART_LABELS[n]} ${(100 * shares[n]).toFixed(0)}%"></div>`).join('');
+    const words = r => r.quiet ? '<span class="dim">Mostly checks.</span>'
+      : r.gains.map(g => `<b style="color:${WHY_COLORS[g.part]}">${PART_LABELS[g.part]}:</b> ${esc(g.text)}`).join('. ') + (r.gains.length ? '.' : '') +
+        (r.cost ? ` <span class="dim">Cost: ${esc(r.cost.text)}.</span>` : '');
+    const size = s => (/\((\d+(?:\.\d+)?%)\)/.exec(s.label) || [])[1] || (/^all-?in/i.test(s.label) ? 'all-in' : s.label);
+    const sizes = pool.sizes.map(s => `${esc(size(s))} on ${s.flops}`).join(', ');
+    const head = (first, second) => `<div class="combo-row head"><span class="cname" style="min-width:190px">${first}</span>` +
+      `<span class="cnum" style="min-width:64px">${second}</span><span class="cbar rep-why-bar">Reasons</span><span class="rep-why-words">In words</span></div>`;
+    const row = (name, r, link = '') => `<div class="combo-row">${link || `<span class="cname" style="min-width:190px">${name}</span>`}` +
+      `<span class="cnum" style="min-width:64px">${(100 * r.bet).toFixed(0)}%</span>` +
+      `<span class="cbar rep-why-bar">${r.quiet ? '' : bar(r.shares)}</span><span class="rep-why-words">${words(r)}</span></div>`;
+    whyEl.innerHTML =
+      `<h3>WHY ${esc(who).toUpperCase()} BETS <button type="button" class="info-dot" aria-label="About this view" data-tip-click data-tip="What the bet gains over the ${facing ? 'call' : 'check'}, split as in Browse's WHY and added up over the flops shown. On each flop the bet explained is the size ${esc(who)} uses most there (${sizes} flops). “Main bet” is how often a kind of hand makes that bet.">?</button>` +
+      `<span class="rep-section-note">${esc(nodeCaption())} · ${pool.n} flops</span></h3>` +
+      `<div class="legend rep-why-key">${GAINS.map(n => `<span class="why-key"><i style="background:${WHY_COLORS[n]}"></i><b>${PART_LABELS[n]}</b> ${GAIN_NOTES[n]}</span>`).join('')}</div>` +
+      head('All flops', 'Main bet') + row('The whole range', pool.all) +
+      (pool.flops.length ? `<h3 class="rep-why-sub">BY KIND OF FLOP</h3>` + head('Flops', 'Main bet') +
+        pool.flops.map(f => row('', f, `<button type="button" class="cname rep-texture-link" style="min-width:190px" data-t="${f.key}" data-tip="Show only these flops">${esc(f.name)} <span class="dim">${f.n}</span></button>`)).join('') : '') +
+      `<h3 class="rep-why-sub">BY KIND OF HAND</h3>` + head(`${esc(who)} holds`, 'Main bet') +
+      pool.hands.map(h => row(`${esc(h.title)} <span class="dim rep-turn-note">${(100 * h.share).toFixed(0)}% of range</span>`, h)).join('');
+    whyEl.querySelectorAll('[data-t]').forEach(b => b.addEventListener('click', () => { S.tex = b.dataset.t; render(); }));
   }
 
   function renderFeatures(rows) {
