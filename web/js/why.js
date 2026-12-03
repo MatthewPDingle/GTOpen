@@ -71,6 +71,12 @@ export function storyGroup(cat) {
   return GROUP_INDEX.get(key) ?? GROUP_INDEX.get('no_made');
 }
 
+/** The same group as a filter key ('kind:set'): the WHY tab's rows filter
+ *  the grid by it, beside the FILTERS tab's own keys. */
+export function kindKey(cat) {
+  return 'kind:' + GROUPS[storyGroup(cat)][0];
+}
+
 /** 'AKs', 'T9o', 'QQ' for two cards. */
 export function classLabel(c1, c2) {
   const [hi, lo] = rank(c1) >= rank(c2) ? [c1, c2] : [c2, c1];

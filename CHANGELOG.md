@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.17.1 - 2026-12-03
+
+- Browse Postflop, WHY tab: every line is now a filter, as in the FILTERS tab. Point at a kind of hand (Sets, Top pair, Gutshots) and the grid shows those hands only; click to keep it on, click again to take it off. It works in every view (STRAT, EV, EQ, WHY) and with the filters of the FILTERS tab, and the lock box can lock just those hands.
+- A kind of hand here counts each hand once: under its made hand, or under its draw when it has nothing else. So "Gutshots" in WHY is the gutshots with no pair, while "Gutshot" in FILTERS is every hand with a gutshot. Page only: no restart needed.
+
 ## 1.17.0 - 2026-12-03
 
 - Browse Postflop: a new **WHY** view, after EXPLOIT. It shows why each hand bets: what the bet gains over a check, split into **value** (worse hands put money in), **bluff** (better hands fold), **denial** (worse hands fold instead of seeing a free card) and **draw** (a bigger pot for when it hits).

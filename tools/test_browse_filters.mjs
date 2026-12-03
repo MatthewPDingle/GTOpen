@@ -92,5 +92,26 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} vs $
   const s = mk({ filterPreview: { type: 'suit', key: 's3' } });
   assert.deepEqual(s.cellCombosData(...AKs, 0, true).map(c => c.combo), ['AsKs']);
 }
+{
+  // A WHY row is a filter too. Its kinds of hand are the WHY tab's own: a
+  // hand counts once, under its made hand, or under its draw when it has
+  // nothing else. So "Gutshots" there leaves out 99, a pair with a gutshot,
+  // which the FILTERS tab's Gutshot row keeps.
+  assert.equal(mk({ filterCats: new Set(['gutshot']) }).cellAgg(...P99, 0).present, 1);
+  assert.equal(mk({ filterCats: new Set(['kind:gutshot']) }).cellAgg(...P99, 0).present, 0);
+  assert.equal(mk({ filterCats: new Set(['kind:underpair']) }).cellAgg(...P99, 0).present, 1);
+  const ace = mk({ filterCats: new Set(['kind:ace_high']) });
+  assert.deepEqual(ace.cellCombosData(...AKs, 0).map(c => c.combo), ['AcKc', 'AdKd', 'AhKh']);
+  near(ace.cellAgg(...AKs, 0).strat[1], 0, 'ace high checks; the flush is left out');
+  // with a FILTERS row: either one; EXCLUDE turns it round
+  const two = mk({ filterCats: new Set(['kind:ace_high', 'flush']) });
+  assert.equal(two.cellAgg(...AKs, 0).present, 4);
+  const ex = mk({ filterCats: new Set(['kind:ace_high']), filterMode: 'exclude' });
+  assert.deepEqual(ex.cellCombosData(...AKs, 0).map(c => c.combo), ['AsKs']);
+  // the pointer on a WHY row
+  const pv = mk({ filterPreview: { type: 'cat', key: 'kind:ace_high' } });
+  assert.equal(pv.cellAgg(...AKs, 0, true).present, 3);
+  assert.equal(pv.cellAgg(...P99, 0, true).present, 0);
+}
 
 console.log('browse filters: ok');
