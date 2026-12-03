@@ -176,6 +176,15 @@ game). Config shape (see `PreflopConfig` in
   blind ante" in `docs/technical_reference.md`; tests in
   `crates/solver/src/preflop/bb_ante_tests.rs` and
   `node tools/test_preflop_ante.mjs`.
+- Splash pots: `splash` (default 0, the form's Splash box) is money the card
+  room adds to the pot before the deal. No seat pays it: it is in every
+  node's `pot` and in no seat's `invested`, so never rebuild a pot by summing
+  `invested` (use the node's `pot`, or `pot_of`). The winner of the hand
+  takes it, a preflop fold-out included; it is raked with the pot; not with
+  ICM. Saves as `GTOPREFLOPA` (v10). See "Splash pots" in
+  `docs/technical_reference.md`; tests in
+  `crates/solver/src/preflop/splash_tests.rs` and
+  `node tools/test_preflop_splash.mjs`.
 - New games use `coupled_deck_v1` for 3+ live-player leaves: 1,024 deterministic
   latent-strength samples (seed 90210), whole-pot shares net configured rake,
   no positional realization multiplier. This is not a shared physical deal;

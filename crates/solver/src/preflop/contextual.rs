@@ -223,6 +223,7 @@ pub fn is_supported(cfg: &PreflopConfig) -> bool {
         && cfg.posts.len() == n
         && cfg.ante.abs() <= 1e-9
         && cfg.bb_ante.abs() <= 1e-9
+        && cfg.splash.abs() <= 1e-9
         && cfg.posts[..n - 2].iter().all(|p| p.abs() <= 1e-9)
         && (cfg.posts[n - 2] - 0.5).abs() <= 1e-9
         && (cfg.posts[n - 1] - 1.0).abs() <= 1e-9
@@ -236,6 +237,9 @@ pub fn support_note(cfg: &PreflopConfig) -> Option<String> {
     }
     if cfg.ante.abs() > 1e-9 || cfg.bb_ante.abs() > 1e-9 {
         why.push("source games have no ante");
+    }
+    if cfg.splash.abs() > 1e-9 {
+        why.push("source games have no splash pot");
     }
     if cfg.posts.len() != n
         || n < 2

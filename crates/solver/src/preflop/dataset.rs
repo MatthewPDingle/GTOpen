@@ -179,6 +179,9 @@ impl DatasetModel {
         if cfg.has_ante() != self.ante {
             note.push_str(" Ante format differs from the source; transfer is unvalidated.");
         }
+        if cfg.splash != 0.0 {
+            note.push_str(" Splash pot: source hands have none; transfer is unvalidated.");
+        }
         if cfg.utg_straddle {
             note.push_str(" Live UTG straddle: source histories are unstraddled; transferred hand policies and sizes are estimates, not measured straddle behavior.");
         } else if cfg.has_straddle() {
