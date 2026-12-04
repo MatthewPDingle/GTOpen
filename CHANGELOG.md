@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.19.0 - 2026-12-04
+
+- **WHY, combo by combo.** Point at a hand in the WHY view and the popup now also lists each of its combos on a line of its own: how often it bets, what the bet gains it, what it costs it, and what is left (bet minus check). A combo that always bets shows its own gain instead of being averaged with the combos that mix. With the HANDS tab open, each combo of the hand you point at (or click) gets its own reasons in words. The popup also shows the hand's own total, bet minus check, as a number.
+
 ## 1.18.0 - 2026-12-03
 
 Postflop Reports got a round of work:

@@ -266,6 +266,34 @@ export function popRows(agg, opts = {}) {
     }));
 }
 
+/** A split in three numbers: everything the bet gains, everything it costs
+ *  (negative), and what is left, which is the bet's EV minus the check's. */
+export function netOf(parts) {
+  const gains = GAINS.reduce((s, n) => s + Math.max(0, parts[n] || 0), 0);
+  const costs = COSTS.reduce((s, n) => s + Math.min(0, parts[n] || 0), 0);
+  const net = [...GAINS, ...COSTS].reduce((s, n) => s + (parts[n] || 0), 0);
+  return { gains, costs, net };
+}
+
+/** One entry per combo of a grid cell, each with its own split: nothing is
+ *  averaged over the combos. `width` scales a combo's gains bar against the
+ *  biggest gain or cost among them; `rows` are the combo's own popup rows
+ *  (`opts.ownOf(hand)`: the combo's own group, for the words). Combos nothing
+ *  can be said about are left out. */
+export function comboStories(hands, opts = {}) {
+  const live = hands.filter(h => h.parts);
+  const all = live.map(h => ({ hand: h, bet: h.bet, ...netOf(h.parts) }));
+  const max = Math.max(...all.map(c => Math.max(c.gains, -c.costs)), 0);
+  return all.map(c => {
+    const agg = cellStory([c.hand]);
+    return {
+      ...c, shares: agg.shares, main: agg.main,
+      width: max > 1e-9 ? c.gains / max : 0,
+      rows: popRows(agg, { ...opts, own: opts.ownOf ? opts.ownOf(c.hand) : null }),
+    };
+  });
+}
+
 /** The words for the two actions compared. `target`, `base`: their action
  *  views ({label, kind}). */
 export function verbsOf(target, base) {
@@ -274,6 +302,7 @@ export function verbsOf(target, base) {
   const amount = (/^(?:Bet|Raise)\s+([\d.,]+)/i.exec(target?.label || '') || [])[1];
   const call = base?.kind === 'call';
   return {
+    act: raise ? 'raise' : 'bet',                    // "bet − check"
     does: raise ? 'raises' : 'bets',                 // "KK bets 63%"
     doing: raise ? 'raising' : 'betting',
     head: allIn ? 'goes all-in' : `${raise ? 'raises' : 'bets'}${amount ? ` ${amount}` : ''}`,

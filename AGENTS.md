@@ -387,7 +387,13 @@ and colours are in `web/js/why.js` (`node tools/test_why.mjs`); the bars draw
 value, bluff, denial, draw in that order because red beside orange is hard to
 tell apart for colour-blind readers. The reason word in a cell sits bottom
 left (`.matrix.why`), which `cell_text.js` reads from the style sheet
-(`remeasureGridText`).
+(`remeasureGridText`). The reply is per combo and the page shows it per combo
+too (the user's wish, 2026-12-04): the hover popup has the hand's combos
+together (`cellStory`, weighted by how often each bets), their total "bet −
+check" (`netOf`), and one line per combo (`comboStories`: bets, gains, costs,
+net); in the WHY view the HANDS tab shows each combo's own rows and words
+(`whyCombosHtml`). A hand that mixes nets to zero; do not add a note saying
+so.
 
 REPORTS "In short" (`web/js/report_short.js`, `node tools/test_report_short.mjs`):
 the block on top of an open report that says its main points in words at the

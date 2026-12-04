@@ -3,7 +3,8 @@
 // words. Plus the Browse side: which bet is explained and when there is none.
 import assert from 'node:assert/strict';
 import { GAINS, COSTS, GROUPS, WHY_COLORS, storyGroup, classLabel, readWhy, combine, sharesOf, mainOf,
-  whoNames, listOf, partText, storyOf, handTypeRows, rangeStory, cellStory, popRows, popFoot, verbsOf }
+  whoNames, listOf, partText, storyOf, handTypeRows, rangeStory, cellStory, popRows, popFoot, verbsOf,
+  netOf, comboStories }
   from '../web/js/why.js';
 import { classify } from '../web/js/classify.js';
 import { cardFromString } from '../web/js/cards.js';
@@ -186,6 +187,42 @@ assert.equal(partText('draw', []), 'a bigger pot for when it hits');
   assert.equal(popFoot(low, '33', v), 'The costs are bigger than the gains, so 33 checks.');
   assert.deepEqual(popRows(combine([])), []);
   assert.ok(COSTS.every(n => typeof partText(n, ['x']) === 'string'));
+}
+
+// ----- combo by combo: nothing is averaged -----
+{
+  const tp = G('top_pair'), up = G('underpair');
+  const hs = readWhy(reply([
+    // always bets: a clear gain
+    hand('QsJh', 1, 1, { value: 1.2, lost: -0.5, bloat: -0.1 }, { value: [[up, 1.2]] }),
+    // mixes: gains and costs cancel
+    hand('QcJs', 1, 0.6, { value: 0.9, lost: -0.7, bloat: -0.2 }, { value: [[G('ace_high'), 0.9]] }),
+    // never bets: the bet would cost it
+    hand('QcJh', 1, 0, { value: 0.3, pays: -0.8 }),
+  ])).hands;
+  const n = netOf(hs[0].parts);
+  near(n.gains, 1.2); near(n.costs, -0.6); near(n.net, 0.6, 'what is left is bet minus check');
+  near(netOf(hs[0].parts).net, hs[0].gain ?? 0.6);
+  const cs = comboStories(hs, { ownOf: () => tp });
+  assert.equal(cs.length, 3, 'one entry per combo');
+  assert.deepEqual(cs.map(c => c.hand.combo), ['QsJh', 'QcJs', 'QcJh'], 'in the order given');
+  near(cs[0].net, 0.6); near(cs[1].net, 0); near(cs[2].net, -0.5);
+  near(cs[0].bet, 1); near(cs[1].bet, 0.6); near(cs[2].bet, 0);
+  // each combo keeps its own numbers: the mixing combo does not pull the pure one to zero
+  near(cs[0].gains, 1.2); near(cs[1].gains, 0.9); near(cs[2].gains, 0.3);
+  near(cs[0].width, 1, 'the biggest gain or cost among the combos fills the bar');
+  near(cs[2].width, 0.3 / 1.2);
+  assert.equal(cs[0].main, 'value');
+  assert.equal(cs[0].rows[0].text, 'called by underpairs', "the words are the combo's own");
+  assert.equal(cs[1].rows[0].text, 'called by ace high');
+  near(cs[0].shares.value, 1);
+  // a combo nothing can be said about is left out
+  assert.equal(comboStories([{ parts: null, reach: 1, bet: 1 }, hs[0]]).length, 1);
+  assert.deepEqual(comboStories([]), []);
+  const v = verbsOf({ label: 'Bet 3.38 (75%)', kind: 'bet' }, { label: 'Check', kind: 'check' });
+  assert.equal(`${v.act} − ${v.base}`, 'bet − check');
+  const r = verbsOf({ label: 'Raise 12 (60%)', kind: 'raise' }, { label: 'Call 4', kind: 'call' });
+  assert.equal(`${r.act} − ${r.base}`, 'raise − call');
 }
 
 // ----- Browse: which bet is explained, and when there is none -----

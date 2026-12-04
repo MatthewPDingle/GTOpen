@@ -9,7 +9,7 @@ import { placeGridTip } from './tip_place.js';
 import { paintGridText, remeasureGridText, textOn, BLACK } from './cell_text.js';
 import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, PART_LABELS, GAIN_NOTES,
          GROUPS, storyGroup, kindKey, readWhy, cellStory, handTypeRows, rangeStory, popRows,
-         popFoot, verbsOf } from './why.js';
+         popFoot, verbsOf, netOf, comboStories } from './why.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
@@ -2484,7 +2484,39 @@ export class Browser {
       all + rows + `</div>`);
   }
 
-  /** The one-hand popup in WHY: what the bet gains and costs this hand. */
+  /** A combo's two cards with their suits, as the combo tiles write them. */
+  comboNameHtml(a, b) {
+    const one = c => `<span class="suit-${SUITS[suit(c)]}">${RANKS[rank(c)]}${SUIT_GLYPH[SUITS[suit(c)]]}</span>`;
+    return one(a) + one(b);
+  }
+
+  /** "+0.86" / "−0.64": an amount with its sign. */
+  whyNum(x) {
+    return `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(2)}`;
+  }
+
+  /** The rows of a split (a part, its amount, a bar and the words). */
+  whyPartRows(rows) {
+    return rows.map(r => {
+      const gain = r.amount > 0;
+      return `<div class="pr"><span class="l">${r.label}</span>` +
+        `<span class="v${gain ? '' : ' cost'}">${this.whyNum(r.amount)}</span>` +
+        `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${gain ? WHY_COLORS[r.part] : WHY_COST}"></i></span>` +
+        `<span class="w">${r.text}</span></div>`;
+    }).join('');
+  }
+
+  /** The combos of a cell in WHY, each with its own split (nothing averaged). */
+  whyComboStories(i, j) {
+    const why = this.why, v = why.verbs;
+    return comboStories(this.whyCellHands(i, j), {
+      base: v.base, river: why.river,
+      ownOf: h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))],
+    });
+  }
+
+  /** The one-hand popup in WHY: what the bet gains and costs this hand, for
+   *  its combos together and then combo by combo. */
   whyPopHtml(i, j) {
     const hs = this.whyCellHands(i, j);
     if (!hs.length) return '';
@@ -2494,19 +2526,42 @@ export class Browser {
     const name = cellInfo(i, j).label;
     const groups = new Set(hs.map(h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))]));
     const own = groups.size === 1 ? [...groups][0] : null;
-    const rows = popRows(agg, { own, base: v.base, river: why.river });
-    const num = x => `${x > 0 ? '+' : '−'}${Math.abs(x).toFixed(2)}`;
-    const body = rows.map(r => {
-      const gain = r.amount > 0;
-      return `<div class="pr"><span class="l">${r.label}</span>` +
-        `<span class="v${gain ? '' : ' cost'}">${num(r.amount)}</span>` +
-        `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${gain ? WHY_COLORS[r.part] : WHY_COST}"></i></span>` +
-        `<span class="w">${r.text}</span></div>`;
-    }).join('');
+    const body = this.whyPartRows(popRows(agg, { own, base: v.base, river: why.river }));
+    const combos = this.whyComboStories(i, j);
+    const maxReach = Math.max(...combos.map(c => c.hand.reach), 0);
+    // one line per combo: how often it bets, where its gain comes from (the
+    // bar), the gains, the costs and what is left
+    const list = combos.length > 1 ? `<div class="pc-list"><div class="pc pc-head"><span>each combo</span>` +
+      `<span>${v.does}</span><span></span><span>gains</span><span>costs</span><span>${v.act} − ${v.base}</span></div>` +
+      combos.map(c => {
+        const segs = GAINS.map(n => `<i style="width:${(c.width * c.shares[n] * 100).toFixed(1)}%;background:${WHY_COLORS[n]}"></i>`).join('');
+        const dim = c.hand.reach < maxReach * 0.01;
+        return `<div class="pc${dim ? ' dim' : ''}"><span class="n">${this.comboNameHtml(c.hand.c1, c.hand.c2)}</span>` +
+          `<span class="f">${Math.round(c.bet * 100)}%</span><span class="bar">${segs}</span>` +
+          `<span class="g">${this.whyNum(c.gains)}</span><span class="c">${this.whyNum(c.costs)}</span>` +
+          `<span class="net">${this.whyNum(c.net)}</span></div>`;
+      }).join('') + `</div>` : '';
+    const net = netOf(agg.parts).net;
     return `<div class="why-pop"><div class="ph"><b>${name} · ${v.does} ${Math.round(agg.bet * 100)}%</b>` +
       `<span>${v.doing} compared with ${v.basing}</span></div>` +
       (body || `<div class="pf">Nothing to gain or lose either way.</div>`) +
-      (body ? `<div class="pf">${popFoot(agg, name, v)}</div>` : '') + `</div>`;
+      (body ? `<div class="pr pr-net"><span class="l">${v.act} − ${v.base}</span><span class="v">${this.whyNum(net)}</span></div>` : '') +
+      (body ? `<div class="pf">${popFoot(agg, name, v)}</div>` : '') + list + `</div>`;
+  }
+
+  /** The HANDS tab in the WHY view: every combo of the hand with its own
+   *  gains, costs and words. */
+  whyCombosHtml(i, j) {
+    const v = this.why.verbs;
+    const combos = this.whyComboStories(i, j);
+    if (!combos.length) return '';
+    return `<div class="why-pop why-combos"><div class="pf top">Each combo on its own: what ${v.doing} gains and costs it, compared with ${v.basing}.</div>` +
+      combos.map(c => {
+        const body = this.whyPartRows(c.rows);
+        return `<div class="wc"><div class="ph"><b>${this.comboNameHtml(c.hand.c1, c.hand.c2)} · ${v.does} ${Math.round(c.bet * 100)}%</b>` +
+          `<span>${v.act} − ${v.base} <b>${this.whyNum(c.net)}</b></span></div>` +
+          (body || `<div class="pf">Nothing to gain or lose either way.</div>`) + `</div>`;
+      }).join('') + `</div>`;
   }
 
   renderExploitBanner(el) {
@@ -3190,7 +3245,10 @@ export class Browser {
       content.innerHTML = '<div class="dim" style="padding:10px 4px;font-size:11px">not in range</div>';
       return;
     }
-    if (eff === 'hands') {
+    if (eff === 'hands' && this.mode === 'why' && this.whyShows() && this.whyReady()) {
+      // in the WHY view the combos show their reasons, one by one
+      content.innerHTML = this.whyCombosHtml(i, j) || this.handTilesHtml(d);
+    } else if (eff === 'hands') {
       content.innerHTML = this.handTilesHtml(d);
     } else {
       content.innerHTML = this.summaryHtml(
