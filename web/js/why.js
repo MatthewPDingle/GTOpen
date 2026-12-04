@@ -106,6 +106,11 @@ export function readWhy(reply) {
   return {
     hands, river: !!reply?.river, target: reply?.target, base: reply?.base,
     actions: reply?.actions || [], pieces: reply?.pieces || 0,
+    // how much of the range takes each of the two actions, and whether the
+    // line after it is played enough to be solved (an older server does not
+    // say: nothing is marked then)
+    baseShare: reply?.base_share ?? null, targetShare: reply?.target_share ?? null,
+    baseSolved: reply?.base_solved !== false, targetSolved: reply?.target_solved !== false,
   };
 }
 
@@ -264,6 +269,33 @@ export function popRows(agg, opts = {}) {
       part, label: PART_LABELS[part], amount: agg.parts[part], width: Math.abs(agg.parts[part]) / max,
       text: partText(part, whoNames(agg.who, part, { ...opts, n: 3 }), opts),
     }));
+}
+
+/** "only 0.3% of the time", "almost never". */
+function howRarely(share) {
+  if (!(share >= 0.0005)) return 'almost never';
+  return `only ${(share * 100).toFixed(share < 0.00995 ? 1 : 0)}% of the time`;
+}
+
+/** When the range hardly ever takes one of the two actions compared, the
+ *  play after it was never solved, and the numbers are rough hand by hand.
+ *  Null when both lines are solved; else `short` (a few words for the page)
+ *  and `tip` (what it means and how to get exact numbers). `who`: the
+ *  player's name; `verbs`: verbsOf(). */
+export function roughNote(why, who, verbs) {
+  const base = why?.baseSolved === false, target = why?.targetSolved === false;
+  if (!base && !target) return null;
+  const act = base ? verbs.base : verbs.act; // 'check' | 'call' | 'bet' | 'raise'
+  const does = base ? `${verbs.base}s` : `${verbs.does} this size`;
+  const share = base ? why.baseShare : why.targetShare;
+  const lockTo = base ? `give ${verbs.base} 10%` : `give this ${verbs.act} 10%`;
+  return {
+    short: `rough: ${who} hardly ever ${does}`,
+    tip: `${who} ${does} ${howRarely(share)} here, so the solve never worked out the play after a ${act}. ` +
+      `What a ${act} would earn is rough: the numbers are about right for the range as a whole, not hand by hand. ` +
+      `For exact numbers: drag over all of ${who}'s hands in the grid, open NODE LOCKING, ${lockTo}, lock and solve again. ` +
+      `Undo the lock and solve again to get this solve back.`,
+  };
 }
 
 /** A split in three numbers: everything the bet gains, everything it costs

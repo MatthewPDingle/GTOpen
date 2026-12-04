@@ -3,10 +3,10 @@
 //! opponent answers.
 //!
 //! With both strategies fixed, a hand's counterfactual value is LINEAR in the
-//! opponent's reach. So the opponent's range can be cut into pieces and the
-//! same average-strategy traversal that produces the EVs in Browse run once
-//! per piece: the pieces add back up to the solved EV gap exactly, later
-//! streets included. Nothing here is estimated.
+//! opponent's reach. So the opponent's range can be cut into pieces and one
+//! EV traversal run per piece: the pieces add back up to the EV gap between
+//! the two actions exactly, later streets included. Nothing here is
+//! estimated.
 //!
 //! A piece is one opponent combo together with its suit-symmetric twins (its
 //! orbit under the suit swaps that fix the board and the cards dealt so far).
@@ -27,6 +27,21 @@
 //! behind and still gains does so by raising back and folding out the better
 //! hand, so there that gain counts as bluff.
 //!
+//! What the hand does AFTER the action matters as much as the action. A hand
+//! that never checks has no solved play after a check worth the name (the
+//! average strategy is weighted by the hand's own reach), and valuing the
+//! check by it makes every such bet look better than it is. So after each of
+//! the two actions the hand plays its BEST REPLY to the opponent's solved
+//! strategy, worked out once against the whole range and then held fixed
+//! (`ReplyPolicy`), which keeps the value linear and the split exact. For a
+//! hand that takes both actions this is its solved value, to the solve's
+//! accuracy. It is only right where the opponent's strategy is solved: an
+//! action the acting player's range takes less than `PLAYED` of the time is
+//! a line nobody was trained on, the best reply would feed on the opponent's
+//! leftover play there, and the hand keeps its average play instead
+//! (`base_solved` / `target_solved` say which; such numbers are right on
+//! average over the range and rough hand by hand).
+//!
 //! The work is offered in steps (`reasons_plan` / `reasons_step` /
 //! `reasons_finish`) so a server can let other requests at the solver between
 //! steps and report progress; `bet_reasons` runs them all.
@@ -35,6 +50,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    best_response::ReplyPolicy,
     cards::combo_to_string,
     cfr::Solver,
     game::Dealt,
@@ -55,6 +71,10 @@ const PAYS: usize = 5;
 const BLOAT: usize = 6;
 const RAISED: usize = 7;
 const NP: usize = PARTS.len();
+
+/// Share of the acting player's range that must take an action for the line
+/// after it to count as solved (see the module notes).
+pub const PLAYED: f32 = 0.05;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Reply {
@@ -85,6 +105,14 @@ pub struct ReasonsPlan {
     /// The acting player's average strategy at the decision (actions x hands).
     sigma_p: Vec<f32>,
     dealt: Dealt,
+    /// How much of the acting player's range takes the base / the target
+    /// action here, and whether the line after it counts as solved.
+    pub base_share: f32,
+    pub target_share: f32,
+    pub base_solved: bool,
+    pub target_solved: bool,
+    /// The acting player's best reply after each action whose line is solved.
+    policy: ReplyPolicy,
     /// Opponent hand indexes, one list per piece.
     orbits: Vec<Vec<u32>>,
     valid: Vec<f64>,
@@ -145,6 +173,15 @@ pub struct ReasonsView {
     /// Pieces the opponent's range was cut into.
     pub pieces: usize,
     pub iteration: u32,
+    /// How much of the acting player's range takes the base / the target
+    /// action here.
+    pub base_share: f32,
+    pub target_share: f32,
+    /// Whether the line after the action is played often enough (`PLAYED`)
+    /// to be solved. When it is not, the numbers are right on average over
+    /// the range and rough hand by hand.
+    pub base_solved: bool,
+    pub target_solved: bool,
 }
 
 /// Kinds of hand the WHY story is told in: a made hand, or a draw for a hand
@@ -363,6 +400,33 @@ impl Solver {
         let sigma_o = self.average_strategy(target_child, tnode);
         let reach_o = walk.reach[o].clone();
 
+        // The best reply after each action, where the range plays the action
+        // often enough for the opponent's side of that line to be solved.
+        let share = |a: usize| -> f32 {
+            let (mut all, mut takes) = (0f64, 0f64);
+            for i in 0..nh {
+                let r = walk.reach[p][i] as f64;
+                all += r;
+                takes += r * sigma_p[a * nh + i] as f64;
+            }
+            if all > 0.0 {
+                (takes / all) as f32
+            } else {
+                0.0
+            }
+        };
+        let (base_share, target_share) = (share(base), share(target));
+        let (base_solved, target_solved) = (base_share >= PLAYED, target_share >= PLAYED);
+        let mut roots = Vec::new();
+        if base_solved {
+            roots.push(child(base));
+        }
+        if target_solved {
+            roots.push(target_child);
+        }
+        let reaches: Vec<&[f32]> = roots.iter().map(|_| &reach_o[..]).collect();
+        let policy = self.best_reply_policy(&roots, p, &reaches, walk.dealt);
+
         // Pieces: each opponent combo with its suit-symmetric twins. Without
         // the shared-branch traversal there is nothing to keep symmetric.
         let perms = if self.use_isomorphism {
@@ -403,6 +467,11 @@ impl Solver {
             reach_p: walk.reach[p].clone(),
             sigma_p,
             dealt: walk.dealt,
+            base_share,
+            target_share,
+            base_solved,
+            target_solved,
+            policy,
             orbits,
             actions: self
                 .action_views(walk.node_idx)
@@ -468,7 +537,7 @@ impl Solver {
                     r[j as usize] = plan.reach_o[j as usize];
                 }
                 let eq = self.equity(p, &r, plan.dealt);
-                let base = self.traverse_avg(plan.base_child, p, &r, plan.dealt);
+                let base = self.traverse_reply(plan.base_child, p, &r, plan.dealt, &plan.policy);
                 let mut rk = vec![0f32; nh_o];
                 let replies = (0..nr)
                     .map(|k| {
@@ -476,7 +545,13 @@ impl Solver {
                             let j = j as usize;
                             rk[j] = plan.reach_o[j] * plan.sigma_o[k * nh_o + j];
                         }
-                        self.traverse_avg(plan.reply_children[k], p, &rk, plan.dealt)
+                        self.traverse_reply(
+                            plan.reply_children[k],
+                            p,
+                            &rk,
+                            plan.dealt,
+                            &plan.policy,
+                        )
                     })
                     .collect();
                 Piece { eq, base, replies }
@@ -523,8 +598,9 @@ impl Solver {
         }
     }
 
-    /// Per-hand results from the finished sums, in EV units (the gain is the
-    /// same number as the difference of the two actions' EVs in Browse).
+    /// Per-hand results from the finished sums, in EV units: the gain is the
+    /// EV of the explained action minus the EV of the base action, each with
+    /// the play after it described in the module notes.
     pub fn reasons_finish(&self, plan: &ReasonsPlan, acc: &ReasonsAcc) -> ReasonsView {
         let spot = &*self.spot;
         let p = plan.player;
@@ -572,6 +648,10 @@ impl Solver {
             river: plan.river,
             pieces: plan.orbits.len(),
             iteration: plan.iteration,
+            base_share: plan.base_share,
+            target_share: plan.target_share,
+            base_solved: plan.base_solved,
+            target_solved: plan.target_solved,
         }
     }
 

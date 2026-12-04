@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { GAINS, COSTS, GROUPS, WHY_COLORS, storyGroup, classLabel, readWhy, combine, sharesOf, mainOf,
   whoNames, listOf, partText, storyOf, handTypeRows, rangeStory, cellStory, popRows, popFoot, verbsOf,
-  netOf, comboStories }
+  netOf, comboStories, roughNote }
   from '../web/js/why.js';
 import { classify } from '../web/js/classify.js';
 import { cardFromString } from '../web/js/cards.js';
@@ -223,6 +223,34 @@ assert.equal(partText('draw', []), 'a bigger pot for when it hits');
   assert.equal(`${v.act} − ${v.base}`, 'bet − check');
   const r = verbsOf({ label: 'Raise 12 (60%)', kind: 'raise' }, { label: 'Call 4', kind: 'call' });
   assert.equal(`${r.act} − ${r.base}`, 'raise − call');
+}
+
+// ----- a line the range hardly plays is marked as rough -----
+{
+  const v = verbsOf({ label: 'Bet 3.38 (75%)', kind: 'bet' }, { label: 'Check', kind: 'check' });
+  const h = [hand('KhKd', 1, 1, { value: 1 })];
+  // an older server does not say: nothing is marked
+  const old = readWhy(reply(h));
+  assert.equal(old.baseSolved, true); assert.equal(old.targetSolved, true);
+  assert.equal(roughNote(old, 'BTN', v), null);
+  assert.equal(roughNote(readWhy({ ...reply(h), base_share: 0.4, target_share: 0.6, base_solved: true, target_solved: true }), 'BTN', v), null);
+  // a range bet: the check is hardly played
+  const rb = roughNote(readWhy({ ...reply(h), base_share: 0.003, target_share: 0.997, base_solved: false, target_solved: true }), 'BTN', v);
+  assert.equal(rb.short, 'rough: BTN hardly ever checks');
+  assert.ok(rb.tip.startsWith('BTN checks only 0.3% of the time here, so the solve never worked out the play after a check.'), rb.tip);
+  assert.ok(rb.tip.includes('give check 10%'), 'it says how to get exact numbers');
+  assert.ok(!rb.tip.includes('"'), 'the tip goes into an attribute');
+  // a size that is hardly used
+  const rs = roughNote(readWhy({ ...reply(h), base_share: 0.7, target_share: 0.02, base_solved: true, target_solved: false }), 'BB', v);
+  assert.equal(rs.short, 'rough: BB hardly ever bets this size');
+  assert.ok(rs.tip.startsWith('BB bets this size only 2% of the time here'), rs.tip);
+  assert.ok(rs.tip.includes('give this bet 10%'));
+  const never = roughNote(readWhy({ ...reply(h), base_share: 0, target_share: 1, base_solved: false, target_solved: true }), 'BTN', v);
+  assert.ok(never.tip.startsWith('BTN checks almost never here'), never.tip);
+  // a raise compared with a call
+  const r = verbsOf({ label: 'Raise 12 (60%)', kind: 'raise' }, { label: 'Call 4', kind: 'call' });
+  assert.equal(roughNote(readWhy({ ...reply(h), base_share: 0.01, target_share: 0.5, base_solved: false, target_solved: true }), 'BB', r).short,
+    'rough: BB hardly ever calls');
 }
 
 // ----- Browse: which bet is explained, and when there is none -----

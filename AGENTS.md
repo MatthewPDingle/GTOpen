@@ -375,8 +375,23 @@ value / denial / bluff / draw; costs lost / pays / bloat / raised, by the
 reply, its sign and who is ahead on raw equity) plus `who`: which of the
 caller's `groups` (one label per hand of the other player, in `/api/node`
 order; the page sends its own hand types) each part comes from. The parts sum
-to the EV gap `/api/node` shows, to rounding (`cargo test --release -p solver
---test reasons`). `target` defaults to the bet or raise used most, `base` to
+to the EV gap exactly (`cargo test --release -p solver --test reasons`). After
+each of the two actions the hand plays its BEST REPLY to the other player's
+solved strategy, worked out once against the whole range and held fixed
+(`ReplyPolicy`, `best_reply_policy` / `traverse_reply` in
+`best_response.rs`), not its average strategy: a hand that never checks has
+no solved play after a check (the average is weighted by the hand's own
+reach), and valuing the check by it made every such bet look too good
+(audit of 2026-12-04, `why-audit` in the project files). So the gap equals
+the one `/api/node` shows only for hands that take both actions. The best
+reply is right only where the other player's side of the line is solved: an
+action the range takes under 5% of the time (`PLAYED`; the reply's
+`base_share` / `target_share`, `base_solved` / `target_solved`) keeps the
+average play, where the numbers are right on average over the range and
+rough hand by hand; the page then shows "rough" with a `!` whose tooltip
+gives the steps (lock every hand to take the action 10%, solve again;
+`roughNote` in `why.js`). Do not "fix" that case with the best reply: it
+feeds on the other player's leftover play and reports about zero. `target` defaults to the bet or raise used most, `base` to
 the check or call. It is refused (409) while a solve runs. The work is done
 in short turns so Browse keeps answering; `GET /api/why/progress` is `{running,
 done, total}`; only the newest request is worked on, one in flight ends with a

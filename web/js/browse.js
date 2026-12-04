@@ -9,7 +9,7 @@ import { placeGridTip } from './tip_place.js';
 import { paintGridText, remeasureGridText, textOn, BLACK } from './cell_text.js';
 import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, PART_LABELS, GAIN_NOTES,
          GROUPS, storyGroup, kindKey, readWhy, cellStory, handTypeRows, rangeStory, popRows,
-         popFoot, verbsOf, netOf, comboStories } from './why.js';
+         popFoot, verbsOf, netOf, comboStories, roughNote } from './why.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
@@ -2421,7 +2421,17 @@ export class Browser {
     const means = n => river && n === 'denial' ? 'worse hands fold before they can bluff' : GAIN_NOTES[n];
     el.innerHTML = GAINS.filter(n => !(river && n === 'draw')).map(n =>
       `<span class="key why-key"><i style="background:${WHY_COLORS[n]}"></i><b>${PART_LABELS[n]}</b>${means(n)}</span>`).join('') +
-      `<span class="key why-key"><i style="background:${WHY_REST};border:1px solid #3e3e3e"></i>${rest}</span>`;
+      `<span class="key why-key"><i style="background:${WHY_REST};border:1px solid #3e3e3e"></i>${rest}</span>` +
+      this.whyRoughHtml();
+  }
+
+  /** The mark for a decision where one of the two actions is hardly played,
+   *  so the numbers are rough: a few words and a dot that says what to do. */
+  whyRoughHtml() {
+    const rough = roughNote(this.why, this.posLabel(this.view.player), this.why.verbs);
+    if (!rough) return '';
+    return `<span class="key why-rough">${rough.short}<button type="button" class="info-dot warn" data-tip-click ` +
+      `aria-label="Why these numbers are rough" data-tip="${rough.tip}">!</button></span>`;
   }
 
   /** The WHY tab: where the gain of all the bets comes from, then one line
@@ -2478,9 +2488,9 @@ export class Browser {
       : `<div class="why-sub">${who} hardly ever ${v.does} this size here.</div>`;
     set(`<div class="why-wrap"><div class="why-head"><b>WHY ${who} ${v.head} HERE</b>` +
       `<span>what each kind of hand gains by ${v.doing} instead of ${v.basing}</span>` +
-      `<button type="button" class="info-dot" data-tip-click data-tip="The split is exact: for every hand the gains and costs add up to the ` +
-      `difference between its two EVs. A hand that does both earns the same either way, so its gains and costs cancel out. ` +
-      `A kind of hand with fewer than two combos here gets no line.">?</button></div>` +
+      `<button type="button" class="info-dot" data-tip-click data-tip="The split is exact: for every hand the gains and costs add up to what ${v.doing} earns it more than ${v.basing}, ` +
+      `with the hand playing its best after either. A hand that does both earns the same either way, so its gains and costs cancel out. ` +
+      `A kind of hand with fewer than two combos here gets no line.">?</button>${this.whyRoughHtml()}</div>` +
       all + rows + `</div>`);
   }
 
@@ -2542,8 +2552,9 @@ export class Browser {
           `<span class="net">${this.whyNum(c.net)}</span></div>`;
       }).join('') + `</div>` : '';
     const net = netOf(agg.parts).net;
+    const rough = roughNote(why, this.posLabel(this.view.player), v);
     return `<div class="why-pop"><div class="ph"><b>${name} · ${v.does} ${Math.round(agg.bet * 100)}%</b>` +
-      `<span>${v.doing} compared with ${v.basing}</span></div>` +
+      `<span>${v.doing} compared with ${v.basing}${rough ? ` · <em class="why-rough">rough</em>` : ''}</span></div>` +
       (body || `<div class="pf">Nothing to gain or lose either way.</div>`) +
       (body ? `<div class="pr pr-net"><span class="l">${v.act} − ${v.base}</span><span class="v">${this.whyNum(net)}</span></div>` : '') +
       (body ? `<div class="pf">${popFoot(agg, name, v)}</div>` : '') + list + `</div>`;
