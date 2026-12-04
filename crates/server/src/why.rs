@@ -272,17 +272,36 @@ mod tests {
             .await
             .unwrap();
         let node = lock_unpoisoned(&solver).node_view(&path).unwrap();
+        // what an action is worth to each hand: with its best reply after it
+        // where the range plays the action, its average play where it hardly does
+        let worth = |a: usize, solved: bool| -> Vec<Option<f32>> {
+            let hands = &node.players[view.player as usize].hands;
+            if !solved {
+                return hands
+                    .iter()
+                    .map(|h| h.evs.as_ref().and_then(|e| e[a]))
+                    .collect();
+            }
+            let s = lock_unpoisoned(&solver);
+            let p = view.player as usize;
+            let walk = s.walk_path(&path).unwrap();
+            let n = &s.spot.tree.nodes[walk.node_idx as usize];
+            let child = s.spot.tree.children[n.children_start as usize + a];
+            let cfv = s.traverse_br(child, p, &walk.reach[1 - p], walk.dealt);
+            hands
+                .iter()
+                .zip(cfv)
+                .map(|(h, c)| (h.valid > 1e-9).then(|| c / h.valid + n.put[p] as f32))
+                .collect()
+        };
+        let base = worth(view.base, view.base_solved);
+        let target = worth(view.target, view.target_solved);
         let mut seen = 0;
-        for (h, n) in view
-            .hands
-            .iter()
-            .zip(&node.players[view.player as usize].hands)
-        {
+        for (i, h) in view.hands.iter().enumerate() {
             let (Some(gain), Some(parts)) = (h.gain, h.parts) else {
                 continue;
             };
-            let evs = n.evs.as_ref().unwrap();
-            let gap = evs[view.target].unwrap() - evs[view.base].unwrap();
+            let gap = target[i].unwrap() - base[i].unwrap();
             assert!((gap - gain).abs() < 5e-3, "{}: {gap} vs {gain}", h.combo);
             assert!(
                 (parts.iter().sum::<f32>() - gain).abs() < 2e-3,
