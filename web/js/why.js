@@ -106,6 +106,11 @@ export function readWhy(reply) {
   return {
     hands, river: !!reply?.river, target: reply?.target, base: reply?.base,
     actions: reply?.actions || [], pieces: reply?.pieces || 0,
+    // how much of the range takes each of the two actions, and whether the
+    // line after it is played enough to be solved (an older server does not
+    // say: nothing is marked then)
+    baseShare: reply?.base_share ?? null, targetShare: reply?.target_share ?? null,
+    baseSolved: reply?.base_solved !== false, targetSolved: reply?.target_solved !== false,
   };
 }
 
@@ -266,6 +271,61 @@ export function popRows(agg, opts = {}) {
     }));
 }
 
+/** "only 0.3% of the time", "almost never". */
+function howRarely(share) {
+  if (!(share >= 0.0005)) return 'almost never';
+  return `only ${(share * 100).toFixed(share < 0.00995 ? 1 : 0)}% of the time`;
+}
+
+/** When the range hardly ever takes one of the two actions compared, the
+ *  play after it was never solved, and the numbers are rough hand by hand.
+ *  Null when both lines are solved; else `short` (a few words for the page)
+ *  and `tip` (what it means and how to get exact numbers). `who`: the
+ *  player's name; `verbs`: verbsOf(). */
+export function roughNote(why, who, verbs) {
+  const base = why?.baseSolved === false, target = why?.targetSolved === false;
+  if (!base && !target) return null;
+  const act = base ? verbs.base : verbs.act; // 'check' | 'call' | 'bet' | 'raise'
+  const does = base ? `${verbs.base}s` : `${verbs.does} this size`;
+  const share = base ? why.baseShare : why.targetShare;
+  const lockTo = base ? `give ${verbs.base} 10%` : `give this ${verbs.act} 10%`;
+  return {
+    short: `rough: ${who} hardly ever ${does}`,
+    tip: `${who} ${does} ${howRarely(share)} here, so the solve never worked out the play after a ${act}. ` +
+      `What a ${act} would earn is rough: the numbers are about right for the range as a whole, not hand by hand. ` +
+      `For exact numbers: drag over all of ${who}'s hands in the grid, open NODE LOCKING, ${lockTo}, lock and solve again. ` +
+      `Undo the lock and solve again to get this solve back.`,
+  };
+}
+
+/** A split in three numbers: everything the bet gains, everything it costs
+ *  (negative), and what is left, which is the bet's EV minus the check's. */
+export function netOf(parts) {
+  const gains = GAINS.reduce((s, n) => s + Math.max(0, parts[n] || 0), 0);
+  const costs = COSTS.reduce((s, n) => s + Math.min(0, parts[n] || 0), 0);
+  const net = [...GAINS, ...COSTS].reduce((s, n) => s + (parts[n] || 0), 0);
+  return { gains, costs, net };
+}
+
+/** One entry per combo of a grid cell, each with its own split: nothing is
+ *  averaged over the combos. `width` scales a combo's gains bar against the
+ *  biggest gain or cost among them; `rows` are the combo's own popup rows
+ *  (`opts.ownOf(hand)`: the combo's own group, for the words). Combos nothing
+ *  can be said about are left out. */
+export function comboStories(hands, opts = {}) {
+  const live = hands.filter(h => h.parts);
+  const all = live.map(h => ({ hand: h, bet: h.bet, ...netOf(h.parts) }));
+  const max = Math.max(...all.map(c => Math.max(c.gains, -c.costs)), 0);
+  return all.map(c => {
+    const agg = cellStory([c.hand]);
+    return {
+      ...c, shares: agg.shares, main: agg.main,
+      width: max > 1e-9 ? c.gains / max : 0,
+      rows: popRows(agg, { ...opts, own: opts.ownOf ? opts.ownOf(c.hand) : null }),
+    };
+  });
+}
+
 /** The words for the two actions compared. `target`, `base`: their action
  *  views ({label, kind}). */
 export function verbsOf(target, base) {
@@ -274,6 +334,7 @@ export function verbsOf(target, base) {
   const amount = (/^(?:Bet|Raise)\s+([\d.,]+)/i.exec(target?.label || '') || [])[1];
   const call = base?.kind === 'call';
   return {
+    act: raise ? 'raise' : 'bet',                    // "bet − check"
     does: raise ? 'raises' : 'bets',                 // "KK bets 63%"
     doing: raise ? 'raising' : 'betting',
     head: allIn ? 'goes all-in' : `${raise ? 'raises' : 'bets'}${amount ? ` ${amount}` : ''}`,

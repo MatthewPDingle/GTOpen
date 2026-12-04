@@ -1,12 +1,39 @@
 //! Best-response and average-strategy traversals: exploitability measurement
 //! and EV evaluation under the current average strategy profile.
 
+use std::{collections::HashMap, sync::Mutex};
+
 use crate::{
     cfr::Solver,
     game::{fold_cfv, showdown_cfv, sweep_buckets, Dealt},
     scratch::Buf,
     tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
+
+/// A best reply written down: for each of the player's decision nodes the
+/// best-response traversal visited, the action every hand takes there. Fixed
+/// like this, the reply's value is linear in the opponent's reach again, so
+/// it can be evaluated against one piece of the opponent's range at a time
+/// (`Solver::traverse_reply`). Nodes the traversal did not decide at (locked
+/// nodes, nodes no opponent hand reaches) are not in it.
+#[derive(Default)]
+pub struct ReplyPolicy {
+    nodes: HashMap<u32, Box<[u8]>>,
+}
+
+impl ReplyPolicy {
+    /// Decision nodes written down.
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+}
+
+/// The policy while a (parallel) best-response traversal fills it in.
+type Recorder = Mutex<HashMap<u32, Box<[u8]>>>;
 
 impl Solver {
     /// Counterfactual values for player `p` when `p` plays a best response
@@ -26,11 +53,51 @@ impl Solver {
         free: bool,
     ) -> Vec<f32> {
         let mut out = vec![0f32; self.spot.hands[p].len()];
-        self.br_into(node_idx, p, reach_o, dealt, free, &mut out);
+        self.br_into(node_idx, p, reach_o, dealt, free, None, &mut out);
+        out
+    }
+
+    /// The best reply of `p` from each of `roots` on (opponent reach per
+    /// root in `reaches`, the opponent playing the average strategy), written
+    /// down as a `ReplyPolicy`.
+    pub fn best_reply_policy(
+        &self,
+        roots: &[u32],
+        p: usize,
+        reaches: &[&[f32]],
+        dealt: Dealt,
+    ) -> ReplyPolicy {
+        let rec = Recorder::default();
+        let mut out = vec![0f32; self.spot.hands[p].len()];
+        for (&root, reach_o) in roots.iter().zip(reaches) {
+            out.fill(0.0);
+            self.br_into(root, p, reach_o, dealt, false, Some(&rec), &mut out);
+        }
+        ReplyPolicy {
+            nodes: rec.into_inner().unwrap_or_else(|e| e.into_inner()),
+        }
+    }
+
+    /// Counterfactual values for `p` when `p` follows `policy` (and the
+    /// average strategy at any of its nodes the policy does not hold) and
+    /// the opponent plays the average strategy. Linear in `reach_o`.
+    pub fn traverse_reply(
+        &self,
+        node_idx: u32,
+        p: usize,
+        reach_o: &[f32],
+        dealt: Dealt,
+        policy: &ReplyPolicy,
+    ) -> Vec<f32> {
+        let mut out = vec![0f32; self.spot.hands[p].len()];
+        self.avg_into(node_idx, p, reach_o, dealt, false, Some(policy), &mut out);
         out
     }
 
     /// Best-response traversal writing into `out` (must be zeroed on entry).
+    /// With `rec`, the action each hand picks at each of `p`'s free decision
+    /// nodes is written down.
+    #[allow(clippy::too_many_arguments)]
     fn br_into(
         &self,
         node_idx: u32,
@@ -38,6 +105,7 @@ impl Solver {
         reach_o: &[f32],
         dealt: Dealt,
         free: bool,
+        rec: Option<&Recorder>,
         out: &mut [f32],
     ) {
         // Exact for this read-only traversal: zero opponent reach gives zero CFVs.
@@ -83,7 +151,7 @@ impl Solver {
                     reach_o,
                     dealt,
                     out,
-                    |s, c, _rp, ro, d, o| s.br_into(c, p, ro, d, free, o),
+                    |s, c, _rp, ro, d, o| s.br_into(c, p, ro, d, free, rec, o),
                 );
             }
             KIND_ACTION => {
@@ -105,26 +173,35 @@ impl Solver {
                         for a in 0..na {
                             let child = spot.tree.children[node.children_start as usize + a];
                             vals.fill(0.0);
-                            self.br_into(child, p, reach_o, dealt, free, &mut vals);
+                            self.br_into(child, p, reach_o, dealt, free, rec, &mut vals);
                             let sig = &lock[a * nh..(a + 1) * nh];
                             for i in 0..nh {
                                 out[i] += sig[i] * vals[i];
                             }
                         }
                     } else {
+                        let mut picked = rec.map(|_| vec![0u8; nh].into_boxed_slice());
                         for a in 0..na {
                             let child = spot.tree.children[node.children_start as usize + a];
                             vals.fill(0.0);
-                            self.br_into(child, p, reach_o, dealt, free, &mut vals);
+                            self.br_into(child, p, reach_o, dealt, free, rec, &mut vals);
                             if a == 0 {
                                 out.copy_from_slice(&vals);
                             } else {
                                 for i in 0..nh {
                                     if vals[i] > out[i] {
                                         out[i] = vals[i];
+                                        if let Some(pk) = picked.as_mut() {
+                                            pk[i] = a as u8;
+                                        }
                                     }
                                 }
                             }
+                        }
+                        if let (Some(rec), Some(pk)) = (rec, picked) {
+                            rec.lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(node_idx, pk);
                         }
                     }
                 } else {
@@ -141,7 +218,7 @@ impl Solver {
                         }
                         let child = spot.tree.children[node.children_start as usize + a];
                         vals.fill(0.0);
-                        self.br_into(child, p, &reach_buf, dealt, free, &mut vals);
+                        self.br_into(child, p, &reach_buf, dealt, free, rec, &mut vals);
                         for i in 0..nh {
                             out[i] += vals[i];
                         }
@@ -168,11 +245,13 @@ impl Solver {
         free: bool,
     ) -> Vec<f32> {
         let mut out = vec![0f32; self.spot.hands[p].len()];
-        self.avg_into(node_idx, p, reach_o, dealt, free, &mut out);
+        self.avg_into(node_idx, p, reach_o, dealt, free, None, &mut out);
         out
     }
 
     /// Average-strategy traversal writing into `out` (must be zeroed on entry).
+    /// With `policy`, `p` plays it at the nodes it holds.
+    #[allow(clippy::too_many_arguments)]
     fn avg_into(
         &self,
         node_idx: u32,
@@ -180,6 +259,7 @@ impl Solver {
         reach_o: &[f32],
         dealt: Dealt,
         free: bool,
+        policy: Option<&ReplyPolicy>,
         out: &mut [f32],
     ) {
         // Exact for this read-only traversal: zero opponent reach gives zero CFVs.
@@ -225,19 +305,37 @@ impl Solver {
                     reach_o,
                     dealt,
                     out,
-                    |s, c, _rp, ro, d, o| s.avg_into(c, p, ro, d, free, o),
+                    |s, c, _rp, ro, d, o| s.avg_into(c, p, ro, d, free, policy, o),
                 );
             }
             KIND_ACTION => {
                 let na = node.num_children as usize;
                 if node.player as usize == p {
+                    let mut vals = Buf::for_overwrite(nh);
+                    if let Some(picked) = policy.and_then(|pol| pol.nodes.get(&node_idx)) {
+                        // every hand takes its one written-down action; an
+                        // action no hand takes is not walked
+                        for a in 0..na {
+                            if !picked.iter().any(|&x| x as usize == a) {
+                                continue;
+                            }
+                            let child = spot.tree.children[node.children_start as usize + a];
+                            vals.fill(0.0);
+                            self.avg_into(child, p, reach_o, dealt, free, policy, &mut vals);
+                            for i in 0..nh {
+                                if picked[i] as usize == a {
+                                    out[i] = vals[i];
+                                }
+                            }
+                        }
+                        return;
+                    }
                     let mut sigma = Buf::for_overwrite(na * nh);
                     self.average_strategy_view(node_idx, node, &mut sigma, free);
-                    let mut vals = Buf::for_overwrite(nh);
                     for a in 0..na {
                         let child = spot.tree.children[node.children_start as usize + a];
                         vals.fill(0.0);
-                        self.avg_into(child, p, reach_o, dealt, free, &mut vals);
+                        self.avg_into(child, p, reach_o, dealt, free, policy, &mut vals);
                         let sig = &sigma[a * nh..(a + 1) * nh];
                         for i in 0..nh {
                             out[i] += sig[i] * vals[i];
@@ -257,7 +355,7 @@ impl Solver {
                         }
                         let child = spot.tree.children[node.children_start as usize + a];
                         vals.fill(0.0);
-                        self.avg_into(child, p, &reach_buf, dealt, free, &mut vals);
+                        self.avg_into(child, p, &reach_buf, dealt, free, policy, &mut vals);
                         for i in 0..nh {
                             out[i] += vals[i];
                         }

@@ -2,6 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.19.0 - 2026-12-04
+
+The WHY view was checked against solves made for the purpose, and three things changed:
+
+- **Combo by combo.** Point at a hand in the WHY view and the popup now also lists each of its combos on a line of its own: how often it bets, what the bet gains it, what it costs it, and what is left (bet minus check). A combo that always bets shows its own gain instead of being averaged with the combos that mix. With the HANDS tab open, each combo of the hand you point at (or click) gets its own reasons in words. The popup also shows the hand's own total, bet minus check, as a number.
+- **A hand that always bets no longer looks better than it is.** WHY compares the bet with what the hand would earn by checking instead. For a hand that never checks, that used the hand's own play after a check, which the solve hardly worked on, so the gain came out too big. Now the hand plays its best after either action. Hands that mix read as before.
+- **Range bets are marked as rough.** Where a player checks less than 5% of the time, nobody's play after a check was solved. The numbers are then about right for the range as a whole and rough hand by hand, and WHY says so; the **!** beside it gives the steps to get exact numbers.
+
+The second and third need GTOpen restarted.
+
 ## 1.18.0 - 2026-12-03
 
 Postflop Reports got a round of work:

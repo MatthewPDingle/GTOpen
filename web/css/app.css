@@ -667,6 +667,9 @@ textarea {
 .matrix.why .cell .sub { justify-content: flex-start; font-size: 10px; font-weight: 400; }
 .legend .why-key { color: var(--ink-dim); }
 .legend .why-key b { color: var(--ink); font-weight: 400; }
+/* a decision where one of the two actions is hardly played: the numbers are rough */
+.legend .why-rough, .why-head .why-rough, .why-pop .ph .why-rough { color: #f5c542; font-style: normal; }
+.legend .why-rough, .why-head .why-rough { font-size: 10.5px; display: inline-flex; align-items: center; }
 .why-wait { display: inline-flex; align-items: center; gap: 9px; font-size: 11px; color: var(--ink-dim); }
 .why-wait b { color: var(--ink); font-weight: 400; font-family: var(--font-data); }
 .why-wait .info-dot { margin-left: 0; }
@@ -703,7 +706,8 @@ textarea {
 #hand-pop.why { width: 430px; padding: 9px 11px 10px; }
 .why-pop .ph { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 6px; }
 .why-pop .ph b { font: 600 14px var(--font-data); color: var(--ink); }
-.why-pop .ph span { font: 10px var(--font-data); color: var(--ink-dim); }
+.why-pop .ph > span { font: 10px var(--font-data); color: var(--ink-dim); }
+.why-pop .ph > span b { font: 600 11.5px var(--font-data); color: var(--ink); }
 .why-pop .pr { display: grid; grid-template-columns: 96px 44px 70px 1fr; gap: 8px; align-items: center; padding: 3px 0; font-size: 11.5px; }
 .why-pop .pr .l { color: var(--ink); }
 .why-pop .pr .v { font: 600 11.5px var(--font-data); text-align: right; color: var(--ink); }
@@ -712,6 +716,29 @@ textarea {
 .why-pop .pr .bar i { display: block; height: 100%; }
 .why-pop .pr .w { color: var(--ink-dim); font-size: 11px; line-height: 1.3; }
 .why-pop .pf { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 11px; color: var(--ink-dim); }
+.why-pop .pr-net { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 5px; }
+.why-pop .pr-net .l { grid-column: 1; white-space: nowrap; color: var(--ink-dim); }
+.why-pop .pr-net .v { grid-column: 2; }
+/* one line per combo: name, how often, gains bar, gains, costs, what is left */
+.why-pop .pc-list { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.why-pop .pc { display: grid; grid-template-columns: 62px 38px 1fr 44px 44px 76px; gap: 8px; align-items: center; padding: 2px 0; font: 11.5px var(--font-data); }
+.why-pop .pc span { text-align: right; }
+.why-pop .pc .n, .why-pop .pc-head span:first-child { text-align: left; }
+.why-pop .pc .n { font-weight: 600; }
+.why-pop .pc .f, .why-pop .pc .g { color: var(--ink); }
+.why-pop .pc .c { color: var(--ink-dim); }
+.why-pop .pc .net { font-weight: 600; color: var(--ink); }
+.why-pop .pc .bar { display: flex; height: 9px; background: #151515; border-radius: 2px; overflow: hidden; }
+.why-pop .pc .bar i { display: block; height: 100%; }
+.why-pop .pc.dim { opacity: .45; }
+.why-pop .pc-head { font: 9.5px var(--font-data); color: var(--ink-dim); letter-spacing: .03em; padding-bottom: 3px; }
+/* the HANDS tab in the WHY view: a block per combo */
+.why-combos { padding: 2px 2px 8px; }
+.why-combos .pf.top { margin: 0 0 8px; padding: 0; border: 0; }
+.why-combos .wc { padding: 7px 0 6px; border-top: 1px solid var(--line); }
+.why-combos .wc .ph { margin-bottom: 3px; }
+.why-combos .wc .ph b { font-size: 13px; }
+.why-combos .pr { grid-template-columns: 84px 40px 54px 1fr; gap: 7px; }
 
 /* combo detail */
 #combo-detail { max-height: 460px; overflow-y: auto; }
@@ -1381,6 +1408,7 @@ button.lb-go:hover { background: var(--panel2); }
   letter-spacing: 0; text-transform: none; vertical-align: 1px;
 }
 .info-dot:hover { border-color: var(--accent); color: var(--accent); }
+.info-dot.warn { border-color: #f5c542; color: #f5c542; }
 .info-dot:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 
 /* toast */

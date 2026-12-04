@@ -55,15 +55,48 @@ fn groups(s: &Solver, opponent: usize) -> Vec<u16> {
         .collect()
 }
 
-/// Parts sum to the gain, and the gain is the EV gap Browse shows.
+/// What each of the player's hands earns by taking action `a` at `path`: with
+/// its best reply after it when the line is solved, else with its average
+/// play (the number Browse shows).
+fn action_evs(s: &Solver, path: &[PathStep], a: usize, solved: bool) -> Vec<Option<f32>> {
+    let node = s.node_view(path).unwrap();
+    let p = node.player.unwrap() as usize;
+    if !solved {
+        return node.players[p]
+            .hands
+            .iter()
+            .map(|h| h.evs.as_ref().and_then(|e| e[a]))
+            .collect();
+    }
+    let walk = s.walk_path(path).unwrap();
+    let n = &s.spot.tree.nodes[walk.node_idx as usize];
+    let child = s.spot.tree.children[n.children_start as usize + a];
+    let cfv = s.traverse_br(child, p, &walk.reach[1 - p], walk.dealt);
+    node.players[p]
+        .hands
+        .iter()
+        .zip(cfv)
+        .map(|(h, c)| (h.valid > 1e-9).then(|| c / h.valid + n.put[p] as f32))
+        .collect()
+}
+
+/// Parts sum to the gain, and the gain is the gap between the two actions'
+/// EVs: each with the hand's best reply after it where the line is solved.
 fn check_adds_up(s: &Solver, path: &[PathStep]) -> solver::reasons::ReasonsView {
     let node = s.node_view(path).unwrap();
     let p = node.player.unwrap() as usize;
     let view = s.bet_reasons(path, None, None, &groups(s, 1 - p)).unwrap();
     assert_eq!(view.parts, PARTS.to_vec());
     assert_eq!(view.player as usize, p);
+    assert_eq!(view.base_solved, view.base_share >= solver::reasons::PLAYED);
+    assert_eq!(
+        view.target_solved,
+        view.target_share >= solver::reasons::PLAYED
+    );
+    let ev_base = action_evs(s, path, view.base, view.base_solved);
+    let ev_target = action_evs(s, path, view.target, view.target_solved);
     let mut seen = 0;
-    for (h, n) in view.hands.iter().zip(&node.players[p].hands) {
+    for (i, (h, n)) in view.hands.iter().zip(&node.players[p].hands).enumerate() {
         assert_eq!(h.combo, n.combo);
         let (Some(gain), Some(parts)) = (h.gain, h.parts) else {
             continue;
@@ -75,8 +108,7 @@ fn check_adds_up(s: &Solver, path: &[PathStep]) -> solver::reasons::ReasonsView 
             "{}: parts {sum} vs gain {gain}",
             h.combo
         );
-        let evs = n.evs.as_ref().unwrap();
-        let gap = evs[view.target].unwrap() - evs[view.base].unwrap();
+        let gap = ev_target[i].unwrap() - ev_base[i].unwrap();
         assert!(
             (gap - gain).abs() < 5e-3,
             "{}: EV gap {gap} vs gain {gain}",
@@ -314,4 +346,50 @@ fn a_summary_by_kind_of_hand_keeps_the_sums() {
     assert_eq!(name("no_made", "combo"), "combo");
     assert_eq!(name("king_high", "bdfd2"), "king_high");
     assert_eq!(name("no_made", "no_draw"), "no_made");
+}
+
+#[test]
+fn a_hand_is_valued_by_its_best_reply_where_the_line_is_solved() {
+    let s = solve("Ks8s4d2c", 60);
+    // OOP checks, IP: check or bet, both played by the range
+    let path = [act(0)];
+    let view = check_adds_up(&s, &path);
+    assert!(view.base_solved && view.target_solved);
+    assert!(view.base_share > 0.05 && view.target_share > 0.05);
+    assert!((view.base_share + view.target_share - 1.0).abs() < 1e-3);
+    // the best reply after an action is never worth less than the solved
+    // play after it, so no hand's EV of an action falls
+    let node = s.node_view(&path).unwrap();
+    for a in [view.base, view.target] {
+        let best = action_evs(&s, &path, a, true);
+        let solved = action_evs(&s, &path, a, false);
+        for ((b, v), h) in best.iter().zip(&solved).zip(&node.players[1].hands) {
+            if let (Some(b), Some(v)) = (b, v) {
+                assert!(b + 1e-3 >= *v, "{}: {b} vs {v}", h.combo);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_line_the_range_hardly_plays_keeps_its_average_play_and_says_so() {
+    use solver::query::{HandEdit, LockMode};
+    let mut s = solve("Ks8s4d2c", 60);
+    let path = [act(0)];
+    // every hand of IP bets 99% of the time: the check is hardly played
+    let edits = s.spot.hands[1]
+        .iter()
+        .map(|h| HandEdit {
+            combo: solver::combo_to_string(h.c1, h.c2),
+            freqs: vec![0.01, 0.99],
+        })
+        .collect();
+    s.lock_node(&path, LockMode::Hands { edits }, "range bet".into())
+        .unwrap();
+    s.ensure_symmetric();
+    // check_adds_up compares the check side with Browse's own (average) EV
+    let view = check_adds_up(&s, &path);
+    assert!(!view.base_solved, "check share {}", view.base_share);
+    assert!(view.target_solved);
+    assert!((view.base_share - 0.01).abs() < 1e-3);
 }
