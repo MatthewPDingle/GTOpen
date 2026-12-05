@@ -49,20 +49,22 @@ function finish(acc) {
  * kinds}, why: {target, base, groups: [{g, reach, betting, all, bet, who}]}}).
  * Returns null when no flop has a WHY here, else:
  *   n        flops pooled
- *   left     flops left out: the range hardly ever takes one of the two
- *            actions there (under PLAYED), so the play after it was never
- *            solved and the reasons would be guesses (Browse's WHY offers to
- *            solve that line). With `n` 0 nothing else is returned.
+ *   left     flops left out: the range hardly ever makes the bet there (under
+ *            PLAYED), so there is no bet to explain; or it hardly ever makes
+ *            the base action and the report is from before the server
+ *            worked that play out on the side (`why.aside`), so the reasons
+ *            would be guesses. With `n` 0 nothing else is returned.
  *   all      the whole range on every flop: {bet, shares, main, gains, cost}
  *   sizes    which bet was explained: [{label, kind, flops}], most flops first
  *   flops    one line per kind of flop: {key, name, n, bet, shares, main, gains, cost}
- *   hands    one line per kind of hand: {key, title, share, bet, quiet, shares, main, gains, cost}
+ *   hands    one line per kind of hand: {key, title, own, share, bet, quiet, shares, main, parts, gains, cost}
+ *            (`own`: the kind's index in GROUPS, which names its 'draw' part and its kind of bet)
  */
 export function poolWhy(rows, { base = 'check' } = {}) {
   const kept = rows.filter(r => r.why && Array.isArray(r.why.groups) && r.why.groups.length);
   if (!kept.length) return null;
   const played = (r, a) => !Array.isArray(r.strat?.freqs) || !(r.strat.freqs[a] < PLAYED);
-  const live = kept.filter(r => played(r, r.why.base) && played(r, r.why.target));
+  const live = kept.filter(r => (r.why.aside || played(r, r.why.base)) && played(r, r.why.target));
   const left = kept.length - live.length;
   if (!live.length) return { n: 0, left };
   const line = (acc, own = null) => {
@@ -93,7 +95,7 @@ export function poolWhy(rows, { base = 'check' } = {}) {
   const byHand = GROUPS.map(() => blank());
   for (const r of live) for (const g of r.why.groups) if (byHand[g.g]) add(byHand[g.g], g, r.weight || 1);
   const total = byHand.reduce((s, a) => s + a.reach, 0);
-  const hands = GROUPS.map(([key, title], g) => ({ key, title, share: total > 0 ? byHand[g].reach / total : 0, ...line(byHand[g], g) }))
+  const hands = GROUPS.map(([key, title], g) => ({ key, title, own: g, share: total > 0 ? byHand[g].reach / total : 0, ...line(byHand[g], g) }))
     .filter(h => h.share >= MIN_HAND_SHARE);
 
   return {

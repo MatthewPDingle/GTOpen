@@ -95,6 +95,15 @@ assert.equal(pool.left, 0, 'flops whose report does not say how often each actio
   assert.ok(Math.abs(p.hands.find(h => h.key === 'top_pair').bet - 0.8) < 1e-9);
   // nothing left to pool
   assert.deepEqual(poolWhy([mixed[1], mixed[2]]), { n: 0, left: 2 });
+  // a range bet whose check the server worked out on the side is solved: it counts
+  const aside = r => ({ ...r, why: { ...r.why, aside: true } });
+  const q = poolWhy([mixed[0], aside(mixed[1]), mixed[2], mixed[3]]);
+  assert.equal(q.n, 3);
+  assert.equal(q.left, 1);
+  // a bet that is hardly made has nothing to explain, worked out or not
+  assert.deepEqual(poolWhy([aside(mixed[2])]), { n: 0, left: 1 });
+  // each kind of hand carries its group, which names its kind of bet
+  assert.ok(q.hands.every(h => typeof h.own === 'number' && h.parts));
 }
 assert.equal(poolWhy([]), null);
 console.log('report_why ok');

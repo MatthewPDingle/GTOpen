@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import { GAINS, COSTS, GROUPS, WHY_COLORS, storyGroup, classLabel, readWhy, combine, sharesOf, mainOf,
   whoNames, listOf, partText, storyOf, handTypeRows, rangeStory, cellStory, popRows, popFoot, verbsOf,
-  netOf, comboStories, rareLines, tryEdits, unsolvedNote, PLAYED, TRY_SHARE }
+  netOf, comboStories, rareLines, sideNote, howRarely, PLAYED, PART_LABELS, partLabel, sortOf, sortOfGroups, betType, typeLabel,
+  rangeBet, rangeBetText, RANGE_BET }
   from '../web/js/why.js';
 import { classify } from '../web/js/classify.js';
 import { cardFromString } from '../web/js/cards.js';
@@ -121,7 +122,62 @@ assert.equal(partText('lost', ['air']), 'folds out air, which pay more after a c
 assert.equal(partText('lost', ['air'], { base: 'call' }), 'folds out air, which pay more after a call');
 assert.equal(partText('pays', ['sets']), 'called by better: sets');
 assert.equal(partText('bloat', ['gutshots']), 'called by gutshots, and the bigger pot costs it later');
-assert.equal(partText('draw', []), 'a bigger pot for when it hits');
+// a better hand calls and the bet still does better: named by the hand that bets
+assert.equal(PART_LABELS.denial, 'Equity denial');
+assert.equal(sortOf(G('top_pair')), 'made');
+assert.equal(sortOf(G('fd')), 'draw');
+assert.equal(sortOf(G('ace_high')), 'nothing');
+assert.equal(sortOf(null), null);
+// a hand whose combos fall in two groups (KQs with one flush draw among its
+// king highs) still has one sort, unless made and unmade hands are mixed
+assert.equal(sortOfGroups([G('fd'), G('king_high')]), 'nothing');
+assert.equal(sortOfGroups([G('fd'), G('gutshot')]), 'draw');
+assert.equal(sortOfGroups([G('set'), G('top_pair')]), 'made');
+assert.equal(sortOfGroups([G('top_pair'), G('fd')]), null);
+assert.equal(partLabel('draw', { sort: sortOfGroups([G('fd'), G('king_high')]) }), 'Draw');
+assert.equal(partLabel('draw', { sort: sortOfGroups([G('top_pair'), G('fd')]) }), 'Draw / block');
+assert.equal(partLabel('draw', { own: G('fd') }), 'Draw');
+assert.equal(partLabel('draw', { own: G('ace_high') }), 'Draw');
+assert.equal(partLabel('draw', { own: G('second_pair') }), 'Block');
+assert.equal(partLabel('draw', { own: G('fd'), river: true }), 'Block', 'nothing is left to draw to on the river');
+assert.equal(partLabel('draw'), 'Draw / block', 'hands of both sorts together');
+assert.equal(partLabel('denial', { own: G('fd') }), 'Equity denial');
+assert.equal(partText('draw', ['top pair'], { own: G('fd') }), 'called by top pair, with a bigger pot for when it hits');
+assert.equal(partText('draw', ['top pair'], { own: G('second_pair') }), 'called by top pair, and still loses less than after a check');
+assert.equal(partText('draw', ['sets'], { own: G('fd'), river: true, base: 'call' }), 'called by sets, and still loses less than after a call');
+assert.equal(partText('draw', ['top pair']), 'called by top pair, and still does better than after a check');
+
+// ----- the kind of bet a hand makes -----
+{
+  const v = verbsOf({ label: 'Bet 3.38 (75%)', kind: 'bet' }, { label: 'Check', kind: 'check' });
+  const r = verbsOf({ label: 'Raise 12.5 (60%)', kind: 'raise' }, { label: 'Call', kind: 'call' });
+  const P = (o = {}) => ({ value: 0, bluff: 0, denial: 0, draw: 0, ...o });
+  const name = (parts, opts, verbs = v) => typeLabel(betType(P(parts), opts), verbs);
+  assert.equal(name({ value: 2, denial: 0.3 }, { own: G('overpair') }), 'Value bet');
+  assert.equal(name({ value: 2, denial: 0.3 }, { own: G('overpair') }, r), 'Value raise');
+  assert.equal(name({ value: 2, denial: 1 }, { own: G('overpair') }), 'Value bet and equity denial', 'a second reason from 30% of the gain');
+  assert.equal(name({ denial: 2, value: 1 }, { own: G('third_pair') }), 'Equity denial and value');
+  assert.equal(name({ denial: 2, value: 0.5 }, { own: G('third_pair') }), 'Equity denial');
+  // better hands fold: a bluff, or a semi-bluff when the hand can still get there
+  assert.equal(name({ bluff: 1 }, { own: G('no_made') }), 'Bluff');
+  assert.equal(name({ bluff: 1 }, { own: G('fd') }), 'Semi-bluff', 'a draw');
+  assert.equal(name({ bluff: 1, draw: 0.4 }, { own: G('ace_high') }), 'Semi-bluff', 'or enough of the gain comes from calls');
+  assert.equal(name({ bluff: 1, draw: 0.1 }, { own: G('ace_high') }), 'Bluff');
+  assert.equal(name({ bluff: 1, draw: 0.5 }, { own: G('weak_pair') }), 'Bluff and block', 'a made hand turned into a bluff is no semi-bluff');
+  assert.equal(name({ bluff: 1, draw: 0.2 }, { own: G('third_pair') }), 'Bluff');
+  assert.equal(name({ bluff: 1, draw: 0.4 }), 'Semi-bluff', 'hands of several kinds together go by the money');
+  assert.equal(name({ bluff: 1 }, { own: G('fd'), river: true }), 'Bluff', 'the river has no semi-bluff');
+  assert.equal(name({ draw: 1, bluff: 0.6 }, { own: G('oesd') }), 'Semi-bluff', 'both reasons are one kind of bet');
+  // better hands call and the bet still does better
+  assert.equal(name({ draw: 1, value: 0.2 }, { own: G('second_pair') }), 'Block bet');
+  assert.equal(name({ draw: 1 }, { own: G('gutshot') }), 'Semi-bluff');
+  assert.equal(name({ draw: 1 }, { own: G('gutshot'), river: true }), 'Block bet');
+  assert.equal(name({ value: 1, draw: 0.9 }, { own: G('second_pair') }), 'Value bet and block');
+  // nothing to gain: no kind of bet
+  assert.equal(betType(P(), {}), null);
+  assert.equal(typeLabel(null, v), '');
+  assert.deepEqual(betType(P({ value: 1 }), {}), { main: 'value', second: null });
+}
 {
   const v = verbsOf({ label: 'Bet 3.38 (75%)', kind: 'bet' }, { label: 'Check', kind: 'check' });
   assert.equal(v.head, 'bets 3.38');
@@ -153,6 +209,10 @@ assert.equal(partText('draw', []), 'a bigger pot for when it hits');
   assert.deepEqual(over.examples, ['AA']);
   near(over.bet, 0.7);
   assert.equal(over.main, 'value');
+  assert.deepEqual(over.type, { main: 'value', second: null });
+  assert.equal(over.own, G('overpair'));
+  assert.equal(under.type, null, 'hands that mostly check make no kind of bet');
+  assert.deepEqual(nothing.type, { main: 'bluff', second: 'denial' });
   assert.deepEqual(over.gains, [{ part: 'value', text: 'called by top pair' }], 'a small second reason is not named');
   assert.deepEqual(over.cost, { part: 'raised', text: 'raised by sets' });
   assert.equal(under.quiet, true, 'mostly checks');
@@ -180,7 +240,12 @@ assert.equal(partText('draw', []), 'a bigger pot for when it hits');
   assert.equal(rows[0].text, 'called by top pair, gutshots and second pair');
   near(rows[0].width, 1);
   const v = verbsOf({ label: 'Bet 3.38 (75%)', kind: 'bet' }, { label: 'Check', kind: 'check' });
-  assert.equal(popFoot(kk, 'KK', v), 'Gains and costs cancel: betting and checking earn KK the same, so it does both.');
+  // a hand that does both: balance decides how often
+  assert.equal(popFoot(kk, 'KK', { ...v, other: 'BB' }), 'Betting and checking earn KK the same, so it does both. ' +
+    'Balance sets how often: it bets just often enough that BB cannot gain by answering differently.');
+  assert.ok(popFoot(kk, 'KK', v).includes('the other player cannot gain'));
+  assert.equal(popFoot({ ...kk, bet: 1 }, 'KK', v), 'Betting and checking earn KK about the same.');
+  assert.equal(rows[0].label, 'Value');
   const tt = combine(readWhy(reply([hand('ThTd', 1, 1, { value: 2, raised: -0.5 })])).hands);
   assert.equal(popFoot(tt, 'TT', v), 'The gains are bigger than the costs, so TT always bets.');
   const low = combine(readWhy(reply([hand('3h3d', 1, 0, { value: 0.2, pays: -1 })])).hands);
@@ -213,6 +278,7 @@ assert.equal(partText('draw', []), 'a bigger pot for when it hits');
   near(cs[0].width, 1, 'the biggest gain or cost among the combos fills the bar');
   near(cs[2].width, 0.3 / 1.2);
   assert.equal(cs[0].main, 'value');
+  assert.deepEqual(cs.map(c => typeLabel(c.type, { act: 'bet' })), ['Value bet', 'Value bet', ''], 'a combo that never bets makes no kind of bet');
   assert.equal(cs[0].rows[0].text, 'called by underpairs', "the words are the combo's own");
   assert.equal(cs[1].rows[0].text, 'called by ace high');
   near(cs[0].shares.value, 1);
@@ -225,7 +291,7 @@ assert.equal(partText('draw', []), 'a bigger pot for when it hits');
   assert.equal(`${r.act} − ${r.base}`, 'raise − call');
 }
 
-// ----- a line the range hardly plays: no reasons, a one-click solve of that line -----
+// ----- a line the range hardly plays: worked out on the side, unseen -----
 {
   const v = verbsOf({ label: 'Bet 3.38 (75%)', kind: 'bet' }, { label: 'Check', kind: 'check' });
   // actions: check, bet, all-in
@@ -247,39 +313,47 @@ assert.equal(partText('draw', []), 'a bigger pot for when it hits');
   assert.equal(rareLines(hs, [2]).length, 0);
   // nobody gets here: nothing is solved
   assert.deepEqual(rareLines([{ combo: 'KhKd', reach: 0, strategy: [0.5, 0.5] }], [0]), [{ action: 0, share: 0 }]);
+  assert.equal(howRarely(0.0035), 'only 0.4% of the time');
+  assert.equal(howRarely(0.02), 'only 2% of the time');
+  assert.equal(howRarely(0), 'almost never');
 
-  const note = unsolvedNote(rare, 0, 'BTN', v);
-  assert.equal(note.text, 'BTN checks only 0.4% of the time here, so this solve never learned what a check earns. ' +
-    'Reasons read off it would be guesses.');
-  assert.equal(note.button, 'SOLVE THE CHECK');
-  assert.ok(note.tip.startsWith('Makes every hand of BTN check 10% of the time at this decision and solves again'), note.tip);
-  assert.ok(note.tip.includes('NODE LOCKING'), 'it says where the lock shows');
+  // what WHY says while the server works that line out: no lock, no button
+  const note = sideNote(rare, 0, 'BTN', v);
+  assert.equal(note.text, 'BTN checks only 0.4% of the time here, so first working out what a check would earn');
+  assert.ok(note.tip.includes('Your solve and its strategy stay exactly as they are.'), note.tip);
+  assert.ok(!/lock|10%|button/i.test(note.text + note.tip), 'nothing of the machinery shows');
   assert.ok(!note.tip.includes('"'), 'the tip goes into an attribute');
-  assert.equal(note.toast, 'every hand of BTN now checks 10% here: solving again');
-  assert.equal(unsolvedNote([], 0, 'BTN', v), null);
+  assert.equal(sideNote([], 0, 'BTN', v), null);
   // a size that is hardly used
-  const size = unsolvedNote([{ action: 1, share: 0.02 }], 0, 'BB', v);
-  assert.ok(size.text.startsWith('BB bets this size only 2% of the time here, so this solve never learned what this bet earns.'), size.text);
-  assert.equal(size.button, 'SOLVE THE BET');
-  // never
-  assert.ok(unsolvedNote([{ action: 0, share: 0 }], 0, 'BTN', v).text.startsWith('BTN checks almost never here'));
-  // a raise compared with a call: the call is the rare one
+  assert.equal(sideNote([{ action: 1, share: 0.02 }], 0, 'BB', v).text,
+    'BB bets this size only 2% of the time here, so first working out what this bet would earn');
+  // a raise compared with a call: the call is the rare one; both rare: the base is named
   const r = verbsOf({ label: 'Raise 12 (60%)', kind: 'raise' }, { label: 'Call 4', kind: 'call' });
-  assert.equal(unsolvedNote([{ action: 1, share: 0.01 }], 1, 'BB', r).button, 'SOLVE THE CALL');
-  // both rare: the base is named first
-  assert.equal(unsolvedNote([{ action: 2, share: 0.01 }, { action: 0, share: 0.02 }], 0, 'BTN', v).button, 'SOLVE THE CHECK');
+  assert.ok(sideNote([{ action: 1, share: 0 }], 1, 'BB', r).text.startsWith('BB calls almost never here, so first working out what a call would earn'));
+  assert.ok(sideNote([{ action: 2, share: 0.01 }, { action: 0, share: 0.02 }], 0, 'BTN', v).text.startsWith('BTN checks only 2%'));
+  // the reply says when its numbers were worked out on the side
+  assert.equal(readWhy({ aside: true }).aside, true);
+  assert.equal(readWhy({}).aside, false);
+}
 
-  // the lock: every hand takes the rare action 10%, the rest scaled down
-  const edits = tryEdits(hs, [0]);
-  assert.deepEqual(edits.map(e => e.combo), ['KhKd', 'AhKd', '7h2d']);
-  const kk = edits[0].freqs;
-  assert.ok(Math.abs(kk[0] - (0.1 + 0.9 * 0.002)) < 1e-12 && Math.abs(kk[1] - 0.9 * 0.99) < 1e-12);
-  for (const e of edits) assert.ok(Math.abs(e.freqs.reduce((a, b) => a + b, 0) - 1) < 1e-9, e.combo);
-  assert.ok(rareLines(hs.map((h, k) => ({ ...h, strategy: edits[k]?.freqs ?? null })), [0]).length === 0, 'then the line is played');
-  assert.equal(TRY_SHARE, 0.1);
-  // two rare actions at once
-  const two = tryEdits([{ combo: 'KhKd', strategy: [0, 1, 0] }], [0, 2])[0].freqs;
-  assert.deepEqual(two.map(x => +x.toFixed(6)), [0.1, 0.8, 0.1]);
+// ----- a range bet: said once, for the range as a whole -----
+{
+  const v = verbsOf({ label: 'Bet 3.38 (75%)', kind: 'bet' }, { label: 'Check', kind: 'check' });
+  const h = (reach, net) => ({ reach, parts: { value: Math.max(net, 0) + 1, bluff: 0, denial: 0, draw: 0, lost: Math.min(net, 0) - 1, pays: 0, bloat: 0, raised: 0 } });
+  const hands = [h(6, 1.2), h(3, 0.4), h(1, 0.001), { reach: 5, parts: null }, { reach: 0, parts: h(1, -5).parts }];
+  assert.equal(RANGE_BET, 0.95);
+  const rb = rangeBet(hands, 0.001, v, 0.01);
+  assert.deepEqual([rb.checks, rb.more, rb.less].map(x => +x.toFixed(4)), [0.001, 0.9, 0]);
+  assert.ok(Math.abs(rb.same - 0.1) < 1e-9);
+  assert.equal(rangeBetText(rb, 'LJ', v), 'LJ checks only 0.1% of the time here. Betting earns 90% of its hands more than checking ' +
+    'and about the same for the rest, so the whole range bets. Each hand still has its own reason, below.');
+  assert.ok(rangeBetText(rangeBet([h(1, 1)], 0, v), 'LJ', v).includes('Betting earns every hand more than checking, so the whole range bets.'));
+  assert.ok(rangeBetText(rangeBet([h(9, 1), h(1, -0.5)], 0.01, v), 'LJ', v).includes('about the same for 0% and a little less for 10%'));
+  // the range checks often enough, or the bet is compared with a call: no range bet
+  assert.equal(rangeBet(hands, 0.2, v), null);
+  assert.equal(rangeBet(hands, null, v), null);
+  assert.equal(rangeBet(hands, 0.001, verbsOf({ label: 'Raise 12', kind: 'raise' }, { label: 'Call 4', kind: 'call' })), null);
+  assert.equal(rangeBetText(null, 'LJ', v), '');
 }
 
 // ----- Browse: which bet is explained, and when there is none -----
@@ -295,7 +369,7 @@ assert.equal(partText('draw', []), 'a bigger pot for when it hits');
     mode: 'why', player: 1, path: [{ type: 'action', index: 0 }], actionFilter: null, threeWay: false, why: null,
     posLabel: p => ['BB', 'CO'][p],
     whyBlock: P.whyBlock, whyShows: P.whyShows, whyTarget: P.whyTarget, whyKey: P.whyKey, whyReady: P.whyReady,
-    whyBase: P.whyBase, whyRare: P.whyRare, whyUnsolved: P.whyUnsolved, ensureWhy: P.ensureWhy,
+    whyBase: P.whyBase, whyRare: P.whyRare, whyQuiet: P.whyQuiet, ensureWhy: P.ensureWhy,
     whyProgressHtml: P.whyProgressHtml, loadWhy() { this.asked = (this.asked || 0) + 1; },
     effMode: P.effMode, dropWhy: P.dropWhy,
     ...over,
@@ -326,32 +400,48 @@ assert.equal(partText('draw', []), 'a bigger pot for when it hits');
   b.actionFilter = null;
   b.path = [];
   assert.equal(b.whyReady(), false, 'another decision');
-  // a range bet: the check is hardly played, so there are no reasons to show
+  // a range bet: the check is hardly played. The server is asked as ever (it
+  // works the check out by itself) and the answer shows as ever
   {
     const rb = [{ combo: 'KhKd', reach: 1, strategy: [0.002, 0.9, 0.098, 0] }, { combo: 'AhKd', reach: 2, strategy: [0.01, 0.95, 0.04, 0] }];
     const view = { ...mk().view, players: [{ hands: [] }, { hands: rb }] };
     const r = mk({ view });
     assert.equal(r.whyBase(), 0);
     assert.deepEqual(r.whyRare().map(x => x.action), [0]);
+    assert.equal(r.whyBlock(), null);
+    // while it waits, the line under the grid says what is being worked out: no button
+    r._whyAsk = { key: r.whyKey(), loading: true, done: 0, total: 0 };
+    let html = r.whyProgressHtml();
+    assert.ok(html.includes('CO checks only 0.7% of the time here, so first working out what a check would earn'), html);
+    assert.ok(!/<button[^>]*class="btn/.test(html) && !/lock/i.test(html), html);
+    r._whyAsk = { key: r.whyKey(), loading: true, done: 0, total: 40, line: true, rounds: 120 };
+    assert.ok(r.whyProgressHtml().includes('120 rounds'));
+    // then the split itself, with its bar
+    r._whyAsk = { key: r.whyKey(), loading: true, done: 10, total: 40, line: false };
+    html = r.whyProgressHtml();
+    assert.ok(html.includes('Working out why CO bets 2') && html.includes('25%'), html);
+    r._whyAsk = null;
     r.ensureWhy();
-    assert.equal(r.asked, undefined, 'the server is not asked: the answer could not be shown');
-    r.why = { key: r.whyKey() };
-    assert.equal(r.whyReady(), false, 'even an answer in hand is not shown');
-    assert.equal(r.whyUnsolved().button, 'SOLVE THE CHECK');
-    const html = r.whyProgressHtml();
-    assert.ok(html.includes('class="btn sm why-solve"') && html.includes('CO checks only 0.7% of the time here'), html);
-    // a rare size picked on the tiles: that bet is the unsolved one too
-    const picked = mk({ view, actionFilter: 3 });
-    assert.deepEqual(picked.whyRare().map(x => x.action), [0, 3]);
-    // where both are played the server is asked as before
+    assert.equal(r.asked, 1, 'the server is asked');
+    r.why = { key: r.whyKey(), aside: true };
+    assert.equal(r.whyReady(), true, 'and its answer is shown');
+    // where both are played nothing is worked out on the side
     const ok = mk();
     assert.deepEqual(ok.whyRare(), []);
-    ok.ensureWhy();
-    assert.equal(ok.asked, 1);
-    // the server's own word counts where the page's sum says played
-    ok.why = { key: ok.whyKey(), base: 0, target: 1, baseSolved: false, baseShare: 0.0499, targetSolved: true };
-    assert.deepEqual(ok.whyRare(), [{ action: 0, share: 0.0499 }]);
-    assert.equal(ok.whyReady(), false);
+    ok._whyAsk = { key: ok.whyKey(), loading: true, done: 0, total: 0 };
+    assert.ok(ok.whyProgressHtml().includes('Working out why CO bets 2'));
+    // a bet the range hardly makes: nothing to explain, unless that size is picked
+    const cb = [{ combo: 'KhKd', reach: 1, strategy: [0.97, 0.02, 0.01, 0] }, { combo: 'AhKd', reach: 2, strategy: [0.99, 0.01, 0, 0] }];
+    const quiet = mk({ view: { ...mk().view, players: [{ hands: [] }, { hands: cb }] } });
+    assert.equal(quiet.whyBlock(), 'CO bets only 1% of the time here, so there is no bet to explain. ' +
+      "Click a bet's tile to see what it would gain and cost.");
+    quiet.ensureWhy();
+    assert.equal(quiet.asked, undefined);
+    const picked = mk({ view: quiet.view, actionFilter: 1 });
+    assert.equal(picked.whyBlock(), null);
+    assert.deepEqual(picked.whyRare().map(x => x.action), [1]);
+    picked.ensureWhy();
+    assert.equal(picked.asked, 1);
   }
   // a refresh drops a finished answer and a failed request, not one in flight
   b._whyAsk = { key: 'x', loading: true };
