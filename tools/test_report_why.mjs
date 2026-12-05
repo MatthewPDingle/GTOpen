@@ -76,5 +76,25 @@ assert.equal(q.quiet, true);
 assert.ok(Math.abs(q.parts.pays + 1) < 1e-9);
 
 assert.equal(poolWhy([rows[4]]), null);
+assert.equal(pool.left, 0, 'flops whose report does not say how often each action is taken are kept');
+
+// a flop where the range hardly ever checks (or hardly makes the bet) is left out: its reasons would be guesses
+{
+  const withFreqs = (r, freqs) => ({ ...r, strat: { ...strat, freqs } });
+  const mixed = [
+    withFreqs(rows[0], [0.4, 0.5, 0.1]),     // both played
+    withFreqs(rows[1], [0.004, 0.9, 0.096]), // a range bet: the check is 0.4%
+    withFreqs(rows[2], [0.5, 0.48, 0.02]),   // the bet explained (the big one) is 2%
+    withFreqs(rows[3], [0.05, 0.05, 0.9]),   // 5% is played
+  ];
+  const p = poolWhy(mixed);
+  assert.equal(p.n, 2);
+  assert.equal(p.left, 2);
+  assert.deepEqual(p.sizes.map(x => [x.label, x.flops]), [['Bet 6.77 (33%)', 1], ['Bet 15.38 (75%)', 1]]);
+  // top pair is now the first flop's alone
+  assert.ok(Math.abs(p.hands.find(h => h.key === 'top_pair').bet - 0.8) < 1e-9);
+  // nothing left to pool
+  assert.deepEqual(poolWhy([mixed[1], mixed[2]]), { n: 0, left: 2 });
+}
 assert.equal(poolWhy([]), null);
 console.log('report_why ok');

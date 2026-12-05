@@ -9,7 +9,7 @@
 // tools/test_report_why.mjs.
 
 import { texOf } from './textures.js';
-import { GROUPS, GAINS, COSTS, sharesOf, mainOf, storyOf, QUIET } from './why.js';
+import { GROUPS, GAINS, COSTS, sharesOf, mainOf, storyOf, QUIET, PLAYED } from './why.js';
 import { FLOP_KINDS, MIN_FLOPS, MIN_SHARE } from './report_short.js';
 
 /** The server's part order (PARTS in reasons.rs). */
@@ -48,14 +48,23 @@ function finish(acc) {
  * `rows`: the report's flops at a decision ({board, weight, strat: {actions,
  * kinds}, why: {target, base, groups: [{g, reach, betting, all, bet, who}]}}).
  * Returns null when no flop has a WHY here, else:
+ *   n        flops pooled
+ *   left     flops left out: the range hardly ever takes one of the two
+ *            actions there (under PLAYED), so the play after it was never
+ *            solved and the reasons would be guesses (Browse's WHY offers to
+ *            solve that line). With `n` 0 nothing else is returned.
  *   all      the whole range on every flop: {bet, shares, main, gains, cost}
  *   sizes    which bet was explained: [{label, kind, flops}], most flops first
  *   flops    one line per kind of flop: {key, name, n, bet, shares, main, gains, cost}
  *   hands    one line per kind of hand: {key, title, share, bet, quiet, shares, main, gains, cost}
  */
 export function poolWhy(rows, { base = 'check' } = {}) {
-  const live = rows.filter(r => r.why && Array.isArray(r.why.groups) && r.why.groups.length);
-  if (!live.length) return null;
+  const kept = rows.filter(r => r.why && Array.isArray(r.why.groups) && r.why.groups.length);
+  if (!kept.length) return null;
+  const played = (r, a) => !Array.isArray(r.strat?.freqs) || !(r.strat.freqs[a] < PLAYED);
+  const live = kept.filter(r => played(r, r.why.base) && played(r, r.why.target));
+  const left = kept.length - live.length;
+  if (!live.length) return { n: 0, left };
   const line = (acc, own = null) => {
     const agg = finish(acc);
     return { combos: agg.combos, bet: agg.bet, quiet: agg.bet < QUIET, shares: sharesOf(agg.parts), main: mainOf(agg.parts),
@@ -88,7 +97,7 @@ export function poolWhy(rows, { base = 'check' } = {}) {
     .filter(h => h.share >= MIN_HAND_SHARE);
 
   return {
-    n: live.length,
+    n: live.length, left,
     all: line(pool(live)),
     sizes: [...sizes.values()].sort((a, b) => b.flops - a.flops),
     flops, hands,

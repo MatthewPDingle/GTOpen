@@ -271,30 +271,73 @@ export function popRows(agg, opts = {}) {
     }));
 }
 
+/** How much of the range must take an action for the play after it to count
+ *  as solved (PLAYED in crates/solver/src/reasons.rs: keep the two the same). */
+export const PLAYED = 0.05;
+/** How often every hand is made to take a hardly played action, so that the
+ *  solve learns the play after it. */
+export const TRY_SHARE = 0.1;
+
+/** Of the actions `which` (indexes into each hand's strategy), the ones the
+ *  range takes less than PLAYED of the time: nobody was trained on the play
+ *  after them, so what they earn cannot be told from this solve.
+ *  `hands`: the acting player's hands of /api/node ({reach, strategy}). */
+export function rareLines(hands, which) {
+  const out = [];
+  for (const action of [...new Set(which)]) {
+    if (!(action >= 0)) continue;
+    let all = 0, takes = 0;
+    for (const h of hands || []) {
+      if (!h?.strategy || !(h.reach > 0)) continue;
+      all += h.reach;
+      takes += h.reach * (h.strategy[action] || 0);
+    }
+    const share = all > 0 ? takes / all : 0;
+    if (share < PLAYED) out.push({ action, share });
+  }
+  return out;
+}
+
+/** A lock that makes every hand take each of the `actions` TRY_SHARE of the
+ *  time and play the rest as it does now, scaled down: the per-hand edits
+ *  for /api/lock. Solved again with it, both players learn those lines. */
+export function tryEdits(hands, actions, share = TRY_SHARE) {
+  const keep = 1 - share * actions.length;
+  return (hands || []).filter(h => h?.strategy).map(h => ({
+    combo: h.combo,
+    freqs: h.strategy.map((f, a) => keep * f + (actions.includes(a) ? share : 0)),
+  }));
+}
+
 /** "only 0.3% of the time", "almost never". */
 function howRarely(share) {
   if (!(share >= 0.0005)) return 'almost never';
   return `only ${(share * 100).toFixed(share < 0.00995 ? 1 : 0)}% of the time`;
 }
 
-/** When the range hardly ever takes one of the two actions compared, the
- *  play after it was never solved, and the numbers are rough hand by hand.
- *  Null when both lines are solved; else `short` (a few words for the page)
- *  and `tip` (what it means and how to get exact numbers). `who`: the
- *  player's name; `verbs`: verbsOf(). */
-export function roughNote(why, who, verbs) {
-  const base = why?.baseSolved === false, target = why?.targetSolved === false;
-  if (!base && !target) return null;
-  const act = base ? verbs.base : verbs.act; // 'check' | 'call' | 'bet' | 'raise'
-  const does = base ? `${verbs.base}s` : `${verbs.does} this size`;
-  const share = base ? why.baseShare : why.targetShare;
-  const lockTo = base ? `give ${verbs.base} 10%` : `give this ${verbs.act} 10%`;
+/** What WHY says instead of reasons when the range hardly ever takes one of
+ *  the two actions compared (`rare`: rareLines() of the base and the target,
+ *  `base`: the base action's index). The play after such an action was never
+ *  solved, so reasons read off this solve would be guesses: a bet can look
+ *  good only because the unsolved check line plays badly. `text`: what is
+ *  wrong; `button` and `tip`: the one-click way to the true reasons. */
+export function unsolvedNote(rare, base, who, verbs) {
+  if (!rare?.length) return null;
+  const first = rare.find(r => r.action === base) || rare[0];
+  const isBase = first.action === base;
+  const act = isBase ? verbs.base : verbs.act; // 'check' | 'call' | 'bet' | 'raise'
+  const does = isBase ? `${verbs.base}s` : `${verbs.does} this size`;
+  const thing = isBase ? `a ${act}` : `this ${act}`;
+  const pct = Math.round(TRY_SHARE * 100);
   return {
-    short: `rough: ${who} hardly ever ${does}`,
-    tip: `${who} ${does} ${howRarely(share)} here, so the solve never worked out the play after a ${act}. ` +
-      `What a ${act} would earn is rough: the numbers are about right for the range as a whole, not hand by hand. ` +
-      `For exact numbers: drag over all of ${who}'s hands in the grid, open NODE LOCKING, ${lockTo}, lock and solve again. ` +
-      `Undo the lock and solve again to get this solve back.`,
+    act,
+    text: `${who} ${does} ${howRarely(first.share)} here, so this solve never learned what ${thing} earns. ` +
+      `Reasons read off it would be guesses.`,
+    button: `SOLVE THE ${act.toUpperCase()}`,
+    tip: `Makes every hand of ${who} ${act} ${pct}% of the time at this decision and solves again, so both players ` +
+      `learn the play after ${thing}. WHY then shows the true reasons. It shows as a lock in NODE LOCKING: ` +
+      `undo it there and solve again to get this solve back.`,
+    toast: `every hand of ${who} now ${isBase ? `${verbs.base}s` : verbs.does} ${pct}% here: solving again`,
   };
 }
 

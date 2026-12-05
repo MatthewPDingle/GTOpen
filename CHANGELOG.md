@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.20.0 - 2026-12-05
+
+- **WHY no longer guesses on range bets.** Where a player bets nearly their whole range (checks under 5% of the time), the solve never learned what a check earns, and the reasons WHY read off it could be plain wrong: on an ace-high flop KK showed a big "draw" gain against aces, when betting into aces really costs it money. On such a decision WHY now shows no reasons. It says so and offers one button, **SOLVE THE CHECK**: every hand is made to check 10% of the time and the spot is solved again, so both players learn the play after a check, and WHY then shows the true reasons. The lock shows in NODE LOCKING; undo it there and solve again to get the first solve back. The same goes for a bet size that is hardly used (**SOLVE THE BET**).
+- **Reports.** The Why view leaves such flops out and says how many, instead of adding their guesses to the rest.
+
+Nothing to restart: refresh the page.
+
 ## 1.19.0 - 2026-12-04
 
 The WHY view was checked against solves made for the purpose, and three things changed:

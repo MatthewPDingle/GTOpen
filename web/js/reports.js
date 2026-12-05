@@ -1828,6 +1828,13 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       return;
     }
     const who = posName(st.actor);
+    const base = facing ? 'call' : 'check';
+    const leftTip = `On these flops ${esc(who)} hardly ever ${base}s or hardly ever makes the bet (under 5% of the time), so the solve never learned what that play earns and the reasons would be guesses. Browse's WHY can solve it on one flop: load the flop and press the button it shows.`;
+    if (!pool.n) {
+      whyEl.innerHTML = `<h3>WHY ${esc(who).toUpperCase()} BETS</h3><p class="rep-empty dim">No reasons to show on these ${pool.left} flops ` +
+        `<button type="button" class="info-dot" aria-label="Why no reasons" data-tip-click data-tip="${leftTip}">?</button></p>`;
+      return;
+    }
     const bar = shares => GAINS.map(n => `<div style="width:${(100 * shares[n]).toFixed(1)}%;background:${WHY_COLORS[n]}" data-tip="${PART_LABELS[n]} ${(100 * shares[n]).toFixed(0)}%"></div>`).join('');
     const words = r => r.quiet ? '<span class="dim">Mostly checks.</span>'
       : r.gains.map(g => `<b style="color:${WHY_COLORS[g.part]}">${PART_LABELS[g.part]}:</b> ${esc(g.text)}`).join('. ') + (r.gains.length ? '.' : '') +
@@ -1841,7 +1848,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       `<span class="cbar rep-why-bar">${r.quiet ? '' : bar(r.shares)}</span><span class="rep-why-words">${words(r)}</span></div>`;
     whyEl.innerHTML =
       `<h3>WHY ${esc(who).toUpperCase()} BETS <button type="button" class="info-dot" aria-label="About this view" data-tip-click data-tip="What the bet gains over the ${facing ? 'call' : 'check'}, split as in Browse's WHY and added up over the flops shown. On each flop the bet explained is the size ${esc(who)} uses most there (${sizes} flops). “Main bet” is how often a kind of hand makes that bet.">?</button>` +
-      `<span class="rep-section-note">${esc(nodeCaption())} · ${pool.n} flops</span></h3>` +
+      `<span class="rep-section-note">${esc(nodeCaption())} · ${pool.n} flops${pool.left ? ` · ${pool.left} left out ` +
+        `<button type="button" class="info-dot" aria-label="Why flops are left out" data-tip-click data-tip="${leftTip}">?</button>` : ''}</span></h3>` +
       `<div class="legend rep-why-key">${GAINS.map(n => `<span class="why-key"><i style="background:${WHY_COLORS[n]}"></i><b>${PART_LABELS[n]}</b> ${GAIN_NOTES[n]}</span>`).join('')}</div>` +
       head('All flops', 'Main bet') + row('The whole range', pool.all) +
       (pool.flops.length ? `<h3 class="rep-why-sub">BY KIND OF FLOP</h3>` + head('Flops', 'Main bet') +

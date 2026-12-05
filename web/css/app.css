@@ -667,9 +667,9 @@ textarea {
 .matrix.why .cell .sub { justify-content: flex-start; font-size: 10px; font-weight: 400; }
 .legend .why-key { color: var(--ink-dim); }
 .legend .why-key b { color: var(--ink); font-weight: 400; }
-/* a decision where one of the two actions is hardly played: the numbers are rough */
-.legend .why-rough, .why-head .why-rough, .why-pop .ph .why-rough { color: #f5c542; font-style: normal; }
-.legend .why-rough, .why-head .why-rough { font-size: 10.5px; display: inline-flex; align-items: center; }
+/* a decision where one of the two actions is hardly played: no reasons, a button that solves that line */
+.why-unsolved { flex-wrap: wrap; row-gap: 6px; color: var(--ink); line-height: 1.45; }
+.why-unsolved > span { max-width: 62ch; }
 .why-wait { display: inline-flex; align-items: center; gap: 9px; font-size: 11px; color: var(--ink-dim); }
 .why-wait b { color: var(--ink); font-weight: 400; font-family: var(--font-data); }
 .why-wait .info-dot { margin-left: 0; }
@@ -1408,7 +1408,6 @@ button.lb-go:hover { background: var(--panel2); }
   letter-spacing: 0; text-transform: none; vertical-align: 1px;
 }
 .info-dot:hover { border-color: var(--accent); color: var(--accent); }
-.info-dot.warn { border-color: #f5c542; color: #f5c542; }
 .info-dot:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 
 /* toast */
