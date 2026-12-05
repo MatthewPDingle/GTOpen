@@ -385,37 +385,59 @@ reach), and valuing the check by it made every such bet look too good
 (audit of 2026-12-04, `why-audit` in the project files). So the gap equals
 the one `/api/node` shows only for hands that take both actions. The best
 reply is right only where the other player's side of the line is solved: an
-action the range takes under 5% of the time (`PLAYED`; the reply's
-`base_share` / `target_share`, `base_solved` / `target_solved`) keeps the
-average play, where the total is right on average over the range but the
-REASONS ARE NOT: the unsolved line plays badly against some hands, and that
-shows up as a reason to bet (KK on As9h5s read "draw +1.8" against aces,
-where a proper check solve says it pays them 1.3; 2026-12-05). So the page
-shows no reasons there. It works the shares out itself from `/api/node`
-before asking (`rareLines`, `PLAYED` in `why.js`, the same 5%), says the
-line was never solved and offers one button (`whySolveRare` in `browse.js`):
-a per-hand lock that makes every hand take the action 10% (`tryEdits`),
-then a re-solve; with the line played by the whole range both players learn
-it, and WHY is exact. Reports leave such flops out of their Why view
-(`poolWhy`'s `left`). Do not "fix" that case with the best reply: it
-feeds on the other player's leftover play and reports about zero. `target` defaults to the bet or raise used most, `base` to
+action the range takes under 5% of the time (`PLAYED`; `ReasonsPlan::unsolved`)
+is a line nobody was trained on, and reasons read off it ARE WRONG, not just
+rough: the unsolved line plays badly against some hands, and that shows up
+as a reason to bet (KK on As9h5s read "draw +1.8" against aces, where the
+solved check says it pays them; 2026-12-05). So the server never splits on
+such a line as it stands. `why.rs` makes a PRIVATE COPY of the session's
+solver (`Solver::fork`), holds the play on the way to the decision as solved
+and makes every hand take the hardly played action half the time
+(`play_sometimes`, which also starts that line anew with `forget_below`),
+solves the copy on (`line_copy`, `report_solve_watch`, GPU when there is
+one), splits on the copy and shows the answer with the session's own
+frequencies and shares (`ReasonsView::show_as`, `aside: true`). The
+session's solver, strategy and locks are never touched, and nothing of this
+is a control on the page: the user asked for exactly that (2026-12-05, after
+a visible "SOLVE THE CHECK" button and its 10% lock confused him). Do not
+bring a lock, a button or a "rough" mark back. One copy is kept per session
+for the other bet sizes at the decision (`WhyState::aside`); it goes when a
+solve starts or the spot is replaced. A decision BEHIND a hardly taken step
+(`Solver::rare_step`) is refused with a plain sentence, and a bet the range
+hardly makes is not explained unless its size is picked on the tiles
+(`whyQuiet` in `browse.js`). Reports do the same per flop for a range bet
+(`board_why`; the summary's `aside`), and their page leaves out only flops
+whose bet is hardly made, or old reports' range-bet flops (`poolWhy`'s
+`left`). Do not "fix" an unsolved line with the best reply: it feeds on the
+other player's leftover play and reports about zero. `target` defaults to the bet or raise used most, `base` to
 the check or call. It is refused (409) while a solve runs. The work is done
 in short turns so Browse keeps answering; `GET /api/why/progress` is `{running,
-done, total}`; only the newest request is worked on, one in flight ends with a
+done, total, line, line_rounds}` (`line`: the private copy is being solved
+first); only the newest request is worked on, one in flight ends with a
 409 if the iteration, the locks or the loaded spot change, and the last eight
 answers are kept. A flop is hundreds of pieces (minutes on a few threads), a
 turn or river seconds. Two players only. The page's words, hand-type lines
 and colours are in `web/js/why.js` (`node tools/test_why.mjs`); the bars draw
 value, bluff, denial, draw in that order because red beside orange is hard to
-tell apart for colour-blind readers. The reason word in a cell sits bottom
+tell apart for colour-blind readers. The words the user asked for
+(2026-12-05): the part `denial` reads "Equity denial"; the part `draw` is
+every gain from a better hand that stays in, so it reads "Draw" for a hand
+that is drawing and "Block" for a made hand and on the river (`partLabel`;
+on the river a call by a better hand that still gains is counted there, not
+as bluff); every hand that bets gets a KIND OF BET on top of the money split
+(`betType`, `typeLabel`: value bet, equity denial, bluff, semi-bluff, block
+bet); a range that hardly ever checks gets one "Range bet" line on top of the
+WHY tab (`rangeBet`), since a range bet describes the range and not a hand;
+and a hand that mixes is told that balance sets how often it bets
+(`popFoot`). In a solved strategy no hand bets at a loss "for balance", so
+balance is never a part of the split. The reason word in a cell sits bottom
 left (`.matrix.why`), which `cell_text.js` reads from the style sheet
 (`remeasureGridText`). The reply is per combo and the page shows it per combo
 too (the user's wish, 2026-12-04): the hover popup has the hand's combos
 together (`cellStory`, weighted by how often each bets), their total "bet −
 check" (`netOf`), and one line per combo (`comboStories`: bets, gains, costs,
 net); in the WHY view the HANDS tab shows each combo's own rows and words
-(`whyCombosHtml`). A hand that mixes nets to zero; do not add a note saying
-so.
+(`whyCombosHtml`).
 
 REPORTS "In short" (`web/js/report_short.js`, `node tools/test_report_short.mjs`):
 the block on top of an open report that says its main points in words at the

@@ -21,8 +21,12 @@ export const WHY_REST = '#262d27';
 export const WHY_PENDING = '#555555';
 export const WHY_COST = '#5a5a5a';
 
+/** The names of the parts. 'draw' is every gain from a better hand that stays
+ *  in: a draw's bigger pot or a made hand's cheaper price, so its name goes
+ *  by the hand (partLabel); this one is for where hands of both sorts are
+ *  added up. */
 export const PART_LABELS = {
-  value: 'Value', bluff: 'Bluff', denial: 'Denial', draw: 'Draw',
+  value: 'Value', bluff: 'Bluff', denial: 'Equity denial', draw: 'Draw / block',
   lost: 'Loses action', pays: 'Pays off', bloat: 'Bigger pot', raised: 'Gets raised',
 };
 /** The key under the grid. */
@@ -30,7 +34,7 @@ export const GAIN_NOTES = {
   value: 'worse hands put money in',
   bluff: 'better hands fold',
   denial: 'worse hands fold, no free card',
-  draw: 'a bigger pot for when it hits',
+  draw: 'better hands call, and it still does better than checking',
 };
 
 /** Kinds of hand, in the order the story lists them: [key, row title, name
@@ -62,6 +66,35 @@ export const GROUPS = [
 const GROUP_INDEX = new Map(GROUPS.map((g, i) => [g[0], i]));
 const NOTHING = new Set(['ace_high', 'king_high', 'no_made']);
 const REAL_DRAW = { combo: 'combo', nut_fd: 'fd', fd: 'fd', oesd: 'oesd', gutshot: 'gutshot' };
+const DRAWS = new Set(Object.values(REAL_DRAW));
+
+/** A GROUPS index as one of three sorts of hand: 'made' (a pair or better),
+ *  'draw', or 'nothing'; null when the index is no group (hands of several
+ *  groups taken together). */
+export function sortOf(g) {
+  const key = GROUPS[g]?.[0];
+  if (!key) return null;
+  return NOTHING.has(key) ? 'nothing' : DRAWS.has(key) ? 'draw' : 'made';
+}
+
+/** The sort of a hand whose combos fall in several groups (KQs with one
+ *  flush draw among its king highs): theirs when they agree, 'nothing' when
+ *  none of them is a made hand, null when made and unmade hands are mixed. */
+export function sortOfGroups(groups) {
+  const sorts = new Set([...groups].map(sortOf));
+  if (sorts.size === 1) return [...sorts][0];
+  return sorts.has('made') || sorts.has(null) ? null : 'nothing';
+}
+
+/** A part's name for a hand of group `own`. A better hand calls and the bet
+ *  still does better than a check: for a made hand that is a block bet's
+ *  cheaper price, for a hand that is still drawing a bigger pot for when it
+ *  hits; on the river nothing is left to draw to. */
+export function partLabel(part, { river = false, own = null, sort = sortOf(own) } = {}) {
+  if (part !== 'draw') return PART_LABELS[part];
+  if (river) return 'Block';
+  return sort === 'made' ? 'Block' : sort ? 'Draw' : PART_LABELS.draw;
+}
 
 /** The story group of a classified hand ({made, draw} from classify.js), as
  *  an index into GROUPS: its made hand, or its draw when it has nothing else. */
@@ -111,6 +144,9 @@ export function readWhy(reply) {
     // say: nothing is marked then)
     baseShare: reply?.base_share ?? null, targetShare: reply?.target_share ?? null,
     baseSolved: reply?.base_solved !== false, targetSolved: reply?.target_solved !== false,
+    // the numbers were worked out on the side, with a hardly played action
+    // played (the server's private copy); the frequencies are the solve's own
+    aside: !!reply?.aside,
   };
 }
 
@@ -153,6 +189,49 @@ export function mainOf(parts) {
   return best;
 }
 
+/** The kinds of bet a hand can be making. */
+export const BET_TYPES = ['value', 'denial', 'bluff', 'semi', 'block'];
+/** Under this share of the gains a second reason is not named in the type. */
+const SECOND = 0.3;
+
+/** What kind of bet this is, read off where its gain comes from and what the
+ *  hand is (`own`: its group): { main, second }, each one of BET_TYPES
+ *  (`second` null unless a second reason brings at least 30% of the gain);
+ *  null when the bet gains nothing.
+ *    value      worse hands call
+ *    denial     worse hands fold instead of seeing a free card
+ *    bluff      better hands fold, and that is all there is
+ *    semi       better hands fold, and when they do not the hand can still
+ *               get there (a draw, or a hand with no pair that gets enough
+ *               of its gain from calls)
+ *    block      a made hand that better hands call, for less than a check
+ *               would cost it */
+export function betType(parts, { river = false, own = null, sort = sortOf(own) } = {}) {
+  const pos = GAINS.reduce((s, n) => s + Math.max(0, parts[n]), 0);
+  if (!(pos > 1e-9)) return null;
+  const typeOf = n => {
+    // a made hand that folds out better ones is a bluff; what it gains when
+    // called is a block's cheaper price, not a draw getting there
+    if (n === 'bluff') return !river && (sort === 'draw' || (sort !== 'made' && parts.draw >= 0.25 * pos)) ? 'semi' : 'bluff';
+    if (n === 'draw') return river || sort === 'made' ? 'block' : 'semi';
+    return n;
+  };
+  const order = GAINS.filter(n => parts[n] > 1e-9).sort((a, b) => parts[b] - parts[a]);
+  const main = typeOf(order[0]);
+  const next = order.slice(1).find(n => parts[n] >= SECOND * pos && typeOf(n) !== main);
+  return { main, second: next ? typeOf(next) : null };
+}
+
+/** A bet type in words: "Value bet", "Semi-bluff", "Value bet and equity
+ *  denial". `verbs`: verbsOf() of the two actions. */
+export function typeLabel(type, verbs) {
+  if (!type) return '';
+  const act = verbs?.act || 'bet';
+  const first = { value: `Value ${act}`, denial: 'Equity denial', bluff: 'Bluff', semi: 'Semi-bluff', block: `Block ${act}` };
+  const then = { value: 'value', denial: 'equity denial', bluff: 'bluff', semi: 'semi-bluff', block: 'block' };
+  return type.second ? `${first[type.main]} and ${then[type.second]}` : first[type.main];
+}
+
 /** Whether the hands named in a part are better or weaker than the hero's
  *  own, for when they are the same kind ("top pair called by weaker top pair"). */
 const SAME_KIND = {
@@ -180,14 +259,20 @@ export function listOf(words) {
   return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 }
 
-/** One part in words. `base`: 'check' or 'call', what the bet is compared with. */
-export function partText(part, names, { base = 'check', river = false } = {}) {
+/** One part in words. `base`: 'check' or 'call', what the bet is compared
+ *  with; `own`: the hand's own group, which names the 'draw' part (partLabel). */
+export function partText(part, names, { base = 'check', river = false, own = null, sort = sortOf(own) } = {}) {
   const w = listOf(names);
   switch (part) {
     case 'value': return `called by ${w}`;
     case 'bluff': return `folds out ${w}`;
     case 'denial': return river ? `folds out ${w} before they can bluff` : `folds out ${w} before a free card`;
-    case 'draw': return 'a bigger pot for when it hits';
+    case 'draw': {
+      const label = partLabel(part, { river, sort });
+      if (label === 'Block') return `called by ${w}, and still loses less than after a ${base}`;
+      if (label === 'Draw') return `called by ${w}, with a bigger pot for when it hits`;
+      return `called by ${w}, and still does better than after a ${base}`;
+    }
     case 'lost': return `folds out ${w}, which pay more after a ${base}`;
     case 'pays': return `called by better: ${w}`;
     case 'bloat': return `called by ${w}, and the bigger pot costs it later`;
@@ -234,9 +319,12 @@ export function handTypeRows(hands, groupOf, opts = {}) {
     const cls = new Map();
     for (const h of hs) { const c = classLabel(h.c1, h.c2); cls.set(c, (cls.get(c) || 0) + h.reach); }
     const examples = [...cls].sort((a, b) => b[1] - a[1]).slice(0, 3).map(c => c[0]);
+    const quiet = agg.bet < QUIET;
     rows.push({
-      key, title, examples, combos: agg.combos, bet: agg.bet, quiet: agg.bet < QUIET,
+      key, title, examples, combos: agg.combos, bet: agg.bet, quiet, own: g,
       shares: sharesOf(agg.parts), main: mainOf(agg.parts), parts: agg.parts,
+      // the kind of bet these hands make (none for hands that hardly make it)
+      type: quiet ? null : betType(agg.parts, { ...opts, own: g }),
       ...storyOf(agg, { ...opts, own: g }),
     });
   });
@@ -266,7 +354,7 @@ export function popRows(agg, opts = {}) {
   return all.filter(n => Math.abs(agg.parts[n]) >= Math.max(0.005, 0.04 * max))
     .sort((a, b) => (agg.parts[b] > 0) - (agg.parts[a] > 0) || Math.abs(agg.parts[b]) - Math.abs(agg.parts[a]))
     .map(part => ({
-      part, label: PART_LABELS[part], amount: agg.parts[part], width: Math.abs(agg.parts[part]) / max,
+      part, label: partLabel(part, opts), amount: agg.parts[part], width: Math.abs(agg.parts[part]) / max,
       text: partText(part, whoNames(agg.who, part, { ...opts, n: 3 }), opts),
     }));
 }
@@ -274,13 +362,10 @@ export function popRows(agg, opts = {}) {
 /** How much of the range must take an action for the play after it to count
  *  as solved (PLAYED in crates/solver/src/reasons.rs: keep the two the same). */
 export const PLAYED = 0.05;
-/** How often every hand is made to take a hardly played action, so that the
- *  solve learns the play after it. */
-export const TRY_SHARE = 0.1;
-
 /** Of the actions `which` (indexes into each hand's strategy), the ones the
  *  range takes less than PLAYED of the time: nobody was trained on the play
- *  after them, so what they earn cannot be told from this solve.
+ *  after them, so the server works that play out on the side before it
+ *  splits (crates/server/src/why.rs).
  *  `hands`: the acting player's hands of /api/node ({reach, strategy}). */
 export function rareLines(hands, which) {
   const out = [];
@@ -298,46 +383,29 @@ export function rareLines(hands, which) {
   return out;
 }
 
-/** A lock that makes every hand take each of the `actions` TRY_SHARE of the
- *  time and play the rest as it does now, scaled down: the per-hand edits
- *  for /api/lock. Solved again with it, both players learn those lines. */
-export function tryEdits(hands, actions, share = TRY_SHARE) {
-  const keep = 1 - share * actions.length;
-  return (hands || []).filter(h => h?.strategy).map(h => ({
-    combo: h.combo,
-    freqs: h.strategy.map((f, a) => keep * f + (actions.includes(a) ? share : 0)),
-  }));
-}
-
 /** "only 0.3% of the time", "almost never". */
-function howRarely(share) {
+export function howRarely(share) {
   if (!(share >= 0.0005)) return 'almost never';
   return `only ${(share * 100).toFixed(share < 0.00995 ? 1 : 0)}% of the time`;
 }
 
-/** What WHY says instead of reasons when the range hardly ever takes one of
- *  the two actions compared (`rare`: rareLines() of the base and the target,
- *  `base`: the base action's index). The play after such an action was never
- *  solved, so reasons read off this solve would be guesses: a bet can look
- *  good only because the unsolved check line plays badly. `text`: what is
- *  wrong; `button` and `tip`: the one-click way to the true reasons. */
-export function unsolvedNote(rare, base, who, verbs) {
+/** What WHY says while the server first works out a line the range hardly
+ *  ever plays (`rare`: rareLines() of the base and the target, `base`: the
+ *  base action's index). The solve never needed that line, so the server
+ *  learns it on a private copy; nothing of the solve itself changes.
+ *  `text`: what is going on; `tip`: why, for the "?" beside it. */
+export function sideNote(rare, base, who, verbs) {
   if (!rare?.length) return null;
   const first = rare.find(r => r.action === base) || rare[0];
   const isBase = first.action === base;
-  const act = isBase ? verbs.base : verbs.act; // 'check' | 'call' | 'bet' | 'raise'
   const does = isBase ? `${verbs.base}s` : `${verbs.does} this size`;
-  const thing = isBase ? `a ${act}` : `this ${act}`;
-  const pct = Math.round(TRY_SHARE * 100);
+  const thing = isBase ? `a ${verbs.base}` : `this ${verbs.act}`;
   return {
-    act,
-    text: `${who} ${does} ${howRarely(first.share)} here, so this solve never learned what ${thing} earns. ` +
-      `Reasons read off it would be guesses.`,
-    button: `SOLVE THE ${act.toUpperCase()}`,
-    tip: `Makes every hand of ${who} ${act} ${pct}% of the time at this decision and solves again, so both players ` +
-      `learn the play after ${thing}. WHY then shows the true reasons. It shows as a lock in NODE LOCKING: ` +
-      `undo it there and solve again to get this solve back.`,
-    toast: `every hand of ${who} now ${isBase ? `${verbs.base}s` : verbs.does} ${pct}% here: solving again`,
+    text: `${who} ${does} ${howRarely(first.share)} here, so first working out what ${thing} would earn`,
+    tip: `The solve never had to learn the play after ${thing} here, because ${who} hardly ever makes it. ` +
+      `Without that play the reasons would be guesses, so WHY works it out on the side first. ` +
+      `Your solve and its strategy stay exactly as they are. This takes about as long as a short solve, ` +
+      `once per decision.`,
   };
 }
 
@@ -361,10 +429,13 @@ export function comboStories(hands, opts = {}) {
   const max = Math.max(...all.map(c => Math.max(c.gains, -c.costs)), 0);
   return all.map(c => {
     const agg = cellStory([c.hand]);
+    const own = opts.ownOf ? opts.ownOf(c.hand) : null;
     return {
       ...c, shares: agg.shares, main: agg.main,
       width: max > 1e-9 ? c.gains / max : 0,
-      rows: popRows(agg, { ...opts, own: opts.ownOf ? opts.ownOf(c.hand) : null }),
+      // the kind of bet the combo makes, when it makes it at all
+      type: c.bet > MIXES ? betType(agg.parts, { ...opts, own }) : null,
+      rows: popRows(agg, { ...opts, own }),
     };
   });
 }
@@ -390,18 +461,59 @@ export function verbsOf(target, base) {
   };
 }
 
-/** The last line of the one-hand popup: how the gains and costs net out. */
+/** A hand that takes an action more often than this and less often than
+ *  1 - this does both. */
+export const MIXES = 0.03;
+
+/** The last line of the one-hand popup: how the gains and costs net out.
+ *  `verbs.other`: the other player's name. A hand that does both earns the
+ *  same either way; how often it bets is what balance decides. */
 export function popFoot(agg, hand, verbs) {
   const gain = GAINS.reduce((s, n) => s + Math.max(0, agg.parts[n]), 0);
   const net = [...GAINS, ...COSTS].reduce((s, n) => s + agg.parts[n], 0);
   if (Math.abs(net) <= Math.max(0.01, 0.06 * gain)) {
-    return agg.bet > 0.03 && agg.bet < 0.97
-      ? `Gains and costs cancel: ${verbs.doing} and ${verbs.basing} earn ${hand} the same, so it does both.`
-      : `Gains and costs all but cancel for ${hand}.`;
+    return agg.bet > MIXES && agg.bet < 1 - MIXES
+      ? `${verbs.doing[0].toUpperCase()}${verbs.doing.slice(1)} and ${verbs.basing} earn ${hand} the same, so it does both. ` +
+        `Balance sets how often: it ${verbs.does} just often enough that ${verbs.other || 'the other player'} cannot gain by answering differently.`
+      : `${verbs.doing[0].toUpperCase()}${verbs.doing.slice(1)} and ${verbs.basing} earn ${hand} about the same.`;
   }
   if (net > 0) {
-    return agg.bet >= 0.97 ? `The gains are bigger than the costs, so ${hand} always ${verbs.does}.`
+    return agg.bet >= 1 - MIXES ? `The gains are bigger than the costs, so ${hand} always ${verbs.does}.`
       : `For the ${hand} combos that do it, the gains are bigger than the costs.`;
   }
   return `The costs are bigger than the gains, so ${hand} ${verbs.rest}.`;
+}
+
+/** At least this much of the range betting, with a check to compare with, is
+ *  a range bet. */
+export const RANGE_BET = 0.95;
+
+/** A range bet in numbers: the range hardly ever checks (`baseShare`: how
+ *  often it does), and of its hands (by weight) how many earn more by the
+ *  bet than by the check, how many about the same (within `eps`, in EV
+ *  units) and how many less. Null when the range checks often enough, or
+ *  the bet is compared with a call. */
+export function rangeBet(hands, baseShare, verbs, eps = 0.01) {
+  if (verbs?.base !== 'check' || !(baseShare != null && baseShare <= 1 - RANGE_BET)) return null;
+  let all = 0, more = 0, less = 0;
+  for (const h of hands) {
+    if (!h.parts || !(h.reach > 1e-9)) continue;
+    const net = netOf(h.parts).net;
+    all += h.reach;
+    if (net > eps) more += h.reach;
+    else if (net < -eps) less += h.reach;
+  }
+  if (!(all > 0)) return null;
+  return { checks: baseShare, more: more / all, less: less / all, same: (all - more - less) / all };
+}
+
+/** The range-bet line of the WHY tab. */
+export function rangeBetText(rb, who, verbs) {
+  if (!rb) return '';
+  const pct = x => `${Math.round(x * 100)}%`;
+  const rest = rb.less > 0.02 ? `, about the same for ${pct(rb.same)} and a little less for ${pct(rb.less)}`
+    : rb.same > 0.005 ? ` and about the same for the rest` : '';
+  return `${who} ${verbs.base}s ${howRarely(rb.checks)} here. ${verbs.doing[0].toUpperCase()}${verbs.doing.slice(1)} earns ` +
+    `${rb.more > 0.995 ? 'every hand' : `${pct(rb.more)} of its hands`} more than ${verbs.basing}${rest}, ` +
+    `so the whole range ${verbs.does}. Each hand still has its own reason, below.`;
 }

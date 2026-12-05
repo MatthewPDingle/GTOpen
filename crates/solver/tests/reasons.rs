@@ -225,6 +225,27 @@ fn a_river_bet_that_closes_the_action_is_only_value_and_bluff() {
 }
 
 #[test]
+fn a_river_bet_into_a_player_still_to_act_can_be_a_block() {
+    let s = solve("Ks8s4d2c", 60);
+    // check, check on the turn; river 3h; OOP bets or checks, and after a
+    // check IP may bet: a better hand that calls OOP's bet can cost it less
+    // than the bet it would have had to call after checking
+    let path = [act(0), act(0), PathStep::Card { card: "3h".into() }];
+    let view = check_adds_up(&s, &path);
+    assert!(view.river && view.player == 0);
+    let name = |n: &str| PARTS.iter().position(|&p| p == n).unwrap();
+    let total = |k: usize| -> f32 {
+        view.hands
+            .iter()
+            .filter_map(|h| h.parts.map(|p| p[k] * h.reach))
+            .sum()
+    };
+    // that gain has its own part, apart from the folds a bluff wins
+    assert!(total(name("draw")) > 1e-3, "{}", total(name("draw")));
+    assert!(total(name("bluff")) > 1e-3);
+}
+
+#[test]
 fn it_says_plainly_what_it_cannot_explain() {
     let s = solve("Ks8s4d2c", 5);
     let root_groups = groups(&s, 1);
@@ -392,4 +413,88 @@ fn a_line_the_range_hardly_plays_keeps_its_average_play_and_says_so() {
     assert!(!view.base_solved, "check share {}", view.base_share);
     assert!(view.target_solved);
     assert!((view.base_share - 0.01).abs() < 1e-3);
+}
+
+/// The same range bet, read the right way: on a private copy in which every
+/// hand checks a tenth of the time, solved on, and shown with the solve's own
+/// frequencies. The solve itself is left exactly as it was.
+#[test]
+fn a_private_copy_learns_the_hardly_played_line_and_leaves_the_solve_alone() {
+    use solver::query::{HandEdit, LockMode};
+    use solver::reasons::{PLAYED, TRY_SHARE};
+    let mut s = solve("Ks8s4d2c", 60);
+    let path = [act(0)];
+    let edits = s.spot.hands[1]
+        .iter()
+        .map(|h| HandEdit {
+            combo: solver::combo_to_string(h.c1, h.c2),
+            freqs: vec![0.01, 0.99],
+        })
+        .collect();
+    s.lock_node(&path, LockMode::Hands { edits }, "range bet".into())
+        .unwrap();
+    s.ensure_symmetric();
+    let plan = s.reasons_plan(&path, None, None).unwrap();
+    assert_eq!(plan.unsolved(), vec![plan.base]);
+    // nothing before the decision is rare; after IP's check everything is
+    assert_eq!(s.rare_step(&path).unwrap(), None);
+    let after = [act(0), act(0)];
+    let rare = s.rare_step(&after).unwrap().expect("IP's check is rare");
+    assert_eq!(
+        (rare.player, rare.street, rare.action.as_str()),
+        (1, 1, "Check")
+    );
+    assert!((rare.share - 0.01).abs() < 1e-3 && rare.share < PLAYED);
+
+    let before = s.node_view(&path).unwrap();
+    let (iteration, locks) = (s.iteration, s.locks.len());
+    let mut copy = s.fork().unwrap();
+    copy.play_sometimes(&path, &plan.unsolved()).unwrap();
+    for _ in 0..60 {
+        copy.iterate();
+    }
+    copy.ensure_symmetric();
+    // the solve is as it was
+    assert_eq!((s.iteration, s.locks.len()), (iteration, locks));
+    let now = s.node_view(&path).unwrap();
+    for (a, b) in before.players[1].hands.iter().zip(&now.players[1].hands) {
+        assert_eq!(a.strategy, b.strategy, "{}", a.combo);
+        assert_eq!(a.evs, b.evs, "{}", a.combo);
+    }
+    // on the copy the check is played, so the split is the solved one
+    let mut view = check_adds_up(&copy, &path);
+    assert!(view.base_solved && view.target_solved && !view.aside);
+    let played = TRY_SHARE + (1.0 - TRY_SHARE) * 0.01;
+    assert!(
+        (view.base_share - played).abs() < 1e-3,
+        "{}",
+        view.base_share
+    );
+    // the bet line is the same game on the copy: every hand still bets all
+    // but its tenth, so it is shown with the solve's own frequencies
+    view.show_as(&plan);
+    assert!(view.aside);
+    assert!((view.base_share - 0.01).abs() < 1e-3 && (view.target_share - 0.99).abs() < 1e-3);
+    assert_eq!(view.iteration, s.iteration);
+    for h in view.hands.iter().filter(|h| h.reach > 1e-6) {
+        assert!(
+            (h.freq - 0.99).abs() < 1e-4 && (h.base_freq - 0.01).abs() < 1e-4,
+            "{}",
+            h.combo
+        );
+    }
+    // the play on the way to the decision is held as it was solved
+    let root = copy.walk_path(&[]).unwrap().node_idx;
+    assert!(copy.locks.contains_key(&root) && !s.locks.contains_key(&root));
+    let (was, is) = (s.node_view(&[]).unwrap(), copy.node_view(&[]).unwrap());
+    for (a, b) in was.players[0].hands.iter().zip(&is.players[0].hands) {
+        let (Some(a), Some(b)) = (&a.strategy, &b.strategy) else {
+            continue;
+        };
+        assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6));
+    }
+    // a second action can be asked for at once, and a wrong one is refused
+    assert!(s.fork().unwrap().play_sometimes(&path, &[0, 1]).is_ok());
+    assert!(s.fork().unwrap().play_sometimes(&path, &[2]).is_err());
+    assert!(s.fork().unwrap().play_sometimes(&path, &[]).is_err());
 }

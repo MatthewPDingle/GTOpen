@@ -231,6 +231,85 @@ impl Solver {
         }
     }
 
+    /// A private copy of the solve: the same tree (shared), arenas, iteration
+    /// and locks, with no edit history. What is done to the copy (a lock, more
+    /// iterations) leaves this solver as it is. Refused while a fit is being
+    /// steered or the "trust the read" dial is on: those keep state of their
+    /// own that a copy would not carry.
+    pub fn fork(&self) -> Result<Solver, String> {
+        if !self.fits.is_empty() {
+            return Err("a least-exploitable fit is still being steered".to_string());
+        }
+        if self.trust.is_some() || self.free_arenas.is_some() {
+            return Err("the \"trust the read\" dial is on".to_string());
+        }
+        Ok(Solver {
+            spot: self.spot.clone(),
+            storage: self.storage,
+            regrets: [self.regrets[0].duplicate(), self.regrets[1].duplicate()],
+            strat: [self.strat[0].duplicate(), self.strat[1].duplicate()],
+            preds: self
+                .preds
+                .as_ref()
+                .map(|p| Box::new([p[0].duplicate(), p[1].duplicate()])),
+            iteration: self.iteration,
+            algo: self.algo,
+            locks: self.locks.clone(),
+            lock_labels: self.lock_labels.clone(),
+            positions: self.positions.clone(),
+            lock_history: Default::default(),
+            fits: std::collections::HashMap::new(),
+            trust: None,
+            free_arenas: None,
+            average_epoch: self.average_epoch,
+            use_isomorphism: self.use_isomorphism,
+            sym_dirty: self.sym_dirty,
+            #[cfg(test)]
+            traversal_visits: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    /// Forget what was learned at every decision from `node_idx` down (the
+    /// sums behind the average strategies, and with `regrets` the regrets
+    /// too), as if those decisions had never been visited. Locked decisions
+    /// keep their lock. For a line that was hardly ever played: what little
+    /// was gathered there answers play that is no longer made, and left in
+    /// the sums it would weigh on the average for hundreds of rounds.
+    pub fn forget_below(&mut self, node_idx: u32, regrets: bool) {
+        let spot = self.spot.clone();
+        let mut todo = vec![node_idx];
+        while let Some(idx) = todo.pop() {
+            let node = &spot.tree.nodes[idx as usize];
+            let slots = match node.kind {
+                KIND_ACTION => node.num_children as usize,
+                KIND_CHANCE => 52,
+                _ => continue,
+            };
+            let first = node.children_start as usize;
+            todo.extend(
+                spot.tree.children[first..first + slots]
+                    .iter()
+                    .filter(|&&c| c != crate::tree::SENTINEL),
+            );
+            if node.kind != KIND_ACTION || self.locks.contains_key(&idx) {
+                continue;
+            }
+            let p = node.player as usize;
+            let n = node.num_children as usize * spot.hands[p].len();
+            let zero = vec![0f32; n];
+            unsafe {
+                self.strat[p].write_f32(idx, node.data_offset, n, &zero);
+                if regrets {
+                    self.regrets[p].write_f32(idx, node.data_offset, n, &zero);
+                    if let Some(preds) = &self.preds {
+                        preds[p].write_f32(idx, node.data_offset, n, &zero);
+                    }
+                }
+            }
+        }
+        self.mark_sym_dirty();
+    }
+
     /// Actual bytes held by the solver data arenas.
     pub fn arena_bytes(&self) -> u64 {
         let mut total: u64 = self

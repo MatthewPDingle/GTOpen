@@ -23,9 +23,15 @@
 //! | call         | ahead: value, behind: draw    | behind: pays, ahead: bloat     |
 //! | raise        | ahead: value, behind: draw    | raised                         |
 //!
-//! On the river no card is left to draw to: a hand that is raised while
-//! behind and still gains does so by raising back and folding out the better
-//! hand, so there that gain counts as bluff.
+//! "Draw" is every gain from a better hand that stays in: the hand is called
+//! and is still better off than after the base action. Before the river that
+//! is a bigger pot for when it gets there, or a cheaper way to the next card
+//! than the base action leaves it (the page names it by the hand: a draw's
+//! "draw", a made hand's "block"). On the river no card is left to draw to,
+//! so a call from a better hand that still gains is only the cheaper price,
+//! a block bet: the better hand calls less than a check would have had to
+//! call. A hand that is RAISED on the river while behind and still gains
+//! does so by raising back and folding out the better hand: that is bluff.
 //!
 //! What the hand does AFTER the action matters as much as the action. A hand
 //! that never checks has no solved play after a check worth the name (the
@@ -39,8 +45,21 @@
 //! action the acting player's range takes less than `PLAYED` of the time is
 //! a line nobody was trained on, the best reply would feed on the opponent's
 //! leftover play there, and the hand keeps its average play instead
-//! (`base_solved` / `target_solved` say which; such numbers are right on
-//! average over the range and rough hand by hand).
+//! (`base_solved` / `target_solved` say which). Such numbers are right on
+//! average over the range, but hand by hand they are wrong, and so are the
+//! reasons: the leftover play after a check loses to some hands in ways no
+//! solved play would, and that turns up as a reason to bet. A caller that
+//! wants the truth there works on a private copy (`Solver::fork`): it makes
+//! every hand take the hardly played action as often as everything else
+//! together (`play_sometimes`), solves the copy on, splits on the copy and
+//! shows the result with the frequencies of the solve it copied (`show_as`).
+//! With the action played by the whole range, both players learn its line.
+//! The play on the way to the decision is held as solved, so both ranges
+//! arrive as they do in the solve; the other line is then the same game as
+//! before (every hand's reach into it shrinks by the same factor), and the
+//! size of the share changes no answer. An even split makes the solve's
+//! accuracy figure count the new line as much as the old one, so it says
+//! when the new line is learned. The server's WHY does this unseen.
 //!
 //! The work is offered in steps (`reasons_plan` / `reasons_step` /
 //! `reasons_finish`) so a server can let other requests at the solver between
@@ -75,6 +94,29 @@ const NP: usize = PARTS.len();
 /// Share of the acting player's range that must take an action for the line
 /// after it to count as solved (see the module notes).
 pub const PLAYED: f32 = 0.05;
+
+/// How often every hand takes a hardly played action in the private copy
+/// that learns its line, when it is the only such action: as often as all
+/// the rest (see the module notes). `try_share` for any number of them.
+pub const TRY_SHARE: f32 = 0.5;
+
+/// The share each of `n` hardly played actions gets in the private copy:
+/// the same as what the hand does now, all together.
+pub fn try_share(n: usize) -> f32 {
+    1.0 / (n + 1) as f32
+}
+
+/// A step on the way to a decision that the acting range hardly ever takes:
+/// nothing after it was solved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RareStep {
+    pub player: u8,
+    /// 0 flop, 1 turn, 2 river.
+    pub street: u8,
+    /// The action's label ("Check", "Bet 10.80 (22%)").
+    pub action: String,
+    pub share: f32,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Reply {
@@ -121,6 +163,19 @@ pub struct ReasonsPlan {
 }
 
 impl ReasonsPlan {
+    /// Of the two actions compared, the ones the range takes too rarely for
+    /// their line to be solved (action indexes at the decision).
+    pub fn unsolved(&self) -> Vec<usize> {
+        let mut out = Vec::new();
+        if !self.base_solved {
+            out.push(self.base);
+        }
+        if !self.target_solved {
+            out.push(self.target);
+        }
+        out
+    }
+
     /// Number of pieces, i.e. of `reasons_step` units.
     pub fn len(&self) -> usize {
         self.orbits.len()
@@ -179,9 +234,31 @@ pub struct ReasonsView {
     pub target_share: f32,
     /// Whether the line after the action is played often enough (`PLAYED`)
     /// to be solved. When it is not, the numbers are right on average over
-    /// the range and rough hand by hand.
+    /// the range and wrong hand by hand, reasons included.
     pub base_solved: bool,
     pub target_solved: bool,
+    /// The split was read off a private copy of the solve in which a hardly
+    /// played action is played (`show_as`); the frequencies are the solve's own.
+    #[serde(default)]
+    pub aside: bool,
+}
+
+impl ReasonsView {
+    /// Show a split made on a private copy with the frequencies, reaches and
+    /// shares of the solve it was copied from (`shown`: that solve's plan for
+    /// the same decision and the same two actions).
+    pub fn show_as(&mut self, shown: &ReasonsPlan) {
+        let nh = self.hands.len();
+        for (i, h) in self.hands.iter_mut().enumerate() {
+            h.reach = shown.reach_p[i];
+            h.freq = shown.sigma_p[shown.target * nh + i];
+            h.base_freq = shown.sigma_p[shown.base * nh + i];
+        }
+        self.base_share = shown.base_share;
+        self.target_share = shown.target_share;
+        self.iteration = shown.iteration;
+        self.aside = true;
+    }
 }
 
 /// Kinds of hand the WHY story is told in: a made hand, or a draw for a hand
@@ -260,6 +337,10 @@ pub struct WhySummary {
     pub base: usize,
     pub groups: Vec<WhyGroup>,
     pub pieces: usize,
+    /// Read off a private copy in which a hardly played action is played
+    /// (the view's `aside`): the numbers are solved ones all the same.
+    #[serde(default)]
+    pub aside: bool,
 }
 
 /// `view` by kind of hand. `own`: the acting player's `STORY` group per hand;
@@ -313,6 +394,7 @@ pub fn why_summary(view: &ReasonsView, own: &[u16]) -> WhySummary {
         base: view.base,
         groups,
         pieces: view.pieces,
+        aside: view.aside,
     }
 }
 
@@ -580,7 +662,8 @@ impl Solver {
                         (Reply::Fold, true, false) => BLUFF,
                         (Reply::Fold, false, _) => LOST,
                         (Reply::Call, true, true) | (Reply::Raise, true, true) => VALUE,
-                        (Reply::Call, true, false) | (Reply::Raise, true, false) => {
+                        (Reply::Call, true, false) => DRAW,
+                        (Reply::Raise, true, false) => {
                             if plan.river {
                                 BLUFF
                             } else {
@@ -652,7 +735,102 @@ impl Solver {
             target_share: plan.target_share,
             base_solved: plan.base_solved,
             target_solved: plan.target_solved,
+            aside: false,
         }
+    }
+
+    /// The first step on the way to `path`'s decision that the acting range
+    /// takes less than `PLAYED` of the time, if there is one: the decision
+    /// then sits in a line nobody was trained on, and nothing read there
+    /// (strategies, EVs, reasons) is solved play.
+    pub fn rare_step(&self, path: &[PathStep]) -> Result<Option<RareStep>, String> {
+        let spot = &*self.spot;
+        for (at, step) in path.iter().enumerate() {
+            let PathStep::Action { index } = step else {
+                continue;
+            };
+            let walk = self.walk_path(&path[..at])?;
+            let node = &spot.tree.nodes[walk.node_idx as usize];
+            if node.kind != KIND_ACTION || *index >= node.num_children as usize {
+                return Err("path step does not match node type".to_string());
+            }
+            let p = node.player as usize;
+            let nh = spot.hands[p].len();
+            let sigma = self.average_strategy(walk.node_idx, node);
+            let (mut all, mut takes) = (0f64, 0f64);
+            for i in 0..nh {
+                let r = walk.reach[p][i] as f64;
+                all += r;
+                takes += r * sigma[index * nh + i] as f64;
+            }
+            let share = if all > 0.0 { (takes / all) as f32 } else { 0.0 };
+            if share < PLAYED {
+                return Ok(Some(RareStep {
+                    player: p as u8,
+                    street: node.street,
+                    action: self.action_views(walk.node_idx)[*index].label.clone(),
+                    share,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Make every hand take each of `actions` `try_share` of the time at the
+    /// decision at `path` and play the rest as it does now, scaled down; and
+    /// hold the play on the way there as it is solved, so both players still
+    /// arrive with the ranges they have now. The average play gathered
+    /// after those actions so far is forgotten (`forget_below`). Meant for a
+    /// private copy (`fork`) that is then solved on so both players learn
+    /// the lines after those actions.
+    pub fn play_sometimes(&mut self, path: &[PathStep], actions: &[usize]) -> Result<(), String> {
+        // the branch the solver visits, as lock_node does
+        let canon = self.canonical_path(path);
+        let walk = self.walk_path(&canon)?;
+        let node = &self.spot.tree.nodes[walk.node_idx as usize];
+        if node.kind != KIND_ACTION {
+            return Err("nobody acts here".to_string());
+        }
+        let na = node.num_children as usize;
+        let nh = self.spot.hands[node.player as usize].len();
+        if actions.is_empty() || actions.iter().any(|&a| a >= na) {
+            return Err("no such action here".to_string());
+        }
+        let first = node.children_start as usize;
+        let lines: Vec<u32> = actions
+            .iter()
+            .map(|&a| self.spot.tree.children[first + a])
+            .collect();
+        let share = try_share(actions.len());
+        let keep = 1.0 - share * actions.len() as f32;
+        let mut sigma = self.average_strategy(walk.node_idx, node);
+        for a in 0..na {
+            let add = if actions.contains(&a) { share } else { 0.0 };
+            for x in &mut sigma[a * nh..(a + 1) * nh] {
+                *x = keep * *x + add;
+            }
+        }
+        // every decision on the way, unless a lock holds it already
+        for (at, step) in canon.iter().enumerate() {
+            if !matches!(step, PathStep::Action { .. }) {
+                continue;
+            }
+            let idx = self.walk_path(&canon[..at])?.node_idx;
+            if !self.locks.contains_key(&idx) {
+                let held = self.average_strategy(idx, &self.spot.tree.nodes[idx as usize]);
+                self.put_lock(idx, held, "WHY: as solved".to_string());
+            }
+        }
+        // The averages gathered after those actions answer a line that was
+        // hardly played: left in, they weigh on the new average for hundreds
+        // of rounds (measured: the gains settle about half again as fast
+        // without them). The regrets stay: starting those anew was slower.
+        self.put_lock(walk.node_idx, sigma, "WHY: line played".to_string());
+        for child in lines {
+            self.forget_below(child, false);
+        }
+        self.mark_sym_dirty();
+        Ok(())
     }
 
     /// The whole split in one call. `groups` labels each opponent hand (any

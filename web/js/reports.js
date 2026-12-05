@@ -23,7 +23,7 @@ import { inShort } from './report_short.js';
 import { spotLine, estimateLine, queueLine, timeLeft, canQueue } from './report_form.js';
 import { poolTurns, turnsShort } from './report_turns.js';
 import { poolWhy } from './report_why.js';
-import { GAINS, WHY_COLORS, PART_LABELS, GAIN_NOTES } from './why.js';
+import { GAINS, WHY_COLORS, PART_LABELS, GAIN_NOTES, partLabel, betType, typeLabel } from './why.js';
 import { initBestSizeView } from './best_size.js';
 
 const EQA_ORDER = Object.keys(EQA_LABELS);
@@ -1829,7 +1829,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     }
     const who = posName(st.actor);
     const base = facing ? 'call' : 'check';
-    const leftTip = `On these flops ${esc(who)} hardly ever ${base}s or hardly ever makes the bet (under 5% of the time), so the solve never learned what that play earns and the reasons would be guesses. Browse's WHY can solve it on one flop: load the flop and press the button it shows.`;
+    const leftTip = `On these flops ${esc(who)} hardly ever makes the bet (under 5% of the time), so there is no bet to explain. ` +
+      `A report from before version 1.21 also leaves out the flops where ${esc(who)} hardly ever ${base}s: run it again to have those in.`;
     if (!pool.n) {
       whyEl.innerHTML = `<h3>WHY ${esc(who).toUpperCase()} BETS</h3><p class="rep-empty dim">No reasons to show on these ${pool.left} flops ` +
         `<button type="button" class="info-dot" aria-label="Why no reasons" data-tip-click data-tip="${leftTip}">?</button></p>`;
@@ -1837,7 +1838,9 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     }
     const bar = shares => GAINS.map(n => `<div style="width:${(100 * shares[n]).toFixed(1)}%;background:${WHY_COLORS[n]}" data-tip="${PART_LABELS[n]} ${(100 * shares[n]).toFixed(0)}%"></div>`).join('');
     const words = r => r.quiet ? '<span class="dim">Mostly checks.</span>'
-      : r.gains.map(g => `<b style="color:${WHY_COLORS[g.part]}">${PART_LABELS[g.part]}:</b> ${esc(g.text)}`).join('. ') + (r.gains.length ? '.' : '') +
+      // a kind of hand has a kind of bet; flops and the whole range mix several
+      : (r.own != null && r.gains.length ? `<b>${typeLabel(betType(r.parts, { own: r.own }), { act: facing ? 'raise' : 'bet' })}.</b> ` : '') +
+        r.gains.map(g => `<b style="color:${WHY_COLORS[g.part]}">${partLabel(g.part, { own: r.own ?? null })}:</b> ${esc(g.text)}`).join('. ') + (r.gains.length ? '.' : '') +
         (r.cost ? ` <span class="dim">Cost: ${esc(r.cost.text)}.</span>` : '');
     const size = s => (/\((\d+(?:\.\d+)?%)\)/.exec(s.label) || [])[1] || (/^all-?in/i.test(s.label) ? 'all-in' : s.label);
     const sizes = pool.sizes.map(s => `${esc(size(s))} on ${s.flops}`).join(', ');

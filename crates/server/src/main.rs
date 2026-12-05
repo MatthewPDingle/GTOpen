@@ -1129,6 +1129,8 @@ async fn start_solve(
     let lock_gen = session.lock_gen.clone();
     let app = state.clone();
 
+    // the solve wants the memory, and WHY's private copy is of the old strategies
+    state.why.forget_aside();
     {
         let mut status = state.status.lock().unwrap();
         status.state = "running".to_string();
@@ -1644,6 +1646,8 @@ fn install_session(state: &Arc<AppState>, session: Session, status: StatusInfo) 
     }
     *guard = Some(session);
     *lock_unpoisoned(&state.status) = status;
+    // WHY's private copy belonged to the solve that is gone
+    state.why.forget_aside();
 }
 
 fn stop_current(state: &Arc<AppState>, drop_session: bool) {
@@ -3634,7 +3638,7 @@ fn solve_board(
                 ));
             }
             for (key, path) in spots {
-                match board_why(&solver, &path, stop) {
+                match board_why(&solver, &path, max_iterations, target, stop) {
                     Err(BoardErr::Stopped) => return Err(BoardErr::Stopped),
                     // no bet to explain here (a check-only node): nothing to keep
                     Err(BoardErr::Failed(_)) => {}
@@ -3669,20 +3673,72 @@ fn solve_board(
     })
 }
 
+/// Whether a second copy of `solver`'s arenas fits under the memory cap
+/// (`Err`: the MB it needs). Same accounting as the PCFR+ gate: a manual cap
+/// is a budget for everything, the dynamic one a share of what is free now.
+fn room_for_copy(solver: &Solver) -> Result<(), f64> {
+    let need_mb = solver.arena_bytes() as f64 / 1e6;
+    let cap_mb = mem_cap_mb();
+    let over = if mem_cap_is_manual() {
+        2.0 * need_mb + solver.spot.tree_bytes() as f64 / 1e6 > cap_mb
+    } else {
+        need_mb > cap_mb
+    };
+    if over {
+        Err(need_mb)
+    } else {
+        Ok(())
+    }
+}
+
 /// Why the actor at `path` bets, by kind of hand (Browse's WHY, pooled for a
 /// report). Done in short steps so a STOP is heard between them.
+///
+/// Where the range bets nearly always, the board's solve never learned what
+/// a check earns: as in Browse, the check is then played on a private copy
+/// that is solved on (`max_iterations`, `target`: the board's own budget),
+/// and the summary says so (`aside`). A decision behind a step that is
+/// hardly taken, or one whose bet is hardly made, is left as it is read: the
+/// page leaves it out.
 fn board_why(
     solver: &Solver,
     path: &[solver::query::PathStep],
+    max_iterations: u32,
+    target: f64,
     stop: &AtomicBool,
 ) -> Result<solver::reasons::WhySummary, BoardErr> {
-    let plan = solver
+    let shown = solver
         .reasons_plan(path, None, None)
         .map_err(BoardErr::Failed)?;
-    let groups = solver.story_groups(1 - plan.player);
-    let mut acc = solver
-        .reasons_acc(&plan, &groups)
-        .map_err(BoardErr::Failed)?;
+    let behind = solver.rare_step(path).map_err(BoardErr::Failed)?.is_some();
+    let copy = if !behind && shown.unsolved() == [shown.base] && room_for_copy(solver).is_ok() {
+        match solver.fork() {
+            Ok(mut copy) => {
+                copy.play_sometimes(path, &[shown.base])
+                    .map_err(BoardErr::Failed)?;
+                let (_, pct, _) = report_solve(&mut copy, max_iterations, target, stop);
+                if pct < 0.0 {
+                    return Err(BoardErr::Stopped);
+                }
+                copy.ensure_symmetric();
+                Some(copy)
+            }
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    let from = copy.as_ref().unwrap_or(solver);
+    let side = match &copy {
+        Some(c) => Some(
+            c.reasons_plan(path, Some(shown.base), Some(shown.target))
+                .map_err(BoardErr::Failed)?,
+        ),
+        None => None,
+    };
+    let plan = side.as_ref().unwrap_or(&shown);
+    let groups = from.story_groups(1 - plan.player);
+    let mut acc = from.reasons_acc(plan, &groups).map_err(BoardErr::Failed)?;
     let step = 4 * rayon::current_num_threads().max(1);
     let mut at = 0;
     while at < plan.len() {
@@ -3690,13 +3746,17 @@ fn board_why(
             return Err(BoardErr::Stopped);
         }
         let end = (at + step).min(plan.len());
-        solver.reasons_step(&plan, at..end, &groups, &mut acc);
+        from.reasons_step(plan, at..end, &groups, &mut acc);
         at = end;
     }
-    let view = solver.reasons_finish(&plan, &acc);
+    let mut view = from.reasons_finish(plan, &acc);
+    if copy.is_some() {
+        // the copy's numbers, the board's own frequencies
+        view.show_as(&shown);
+    }
     Ok(solver::reasons::why_summary(
         &view,
-        &solver.story_groups(plan.player),
+        &from.story_groups(plan.player),
     ))
 }
 
@@ -3872,6 +3932,18 @@ fn report_solve(
     target: f64,
     stop: &AtomicBool,
 ) -> (u32, f64, &'static str) {
+    report_solve_watch(solver, max_iterations, target, stop, &|_, _| {})
+}
+
+/// `report_solve`, telling `seen` the iterations run so far and the accuracy
+/// (% of the pot) each time it is measured.
+fn report_solve_watch(
+    solver: &mut Solver,
+    max_iterations: u32,
+    target: f64,
+    stop: &AtomicBool,
+    seen: &dyn Fn(u32, f64),
+) -> (u32, f64, &'static str) {
     let pot = solver.spot.tree.config.starting_pot;
     let base = solver.iteration;
     // Both fresh and profile-adaptation solves can run on the GPU. New
@@ -3909,6 +3981,7 @@ fn report_solve(
                             Err(_) => break,
                         };
                         let pct = e / pot * 100.0;
+                        seen(it, pct);
                         if pct <= target || it >= max_iterations {
                             if gpu.sync_to_cpu(solver).is_ok() {
                                 return (gpu.iteration, pct, "gpu");
@@ -3928,6 +4001,7 @@ fn report_solve(
         let it = solver.iteration - base;
         if it % 20 == 0 || it >= max_iterations {
             let pct = solver.exploitability() / pot * 100.0;
+            seen(it, pct);
             if pct <= target || it >= max_iterations {
                 return (solver.iteration, pct, "cpu");
             }

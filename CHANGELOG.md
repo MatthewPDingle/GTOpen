@@ -2,6 +2,20 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.21.0 - 2026-12-05
+
+- **WHY is right on range bets, with nothing extra to press.** The SOLVE THE CHECK button is gone, and so is the lock it put on your solve. Where a player bets nearly their whole range, WHY now works out by itself what a check would earn, on a hidden copy of the solve. Your solve, its strategy and its locks stay exactly as they are. The first WHY at such a decision takes about as long as a solve, and the line under the grid says what it is doing. After that, other bet sizes at the same decision come quickly.
+- **Every hand that bets gets a kind of bet**: value bet, equity denial, bluff, semi-bluff or block bet. It shows in the popup, in the WHY tab and in the grid. The exact split of the money stays underneath.
+  - A **semi-bluff** makes better hands fold, and can still get there when they call.
+  - A **block bet** is a made hand that better hands call, and that still loses less than it would after a check. On a flop this is rare; it is mostly a turn and river thing.
+- **Names.** "Denial" is now "Equity denial". The old "Draw" covered every gain from a better hand that calls: it now reads "Draw" for a hand that is drawing and "Block" for a made hand, and on the river, where nothing is left to draw to.
+- **Range bet.** Where a player hardly ever checks, the WHY tab says so in one line on top, with how many of the hands earn more by betting than by checking. Each hand still has its own reason below it.
+- **Balance.** A hand that both bets and checks earns the same either way. Its popup now says that balance sets how often it bets.
+- **No more unexplained grey grid.** While WHY is working, or where it has nothing to show, pointing at a hand says why, over the hand's strategy. Where a player hardly ever bets, WHY says there is no bet to explain; click a bet's tile to see what that bet would gain and cost.
+- **Reports.** The Why view now includes the flops where the range bets nearly always, worked out the same hidden way, and names the kind of bet for each kind of hand. A report made before this version still leaves those flops out: run it again to have them in.
+
+Needs GTOpen rebuilt and restarted.
+
 ## 1.20.0 - 2026-12-05
 
 - **WHY no longer guesses on range bets.** Where a player bets nearly their whole range (checks under 5% of the time), the solve never learned what a check earns, and the reasons WHY read off it could be plain wrong: on an ace-high flop KK showed a big "draw" gain against aces, when betting into aces really costs it money. On such a decision WHY now shows no reasons. It says so and offers one button, **SOLVE THE CHECK**: every hand is made to check 10% of the time and the spot is solved again, so both players learn the play after a check, and WHY then shows the true reasons. The lock shows in NODE LOCKING; undo it there and solve again to get the first solve back. The same goes for a bet size that is hardly used (**SOLVE THE BET**).
