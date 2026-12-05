@@ -1709,8 +1709,11 @@ const reports = initReports({
     return null;
   },
   openInBrowse: openReportSpot,
+  // a card of a turn or river report: the open solve at that line
+  openLine: path => { browser.path = path; showTab('browse'); },
 });
-void reports;
+// Browse's TURN REPORT / RIVER REPORT button at the card picker
+browser.onStreetReport = path => { showTab('reports'); reports.buildStreetReport(path); };
 
 // ---------------------------------------------------------------------------
 // State lines for controls this file does not drive

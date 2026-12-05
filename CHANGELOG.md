@@ -2,6 +2,18 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.22.0 - 2026-12-05
+
+- **Turn reports and river reports.** Where Browse asks you to pick the next card, a new **TURN REPORT** (or **RIVER REPORT**) button opens Postflop Reports with that decision on every card that can come: which hands bet which cards, with what size, who keeps barreling and who gives up, and why. It is read from the solve you have open in a few seconds; nothing is solved again. The report sits in the library beside your flop reports.
+- **In short** says the main points in words, and the ribbon on top steps through the street: the check, each bet, and the reply to it.
+- **Chart**: one bar per card, in groups by what the card does to the board (high card, blank, straight card, flush card, pairs the board, overcard). Also as EV, equity and EQR.
+- **Grids**: one hand grid per kind of card, or per rank, side by side. Chips on top keep one kind of hand ("low pairs (66 to 33)"), as held before the card or with it. Three more ways to colour the grids: CHANGE FROM AVERAGE (which hands bet more or less on these cards), KIND OF BET (the WHY colours: value, bluff, equity denial, draw) and EV.
+- **Barrel paths**: one kind of hand street by street. How often it bet the flop, how often it bets again on each kind of turn card, and, after a click, how often it fires a third time on each kind of river.
+- **Best size**: which size is picked on each card and by which hands, from the sizes in the solve. **Try sizes that are not in the solve** takes one card, solves that street once per size in the background and names the best size with what each earns.
+- **Compare**: two kinds of card for one kind of hand, with **why here and not there**: only the reasons that change between the two.
+- **Table**: every card with both players' EV, equity and EQR. Click a row, or a bar of the chart, to open that card in Browse.
+- These reports are kept in the browser you made them in. The parts that are read when you first open them (another step of the street, KIND OF BET, the rivers, other sizes) need the same solve to be open still.
+
 ## 1.21.0 - 2026-12-05
 
 - **WHY is right on range bets, with nothing extra to press.** The SOLVE THE CHECK button is gone, and so is the lock it put on your solve. Where a player bets nearly their whole range, WHY now works out by itself what a check would earn, on a hidden copy of the solve. Your solve, its strategy and its locks stay exactly as they are. The first WHY at such a decision takes about as long as a solve, and the line under the grid says what it is doing. After that, other bet sizes at the same decision come quickly.
