@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { GAINS, COSTS, GROUPS, WHY_COLORS, storyGroup, classLabel, readWhy, combine, sharesOf, mainOf,
   whoNames, listOf, partText, storyOf, handTypeRows, rangeStory, cellStory, popRows, popFoot, verbsOf,
-  netOf, comboStories, roughNote }
+  netOf, comboStories, rareLines, tryEdits, unsolvedNote, PLAYED, TRY_SHARE }
   from '../web/js/why.js';
 import { classify } from '../web/js/classify.js';
 import { cardFromString } from '../web/js/cards.js';
@@ -225,32 +225,61 @@ assert.equal(partText('draw', []), 'a bigger pot for when it hits');
   assert.equal(`${r.act} − ${r.base}`, 'raise − call');
 }
 
-// ----- a line the range hardly plays is marked as rough -----
+// ----- a line the range hardly plays: no reasons, a one-click solve of that line -----
 {
   const v = verbsOf({ label: 'Bet 3.38 (75%)', kind: 'bet' }, { label: 'Check', kind: 'check' });
-  const h = [hand('KhKd', 1, 1, { value: 1 })];
-  // an older server does not say: nothing is marked
-  const old = readWhy(reply(h));
-  assert.equal(old.baseSolved, true); assert.equal(old.targetSolved, true);
-  assert.equal(roughNote(old, 'BTN', v), null);
-  assert.equal(roughNote(readWhy({ ...reply(h), base_share: 0.4, target_share: 0.6, base_solved: true, target_solved: true }), 'BTN', v), null);
-  // a range bet: the check is hardly played
-  const rb = roughNote(readWhy({ ...reply(h), base_share: 0.003, target_share: 0.997, base_solved: false, target_solved: true }), 'BTN', v);
-  assert.equal(rb.short, 'rough: BTN hardly ever checks');
-  assert.ok(rb.tip.startsWith('BTN checks only 0.3% of the time here, so the solve never worked out the play after a check.'), rb.tip);
-  assert.ok(rb.tip.includes('give check 10%'), 'it says how to get exact numbers');
-  assert.ok(!rb.tip.includes('"'), 'the tip goes into an attribute');
+  // actions: check, bet, all-in
+  const hs = [
+    { combo: 'KhKd', reach: 1, strategy: [0.002, 0.99, 0.008] },
+    { combo: 'AhKd', reach: 3, strategy: [0.004, 0.9, 0.096] },
+    { combo: '7h2d', reach: 0, strategy: [1, 0, 0] },   // not in the range here: does not count
+    { combo: 'AsAd', reach: 1, strategy: null },         // blocked by the board
+  ];
+  assert.equal(PLAYED, 0.05);
+  // the check is hardly played, the bet is: only the check is rare
+  const rare = rareLines(hs, [0, 1]);
+  assert.equal(rare.length, 1);
+  assert.equal(rare[0].action, 0);
+  assert.ok(Math.abs(rare[0].share - 0.0035) < 1e-9, rare[0].share);
+  // the same action twice is one line; an action that does not exist is none
+  assert.equal(rareLines(hs, [1, 1, -1]).length, 0);
+  // the all-in is used 7.4% of the time: solved
+  assert.equal(rareLines(hs, [2]).length, 0);
+  // nobody gets here: nothing is solved
+  assert.deepEqual(rareLines([{ combo: 'KhKd', reach: 0, strategy: [0.5, 0.5] }], [0]), [{ action: 0, share: 0 }]);
+
+  const note = unsolvedNote(rare, 0, 'BTN', v);
+  assert.equal(note.text, 'BTN checks only 0.4% of the time here, so this solve never learned what a check earns. ' +
+    'Reasons read off it would be guesses.');
+  assert.equal(note.button, 'SOLVE THE CHECK');
+  assert.ok(note.tip.startsWith('Makes every hand of BTN check 10% of the time at this decision and solves again'), note.tip);
+  assert.ok(note.tip.includes('NODE LOCKING'), 'it says where the lock shows');
+  assert.ok(!note.tip.includes('"'), 'the tip goes into an attribute');
+  assert.equal(note.toast, 'every hand of BTN now checks 10% here: solving again');
+  assert.equal(unsolvedNote([], 0, 'BTN', v), null);
   // a size that is hardly used
-  const rs = roughNote(readWhy({ ...reply(h), base_share: 0.7, target_share: 0.02, base_solved: true, target_solved: false }), 'BB', v);
-  assert.equal(rs.short, 'rough: BB hardly ever bets this size');
-  assert.ok(rs.tip.startsWith('BB bets this size only 2% of the time here'), rs.tip);
-  assert.ok(rs.tip.includes('give this bet 10%'));
-  const never = roughNote(readWhy({ ...reply(h), base_share: 0, target_share: 1, base_solved: false, target_solved: true }), 'BTN', v);
-  assert.ok(never.tip.startsWith('BTN checks almost never here'), never.tip);
-  // a raise compared with a call
+  const size = unsolvedNote([{ action: 1, share: 0.02 }], 0, 'BB', v);
+  assert.ok(size.text.startsWith('BB bets this size only 2% of the time here, so this solve never learned what this bet earns.'), size.text);
+  assert.equal(size.button, 'SOLVE THE BET');
+  // never
+  assert.ok(unsolvedNote([{ action: 0, share: 0 }], 0, 'BTN', v).text.startsWith('BTN checks almost never here'));
+  // a raise compared with a call: the call is the rare one
   const r = verbsOf({ label: 'Raise 12 (60%)', kind: 'raise' }, { label: 'Call 4', kind: 'call' });
-  assert.equal(roughNote(readWhy({ ...reply(h), base_share: 0.01, target_share: 0.5, base_solved: false, target_solved: true }), 'BB', r).short,
-    'rough: BB hardly ever calls');
+  assert.equal(unsolvedNote([{ action: 1, share: 0.01 }], 1, 'BB', r).button, 'SOLVE THE CALL');
+  // both rare: the base is named first
+  assert.equal(unsolvedNote([{ action: 2, share: 0.01 }, { action: 0, share: 0.02 }], 0, 'BTN', v).button, 'SOLVE THE CHECK');
+
+  // the lock: every hand takes the rare action 10%, the rest scaled down
+  const edits = tryEdits(hs, [0]);
+  assert.deepEqual(edits.map(e => e.combo), ['KhKd', 'AhKd', '7h2d']);
+  const kk = edits[0].freqs;
+  assert.ok(Math.abs(kk[0] - (0.1 + 0.9 * 0.002)) < 1e-12 && Math.abs(kk[1] - 0.9 * 0.99) < 1e-12);
+  for (const e of edits) assert.ok(Math.abs(e.freqs.reduce((a, b) => a + b, 0) - 1) < 1e-9, e.combo);
+  assert.ok(rareLines(hs.map((h, k) => ({ ...h, strategy: edits[k]?.freqs ?? null })), [0]).length === 0, 'then the line is played');
+  assert.equal(TRY_SHARE, 0.1);
+  // two rare actions at once
+  const two = tryEdits([{ combo: 'KhKd', strategy: [0, 1, 0] }], [0, 2])[0].freqs;
+  assert.deepEqual(two.map(x => +x.toFixed(6)), [0.1, 0.8, 0.1]);
 }
 
 // ----- Browse: which bet is explained, and when there is none -----
@@ -266,6 +295,8 @@ assert.equal(partText('draw', []), 'a bigger pot for when it hits');
     mode: 'why', player: 1, path: [{ type: 'action', index: 0 }], actionFilter: null, threeWay: false, why: null,
     posLabel: p => ['BB', 'CO'][p],
     whyBlock: P.whyBlock, whyShows: P.whyShows, whyTarget: P.whyTarget, whyKey: P.whyKey, whyReady: P.whyReady,
+    whyBase: P.whyBase, whyRare: P.whyRare, whyUnsolved: P.whyUnsolved, ensureWhy: P.ensureWhy,
+    whyProgressHtml: P.whyProgressHtml, loadWhy() { this.asked = (this.asked || 0) + 1; },
     effMode: P.effMode, dropWhy: P.dropWhy,
     ...over,
   });
@@ -283,6 +314,10 @@ assert.equal(partText('draw', []), 'a bigger pot for when it hits');
   const facing = mk({ view: { node_type: 'action', player: 0, actions: [{ label: 'Fold', kind: 'fold' }, { label: 'Call', kind: 'call' }], players: [{ hands: [] }, { hands: [] }] } });
   assert.equal(facing.whyBlock(), 'BB cannot bet or raise here, so there is no bet to explain.');
   assert.equal(facing.effMode(), 'strategy');
+  // a lock changed and nothing was solved since: no reasons off the old solve
+  assert.match(mk({ pendingLockEdits: 1 }).whyBlock(), /^A lock changed after this was solved.*Press RE-SOLVE first\.$/);
+  assert.match(mk({ pendingLockEdits: 1, solveInfo: () => ({ label: 'RE-SOLVE', running: true }) }).whyBlock(), /^Solving again with your locks/);
+  assert.equal(mk({ pendingLockEdits: 0 }).whyBlock(), null);
   // an answer belongs to one decision and one bet
   b.why = { key: b.whyKey() };
   assert.equal(b.whyReady(), true);
@@ -291,6 +326,33 @@ assert.equal(partText('draw', []), 'a bigger pot for when it hits');
   b.actionFilter = null;
   b.path = [];
   assert.equal(b.whyReady(), false, 'another decision');
+  // a range bet: the check is hardly played, so there are no reasons to show
+  {
+    const rb = [{ combo: 'KhKd', reach: 1, strategy: [0.002, 0.9, 0.098, 0] }, { combo: 'AhKd', reach: 2, strategy: [0.01, 0.95, 0.04, 0] }];
+    const view = { ...mk().view, players: [{ hands: [] }, { hands: rb }] };
+    const r = mk({ view });
+    assert.equal(r.whyBase(), 0);
+    assert.deepEqual(r.whyRare().map(x => x.action), [0]);
+    r.ensureWhy();
+    assert.equal(r.asked, undefined, 'the server is not asked: the answer could not be shown');
+    r.why = { key: r.whyKey() };
+    assert.equal(r.whyReady(), false, 'even an answer in hand is not shown');
+    assert.equal(r.whyUnsolved().button, 'SOLVE THE CHECK');
+    const html = r.whyProgressHtml();
+    assert.ok(html.includes('class="btn sm why-solve"') && html.includes('CO checks only 0.7% of the time here'), html);
+    // a rare size picked on the tiles: that bet is the unsolved one too
+    const picked = mk({ view, actionFilter: 3 });
+    assert.deepEqual(picked.whyRare().map(x => x.action), [0, 3]);
+    // where both are played the server is asked as before
+    const ok = mk();
+    assert.deepEqual(ok.whyRare(), []);
+    ok.ensureWhy();
+    assert.equal(ok.asked, 1);
+    // the server's own word counts where the page's sum says played
+    ok.why = { key: ok.whyKey(), base: 0, target: 1, baseSolved: false, baseShare: 0.0499, targetSolved: true };
+    assert.deepEqual(ok.whyRare(), [{ action: 0, share: 0.0499 }]);
+    assert.equal(ok.whyReady(), false);
+  }
   // a refresh drops a finished answer and a failed request, not one in flight
   b._whyAsk = { key: 'x', loading: true };
   b.dropWhy();

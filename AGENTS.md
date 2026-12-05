@@ -387,10 +387,17 @@ the one `/api/node` shows only for hands that take both actions. The best
 reply is right only where the other player's side of the line is solved: an
 action the range takes under 5% of the time (`PLAYED`; the reply's
 `base_share` / `target_share`, `base_solved` / `target_solved`) keeps the
-average play, where the numbers are right on average over the range and
-rough hand by hand; the page then shows "rough" with a `!` whose tooltip
-gives the steps (lock every hand to take the action 10%, solve again;
-`roughNote` in `why.js`). Do not "fix" that case with the best reply: it
+average play, where the total is right on average over the range but the
+REASONS ARE NOT: the unsolved line plays badly against some hands, and that
+shows up as a reason to bet (KK on As9h5s read "draw +1.8" against aces,
+where a proper check solve says it pays them 1.3; 2026-12-05). So the page
+shows no reasons there. It works the shares out itself from `/api/node`
+before asking (`rareLines`, `PLAYED` in `why.js`, the same 5%), says the
+line was never solved and offers one button (`whySolveRare` in `browse.js`):
+a per-hand lock that makes every hand take the action 10% (`tryEdits`),
+then a re-solve; with the line played by the whole range both players learn
+it, and WHY is exact. Reports leave such flops out of their Why view
+(`poolWhy`'s `left`). Do not "fix" that case with the best reply: it
 feeds on the other player's leftover play and reports about zero. `target` defaults to the bet or raise used most, `base` to
 the check or call. It is refused (409) while a solve runs. The work is done
 in short turns so Browse keeps answering; `GET /api/why/progress` is `{running,

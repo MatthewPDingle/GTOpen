@@ -9,7 +9,7 @@ import { placeGridTip } from './tip_place.js';
 import { paintGridText, remeasureGridText, textOn, BLACK } from './cell_text.js';
 import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, PART_LABELS, GAIN_NOTES,
          GROUPS, storyGroup, kindKey, readWhy, cellStory, handTypeRows, rangeStory, popRows,
-         popFoot, verbsOf, netOf, comboStories, roughNote } from './why.js';
+         popFoot, verbsOf, netOf, comboStories, rareLines, tryEdits, unsolvedNote } from './why.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
@@ -2241,6 +2241,13 @@ export class Browser {
     if (!this.view.actions.some(a => a.kind === 'bet' || a.kind === 'raise')) {
       return `${this.posLabel(this.view.player)} cannot bet or raise here, so there is no bet to explain.`;
     }
+    // a lock changed and no solve has finished since: the reasons would be
+    // read off the old solve, with the locked play pasted on top
+    if (this.pendingLockEdits > 0) {
+      const solve = this.solveInfo?.() || { label: 'RE-SOLVE', running: false };
+      return solve.running ? 'Solving again with your locks in place. WHY shows the reasons when it finishes.'
+        : `A lock changed after this was solved, so the reasons would be read off the old solve. Press ${solve.label} first.`;
+    }
     return null;
   }
 
@@ -2270,7 +2277,66 @@ export class Browser {
   }
 
   whyReady() {
-    return !!this.why && !this.whyBlock() && this.why.key === this.whyKey();
+    return !!this.why && !this.whyBlock() && this.why.key === this.whyKey() && !this.whyRare().length;
+  }
+
+  /** The action the bet is compared with: the check, or the call facing a bet
+   *  (the server's own default, see reasons_plan). */
+  whyBase() {
+    return this.view.actions.findIndex(a => a.kind === 'check' || a.kind === 'call');
+  }
+
+  /** Which of the two actions compared the range hardly ever takes here. The
+   *  play after such an action was never solved, so WHY shows no reasons:
+   *  it offers to solve that line instead (whySolveRare). */
+  whyRare() {
+    if (!this.view || this.whyBlock()) return [];
+    const key = this.whyKey();
+    const c = this._whyRare;
+    if (c && c.view === this.view && c.key === key && c.why === this.why) return c.list;
+    const list = rareLines(this.view.players[this.view.player].hands, [this.whyBase(), this.whyTarget()]);
+    // the server draws the same line: where the two differ by a hair, its word counts
+    const why = this.why;
+    if (!list.length && why && why.key === key) {
+      if (why.baseSolved === false) list.push({ action: why.base, share: why.baseShare ?? 0 });
+      if (why.targetSolved === false) list.push({ action: why.target, share: why.targetShare ?? 0 });
+    }
+    this._whyRare = { view: this.view, key, why: this.why, list };
+    return list;
+  }
+
+  /** The words for an unsolved line (null when both lines are solved). */
+  whyUnsolved() {
+    const rare = this.whyRare();
+    if (!rare.length) return null;
+    const acts = this.view.actions, base = this.whyBase();
+    return unsolvedNote(rare, base, this.posLabel(this.view.player), verbsOf(acts[this.whyTarget()], acts[base]));
+  }
+
+  /** One click to the true reasons: every hand is made to take the hardly
+   *  played action a tenth of the time (a lock at this decision, there to see
+   *  and undo in NODE LOCKING), and the spot is solved again. */
+  async whySolveRare() {
+    const note = this.whyUnsolved();
+    if (!note || this._whySolving) return;
+    const solve = this.solveInfo?.() || { label: 'RE-SOLVE', drift: false, running: false };
+    if (solve.running) { toast('a solve is running: stop it or let it finish first'); return; }
+    const hands = this.view.players[this.view.player].hands;
+    const edits = tryEdits(hands, this.whyRare().map(r => r.action));
+    this._whySolving = true;
+    try {
+      const out = await api.lock(this.path, { kind: 'hands', edits }, this.lockNodeLabel());
+      this.setLockHistory(out.history); this.noteLockEdit();
+      if (solve.drift) {
+        // SETUP no longer matches the tree: a solve would rebuild it, which is not ours to start
+        toast(`${note.toast.replace(/: solving again$/, '')}. Press ${solve.label} when you are ready.`);
+      } else {
+        toast(`${note.toast}…`);
+        document.getElementById('btn-solve-top')?.click();
+      }
+      this.refresh();
+    } catch (e) { this.fail(plainLockError(e)); }
+    finally { this._whySolving = false; }
   }
 
   /** The node or the strategies changed: a finished answer is stale. A request
@@ -2283,7 +2349,7 @@ export class Browser {
 
   /** Ask for the reasons when the WHY view or tab is open and they are not in. */
   ensureWhy() {
-    if (this.whyBlock() || this.whyReady()) return;
+    if (this.whyBlock() || this.whyReady() || this.whyRare().length) return;
     const key = this.whyKey();
     if (this._whyAsk?.key === key) return; // in flight, or failed: see the retry button
     this.loadWhy(key);
@@ -2366,6 +2432,11 @@ export class Browser {
 
   /** "working out…" with a bar: under the grid and in the WHY tab. */
   whyProgressHtml() {
+    const unsolved = this.whyUnsolved();
+    if (unsolved) {
+      return `<span class="why-wait why-unsolved"><span>${unsolved.text}</span>` +
+        `<button type="button" class="btn sm why-solve" data-tip="${unsolved.tip}">${unsolved.button}</button></span>`;
+    }
     const ask = this._whyAsk;
     const who = this.posLabel(this.view.player);
     const verbs = verbsOf(this.view.actions[this.whyTarget()], null);
@@ -2394,6 +2465,7 @@ export class Browser {
       this.renderLegend();
       this.renderHandsPanel();
     });
+    el.querySelector('.why-solve')?.addEventListener('click', () => this.whySolveRare());
   }
 
   renderWhyLegend(el) {
@@ -2421,17 +2493,7 @@ export class Browser {
     const means = n => river && n === 'denial' ? 'worse hands fold before they can bluff' : GAIN_NOTES[n];
     el.innerHTML = GAINS.filter(n => !(river && n === 'draw')).map(n =>
       `<span class="key why-key"><i style="background:${WHY_COLORS[n]}"></i><b>${PART_LABELS[n]}</b>${means(n)}</span>`).join('') +
-      `<span class="key why-key"><i style="background:${WHY_REST};border:1px solid #3e3e3e"></i>${rest}</span>` +
-      this.whyRoughHtml();
-  }
-
-  /** The mark for a decision where one of the two actions is hardly played,
-   *  so the numbers are rough: a few words and a dot that says what to do. */
-  whyRoughHtml() {
-    const rough = roughNote(this.why, this.posLabel(this.view.player), this.why.verbs);
-    if (!rough) return '';
-    return `<span class="key why-rough">${rough.short}<button type="button" class="info-dot warn" data-tip-click ` +
-      `aria-label="Why these numbers are rough" data-tip="${rough.tip}">!</button></span>`;
+      `<span class="key why-key"><i style="background:${WHY_REST};border:1px solid #3e3e3e"></i>${rest}</span>`;
   }
 
   /** The WHY tab: where the gain of all the bets comes from, then one line
@@ -2490,7 +2552,7 @@ export class Browser {
       `<span>what each kind of hand gains by ${v.doing} instead of ${v.basing}</span>` +
       `<button type="button" class="info-dot" data-tip-click data-tip="The split is exact: for every hand the gains and costs add up to what ${v.doing} earns it more than ${v.basing}, ` +
       `with the hand playing its best after either. A hand that does both earns the same either way, so its gains and costs cancel out. ` +
-      `A kind of hand with fewer than two combos here gets no line.">?</button>${this.whyRoughHtml()}</div>` +
+      `A kind of hand with fewer than two combos here gets no line.">?</button></div>` +
       all + rows + `</div>`);
   }
 
@@ -2552,9 +2614,8 @@ export class Browser {
           `<span class="net">${this.whyNum(c.net)}</span></div>`;
       }).join('') + `</div>` : '';
     const net = netOf(agg.parts).net;
-    const rough = roughNote(why, this.posLabel(this.view.player), v);
     return `<div class="why-pop"><div class="ph"><b>${name} · ${v.does} ${Math.round(agg.bet * 100)}%</b>` +
-      `<span>${v.doing} compared with ${v.basing}${rough ? ` · <em class="why-rough">rough</em>` : ''}</span></div>` +
+      `<span>${v.doing} compared with ${v.basing}</span></div>` +
       (body || `<div class="pf">Nothing to gain or lose either way.</div>`) +
       (body ? `<div class="pr pr-net"><span class="l">${v.act} − ${v.base}</span><span class="v">${this.whyNum(net)}</span></div>` : '') +
       (body ? `<div class="pf">${popFoot(agg, name, v)}</div>` : '') + list + `</div>`;
