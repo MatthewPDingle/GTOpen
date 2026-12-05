@@ -1395,6 +1395,20 @@ export class Browser {
         btn.dataset.tip = 'The runouts report is for two players only for now.';
       }
       el.appendChild(btn);
+      // the turn or river report: this decision on every card, in REPORTS
+      const street = this.view.street === 1 ? 'turn' : 'river';
+      const rep = document.createElement('button');
+      rep.className = 'btn primary';
+      rep.style.margin = '12px 0 0 8px';
+      rep.textContent = `${street.toUpperCase()} REPORT`;
+      rep.dataset.tip = `Opens POSTFLOP REPORTS with a report of every ${street} card: which hands bet which cards and with what size, hand grids per kind of card, who keeps barreling, and why. Read from this solve in a few seconds.`;
+      const path = this.path.slice();
+      rep.addEventListener('click', () => this.onStreetReport?.(path));
+      if (this.threeWay) {
+        rep.disabled = true;
+        rep.dataset.tip = `The ${street} report is for two players only for now.`;
+      }
+      el.appendChild(rep);
     } else {
       this.els.actionsTitle.textContent = 'Terminal';
       const banner = document.createElement('div');

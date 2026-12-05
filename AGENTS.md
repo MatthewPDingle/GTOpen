@@ -490,6 +490,38 @@ with a trust dial, costs run time (`why_seconds` per flop, which the estimate
 counts when a report of the spot has timed it), and STOP is heard between its
 steps.
 
+Turn and river reports (`web/js/street_report.js` the arithmetic and words,
+`web/js/street_report_view.js` the page, `node tools/test_street_report.mjs`):
+Browse's TURN REPORT / RIVER REPORT button at the card picker
+(`browser.onStreetReport`) hands its path to REPORTS, which reads ONE decision
+of the new street on every card over `/api/node` (four at a time, seconds) and
+keeps it as a "level" per line of the street (`''` the first to act, `'0'`
+after action 0, ...). It is PAGE ONLY: no endpoint, no file on the server; a
+report lives in the browser's IndexedDB (`gtopen-street-reports`, a small row
+for the library and a big one with the numbers) and the library lists it
+before the server's reports. Everything read later (another level, WHY per
+card for KIND OF BET and Compare, the rivers of Barrel paths, the size sweep)
+needs the same solve to be open still (`sameSolve`: the spot and the
+iteration), else the page says so in one sentence. Rules worth keeping: every
+card is exactly ONE kind (`cardKind`: pairs the board, flush, straight,
+overcard, high card T+, blank, in that order; the pair, flush and straight
+rules are `report_turns.js`'s and the test holds them together) so a grid per
+kind adds up to the whole; hand kinds are `handGroup` (coarser than WHY's
+list; a pocket pair under the top card is split at the board's second rank,
+"KK to 88" against "Low pairs (66 to 33)") as held BEFORE the new card by
+default, and the sentences of In short count a hand only on the cards that
+did not change its kind (55 on a 5 is a set); range numbers weight a hand by
+reach x valid like the rest of the app, the bar height of a grid cell is reach
+alone; WHY is asked only on cards where the range takes both actions at
+least 5% (`whyAsk`), never on the others, because the server would solve a
+private copy per card; bets are a ramp of reds by size (`actionColors`) and
+not Browse's four fixed shades, since two sizes side by side must be told
+apart. "Try sizes that are not in the solve" builds the street as a spot of
+its own (`streetSpot`: both ranges as their reach at the street's first
+decision, the pot and stack there, the same menus) and runs the ordinary
+size sweep on that one 4- or 5-card board, saved as "Best size <board>
+<seat>". Two players only.
+
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with
 `"sweep": {"player": 0|1, "sizes": [25,33,50,75,125], "target": 0.15,

@@ -25,6 +25,7 @@ import { poolTurns, turnsShort } from './report_turns.js';
 import { poolWhy } from './report_why.js';
 import { GAINS, WHY_COLORS, PART_LABELS, GAIN_NOTES, partLabel, betType, typeLabel } from './why.js';
 import { initBestSizeView } from './best_size.js';
+import { initStreetReports } from './street_report_view.js';
 
 const EQA_ORDER = Object.keys(EQA_LABELS);
 
@@ -39,7 +40,7 @@ export const STANDARD_SIZES = {
   max_raises: 3,
 };
 
-export function initReports({ els, toast, onError, currentSpot, villains, openInBrowse }) {
+export function initReports({ els, toast, onError, currentSpot, villains, openInBrowse, openLine }) {
   /** A failed request or report action: the app's persistent error surface,
    *  with a retry where one makes sense. Input prompts stay toasts. */
   const fail = (e, retry = null) =>
@@ -87,6 +88,40 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       if (board && S.report?.name === name) { S.selected = board; render(); }
     },
   });
+  // turn and river reports (built from the solve open in Browse, kept in
+  // this browser) open in their own view too
+  const street = initStreetReports(document.getElementById('rep-street-viewer'), {
+    toast,
+    onChange: () => { renderLibrary(); paintEmptyState(); },
+    openInBrowse: path => openLine?.(path),
+    openReport: name => loadReport(name),
+    refreshReports: () => refreshLibrary(),
+  });
+  /** Leave the flop report or sweep that is open, for a turn or river report. */
+  function leaveOthers() {
+    ++S.loadSeq; ++S.lineSeq;
+    S.loadingName = null;
+    if (S.cmp) { ++S.cmpSeq; S.cmp = null; }
+    S.report = null; S.selected = null; S.rows = []; S.lineData = null;
+    render();
+    bestSize.render(null);
+  }
+  async function openStreet(name) {
+    leaveOthers();
+    if (await street.open(name)) store(LAST_KEY, name);
+    renderLibrary();
+    paintEmptyState();
+  }
+  /** Browse's TURN REPORT / RIVER REPORT button: build it from the open solve. */
+  async function buildStreetReport(path) {
+    leaveOthers();
+    const building = street.build({ path });
+    paintEmptyState();
+    await building;
+    if (street.name) store(LAST_KEY, street.name);
+    renderLibrary();
+    paintEmptyState();
+  }
   const sweepToggle = document.getElementById('rep-sweep');
   sweepToggle?.addEventListener('change', () =>
     document.getElementById('rep-sweep-opts').classList.toggle('hidden', !sweepToggle.checked));
@@ -252,7 +287,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   function paintEmptyState() {
     const el = document.getElementById('rep-empty-state');
     if (!el) return;
-    const open = !!(S.report || bestSize.name);
+    const open = !!(S.report || bestSize.name || street.name || street.busy);
     const key = [open, libraryError, S.loadingName, open ? '' : titleOf(S.loadingName), libraryData.length].join('|');
     if (key === emptyStateKey) return;
     emptyStateKey = key;
@@ -309,8 +344,32 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       return `${r.name} ${summaryOf(r).title || ''} ${r.villain || ''} ${reportTimestamp(r.created)} ${facts.context}`
         .toLowerCase().includes(query);
     });
-    document.getElementById('rep-library-count').textContent = `${list.length}`;
+    const streets = street.list().filter(m => `${m.title} ${m.street} cards turn river`.toLowerCase().includes(query));
+    document.getElementById('rep-library-count').textContent = `${list.length + streets.length}`;
     els.library.innerHTML = '';
+    for (const m of streets) {
+      const entry = document.createElement('div');
+      entry.className = 'report-entry';
+      const row = document.createElement('button');
+      row.type = 'button';
+      const isOpen = street.name === m.name;
+      row.className = 'report-item' + (isOpen ? ' active' : '');
+      row.setAttribute('aria-pressed', String(isOpen));
+      row.dataset.tip = `A ${m.street} report: one decision on every ${m.street} card, read from the solve that was open in Browse. Kept in this browser.`;
+      const seats = [positionLabel(m.positions, 1), positionLabel(m.positions, 0)].join(' vs ');
+      row.innerHTML = `<b>${esc(m.title)}</b><span class="report-context"><i class="sr-badge">${esc(m.street.toUpperCase())}</i>${esc(seats)} · ${m.cards} cards</span>` +
+        `<span class="report-stamp">${esc(reportTimestamp(m.created / 1000))}</span><span class="report-state">from the open solve</span>`;
+      row.addEventListener('click', () => openStreet(m.name));
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'report-delete';
+      remove.setAttribute('aria-label', `Delete report: ${m.title}`);
+      remove.dataset.tip = 'Delete report';
+      remove.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 10v8M14 10v8"/></svg>';
+      remove.addEventListener('click', () => { if (confirm(`Delete “${m.title}”?\n\nIt can be built again from the solve in Browse.`)) street.remove(m.name); });
+      entry.append(row, remove);
+      els.library.appendChild(entry);
+    }
     if (libraryError) {
       const warn = document.createElement('div');
       warn.className = 'dim rep-empty';
@@ -319,7 +378,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       els.library.append(warn);
     }
     if (!list.length) {
-      if (!libraryError) {
+      if (!libraryError && !streets.length) {
         els.library.insertAdjacentHTML('beforeend',
           `<div class="dim rep-empty">${query ? 'No matching reports.' : 'No reports yet. Create one under New report.'}</div>`);
       }
@@ -411,6 +470,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   async function loadReport(name) {
     const seq = ++S.loadSeq;
     S.loadingName = name;
+    street.close();
     paintEmptyState();
     try {
       const rep = await api.reportsGet(name);
@@ -1902,8 +1962,10 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   refreshLibrary().then(() => {
     const last = stored(LAST_KEY);
     if (last && !S.report && !bestSize.name && !S.loadingName && libraryNames.includes(last)) loadReport(last);
+    else if (last && !S.report && !bestSize.name && !S.loadingName && !street.name)
+      street.loaded.then(() => { if (!S.report && !S.loadingName && street.list().some(m => m.name === last)) openStreet(last); });
   });
   pollStatus();
   showForm();
-  return { refreshLibrary, openReport: loadReport, showForm };
+  return { refreshLibrary, openReport: loadReport, showForm, buildStreetReport };
 }
