@@ -1,0 +1,430 @@
+// My Hands: a played hand matched to the solve, and what its mistakes cost.
+//
+// Pure arithmetic and words, no page (`node tools/test_hand_check.mjs`). The
+// page (`my_hands.js`) hands in what the server says:
+//  - before the flop the hand is walked down the game open in the Preflop
+//    Lab (`walkPreflop`, with `io.node(path)` and `io.evs(path)`);
+//  - a hand that sees a flop with two players becomes a job for the server's
+//    hands worker (`flopJob`): the two ranges that reach the flop, the real
+//    pot and stacks, and the bet sizes really used put on the menus.
+// A decision is `{ street, actions, freqs, mine, chosen, evs, loss, ... }`
+// before and after the flop alike; `street` is 'pre' or 0 / 1 / 2.
+//
+// Only solved play is read. An action the range takes under 1 hand in 1,000
+// (`RARE_STEP`, the Preflop Lab's own line) starts a line nobody was trained
+// on: after another player's such action nothing is checked, and after the
+// user's own the action is priced (roughly: `rough`) and the rest is left.
+
+import { RARE_STEP, UNSOLVED_LINE } from './preflop_reach.js';
+
+export const RANKS = '23456789TJQKA';
+/** Under this many bb a loss is noise of the solve, not a mistake. */
+export const NOISE_BB = 0.05;
+/** The user's cards go into a flop range at this weight when the range has
+ *  (almost) none of them, so the solve prices them without being moved. */
+export const ADDED_WEIGHT = 0.05;
+
+/** The 169-class index of two cards, in the solver's order. */
+export function classIndex(cards) {
+  const [a, b] = cards.map(c => [RANKS.indexOf(c[0]), c[1]]);
+  const hi = Math.max(a[0], b[0]), lo = Math.min(a[0], b[0]);
+  if (hi === lo) return hi * 14;
+  return a[1] === b[1] ? hi * 13 + lo : lo * 13 + hi;
+}
+
+/** "AQo", "T9s", "77". */
+export function className(cards) {
+  const [a, b] = [...cards].sort((x, y) => RANKS.indexOf(y[0]) - RANKS.indexOf(x[0]));
+  if (a[0] === b[0]) return a[0] + b[0];
+  return a[0] + b[0] + (a[1] === b[1] ? 's' : 'o');
+}
+
+// ----------------------------------------------------------- the game --
+
+/**
+ * Can this hand be walked down this Preflop Lab game? `{ ok, offset }` or
+ * `{ ok: false, why }`. A hand with fewer players than the game has seats is
+ * played from the later seats, the earlier ones having folded.
+ */
+export function gameFit(hand, game) {
+  const seats = game?.positions?.length || 0;
+  if (hand.odd) return { ok: false, why: hand.odd };
+  if (!seats) return { ok: false, why: 'no game is open in the Preflop Lab' };
+  if (hand.n > seats) return { ok: false, why: `${hand.n} players, the game has ${seats} seats` };
+  return { ok: true, offset: seats - hand.n };
+}
+
+/** Notes on how far the hand's table is from the game it is checked in. */
+export function gameNotes(hand, game) {
+  const notes = [];
+  if (!game) return notes;
+  const ante = +game.ante || 0;
+  if (Math.abs(ante - hand.ante) > 0.02) {
+    notes.push(hand.ante > 0 ? `played with an ante of ${hand.ante} bb, the game has ${ante || 'none'}` : `played without an ante, the game has ${ante} bb`);
+  }
+  const stack = +game.stack || 0;
+  const mine = hand.seats[hand.hero]?.stack;
+  if (stack > 0 && mine > 0 && (mine < stack * 0.7 || mine > stack * 1.5)) {
+    notes.push(`you had ${Math.round(mine)} bb, the game is solved at ${Math.round(stack)} bb`);
+  }
+  return notes;
+}
+
+// The tree's action for what the player did, or -1.
+function pickPre(actions, step) {
+  const of = kind => actions.findIndex(a => a.kind === kind);
+  if (step.a === 'fold' || step.a === 'check' || step.a === 'call') return of(step.a);
+  const raises = actions.map((a, i) => [a, i]).filter(([a]) => a.kind === 'raise' || a.kind === 'jam');
+  if (!raises.length) return -1;
+  if (step.allin) {
+    const jam = raises.find(([a]) => a.kind === 'jam');
+    if (jam) return jam[1];
+  }
+  let best = raises[0];
+  for (const r of raises) if (Math.abs(r[0].to - step.to) < Math.abs(best[0].to - step.to)) best = r;
+  return best[1];
+}
+
+const WHY_NOT = {
+  fold: 'a fold where the game has none',
+  check: 'a check where the game has none',
+  call: 'a call the game does not have (a limp, in a game solved without limps)',
+  bet: 'a raise the game has no room for',
+  raise: 'a raise the game has no room for',
+};
+
+/** What an action gave up against the best solved one (0 when it is the best). */
+export function lossOf(evs, freqs, chosen, played) {
+  const mine = evs?.[chosen];
+  if (!Number.isFinite(mine)) return null;
+  let best = mine;
+  evs.forEach((v, a) => { if (Number.isFinite(v) && (a === chosen || freqs[a] >= played)) best = Math.max(best, v); });
+  return Math.max(0, best - mine);
+}
+
+/**
+ * Walk the hand's play before the flop down the game's tree.
+ * `io.node(path)` answers like `/api/preflop/node`, `io.evs(path)` like
+ * `/api/preflop/action-evs` (or null from a server too old to have it).
+ * Returns `{ decisions, cut, path, end }`: `cut` says where the check had to
+ * stop and why; `end` is the node the play before the flop ends on.
+ */
+export async function walkPreflop(hand, game, io) {
+  const out = { decisions: [], cut: null, path: [], end: null };
+  const fit = gameFit(hand, game);
+  if (!fit.ok) { out.cut = { street: 'pre', who: 'game', why: fit.why }; return out; }
+  const cls = classIndex(hand.cards);
+  const path = [];
+  const stop = cut => { out.cut = { street: 'pre', ...cut }; out.path = path; return out; };
+  // the seats the hand did not have are folded
+  for (let i = 0; i < fit.offset; i++) {
+    const v = await io.node(path);
+    const fold = v.kind === 'action' && v.actor === i ? v.actions.findIndex(a => a.kind === 'fold') : -1;
+    if (fold < 0) return stop({ who: 'game', why: 'the game cannot be played with fewer seats' });
+    path.push(fold);
+  }
+  for (const step of hand.pre) {
+    const v = await io.node(path);
+    if (v.kind !== 'action') return stop({ who: 'game', why: 'the game’s tree ends before the hand does' });
+    if (v.actor !== step.p + fit.offset) return stop({ who: 'game', why: 'the order of play does not fit the game' });
+    if (v.strategy_note || v.branch_probability < UNSOLVED_LINE) {
+      return stop({ who: 'line', why: 'this line is not solved in the game' });
+    }
+    const idx = pickPre(v.actions, step);
+    if (idx < 0) return stop({ who: step.p === hand.hero ? 'you' : 'other', pos: v.actor_pos, why: WHY_NOT[step.a] });
+    const freq = v.actions[idx].freq;
+    if (step.p !== hand.hero) {
+      if (freq < RARE_STEP) return stop({ who: 'other', pos: v.actor_pos, action: v.actions[idx].label, freq });
+      path.push(idx);
+      continue;
+    }
+    const na = v.actions.length;
+    const priced = await io.evs(path);
+    const evs = priced?.evs ? v.actions.map((_, a) => priced.evs[a * 169 + cls]) : null;
+    const freqs = v.actions.map(a => a.freq);
+    const rough = freq < RARE_STEP;
+    out.decisions.push({
+      street: 'pre', pos: v.actor_pos, pot: v.pot,
+      actions: v.actions.map(a => ({ label: a.label, kind: a.kind, to: a.to })),
+      freqs,
+      mine: v.strategy ? Array.from({ length: na }, (_, a) => v.strategy[a * 169 + cls]) : null,
+      chosen: idx,
+      evs,
+      loss: evs ? lossOf(evs, freqs, idx, RARE_STEP) : null,
+      rough,
+      path: [...path],
+    });
+    path.push(idx);
+    // behind an action the solve never takes, the other seats' replies are
+    // not solved and this game cannot be solved on from here
+    if (rough) return stop({ who: 'you', pos: v.actor_pos, action: v.actions[idx].label, freq });
+  }
+  out.path = path;
+  const end = await io.node(path);
+  if (end.kind === 'action') return stop({ who: 'game', why: 'the hand ends where the game plays on' });
+  out.end = {
+    kind: end.kind,
+    live: end.live,
+    two: !!end.exportable,
+    three: !!end.exportable3,
+    // how much of the user's hand class each seat still holds at the flop
+    held: (end.reaches_all || []).map(r => (r && r.length ? r[cls] : 0)),
+  };
+  return out;
+}
+
+// ----------------------------------------------------------- the flop --
+
+/** The Setup page's own menus (`DEFAULT_SIZES` in app.js), flop / turn / river. */
+export const DEFAULT_MENU = {
+  oop: { bet: ['33', '75', '75'], raise: ['60', '60', '60'], donk: ['', '', ''] },
+  ip: { bet: ['33 75', '75', '75'], raise: ['60', '60', '60'], donk: ['', '', ''] },
+};
+const DEFAULT_ALLIN = 67;
+
+/** What everybody had put in when the flop came, and who was still in. */
+export function atTheFlop(hand) {
+  const put = [...hand.posts];
+  const live = hand.seats.map(() => true);
+  for (const s of hand.pre) {
+    if (s.a === 'fold') live[s.p] = false;
+    else if (s.to != null) put[s.p] = s.to;
+  }
+  // chips nobody called go back
+  const sorted = [...put].sort((a, b) => b - a);
+  const cap = sorted[1] ?? sorted[0];
+  const paid = put.map(x => Math.min(x, cap));
+  const pot = paid.reduce((a, b) => a + b, 0) + hand.ante * hand.n;
+  const behind = hand.seats.map((s, i) => s.stack - hand.ante - paid[i]);
+  return { pot, behind, live, players: live.map((l, i) => (l ? i : -1)).filter(i => i >= 0) };
+}
+
+// A size list with the menu size nearest to `pct` swapped for it.
+function withSize(list, pct) {
+  const sizes = String(list || '').split(/[\s,;]+/).filter(Boolean);
+  const want = String(Math.max(1, Math.round(pct)));
+  const nums = sizes.map((s, i) => [parseFloat(s), i]).filter(([v, i]) => Number.isFinite(v) && !/x$/i.test(sizes[i]));
+  if (!nums.length) return [...sizes, want].join(' ');
+  let best = nums[0];
+  for (const n of nums) if (Math.abs(n[0] - pct) < Math.abs(best[0] - pct)) best = n;
+  sizes[best[1]] = want;
+  return [...new Set(sizes)].join(' ');
+}
+
+/**
+ * The job for the hands worker, or `{ skip }` with the reason in words.
+ * `exp` is `/api/preflop/export` at the line's end; `held` how much of the
+ * user's hand class each game seat holds there; `offset` from `gameFit`.
+ */
+export function flopJob(hand, exp, { held = [], offset = 0, menu = DEFAULT_MENU } = {}) {
+  if (hand.board.length < 3) return { skip: 'no flop' };
+  const flop = atTheFlop(hand);
+  if (flop.players.length !== 2) return { skip: `${flop.players.length} players saw the flop` };
+  if (!flop.players.includes(hand.hero)) return { skip: 'you had folded' };
+  // first to act after the flop: the blinds, then the seats in order
+  const blinds = hand.n === 2 ? [1, 0] : [hand.n - 2, hand.n - 1];
+  const order = [...blinds, ...hand.seats.map((_, i) => i).filter(i => !blinds.includes(i))];
+  const [first, last] = order.filter(i => flop.live[i]);
+  const seat = [first, last];
+  const who = p => seat.indexOf(p);
+  const stack = Math.min(flop.behind[first], flop.behind[last]);
+  if (!(stack > 0.01)) return { skip: 'all-in before the flop' };
+  const hero = who(hand.hero);
+
+  // the real sizes go on the menus, in place of the nearest menu size
+  const sides = ['oop', 'ip'];
+  const sizes = sides.map(s => [0, 1, 2].map(st => ({ bet: menu[s].bet[st], raise: menu[s].raise[st], donk: s === 'oop' ? menu[s].donk[st] : '' })));
+  const steps = [];
+  let pot = flop.pot, aggressor = null, allin = DEFAULT_ALLIN, lastMine = -1;
+  const streets = [hand.flop, hand.turn, hand.river];
+  for (let st = 0; st < 3 && hand.board.length >= 3 + st; st++) {
+    if (st > 0) steps.push({ kind: 'card', card: hand.board[2 + st] });
+    const put = [0, 0];
+    const raises = [[], []];
+    let streetAgg = null;
+    for (const s of streets[st]) {
+      const w = who(s.p);
+      if (w < 0) continue;
+      const step = { kind: 'action', who: w, action: s.a };
+      if (s.a === 'bet' || s.a === 'raise') {
+        step.to = s.to;
+        const facing = put[1 - w];
+        if (facing > 0) raises[w].push(s.to / facing);
+        else {
+          const pct = s.to / pot * 100;
+          // a lead into the player who bet last on the street before
+          const donk = w === 0 && st > 0 && aggressor === 1;
+          const key = donk ? 'donk' : 'bet';
+          sizes[w][st][key] = withSize(sizes[w][st][key], pct);
+        }
+        // the tree turns a bet that commits most of the stack into all-in:
+        // a real bet that did, and was not all-in, turns that rule off
+        const committed = (stackSpent(flop, seat, w, hand, st) + s.to) / stack;
+        if (!s.allin && committed >= DEFAULT_ALLIN / 100) allin = 100;
+        streetAgg = w;
+      }
+      if (s.to != null) put[w] = s.to;
+      if (w === hero) lastMine = steps.length;
+      steps.push(step);
+    }
+    for (const w of [0, 1]) {
+      if (raises[w].length) sizes[w][st].raise = [...new Set(raises[w].map(m => `${Math.max(1.01, m).toFixed(2)}x`))].join(' ');
+    }
+    pot += put[0] + put[1];
+    aggressor = streetAgg;
+  }
+  if (lastMine < 0) return { skip: 'you had nothing to decide after the flop' };
+
+  // the user's cards are in the range that reaches the flop, or are added
+  const mine = hand.cards.join('');
+  const range = [exp.range_oop, exp.range_ip];
+  const added = !((held[hand.hero + offset] || 0) >= ADDED_WEIGHT);
+  if (added) range[hero] = `${range[hero]},${mine}:${ADDED_WEIGHT}`;
+  return {
+    id: hand.id,
+    hero,
+    combo: mine,
+    added,
+    steps: steps.slice(0, lastMine + 1),
+    spot: {
+      board: hand.board.slice(0, 3).join(''),
+      range_oop: range[0],
+      range_ip: range[1],
+      starting_pot: round(flop.pot),
+      effective_stack: round(stack),
+      rake_pct: exp.rake_pct || 0,
+      rake_cap: exp.rake_cap || 0,
+      allin_threshold: allin,
+      add_allin: false,
+      oop: sizes[0],
+      ip: sizes[1],
+      ...(exp.icm ? { icm: exp.icm } : {}),
+      positions: [hand.seats[first].pos, hand.seats[last].pos],
+    },
+  };
+}
+
+const round = x => Math.round(x * 1e4) / 1e4;
+
+// What player `w` had put in after the flop before street `st`.
+function stackSpent(flop, seat, w, hand, st) {
+  let spent = 0;
+  const streets = [hand.flop, hand.turn, hand.river];
+  for (let s = 0; s < st; s++) {
+    let to = 0;
+    for (const a of streets[s]) if (a.p === seat[w] && a.to != null) to = a.to;
+    spent += to;
+  }
+  return spent;
+}
+
+// --------------------------------------------------------- the scores --
+
+const STREET_WORD = { pre: 'before the flop', 0: 'on the flop', 1: 'on the turn', 2: 'on the river' };
+export const streetWord = street => STREET_WORD[street] || '';
+export const STREET_NAME = { pre: 'Preflop', 0: 'Flop', 1: 'Turn', 2: 'River' };
+
+/** A decision's loss as the list counts it: noise is nothing. */
+export const counted = d => (Number.isFinite(d?.loss) && d.loss >= NOISE_BB ? d.loss : 0);
+
+/** The action the solve likes best for the user's cards among the solved ones. */
+export function bestAction(d, played = 0) {
+  let best = -1;
+  (d.evs || []).forEach((v, a) => {
+    if (!Number.isFinite(v) || (a !== d.chosen && d.freqs[a] < played)) return;
+    if (best < 0 || v > d.evs[best]) best = a;
+  });
+  return best;
+}
+
+/**
+ * One hand's row: every decision checked (before the flop, then the flop
+ * job's), what was lost in all, the costliest decision, and why any part
+ * was left unchecked. `flop` is the worker's result for the hand, if any.
+ */
+export function handScore(hand, pre, flop, skip) {
+  const decisions = [...(pre?.decisions || []), ...((flop?.ok && flop.decisions) || [])];
+  let lost = 0, worst = null;
+  for (const d of decisions) {
+    const loss = counted(d);
+    lost += loss;
+    if (loss > 0 && (!worst || loss > counted(worst))) worst = d;
+  }
+  // what stopped the check, in a few words for the row's tag
+  let tag = null, why = null;
+  const cut = pre?.cut || (flop?.ok ? flop.cut : null);
+  if (pre?.cut) {
+    const c = pre.cut;
+    if (c.who === 'game') { tag = 'not checked'; why = c.why; }
+    else if (c.who === 'line') { tag = 'not solved'; why = c.why; }
+    else if (c.who === 'other') {
+      tag = 'off the solve';
+      why = c.action ? `${c.pos}'s ${c.action.toLowerCase()} is a play the solve does not make here, so nothing after it is solved.` : `${c.pos}: ${c.why}.`;
+    } else if (c.who === 'you') {
+      tag = 'off the solve';
+      why = c.action ? 'The solve never makes this play here, so what follows it is not solved. The loss shown is rough.' : `${c.why}.`;
+    }
+  } else if (flop && !flop.ok) { tag = 'flop not solved'; why = flop.error; }
+  else if (flop?.ok && flop.cut) {
+    const c = flop.cut;
+    tag = `checked to the ${STREET_NAME[c.street].toLowerCase()}`;
+    why = c.who === 'other'
+      ? `The other player's ${String(c.action || 'play').toLowerCase()} is one the solve hardly makes here (${Math.round((c.freq || 0) * 100)}% of the time), so nothing after it is solved.`
+      : `The hand leaves the solved tree ${streetWord(c.street)}: ${c.why}.`;
+  } else if (skip && hand.board.length >= 3) { tag = 'preflop only'; why = skip; }
+  return { id: hand.id, lost, worst, decisions, tag, why, cut, waiting: false };
+}
+
+// "folding on the river where the solve calls"
+const DID = { fold: 'folding', check: 'checking', call: 'calling', bet: 'betting', raise: 'raising', jam: 'going all-in' };
+const DOES = { fold: 'folds', check: 'checks', call: 'calls', bet: 'bets', raise: 'raises', jam: 'goes all-in' };
+
+/** What kind of mistake a decision is, as a key and in words; null for none. */
+export function mistakeKind(d, played) {
+  if (!(counted(d) > 0)) return null;
+  const best = bestAction(d, played);
+  if (best < 0 || best === d.chosen) return null;
+  const did = d.actions[d.chosen].kind, does = d.actions[best].kind;
+  const where = streetWord(d.street);
+  const text = did === does || (DID[did] === DID[does])
+    ? `${DID[did]} the wrong size ${where}`
+    : `${DID[did]} ${where} where the solve ${DOES[does]}`;
+  return { key: `${d.street}:${did}:${does}`, text };
+}
+
+/**
+ * The session in numbers and in words, from its hand rows.
+ * `{ hands, checked, partly, lost, per100, streets: { pre, 0, 1, 2 }, leak }`
+ * where `leak` is the one kind of mistake that costs most, if one stands out.
+ */
+export function sessionSummary(rows, played = { pre: RARE_STEP, post: 0.05 }) {
+  const streets = { pre: 0, 0: 0, 1: 0, 2: 0 };
+  const kinds = new Map();
+  let lost = 0, checked = 0, partly = 0, unchecked = 0;
+  for (const row of rows) {
+    if (!row.decisions.length && row.tag === 'not checked') { unchecked++; continue; }
+    if (row.tag) partly++; else checked++;
+    lost += row.lost;
+    for (const d of row.decisions) {
+      const loss = counted(d);
+      if (!loss) continue;
+      streets[d.street] += loss;
+      const kind = mistakeKind(d, d.street === 'pre' ? played.pre : played.post);
+      if (!kind) continue;
+      const k = kinds.get(kind.key) || { text: kind.text, hands: 0, lost: 0 };
+      k.hands++;
+      k.lost += loss;
+      kinds.set(kind.key, k);
+    }
+  }
+  const n = checked + partly;
+  let leak = null;
+  for (const k of kinds.values()) if (!leak || k.lost > leak.lost) leak = k;
+  // one place stands out when it is a habit (two hands or more) and a real
+  // share of what was lost
+  if (leak && !(leak.hands >= 2 && leak.lost >= 0.3 * lost)) leak = null;
+  return { hands: rows.length, checked, partly, unchecked, lost, per100: n ? lost / n * 100 : 0, streets, leak };
+}
+
+/** bb with one decimal; under the noise line it reads 0.0. */
+export const bbText = x => (Number.isFinite(x) ? (x < NOISE_BB ? '0.0' : x.toFixed(1)) : '');

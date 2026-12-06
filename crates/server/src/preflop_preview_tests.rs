@@ -361,6 +361,7 @@ async fn rejected_model_does_not_even_access_session_or_stop_path() {
         report_cache: Mutex::new(Vec::new()),
         report_queue: Default::default(),
         why: Default::default(),
+        hands: Default::default(),
     });
     // Any attempt to stop/join/build through the session path would panic.
     // Validation must return before accessing it, with no cache or solver work.

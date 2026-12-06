@@ -521,3 +521,51 @@ fn paired_checkpoint_all_fold_frontier_stress() {
         "gap_bits":f64_bits(&result.0),"ev_bits":f64_bits(&result.1),"arena_fingerprint":before})
     );
 }
+
+#[test]
+fn action_values_add_up_to_the_best_reply_and_a_fold_costs_what_is_in() {
+    for removal in [false, true] {
+        let mut s = fixture(3, false);
+        s.cfg.card_removal = removal;
+        seed(&mut s, false);
+        let (gaps, evs) = s.gaps_and_evs();
+        // the first decision: the best action of each class, over all classes,
+        // is the seat's best-reply EV (average EV plus its gap)
+        let root = &s.nodes[0];
+        let (p, na) = (root.actor as usize, root.actions.len());
+        let v = s.action_values(&[]).unwrap();
+        assert_eq!(v.len(), na * NUM_CLASSES);
+        let mut best = 0f64;
+        for h in 0..NUM_CLASSES {
+            let top = (0..na)
+                .map(|a| v[a * NUM_CLASSES + h].unwrap())
+                .fold(f32::NEG_INFINITY, f32::max);
+            best += class_prob(h) as f64 * top as f64;
+        }
+        assert!(
+            (best - (evs[p] + gaps[p])).abs() < 1e-4,
+            "removal {removal}: {best} vs {}",
+            evs[p] + gaps[p]
+        );
+        // deeper in: folding is worth exactly minus what the seat has put in,
+        // whatever the hand, so the scaling by the others' reach is right
+        let raise = root
+            .actions
+            .iter()
+            .position(|a| a.kind == "raise")
+            .expect("a raise at the root");
+        let (node, _) = s.walk(&[raise]).unwrap();
+        let nd = &s.nodes[node];
+        let fold = nd.actions.iter().position(|a| a.kind == "fold").unwrap();
+        let v = s.action_values(&[raise]).unwrap();
+        let put = nd.invested[nd.actor as usize] as f32;
+        for h in 0..NUM_CLASSES {
+            let got = v[fold * NUM_CLASSES + h].unwrap();
+            assert!(
+                (got + put).abs() < 1e-4,
+                "removal {removal} class {h}: {got} vs -{put}"
+            );
+        }
+    }
+    assert!(fixture(2, false).action_values(&[9]).is_err());
+}

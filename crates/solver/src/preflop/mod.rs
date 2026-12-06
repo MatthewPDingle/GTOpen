@@ -5360,6 +5360,68 @@ impl PreflopSolver {
         }
         Some(pairs.into_iter().unzip())
     }
+
+    /// What each action at `path`'s decision is worth to every hand class of
+    /// the seat to act, in bb won or lost over the whole hand: `na x 169`,
+    /// action-major like `PreflopNodeView::strategy`. The other seats play
+    /// their average strategies; after the action the seat itself plays its
+    /// best reply to them, so a class the solve never takes an action with
+    /// still gets a value for it (its own average play behind that action
+    /// was never trained). `None` for a class no opponent hand can sit
+    /// beside. The difference between two actions of a class is what the
+    /// worse one gives up; behind an action the range hardly takes the other
+    /// seats' replies are not solved either, so its value is rough.
+    pub fn action_values(&self, path: &[usize]) -> Result<Vec<Option<f32>>, String> {
+        let (node, reaches) = self.walk(path)?;
+        let nd = &self.nodes[node];
+        if nd.kind != KIND_ACTION {
+            return Err("no decision at the end of this line".into());
+        }
+        let p = nd.actor as usize;
+        // the reach mass of the other seats each class's value is scaled by
+        // (see terminal_value): one number, or one per class with card removal
+        let mut mass = [1f64; NUM_CLASSES];
+        if self.cfg.card_removal && self.icm.is_none() {
+            let mut one = [0f64; NUM_CLASSES];
+            for q in (0..self.n).filter(|&q| q != p) {
+                removal::conditioned_mass(&reaches[q], &mut one);
+                for h in 0..NUM_CLASSES {
+                    mass[h] *= one[h];
+                }
+            }
+        } else {
+            let mut plain = 1f64;
+            for q in (0..self.n).filter(|&q| q != p) {
+                plain *= reaches[q].iter().sum::<f32>() as f64;
+            }
+            mass = [plain; NUM_CLASSES];
+        }
+        let br_mode = if self.constrained_br(p) { 3 } else { 2 };
+        let na = nd.actions.len();
+        let mut out = Vec::with_capacity(na * NUM_CLASSES);
+        for a in 0..na {
+            let mut r = reaches.clone();
+            let values = self
+                .traverse_checkpoint(
+                    self.child(node, a),
+                    p,
+                    &mut r,
+                    br_mode,
+                    CheckpointNeeds {
+                        br: true,
+                        avg: false,
+                    },
+                    0,
+                )
+                .ok_or("stopped before the values were worked out")?
+                .br
+                .expect("requested best-reply values");
+            for h in 0..NUM_CLASSES {
+                out.push((mass[h] > 1e-12).then(|| (values[h] as f64 / mass[h]) as f32));
+            }
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
