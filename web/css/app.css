@@ -2025,6 +2025,13 @@ button.sr-pbox:hover { border-color: var(--ink-dim); }
 /* many boxes in a column (by rank): slimmer ones */
 .sr-tightpath .sr-pbox { padding: 6px 12px; margin-bottom: 5px; }
 .sr-tightpath .sr-pt { margin-bottom: 4px; }
+/* many rows (one per rank): each is one slim line, name, bar, number */
+.sr-pbox.sr-prow { display: grid; grid-template-columns: minmax(84px, 132px) minmax(0, 1fr) 40px; align-items: center; gap: 12px; padding: 4px 12px; margin-bottom: 3px; }
+.sr-pbox.sr-prow.bare { grid-template-columns: 22px minmax(0, 1fr) 40px; }
+.sr-prow .nm { font: 500 13px var(--font-body); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sr-prow .nm small { font: 400 11px var(--font-data); color: var(--ink-dim); margin-left: 4px; }
+.sr-prow .num { text-align: right; font: 500 12px var(--font-data); color: #fff; }
+.sr-ph .sr-phr { margin-left: auto; padding-right: 13px; font: 400 11px var(--font-data); letter-spacing: 0; }
 .sr-pt { font: 500 13px var(--font-body); color: #fff; display: flex; justify-content: space-between; gap: 10px; margin-bottom: 8px; align-items: baseline; }
 .sr-pt small { font: 400 11px var(--font-data); color: var(--ink-dim); }
 .sr-pt small b { color: #fff; }

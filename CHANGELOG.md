@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.25.1 - 2026-12-06
+
+- **Turn and river reports, Barrel paths by rank: slim rows.** With a row per rank, each row is now one line (the rank, its bar and the number side by side), so all thirteen fit in about half the height. The river column does the same when it lists ranks.
+
 ## 1.25.0 - 2026-12-06
 
 - **Turn and river reports: tooltips laid out like the rest of the app, and at the pointer.** Pointing at a column of the Chart (a card, a group heading or a TOTALS bar) now shows a formatted box beside the pointer, not a line of text under the chart: the card, one row per action with its colour, and EV, equity and EQR for both seats. The hands in Grids get the same kind of box in every view (STRATEGY, CHANGE FROM AVERAGE, KIND OF BET, EV).
