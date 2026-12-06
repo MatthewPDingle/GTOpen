@@ -102,6 +102,30 @@ export function cardGroups(board, cards, by = 'kind') {
   }).filter(g => g.cards.length);
 }
 
+// ----------------------------------------------------------- reading ----
+
+/** A failed read that is worth another try: no reply at all, a reply cut
+ *  off part way (api.js calls that "invalid JSON response"), or a tunnel or
+ *  proxy saying busy. A phone on a tunnel sees these now and then, and a
+ *  river read is a thousand replies. */
+export const passing = e => !!e && (e.status === 0 || [408, 429, 502, 503, 504].includes(e.status) || /invalid JSON/i.test(e.message || ''));
+
+/** Run `job`; when it fails in passing, wait and run it again, up to `tries`
+ *  runs in all, each wait three times the one before. */
+export async function retry(job, { tries = 4, wait = 500, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+  for (let n = 1; ; n++) {
+    try { return await job(); } catch (e) {
+      if (n >= tries || !passing(e)) throw e;
+      await sleep(wait * 3 ** (n - 1));
+    }
+  }
+}
+
+/** An error in words for the page: a lost connection says so, not "200 — invalid JSON response". */
+export const errorWords = e => passing(e)
+  ? 'The connection to GTOpen was lost while this was being read. Try again.'
+  : (e?.message || String(e));
+
 /** "a K", "an A", "an 8". */
 export const aRank = r => (r === 'A' || r === '8' ? 'an ' : 'a ') + r;
 

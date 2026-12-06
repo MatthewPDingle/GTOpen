@@ -161,13 +161,30 @@ export function initStreetReports(el, ctx) {
   }
   const busyHere = (at, otherwise = '') => S.busy && S.busyAt === at
     ? `<div class="sr-here" id="sr-busy-here" role="status"><span></span><div class="bsb-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>`
-    : otherwise;
+    : otherwise + (S.error && S.errorAt === at ? `<div class="sr-here sr-error" id="sr-error-here" role="alert">${esc(S.error)}</div>` : '');
 
   /** Run `job(item)` over `items`, four at a time. */
+  // A read is tried again when the connection drops or cuts a reply (a phone
+  // on a tunnel does that now and then), so one bad reply in a thousand does
+  // not throw the whole read away.
+  const readNode = path => SR.retry(() => api.node(path));
+  const readWhy = (...args) => SR.retry(() => api.why(...args), { tries: 2 });
+  /** Keep an error to show, beside the control at `at` when the tab has one. */
+  const fail = (e, at = null) => {
+    S.error = SR.errorWords(e) + (at === 'rivers' && SR.passing(e) ? ' The rivers already read are kept, so only the rest is read.' : '');
+    S.errorAt = at;
+  };
+
   async function inParallel(items, job, n = 4) {
-    let i = 0;
-    const worker = async () => { while (i < items.length) await job(items[i++]); };
-    await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+    let i = 0, failed = false;
+    const worker = async () => {
+      while (i < items.length && !failed) { try { await job(items[i++]); } catch (e) { failed = true; throw e; } }
+    };
+    // after a failure the others finish the read they are on and stop, and
+    // only then is it reported: nothing is still running behind the error
+    const ends = await Promise.allSettled(Array.from({ length: Math.min(n, items.length) }, worker));
+    const bad = ends.find(x => x.status === 'rejected');
+    if (bad) throw bad.reason;
   }
 
   /** The solve the report was read from is still the one that is open. */
@@ -180,7 +197,7 @@ export function initStreetReports(el, ctx) {
     const r = S.rep, out = {};
     let meta = null, done = 0;
     await inParallel(r.cards, async card => {
-      const v = await api.node(pathOf(card, line));
+      const v = await readNode(pathOf(card, line));
       if (v.node_type !== 'action') throw new Error('The hand has no decision there.');
       meta = meta || { actor: v.player, actions: v.actions, pot: v.pot };
       out[card] = SR.packNode(v);
@@ -220,7 +237,7 @@ export function initStreetReports(el, ctx) {
       S.rep.line = line;      // where the report opens next time
       save();
       S.target = null; S.followBet = null; S.sweep = null;
-    } catch (e) { if (seq === S.seq) S.error = e.message || String(e); }
+    } catch (e) { if (seq === S.seq) fail(e); }
     setBusy('');
     render();
   }
@@ -232,7 +249,7 @@ export function initStreetReports(el, ctx) {
     S.busy = 'Reading the solve…';
     render();
     try {
-      const [st, view] = await Promise.all([api.status(), api.node(path)]);
+      const [st, view] = await Promise.all([api.status(), readNode(path)]);
       if (view.node_type !== 'chance') throw new Error('Pick the report where the next card is dealt.');
       const street = view.street === 1 ? 'turn' : 'river';
       const r = { kind: 'street', v: 1, street, board: view.board, path, name: SR.reportName(view.board, path, street),
@@ -248,7 +265,7 @@ export function initStreetReports(el, ctx) {
       await setLine([], true);
     } catch (e) {
       if (seq !== S.seq) return;
-      S.busy = ''; S.error = e.message || String(e);
+      S.busy = ''; fail(e);
       render();
     }
   }
@@ -286,10 +303,10 @@ export function initStreetReports(el, ctx) {
       setBusy(`Working out why… ${done} of ${todo.length} cards`, done++ / todo.length);
       if (!SR.whyAsk(lvl, card, base, target)) { kept[card] = { skip: true }; continue; }
       const path = pathOf(card);
-      const v = await api.node(path);
+      const v = await readNode(path);
       const b = v.board.map(cardFromString);
       const groups = v.players[1 - v.player].hands.map(h => storyGroup(classify(b, h.c1, h.c2, h.eq)));
-      kept[card] = SR.packWhy(await api.why(path, target, groups));
+      kept[card] = SR.packWhy(await readWhy(path, target, groups));
     }
     save();
     return kept;
@@ -304,7 +321,7 @@ export function initStreetReports(el, ctx) {
     const out = [];
     if (last.size && !await stillOpen()) throw new Error(GONE);
     for (const [street, i] of [...last].sort((a, b) => a[0] - b[0])) {
-      const v = await api.node(S.rep.path.slice(0, i));
+      const v = await readNode(S.rep.path.slice(0, i));
       const k = S.rep.history[i].chosen;
       const hands = [];
       for (const h of v.players[actor].hands) {
@@ -322,6 +339,10 @@ export function initStreetReports(el, ctx) {
   // report, so they live for the visit and are read again when asked for.
   const comboRivers = new Map();
   const comboKey = (c1, c2) => Math.min(c1, c2) + '-' + Math.max(c1, c2);
+  // A river read that stopped part way (the connection went): what it had
+  // read is kept for the visit, so pressing READ THE RIVERS again reads only
+  // the rest.
+  const riverWork = new Map();
 
   /** The rivers after bet `bet` and a call on the turn cards of one group,
    *  kept by kind of hand and kind of river card. */
@@ -330,31 +351,39 @@ export function initStreetReports(el, ctx) {
     if (S.rep.rivers[key]?.v === 3 && (!withCombos || comboRivers.has(S.rep.name + '|' + key))) return S.rep.rivers[key];
     if (!await stillOpen()) throw new Error(GONE);
     const lvl = level(), actor = lvl.actor;
-    const reply = await api.node([...pathOf(group.cards[0]), act(bet)]);
+    const reply = await readNode([...pathOf(group.cards[0]), act(bet)]);
     const call = reply.node_type === 'action' ? reply.actions.findIndex(a => a.kind === 'call') : -1;
     // v 3: one sum per river card and its kind ("over|Ks"), grouped when drawn,
     // for every kind of hand (`groups`) and for every hand of the grid (`hands`)
-    const out = { v: 3, none: true };
+    const workKey = S.rep.name + '|' + key;
+    const work = riverWork.get(workKey) || { out: { v: 3, none: true }, acc: {}, hacc: {}, cacc: {}, read: new Set(), via: null, first: null };
+    riverWork.set(workKey, work);
+    const out = work.out;
     if (call >= 0) {
       const deck = [];
       for (let r = 12; r >= 0; r--) for (const s of 'shdc') deck.push(RANKS[r] + s);
       const jobs = [];
       for (const card of group.cards) for (const rv of deck) if (rv !== card && !S.rep.board.includes(rv)) jobs.push([card, rv]);
       // who acts first on the river, and the check that brings the bettor up
-      let via = null, first = null;
-      const acc = {}, hacc = {}, cacc = {};
-      let done = 0;
+      let { via, first } = work;
+      const { acc, hacc, cacc, read } = work;
+      const all = jobs.length;
+      let done = read.size;
+      const left = jobs.filter(([card, rv]) => !read.has(card + rv));
       const readOne = async ([card, rv]) => {
         const p = [...pathOf(card), act(bet), act(call), { type: 'card', card: rv }];
-        let v = via == null ? await api.node(p) : await api.node([...p, act(via)]);
+        let v = via == null ? await readNode(p) : await readNode([...p, act(via)]);
         if (first == null) {
           first = v;
           if (v.node_type === 'action' && v.player !== actor) {
             via = v.actions.findIndex(a => a.kind === 'check');
-            if (via >= 0) v = await api.node([...p, act(via)]);
+            if (via >= 0) v = await readNode([...p, act(via)]);
           }
+          work.via = via; work.first = first;
         }
-        setBusy(`Reading the rivers… ${++done} of ${jobs.length}`, done / jobs.length);
+        if (read.has(card + rv)) return;
+        read.add(card + rv);                  // from here to the end nothing waits, so a card is in whole or not at all
+        setBusy(`Reading the rivers… ${++done} of ${all}`, done / all);
         if (v.node_type !== 'action' || v.player !== actor) return;
         out.actions = out.actions || v.actions; out.pot = out.pot || v.pot; out.none = false;
         const rk = SR.cardKind([...S.rep.board, card], rv) + '|' + rv;
@@ -368,12 +397,13 @@ export function initStreetReports(el, ctx) {
           }
         }
       };
-      await readOne(jobs[0]);                 // settles `via` before the rest run side by side
-      await inParallel(jobs.slice(1), readOne);
+      if (left.length) await readOne(left[0]);   // settles `via` before the rest run side by side
+      await inParallel(left.slice(1), readOne);
       for (const sums of [acc, hacc, cacc]) for (const g in sums) for (const rk in sums[g]) { const a = sums[g][rk]; a.f = a.f.map(x => +(x / a.w).toFixed(4)); a.w = +a.w.toPrecision(5); }
       out.groups = acc; out.hands = hacc; out.via = via != null && via >= 0; out.call = reply.actions[call].label;
       comboRivers.set(S.rep.name + '|' + key, cacc);
     } else comboRivers.set(S.rep.name + '|' + key, {});
+    riverWork.delete(workKey);
     S.rep.rivers[key] = out;
     save();
     return out;
@@ -477,7 +507,7 @@ export function initStreetReports(el, ctx) {
       `<div class="sr-context">${esc(pos(1))} vs ${esc(pos(0))} · ${r.cards.length} ${r.street} cards · read from the solve open in Browse, ${esc(when)}</div>` +
       `<div class="sr-ribbon" id="sr-ribbon"></div>` +
       `<div class="sr-busy${S.busy ? '' : ' hidden'}" id="sr-busy">${esc(S.busy)}</div>` +
-      (S.error ? `<div class="sr-busy sr-error">${esc(S.error)}</div>` : '') +
+      (S.error ? `<div class="sr-busy sr-error" id="sr-error-top">${esc(S.error)}</div>` : '') +
       (lvl ? `<div id="sr-short"></div>` + seg('sr-tabs', TABS, S.tab).replace('sr-seg', 'sr-seg rep-display') + `<div id="sr-body"></div>` : '');
     renderRibbon();
     if (!lvl) return;
@@ -485,6 +515,8 @@ export function initStreetReports(el, ctx) {
     bind('sr-tabs', k => { S.tab = k; S.error = ''; render(); });
     const body = el.querySelector('#sr-body');
     ({ chart: renderChart, grids: renderGrids, paths: renderPaths, sizes: renderSizes, table: renderTable, compare: renderCompare })[S.tab](body, lvl);
+    // an error with a place beside its control shows there, not under the ribbon
+    el.querySelector('#sr-error-top')?.classList.toggle('hidden', !!el.querySelector('#sr-error-here'));
     paintBusy();
   }
 
@@ -858,7 +890,8 @@ export function initStreetReports(el, ctx) {
     const seq = S.seq;
     setBusy('Reading…');
     if (at) { S.busyAt = at; render(); }   // the progress takes the button's place
-    try { await job(); } catch (e) { if (seq === S.seq) S.error = e.message || String(e); }
+    S.error = '';
+    try { await job(); } catch (e) { if (seq === S.seq) fail(e, at); }
     if (seq !== S.seq) return;
     setBusy('');
     render();
@@ -1095,7 +1128,7 @@ export function initStreetReports(el, ctx) {
     render();
     try {
       if (!await stillOpen()) throw new Error(GONE);
-      const view = await api.node([...r.path, { type: 'card', card }]);
+      const view = await readNode([...r.path, { type: 'card', card }]);
       const spot = SR.streetSpot(r.spot, view);
       const name = `Best size ${spot.board} ${pos(player)}`;
       await api.reportsRun({ name, spot, boards: [spot.board], sweep: { player, sizes, keep_variants: false } });

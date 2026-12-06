@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.28.2 - 2026-12-06
+
+- **Turn and river reports: a read no longer fails on one bad reply.** Reading the rivers is about a thousand replies, and on a phone over the tunnel one of them can be dropped or cut short, which stopped the whole read with "200 — invalid JSON response". A reply that fails like that is now asked for again, up to four times. If the connection really is gone, the message says so in plain words beside the button, and pressing READ THE RIVERS again reads only the rivers that are still missing.
+
 ## 1.28.1 - 2026-12-06
 
 - **Turn and river reports by rank: a rank is no longer called a "Flush card" when only one of its cards brings the flush.** On a flop with two of a suit, every rank row read "Flush card", named after its one card of that suit. A rank now says what its cards are (overcard, blank, straight card, pairs the board) and names the flush card beside it, for example "Overcard · A♠ flush". This shows in the Grids list and grid headings, Barrel paths and the tooltips. Grouping by KIND OF CARD is unchanged: there the flush cards are their own group.
