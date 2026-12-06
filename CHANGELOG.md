@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.23.1 - 2026-12-06
+
+- **Turn and river reports, Chart: TOTALS.** A new switch beside the grouping shows one bar per group (each kind of card, rank or suit, its cards added up) in place of a column for every card. Works with STRATEGY, EV, EQUITY and EQR. A click on a bar opens the hand grid for those cards.
+- **Grids, ONE AT A TIME: the list sorts by column.** Click a heading (rank, kind of card, or the number) to sort by it; click again to turn the order round.
+- **In short folds away.** It now shows a small arrow; click the line to close or open it. Reports remember how you left it.
+
 ## 1.23.0 - 2026-12-06
 
 Edits to the turn and river reports from testing.

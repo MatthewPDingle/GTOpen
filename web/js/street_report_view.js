@@ -21,6 +21,7 @@ const TABS = [['chart', 'Chart'], ['grids', 'Grids'], ['paths', 'Barrel paths'],
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pc = x => Math.round(100 * x) + '%';
 const bb = x => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(2);
+const SHORT_KEY = 'gtopen.reports.short';
 const BY_OPTIONS = [['kind', 'KIND OF CARD', 'What the card does to the board: high card, blank, straight card, flush card, pairs the board.'], ['rank', 'RANK'], ['suit', 'SUIT']];
 const boardHtml = cards => cards.map(cardHtml).join(' ');
 const act = index => ({ type: 'action', index });
@@ -75,7 +76,7 @@ export function initStreetReports(el, ctx) {
   let metas = [];
   const S = fresh();
   function fresh() {
-    return { rep: null, line: [], tab: 'chart', show: 'strategy', by: 'kind', gridView: 'all', gridKey: null, mode: 'strategy', hand: 'all', handAt: 'before',
+    return { rep: null, line: [], tab: 'chart', show: 'strategy', by: 'kind', gridView: 'all', gridKey: null, listSort: null, chartCols: 'card', mode: 'strategy', hand: 'all', handAt: 'before',
       target: null, follow: null, followKind: null, followBet: null, cmpA: null, cmpB: null, cmpHand: null, sizeGroup: null, sizeCard: null,
       sort: { key: 'card', dir: 1 }, busy: '', error: '', seq: 0, sweep: null };
   }
@@ -471,10 +472,13 @@ export function initStreetReports(el, ctx) {
     if (!lines.length) { box.innerHTML = ''; return; }
     const piece = p => p[0] === 'b' ? `<b>${esc(p[1])}</b>` : esc(p[1]);
     const words = lineWords();
-    box.innerHTML = `<details class="rep-short" open><summary><span class="rep-short-title">In short</span>` +
+    // folds away, and stays as it was left (the flop reports' In short shares the memory)
+    let shut = false; try { shut = localStorage.getItem(SHORT_KEY) === 'closed'; } catch { /* private window */ }
+    box.innerHTML = `<details class="rep-short"${shut ? '' : ' open'}><summary data-tip="Click to fold In short away or open it again."><span class="rep-short-title">In short</span>` +
       `<span class="dim">${esc(pos(lvl.actor))} to act on the ${S.rep.street}${words ? ' after ' + esc(words) : ''} · all ${S.rep.cards.length} cards</span></summary><ul>` +
       lines.map((l, i) => `<li>${l.parts.map(piece).join('')}` +
         (l.view ? ` <button type="button" class="rep-short-link" data-i="${i}">${l.view === 'grids' ? 'grids' : 'chart'}</button>` : '') + `</li>`).join('') + `</ul></details>`;
+    box.querySelector('details').addEventListener('toggle', e => { try { localStorage.setItem(SHORT_KEY, e.target.open ? 'open' : 'closed'); } catch { /* private window */ } });
     box.querySelectorAll('[data-i]').forEach(b => b.addEventListener('click', () => {
       const l = lines[+b.dataset.i];
       S.tab = l.view;
@@ -495,6 +499,39 @@ export function initStreetReports(el, ctx) {
     const bb = x => x.toFixed(Math.abs(x) >= 100 ? 0 : Math.abs(x) >= 10 ? 1 : 2);
     const fmt = x => S.show === 'ev' ? bb(x) : pc(x);
     const groups = groupsBy(S.by), tight = groups.length > 6;
+    const what = S.show === 'strategy' ? lead.verb : S.show === 'ev' ? 'EV' : S.show === 'eq' ? 'equity' : 'EQR';
+    const ctl = `<div class="sr-ctl"><span>Group by</span>` + seg('sr-by', BY_OPTIONS, S.by) +
+      seg('sr-cols', [['card', 'EVERY CARD', 'One column per card, side by side in its group.'], ['group', 'TOTALS', 'One bar per group: all its cards added up.']], S.chartCols) + `<span>Show</span>` +
+      seg('sr-show', [['strategy', 'STRATEGY'], ['ev', 'EV'], ['eq', 'EQUITY'], ['eqr', 'EQR', 'Equity realization: EV over (pot × equity).']], S.show);
+    const bindCtl = () => {
+      bind('sr-by', k => { S.by = k; render(); });
+      bind('sr-cols', k => { S.chartCols = k; render(); });
+      bind('sr-show', k => { S.show = k; render(); });
+    };
+    if (S.chartCols === 'group') {
+      // totals: one bar per group, its cards added up
+      const rows = groups.map(g => {
+        const all = SR.pool(lvl, g.cards), pp = SR.poolPlayers(lvl, g.cards)[a];
+        const v = S.show === 'strategy' ? SR.leadShare(all.f, lead) : S.show === 'ev' ? pp.ev : S.show === 'eq' ? pp.eq : SR.eqr(pp.ev, pp.eq, lvl.pot) ?? 0;
+        return { g, all, pp, v };
+      });
+      const gmax = S.show === 'strategy' ? 1 : Math.max(1e-9, ...rows.map(x => x.v));
+      const cols = rows.map(({ g, all, pp, v }) => {
+        const tip = `${g.label}${S.by === 'kind' ? ` (${g.sub})` : ''} · ${g.cards.length} card${g.cards.length === 1 ? '' : 's'} · ` + lvl.actions.map((x, k) => `${x.label} ${pc(all.f[k])}`).join(' · ') +
+          ` · ${pos(a)} EV ${pp.ev.toFixed(2)}, equity ${pc(pp.eq)}. Click to see the hand grid for these cards.`;
+        const stack = S.show === 'strategy'
+          ? all.f.map((x, k) => `<i style="height:${(100 * x).toFixed(1)}%;background:${colors[k]}"></i>`).join('')
+          : `<i style="height:${(100 * (1 - v / gmax)).toFixed(1)}%;background:none"></i><i style="height:${(100 * v / gmax).toFixed(1)}%;background:var(--accent)"></i>`;
+        return `<button type="button" class="sr-col" data-g="${g.key}" data-tip="${esc(tip)}"><span class="sr-val">${fmt(v)}</span>` +
+          `<span class="sr-stack">${stack}</span><span class="sr-lab"><b>${esc(S.by === 'rank' ? g.label : g.label.toUpperCase())}</b><small>${esc(S.by === 'kind' ? g.sub : S.by === 'rank' ? '' : g.sub)}</small></span></button>`;
+      }).join('');
+      body.innerHTML = ctl + `<span class="dim">One bar per group, its ${r.street} cards added up. The number on top is ${esc(pos(a))}'s ${S.show === 'strategy' ? `share that ${lead.verb}` : what}.</span></div>` +
+        `<div class="sr-chart sr-totals${tight ? ' sr-tight' : ''}" style="grid-template-columns:repeat(${groups.length}, minmax(${tight ? 30 : 60}px, ${tight ? 90 : 150}px))">${cols}</div>` +
+        (S.show === 'strategy' ? keyHtml(lvl, SR.pool(lvl, r.cards).f) : '');
+      bindCtl();
+      body.querySelectorAll('.sr-col').forEach(b => b.addEventListener('click', () => { S.tab = 'grids'; S.gridView = 'one'; S.gridKey = b.dataset.g; render(); }));
+      return;
+    }
     // One grid track per card, all the same width, and a narrow empty track
     // between groups: the columns can shrink to fit the page but never overlap.
     const tracks = [];
@@ -505,7 +542,6 @@ export function initStreetReports(el, ctx) {
       const all = SR.pool(lvl, g.cards), pp = SR.poolPlayers(lvl, g.cards)[a];
       const number = S.show === 'strategy' ? pc(SR.leadShare(all.f, lead)) : S.show === 'ev' ? bb(pp.ev)
         : S.show === 'eq' ? pc(pp.eq) : pc(SR.eqr(pp.ev, pp.eq, lvl.pot) ?? 0);
-      const what = S.show === 'strategy' ? lead.verb : S.show === 'ev' ? 'EV' : S.show === 'eq' ? 'equity' : 'EQR';
       const label = S.by === 'rank' ? g.label : g.label.toUpperCase();
       const tip = `${g.label}${S.by === 'kind' ? ` (${g.sub})` : ''} · ${g.cards.length} card${g.cards.length === 1 ? '' : 's'} · ${pos(a)} ${what} ${number}`;
       heads += `<div class="sr-gl" style="grid-column:${at} / span ${g.cards.length}" data-tip="${esc(tip)}"><span>${esc(label)}</span>` +
@@ -522,13 +558,10 @@ export function initStreetReports(el, ctx) {
           `<span class="sr-stack">${stack}</span><span class="sr-lab">${cardHtml(card)}</span></button>`;
       }
     });
-    body.innerHTML = `<div class="sr-ctl"><span>Group by</span>` + seg('sr-by', BY_OPTIONS, S.by) + `<span>Show</span>` +
-      seg('sr-show', [['strategy', 'STRATEGY'], ['ev', 'EV'], ['eq', 'EQUITY'], ['eqr', 'EQR', 'Equity realization: EV over (pot × equity).']], S.show) +
-      `<span class="dim">One column per ${r.street} card. The numbers are ${esc(pos(a))}'s.</span></div>` +
+    body.innerHTML = ctl + `<span class="dim">One column per ${r.street} card. The numbers are ${esc(pos(a))}'s.</span></div>` +
       `<div class="sr-chart${S.show === 'strategy' ? '' : ' sr-values'}${tight ? ' sr-tight' : ''}" style="grid-template-columns:${tracks.join(' ')}">${heads}${cols}</div>` +
       (S.show === 'strategy' ? keyHtml(lvl, SR.pool(lvl, r.cards).f) : '');
-    bind('sr-by', k => { S.by = k; render(); });
-    bind('sr-show', k => { S.show = k; render(); });
+    bindCtl();
     body.querySelectorAll('.sr-col').forEach(b => b.addEventListener('click', () => ctx.openInBrowse?.(pathOf(b.dataset.card))));
   }
 
@@ -561,7 +594,7 @@ export function initStreetReports(el, ctx) {
     // one group's box: {html (title, number, grid, bar), head (the number line), foot (the bar)}
     const cardOf = g => {
       const a = SR.pool(lvl, g.cards, pick);
-      let cells = '', foot = '', headRight = '', num = '';
+      let cells = '', foot = '', headRight = '', num = '', val = -1;
       const tipOf = (name, o) => `${name} · ` + lvl.actions.map((x, k) => `${x.label} ${pc(o.f[k])}`).join(' · ');
       if (S.mode === 'why') {
         if (!whyReady) cells = null;
@@ -577,6 +610,7 @@ export function initStreetReports(el, ctx) {
           }
           headRight = usable.length ? `${held ? esc(held.words) + ' make' : 'makes'} this bet <b>${pc(tot.bet)}</b>` : 'hardly ever bet here';
           num = usable.length ? pc(tot.bet) : '—';
+          val = usable.length ? tot.bet : -1;
           foot = `<div class="sr-bar" style="height:8px">` + GAINS.map(n => `<i style="width:${(100 * tot.sh[n]).toFixed(1)}%;background:${WHY_COLORS[n]}"></i>`).join('') + `</div>`;
         }
       } else {
@@ -607,6 +641,7 @@ export function initStreetReports(el, ctx) {
           : held ? `${esc(held.words)} ${lead.verbs} <b>${x}</b>` : `${lead.verb} <b>${x}</b>`;
         foot = a.w > 0 ? barHtml(a.f, colors, { h: 8 }) : '';
         num = !(a.w > 0) ? '—' : S.mode === 'ev' ? a.ev.toFixed(2) : x;
+        val = !(a.w > 0) ? -1 : S.mode === 'ev' ? a.ev : SR.leadShare(a.f, lead);
       }
       // every grid is the same box whatever it shows: a title line, one line
       // with the number, the 13 by 13 grid across the full width, the bar
@@ -615,7 +650,7 @@ export function initStreetReports(el, ctx) {
         `<div class="sr-gs">${headRight || '&nbsp;'}</div>` +
         (cells == null ? `<div class="sr-grid sr-wait"></div>` : `<div class="sr-grid">${cells}</div>`) +
         `<div class="sr-gfoot">${foot}</div></div>`;
-      return { html, foot, num };
+      return { html, foot, num, val };
     };
     const made = new Map(groups.map(g => [g.key, cardOf(g)]));
     let main;
@@ -624,7 +659,16 @@ export function initStreetReports(el, ctx) {
       // the pointer (or the clicked one) stands beside the list
       if (!groups.some(g => g.key === S.gridKey)) S.gridKey = groups[0]?.key;
       const cap = S.mode === 'why' ? `${held ? held.words + ' make' : 'makes'} this bet` : S.mode === 'ev' ? `EV${held ? ' of ' + held.words : ''}, bb` : `${held ? held.words + ' ' + lead.verbs : lead.verb}`;
-      main = `<div class="sr-onewrap"><div class="sr-list${S.by === 'rank' ? ' rank' : ''}"><div class="sr-listcap">${esc(cap)}</div>` + groups.map(g =>
+      // the list sorts by any column: a click on a heading, a second click turns it round
+      const so = S.listSort, order = groups.slice();
+      if (so?.col === 'num') order.sort((x, y) => so.dir * (made.get(x.key).val - made.get(y.key).val));
+      else if (so?.col === 'sub') order.sort((x, y) => so.dir * x.sub.localeCompare(y.sub));
+      else if (so?.col === 'nm' && so.dir < 0) order.reverse();
+      const hd = (col, label, cls = '') => `<button type="button" class="sr-sort ${cls}${so?.col === col ? ' on' : ''}" data-sort="${col}" data-tip="Sort the list by this column. Click again to turn the order round.">` +
+        `${esc(label)}${so?.col === col ? (so.dir < 0 ? ' ▾' : ' ▴') : ''}</button>`;
+      main = `<div class="sr-onewrap"><div class="sr-list${S.by === 'rank' ? ' rank' : ''}"><div class="sr-row sr-listhead">` +
+        hd('nm', S.by === 'rank' ? 'rank' : S.by === 'suit' ? 'suit' : 'kind of card') + hd('sub', S.by === 'rank' ? 'kind of card' : S.by === 'suit' ? 'on the board' : 'ranks') + hd('num', cap, 'num') + `</div>` +
+        order.map(g =>
         `<button type="button" class="sr-row${g.key === S.gridKey ? ' on' : ''}" data-g="${g.key}"><span class="nm">${esc(S.by === 'rank' ? g.label : g.label.toUpperCase())}</span>` +
         `<span class="sub">${esc(g.sub)}</span><span class="bar">${made.get(g.key).foot}</span><span class="num"><b>${made.get(g.key).num}</b></span></button>`).join('') +
         `</div><div class="sr-one" id="sr-one">${made.get(S.gridKey)?.html || ''}</div></div>`;
@@ -646,12 +690,18 @@ export function initStreetReports(el, ctx) {
     const one = body.querySelector('#sr-one'), list = body.querySelector('.sr-list');
     if (one && list) {
       const show = key => { one.innerHTML = made.get(key)?.html || ''; };
-      list.querySelectorAll('.sr-row').forEach(b => {
+      list.querySelectorAll('.sr-sort').forEach(b => b.addEventListener('click', () => {
+        const col = b.dataset.sort, was = S.listSort;
+        // first click: biggest number first, names in their usual order
+        S.listSort = was?.col === col ? { col, dir: -was.dir } : { col, dir: col === 'num' ? -1 : 1 };
+        render();
+      }));
+      list.querySelectorAll('button.sr-row').forEach(b => {
         b.addEventListener('mouseenter', () => show(b.dataset.g));
         b.addEventListener('focus', () => show(b.dataset.g));
         b.addEventListener('click', () => {
           S.gridKey = b.dataset.g;
-          list.querySelectorAll('.sr-row').forEach(x => x.classList.toggle('on', x === b));
+          list.querySelectorAll('button.sr-row').forEach(x => x.classList.toggle('on', x === b));
           show(S.gridKey);
         });
       });
