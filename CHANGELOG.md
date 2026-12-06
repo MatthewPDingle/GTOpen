@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.25.0 - 2026-12-06
+
+- **Turn and river reports: tooltips laid out like the rest of the app, and at the pointer.** Pointing at a column of the Chart (a card, a group heading or a TOTALS bar) now shows a formatted box beside the pointer, not a line of text under the chart: the card, one row per action with its colour, and EV, equity and EQR for both seats. The hands in Grids get the same kind of box in every view (STRATEGY, CHANGE FROM AVERAGE, KIND OF BET, EV).
+- **Chart: EV, EQUITY and EQR bars are shaded** like Browse's EV view, red at the lowest card (or group) through yellow to green at the highest, with a key under the chart.
+
 ## 1.24.1 - 2026-12-06
 
 - **Turn and river reports: progress shows where you pressed.** READ THE RIVERS on Barrel paths, WORK OUT WHY on Compare and KIND OF BET on Grids now show their count and a progress bar in place of the button (or beside the switch), not in a line at the top of the page.
