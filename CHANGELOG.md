@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.24.1 - 2026-12-06
+
+- **Turn and river reports: progress shows where you pressed.** READ THE RIVERS on Barrel paths, WORK OUT WHY on Compare and KIND OF BET on Grids now show their count and a progress bar in place of the button (or beside the switch), not in a line at the top of the page.
+
 ## 1.24.0 - 2026-12-06
 
 - **Turn and river reports, Grids: a FILTERS panel in place of the long row of hand types.** The kinds of hand now sit in a panel beside the grids, built like the FILTERS tab of Browse: each row shows the hand's share of the range and a bar of how it plays over all the cards. Point at a row and the grids show those hands only; click to keep it on. Several can be on at once, INCLUDE / EXCLUDE turns the choice round, and clear takes them all off. "As held on the flop / turn" is in the panel too.

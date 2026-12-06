@@ -1915,6 +1915,11 @@ label.icm-rake-off input { opacity: .45; pointer-events: none; }
 .sr-ribbon span.hist-chip { display: block; }
 .sr-ribbon span.hist-chip.has-frequency { display: flex; }
 .sr-busy { font: 400 12px var(--font-data); color: var(--ink-dim); padding: 8px 0; }
+/* progress beside the control that started the work */
+.sr-here { margin-top: 8px; max-width: 300px; font: 400 12px var(--font-data); color: var(--ink); }
+.sr-here .bsb-bar i { transition: width 0.2s linear; }
+.sr-ctl .sr-here { margin-top: 0; display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
+.sr-ctl .sr-here .bsb-bar { width: 120px; margin-top: 0; }
 .sr-error { color: #e8a04c; }
 .sr-ctl { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 11px; color: var(--ink-dim); margin: 0 0 12px; }
 .sr-ctl select, .sr-ctl input[type=text], .sr-pbox select, .sr-ph select { font: 400 12px var(--font-data); padding: 4px 8px; }
