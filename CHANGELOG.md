@@ -2,9 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.28.4 - 2026-12-07
+## 1.29.1 - 2026-12-07
 
 - **WHY: a reason that is true of only some combos now says which.** On A♠7♠6♠ the popup for Q8s read "Value: called by flush draws and top pair", but only Q♠8♠, the flush, bets for value; the other three combos are bluffs. Such a line now starts with the combos it is about ("Only Q♠8♠: called by top pair and flush draws", or "Only with a ♠:" for an offsuit hand), and the heading names the odd combos' kind of bet: "Q8s · Bluff and equity denial (Q♠8♠: value bet)". A reason most of the hand's combos share reads as before.
+
+## 1.29.0 - 2026-12-06
+
+- **Turn and river reports: strong hands and draws are listed one by one.** The filters beside the grids used to pool every strong hand into "Two pair or better" and every draw into "Draws". They now list straight flush, quads, full house, flush, straight, set, trips and two pair apart, and combo draw, flush draw nuts, flush draw, OESD and gutshot apart, under the same names as Browse. The rare ones show too, with their share of the range. The same finer kinds are in the Follow menu of Barrel paths, the rows of Best size and the menu of Compare. A river read made before this is read again once.
+- **Grids: a filter for a rare kind of hand lights its cells.** With a filter on, a cell went dark when the hands left in it were under 1% of its combos, so a filter such as "Flush" could show a number over a grid with no cell lit. Under a filter the cut now follows the fullest cell of the grid.
 
 ## 1.28.3 - 2026-12-06
 

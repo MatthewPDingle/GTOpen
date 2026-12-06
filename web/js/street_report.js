@@ -131,17 +131,30 @@ export const aRank = r => (r === 'A' || r === '8' ? 'an ' : 'a ') + r;
 
 // ------------------------------------------------------------- hands ----
 
-/** Kinds of hand for the chips over the grids: [key, title, inside a
- *  sentence]. Coarser than the WHY view's list so the row stays short. */
+/** Kinds of hand for the filters beside the grids and the menus: [key,
+ *  title, inside a sentence]. Every hand is ONE kind, so the rows add up to
+ *  the range. Made hands of two pair and up and the draws carry Browse's own
+ *  names (classify.js); the pairs under them are split finer than Browse's. */
 export const HAND_GROUPS = [
-  ['strong', 'Two pair or better', 'two pair or better'],
+  ['sf', 'Straight flush', 'straight flushes'],
+  ['quads', 'Quads', 'quads'],
+  ['boat', 'Full house', 'full houses'],
+  ['flush', 'Flush', 'flushes'],
+  ['straight', 'Straight', 'straights'],
+  ['set', 'Set', 'sets'],
+  ['trips', 'Trips', 'trips'],
+  ['two_pair', 'Two pair', 'two pair'],
   ['overpair', 'Overpairs', 'overpairs'],
   ['top', 'Top pair', 'top pair'],
   ['mid', 'Pairs under top pair', 'pocket pairs under top pair'],
   ['second', 'Second pair', 'second pair'],
   ['lowpp', 'Low pairs', 'low pocket pairs'],
   ['low', 'Third pair or lower', 'third pair or lower'],
-  ['draw', 'Draws', 'draws'],
+  ['combo', 'Combo draw', 'combo draws'],
+  ['nut_fd', 'Flush draw nuts', 'nut flush draws'],
+  ['fd', 'Flush draw', 'flush draws'],
+  ['oesd', 'OESD', 'open-ended straight draws'],
+  ['gutshot', 'Gutshot', 'gutshots'],
   ['ace', 'Ace high', 'ace high'],
   ['king', 'King high', 'king high'],
   ['air', 'Nothing', 'hands with nothing'],
@@ -154,7 +167,7 @@ const DRAWS = new Set(['combo', 'nut_fd', 'fd', 'oesd', 'gutshot']);
  *  on A72 that is KK to 88 against 66 to 33, which play nothing alike. */
 export function handGroup(board, c1, c2) {
   const k = classify(board, c1, c2, null);
-  if (STRONG.has(k.made)) return 'strong';
+  if (STRONG.has(k.made)) return k.made;
   if (k.made === 'overpair') return 'overpair';
   if (k.made === 'top_pair') return 'top';
   if (k.made === 'underpair') {
@@ -163,7 +176,7 @@ export function handGroup(board, c1, c2) {
   }
   if (k.made === 'second_pair') return 'second';
   if (k.made === 'third_pair' || k.made === 'weak_pair') return 'low';
-  if (DRAWS.has(k.draw)) return 'draw';
+  if (DRAWS.has(k.draw)) return k.draw;       // a draw with no pair; a pair with a draw counts as its pair
   return k.made === 'ace_high' ? 'ace' : k.made === 'king_high' ? 'king' : 'air';
 }
 

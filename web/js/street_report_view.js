@@ -140,10 +140,12 @@ export function initStreetReports(el, ctx) {
     }
     return g;
   }
-  function heldGroups(at = S.handAt) {
+  /** The kinds of hand the range holds. `min`: the share of the range a kind
+   *  needs to be listed (the filters list the rare ones too). */
+  function heldGroups(at = S.handAt, min = 0.005) {
     const lvl = level(), hands = [];
     for (const card of S.rep.cards) for (const h of lvl.cards[card]?.h || []) hands.push([h[0], h[1], h[2], card]);
-    return SR.groupsHeld(hands, (c1, c2, card) => groupOf(c1, c2, card, at));
+    return SR.groupsHeld(hands, (c1, c2, card) => groupOf(c1, c2, card, at), min);
   }
   const pickHand = (key, at = S.handAt) => !key || key === 'all' ? null : (c1, c2, card) => groupOf(c1, c2, card, at) === key;
 
@@ -359,15 +361,15 @@ export function initStreetReports(el, ctx) {
    *  kept by kind of hand and kind of river card. */
   async function ensureRivers(group, bet, withCombos = false) {
     const key = [lineKey(), group.key, bet].join('|');
-    if (S.rep.rivers[key]?.v === 3 && (!withCombos || comboRivers.has(S.rep.name + '|' + key))) return S.rep.rivers[key];
+    if (S.rep.rivers[key]?.v === 4 && (!withCombos || comboRivers.has(S.rep.name + '|' + key))) return S.rep.rivers[key];
     if (!await stillOpen()) throw new Error(GONE);
     const lvl = level(), actor = lvl.actor;
     const reply = await readNode([...pathOf(group.cards[0]), act(bet)]);
     const call = reply.node_type === 'action' ? reply.actions.findIndex(a => a.kind === 'call') : -1;
-    // v 3: one sum per river card and its kind ("over|Ks"), grouped when drawn,
+    // v 4 (v 3 before the kinds of hand were split finer): one sum per river card and its kind ("over|Ks"), grouped when drawn,
     // for every kind of hand (`groups`) and for every hand of the grid (`hands`)
     const workKey = S.rep.name + '|' + key;
-    const work = riverWork.get(workKey) || { out: { v: 3, none: true }, acc: {}, hacc: {}, cacc: {}, read: new Set(), via: null, first: null };
+    const work = riverWork.get(workKey) || { out: { v: 4, none: true }, acc: {}, hacc: {}, cacc: {}, read: new Set(), via: null, first: null };
     riverWork.set(workKey, work);
     const out = work.out;
     if (call >= 0) {
@@ -717,7 +719,7 @@ export function initStreetReports(el, ctx) {
     if (S.mode === 'why' && !bets.length) S.mode = 'strategy';
     if (S.target == null || !bets.includes(S.target)) S.target = mostUsedBet(lvl);
     const groups = groupsBy(S.by);
-    const heldAll = heldGroups();
+    const heldAll = heldGroups(S.handAt, 0.0005);   // the filters list the rare kinds too (a straight flush)
     S.hands = S.hands.filter(k => heldAll.some(g => g.key === k));
     const why = S.mode === 'why' ? S.rep.why[lineKey() + '|' + S.target] : null;
     const whyReady = why && r.cards.every(c => c in why);
@@ -761,9 +763,13 @@ export function initStreetReports(el, ctx) {
         }
       } else {
         const grid = SR.gridOf(lvl, g.cards, board, pick);
+        // A cell shows from 1% of its combos up. Under a filter for a rare
+        // kind of hand (a flush is one suit in four) every cell can fall
+        // below that, so there the cut follows the fullest cell of the grid.
+        const cut = pick ? Math.min(0.01, 0.05 * Math.max(...grid.flat().map(o => o.fill))) : 0.01;
         for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
           const o = grid[i][j], full = SR.cellName(i, j), name = full;
-          if (!(o.w > 0) || o.fill < 0.01) { cells += `<div class="sr-cell off${o.all >= 0.01 ? ' other' : ''}"><span>${name}</span></div>`; continue; }
+          if (!(o.w > 0) || o.fill < cut) { cells += `<div class="sr-cell off${o.all >= 0.01 ? ' other' : ''}"><span>${name}</span></div>`; continue; }
           const ht = Math.max(12, Math.round(100 * o.fill));
           if (S.mode === 'strategy') {
             const rich = () => richTip({ title: full, sub: on, rows: lvl.actions.map((x, k) => [x.label, pc(o.f[k]), colors[k]]).reverse(),
@@ -974,7 +980,7 @@ export function initStreetReports(el, ctx) {
       const rkey = [lineKey(), cur.g.key, S.followBet].join('|'), read = r.rivers[rkey];
       // an exact combo needs the sums per combo, which are kept for the visit only
       const perCombo = cc ? comboRivers.get(r.name + '|' + rkey) : null;
-      const rv = read?.v === 3 && (!cc || perCombo) ? read : null;
+      const rv = read?.v === 4 && (!cc || perCombo) ? read : null;
       // the sums to draw: a kind of hand's, the followed hand's cells added up, or one combo's
       let rsums = rv && !rv.none ? (cc ? perCombo[comboKey(...cc)] || null : one ? null : rv.groups?.[S.follow]) : null;
       if (rv && !rv.none && one) {
