@@ -76,7 +76,7 @@ export function initStreetReports(el, ctx) {
   let metas = [];
   const S = fresh();
   function fresh() {
-    return { rep: null, line: [], tab: 'chart', show: 'strategy', by: 'kind', gridView: 'all', gridKey: null, listSort: null, chartCols: 'card', mode: 'strategy', hand: 'all', handAt: 'before',
+    return { rep: null, line: [], tab: 'chart', show: 'strategy', by: 'kind', gridView: 'all', gridKey: null, listSort: null, chartCols: 'card', mode: 'strategy', hands: [], handsMode: 'include', handAt: 'before',
       target: null, follow: null, followKind: null, followBet: null, cmpA: null, cmpB: null, cmpHand: null, sizeGroup: null, sizeCard: null,
       sort: { key: 'card', dir: 1 }, busy: '', error: '', seq: 0, sweep: null };
   }
@@ -482,7 +482,7 @@ export function initStreetReports(el, ctx) {
     box.querySelectorAll('[data-i]').forEach(b => b.addEventListener('click', () => {
       const l = lines[+b.dataset.i];
       S.tab = l.view;
-      if (l.hand) { S.hand = l.hand; S.handAt = 'before'; S.mode = 'strategy'; S.by = 'kind'; }
+      if (l.hand) { S.hands = [l.hand]; S.handsMode = 'include'; S.handAt = 'before'; S.mode = 'strategy'; S.by = 'kind'; }
       render();
     }));
   }
@@ -566,17 +566,29 @@ export function initStreetReports(el, ctx) {
   }
 
   // ---- Grids: a hand grid per kind of card ----
-  function handChips() {
-    const held = heldGroups();
-    if (S.hand !== 'all' && !held.some(g => g.key === S.hand)) S.hand = 'all';
+  /** The hand filter of the Grids: the kinds of hand kept on (or left out). */
+  const handFilter = (keys = S.hands, mode = S.handsMode, at = S.handAt) => !keys.length ? null
+    : (c1, c2, card) => keys.includes(groupOf(c1, c2, card, at)) === (mode === 'include');
+
+  /** The FILTERS panel beside the grids, built like Browse's: a row per kind
+   *  of hand with its share of the range and a bar of how it plays over all
+   *  the cards. Point at a row to see those hands alone, click to keep it. */
+  function filtersPanel(lvl, held, colors) {
     const tip = `As held on the ${beforeName()}: a hand keeps the name it had before the card, so 55 that makes a set on a 5 still counts with the low pairs. As held on the ${S.rep.street}: by what the hand is with the new card.`;
-    return `<div class="sr-ctl"><span>Hands <button type="button" class="info-dot" data-tip-click data-tip="${esc(tip)}">?</button></span>` +
-      select('sr-handat', [['before', `as held on the ${beforeName()}`], ['now', `as held on the ${S.rep.street}`]], S.handAt) +
-      seg('sr-hand', [['all', 'ALL'], ...held.map(g => [g.key, g.label.toUpperCase(), `${pc(g.share)} of the range`])], S.hand) + `</div>`;
-  }
-  function bindHandChips() {
-    bind('sr-handat', v => { S.handAt = v; render(); });
-    bind('sr-hand', k => { S.hand = k; render(); });
+    const rows = held.map(g => {
+      const a = SR.pool(lvl, S.rep.cards, pickHand(g.key));
+      const bar = a.w > 0 ? a.f.map((x, k) => k).reverse().map(k => `<div style="width:${(100 * a.f[k]).toFixed(1)}%;background:${colors[k]}"></div>`).join('') : '';
+      return `<div class="filter-row${S.hands.includes(g.key) ? ' sel' : ''}" data-key="${g.key}" tabindex="0" role="button" ` +
+        `data-tip="The bar shows how these hands play over all ${S.rep.cards.length} ${S.rep.street} cards. Point at the row and the grids show these hands only. Click to keep the filter on.">` +
+        `<span class="fname">${esc(g.label)}</span><span class="fpct">${(100 * g.share).toFixed(1)}%</span><span class="fbar">${bar}</span></div>`;
+    }).join('');
+    const n = S.hands.length;
+    return `<aside class="sr-filters" id="sr-filters"><div class="sr-ftitle"><span>FILTERS</span><small>${n ? `${n} active · ${S.handsMode}` : ''}</small></div>` +
+      `<div class="filter-top"><div class="seg"><button type="button" data-fmode="include" class="${S.handsMode === 'include' ? 'active' : ''}" data-tip="Show only the kinds of hand that are clicked on.">INCLUDE</button>` +
+      `<button type="button" data-fmode="exclude" class="${S.handsMode === 'exclude' ? 'active' : ''}" data-tip="Show every hand but the kinds that are clicked on.">EXCLUDE</button></div>` +
+      `<button type="button" class="btn ghost" id="sr-fclear"${n ? '' : ' disabled'}>clear</button></div>` +
+      `<div class="filter-sec"><div class="fsec-title">Hands <button type="button" class="info-dot" data-tip-click data-tip="${esc(tip)}">?</button></div>` +
+      select('sr-handat', [['before', `as held on the ${beforeName()}`], ['now', `as held on the ${S.rep.street}`]], S.handAt) + rows + `</div></aside>`;
   }
 
   function renderGrids(body, lvl) {
@@ -585,12 +597,20 @@ export function initStreetReports(el, ctx) {
     if (S.mode === 'why' && !bets.length) S.mode = 'strategy';
     if (S.target == null || !bets.includes(S.target)) S.target = mostUsedBet(lvl);
     const groups = groupsBy(S.by);
-    const pick = pickHand(S.hand);
-    const held = heldGroups().find(g => g.key === S.hand);
+    const heldAll = heldGroups();
+    S.hands = S.hands.filter(k => heldAll.some(g => g.key === k));
     const why = S.mode === 'why' ? S.rep.why[lineKey() + '|' + S.target] : null;
     const whyReady = why && r.cards.every(c => c in why);
-    const ALL = S.mode === 'change' ? SR.gridOf(lvl, r.cards, board, pick) : null;
     const left = whyReady ? r.cards.filter(c => why[c].skip).length : 0;
+    // Everything that follows the hand filter. `preview` is the row under the
+    // pointer in FILTERS: those hands alone, whatever filters are on.
+    const build = preview => {
+    const keys = preview ? [preview] : S.hands, fmode = preview ? 'include' : S.handsMode;
+    const pick = handFilter(keys, fmode);
+    const words = !keys.length ? null : fmode === 'exclude' ? 'the other hands'
+      : keys.length === 1 ? heldAll.find(g => g.key === keys[0])?.words || 'these hands' : 'these hands';
+    const held = words ? { words } : null;
+    const ALL = S.mode === 'change' ? SR.gridOf(lvl, r.cards, board, pick) : null;
     // one group's box: {html (title, number, grid, bar), head (the number line), foot (the bar)}
     const cardOf = g => {
       const a = SR.pool(lvl, g.cards, pick);
@@ -673,6 +693,8 @@ export function initStreetReports(el, ctx) {
         `<span class="sub">${esc(g.sub)}</span><span class="bar">${made.get(g.key).foot}</span><span class="num"><b>${made.get(g.key).num}</b></span></button>`).join('') +
         `</div><div class="sr-one" id="sr-one">${made.get(S.gridKey)?.html || ''}</div></div>`;
     } else main = `<div class="sr-grids">${groups.map(g => made.get(g.key).html).join('')}</div>`;
+    return { main, made };
+    };
     const key = S.mode === 'strategy' ? keyHtml(lvl)
       : S.mode === 'change' ? `<div class="sr-key"><span><i style="background:rgba(232,72,76,.9)"></i>${lead.verb} more than on the average card</span><span><i style="background:rgba(74,120,200,.9)"></i>${lead.verb} less</span><span><i style="background:#2a2a2a"></i>about the same</span><span>the number is the change in points</span></div>`
       : S.mode === 'why' ? `<div class="sr-key">` + GAINS.map(n => `<span><i style="background:${WHY_COLORS[n]}"></i>${esc(PART_LABELS[n])}: ${esc(GAIN_NOTES[n])}</span>`).join('') +
@@ -683,11 +705,15 @@ export function initStreetReports(el, ctx) {
       seg('sr-gview', [['all', 'ALL GRIDS', 'Every grid at once, four to a row.'], ['one', 'ONE AT A TIME', 'A list with one row per group. Point at a row to see its grid beside the list; click to keep it.']], S.gridView) + `<span>Show</span>` +
       seg('sr-mode', [['strategy', 'STRATEGY'], ['change', 'CHANGE FROM AVERAGE', `How much more or less each hand ${lead.verb} on these cards than over all ${r.street} cards.`],
         ...(bets.length ? [['why', 'KIND OF BET', 'What each hand\'s bet is for: the WHY split of Browse, on every card.']] : []), ['ev', 'EV']], S.mode) +
-      (S.mode === 'why' ? select('sr-target', targetOptions(lvl), String(S.target)) : '') + `</div>` + handChips() +
-      main + key;
+      (S.mode === 'why' ? select('sr-target', targetOptions(lvl), String(S.target)) : '') + `</div>` +
+      `<div class="sr-gwrap"><div id="sr-gmain"></div>${filtersPanel(lvl, heldAll, colors)}</div>` + key;
     bind('sr-by', k => { S.by = k; render(); });
     bind('sr-gview', k => { S.gridView = k; render(); });
-    const one = body.querySelector('#sr-one'), list = body.querySelector('.sr-list');
+    const gmain = body.querySelector('#sr-gmain');
+    const draw = preview => {
+    const { main, made } = build(preview);
+    gmain.innerHTML = main;
+    const one = gmain.querySelector('#sr-one'), list = gmain.querySelector('.sr-list');
     if (one && list) {
       const show = key => { one.innerHTML = made.get(key)?.html || ''; };
       list.querySelectorAll('.sr-sort').forEach(b => b.addEventListener('click', () => {
@@ -707,9 +733,28 @@ export function initStreetReports(el, ctx) {
       });
       list.addEventListener('mouseleave', () => show(S.gridKey));
     }
+    };
+    draw(null);
+    // FILTERS: listened for on the panel, not per row (a click redraws the rows)
+    const panel = body.querySelector('#sr-filters');
+    let shown = null;
+    const preview = key => { if (key !== shown) { shown = key; draw(key); } };
+    panel.addEventListener('mouseover', e => preview(e.target.closest('.filter-row')?.dataset.key || null));
+    panel.addEventListener('mouseleave', () => preview(null));
+    const toggle = key => {
+      S.hands = S.hands.includes(key) ? S.hands.filter(k => k !== key) : [...S.hands, key];
+      render();
+      el.querySelector(`#sr-filters .filter-row[data-key="${key}"]`)?.focus();
+    };
+    panel.querySelectorAll('.filter-row').forEach(row => {
+      row.addEventListener('click', () => toggle(row.dataset.key));
+      row.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(row.dataset.key); } });
+    });
+    panel.querySelectorAll('[data-fmode]').forEach(b => b.addEventListener('click', () => { S.handsMode = b.dataset.fmode; render(); }));
+    panel.querySelector('#sr-fclear').addEventListener('click', () => { S.hands = []; S.handsMode = 'include'; render(); });
+    bind('sr-handat', v => { S.handAt = v; render(); });
     bind('sr-mode', k => { S.mode = k; render(); });
     bind('sr-target', v => { S.target = +v; render(); });
-    bindHandChips();
     if (S.mode === 'why' && !whyReady && !S.busy && !S.error) loadThen(() => ensureWhy(S.target, r.cards));
   }
 

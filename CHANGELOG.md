@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.24.0 - 2026-12-06
+
+- **Turn and river reports, Grids: a FILTERS panel in place of the long row of hand types.** The kinds of hand now sit in a panel beside the grids, built like the FILTERS tab of Browse: each row shows the hand's share of the range and a bar of how it plays over all the cards. Point at a row and the grids show those hands only; click to keep it on. Several can be on at once, INCLUDE / EXCLUDE turns the choice round, and clear takes them all off. "As held on the flop / turn" is in the panel too.
+- With the panel beside them the grids keep their size: four to a row when the library panel is hidden or the window is wide, three otherwise.
+
 ## 1.23.1 - 2026-12-06
 
 - **Turn and river reports, Chart: TOTALS.** A new switch beside the grouping shows one bar per group (each kind of card, rank or suit, its cards added up) in place of a column for every card. Works with STRATEGY, EV, EQUITY and EQR. A click on a bar opens the hand grid for those cards.
