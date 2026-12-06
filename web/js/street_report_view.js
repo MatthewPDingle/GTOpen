@@ -123,11 +123,30 @@ export function initStreetReports(el, ctx) {
 
   // ---------------------------------------------------------- reading ----
 
-  function setBusy(text) {
+  /** What is being read now, and how far along it is (`part`, 0 to 1). */
+  function setBusy(text, part = null) {
     S.busy = text;
-    const b = el.querySelector('#sr-busy');
-    if (b) { b.textContent = text; b.classList.toggle('hidden', !text); }
+    S.busyPart = text ? part : null;
+    if (!text) S.busyAt = null;
+    paintBusy();
   }
+  /** Progress shows beside the control that started the work where the open
+   *  tab has a place for it (`busyHere`), and under the ribbon otherwise. */
+  function paintBusy() {
+    const here = el.querySelector('#sr-busy-here'), top = el.querySelector('#sr-busy');
+    if (here) {
+      here.classList.toggle('hidden', !S.busy);
+      here.querySelector('span').textContent = S.busy;
+      const bar = here.querySelector('.bsb-bar'), pct = Math.round(100 * (S.busyPart ?? 0));
+      bar.classList.toggle('hidden', S.busyPart == null);
+      bar.setAttribute('aria-valuenow', pct);
+      bar.firstElementChild.style.width = pct + '%';
+    }
+    if (top) { top.textContent = S.busy; top.classList.toggle('hidden', !S.busy || !!here); }
+  }
+  const busyHere = (at, otherwise = '') => S.busy && S.busyAt === at
+    ? `<div class="sr-here" id="sr-busy-here" role="status"><span></span><div class="bsb-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>`
+    : otherwise;
 
   /** Run `job(item)` over `items`, four at a time. */
   async function inParallel(items, job, n = 4) {
@@ -150,7 +169,7 @@ export function initStreetReports(el, ctx) {
       if (v.node_type !== 'action') throw new Error('The hand has no decision there.');
       meta = meta || { actor: v.player, actions: v.actions, pot: v.pot };
       out[card] = SR.packNode(v);
-      setBusy(`${what} ${++done} of ${r.cards.length}`);
+      setBusy(`${what} ${++done} of ${r.cards.length}`, done / r.cards.length);
     });
     return { ...meta, cards: out };
   }
@@ -249,7 +268,7 @@ export function initStreetReports(el, ctx) {
     const base = lvl.actions.findIndex(a => a.kind === 'check' || a.kind === 'call');
     let done = 0;
     for (const card of todo) {
-      setBusy(`Working out why… ${done++} of ${todo.length} cards`);
+      setBusy(`Working out why… ${done} of ${todo.length} cards`, done++ / todo.length);
       if (!SR.whyAsk(lvl, card, base, target)) { kept[card] = { skip: true }; continue; }
       const path = pathOf(card);
       const v = await api.node(path);
@@ -314,7 +333,7 @@ export function initStreetReports(el, ctx) {
             if (via >= 0) v = await api.node([...p, act(via)]);
           }
         }
-        setBusy(`Reading the rivers… ${++done} of ${jobs.length}`);
+        setBusy(`Reading the rivers… ${++done} of ${jobs.length}`, done / jobs.length);
         if (v.node_type !== 'action' || v.player !== actor) return;
         out.actions = out.actions || v.actions; out.pot = out.pot || v.pot; out.none = false;
         const rk = SR.cardKind([...S.rep.board, card], rv) + '|' + rv;
@@ -421,6 +440,7 @@ export function initStreetReports(el, ctx) {
     bind('sr-tabs', k => { S.tab = k; S.error = ''; render(); });
     const body = el.querySelector('#sr-body');
     ({ chart: renderChart, grids: renderGrids, paths: renderPaths, sizes: renderSizes, table: renderTable, compare: renderCompare })[S.tab](body, lvl);
+    paintBusy();
   }
 
   function renderRibbon() {
@@ -705,7 +725,7 @@ export function initStreetReports(el, ctx) {
       seg('sr-gview', [['all', 'ALL GRIDS', 'Every grid at once, four to a row.'], ['one', 'ONE AT A TIME', 'A list with one row per group. Point at a row to see its grid beside the list; click to keep it.']], S.gridView) + `<span>Show</span>` +
       seg('sr-mode', [['strategy', 'STRATEGY'], ['change', 'CHANGE FROM AVERAGE', `How much more or less each hand ${lead.verb} on these cards than over all ${r.street} cards.`],
         ...(bets.length ? [['why', 'KIND OF BET', 'What each hand\'s bet is for: the WHY split of Browse, on every card.']] : []), ['ev', 'EV']], S.mode) +
-      (S.mode === 'why' ? select('sr-target', targetOptions(lvl), String(S.target)) : '') + `</div>` +
+      (S.mode === 'why' ? select('sr-target', targetOptions(lvl), String(S.target)) + busyHere('kind') : '') + `</div>` +
       `<div class="sr-gwrap"><div id="sr-gmain"></div>${filtersPanel(lvl, heldAll, colors)}</div>` + key;
     bind('sr-by', k => { S.by = k; render(); });
     bind('sr-gview', k => { S.gridView = k; render(); });
@@ -755,13 +775,14 @@ export function initStreetReports(el, ctx) {
     bind('sr-handat', v => { S.handAt = v; render(); });
     bind('sr-mode', k => { S.mode = k; render(); });
     bind('sr-target', v => { S.target = +v; render(); });
-    if (S.mode === 'why' && !whyReady && !S.busy && !S.error) loadThen(() => ensureWhy(S.target, r.cards));
+    if (S.mode === 'why' && !whyReady && !S.busy && !S.error) loadThen(() => ensureWhy(S.target, r.cards), 'kind');
   }
 
   /** Read something the open tab needs, then draw it. */
-  async function loadThen(job) {
+  async function loadThen(job, at = null) {
     const seq = S.seq;
     setBusy('Reading…');
+    if (at) { S.busyAt = at; render(); }   // the progress takes the button's place
     try { await job(); } catch (e) { if (seq === S.seq) S.error = e.message || String(e); }
     if (seq !== S.seq) return;
     setBusy('');
@@ -811,7 +832,7 @@ export function initStreetReports(el, ctx) {
       if (!rv) {
         last = `<div class="sr-ph">RIVER</div><div class="sr-pbox"><div class="sr-pt"><span>After ${betSel} and a call</span></div>` +
           `<div class="sr-pn">Reads every river after each of these ${cur.g.cards.length} turn cards (${cur.g.cards.length * 48} spots, well under a minute on most solves).</div>` +
-          `<button type="button" class="btn xs" id="sr-rivers" style="margin-top:8px">READ THE RIVERS</button></div>`;
+          busyHere('rivers', `<button type="button" class="btn xs" id="sr-rivers" style="margin-top:8px">READ THE RIVERS</button>`) + `</div>`;
       } else if (rv.none || !rv.groups?.[S.follow]) {
         last = `<div class="sr-ph">RIVER</div><div class="sr-pbox"><div class="sr-pt"><span>After ${betSel} and a call</span></div><div class="sr-pn">${rv.none ? 'No river decision follows this bet (it is all-in, or never called).' : 'These hands do not get to the river this way.'}</div></div>`;
       } else {
@@ -834,7 +855,7 @@ export function initStreetReports(el, ctx) {
     bind('sr-by', k => { S.by = k; S.followKind = null; S.followBet = null; render(); });
     bind('sr-fbet', v => { S.followBet = +v; render(); });
     body.querySelectorAll('[data-kind]').forEach(b => b.addEventListener('click', () => { S.followKind = b.dataset.kind; S.followBet = null; render(); }));
-    body.querySelector('#sr-rivers')?.addEventListener('click', () => loadThen(() => ensureRivers(cur.g, S.followBet)));
+    body.querySelector('#sr-rivers')?.addEventListener('click', () => loadThen(() => ensureRivers(cur.g, S.followBet), 'rivers'));
   }
 
   // ---- Best size: which size on which card, and other sizes to try ----
@@ -1011,7 +1032,7 @@ export function initStreetReports(el, ctx) {
     } else if (bets.length) {
       why = `<div class="sr-pbox sr-try" style="margin-top:14px"><div class="sr-pt"><span>Why here and not there</span></div>` +
         `<div class="sr-pn">Works out the WHY of this bet on the ${need.length} cards of the two sides and shows only the reasons that change between them.</div>` +
-        `<button type="button" class="btn xs" id="sr-why" style="margin-top:8px">WORK OUT WHY</button></div>`;
+        busyHere('why', `<button type="button" class="btn xs" id="sr-why" style="margin-top:8px">WORK OUT WHY</button>`) + `</div>`;
     }
     body.innerHTML = `<div class="sr-ctl"><span>Compare</span>${select('sr-a', groupOptions(), S.cmpA)}<span>with</span>${select('sr-b', groupOptions(), S.cmpB)}<span>for</span>` +
       select('sr-chand', [['all', 'every hand'], ...held.map(g => [g.key, g.label])], S.cmpHand) +
@@ -1021,7 +1042,7 @@ export function initStreetReports(el, ctx) {
     bind('sr-b', v => { S.cmpB = v; render(); });
     bind('sr-chand', v => { S.cmpHand = v; render(); });
     bind('sr-target', v => { S.target = +v; render(); });
-    body.querySelector('#sr-why')?.addEventListener('click', () => loadThen(() => ensureWhy(S.target, need)));
+    body.querySelector('#sr-why')?.addEventListener('click', () => loadThen(() => ensureWhy(S.target, need), 'why'));
   }
 
   return {
