@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.28.1 - 2026-12-06
+
+- **Turn and river reports by rank: a rank is no longer called a "Flush card" when only one of its cards brings the flush.** On a flop with two of a suit, every rank row read "Flush card", named after its one card of that suit. A rank now says what its cards are (overcard, blank, straight card, pairs the board) and names the flush card beside it, for example "Overcard · A♠ flush". This shows in the Grids list and grid headings, Barrel paths and the tooltips. Grouping by KIND OF CARD is unchanged: there the flush cards are their own group.
+
 ## 1.28.0 - 2026-12-06
 
 - **Barrel paths: pick the hand to follow from a grid, down to the exact combo.** The text box is replaced by a "one hand" button. It opens the 13 by 13 grid with the hands the player holds lit; click one to follow it, and the combos it is made of appear under the grid (A♣3♣, A♥3♥ and so on) so you can follow just one of them. For one exact combo the rivers are read again once per visit (seconds).

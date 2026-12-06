@@ -1995,6 +1995,8 @@ label.icm-rake-off input { opacity: .45; pointer-events: none; }
 .sr-sort:hover, .sr-sort.on { color: var(--accent); }
 .sr-sort.num { grid-column: 3 / 5; justify-self: end; text-align: right; }
 .sr-list.rank .sr-row { grid-template-columns: 22px 150px minmax(80px, 1fr) 48px; }
+/* a board with a flush draw: room for "Straight card · Q♠ flush" */
+.sr-list.rank.fl .sr-row { grid-template-columns: 22px 184px minmax(80px, 1fr) 48px; }
 .sr-row { display: grid; grid-template-columns: 150px 110px minmax(80px, 1fr) 48px; align-items: center; gap: 12px; padding: 7px 10px; border: 1px solid var(--line2); border-radius: 4px; background: var(--bg2); color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .sr-row:hover { border-color: var(--ink-dim); }
 .sr-row.sr-listhead:hover { border-color: transparent; }
@@ -2027,6 +2029,7 @@ button.sr-pbox:hover { border-color: var(--ink-dim); }
 .sr-tightpath .sr-pt { margin-bottom: 4px; }
 /* many rows (one per rank): each is one slim line, name, bar, number */
 .sr-pbox.sr-prow { display: grid; grid-template-columns: minmax(84px, 132px) minmax(0, 1fr) 40px; align-items: center; gap: 12px; padding: 4px 12px; margin-bottom: 3px; }
+.sr-pbox.sr-prow.fl { grid-template-columns: minmax(84px, 196px) minmax(0, 1fr) 40px; }
 .sr-pbox.sr-prow.bare { grid-template-columns: 22px minmax(0, 1fr) 40px; }
 .sr-prow .nm { font: 500 13px var(--font-body); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sr-prow .nm small { font: 400 11px var(--font-data); color: var(--ink-dim); margin-left: 4px; }

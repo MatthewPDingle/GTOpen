@@ -68,7 +68,8 @@ export const suitTitle = s => SUIT_WORDS[s][0];
 
 /** The cards in groups: by kind of card (`by` = 'kind'), by rank ('rank') or
  *  by suit ('suit'). [{key, label, words, sub (its ranks, "K Q J T"), cards}],
- *  empty groups left out. */
+ *  empty groups left out. A rank also has `kind` (what its cards are, the
+ *  flush aside) and `flush` (its cards that bring a flush as well). */
 export function cardGroups(board, cards, by = 'kind') {
   const ranksOf = cs => [...new Set(sortCards(cs).map(c => c[0]))].join(' ');
   if (by === 'suit') {
@@ -84,7 +85,14 @@ export function cardGroups(board, cards, by = 'kind') {
     const out = [];
     for (let r = 12; r >= 0; r--) {
       const cs = sortCards(cards.filter(c => c[0] === RANKS[r]));
-      if (cs.length) out.push({ key: 'r' + RANKS[r], label: RANKS[r], words: aRank(RANKS[r]), sub: kindTitle(cardKind(board, cs[0])), cards: cs });
+      if (!cs.length) continue;
+      // Only the flush depends on the suit, so a rank is named for what its
+      // other cards are, and the cards that also bring a flush are listed
+      // apart (`flush`): on 2s2hTs an ace is an overcard, and As a flush card.
+      const kinds = cs.map(c => cardKind(board, c));
+      const kind = kinds.find(k => k !== 'flush') || 'flush';
+      out.push({ key: 'r' + RANKS[r], label: RANKS[r], words: aRank(RANKS[r]), sub: kindTitle(kind), kind,
+        flush: kind === 'flush' ? [] : cs.filter((c, i) => kinds[i] === 'flush'), cards: cs });
     }
     return out;
   }
