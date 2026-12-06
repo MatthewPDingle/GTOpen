@@ -2031,8 +2031,22 @@ button.sr-pbox:hover { border-color: var(--ink-dim); }
 .sr-prow .nm { font: 500 13px var(--font-body); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sr-prow .nm small { font: 400 11px var(--font-data); color: var(--ink-dim); margin-left: 4px; }
 .sr-prow .num { text-align: right; font: 500 12px var(--font-data); color: #fff; }
-.sr-ctl input.sr-fhand { width: 84px; }
-.sr-ctl input.sr-fhand.bad { border-color: #e05548; }
+/* Barrel paths: the picker of one hand to follow */
+.sr-handpick { position: relative; display: inline-block; }
+.sr-handbtn { font: 400 12px var(--font-data); padding: 4px 9px; border: 1px solid var(--line2); border-radius: 4px; background: var(--bg2); color: var(--ink); cursor: pointer; white-space: nowrap; }
+.sr-handbtn:hover { border-color: var(--ink-dim); }
+.sr-handbtn.on { border-color: var(--accent); color: #fff; }
+.sr-handpop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; width: 436px; max-width: calc(100vw - 24px); padding: 12px; background: #262626; border: 1px solid var(--line2); border-radius: 6px; box-shadow: 0 10px 28px rgba(0,0,0,.6); }
+.sr-hp-title { font: 600 10px var(--font-disp); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-dim); margin-bottom: 8px; }
+.sr-hp-grid { display: grid; grid-template-columns: repeat(13, 1fr); gap: 2px; }
+.sr-hp-cell { height: 24px; padding: 0; border: 1px solid transparent; border-radius: 2px; background: none; color: #555; font: 400 10px var(--font-data); }
+.sr-hp-cell.held { background: #3a3a3a; color: #fff; cursor: pointer; }
+.sr-hp-cell.held:hover { border-color: var(--ink-dim); }
+.sr-hp-cell.on { background: #1f5c3a; border-color: var(--accent); }
+.sr-hp-combos { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 10px; min-height: 26px; font: 400 11.5px var(--font-body); }
+.sr-hp-combo { padding: 3px 8px; border: 1px solid var(--line2); border-radius: 4px; background: var(--bg2); color: var(--ink); font: 400 12px var(--font-data); cursor: pointer; }
+.sr-hp-combo:hover { border-color: var(--ink-dim); }
+.sr-hp-combo.on { border-color: var(--accent); color: #fff; }
 /* the sort line over a list of Barrel paths */
 .sr-psort { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: -2px 0 8px; font: 400 11px var(--font-data); color: var(--ink-dim); }
 .sr-psort .sr-sort.shown { color: #fff; }

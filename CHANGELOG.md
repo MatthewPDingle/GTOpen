@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.28.0 - 2026-12-06
+
+- **Barrel paths: pick the hand to follow from a grid, down to the exact combo.** The text box is replaced by a "one hand" button. It opens the 13 by 13 grid with the hands the player holds lit; click one to follow it, and the combos it is made of appear under the grid (A♣3♣, A♥3♥ and so on) so you can follow just one of them. For one exact combo the rivers are read again once per visit (seconds).
+
 ## 1.27.1 - 2026-12-06
 
 - **Best size: cleaner rows.** The two columns of words to the right of the bars are gone (the size in words and the average size). Point at a row for a formatted box with the share of each bet size. The number left of a bar is now headed "bets, any size": how often the player bets at all there; the bar splits those bets by size.
