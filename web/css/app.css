@@ -2031,6 +2031,8 @@ button.sr-pbox:hover { border-color: var(--ink-dim); }
 .sr-prow .nm { font: 500 13px var(--font-body); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sr-prow .nm small { font: 400 11px var(--font-data); color: var(--ink-dim); margin-left: 4px; }
 .sr-prow .num { text-align: right; font: 500 12px var(--font-data); color: #fff; }
+.sr-ctl input.sr-fhand { width: 84px; }
+.sr-ctl input.sr-fhand.bad { border-color: #e05548; }
 /* the sort line over a list of Barrel paths */
 .sr-psort { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: -2px 0 8px; font: 400 11px var(--font-data); color: var(--ink-dim); }
 .sr-psort .sr-sort.shown { color: #fff; }

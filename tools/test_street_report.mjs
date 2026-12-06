@@ -185,4 +185,14 @@ assert.equal(cardsHtml('Mateos Hand 2'), 'Mateos Hand 2');
   assert.equal(order({ col: 'lead', dir: -1 }), 'AQK');
   assert.equal(order({ col: 'lead', dir: 1 }), 'KQA');
 }
+// a typed hand, as the grid names it covers
+assert.deepEqual(SR.parseHand('55'), ['55']);
+assert.deepEqual(SR.parseHand(' a5S '), ['A5s']);
+assert.deepEqual(SR.parseHand('5ao'), ['A5o']);
+assert.deepEqual(SR.parseHand('ka'), ['AKs', 'AKo']);
+assert.equal(SR.parseHand('55s'), null);
+assert.equal(SR.parseHand('A'), null);
+assert.equal(SR.parseHand('top pair'), null);
+assert.equal(SR.handText(['AKs', 'AKo']), 'AK');
+assert.equal(SR.handText(['A5s']), 'A5s');
 console.log('street report: ok');

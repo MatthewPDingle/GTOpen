@@ -241,6 +241,22 @@ export const cellName = (i, j) => {
   return i === j ? a + a : i < j ? a + b + 's' : b + a + 'o';
 };
 
+/** The grid name of a combo: "AKs", "55", "A5o". */
+export const handName = (c1, c2) => cellName(...cellOf(c1, c2));
+/** A typed hand as the grid names it covers, or null when it is not a hand:
+ *  "55" → ["55"], "a5s" → ["A5s"], "ka" or "AK" → ["AKs", "AKo"]. */
+export function parseHand(text) {
+  const m = /^\s*([2-9TJQKA])\s*([2-9TJQKA])\s*([so])?\s*$/i.exec(text || '');
+  if (!m) return null;
+  let a = m[1].toUpperCase(), b = m[2].toUpperCase();
+  const sfx = (m[3] || '').toLowerCase();
+  if (a === b) return sfx ? null : [a + a];
+  if (RANKS.indexOf(a) < RANKS.indexOf(b)) [a, b] = [b, a];
+  return sfx ? [a + b + sfx] : [a + b + 's', a + b + 'o'];
+}
+/** How `parseHand`'s names are written back: "55", "A5s", "AK". */
+export const handText = names => names.length === 2 ? names[0].slice(0, 2) : names[0];
+
 /** How many combos of a cell are left once `dead` cards (numbers) are out. */
 function liveCombos(i, j, dead) {
   const hi = 12 - Math.min(i, j), lo = 12 - Math.max(i, j);

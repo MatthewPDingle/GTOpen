@@ -78,7 +78,7 @@ export function initStreetReports(el, ctx) {
   const S = fresh();
   function fresh() {
     return { rep: null, line: [], tab: 'chart', show: 'strategy', by: 'kind', gridView: 'all', gridKey: null, listSort: null, chartCols: 'card', mode: 'strategy', hands: [], handsMode: 'include', handAt: 'before',
-      target: null, follow: null, followKind: null, followBet: null, cmpA: null, cmpB: null, cmpHand: null, sizeGroup: null, sizeCard: null,
+      target: null, follow: null, followBad: '', followKind: null, followBet: null, cmpA: null, cmpB: null, cmpHand: null, sizeGroup: null, sizeCard: null,
       sort: { key: 'card', dir: 1 }, pathSort: { turn: { col: 'nat', dir: 1 }, river: { col: 'nat', dir: 1 } }, busy: '', error: '', seq: 0, sweep: null };
   }
   const loaded = store.metas().then(list => { metas = list.sort((a, b) => b.created - a.created); ctx.onChange?.(); });
@@ -312,13 +312,14 @@ export function initStreetReports(el, ctx) {
    *  kept by kind of hand and kind of river card. */
   async function ensureRivers(group, bet) {
     const key = [lineKey(), group.key, bet].join('|');
-    if (S.rep.rivers[key]?.v === 2) return S.rep.rivers[key];
+    if (S.rep.rivers[key]?.v === 3) return S.rep.rivers[key];
     if (!await stillOpen()) throw new Error(GONE);
     const lvl = level(), actor = lvl.actor;
     const reply = await api.node([...pathOf(group.cards[0]), act(bet)]);
     const call = reply.node_type === 'action' ? reply.actions.findIndex(a => a.kind === 'call') : -1;
-    // v 2: one sum per river card and its kind ("over|Ks"), grouped when drawn
-    const out = { v: 2, none: true };
+    // v 3: one sum per river card and its kind ("over|Ks"), grouped when drawn,
+    // for every kind of hand (`groups`) and for every hand of the grid (`hands`)
+    const out = { v: 3, none: true };
     if (call >= 0) {
       const deck = [];
       for (let r = 12; r >= 0; r--) for (const s of 'shdc') deck.push(RANKS[r] + s);
@@ -326,7 +327,7 @@ export function initStreetReports(el, ctx) {
       for (const card of group.cards) for (const rv of deck) if (rv !== card && !S.rep.board.includes(rv)) jobs.push([card, rv]);
       // who acts first on the river, and the check that brings the bettor up
       let via = null, first = null;
-      const acc = {};
+      const acc = {}, hacc = {};
       let done = 0;
       const readOne = async ([card, rv]) => {
         const p = [...pathOf(card), act(bet), act(call), { type: 'card', card: rv }];
@@ -345,8 +346,8 @@ export function initStreetReports(el, ctx) {
         for (const h of v.players[actor].hands) {
           if (!h.strategy || !(h.reach > 1e-4)) continue;
           const w = h.reach * (h.valid ?? 1);
-          for (const g of ['all', groupOf(h.c1, h.c2, card, 'before')]) {
-            const a = ((acc[g] = acc[g] || {})[rk] = acc[g][rk] || { w: 0, f: new Array(v.actions.length).fill(0) });
+          for (const [into, g] of [[acc, 'all'], [acc, groupOf(h.c1, h.c2, card, 'before')], [hacc, SR.handName(h.c1, h.c2)]]) {
+            const a = ((into[g] = into[g] || {})[rk] = into[g][rk] || { w: 0, f: new Array(v.actions.length).fill(0) });
             a.w += w;
             h.strategy.forEach((s, k) => { a.f[k] += w * s; });
           }
@@ -354,8 +355,8 @@ export function initStreetReports(el, ctx) {
       };
       await readOne(jobs[0]);                 // settles `via` before the rest run side by side
       await inParallel(jobs.slice(1), readOne);
-      for (const g in acc) for (const rk in acc[g]) { const a = acc[g][rk]; a.f = a.f.map(x => +(x / a.w).toFixed(4)); a.w = +a.w.toPrecision(5); }
-      out.groups = acc; out.via = via != null && via >= 0; out.call = reply.actions[call].label;
+      for (const sums of [acc, hacc]) for (const g in sums) for (const rk in sums[g]) { const a = sums[g][rk]; a.f = a.f.map(x => +(x / a.w).toFixed(4)); a.w = +a.w.toPrecision(5); }
+      out.groups = acc; out.hands = hacc; out.via = via != null && via >= 0; out.call = reply.actions[call].label;
     }
     S.rep.rivers[key] = out;
     save();
@@ -851,14 +852,17 @@ export function initStreetReports(el, ctx) {
   function renderPaths(body, lvl) {
     const r = S.rep, colors = colorsOf(lvl), lead = SR.leadOf(lvl.actions), actor = lvl.actor;
     const held = heldGroups('before');
-    if (!S.follow || !held.some(g => g.key === S.follow)) {
+    // one hand of the grid ("hand:55", "hand:AK") in place of a kind of hand
+    const one = S.follow?.startsWith('hand:') ? SR.parseHand(S.follow.slice(5)) : null;
+    const oneText = one ? SR.handText(one) : '';
+    if (!one && (!S.follow || !held.some(g => g.key === S.follow))) {
       // start on the kind of hand whose play turns most on the card
       const short = SR.streetShort({ level: lvl, board: r.board, cards: r.cards, who: '', street: r.street,
         groupOf: (c1, c2) => groupOf(c1, c2, null, 'before'), groupNow: (c1, c2, card) => groupOf(c1, c2, card, 'now'), held });
       S.follow = short.find(l => l.hand)?.hand || held[0]?.key || 'all';
     }
-    const pick = pickHand(S.follow, 'before');
-    const hg = held.find(g => g.key === S.follow);
+    const pick = one ? (c1, c2) => one.includes(SR.handName(c1, c2)) : pickHand(S.follow, 'before');
+    const hg = one ? { words: oneText, label: oneText } : held.find(g => g.key === S.follow);
     const prior = r.prior[actor];
     if (!prior) { body.innerHTML = ''; if (!S.busy && !S.error) loadThen(ensurePrior); return; }
     const kinds = groupsBy(S.by).map(g => ({ g, a: SR.pool(lvl, g.cards, pick) })).filter(k => k.a.w > 0);
@@ -901,19 +905,28 @@ export function initStreetReports(el, ctx) {
     let last = '';
     if (r.street === 'turn' && bets.length && cur) {
       if (S.followBet == null || !bets.includes(S.followBet)) S.followBet = mostUsedBet(lvl, cur.g.cards, pick);
-      const read = r.rivers[[lineKey(), cur.g.key, S.followBet].join('|')], rv = read?.v === 2 ? read : null;
+      const read = r.rivers[[lineKey(), cur.g.key, S.followBet].join('|')], rv = read?.v === 3 ? read : null;
+      // the sums to draw: a kind of hand's, or the followed hand's cells added up
+      let rsums = rv && !rv.none ? (one ? null : rv.groups?.[S.follow]) : null;
+      if (rv && !rv.none && one) {
+        for (const name of one) for (const rk in rv.hands?.[name] || {}) {
+          const a = rv.hands[name][rk], o = (rsums = rsums || {})[rk] = rsums[rk] || { w: 0, f: a.f.map(() => 0) };
+          a.f.forEach((x, k) => { o.f[k] = (o.f[k] * o.w + x * a.w) / (o.w + a.w); });
+          o.w += a.w;
+        }
+      }
       const betSel = select('sr-fbet', bets.map(k => [String(k), lvl.actions[k].label]), String(S.followBet));
       if (!rv) {
         last = `<div class="sr-ph">RIVER</div><div class="sr-pbox"><div class="sr-pt"><span>After ${betSel} and a call</span></div>` +
           `<div class="sr-pn">Reads every river after each of these ${cur.g.cards.length} turn cards (${cur.g.cards.length * 48} spots, well under a minute on most solves).</div>` +
           busyHere('rivers', `<button type="button" class="btn xs" id="sr-rivers" style="margin-top:8px">READ THE RIVERS</button>`) + `</div>`;
-      } else if (rv.none || !rv.groups?.[S.follow]) {
+      } else if (rv.none || !rsums) {
         last = `<div class="sr-ph">RIVER</div><div class="sr-pbox"><div class="sr-pt"><span>After ${betSel} and a call</span></div><div class="sr-pn">${rv.none ? 'No river decision follows this bet (it is all-in, or never called).' : 'These hands do not get to the river this way.'}</div></div>`;
       } else {
         SR.nameAllIn(rv.actions, rv.pot);
         const rcol = SR.actionColors(rv.actions), rlead = SR.leadOf(rv.actions);
         const rs = S.pathSort.river;
-        const rgs = SR.sortRows(riverGroups(rv.groups[S.follow], S.by), rs, a => a.f, a => SR.leadShare(a.f, rlead)), slim = rgs.length > 6;
+        const rgs = SR.sortRows(riverGroups(rsums, S.by), rs, a => a.f, a => SR.leadShare(a.f, rlead)), slim = rgs.length > 6;
         const rshow = shown(rs, rv.actions, rlead, rlead.verb === 'bets' ? 'fires again' : rlead.verb, rv.pot, slim), rwords = rshow.words;
         const boxes = rgs.map(a => slim
           ? `<div class="sr-pbox sr-prow bare"><span class="nm">${esc(a.label)}</span>${barHtml(a.f, rcol, { h: 10 })}<b class="num">${pc(rshow.val(a.f))}</b></div>`
@@ -923,14 +936,26 @@ export function initStreetReports(el, ctx) {
           `<div class="sr-key" style="margin-top:4px">` + rv.actions.map((x, k) => k).reverse().map(k => `<span><i style="background:${rcol[k]}"></i>${esc(rv.actions[k].label)}</span>`).join('') + `</div>`;
       }
     }
-    body.innerHTML = `<div class="sr-ctl"><span>Follow</span>` + select('sr-follow', [['all', 'Every hand'], ...held.map(g => [g.key, g.label])], S.follow) +
+    body.innerHTML = `<div class="sr-ctl"><span>Follow</span>` + select('sr-follow', [['all', 'Every hand'], ...held.map(g => [g.key, g.label]), ...(one ? [[S.follow, `${oneText} (one hand)`]] : [])], S.follow) +
+      `<span>or one hand</span><input type="text" id="sr-fhand" class="sr-fhand${S.followBad ? ' bad' : ''}" size="7" maxlength="6" placeholder="55, A5s" value="${esc(S.followBad || oneText)}" ` +
+      `aria-label="Follow one hand" data-tip="Type a hand to follow it alone: 55, A5s, KQo, or AK for both the suited and the offsuit hand. Press Enter.${S.followBad ? ' This is not a hand.' : ''}">` +
       `<span>on cards by</span>` + seg('sr-by', BY_OPTIONS, S.by) +
       `<button type="button" class="info-dot" data-tip-click data-tip="A hand keeps the name it had on the ${beforeName()} all the way, so 55 that makes a set on a 5 still counts with the low pairs.">?</button>` +
-      `<span class="dim">How often ${esc(pos(actor))} keeps betting with ${esc(hg ? hg.words : 'the whole range')}${hg ? ` (as held on the ${beforeName()})` : ''}, street by street.</span></div>` +
+      `<span class="dim">How often ${esc(pos(actor))} keeps betting with ${esc(hg ? hg.words : 'the whole range')}${hg && !one ? ` (as held on the ${beforeName()})` : ''}, street by street.</span></div>` +
       `<div class="sr-path${last ? '' : ' two'}${tight ? ' sr-tightpath' : ''}"><div class="sr-pcol">${first || `<div class="sr-ph">EARLIER</div><div class="sr-pbox"><div class="sr-pn">${esc(pos(actor))} has not acted before this card.</div></div>`}</div><div class="sr-arrow">→</div>` +
-      `<div class="sr-pcol"><div class="sr-ph">${r.street.toUpperCase()}${words ? ' · AFTER ' + esc(words.toUpperCase()) : ''}</div>${sortBar('turn', ts, lvl.actions, colors, midLead, lvl.pot)}${mid}</div>` +
+      `<div class="sr-pcol"><div class="sr-ph">${r.street.toUpperCase()}${words ? ' · AFTER ' + esc(words.toUpperCase()) : ''}</div>${sortBar('turn', ts, lvl.actions, colors, midLead, lvl.pot)}${mid ||
+        `<div class="sr-pbox"><div class="sr-pn">${esc(pos(actor))} does not hold ${esc(hg ? hg.words : 'these hands')} at this point of the hand.</div></div>`}</div>` +
       (last ? `<div class="sr-arrow">→</div><div class="sr-pcol">${last}</div>` : '') + `</div>` + keyHtml(lvl);
-    bind('sr-follow', v => { S.follow = v; S.followBet = null; render(); });
+    bind('sr-follow', v => { S.follow = v; S.followBad = ''; S.followBet = null; render(); });
+    body.querySelector('#sr-fhand').addEventListener('change', e => {
+      const text = e.target.value.trim(), names = SR.parseHand(text);
+      S.followBad = text && !names ? text : '';
+      if (names) S.follow = 'hand:' + SR.handText(names);
+      else if (!text && one) S.follow = null;
+      S.followBet = null;
+      render();
+      if (S.followBad) el.querySelector('#sr-fhand')?.focus();
+    });
     bind('sr-by', k => { S.by = k; S.followKind = null; S.followBet = null; render(); });
     bind('sr-fbet', v => { S.followBet = +v; render(); });
     body.querySelectorAll('[data-kind]').forEach(b => b.addEventListener('click', () => { S.followKind = b.dataset.kind; S.followBet = null; render(); }));
