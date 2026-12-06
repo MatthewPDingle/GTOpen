@@ -62,10 +62,22 @@ export function cardKind(board, card) {
 export const sortCards = cards => cards.slice().sort((a, b) =>
   rank(asCard(b)) - rank(asCard(a)) || suit(asCard(b)) - suit(asCard(a)));
 
-/** The cards in groups: by kind of card (`by` = 'kind') or by rank ('rank').
- *  [{key, label, words, sub (its ranks, "K Q J T"), cards}], empty groups left out. */
+const SUIT_WORDS = { s: ['Spades', 'a spade'], h: ['Hearts', 'a heart'], d: ['Diamonds', 'a diamond'], c: ['Clubs', 'a club'] };
+
+/** The cards in groups: by kind of card (`by` = 'kind'), by rank ('rank') or
+ *  by suit ('suit'). [{key, label, words, sub (its ranks, "K Q J T"), cards}],
+ *  empty groups left out. */
 export function cardGroups(board, cards, by = 'kind') {
   const ranksOf = cs => [...new Set(sortCards(cs).map(c => c[0]))].join(' ');
+  if (by === 'suit') {
+    const on = asCards(board);
+    return ['s', 'h', 'd', 'c'].map(s => {
+      const n = on.filter(x => suit(x) === suit(asCard('A' + s))).length;
+      return { key: 's' + s, label: SUIT_WORDS[s][0], words: SUIT_WORDS[s][1],
+        sub: n >= 2 ? 'flush card' : n === 1 ? 'one on the board' : 'none on the board',
+        cards: sortCards(cards.filter(c => c[1] === s)) };
+    }).filter(g => g.cards.length);
+  }
   if (by === 'rank') {
     const out = [];
     for (let r = 12; r >= 0; r--) {

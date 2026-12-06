@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.22.1 - 2026-12-06
+
+- **Turn and river reports, Chart: columns no longer overlap.** In a window that was not very wide, the EV, EQUITY and EQR views ran the columns of one group into the next. Every card now gets a column of the same width that shrinks to fit the page, and the numbers over the columns stand on end when there is no room to lay them flat.
+- **Chart and Grids: group the cards by KIND OF CARD, RANK or SUIT.** A new switch on the Chart (and one more choice on the Grids) shows the cards rank by rank, ace to deuce, or suit by suit, without the grouping by what the card does to the board.
+
 ## 1.22.0 - 2026-12-05
 
 - **Turn reports and river reports.** Where Browse asks you to pick the next card, a new **TURN REPORT** (or **RIVER REPORT**) button opens Postflop Reports with that decision on every card that can come: which hands bet which cards, with what size, who keeps barreling and who gives up, and why. It is read from the solve you have open in a few seconds; nothing is solved again. The report sits in the library beside your flop reports.

@@ -21,6 +21,7 @@ const TABS = [['chart', 'Chart'], ['grids', 'Grids'], ['paths', 'Barrel paths'],
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pc = x => Math.round(100 * x) + '%';
 const bb = x => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(2);
+const BY_OPTIONS = [['kind', 'KIND OF CARD', 'What the card does to the board: high card, blank, straight card, flush card, pairs the board.'], ['rank', 'RANK'], ['suit', 'SUIT']];
 const cardHtml = c => `${c[0]}<span class="suit-${c[1]}">${SUIT_GLYPH[c[1]]}</span>`;
 const boardHtml = cards => cards.map(cardHtml).join(' ');
 const act = index => ({ type: 'action', index });
@@ -469,28 +470,43 @@ export function initStreetReports(el, ctx) {
       return S.show === 'ev' ? p.ev : S.show === 'eq' ? p.eq : SR.eqr(p.ev, p.eq, lvl.pot) ?? 0;
     };
     const max = S.show === 'strategy' ? 1 : Math.max(1e-9, ...r.cards.map(value));
-    const fmt = x => S.show === 'ev' ? x.toFixed(2) : pc(x);
-    const groups = groupsBy('kind').map(g => {
+    // an EV keeps to four characters so the numbers over the columns never touch
+    const bb = x => x.toFixed(Math.abs(x) >= 100 ? 0 : Math.abs(x) >= 10 ? 1 : 2);
+    const fmt = x => S.show === 'ev' ? bb(x) : pc(x);
+    const groups = groupsBy(S.by), tight = groups.length > 6;
+    // One grid track per card, all the same width, and a narrow empty track
+    // between groups: the columns can shrink to fit the page but never overlap.
+    const tracks = [];
+    let heads = '', cols = '', at = 1;
+    groups.forEach((g, gi) => {
+      if (gi) { tracks.push(tight ? '4px' : '12px'); at++; }
+      tracks.push(`repeat(${g.cards.length}, minmax(14px, 34px))`);
       const all = SR.pool(lvl, g.cards), pp = SR.poolPlayers(lvl, g.cards)[a];
-      const head = S.show === 'strategy' ? `${lead.verb} ${pc(SR.leadShare(all.f, lead))}`
-        : S.show === 'ev' ? `EV ${pp.ev.toFixed(2)}` : S.show === 'eq' ? `equity ${pc(pp.eq)}` : `EQR ${pc(SR.eqr(pp.ev, pp.eq, lvl.pot) ?? 0)}`;
-      const cols = g.cards.map(card => {
+      const number = S.show === 'strategy' ? pc(SR.leadShare(all.f, lead)) : S.show === 'ev' ? bb(pp.ev)
+        : S.show === 'eq' ? pc(pp.eq) : pc(SR.eqr(pp.ev, pp.eq, lvl.pot) ?? 0);
+      const what = S.show === 'strategy' ? lead.verb : S.show === 'ev' ? 'EV' : S.show === 'eq' ? 'equity' : 'EQR';
+      const label = S.by === 'rank' ? g.label : g.label.toUpperCase();
+      const tip = `${g.label}${S.by === 'kind' ? ` (${g.sub})` : ''} · ${g.cards.length} card${g.cards.length === 1 ? '' : 's'} · ${pos(a)} ${what} ${number}`;
+      heads += `<div class="sr-gl" style="grid-column:${at} / span ${g.cards.length}" data-tip="${esc(tip)}"><span>${esc(label)}</span>` +
+        `<small>${tight ? '' : esc(what) + ' '}${number}</small></div>`;
+      for (const card of g.cards) {
         const f = SR.pool(lvl, [card]).f, p = lvl.cards[card].p;
-        const tip = `${card[0]}${SUIT_GLYPH[card[1]]} · ` + lvl.actions.map((x, k) => `${x.label} ${pc(f[k])}`).join(' · ') +
+        const ctip = `${card[0]}${SUIT_GLYPH[card[1]]} · ` + lvl.actions.map((x, k) => `${x.label} ${pc(f[k])}`).join(' · ') +
           ` · ${pos(a)} EV ${p[a].ev.toFixed(2)}, equity ${pc(p[a].eq)}. Click to open this card in Browse.`;
         const stack = S.show === 'strategy'
           ? f.map((x, k) => `<i style="height:${(100 * x).toFixed(1)}%;background:${colors[k]}"></i>`).join('')
           : `<i style="height:${(100 * (1 - value(card) / max)).toFixed(1)}%;background:none"></i><i style="height:${(100 * value(card) / max).toFixed(1)}%;background:var(--accent)"></i>`;
-        return `<button type="button" class="sr-col" data-card="${card}" data-tip="${esc(tip)}">` +
+        cols += `<button type="button" class="sr-col" style="grid-column:${at++}" data-card="${card}" data-tip="${esc(ctip)}">` +
           (S.show === 'strategy' ? '' : `<span class="sr-val">${fmt(value(card))}</span>`) +
           `<span class="sr-stack">${stack}</span><span class="sr-lab">${cardHtml(card)}</span></button>`;
-      }).join('');
-      return `<div class="sr-cg"><div class="sr-gl">${esc(g.label.toUpperCase())}<small>${esc(head)}</small></div><div class="sr-cols">${cols}</div></div>`;
-    }).join('');
-    body.innerHTML = `<div class="sr-ctl"><span>Show</span>` +
+      }
+    });
+    body.innerHTML = `<div class="sr-ctl"><span>Group by</span>` + seg('sr-by', BY_OPTIONS, S.by) + `<span>Show</span>` +
       seg('sr-show', [['strategy', 'STRATEGY'], ['ev', 'EV'], ['eq', 'EQUITY'], ['eqr', 'EQR', 'Equity realization: EV over (pot × equity).']], S.show) +
-      `<span class="dim">One column per ${r.street} card, in groups by what the card does to the board. The numbers are ${esc(pos(a))}'s.</span></div>` +
-      `<div class="sr-chart${S.show === 'strategy' ? '' : ' sr-values'}">${groups}</div>` + (S.show === 'strategy' ? keyHtml(lvl, SR.pool(lvl, r.cards).f) : '');
+      `<span class="dim">One column per ${r.street} card. The numbers are ${esc(pos(a))}'s.</span></div>` +
+      `<div class="sr-chart${S.show === 'strategy' ? '' : ' sr-values'}${tight ? ' sr-tight' : ''}" style="grid-template-columns:${tracks.join(' ')}">${heads}${cols}</div>` +
+      (S.show === 'strategy' ? keyHtml(lvl, SR.pool(lvl, r.cards).f) : '');
+    bind('sr-by', k => { S.by = k; render(); });
     bind('sr-show', k => { S.show = k; render(); });
     body.querySelectorAll('.sr-col').forEach(b => b.addEventListener('click', () => ctx.openInBrowse?.(pathOf(b.dataset.card))));
   }
@@ -584,7 +600,7 @@ export function initStreetReports(el, ctx) {
         `<span><i style="background:${WHY_REST}"></i>does not make this bet</span>` +
         (left ? `<span>${left} card${left === 1 ? '' : 's'} left out <button type="button" class="info-dot" data-tip-click data-tip="On those cards ${esc(pos(lvl.actor))} makes this bet (or the check) less than 5% of the time, so the solve has too little there to say why.">?</button></span>` : '') + `</div>`
       : `<div class="sr-key"><span>${esc(pos(lvl.actor))}'s EV of each hand in bb, pooled over the cards of the grid; greener is more of the pot</span></div>`;
-    body.innerHTML = `<div class="sr-ctl"><span>One grid per</span>` + seg('sr-by', [['kind', 'KIND OF CARD'], ['rank', 'RANK']], S.by) + `<span>Show</span>` +
+    body.innerHTML = `<div class="sr-ctl"><span>One grid per</span>` + seg('sr-by', BY_OPTIONS, S.by) + `<span>Show</span>` +
       seg('sr-mode', [['strategy', 'STRATEGY'], ['change', 'CHANGE FROM AVERAGE', `How much more or less each hand ${lead.verb} on these cards than over all ${r.street} cards.`],
         ...(bets.length ? [['why', 'KIND OF BET', 'What each hand\'s bet is for: the WHY split of Browse, on every card.']] : []), ['ev', 'EV']], S.mode) +
       (S.mode === 'why' ? select('sr-target', targetOptions(lvl), String(S.target)) : '') + `</div>` + handChips() +
