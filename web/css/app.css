@@ -2025,6 +2025,18 @@ button.sr-pbox:hover { border-color: var(--ink-dim); }
 /* many boxes in a column (by rank): slimmer ones */
 .sr-tightpath .sr-pbox { padding: 6px 12px; margin-bottom: 5px; }
 .sr-tightpath .sr-pt { margin-bottom: 4px; }
+/* many rows (one per rank): each is one slim line, name, bar, number */
+.sr-pbox.sr-prow { display: grid; grid-template-columns: minmax(84px, 132px) minmax(0, 1fr) 40px; align-items: center; gap: 12px; padding: 4px 12px; margin-bottom: 3px; }
+.sr-pbox.sr-prow.bare { grid-template-columns: 22px minmax(0, 1fr) 40px; }
+.sr-prow .nm { font: 500 13px var(--font-body); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sr-prow .nm small { font: 400 11px var(--font-data); color: var(--ink-dim); margin-left: 4px; }
+.sr-prow .num { text-align: right; font: 500 12px var(--font-data); color: #fff; }
+/* the sort line over a list of Barrel paths */
+.sr-psort { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: -2px 0 8px; font: 400 11px var(--font-data); color: var(--ink-dim); }
+.sr-psort .sr-sort.shown { color: #fff; }
+.sr-psort .sr-sort.on { color: var(--accent); }
+.sr-psort .sr-sort:last-child { margin-left: auto; padding-right: 13px; }
+.sr-psort .sr-sort i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
 .sr-pt { font: 500 13px var(--font-body); color: #fff; display: flex; justify-content: space-between; gap: 10px; margin-bottom: 8px; align-items: baseline; }
 .sr-pt small { font: 400 11px var(--font-data); color: var(--ink-dim); }
 .sr-pt small b { color: #fff; }
