@@ -13,7 +13,7 @@
 // texture filter, mirroring solver::size_sweep::summarize.
 
 import { api } from './api.js';
-import { SUIT_GLYPH } from './cards.js';
+import { SUIT_GLYPH, cardsHtml } from './cards.js';
 import { RANKS, cardsOf, texOf, TEX } from './textures.js';
 import { positionLabel } from './positions.js';
 
@@ -218,7 +218,7 @@ export function initBestSizeView(el, ctx) {
     const head =
       // the sweep viewer is its own mutually exclusive Reports view, so its
       // title is that view's h1 (CSS: #rep-sweep-viewer h1)
-      `<div class="pfl-nodehead"><h1 class="bs-title" title="${esc(r.name)}">${esc(r.name)}</h1></div>` +
+      `<div class="pfl-nodehead"><h1 class="bs-title" title="${esc(r.name)}">${cardsHtml(r.name)}</h1></div>` +
       `<div class="bs-context">Best size of <b>${esc(sweepDecision(r))}</b> · sizes ${grid.map(fmtSize).join(' / ')} pot · ` +
       `${r.flops.length} flops${r.complete ? '' : ' · PARTIAL RUN'}${r.villain ? ` · vs ${esc(r.villain.name)}` : ''}</div>` +
       `<details class="rep-settings"><summary>Sweep settings</summary><div class="mono dim bs-settings">` +
@@ -488,7 +488,7 @@ export function initBrowseBestSize(el, ctx) {
           `<span><span class="bs-swatch" style="background:var(--panel);border:2px solid var(--accent);box-sizing:border-box"></span>best</span>` +
           `<span class="dim">EV of ${esc(posName(S.rep, S.rep.sweep.player))} in % pot</span></div>` +
           `<div class="bs-browse-report"><span class="dim">saved</span> ` +
-          `<button type="button" class="btn ghost xs" id="bsb-report" data-tip="Open this sweep in REPORTS">${esc(S.rep.name)}</button></div>` +
+          `<button type="button" class="btn ghost xs" id="bsb-report" data-tip="Open this sweep in REPORTS">${cardsHtml(S.rep.name)}</button></div>` +
           `<button type="button" class="btn ghost xs" id="bsb-use">SOLVE WITH ${fmtSize(v.best)}</button></div>`;
       }
     }

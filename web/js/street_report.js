@@ -64,6 +64,8 @@ export const sortCards = cards => cards.slice().sort((a, b) =>
 
 const SUIT_WORDS = { s: ['Spades', 'a spade'], h: ['Hearts', 'a heart'], d: ['Diamonds', 'a diamond'], c: ['Clubs', 'a club'] };
 
+export const suitTitle = s => SUIT_WORDS[s][0];
+
 /** The cards in groups: by kind of card (`by` = 'kind'), by rank ('rank') or
  *  by suit ('suit'). [{key, label, words, sub (its ranks, "K Q J T"), cards}],
  *  empty groups left out. */

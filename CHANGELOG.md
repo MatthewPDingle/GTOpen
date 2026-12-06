@@ -2,6 +2,18 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.23.0 - 2026-12-06
+
+Edits to the turn and river reports from testing.
+
+- **Grids: every grid is the same size, four to a row.** The size no longer changes with the text above a grid, with what the grids show (KIND OF BET used to rearrange them) or with how many there are. A narrower window gets fewer grids on a row instead of smaller ones.
+- **Grids: ONE AT A TIME.** A new switch beside ALL GRIDS shows a list with one row per rank, suit or kind of card, each with its bar and number, and one bigger grid beside it. Point at a row to see its grid; click to keep it.
+- **Barrel paths by rank or suit.** The turn column and the river column can be grouped by KIND OF CARD, RANK or SUIT. Rivers read before this version are read again once.
+- **Cards in their suit colours** in the card menu of Best size and in report names such as "Best size As7h2dQs BTN", in the library and on top of the report.
+- **The library panel can be hidden.** A small arrow on the panel puts it away so the report gets the full width; a LIBRARY tab at the left edge brings it back. The choice is remembered.
+- **The RUNOUTS REPORT is gone from Browse's card picker.** The TURN REPORT and RIVER REPORT replace it.
+- Compare can also set one suit against another.
+
 ## 1.22.1 - 2026-12-06
 
 - **Turn and river reports, Chart: columns no longer overlap.** In a window that was not very wide, the EV, EQUITY and EQR views ran the columns of one group into the next. Every card now gets a column of the same width that shrinks to fit the page, and the numbers over the columns stand on end when there is no room to lay them flat.

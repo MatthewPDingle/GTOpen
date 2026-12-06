@@ -113,4 +113,4 @@ Saved solves use GTOpen's own format.
 - **Preflop** uses an approximate continuation model (see [How hands are valued](#how-hands-are-valued)). It does not solve the full multiway game through the river, and overlapping tight ranges in pots of three or more can still expose card-removal errors. [Model details](technical_reference.md#preflop-continuation-model).
 - **Rare preflop lines are not solved**; see [Lines the solution never plays](#lines-the-solution-never-plays).
 - **Player models** combine observations and inference. Sparse or unsupported situations need estimates; a dataset label is not proof that every displayed hand frequency was observed.
-- **3-way postflop** is in beta. Set **Players** to 3 on the Setup/Solve Postflop page. Node locking, find best size, the runouts report and Reports are for two players only for now.
+- **3-way postflop** is in beta. Set **Players** to 3 on the Setup/Solve Postflop page. Node locking, find best size, the turn and river reports and Reports are for two players only for now.

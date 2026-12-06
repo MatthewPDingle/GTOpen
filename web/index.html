@@ -59,9 +59,9 @@
     <div class="setup-heading">
       <div><h1>Setup/Solve Postflop</h1></div>
       <span class="setup-format">
-        <span class="seg-cap" data-tip="How many players are in the hand. Two is the heads-up solver. Three is in beta: node locking, find best size, runouts and Reports are for two players only for now.">PLAYERS</span>
+        <span class="seg-cap" data-tip="How many players are in the hand. Two is the heads-up solver. Three is in beta: node locking, find best size, the turn and river reports and Reports are for two players only for now.">PLAYERS</span>
         <span class="seg" id="seg-players" role="group" aria-label="Number of players">
-          <button type="button" data-v="2" class="active" aria-pressed="true" data-tip="Two players (heads-up).">2</button><button type="button" data-v="3" aria-pressed="false" data-tip="Three players. In beta: node locking, find best size, runouts and Reports are for two players only for now.">3 <small>BETA</small></button>
+          <button type="button" data-v="2" class="active" aria-pressed="true" data-tip="Two players (heads-up).">2</button><button type="button" data-v="3" aria-pressed="false" data-tip="Three players. In beta: node locking, find best size, the turn and river reports and Reports are for two players only for now.">3 <small>BETA</small></button>
         </span>
         <span>FLOP / TURN / RIVER</span>
       </span>
@@ -241,7 +241,6 @@
           <h2 id="actions-title">Actions</h2>
           <div id="action-list"></div>
           <div id="card-picker" class="deck-picker hidden"></div>
-          <div id="runouts-report"></div>
           <div id="bestsize-browse" class="bs-browse hidden"></div>
         </section>
         <section class="panel" id="panel-hands">
@@ -262,7 +261,9 @@
   <!-- ============================= REPORTS ============================== -->
   <main id="view-reports" class="view">
     <div class="reports-layout">
+      <button type="button" id="rep-side-show" class="rep-rail" aria-label="Show the report library" data-tip="Show the library and New report.">▸<span>LIBRARY</span></button>
       <section class="panel rep-sidebar">
+        <button type="button" id="rep-side-hide" class="rep-side-hide" aria-label="Hide the report library" data-tip="Hide this panel to give the report the full width. A LIBRARY tab at the left edge brings it back.">◂</button>
         <details class="rep-create"><summary>New report</summary>
         <h2>New report</h2>
         <div id="rep-spot" class="rep-spot" data-tip="A report solves the spot you set up in SETUP (ranges, sizes, pot, rake) on many flops and adds up strategy, EV, equity and EQR for each. It runs in the background."></div>
