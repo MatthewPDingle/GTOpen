@@ -2048,6 +2048,8 @@ button.sr-pbox:hover { border-color: var(--ink-dim); }
 .sr-hp-cell.held { background: #3a3a3a; color: #fff; cursor: pointer; }
 .sr-hp-cell.held:hover { border-color: var(--ink-dim); }
 .sr-hp-cell.on { background: #1f5c3a; border-color: var(--accent); }
+.sr-cardpop .sr-hp-cell { height: 30px; font-size: 12.5px; }
+span.sr-hp-cell { display: block; }
 .sr-hp-combos { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 10px; min-height: 26px; font: 400 11.5px var(--font-body); }
 .sr-hp-combo { padding: 3px 8px; border: 1px solid var(--line2); border-radius: 4px; background: var(--bg2); color: var(--ink); font: 400 12px var(--font-data); cursor: pointer; }
 .sr-hp-combo:hover { border-color: var(--ink-dim); }

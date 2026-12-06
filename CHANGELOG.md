@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.28.3 - 2026-12-06
+
+- **Best size: the card to try sizes on is picked from a box of cards in the four suit colours.** The old menu was drawn by the phone itself, which ignores the app's colours (diamonds came out red, clubs black). The button now opens the app's own box: one row per suit, ace to two, each card in its suit colour. Sizes already typed beside it are kept when a card is picked.
+
 ## 1.28.2 - 2026-12-06
 
 - **Turn and river reports: a read no longer fails on one bad reply.** Reading the rivers is about a thousand replies, and on a phone over the tunnel one of them can be dropped or cut short, which stopped the whole read with "200 — invalid JSON response". A reply that fails like that is now asked for again, up to four times. If the connection really is gone, the message says so in plain words beside the button, and pressing READ THE RIVERS again reads only the rivers that are still missing.
