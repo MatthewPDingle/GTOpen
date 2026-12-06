@@ -79,14 +79,18 @@ export function initStreetReports(el, ctx) {
   function fresh() {
     return { rep: null, line: [], tab: 'chart', show: 'strategy', by: 'kind', gridView: 'all', gridKey: null, listSort: null, chartCols: 'card', mode: 'strategy', hands: [], handsMode: 'include', handAt: 'before',
       target: null, follow: null, followKind: null, followBet: null, cmpA: null, cmpB: null, cmpHand: null, sizeGroup: null, sizeCard: null,
-      sort: { key: 'card', dir: 1 }, busy: '', error: '', seq: 0, sweep: null };
+      sort: { key: 'card', dir: 1 }, pathSort: { turn: { col: 'nat', dir: 1 }, river: { col: 'nat', dir: 1 } }, busy: '', error: '', seq: 0, sweep: null };
   }
   const loaded = store.metas().then(list => { metas = list.sort((a, b) => b.created - a.created); ctx.onChange?.(); });
 
   const rep = () => S.rep;
   const pos = p => positionLabel(S.rep?.positions, p);
   const lineKey = (line = S.line) => line.join(',');
-  const level = (line = S.line) => S.rep?.levels[lineKey(line)] || null;
+  const level = (line = S.line) => {
+    const l = S.rep?.levels[lineKey(line)] || null;
+    if (l) SR.nameAllIn(l.actions, l.pot);   // "All-in 94.86 (879%)"
+    return l;
+  };
   const pathOf = (card, line = S.line) => [...S.rep.path, { type: 'card', card }, ...line.map(act)];
   const streetAt = () => S.rep.street === 'turn' ? 1 : 2;
   const beforeName = () => S.rep.street === 'turn' ? 'flop' : 'turn';
@@ -297,7 +301,7 @@ export function initStreetReports(el, ctx) {
         if (!h.strategy || !(h.reach > 1e-4)) continue;
         hands.push([h.c1, h.c2, +(h.reach * (h.valid ?? 1)).toPrecision(5), +(h.strategy[k] || 0).toFixed(4)]);
       }
-      out.push({ street, board: v.board, label: v.actions[k].label, kind: v.actions[k].kind, hands });
+      out.push({ street, board: v.board, label: SR.nameAllIn(v.actions, v.pot)[k].label, kind: v.actions[k].kind, hands });
     }
     S.rep.prior[actor] = out;
     save();
@@ -876,12 +880,23 @@ export function initStreetReports(el, ctx) {
     }).join('');
     const words = lineWords();
     // many rows (ranks): each is one slim line, name, bar and number side by
-    // side, and the words that go with the number move up to the heading
-    const midWords = `${lead.verb}${again && lead.verb === 'bets' ? ' again' : ''}`;
+    // side, and the words that go with the number move up to the heading.
+    // Either list sorts by its own order (rank, kind, suit) or by any action;
+    // the number on a row is then that action's share.
+    const natural = S.by === 'rank' ? 'rank' : S.by === 'suit' ? 'suit' : 'kind of card';
+    // the heading whose number stands on the rows is white: the sorted action, or all bets together
+    const sortBar = (id, st, actions, cols, words, pot) => `<div class="sr-psort" data-sortfor="${id}">` +
+      [['nat', natural], ...actions.map((x, k) => [String(k), SR.sizeLabel(x, pot), cols[k]]).reverse(), ['lead', words]].map(([col, label, c]) =>
+        `<button type="button" class="sr-sort${st.col === col ? ' on' : ''}${(st.col === 'nat' ? 'lead' : st.col) === col ? ' shown' : ''}" data-col="${col}" ` +
+        `data-tip="Sort this list by ${col === 'nat' ? 'its usual order' : col === 'lead' ? 'all bets together' : 'how often this is played'}. Click again to turn the order round.${col === 'nat' ? '' : ' The number on each row is then this share.'}">` +
+        `${c ? `<i style="background:${c}"></i>` : ''}${esc(label)}${st.col === col ? (st.dir < 0 ? ' ▾' : ' ▴') : ''}</button>`).join('') + `</div>`;
+    const shown = (st, actions, ld, words, pot, slim) => { const k = /^\d+$/.test(st.col) ? +st.col : -1; return k >= 0 && actions[k] ? { words: slim ? SR.sizeLabel(actions[k], pot) : actions[k].label, val: f => f[k] || 0 } : { words, val: f => SR.leadShare(f, ld) }; };
+    const midLead = `${lead.verb}${again && lead.verb === 'bets' ? ' again' : ''}`;
+    const ts = S.pathSort.turn, tshow = shown(ts, lvl.actions, lead, midLead, lvl.pot, tight), midWords = tshow.words;
     const follows = r.street === 'turn' && bets.length ? ' data-tip="Click to follow these cards to the river."' : '';
-    const mid = kinds.map(({ g, a }) => `<button type="button" class="sr-pbox${tight ? ' sr-prow' : ''}${g.key === S.followKind ? ' on' : ''}" data-kind="${g.key}"${follows}>` +
-      (tight ? `<span class="nm">${esc(g.label)} <small>${esc(g.sub)}</small></span>${barHtml(a.f, colors, { h: 10 })}<b class="num">${pc(SR.leadShare(a.f, lead))}</b>`
-        : `<div class="sr-pt"><span>${esc(g.label)} <small>${esc(g.sub)}</small></span><small>${midWords} ${pc(SR.leadShare(a.f, lead))}</small></div>${barHtml(a.f, colors)}`) + `</button>`).join('');
+    const mid = SR.sortRows(kinds, ts, k => k.a.f, k => SR.leadShare(k.a.f, lead)).map(({ g, a }) => `<button type="button" class="sr-pbox${tight ? ' sr-prow' : ''}${g.key === S.followKind ? ' on' : ''}" data-kind="${g.key}"${follows}>` +
+      (tight ? `<span class="nm">${esc(g.label)} <small>${esc(g.sub)}</small></span>${barHtml(a.f, colors, { h: 10 })}<b class="num">${pc(tshow.val(a.f))}</b>`
+        : `<div class="sr-pt"><span>${esc(g.label)} <small>${esc(g.sub)}</small></span><small>${esc(midWords)} ${pc(tshow.val(a.f))}</small></div>${barHtml(a.f, colors)}`) + `</button>`).join('');
     // the next street
     let last = '';
     if (r.street === 'turn' && bets.length && cur) {
@@ -895,13 +910,16 @@ export function initStreetReports(el, ctx) {
       } else if (rv.none || !rv.groups?.[S.follow]) {
         last = `<div class="sr-ph">RIVER</div><div class="sr-pbox"><div class="sr-pt"><span>After ${betSel} and a call</span></div><div class="sr-pn">${rv.none ? 'No river decision follows this bet (it is all-in, or never called).' : 'These hands do not get to the river this way.'}</div></div>`;
       } else {
+        SR.nameAllIn(rv.actions, rv.pot);
         const rcol = SR.actionColors(rv.actions), rlead = SR.leadOf(rv.actions);
-        const rgs = riverGroups(rv.groups[S.follow], S.by);
-        const rwords = rlead.verb === 'bets' ? 'fires again' : rlead.verb, slim = rgs.length > 6;
+        const rs = S.pathSort.river;
+        const rgs = SR.sortRows(riverGroups(rv.groups[S.follow], S.by), rs, a => a.f, a => SR.leadShare(a.f, rlead)), slim = rgs.length > 6;
+        const rshow = shown(rs, rv.actions, rlead, rlead.verb === 'bets' ? 'fires again' : rlead.verb, rv.pot, slim), rwords = rshow.words;
         const boxes = rgs.map(a => slim
-          ? `<div class="sr-pbox sr-prow bare"><span class="nm">${esc(a.label)}</span>${barHtml(a.f, rcol, { h: 10 })}<b class="num">${pc(SR.leadShare(a.f, rlead))}</b></div>`
-          : `<div class="sr-pbox"><div class="sr-pt"><span>${esc(a.label)}</span><small>${rwords} ${pc(SR.leadShare(a.f, rlead))}</small></div>${barHtml(a.f, rcol)}</div>`).join('');
-        last = `<div class="sr-ph">RIVER · AFTER ${betSel}, ${esc(rv.call.toUpperCase())}${rv.via ? ` AND A CHECK` : ''}${slim ? `<span class="sr-phr">${esc(rwords)}</span>` : ''}</div>${boxes}` +
+          ? `<div class="sr-pbox sr-prow bare"><span class="nm">${esc(a.label)}</span>${barHtml(a.f, rcol, { h: 10 })}<b class="num">${pc(rshow.val(a.f))}</b></div>`
+          : `<div class="sr-pbox"><div class="sr-pt"><span>${esc(a.label)}</span><small>${esc(rwords)} ${pc(rshow.val(a.f))}</small></div>${barHtml(a.f, rcol)}</div>`).join('');
+        last = `<div class="sr-ph">RIVER · AFTER ${betSel}, ${esc(rv.call.toUpperCase())}${rv.via ? ` AND A CHECK` : ''}</div>` +
+          sortBar('river', rs, rv.actions, rcol, rlead.verb === 'bets' ? 'fires again' : rlead.verb, rv.pot) + boxes +
           `<div class="sr-key" style="margin-top:4px">` + rv.actions.map((x, k) => k).reverse().map(k => `<span><i style="background:${rcol[k]}"></i>${esc(rv.actions[k].label)}</span>`).join('') + `</div>`;
       }
     }
@@ -910,12 +928,18 @@ export function initStreetReports(el, ctx) {
       `<button type="button" class="info-dot" data-tip-click data-tip="A hand keeps the name it had on the ${beforeName()} all the way, so 55 that makes a set on a 5 still counts with the low pairs.">?</button>` +
       `<span class="dim">How often ${esc(pos(actor))} keeps betting with ${esc(hg ? hg.words : 'the whole range')}${hg ? ` (as held on the ${beforeName()})` : ''}, street by street.</span></div>` +
       `<div class="sr-path${last ? '' : ' two'}${tight ? ' sr-tightpath' : ''}"><div class="sr-pcol">${first || `<div class="sr-ph">EARLIER</div><div class="sr-pbox"><div class="sr-pn">${esc(pos(actor))} has not acted before this card.</div></div>`}</div><div class="sr-arrow">→</div>` +
-      `<div class="sr-pcol"><div class="sr-ph">${r.street.toUpperCase()}${words ? ' · AFTER ' + esc(words.toUpperCase()) : ''}${tight ? `<span class="sr-phr">${esc(midWords)}</span>` : ''}</div>${mid}</div>` +
+      `<div class="sr-pcol"><div class="sr-ph">${r.street.toUpperCase()}${words ? ' · AFTER ' + esc(words.toUpperCase()) : ''}</div>${sortBar('turn', ts, lvl.actions, colors, midLead, lvl.pot)}${mid}</div>` +
       (last ? `<div class="sr-arrow">→</div><div class="sr-pcol">${last}</div>` : '') + `</div>` + keyHtml(lvl);
     bind('sr-follow', v => { S.follow = v; S.followBet = null; render(); });
     bind('sr-by', k => { S.by = k; S.followKind = null; S.followBet = null; render(); });
     bind('sr-fbet', v => { S.followBet = +v; render(); });
     body.querySelectorAll('[data-kind]').forEach(b => b.addEventListener('click', () => { S.followKind = b.dataset.kind; S.followBet = null; render(); }));
+    body.querySelectorAll('.sr-psort .sr-sort').forEach(b => b.addEventListener('click', () => {
+      const id = b.parentElement.dataset.sortfor, col = b.dataset.col, was = S.pathSort[id];
+      // first click: the usual order as it is, a number biggest first
+      S.pathSort[id] = was.col === col ? { col, dir: -was.dir } : { col, dir: col === 'nat' ? 1 : -1 };
+      render();
+    }));
     body.querySelector('#sr-rivers')?.addEventListener('click', () => loadThen(() => ensureRivers(cur.g, S.followBet), 'rivers'));
   }
 

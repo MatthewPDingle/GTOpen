@@ -167,4 +167,22 @@ assert.equal(cardsHtml('Best size As7h2dQs BTN'),
 assert.equal(cardsHtml('on the Q♠'), 'on the Q<span class="suit-s">♠</span>');
 assert.equal(cardsHtml('As held on the flop <b>'), 'As held on the flop &lt;b&gt;');
 assert.equal(cardsHtml('Mateos Hand 2'), 'Mateos Hand 2');
+// an all-in bet gets its size as a share of the pot, once; a raise all-in is left alone
+{
+  const acts = [{ label: 'Check', kind: 'check', amount: 0 }, { label: 'Bet 5.39 (50%)', kind: 'bet', amount: 5.395 },
+    { label: 'All-in 94.86', kind: 'bet', amount: 94.855 }, { label: 'All-in 94.86', kind: 'raise', amount: 94.855 }];
+  SR.nameAllIn(acts, 10.79); SR.nameAllIn(acts, 10.79);
+  assert.deepEqual(acts.map(a => a.label), ['Check', 'Bet 5.39 (50%)', 'All-in 94.86 (879%)', 'All-in 94.86']);
+  assert.equal(SR.sizeLabel(acts[2], 10.79), 'All-in');
+}
+// rows sorted by their own order, by one action or by the lead share
+{
+  const rows = [{ k: 'A', f: [0.2, 0.8] }, { k: 'K', f: [0.6, 0.4] }, { k: 'Q', f: [0.4, 0.6] }];
+  const order = sort => SR.sortRows(rows, sort, r => r.f, r => r.f[1]).map(r => r.k).join('');
+  assert.equal(order({ col: 'nat', dir: 1 }), 'AKQ');
+  assert.equal(order({ col: 'nat', dir: -1 }), 'QKA');
+  assert.equal(order({ col: '0', dir: -1 }), 'KQA');
+  assert.equal(order({ col: 'lead', dir: -1 }), 'AQK');
+  assert.equal(order({ col: 'lead', dir: 1 }), 'KQA');
+}
 console.log('street report: ok');

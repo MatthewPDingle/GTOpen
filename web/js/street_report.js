@@ -301,6 +301,25 @@ export function actionColors(actions) {
   });
 }
 
+/** An all-in bet is named by its chips alone ("All-in 94.86"): add its size as
+ *  a share of the pot, as the other bets have it ("All-in 94.86 (879%)").
+ *  Changes the labels in place, once. */
+export function nameAllIn(actions, pot) {
+  if (!(pot > 0)) return actions;
+  for (const a of actions || []) {
+    if (a.kind === 'bet' && a.amount > 0 && /all-?in/i.test(a.label) && !a.label.includes('%')) a.label += ` (${Math.round(100 * a.amount / pot)}%)`;
+  }
+  return actions;
+}
+
+/** Rows in the order of a sort {col, dir}: 'nat' keeps the given order, 'lead'
+ *  sorts by `leadOf(row)`, a number sorts by that action's share (`fOf(row)`). */
+export function sortRows(rows, sort, fOf, leadOf) {
+  if (!sort || sort.col === 'nat') return sort?.dir < 0 ? rows.slice().reverse() : rows;
+  const val = sort.col === 'lead' ? leadOf : r => fOf(r)[+sort.col] || 0;
+  return rows.map((r, i) => [r, i]).sort((x, y) => sort.dir * (val(x[0]) - val(y[0])) || x[1] - y[1]).map(x => x[0]);
+}
+
 /** "125%" out of "Bet 13.49 (125%)"; "All-in" for a shove; else the label. */
 export function sizeLabel(action, pot) {
   if (!action) return '';
