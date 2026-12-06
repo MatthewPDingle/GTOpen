@@ -972,26 +972,31 @@ export function initStreetReports(el, ctx) {
   function renderSizes(body, lvl) {
     const r = S.rep, colors = colorsOf(lvl), bets = betActions(lvl), who = pos(lvl.actor);
     if (!bets.length) { body.innerHTML = `<p class="rep-empty dim">${esc(who)} has no bet at this decision.</p>`; return; }
-    const row = (label, cards, pick = null) => {
+    // a row: the name, how often the player bets at all, and those bets split
+    // by size; the sizes in numbers are in the tooltip
+    const row = (label, cards, pick = null, on = '') => {
       const a = SR.pool(lvl, cards, pick);
       if (!(a.w > 0)) return '';
       const sp = SR.sizeSplit(a.f, lvl.actions, lvl.pot);
-      return `<tr><td class="nm">${label}</td><td class="num">${pc(sp.bet)}</td><td class="bar"><div class="sr-bar" style="height:16px;opacity:${sp.bet < 0.1 ? 0.35 : 1}">` +
-        sp.sizes.map(s => `<i style="width:${(100 * s.share).toFixed(1)}%;background:${colors[s.a]}"></i>`).join('') + `</div></td>` +
-        `<td class="word">${esc(sp.word)}</td><td class="dim">${sp.bet < 0.1 ? '' : `average ${Math.round(sp.mean)}% pot`}</td></tr>`;
+      const tip = richTip({ title: label, sub: `${on ? on + ' · ' : ''}${who} bets ${pc(sp.bet)} of the time` + (sp.bet >= 0.005 ? '. Of those bets:' : ''),
+        rows: sp.bet >= 0.005 ? sp.sizes.slice().reverse().map(x => [lvl.actions[x.a].label, pc(x.share), colors[x.a]]) : [],
+        note: sp.bet < 0.1 ? 'So few bets that the split says little.' : '' });
+      return `<tr ${tipAttrs(tip)}><td class="nm">${esc(label)}</td><td class="num">${pc(sp.bet)}</td><td class="bar"><div class="sr-bar" style="height:16px;opacity:${sp.bet < 0.1 ? 0.35 : 1}">` +
+        sp.sizes.map(s => `<i style="width:${(100 * s.share).toFixed(1)}%;background:${colors[s.a]}"></i>`).join('') + `</div></td></tr>`;
     };
-    let left = `<table class="sr-map"><tr><th class="l">${r.street.toUpperCase()} CARD</th><th class="n">BETS</th><th class="l">WHEN ${esc(who)} BETS, WHICH SIZE</th><th></th><th></th></tr>`;
+    const betsHead = `<th class="n" data-tip="How often ${esc(who)} bets at all here, any size. The bar splits those bets by size.">BETS, ANY SIZE</th><th class="l">THOSE BETS BY SIZE</th>`;
+    let left = `<table class="sr-map"><tr><th class="l">${r.street.toUpperCase()} CARD</th>${betsHead}</tr>`;
     for (const g of groupsBy('kind')) {
-      left += `<tr><th class="kh" colspan="5">${esc(g.label.toUpperCase())}</th></tr>`;
-      for (const rk of SR.cardGroups(r.board, g.cards, 'rank')) left += row(esc(rk.label), rk.cards);
+      left += `<tr><th class="kh" colspan="3">${esc(g.label.toUpperCase())}</th></tr>`;
+      for (const rk of SR.cardGroups(r.board, g.cards, 'rank')) left += row(rk.label, rk.cards, null, g.label);
     }
     left += '</table>';
     if (!S.sizeGroup || !findGroup(S.sizeGroup)) S.sizeGroup = groupsBy('kind').slice().sort((x, y) =>
       SR.sizeSplit(SR.pool(lvl, y.cards).f, lvl.actions, lvl.pot).bet - SR.sizeSplit(SR.pool(lvl, x.cards).f, lvl.actions, lvl.pot).bet)[0].key;
     const sg = findGroup(S.sizeGroup);
     let right = `<div class="sr-ctl"><span>Which hands pick which size on</span>${select('sr-sizegroup', groupOptions(), S.sizeGroup)}</div>` +
-      `<table class="sr-map narrow"><tr><th class="l">HELD ON THE ${beforeName().toUpperCase()}</th><th class="n">BETS</th><th class="l">WHICH SIZE</th><th></th><th></th></tr>`;
-    for (const hg of heldGroups('before')) right += row(esc(hg.label), sg.cards, pickHand(hg.key, 'before'));
+      `<table class="sr-map narrow"><tr><th class="l">HELD ON THE ${beforeName().toUpperCase()}</th>${betsHead}</tr>`;
+    for (const hg of heldGroups('before')) right += row(hg.label, sg.cards, pickHand(hg.key, 'before'), `on ${sg.words || sg.label}`);
     right += '</table>';
     // other sizes: the street as a spot of its own, one solve per size
     const player = SR.sweepPlayer(lvl, S.line, r.levels['']?.actions);
