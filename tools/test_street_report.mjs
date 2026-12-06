@@ -52,6 +52,28 @@ assert.deepEqual(SR.cardGroups('As7h2d', deck, 'rank').map(g => g.flush.length),
 assert.deepEqual(SR.cardGroups('2s2hTs', ['As'], 'rank').map(g => [g.sub, g.flush.length]), [['Flush card', 0]]);
 assert.equal(SR.aRank('A'), 'an A'); assert.equal(SR.aRank('8'), 'an 8'); assert.equal(SR.aRank('K'), 'a K');
 
+// ---- a read that fails in passing is tried again ----
+{
+  const cut = Object.assign(new Error('200 — invalid JSON response'), { status: 200 });
+  const gone = Object.assign(new Error('server unreachable'), { status: 0 });
+  const bad = Object.assign(new Error('400 — no such node'), { status: 400 });
+  assert.equal(SR.passing(cut), true); assert.equal(SR.passing(gone), true); assert.equal(SR.passing(bad), false);
+  assert.equal(SR.passing(Object.assign(new Error('503 — busy'), { status: 503 })), true);
+  assert.equal(SR.passing(new Error('The hand has no decision there.')), false);
+  const waits = [], sleep = async ms => { waits.push(ms); };
+  let n = 0;
+  assert.equal(await SR.retry(async () => { if (++n < 3) throw cut; return 'read'; }, { sleep }), 'read');
+  assert.deepEqual([n, waits], [3, [500, 1500]]);
+  n = 0;
+  await assert.rejects(SR.retry(async () => { n++; throw gone; }, { sleep }), /unreachable/);
+  assert.equal(n, 4);                       // four tries, then it gives up
+  n = 0;
+  await assert.rejects(SR.retry(async () => { n++; throw bad; }, { sleep }), /no such node/);
+  assert.equal(n, 1);                       // a real refusal is not asked again
+  assert.match(SR.errorWords(cut), /connection to GTOpen was lost/);
+  assert.equal(SR.errorWords(bad), '400 — no such node');
+}
+
 // ---- kinds of hand ----
 const flop = ['As', '7h', '2d'].map(cs);
 const hg = (a, b, board = flop) => SR.handGroup(board, cs(a), cs(b));
