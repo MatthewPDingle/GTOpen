@@ -916,7 +916,11 @@ textarea {
 /* In short: the report's main points at the point being read */
 .rep-short { margin: 8px 0 10px; padding: 8px 12px; background: var(--panel2); border: 1px solid var(--line2); border-radius: 4px; }
 .rep-short > summary { cursor: pointer; display: flex; align-items: baseline; gap: 10px; font-size: 11px; list-style-position: inside; }
-.rep-short > summary::marker { color: var(--ink-faint); }
+.rep-short > summary::marker { content: ""; }
+.rep-short > summary::-webkit-details-marker { display: none; }
+.rep-short > summary::before { content: "▸"; color: var(--ink-dim); font-size: 10px; width: 8px; }
+.rep-short[open] > summary::before { content: "▾"; }
+.rep-short > summary:hover::before { color: var(--accent); }
 .rep-short-title { font: 600 10px var(--font-disp); letter-spacing: .12em; color: var(--accent); text-transform: uppercase; }
 .rep-short ul { list-style: none; margin: 6px 0 0; padding: 0; }
 .rep-short li { position: relative; padding: 5px 0 5px 16px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.5; color: var(--ink); }
@@ -1933,6 +1937,15 @@ label.icm-rake-off input { opacity: .45; pointer-events: none; }
 .sr-stack i { display: block; width: 100%; }
 .sr-lab { font: 400 9.5px var(--font-data); white-space: nowrap; }
 .sr-val { font: 400 8.5px var(--font-data); color: var(--ink-dim); white-space: nowrap; }
+/* totals: one bar per group */
+.sr-chart.sr-totals { grid-template-rows: 270px; column-gap: 14px; }
+.sr-chart.sr-totals.sr-tight { column-gap: 8px; }
+.sr-totals .sr-col { grid-row: 1; }
+.sr-totals .sr-val { font-size: 11px; color: var(--ink); }
+.sr-totals .sr-lab { width: 100%; height: 30px; display: flex; flex-direction: column; align-items: center; gap: 2px; overflow: hidden; }
+.sr-totals .sr-lab b { font: 600 10px var(--font-disp); letter-spacing: .1em; color: var(--ink); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.sr-totals.sr-tight .sr-lab b { font-size: 12px; letter-spacing: 0; }
+.sr-totals .sr-lab small { font: 400 10px var(--font-data); color: var(--ink-dim); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 /* too narrow for a number to sit level over its column: stand it on end */
 @container (max-width: 1340px) { .sr-values .sr-val { writing-mode: vertical-rl; transform: rotate(180deg); } }
 @container (max-width: 1420px) { .sr-values.sr-tight .sr-val { writing-mode: vertical-rl; transform: rotate(180deg); } }
@@ -1950,10 +1963,14 @@ label.icm-rake-off input { opacity: .45; pointer-events: none; }
 /* Grids, one at a time: a list of the groups and one bigger grid beside it */
 .sr-onewrap { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; }
 .sr-list { flex: 1 1 420px; max-width: 640px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.sr-listcap { font: 400 11px var(--font-data); color: var(--ink-dim); text-align: right; padding: 0 11px 3px; }
+.sr-row.sr-listhead { border-color: transparent; background: none; cursor: default; padding-top: 0; padding-bottom: 2px; }
+.sr-sort { background: none; border: 0; padding: 0; font: 400 11px var(--font-data); color: var(--ink-dim); cursor: pointer; text-align: left; white-space: nowrap; }
+.sr-sort:hover, .sr-sort.on { color: var(--accent); }
+.sr-sort.num { grid-column: 3 / 5; justify-self: end; text-align: right; }
 .sr-list.rank .sr-row { grid-template-columns: 22px 150px minmax(80px, 1fr) 48px; }
 .sr-row { display: grid; grid-template-columns: 150px 110px minmax(80px, 1fr) 48px; align-items: center; gap: 12px; padding: 7px 10px; border: 1px solid var(--line2); border-radius: 4px; background: var(--bg2); color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .sr-row:hover { border-color: var(--ink-dim); }
+.sr-row.sr-listhead:hover { border-color: transparent; }
 .sr-row.on { border-color: #f5c542; }
 .sr-row .nm { font: 600 11px var(--font-disp); letter-spacing: .12em; color: #fff; white-space: nowrap; }
 .sr-row .sub { font: 400 11px var(--font-data); color: var(--ink-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
