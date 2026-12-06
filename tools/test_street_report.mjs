@@ -39,6 +39,17 @@ const suits = SR.cardGroups('As7h2d', deck, 'suit');
 assert.deepEqual(suits.map(g => [g.key, g.label, g.sub, g.cards.length, g.cards[0]]),
   [['ss', 'Spades', 'one on the board', 12, 'Ks'], ['sh', 'Hearts', 'one on the board', 12, 'Ah'], ['sd', 'Diamonds', 'one on the board', 12, 'Ad'], ['sc', 'Clubs', 'none on the board', 13, 'Ac']]);
 assert.equal(SR.cardGroups('As7s2d', ['Ks', 'Kh'], 'suit')[0].sub, 'flush card');
+// by rank on a two-tone flop: a rank is named for what most of its cards are,
+// and the one card that brings the flush is listed apart (not "Flush card" for all four)
+const tone = [];
+for (const r of 'AKQJT98765432') for (const s of 'shdc') if (!'2s2hTs'.includes(r + s)) tone.push(r + s);
+const toneRanks = SR.cardGroups('2s2hTs', tone, 'rank');
+assert.deepEqual(toneRanks.map(g => [g.label, g.sub, g.flush.join(' ')]), [
+  ['A', 'Overcard', 'As'], ['K', 'Overcard', 'Ks'], ['Q', 'Overcard', 'Qs'], ['J', 'Overcard', 'Js'], ['T', 'Pairs the board', ''],
+  ['9', 'Blank', '9s'], ['8', 'Blank', '8s'], ['7', 'Blank', '7s'], ['6', 'Blank', '6s'], ['5', 'Blank', '5s'], ['4', 'Blank', '4s'], ['3', 'Blank', '3s'], ['2', 'Pairs the board', '']]);
+assert.deepEqual(SR.cardGroups('As7h2d', deck, 'rank').map(g => g.flush.length), new Array(13).fill(0));
+// a rank left with only its flush card is a flush card
+assert.deepEqual(SR.cardGroups('2s2hTs', ['As'], 'rank').map(g => [g.sub, g.flush.length]), [['Flush card', 0]]);
 assert.equal(SR.aRank('A'), 'an A'); assert.equal(SR.aRank('8'), 'an 8'); assert.equal(SR.aRank('K'), 'a K');
 
 // ---- kinds of hand ----

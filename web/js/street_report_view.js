@@ -25,6 +25,11 @@ const bb = x => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(2);
 const SHORT_KEY = 'gtopen.reports.short';
 const BY_OPTIONS = [['kind', 'KIND OF CARD', 'What the card does to the board: high card, blank, straight card, flush card, pairs the board.'], ['rank', 'RANK'], ['suit', 'SUIT']];
 const boardHtml = cards => cards.map(cardHtml).join(' ');
+// The small words beside a group's name. A rank on a board with a flush draw
+// says what most of its cards are and names the one that brings the flush
+// ("Overcard · A♠ flush"), in words for a tooltip and in suit colours on the page.
+const subText = g => g.sub + (g.flush?.length ? ` · ${g.flush.map(c => c[0] + SUIT_GLYPH[c[1]]).join(' ')} flush` : '');
+const subHtml = g => esc(g.sub) + (g.flush?.length ? ` · ${g.flush.map(cardHtml).join(' ')} flush` : '');
 const act = index => ({ type: 'action', index });
 
 // ------------------------------------------------------------ storage ----
@@ -578,7 +583,7 @@ export function initStreetReports(el, ctx) {
       bind('sr-show', k => { S.show = k; render(); });
     };
     const actRows = f => lvl.actions.map((x, k) => [x.label, pc(f[k]), colors[k]]);
-    const groupTip = (g, all, note = '') => richTip({ title: g.label, sub: `${g.sub ? g.sub + ' · ' : ''}${g.cards.length} ${r.street} card${g.cards.length === 1 ? '' : 's'} added up`,
+    const groupTip = (g, all, note = '') => richTip({ title: g.label, sub: `${g.sub ? subText(g) + ' · ' : ''}${g.cards.length} ${r.street} card${g.cards.length === 1 ? '' : 's'} added up`,
       rows: actRows(all.f), seats: seatRows(SR.poolPlayers(lvl, g.cards), lvl.pot), note });
     const kinds = S.by === 'kind' ? groups : groupsBy('kind');
     if (S.chartCols === 'group') {
@@ -749,7 +754,7 @@ export function initStreetReports(el, ctx) {
       // every grid is the same box whatever it shows: a title line, one line
       // with the number, the 13 by 13 grid across the full width, the bar
       const html = `<div class="sr-gcard"><div class="sr-gt"><span>${esc(g.label.toUpperCase())}</span>` +
-        `<small>${esc(g.sub)} · ${g.cards.length} card${g.cards.length === 1 ? '' : 's'}</small></div>` +
+        `<small>${subHtml(g)} · ${g.cards.length} card${g.cards.length === 1 ? '' : 's'}</small></div>` +
         `<div class="sr-gs">${headRight || '&nbsp;'}</div>` +
         (cells == null ? `<div class="sr-grid sr-wait"></div>` : `<div class="sr-grid">${cells}</div>`) +
         `<div class="sr-gfoot">${foot}</div></div>`;
@@ -769,11 +774,11 @@ export function initStreetReports(el, ctx) {
       else if (so?.col === 'nm' && so.dir < 0) order.reverse();
       const hd = (col, label, cls = '') => `<button type="button" class="sr-sort ${cls}${so?.col === col ? ' on' : ''}" data-sort="${col}" data-tip="Sort the list by this column. Click again to turn the order round.">` +
         `${esc(label)}${so?.col === col ? (so.dir < 0 ? ' ▾' : ' ▴') : ''}</button>`;
-      main = `<div class="sr-onewrap"><div class="sr-list${S.by === 'rank' ? ' rank' : ''}"><div class="sr-row sr-listhead">` +
+      main = `<div class="sr-onewrap"><div class="sr-list${S.by === 'rank' ? ' rank' : ''}${groups.some(g => g.flush?.length) ? ' fl' : ''}"><div class="sr-row sr-listhead">` +
         hd('nm', S.by === 'rank' ? 'rank' : S.by === 'suit' ? 'suit' : 'kind of card') + hd('sub', S.by === 'rank' ? 'kind of card' : S.by === 'suit' ? 'on the board' : 'ranks') + hd('num', cap, 'num') + `</div>` +
         order.map(g =>
         `<button type="button" class="sr-row${g.key === S.gridKey ? ' on' : ''}" data-g="${g.key}"><span class="nm">${esc(S.by === 'rank' ? g.label : g.label.toUpperCase())}</span>` +
-        `<span class="sub">${esc(g.sub)}</span><span class="bar">${made.get(g.key).foot}</span><span class="num"><b>${made.get(g.key).num}</b></span></button>`).join('') +
+        `<span class="sub">${subHtml(g)}</span><span class="bar">${made.get(g.key).foot}</span><span class="num"><b>${made.get(g.key).num}</b></span></button>`).join('') +
         `</div><div class="sr-one" id="sr-one">${made.get(S.gridKey)?.html || ''}</div></div>`;
     } else main = `<div class="sr-grids">${groups.map(g => made.get(g.key).html).join('')}</div>`;
     return { main, made, tips };
@@ -915,9 +920,9 @@ export function initStreetReports(el, ctx) {
     const midLead = `${lead.verb}${again && lead.verb === 'bets' ? ' again' : ''}`;
     const ts = S.pathSort.turn, tshow = shown(ts, lvl.actions, lead, midLead, lvl.pot, tight), midWords = tshow.words;
     const follows = r.street === 'turn' && bets.length ? ' data-tip="Click to follow these cards to the river."' : '';
-    const mid = SR.sortRows(kinds, ts, k => k.a.f, k => SR.leadShare(k.a.f, lead)).map(({ g, a }) => `<button type="button" class="sr-pbox${tight ? ' sr-prow' : ''}${g.key === S.followKind ? ' on' : ''}" data-kind="${g.key}"${follows}>` +
-      (tight ? `<span class="nm">${esc(g.label)} <small>${esc(g.sub)}</small></span>${barHtml(a.f, colors, { h: 10 })}<b class="num">${pc(tshow.val(a.f))}</b>`
-        : `<div class="sr-pt"><span>${esc(g.label)} <small>${esc(g.sub)}</small></span><small>${esc(midWords)} ${pc(tshow.val(a.f))}</small></div>${barHtml(a.f, colors)}`) + `</button>`).join('');
+    const mid = SR.sortRows(kinds, ts, k => k.a.f, k => SR.leadShare(k.a.f, lead)).map(({ g, a }) => `<button type="button" class="sr-pbox${tight ? ' sr-prow' : ''}${tight && kinds.some(k => k.g.flush?.length) ? ' fl' : ''}${g.key === S.followKind ? ' on' : ''}" data-kind="${g.key}"${follows}>` +
+      (tight ? `<span class="nm">${esc(g.label)} <small>${subHtml(g)}</small></span>${barHtml(a.f, colors, { h: 10 })}<b class="num">${pc(tshow.val(a.f))}</b>`
+        : `<div class="sr-pt"><span>${esc(g.label)} <small>${subHtml(g)}</small></span><small>${esc(midWords)} ${pc(tshow.val(a.f))}</small></div>${barHtml(a.f, colors)}`) + `</button>`).join('');
     // the next street
     let last = '';
     if (r.street === 'turn' && bets.length && cur) {
@@ -1162,7 +1167,7 @@ export function initStreetReports(el, ctx) {
     if (bets.length && (S.target == null || !bets.includes(S.target))) S.target = mostUsedBet(lvl, [...A.cards, ...B.cards], pick);
     const side = (g, w) => {
       const a = SR.pool(lvl, g.cards, pick);
-      return `<div class="sr-pbox"><div class="sr-pt"><span>${esc(g.label)} <small>${esc(g.sub)}</small></span><small>${esc(hand)}: ${lead.verb} <b>${a.w > 0 ? pc(SR.leadShare(a.f, lead)) : '—'}</b></small></div>` +
+      return `<div class="sr-pbox"><div class="sr-pt"><span>${esc(g.label)} <small>${subHtml(g)}</small></span><small>${esc(hand)}: ${lead.verb} <b>${a.w > 0 ? pc(SR.leadShare(a.f, lead)) : '—'}</b></small></div>` +
         (a.w > 0 ? barHtml(a.f, colors) : '') +
         (w && w.cards ? `<div class="sr-pn" data-tip="What the bet earns over a check, averaged over all of these hands, the ones that check here too. Below zero means betting them all would lose, which is why only some bet.">${esc(SR.sizeLabel(lvl.actions[S.target], lvl.pot))} bet with every one of them, against checking: <b>${bb(w.gain)} bb</b> a hand</div>` : '') + `</div>`;
     };
