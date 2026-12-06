@@ -10,7 +10,7 @@
 // line, WHY, the rivers) need the same solve to be open still.
 
 import { api } from './api.js';
-import { RANKS, SUIT_GLYPH, SUIT_COLOR, cardFromString, cardToString, cardHtml, cardsHtml } from './cards.js';
+import { RANKS, SUIT_GLYPH, cardFromString, cardToString, cardHtml, cardsHtml } from './cards.js';
 import { positionLabel } from './positions.js';
 import { classify } from './classify.js';
 import { GAINS, WHY_COLORS, WHY_REST, GAIN_NOTES, PART_LABELS, storyGroup } from './why.js';
@@ -91,6 +91,17 @@ export function initStreetReports(el, ctx) {
   const closeHandPop = () => { S.handPop = false; el.querySelector('#sr-handpop')?.remove(); el.querySelector('#sr-fhandbtn')?.setAttribute('aria-expanded', 'false'); };
   document.addEventListener('mousedown', e => { if (S.handPop && !(e.target instanceof Element && e.target.closest('.sr-handpick'))) closeHandPop(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.handPop) closeHandPop(); });
+  // The card picker (Best size): the app's own box of cards in suit colours.
+  // A phone draws a plain menu itself and ignores the colours given to it.
+  const closeCardPop = () => { el.querySelector('#sr-cardpop')?.remove(); el.querySelector('#sr-cardbtn')?.setAttribute('aria-expanded', 'false'); };
+  document.addEventListener('mousedown', e => { if (!(e.target instanceof Element && e.target.closest('#sr-cardpick'))) closeCardPop(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeCardPop(); });
+  /** Keep a picker box inside the window (it opens under its button, to the right). */
+  const fitPop = pop => {
+    if (!pop) return;
+    const over = pop.getBoundingClientRect().right - (document.documentElement.clientWidth - 8);
+    if (over > 0) pop.style.left = -Math.min(over, pop.getBoundingClientRect().left - 8) + 'px';
+  };
   const loaded = store.metas().then(list => { metas = list.sort((a, b) => b.created - a.created); ctx.onChange?.(); });
 
   const rep = () => S.rep;
@@ -1086,7 +1097,7 @@ export function initStreetReports(el, ctx) {
       `<button type="button" class="info-dot" data-tip-click data-tip="Takes the ${r.street} after one card as a spot of its own: both ranges as they arrive there, the same pot, stack and other sizes. It is solved once per size with ${esc(who)} betting only that size, and the sizes are ranked by ${esc(who)}'s EV. The solves run in the background like a report; the open solve is not touched.">?</button></div>`;
     if (player == null || !r.spot) tryBox += `<div class="sr-pn">Only for the first bet of the street (the first to act, or after one check).</div>`;
     else {
-      tryBox += `<div class="sr-ctl" style="margin:0 0 8px"><span>On the</span>` + select('sr-sizecard', groupsBy('kind').map(g => ({ group: g.label, options: g.cards.map(c => [c, c[0] + SUIT_GLYPH[c[1]], SUIT_COLOR[c[1]]]) })), S.sizeCard) +
+      tryBox += `<div class="sr-ctl" style="margin:0 0 8px"><span>On the</span>` + `<span class="sr-handpick" id="sr-cardpick"><button type="button" class="sr-handbtn on" id="sr-cardbtn" aria-haspopup="dialog" aria-expanded="false">${cardHtml(S.sizeCard)} ▾</button></span>` +
         `<span>sizes, % pot</span><input type="text" id="sr-sizes" value="${esc(sw?.sizesText || '33 50 75 100 125 150 200')}" style="width:170px">` +
         (sw?.running ? `<button type="button" class="btn danger xs" id="sr-sweep-stop">STOP</button>` : `<button type="button" class="btn xs" id="sr-sweep">FIND BEST SIZE</button>`) + `</div>`;
       if (sw?.running) tryBox += `<div class="sr-pn" id="sr-sweep-status">${esc(sw.status || 'starting…')}</div>`;
@@ -1113,7 +1124,30 @@ export function initStreetReports(el, ctx) {
       `<span class="dim">Which size ${esc(who)} picks on each card, and which hands pick it.</span></div>` +
       `<div class="sr-two"><div>${left}</div><div>${right}${tryBox}</div></div>`;
     bind('sr-sizegroup', v => { S.sizeGroup = v; S.sizeCard = null; render(); });
-    bind('sr-sizecard', v => { S.sizeCard = v; });
+    // The card picker opens and picks without drawing the tab again, so sizes
+    // being typed beside it are not lost. One row per suit, ace to two.
+    const cardPick = body.querySelector('#sr-cardpick');
+    cardPick?.addEventListener('click', e => {
+      const cell = e.target.closest('.sr-hp-cell[data-card]'), btn = cardPick.querySelector('#sr-cardbtn');
+      if (cell) {
+        S.sizeCard = cell.dataset.card;
+        btn.innerHTML = `${cardHtml(S.sizeCard)} ▾`;
+        closeCardPop();
+      } else if (e.target.closest('#sr-cardbtn')) {
+        if (cardPick.querySelector('#sr-cardpop')) { closeCardPop(); return; }
+        const kindOf = new Map(groupsBy('kind').flatMap(g => g.cards.map(c => [c, g.label])));
+        let grid = '';
+        for (const su of 'shdc') for (let i = 12; i >= 0; i--) {
+          const c = RANKS[i] + su, has = r.cards.includes(c);
+          grid += has ? `<button type="button" class="sr-hp-cell held${c === S.sizeCard ? ' on' : ''}" data-card="${c}" data-tip="${esc(kindOf.get(c) || '')}">${cardHtml(c)}</button>`
+            : `<span class="sr-hp-cell"></span>`;
+        }
+        btn.insertAdjacentHTML('afterend', `<div class="sr-handpop sr-cardpop" id="sr-cardpop" role="dialog" aria-label="Pick a ${r.street} card">` +
+          `<div class="sr-hp-title">${r.street} card</div><div class="sr-hp-grid">${grid}</div></div>`);
+        btn.setAttribute('aria-expanded', 'true');
+        fitPop(cardPick.querySelector('#sr-cardpop'));
+      }
+    });
     body.querySelector('#sr-sweep')?.addEventListener('click', () => runSweep(player, body.querySelector('#sr-sizes').value));
     body.querySelector('#sr-sweep-stop')?.addEventListener('click', () => api.reportsStop().catch(() => {}));
     body.querySelector('#sr-sweep-open')?.addEventListener('click', () => ctx.openReport?.(S.sweep.name));
