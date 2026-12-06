@@ -34,6 +34,11 @@ const groups = SR.cardGroups('As7h2d', deck, 'kind');
 assert.deepEqual(groups.map(g => [g.key, g.sub, g.cards.length]), [['high', 'K Q J T', 16], ['blank', '9 8 6', 12], ['straight', '5 4 3', 12], ['pair', 'A 7 2', 9]]);
 assert.equal(groups.reduce((n, g) => n + g.cards.length, 0), 49);
 assert.deepEqual(SR.cardGroups('As7h2d', deck, 'rank').map(g => g.label).join(''), 'AKQJT98765432');
+// by suit: four groups, high to low inside each, named by what the suit does on this board
+const suits = SR.cardGroups('As7h2d', deck, 'suit');
+assert.deepEqual(suits.map(g => [g.key, g.label, g.sub, g.cards.length, g.cards[0]]),
+  [['ss', 'Spades', 'one on the board', 12, 'Ks'], ['sh', 'Hearts', 'one on the board', 12, 'Ah'], ['sd', 'Diamonds', 'one on the board', 12, 'Ad'], ['sc', 'Clubs', 'none on the board', 13, 'Ac']]);
+assert.equal(SR.cardGroups('As7s2d', ['Ks', 'Kh'], 'suit')[0].sub, 'flush card');
 assert.equal(SR.aRank('A'), 'an A'); assert.equal(SR.aRank('8'), 'an 8'); assert.equal(SR.aRank('K'), 'a K');
 
 // ---- kinds of hand ----
