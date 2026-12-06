@@ -20,6 +20,7 @@ const STREET_UP = ['FLOP', 'TURN', 'RIVER'];
 const TABS = [['chart', 'Chart'], ['grids', 'Grids'], ['paths', 'Barrel paths'], ['sizes', 'Best size'], ['table', 'Table'], ['compare', 'Compare']];
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pc = x => Math.round(100 * x) + '%';
+const upper1 = t => t[0].toUpperCase() + t.slice(1);
 const bb = x => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(2);
 const SHORT_KEY = 'gtopen.reports.short';
 const BY_OPTIONS = [['kind', 'KIND OF CARD', 'What the card does to the board: high card, blank, straight card, flush card, pairs the board.'], ['rank', 'RANK'], ['suit', 'SUIT']];
@@ -399,6 +400,29 @@ export function initStreetReports(el, ctx) {
   }
   const targetOptions = lvl => betActions(lvl).map(k => [String(k), `${lvl.actions[k].label} against a ${lvl.actions.some(a => a.kind === 'check') ? 'check' : 'call'}`]);
   const groupsBy = by => SR.cardGroups(S.rep.board, S.rep.cards, by);
+
+  /** A tooltip laid out like the flop reports': a heading, one row per action
+   *  with its colour, a few plain numbers, a small table with a column per
+   *  seat, and a closing note. `text` is the plain version (data-tip), `html`
+   *  the markup (data-tip-html). rows: [label, value, colour], facts: [label,
+   *  value], seats: [label, first seat, second seat]. */
+  function richTip({ title, titleHtml = '', sub = '', rows = [], facts = [], seats = null, note = '' }) {
+    const text = [title + (sub ? ` · ${sub}` : ''), ...rows.map(([l, v]) => `${l} ${v}`), ...facts.map(([l, v]) => `${l} ${v}`),
+      ...(seats || []).map(([l, x, y]) => `${l}: ${pos(0)} ${x} · ${pos(1)} ${y}`), ...(note ? [note] : [])].join('\n');
+    const html = `<div class="rep-tip-heading"><b>${titleHtml || esc(title)}</b>${sub ? `<span class="dim">${esc(sub)}</span>` : ''}</div>` +
+      (rows.length ? `<div class="tip-rows">` + rows.map(([l, v, c]) =>
+        `<span>${c ? `<i class="rep-tip-swatch" style="background:${c}"></i>` : ''}${esc(l)}</span><span>${esc(v)}</span>`).join('') + `</div>` : '') +
+      (facts.length ? `<div class="tip-rows sr-tipfacts">` + facts.map(([l, v]) => `<span class="dim">${esc(l)}</span><span>${esc(v)}</span>`).join('') + `</div>` : '') +
+      (seats ? `<div class="rep-tip-metrics"><span></span><b>${esc(pos(0))}</b><b>${esc(pos(1))}</b>` +
+        seats.map(([l, x, y]) => `<span class="dim">${esc(l)}</span><span>${esc(x)}</span><span>${esc(y)}</span>`).join('') + `</div>` : '') +
+      (note ? `<div class="dim sr-tipnote">${esc(note)}</div>` : '');
+    return { text, html };
+  }
+  /** The attributes of a formatted tooltip that opens at the pointer. */
+  const tipAttrs = tip => `data-tip="${esc(tip.text)}" data-tip-html="${esc(tip.html)}" data-tip-follow-pointer`;
+  /** EV, equity and EQR of both seats as rows of a tooltip's table. */
+  const seatRows = (pp, pot) => [['EV', pp[0].ev.toFixed(2), pp[1].ev.toFixed(2)], ['Equity', pc(pp[0].eq), pc(pp[1].eq)],
+    ['EQR', ...[0, 1].map(k => { const x = SR.eqr(pp[k].ev, pp[k].eq, pot); return x == null ? '—' : pc(x); })]];
   const groupOptions = () => [
     { group: 'Kinds of card', options: groupsBy('kind').map(g => [g.key, `${g.label} (${g.sub})`]) },
     { group: 'One rank', options: groupsBy('rank').map(g => [g.key, g.label]) },
@@ -515,9 +539,18 @@ export function initStreetReports(el, ctx) {
       return S.show === 'ev' ? p.ev : S.show === 'eq' ? p.eq : SR.eqr(p.ev, p.eq, lvl.pot) ?? 0;
     };
     const max = S.show === 'strategy' ? 1 : Math.max(1e-9, ...r.cards.map(value));
+    // EV, EQUITY and EQR bars are shaded as in Browse's EV view: red at the
+    // lowest value among the bars shown, green at the highest
+    const heatOf = vals => {
+      const lo = Math.min(...vals), span = Math.max(...vals) - lo;
+      return v => `hsl(${(130 * (span > 1e-9 ? Math.max(0, Math.min(1, (v - lo) / span)) : 0.5)).toFixed(0)} 70% 50%)`;
+    };
+    const heatKey = `<div class="sr-key"><span><i style="background:hsl(0 70% 50%)"></i>lowest</span><span><i style="background:hsl(65 70% 50%)"></i>mid</span>` +
+      `<span><i style="background:hsl(130 70% 50%)"></i>highest</span></div>`;
     // an EV keeps to four characters so the numbers over the columns never touch
     const bb = x => x.toFixed(Math.abs(x) >= 100 ? 0 : Math.abs(x) >= 10 ? 1 : 2);
     const fmt = x => S.show === 'ev' ? bb(x) : pc(x);
+    const heat = S.show === 'strategy' ? null : heatOf(r.cards.map(value));
     const groups = groupsBy(S.by), tight = groups.length > 6;
     const what = S.show === 'strategy' ? lead.verb : S.show === 'ev' ? 'EV' : S.show === 'eq' ? 'equity' : 'EQR';
     const ctl = `<div class="sr-ctl"><span>Group by</span>` + seg('sr-by', BY_OPTIONS, S.by) +
@@ -528,6 +561,10 @@ export function initStreetReports(el, ctx) {
       bind('sr-cols', k => { S.chartCols = k; render(); });
       bind('sr-show', k => { S.show = k; render(); });
     };
+    const actRows = f => lvl.actions.map((x, k) => [x.label, pc(f[k]), colors[k]]);
+    const groupTip = (g, all, note = '') => richTip({ title: g.label, sub: `${g.sub ? g.sub + ' · ' : ''}${g.cards.length} ${r.street} card${g.cards.length === 1 ? '' : 's'} added up`,
+      rows: actRows(all.f), seats: seatRows(SR.poolPlayers(lvl, g.cards), lvl.pot), note });
+    const kinds = S.by === 'kind' ? groups : groupsBy('kind');
     if (S.chartCols === 'group') {
       // totals: one bar per group, its cards added up
       const rows = groups.map(g => {
@@ -536,18 +573,18 @@ export function initStreetReports(el, ctx) {
         return { g, all, pp, v };
       });
       const gmax = S.show === 'strategy' ? 1 : Math.max(1e-9, ...rows.map(x => x.v));
+      const gheat = heatOf(rows.map(x => x.v));
       const cols = rows.map(({ g, all, pp, v }) => {
-        const tip = `${g.label}${S.by === 'kind' ? ` (${g.sub})` : ''} · ${g.cards.length} card${g.cards.length === 1 ? '' : 's'} · ` + lvl.actions.map((x, k) => `${x.label} ${pc(all.f[k])}`).join(' · ') +
-          ` · ${pos(a)} EV ${pp.ev.toFixed(2)}, equity ${pc(pp.eq)}. Click to see the hand grid for these cards.`;
+        const tip = groupTip(g, all, 'Click to see the hand grid for these cards.');
         const stack = S.show === 'strategy'
           ? all.f.map((x, k) => `<i style="height:${(100 * x).toFixed(1)}%;background:${colors[k]}"></i>`).join('')
-          : `<i style="height:${(100 * (1 - v / gmax)).toFixed(1)}%;background:none"></i><i style="height:${(100 * v / gmax).toFixed(1)}%;background:var(--accent)"></i>`;
-        return `<button type="button" class="sr-col" data-g="${g.key}" data-tip="${esc(tip)}"><span class="sr-val">${fmt(v)}</span>` +
+          : `<i style="height:${(100 * (1 - v / gmax)).toFixed(1)}%;background:none"></i><i style="height:${(100 * v / gmax).toFixed(1)}%;background:${gheat(v)}"></i>`;
+        return `<button type="button" class="sr-col" data-g="${g.key}" ${tipAttrs(tip)}><span class="sr-val">${fmt(v)}</span>` +
           `<span class="sr-stack">${stack}</span><span class="sr-lab"><b>${esc(S.by === 'rank' ? g.label : g.label.toUpperCase())}</b><small>${esc(S.by === 'kind' ? g.sub : S.by === 'rank' ? '' : g.sub)}</small></span></button>`;
       }).join('');
       body.innerHTML = ctl + `<span class="dim">One bar per group, its ${r.street} cards added up. The number on top is ${esc(pos(a))}'s ${S.show === 'strategy' ? `share that ${lead.verb}` : what}.</span></div>` +
         `<div class="sr-chart sr-totals${tight ? ' sr-tight' : ''}" style="grid-template-columns:repeat(${groups.length}, minmax(${tight ? 30 : 60}px, ${tight ? 90 : 150}px))">${cols}</div>` +
-        (S.show === 'strategy' ? keyHtml(lvl, SR.pool(lvl, r.cards).f) : '');
+        (S.show === 'strategy' ? keyHtml(lvl, SR.pool(lvl, r.cards).f) : heatKey);
       bindCtl();
       body.querySelectorAll('.sr-col').forEach(b => b.addEventListener('click', () => { S.tab = 'grids'; S.gridView = 'one'; S.gridKey = b.dataset.g; render(); }));
       return;
@@ -563,24 +600,23 @@ export function initStreetReports(el, ctx) {
       const number = S.show === 'strategy' ? pc(SR.leadShare(all.f, lead)) : S.show === 'ev' ? bb(pp.ev)
         : S.show === 'eq' ? pc(pp.eq) : pc(SR.eqr(pp.ev, pp.eq, lvl.pot) ?? 0);
       const label = S.by === 'rank' ? g.label : g.label.toUpperCase();
-      const tip = `${g.label}${S.by === 'kind' ? ` (${g.sub})` : ''} · ${g.cards.length} card${g.cards.length === 1 ? '' : 's'} · ${pos(a)} ${what} ${number}`;
-      heads += `<div class="sr-gl" style="grid-column:${at} / span ${g.cards.length}" data-tip="${esc(tip)}"><span>${esc(label)}</span>` +
+      heads += `<div class="sr-gl" style="grid-column:${at} / span ${g.cards.length}" ${tipAttrs(groupTip(g, all))}><span>${esc(label)}</span>` +
         `<small>${tight ? '' : esc(what) + ' '}${number}</small></div>`;
       for (const card of g.cards) {
         const f = SR.pool(lvl, [card]).f, p = lvl.cards[card].p;
-        const ctip = `${card[0]}${SUIT_GLYPH[card[1]]} · ` + lvl.actions.map((x, k) => `${x.label} ${pc(f[k])}`).join(' · ') +
-          ` · ${pos(a)} EV ${p[a].ev.toFixed(2)}, equity ${pc(p[a].eq)}. Click to open this card in Browse.`;
+        const ctip = richTip({ title: card[0] + SUIT_GLYPH[card[1]], titleHtml: cardHtml(card), sub: kinds.find(k => k.cards.includes(card))?.label || '',
+          rows: actRows(f), seats: seatRows(p, lvl.pot), note: 'Click to open this card in Browse.' });
         const stack = S.show === 'strategy'
           ? f.map((x, k) => `<i style="height:${(100 * x).toFixed(1)}%;background:${colors[k]}"></i>`).join('')
-          : `<i style="height:${(100 * (1 - value(card) / max)).toFixed(1)}%;background:none"></i><i style="height:${(100 * value(card) / max).toFixed(1)}%;background:var(--accent)"></i>`;
-        cols += `<button type="button" class="sr-col" style="grid-column:${at++}" data-card="${card}" data-tip="${esc(ctip)}">` +
+          : `<i style="height:${(100 * (1 - value(card) / max)).toFixed(1)}%;background:none"></i><i style="height:${(100 * value(card) / max).toFixed(1)}%;background:${heat(value(card))}"></i>`;
+        cols += `<button type="button" class="sr-col" style="grid-column:${at++}" data-card="${card}" ${tipAttrs(ctip)}>` +
           (S.show === 'strategy' ? '' : `<span class="sr-val">${fmt(value(card))}</span>`) +
           `<span class="sr-stack">${stack}</span><span class="sr-lab">${cardHtml(card)}</span></button>`;
       }
     });
     body.innerHTML = ctl + `<span class="dim">One column per ${r.street} card. The numbers are ${esc(pos(a))}'s.</span></div>` +
       `<div class="sr-chart${S.show === 'strategy' ? '' : ' sr-values'}${tight ? ' sr-tight' : ''}" style="grid-template-columns:${tracks.join(' ')}">${heads}${cols}</div>` +
-      (S.show === 'strategy' ? keyHtml(lvl, SR.pool(lvl, r.cards).f) : '');
+      (S.show === 'strategy' ? keyHtml(lvl, SR.pool(lvl, r.cards).f) : heatKey);
     bindCtl();
     body.querySelectorAll('.sr-col').forEach(b => b.addEventListener('click', () => ctx.openInBrowse?.(pathOf(b.dataset.card))));
   }
@@ -632,8 +668,12 @@ export function initStreetReports(el, ctx) {
     const held = words ? { words } : null;
     const ALL = S.mode === 'change' ? SR.gridOf(lvl, r.cards, board, pick) : null;
     // one group's box: {html (title, number, grid, bar), head (the number line), foot (the bar)}
+    // the formatted tooltip of a cell is made when the pointer reaches it
+    const tips = [];
+    const lazy = (text, make) => `data-tip="${esc(text)}" data-t="${tips.push(make) - 1}"`;
     const cardOf = g => {
       const a = SR.pool(lvl, g.cards, pick);
+      const on = `on ${g.words || g.label}`;
       let cells = '', foot = '', headRight = '', num = '', val = -1;
       const tipOf = (name, o) => `${name} · ` + lvl.actions.map((x, k) => `${x.label} ${pc(o.f[k])}`).join(' · ');
       if (S.mode === 'why') {
@@ -645,7 +685,9 @@ export function initStreetReports(el, ctx) {
             const o = wg[i][j], name = SR.cellName(i, j);
             if (!(o.w > 0)) { cells += `<div class="sr-cell off"><span>${name}</span></div>`; continue; }
             const tip = `${name} · makes this bet ${pc(o.bet)}` + (o.bet > 0.005 ? ' · ' + GAINS.filter(n => o.sh[n] > 0.05).map(n => `${PART_LABELS[n].toLowerCase()} ${pc(o.sh[n])}`).join(', ') : '');
-            cells += `<div class="sr-cell" style="background:${WHY_REST}" data-tip="${esc(tip)}"><div class="sr-fill">` +
+            const rich = () => richTip({ title: name, sub: on, facts: [['Makes this bet', pc(o.bet)]],
+              rows: o.bet > 0.005 ? GAINS.filter(n => o.sh[n] > 0.005).map(n => [PART_LABELS[n], pc(o.sh[n]), WHY_COLORS[n]]) : [] });
+            cells += `<div class="sr-cell" style="background:${WHY_REST}" ${lazy(tip, rich)}><div class="sr-fill">` +
               GAINS.map(n => `<i style="width:${(100 * o.bet * o.sh[n]).toFixed(1)}%;background:${WHY_COLORS[n]}"></i>`).join('') + `</div><span>${name}</span></div>`;
           }
           headRight = usable.length ? `${held ? esc(held.words) + ' make' : 'makes'} this bet <b>${pc(tot.bet)}</b>` : 'hardly ever bet here';
@@ -660,7 +702,9 @@ export function initStreetReports(el, ctx) {
           if (!(o.w > 0) || o.fill < 0.01) { cells += `<div class="sr-cell off${o.all >= 0.01 ? ' other' : ''}"><span>${name}</span></div>`; continue; }
           const ht = Math.max(12, Math.round(100 * o.fill));
           if (S.mode === 'strategy') {
-            cells += `<div class="sr-cell" data-tip="${esc(tipOf(full, o))}"><div class="sr-fill" style="height:${ht}%">` +
+            const rich = () => richTip({ title: full, sub: on, rows: lvl.actions.map((x, k) => [x.label, pc(o.f[k]), colors[k]]).reverse(),
+              facts: [['EV', `${o.ev.toFixed(2)} bb`]] });
+            cells += `<div class="sr-cell" ${lazy(tipOf(full, o), rich)}><div class="sr-fill" style="height:${ht}%">` +
               o.f.map((x, k) => k).reverse().map(k => `<i style="width:${(100 * o.f[k]).toFixed(1)}%;background:${colors[k]}"></i>`).join('') + `</div><span>${name}</span></div>`;
           } else if (S.mode === 'change') {
             const base = ALL[i][j];
@@ -668,11 +712,14 @@ export function initStreetReports(el, ctx) {
             const al = (0.18 + 0.82 * Math.min(1, Math.abs(d) / 0.35)).toFixed(2);
             const bg = Math.abs(d) < 0.04 ? '#2a2a2a' : d > 0 ? `rgba(232,72,76,${al})` : `rgba(74,120,200,${al})`;
             const tip = `${full} · ${lead.verb} ${pc(SR.leadShare(o.f, lead))} here, ${pc(SR.leadShare(base.f, lead))} on the average card`;
-            cells += `<div class="sr-cell" data-tip="${esc(tip)}"><div class="sr-fill" style="height:100%;background:${bg}"></div><span>${name}</span>` +
+            const rich = () => richTip({ title: full, sub: on, facts: [[`${upper1(lead.verb)} here`, pc(SR.leadShare(o.f, lead))],
+              [`${upper1(lead.verb)} on the average card`, pc(SR.leadShare(base.f, lead))], ['Change', `${d >= 0 ? '+' : '−'}${Math.round(100 * Math.abs(d))} points`]] });
+            cells += `<div class="sr-cell" ${lazy(tip, rich)}><div class="sr-fill" style="height:100%;background:${bg}"></div><span>${name}</span>` +
               (Math.abs(d) >= 0.15 ? `<em>${d > 0 ? '+' : '−'}${Math.round(100 * Math.abs(d))}</em>` : '') + `</div>`;
           } else {
             const t = Math.max(0, Math.min(1, o.ev / (lvl.pot || 1)));
-            cells += `<div class="sr-cell" data-tip="${esc(`${full} · EV ${o.ev.toFixed(2)} bb (${pc(o.ev / (lvl.pot || 1))} of the pot)`)}">` +
+            const rich = () => richTip({ title: full, sub: on, facts: [['EV', `${o.ev.toFixed(2)} bb`], ['Share of the pot', pc(o.ev / (lvl.pot || 1))]] });
+            cells += `<div class="sr-cell" ${lazy(`${full} · EV ${o.ev.toFixed(2)} bb (${pc(o.ev / (lvl.pot || 1))} of the pot)`, rich)}>` +
               `<div class="sr-fill" style="height:100%;background:hsl(${(t * 130).toFixed(0)} 60% 34%)"></div><span>${name}</span><em>${o.ev.toFixed(o.ev >= 10 ? 0 : 1)}</em></div>`;
           }
         }
@@ -713,7 +760,7 @@ export function initStreetReports(el, ctx) {
         `<span class="sub">${esc(g.sub)}</span><span class="bar">${made.get(g.key).foot}</span><span class="num"><b>${made.get(g.key).num}</b></span></button>`).join('') +
         `</div><div class="sr-one" id="sr-one">${made.get(S.gridKey)?.html || ''}</div></div>`;
     } else main = `<div class="sr-grids">${groups.map(g => made.get(g.key).html).join('')}</div>`;
-    return { main, made };
+    return { main, made, tips };
     };
     const key = S.mode === 'strategy' ? keyHtml(lvl)
       : S.mode === 'change' ? `<div class="sr-key"><span><i style="background:rgba(232,72,76,.9)"></i>${lead.verb} more than on the average card</span><span><i style="background:rgba(74,120,200,.9)"></i>${lead.verb} less</span><span><i style="background:#2a2a2a"></i>about the same</span><span>the number is the change in points</span></div>`
@@ -730,8 +777,15 @@ export function initStreetReports(el, ctx) {
     bind('sr-by', k => { S.by = k; render(); });
     bind('sr-gview', k => { S.gridView = k; render(); });
     const gmain = body.querySelector('#sr-gmain');
+    // a cell's formatted tooltip is made when the pointer first reaches it
+    let cellTips = [];
+    gmain.addEventListener('mouseover', e => {
+      const c = e.target instanceof Element ? e.target.closest('.sr-cell[data-t]') : null;
+      if (c && !c.dataset.tipHtml) c.dataset.tipHtml = cellTips[+c.dataset.t]?.().html || '';
+    });
     const draw = preview => {
-    const { main, made } = build(preview);
+    const { main, made, tips } = build(preview);
+    cellTips = tips;
     gmain.innerHTML = main;
     const one = gmain.querySelector('#sr-one'), list = gmain.querySelector('.sr-list');
     if (one && list) {

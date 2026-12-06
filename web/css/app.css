@@ -1417,6 +1417,10 @@ button.lb-go:hover { background: var(--panel2); }
 #tip .rep-tip-metrics > :not(:nth-child(3n + 1)) { text-align: right;
   font-family: var(--font-data); font-variant-numeric: tabular-nums; }
 #tip .rep-tip-metrics > b { font-size: 10px; color: var(--ink-dim); }
+/* turn and river reports: plain numbers under the action rows, and a closing note */
+#tip .sr-tipfacts { margin-top: 0; }
+#tip .tip-rows + .sr-tipfacts { margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--line2); }
+#tip .sr-tipnote { margin-top: 8px; font-size: 11px; }
 .info-dot {
   display: inline-flex; align-items: center; justify-content: center;
   width: 15px; height: 15px; border-radius: 50%;
