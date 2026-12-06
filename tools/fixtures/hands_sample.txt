@@ -39,7 +39,7 @@ Table 'Alpha' 6-max Seat #5 is the button
 Seat 1: villain_a ($100 in chips)
 Seat 2: villain_b ($131.50 in chips)
 Seat 3: villain_c ($100 in chips)
-Seat 4: villain_d ($265 in chips)
+Seat 4: villain_d ($75.50 in chips)
 Seat 5: villain_e ($97.50 in chips)
 Seat 6: Hero ($92.70 in chips)
 Hero: posts small blind $0.50

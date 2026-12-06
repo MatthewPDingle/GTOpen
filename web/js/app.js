@@ -9,6 +9,7 @@ import { initPreflopLab } from './preflop_lab.js';
 import { exportPublicationLabel } from './preflop_preview.js';
 import { findLabExport, labBrowseContext } from './lab_context.js';
 import { initReports } from './reports.js';
+import { initMyHands } from './my_hands.js';
 import { initBrowseBestSize } from './best_size.js';
 import { initTrust } from './trust.js';
 import { allinThresholdPercent, allinThresholdRequest } from './threshold.js';
@@ -53,6 +54,7 @@ function showTab(name) {
   // PREVIOUS tree's solution until the first solve finished
   if (name === 'browse' && state.built) browser.refresh();
   if (name === 'setup') drawChart(chartHistory); // canvas can't size/draw while hidden
+  if (name === 'hands') myHands.show();
   renderStrip();
 }
 tabs.forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
@@ -1645,8 +1647,11 @@ initPreflopLab({
 // Flop reports
 // ---------------------------------------------------------------------------
 
-/** Apply a report's spot + a chosen board into SETUP, then build and solve. */
-async function openReportSpot(spot, board, steps = []) {
+/** Apply a report's spot + a chosen board into SETUP, then build and solve.
+ *  `steps` is where Browse lands: action indices up to the first card, or a
+ *  whole Browse path (My Hands). `pin` = `{ player, cell }` also picks a hand
+ *  in that player's grid. */
+async function openReportSpot(spot, board, steps = [], pin = null) {
   setSetupPlayers(2); // reports are two-player spots
   setPositionFields(spot.positions);
   $('cfg-pot').value = spot.starting_pot;
@@ -1672,14 +1677,15 @@ async function openReportSpot(spot, board, steps = []) {
   await editor.setWeightsFromText(spot.range_oop);
   showTab('setup');
   refreshSession();
-  toast(`report spot loaded on ${board} — building…`);
+  toast(`${pin ? 'hand' : 'report spot'} loaded on ${board} — building…`);
   // await the build directly (polling a client flag raced against in-flight
   // builds), then solve, then land in Browse
   if (!await buildTree()) return;
   startSolve();
   // land at the report's line on this flop (its action steps up to the
   // first card; the tree is browsable mid-solve)
-  if (steps.length) browser.path = steps.map(i => ({ type: 'action', index: i }));
+  if (steps.length) browser.path = steps.map(i => (typeof i === 'number' ? { type: 'action', index: i } : i));
+  if (pin) { browser.player = pin.player; browser.selectedCell = pin.cell; }
   showTab('browse');
 }
 
@@ -1710,6 +1716,16 @@ const reports = initReports({
   openInBrowse: openReportSpot,
   // a card of a turn or river report: the open solve at that line
   openLine: path => { browser.path = path; showTab('browse'); },
+});
+// MY HANDS: played hands checked against the solve
+const myHands = initMyHands({
+  els: {
+    drop: $('mh-drop'), file: $('mh-file'), addNote: $('mh-add-note'),
+    sessions: $('mh-sessions'), count: $('mh-count'), main: $('mh-main'),
+  },
+  toast,
+  // a hand's flop, solved again in Browse at one of its decisions
+  openHand: ({ spot, board, path, player, cell }) => openReportSpot(spot, board, path, { player, cell }),
 });
 // Browse's TURN REPORT / RIVER REPORT button at the card picker
 browser.onStreetReport = path => { showTab('reports'); reports.buildStreetReport(path); };

@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.29.0 - 2026-12-06
+
+- **New tab: 4 · MY HANDS. Load the hands you played and see where your play cost the most against the solve, worst first.** Drop a hand history file (the text a poker site writes) on the tab and press CHECK. Every hand is checked before the flop against the game open in the Preflop Lab, and every hand that two players took to the flop gets its own flop solve, with the two ranges that reach it and the bet sizes really used.
+- **The list is one line per hand:** your cards, your seat, the spot, your costliest decision, what the solve does there with your exact cards, and the big blinds it cost. Click a column to sort. On top, in words: what you gave up in all, per 100 hands, the one mistake that costs most if there is one, and the loss street by street.
+- **Click a hand to see it street by street,** with every decision you made, the solve's mix for your cards as a bar, and what you lost. Point at a bar for each action: how often the solve takes it with your hand and with all hands, and what it gives up. OPEN IN BROWSE solves that flop again and opens it at your decision with your hand picked.
+- **Only solved play is judged.** A hand with three or more players on the flop is checked before the flop only, and a hand that leaves what the solve covers (a limp in a game solved without limps, a play the solve never makes) is checked up to there. A grey tag in the row says which, and why.
+- The hands stay on your computer, in GTOpen's saves folder. Nobody's name is kept. Checking the flops uses the same solver as the reports, so the two take turns. Typing in a live hand is not in yet.
+- This version needs GTOpen restarted (it rebuilds itself): the header shows "restart GTOpen" until then.
+
 ## 1.28.3 - 2026-12-06
 
 - **Best size: the card to try sizes on is picked from a box of cards in the four suit colours.** The old menu was drawn by the phone itself, which ignores the app's colours (diamonds came out red, clubs black). The button now opens the app's own box: one row per suit, ace to two, each card in its suit colour. Sizes already typed beside it are kept when a card is picked.

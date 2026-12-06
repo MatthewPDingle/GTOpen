@@ -5,7 +5,7 @@
 // keeps the tab it was on, so nobody loses their place in Browse. A link to
 // a Browse node (/#line=...) opens Browse.
 
-export const TABS = ['preflop', 'setup', 'browse', 'reports'];
+export const TABS = ['preflop', 'setup', 'browse', 'reports', 'hands'];
 export const DEFAULT_TAB = 'preflop';
 /** Where the tab in use is kept. sessionStorage: it lasts for a refresh of
  *  this browser tab and is not shared with other tabs or windows. */

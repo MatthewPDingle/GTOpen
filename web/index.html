@@ -20,6 +20,7 @@
       <button class="tab" data-tab="setup">1 · SETUP/SOLVE POSTFLOP</button>
       <button class="tab" data-tab="browse">2 · BROWSE POSTFLOP</button>
       <button class="tab" data-tab="reports">3 · POSTFLOP REPORTS</button>
+      <button class="tab" data-tab="hands">4 · MY HANDS</button>
     </nav>
     <div id="hdr-right">
       <div id="solve-controls" class="hidden">
@@ -259,6 +260,21 @@
   </main>
 
   <!-- ============================= REPORTS ============================== -->
+  <!-- ============================ MY HANDS ============================ -->
+  <!-- Played hands from a hand history file, checked against the solve. -->
+  <main id="view-hands" class="view">
+    <div class="mh">
+      <section class="panel mh-side">
+        <h2>Add hands</h2>
+        <label class="mh-drop" id="mh-drop" data-tip="The hand history text a poker site writes, one file or several. The file is read here and kept by GTOpen on this computer; nobody's name is kept.">Drop a hand history file here<br>or <b>choose a file</b><input type="file" id="mh-file" accept=".txt,.log,text/plain" multiple hidden></label>
+        <div id="mh-add-note" class="mh-note hidden" role="status"></div>
+        <h2 class="mh-sessions-h">Sessions <span id="mh-count"></span></h2>
+        <div id="mh-sessions"></div>
+      </section>
+      <section class="panel mh-main" id="mh-main"></section>
+    </div>
+  </main>
+
   <main id="view-reports" class="view">
     <div class="reports-layout">
       <button type="button" id="rep-side-show" class="rep-rail" aria-label="Show the report library" data-tip="Show the library and New report.">▸<span>LIBRARY</span></button>

@@ -103,6 +103,23 @@ assert.deepEqual(hu.seats.map(s => s.pos), ['SB', 'BB']);
 assert.equal(hu.hero, 0);
 assert.deepEqual(hu.pre[0], { p: 0, a: 'raise', to: 2.5 });
 
+// the text CoinPoker's histories arrive in: the site's name twice, an ante from
+// every seat, and an all-in raise written without its total
+const ante = readHand([
+  "PokerStars PokerStars Hand #124: Hold'em No Limit ($0.50/$1.00 USD) - 2025/08/01 01:00:00 ET",
+  "Table 'COIP123' 7-max Seat #3 is the button",
+  'Seat 1: P1 ($100 in chips)', 'Seat 2: Hero ($80 in chips)', 'Seat 3: P3 ($100 in chips)',
+  'P1: posts the ante $0.10', 'Hero: posts the ante $0.10', 'P3: posts the ante $0.10',
+  'P1: posts small blind $0.50', 'Hero: posts big blind $1',
+  '*** HOLE CARDS ***', 'Dealt to Hero [Kh Kd]', 'P3: raises $2 to $3', 'P1: folds',
+  'Hero: raises $78.90 and is all-in', 'P3: folds', 'Uncalled bet ($76.90) returned to Hero',
+]);
+assert.equal(ante.odd, null);
+assert.equal(ante.id, '124');
+assert.equal(ante.ante, 0.1);
+assert.deepEqual(ante.seats.map(s => s.pos), ['BTN', 'SB', 'BB']);
+assert.deepEqual(ante.pre[2], { p: 2, a: 'raise', to: 79.9, allin: true });
+
 // text that is not a hand history at all
 assert.deepEqual(readHistory('hello\nworld'), { hands: [], skipped: 0 });
 

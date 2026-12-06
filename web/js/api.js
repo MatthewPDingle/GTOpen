@@ -140,6 +140,16 @@ export const api = {
   pfNode: path => req('POST', '/api/preflop/node', { path }).then(readSeatView),
   pfExport: path => req('POST', '/api/preflop/export', { path }),
   pfExport3: path => req('POST', '/api/preflop/export3', { path }),
+  // what each action is worth to each hand class (My Hands)
+  pfActionEvs: path => req('POST', '/api/preflop/action-evs', { path }),
+  // My Hands: sessions of played hands and the worker that solves their flops
+  handsList: () => req('GET', '/api/hands'),
+  handsGet: (name, resultsOnly = false) => req('POST', '/api/hands/get', resultsOnly ? { name, results_only: true } : { name }),
+  handsSave: (name, doc, fresh = false) => req('POST', '/api/hands/save', { name, doc, fresh }),
+  handsDelete: name => req('POST', '/api/hands/delete', { name }),
+  handsRun: (name, jobs) => req('POST', '/api/hands/run', { name, jobs }),
+  handsStatus: () => req('GET', '/api/hands/status'),
+  handsStop: () => req('POST', '/api/hands/stop'),
   pfTable: seats => req('POST', '/api/preflop/table', { seats }),
   pfGenerate: (seat, stats, name, adaptive_from = 0.25) => req('POST', '/api/preflop/generate', { seat, stats, name, adaptive_from }),
   pfContextualPreview: (version, cfg, seat, context) => req('POST', '/api/preflop/contextual-preview', { version, cfg, seat, context }),

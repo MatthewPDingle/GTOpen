@@ -5751,9 +5751,17 @@ async fn main() {
         .route("/api/preflop/export", post(pf_export))
         .route("/api/hands", get(hands::list))
         .route("/api/hands/get", post(hands::get))
-        .route("/api/hands/save", post(hands::save))
+        // A session of a few thousand hands, each flop with its two ranges,
+        // is far over Axum's 2 MiB default.
+        .route(
+            "/api/hands/save",
+            post(hands::save).layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024)),
+        )
         .route("/api/hands/delete", post(hands::delete))
-        .route("/api/hands/run", post(hands::run))
+        .route(
+            "/api/hands/run",
+            post(hands::run).layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024)),
+        )
         .route("/api/hands/status", get(hands::status))
         .route("/api/hands/stop", post(hands::stop))
         .route("/api/preflop/export3", post(pf_export3))

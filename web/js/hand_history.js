@@ -178,7 +178,11 @@ export function readHand(lines) {
     const step = { p, a: { folds: 'fold', checks: 'check', calls: 'call', bets: 'bet', raises: 'raise' }[verb] };
     if (verb === 'calls' || verb === 'bets' || verb === 'raises') {
       let to;
-      if (verb === 'raises') to = amount((rest.match(/\bto\s+(\S+)/) || [])[1]);
+      if (verb === 'raises') {
+        to = amount((rest.match(/\bto\s+(\S+)/) || [])[1]);
+        // "raises $98.90 and is all-in", with no "to": everything the player has
+        if (!Number.isFinite(to) && allin) to = put[p] + left[p];
+      }
       else if (verb === 'bets') to = put[p] + amount(rest.slice(5));
       else to = Math.min(high, put[p] + amount(rest.slice(6)));
       if (!Number.isFinite(to)) { odd('an amount cannot be read'); break; }

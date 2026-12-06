@@ -532,6 +532,54 @@ cards.js). The hand filter of the Grids is a FILTERS panel beside them that reus
 Browse's `.filter-row` look and rules (point to preview, click to keep,
 INCLUDE / EXCLUDE, `S.hands`), not a row of chips. Browse's old runouts report was removed for these reports.
 
+MY HANDS, played hands checked against the solve (tab `hands`; reader
+`web/js/hand_history.js`, arithmetic `web/js/hand_check.js`, words
+`web/js/hand_words.js`, page `web/js/my_hands.js`, server
+`crates/server/src/hands.rs`; `node tools/test_hand_history.mjs`,
+`test_hand_check.mjs`, `test_hand_words.mjs`, `cargo test -p server hands`).
+A hand history file is read IN THE BROWSER into plain hands (amounts in bb,
+seats in preflop order, nobody's name kept) and stored as a session document
+the page owns (`POST /api/hands/save {name, doc, fresh?}`, `get {name,
+results_only?}`, `delete`, GET `/api/hands`; files in `saves/hands/`, which is
+gitignored: a user's hands never go into the repo). CHECK has two parts.
+BEFORE THE FLOP the page walks each hand down the game open in the Preflop
+Lab (`walkPreflop`): a hand with fewer players than the game has seats is
+played from the later seats (the first ones fold), a real raise takes the
+tree's nearest raise, and at each decision of the user it reads the solve's
+mix for the hand class and `POST /api/preflop/action-evs {path}`
+(`PreflopSolver::action_values`: bb per action and class, the seat's best
+reply afterwards against the others' solved play; a fold is minus what the
+seat has in). AFTER THE FLOP, two players only, the page builds one job per
+hand (`flopJob`: the two ranges of `/api/preflop/export` at the line's end,
+the real pot and stacks, the report menus with every real bet size put in
+place of the nearest one, real raises as `N.NNx`) and `POST /api/hands/run
+{name, jobs}` starts the hands worker: it solves each flop like a report
+board (0.3% of the pot, 600 rounds), walks the hand and prices each decision
+of the user with the best-reply values of `exploit_view`. Progress is GET
+`/api/hands/status`, `POST /api/hands/stop` stops it; results are written
+beside the session (`<name>.flops.json`) every few hands, so a stopped check
+is picked up by CHECK THE REST. Reports and a hands run both want the solver,
+so each refuses to start while the other runs (`claim_report`,
+`hands::run`), and the worker starts the report queue when it ends. Rules:
+a decision's loss is the best SOLVED action's value less the chosen one's
+(solved: the range takes it 5% of the time after the flop, `PLAYED`, 1 in
+1,000 before it, `RARE_STEP`, or it is the one chosen), under 0.05 bb counts
+as nothing (`NOISE_BB`), and so does an action the solve itself takes with
+the user's very cards 5% of the time or more (`MIXED`, `inTheMix`: a solve of
+finite accuracy does not price the two sides of its own mix alike, and
+calling that a mistake would be wrong); the user's fold ends the check of the
+hand; nothing is read behind an action of the OTHER player
+that the solve does not make (the walk is cut and the row gets a grey tag
+that says why); the user's own unsolved action after the flop is priced by
+`play_sometimes` and solving on, as WHY does, and before the flop it is
+priced roughly and ends the check; the user's cards are added to their flop
+range at weight 0.05 when the solve never brings them there (`ADDED_WEIGHT`).
+Keep the page in Pan's taste: one slim sortable line per hand, numbers in a
+formatted tooltip at the pointer, progress beside the CHECK button, cards in
+suit colours, grey tags with a tooltip instead of boxes. Not built yet:
+typing in a live hand, three players on the flop, CoinPoker's own file
+format if it differs from the PokerStars-style text read today.
+
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with
 `"sweep": {"player": 0|1, "sizes": [25,33,50,75,125], "target": 0.15,

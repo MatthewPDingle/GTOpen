@@ -148,6 +148,8 @@ export async function walkPreflop(hand, game, io) {
       actions: v.actions.map(a => ({ label: a.label, kind: a.kind, to: a.to })),
       freqs,
       mine: v.strategy ? Array.from({ length: na }, (_, a) => v.strategy[a * 169 + cls]) : null,
+      // how much of this hand the solve still brings here (1 = all of it)
+      held: v.reach ? v.reach[cls] : 1,
       chosen: idx,
       evs,
       loss: evs ? lossOf(evs, freqs, idx, RARE_STEP) : null,
@@ -155,6 +157,12 @@ export async function walkPreflop(hand, game, io) {
       path: [...path],
     });
     path.push(idx);
+    // a fold ends the user's hand: what the others do next is not theirs to answer for
+    if (step.a === 'fold') {
+      out.path = path;
+      out.end = { kind: 'folded', live: [], two: false, three: false, held: [] };
+      return out;
+    }
     // behind an action the solve never takes, the other seats' replies are
     // not solved and this game cannot be solved on from here
     if (rough) return stop({ who: 'you', pos: v.actor_pos, action: v.actions[idx].label, freq });
@@ -324,8 +332,21 @@ const STREET_WORD = { pre: 'before the flop', 0: 'on the flop', 1: 'on the turn'
 export const streetWord = street => STREET_WORD[street] || '';
 export const STREET_NAME = { pre: 'Preflop', 0: 'Flop', 1: 'Turn', 2: 'River' };
 
-/** A decision's loss as the list counts it: noise is nothing. */
-export const counted = d => (Number.isFinite(d?.loss) && d.loss >= NOISE_BB ? d.loss : 0);
+/** The solve's own mix for the user's cards at a decision, or null when the
+ *  solve does not bring those cards there (`held`: the share that arrives). */
+export function mixOf(d) {
+  if (!d?.mine || !((d.held ?? 1) >= 0.005)) return null;
+  return d.mine.reduce((a, b) => a + (b || 0), 0) > 0.5 ? d.mine : null;
+}
+/** The solve takes the user's action with these very cards this often or
+ *  more: then it is part of the solve's mix and not a mistake, whatever a
+ *  solve of finite accuracy says the two actions are worth. */
+export const MIXED = 0.05;
+export const inTheMix = (d, a = d?.chosen) => (mixOf(d)?.[a] || 0) >= MIXED;
+
+/** A decision's loss as the list counts it: noise is nothing, and so is an
+ *  action the solve itself takes with these cards. */
+export const counted = d => (Number.isFinite(d?.loss) && d.loss >= NOISE_BB && !inTheMix(d) ? d.loss : 0);
 
 /** The action the solve likes best for the user's cards among the solved ones. */
 export function bestAction(d, played = 0) {

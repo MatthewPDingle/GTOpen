@@ -288,11 +288,19 @@ fn walk_hand(
             continue;
         }
         // the user's decision
-        let mine = view.players[who]
+        let held = view.players[who]
             .hands
             .iter()
-            .find(|h| same_combo((h.c1, h.c2), want))
-            .and_then(|h| h.strategy.clone());
+            .find(|h| same_combo((h.c1, h.c2), want));
+        let mine = held.and_then(|h| h.strategy.clone());
+        // how much of the user's cards the solve still brings here (1 = all)
+        let held = held.map_or(0.0, |h| {
+            if h.weight > 0.0 {
+                (h.reach / h.weight) as f64
+            } else {
+                0.0
+            }
+        });
         let mut aside = false;
         if freqs[chosen] < PLAYED as f64 {
             // nobody was trained behind this action: make the range take it
@@ -326,6 +334,7 @@ fn walk_hand(
             "actions": view.actions,
             "freqs": freqs,
             "mine": mine,
+            "held": held,
             "chosen": chosen,
             "evs": evs,
             "loss": loss,
@@ -557,8 +566,24 @@ pub(crate) struct NameRequest {
     name: String,
 }
 
-pub(crate) async fn get(Json(req): Json<NameRequest>) -> Result<Json<serde_json::Value>, ApiError> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GetRequest {
+    name: String,
+    /// Leave the document out: the page has it and only wants the flop
+    /// results that came in since (a check that is running).
+    #[serde(default)]
+    results_only: bool,
+}
+
+pub(crate) async fn get(Json(req): Json<GetRequest>) -> Result<Json<serde_json::Value>, ApiError> {
     let path = doc_path(&req.name).map_err(bad_request)?;
+    if req.results_only {
+        return Ok(Json(serde_json::json!({
+            "name": req.name,
+            "results": read_results(&path),
+        })));
+    }
     let doc = read_json(&path).ok_or((
         StatusCode::NOT_FOUND,
         "no such session of hands".to_string(),

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { readHistory } from '../web/js/hand_history.js';
 import {
   classIndex, className, gameFit, gameNotes, walkPreflop, atTheFlop, flopJob, lossOf,
-  handScore, sessionSummary, mistakeKind, bestAction, bbText, counted, ADDED_WEIGHT, NOISE_BB,
+  handScore, sessionSummary, mistakeKind, bestAction, bbText, counted, inTheMix, mixOf, ADDED_WEIGHT, NOISE_BB,
 } from '../web/js/hand_check.js';
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
@@ -184,7 +184,9 @@ const [river, turn, fold, limped, tourney] = hands;
   assert.equal(pre.decisions.length, 1);
   assert.equal(pre.decisions[0].pos, 'BTN');
   assert.equal(pre.decisions[0].loss, 2);        // folded where the raise is worth 2 more
-  assert.equal(pre.end.kind, 'fold_win');
+  // the check ends at the user's fold: what the others did after it is not walked
+  assert.equal(pre.end.kind, 'folded');
+  assert.deepEqual(pre.path, [0, 0, 0, 0]);
   assert.deepEqual(flopJob(fold, {}, {}), { skip: 'no flop' });
   // a game with too few seats cannot hold the hand
   assert.equal(gameFit(river, { positions: ['BTN', 'SB', 'BB'] }).ok, false);
@@ -295,6 +297,18 @@ const dec = (street, kinds, chosen, evs, freqs) => ({
   assert.equal(sum.leak.hands, 2);
   // one hand is not a habit
   assert.equal(sessionSummary([row]).leak, null);
+}
+// an action the solve itself takes with these cards is no mistake, whatever
+// a solve of finite accuracy says it is worth; one it never takes is
+{
+  const d = { street: 2, chosen: 0, loss: 2.7, mine: [0.27, 0.73], held: 0.6, freqs: [0.7, 0.3], evs: [0, 2.7], actions: [{ kind: 'fold' }, { kind: 'call' }] };
+  assert.ok(inTheMix(d));
+  assert.equal(counted(d), 0);
+  assert.equal(counted({ ...d, mine: [0.01, 0.99] }), 2.7);
+  // the solve does not bring these cards here: its "mix" for them says nothing
+  assert.equal(mixOf({ ...d, held: 0.0002 }), null);
+  assert.equal(counted({ ...d, held: 0.0002 }), 2.7);
+  assert.equal(counted({ ...d, mine: null }), 2.7);
 }
 assert.equal(bbText(6.44), '6.4');
 assert.equal(bbText(0.02), '0.0');
