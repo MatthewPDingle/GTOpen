@@ -892,7 +892,7 @@ export class Browser {
     if (this.els.matrix) this.els.matrix.style.opacity = '.55';
     // Serialize overlapping navigations: the ribbon stays clickable during the
     // multi-second fetch, so only the LATEST refresh may apply its response
-    // (same staleness idea as loadRunouts/loadExploit, generation-counted).
+    // (same staleness idea as loadExploit, generation-counted).
     const gen = ++this._refreshGen;
     this.loadingNode = true;
     this.renderEmptyState();
@@ -1067,7 +1067,7 @@ export class Browser {
   /** How many players the spot being browsed has (2 until a node is read). */
   get np() { return this.view?.players?.length || (this.seats ? 3 : 2); }
   everyPlayer() { return Array.from({ length: this.np }, (_, p) => p); }
-  /** A three-player spot: node locking, find best size and runouts are for
+  /** A three-player spot: node locking, find best size and street reports are for
    *  two players only for now. */
   get threeWay() { return this.np === 3; }
   /** False for a player who has folded on the way to this node. */
@@ -1259,8 +1259,6 @@ export class Browser {
     const picker = this.els.cardPicker;
     el.innerHTML = '';
     picker.classList.add('hidden');
-    this.els.runouts && (this.els.runouts.innerHTML = '');
-    this.runoutRep = null; // drop any prior runouts report when the node changes
     // BROWSE is reachable before any solve (and after a failed root fetch)
     if (!this.view) { this.els.actionsTitle.textContent = ''; return; }
     if (this.mode === 'exploit') this.renderExploitBanner(el);
@@ -1383,23 +1381,11 @@ export class Browser {
           picker.appendChild(b);
         }
       }
-      // runouts report
-      const btn = document.createElement('button');
-      btn.className = 'btn';
-      btn.style.marginTop = '12px';
-      btn.textContent = 'RUNOUTS REPORT';
-      btn.dataset.tip = 'Strategy and equity for every possible next card.';
-      btn.addEventListener('click', () => this.loadRunouts(btn));
-      if (this.threeWay) {
-        btn.disabled = true;
-        btn.dataset.tip = 'The runouts report is for two players only for now.';
-      }
-      el.appendChild(btn);
       // the turn or river report: this decision on every card, in REPORTS
       const street = this.view.street === 1 ? 'turn' : 'river';
       const rep = document.createElement('button');
       rep.className = 'btn primary';
-      rep.style.margin = '12px 0 0 8px';
+      rep.style.marginTop = '12px';
       rep.textContent = `${street.toUpperCase()} REPORT`;
       rep.dataset.tip = `Opens POSTFLOP REPORTS with a report of every ${street} card: which hands bet which cards and with what size, hand grids per kind of card, who keeps barreling, and why. Read from this solve in a few seconds.`;
       const path = this.path.slice();
@@ -1927,185 +1913,6 @@ export class Browser {
       } catch (e) { this.fail(e); }
     });
     foot.appendChild(freeze);
-  }
-
-  async loadRunouts(btn) {
-    btn.disabled = true; btn.textContent = 'computing…';
-    const forPath = JSON.stringify(this.path); // guard against navigating away mid-compute
-    let rep;
-    try { rep = await api.runouts(this.path); }
-    catch (e) { this.fail(e); btn.disabled = false; btn.textContent = 'RUNOUTS REPORT'; return; }
-    btn.disabled = false; btn.textContent = 'RUNOUTS REPORT';
-    if (JSON.stringify(this.path) !== forPath) return; // stale: user moved on
-    this.runoutRep = rep;
-    this.runoutSort = { col: 'card', dir: -1 }; // default: high card -> low
-    this.renderRunouts();
-  }
-
-  renderRunouts() {
-    const rep = this.runoutRep;
-    const el = this.els.runouts;
-    if (!el) return;
-    // keep keyboard focus on the sort column across the rebuild
-    const focusSort = document.activeElement?.classList?.contains('ro-sort')
-      ? document.activeElement.dataset.sort : null;
-    el.innerHTML = '';
-    if (!rep) return;
-    if (!this.runoutMetric) this.runoutMetric = 'eq';
-    if (!this.runoutTex) this.runoutTex = 'all';
-    const colors = computeActionColors(rep.actions, this.view ? this.view.pot : 0);
-    // aggression = combined bet/raise frequency; the natural "strategy" sort key
-    const aggrIdx = rep.actions
-      .map((a, k) => (a.kind === 'bet' || a.kind === 'raise') ? k : -1).filter(k => k >= 0);
-    const stratVal = row => {
-      if (!row.freqs || !row.freqs.length) return null;          // all-in runout, no action
-      if (aggrIdx.length) return aggrIdx.reduce((s, k) => s + (row.freqs[k] || 0), 0);
-      return 1 - (row.freqs[0] || 0);                            // fallback: non-first action share
-    };
-    const metric = this.runoutMetric;
-    const eqr = (row, p) =>
-      row.ev && row.ev[p] != null && row.eq[p] != null && row.eq[p] > 0.02 && rep.pot > 0
-        ? row.ev[p] / (rep.pot * row.eq[p]) : null;
-    const mval = (row, p) =>
-      metric === 'eq' ? (row.eq[p] != null ? row.eq[p] : null) :
-      metric === 'ev' ? (row.ev && row.ev[p] != null ? row.ev[p] : null) :
-      eqr(row, p);
-    const mfmt = v =>
-      v == null ? '—' :
-      metric === 'eq' ? (v * 100).toFixed(1) :
-      metric === 'ev' ? fmt(v) : v.toFixed(2);
-
-    // card textures vs the current board
-    const board = (this.view && this.view.board) || [];
-    const bRanks = board.map(c => RANKS.indexOf(c[0]));
-    const bSuits = board.map(c => c[1]);
-    const bMax = Math.max(...bRanks);
-    const texOf = card => {
-      const r = RANKS.indexOf(card[0]);
-      const flushy = bSuits.filter(x => x === card[1]).length >= 2;
-      const paired = bRanks.includes(r);
-      const over = r > bMax;
-      const straighty = bRanks.filter(x => x !== r && Math.abs(x - r) <= 3).length >= 2;
-      return { all: true, flushy, paired, over, straighty,
-        brick: !flushy && !paired && !over && !straighty };
-    };
-    const TEX = [
-      ['all', 'ALL', ''],
-      ['flushy', 'FLUSH', 'Cards bringing a third (or fourth) card of a suit.'],
-      ['paired', 'PAIRS', ''],
-      ['straighty', 'STRAIGHTY', 'Cards within 3 ranks of two or more board cards.'],
-      ['over', 'OVER', 'Overcards to the board.'],
-      ['brick', 'BRICK', 'None of the above.'],
-    ];
-
-    const valOf = (row, col) =>
-      col === 'card' ? RANKS.indexOf(row.card[0]) * 4 + SUITS.indexOf(row.card[1]) :
-      col === 'strat' ? stratVal(row) :
-      col === 'oop' ? mval(row, 0) : mval(row, 1);
-
-    const { col: sortCol, dir: sortDir } = this.runoutSort;
-    const rows = rep.rows.filter(r => texOf(r.card)[this.runoutTex]).sort((a, b) => {
-      const av = valOf(a, sortCol), bv = valOf(b, sortCol);
-      if (av == null && bv == null) return 0;
-      if (av == null) return 1;                                  // nulls always last
-      if (bv == null) return -1;
-      return sortDir === -1 ? bv - av : av - bv;
-    });
-
-    // metric + texture controls
-    const bar = document.createElement('div');
-    bar.className = 'ro-controls';
-    const MET = [
-      ['eq', 'EQ', ''],
-      ['ev', 'EV', 'Average EV on each runout (pot-share: EV OOP + EV IP = pot).'],
-      ['eqr', 'EQR', 'Equity realization = EV / (pot \u00d7 equity). 1.00 = exactly your equity share; above 1 over-realizes, below under-realizes.'],
-    ];
-    bar.innerHTML =
-      `<div class="seg">${MET.map(([k, l, t]) =>
-        `<button data-m="${k}" class="${k === metric ? 'active' : ''}" data-tip="${t}">${l}</button>`).join('')}</div>` +
-      `<div class="seg">${TEX.map(([k, l, t]) =>
-        `<button data-t="${k}" class="${k === this.runoutTex ? 'active' : ''}" data-tip="${t}">${l}</button>`).join('')}</div>`;
-    el.appendChild(bar);
-    bar.querySelectorAll('button[data-m]').forEach(b =>
-      b.addEventListener('click', () => { this.runoutMetric = b.dataset.m; this.renderRunouts(); }));
-    bar.querySelectorAll('button[data-t]').forEach(b =>
-      b.addEventListener('click', () => { this.runoutTex = b.dataset.t; this.renderRunouts(); }));
-
-    const arrow = key => key === sortCol ? (sortDir === -1 ? ' ▼' : ' ▲') : '';
-    const cls = key => `ro-sort${key === sortCol ? ' sorted' : ''}`;
-    const ariaSort = key => key === sortCol ? (sortDir === -1 ? 'descending' : 'ascending') : 'none';
-    // real buttons (role=columnheader carries aria-sort); one shared hint below
-    const sortBtn = (clsName, key, label, style = '') =>
-      `<button type="button" role="columnheader" aria-sort="${ariaSort(key)}" ` +
-      `class="${clsName} ${cls(key)}" data-sort="${key}" ` +
-      `style="background:none;border:0;font:inherit;color:inherit;padding:0;text-align:inherit;cursor:pointer;${style}">` +
-      `${label}${arrow(key)}</button>`;
-    const stratLabel = rep.player != null ? this.posLabel(rep.player) + ' strategy' : 'strategy';
-    const mname = metric.toUpperCase();
-    const hint = document.createElement('div');
-    hint.className = 'dim';
-    hint.style.cssText = 'font-size:10px;margin:2px 0 5px';
-    hint.textContent = 'click a column to sort';
-    el.appendChild(hint);
-    const head = document.createElement('div');
-    head.className = 'combo-row head';
-    head.innerHTML =
-      sortBtn('cname', 'card', 'card') +
-      sortBtn('cbar', 'strat', stratLabel, 'height:auto;display:block') +
-      sortBtn('cnum', 'oop', `OOP ${mname}`, 'text-align:right') +
-      sortBtn('cnum', 'ip', `IP ${mname}`, 'text-align:right');
-    el.appendChild(head);
-
-    // aggregate over the visible (filtered) cards, equal weight per card
-    if (rows.length) {
-      const mean = xs => {
-        const v = xs.filter(x => x != null);
-        return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
-      };
-      const withAct = rows.filter(r => r.freqs && r.freqs.length);
-      const aggBar = rep.actions.map((a, k) => {
-        const f = mean(withAct.map(r => r.freqs[k] || 0)) || 0;
-        return `<div style="width:${(f * 100).toFixed(1)}%;background:${colors[k]}" data-tip="${a.label}: ${(f * 100).toFixed(1)}% averaged over ${withAct.length} cards"></div>`;
-      }).join('');
-      const agg = document.createElement('div');
-      agg.className = 'combo-row ro-agg';
-      agg.innerHTML =
-        `<span class="cname" data-tip="Equal-weight average over the ${rows.length} cards shown.">avg·${rows.length}</span>` +
-        `<span class="cbar">${aggBar}</span>` +
-        `<span class="cnum">${mfmt(mean(rows.map(r => mval(r, 0))))}</span>` +
-        `<span class="cnum">${mfmt(mean(rows.map(r => mval(r, 1))))}</span>`;
-      el.appendChild(agg);
-    }
-
-    for (const row of rows) {
-      const r = document.createElement('div');
-      r.className = 'combo-row';
-      const name = `<span class="suit-${row.card[1]}">${row.card[0]}${SUIT_GLYPH[row.card[1]]}</span>`;
-      const rbar = row.freqs.map((f, k) =>
-        `<div style="width:${(f * 100).toFixed(1)}%;background:${colors[k]}" data-tip="${rep.actions[k].label}: ${(f * 100).toFixed(1)}% of range"></div>`).join('');
-      r.innerHTML = `<span class="cname">${name}</span><span class="cbar">${rbar}</span>
-        <span class="cnum">${mfmt(mval(row, 0))}</span>
-        <span class="cnum">${mfmt(mval(row, 1))}</span>`;
-      el.appendChild(r);
-    }
-    // legend
-    const leg = document.createElement('div');
-    leg.className = 'legend';
-    rep.actions.forEach((a, k) => {
-      leg.innerHTML += `<span class="key"><i style="background:${colors[k]}"></i>${a.label}</span>`;
-    });
-    el.appendChild(leg);
-
-    head.querySelectorAll('.ro-sort').forEach(h =>
-      h.addEventListener('click', () => {
-        const col = h.dataset.sort;
-        if (this.runoutSort.col === col) this.runoutSort.dir *= -1; // same column: flip
-        else this.runoutSort = { col, dir: -1 };                    // new column: desc first
-        this.renderRunouts();
-      }));
-    if (focusSort != null) {
-      el.querySelector(`.ro-sort[data-sort="${focusSort}"]`)?.focus();
-    }
   }
 
   // ----- matrix -----

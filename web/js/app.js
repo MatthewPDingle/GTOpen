@@ -1471,7 +1471,6 @@ const browser = new Browser({
   actionList: $('action-list'),
   actionsTitle: $('actions-title'),
   cardPicker: $('card-picker'),
-  runouts: $('runouts-report'),
   handsContent: $('hands-content'),
   handsLabel: $('hands-label'),
   handsTabs: document.querySelector('.hands-tabs'),

@@ -10,7 +10,7 @@
 // line, WHY, the rivers) need the same solve to be open still.
 
 import { api } from './api.js';
-import { RANKS, SUIT_GLYPH, cardFromString } from './cards.js';
+import { RANKS, SUIT_GLYPH, SUIT_COLOR, cardFromString, cardHtml, cardsHtml } from './cards.js';
 import { positionLabel } from './positions.js';
 import { classify } from './classify.js';
 import { GAINS, WHY_COLORS, WHY_REST, GAIN_NOTES, PART_LABELS, storyGroup } from './why.js';
@@ -22,7 +22,6 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const pc = x => Math.round(100 * x) + '%';
 const bb = x => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(2);
 const BY_OPTIONS = [['kind', 'KIND OF CARD', 'What the card does to the board: high card, blank, straight card, flush card, pairs the board.'], ['rank', 'RANK'], ['suit', 'SUIT']];
-const cardHtml = c => `${c[0]}<span class="suit-${c[1]}">${SUIT_GLYPH[c[1]]}</span>`;
 const boardHtml = cards => cards.map(cardHtml).join(' ');
 const act = index => ({ type: 'action', index });
 
@@ -76,7 +75,7 @@ export function initStreetReports(el, ctx) {
   let metas = [];
   const S = fresh();
   function fresh() {
-    return { rep: null, line: [], tab: 'chart', show: 'strategy', by: 'kind', mode: 'strategy', hand: 'all', handAt: 'before',
+    return { rep: null, line: [], tab: 'chart', show: 'strategy', by: 'kind', gridView: 'all', gridKey: null, mode: 'strategy', hand: 'all', handAt: 'before',
       target: null, follow: null, followKind: null, followBet: null, cmpA: null, cmpB: null, cmpHand: null, sizeGroup: null, sizeCard: null,
       sort: { key: 'card', dir: 1 }, busy: '', error: '', seq: 0, sweep: null };
   }
@@ -288,12 +287,13 @@ export function initStreetReports(el, ctx) {
    *  kept by kind of hand and kind of river card. */
   async function ensureRivers(group, bet) {
     const key = [lineKey(), group.key, bet].join('|');
-    if (S.rep.rivers[key]) return S.rep.rivers[key];
+    if (S.rep.rivers[key]?.v === 2) return S.rep.rivers[key];
     if (!await stillOpen()) throw new Error(GONE);
     const lvl = level(), actor = lvl.actor;
     const reply = await api.node([...pathOf(group.cards[0]), act(bet)]);
     const call = reply.node_type === 'action' ? reply.actions.findIndex(a => a.kind === 'call') : -1;
-    const out = { none: true };
+    // v 2: one sum per river card and its kind ("over|Ks"), grouped when drawn
+    const out = { v: 2, none: true };
     if (call >= 0) {
       const deck = [];
       for (let r = 12; r >= 0; r--) for (const s of 'shdc') deck.push(RANKS[r] + s);
@@ -316,7 +316,7 @@ export function initStreetReports(el, ctx) {
         setBusy(`Reading the rivers… ${++done} of ${jobs.length}`);
         if (v.node_type !== 'action' || v.player !== actor) return;
         out.actions = out.actions || v.actions; out.pot = out.pot || v.pot; out.none = false;
-        const rk = SR.cardKind([...S.rep.board, card], rv);
+        const rk = SR.cardKind([...S.rep.board, card], rv) + '|' + rv;
         for (const h of v.players[actor].hands) {
           if (!h.strategy || !(h.reach > 1e-4)) continue;
           const w = h.reach * (h.valid ?? 1);
@@ -350,9 +350,15 @@ export function initStreetReports(el, ctx) {
     `<span><i style="background:${colorsOf(lvl)[k]}"></i>${esc(lvl.actions[k].label)}${f ? ` <b>${pc(f[k])}</b>` : ''}</span>`).join('') + `</div>`;
   const seg = (id, options, on) => `<div class="seg sr-seg" id="${id}">` + options.map(([k, label, tip]) =>
     `<button type="button" data-k="${esc(k)}" class="${k === on ? 'active' : ''}"${tip ? ` data-tip="${esc(tip)}"` : ''}>${esc(label)}</button>`).join('') + `</div>`;
-  const select = (id, options, on) => `<select id="${id}">` + options.map(o => o.group
-    ? `<optgroup label="${esc(o.group)}">${o.options.map(([k, l]) => `<option value="${esc(k)}"${k === on ? ' selected' : ''}>${esc(l)}</option>`).join('')}</optgroup>`
-    : `<option value="${esc(o[0])}"${o[0] === on ? ' selected' : ''}>${esc(o[1])}</option>`).join('') + `</select>`;
+  // An option may carry a colour as its third part (a card in its suit's
+  // colour); the closed menu then shows the picked option's colour too.
+  const select = (id, options, on) => {
+    const flat = options.flatMap(o => o.group ? o.options : [o]);
+    const tinted = flat.some(o => o[2]), picked = flat.find(o => o[0] === on);
+    const opt = ([k, l, color]) => `<option value="${esc(k)}"${k === on ? ' selected' : ''}${tinted ? ` style="color:${color || 'var(--ink)'}"` : ''}>${esc(l)}</option>`;
+    return `<select id="${id}"${tinted ? ` class="sr-tinted" style="color:${picked?.[2] || 'var(--ink)'}"` : ''}>` + options.map(o => o.group
+      ? `<optgroup label="${esc(o.group)}" style="color:var(--ink-dim)">${o.options.map(opt).join('')}</optgroup>` : opt(o)).join('') + `</select>`;
+  };
   const bind = (id, fn, ev = 'click') => {
     const node = el.querySelector('#' + id);
     if (!node) return;
@@ -375,8 +381,23 @@ export function initStreetReports(el, ctx) {
   const groupsBy = by => SR.cardGroups(S.rep.board, S.rep.cards, by);
   const groupOptions = () => [
     { group: 'Kinds of card', options: groupsBy('kind').map(g => [g.key, `${g.label} (${g.sub})`]) },
-    { group: 'One rank', options: groupsBy('rank').map(g => [g.key, g.label]) }];
-  const findGroup = key => [...groupsBy('kind'), ...groupsBy('rank')].find(g => g.key === key);
+    { group: 'One rank', options: groupsBy('rank').map(g => [g.key, g.label]) },
+    { group: 'One suit', options: groupsBy('suit').map(g => [g.key, g.label]) }];
+  const findGroup = key => [...groupsBy('kind'), ...groupsBy('rank'), ...groupsBy('suit')].find(g => g.key === key);
+  /** A river read (one sum per river card and its kind) in groups by kind
+   *  of card, rank or suit: [{key, label, w, f}], empty groups left out. */
+  function riverGroups(sums, by) {
+    const order = by === 'rank' ? RANKS.slice().reverse().map(x => [x, x])
+      : by === 'suit' ? ['s', 'h', 'd', 'c'].map(x => [x, SR.suitTitle(x)]) : SR.CARD_KINDS.map(([k, label]) => [k, label]);
+    const acc = {};
+    for (const k in sums) {
+      const [kind, card] = k.split('|'), key = by === 'rank' ? card[0] : by === 'suit' ? card[1] : kind, a = sums[k];
+      const o = acc[key] = acc[key] || { w: 0, f: a.f.map(() => 0) };
+      o.w += a.w;
+      a.f.forEach((x, i) => { o.f[i] += a.w * x; });
+    }
+    return order.filter(([k]) => acc[k]?.w > 0).map(([key, label]) => ({ key, label, w: acc[key].w, f: acc[key].f.map(x => x / acc[key].w) }));
+  }
 
   function render() {
     const r = S.rep;
@@ -533,22 +554,19 @@ export function initStreetReports(el, ctx) {
     const groups = groupsBy(S.by);
     const pick = pickHand(S.hand);
     const held = heldGroups().find(g => g.key === S.hand);
-    // up to six grids on a row, as big as fits
-    const perRow = Math.min(groups.length, 6);
-    const size = Math.max(15, Math.min(28, Math.floor(((body.clientWidth || 1200) - 18 * (perRow - 1)) / perRow / 13) - 1));
     const why = S.mode === 'why' ? S.rep.why[lineKey() + '|' + S.target] : null;
     const whyReady = why && r.cards.every(c => c in why);
     const ALL = S.mode === 'change' ? SR.gridOf(lvl, r.cards, board, pick) : null;
-    let left = 0;
-    const cards = groups.map(g => {
+    const left = whyReady ? r.cards.filter(c => why[c].skip).length : 0;
+    // one group's box: {html (title, number, grid, bar), head (the number line), foot (the bar)}
+    const cardOf = g => {
       const a = SR.pool(lvl, g.cards, pick);
-      let cells = '', foot = '', headRight = '';
+      let cells = '', foot = '', headRight = '', num = '';
       const tipOf = (name, o) => `${name} · ` + lvl.actions.map((x, k) => `${x.label} ${pc(o.f[k])}`).join(' · ');
       if (S.mode === 'why') {
         if (!whyReady) cells = null;
         else {
           const usable = g.cards.filter(c => !why[c].skip);
-          left += g.cards.length - usable.length;
           const { g: wg, tot } = SR.whyGrid(why, lvl, usable, pick);
           for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
             const o = wg[i][j], name = SR.cellName(i, j);
@@ -557,13 +575,14 @@ export function initStreetReports(el, ctx) {
             cells += `<div class="sr-cell" style="background:${WHY_REST}" data-tip="${esc(tip)}"><div class="sr-fill">` +
               GAINS.map(n => `<i style="width:${(100 * o.bet * o.sh[n]).toFixed(1)}%;background:${WHY_COLORS[n]}"></i>`).join('') + `</div><span>${name}</span></div>`;
           }
-          headRight = usable.length ? `${held ? esc(held.words) + ' make' : 'makes'} this bet ${pc(tot.bet)}` : 'hardly ever bet here';
+          headRight = usable.length ? `${held ? esc(held.words) + ' make' : 'makes'} this bet <b>${pc(tot.bet)}</b>` : 'hardly ever bet here';
+          num = usable.length ? pc(tot.bet) : '—';
           foot = `<div class="sr-bar" style="height:8px">` + GAINS.map(n => `<i style="width:${(100 * tot.sh[n]).toFixed(1)}%;background:${WHY_COLORS[n]}"></i>`).join('') + `</div>`;
         }
       } else {
         const grid = SR.gridOf(lvl, g.cards, board, pick);
         for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
-          const o = grid[i][j], full = SR.cellName(i, j), name = size < 20 ? full.slice(0, 2) : full;
+          const o = grid[i][j], full = SR.cellName(i, j), name = full;
           if (!(o.w > 0) || o.fill < 0.01) { cells += `<div class="sr-cell off${o.all >= 0.01 ? ' other' : ''}"><span>${name}</span></div>`; continue; }
           const ht = Math.max(12, Math.round(100 * o.fill));
           if (S.mode === 'strategy') {
@@ -585,27 +604,59 @@ export function initStreetReports(el, ctx) {
         }
         const x = pc(SR.leadShare(a.f, lead));
         headRight = !(a.w > 0) ? 'none in range' : S.mode === 'ev' ? `EV ${a.ev.toFixed(2)}`
-          : held ? `${esc(held.words)} ${lead.verbs} <b>${x}</b>` : `${lead.verb} ${x}`;
+          : held ? `${esc(held.words)} ${lead.verbs} <b>${x}</b>` : `${lead.verb} <b>${x}</b>`;
         foot = a.w > 0 ? barHtml(a.f, colors, { h: 8 }) : '';
+        num = !(a.w > 0) ? '—' : S.mode === 'ev' ? a.ev.toFixed(2) : x;
       }
-      return `<div class="sr-gcard"><div class="sr-gt">${esc(g.label.toUpperCase())}</div>` +
-        `<div class="sr-gs"><span>${esc(g.sub)} · ${g.cards.length} card${g.cards.length === 1 ? '' : 's'}</span><span>${headRight}</span></div>` +
-        (cells == null ? `<div class="sr-grid sr-wait" style="width:${13 * (size + 1)}px;height:${13 * (size + 1)}px"></div>`
-          : `<div class="sr-grid" style="grid-template-columns:repeat(13,${size}px);grid-auto-rows:${size}px">${cells}</div>`) +
-        `<div style="margin-top:6px">${foot}</div></div>`;
-    }).join('');
+      // every grid is the same box whatever it shows: a title line, one line
+      // with the number, the 13 by 13 grid across the full width, the bar
+      const html = `<div class="sr-gcard"><div class="sr-gt"><span>${esc(g.label.toUpperCase())}</span>` +
+        `<small>${esc(g.sub)} · ${g.cards.length} card${g.cards.length === 1 ? '' : 's'}</small></div>` +
+        `<div class="sr-gs">${headRight || '&nbsp;'}</div>` +
+        (cells == null ? `<div class="sr-grid sr-wait"></div>` : `<div class="sr-grid">${cells}</div>`) +
+        `<div class="sr-gfoot">${foot}</div></div>`;
+      return { html, foot, num };
+    };
+    const made = new Map(groups.map(g => [g.key, cardOf(g)]));
+    let main;
+    if (S.gridView === 'one') {
+      // a row per group with its bar and number; the grid of the row under
+      // the pointer (or the clicked one) stands beside the list
+      if (!groups.some(g => g.key === S.gridKey)) S.gridKey = groups[0]?.key;
+      const cap = S.mode === 'why' ? `${held ? held.words + ' make' : 'makes'} this bet` : S.mode === 'ev' ? `EV${held ? ' of ' + held.words : ''}, bb` : `${held ? held.words + ' ' + lead.verbs : lead.verb}`;
+      main = `<div class="sr-onewrap"><div class="sr-list${S.by === 'rank' ? ' rank' : ''}"><div class="sr-listcap">${esc(cap)}</div>` + groups.map(g =>
+        `<button type="button" class="sr-row${g.key === S.gridKey ? ' on' : ''}" data-g="${g.key}"><span class="nm">${esc(S.by === 'rank' ? g.label : g.label.toUpperCase())}</span>` +
+        `<span class="sub">${esc(g.sub)}</span><span class="bar">${made.get(g.key).foot}</span><span class="num"><b>${made.get(g.key).num}</b></span></button>`).join('') +
+        `</div><div class="sr-one" id="sr-one">${made.get(S.gridKey)?.html || ''}</div></div>`;
+    } else main = `<div class="sr-grids">${groups.map(g => made.get(g.key).html).join('')}</div>`;
     const key = S.mode === 'strategy' ? keyHtml(lvl)
       : S.mode === 'change' ? `<div class="sr-key"><span><i style="background:rgba(232,72,76,.9)"></i>${lead.verb} more than on the average card</span><span><i style="background:rgba(74,120,200,.9)"></i>${lead.verb} less</span><span><i style="background:#2a2a2a"></i>about the same</span><span>the number is the change in points</span></div>`
       : S.mode === 'why' ? `<div class="sr-key">` + GAINS.map(n => `<span><i style="background:${WHY_COLORS[n]}"></i>${esc(PART_LABELS[n])}: ${esc(GAIN_NOTES[n])}</span>`).join('') +
         `<span><i style="background:${WHY_REST}"></i>does not make this bet</span>` +
         (left ? `<span>${left} card${left === 1 ? '' : 's'} left out <button type="button" class="info-dot" data-tip-click data-tip="On those cards ${esc(pos(lvl.actor))} makes this bet (or the check) less than 5% of the time, so the solve has too little there to say why.">?</button></span>` : '') + `</div>`
       : `<div class="sr-key"><span>${esc(pos(lvl.actor))}'s EV of each hand in bb, pooled over the cards of the grid; greener is more of the pot</span></div>`;
-    body.innerHTML = `<div class="sr-ctl"><span>One grid per</span>` + seg('sr-by', BY_OPTIONS, S.by) + `<span>Show</span>` +
+    body.innerHTML = `<div class="sr-ctl"><span>One grid per</span>` + seg('sr-by', BY_OPTIONS, S.by) +
+      seg('sr-gview', [['all', 'ALL GRIDS', 'Every grid at once, four to a row.'], ['one', 'ONE AT A TIME', 'A list with one row per group. Point at a row to see its grid beside the list; click to keep it.']], S.gridView) + `<span>Show</span>` +
       seg('sr-mode', [['strategy', 'STRATEGY'], ['change', 'CHANGE FROM AVERAGE', `How much more or less each hand ${lead.verb} on these cards than over all ${r.street} cards.`],
         ...(bets.length ? [['why', 'KIND OF BET', 'What each hand\'s bet is for: the WHY split of Browse, on every card.']] : []), ['ev', 'EV']], S.mode) +
       (S.mode === 'why' ? select('sr-target', targetOptions(lvl), String(S.target)) : '') + `</div>` + handChips() +
-      `<div class="sr-grids">${cards}</div>` + key;
+      main + key;
     bind('sr-by', k => { S.by = k; render(); });
+    bind('sr-gview', k => { S.gridView = k; render(); });
+    const one = body.querySelector('#sr-one'), list = body.querySelector('.sr-list');
+    if (one && list) {
+      const show = key => { one.innerHTML = made.get(key)?.html || ''; };
+      list.querySelectorAll('.sr-row').forEach(b => {
+        b.addEventListener('mouseenter', () => show(b.dataset.g));
+        b.addEventListener('focus', () => show(b.dataset.g));
+        b.addEventListener('click', () => {
+          S.gridKey = b.dataset.g;
+          list.querySelectorAll('.sr-row').forEach(x => x.classList.toggle('on', x === b));
+          show(S.gridKey);
+        });
+      });
+      list.addEventListener('mouseleave', () => show(S.gridKey));
+    }
     bind('sr-mode', k => { S.mode = k; render(); });
     bind('sr-target', v => { S.target = +v; render(); });
     bindHandChips();
@@ -636,7 +687,8 @@ export function initStreetReports(el, ctx) {
     const hg = held.find(g => g.key === S.follow);
     const prior = r.prior[actor];
     if (!prior) { body.innerHTML = ''; if (!S.busy && !S.error) loadThen(ensurePrior); return; }
-    const kinds = groupsBy('kind').map(g => ({ g, a: SR.pool(lvl, g.cards, pick) })).filter(k => k.a.w > 0);
+    const kinds = groupsBy(S.by).map(g => ({ g, a: SR.pool(lvl, g.cards, pick) })).filter(k => k.a.w > 0);
+    const tight = kinds.length > 6;
     if (!kinds.some(k => k.g.key === S.followKind)) S.followKind = kinds.slice().sort((x, y) => SR.leadShare(y.a.f, lead) - SR.leadShare(x.a.f, lead))[0]?.g.key;
     const cur = kinds.find(k => k.g.key === S.followKind);
     const bets = betActions(lvl);
@@ -654,12 +706,12 @@ export function initStreetReports(el, ctx) {
     }).join('');
     const words = lineWords();
     const mid = kinds.map(({ g, a }) => `<button type="button" class="sr-pbox${g.key === S.followKind ? ' on' : ''}" data-kind="${g.key}"${r.street === 'turn' && bets.length ? ' data-tip="Click to follow these cards to the river."' : ''}>` +
-      `<div class="sr-pt"><span>${esc(g.label)} <small>${esc(g.sub)}</small></span><small>${lead.verb}${again && lead.verb === 'bets' ? ' again' : ''} ${pc(SR.leadShare(a.f, lead))}</small></div>${barHtml(a.f, colors)}</button>`).join('');
+      `<div class="sr-pt"><span>${esc(g.label)} <small>${esc(g.sub)}</small></span><small>${lead.verb}${again && lead.verb === 'bets' ? ' again' : ''} ${pc(SR.leadShare(a.f, lead))}</small></div>${barHtml(a.f, colors, tight ? { h: 8 } : {})}</button>`).join('');
     // the next street
     let last = '';
     if (r.street === 'turn' && bets.length && cur) {
       if (S.followBet == null || !bets.includes(S.followBet)) S.followBet = mostUsedBet(lvl, cur.g.cards, pick);
-      const rv = r.rivers[[lineKey(), cur.g.key, S.followBet].join('|')];
+      const read = r.rivers[[lineKey(), cur.g.key, S.followBet].join('|')], rv = read?.v === 2 ? read : null;
       const betSel = select('sr-fbet', bets.map(k => [String(k), lvl.actions[k].label]), String(S.followBet));
       if (!rv) {
         last = `<div class="sr-ph">RIVER</div><div class="sr-pbox"><div class="sr-pt"><span>After ${betSel} and a call</span></div>` +
@@ -669,21 +721,22 @@ export function initStreetReports(el, ctx) {
         last = `<div class="sr-ph">RIVER</div><div class="sr-pbox"><div class="sr-pt"><span>After ${betSel} and a call</span></div><div class="sr-pn">${rv.none ? 'No river decision follows this bet (it is all-in, or never called).' : 'These hands do not get to the river this way.'}</div></div>`;
       } else {
         const rcol = SR.actionColors(rv.actions), rlead = SR.leadOf(rv.actions);
-        const boxes = SR.CARD_KINDS.filter(([k]) => rv.groups[S.follow][k]).map(([k, label]) => {
-          const a = rv.groups[S.follow][k];
-          return `<div class="sr-pbox"><div class="sr-pt"><span>${esc(label)}</span><small>${rlead.verb === 'bets' ? 'fires again' : rlead.verb} ${pc(SR.leadShare(a.f, rlead))}</small></div>${barHtml(a.f, rcol)}</div>`;
-        }).join('');
+        const rgs = riverGroups(rv.groups[S.follow], S.by);
+        const boxes = rgs.map(a =>
+          `<div class="sr-pbox"><div class="sr-pt"><span>${esc(a.label)}</span><small>${rlead.verb === 'bets' ? 'fires again' : rlead.verb} ${pc(SR.leadShare(a.f, rlead))}</small></div>${barHtml(a.f, rcol, rgs.length > 6 ? { h: 8 } : {})}</div>`).join('');
         last = `<div class="sr-ph">RIVER · AFTER ${betSel}, ${esc(rv.call.toUpperCase())}${rv.via ? ` AND A CHECK` : ''}</div>${boxes}` +
           `<div class="sr-key" style="margin-top:4px">` + rv.actions.map((x, k) => k).reverse().map(k => `<span><i style="background:${rcol[k]}"></i>${esc(rv.actions[k].label)}</span>`).join('') + `</div>`;
       }
     }
     body.innerHTML = `<div class="sr-ctl"><span>Follow</span>` + select('sr-follow', [['all', 'Every hand'], ...held.map(g => [g.key, g.label])], S.follow) +
+      `<span>on cards by</span>` + seg('sr-by', BY_OPTIONS, S.by) +
       `<button type="button" class="info-dot" data-tip-click data-tip="A hand keeps the name it had on the ${beforeName()} all the way, so 55 that makes a set on a 5 still counts with the low pairs.">?</button>` +
       `<span class="dim">How often ${esc(pos(actor))} keeps betting with ${esc(hg ? hg.words : 'the whole range')}${hg ? ` (as held on the ${beforeName()})` : ''}, street by street.</span></div>` +
-      `<div class="sr-path${last ? '' : ' two'}"><div class="sr-pcol">${first || `<div class="sr-ph">EARLIER</div><div class="sr-pbox"><div class="sr-pn">${esc(pos(actor))} has not acted before this card.</div></div>`}</div><div class="sr-arrow">→</div>` +
+      `<div class="sr-path${last ? '' : ' two'}${tight ? ' sr-tightpath' : ''}"><div class="sr-pcol">${first || `<div class="sr-ph">EARLIER</div><div class="sr-pbox"><div class="sr-pn">${esc(pos(actor))} has not acted before this card.</div></div>`}</div><div class="sr-arrow">→</div>` +
       `<div class="sr-pcol"><div class="sr-ph">${r.street.toUpperCase()}${words ? ' · AFTER ' + esc(words.toUpperCase()) : ''}</div>${mid}</div>` +
       (last ? `<div class="sr-arrow">→</div><div class="sr-pcol">${last}</div>` : '') + `</div>` + keyHtml(lvl);
     bind('sr-follow', v => { S.follow = v; S.followBet = null; render(); });
+    bind('sr-by', k => { S.by = k; S.followKind = null; S.followBet = null; render(); });
     bind('sr-fbet', v => { S.followBet = +v; render(); });
     body.querySelectorAll('[data-kind]').forEach(b => b.addEventListener('click', () => { S.followKind = b.dataset.kind; S.followBet = null; render(); }));
     body.querySelector('#sr-rivers')?.addEventListener('click', () => loadThen(() => ensureRivers(cur.g, S.followBet)));
@@ -722,7 +775,7 @@ export function initStreetReports(el, ctx) {
       `<button type="button" class="info-dot" data-tip-click data-tip="Takes the ${r.street} after one card as a spot of its own: both ranges as they arrive there, the same pot, stack and other sizes. It is solved once per size with ${esc(who)} betting only that size, and the sizes are ranked by ${esc(who)}'s EV. The solves run in the background like a report; the open solve is not touched.">?</button></div>`;
     if (player == null || !r.spot) tryBox += `<div class="sr-pn">Only for the first bet of the street (the first to act, or after one check).</div>`;
     else {
-      tryBox += `<div class="sr-ctl" style="margin:0 0 8px"><span>On the</span>` + select('sr-sizecard', groupsBy('kind').map(g => ({ group: g.label, options: g.cards.map(c => [c, c[0] + SUIT_GLYPH[c[1]]]) })), S.sizeCard) +
+      tryBox += `<div class="sr-ctl" style="margin:0 0 8px"><span>On the</span>` + select('sr-sizecard', groupsBy('kind').map(g => ({ group: g.label, options: g.cards.map(c => [c, c[0] + SUIT_GLYPH[c[1]], SUIT_COLOR[c[1]]]) })), S.sizeCard) +
         `<span>sizes, % pot</span><input type="text" id="sr-sizes" value="${esc(sw?.sizesText || '33 50 75 100 125 150 200')}" style="width:170px">` +
         (sw?.running ? `<button type="button" class="btn danger xs" id="sr-sweep-stop">STOP</button>` : `<button type="button" class="btn xs" id="sr-sweep">FIND BEST SIZE</button>`) + `</div>`;
       if (sw?.running) tryBox += `<div class="sr-pn" id="sr-sweep-status">${esc(sw.status || 'starting…')}</div>`;
@@ -741,7 +794,7 @@ export function initStreetReports(el, ctx) {
             `<td class="word">EV ${evOf(p).toFixed(2)} bb</td><td class="dim">${p === best ? 'best' : bb(evOf(p) - evOf(best)) + ' bb'}</td>` +
             `<td class="dim">bets ${pc(p.bet_freq ?? 0)}</td></tr>`).join('') + `</table>` +
           (edge ? `<div class="sr-pn">The best size is the ${edge} one tried, so the real best may lie beyond it.</div>` : '') +
-          `<div class="sr-pn">Saved in the library as <button type="button" class="rep-short-link" id="sr-sweep-open">${esc(sw.name)}</button></div>`;
+          `<div class="sr-pn">Saved in the library as <button type="button" class="rep-short-link" id="sr-sweep-open">${cardsHtml(sw.name)}</button></div>`;
       } else tryBox += `<div class="sr-pn">Solves the ${r.street} again once per size and names the best one, with what each size earns. Seconds per size with a graphics card, longer without.</div>`;
     }
     tryBox += `</div>`;

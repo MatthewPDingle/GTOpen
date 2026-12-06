@@ -520,7 +520,15 @@ apart. "Try sizes that are not in the solve" builds the street as a spot of
 its own (`streetSpot`: both ranges as their reach at the street's first
 decision, the pot and stack there, the same menus) and runs the ordinary
 size sweep on that one 4- or 5-card board, saved as "Best size <board>
-<seat>". Two players only.
+<seat>". Two players only. Layout rules Pan set
+while testing: the Chart is ONE CSS grid with a track per card, so columns
+cannot overlap at any width; every hand grid is the same box in every view
+(`.sr-grids`, four to a row, never under 330 px, text in a line that cannot
+widen it); Chart, Grids and Barrel paths share one grouping (`S.by`: kind of
+card, rank or suit); a river read keeps one sum per river card and its kind
+(`rivers[..].v === 2`) so it can be grouped any way when drawn; a card in a
+name or a menu is written in its suit colour (`cardsHtml`, `SUIT_COLOR` in
+cards.js). Browse's old runouts report was removed for these reports.
 
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with

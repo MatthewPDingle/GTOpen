@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as SR from '../web/js/street_report.js';
 import { turnKinds } from '../web/js/report_turns.js';
-import { cardFromString as cs } from '../web/js/cards.js';
+import { cardFromString as cs, cardsHtml } from '../web/js/cards.js';
 
 // ---- kinds of card: one kind each, by the flop reports' own rules ----
 const kinds = (board, cards) => cards.split(' ').map(c => SR.cardKind(board, c));
@@ -161,4 +161,10 @@ assert.equal(SR.sameSolve(rep, { spot_request: { board: 'As7h2d', positions: nul
 assert.equal(SR.sameSolve(rep, { spot_request: { board: 'As7h2d' }, iteration: 300 }), false);
 assert.equal(SR.sameSolve(rep, { spot_request: null, iteration: 290 }), false);
 
+// cards inside a name are written in their suit colours; plain words are left alone
+assert.equal(cardsHtml('Best size As7h2dQs BTN'),
+  'Best size A<span class="suit-s">♠</span>7<span class="suit-h">♥</span>2<span class="suit-d">♦</span>Q<span class="suit-s">♠</span> BTN');
+assert.equal(cardsHtml('on the Q♠'), 'on the Q<span class="suit-s">♠</span>');
+assert.equal(cardsHtml('As held on the flop <b>'), 'As held on the flop &lt;b&gt;');
+assert.equal(cardsHtml('Mateos Hand 2'), 'Mateos Hand 2');
 console.log('street report: ok');

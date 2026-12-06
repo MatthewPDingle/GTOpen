@@ -25,6 +25,7 @@ import { poolTurns, turnsShort } from './report_turns.js';
 import { poolWhy } from './report_why.js';
 import { GAINS, WHY_COLORS, PART_LABELS, GAIN_NOTES, partLabel, betType, typeLabel } from './why.js';
 import { initBestSizeView } from './best_size.js';
+import { cardHtml, cardsHtml } from './cards.js';
 import { initStreetReports } from './street_report_view.js';
 
 const EQA_ORDER = Object.keys(EQA_LABELS);
@@ -267,6 +268,19 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   let libraryError = false;
   const deletingReports = new Set();
   document.getElementById('rep-search').addEventListener('input', renderLibrary);
+  // the library panel can be put away to give a report the full width
+  {
+    const layout = document.querySelector('.reports-layout'), KEY = 'gtopen.reports.sideHidden';
+    const setSide = hidden => {
+      layout.classList.toggle('side-hidden', hidden);
+      try { localStorage.setItem(KEY, hidden ? '1' : ''); } catch { /* private window */ }
+      window.dispatchEvent(new Event('resize')); // the open report's chart fits the new width
+    };
+    let was = ''; try { was = localStorage.getItem(KEY) || ''; } catch { /* private window */ }
+    layout.classList.toggle('side-hidden', was === '1');
+    document.getElementById('rep-side-hide').addEventListener('click', () => setSide(true));
+    document.getElementById('rep-side-show').addEventListener('click', () => setSide(false));
+  }
 
   const metaOf = name => libraryData.find(r => r.name === name) || null;
   /** A report's display title, from the list endpoint's normalized summary. */
@@ -357,7 +371,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       row.setAttribute('aria-pressed', String(isOpen));
       row.dataset.tip = `A ${m.street} report: one decision on every ${m.street} card, read from the solve that was open in Browse. Kept in this browser.`;
       const seats = [positionLabel(m.positions, 1), positionLabel(m.positions, 0)].join(' vs ');
-      row.innerHTML = `<b>${esc(m.title)}</b><span class="report-context"><i class="sr-badge">${esc(m.street.toUpperCase())}</i>${esc(seats)} · ${m.cards} cards</span>` +
+      row.innerHTML = `<b>${m.board.map(cardHtml).join(' ')} · ${esc(m.street)} cards</b><span class="report-context"><i class="sr-badge">${esc(m.street.toUpperCase())}</i>${esc(seats)} · ${m.cards} cards</span>` +
         `<span class="report-stamp">${esc(reportTimestamp(m.created / 1000))}</span><span class="report-state">from the open solve</span>`;
       row.addEventListener('click', () => openStreet(m.name));
       const remove = document.createElement('button');
@@ -406,7 +420,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       if (facts.detail) row.dataset.tip = facts.detail;
       const title = summaryOf(r).title || r.name;
       row.dataset.name = r.name;
-      row.innerHTML = `<b>${esc(title)}</b>` +
+      row.innerHTML = `<b>${cardsHtml(title)}</b>` +
         `<span class="report-context">${esc([facts.context, modelLabel(r.villain)].filter(Boolean).join(' · '))}</span>` +
         `<span class="report-stamp">${esc(reportTimestamp(r.created))}</span>` +
         `<span class="report-state">${esc(reportState(r))}</span>`;
@@ -1004,7 +1018,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     if (!rep) return;
     const summary = summaryOf(metaOf(rep.name));
     const facts = reportCardFacts(summary);
-    els.title.textContent = summary.title || rep.name;
+    els.title.innerHTML = cardsHtml(summary.title || rep.name);
     els.title.title = rep.name;
     document.getElementById('rep-context').textContent =
       [facts.context, modelLabel(rep.villain?.name), `${rep.flops.length} flops`, reportTimestamp(rep.created)]
@@ -1214,7 +1228,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
         chip.type = 'button';
         chip.className = 'hist-chip' + (next === 'c' ? ' taken' : '');
         chip.textContent = `any ${STREET[h.street].toLowerCase()} ▸`;
-        chip.dataset.tip = `Continue onto the ${STREET[h.street].toLowerCase()}: pooled over every card, on every flop. For one runout, open the flop in Browse and use its RUNOUTS REPORT.`;
+        chip.dataset.tip = `Continue onto the ${STREET[h.street].toLowerCase()}: pooled over every card, on every flop. For one flop card by card, open the flop in Browse and use its ${STREET[h.street].toUpperCase()} REPORT.`;
         chip.addEventListener('click', () => {
           setLine([...steps.slice(0, d), 'c'].join(','));
         });
