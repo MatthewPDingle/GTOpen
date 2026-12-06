@@ -77,14 +77,24 @@ assert.equal(SR.aRank('A'), 'an A'); assert.equal(SR.aRank('8'), 'an 8'); assert
 // ---- kinds of hand ----
 const flop = ['As', '7h', '2d'].map(cs);
 const hg = (a, b, board = flop) => SR.handGroup(board, cs(a), cs(b));
-assert.equal(hg('7c', '7d'), 'strong'); assert.equal(hg('Ac', '7c'), 'strong');
+assert.equal(hg('7c', '7d'), 'set'); assert.equal(hg('Ac', '7c'), 'two_pair');
 assert.equal(hg('Ac', 'Kc'), 'top');
 assert.equal(hg('Kc', 'Kd'), 'mid'); assert.equal(hg('8c', '8d'), 'mid');
 assert.equal(hg('6c', '6d'), 'lowpp'); assert.equal(hg('3c', '3d'), 'lowpp');
 assert.equal(hg('7c', '6c'), 'second'); assert.equal(hg('2c', '3c'), 'low');
-assert.equal(hg('5c', '4c'), 'draw'); assert.equal(hg('Kc', 'Qc'), 'king'); assert.equal(hg('Jc', 'Tc'), 'air');
-assert.equal(hg('5c', '5d', [...flop, cs('5h')]), 'strong', '55 on a 5 is a set');
+assert.equal(hg('5c', '4c'), 'gutshot'); assert.equal(hg('Kc', 'Qc'), 'king'); assert.equal(hg('Jc', 'Tc'), 'air');
+assert.equal(hg('5c', '5d', [...flop, cs('5h')]), 'set', '55 on a 5 is a set');
 assert.equal(hg('Kc', 'Kd', ['8s', '5h', '2d'].map(cs)), 'overpair');
+// the strong hands and the draws are each their own kind, by Browse's names
+const wet = ['Ts', '9s', '2h'].map(cs);
+assert.equal(hg('As', '4s', [...wet, cs('6s')]), 'flush'); assert.equal(hg('Qd', 'Jd', [...wet, cs('8c')]), 'straight');
+assert.equal(hg('Td', 'Tc', wet), 'set'); assert.equal(hg('Td', '2c', wet), 'two_pair');
+assert.equal(hg('Td', '8c', [...wet, cs('Th')]), 'trips'); assert.equal(hg('Td', '2c', [...wet, cs('Th')]), 'boat');
+assert.equal(hg('As', '4s', wet), 'nut_fd'); assert.equal(hg('7s', '4s', wet), 'fd');
+assert.equal(hg('Qd', 'Jd', wet), 'oesd'); assert.equal(hg('Qs', 'Js', wet), 'combo'); assert.equal(hg('Kd', 'Qd', wet), 'gutshot');
+assert.equal(hg('Ts', '4s', [...wet, cs('6s')].filter(c => c !== cs('Ts')).concat(cs('Td'))), 'top', 'a pair with a flush draw counts as its pair');
+for (const k of ['sf', 'quads', 'boat', 'flush', 'straight', 'set', 'trips', 'two_pair', 'combo', 'nut_fd', 'fd', 'oesd', 'gutshot'])
+  assert.ok(SR.HAND_GROUPS.some(g => g[0] === k), k + ' has a row');
 const held = SR.groupsHeld([[cs('Kc'), cs('Kd'), 1], [cs('8c'), cs('8d'), 1], [cs('6c'), cs('6d'), 2], [cs('3c'), cs('3d'), 1],
   [cs('Ac'), cs('Kc'), 5], [cs('Jc'), cs('Tc'), 0.01]], (a, b) => SR.handGroup(flop, a, b));
 assert.deepEqual(held.map(g => [g.key, g.label]), [['top', 'Top pair'], ['mid', 'KK to 88'], ['lowpp', 'Low pairs (66 to 33)']]);
