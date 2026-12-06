@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.29.0 - 2026-12-06
+
+- **Turn and river reports: strong hands and draws are listed one by one.** The filters beside the grids used to pool every strong hand into "Two pair or better" and every draw into "Draws". They now list straight flush, quads, full house, flush, straight, set, trips and two pair apart, and combo draw, flush draw nuts, flush draw, OESD and gutshot apart, under the same names as Browse. The rare ones show too, with their share of the range. The same finer kinds are in the Follow menu of Barrel paths, the rows of Best size and the menu of Compare. A river read made before this is read again once.
+- **Grids: a filter for a rare kind of hand lights its cells.** With a filter on, a cell went dark when the hands left in it were under 1% of its combos, so a filter such as "Flush" could show a number over a grid with no cell lit. Under a filter the cut now follows the fullest cell of the grid.
+
 ## 1.28.3 - 2026-12-06
 
 - **Best size: the card to try sizes on is picked from a box of cards in the four suit colours.** The old menu was drawn by the phone itself, which ignores the app's colours (diamonds came out red, clubs black). The button now opens the app's own box: one row per suit, ace to two, each card in its suit colour. Sizes already typed beside it are kept when a card is picked.
