@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.28.4 - 2026-12-07
+
+- **WHY: a reason that is true of only some combos now says which.** On A♠7♠6♠ the popup for Q8s read "Value: called by flush draws and top pair", but only Q♠8♠, the flush, bets for value; the other three combos are bluffs. Such a line now starts with the combos it is about ("Only Q♠8♠: called by top pair and flush draws", or "Only with a ♠:" for an offsuit hand), and the heading names the odd combos' kind of bet: "Q8s · Bluff and equity denial (Q♠8♠: value bet)". A reason most of the hand's combos share reads as before.
+
 ## 1.28.3 - 2026-12-06
 
 - **Best size: the card to try sizes on is picked from a box of cards in the four suit colours.** The old menu was drawn by the phone itself, which ignores the app's colours (diamonds came out red, clubs black). The button now opens the app's own box: one row per suit, ace to two, each card in its suit colour. Sizes already typed beside it are kept when a card is picked.

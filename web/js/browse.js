@@ -9,7 +9,7 @@ import { placeGridTip } from './tip_place.js';
 import { paintGridText, remeasureGridText, textOn, BLACK } from './cell_text.js';
 import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, GAIN_NOTES,
          GROUPS, storyGroup, kindKey, readWhy, cellStory, handTypeRows, rangeStory, popRows,
-         popFoot, verbsOf, netOf, comboStories, rareLines, sideNote, howRarely,
+         popFoot, verbsOf, netOf, comboStories, comboKinds, subsetWords, rareLines, sideNote, howRarely,
          partLabel, betType, typeLabel, sortOfGroups, rangeBet, rangeBetText, MIXES } from './why.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
@@ -2439,8 +2439,18 @@ export class Browser {
       return `<div class="pr"><span class="l">${r.label}</span>` +
         `<span class="v${gain ? '' : ' cost'}">${this.whyNum(r.amount)}</span>` +
         `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${gain ? WHY_COLORS[r.part] : WHY_COST}"></i></span>` +
-        `<span class="w">${r.text}</span></div>`;
+        `<span class="w">${r.only ? `<b class="only">Only ${this.whySubsetHtml(r.only)}:</b> ` : ''}${r.text}</span></div>`;
     }).join('');
+  }
+
+  /** Some of a hand's combos in words, the cards in their suit colours:
+   *  "Q♠8♠", "with a ♠", "3 of 12 combos". */
+  whySubsetHtml(sub) {
+    const mark = (c, text) => `<span class="suit-${SUITS[c]}">${text}</span>`;
+    return subsetWords(sub, {
+      card: c => mark(suit(c), RANKS[rank(c)] + SUIT_GLYPH[SUITS[suit(c)]]),
+      suitMark: s => mark(s, SUIT_GLYPH[SUITS[s]]),
+    });
   }
 
   /** The combos of a cell in WHY, each with its own split (nothing averaged). */
@@ -2463,8 +2473,17 @@ export class Browser {
     const name = cellInfo(i, j).label;
     const groups = new Set(hs.map(h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))]));
     const own = groups.size === 1 ? [...groups][0] : null, sort = sortOfGroups(groups);
-    const body = this.whyPartRows(popRows(agg, { own, sort, base: v.base, river: why.river }));
-    const type = agg.bet > MIXES ? typeLabel(betType(agg.parts, { sort, river: why.river }), v) : '';
+    const ownOf = h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))];
+    // a reason that is only some combos' says so (Q8s on a spade flop: only
+    // Q♠8♠, the flush, is called by worse)
+    const body = this.whyPartRows(popRows(agg, { own, sort, base: v.base, river: why.river, hands: hs }));
+    // the kind of bet: the hand's, or when its combos make different kinds,
+    // the kind most of them make and then the others by name
+    const kinds = agg.bet > MIXES ? comboKinds(hs, { river: why.river, ownOf }) : null;
+    const type = agg.bet <= MIXES ? ''
+      : !kinds ? typeLabel(betType(agg.parts, { sort, river: why.river }), v)
+      : typeLabel(kinds.main.type, v) + ` <span class="ex">(${kinds.others.length > 2 ? 'the other combos differ'
+          : kinds.others.map(k => `${this.whySubsetHtml(k.sub)}: ${typeLabel(k.type, v).toLowerCase()}`).join('; ')})</span>`;
     const combos = this.whyComboStories(i, j);
     const maxReach = Math.max(...combos.map(c => c.hand.reach), 0);
     // one line per combo: how often it bets, where its gain comes from (the
