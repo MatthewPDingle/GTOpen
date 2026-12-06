@@ -1949,6 +1949,24 @@ label.icm-rake-off input { opacity: .45; pointer-events: none; }
 /* too narrow for a number to sit level over its column: stand it on end */
 @container (max-width: 1340px) { .sr-values .sr-val { writing-mode: vertical-rl; transform: rotate(180deg); } }
 @container (max-width: 1420px) { .sr-values.sr-tight .sr-val { writing-mode: vertical-rl; transform: rotate(180deg); } }
+/* Grids: the grids on the left, a FILTERS panel like Browse's on the right */
+.sr-gwrap { display: grid; grid-template-columns: minmax(0, 1fr) 286px; gap: 18px; align-items: start; }
+.sr-filters { position: sticky; top: 90px; border: 1px solid var(--line2); border-radius: 5px; background: var(--bg2); padding: 10px 10px 8px; max-height: calc(100vh - 110px); overflow-y: auto; }
+.sr-ftitle { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.sr-ftitle span { font: 700 11px var(--font-disp); letter-spacing: .14em; color: var(--accent); }
+.sr-ftitle small { font: 400 10px var(--font-data); color: var(--ink-dim); }
+.sr-filters .filter-top { margin-bottom: 4px; gap: 8px; }
+.sr-filters .filter-top .seg button { padding: 4px 9px; font-size: 10px; letter-spacing: .08em; }
+.sr-filters .filter-top .btn { padding: 3px 9px; font-size: 11px; }
+.sr-filters .fsec-title { display: flex; align-items: center; gap: 6px; }
+.sr-filters select { width: 100%; font: 400 11px var(--font-data); padding: 3px 6px; margin: 0 0 6px; }
+.sr-filters .filter-row .fname { overflow: hidden; text-overflow: ellipsis; }
+.sr-filters .filter-row .fbar { width: 58px; }
+.sr-filters .filter-row { gap: 6px; }
+@media (max-width: 1100px) {
+  .sr-gwrap { grid-template-columns: 1fr; }
+  .sr-filters { position: static; order: -1; max-height: none; }
+}
 /* Grids: every grid is the same size whatever it shows. Four to a row; a
    narrower window gets fewer on a row instead of smaller grids. */
 .sr-grids { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(max(330px, (100% - 54px) / 4), 1fr)); }

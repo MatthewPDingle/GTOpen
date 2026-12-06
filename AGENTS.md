@@ -528,7 +528,9 @@ widen it); Chart, Grids and Barrel paths share one grouping (`S.by`: kind of
 card, rank or suit); a river read keeps one sum per river card and its kind
 (`rivers[..].v === 2`) so it can be grouped any way when drawn; a card in a
 name or a menu is written in its suit colour (`cardsHtml`, `SUIT_COLOR` in
-cards.js). Browse's old runouts report was removed for these reports.
+cards.js). The hand filter of the Grids is a FILTERS panel beside them that reuses
+Browse's `.filter-row` look and rules (point to preview, click to keep,
+INCLUDE / EXCLUDE, `S.hands`), not a row of chips. Browse's old runouts report was removed for these reports.
 
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with
