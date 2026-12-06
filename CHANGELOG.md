@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.27.0 - 2026-12-06
+
+- **Turn and river reports, Barrel paths: follow one hand.** A box beside Follow takes a hand (55, A5s, KQo, or AK for the suited and the offsuit hand together) and the three columns then show that hand alone: how often it bet the flop, what it does on each kind of turn card, rank or suit, and on the rivers after a bet and a call. Rivers read before this version are read again once (seconds).
+
 ## 1.26.0 - 2026-12-06
 
 - **Turn and river reports, Barrel paths by rank: slim rows.** With a row per rank, each row is now one line (the rank, its bar and the number side by side), so all thirteen fit in about half the height. The river column does the same when it lists ranks.
