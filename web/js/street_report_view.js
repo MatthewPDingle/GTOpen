@@ -10,7 +10,7 @@
 // line, WHY, the rivers) need the same solve to be open still.
 
 import { api } from './api.js';
-import { RANKS, SUIT_GLYPH, SUIT_COLOR, cardFromString, cardHtml, cardsHtml } from './cards.js';
+import { RANKS, SUIT_GLYPH, SUIT_COLOR, cardFromString, cardToString, cardHtml, cardsHtml } from './cards.js';
 import { positionLabel } from './positions.js';
 import { classify } from './classify.js';
 import { GAINS, WHY_COLORS, WHY_REST, GAIN_NOTES, PART_LABELS, storyGroup } from './why.js';
@@ -78,9 +78,14 @@ export function initStreetReports(el, ctx) {
   const S = fresh();
   function fresh() {
     return { rep: null, line: [], tab: 'chart', show: 'strategy', by: 'kind', gridView: 'all', gridKey: null, listSort: null, chartCols: 'card', mode: 'strategy', hands: [], handsMode: 'include', handAt: 'before',
-      target: null, follow: null, followBad: '', followKind: null, followBet: null, cmpA: null, cmpB: null, cmpHand: null, sizeGroup: null, sizeCard: null,
+      target: null, follow: null, handPop: false, followKind: null, followBet: null, cmpA: null, cmpB: null, cmpHand: null, sizeGroup: null, sizeCard: null,
       sort: { key: 'card', dir: 1 }, pathSort: { turn: { col: 'nat', dir: 1 }, river: { col: 'nat', dir: 1 } }, busy: '', error: '', seq: 0, sweep: null };
   }
+  // the hand picker of Barrel paths closes on a click outside it or on Escape
+  // (it is only taken off the page: a redraw would swallow that click)
+  const closeHandPop = () => { S.handPop = false; el.querySelector('#sr-handpop')?.remove(); el.querySelector('#sr-fhandbtn')?.setAttribute('aria-expanded', 'false'); };
+  document.addEventListener('mousedown', e => { if (S.handPop && !(e.target instanceof Element && e.target.closest('.sr-handpick'))) closeHandPop(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.handPop) closeHandPop(); });
   const loaded = store.metas().then(list => { metas = list.sort((a, b) => b.created - a.created); ctx.onChange?.(); });
 
   const rep = () => S.rep;
@@ -308,11 +313,16 @@ export function initStreetReports(el, ctx) {
     return out;
   }
 
+  // River sums per exact combo ("12-47" → sums): too many to store with the
+  // report, so they live for the visit and are read again when asked for.
+  const comboRivers = new Map();
+  const comboKey = (c1, c2) => Math.min(c1, c2) + '-' + Math.max(c1, c2);
+
   /** The rivers after bet `bet` and a call on the turn cards of one group,
    *  kept by kind of hand and kind of river card. */
-  async function ensureRivers(group, bet) {
+  async function ensureRivers(group, bet, withCombos = false) {
     const key = [lineKey(), group.key, bet].join('|');
-    if (S.rep.rivers[key]?.v === 3) return S.rep.rivers[key];
+    if (S.rep.rivers[key]?.v === 3 && (!withCombos || comboRivers.has(S.rep.name + '|' + key))) return S.rep.rivers[key];
     if (!await stillOpen()) throw new Error(GONE);
     const lvl = level(), actor = lvl.actor;
     const reply = await api.node([...pathOf(group.cards[0]), act(bet)]);
@@ -327,7 +337,7 @@ export function initStreetReports(el, ctx) {
       for (const card of group.cards) for (const rv of deck) if (rv !== card && !S.rep.board.includes(rv)) jobs.push([card, rv]);
       // who acts first on the river, and the check that brings the bettor up
       let via = null, first = null;
-      const acc = {}, hacc = {};
+      const acc = {}, hacc = {}, cacc = {};
       let done = 0;
       const readOne = async ([card, rv]) => {
         const p = [...pathOf(card), act(bet), act(call), { type: 'card', card: rv }];
@@ -346,7 +356,7 @@ export function initStreetReports(el, ctx) {
         for (const h of v.players[actor].hands) {
           if (!h.strategy || !(h.reach > 1e-4)) continue;
           const w = h.reach * (h.valid ?? 1);
-          for (const [into, g] of [[acc, 'all'], [acc, groupOf(h.c1, h.c2, card, 'before')], [hacc, SR.handName(h.c1, h.c2)]]) {
+          for (const [into, g] of [[acc, 'all'], [acc, groupOf(h.c1, h.c2, card, 'before')], [hacc, SR.handName(h.c1, h.c2)], [cacc, comboKey(h.c1, h.c2)]]) {
             const a = ((into[g] = into[g] || {})[rk] = into[g][rk] || { w: 0, f: new Array(v.actions.length).fill(0) });
             a.w += w;
             h.strategy.forEach((s, k) => { a.f[k] += w * s; });
@@ -355,9 +365,10 @@ export function initStreetReports(el, ctx) {
       };
       await readOne(jobs[0]);                 // settles `via` before the rest run side by side
       await inParallel(jobs.slice(1), readOne);
-      for (const sums of [acc, hacc]) for (const g in sums) for (const rk in sums[g]) { const a = sums[g][rk]; a.f = a.f.map(x => +(x / a.w).toFixed(4)); a.w = +a.w.toPrecision(5); }
+      for (const sums of [acc, hacc, cacc]) for (const g in sums) for (const rk in sums[g]) { const a = sums[g][rk]; a.f = a.f.map(x => +(x / a.w).toFixed(4)); a.w = +a.w.toPrecision(5); }
       out.groups = acc; out.hands = hacc; out.via = via != null && via >= 0; out.call = reply.actions[call].label;
-    }
+      comboRivers.set(S.rep.name + '|' + key, cacc);
+    } else comboRivers.set(S.rep.name + '|' + key, {});
     S.rep.rivers[key] = out;
     save();
     return out;
@@ -852,17 +863,23 @@ export function initStreetReports(el, ctx) {
   function renderPaths(body, lvl) {
     const r = S.rep, colors = colorsOf(lvl), lead = SR.leadOf(lvl.actions), actor = lvl.actor;
     const held = heldGroups('before');
-    // one hand of the grid ("hand:55", "hand:AK") in place of a kind of hand
+    // one hand in place of a kind of hand: a hand of the grid ("hand:A5s") or
+    // one exact combo of it ("combo:Ac5c")
     const one = S.follow?.startsWith('hand:') ? SR.parseHand(S.follow.slice(5)) : null;
-    const oneText = one ? SR.handText(one) : '';
-    if (!one && (!S.follow || !held.some(g => g.key === S.follow))) {
+    let cc = null;
+    if (S.follow?.startsWith('combo:')) { try { cc = [S.follow.slice(6, 8), S.follow.slice(8, 10)].map(cardFromString); } catch { S.follow = null; } }
+    const glyphs = c => { const t = cardToString(c); return t[0] + SUIT_GLYPH[t[1]]; };
+    const oneText = one ? SR.handText(one) : cc ? cc.map(glyphs).join('') : '';
+    const oneHtml = cc ? cc.map(c => cardHtml(cardToString(c))).join('') : esc(oneText);
+    if (!one && !cc && (!S.follow || !held.some(g => g.key === S.follow))) {
       // start on the kind of hand whose play turns most on the card
       const short = SR.streetShort({ level: lvl, board: r.board, cards: r.cards, who: '', street: r.street,
         groupOf: (c1, c2) => groupOf(c1, c2, null, 'before'), groupNow: (c1, c2, card) => groupOf(c1, c2, card, 'now'), held });
       S.follow = short.find(l => l.hand)?.hand || held[0]?.key || 'all';
     }
-    const pick = one ? (c1, c2) => one.includes(SR.handName(c1, c2)) : pickHand(S.follow, 'before');
-    const hg = one ? { words: oneText, label: oneText } : held.find(g => g.key === S.follow);
+    const pick = cc ? (c1, c2) => (c1 === cc[0] && c2 === cc[1]) || (c1 === cc[1] && c2 === cc[0])
+      : one ? (c1, c2) => one.includes(SR.handName(c1, c2)) : pickHand(S.follow, 'before');
+    const hg = one || cc ? { words: oneText, label: oneText } : held.find(g => g.key === S.follow);
     const prior = r.prior[actor];
     if (!prior) { body.innerHTML = ''; if (!S.busy && !S.error) loadThen(ensurePrior); return; }
     const kinds = groupsBy(S.by).map(g => ({ g, a: SR.pool(lvl, g.cards, pick) })).filter(k => k.a.w > 0);
@@ -905,9 +922,12 @@ export function initStreetReports(el, ctx) {
     let last = '';
     if (r.street === 'turn' && bets.length && cur) {
       if (S.followBet == null || !bets.includes(S.followBet)) S.followBet = mostUsedBet(lvl, cur.g.cards, pick);
-      const read = r.rivers[[lineKey(), cur.g.key, S.followBet].join('|')], rv = read?.v === 3 ? read : null;
-      // the sums to draw: a kind of hand's, or the followed hand's cells added up
-      let rsums = rv && !rv.none ? (one ? null : rv.groups?.[S.follow]) : null;
+      const rkey = [lineKey(), cur.g.key, S.followBet].join('|'), read = r.rivers[rkey];
+      // an exact combo needs the sums per combo, which are kept for the visit only
+      const perCombo = cc ? comboRivers.get(r.name + '|' + rkey) : null;
+      const rv = read?.v === 3 && (!cc || perCombo) ? read : null;
+      // the sums to draw: a kind of hand's, the followed hand's cells added up, or one combo's
+      let rsums = rv && !rv.none ? (cc ? perCombo[comboKey(...cc)] || null : one ? null : rv.groups?.[S.follow]) : null;
       if (rv && !rv.none && one) {
         for (const name of one) for (const rk in rv.hands?.[name] || {}) {
           const a = rv.hands[name][rk], o = (rsums = rsums || {})[rk] = rsums[rk] || { w: 0, f: a.f.map(() => 0) };
@@ -936,26 +956,48 @@ export function initStreetReports(el, ctx) {
           `<div class="sr-key" style="margin-top:4px">` + rv.actions.map((x, k) => k).reverse().map(k => `<span><i style="background:${rcol[k]}"></i>${esc(rv.actions[k].label)}</span>`).join('') + `</div>`;
       }
     }
-    body.innerHTML = `<div class="sr-ctl"><span>Follow</span>` + select('sr-follow', [['all', 'Every hand'], ...held.map(g => [g.key, g.label]), ...(one ? [[S.follow, `${oneText} (one hand)`]] : [])], S.follow) +
-      `<span>or one hand</span><input type="text" id="sr-fhand" class="sr-fhand${S.followBad ? ' bad' : ''}" size="7" maxlength="6" placeholder="55, A5s" value="${esc(S.followBad || oneText)}" ` +
-      `aria-label="Follow one hand" data-tip="Type a hand to follow it alone: 55, A5s, KQo, or AK for both the suited and the offsuit hand. Press Enter.${S.followBad ? ' This is not a hand.' : ''}">` +
+    // The hand picker: the 13 by 13 grid with the hands the player holds here
+    // lit, and under it the exact combos of the hand that is picked.
+    const handPicker = () => {
+      const byHand = new Map();
+      for (const card of r.cards) for (const h of lvl.cards[card]?.h || []) {
+        if (!(h[SR.H.W] > 0)) continue;
+        const name = SR.handName(h[SR.H.C1], h[SR.H.C2]), hi = Math.max(h[SR.H.C1], h[SR.H.C2]), lo = Math.min(h[SR.H.C1], h[SR.H.C2]);
+        if (!byHand.has(name)) byHand.set(name, new Map());
+        byHand.get(name).set(hi * 64 + lo, [hi, lo]);
+      }
+      const at = cc ? SR.handName(...cc) : one?.length === 1 ? one[0] : null;
+      let grid = '';
+      for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
+        const name = SR.cellName(i, j), has = byHand.has(name);
+        grid += `<button type="button" class="sr-hp-cell${has ? ' held' : ''}${name === at ? ' on' : ''}" data-hand="${name}"${has ? '' : ' disabled'}>${name}</button>`;
+      }
+      const combos = at && byHand.has(at) ? [...byHand.get(at).entries()].sort((x, y) => y[0] - x[0]).map(x => x[1]) : [];
+      const chosen = cc ? Math.max(...cc) * 64 + Math.min(...cc) : -1;
+      const strip = !at ? `<span class="dim">Click a hand. Then keep all its combos, or pick one.</span>`
+        : `<button type="button" class="sr-hp-combo${cc ? '' : ' on'}" data-combo="">all ${combos.length} combo${combos.length === 1 ? '' : 's'} of ${at}</button>` +
+          combos.map(([hi, lo]) => `<button type="button" class="sr-hp-combo${hi * 64 + lo === chosen ? ' on' : ''}" data-combo="${cardToString(hi)}${cardToString(lo)}">${cardHtml(cardToString(hi))}${cardHtml(cardToString(lo))}</button>`).join('');
+      return `<div class="sr-handpop" id="sr-handpop" role="dialog" aria-label="Pick a hand to follow"><div class="sr-hp-title">Follow one of ${esc(pos(actor))}'s hands</div>` +
+        `<div class="sr-hp-grid">${grid}</div><div class="sr-hp-combos">${strip}</div></div>`;
+    };
+    body.innerHTML = `<div class="sr-ctl"><span>Follow</span>` + select('sr-follow', [['all', 'Every hand'], ...held.map(g => [g.key, g.label]), ...(one || cc ? [[S.follow, `${oneText} (one hand)`]] : [])], S.follow) +
+      `<span>or</span><span class="sr-handpick"><button type="button" class="sr-handbtn${one || cc ? ' on' : ''}" id="sr-fhandbtn" aria-haspopup="dialog" aria-expanded="${S.handPop}">${one || cc ? oneHtml : 'one hand'} ▾</button>` +
+      (S.handPop ? handPicker() : '') + `</span>` +
       `<span>on cards by</span>` + seg('sr-by', BY_OPTIONS, S.by) +
       `<button type="button" class="info-dot" data-tip-click data-tip="A hand keeps the name it had on the ${beforeName()} all the way, so 55 that makes a set on a 5 still counts with the low pairs.">?</button>` +
-      `<span class="dim">How often ${esc(pos(actor))} keeps betting with ${esc(hg ? hg.words : 'the whole range')}${hg && !one ? ` (as held on the ${beforeName()})` : ''}, street by street.</span></div>` +
+      `<span class="dim">How often ${esc(pos(actor))} keeps betting with ${esc(hg ? hg.words : 'the whole range')}${hg && !one && !cc ? ` (as held on the ${beforeName()})` : ''}, street by street.</span></div>` +
       `<div class="sr-path${last ? '' : ' two'}${tight ? ' sr-tightpath' : ''}"><div class="sr-pcol">${first || `<div class="sr-ph">EARLIER</div><div class="sr-pbox"><div class="sr-pn">${esc(pos(actor))} has not acted before this card.</div></div>`}</div><div class="sr-arrow">→</div>` +
       `<div class="sr-pcol"><div class="sr-ph">${r.street.toUpperCase()}${words ? ' · AFTER ' + esc(words.toUpperCase()) : ''}</div>${sortBar('turn', ts, lvl.actions, colors, midLead, lvl.pot)}${mid ||
         `<div class="sr-pbox"><div class="sr-pn">${esc(pos(actor))} does not hold ${esc(hg ? hg.words : 'these hands')} at this point of the hand.</div></div>`}</div>` +
       (last ? `<div class="sr-arrow">→</div><div class="sr-pcol">${last}</div>` : '') + `</div>` + keyHtml(lvl);
-    bind('sr-follow', v => { S.follow = v; S.followBad = ''; S.followBet = null; render(); });
-    body.querySelector('#sr-fhand').addEventListener('change', e => {
-      const text = e.target.value.trim(), names = SR.parseHand(text);
-      S.followBad = text && !names ? text : '';
-      if (names) S.follow = 'hand:' + SR.handText(names);
-      else if (!text && one) S.follow = null;
-      S.followBet = null;
-      render();
-      if (S.followBad) el.querySelector('#sr-fhand')?.focus();
-    });
+    bind('sr-follow', v => { S.follow = v; S.handPop = false; S.followBet = null; render(); });
+    body.querySelector('#sr-fhandbtn').addEventListener('click', () => { S.handPop = !S.handPop; render(); });
+    // the picker: a hand of the grid follows all its combos and offers them one by one
+    body.querySelectorAll('#sr-handpop [data-hand]').forEach(b => b.addEventListener('click', () => { S.follow = 'hand:' + b.dataset.hand; S.followBet = null; render(); }));
+    body.querySelectorAll('#sr-handpop [data-combo]').forEach(b => b.addEventListener('click', () => {
+      if (b.dataset.combo) S.follow = 'combo:' + b.dataset.combo;
+      S.handPop = false; S.followBet = null; render();
+    }));
     bind('sr-by', k => { S.by = k; S.followKind = null; S.followBet = null; render(); });
     bind('sr-fbet', v => { S.followBet = +v; render(); });
     body.querySelectorAll('[data-kind]').forEach(b => b.addEventListener('click', () => { S.followKind = b.dataset.kind; S.followBet = null; render(); }));
@@ -965,7 +1007,7 @@ export function initStreetReports(el, ctx) {
       S.pathSort[id] = was.col === col ? { col, dir: -was.dir } : { col, dir: col === 'nat' ? 1 : -1 };
       render();
     }));
-    body.querySelector('#sr-rivers')?.addEventListener('click', () => loadThen(() => ensureRivers(cur.g, S.followBet), 'rivers'));
+    body.querySelector('#sr-rivers')?.addEventListener('click', () => loadThen(() => ensureRivers(cur.g, S.followBet, !!cc), 'rivers'));
   }
 
   // ---- Best size: which size on which card, and other sizes to try ----
