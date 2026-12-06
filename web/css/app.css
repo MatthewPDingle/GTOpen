@@ -2052,13 +2052,13 @@ button.sr-pbox:hover { border-color: var(--ink-dim); }
 table.sr-map { border-collapse: separate; border-spacing: 3px 5px; font: 400 11px var(--font-data); }
 table.sr-map th { font: 600 10px var(--font-disp); letter-spacing: .1em; color: var(--ink-dim); padding: 2px 0; text-align: right; }
 table.sr-map th.l { text-align: left; }
-table.sr-map th.n { padding-right: 14px; }
+table.sr-map th.n { padding-right: 14px; padding-left: 28px; }
 table.sr-map th.kh { color: #fff; text-align: left; border-bottom: 1px solid var(--line2); padding: 10px 0 5px; }
 table.sr-map td.nm { font: 400 13px var(--font-body); color: var(--ink); padding-right: 16px; white-space: nowrap; }
 table.sr-map td.nm.strong { color: #fff; font-weight: 600; }
 table.sr-map td.num { color: var(--ink-dim); padding-right: 14px; text-align: right; }
-table.sr-map td.bar { width: 330px; }
-table.sr-map.narrow td.bar { width: 200px; }
+table.sr-map td.bar { width: 420px; }
+table.sr-map.narrow td.bar { width: 300px; }
 table.sr-map td.wide { width: 520px; }
 table.sr-map td.word { color: #fff; padding-left: 12px; white-space: nowrap; }
 table.sr-map td.dim { color: var(--ink-dim); padding-left: 10px; white-space: nowrap; }
