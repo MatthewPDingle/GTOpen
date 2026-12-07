@@ -7,7 +7,7 @@
 // numbers into what the page shows: the reason colours of a grid cell, one
 // line per kind of hand, and the words. No DOM here; tools/test_why.mjs.
 
-import { rank, suit, RANKS } from './cards.js';
+import { rank, suit, RANKS, SUITS, SUIT_GLYPH } from './cards.js';
 
 /** What a bet can gain, in the order the bars draw them (red is never next
  *  to orange: side by side those two are hard to tell apart for some eyes). */
@@ -150,15 +150,22 @@ export function readWhy(reply) {
   };
 }
 
-/** Several hands as one: how often they bet, and the average split of the
- *  hands that do (weighted by how often each bets). Hands that hardly ever
- *  bet are averaged as they come, so their costs can still be read. */
-export function combine(hands) {
+/** How much each hand counts when several are read as one: by how often it
+ *  bets, or as it comes when the hands hardly ever bet. */
+function weighing(hands) {
   const live = hands.filter(h => h.parts && h.reach > 1e-9);
   let reach = 0, betting = 0;
   for (const h of live) { reach += h.reach; betting += h.reach * h.bet; }
   const bet = reach > 0 ? betting / reach : 0;
   const weight = bet > 0.005 ? h => h.reach * h.bet : h => h.reach;
+  return { live, reach, bet, weight };
+}
+
+/** Several hands as one: how often they bet, and the average split of the
+ *  hands that do (weighted by how often each bets). Hands that hardly ever
+ *  bet are averaged as they come, so their costs can still be read. */
+export function combine(hands) {
+  const { live, reach, bet, weight } = weighing(hands);
   const total = live.reduce((s, h) => s + weight(h), 0);
   const parts = {}, who = {};
   for (const n of [...GAINS, ...COSTS]) { parts[n] = 0; who[n] = new Map(); }
@@ -346,7 +353,9 @@ export function cellStory(hands) {
 }
 
 /** The rows of the one-hand popup: gains first, then costs, biggest first;
- *  parts too small to matter are left out. */
+ *  parts too small to matter are left out. `opts.hands`: the combos `agg` was
+ *  made of; a row that is true of only some of them then says which (`only`,
+ *  see partCombos). */
 export function popRows(agg, opts = {}) {
   const all = [...GAINS, ...COSTS];
   const max = Math.max(...all.map(n => Math.abs(agg.parts[n])), 0);
@@ -356,7 +365,113 @@ export function popRows(agg, opts = {}) {
     .map(part => ({
       part, label: partLabel(part, opts), amount: agg.parts[part], width: Math.abs(agg.parts[part]) / max,
       text: partText(part, whoNames(agg.who, part, { ...opts, n: 3 }), opts),
+      only: opts.hands ? partCombos(opts.hands, part) : null,
     }));
+}
+
+/** A combo has a reason when it brings at least this much of what the combo
+ *  with the most of it brings. */
+const HAS_PART = 0.25;
+/** The other combos may bring this share of a reason at most, for it to be
+ *  called the reason of some combos only. */
+const STRAY = 0.1;
+
+/** The combos of a hand that count in its popup, with their weights: a combo
+ *  that hardly gets here, or hardly bets beside the others, is no part of
+ *  what the popup says about the hand. */
+function countedCombos(hands) {
+  const { live, weight } = weighing(hands);
+  const max = Math.max(...live.map(weight), 0);
+  return { combos: live.filter(h => weight(h) > 0.02 * max), weight };
+}
+
+/** Some of a hand's combos (`some`, out of `all`) in the shortest way that
+ *  names them: one or two by name, else by the suit or the card they all
+ *  hold (or all lack) and no other combo does, else as a count.
+ *  { kind: 'combos' | 'suit' | 'card' | 'count', n, of, ... }; null when
+ *  `some` is none or all of them. Words: subsetWords. */
+export function comboSubset(some, all) {
+  const n = some.length, of = all.length;
+  if (!n || n >= of) return null;
+  if (n <= 2) return { kind: 'combos', hands: some, n, of };
+  const inside = new Set(some);
+  const exactly = test => all.every(h => test(h) === inside.has(h));
+  const holdsSuit = s => h => suit(h.c1) === s || suit(h.c2) === s;
+  const holdsCard = c => h => h.c1 === c || h.c2 === c;
+  const suits = [...new Set(all.flatMap(h => [suit(h.c1), suit(h.c2)]))];
+  const cards = [...new Set(all.flatMap(h => [h.c1, h.c2]))];
+  for (const s of suits) if (exactly(holdsSuit(s))) return { kind: 'suit', suit: s, without: false, n, of };
+  for (const c of cards) if (exactly(holdsCard(c))) return { kind: 'card', card: c, without: false, n, of };
+  for (const s of suits) if (exactly(h => !holdsSuit(s)(h))) return { kind: 'suit', suit: s, without: true, n, of };
+  for (const c of cards) if (exactly(h => !holdsCard(c)(h))) return { kind: 'card', card: c, without: true, n, of };
+  return { kind: 'count', n, of };
+}
+
+/** A comboSubset in words: "Q♠8♠", "Q♠8♠ and Q♥8♥", "with a ♠", "without
+ *  the A♠", "3 of 12 combos". `card(c)` and `suitMark(s)` write a card and a
+ *  suit (the page passes its own, in the suit colours). */
+export function subsetWords(sub, { card = c => RANKS[rank(c)] + SUIT_GLYPH[SUITS[suit(c)]], suitMark = s => SUIT_GLYPH[SUITS[s]] } = {}) {
+  if (!sub) return '';
+  switch (sub.kind) {
+    case 'combos': return sub.hands.map(h => card(h.c1) + card(h.c2)).join(' and ');
+    case 'suit': return `${sub.without ? 'without' : 'with'} a ${suitMark(sub.suit)}`;
+    case 'card': return `${sub.without ? 'without' : 'with'} the ${card(sub.card)}`;
+    default: return `${sub.n} of ${sub.of} combos`;
+  }
+}
+
+/** The combos one part of a hand's split comes from, when that is half of
+ *  the hand's combos or fewer (Q8s on a spade flop: only Q♠8♠, the flush, is
+ *  called by worse). Without this the popup's words read as true of the whole
+ *  hand. A comboSubset, or null when the part is most combos' or is spread
+ *  over them. */
+export function partCombos(hands, part) {
+  const { combos, weight } = countedCombos(hands);
+  if (combos.length < 2) return null;
+  const sign = Math.sign(combos.reduce((s, h) => s + weight(h) * h.parts[part], 0));
+  if (!sign) return null;
+  const own = h => Math.max(0, sign * h.parts[part]);
+  const max = Math.max(...combos.map(own));
+  if (!(max > 1e-9)) return null;
+  const some = combos.filter(h => own(h) >= HAS_PART * max);
+  if (some.length * 2 > combos.length) return null;
+  const sum = hs => hs.reduce((s, h) => s + weight(h) * own(h), 0);
+  if (sum(some) < (1 - STRAY) * sum(combos)) return null;
+  return comboSubset(some, combos);
+}
+
+/** The kinds of bet the combos of one hand make, when they do not all make
+ *  the same: { main, others }, each { type, hands }, the kind most of the
+ *  betting is first and the `others` also say which combos they are (`sub`,
+ *  a comboSubset). Null when the combos agree (the hand's own type then says
+ *  it all). Two combos that mix the same two reasons the other way round
+ *  ("value and bluff", "bluff and value") count as agreeing.
+ *  `opts.ownOf(hand)`: the combo's own group. */
+export function comboKinds(hands, opts = {}) {
+  const live = hands.filter(h => h.parts && h.reach > 1e-9);
+  const most = Math.max(...live.map(h => h.reach), 0);
+  const groupOf = h => (opts.ownOf ? opts.ownOf(h) : null);
+  const bets = live.filter(h => h.bet > MIXES && h.reach >= 0.01 * most)
+    .map(h => ({ hand: h, type: betType(h.parts, { river: opts.river, own: groupOf(h) }) })).filter(c => c.type);
+  if (bets.length < 2) return null;
+  const by = new Map();
+  for (const c of bets) { if (!by.has(c.type.main)) by.set(c.type.main, []); by.get(c.type.main).push(c); }
+  const size = cs => cs.reduce((s, c) => s + c.hand.reach * c.hand.bet, 0);
+  const groups = [...by.values()].sort((a, b) => size(b) - size(a));
+  const first = groups[0];
+  const rest = groups.slice(1).filter(g => {
+    const same = g.every(c => c.type.second === first[0].type.main) && first.every(c => c.type.second === g[0].type.main);
+    if (same) first.push(...g);
+    return !same;
+  });
+  if (!rest.length) return null;
+  const all = bets.map(c => c.hand);
+  const kind = cs => {
+    const hs = cs.map(c => c.hand);
+    const sort = opts.ownOf ? sortOfGroups(new Set(hs.map(groupOf))) : null;
+    return { hands: hs, type: betType(combine(hs).parts, { river: opts.river, sort }), sub: comboSubset(hs, all) };
+  };
+  return { main: kind(first), others: rest.map(kind) };
 }
 
 /** How much of the range must take an action for the play after it to count

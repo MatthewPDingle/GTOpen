@@ -437,7 +437,14 @@ too (the user's wish, 2026-12-04): the hover popup has the hand's combos
 together (`cellStory`, weighted by how often each bets), their total "bet −
 check" (`netOf`), and one line per combo (`comboStories`: bets, gains, costs,
 net); in the WHY view the HANDS tab shows each combo's own rows and words
-(`whyCombosHtml`).
+(`whyCombosHtml`). The popup's top rows are the combos TOGETHER, so a row
+that is true of half the combos or fewer says which (the user's wish,
+2026-12-07, after Q8s on a spade flop read "Value: called by top pair" when
+only Q♠8♠ bets for value): `partCombos` gives the combos a part comes from,
+`comboSubset` / `subsetWords` name them the shortest way ("Q♠8♠", "with a
+♠", "3 of 12 combos"), and the row starts "Only Q♠8♠:". The heading does the
+same for the kind of bet (`comboKinds`): "Bluff (Q♠8♠: value bet)". A reason
+most combos share is left untagged, to keep the popup short.
 
 REPORTS "In short" (`web/js/report_short.js`, `node tools/test_report_short.mjs`):
 the block on top of an open report that says its main points in words at the

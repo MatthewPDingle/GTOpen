@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.30.0 - 2026-12-06
+## 1.30.0 - 2026-12-07
 
 - **New tab: 4 · MY HANDS. Load the hands you played and see where your play cost the most against the solve, worst first.** Drop a hand history file (the text a poker site writes) on the tab and press CHECK. Every hand is checked before the flop against the game open in the Preflop Lab, and every hand that two players took to the flop gets its own flop solve, with the two ranges that reach it and the bet sizes really used.
 - **The list is one line per hand:** your cards, your seat, the spot, your costliest decision, what the solve does there with your exact cards, and the big blinds it cost. Click a column to sort. On top, in words: what you gave up in all, per 100 hands, the one mistake that costs most if there is one, and the loss street by street.
@@ -10,6 +10,10 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - **Only solved play is judged.** A hand with three or more players on the flop is checked before the flop only, and a hand that leaves what the solve covers (a limp in a game solved without limps, a play the solve never makes) is checked up to there. A grey tag in the row says which, and why.
 - The hands stay on your computer, in GTOpen's saves folder. Nobody's name is kept. Checking the flops uses the same solver as the reports, so the two take turns. Typing in a live hand is not in yet.
 - This version needs GTOpen restarted (it rebuilds itself): the header shows "restart GTOpen" until then.
+
+## 1.29.1 - 2026-12-07
+
+- **WHY: a reason that is true of only some combos now says which.** On A♠7♠6♠ the popup for Q8s read "Value: called by flush draws and top pair", but only Q♠8♠, the flush, bets for value; the other three combos are bluffs. Such a line now starts with the combos it is about ("Only Q♠8♠: called by top pair and flush draws", or "Only with a ♠:" for an offsuit hand), and the heading names the odd combos' kind of bet: "Q8s · Bluff and equity denial (Q♠8♠: value bet)". A reason most of the hand's combos share reads as before.
 
 ## 1.29.0 - 2026-12-06
 

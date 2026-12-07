@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { GAINS, COSTS, GROUPS, WHY_COLORS, storyGroup, classLabel, readWhy, combine, sharesOf, mainOf,
   whoNames, listOf, partText, storyOf, handTypeRows, rangeStory, cellStory, popRows, popFoot, verbsOf,
   netOf, comboStories, rareLines, sideNote, howRarely, PLAYED, PART_LABELS, partLabel, sortOf, sortOfGroups, betType, typeLabel,
-  rangeBet, rangeBetText, RANGE_BET }
+  rangeBet, rangeBetText, RANGE_BET, partCombos, comboSubset, subsetWords, comboKinds }
   from '../web/js/why.js';
 import { classify } from '../web/js/classify.js';
 import { cardFromString } from '../web/js/cards.js';
@@ -289,6 +289,69 @@ assert.equal(partText('draw', ['top pair']), 'called by top pair, and still does
   assert.equal(`${v.act} − ${v.base}`, 'bet − check');
   const r = verbsOf({ label: 'Raise 12 (60%)', kind: 'raise' }, { label: 'Call 4', kind: 'call' });
   assert.equal(`${r.act} − ${r.base}`, 'raise − call');
+}
+
+// ----- a reason that is only some combos' says which -----
+{
+  const fl = G('flush'), nm = G('no_made'), tp = G('top_pair'), fd = G('fd'), kh = G('king_high');
+  const v = verbsOf({ label: 'Bet 2.15 (33%)', kind: 'bet' }, { label: 'Check', kind: 'check' });
+  // Q8s on As7s6s: the spade combo is a flush that bets for value, the other
+  // three bet as bluffs
+  const air = c => hand(c, 1, 0.67, { bluff: 0.42, denial: 0.1, draw: 0.06, pays: -0.2, bloat: -0.17, lost: -0.13, raised: -0.08 },
+    { bluff: [[kh, 0.42]] });
+  const hs = readWhy(reply([air('Qc8c'), air('Qd8d'), air('Qh8h'),
+    hand('Qs8s', 1, 0.53, { value: 1.13, pays: -0.95, raised: -0.18 }, { value: [[fd, 0.6], [tp, 0.5]] })])).hands;
+  const own = h => (h.combo === 'Qs8s' ? fl : nm);
+  const rows = popRows(combine(hs), { hands: hs, sort: sortOfGroups(new Set(hs.map(own))) });
+  const row = part => rows.find(r => r.part === part);
+  assert.equal(subsetWords(row('value').only), 'Q♠8♠', 'value is the flush alone');
+  assert.equal(row('value').text, 'called by flush draws and top pair');
+  assert.equal(row('bluff').only, null, 'what most combos do needs no name');
+  assert.equal(row('denial').only, null);
+  assert.equal(row('pays').only, null, 'every combo pays off something');
+  assert.equal(row('lost').only, null);
+  // without the combos, nothing is said (the HANDS tab's one-combo rows)
+  assert.ok(popRows(combine(hs)).every(r => r.only === null));
+  assert.equal(partCombos([hs[3]], 'value'), null, 'one combo is the whole hand');
+  // the kind of bet: the three bluffs first, then the flush by name
+  const k = comboKinds(hs, { ownOf: own });
+  assert.equal(typeLabel(k.main.type, v), 'Bluff');
+  assert.equal(k.main.hands.length, 3);
+  assert.deepEqual(k.others.map(o => `${subsetWords(o.sub)}: ${typeLabel(o.type, v).toLowerCase()}`), ['Q♠8♠: value bet']);
+  // combos that all make the same kind of bet: nothing to add
+  assert.equal(comboKinds(hs.slice(0, 3), { ownOf: own }), null);
+  assert.equal(comboKinds([hs[3]], { ownOf: own }), null);
+  // a combo that does not bet makes no kind of bet
+  const quiet = readWhy(reply([air('Qc8c'), hand('Qs8s', 1, 0, { value: 1.13, pays: -1.5 })])).hands;
+  assert.equal(comboKinds(quiet, { ownOf: own }), null);
+  // the same two reasons the other way round is no other kind
+  const mixA = hand('Jc9c', 1, 1, { value: 0.5, bluff: 0.4 }), mixB = hand('Jd9d', 1, 1, { value: 0.4, bluff: 0.5 });
+  assert.equal(comboKinds(readWhy(reply([mixA, mixB])).hands), null);
+
+  // half the combos: both halves are named, by what tells them apart
+  const ak = [];
+  for (const a of 'cdhs') for (const b of 'cdhs') if (a !== b) {
+    const spade = a === 's' || b === 's';
+    ak.push(hand(`A${a}K${b}`, 1, 1, spade ? { value: 0.05, draw: 0.9, pays: -0.3 } : { value: 1, pays: -0.3 }));
+  }
+  const akh = readWhy(reply(ak)).hands;
+  assert.equal(subsetWords(partCombos(akh, 'draw')), 'with a ♠');
+  assert.equal(subsetWords(partCombos(akh, 'value')), 'without a ♠');
+  assert.equal(partCombos(akh, 'pays'), null);
+  // how a few combos are named
+  const some = f => akh.filter(f);
+  assert.equal(subsetWords(comboSubset(some(h => h.combo.startsWith('As')), akh)), 'with the A♠');
+  assert.equal(subsetWords(comboSubset(some(h => !h.combo.startsWith('As')), akh)), 'without the A♠');
+  assert.equal(subsetWords(comboSubset(some(h => ['AsKc', 'AhKd'].includes(h.combo)), akh)), 'A♥K♦ and A♠K♣', 'in the order the combos come');
+  assert.equal(subsetWords(comboSubset(some(h => ['AsKc', 'AhKd', 'AcKd'].includes(h.combo)), akh)), '3 of 12 combos');
+  assert.equal(comboSubset(akh, akh), null);
+  assert.equal(comboSubset([], akh), null);
+  assert.equal(subsetWords(null), '');
+  assert.equal(subsetWords(comboSubset([akh[0]], akh), { card: c => `[${c}]` }), `[${akh[0].c1}][${akh[0].c2}]`, 'the page writes the cards its own way');
+  // a combo that hardly gets here does not count as one of the hand's combos
+  const thin = readWhy(reply([air('Qc8c'), air('Qd8d'), hand('Qh8h', 0.001, 0.67, { bluff: 0.42 }),
+    hand('Qs8s', 1, 0.53, { value: 1.13, pays: -0.95 })])).hands;
+  assert.equal(partCombos(thin, 'value').of, 3);
 }
 
 // ----- a line the range hardly plays: worked out on the side, unseen -----
