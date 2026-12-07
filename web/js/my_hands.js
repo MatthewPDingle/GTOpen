@@ -1,0 +1,686 @@
+// The MY HANDS tab: played hands from a hand history file, checked against
+// the solve, the costliest mistakes first.
+//
+// A file is read in the browser (`hand_history.js`) and kept on the server as
+// a session (`/api/hands/*`, saves/hands/, never in git). CHECK walks every
+// hand down the game open in the Preflop Lab (`walkPreflop`), then the
+// server's hands worker solves the flop of every hand that two players took
+// there and prices each of the user's decisions (`crates/server/src/hands.rs`).
+// The arithmetic and the words are in `hand_check.js` and `hand_words.js`;
+// this file is the page.
+//
+// A session's document (the page owns it, the server only stores it):
+//   { v, name, file, added, bb, hands: [...], game, pre: { id: {decisions,
+//     cut, end} }, skips: { id: why }, jobs: { id: job }, ranges: [...],
+//     summary }
+// A job's two ranges are kept once in `ranges` ('#3', or '#3+AsQd:0.05' with
+// the user's own cards added), since many hands reach the flop by one line.
+
+import { api } from './api.js';
+import { readHistory, stakesLabel } from './hand_history.js';
+import {
+  walkPreflop, flopJob, handScore, sessionSummary, counted, bestAction, mixOf, inTheMix,
+  gameNotes, STREET_NAME, bbText, NOISE_BB, RANKS,
+} from './hand_check.js';
+import { preWords, timeline, num } from './hand_words.js';
+import { SUIT_GLYPH } from './cards.js';
+import { RARE_STEP } from './preflop_reach.js';
+
+/** After the flop an action counts as solved from this share of the range
+ *  (`PLAYED` in the solver). */
+const PLAYED = 0.05;
+const played = d => (d.street === 'pre' ? RARE_STEP : PLAYED);
+/** Rows drawn before SHOW ALL is pressed. */
+const ROWS_SHOWN = 200;
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const card = c => `<span class="mh-cd suit-${c[1]}">${c[0]}${SUIT_GLYPH[c[1]]}</span>`;
+const cards = list => list.map(card).join('');
+const pc = x => `${Math.round((x || 0) * 100)}%`;
+const lossClass = x => (x < NOISE_BB ? 'ok' : x < 1 ? 'sm' : 'bg');
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** '2026-12-06 20:15' as '6 Dec 2026'. */
+function dayText(date) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date || '');
+  return m ? `${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}` : '';
+}
+
+/** A session name the server keeps as it is (letters, digits, space, - _). */
+export function cleanName(text) {
+  return String(text || '').replace(/[^\p{L}\p{N} _-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 70);
+}
+
+/** About how long is left, in words. */
+export function timeLeft(seconds) {
+  if (!(seconds > 0)) return '';
+  if (seconds < 90) return 'about a minute left';
+  if (seconds < 3600 * 1.5) return `about ${Math.round(seconds / 60)} min left`;
+  return `about ${(seconds / 3600).toFixed(1)} hours left`;
+}
+
+// ------------------------------------------------------------ ranges --
+
+// The job as the server takes it: the two ranges written out.
+function unpackJob(job, ranges) {
+  const full = ref => {
+    if (typeof ref !== 'string' || ref[0] !== '#') return ref;
+    const [ix, add] = ref.slice(1).split('+');
+    return (ranges[+ix] || '') + (add ? `,${add}` : '');
+  };
+  const { added, ...rest } = job;
+  return { ...rest, spot: { ...job.spot, range_oop: full(job.spot.range_oop), range_ip: full(job.spot.range_ip) } };
+}
+
+// ------------------------------------------------------------- colours --
+
+const REDS = ['#e8484c', '#c24345', '#a23a3c', '#7c3134'];
+/** One colour per action: fold blue, check / call green, bets and raises a
+ *  ramp of reds by size, an all-in purple (as in the reports). */
+function actionColors(actions) {
+  let k = 0;
+  return actions.map(a => {
+    if (a.kind === 'fold') return '#4a78c8';
+    if (a.kind === 'check' || a.kind === 'call') return '#5ca75f';
+    if (a.kind === 'jam' || /all-?in/i.test(a.label || '')) return '#7d3ca3';
+    return REDS[Math.min(k++, REDS.length - 1)];
+  });
+}
+
+const DOES = { fold: 'folds', check: 'checks', call: 'calls', bet: 'bets', raise: 'raises', jam: 'goes all-in' };
+const WOULD = { fold: 'fold', check: 'check', call: 'call', bet: 'bet', raise: 'raise', jam: 'go all-in' };
+
+/** "calls 92%": what the solve does most with the user's cards. */
+function solveWords(d) {
+  const mix = mixOf(d);
+  if (!mix) {
+    const best = bestAction(d, played(d));
+    return best < 0 ? '' : `would ${WOULD[d.actions[best].kind] || 'play'}`;
+  }
+  const by = {};
+  d.actions.forEach((a, i) => { by[a.kind] = (by[a.kind] || 0) + (mix[i] || 0); });
+  const [kind, share] = Object.entries(by).sort((x, y) => y[1] - x[1])[0];
+  const never = (mix[d.chosen] || 0) < 0.005;
+  const did = d.actions[d.chosen].kind;
+  // "never calls" says more than "folds 62%" when the user did what the solve never does
+  if (never && did !== kind && share < 0.995) return `never ${DOES[did] || did}`;
+  return `${DOES[kind] || kind} ${pc(share)}`;
+}
+
+// The bar of the solve's mix, the biggest action on the left.
+function barHtml(d) {
+  const mix = mixOf(d);
+  if (!mix) return '<span class="mh-bar none"></span>';
+  const colors = actionColors(d.actions);
+  const parts = d.actions.map((_, i) => i).reverse()
+    .filter(i => mix[i] > 0.004)
+    .map(i => `<i style="width:${(mix[i] * 100).toFixed(1)}%;background:${colors[i]}"></i>`);
+  return `<span class="mh-bar">${parts.join('')}</span>`;
+}
+
+// The formatted tooltip of one decision: every action with how often the
+// solve takes it (the user's cards, all hands) and what it gives up.
+function decisionTip(hand, e) {
+  const d = e.d;
+  const colors = actionColors(d.actions);
+  const mix = mixOf(d);
+  const best = bestAction(d, played(d));
+  const top = best >= 0 ? d.evs[best] : null;
+  const where = `${STREET_NAME[d.street]}${e.facing > 0 ? `, ${num(e.facing)} bb to call` : ''}`;
+  const rows = d.actions.map((a, i) => i).reverse().map(i => {
+    const a = d.actions[i];
+    const solved = i === d.chosen || d.freqs[i] >= played(d);
+    const ev = d.evs?.[i];
+    const gives = !solved || !Number.isFinite(ev) || top == null ? '—' : top - ev < NOISE_BB ? 'best' : inTheMix(d, i) ? '0.0 bb' : `${(top - ev).toFixed(1)} bb`;
+    return [a.label + (i === d.chosen ? ' · you' : ''), mix ? pc(mix[i]) : '—', pc(d.freqs[i]), gives, colors[i], i === d.chosen];
+  });
+  const notes = [];
+  if (d.actions.filter((_, i) => inTheMix(d, i)).length > 1) notes.push('The solve mixes these actions with your hand, so none of them is a mistake.');
+  if (d.actions.length === 1) notes.push('The solve had one play here: nobody leads into the player who bet last, as with the standard report sizes.');
+  else if (!mix) notes.push('The solve does not get here with these cards, so it has no mix for them.');
+  if (d.rough) notes.push('The solve never makes this play here, so what it costs is rough.');
+  if (d.aside) notes.push('The solve hardly makes this play here. To price it, the flop was solved on with the play allowed.');
+  if (!d.evs) notes.push('What each action is worth needs the newer GTOpen program: restart GTOpen.');
+  const text = [`${where} · pot ${num(e.potNow)} bb`, ...rows.map(r => `${r[0]}: your hand ${r[1]}, all hands ${r[2]}, gives up ${r[3]}`), ...notes].join('\n');
+  const html = `<div class="rep-tip-heading"><b>${cards(hand.cards)} ${esc(where)}</b><span class="dim">pot ${num(e.potNow)} bb · how often the solve takes each action, and what it gives up with your hand</span></div>` +
+    `<div class="mh-tip"><span></span><b>YOUR HAND</b><b>ALL HANDS</b><b>GIVES UP</b>` +
+    rows.map(r => `<span class="${r[5] ? 'me' : ''}"><i class="rep-tip-swatch" style="background:${r[4]}"></i>${esc(r[0])}</span><span>${r[1]}</span><span>${r[2]}</span><span>${r[3]}</span>`).join('') +
+    `</div>` + notes.map(n => `<div class="dim sr-tipnote">${esc(n)}</div>`).join('');
+  return `data-tip="${esc(text)}" data-tip-html="${esc(html)}" data-tip-follow-pointer`;
+}
+
+// --------------------------------------------------------------- rows --
+
+/**
+ * One row per hand: the hand, its score, and its decisions in order with
+ * what was said about each (`entries[i].d`, missing where nothing was
+ * checked). Pure: the page and the session list both use it.
+ */
+export function rowsOf(doc, results, running = false) {
+  return (doc.hands || []).map((hand, n) => {
+    const pre = doc.pre?.[hand.id] || null;
+    const job = doc.jobs?.[hand.id] || null;
+    const flop = job ? results?.[hand.id] || null : null;
+    const score = pre ? handScore(hand, pre, flop, doc.skips?.[hand.id]) : null;
+    const entries = timeline(hand);
+    const before = pre?.decisions || [], after = (flop?.ok && flop.decisions) || [];
+    let i = 0, j = 0;
+    for (const e of entries) e.d = (e.street === 'pre' ? before[i++] : after[j++]) || null;
+    let worst = null;
+    for (const e of entries) if (e.d && counted(e.d) > 0 && (!worst || counted(e.d) > counted(worst.d))) worst = e;
+    let tag = score?.tag || null, why = score?.why || null;
+    if (score && job && !flop && !tag) {
+      tag = running ? 'flop being solved' : 'flop not solved yet';
+      why = running ? 'This hand’s flop is waiting for its solve.' : 'The check stopped before this hand’s flop was solved. CHECK THE REST solves it.';
+    }
+    const any = entries.some(e => e.d);
+    return { n, hand, score, entries, worst, lost: score?.lost || 0, tag, why, job, flop, any };
+  });
+}
+
+/** What the session list shows for a session, kept in its document. */
+export function summaryOf(doc, rows) {
+  const first = doc.hands?.[0];
+  const base = { hands: doc.hands?.length || 0, date: first?.date || '', bb: doc.bb || 0 };
+  if (!doc.pre) return { ...base, checked: false };
+  const sum = sessionSummary(rows.filter(r => r.score).map(r => r.score));
+  const waiting = rows.filter(r => r.job && !r.flop).length;
+  return { ...base, checked: true, lost: sum.lost, per100: sum.per100, counted: sum.checked + sum.partly, waiting };
+}
+
+// The game a check ran against, in a few words.
+function gameInfo(game) {
+  const cfg = game.config || {};
+  const seats = cfg.positions?.length || 0;
+  const ante = (+cfg.ante || 0) + (+cfg.bb_ante || 0);
+  const models = (game.seats || []).some(s => s.profile || s.frozen);
+  return {
+    seats, positions: cfg.positions || [], stack: cfg.stack, ante, iteration: game.iteration, models,
+    text: `${seats} seats, ${num(cfg.stack)} bb${ante ? `, ante ${num(ante)}` : ''}`,
+  };
+}
+
+/** A plain sentence for something that went wrong. */
+function plain(e) {
+  if (e?.plain) return e.message;
+  if (e?.status === 0) return 'GTOpen is not answering. Is it still running?';
+  if (e?.status === 404 || e?.status === 405) return 'This needs the newer GTOpen program: close GTOpen, start it again, then refresh this page.';
+  const text = String(e?.message || e || 'something went wrong');
+  return text.replace(/^\d{3} — /, '');
+}
+const say = text => Object.assign(new Error(text), { plain: true });
+
+export function initMyHands({ els, toast, openHand }) {
+  const S = {
+    sessions: [], name: null, doc: null, results: {}, rows: [],
+    sort: { key: 'lost', dir: -1 }, open: null, all: false,
+    game: undefined, gameWhy: '', run: null, note: '', old: false, addNote: '',
+  };
+  let stopAsked = false;
+
+  // ---------------------------------------------------------- sessions --
+
+  async function loadSessions() {
+    try {
+      S.sessions = (await api.handsList()).sessions || [];
+      S.old = false;
+    } catch (e) {
+      S.old = e?.status === 404 || e?.status === 405;
+      S.sessions = [];
+    }
+    renderSide();
+  }
+
+  async function select(name) {
+    S.name = name; S.doc = null; S.results = {}; S.rows = []; S.open = null; S.all = false; S.note = '';
+    renderSide(); render();
+    if (!name) return;
+    try {
+      const got = await api.handsGet(name);
+      if (S.name !== name) return;
+      S.doc = got.doc; S.results = got.results || {};
+      rebuild();
+    } catch (e) { S.note = plain(e); }
+    render();
+    refreshGame();
+  }
+
+  const runningHere = () => !!S.run && S.run.name === S.name;
+  function rebuild() {
+    S.rows = S.doc ? rowsOf(S.doc, S.results, runningHere()) : [];
+  }
+
+  // The game open in the Preflop Lab, for the line beside CHECK.
+  async function refreshGame() {
+    try {
+      const game = await api.pfSession();
+      if (game.state === 'running') { S.game = null; S.gameWhy = 'The Preflop Lab is solving. Hands can be checked when it has stopped.'; }
+      else if (!(game.iteration > 0)) { S.game = null; S.gameWhy = 'The game in the Preflop Lab is not solved yet. Solve it there, then check the hands.'; }
+      else { S.game = gameInfo(game); S.gameWhy = ''; }
+    } catch (e) {
+      S.game = null;
+      S.gameWhy = e?.status === 400 ? 'No game is open in the Preflop Lab. Open or solve the game you play there, then check the hands.' : plain(e);
+    }
+    renderRun();
+  }
+
+  // ------------------------------------------------------------ import --
+
+  async function addFiles(files) {
+    const list = [...(files || [])];
+    if (!list.length) return;
+    S.addNote = 'Reading…'; renderSide();
+    try {
+      const hands = [], seen = new Set();
+      let skipped = 0;
+      for (const file of list) {
+        const read = readHistory(await file.text());
+        skipped += read.skipped;
+        for (const h of read.hands) if (!seen.has(h.id)) { seen.add(h.id); hands.push(h); }
+      }
+      if (!hands.length) throw say('No hands found in that file. My Hands reads the hand history text that poker sites write.');
+      if (!hands.some(h => h.cards.length === 2)) throw say('The file has hands, but none shows your own cards, so there is nothing to check.');
+      const bb = hands.find(h => h.bb > 0)?.bb || 0;
+      const day = dayText(hands[0].date) || dayText(new Date().toISOString());
+      let name = cleanName(`${stakesLabel(bb) || 'Hands'} ${day}`);
+      const taken = new Set(S.sessions.map(s => s.name));
+      for (let k = 2; taken.has(name); k++) name = cleanName(`${stakesLabel(bb) || 'Hands'} ${day} ${k}`);
+      const doc = { v: 1, name, file: list.map(f => f.name).join(', ').slice(0, 200), added: new Date().toISOString(), bb, hands };
+      doc.summary = summaryOf(doc, []);
+      await api.handsSave(name, doc, true);
+      S.addNote = skipped ? `${skipped} hand${skipped === 1 ? '' : 's'} in the file could not be read.` : '';
+      await loadSessions();
+      await select(name);
+    } catch (e) {
+      S.addNote = plain(e);
+      renderSide();
+    }
+  }
+
+  async function remove(name) {
+    if (!confirm(`Delete “${name}”?\n\nThe hands and what was checked are removed from GTOpen. Your hand history file is not touched.`)) return;
+    try {
+      await api.handsDelete(name);
+      if (S.name === name) await select(null);
+      await loadSessions();
+    } catch (e) { toast(plain(e), true); }
+  }
+
+  // ------------------------------------------------------------- check --
+
+  /** CHECK: every hand before the flop, then the flops ('all'), or only the
+   *  flops a stopped check left ('rest'). */
+  async function check(mode) {
+    if (S.run || !S.doc) return;
+    const name = S.name, doc = S.doc;
+    stopAsked = false;
+    S.note = '';
+    S.run = { name, phase: 'pre', done: 0, total: doc.hands.length };
+    render();
+    try {
+      if (mode === 'all') {
+        const game = await api.pfSession().catch(e => { throw e?.status === 400 ? say('No game is open in the Preflop Lab. Open or solve the game you play there first.') : e; });
+        if (game.state === 'running') throw say('The Preflop Lab is solving. Check the hands when it has stopped.');
+        if (!(game.iteration > 0)) throw say('The game in the Preflop Lab is not solved yet. Solve it there first.');
+        const cfg = game.config;
+        const memo = fn => { const kept = new Map(); return path => { const k = path.join(','); if (!kept.has(k)) kept.set(k, fn(path)); return kept.get(k); }; };
+        let noEvs = false;
+        const io = {
+          node: memo(path => api.pfNode(path).then(v => ({ ...v, history: null, model_evidence: null }))),
+          // an older server has no values per action: the mix is still shown
+          evs: memo(path => api.pfActionEvs(path).catch(e => { if (e?.status === 404 || e?.status === 405) { noEvs = true; return null; } throw e; })),
+        };
+        const exportAt = memo(path => api.pfExport(path));
+        const pre = {}, skips = {}, jobs = {}, ranges = [], where = new Map();
+        const keep = text => { if (!where.has(text)) { where.set(text, ranges.length); ranges.push(text); } return where.get(text); };
+        for (const [i, hand] of doc.hands.entries()) {
+          if (stopAsked) throw say('Stopped. Nothing was changed.');
+          const w = await walkPreflop(hand, cfg, io);
+          pre[hand.id] = { decisions: w.decisions, cut: w.cut, end: w.end };
+          // a flop the user was in: a job for the worker, or why there is none
+          if (!w.cut && w.end.kind !== 'folded' && hand.board.length >= 3) {
+            let job;
+            try {
+              const exp = w.end.two ? await exportAt(w.path) : null;
+              job = flopJob(hand, exp, { held: w.end.held, offset: cfg.positions.length - hand.n });
+            } catch { job = { skip: 'this flop cannot be built from the game' }; }
+            if (job.skip) skips[hand.id] = job.skip;
+            else {
+              // the ranges once per line; the user's added cards beside the reference
+              const exp = await exportAt(w.path);
+              const refs = [exp.range_oop, exp.range_ip].map(keep);
+              const mine = `${job.combo}:`;
+              const add = job.added ? job.spot[job.hero === 0 ? 'range_oop' : 'range_ip'].split(',').filter(p => p.startsWith(mine)).pop() : '';
+              job.spot.range_oop = `#${refs[0]}${job.hero === 0 && add ? `+${add}` : ''}`;
+              job.spot.range_ip = `#${refs[1]}${job.hero === 1 && add ? `+${add}` : ''}`;
+              jobs[hand.id] = job;
+            }
+          }
+          S.run.done = i + 1;
+          if (i % 5 === 4) renderRun();
+        }
+        Object.assign(doc, { game: gameInfo(game), pre, skips, jobs, ranges, noEvs });
+        S.results = {};
+        rebuild();
+        doc.summary = summaryOf(doc, S.rows);
+        await api.handsSave(name, doc, true);
+      }
+      const todo = Object.values(doc.jobs || {}).filter(j => !S.results[j.id]);
+      if (!todo.length) { S.run = null; await finish(name); return; }
+      await api.handsRun(name, todo.map(j => unpackJob(j, doc.ranges || [])));
+      S.run = { name, phase: 'flop', done: 0, total: todo.length, seconds: 0, seen: 0 };
+      rebuild(); render(); renderSide();
+      poll();
+    } catch (e) {
+      S.run = null;
+      S.note = plain(e);
+      rebuild(); render(); renderSide();
+    }
+  }
+
+  let pollTimer = null;
+  function poll() {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(async () => {
+      const run = S.run;
+      if (!run || run.phase !== 'flop') return;
+      let st;
+      try { st = await api.handsStatus(); } catch { poll(); return; }
+      if (st.running && st.name === run.name) {
+        Object.assign(run, { done: st.done, total: st.total, seconds: st.seconds });
+        // the list fills in while the flops are solved (the worker saves every few hands)
+        if (S.name === run.name && st.done >= run.seen + 4) {
+          run.seen = st.done;
+          try { S.results = (await api.handsGet(run.name, true)).results || {}; rebuild(); renderList(); } catch { /* next round */ }
+        }
+        renderRun();
+        poll();
+        return;
+      }
+      S.run = null;
+      if (st.error && st.name === run.name) S.note = st.error;
+      await finish(run.name);
+    }, 1500);
+  }
+
+  // A check ended (or was stopped): read what it left and keep the summary.
+  async function finish(name) {
+    try {
+      const here = S.name === name;
+      const got = here ? { doc: S.doc, results: (await api.handsGet(name, true)).results || {} } : await api.handsGet(name);
+      const rows = rowsOf(got.doc, got.results, false);
+      got.doc.summary = summaryOf(got.doc, rows);
+      await api.handsSave(name, got.doc, false);
+      if (S.name === name) { S.results = got.results; S.rows = rows; }
+    } catch (e) { if (S.name === name) S.note = plain(e); }
+    await loadSessions();
+    render();
+  }
+
+  async function stop() {
+    stopAsked = true;
+    if (S.run?.phase === 'flop') { try { await api.handsStop(); } catch { /* the poll says what happened */ } }
+    if (S.run) { S.run.stopping = true; renderRun(); }
+  }
+
+  // ------------------------------------------------------------- draw --
+
+  function renderSide() {
+    els.addNote.textContent = S.addNote || '';
+    els.addNote.classList.toggle('hidden', !S.addNote);
+    els.count.textContent = S.sessions.length ? String(S.sessions.length) : '';
+    if (S.old) { els.sessions.innerHTML = `<div class="mh-none">My Hands needs the newer GTOpen program: close GTOpen, start it again, then refresh this page.</div>`; return; }
+    els.sessions.innerHTML = S.sessions.map(s => {
+      const m = s.summary || {};
+      const busy = S.run?.name === s.name;
+      const line = busy ? 'being checked…'
+        : !m.checked ? 'not checked yet'
+          : `${num(m.per100)} bb per 100 lost${m.waiting ? ` · ${m.waiting} flop${m.waiting === 1 ? '' : 's'} to solve` : ''}`;
+      return `<div class="mh-lib${s.name === S.name ? ' on' : ''}" data-name="${esc(s.name)}" role="button" tabindex="0">` +
+        `<b>${esc(s.name)}</b>${m.hands ?? 0} hands<br>${esc(line)}` +
+        `<button type="button" class="mh-del" data-del="${esc(s.name)}" aria-label="Delete ${esc(s.name)}" data-tip="Delete this session.">✕</button></div>`;
+    }).join('') || `<div class="mh-none">No hands yet.</div>`;
+  }
+
+  const sortKey = {
+    n: r => r.n,
+    seat: r => r.hand.hero - r.hand.n,
+    street: r => (r.worst ? ['pre', 0, 1, 2].indexOf(r.worst.street) : 9),
+    lost: r => r.lost,
+  };
+  function sorted() {
+    const { key, dir } = S.sort;
+    const f = sortKey[key];
+    return [...S.rows].sort((a, b) => {
+      // hands with nothing checked stay at the bottom, whatever the order
+      if (a.any !== b.any) return a.any ? -1 : 1;
+      return (f(a) - f(b)) * dir || b.lost - a.lost || a.n - b.n;
+    });
+  }
+
+  function solveCell(r, e) {
+    if (!e.d) return `<span class="dim" ${r.why ? `data-tip="${esc(r.why)}"` : ''}>not checked</span>`;
+    return `<span class="mh-solve" ${decisionTip(r.hand, e)}>${barHtml(e.d)}<span class="mh-bar-t">${esc(solveWords(e.d))}</span></span>`;
+  }
+  const lostCell = d => (d && Number.isFinite(d.loss) ? `<span class="${lossClass(counted(d))}">${d.rough && counted(d) ? '~' : ''}${bbText(counted(d))}</span>` : '');
+
+  function openHtml(r) {
+    const h = r.hand;
+    const lines = r.entries.map(e => {
+      const street = e.first ? STREET_NAME[e.street].toUpperCase() : '';
+      const what = [
+        e.first && e.cards.length ? `<span class="nw">${cards(e.cards)} <span class="dim">pot ${num(e.pot)}</span></span>` : '',
+        esc(e.before),
+      ].filter(Boolean).join(e.before ? ' · ' : '');
+      const bad = r.worst === e;
+      return `<div class="st${bad ? ' bad' : ''}"><span class="n">${street}</span><span class="a">${what || '<span class="dim">first to act</span>'}</span>` +
+        `<span class="y${bad ? ' bg' : ''}">${esc(e.text)}</span><span>${solveCell(r, e)}</span><span class="l">${lostCell(e.d)}</span></div>`;
+    }).join('');
+    const post = r.flop?.ok ? r.entries.filter(e => e.d && e.street !== 'pre') : [];
+    const at = post.length ? (r.worst && r.worst.street !== 'pre' ? r.worst : post[post.length - 1]) : null;
+    const notes = [r.why, ...gameNotes(h, S.doc.game ? { ante: S.doc.game.ante, stack: S.doc.game.stack } : null).map(n => `This hand was ${n}.`)].filter(Boolean);
+    return `<tr class="mh-openrow"><td colspan="7"><div class="mh-open">` +
+      `<div class="hd"><span>STREET</span><span>WHAT HAPPENED</span><span>YOU</span><span>THE SOLVE WITH YOUR HAND</span><span class="r">LOST, BB</span></div>` +
+      (lines || `<div class="st"><span class="n"></span><span class="a dim">You had no decision in this hand.</span></div>`) +
+      `<div class="ft">${at ? `<button type="button" class="btn primary sm" data-act="browse" data-id="${esc(h.id)}" data-tip="Builds this hand’s flop in Setup, solves it again and opens Browse at your ${STREET_NAME[at.street].toLowerCase()} decision with your hand picked. It replaces the spot that is open in Browse.">OPEN IN BROWSE</button>` : ''}` +
+      `<span>${notes.map(esc).join(' ')}</span></div></div></td></tr>`;
+  }
+
+  function rowHtml(r) {
+    const h = r.hand, w = r.worst;
+    const board = h.board.length ? ` <span class="nw">${cards(h.board.slice(0, 3))}${h.board[3] ? ' ' + card(h.board[3]) : ''}${h.board[4] ? ' ' + card(h.board[4]) : ''}</span>` : '';
+    const tag = r.tag ? ` <span class="mh-tag" ${r.why ? `data-tip="${esc(r.why)}"` : ''}>${esc(r.tag)}</span>` : '';
+    const you = w ? esc(w.text) : r.any ? '<span class="dim">All as the solve</span>' : '';
+    const lost = r.any ? `<span class="${lossClass(r.lost)}">${bbText(r.lost)}</span>` : '<span class="dim">—</span>';
+    return `<tr class="mh-row${S.open === h.id ? ' sel' : ''}${r.any ? '' : ' off'}" data-id="${esc(h.id)}" tabindex="0">` +
+      `<td>${h.cards.length === 2 ? cards(h.cards) : '<span class="dim">—</span>'}</td><td class="seat">${esc(h.seats[h.hero]?.pos || '')}</td>` +
+      `<td class="w">${esc(preWords(h))}.${board}${tag}</td><td>${w ? STREET_NAME[w.street] : ''}</td><td>${you}</td>` +
+      `<td>${w ? solveCell(r, w) : ''}</td><td class="lost">${lost}</td></tr>` + (S.open === h.id ? openHtml(r) : '');
+  }
+
+  function listHtml() {
+    const rows = sorted();
+    const shown = S.all ? rows : rows.slice(0, ROWS_SHOWN);
+    const th = (key, label, cls = '') => {
+      const on = S.sort.key === key;
+      return `<th class="${cls}${on ? ' s' : ''}"><button type="button" data-sort="${key}" data-tip="Sort by this column. Click again to turn the order round.">${label}${on ? (S.sort.dir < 0 ? ' ▾' : ' ▴') : ''}</button></th>`;
+    };
+    return `<table class="mh-list"><thead><tr>${th('n', 'HAND')}${th('seat', 'SEAT')}<th>THE SPOT</th>${th('street', 'WORST DECISION')}<th>YOU</th>` +
+      `<th>THE SOLVE <button type="button" class="info-dot" aria-label="What the solve column shows" data-tip="What the solve does with your exact cards at your costliest decision of the hand. Point at a bar for every action: how often the solve takes it and what it gives up.">?</button></th>${th('lost', 'LOST, BB', 'r')}</tr></thead>` +
+      `<tbody>${shown.map(rowHtml).join('')}</tbody></table>` +
+      (rows.length > shown.length ? `<button type="button" class="btn sm mh-more" data-act="all">SHOW ALL ${rows.length} HANDS</button>` : '');
+  }
+  function renderList() {
+    const box = els.main.querySelector('#mh-listbox');
+    if (box) box.innerHTML = listHtml();
+  }
+
+  // The CHECK button, the progress beside it and the game it runs against.
+  function runHtml() {
+    const doc = S.doc;
+    if (!doc) return '';
+    const run = runningHere() ? S.run : null;
+    const other = S.run && !run;
+    const waiting = S.rows.filter(r => r.job && !r.flop).length;
+    let left = '';
+    if (run) {
+      const what = run.phase === 'pre'
+        ? `Before the flop: hand ${Math.min(run.done + 1, run.total)} of ${run.total}`
+        : `Solving the flops: ${Math.min(run.done + 1, run.total)} of ${run.total}${run.done > 0 ? ` · ${timeLeft((run.total - run.done) * run.seconds / run.done)}` : ''}`;
+      const share = run.total ? run.done / run.total : 0;
+      left = `<button type="button" class="btn danger sm" data-act="stop" ${run.stopping ? 'disabled' : ''} data-tip="Stops the check. Flops already solved are kept.">${run.stopping ? 'STOPPING…' : 'STOP'}</button>` +
+        `<span class="mh-prog"><span class="mh-progbar"><i style="width:${(share * 100).toFixed(1)}%"></i></span>${esc(what)}</span>`;
+    } else {
+      const can = !!S.game && !other;
+      const why = other ? 'Another session is being checked. This one can be checked when it ends.' : S.gameWhy;
+      const off = can ? '' : `disabled`;
+      if (!doc.pre) {
+        left = `<span ${can ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn primary sm" data-act="check" ${off}>CHECK ${doc.hands.length} HANDS</button></span>`;
+      } else {
+        left = (waiting ? `<span ${can || !other ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn primary sm" data-act="rest" ${other ? 'disabled' : ''} data-tip="Solves the ${waiting} flop${waiting === 1 ? '' : 's'} the check has not reached yet.">CHECK THE REST</button></span>` : '') +
+          `<span ${can ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn sm" data-act="check" ${off} data-tip="Checks every hand again, against the game that is open in the Preflop Lab now.">CHECK AGAIN</button></span>`;
+      }
+    }
+    const g = run || !doc.pre ? S.game : doc.game;
+    const how = 'Before the flop every hand is walked down the game open in the Preflop Lab; a hand with fewer players is played from the later seats. A hand that two players take to the flop then gets its own flop solve, with the two ranges that reach it and the bet sizes really used. What a decision lost is what the best solved action is worth with your cards, less what yours is worth.';
+    const gameLine = g
+      ? `${doc.pre && !run ? 'Checked against' : 'Checks against'} the Preflop Lab game: <b>${esc(g.text)}</b>${g.models ? ' <span class="mh-tag" data-tip="A seat of this game plays a player model, so the check is against that table, not against GTO.">player model</span>' : ''}`
+      : S.game === undefined ? 'Looking at the game in the Preflop Lab…' : `<span class="warn">${esc(S.gameWhy || '')}</span>`;
+    return `${left}<span class="mh-game">${gameLine} <button type="button" class="info-dot" aria-label="How the check works" data-tip="${esc(how)}">?</button></span>` +
+      (S.note ? `<span class="mh-note" role="alert">${esc(S.note)}</span>` : '');
+  }
+  function renderRun() {
+    const box = els.main.querySelector('#mh-run');
+    if (box) box.innerHTML = runHtml();
+  }
+
+  function shortHtml(sum, waiting) {
+    const n = sum.checked + sum.partly;
+    if (!n) return `<p>None of these hands could be checked against this game. Point at a grey tag in the list to see why.</p>`;
+    const wait = waiting ? ` <span class="dim">${waiting} flop${waiting === 1 ? ' is' : 's are'} still to be solved, so this is not the whole picture yet.</span>` : '';
+    if (sum.lost < NOISE_BB) return `<p>Nothing given up against the solve in ${n} hand${n === 1 ? '' : 's'}.${wait}</p>`;
+    const top = Object.entries(sum.streets).sort((a, b) => b[1] - a[1])[0];
+    const leak = sum.leak
+      ? ` Most of it comes from one place: <span class="bad">${esc(sum.leak.text)}</span> (${sum.leak.hands} hands, ${bbText(sum.leak.lost)} bb).`
+      : top[1] >= 0.5 * sum.lost && top[1] < sum.lost - NOISE_BB ? ` Most of it went ${top[0] === 'pre' ? 'before the flop' : `on the ${STREET_NAME[top[0]].toLowerCase()}`}.` : '';
+    return `<p>You gave up <b>${bbText(sum.lost)} bb</b> against the solve in ${n} hand${n === 1 ? '' : 's'}, <b>${num(sum.per100)} bb per 100 hands</b>.${leak}${wait}</p>`;
+  }
+
+  function render() {
+    const doc = S.doc;
+    if (!doc) {
+      els.main.innerHTML = `<div class="mh-empty"><h1>My Hands</h1><p>${S.name ? esc(S.note || 'Loading…')
+        : 'Drop a hand history file on the left. Each hand is checked against the solve, and the list shows where your play cost the most, worst first.'}</p></div>`;
+      return;
+    }
+    const scored = S.rows.filter(r => r.score);
+    const sum = doc.pre ? sessionSummary(scored.map(r => r.score)) : null;
+    const waiting = S.rows.filter(r => r.job && !r.flop).length;
+    const meta = [`${doc.hands.length} hands`];
+    if (sum) {
+      // a hand whose flop is still to be solved is checked in part until it is
+      const soon = S.rows.filter(r => r.job && !r.flop && r.score && !r.score.tag).length;
+      sum.checked -= soon;
+      sum.partly += soon;
+      meta.push(`${sum.checked} checked in full`);
+      if (sum.partly) meta.push(`<span data-tip="A hand is checked in part when the play leaves what the solve covers: three or more players on the flop, or a play the solve never makes. The grey tag in its row says which.">${sum.partly} in part</span>`);
+      if (sum.unchecked) meta.push(`<span data-tip="Hands that do not fit the game: more players than it has seats, a straddle, a tournament hand. The grey tag in the row says which.">${sum.unchecked} not checked</span>`);
+    }
+    const tiles = sum ? `<div class="mh-tiles">` + [['pre', 'Lost before the flop'], [0, 'Lost on the flop'], [1, 'Lost on the turn'], [2, 'Lost on the river']]
+      .map(([k, label]) => `<div><small>${label}</small><b>${bbText(sum.streets[k])}<em>bb</em></b></div>`).join('') + `</div>` : '';
+    els.main.innerHTML =
+      `<h1>${esc(doc.name)}</h1>` +
+      `<div class="mh-meta">${meta.join(' · ')}</div>` +
+      `<div class="mh-run" id="mh-run">${runHtml()}</div>` +
+      (sum ? `<div class="mh-short"><div class="k">IN SHORT</div>${shortHtml(sum, waiting)}</div>${tiles}` : '') +
+      `<div id="mh-listbox">${listHtml()}</div>`;
+  }
+
+  // ----------------------------------------------------------- events --
+
+  function browse(id) {
+    const r = S.rows.find(x => x.hand.id === id);
+    if (!r?.job || !r.flop?.ok) return;
+    const post = r.entries.filter(e => e.d && e.street !== 'pre');
+    const at = r.worst && r.worst.street !== 'pre' ? r.worst : post[post.length - 1];
+    if (!at) return;
+    const job = unpackJob(r.job, S.doc.ranges || []);
+    const [a, b] = r.hand.cards.map(c => [RANKS.indexOf(c[0]), c[1]]);
+    const hi = 12 - Math.max(a[0], b[0]), lo = 12 - Math.min(a[0], b[0]);
+    // Browse's grid: pairs on the diagonal, suited above it, offsuit below
+    const cell = hi === lo ? [hi, hi] : a[1] === b[1] ? [hi, lo] : [lo, hi];
+    openHand({ spot: job.spot, board: job.spot.board, path: at.d.path || [], player: job.hero, cell });
+  }
+
+  els.main.addEventListener('click', e => {
+    const t = e.target;
+    if (t.closest('.info-dot')) return;
+    const sort = t.closest('[data-sort]');
+    if (sort) {
+      const key = sort.dataset.sort;
+      S.sort = S.sort.key === key ? { key, dir: -S.sort.dir } : { key, dir: key === 'lost' ? -1 : 1 };
+      renderList();
+      return;
+    }
+    const act = t.closest('[data-act]')?.dataset.act;
+    if (act === 'check') return void check('all');
+    if (act === 'rest') return void check('rest');
+    if (act === 'stop') return void stop();
+    if (act === 'all') { S.all = true; renderList(); return; }
+    if (act === 'browse') return void browse(t.closest('[data-act]').dataset.id);
+    const row = t.closest('.mh-row');
+    if (row) { S.open = S.open === row.dataset.id ? null : row.dataset.id; renderList(); }
+  });
+  els.main.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const row = e.target.closest?.('.mh-row');
+    if (!row || e.target !== row) return;
+    e.preventDefault();
+    S.open = S.open === row.dataset.id ? null : row.dataset.id;
+    renderList();
+    els.main.querySelector(`.mh-row[data-id="${CSS.escape(row.dataset.id)}"]`)?.focus();
+  });
+  els.sessions.addEventListener('click', e => {
+    const del = e.target.closest('[data-del]');
+    if (del) { e.stopPropagation(); remove(del.dataset.del); return; }
+    const item = e.target.closest('.mh-lib');
+    if (item && item.dataset.name !== S.name) select(item.dataset.name);
+  });
+  els.sessions.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const item = e.target.closest?.('.mh-lib');
+    if (item && e.target === item && item.dataset.name !== S.name) select(item.dataset.name);
+  });
+  els.file.addEventListener('change', () => { addFiles(els.file.files); els.file.value = ''; });
+  for (const type of ['dragenter', 'dragover']) {
+    els.drop.addEventListener(type, e => { e.preventDefault(); els.drop.classList.add('over'); });
+  }
+  els.drop.addEventListener('dragleave', () => els.drop.classList.remove('over'));
+  els.drop.addEventListener('drop', e => {
+    e.preventDefault();
+    els.drop.classList.remove('over');
+    addFiles(e.dataTransfer?.files);
+  });
+
+  // ------------------------------------------------------------ start --
+
+  let started = false;
+  /** The tab was opened: the sessions, a check that is still running, and
+   *  the game the next check would use. */
+  async function show() {
+    if (!started) {
+      started = true;
+      render();
+      await loadSessions();
+      try {
+        const st = await api.handsStatus();
+        if (st.running) { S.run = { name: st.name, phase: 'flop', done: st.done, total: st.total, seconds: st.seconds, seen: st.done }; poll(); }
+      } catch { /* an older server: the side panel says so */ }
+      if (!S.name && S.sessions.length) await select(S.run?.name || S.sessions[0].name);
+      else { renderSide(); render(); }
+    }
+    refreshGame();
+  }
+
+  return { show };
+}

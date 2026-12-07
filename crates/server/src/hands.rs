@@ -1,0 +1,793 @@
+//! My Hands: hands the user played, checked against the solve.
+//!
+//! The page reads a hand history, walks each hand down the Preflop Lab game
+//! (`/api/preflop/node`, `/api/preflop/action-evs`) and, for a hand that saw
+//! a flop with two players, sends the flop here as a job: the spot (the two
+//! ranges that reach the flop, the real pot and stacks, the real bet sizes
+//! on the menus), the user's seat and cards, and what happened. A worker
+//! solves each job's flop like a report solves a board and walks the hand
+//! through it. At each of the user's decisions it keeps how often the range
+//! takes each action, what the user's own cards do, and what each action is
+//! worth to those cards when they play their best reply afterwards
+//! (`Solver::exploit_view`): the gap to the best action is what the played
+//! one gave up.
+//!
+//! Only solved play is read. An action the acting range takes under
+//! `PLAYED` of the time starts a line nobody was trained on:
+//! - the user's own such action is the mistake most worth pricing, so the
+//!   job's solver (private to the job) makes every hand take it half the
+//!   time, as WHY does (`Solver::play_sometimes`), and is solved on before
+//!   the values are read (`aside: true`);
+//! - after the other player's such action nothing is solved and nobody can
+//!   say what range takes it, so the walk ends there (`cut`).
+//!
+//! A session is two files in `saves/hands/`: `<name>.json`, a document the
+//! page owns (the hands, the check before the flop, a `summary` for the
+//! list), and `<name>.flops.json`, this worker's result per hand id. One run
+//! at a time, and never beside a report: both want the graphics card.
+
+use std::collections::BTreeMap;
+
+use solver::reasons::PLAYED;
+
+use super::*;
+
+#[derive(Clone, Serialize, Default)]
+pub(crate) struct HandsStatus {
+    running: bool,
+    name: String,
+    done: usize,
+    total: usize,
+    /// The id of the hand being solved.
+    hand: String,
+    seconds: f64,
+    error: String,
+}
+
+#[derive(Default)]
+pub(crate) struct HandsState {
+    status: Mutex<HandsStatus>,
+    stop: Arc<AtomicBool>,
+}
+
+impl HandsState {
+    pub(crate) fn running(&self) -> bool {
+        lock_unpoisoned(&self.status).running
+    }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+enum Step {
+    /// `who`: 0 the player first to act after the flop, 1 the other.
+    /// `action`: fold, check, call, bet or raise; `to` is the total the
+    /// player has put in on this street after a bet or raise.
+    Action {
+        who: usize,
+        action: String,
+        #[serde(default)]
+        to: f64,
+    },
+    Card {
+        card: String,
+    },
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HandJob {
+    id: String,
+    spot: SpotRequest,
+    /// The user's seat: 0 first to act after the flop, 1 last.
+    hero: usize,
+    /// The user's two cards, e.g. "AsQd".
+    combo: String,
+    steps: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RunRequest {
+    name: String,
+    jobs: Vec<HandJob>,
+    #[serde(default = "dflt_iters")]
+    max_iterations: u32,
+    /// Accuracy each flop is solved to, % of the pot.
+    #[serde(default = "dflt_target")]
+    target: f64,
+}
+fn dflt_iters() -> u32 {
+    600
+}
+fn dflt_target() -> f64 {
+    0.3
+}
+
+const MAX_JOBS: usize = 5000;
+/// Rounds and accuracy of the solve-on after the user's own unsolved action,
+/// as WHY's private copy uses them (`why.rs`).
+const ASIDE_ROUNDS: (u32, u32) = (200, 1000);
+const ASIDE_TARGET: (f64, f64) = (0.03, 0.2);
+
+fn hands_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from("saves/hands")
+}
+
+/// The session's document path; the results sit beside it.
+fn doc_path(name: &str) -> Result<std::path::PathBuf, String> {
+    let clean: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-' || *c == '_')
+        .collect();
+    let clean = clean.trim();
+    if clean.is_empty() {
+        return Err("give the session a name".into());
+    }
+    if clean.chars().count() > 80 {
+        return Err("the session name is too long (80 characters at most)".into());
+    }
+    Ok(hands_dir().join(format!("{clean}.json")))
+}
+
+fn flops_path(doc: &std::path::Path) -> std::path::PathBuf {
+    doc.with_extension("flops.json")
+}
+
+fn write_atomic(path: &std::path::Path, v: &serde_json::Value) -> Result<(), String> {
+    let text = serde_json::to_string(v).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+fn read_json(path: &std::path::Path) -> Option<serde_json::Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// The results kept for a session, by hand id.
+fn read_results(doc: &std::path::Path) -> BTreeMap<String, serde_json::Value> {
+    read_json(&flops_path(doc))
+        .and_then(|v| serde_json::from_value(v["results"].clone()).ok())
+        .unwrap_or_default()
+}
+
+// ------------------------------------------------------------- the walk --
+
+/// The tree's action for what the player really did, or why there is none.
+/// A bet or raise takes the tree's nearest size; one that puts the player
+/// all-in takes the tree's largest.
+fn pick_action(
+    actions: &[solver::query::ActionView],
+    action: &str,
+    to: f64,
+) -> Result<usize, String> {
+    let of = |kind: &str| actions.iter().position(|a| a.kind == kind);
+    match action {
+        "fold" => of("fold").ok_or_else(|| "a fold where nothing is bet".to_string()),
+        "check" => of("check").ok_or_else(|| "a check where a bet is faced".to_string()),
+        "call" => of("call").ok_or_else(|| "a call where nothing is bet".to_string()),
+        "bet" | "raise" => {
+            let mut best: Option<(usize, f64)> = None;
+            for (i, a) in actions.iter().enumerate() {
+                if a.kind == "bet" || a.kind == "raise" {
+                    let d = (a.amount - to).abs();
+                    if best.is_none_or(|(_, b)| d < b) {
+                        best = Some((i, d));
+                    }
+                }
+            }
+            best.map(|(i, _)| i)
+                .ok_or_else(|| "a bet or raise the tree has no room for".to_string())
+        }
+        other => Err(format!("unknown action {other:?}")),
+    }
+}
+
+/// How often the acting range takes each action (weighted by reach).
+fn range_freqs(view: &solver::query::NodeView) -> Vec<f64> {
+    let na = view.actions.len();
+    let Some(actor) = view.player else {
+        return vec![0.0; na];
+    };
+    let (mut sums, mut total) = (vec![0f64; na], 0f64);
+    for h in &view.players[actor as usize].hands {
+        if let Some(st) = &h.strategy {
+            total += h.reach as f64;
+            for a in 0..na {
+                sums[a] += st[a] as f64 * h.reach as f64;
+            }
+        }
+    }
+    sums.iter()
+        .map(|s| if total > 1e-12 { s / total } else { 0.0 })
+        .collect()
+}
+
+fn same_combo(h: (u8, u8), want: (u8, u8)) -> bool {
+    (h.0 == want.0 && h.1 == want.1) || (h.0 == want.1 && h.1 == want.0)
+}
+
+/// What the played action gave up: the best solved action's value less its
+/// own. Another action the range hardly takes is not solved, so it cannot be
+/// "the best"; the played one always counts (it was solved on if need be).
+fn loss_of(evs: &[Option<f32>], freqs: &[f64], chosen: usize) -> Option<f64> {
+    let mine = evs.get(chosen).copied().flatten()? as f64;
+    let best = evs
+        .iter()
+        .enumerate()
+        .filter(|(a, _)| *a == chosen || freqs[*a] >= PLAYED as f64)
+        .filter_map(|(_, v)| v.map(|v| v as f64))
+        .fold(f64::NEG_INFINITY, f64::max);
+    Some((best - mine).max(0.0))
+}
+
+struct Walked {
+    decisions: Vec<serde_json::Value>,
+    cut: serde_json::Value,
+    aside_rounds: u32,
+}
+
+/// Walk the hand through its solved flop. `Ok(None)`: STOP arrived.
+fn walk_hand(
+    solver: &mut Solver,
+    job: &HandJob,
+    solved_to: f64,
+    stop: &AtomicBool,
+) -> Result<Option<Walked>, String> {
+    let cards = solver::cards::parse_cards(&job.combo).map_err(|e| format!("your cards: {e}"))?;
+    if cards.len() != 2 {
+        return Err("your cards must be two cards".into());
+    }
+    let want = (cards[0], cards[1]);
+    let mut path: Vec<PathStep> = Vec::new();
+    let mut out = Walked {
+        decisions: Vec::new(),
+        cut: serde_json::Value::Null,
+        aside_rounds: 0,
+    };
+    for step in &job.steps {
+        let (who, action, to) = match step {
+            Step::Card { card } => {
+                path.push(PathStep::Card { card: card.clone() });
+                continue;
+            }
+            Step::Action { who, action, to } => (*who, action.as_str(), *to),
+        };
+        let view = match solver.node_view(&path) {
+            Ok(v) => v,
+            // the tree ended before the hand did (an all-in the menu rounded to)
+            Err(_) => break,
+        };
+        if view.player.map(|p| p as usize) != Some(who) {
+            if view.player.is_none() {
+                break; // both all-in in the tree: only cards are left
+            }
+            out.cut = serde_json::json!({
+                "street": view.street, "who": "tree",
+                "why": "the action does not fit the tree here",
+            });
+            break;
+        }
+        let freqs = range_freqs(&view);
+        let chosen = match pick_action(&view.actions, action, to) {
+            Ok(i) => i,
+            Err(why) => {
+                out.cut = serde_json::json!({"street": view.street, "who": "tree", "why": why});
+                break;
+            }
+        };
+        if who != job.hero {
+            if freqs[chosen] < PLAYED as f64 {
+                out.cut = serde_json::json!({
+                    "street": view.street, "who": "other",
+                    "action": view.actions[chosen].label, "freq": freqs[chosen],
+                });
+                break;
+            }
+            path.push(PathStep::Action { index: chosen });
+            continue;
+        }
+        // the user's decision
+        let held = view.players[who]
+            .hands
+            .iter()
+            .find(|h| same_combo((h.c1, h.c2), want));
+        let mine = held.and_then(|h| h.strategy.clone());
+        // how much of the user's cards the solve still brings here (1 = all)
+        let held = held.map_or(0.0, |h| {
+            if h.weight > 0.0 {
+                (h.reach / h.weight) as f64
+            } else {
+                0.0
+            }
+        });
+        let mut aside = false;
+        if freqs[chosen] < PLAYED as f64 {
+            // nobody was trained behind this action: make the range take it
+            // and solve on, so its value is read off solved play
+            solver.play_sometimes(&path, &[chosen])?;
+            let target = (solved_to * 0.5).clamp(ASIDE_TARGET.0, ASIDE_TARGET.1);
+            let rounds = solver
+                .iteration
+                .saturating_mul(2)
+                .clamp(ASIDE_ROUNDS.0, ASIDE_ROUNDS.1);
+            let (its, pct, _) = report_solve(solver, rounds, target, stop);
+            if pct < 0.0 {
+                return Ok(None);
+            }
+            solver.ensure_symmetric();
+            out.aside_rounds += its;
+            aside = true;
+        }
+        let exploit = solver.exploit_view(&path, who)?;
+        let evs: Vec<Option<f32>> = exploit
+            .hands
+            .iter()
+            .find(|h| same_combo((h.c1, h.c2), want))
+            .and_then(|h| h.evs.clone())
+            .unwrap_or_default();
+        let loss = loss_of(&evs, &freqs, chosen);
+        out.decisions.push(serde_json::json!({
+            "street": view.street,
+            "board": view.board,
+            "pot": view.pot,
+            "actions": view.actions,
+            "freqs": freqs,
+            "mine": mine,
+            "held": held,
+            "chosen": chosen,
+            "evs": evs,
+            "loss": loss,
+            "aside": aside,
+            // where Browse opens: the steps before this decision
+            "path": path,
+        }));
+        path.push(PathStep::Action { index: chosen });
+    }
+    Ok(Some(out))
+}
+
+enum JobErr {
+    Stopped,
+    Failed(String),
+}
+
+fn run_job(
+    stop: &AtomicBool,
+    job: &HandJob,
+    max_iterations: u32,
+    target: f64,
+    cap_mb: f64,
+) -> Result<serde_json::Value, JobErr> {
+    let storage = Storage::Compressed;
+    let cfg = job.spot.to_spot_config().map_err(JobErr::Failed)?;
+    let node_cap = node_budget(cap_mb, &cfg, storage);
+    let built = Spot::new_with_limit(cfg, Some(node_cap)).map_err(JobErr::Failed)?;
+    let arena_mb = built.arena_bytes_for(storage) as f64 / 1e6;
+    if arena_mb > cap_mb {
+        return Err(JobErr::Failed(format!(
+            "the tree is too large ({arena_mb:.0} MB of solver data, cap {cap_mb:.0} MB)"
+        )));
+    }
+    let mut solver = Solver::with_storage(Arc::new(built), storage);
+    let t0 = std::time::Instant::now();
+    let (iterations, pct, engine) = report_solve(&mut solver, max_iterations, target, stop);
+    if pct < 0.0 {
+        return Err(JobErr::Stopped);
+    }
+    solver.ensure_symmetric();
+    let Some(walked) = walk_hand(&mut solver, job, pct, stop).map_err(JobErr::Failed)? else {
+        return Err(JobErr::Stopped);
+    };
+    Ok(serde_json::json!({
+        "ok": true,
+        "iterations": iterations,
+        "exploit_pct": pct,
+        "engine": engine,
+        "seconds": t0.elapsed().as_secs_f64(),
+        "aside_rounds": walked.aside_rounds,
+        "decisions": walked.decisions,
+        "cut": walked.cut,
+    }))
+}
+
+// ------------------------------------------------------------ endpoints --
+
+fn check_job(job: &HandJob) -> Result<(), String> {
+    let at = |e: String| format!("hand {}: {e}", job.id);
+    if job.hero > 1 {
+        return Err(at("hero must be 0 or 1".into()));
+    }
+    job.spot.to_spot_config().map_err(at)?;
+    for (who, text) in [("first", &job.spot.range_oop), ("last", &job.spot.range_ip)] {
+        let r = Range::parse(text).map_err(|e| at(format!("{who} range: {e}")))?;
+        if r.weights.iter().all(|w| *w <= 0.0) {
+            return Err(at(format!("the {who} player's range is empty")));
+        }
+    }
+    let (pot, stack) = (job.spot.starting_pot, job.spot.effective_stack);
+    if !(pot.is_finite() && pot > 0.0 && stack.is_finite() && stack > 0.0) {
+        return Err(at("pot and stacks must be positive".into()));
+    }
+    let board = solver::cards::parse_cards(&job.spot.board).map_err(at)?;
+    if board.len() != 3 {
+        return Err(at("the spot starts on the flop: three board cards".into()));
+    }
+    for step in &job.steps {
+        if let Step::Action { who, .. } = step {
+            if *who > 1 {
+                return Err(at("a step's player must be 0 or 1".into()));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn run(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<RunRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let doc = doc_path(&req.name).map_err(bad_request)?;
+    if req.jobs.is_empty() || req.jobs.len() > MAX_JOBS {
+        return Err(bad_request(format!("send 1 to {MAX_JOBS} hands")));
+    }
+    if !(req.target.is_finite() && req.target > 0.0) || req.max_iterations == 0 {
+        return Err(bad_request("target and max_iterations must be positive"));
+    }
+    for job in &req.jobs {
+        check_job(job).map_err(bad_request)?;
+    }
+    std::fs::create_dir_all(hands_dir()).map_err(|e| bad_request(e.to_string()))?;
+    {
+        // one lock scope for both checks: a report and a hands run never
+        // start side by side (`claim_report` looks at this status too)
+        let report = lock_unpoisoned(&state.report);
+        if report.running {
+            return Err((
+                StatusCode::CONFLICT,
+                "A report is running. The hands can be checked when it ends.".into(),
+            ));
+        }
+        let mut st = lock_unpoisoned(&state.hands.status);
+        if st.running {
+            return Err((
+                StatusCode::CONFLICT,
+                "Hands are being checked already.".into(),
+            ));
+        }
+        state.hands.stop.store(false, Ordering::Relaxed);
+        *st = HandsStatus {
+            running: true,
+            name: req.name.clone(),
+            total: req.jobs.len(),
+            ..Default::default()
+        };
+    }
+    let app = state.clone();
+    std::thread::spawn(move || {
+        let t0 = std::time::Instant::now();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let out = flops_path(&doc);
+            let mut results = read_results(&doc);
+            let cap_mb = mem_cap_mb();
+            let mut done = 0;
+            let save = |results: &BTreeMap<String, serde_json::Value>| {
+                write_atomic(&out, &serde_json::json!({ "results": results }))
+            };
+            for (i, job) in req.jobs.iter().enumerate() {
+                if app.hands.stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                {
+                    let mut st = lock_unpoisoned(&app.hands.status);
+                    st.done = i;
+                    st.hand = job.id.clone();
+                    st.seconds = t0.elapsed().as_secs_f64();
+                }
+                let result =
+                    match run_job(&app.hands.stop, job, req.max_iterations, req.target, cap_mb) {
+                        Ok(r) => r,
+                        Err(JobErr::Stopped) => break,
+                        // one hand that cannot be solved does not end the run
+                        Err(JobErr::Failed(e)) => serde_json::json!({"ok": false, "error": e}),
+                    };
+                results.insert(job.id.clone(), result);
+                done = i + 1;
+                if done % 4 == 0 {
+                    let _ = save(&results);
+                }
+            }
+            save(&results).map(|_| done)
+        }));
+        let mut st = lock_unpoisoned(&app.hands.status);
+        st.running = false;
+        st.seconds = t0.elapsed().as_secs_f64();
+        match outcome {
+            Ok(Ok(done)) => st.done = done,
+            Ok(Err(e)) => st.error = format!("could not save the results: {e}"),
+            Err(p) => {
+                eprintln!("hands worker panicked: {}", panic_msg(p.as_ref()));
+                st.error = format!("the check crashed: {}", panic_msg(p.as_ref()));
+            }
+        }
+        drop(st);
+        // a report that asked for the slot meanwhile starts now
+        report_queue::start_next(&app);
+    });
+    Ok(Json(serde_json::json!({"ok": true})))
+}
+
+pub(crate) async fn status(State(state): State<Arc<AppState>>) -> Json<HandsStatus> {
+    Json(lock_unpoisoned(&state.hands.status).clone())
+}
+
+pub(crate) async fn stop(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    state.hands.stop.store(true, Ordering::Relaxed);
+    Json(serde_json::json!({"ok": true}))
+}
+
+/// The sessions, newest first: the name and the `summary` its document holds.
+pub(crate) async fn list() -> Json<serde_json::Value> {
+    let mut rows: Vec<(std::time::SystemTime, serde_json::Value)> = Vec::new();
+    if let Ok(dir) = std::fs::read_dir(hands_dir()) {
+        for entry in dir.flatten() {
+            let path = entry.path();
+            let Some(file) = path.file_name().and_then(|f| f.to_str()) else {
+                continue;
+            };
+            if !file.ends_with(".json") || file.ends_with(".flops.json") {
+                continue;
+            }
+            let Some(doc) = read_json(&path) else {
+                continue;
+            };
+            let modified = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            rows.push((
+                modified,
+                serde_json::json!({
+                    "name": file.trim_end_matches(".json"),
+                    "summary": doc["summary"],
+                }),
+            ));
+        }
+    }
+    rows.sort_by(|a, b| b.0.cmp(&a.0));
+    Json(serde_json::json!({
+        "sessions": rows.into_iter().map(|r| r.1).collect::<Vec<_>>(),
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NameRequest {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GetRequest {
+    name: String,
+    /// Leave the document out: the page has it and only wants the flop
+    /// results that came in since (a check that is running).
+    #[serde(default)]
+    results_only: bool,
+}
+
+pub(crate) async fn get(Json(req): Json<GetRequest>) -> Result<Json<serde_json::Value>, ApiError> {
+    let path = doc_path(&req.name).map_err(bad_request)?;
+    if req.results_only {
+        return Ok(Json(serde_json::json!({
+            "name": req.name,
+            "results": read_results(&path),
+        })));
+    }
+    let doc = read_json(&path).ok_or((
+        StatusCode::NOT_FOUND,
+        "no such session of hands".to_string(),
+    ))?;
+    Ok(Json(serde_json::json!({
+        "name": req.name,
+        "doc": doc,
+        "results": read_results(&path),
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SaveRequest {
+    name: String,
+    doc: serde_json::Value,
+    /// Drop the flop results kept under this name (a new file under an old name).
+    #[serde(default)]
+    fresh: bool,
+}
+
+pub(crate) async fn save(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<SaveRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let path = doc_path(&req.name).map_err(bad_request)?;
+    if !req.doc.is_object() {
+        return Err(bad_request("the session document must be an object"));
+    }
+    std::fs::create_dir_all(hands_dir()).map_err(|e| bad_request(e.to_string()))?;
+    if req.fresh {
+        let st = lock_unpoisoned(&state.hands.status);
+        if st.running && doc_path(&st.name).ok().as_ref() == Some(&path) {
+            return Err((
+                StatusCode::CONFLICT,
+                "These hands are being checked. Stop the check first.".into(),
+            ));
+        }
+        let _ = std::fs::remove_file(flops_path(&path));
+    }
+    write_atomic(&path, &req.doc).map_err(bad_request)?;
+    Ok(Json(serde_json::json!({"ok": true})))
+}
+
+pub(crate) async fn delete(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<NameRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let path = doc_path(&req.name).map_err(bad_request)?;
+    {
+        let st = lock_unpoisoned(&state.hands.status);
+        if st.running && doc_path(&st.name).ok().as_ref() == Some(&path) {
+            return Err((
+                StatusCode::CONFLICT,
+                "These hands are being checked. Stop the check first.".into(),
+            ));
+        }
+    }
+    let _ = std::fs::remove_file(flops_path(&path));
+    std::fs::remove_file(&path).map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(serde_json::json!({"ok": true})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn act(kind: &str, amount: f64) -> solver::query::ActionView {
+        solver::query::ActionView {
+            label: kind.to_string(),
+            kind: kind.to_string(),
+            amount,
+        }
+    }
+
+    #[test]
+    fn a_real_bet_takes_the_nearest_size_and_misfits_say_why() {
+        let facing = [
+            act("fold", 0.0),
+            act("call", 4.0),
+            act("raise", 12.0),
+            act("raise", 40.0),
+        ];
+        assert_eq!(pick_action(&facing, "call", 0.0), Ok(1));
+        assert_eq!(pick_action(&facing, "raise", 14.0), Ok(2));
+        assert_eq!(pick_action(&facing, "raise", 33.0), Ok(3));
+        // a "bet" in the file where the tree calls it a raise still fits
+        assert_eq!(pick_action(&facing, "bet", 10.0), Ok(2));
+        assert!(pick_action(&facing, "check", 0.0).is_err());
+        let open = [act("check", 0.0), act("bet", 2.0)];
+        assert!(pick_action(&open, "fold", 0.0).is_err());
+        let closed = [act("fold", 0.0), act("call", 9.0)];
+        assert!(pick_action(&closed, "raise", 30.0).is_err());
+    }
+
+    #[test]
+    fn the_loss_is_measured_against_solved_actions_only() {
+        let evs = [Some(1.0), Some(3.0), Some(9.0)];
+        // the third action is hardly played: its value is not solved play
+        let freqs = [0.5, 0.48, 0.02];
+        assert_eq!(loss_of(&evs, &freqs, 0), Some(2.0));
+        assert_eq!(loss_of(&evs, &freqs, 1), Some(0.0));
+        // played, it counts for itself and gave nothing up
+        assert_eq!(loss_of(&evs, &freqs, 2), Some(0.0));
+        assert_eq!(loss_of(&[None, Some(1.0)], &[0.5, 0.5], 0), None);
+    }
+
+    #[test]
+    fn session_names_are_plain_file_names() {
+        assert_eq!(
+            doc_path("CoinPoker NL100 6 Dec").unwrap(),
+            hands_dir().join("CoinPoker NL100 6 Dec.json")
+        );
+        assert_eq!(
+            doc_path("../../etc/passwd").unwrap(),
+            hands_dir().join("etcpasswd.json")
+        );
+        assert!(doc_path("  ..  ").is_err());
+        assert_eq!(
+            flops_path(&doc_path("a").unwrap()),
+            hands_dir().join("a.flops.json")
+        );
+    }
+
+    fn job(steps: serde_json::Value, hero: usize, combo: &str) -> HandJob {
+        serde_json::from_value(serde_json::json!({
+            "id": "1",
+            "hero": hero,
+            "combo": combo,
+            "steps": steps,
+            "spot": {
+                "board": "Ks7d2c",
+                "range_oop": "AA-22,AKs-A2s,KQs-K9s,QJs,JTs,AKo-ATo,KQo",
+                "range_ip": "AA-22,AKs-A2s,KQs-K9s,QJs,JTs,T9s,98s,AKo-ATo,KQo,KJo",
+                "starting_pot": 6.0,
+                "effective_stack": 20.0,
+                "oop": [{"bet": "50", "raise": "a", "donk": ""},
+                        {"bet": "75", "raise": "a", "donk": ""},
+                        {"bet": "75", "raise": "a", "donk": ""}],
+                "ip": [{"bet": "50", "raise": "a", "donk": ""},
+                       {"bet": "75", "raise": "a", "donk": ""},
+                       {"bet": "75", "raise": "a", "donk": ""}],
+            },
+        }))
+        .unwrap()
+    }
+
+    /// A whole job on a small tree: a fold of top set on the river must cost
+    /// chips, a line the solve plays must cost next to nothing, and a
+    /// decision keeps what Browse needs to open it.
+    #[test]
+    fn a_hand_is_solved_and_walked() {
+        let stop = AtomicBool::new(false);
+        // first to act with a set of kings: check, call the flop bet, check
+        // the turn through, then fold to the river bet
+        let steps = serde_json::json!([
+            {"kind": "action", "who": 0, "action": "check"},
+            {"kind": "action", "who": 1, "action": "bet", "to": 3.0},
+            {"kind": "action", "who": 0, "action": "call"},
+            {"kind": "card", "card": "5h"},
+            {"kind": "action", "who": 0, "action": "check"},
+            {"kind": "action", "who": 1, "action": "check"},
+            {"kind": "card", "card": "9s"},
+            {"kind": "action", "who": 0, "action": "check"},
+            {"kind": "action", "who": 1, "action": "bet", "to": 9.0},
+            {"kind": "action", "who": 0, "action": "fold"},
+        ]);
+        let job = job(steps, 0, "KhKd");
+        check_job(&job).unwrap();
+        let out = match run_job(&stop, &job, 300, 0.5, 4000.0) {
+            Ok(v) => v,
+            Err(JobErr::Failed(e)) => panic!("{e}"),
+            Err(JobErr::Stopped) => panic!("stopped"),
+        };
+        assert_eq!(out["ok"], true);
+        let decisions = out["decisions"].as_array().unwrap();
+        // every decision of the user up to where the walk ended
+        assert!(!decisions.is_empty());
+        for d in decisions {
+            let na = d["actions"].as_array().unwrap().len();
+            assert_eq!(d["freqs"].as_array().unwrap().len(), na);
+            assert_eq!(d["evs"].as_array().unwrap().len(), na);
+            assert!(d["loss"].as_f64().unwrap() >= 0.0);
+            assert!(d["path"].is_array());
+        }
+        assert_eq!(decisions[0]["street"], 0);
+        assert_eq!(decisions[0]["path"].as_array().unwrap().len(), 0);
+        if out["cut"].is_null() {
+            let last = decisions.last().unwrap();
+            assert_eq!(last["street"], 2);
+            let fold = last["chosen"].as_u64().unwrap() as usize;
+            assert_eq!(last["actions"][fold]["kind"], "fold");
+            // top set folding to a 75% bet gives up at least the pot it faced
+            assert!(last["loss"].as_f64().unwrap() > 5.0, "{last}");
+        }
+    }
+
+    #[test]
+    fn a_job_that_does_not_fit_is_refused_before_it_runs() {
+        let steps = serde_json::json!([{"kind": "action", "who": 2, "action": "check"}]);
+        assert!(check_job(&job(steps, 0, "KhKd")).is_err());
+        assert!(check_job(&job(serde_json::json!([]), 3, "KhKd")).is_err());
+        let mut turn = job(serde_json::json!([]), 0, "KhKd");
+        turn.spot.board = "Ks7d2c5h".into();
+        assert!(check_job(&turn).is_err());
+    }
+}

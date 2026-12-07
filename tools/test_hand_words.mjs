@@ -1,0 +1,105 @@
+// My Hands, the words (web/js/hand_words.js) and the page's pure helpers
+// (web/js/my_hands.js): a hand told from the user's side, one entry per
+// decision, and the rows the list is made of.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { readHistory } from '../web/js/hand_history.js';
+import { preWords, timeline, num } from '../web/js/hand_words.js';
+
+const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
+const { hands } = readHistory(readFileSync(new URL('./fixtures/hands_sample.txt', import.meta.url), 'utf8'));
+const byId = id => hands.find(h => h.id === id);
+
+assert.equal(num(2.5), '2.5');
+assert.equal(num(17), '17');
+assert.equal(num(22.7), '22.7');
+assert.equal(num(131.5), '132');
+assert.equal(num(NaN), '');
+
+// ----- the play before the flop, from the user's side -----
+assert.equal(preWords(byId('9001')), "Called BTN's open");
+assert.equal(preWords(byId('9002')), "Called CO's open");
+assert.equal(preWords(byId('9003')), 'Folded first in');
+assert.equal(preWords(byId('9004')), 'Limped');
+assert.equal(preWords(byId('9005')), 'Opened, everyone folded');
+{
+  // an open, a 3-bet behind, a call: both of the user's actions are told
+  const h = { hero: 0, seats: [{ pos: 'CO' }, { pos: 'BTN' }, { pos: 'SB' }, { pos: 'BB' }],
+    pre: [{ p: 0, a: 'raise', to: 2.5 }, { p: 1, a: 'raise', to: 8 }, { p: 2, a: 'fold' }, { p: 3, a: 'fold' }, { p: 0, a: 'call', to: 8 }] };
+  assert.equal(preWords(h), "Opened, called BTN's 3-bet");
+  h.pre = [{ p: 0, a: 'raise', to: 2.5 }, { p: 1, a: 'fold' }, { p: 2, a: 'call', to: 2.5 }, { p: 3, a: 'call', to: 2.5 }];
+  assert.equal(preWords(h), 'Opened, SB and BB called');
+  h.hero = 1;
+  h.pre = [{ p: 0, a: 'raise', to: 2.5 }, { p: 1, a: 'raise', to: 8 }, { p: 2, a: 'fold' }, { p: 3, a: 'fold' }, { p: 0, a: 'raise', to: 20 }, { p: 1, a: 'fold' }];
+  assert.equal(preWords(h), "3-bet CO's open, folded to CO's 4-bet");
+  h.hero = 3;
+  h.pre = [{ p: 0, a: 'fold' }, { p: 1, a: 'fold' }, { p: 2, a: 'call', to: 1 }, { p: 3, a: 'check' }];
+  assert.equal(preWords(h), 'Checked the big blind');
+}
+
+// ----- one entry per decision of the user, with what came before it -----
+{
+  const t = timeline(byId('9001'));
+  assert.deepEqual(t.map(e => e.street), ['pre', 0, 0, 1, 1, 2, 2]);
+  assert.deepEqual(t.map(e => e.text), ['Call 1.5', 'Check', 'Call 1.8', 'Check', 'Call 6.8', 'Check', 'Fold']);
+  assert.deepEqual(t.map(e => e.first), [true, true, false, true, false, true, false]);
+  assert.equal(t[0].before, '3 players fold, BTN raises to 2.5, SB folds');
+  assert.equal(t[2].before, 'you check, BTN bets 1.8');
+  // the pot each street begins with: blinds and calls, bets nobody called left out
+  near(t[0].pot, 1.5);
+  near(t[1].pot, 5.5);
+  near(t[3].pot, 9.1);
+  near(t[5].pot, 22.7);
+  // and the pot when the user acted, with what there was to call
+  near(t[6].potNow, 39.7);
+  near(t[6].facing, 17);
+  assert.deepEqual(t[5].cards, ['Ks']);
+}
+{
+  const t = timeline(byId('9002'));
+  assert.deepEqual(t.map(e => e.text), ['Call 2', 'Check', 'Bet 4 (67%)', 'Call 9', 'Check', 'Fold']);
+  assert.equal(t[3].before, 'you bet 4, CO raises to 13');
+  assert.equal(t[5].before, 'you check, CO bets 60 (all-in)');
+  near(t[4].pot, 32);
+}
+// a hand the user folded before the flop has one entry and no board
+assert.equal(timeline(byId('9003')).length, 1);
+
+// ----- the page's rows: each decision the check priced sits on the user's action it is about -----
+{
+  const { rowsOf, summaryOf, cleanName, timeLeft } = await import('../web/js/my_hands.js');
+  const dec = (street, loss) => ({ street, loss, chosen: 0, actions: [{ kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call' }], freqs: [0.5, 0.5], evs: [0, loss], mine: [0, 1], held: 1 });
+  const h = byId('9001');
+  const doc = {
+    hands: [h, byId('9003')],
+    pre: { 9001: { decisions: [dec('pre', 0)], cut: null, end: {} }, 9003: { decisions: [dec('pre', 0.4)], cut: null, end: {} } },
+    jobs: { 9001: { id: '9001' } }, skips: {},
+  };
+  // before the flop results are in: the flop is waiting, and says so
+  let rows = rowsOf(doc, {}, false);
+  assert.equal(rows[0].tag, 'flop not solved yet');
+  assert.equal(rowsOf(doc, {}, true)[0].tag, 'flop being solved');
+  assert.equal(summaryOf(doc, rows).waiting, 1);
+  // the worker priced the user's first four decisions after the flop and stopped
+  const flop = { ok: true, cut: { street: 2, who: 'other', action: 'Bet 17', freq: 0.01 }, decisions: [dec(0, 0), dec(0, 0), dec(1, 0), dec(1, 1.5)] };
+  rows = rowsOf(doc, { 9001: flop }, false);
+  const r = rows[0];
+  assert.deepEqual(r.entries.map(e => (e.d ? e.d.street : null)), ['pre', 0, 0, 1, 1, null, null]);
+  assert.equal(r.worst.text, 'Call 6.8');
+  near(r.lost, 1.5);
+  assert.equal(r.tag, 'checked to the river');
+  assert.equal(rows[1].worst.text, 'Fold');
+  const sum = summaryOf(doc, rows);
+  assert.equal(sum.hands, 2);
+  near(sum.lost, 1.9);
+  assert.equal(sum.waiting, 0);
+  assert.equal(summaryOf({ hands: [h] }, []).checked, false);
+
+  assert.equal(cleanName('NL100 6 Dec 2026'), 'NL100 6 Dec 2026');
+  assert.equal(cleanName('  a/b\\c: "d"  '), 'a b c d');
+  assert.equal(timeLeft(0), '');
+  assert.equal(timeLeft(50), 'about a minute left');
+  assert.equal(timeLeft(1000), 'about 17 min left');
+  assert.equal(timeLeft(3 * 3600), 'about 3.0 hours left');
+}
+console.log('hand words: ok');

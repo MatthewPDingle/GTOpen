@@ -1,0 +1,218 @@
+// Hand history reader for My Hands: the text a poker site (or a converter)
+// writes, turned into plain hands the checker can walk.
+//
+// It reads the PokerStars-style text that most sites and converters write
+// (CoinPoker's histories arrive in it too). Pure: no page, no server
+// (`node tools/test_hand_history.mjs`).
+//
+// What comes out, per hand (amounts in big blinds, seats in the order they
+// act before the flop, so the big blind is last):
+//   { id, date, bb, n, seats: [{ pos, stack }], hero, cards: ['Ah','Kd'],
+//     ante, posts: [..], pre: [..], flop: [..], turn: [..], river: [..],
+//     board: ['Qh','8s','4d','2c','Ks'], odd }
+// An action is { p, a, to?, allin? }: p the seat's index, a one of fold /
+// check / call / bet / raise, `to` what the seat has put in on that street
+// once the action is made. `odd` says in a few words why a hand cannot be
+// checked (a tournament, a straddle, a dead blind); such a hand is still
+// listed. Nobody's name is kept: the other players are only their seats.
+
+import { positionsFor } from './seat_names.js';
+
+const HEADER = /^(?:[A-Za-z]+ )*?(?:Hand|Game) #([A-Za-z0-9-]+)\s*:/;
+const STREETS = { 'HOLE CARDS': 'pre', FLOP: 'flop', TURN: 'turn', RIVER: 'river' };
+
+/** "$1,250.50", "₮0.25", "100" as a number; NaN when there is none. */
+export function amount(text) {
+  const m = String(text ?? '').replace(/,/g, '').match(/\d+(?:\.\d+)?|\.\d+/);
+  return m ? parseFloat(m[0]) : NaN;
+}
+
+/** "Ah", "10h" or "ah" as "Ah"; null for anything else. */
+export function readCard(text) {
+  const m = String(text ?? '').trim().match(/^(10|[2-9TJQKAtjqka])([shdcSHDC])$/);
+  if (!m) return null;
+  return (m[1] === '10' ? 'T' : m[1].toUpperCase()) + m[2].toLowerCase();
+}
+
+const cardsIn = text => (text.match(/\[([^\]]*)\]/g) || [])
+  .flatMap(group => group.slice(1, -1).trim().split(/\s+/)).map(readCard);
+
+/** The file cut into one block of lines per hand. */
+export function splitHands(text) {
+  const lines = String(text ?? '').replace(/^﻿/, '').split(/\r?\n/);
+  const hands = [];
+  let now = null;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (HEADER.test(line)) { now = [line]; hands.push(now); }
+    else if (now && line) now.push(line);
+  }
+  return hands;
+}
+
+// A line that starts with a seated player's name and ": ": the longest name
+// wins, since a name may hold a colon or be the start of another's.
+function speaker(line, names) {
+  let best = null;
+  for (const name of names) {
+    if (line.startsWith(name + ': ') && (!best || name.length > best.length)) best = name;
+  }
+  return best;
+}
+
+const r4 = x => Math.round(x * 1e4) / 1e4;
+
+/** One hand's lines as a hand. Never throws: what cannot be read is `odd`. */
+export function readHand(lines) {
+  const head = lines[0] || '';
+  const hand = {
+    id: (head.match(HEADER) || [])[1] || '', date: '', bb: 0, n: 0, seats: [], hero: -1, cards: [],
+    ante: 0, posts: [], pre: [], flop: [], turn: [], river: [], board: [], odd: null,
+  };
+  const odd = why => { if (!hand.odd) hand.odd = why; return hand; };
+  const date = head.match(/(\d{4})[/-](\d{2})[/-](\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2})?))?/);
+  if (date) hand.date = `${date[1]}-${date[2]}-${date[3]}${date[4] ? ' ' + date[4] : ''}`;
+  if (/Tournament|Tourney|Sit ?& ?Go|Spin/i.test(head)) odd('a tournament hand');
+  if (!/Hold'?em/i.test(head) || !/No Limit/i.test(head)) odd('not no-limit hold’em');
+
+  // seats and stacks, up to the hole cards
+  const deal = lines.findIndex(l => /^\*\*\* HOLE CARDS \*\*\*/.test(l));
+  if (deal < 0) return odd('no cards were dealt');
+  const button = +(lines.slice(0, deal).map(l => l.match(/Seat #(\d+) is the button/)).find(Boolean) || [])[1];
+  const seated = [];
+  for (const line of lines.slice(1, deal)) {
+    const m = line.match(/^Seat (\d+): (.+) \((\S+) in chips\)(.*)$/);
+    if (m && !/sitting out|out of hand/i.test(m[4])) seated.push({ seat: +m[1], name: m[2], chips: amount(m[3]) });
+  }
+  if (seated.length < 2) return odd('fewer than two players');
+  if (seated.length > 9) return odd('more than nine players');
+  if (new Set(seated.map(s => s.name)).size !== seated.length) return odd('two players share a name');
+  const names = seated.map(s => s.name);
+
+  // what was posted
+  const posted = new Map(seated.map(s => [s.name, { ante: 0, blind: 0, kind: '' }]));
+  let bbPoster = null, sbPoster = null, bbChips = 0;
+  for (const line of lines.slice(1, deal)) {
+    const who = speaker(line, names);
+    if (!who || !/: posts /.test(line)) continue;
+    const rest = line.slice(who.length + 2);
+    const m = rest.match(/^posts (the ante|ante|small blind|big blind|straddle|.+?) (\S+)/);
+    const p = posted.get(who);
+    if (!m) { odd('an unusual blind'); continue; }
+    const chips = amount(m[2]);
+    if (/ante/.test(m[1])) p.ante += chips;
+    else if (m[1] === 'small blind' && !sbPoster) { sbPoster = who; p.blind += chips; p.kind = 'sb'; }
+    else if (m[1] === 'big blind' && !bbPoster) { bbPoster = who; p.blind += chips; p.kind = 'bb'; bbChips = chips; }
+    else if (m[1] === 'straddle') { p.blind += chips; odd('a straddle'); }
+    else { p.blind += chips; odd('an extra blind was posted'); }
+  }
+  // the stakes: "(0.50/1.00" in the header, else the big blind that was posted
+  const stakes = head.match(/\(\D{0,3}([\d.,]+)\s*\/\s*\D{0,3}([\d.,]+)/);
+  const bb = stakes ? amount(stakes[2]) : bbChips;
+  if (!(bb > 0)) return odd('no big blind');
+  hand.bb = bb;
+  if (!bbPoster) return odd('no big blind was posted');
+  if (bbChips < bb - 1e-9) odd('the big blind was short');
+
+  // the order they act in before the flop: after the big blind, round to it
+  seated.sort((a, b) => a.seat - b.seat);
+  const at = seated.findIndex(s => s.name === bbPoster);
+  const order = [...seated.slice(at + 1), ...seated.slice(0, at + 1)];
+  const n = order.length;
+  hand.n = n;
+  const pos = positionsFor(n);
+  const index = new Map(order.map((s, i) => [s.name, i]));
+  // the small blind sits just before the big blind (the button, heads-up)
+  if (sbPoster ? index.get(sbPoster) !== n - 2 : true) odd(sbPoster ? 'the blinds are out of order' : 'no small blind was posted');
+  if (Number.isFinite(button)) {
+    const btn = order.findIndex(s => s.seat === button);
+    if (btn !== (n === 2 ? 0 : n - 3)) odd('the button is not where the blinds say');
+  }
+  const antes = order.map(s => posted.get(s.name).ante);
+  hand.ante = r4(Math.max(...antes) / bb);
+  if (antes.some(a => Math.abs(a - antes[0]) > 1e-9)) odd('not everyone paid the same ante');
+  hand.posts = order.map(s => r4(posted.get(s.name).blind / bb));
+  hand.seats = order.map((s, i) => ({ pos: pos[i], stack: r4(s.chips / bb) }));
+
+  // the cards and the action
+  let street = 'pre';
+  const put = order.map(s => posted.get(s.name).blind);   // chips in on this street
+  const left = order.map((s, i) => s.chips - antes[i] - put[i]);
+  let high = Math.max(...put);
+  for (const line of lines.slice(deal + 1)) {
+    const mark = line.match(/^\*\*\* ([A-Z ]+?) \*\*\*(.*)$/);
+    if (mark) {
+      const name = mark[1].trim();
+      if (name === 'SUMMARY' || name === 'SHOW DOWN' || name === 'SHOWDOWN') break;
+      if (/FIRST|SECOND|THIRD/.test(name)) { odd('the board was run more than once'); break; }
+      const next = STREETS[name];
+      if (!next || next === 'pre') continue;
+      const cards = cardsIn(mark[2]);
+      const want = { flop: 3, turn: 4, river: 5 }[next];
+      if (cards.length !== want || cards.includes(null) || hand.board.length !== (next === 'flop' ? 0 : want - 1)) {
+        odd('the board cannot be read');
+        break;
+      }
+      hand.board = cards;
+      street = next;
+      put.fill(0);
+      high = 0;
+      continue;
+    }
+    const dealt = line.match(/^Dealt to (.+) \[([^\]]+)\]/);
+    if (dealt) {
+      const cards = dealt[2].trim().split(/\s+/).map(readCard);
+      if (index.has(dealt[1]) && cards.length === 2 && !cards.includes(null)) {
+        hand.hero = index.get(dealt[1]);
+        hand.cards = cards;
+      }
+      continue;
+    }
+    const who = speaker(line, names);
+    if (!who) continue;
+    const p = index.get(who);
+    const rest = line.slice(who.length + 2);
+    const verb = (rest.match(/^(folds|checks|calls|bets|raises)\b/) || [])[1];
+    if (!verb) continue;   // shows, mucks, chat, time bank
+    const allin = /all-in/i.test(rest);
+    const step = { p, a: { folds: 'fold', checks: 'check', calls: 'call', bets: 'bet', raises: 'raise' }[verb] };
+    if (verb === 'calls' || verb === 'bets' || verb === 'raises') {
+      let to;
+      if (verb === 'raises') {
+        to = amount((rest.match(/\bto\s+(\S+)/) || [])[1]);
+        // "raises $98.90 and is all-in", with no "to": everything the player has
+        if (!Number.isFinite(to) && allin) to = put[p] + left[p];
+      }
+      else if (verb === 'bets') to = put[p] + amount(rest.slice(5));
+      else to = Math.min(high, put[p] + amount(rest.slice(6)));
+      if (!Number.isFinite(to)) { odd('an amount cannot be read'); break; }
+      left[p] -= to - put[p];
+      put[p] = to;
+      high = Math.max(high, to);
+      step.to = r4(to / bb);
+      if (allin || left[p] < 1e-9) step.allin = true;
+    }
+    hand[street].push(step);
+  }
+  if (hand.hero < 0) odd('your cards are not in the hand');
+  return hand;
+}
+
+/** A whole file: `{ hands, skipped }`. A block that is no hand at all is counted, not kept. */
+export function readHistory(text) {
+  const hands = [];
+  let skipped = 0;
+  for (const lines of splitHands(text)) {
+    const hand = readHand(lines);
+    if (hand.id && hand.n) hands.push(hand);
+    else skipped++;
+  }
+  return { hands, skipped };
+}
+
+/** "NL100" for $0.50/$1, from the big blind a file's hands were played at. */
+export function stakesLabel(bb) {
+  if (!(bb > 0)) return '';
+  const n = bb * 100;
+  return `NL${Number.isInteger(n) ? n : Number(n.toPrecision(3))}`;
+}

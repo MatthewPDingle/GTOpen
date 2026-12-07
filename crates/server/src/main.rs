@@ -26,6 +26,7 @@ use solver::{
 
 type ApiError = (StatusCode, String);
 
+mod hands;
 mod multiway_api;
 mod rangelab;
 mod report_queue;
@@ -139,6 +140,8 @@ struct AppState {
     report_queue: report_queue::ReportQueue,
     /// Browse's WHY view: the request being worked on and finished ones.
     why: why::WhyState,
+    /// My Hands: the run that checks played hands against their flop solves.
+    hands: hands::HandsState,
 }
 
 /// A report's per-board line summaries (see solver::report), in memory.
@@ -3479,6 +3482,14 @@ fn claim_report(state: &AppState, name: &str, total: usize) -> Result<(), ApiErr
     if r.running {
         return Err((StatusCode::CONFLICT, "a report is already running".into()));
     }
+    // My Hands solves flops the same way and takes this lock before it
+    // starts, so the two never run side by side
+    if state.hands.running() {
+        return Err((
+            StatusCode::CONFLICT,
+            "My Hands is checking hands; a report can start when it ends".into(),
+        ));
+    }
     state.report_stop.store(false, Ordering::Relaxed);
     *r = ReportStatus {
         running: true,
@@ -4778,6 +4789,28 @@ async fn pf_node(
     Ok(Json(view))
 }
 
+/// What each action at a preflop decision is worth to every hand class of
+/// the seat to act, in bb (`PreflopSolver::action_values`): My Hands prices a
+/// played action with it. `evs` is `na x 169`, action-major like `strategy`.
+async fn pf_action_evs(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<PfPathRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (solver, _, status) = pf_session(&state)?;
+    tokio::task::spawn_blocking(move || {
+        // the solver lock first, as every reader of a game that may be solving
+        let s = pf_solver_lock(&solver);
+        pf_reject_if_running(&status)?;
+        let evs = s.action_values(&req.path).map_err(bad_request)?;
+        Ok(Json(serde_json::json!({
+            "evs": evs,
+            "iteration": s.iteration,
+        })))
+    })
+    .await
+    .map_err(|e| bad_request(e.to_string()))?
+}
+
 async fn pf_export(
     State(state): State<Arc<AppState>>,
     Json(req): Json<PfPathRequest>,
@@ -5646,6 +5679,7 @@ async fn main() {
         report_cache: Mutex::new(Vec::new()),
         report_queue: Default::default(),
         why: Default::default(),
+        hands: Default::default(),
     });
 
     // The UI is a no-build set of ES modules; without a Cache-Control the
@@ -5713,7 +5747,23 @@ async fn main() {
         .route("/api/preflop/evaluate", get(pf_evaluate))
         .route("/api/preflop/session", get(pf_session_info))
         .route("/api/preflop/node", post(pf_node))
+        .route("/api/preflop/action-evs", post(pf_action_evs))
         .route("/api/preflop/export", post(pf_export))
+        .route("/api/hands", get(hands::list))
+        .route("/api/hands/get", post(hands::get))
+        // A session of a few thousand hands, each flop with its two ranges,
+        // is far over Axum's 2 MiB default.
+        .route(
+            "/api/hands/save",
+            post(hands::save).layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024)),
+        )
+        .route("/api/hands/delete", post(hands::delete))
+        .route(
+            "/api/hands/run",
+            post(hands::run).layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024)),
+        )
+        .route("/api/hands/status", get(hands::status))
+        .route("/api/hands/stop", post(hands::stop))
         .route("/api/preflop/export3", post(pf_export3))
         // Nine empirical profiles can legitimately exceed Axum's 2 MiB default.
         .route(
