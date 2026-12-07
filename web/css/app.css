@@ -723,6 +723,11 @@ textarea {
 .why-pop .pr .bar { height: 9px; background: #151515; border-radius: 2px; overflow: hidden; }
 .why-pop .pr .bar i { display: block; height: 100%; }
 .why-pop .pr .w { color: var(--ink-dim); font-size: 11px; line-height: 1.3; }
+/* a reason that is only some combos': which ones, before the words */
+.why-pop .pr .w .only { font-weight: 600; color: var(--ink); }
+/* the hand's combos make different kinds of bet: the others, after the main one */
+.why-pop .ph b .ex { font-weight: 400; font-size: 12px; color: var(--ink-dim); }
+.why-pop .ph b .ex [class^="suit-"] { font-weight: 600; }
 .why-pop .pf { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 11px; color: var(--ink-dim); }
 .why-pop .pr-net { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 5px; }
 .why-pop .pr-net .l { grid-column: 1; white-space: nowrap; color: var(--ink-dim); }
