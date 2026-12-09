@@ -331,6 +331,18 @@ them to the save header (`Solver::positions`; older saves load without). The
 page fills them from a Preflop Lab export or the two SETUP boxes, and Browse
 (`posLabel`) falls back to OOP / IP for a player with no name.
 
+Browse's COMPARE tab (`web/js/range_compare.js`, `renderComparePanel` in
+`browse.js`, `node tools/test_range_compare.mjs`): the ranges side by side at
+the node on screen, in the panel under the actions. Four rows (combos, EV,
+equity, EQR) come from `rangeStats`, which the cards beside the equity graph
+use too, so the two cannot disagree; seven rows are the equity buckets of
+`EQA_LABELS` (`eqaKey` in `classify.js`, the FILTERS tab's rule), the share of
+each range by reach. Two players face each other across the row's name with
+bars growing out from the middle; three get a column each, and a folded
+player's column is empty. A bucket row is a filter row (`.cmp-row[data-key]`:
+point to preview, click to keep), and the numbers stay the whole ranges'
+whatever filters are on. Page only.
+
 Hover tips on the hand grids (the Browse combo popup `#hand-pop` and the
 Preflop Lab cell tip) are placed by `web/js/tip_place.js`
 (`node tools/test_tip_place.mjs`): inside the grid's own panel, so never over

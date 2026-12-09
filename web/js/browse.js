@@ -12,6 +12,7 @@ import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, GAIN_NOTES,
          popFoot, verbsOf, netOf, comboStories, comboKinds, subsetWords, rareLines, sideNote, howRarely,
          partLabel, betType, typeLabel, sortOfGroups, rangeBet, rangeBetText, MIXES } from './why.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
+import { rangeStats, compareRows } from './range_compare.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
 
@@ -412,7 +413,7 @@ export class Browser {
       // on the panel itself: a click rebuilds the rows under the pointer, and
       // a row that is replaced never gets its mouseleave.
       content.addEventListener('mouseover', e => {
-        const row = e.target.closest?.('.filter-row, .why-row[data-key]');
+        const row = e.target.closest?.('.filter-row, .why-row[data-key], .cmp-row[data-key]');
         const btn = row ? null : e.target.closest?.('.suit-btn');
         this.setFilterPreview(row ? { type: 'cat', key: row.dataset.key }
           : btn ? { type: 'suit', key: btn.dataset.suit } : null);
@@ -422,7 +423,7 @@ export class Browser {
       // click on a FILTERS row does. On the panel, because a repaint of the
       // WHY tab that changes nothing leaves its rows as they are.
       content.addEventListener('click', e => {
-        const row = e.target.closest?.('.why-row[data-key]');
+        const row = e.target.closest?.('.why-row[data-key], .cmp-row[data-key]');
         if (!row) return;
         const k = row.dataset.key;
         if (this.filterCats.has(k)) this.filterCats.delete(k);
@@ -3188,6 +3189,11 @@ export class Browser {
       this.renderWhyPanel(content);
       return;
     }
+    if (eff === 'compare') {
+      label.textContent = filtersOn(); // so are its equity rows
+      this.renderComparePanel(content);
+      return;
+    }
     const ref = this.hoverCell || this.selectedCell;
     if (!ref) {
       label.textContent = '';
@@ -3562,19 +3568,8 @@ export class Browser {
     const np = this.np;
     el.classList.toggle('three', np === 3);
     el.innerHTML = this.everyPlayer().map(p => {
-      const hands = this.view.players[p].hands;
-      let r = 0, ev = 0, evW = 0, eq = 0, eqW = 0;
-      hands.forEach(h => {
-        r += h.reach;
-        // weight by reach x valid (card-removal-adjusted opponent mass, when
-        // the server provides it) so EV_OOP + EV_IP = pot holds in the sidebar
-        const w = h.reach * (h.valid != null ? h.valid : 1);
-        if (h.ev != null) { ev += h.ev * w; evW += w; }
-        if (h.eq != null) { eq += h.eq * w; eqW += w; }
-      });
-      const avgEv = evW > 1e-12 ? ev / evW : null;
-      const avgEq = eqW > 1e-12 ? eq / eqW : null;
-      const eqr = avgEv != null && avgEq > 1e-9 ? avgEv / (avgEq * pot) : null;
+      // the COMPARE tab shows the same four numbers (range_compare.js)
+      const { combos: r, ev: avgEv, eq: avgEq, eqr } = rangeStats(this.view.players[p].hands, pot);
       // three players: one row of numbers each, so the three cards fit
       if (np === 3) {
         const out = !this.isLive(p);
@@ -3719,6 +3714,58 @@ export class Browser {
         ctx.fillStyle = playerColor(l.p, np);
         ctx.fillText(l.text, bx + 8, by + 16 + 18 * k);
       });
+    }
+  }
+
+  // ----- Compare tab -----
+
+  /** The ranges side by side: combos, EV, equity and EQR, then how much of
+   *  each range sits in each equity bucket. Two players face each other
+   *  across the row's name, bars growing out from the middle; three get a
+   *  column each. The numbers are the whole ranges, whatever filters are on. */
+  renderComparePanel(content) {
+    const np = this.np;
+    const every = this.everyPlayer();
+    const { top, buckets } = compareRows(
+      every.map(p => (this.isLive(p) ? this.view.players[p].hands : null)), this.view.pot);
+    const pct = (v, d = 1) => `${(v * 100).toFixed(d)}%`;
+    const text = {
+      combos: v => v.toFixed(1), ev: v => fmt(v), eq: v => pct(v), eqr: v => `${Math.round(v * 100)}%`,
+    };
+    const names = { combos: 'Combos', ev: 'EV', eq: 'Equity', eqr: 'EQR' };
+    const tips = {
+      combos: 'How many combos each range holds here.',
+      ev: 'What each range is worth here on average, in the same units as the pot. The bar is its share of the pot.',
+      eq: 'How often each range wins at showdown if all betting stopped here.',
+      eqr: 'EQR = equity realization: EV as a fraction of (equity × pot). Under 100% a range under-realizes its equity.',
+    };
+    const who = this.posLabel(this.player).replace(/["<>&]/g, ''); // it goes into an attribute
+    const bucketTip = `How much of each range has this much equity. Point at the row and the grid shows ${who}'s hands in it. Click to keep the filter on.`;
+    const val = (r, p, show) =>
+      `<span class="cv${r.top === p ? ' hi' : ''}">${r.vals[p] != null ? show(r.vals[p]) : '—'}</span>`;
+    const bar = (r, p) =>
+      `<span class="cb"><i style="width:${(r.fill[p] * 100).toFixed(1)}%;background:${playerColor(p, np)}"></i></span>`;
+    const line = (r, name, show, tip, key) => {
+      const cells = np === 3
+        ? every.map(p => `<span class="cc">${bar(r, p)}${val(r, p, show)}</span>`).join('')
+        : `${val(r, 0, show)}${bar(r, 0)}<span class="cn">${name}</span>${bar(r, 1)}${val(r, 1, show)}`;
+      const sel = key && this.filterCats.has(key) ? ' sel' : '';
+      return `<div class="cmp-row${sel}"${key ? ` data-key="${key}"` : ''} data-tip="${tip}">` +
+        `${np === 3 ? `<span class="cn">${name}</span>` : ''}${cells}</div>`;
+    };
+    const head = p =>
+      `<span class="cw"><i style="background:${playerColor(p, np)}"></i>${this.posLabel(p)}` +
+      `${this.isLive(p) ? '' : '<small>folded</small>'}</span>`;
+    content.innerHTML = `<div class="cmp${np === 3 ? ' three' : ''}">
+      <div class="cmp-head">${np === 3 ? '<span></span>' : ''}${every.map(head).join('')}</div>
+      ${top.map(r => line(r, names[r.key], text[r.key], tips[r.key])).join('')}
+      ${buckets.length ? `<div class="fsec-title">Equity buckets</div>
+      ${buckets.map(r => line(r, r.label, pct, bucketTip, r.key)).join('')}` : ''}
+    </div>`;
+    // a row that is gone no longer holds the pointer
+    const pv = this.filterPreview;
+    if (pv && pv.type === 'cat' && !content.querySelector(`.cmp-row[data-key="${pv.key}"]`)) {
+      this.setFilterPreview(null);
     }
   }
 

@@ -28,6 +28,12 @@ export const EQA_LABELS = {
   eqa_0: 'Equity 0-25',
 };
 
+/** The equity bucket (a key of EQA_LABELS) a hand of this equity is in. */
+export function eqaKey(eq) {
+  return eq >= 0.9 ? 'eqa_90' : eq >= 0.8 ? 'eqa_80' : eq >= 0.7 ? 'eqa_70'
+    : eq >= 0.6 ? 'eqa_60' : eq >= 0.5 ? 'eqa_50' : eq >= 0.25 ? 'eqa_25' : 'eqa_0';
+}
+
 function hasStraight(rankMask) {
   const m = (rankMask << 1) | ((rankMask >> 12) & 1); // ace low
   let run = 0;
@@ -162,8 +168,7 @@ export function classify(board, c1, c2, eq) {
   let eqs = null, eqa = null;
   if (eq != null) {
     eqs = eq >= 0.75 ? 'eq_best' : eq >= 0.5 ? 'eq_good' : eq >= 0.25 ? 'eq_weak' : 'eq_trash';
-    eqa = eq >= 0.9 ? 'eqa_90' : eq >= 0.8 ? 'eqa_80' : eq >= 0.7 ? 'eqa_70'
-        : eq >= 0.6 ? 'eqa_60' : eq >= 0.5 ? 'eqa_50' : eq >= 0.25 ? 'eqa_25' : 'eqa_0';
+    eqa = eqaKey(eq);
   }
 
   return { made, draw, eqs, eqa };

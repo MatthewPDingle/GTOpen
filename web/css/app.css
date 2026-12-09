@@ -1251,6 +1251,37 @@ textarea {
 .eqstat-grid label { display: block; font-size: 9px; color: var(--ink-faint); letter-spacing: .08em; text-transform: uppercase; }
 .eqstat-grid div { font-family: var(--font-data); font-size: 13px; font-weight: 400; }
 
+/* Compare tab: the ranges side by side, bars growing out from the row's name */
+.cmp-row { display: grid; grid-template-columns: 54px 1fr 112px 1fr 54px; gap: 0 8px; align-items: center; }
+.cmp-head { display: flex; justify-content: space-between; }
+.cmp.three .cmp-head, .cmp.three .cmp-row { display: grid; grid-template-columns: 104px repeat(3, 1fr); gap: 0 12px; }
+.cmp-head {
+  font-family: var(--font-disp); font-size: 10px; font-weight: 700;
+  letter-spacing: .14em; text-transform: uppercase; color: var(--ink-dim);
+  margin-bottom: 3px; padding: 0 7px;
+}
+.cmp-head .cw { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.cmp:not(.three) .cmp-head .cw:last-child { flex-direction: row-reverse; }
+.cmp-head .cw i { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.cmp-head .cw small { font: 10px var(--font-data); color: var(--ink-faint); letter-spacing: 0; text-transform: none; }
+.cmp-row {
+  padding: 3px 6px; border-radius: 3px; border: 1px solid transparent;
+  font-family: var(--font-data); font-size: 11px; font-variant-numeric: tabular-nums;
+}
+.cmp-row[data-key] { cursor: pointer; transition: all .1s; }
+.cmp-row[data-key]:hover { background: var(--panel2); }
+.cmp-row.sel { border-color: var(--accent); background: var(--accent-soft); }
+.cmp-row .cn { text-align: center; white-space: nowrap; color: var(--ink); }
+.cmp-row .cv { color: var(--ink-dim); white-space: nowrap; }
+.cmp-row .cv.hi { color: var(--ink); font-weight: 600; }
+.cmp-row > .cv:last-child { text-align: right; }
+.cmp-row .cb { display: flex; height: 10px; border-radius: 2px; overflow: hidden; background: var(--bg2); }
+.cmp-row > .cb:nth-child(2) { justify-content: flex-end; }
+.cmp-row .cb i { display: block; height: 100%; }
+.cmp.three .cmp-row .cn { text-align: left; }
+.cmp.three .cmp-row .cc { display: grid; grid-template-columns: 1fr 46px; gap: 0 8px; align-items: center; }
+.cmp.three .cmp-row .cc .cv { text-align: right; }
+
 /* Blockers tab */
 .blocker-body { max-height: 520px; overflow-y: auto; }
 .blocker-row {

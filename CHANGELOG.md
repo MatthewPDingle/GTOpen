@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.31.0 - 2026-12-10
+
+- **Browse: a COMPARE tab puts the two ranges side by side.** It sits with HANDS, FILTERS and the other tabs under the actions. One row each for combos, EV, equity and EQR, with one player's number on the left, the other's on the right and a bar for each growing out from the middle. Under them, the equity buckets: how much of each range has 90 to 100% equity, 80 to 90, and so on down to 0 to 25, so you can see at a glance who holds more of the strong hands and who holds more of the weak ones. The larger number of each row is the brighter one.
+- The equity rows work like the rows of FILTERS: point at one and the grid shows those hands of the player it is on, click to keep the filter. The numbers stay those of the whole ranges. Three-player spots get the same rows with a column per player.
+
 ## 1.30.0 - 2026-12-07
 
 - **New tab: 4 · MY HANDS. Load the hands you played and see where your play cost the most against the solve, worst first.** Drop a hand history file (the text a poker site writes) on the tab and press CHECK. Every hand is checked before the flop against the game open in the Preflop Lab, and every hand that two players took to the flop gets its own flop solve, with the two ranges that reach it and the bet sizes really used.

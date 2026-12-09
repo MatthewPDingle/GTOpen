@@ -103,7 +103,7 @@ Paint the ranges or paste them as text (`AA,KQs:0.5,A5s-A2s,AhKh`), or load them
 Walk any line of the solved tree, including lines the solution does not take, and any turn or river card.
 
 - **Views.** Strategy, EV or equity for the whole range, and each action's frequency and EV per combo. Compare equity with EV to see which hands over-realize or under-realize.
-- **Range against range.** An equity distribution graph for nut advantage, and each card's blocker effect on the strategy.
+- **Range against range.** An equity distribution graph for nut advantage, a COMPARE tab with both ranges' combos, EV, equity, EQR and equity buckets side by side, and each card's blocker effect on the strategy.
 - **Filters.** Narrow the grid to made-hand and draw classes or one suit.
 - **Best size.** A search for the EV-maximising single bet size on the current board.
 
