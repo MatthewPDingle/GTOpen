@@ -191,6 +191,16 @@ const [river, turn, fold, limped, tourney] = hands;
   // a game with too few seats cannot hold the hand
   assert.equal(gameFit(river, { positions: ['BTN', 'SB', 'BB'] }).ok, false);
   assert.equal(gameFit(river, null).why, 'no game is open in the Preflop Lab');
+  // an ante or a small blind far from the game's is another game; a small gap is only a note
+  const six = { positions: ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'], posts: [0, 0, 0, 0, 0.5, 1], ante: 0 };
+  assert.equal(gameFit(river, six).ok, true);
+  assert.equal(gameFit({ ...river, ante: 0.16 }, six).ok, true);
+  assert.equal(gameFit({ ...river, ante: 1 }, six).why, 'played with an ante of 1 bb, the game has none');
+  assert.equal(gameFit(river, { ...six, ante: 1 }).why, 'played with no ante, the game has 1 bb');
+  assert.equal(gameFit({ ...river, posts: [0, 0, 0, 0, 0.4, 1] }, six).ok, true);
+  assert.equal(gameFit({ ...river, posts: [0, 0, 0, 0, 1, 1] }, six).why, 'the small blind was 1 bb, the game’s is 0.5 bb');
+  // heads-up, the small blind is the first seat
+  assert.equal(gameFit({ ...river, n: 2, posts: [0.5, 1] }, six).ok, true);
 }
 
 // ----- hand 4: a limped pot -----

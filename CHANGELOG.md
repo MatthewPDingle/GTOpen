@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.31.1 - 2026-12-10
+
+- **My Hands now reads CoinPoker's own hand history files.** A file exported from CoinPoker was read as "not no-limit hold'em" from the first hand to the last, so CHECK ran for a second and checked nothing. It is read properly now, all-ins, straddles and hands run twice included. A file read by the older version has to be dropped on the tab once more: delete the old session, drop the file, press CHECK.
+- Bomb pots and Omaha hands in a file are left out, and the tab says how many. A hand with a straddle, an extra blind or a splash pot is listed and not checked, and so is a hand whose ante or small blind is far from the game's in the Preflop Lab (the grey tag says which).
+- A session is named by the stakes most of its hands were played at and by its first and last day.
+
 ## 1.31.0 - 2026-12-10
 
 - **Browse: a COMPARE tab puts the two ranges side by side.** It sits with HANDS, FILTERS and the other tabs under the actions. One row each for combos, EV, equity and EQR, with one player's number on the left, the other's on the right and a bar for each growing out from the middle. Under them, the equity buckets: how much of each range has 90 to 100% equity, 80 to 90, and so on down to 0 to 25, so you can see at a glance who holds more of the strong hands and who holds more of the weak ones. The larger number of each row is the brighter one.

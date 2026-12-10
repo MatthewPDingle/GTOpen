@@ -143,7 +143,7 @@ Drop a hand history file on the tab, open the game you play in the Preflop Lab, 
 - **Street by street.** Click a hand for every decision you made beside the solve's mix for your cards. **Open in Browse** solves that flop again and opens it at your decision with your hand picked.
 - **Only solved play is judged.** Three or more players on the flop are checked before the flop only, and a line the solve never plays is checked up to where it leaves the solve. A grey tag says which.
 
-The reader takes the PokerStars-style text most sites and converters write. Your hands stay on your computer and no player names are kept.
+The reader takes the PokerStars-style text most sites and converters write, and CoinPoker's own export. Your hands stay on your computer and no player names are kept.
 
 *Screenshots are from version 1.17 (December 2026).*
 

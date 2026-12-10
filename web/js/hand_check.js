@@ -24,6 +24,10 @@ export const NOISE_BB = 0.05;
  *  (almost) none of them, so the solve prices them without being moved. */
 export const ADDED_WEIGHT = 0.05;
 
+/** An ante or a small blind this far (in bb) from the game's makes the hand
+ *  another game: it is not checked. A smaller gap is a note on the row. */
+export const FAR_BB = 0.25;
+
 /** The 169-class index of two cards, in the solver's order. */
 export function classIndex(cards) {
   const [a, b] = cards.map(c => [RANKS.indexOf(c[0]), c[1]]);
@@ -51,6 +55,16 @@ export function gameFit(hand, game) {
   if (hand.odd) return { ok: false, why: hand.odd };
   if (!seats) return { ok: false, why: 'no game is open in the Preflop Lab' };
   if (hand.n > seats) return { ok: false, why: `${hand.n} players, the game has ${seats} seats` };
+  // another game altogether: an ante or a small blind far from the game's
+  const bb = x => `${Math.round(x * 100) / 100} bb`;
+  const ante = +game.ante || 0;
+  if (Math.abs(hand.ante - ante) > FAR_BB) {
+    return { ok: false, why: `played with ${hand.ante ? `an ante of ${bb(hand.ante)}` : 'no ante'}, the game has ${ante ? bb(ante) : 'none'}` };
+  }
+  const small = hand.posts?.[hand.n - 2], theirs = game.posts?.[seats - 2];
+  if (small >= 0 && theirs >= 0 && Math.abs(small - theirs) > FAR_BB) {
+    return { ok: false, why: `the small blind was ${bb(small)}, the game’s is ${bb(theirs)}` };
+  }
   return { ok: true, offset: seats - hand.n };
 }
 

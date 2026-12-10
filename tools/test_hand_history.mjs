@@ -1,7 +1,7 @@
 // My Hands, the reader (web/js/hand_history.js): a site's text to plain hands.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { amount, readCard, splitHands, readHand, readHistory, stakesLabel } from '../web/js/hand_history.js';
+import { amount, readCard, splitHands, readHand, readHistory, stakesLabel, gameOf, usualBb } from '../web/js/hand_history.js';
 
 assert.equal(amount('$1,250.50'), 1250.5);
 assert.equal(amount('₮0.25'), 0.25);
@@ -20,6 +20,7 @@ assert.equal(splitHands('﻿' + text.replace(/\n/g, '\r\n')).length, 5);
 const { hands, skipped } = readHistory(text);
 assert.equal(skipped, 0);
 assert.equal(hands.length, 5);
+assert.deepEqual(readHistory(text).left, { bomb: 0, other: 0 });
 const [river, turn, fold, limped, tourney] = hands;
 
 // ----- hand 1: big blind against the button, folded on the river -----
@@ -75,7 +76,8 @@ const lines = splitHands(text)[0];
 assert.equal(readHand([...lines.slice(0, 9), 'villain_a: posts straddle $2', ...lines.slice(9)]).odd, 'a straddle');
 assert.equal(readHand([...lines.slice(0, 9), 'villain_a: posts big blind $1', ...lines.slice(9)]).odd, 'an extra blind was posted');
 assert.equal(readHand(lines.filter(l => !l.startsWith('Dealt to'))).odd, 'your cards are not in the hand');
-assert.equal(readHand(lines.map(l => l.replace('*** FLOP *** [Qh 8s 4d]', '*** FIRST FLOP *** [Qh 8s 4d]'))).odd, 'the board was run more than once');
+// a hand run twice names its streets "FIRST FLOP": the first board is read
+assert.deepEqual(readHand(lines.map(l => l.replace('*** FLOP *** [Qh 8s 4d]', '*** FIRST FLOP *** [Qh 8s 4d]'))), river);
 assert.equal(readHand(lines.map(l => l.replace("Hold'em No Limit", 'Omaha Pot Limit'))).odd, 'not no-limit hold’em');
 assert.equal(readHand(['PokerStars Hand #1: Hold\'em No Limit ($1/$2)']).odd, 'no cards were dealt');
 // an ante is read per seat, in big blinds
@@ -120,8 +122,88 @@ assert.equal(ante.ante, 0.1);
 assert.deepEqual(ante.seats.map(s => s.pos), ['BTN', 'SB', 'BB']);
 assert.deepEqual(ante.pre[2], { p: 2, a: 'raise', to: 79.9, allin: true });
 
+// ----- CoinPoker's own export (tools/fixtures/hands_coinpoker.txt, made-up hands) -----
+assert.equal(gameOf('CoinPoker Hand #1: NLH (₮0.05/₮0.10) 2026/05/02 19:00:10 ACST'), 'holdem');
+assert.equal(gameOf('CoinPoker Hand #1: NLH BombPot (₮0.05/₮0.10/₮0.30) 2026/05/02 19:00:10 ACST'), 'bomb');
+assert.equal(gameOf('CoinPoker Hand #1: PLO 4 (₮0.01/₮0.02) 2026/05/02 19:00:10 ACST'), 'other');
+assert.equal(gameOf("PokerStars Hand #1: Hold'em No Limit ($1/$2)"), 'holdem');
+{
+  const coin = readHistory(readFileSync(new URL('./fixtures/hands_coinpoker.txt', import.meta.url), 'utf8'));
+  // the bomb pot and the Omaha hand are counted and left out; nothing is unreadable
+  assert.deepEqual(coin.left, { bomb: 1, other: 1 });
+  assert.equal(coin.skipped, 0);
+  const [hu, extra, shove, twice, straddle, anted, even, splash, short] = coin.hands;
+  assert.equal(coin.hands.length, 9);
+  assert.equal(usualBb(coin.hands), 0.1);
+
+  // "NLH" is no-limit hold'em; "RETURN" and "Dealt to <player>" without cards are passed over
+  assert.equal(hu.odd, null);
+  assert.equal(hu.id, '5001');
+  assert.equal(hu.date, '2026-05-02 19:00:10');
+  assert.equal(hu.bb, 0.1);
+  assert.deepEqual(hu.seats, [{ pos: 'SB', stack: 80 }, { pos: 'BB', stack: 100 }]);
+  assert.deepEqual(hu.cards, ['8s', '3d']);
+  assert.deepEqual(hu.pre, [{ p: 0, a: 'raise', to: 2.5 }, { p: 1, a: 'fold' }]);
+  assert.ok(!JSON.stringify(coin.hands).includes('aa11bb22'));
+
+  // "posts auto big blind": an extra blind, with its amount (seat lines out of order)
+  assert.equal(extra.odd, 'an extra blind was posted');
+  assert.deepEqual(extra.posts, [0, 0, 1, 0, 0.5, 1]);
+  assert.equal(extra.seats[extra.hero].pos, 'CO');
+  assert.deepEqual(extra.pre[2], { p: 2, a: 'check' });
+
+  // "ALLIN <chips added>" before the flop is a raise to everything
+  assert.equal(shove.odd, null);
+  assert.deepEqual(shove.pre, [
+    { p: 0, a: 'raise', to: 2.5 }, { p: 1, a: 'raise', to: 125, allin: true }, { p: 2, a: 'fold' }, { p: 0, a: 'fold' },
+  ]);
+
+  // run two times: the first board, an all-in raise and an all-in call on the flop
+  assert.equal(twice.odd, null);
+  assert.deepEqual(twice.flop, [
+    { p: 1, a: 'bet', to: 5 }, { p: 0, a: 'raise', to: 16 },
+    { p: 1, a: 'raise', to: 52, allin: true }, { p: 0, a: 'call', to: 52, allin: true },
+  ]);
+  assert.deepEqual(twice.board, ['Qd', '7h', '2h', '9c', '3s']);
+  // an all-in into nothing is a bet
+  const lead = readHand(splitHands(readFileSync(new URL('./fixtures/hands_coinpoker.txt', import.meta.url), 'utf8'))[3]
+    .filter(l => !/bets ₮0\.50|raises ₮1\.10|Hero: ALLIN/.test(l)));
+  assert.deepEqual(lead.flop, [{ p: 1, a: 'bet', to: 47, allin: true }]);
+
+  // "STRADDLE" comes after the cards: it is a blind, and the hand is not checked
+  assert.equal(straddle.odd, 'a straddle');
+  assert.deepEqual(straddle.posts, [2, 0, 0.5, 1]);
+  assert.deepEqual(straddle.pre, [{ p: 1, a: 'raise', to: 6 }, { p: 2, a: 'fold' }, { p: 3, a: 'fold' }, { p: 0, a: 'call', to: 6 }]);
+
+  // three stakes: the third is the ante
+  assert.equal(anted.odd, null);
+  assert.equal(anted.bb, 0.5);
+  assert.equal(anted.ante, 0.16);
+  assert.deepEqual(anted.turn, [{ p: 1, a: 'check' }, { p: 0, a: 'bet', to: 2 }, { p: 1, a: 'fold' }]);
+
+  // small blind = big blind = ante: the small blind may check
+  assert.equal(even.odd, null);
+  assert.equal(even.ante, 1);
+  assert.deepEqual(even.posts, [0, 0, 0, 1, 1]);
+  assert.deepEqual(even.pre[3], { p: 3, a: 'check' });
+
+  // a splash pot has money in it that no seat paid
+  assert.equal(splash.odd, 'a splash pot');
+  assert.deepEqual(splash.pre.at(-1), { p: 1, a: 'call', to: 45 });
+
+  // a blind posted all-in
+  assert.equal(short.odd, null);
+  assert.deepEqual(short.posts, [0, 0, 0.5, 1]);
+  assert.equal(short.board.length, 5);
+
+  // read on their own, the other games say what they are
+  const blocks = splitHands(readFileSync(new URL('./fixtures/hands_coinpoker.txt', import.meta.url), 'utf8'));
+  assert.equal(readHand(blocks[9]).odd, 'a bomb pot');
+  assert.equal(readHand(blocks[10]).odd, 'not no-limit hold’em');
+}
+
 // text that is not a hand history at all
-assert.deepEqual(readHistory('hello\nworld'), { hands: [], skipped: 0 });
+assert.deepEqual(readHistory('hello\nworld'), { hands: [], skipped: 0, left: { bomb: 0, other: 0 } });
 
 function positionsOf(n) { return { 5: ['HJ', 'CO', 'BTN', 'SB', 'BB'] }[n]; }
 console.log('hand history reader: ok');

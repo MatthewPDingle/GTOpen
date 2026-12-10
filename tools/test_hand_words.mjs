@@ -67,7 +67,7 @@ assert.equal(timeline(byId('9003')).length, 1);
 
 // ----- the page's rows: each decision the check priced sits on the user's action it is about -----
 {
-  const { rowsOf, summaryOf, cleanName, timeLeft } = await import('../web/js/my_hands.js');
+  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, leftOutText } = await import('../web/js/my_hands.js');
   const dec = (street, loss) => ({ street, loss, chosen: 0, actions: [{ kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call' }], freqs: [0.5, 0.5], evs: [0, loss], mine: [0, 1], held: 1 });
   const h = byId('9001');
   const doc = {
@@ -101,5 +101,15 @@ assert.equal(timeline(byId('9003')).length, 1);
   assert.equal(timeLeft(50), 'about a minute left');
   assert.equal(timeLeft(1000), 'about 17 min left');
   assert.equal(timeLeft(3 * 3600), 'about 3.0 hours left');
+  // a session is named by its days, the year once when it is the same
+  assert.equal(daysText(['2026-12-06 20:15:01']), '6 Dec 2026');
+  assert.equal(daysText(['2026-12-10 09:00', '2026-03-03 10:00', '']), '3 Mar to 10 Dec 2026');
+  assert.equal(daysText(['2025-12-30', '2026-01-02']), '30 Dec 2025 to 2 Jan 2026');
+  assert.equal(daysText([]), '');
+  assert.equal(cleanName(`NL10 ${daysText(['2026-03-03', '2026-12-10'])}`), 'NL10 3 Mar to 10 Dec 2026');
+  // what a file's reading left out
+  assert.equal(leftOutText({ skipped: 0, left: { bomb: 0, other: 0 } }), '');
+  assert.equal(leftOutText({ skipped: 0, left: { bomb: 1390, other: 125 } }), 'Left out: 1,390 bomb pots and 125 hands of other games. My Hands checks no-limit hold’em.');
+  assert.equal(leftOutText({ skipped: 2, left: { bomb: 1, other: 0 } }), 'Left out: 1 bomb pot. My Hands checks no-limit hold’em. 2 hands in the file could not be read.');
 }
 console.log('hand words: ok');
