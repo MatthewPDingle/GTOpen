@@ -67,7 +67,7 @@ assert.equal(timeline(byId('9003')).length, 1);
 
 // ----- the page's rows: each decision the check priced sits on the user's action it is about -----
 {
-  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, leftOutText, paceText, ranText, busyText } = await import('../web/js/my_hands.js');
+  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, dayText, whenText, dateKey, leftOutText, paceText, ranText, busyText } = await import('../web/js/my_hands.js');
   const dec = (street, loss) => ({ street, loss, chosen: 0, actions: [{ kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call' }], freqs: [0.5, 0.5], evs: [0, loss], mine: [0, 1], held: 1 });
   const h = byId('9001');
   const doc = {
@@ -119,6 +119,17 @@ assert.equal(timeline(byId('9003')).length, 1);
   assert.equal(daysText(['2026-12-10 09:00', '2026-03-03 10:00', '']), '3 Mar to 10 Dec 2026');
   assert.equal(daysText(['2025-12-30', '2026-01-02']), '30 Dec 2025 to 2 Jan 2026');
   assert.equal(daysText([]), '');
+  // the list's DATE column: the day in the row, the clock in its tooltip
+  assert.equal(dayText('2026-12-06 20:15:01'), '6 Dec 2026');
+  assert.equal(dayText(''), '');
+  assert.equal(whenText('2026-12-06 20:15:01'), '6 Dec 2026 at 20:15');
+  assert.equal(whenText('2026-12-06'), '6 Dec 2026');
+  assert.equal(whenText(undefined), '');
+  // and its order: by day and clock, a hand without a date first
+  assert.ok(dateKey('2026-12-06 20:15:01') > dateKey('2026-12-06 20:14:59'));
+  assert.ok(dateKey('2026-12-06') < dateKey('2026-12-06 00:00:01'));
+  assert.ok(dateKey('2026-03-03 23:59:59') < dateKey('2026-12-06'));
+  assert.equal(dateKey(''), 0);
   assert.equal(cleanName(`NL10 ${daysText(['2026-03-03', '2026-12-10'])}`), 'NL10 3 Mar to 10 Dec 2026');
   // what a file's reading left out
   assert.equal(leftOutText({ skipped: 0, left: { bomb: 0, other: 0 } }), '');

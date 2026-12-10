@@ -595,7 +595,12 @@ priced roughly and ends the check; the user's cards are added to their flop
 range at weight 0.05 when the solve never brings them there (`ADDED_WEIGHT`).
 Keep the page in Pan's taste: one slim sortable line per hand, numbers in a
 formatted tooltip at the pointer, progress beside the CHECK button, cards in
-suit colours, grey tags with a tooltip instead of boxes. Not built yet:
+suit colours, grey tags with a tooltip instead of boxes. The list's first
+two columns are the hand's number (its place among the session's hands, the
+file's order; the site's own hand id is in the tooltip) and the day it was
+played (`dayText`, the clock in the tooltip as the file has it, no time zone
+change); sorted by either, unchecked hands keep their place instead of
+going to the bottom. Not built yet:
 typing in a live hand, three players on the flop.
 The open hand is a REPLAY (`web/js/hand_replay.js` the pure part,
 `node tools/test_hand_replay.mjs`; the view is `replayHtml` in `my_hands.js`):

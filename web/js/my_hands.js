@@ -42,9 +42,18 @@ const lossClass = x => (x < NOISE_BB ? 'ok' : x < 1 ? 'sm' : 'bg');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** '2026-12-06 20:15' as '6 Dec 2026'. */
-function dayText(date) {
+export function dayText(date) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date || '');
   return m ? `${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}` : '';
+}
+/** '2026-12-06 20:15:09' as '6 Dec 2026 at 20:15', the clock as the file has it. */
+export function whenText(date) {
+  const t = /^\d{4}-\d{2}-\d{2} (\d{2}:\d{2})/.exec(date || '');
+  return dayText(date) + (t ? ` at ${t[1]}` : '');
+}
+/** A hand's date as a number that sorts by time (0 for none). */
+export function dateKey(date) {
+  return +String(date || '').replace(/\D/g, '').slice(0, 14).padEnd(14, '0') || 0;
 }
 
 /** "6 Dec 2026", or "3 Mar to 10 Dec 2026" for hands of more than one day. */
@@ -536,6 +545,7 @@ export function initMyHands({ els, toast, openHand }) {
 
   const sortKey = {
     n: r => r.n,
+    date: r => dateKey(r.hand.date),
     seat: r => r.hand.hero - r.hand.n,
     street: r => (r.worst ? ['pre', 0, 1, 2].indexOf(r.worst.street) : 9),
     lost: r => r.lost,
@@ -544,8 +554,9 @@ export function initMyHands({ els, toast, openHand }) {
     const { key, dir } = S.sort;
     const f = sortKey[key];
     return [...S.rows].sort((a, b) => {
-      // hands with nothing checked stay at the bottom, whatever the order
-      if (a.any !== b.any) return a.any ? -1 : 1;
+      // hands with nothing checked stay at the bottom, except in the file's
+      // own order and by date, where every hand keeps its place
+      if (key !== 'n' && key !== 'date' && a.any !== b.any) return a.any ? -1 : 1;
       return (f(a) - f(b)) * dir || b.lost - a.lost || a.n - b.n;
     });
   }
@@ -648,7 +659,7 @@ export function initMyHands({ els, toast, openHand }) {
     if (focus != null) (cell.querySelector(`.mh-strip .dot.on`) || cell.querySelector('.mh-strip .btn:not([disabled])'))?.focus();
   }
 
-  function openHtml(r) { return `<tr class="mh-openrow"><td colspan="7">${openInner(r)}</td></tr>`; }
+  function openHtml(r) { return `<tr class="mh-openrow"><td colspan="9">${openInner(r)}</td></tr>`; }
   function openInner(r) {
     const h = r.hand;
     const frames = replayFrames(h);
@@ -679,7 +690,12 @@ export function initMyHands({ els, toast, openHand }) {
     const tag = r.tag ? ` <span class="mh-tag" ${r.why ? `data-tip="${esc(r.why)}"` : ''}>${esc(r.tag)}</span>` : '';
     const you = w ? esc(w.text) : r.any ? '<span class="dim">All as the solve</span>' : '';
     const lost = r.any ? `<span class="${lossClass(r.lost)}">${bbText(r.lost)}</span>` : '<span class="dim">—</span>';
+    // where the hand sits in the file, and when it was played
+    const no = `Hand ${many(r.n + 1)} of ${many(S.rows.length)}, in the order of your file.${h.id ? ` The site’s number for it is ${h.id}.` : ''}`;
+    const day = dayText(h.date);
     return `<tr class="mh-row${S.open === h.id ? ' sel' : ''}${r.any ? '' : ' off'}" data-id="${esc(h.id)}" tabindex="0">` +
+      `<td class="no" data-tip="${esc(no)}">${many(r.n + 1)}</td>` +
+      `<td class="day" ${day ? `data-tip="${esc(`${whenText(h.date)}, as the file has it.`)}"` : ''}>${day ? esc(day) : '<span class="dim">—</span>'}</td>` +
       `<td>${h.cards.length === 2 ? cards(h.cards) : '<span class="dim">—</span>'}</td><td class="seat">${esc(h.seats[h.hero]?.pos || '')}</td>` +
       `<td class="w">${esc(preWords(h))}.${board}${tag}</td><td>${w ? STREET_NAME[w.street] : ''}</td><td>${you}</td>` +
       `<td>${w ? solveCell(r, w) : ''}</td><td class="lost">${lost}</td></tr>` + (S.open === h.id ? openHtml(r) : '');
@@ -692,7 +708,7 @@ export function initMyHands({ els, toast, openHand }) {
       const on = S.sort.key === key;
       return `<th class="${cls}${on ? ' s' : ''}"><button type="button" data-sort="${key}" data-tip="Sort by this column. Click again to turn the order round.">${label}${on ? (S.sort.dir < 0 ? ' ▾' : ' ▴') : ''}</button></th>`;
     };
-    return `<table class="mh-list"><thead><tr>${th('n', 'HAND')}${th('seat', 'SEAT')}<th>THE SPOT</th>${th('street', 'WORST DECISION')}<th>YOU</th>` +
+    return `<table class="mh-list"><thead><tr>${th('n', '#', 'r')}${th('date', 'DATE')}<th>HAND</th>${th('seat', 'SEAT')}<th>THE SPOT</th>${th('street', 'WORST DECISION')}<th>YOU</th>` +
       `<th>THE SOLVE <button type="button" class="info-dot" aria-label="What the solve column shows" data-tip="What the solve does with your exact cards at your costliest decision of the hand. Point at a bar for every action: how often the solve takes it and what it gives up.">?</button></th>${th('lost', 'LOST, BB', 'r')}</tr></thead>` +
       `<tbody>${shown.map(rowHtml).join('')}</tbody></table>` +
       (rows.length > shown.length ? `<button type="button" class="btn sm mh-more" data-act="all">SHOW ALL ${rows.length} HANDS</button>` : '');

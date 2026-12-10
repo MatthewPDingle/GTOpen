@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.32.3 - 2026-12-11
+
+- **My Hands: the list shows each hand's number and date.** The number is the hand's place in your file, the date is the day it was played; point at either for the site's own hand number and the time. Both columns sort, and in those two orders every hand keeps its place, the unchecked ones too.
+
 ## 1.32.2 - 2026-12-10
 
 - **My Hands: a running check shows in every GTOpen on the PC.** With two GTOpen programs open at once (say one for the desk and one for the phone), a check started in one now shows in the other too, with its progress and a working STOP, and the other can no longer start a second check on top of it. GTOpen has to be closed and started again for this one.
