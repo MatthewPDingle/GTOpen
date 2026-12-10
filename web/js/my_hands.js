@@ -23,6 +23,7 @@ import {
   gameNotes, STREET_NAME, bbText, NOISE_BB, RANKS,
 } from './hand_check.js';
 import { preWords, timeline, num } from './hand_words.js';
+import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine } from './hand_replay.js';
 import { SUIT_GLYPH } from './cards.js';
 import { RARE_STEP } from './preflop_reach.js';
 
@@ -137,22 +138,25 @@ function barHtml(d) {
   return `<span class="mh-bar">${parts.join('')}</span>`;
 }
 
-// The formatted tooltip of one decision: every action with how often the
-// solve takes it (the user's cards, all hands) and what it gives up.
-function decisionTip(hand, e) {
-  const d = e.d;
+// One row per action of a decision, the biggest last in the tree first:
+// [label, your hand, all hands, gives up, colour, chosen, your hand's share].
+function decisionRows(d) {
   const colors = actionColors(d.actions);
   const mix = mixOf(d);
   const best = bestAction(d, played(d));
   const top = best >= 0 ? d.evs[best] : null;
-  const where = `${STREET_NAME[d.street]}${e.facing > 0 ? `, ${num(e.facing)} bb to call` : ''}`;
-  const rows = d.actions.map((a, i) => i).reverse().map(i => {
+  return d.actions.map((a, i) => i).reverse().map(i => {
     const a = d.actions[i];
     const solved = i === d.chosen || d.freqs[i] >= played(d);
     const ev = d.evs?.[i];
     const gives = !solved || !Number.isFinite(ev) || top == null ? '—' : top - ev < NOISE_BB ? 'best' : inTheMix(d, i) ? '0.0 bb' : `${(top - ev).toFixed(1)} bb`;
-    return [a.label + (i === d.chosen ? ' · you' : ''), mix ? pc(mix[i]) : '—', pc(d.freqs[i]), gives, colors[i], i === d.chosen];
+    return [a.label + (i === d.chosen ? ' · you' : ''), mix ? pc(mix[i]) : '—', pc(d.freqs[i]), gives, colors[i], i === d.chosen, mix ? mix[i] || 0 : 0];
   });
+}
+
+// What has to be said about a decision's numbers, in sentences.
+function decisionNotes(d) {
+  const mix = mixOf(d);
   const notes = [];
   if (d.actions.filter((_, i) => inTheMix(d, i)).length > 1) notes.push('The solve mixes these actions with your hand, so none of them is a mistake.');
   if (d.actions.length === 1) notes.push('The solve had one play here: nobody leads into the player who bet last, as with the standard report sizes.');
@@ -160,6 +164,16 @@ function decisionTip(hand, e) {
   if (d.rough) notes.push('The solve never makes this play here, so what it costs is rough.');
   if (d.aside) notes.push('The solve hardly makes this play here. To price it, the flop was solved on with the play allowed.');
   if (!d.evs) notes.push('What each action is worth needs the newer GTOpen program: restart GTOpen.');
+  return notes;
+}
+
+// The formatted tooltip of one decision: every action with how often the
+// solve takes it (the user's cards, all hands) and what it gives up.
+function decisionTip(hand, e) {
+  const d = e.d;
+  const where = `${STREET_NAME[d.street]}${e.facing > 0 ? `, ${num(e.facing)} bb to call` : ''}`;
+  const rows = decisionRows(d);
+  const notes = decisionNotes(d);
   const text = [`${where} · pot ${num(e.potNow)} bb`, ...rows.map(r => `${r[0]}: your hand ${r[1]}, all hands ${r[2]}, gives up ${r[3]}`), ...notes].join('\n');
   const html = `<div class="rep-tip-heading"><b>${cards(hand.cards)} ${esc(where)}</b><span class="dim">pot ${num(e.potNow)} bb · how often the solve takes each action, and what it gives up with your hand</span></div>` +
     `<div class="mh-tip"><span></span><b>YOUR HAND</b><b>ALL HANDS</b><b>GIVES UP</b>` +
@@ -251,7 +265,7 @@ export function initMyHands({ els, toast, openHand }) {
   }
 
   async function select(name) {
-    S.name = name; S.doc = null; S.results = {}; S.rows = []; S.open = null; S.all = false; S.note = '';
+    S.name = name; S.doc = null; S.results = {}; S.rows = []; S.open = null; S.step = null; S.all = false; S.note = '';
     renderSide(); render();
     if (!name) return;
     try {
@@ -488,26 +502,121 @@ export function initMyHands({ els, toast, openHand }) {
   }
   const lostCell = d => (d && Number.isFinite(d.loss) ? `<span class="${lossClass(counted(d))}">${d.rough && counted(d) ? '~' : ''}${bbText(counted(d))}</span>` : '');
 
-  function openHtml(r) {
+  // ------------------------------------------------------------ replay --
+
+  // The frame the open hand's replay shows: the one asked for, else the
+  // costliest decision, else the deal.
+  function replayAt(r, frames) {
+    if (Number.isInteger(S.step)) return Math.max(0, Math.min(frames.length - 1, S.step));
+    const k = r.worst ? r.entries.indexOf(r.worst) : -1;
+    return Math.max(0, frameOfMine(frames, k));
+  }
+  const verdictOf = e => (!e?.d || !Number.isFinite(e.d.loss) ? '' : lossClass(counted(e.d)));
+
+  // The table: seats round the felt, the user at the bottom.
+  function tableHtml(r, f) {
     const h = r.hand;
-    const lines = r.entries.map(e => {
+    const spots = seatSpots(h.n, h.hero, { rx: 42, ry: 34 });
+    const btn = buttonSeat(h.n);
+    const e = f.mine >= 0 ? r.entries[f.mine] : null;
+    const toward = (p, k) => ({ x: p.x + (50 - p.x) * k, y: p.y + (50 - p.y) * k });
+    const seats = h.seats.map((seat, i) => {
+      const me = i === h.hero, acted = f.step?.p === i;
+      const cls = ['mh-seat', me ? 'me' : '', spots[i].y > 50 ? 'low' : '', f.live[i] ? '' : 'out', acted ? 'act' : '', acted && me ? verdictOf(e) : ''].filter(Boolean).join(' ');
+      const held = me ? cards(h.cards) : f.live[i] ? '<i class="bk"></i><i class="bk"></i>' : '';
+      const chip = f.put[i] > 0 ? toward(spots[i], 0.42) : null;
+      // the button sits beside the seat's box, on the side of the middle
+      const dealer = i === btn ? { x: spots[i].x + (spots[i].x < 49 ? 9.5 : -9.5), y: spots[i].y + (me ? 6 : 4) } : null;
+      return `<div class="${cls}" style="left:${spots[i].x}%;top:${spots[i].y}%">` +
+        (acted ? `<span class="bdg">${esc(stepBadge(f))}</span>` : '') +
+        `<span class="cds">${held}</span><span class="bx"><b>${esc(seat.pos)}</b><span>${num(f.stacks[i])}</span></span></div>` +
+        (chip ? `<span class="mh-chip" style="left:${chip.x.toFixed(1)}%;top:${chip.y.toFixed(1)}%">${num(f.put[i])}</span>` : '') +
+        (dealer ? `<span class="mh-dealer" style="left:${dealer.x.toFixed(1)}%;top:${dealer.y.toFixed(1)}%" data-tip="The button">D</span>` : '');
+    }).join('');
+    const total = f.pot + f.put.reduce((a, b) => a + b, 0);
+    return `<div class="mh-table"><div class="felt"></div>` +
+      `<div class="mid"><span class="bd">${f.board.length ? cards(f.board) : ''}</span><span class="pot">POT <b>${num(total)}</b> bb</span></div>${seats}</div>`;
+  }
+
+  // Beside the table: the step in words and, at the user's decision, the verdict.
+  function replayPanel(r, f) {
+    const h = r.hand;
+    const e = f.mine >= 0 ? r.entries[f.mine] : null;
+    const head = `<div class="k">${STREET_NAME[f.street].toUpperCase()}</div><div class="w">${esc(stepWords(h, f))}${f.deal && f.board.length ? ` ${cards(f.board.slice(f.street === 0 ? 0 : -1))}` : ''}</div>`;
+    if (!e) return head + `<div class="dim sm-note">${f.deal && f.street === 'pre' ? 'Step through the hand with the arrows. The bigger dots are your decisions: green as the solve, yellow a small loss, red a mistake.' : ''}</div>`;
+    if (!e.d) return head + `<div class="v none">NOT CHECKED</div><div class="dim sm-note">${esc(r.why || 'The check has not reached this decision.')}</div>`;
+    const d = e.d, cls = verdictOf(e), loss = counted(d);
+    const verdict = cls === 'ok' ? 'AS THE SOLVE' : `${cls === 'bg' ? 'MISTAKE' : 'SMALL MISTAKE'} · LOST ${d.rough ? '~' : ''}${bbText(loss)} bb`;
+    const rows = decisionRows(d).map(x =>
+      `<span class="a${x[5] ? ' me' : ''}"><i class="rep-tip-swatch" style="background:${x[4]}"></i>${esc(x[0])}</span>` +
+      `<span class="mh-bar"><i style="width:${(x[6] * 100).toFixed(1)}%;background:${x[4]}"></i></span><span class="n">${x[1]}</span><span class="n${x[5] && cls !== 'ok' ? ' ' + cls : ''}">${x[3]}</span>`).join('');
+    return head + `<div class="v ${cls}">${verdict}</div>` +
+      `<div class="dim sm-note">pot ${num(e.potNow)} bb${e.facing > 0 ? ` · ${num(e.facing)} bb to call` : ''}</div>` +
+      `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
+      decisionNotes(d).map(n => `<div class="dim sm-note">${esc(n)}</div>`).join('');
+  }
+
+  // Under the table: the arrows and one dot per step, street by street.
+  function replayStrip(r, frames, at) {
+    const h = r.hand;
+    const groups = [];
+    frames.forEach((f, i) => {
+      if (!groups.length || groups.at(-1).street !== f.street) groups.push({ street: f.street, dots: [] });
+      const e = f.mine >= 0 ? r.entries[f.mine] : null;
+      const cls = ['dot', f.mine >= 0 ? 'me' : '', f.mine >= 0 ? verdictOf(e) || 'none' : '', f.deal ? 'deal' : '', i === at ? 'on' : ''].filter(Boolean).join(' ');
+      groups.at(-1).dots.push(`<button type="button" class="${cls}" data-act="step" data-to="${i}" data-tip="${esc(stepWords(h, f))}" aria-label="${esc(stepWords(h, f))}"></button>`);
+    });
+    const next = frames.findIndex((f, i) => i > at && f.mine >= 0 && ['sm', 'bg'].includes(verdictOf(r.entries[f.mine])));
+    return `<div class="mh-strip">` +
+      `<button type="button" class="btn sm" data-act="step" data-to="${at - 1}" ${at <= 0 ? 'disabled' : ''} data-tip="One step back (left arrow key)" aria-label="One step back">◀</button>` +
+      `<button type="button" class="btn sm" data-act="step" data-to="${at + 1}" ${at >= frames.length - 1 ? 'disabled' : ''} data-tip="One step on (right arrow key)" aria-label="One step on">▶</button>` +
+      `<button type="button" class="btn sm" data-act="step" data-to="${next}" ${next < 0 ? 'disabled' : ''} data-tip="Jumps to your next decision that lost something.">NEXT MISTAKE</button>` +
+      groups.map(g => `<span class="grp"><span class="k">${STREET_NAME[g.street].toUpperCase()}</span><span class="dots">${g.dots.join('')}</span></span>`).join('') +
+      `</div>`;
+  }
+
+  function replayHtml(r) {
+    const frames = replayFrames(r.hand);
+    const at = replayAt(r, frames);
+    const f = frames[at];
+    return `<div class="mh-replay" data-at="${at}" data-frames="${frames.length}">` +
+      `<div class="top">${tableHtml(r, f)}<div class="mh-say">${replayPanel(r, f)}</div></div>${replayStrip(r, frames, at)}</div>`;
+  }
+
+  // Step the open hand's replay without drawing the whole list again.
+  function stepTo(to) {
+    const r = S.rows.find(x => x.hand.id === S.open);
+    const cell = els.main.querySelector('.mh-openrow > td');
+    if (!r || !cell || !Number.isInteger(to) || to < 0) return;
+    S.step = Math.min(to, replayFrames(r.hand).length - 1);
+    const focus = document.activeElement?.closest?.('.mh-strip') ? document.activeElement.dataset.to : null;
+    cell.innerHTML = openInner(r);
+    if (focus != null) (cell.querySelector(`.mh-strip .dot.on`) || cell.querySelector('.mh-strip .btn:not([disabled])'))?.focus();
+  }
+
+  function openHtml(r) { return `<tr class="mh-openrow"><td colspan="7">${openInner(r)}</td></tr>`; }
+  function openInner(r) {
+    const h = r.hand;
+    const frames = replayFrames(h);
+    const now = frames[replayAt(r, frames)].mine;
+    const lines = r.entries.map((e, k) => {
       const street = e.first ? STREET_NAME[e.street].toUpperCase() : '';
       const what = [
         e.first && e.cards.length ? `<span class="nw">${cards(e.cards)} <span class="dim">pot ${num(e.pot)}</span></span>` : '',
         esc(e.before),
       ].filter(Boolean).join(e.before ? ' · ' : '');
       const bad = r.worst === e;
-      return `<div class="st${bad ? ' bad' : ''}"><span class="n">${street}</span><span class="a">${what || '<span class="dim">first to act</span>'}</span>` +
+      return `<div class="st${bad ? ' bad' : ''}${k === now ? ' now' : ''}" data-act="step" data-to="${frameOfMine(frames, k)}"><span class="n">${street}</span><span class="a">${what || '<span class="dim">first to act</span>'}</span>` +
         `<span class="y${bad ? ' bg' : ''}">${esc(e.text)}</span><span>${solveCell(r, e)}</span><span class="l">${lostCell(e.d)}</span></div>`;
     }).join('');
     const post = r.flop?.ok ? r.entries.filter(e => e.d && e.street !== 'pre') : [];
     const at = post.length ? (r.worst && r.worst.street !== 'pre' ? r.worst : post[post.length - 1]) : null;
     const notes = [r.why, ...gameNotes(h, S.doc.game ? { ante: S.doc.game.ante, stack: S.doc.game.stack } : null).map(n => `This hand was ${n}.`)].filter(Boolean);
-    return `<tr class="mh-openrow"><td colspan="7"><div class="mh-open">` +
+    return `<div class="mh-open">${h.cards.length === 2 ? replayHtml(r) : ''}` +
       `<div class="hd"><span>STREET</span><span>WHAT HAPPENED</span><span>YOU</span><span>THE SOLVE WITH YOUR HAND</span><span class="r">LOST, BB</span></div>` +
       (lines || `<div class="st"><span class="n"></span><span class="a dim">You had no decision in this hand.</span></div>`) +
       `<div class="ft">${at ? `<button type="button" class="btn primary sm" data-act="browse" data-id="${esc(h.id)}" data-tip="Builds this hand’s flop in Setup, solves it again and opens Browse at your ${STREET_NAME[at.street].toLowerCase()} decision with your hand picked. It replaces the spot that is open in Browse.">OPEN IN BROWSE</button>` : ''}` +
-      `<span>${notes.map(esc).join(' ')}</span></div></div></td></tr>`;
+      `<span>${notes.map(esc).join(' ')}</span></div></div>`;
   }
 
   function rowHtml(r) {
@@ -652,8 +761,18 @@ export function initMyHands({ els, toast, openHand }) {
     if (act === 'stop') return void stop();
     if (act === 'all') { S.all = true; renderList(); return; }
     if (act === 'browse') return void browse(t.closest('[data-act]').dataset.id);
+    if (act === 'step') return void stepTo(+t.closest('[data-act]').dataset.to);
     const row = t.closest('.mh-row');
-    if (row) { S.open = S.open === row.dataset.id ? null : row.dataset.id; renderList(); }
+    if (row) { S.open = S.open === row.dataset.id ? null : row.dataset.id; S.step = null; renderList(); }
+  });
+  // the arrow keys step the open hand's replay
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '')) return;
+    const box = els.main.querySelector('.mh-replay');
+    if (!box || !box.offsetParent) return;
+    e.preventDefault();
+    stepTo(+box.dataset.at + (e.key === 'ArrowLeft' ? -1 : 1));
   });
   els.main.addEventListener('keydown', e => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -661,6 +780,7 @@ export function initMyHands({ els, toast, openHand }) {
     if (!row || e.target !== row) return;
     e.preventDefault();
     S.open = S.open === row.dataset.id ? null : row.dataset.id;
+    S.step = null;
     renderList();
     els.main.querySelector(`.mh-row[data-id="${CSS.escape(row.dataset.id)}"]`)?.focus();
   });

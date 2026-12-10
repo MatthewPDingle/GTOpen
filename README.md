@@ -140,7 +140,8 @@ Solve the setup across a 47, 95, 184 or 1,755 flop subset and read strategy, EV,
 Drop a hand history file on the tab, open the game you play in the Preflop Lab, and press CHECK. Each hand is walked down that game before the flop. A hand that two players take to the flop then gets its own flop solve, with the two ranges that reach it, the real pot and stacks, and the bet sizes really used.
 
 - **Worst first.** One line per hand: your cards, the spot, your costliest decision, what the solve does there with your exact cards, and the big blinds it cost. On top, in words: what you gave up per 100 hands and the one mistake that costs most.
-- **Street by street.** Click a hand for every decision you made beside the solve's mix for your cards. **Open in Browse** solves that flop again and opens it at your decision with your hand picked.
+- **A replay of every hand.** Click a hand and a table plays it back from your costliest decision, with your seat marked green, yellow or red by what the play cost. Step through it with the arrow keys, or jump to the next mistake.
+- **Street by street.** Under the table, every decision you made beside the solve's mix for your cards. **Open in Browse** solves that flop again and opens it at your decision with your hand picked.
 - **Only solved play is judged.** Three or more players on the flop are checked before the flop only, and a line the solve never plays is checked up to where it leaves the solve. A grey tag says which.
 
 The reader takes the PokerStars-style text most sites and converters write, and CoinPoker's own export. Your hands stay on your computer and no player names are kept.

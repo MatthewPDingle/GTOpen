@@ -1,0 +1,111 @@
+// My Hands: a played hand as a replay, one frame per action.
+//
+// Pure arithmetic and words, no page (`node tools/test_hand_replay.mjs`). A
+// hand is what `hand_history.js` reads: seats in the order they act before
+// the flop (so clockwise round the table), amounts in big blinds.
+//  - `replayFrames(hand)`: the table after each action. Frame 0 is the deal,
+//    and each later street starts with a frame for its cards. A frame of the
+//    user's own action carries `mine`, the index of that decision in
+//    `timeline(hand)` (hand_words.js), where the checker's verdict sits.
+//  - `seatSpots(n, hero)`: where each seat sits round the table, the user at
+//    the bottom, the others clockwise from there.
+//  - `stepWords(hand, frame)`: the frame in a few words ("BTN raises to 2.5").
+
+import { num } from './hand_words.js';
+
+const r4 = x => Math.round(x * 1e4) / 1e4;
+
+/**
+ * The frames of a hand:
+ * `{ street, board, pot, put, stacks, live, step, deal, mine }`
+ * - `street` 'pre' or 0 / 1 / 2; `board` the cards on the table;
+ * - `pot` the money in the middle (antes and the streets before), `put` what
+ *   each seat has in front of it on this street, `stacks` what it has behind;
+ * - `live` who still has cards; `step` the action just made (`{ p, a, to,
+ *   allin }`), null on a frame that only deals; `deal` true on such a frame;
+ *   `added` the chips that action put in;
+ * - `mine` the user's decision this frame shows, or -1.
+ */
+export function replayFrames(hand) {
+  const n = hand.n;
+  const ante = hand.ante || 0;
+  const stacks = hand.seats.map((s, i) => Math.max(0, s.stack - ante - (hand.posts[i] || 0)));
+  const live = hand.seats.map(() => true);
+  let put = hand.seats.map((_, i) => hand.posts[i] || 0);
+  let pot = ante * n;
+  const frames = [];
+  const keep = extra => frames.push({
+    pot: r4(pot), put: put.map(r4), stacks: stacks.map(r4), live: [...live], step: null, deal: false, mine: -1, ...extra,
+  });
+  keep({ street: 'pre', board: [], deal: true });
+  let mine = 0;
+  const streets = [['pre', hand.pre], [0, hand.flop], [1, hand.turn], [2, hand.river]];
+  for (const [street, steps] of streets) {
+    if (street !== 'pre') {
+      const board = hand.board.slice(0, 3 + street);
+      if (board.length < 3 + street) break;
+      // the part of a bet nobody called goes back, the rest goes to the middle
+      const sorted = [...put].sort((a, b) => b - a);
+      const cap = sorted[1] ?? sorted[0] ?? 0;
+      put.forEach((x, i) => { stacks[i] += Math.max(0, x - cap); pot += Math.min(x, cap); });
+      put = put.map(() => 0);
+      keep({ street, board, deal: true });
+    }
+    const board = street === 'pre' ? [] : hand.board.slice(0, 3 + street);
+    for (const s of steps) {
+      let added = 0;
+      if (s.a === 'fold') live[s.p] = false;
+      else if (s.to != null) {
+        added = Math.max(0, s.to - put[s.p]);
+        stacks[s.p] = Math.max(0, stacks[s.p] - added);
+        put[s.p] = s.to;
+      }
+      keep({ street, board, step: s, added: r4(added), mine: s.p === hand.hero ? mine++ : -1 });
+    }
+  }
+  return frames;
+}
+
+/**
+ * Where each seat sits, in percent of the table's box: `[{ x, y }]` by seat.
+ * The user is at the bottom; the seats that act after them follow clockwise
+ * (bottom, left, top, right), as at a real table.
+ */
+export function seatSpots(n, hero = 0, { rx = 42, ry = 37 } = {}) {
+  return Array.from({ length: n }, (_, i) => {
+    const k = ((i - Math.max(0, hero)) % n + n) % n;
+    const t = Math.PI / 2 + k * 2 * Math.PI / n;
+    return { x: r4(50 + rx * Math.cos(t)), y: r4(50 + ry * Math.sin(t)) };
+  });
+}
+
+/** The seat with the dealer button: the one before the blinds (the small blind, heads-up). */
+export const buttonSeat = n => (n === 2 ? 0 : n - 3);
+
+const VERB = { fold: 'folds', check: 'checks', call: 'calls', bet: 'bets', raise: 'raises to' };
+const MY_VERB = { fold: 'fold', check: 'check', call: 'call', bet: 'bet', raise: 'raise to' };
+const DEALT = { pre: 'The cards are dealt', 0: 'The flop', 1: 'The turn', 2: 'The river' };
+
+/** A frame in a few words: "BTN raises to 2.5", "You call 1.8", "The flop". */
+export function stepWords(hand, frame) {
+  const s = frame.step;
+  if (!s) return DEALT[frame.street];
+  const me = s.p === hand.hero;
+  const who = me ? 'You' : hand.seats[s.p]?.pos || 'A player';
+  const verb = (me ? MY_VERB : VERB)[s.a] || s.a;
+  const amount = s.a === 'bet' || s.a === 'raise' || s.a === 'call' ? ` ${num(s.a === 'call' ? frame.added : s.to)}` : '';
+  return `${who} ${verb}${amount}${s.allin && s.a !== 'fold' ? ', all-in' : ''}`;
+}
+
+/** The short label on a seat for the action it just made: "RAISE 2.5", "FOLD". */
+export function stepBadge(frame) {
+  const s = frame.step;
+  if (!s) return '';
+  if (s.a === 'fold') return 'FOLD';
+  if (s.a === 'check') return 'CHECK';
+  const word = s.allin ? 'ALL-IN' : s.a === 'call' ? 'CALL' : s.a === 'bet' ? 'BET' : 'RAISE TO';
+  return `${word} ${num(s.a === 'call' ? frame.added : s.to)}`;
+}
+
+/** The frame that shows the user's decision `k` (its index in the timeline), or -1. */
+export const frameOfMine = (frames, k) => frames.findIndex(f => f.mine === k);
