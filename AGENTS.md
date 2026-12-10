@@ -596,8 +596,23 @@ range at weight 0.05 when the solve never brings them there (`ADDED_WEIGHT`).
 Keep the page in Pan's taste: one slim sortable line per hand, numbers in a
 formatted tooltip at the pointer, progress beside the CHECK button, cards in
 suit colours, grey tags with a tooltip instead of boxes. Not built yet:
-typing in a live hand, three players on the flop, CoinPoker's own file
-format if it differs from the PokerStars-style text read today.
+typing in a live hand, three players on the flop.
+CoinPoker's own export is NOT the PokerStars text (1.30.0 read every hand of
+it as "not no-limit hold'em"; made-up hands in every shape are in
+`tools/fixtures/hands_coinpoker.txt`): the header says `NLH (₮sb/₮bb)` or
+`(₮sb/₮bb/₮ante)`, and `NLH BombPot` or `PLO 4` for the games the reader
+leaves out and counts (`gameOf`, `readHistory`'s `left`); the user is always
+`Hero` and the others a new random id each hand; `P: ALLIN ₮x` is an all-in
+call, bet or raise alike, x the chips put in NOW; `P: STRADDLE ₮x` is the
+first line AFTER the cards; `P: posts auto big blind ₮x` is an extra blind;
+a blind posted all-in ends in ` ALLIN`; `P: RETURN ₮x` is the uncalled bet;
+`SPLASH dropped ₮x` before the blinds is a splash pot; a hand run twice
+names its streets `FIRST FLOP` (even one with betting on it), `SECOND TURN`,
+and the reader keeps the first board, since everyone is all-in before the
+boards part. One table has small blind = big blind = ante, where the small
+blind may check: `gameFit` does not check a hand whose ante or small blind
+is more than `FAR_BB` from the game's. One export holds every stake the user
+played, so a session is named by the usual one (`usualBb`).
 
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with

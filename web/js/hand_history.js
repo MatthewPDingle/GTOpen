@@ -1,9 +1,12 @@
 // Hand history reader for My Hands: the text a poker site (or a converter)
 // writes, turned into plain hands the checker can walk.
 //
-// It reads the PokerStars-style text that most sites and converters write
-// (CoinPoker's histories arrive in it too). Pure: no page, no server
-// (`node tools/test_hand_history.mjs`).
+// It reads the PokerStars-style text that most sites and converters write,
+// and CoinPoker's own export, which looks like it but is not the same: the
+// game is "NLH", an all-in of any kind is "ALLIN <chips added>", a straddle
+// comes after the cards as "STRADDLE <chips>", a returned bet is "RETURN",
+// and a hand run twice calls its streets "FIRST FLOP", "SECOND TURN".
+// Pure: no page, no server (`node tools/test_hand_history.mjs`).
 //
 // What comes out, per hand (amounts in big blinds, seats in the order they
 // act before the flop, so the big blind is last):
@@ -14,12 +17,20 @@
 // check / call / bet / raise, `to` what the seat has put in on that street
 // once the action is made. `odd` says in a few words why a hand cannot be
 // checked (a tournament, a straddle, a dead blind); such a hand is still
-// listed. Nobody's name is kept: the other players are only their seats.
+// listed. Hands of another game (Omaha, a bomb pot) are counted and left out.
+// Nobody's name is kept: the other players are only their seats.
 
 import { positionsFor } from './seat_names.js';
 
 const HEADER = /^(?:[A-Za-z]+ )*?(?:Hand|Game) #([A-Za-z0-9-]+)\s*:/;
 const STREETS = { 'HOLE CARDS': 'pre', FLOP: 'flop', TURN: 'turn', RIVER: 'river' };
+
+/** The game a hand's first line names: 'holdem' (no-limit), 'bomb' (a bomb pot) or 'other'. */
+export function gameOf(head) {
+  const text = String(head ?? '');
+  if (/Bomb ?Pot/i.test(text)) return 'bomb';
+  return (/Hold'?em/i.test(text) && /No Limit/i.test(text)) || /\bNLH\b/.test(text) ? 'holdem' : 'other';
+}
 
 /** "$1,250.50", "₮0.25", "100" as a number; NaN when there is none. */
 export function amount(text) {
@@ -73,7 +84,8 @@ export function readHand(lines) {
   const date = head.match(/(\d{4})[/-](\d{2})[/-](\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2})?))?/);
   if (date) hand.date = `${date[1]}-${date[2]}-${date[3]}${date[4] ? ' ' + date[4] : ''}`;
   if (/Tournament|Tourney|Sit ?& ?Go|Spin/i.test(head)) odd('a tournament hand');
-  if (!/Hold'?em/i.test(head) || !/No Limit/i.test(head)) odd('not no-limit hold’em');
+  const game = gameOf(head);
+  if (game !== 'holdem') odd(game === 'bomb' ? 'a bomb pot' : 'not no-limit hold’em');
 
   // seats and stacks, up to the hole cards
   const deal = lines.findIndex(l => /^\*\*\* HOLE CARDS \*\*\*/.test(l));
@@ -93,10 +105,14 @@ export function readHand(lines) {
   const posted = new Map(seated.map(s => [s.name, { ante: 0, blind: 0, kind: '' }]));
   let bbPoster = null, sbPoster = null, bbChips = 0;
   for (const line of lines.slice(1, deal)) {
+    // money the card room puts in the pot before the deal: "SPLASH dropped ₮0.40"
+    if (/^(?:[A-Z]+ )?SPLASH dropped\b/i.test(line)) { odd('a splash pot'); continue; }
     const who = speaker(line, names);
     if (!who || !/: posts /.test(line)) continue;
     const rest = line.slice(who.length + 2);
-    const m = rest.match(/^posts (the ante|ante|small blind|big blind|straddle|.+?) (\S+)/);
+    // the amount is the first word with a digit: "posts auto big blind ₮0.02",
+    // "posts small blind ₮0.01 ALLIN"
+    const m = rest.match(/^posts (the ante|ante|small blind|big blind|straddle|.+?) (\S*\d\S*)/);
     const p = posted.get(who);
     if (!m) { odd('an unusual blind'); continue; }
     const chips = amount(m[2]);
@@ -143,9 +159,11 @@ export function readHand(lines) {
     const mark = line.match(/^\*\*\* ([A-Z ]+?) \*\*\*(.*)$/);
     if (mark) {
       const name = mark[1].trim();
-      if (name === 'SUMMARY' || name === 'SHOW DOWN' || name === 'SHOWDOWN') break;
-      if (/FIRST|SECOND|THIRD/.test(name)) { odd('the board was run more than once'); break; }
-      const next = STREETS[name];
+      if (/SUMMARY|SHOW ?DOWN/.test(name)) break;
+      // run more than once: everyone is all-in by the time the boards part, so
+      // the first board ("FIRST FLOP") holds every decision and the rest is left
+      if (/^(SECOND|THIRD|FOURTH)\b/.test(name)) break;
+      const next = STREETS[name.replace(/^FIRST /, '')];
       if (!next || next === 'pre') continue;
       const cards = cardsIn(mark[2]);
       const want = { flop: 3, turn: 4, river: 5 }[next];
@@ -172,13 +190,30 @@ export function readHand(lines) {
     if (!who) continue;
     const p = index.get(who);
     const rest = line.slice(who.length + 2);
-    const verb = (rest.match(/^(folds|checks|calls|bets|raises)\b/) || [])[1];
-    if (!verb) continue;   // shows, mucks, chat, time bank
-    const allin = /all-in/i.test(rest);
+    // CoinPoker: a straddle is the first line after the cards, "STRADDLE ₮0.04"
+    const straddle = rest.match(/^STRADDLE (\S+)/);
+    if (straddle) {
+      const chips = amount(straddle[1]);
+      if (street !== 'pre' || hand.pre.length || !Number.isFinite(chips)) { odd('an unusual blind'); break; }
+      left[p] -= chips;
+      put[p] += chips;
+      high = Math.max(high, put[p]);
+      hand.posts[p] = r4(put[p] / bb);
+      odd('a straddle');
+      continue;
+    }
+    // CoinPoker: "ALLIN ₮6.25" is a call, a bet or a raise, by what it faces;
+    // the amount is what goes in now
+    const shove = rest.match(/^ALLIN (\S+)/);
+    let verb = (rest.match(/^(folds|checks|calls|bets|raises)\b/) || [])[1];
+    if (shove) verb = put[p] + amount(shove[1]) <= high + 1e-9 ? 'calls' : high > 0 ? 'raises' : 'bets';
+    if (!verb) continue;   // shows, mucks, a returned bet, chat, time bank
+    const allin = !!shove || /all-in/i.test(rest);
     const step = { p, a: { folds: 'fold', checks: 'check', calls: 'call', bets: 'bet', raises: 'raise' }[verb] };
     if (verb === 'calls' || verb === 'bets' || verb === 'raises') {
       let to;
-      if (verb === 'raises') {
+      if (shove) to = put[p] + amount(shove[1]);
+      else if (verb === 'raises') {
         to = amount((rest.match(/\bto\s+(\S+)/) || [])[1]);
         // "raises $98.90 and is all-in", with no "to": everything the player has
         if (!Number.isFinite(to) && allin) to = put[p] + left[p];
@@ -198,16 +233,30 @@ export function readHand(lines) {
   return hand;
 }
 
-/** A whole file: `{ hands, skipped }`. A block that is no hand at all is counted, not kept. */
+/**
+ * A whole file: `{ hands, skipped, left }`. Hands of another game are counted
+ * in `left` (`{ bomb, other }`) and not kept; a block that cannot be read at
+ * all is counted in `skipped`.
+ */
 export function readHistory(text) {
   const hands = [];
+  const left = { bomb: 0, other: 0 };
   let skipped = 0;
   for (const lines of splitHands(text)) {
+    const game = gameOf(lines[0]);
+    if (game !== 'holdem') { left[game]++; continue; }
     const hand = readHand(lines);
     if (hand.id && hand.n) hands.push(hand);
     else skipped++;
   }
-  return { hands, skipped };
+  return { hands, skipped, left };
+}
+
+/** The big blind most of the hands were played at. */
+export function usualBb(hands) {
+  const count = new Map();
+  for (const h of hands) if (h.bb > 0) count.set(h.bb, (count.get(h.bb) || 0) + 1);
+  return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] || 0;
 }
 
 /** "NL100" for $0.50/$1, from the big blind a file's hands were played at. */

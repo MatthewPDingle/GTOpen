@@ -17,7 +17,7 @@
 // the user's own cards added), since many hands reach the flop by one line.
 
 import { api } from './api.js';
-import { readHistory, stakesLabel } from './hand_history.js';
+import { readHistory, stakesLabel, usualBb } from './hand_history.js';
 import {
   walkPreflop, flopJob, handScore, sessionSummary, counted, bestAction, mixOf, inTheMix,
   gameNotes, STREET_NAME, bbText, NOISE_BB, RANKS,
@@ -44,6 +44,25 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 function dayText(date) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date || '');
   return m ? `${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}` : '';
+}
+
+/** "6 Dec 2026", or "3 Mar to 10 Dec 2026" for hands of more than one day. */
+export function daysText(dates) {
+  const days = dates.map(d => (d || '').slice(0, 10)).filter(Boolean).sort();
+  const a = dayText(days[0]), b = dayText(days.at(-1));
+  if (!a || a === b) return a;
+  // the year once when both days are in it
+  return `${days[0].slice(0, 4) === days.at(-1).slice(0, 4) ? a.slice(0, -5) : a} to ${b}`;
+}
+
+/** What a file's reading left out, in a sentence or two ('' for nothing). */
+export function leftOutText({ skipped = 0, left = {} } = {}) {
+  const many = (n, one, more) => `${n.toLocaleString('en-US')} ${n === 1 ? one : more}`;
+  const games = [left.bomb ? many(left.bomb, 'bomb pot', 'bomb pots') : '', left.other ? many(left.other, 'hand of another game', 'hands of other games') : ''].filter(Boolean);
+  return [
+    games.length ? `Left out: ${games.join(' and ')}. My Hands checks no-limit hold’em.` : '',
+    skipped ? `${many(skipped, 'hand', 'hands')} in the file could not be read.` : '',
+  ].filter(Boolean).join(' ');
 }
 
 /** A session name the server keeps as it is (letters, digits, space, - _). */
@@ -272,23 +291,26 @@ export function initMyHands({ els, toast, openHand }) {
     S.addNote = 'Reading…'; renderSide();
     try {
       const hands = [], seen = new Set();
-      let skipped = 0;
+      const out = { skipped: 0, left: { bomb: 0, other: 0 } };
       for (const file of list) {
         const read = readHistory(await file.text());
-        skipped += read.skipped;
+        out.skipped += read.skipped;
+        out.left.bomb += read.left.bomb;
+        out.left.other += read.left.other;
         for (const h of read.hands) if (!seen.has(h.id)) { seen.add(h.id); hands.push(h); }
       }
-      if (!hands.length) throw say('No hands found in that file. My Hands reads the hand history text that poker sites write.');
+      if (!hands.length) throw say(leftOutText(out) ? `No hands to check in that file. ${leftOutText(out)}` : 'No hands found in that file. My Hands reads the hand history text that poker sites write.');
       if (!hands.some(h => h.cards.length === 2)) throw say('The file has hands, but none shows your own cards, so there is nothing to check.');
-      const bb = hands.find(h => h.bb > 0)?.bb || 0;
-      const day = dayText(hands[0].date) || dayText(new Date().toISOString());
+      // named by the stakes most of the hands were played at, and their days
+      const bb = usualBb(hands);
+      const day = daysText(hands.map(h => h.date)) || dayText(new Date().toISOString());
       let name = cleanName(`${stakesLabel(bb) || 'Hands'} ${day}`);
       const taken = new Set(S.sessions.map(s => s.name));
       for (let k = 2; taken.has(name); k++) name = cleanName(`${stakesLabel(bb) || 'Hands'} ${day} ${k}`);
       const doc = { v: 1, name, file: list.map(f => f.name).join(', ').slice(0, 200), added: new Date().toISOString(), bb, hands };
       doc.summary = summaryOf(doc, []);
       await api.handsSave(name, doc, true);
-      S.addNote = skipped ? `${skipped} hand${skipped === 1 ? '' : 's'} in the file could not be read.` : '';
+      S.addNote = leftOutText(out);
       await loadSessions();
       await select(name);
     } catch (e) {
@@ -367,8 +389,10 @@ export function initMyHands({ els, toast, openHand }) {
       }
       const todo = Object.values(doc.jobs || {}).filter(j => !S.results[j.id]);
       if (!todo.length) { S.run = null; await finish(name); return; }
-      await api.handsRun(name, todo.map(j => unpackJob(j, doc.ranges || [])));
-      S.run = { name, phase: 'flop', done: 0, total: todo.length, seconds: 0, seen: 0 };
+      // the server takes 5,000 flops a run; CHECK THE REST goes on with the others
+      const now = todo.slice(0, 5000);
+      await api.handsRun(name, now.map(j => unpackJob(j, doc.ranges || [])));
+      S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0 };
       rebuild(); render(); renderSide();
       poll();
     } catch (e) {
