@@ -378,7 +378,7 @@ export function initMyHands({ els, toast, openHand }) {
     const name = S.name, doc = S.doc;
     stopAsked = false;
     S.note = '';
-    S.run = { name, phase: 'pre', done: 0, total: doc.hands.length };
+    S.run = { name, phase: 'pre', done: 0, total: doc.hands.length, own: true };
     render();
     try {
       if (mode === 'all') {
@@ -433,7 +433,7 @@ export function initMyHands({ els, toast, openHand }) {
       // the server takes 5,000 flops a run; CHECK THE REST goes on with the others
       const now = todo.slice(0, 5000);
       await api.handsRun(name, now.map(j => unpackJob(j, doc.ranges || [])));
-      S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now() };
+      S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now(), own: true };
       rebuild(); render(); renderSide();
       poll();
     } catch (e) {
@@ -464,12 +464,13 @@ export function initMyHands({ els, toast, openHand }) {
       }
       S.run = null;
       if (st.error && st.name === run.name) S.note = st.error;
-      await finish(run.name);
+      await finish(run.name, run.own);
     }, 1500);
   }
 
-  // A check the server is running that this page did not start (the page was
-  // refreshed, or another window started it): follow it.
+  // A check that is running and that this page did not start (the page was
+  // refreshed, another window started it, or a second GTOpen program on this
+  // PC did: the server tells of that one too): follow it.
   function attach(st) {
     S.run = { name: st.name, phase: 'flop', done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, seen: st.done, since: Date.now() };
     poll();
@@ -491,14 +492,18 @@ export function initMyHands({ els, toast, openHand }) {
   }
 
   // A check ended (or was stopped): read what it left and keep the summary.
-  async function finish(name) {
+  // A check this page only followed may have been started from a newer copy
+  // of the session (CHECK AGAIN in another window), so the session is read
+  // again before anything is written back.
+  async function finish(name, own = true) {
     try {
-      const here = S.name === name;
+      const here = S.name === name && own;
       const got = here ? { doc: S.doc, results: (await api.handsGet(name, true)).results || {} } : await api.handsGet(name);
+      got.results = got.results || {};
       const rows = rowsOf(got.doc, got.results, false);
       got.doc.summary = summaryOf(got.doc, rows);
       await api.handsSave(name, got.doc, false);
-      if (S.name === name) { S.results = got.results; S.rows = rows; }
+      if (S.name === name) { S.doc = got.doc; S.results = got.results; S.rows = rows; }
     } catch (e) { if (S.name === name) S.note = plain(e); }
     await loadSessions();
     render();

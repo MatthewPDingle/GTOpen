@@ -613,7 +613,17 @@ UI"): the module asks `/api/hands/status` every 5 s on any tab (`watch`) and
 follows a check it did not start (`attach`), the top bar's status pill shows
 `busyText` ("checking hands · flop 13 of 2,104"; `handsBusy` in app.js, a
 click opens the tab), the run line has STOP, the hand on the solver, the pace
-and the time left, and the session list marks the busy session. The server's
+and the time left, and the session list marks the busy session. Two GTOpen
+programs can run from one folder (Pan has one on port 3737 for the phone and
+one from the Start Menu, and looked at the one that was not checking): they
+share `saves/hands/` but not their state, so the program that runs a check
+keeps `saves/hands/checking.now` fresh (`keep_mark` in `hands.rs`: its
+process id, the time, its status, every two seconds) and the other answers
+`/api/hands/status` from it, refuses `run`, a fresh `save` and `delete`, and
+passes `stop` on through `checking.stop`. The page needs nothing for this: it
+follows that check like any it did not start, and reads the session again
+when it ends (`finish(name, own)`) instead of writing back its own copy.
+Reports and solves are NOT told of each other across programs. The server's
 `seconds` only moves when a flop ends, so until the first one has the page
 counts the time itself. The reader keeps no shown cards and no winner, so the replay
 ends at the last action; a showdown needs the reader to keep them.
