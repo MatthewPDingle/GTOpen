@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.34.0 - 2026-12-11
+
+- **Share your solves with the public pool (off unless you turn it on).** A new switch at the right of the top bar, SHARE SOLVES. With it on, each flop you solve with ranges from a Preflop Lab solve is solved once more on the pool's bet sizes, while nothing else is solving, and added to the public training data behind the Preflop Lab's flop values. It stops the moment you solve something yourself.
+- No account and no setup are needed, and sharing is anonymous unless you give a name. The panel says what is sent (the flop, both ranges, pot, stacks, rake and the solved values) and what never is (hand histories, your cards, anything anyone did, screen names), and "see what was sent" shows the files exactly as they left your PC.
+- Postflop solves, reports and My Hands can each be left out. My Hands shares the kind of spot on a new random flop, never the hand you played. Flops with ranges you typed, pasted or edited, or from the Pre-solved GTO charts, are never sent.
+- GTOpen has to be closed and started again for this one.
+
 ## 1.33.0 - 2026-12-11
 
 - **My Hands: choose the order the flops are solved in.** QUICKEST FIRST (the new default) sizes every flop up and solves the small ones first, so most hands are checked early and the long solves come last. FILE ORDER solves them as they are in your file. With the quickest first, the time left is worked out from the flops' sizes, not their number.

@@ -663,6 +663,49 @@ blind may check: `gameFit` does not check a hand whose ante or small blind
 is more than `FAR_BB` from the game's. One export holds every stake the user
 played, so a session is named by the usual one (`usualBb`).
 
+SHARE SOLVES, the opt-in gift of studied flops to the public pool (top bar
+item and panel `web/js/share.js`, `node tools/test_share.mjs`; server
+`crates/server/src/share.rs`, `cargo test --release -p server share`; file
+format and matching `crates/solver/src/share.rs`; relay
+`tools/datagen/relay/`; user guide: docs/contribute-compute.md, "Sharing
+solves from the app"). It is OFF until the user turns it on, and the user
+agreed to exactly this (2026-12-11): every upload passes the pool's
+validator; shared solves stay apart from the training mix (`user/` in the
+dataset) and are picked by kind with `tools/leafnet/catalog.py`; only the
+board, ranges, game settings and results are sent, never a hand history,
+an action, the user's cards or a screen name, and the panel says so beside
+the switch; no account of any kind and no name are needed (anonymous is the
+default, the name an optional box). Keep all of that true in any change.
+What is shared is never the user's solve (it has the user's bet sizes) but
+the SITUATION: the server keeps what `/api/preflop/export` handed out while
+the switch is on (`note_export`, `PreflopSolver::share_situation`: a plain
+solve only, no models, hero, call-only seats or ICM, 50 rounds or more) and a
+solved spot is shared only when its ranges, pot and stack are exactly a kept
+situation's (`Situation::matches`): typed, pasted or edited ranges and the
+charts never match, which is how the dataset's promise (no outside ranges)
+holds. Hooks: a postflop solve that ends "done" on a flop, each flop a
+report solved, and each hand My Hands checked (`HandJob.lab`, the export's
+untouched texts; the pool gets that situation on a NEW RANDOM flop and
+nothing of the hand). A worker thread solves each queued flop once more on
+the pool's menu (`pool_solve`, as `solve-cli datagen`) only while nothing
+else wants the solver (`busy`), eight quiet seconds after it; every job
+entry point calls `share.stand_down()`, which ends a shared solve at once.
+A new kind of job must call it too and be added to `busy`. With a GPU build
+it uses the GPU only (takes `gpu_turn`), without one only small trees. Files
+of up to 200 examples go to the relay with the system's `curl`; a refused
+file moves to `saves/share/refused/`, anything else is retried. Everything
+is in `saves/share/` (gitignored). Two GTOpen programs on one folder share
+the list through files; only the holder of `worker.lock` solves. The top-bar
+item says on every tab when a shared solve is on the solver (the lesson of
+"my gpu is pegged"). The relay (a Hugging Face Space, `deploy.py`) checks
+the format strictly and opens the pull request with a token that can do
+only that; `RELAY_URL`, or `GTOPEN_SHARE_RELAY` for tests. The validator
+(`validate.py`: `USER_PATH_RE`, `check_user`, size caps on every file) and
+`solve-cli datagen verify` (`verify_user`: exact fields, a sample the sender
+cannot predict) treat every file as a stranger's data. Hugging Face cannot
+be reached from the cloud machines: the first real upload is tested on the
+maintainer's desktop.
+
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with
 `"sweep": {"player": 0|1, "sizes": [25,33,50,75,125], "target": 0.15,

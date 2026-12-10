@@ -417,6 +417,11 @@ fn default_check() -> u32 {
     10
 }
 
+/// True while a three-player solve runs.
+pub(crate) fn running() -> bool {
+    lock_unpoisoned(&MW.status).state == "running"
+}
+
 async fn solve(Json(req): Json<SolveRequest>) -> Result<Json<serde_json::Value>, ApiError> {
     let mut g = lock_unpoisoned(&MW.session);
     let sess = g
