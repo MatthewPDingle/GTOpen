@@ -1203,6 +1203,8 @@ function updateIps(st) {
   if (!ipsPrev || st.iteration !== ipsPrev.iter) ipsPrev = { iter: st.iteration, t: now };
 }
 
+// What a running My Hands check says in the top bar ('' when none runs).
+let handsBusy = () => '';
 function startPolling() {
   if (state.polling) clearInterval(state.polling);
   state.polling = setInterval(pollStatus, 1000);
@@ -1220,6 +1222,15 @@ async function pollStatus() {
   else if (st.state === 'done') pill.classList.add('done');
   else if (st.state === 'ready') pill.classList.add('ready');
   $('status-text').textContent = (state.stopping ? 'stopping' : st.state) + (st.state === 'running' ? ` · iter ${st.iteration}` : '');
+  // a My Hands check works the solver too (it solves each hand's flop): say
+  // so here, on every tab, with the way to its progress and its STOP
+  const hands = st.state === 'running' ? '' : handsBusy();
+  pill.classList.toggle('hands', !!hands);
+  if (hands) {
+    pill.classList.add('running');
+    $('status-text').textContent = hands;
+    pill.dataset.tip = 'My Hands is checking your hands: each flop you played is solved on its own, which keeps the GPU busy. Click to see how far it is, or to stop it.';
+  } else delete pill.dataset.tip;
 
   $('iter-now').textContent = st.iteration;
   $('elapsed-now').textContent = `${Math.round(st.elapsed_secs)}s`;
@@ -1727,6 +1738,8 @@ const myHands = initMyHands({
   // a hand's flop, solved again in Browse at one of its decisions
   openHand: ({ spot, board, path, player, cell }) => openReportSpot(spot, board, path, { player, cell }),
 });
+handsBusy = myHands.busy;
+$('status-pill').addEventListener('click', () => { if (handsBusy()) showTab('hands'); });
 // Browse's TURN REPORT / RIVER REPORT button at the card picker
 browser.onStreetReport = path => { showTab('reports'); reports.buildStreetReport(path); };
 
