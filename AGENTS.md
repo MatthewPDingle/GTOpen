@@ -597,6 +597,18 @@ Keep the page in Pan's taste: one slim sortable line per hand, numbers in a
 formatted tooltip at the pointer, progress beside the CHECK button, cards in
 suit colours, grey tags with a tooltip instead of boxes. Not built yet:
 typing in a live hand, three players on the flop.
+The open hand is a REPLAY (`web/js/hand_replay.js` the pure part,
+`node tools/test_hand_replay.mjs`; the view is `replayHtml` in `my_hands.js`):
+`replayFrames(hand)` is the table after each action (frame 0 the deal, one
+frame for each later street's cards), and a frame of the user's own action
+carries `mine`, its index in `timeline(hand)`, where the checker's decision
+sits (`entries[k].d`), so the replay judges nothing itself. The seats are in
+preflop order, which is clockwise, and `seatSpots` puts the user at the
+bottom. It opens at the costliest decision (`S.step` null), steps without
+drawing the list again (`stepTo`), and the arrow keys work while it is on
+screen. Green / yellow / red are `lossClass` of `counted(d)`, the same as the
+list's numbers. The reader keeps no shown cards and no winner, so the replay
+ends at the last action; a showdown needs the reader to keep them.
 CoinPoker's own export is NOT the PokerStars text (1.30.0 read every hand of
 it as "not no-limit hold'em"; made-up hands in every shape are in
 `tools/fixtures/hands_coinpoker.txt`): the header says `NLH (₮sb/₮bb)` or

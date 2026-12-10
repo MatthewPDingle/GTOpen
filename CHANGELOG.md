@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.32.0 - 2026-12-10
+
+- **My Hands: a hand replayer.** Click a hand and a table plays it back, starting at your costliest decision. Step back and on with the two arrow buttons or the arrow keys, or jump with NEXT MISTAKE. Your seat and your action are marked green where you played as the solve, yellow for a small loss and red for a mistake.
+- Beside the table, at each of your decisions: what the solve does with your exact cards and what each action gives up. Under the table there is one dot per step of the hand, your decisions as the bigger dots in the same three colours. A click on a dot, or on a line of the list below, jumps there.
+
 ## 1.31.1 - 2026-12-10
 
 - **My Hands now reads CoinPoker's own hand history files.** A file exported from CoinPoker was read as "not no-limit hold'em" from the first hand to the last, so CHECK ran for a second and checked nothing. It is read properly now, all-ins, straddles and hands run twice included. A file read by the older version has to be dropped on the tab once more: delete the old session, drop the file, press CHECK.
