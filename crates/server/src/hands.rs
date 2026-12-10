@@ -50,6 +50,18 @@ pub(crate) struct HandsStatus {
     hand: String,
     seconds: f64,
     error: String,
+    /// "sizing" while the flops are sized up for the quickest-first order
+    /// (`done` then counts the flops sized), else empty.
+    #[serde(default)]
+    phase: String,
+    /// Flops left out so far: too big for the graphics card (`gpu_only`).
+    #[serde(default)]
+    left: usize,
+    /// The share of the run's work that is done, by the flops' sizes (0 when
+    /// they were not sized): a better clock than flops counted, since the
+    /// quickest-first order keeps the long ones for the end.
+    #[serde(default)]
+    work: f64,
 }
 
 #[derive(Default)]
@@ -103,6 +115,23 @@ pub(crate) struct RunRequest {
     /// Accuracy each flop is solved to, % of the pot.
     #[serde(default = "dflt_target")]
     target: f64,
+    /// The order the flops are solved in.
+    #[serde(default)]
+    order: Order,
+    /// Never solve on the processor: a flop too big for the graphics card is
+    /// left out, and the run ends when the card cannot be used at all.
+    #[serde(default)]
+    gpu_only: bool,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "lowercase")]
+enum Order {
+    /// As the page sent them: the order of the file.
+    #[default]
+    File,
+    /// Smallest solve first, by the size each flop's tree needs.
+    Quickest,
 }
 fn dflt_iters() -> u32 {
     600
@@ -441,6 +470,98 @@ fn walk_hand(
 enum JobErr {
     Stopped,
     Failed(String),
+    /// `gpu_only`: this flop is too big for the card, the run goes on.
+    Left(String),
+    /// `gpu_only`: the card cannot be used, the run ends.
+    NoCard(String),
+}
+
+/// A flop counts as too big for the card when its estimate is over this
+/// share of the card's whole memory.
+const CARD_SHARE: f64 = 0.9;
+
+/// `gpu_only`, and the card did not solve a flop of about `need_mb`: is it
+/// the flop (too big for this card, leave it out) or the card (in use by
+/// other programs, or its driver has stopped: end the run and say so)?
+/// A run that went on would leave out every flop, or crawl on the processor.
+fn card_verdict(need_mb: f64, card: Option<(u64, u64)>, why: &str) -> JobErr {
+    let gb = |mb: f64| {
+        if mb < 950.0 {
+            format!("{:.1} GB", mb / 1000.0)
+        } else {
+            format!("{:.0} GB", mb / 1000.0)
+        }
+    };
+    match card {
+        None => JobErr::NoCard("No graphics card is answering.".into()),
+        Some((_, total)) if need_mb > CARD_SHARE * total as f64 => JobErr::Left(format!(
+            "This flop needs about {} on the graphics card, which has {}.",
+            gb(need_mb),
+            gb(total as f64)
+        )),
+        Some((free, total)) => JobErr::NoCard(format!(
+            "The graphics card could not take a flop of about {} ({} of its {} are free; {why}).",
+            gb(need_mb),
+            gb(free as f64),
+            gb(total as f64)
+        )),
+    }
+}
+
+/// How much each flop's solve needs (the graphics card estimate, MB), on a
+/// few threads; 0 for a flop that cannot be built, which then fails first.
+/// `seen` hears how many are done. `None` when stopped.
+fn size_up(
+    jobs: &[HandJob],
+    stop: &AtomicBool,
+    cap_mb: f64,
+    seen: &(dyn Fn(usize) + Sync),
+) -> Option<Vec<f64>> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    let sizes: Vec<Mutex<f64>> = jobs.iter().map(|_| Mutex::new(0.0)).collect();
+    let threads = std::thread::available_parallelism()
+        .map_or(2, |n| n.get())
+        .clamp(1, 8);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= jobs.len() || stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                let size = jobs[i]
+                    .spot
+                    .to_spot_config()
+                    .and_then(|cfg| {
+                        let cap = node_budget(cap_mb, &cfg, Storage::Compressed);
+                        Spot::new_with_limit(cfg, Some(cap))
+                    })
+                    .map_or(0.0, |spot| spot.vram_estimate_bytes() as f64 / 1e6);
+                *lock_unpoisoned(&sizes[i]) = size;
+                seen(done.fetch_add(1, Ordering::Relaxed) + 1);
+            });
+        }
+    });
+    if stop.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some(
+        sizes
+            .into_iter()
+            .map(|m| m.into_inner().unwrap_or(0.0))
+            .collect(),
+    )
+}
+
+/// The order to solve in: every job once, the smallest first when sized.
+fn solve_order(n: usize, sizes: Option<&[f64]>) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..n).collect();
+    if let Some(sizes) = sizes {
+        // a stable sort: flops of one size stay in the file's order
+        order.sort_by(|&a, &b| sizes[a].total_cmp(&sizes[b]));
+    }
+    order
 }
 
 fn run_job(
@@ -449,6 +570,7 @@ fn run_job(
     max_iterations: u32,
     target: f64,
     cap_mb: f64,
+    gpu_only: bool,
 ) -> Result<serde_json::Value, JobErr> {
     let storage = Storage::Compressed;
     let cfg = job.spot.to_spot_config().map_err(JobErr::Failed)?;
@@ -460,9 +582,18 @@ fn run_job(
             "the tree is too large ({arena_mb:.0} MB of solver data, cap {cap_mb:.0} MB)"
         )));
     }
+    let need_mb = built.vram_estimate_bytes() as f64 / 1e6;
     let mut solver = Solver::with_storage(Arc::new(built), storage);
     let t0 = std::time::Instant::now();
-    let (iterations, pct, engine) = report_solve(&mut solver, max_iterations, target, stop);
+    let (iterations, pct, engine) = if gpu_only {
+        match gpu_solve(&mut solver, max_iterations, target, stop, &|_, _| {}) {
+            GpuRun::Done(iterations, pct) => (iterations, pct, "gpu"),
+            GpuRun::Stopped(_) => return Err(JobErr::Stopped),
+            GpuRun::Failed(why) => return Err(card_verdict(need_mb, card_mb(), &why)),
+        }
+    } else {
+        report_solve(&mut solver, max_iterations, target, stop)
+    };
     if pct < 0.0 {
         return Err(JobErr::Stopped);
     }
@@ -528,6 +659,12 @@ pub(crate) async fn run(
     for job in &req.jobs {
         check_job(job).map_err(bad_request)?;
     }
+    if req.gpu_only && card_mb().is_none() {
+        return Err((
+            StatusCode::CONFLICT,
+            "GPU only is ticked, but no graphics card is answering. If this PC has one, close GTOpen and start it again; if not, untick GPU only.".into(),
+        ));
+    }
     std::fs::create_dir_all(hands_dir()).map_err(|e| bad_request(e.to_string()))?;
     {
         // one lock scope for both checks: a report and a hands run never
@@ -570,34 +707,78 @@ pub(crate) async fn run(
             let out = flops_path(&doc);
             let mut results = read_results(&doc);
             let cap_mb = mem_cap_mb();
-            let mut done = 0;
             let save = |results: &BTreeMap<String, serde_json::Value>| {
                 write_atomic(&out, &serde_json::json!({ "results": results }))
             };
-            for (i, job) in req.jobs.iter().enumerate() {
+            // quickest first: every flop is sized up, then the smallest go first
+            let sizes = if req.order == Order::Quickest {
+                lock_unpoisoned(&app.hands.status).phase = "sizing".into();
+                let sizes = size_up(&req.jobs, &app.hands.stop, cap_mb, &|k| {
+                    let mut st = lock_unpoisoned(&app.hands.status);
+                    st.done = k;
+                    st.seconds = t0.elapsed().as_secs_f64();
+                });
+                let mut st = lock_unpoisoned(&app.hands.status);
+                st.phase.clear();
+                st.done = 0;
+                match sizes {
+                    Some(sizes) => Some(sizes),
+                    None => return Ok((0, None)),
+                }
+            } else {
+                None
+            };
+            let all: f64 = sizes.as_ref().map_or(0.0, |s| s.iter().sum());
+            let (mut done, mut left, mut worked, mut fatal) = (0, 0, 0.0, None);
+            let t1 = std::time::Instant::now();
+            for (i, &k) in solve_order(req.jobs.len(), sizes.as_deref())
+                .iter()
+                .enumerate()
+            {
+                let job = &req.jobs[k];
                 if app.hands.stop.load(Ordering::Relaxed) {
                     break;
                 }
                 {
                     let mut st = lock_unpoisoned(&app.hands.status);
                     st.done = i;
+                    st.left = left;
                     st.hand = job.id.clone();
-                    st.seconds = t0.elapsed().as_secs_f64();
+                    // the clock of the solving alone: the page works the pace out of it
+                    st.seconds = t1.elapsed().as_secs_f64();
+                    st.work = if all > 0.0 { worked / all } else { 0.0 };
                 }
-                let result =
-                    match run_job(&app.hands.stop, job, req.max_iterations, req.target, cap_mb) {
-                        Ok(r) => r,
-                        Err(JobErr::Stopped) => break,
-                        // one hand that cannot be solved does not end the run
-                        Err(JobErr::Failed(e)) => serde_json::json!({"ok": false, "error": e}),
-                    };
+                let result = match run_job(
+                    &app.hands.stop,
+                    job,
+                    req.max_iterations,
+                    req.target,
+                    cap_mb,
+                    req.gpu_only,
+                ) {
+                    Ok(r) => r,
+                    Err(JobErr::Stopped) => break,
+                    // one hand that cannot be solved does not end the run
+                    Err(JobErr::Failed(e)) => serde_json::json!({"ok": false, "error": e}),
+                    // kept, so the page can say why; CHECK THE REST tries it again
+                    Err(JobErr::Left(e)) => {
+                        left += 1;
+                        serde_json::json!({"ok": false, "left": "gpu", "error": e})
+                    }
+                    Err(JobErr::NoCard(e)) => {
+                        fatal = Some(e);
+                        break;
+                    }
+                };
                 results.insert(job.id.clone(), result);
                 done = i + 1;
+                worked += sizes.as_ref().map_or(0.0, |s| s[k]);
                 if done % 4 == 0 {
                     let _ = save(&results);
                 }
             }
-            save(&results).map(|_| done)
+            lock_unpoisoned(&app.hands.status).left = left;
+            save(&results).map(|_| (done, fatal))
         }));
         marking.store(false, Ordering::Relaxed);
         let _ = mark.join();
@@ -605,7 +786,14 @@ pub(crate) async fn run(
         st.running = false;
         st.seconds = t0.elapsed().as_secs_f64();
         match outcome {
-            Ok(Ok(done)) => st.done = done,
+            Ok(Ok((done, fatal))) => {
+                st.done = done;
+                if let Some(why) = fatal {
+                    st.error = format!(
+                        "{why} The check stopped there and solved nothing on the processor. Close other programs that use the card, or close GTOpen and start it again, then press CHECK THE REST."
+                    );
+                }
+            }
             Ok(Err(e)) => st.error = format!("could not save the results: {e}"),
             Err(p) => {
                 eprintln!("hands worker panicked: {}", panic_msg(p.as_ref()));
@@ -921,9 +1109,9 @@ mod tests {
         ]);
         let job = job(steps, 0, "KhKd");
         check_job(&job).unwrap();
-        let out = match run_job(&stop, &job, 300, 0.5, 4000.0) {
+        let out = match run_job(&stop, &job, 300, 0.5, 4000.0, false) {
             Ok(v) => v,
-            Err(JobErr::Failed(e)) => panic!("{e}"),
+            Err(JobErr::Failed(e) | JobErr::Left(e) | JobErr::NoCard(e)) => panic!("{e}"),
             Err(JobErr::Stopped) => panic!("stopped"),
         };
         assert_eq!(out["ok"], true);
@@ -947,6 +1135,92 @@ mod tests {
             // top set folding to a 75% bet gives up at least the pot it faced
             assert!(last["loss"].as_f64().unwrap() > 5.0, "{last}");
         }
+    }
+
+    #[test]
+    fn gpu_only_tells_a_big_flop_from_a_card_that_cannot_be_used() {
+        // no card answers: the run ends
+        assert!(matches!(
+            card_verdict(6_000.0, None, "x"),
+            JobErr::NoCard(_)
+        ));
+        // more than the card holds: this flop is left out, the run goes on
+        match card_verdict(40_000.0, Some((30_000, 32_000)), "x") {
+            JobErr::Left(why) => {
+                assert_eq!(
+                    why,
+                    "This flop needs about 40 GB on the graphics card, which has 32 GB."
+                )
+            }
+            _ => panic!("a flop bigger than the card is left out"),
+        }
+        // a flop the card could hold, on a card that is full or has stopped:
+        // the run ends, or every flop after it would be left out too
+        match card_verdict(6_000.0, Some((0, 32_000)), "out of memory") {
+            JobErr::NoCard(why) => assert_eq!(
+                why,
+                "The graphics card could not take a flop of about 6 GB (0.0 GB of its 32 GB are free; out of memory)."
+            ),
+            _ => panic!("a card that cannot be used ends the run"),
+        }
+        assert!(matches!(
+            card_verdict(18_000.0, Some((2_000, 32_000)), "x"),
+            JobErr::NoCard(_)
+        ));
+    }
+
+    #[test]
+    fn the_quickest_first_order_is_by_size_and_keeps_the_file_order_in_ties() {
+        assert_eq!(solve_order(4, None), [0, 1, 2, 3]);
+        assert_eq!(
+            solve_order(5, Some(&[9.0, 2.0, 9.0, 0.0, 2.0])),
+            [3, 1, 4, 0, 2]
+        );
+        assert!(solve_order(0, Some(&[])).is_empty());
+    }
+
+    #[test]
+    fn flops_are_sized_up_and_a_deeper_one_is_bigger() {
+        let shallow = job(serde_json::json!([]), 0, "AsKs");
+        let mut deep = job(serde_json::json!([]), 0, "AsKs");
+        deep.spot.effective_stack = 60.0;
+        let mut broken = job(serde_json::json!([]), 0, "AsKs");
+        broken.spot.board = "KsKs2c".into();
+        let seen = std::sync::atomic::AtomicUsize::new(0);
+        let stop = AtomicBool::new(false);
+        let sizes = size_up(&[deep, shallow, broken], &stop, 4_000.0, &|k| {
+            seen.fetch_max(k, Ordering::Relaxed);
+        })
+        .expect("not stopped");
+        assert_eq!(seen.load(Ordering::Relaxed), 3);
+        assert!(sizes[1] > 0.0 && sizes[0] > sizes[1], "{sizes:?}");
+        assert_eq!(sizes[2], 0.0, "a flop that cannot be built is sized 0");
+        assert_eq!(solve_order(3, Some(&sizes)), [2, 1, 0]);
+        // stopped: no sizes
+        stop.store(true, Ordering::Relaxed);
+        assert!(size_up(
+            &[job(serde_json::json!([]), 0, "AsKs")],
+            &stop,
+            4_000.0,
+            &|_| {}
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn a_run_request_takes_the_order_and_gpu_only() {
+        let plain: RunRequest =
+            serde_json::from_value(serde_json::json!({"name": "a", "jobs": []})).unwrap();
+        assert!(plain.order == Order::File && !plain.gpu_only);
+        let asked: RunRequest = serde_json::from_value(
+            serde_json::json!({"name": "a", "jobs": [], "order": "quickest", "gpu_only": true}),
+        )
+        .unwrap();
+        assert!(asked.order == Order::Quickest && asked.gpu_only);
+        assert!(serde_json::from_value::<RunRequest>(
+            serde_json::json!({"name": "a", "jobs": [], "order": "biggest"})
+        )
+        .is_err());
     }
 
     #[test]

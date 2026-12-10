@@ -600,7 +600,21 @@ two columns are the hand's number (its place among the session's hands, the
 file's order; the site's own hand id is in the tooltip) and the day it was
 played (`dayText`, the clock in the tooltip as the file has it, no time zone
 change); sorted by either, unchecked hands keep their place instead of
-going to the bottom. Not built yet:
+going to the bottom. How the flops are solved is the user's choice, kept in
+the browser (`readOpts`, shown beside CHECK only against a server of level 18,
+`OPTS_LEVEL`): `order` "quickest" (the default; the worker sizes every flop
+up first on a few threads, `size_up`, status `phase: "sizing"`, then solves
+by `vram_estimate_bytes` ascending and reports `work`, the share of the
+summed sizes done, which the page's time left uses) or "file"; and
+`gpu_only`, which solves with `gpu_solve` alone and never on the processor.
+A flop that fails on the card is judged by `card_verdict`: over 90% of the
+card's WHOLE memory by the estimate it is left out (`{ok: false, left:
+"gpu"}`, tag "too big for the GPU", counted as not solved, tried again by
+CHECK THE REST), anything smaller means the card itself cannot be used (in
+use by other programs, or a stopped driver that reports 0 GB free or no
+card) and ENDS the run with a sentence, because going on would leave out
+every flop. Pan's overnight check once crawled on the processor for hours
+after a driver crash; that is what GPU only is for. Not built yet:
 typing in a live hand, three players on the flop.
 The open hand is a REPLAY (`web/js/hand_replay.js` the pure part,
 `node tools/test_hand_replay.mjs`; the view is `replayHtml` in `my_hands.js`):
