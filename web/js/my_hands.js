@@ -265,7 +265,7 @@ export function rowsOf(doc, results, running = false) {
     if (score && job && !flop && !tag) {
       if (got?.left) {
         tag = 'too big for the GPU';
-        why = `${got.error || 'This flop is too big for the graphics card.'} It was left out because GPU only is ticked. Untick it and press CHECK THE REST to solve it on the processor, which is slow.`;
+        why = `${got.error || 'This flop is too big for the graphics card.'} It was left out because GPU only is ticked. CHECK THE REST tries it again, which helps once other programs have let go of the card. Untick GPU only to solve it on the processor, which is slow.`;
       } else {
         tag = running ? 'flop being solved' : 'flop not solved yet';
         why = running ? 'This hand’s flop is waiting for its solve.' : 'The check stopped before this hand’s flop was solved. CHECK THE REST solves it.';

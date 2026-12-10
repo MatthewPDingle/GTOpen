@@ -476,14 +476,18 @@ enum JobErr {
     NoCard(String),
 }
 
-/// A flop counts as too big for the card when its estimate is over this
-/// share of the card's whole memory.
-const CARD_SHARE: f64 = 0.9;
+/// Under this much free memory (MB) no flop runs on the card: it is full,
+/// or its driver has stopped and reports nothing free.
+const CARD_FLOOR_MB: u64 = 2_000;
+/// A flop whose estimate is under this share of the card's FREE memory has
+/// plenty of room: when it still fails, the card is at fault, not the flop.
+const ROOMY: f64 = 0.6;
 
 /// `gpu_only`, and the card did not solve a flop of about `need_mb`: is it
-/// the flop (too big for this card, leave it out) or the card (in use by
-/// other programs, or its driver has stopped: end the run and say so)?
-/// A run that went on would leave out every flop, or crawl on the processor.
+/// the flop (too big for what is free on the card now: leave it out, the run
+/// goes on) or the card (full, or its driver has stopped: end the run and
+/// say so)? A run that went on with a card that cannot be used would leave
+/// out every flop.
 fn card_verdict(need_mb: f64, card: Option<(u64, u64)>, why: &str) -> JobErr {
     let gb = |mb: f64| {
         if mb < 950.0 {
@@ -492,20 +496,25 @@ fn card_verdict(need_mb: f64, card: Option<(u64, u64)>, why: &str) -> JobErr {
             format!("{:.0} GB", mb / 1000.0)
         }
     };
-    match card {
-        None => JobErr::NoCard("No graphics card is answering.".into()),
-        Some((_, total)) if need_mb > CARD_SHARE * total as f64 => JobErr::Left(format!(
-            "This flop needs about {} on the graphics card, which has {}.",
-            gb(need_mb),
-            gb(total as f64)
-        )),
-        Some((free, total)) => JobErr::NoCard(format!(
-            "The graphics card could not take a flop of about {} ({} of its {} are free; {why}).",
-            gb(need_mb),
-            gb(free as f64),
-            gb(total as f64)
-        )),
+    let Some((free, total)) = card else {
+        return JobErr::NoCard("No graphics card is answering.".into());
+    };
+    let room = format!("{} of its {} are free", gb(free as f64), gb(total as f64));
+    if free < CARD_FLOOR_MB {
+        return JobErr::NoCard(format!(
+            "The graphics card has no room for a flop ({room})."
+        ));
     }
+    if need_mb < ROOMY * free as f64 {
+        return JobErr::NoCard(format!(
+            "The graphics card could not take a flop of about {} ({room}; {why}).",
+            gb(need_mb)
+        ));
+    }
+    JobErr::Left(format!(
+        "This flop needs about {} on the graphics card, and {room}.",
+        gb(need_mb)
+    ))
 }
 
 /// How much each flop's solve needs (the graphics card estimate, MB), on a
@@ -1146,27 +1155,38 @@ mod tests {
         ));
         // more than the card holds: this flop is left out, the run goes on
         match card_verdict(40_000.0, Some((30_000, 32_000)), "x") {
-            JobErr::Left(why) => {
-                assert_eq!(
-                    why,
-                    "This flop needs about 40 GB on the graphics card, which has 32 GB."
-                )
-            }
+            JobErr::Left(why) => assert_eq!(
+                why,
+                "This flop needs about 40 GB on the graphics card, and 30 GB of its 32 GB are free."
+            ),
             _ => panic!("a flop bigger than the card is left out"),
         }
-        // a flop the card could hold, on a card that is full or has stopped:
+        // it would fit the card, but not what other programs leave free now
+        assert!(matches!(
+            card_verdict(25_000.0, Some((22_000, 32_000)), "x"),
+            JobErr::Left(_)
+        ));
+        assert!(matches!(
+            card_verdict(15_000.0, Some((22_000, 32_000)), "x"),
+            JobErr::Left(_)
+        ));
+        // a card with nothing free (full, or a stopped driver that says 0):
         // the run ends, or every flop after it would be left out too
         match card_verdict(6_000.0, Some((0, 32_000)), "out of memory") {
             JobErr::NoCard(why) => assert_eq!(
                 why,
-                "The graphics card could not take a flop of about 6 GB (0.0 GB of its 32 GB are free; out of memory)."
+                "The graphics card has no room for a flop (0.0 GB of its 32 GB are free)."
             ),
             _ => panic!("a card that cannot be used ends the run"),
         }
-        assert!(matches!(
-            card_verdict(18_000.0, Some((2_000, 32_000)), "x"),
-            JobErr::NoCard(_)
-        ));
+        // plenty of room and it still failed: the card, not the flop
+        match card_verdict(6_000.0, Some((22_000, 32_000)), "driver error") {
+            JobErr::NoCard(why) => assert_eq!(
+                why,
+                "The graphics card could not take a flop of about 6 GB (22 GB of its 32 GB are free; driver error)."
+            ),
+            _ => panic!("a small flop that fails on a roomy card ends the run"),
+        }
     }
 
     #[test]

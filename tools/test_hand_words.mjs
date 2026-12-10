@@ -82,7 +82,7 @@ assert.equal(timeline(byId('9003')).length, 1);
   // a flop left out as too big for the card is still to be solved, and says why
   const leftOut = rowsOf(doc, { 9001: { ok: false, left: 'gpu', error: 'This flop needs about 40 GB on the graphics card, which has 32 GB.' } }, false)[0];
   assert.equal(leftOut.tag, 'too big for the GPU');
-  assert.match(leftOut.why, /^This flop needs about 40 GB .* Untick it and press CHECK THE REST/);
+  assert.match(leftOut.why, /^This flop needs about 40 GB .* CHECK THE REST tries it again.* Untick GPU only/);
   assert.equal(leftOut.flop, null);
   assert.equal(summaryOf(doc, rows).waiting, 1);
   // the worker priced the user's first four decisions after the flop and stopped
