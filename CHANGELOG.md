@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.32.2 - 2026-12-10
+
+- **My Hands: a running check shows in every GTOpen on the PC.** With two GTOpen programs open at once (say one for the desk and one for the phone), a check started in one now shows in the other too, with its progress and a working STOP, and the other can no longer start a second check on top of it. GTOpen has to be closed and started again for this one.
+
 ## 1.32.1 - 2026-12-10
 
 - **My Hands says clearly when a check is running.** The top bar shows "checking hands · flop 13 of 2,104" on every tab, also after a refresh, and a click on it opens My Hands. Solving the flops is what keeps the GPU busy.

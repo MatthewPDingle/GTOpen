@@ -25,6 +25,14 @@
 //! page owns (the hands, the check before the flop, a `summary` for the
 //! list), and `<name>.flops.json`, this worker's result per hand id. One run
 //! at a time, and never beside a report: both want the graphics card.
+//!
+//! Two GTOpen programs can run from one folder (one for the desk, one behind
+//! a tunnel for the phone). They share `saves/hands/` but each has its own
+//! `HandsState`, so a running check says so in a small file beside the
+//! sessions (`MARK_FILE`, rewritten every `MARK_EVERY`). The other program
+//! answers `status` from it, refuses a second check on the same card and
+//! passes STOP on through `STOP_FILE`: a page shows the check, its progress
+//! and a working STOP whichever program it was opened from.
 
 use std::collections::BTreeMap;
 
@@ -32,7 +40,7 @@ use solver::reasons::PLAYED;
 
 use super::*;
 
-#[derive(Clone, Serialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub(crate) struct HandsStatus {
     running: bool,
     name: String,
@@ -149,6 +157,89 @@ fn read_results(doc: &std::path::Path) -> BTreeMap<String, serde_json::Value> {
     read_json(&flops_path(doc))
         .and_then(|v| serde_json::from_value(v["results"].clone()).ok())
         .unwrap_or_default()
+}
+
+// ------------------------------------------------- two programs, one folder --
+
+/// What a running check writes about itself, for another GTOpen program on
+/// the same folder. Not `*.json`: the session list passes over it.
+const MARK_FILE: &str = "checking.now";
+/// STOP pressed in the program that is not running the check.
+const STOP_FILE: &str = "checking.stop";
+const MARK_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+/// A mark this old is a program that ended without taking it away.
+const MARK_STALE_MS: u64 = 10_000;
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn mark_of(pid: u32, at_ms: u64, status: &HandsStatus) -> serde_json::Value {
+    serde_json::json!({ "pid": pid, "at": at_ms, "status": status })
+}
+
+/// The check a mark tells of, unless it is this program's own, too old, or
+/// of a check that has ended.
+fn read_mark(mark: &serde_json::Value, own_pid: u32, now_ms: u64) -> Option<HandsStatus> {
+    if mark["pid"].as_u64()? == u64::from(own_pid) {
+        return None;
+    }
+    if now_ms.saturating_sub(mark["at"].as_u64()?) > MARK_STALE_MS {
+        return None;
+    }
+    let status: HandsStatus = serde_json::from_value(mark["status"].clone()).ok()?;
+    status.running.then_some(status)
+}
+
+/// The check another GTOpen program is running on the sessions in `dir`.
+fn elsewhere_in(dir: &std::path::Path) -> Option<HandsStatus> {
+    let path = dir.join(MARK_FILE);
+    if !path.exists() {
+        return None;
+    }
+    // the file is replaced every two seconds: a read that lands on that
+    // moment is tried once more
+    let mark = read_json(&path).or_else(|| {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        read_json(&path)
+    })?;
+    read_mark(&mark, std::process::id(), now_ms())
+}
+
+/// The check that is running, here or in another program on this folder.
+fn busy(state: &AppState) -> Option<HandsStatus> {
+    let own = lock_unpoisoned(&state.hands.status).clone();
+    if own.running {
+        return Some(own);
+    }
+    elsewhere_in(&hands_dir())
+}
+
+/// While this program's check runs: keep the mark fresh and hear a STOP
+/// pressed in the other program. Takes the mark away when `on` goes false.
+fn keep_mark(app: Arc<AppState>, on: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let dir = hands_dir();
+        while on.load(Ordering::Relaxed) {
+            let status = lock_unpoisoned(&app.hands.status).clone();
+            let _ = write_atomic(
+                &dir.join(MARK_FILE),
+                &mark_of(std::process::id(), now_ms(), &status),
+            );
+            if std::fs::remove_file(dir.join(STOP_FILE)).is_ok() {
+                app.hands.stop.store(true, Ordering::Relaxed);
+            }
+            // in short steps, so the end of a run does not wait for the mark
+            let until = std::time::Instant::now() + MARK_EVERY;
+            while on.load(Ordering::Relaxed) && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+        let _ = std::fs::remove_file(dir.join(MARK_FILE));
+    })
 }
 
 // ------------------------------------------------------------- the walk --
@@ -449,7 +540,8 @@ pub(crate) async fn run(
             ));
         }
         let mut st = lock_unpoisoned(&state.hands.status);
-        if st.running {
+        // in this program, or in another one on the same folder and card
+        if st.running || elsewhere_in(&hands_dir()).is_some() {
             return Err((
                 StatusCode::CONFLICT,
                 "Hands are being checked already.".into(),
@@ -462,10 +554,18 @@ pub(crate) async fn run(
             total: req.jobs.len(),
             ..Default::default()
         };
+        // a STOP left over from an earlier check is not for this one
+        let _ = std::fs::remove_file(hands_dir().join(STOP_FILE));
+        let _ = write_atomic(
+            &hands_dir().join(MARK_FILE),
+            &mark_of(std::process::id(), now_ms(), &st),
+        );
     }
     let app = state.clone();
     std::thread::spawn(move || {
         let t0 = std::time::Instant::now();
+        let marking = Arc::new(AtomicBool::new(true));
+        let mark = keep_mark(app.clone(), marking.clone());
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let out = flops_path(&doc);
             let mut results = read_results(&doc);
@@ -499,6 +599,8 @@ pub(crate) async fn run(
             }
             save(&results).map(|_| done)
         }));
+        marking.store(false, Ordering::Relaxed);
+        let _ = mark.join();
         let mut st = lock_unpoisoned(&app.hands.status);
         st.running = false;
         st.seconds = t0.elapsed().as_secs_f64();
@@ -517,12 +619,22 @@ pub(crate) async fn run(
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
+/// This program's check, running or the last one; while none runs here, the
+/// check another program on this folder is running.
 pub(crate) async fn status(State(state): State<Arc<AppState>>) -> Json<HandsStatus> {
-    Json(lock_unpoisoned(&state.hands.status).clone())
+    let own = lock_unpoisoned(&state.hands.status).clone();
+    if own.running {
+        return Json(own);
+    }
+    Json(elsewhere_in(&hands_dir()).unwrap_or(own))
 }
 
 pub(crate) async fn stop(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     state.hands.stop.store(true, Ordering::Relaxed);
+    // the check runs in another program: it reads this file within seconds
+    if !state.hands.running() && elsewhere_in(&hands_dir()).is_some() {
+        let _ = std::fs::write(hands_dir().join(STOP_FILE), "stop");
+    }
     Json(serde_json::json!({"ok": true}))
 }
 
@@ -615,8 +727,7 @@ pub(crate) async fn save(
     }
     std::fs::create_dir_all(hands_dir()).map_err(|e| bad_request(e.to_string()))?;
     if req.fresh {
-        let st = lock_unpoisoned(&state.hands.status);
-        if st.running && doc_path(&st.name).ok().as_ref() == Some(&path) {
+        if busy(&state).is_some_and(|st| doc_path(&st.name).ok().as_ref() == Some(&path)) {
             return Err((
                 StatusCode::CONFLICT,
                 "These hands are being checked. Stop the check first.".into(),
@@ -634,8 +745,7 @@ pub(crate) async fn delete(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let path = doc_path(&req.name).map_err(bad_request)?;
     {
-        let st = lock_unpoisoned(&state.hands.status);
-        if st.running && doc_path(&st.name).ok().as_ref() == Some(&path) {
+        if busy(&state).is_some_and(|st| doc_path(&st.name).ok().as_ref() == Some(&path)) {
             return Err((
                 StatusCode::CONFLICT,
                 "These hands are being checked. Stop the check first.".into(),
@@ -689,6 +799,64 @@ mod tests {
         // played, it counts for itself and gave nothing up
         assert_eq!(loss_of(&evs, &freqs, 2), Some(0.0));
         assert_eq!(loss_of(&[None, Some(1.0)], &[0.5, 0.5], 0), None);
+    }
+
+    #[test]
+    fn a_check_in_another_program_is_read_from_its_mark() {
+        let running = HandsStatus {
+            running: true,
+            name: "NL10 May".into(),
+            done: 12,
+            total: 40,
+            hand: "77".into(),
+            seconds: 150.0,
+            ..Default::default()
+        };
+        let mark = mark_of(100, 50_000, &running);
+        let seen = read_mark(&mark, 200, 51_000).expect("another program's fresh mark");
+        assert!(seen.running);
+        assert_eq!(
+            (seen.name.as_str(), seen.done, seen.total),
+            ("NL10 May", 12, 40)
+        );
+        assert_eq!(seen.hand, "77");
+        // this program's own mark, a mark nobody keeps fresh, an ended check
+        assert!(read_mark(&mark, 100, 51_000).is_none());
+        assert!(read_mark(&mark, 200, 50_000 + MARK_STALE_MS + 1).is_none());
+        let ended = HandsStatus {
+            running: false,
+            ..running.clone()
+        };
+        assert!(read_mark(&mark_of(100, 50_000, &ended), 200, 51_000).is_none());
+        assert!(read_mark(&serde_json::json!({"pid": 100}), 200, 51_000).is_none());
+        // a clock set back does not hide a check
+        assert!(read_mark(&mark, 200, 40_000).is_some());
+    }
+
+    #[test]
+    fn a_mark_file_is_found_in_the_sessions_folder() {
+        let dir = std::env::temp_dir().join(format!("gtopen-hands-mark-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(elsewhere_in(&dir).is_none());
+        let running = HandsStatus {
+            running: true,
+            name: "a".into(),
+            total: 3,
+            ..Default::default()
+        };
+        // another program's process id: never this test's own
+        let other = std::process::id().wrapping_add(1);
+        write_atomic(&dir.join(MARK_FILE), &mark_of(other, now_ms(), &running)).unwrap();
+        assert_eq!(elsewhere_in(&dir).map(|s| s.total), Some(3));
+        write_atomic(
+            &dir.join(MARK_FILE),
+            &mark_of(std::process::id(), now_ms(), &running),
+        )
+        .unwrap();
+        assert!(elsewhere_in(&dir).is_none());
+        std::fs::write(dir.join(MARK_FILE), "{ half a fi").unwrap();
+        assert!(elsewhere_in(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
