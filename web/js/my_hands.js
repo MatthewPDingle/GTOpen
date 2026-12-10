@@ -71,6 +71,33 @@ export function cleanName(text) {
   return String(text || '').replace(/[^\p{L}\p{N} _-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 70);
 }
 
+/** A count as it is read: 2,104. */
+const many = n => Math.round(n || 0).toLocaleString('en-US');
+
+/** How long one flop takes, in words: "38 s a flop", "2.4 min a flop". */
+export function paceText(seconds) {
+  if (!(seconds > 0)) return '';
+  return seconds < 90 ? `${Math.max(1, Math.round(seconds))} s a flop` : `${(seconds / 60).toFixed(1)} min a flop`;
+}
+
+/** How long something has run, in words: "40 s", "12 min", "3.2 hours". */
+export function ranText(seconds) {
+  if (!(seconds > 0)) return '';
+  if (seconds < 90) return `${Math.max(1, Math.round(seconds))} s`;
+  if (seconds < 3600 * 1.5) return `${Math.round(seconds / 60)} min`;
+  return `${(seconds / 3600).toFixed(1)} hours`;
+}
+
+/**
+ * A running check in a few words, for the top bar and the session list:
+ * "checking hands · flop 13 of 2,104". `run` is the page's own record of it.
+ */
+export function busyText(run) {
+  if (!run) return '';
+  if (run.phase === 'pre') return 'checking hands · before the flop';
+  return `checking hands · flop ${many(Math.min(run.done + 1, run.total))} of ${many(run.total)}`;
+}
+
 /** About how long is left, in words. */
 export function timeLeft(seconds) {
   if (!(seconds > 0)) return '';
@@ -406,7 +433,7 @@ export function initMyHands({ els, toast, openHand }) {
       // the server takes 5,000 flops a run; CHECK THE REST goes on with the others
       const now = todo.slice(0, 5000);
       await api.handsRun(name, now.map(j => unpackJob(j, doc.ranges || [])));
-      S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0 };
+      S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now() };
       rebuild(); render(); renderSide();
       poll();
     } catch (e) {
@@ -425,7 +452,7 @@ export function initMyHands({ els, toast, openHand }) {
       let st;
       try { st = await api.handsStatus(); } catch { poll(); return; }
       if (st.running && st.name === run.name) {
-        Object.assign(run, { done: st.done, total: st.total, seconds: st.seconds });
+        Object.assign(run, { done: st.done, total: st.total, seconds: st.seconds, hand: st.hand });
         // the list fills in while the flops are solved (the worker saves every few hands)
         if (S.name === run.name && st.done >= run.seen + 4) {
           run.seen = st.done;
@@ -439,6 +466,28 @@ export function initMyHands({ els, toast, openHand }) {
       if (st.error && st.name === run.name) S.note = st.error;
       await finish(run.name);
     }, 1500);
+  }
+
+  // A check the server is running that this page did not start (the page was
+  // refreshed, or another window started it): follow it.
+  function attach(st) {
+    S.run = { name: st.name, phase: 'flop', done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, seen: st.done, since: Date.now() };
+    poll();
+  }
+  // Every few seconds, on any tab: is a check running that the page does not
+  // know of? The top bar says so wherever the user is.
+  let watching = null;
+  function watch(soon = false) {
+    clearTimeout(watching);
+    watching = setTimeout(async () => {
+      if (!S.run && !S.old) {
+        try {
+          const st = await api.handsStatus();
+          if (st.running && !S.run) { attach(st); if (started) { rebuild(); render(); renderSide(); } }
+        } catch (e) { if (e?.status === 404 || e?.status === 405) return; }
+      }
+      watch();
+    }, soon ? 300 : 5000);
   }
 
   // A check ended (or was stopped): read what it left and keep the summary.
@@ -471,11 +520,11 @@ export function initMyHands({ els, toast, openHand }) {
     els.sessions.innerHTML = S.sessions.map(s => {
       const m = s.summary || {};
       const busy = S.run?.name === s.name;
-      const line = busy ? 'being checked…'
-        : !m.checked ? 'not checked yet'
-          : `${num(m.per100)} bb per 100 lost${m.waiting ? ` · ${m.waiting} flop${m.waiting === 1 ? '' : 's'} to solve` : ''}`;
+      const line = busy ? `<span class="mh-live"></span>${esc(busyText(S.run).replace('checking hands · ', 'checking · '))}`
+        : esc(!m.checked ? 'not checked yet'
+          : `${num(m.per100)} bb per 100 lost${m.waiting ? ` · ${m.waiting} flop${m.waiting === 1 ? '' : 's'} to solve` : ''}`);
       return `<div class="mh-lib${s.name === S.name ? ' on' : ''}" data-name="${esc(s.name)}" role="button" tabindex="0">` +
-        `<b>${esc(s.name)}</b>${m.hands ?? 0} hands<br>${esc(line)}` +
+        `<b>${esc(s.name)}</b>${many(m.hands ?? 0)} hands<br>${line}` +
         `<button type="button" class="mh-del" data-del="${esc(s.name)}" aria-label="Delete ${esc(s.name)}" data-tip="Delete this session.">✕</button></div>`;
     }).join('') || `<div class="mh-none">No hands yet.</div>`;
   }
@@ -657,12 +706,23 @@ export function initMyHands({ els, toast, openHand }) {
     const waiting = S.rows.filter(r => r.job && !r.flop).length;
     let left = '';
     if (run) {
-      const what = run.phase === 'pre'
-        ? `Before the flop: hand ${Math.min(run.done + 1, run.total)} of ${run.total}`
-        : `Solving the flops: ${Math.min(run.done + 1, run.total)} of ${run.total}${run.done > 0 ? ` · ${timeLeft((run.total - run.done) * run.seconds / run.done)}` : ''}`;
+      let what;
+      if (run.phase === 'pre') what = `<b>Checking before the flop:</b> hand ${many(Math.min(run.done + 1, run.total))} of ${many(run.total)}`;
+      else {
+        // the hand whose flop is on the solver now, then the pace and what is left
+        const now = run.hand ? doc.hands.find(h => h.id === run.hand) : null;
+        const bits = [
+          `<b>Solving flop ${many(Math.min(run.done + 1, run.total))} of ${many(run.total)}</b>`,
+          now && now.board.length >= 3 ? `<span class="nw">${cards(now.cards)} on ${cards(now.board.slice(0, 3))}</span>` : '',
+          // the server's clock moves when a flop ends: until the first one has, the page counts
+          run.done > 0 ? esc(paceText(run.seconds / run.done)) : `running ${esc(ranText((Date.now() - run.since) / 1000))}`,
+          run.done > 0 ? esc(timeLeft((run.total - run.done) * run.seconds / run.done)) : '',
+        ];
+        what = bits.filter(Boolean).join(' · ');
+      }
       const share = run.total ? run.done / run.total : 0;
-      left = `<button type="button" class="btn danger sm" data-act="stop" ${run.stopping ? 'disabled' : ''} data-tip="Stops the check. Flops already solved are kept.">${run.stopping ? 'STOPPING…' : 'STOP'}</button>` +
-        `<span class="mh-prog"><span class="mh-progbar"><i style="width:${(share * 100).toFixed(1)}%"></i></span>${esc(what)}</span>`;
+      left = `<span class="mh-prog on" role="status"><button type="button" class="btn danger sm" data-act="stop" ${run.stopping ? 'disabled' : ''} data-tip="Stops the check. Flops already solved are kept, and CHECK THE REST goes on from there.">${run.stopping ? 'STOPPING…' : 'STOP'}</button>` +
+        `<span class="mh-live"></span><span class="mh-progbar" data-tip="${many(run.done)} of ${many(run.total)} done"><i style="width:${Math.max(share * 100, run.done ? 1 : 0).toFixed(1)}%"></i></span><span>${what}</span></span>`;
     } else {
       const can = !!S.game && !other;
       const why = other ? 'Another session is being checked. This one can be checked when it ends.' : S.gameWhy;
@@ -679,7 +739,12 @@ export function initMyHands({ els, toast, openHand }) {
     const gameLine = g
       ? `${doc.pre && !run ? 'Checked against' : 'Checks against'} the Preflop Lab game: <b>${esc(g.text)}</b>${g.models ? ' <span class="mh-tag" data-tip="A seat of this game plays a player model, so the check is against that table, not against GTO.">player model</span>' : ''}`
       : S.game === undefined ? 'Looking at the game in the Preflop Lab…' : `<span class="warn">${esc(S.gameWhy || '')}</span>`;
-    return `${left}<span class="mh-game">${gameLine} <button type="button" class="info-dot" aria-label="How the check works" data-tip="${esc(how)}">?</button></span>` +
+    // another session's check is running: say so here too, with the way to it
+    const elsewhere = other
+      ? `<span class="mh-prog" role="status"><span class="mh-live"></span><span>“${esc(S.run.name)}” is being checked: ${esc(busyText(S.run).replace('checking hands · ', ''))}</span>` +
+        `<button type="button" class="btn sm" data-act="goto" data-tip="Opens the session that is being checked, where STOP is.">SHOW IT</button></span>`
+      : '';
+    return `${left}${elsewhere}<span class="mh-game">${gameLine} <button type="button" class="info-dot" aria-label="How the check works" data-tip="${esc(how)}">?</button></span>` +
       (S.note ? `<span class="mh-note" role="alert">${esc(S.note)}</span>` : '');
   }
   function renderRun() {
@@ -761,6 +826,7 @@ export function initMyHands({ els, toast, openHand }) {
     if (act === 'stop') return void stop();
     if (act === 'all') { S.all = true; renderList(); return; }
     if (act === 'browse') return void browse(t.closest('[data-act]').dataset.id);
+    if (act === 'goto') return void (S.run && select(S.run.name));
     if (act === 'step') return void stepTo(+t.closest('[data-act]').dataset.to);
     const row = t.closest('.mh-row');
     if (row) { S.open = S.open === row.dataset.id ? null : row.dataset.id; S.step = null; renderList(); }
@@ -818,7 +884,7 @@ export function initMyHands({ els, toast, openHand }) {
       await loadSessions();
       try {
         const st = await api.handsStatus();
-        if (st.running) { S.run = { name: st.name, phase: 'flop', done: st.done, total: st.total, seconds: st.seconds, seen: st.done }; poll(); }
+        if (st.running && !S.run) attach(st);
       } catch { /* an older server: the side panel says so */ }
       if (!S.name && S.sessions.length) await select(S.run?.name || S.sessions[0].name);
       else { renderSide(); render(); }
@@ -826,5 +892,10 @@ export function initMyHands({ els, toast, openHand }) {
     refreshGame();
   }
 
-  return { show };
+  watch(true);
+  return {
+    show,
+    /** A running check in a few words for the top bar ('' when none runs). */
+    busy: () => busyText(S.run),
+  };
 }

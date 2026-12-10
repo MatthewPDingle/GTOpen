@@ -607,7 +607,15 @@ preflop order, which is clockwise, and `seatSpots` puts the user at the
 bottom. It opens at the costliest decision (`S.step` null), steps without
 drawing the list again (`stepTo`), and the arrow keys work while it is on
 screen. Green / yellow / red are `lossClass` of `counted(d)`, the same as the
-list's numbers. The reader keeps no shown cards and no winner, so the replay
+list's numbers. A RUNNING CHECK must be plain to see wherever the user is
+(Pan, 2026-12-10: "my gpu is pegged", "i can't tell what's happening from the
+UI"): the module asks `/api/hands/status` every 5 s on any tab (`watch`) and
+follows a check it did not start (`attach`), the top bar's status pill shows
+`busyText` ("checking hands · flop 13 of 2,104"; `handsBusy` in app.js, a
+click opens the tab), the run line has STOP, the hand on the solver, the pace
+and the time left, and the session list marks the busy session. The server's
+`seconds` only moves when a flop ends, so until the first one has the page
+counts the time itself. The reader keeps no shown cards and no winner, so the replay
 ends at the last action; a showdown needs the reader to keep them.
 CoinPoker's own export is NOT the PokerStars text (1.30.0 read every hand of
 it as "not no-limit hold'em"; made-up hands in every shape are in

@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.32.1 - 2026-12-10
+
+- **My Hands says clearly when a check is running.** The top bar shows "checking hands · flop 13 of 2,104" on every tab, also after a refresh, and a click on it opens My Hands. Solving the flops is what keeps the GPU busy.
+- The progress line beside STOP now shows the hand whose flop is being solved, how long a flop takes and about how long is left. The session list marks the session being checked, and another session's page says which one is running, with a button to go there.
+
 ## 1.32.0 - 2026-12-10
 
 - **My Hands: a hand replayer.** Click a hand and a table plays it back, starting at your costliest decision. Step back and on with the two arrow buttons or the arrow keys, or jump with NEXT MISTAKE. Your seat and your action are marked green where you played as the solve, yellow for a small loss and red for a mistake.

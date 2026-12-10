@@ -67,7 +67,7 @@ assert.equal(timeline(byId('9003')).length, 1);
 
 // ----- the page's rows: each decision the check priced sits on the user's action it is about -----
 {
-  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, leftOutText } = await import('../web/js/my_hands.js');
+  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, leftOutText, paceText, ranText, busyText } = await import('../web/js/my_hands.js');
   const dec = (street, loss) => ({ street, loss, chosen: 0, actions: [{ kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call' }], freqs: [0.5, 0.5], evs: [0, loss], mine: [0, 1], held: 1 });
   const h = byId('9001');
   const doc = {
@@ -101,6 +101,19 @@ assert.equal(timeline(byId('9003')).length, 1);
   assert.equal(timeLeft(50), 'about a minute left');
   assert.equal(timeLeft(1000), 'about 17 min left');
   assert.equal(timeLeft(3 * 3600), 'about 3.0 hours left');
+  // a running check in words: the pace, how long it has run, and the top bar's line
+  assert.equal(paceText(0), '');
+  assert.equal(paceText(0.2), '1 s a flop');
+  assert.equal(paceText(38.4), '38 s a flop');
+  assert.equal(paceText(144), '2.4 min a flop');
+  assert.equal(ranText(0), '');
+  assert.equal(ranText(40), '40 s');
+  assert.equal(ranText(720), '12 min');
+  assert.equal(ranText(3.2 * 3600), '3.2 hours');
+  assert.equal(busyText(null), '');
+  assert.equal(busyText({ phase: 'pre', done: 10, total: 16415 }), 'checking hands · before the flop');
+  assert.equal(busyText({ phase: 'flop', done: 12, total: 2104 }), 'checking hands · flop 13 of 2,104');
+  assert.equal(busyText({ phase: 'flop', done: 2104, total: 2104 }), 'checking hands · flop 2,104 of 2,104');
   // a session is named by its days, the year once when it is the same
   assert.equal(daysText(['2026-12-06 20:15:01']), '6 Dec 2026');
   assert.equal(daysText(['2026-12-10 09:00', '2026-03-03 10:00', '']), '3 Mar to 10 Dec 2026');

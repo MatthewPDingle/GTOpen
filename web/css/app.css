@@ -2184,8 +2184,13 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-run .mh-game b { color: var(--ink); font-weight: 600; }
 .mh-run .warn { color: #e0b84a; }
 .mh-run .mh-note { flex-basis: 100%; }
-.mh-prog { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font-family: var(--font-data); font-size: 11px; }
-.mh-progbar { display: inline-block; width: 150px; height: 5px; border-radius: 3px; background: #151515; overflow: hidden; }
+.mh-prog { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); font-size: 12.5px; }
+.mh-prog b { font-weight: 600; }
+.mh-prog.on { flex-basis: 100%; padding: 6px 10px 6px 6px; border: 1px solid var(--accent); border-radius: 5px; background: var(--accent-soft); }
+.mh-progbar { display: inline-block; flex: none; width: 220px; height: 7px; border-radius: 4px; background: #151515; overflow: hidden; }
+.mh-live { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s infinite; }
+.mh-lib .mh-live { margin-right: 6px; }
+#status-pill.hands { cursor: pointer; color: var(--ink); border-color: var(--accent); }
 .mh-progbar i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
 .mh-short { border: 1px solid var(--line); border-radius: 5px; padding: 8px 11px; margin-bottom: 8px; background: var(--bg2); }
 .mh-short .k { font: 700 10px var(--font-disp); letter-spacing: .2em; color: var(--ink-dim); margin-bottom: 5px; }
