@@ -101,9 +101,30 @@ export function ranText(seconds) {
  * A running check in a few words, for the top bar and the session list:
  * "checking hands · flop 13 of 2,104". `run` is the page's own record of it.
  */
+/** How the flops of a check are solved, as kept between visits: the order
+ *  ('quickest' first, or the 'file' order) and whether a flop may be solved
+ *  on the processor (`gpuOnly` says no). */
+export function readOpts(text) {
+  let o = {};
+  try { o = JSON.parse(text || '{}') || {}; } catch { /* the defaults */ }
+  return { order: o.order === 'file' ? 'file' : 'quickest', gpuOnly: o.gpuOnly === true };
+}
+/** The server level that takes the order and GPU only with a run. */
+export const OPTS_LEVEL = 18;
+
+/** Seconds a running check still needs, or null while nothing says. With
+ *  the flops sized up (`work`, the share of the work done) the clock goes by
+ *  size, because the quickest-first order keeps the long solves for the end. */
+export function secondsLeft(run) {
+  if (!run || !(run.done > 0) || !(run.seconds > 0)) return null;
+  if (run.work > 0) return run.seconds * (1 - Math.min(run.work, 1)) / run.work;
+  return (run.total - run.done) * run.seconds / run.done;
+}
+
 export function busyText(run) {
   if (!run) return '';
   if (run.phase === 'pre') return 'checking hands · before the flop';
+  if (run.sizing) return 'checking hands · sizing up the flops';
   return `checking hands · flop ${many(Math.min(run.done + 1, run.total))} of ${many(run.total)}`;
 }
 
@@ -229,7 +250,10 @@ export function rowsOf(doc, results, running = false) {
   return (doc.hands || []).map((hand, n) => {
     const pre = doc.pre?.[hand.id] || null;
     const job = doc.jobs?.[hand.id] || null;
-    const flop = job ? results?.[hand.id] || null : null;
+    // a flop left out as too big for the graphics card is not solved yet:
+    // the row says why, and CHECK THE REST tries it again
+    const got = job ? results?.[hand.id] || null : null;
+    const flop = got?.left ? null : got;
     const score = pre ? handScore(hand, pre, flop, doc.skips?.[hand.id]) : null;
     const entries = timeline(hand);
     const before = pre?.decisions || [], after = (flop?.ok && flop.decisions) || [];
@@ -239,8 +263,13 @@ export function rowsOf(doc, results, running = false) {
     for (const e of entries) if (e.d && counted(e.d) > 0 && (!worst || counted(e.d) > counted(worst.d))) worst = e;
     let tag = score?.tag || null, why = score?.why || null;
     if (score && job && !flop && !tag) {
-      tag = running ? 'flop being solved' : 'flop not solved yet';
-      why = running ? 'This hand’s flop is waiting for its solve.' : 'The check stopped before this hand’s flop was solved. CHECK THE REST solves it.';
+      if (got?.left) {
+        tag = 'too big for the GPU';
+        why = `${got.error || 'This flop is too big for the graphics card.'} It was left out because GPU only is ticked. Untick it and press CHECK THE REST to solve it on the processor, which is slow.`;
+      } else {
+        tag = running ? 'flop being solved' : 'flop not solved yet';
+        why = running ? 'This hand’s flop is waiting for its solve.' : 'The check stopped before this hand’s flop was solved. CHECK THE REST solves it.';
+      }
     }
     const any = entries.some(e => e.d);
     return { n, hand, score, entries, worst, lost: score?.lost || 0, tag, why, job, flop, any };
@@ -279,12 +308,19 @@ function plain(e) {
 }
 const say = text => Object.assign(new Error(text), { plain: true });
 
+const OPTS_KEY = 'gtopen-hands-opts';
+
 export function initMyHands({ els, toast, openHand }) {
+  const store = typeof localStorage === 'undefined' ? null : localStorage;
   const S = {
     sessions: [], name: null, doc: null, results: {}, rows: [],
     sort: { key: 'lost', dir: -1 }, open: null, all: false,
     game: undefined, gameWhy: '', run: null, note: '', old: false, addNote: '',
+    opts: readOpts(store?.getItem(OPTS_KEY)), level: 0,
   };
+  const keepOpts = () => { try { store?.setItem(OPTS_KEY, JSON.stringify(S.opts)); } catch { /* kept for this visit only */ } };
+  // an older GTOpen program takes no order and no GPU only: the choice is not shown
+  const canChoose = () => S.level >= OPTS_LEVEL;
   let stopAsked = false;
 
   // ---------------------------------------------------------- sessions --
@@ -437,11 +473,13 @@ export function initMyHands({ els, toast, openHand }) {
         doc.summary = summaryOf(doc, S.rows);
         await api.handsSave(name, doc, true);
       }
-      const todo = Object.values(doc.jobs || {}).filter(j => !S.results[j.id]);
+      // not solved yet, or left out as too big for the card the last time
+      const todo = Object.values(doc.jobs || {}).filter(j => !S.results[j.id] || S.results[j.id].left);
       if (!todo.length) { S.run = null; await finish(name); return; }
       // the server takes 5,000 flops a run; CHECK THE REST goes on with the others
       const now = todo.slice(0, 5000);
-      await api.handsRun(name, now.map(j => unpackJob(j, doc.ranges || [])));
+      await api.handsRun(name, now.map(j => unpackJob(j, doc.ranges || [])),
+        canChoose() ? { order: S.opts.order, gpu_only: S.opts.gpuOnly } : {});
       S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now(), own: true };
       rebuild(); render(); renderSide();
       poll();
@@ -461,9 +499,10 @@ export function initMyHands({ els, toast, openHand }) {
       let st;
       try { st = await api.handsStatus(); } catch { poll(); return; }
       if (st.running && st.name === run.name) {
-        Object.assign(run, { done: st.done, total: st.total, seconds: st.seconds, hand: st.hand });
+        Object.assign(run, { done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, ...runBits(st) });
+        if (run.sizing) run.seen = 0;
         // the list fills in while the flops are solved (the worker saves every few hands)
-        if (S.name === run.name && st.done >= run.seen + 4) {
+        if (S.name === run.name && !run.sizing && st.done >= run.seen + 4) {
           run.seen = st.done;
           try { S.results = (await api.handsGet(run.name, true)).results || {}; rebuild(); renderList(); } catch { /* next round */ }
         }
@@ -480,8 +519,12 @@ export function initMyHands({ els, toast, openHand }) {
   // A check that is running and that this page did not start (the page was
   // refreshed, another window started it, or a second GTOpen program on this
   // PC did: the server tells of that one too): follow it.
+  // what the server says beyond the count: sizing the flops up first, flops
+  // left out so far, the share of the work done
+  const runBits = st => ({ sizing: st.phase === 'sizing', left: st.left || 0, work: st.work || 0 });
   function attach(st) {
-    S.run = { name: st.name, phase: 'flop', done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, seen: st.done, since: Date.now() };
+    S.run = { name: st.name, phase: 'flop', done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, seen: st.done, since: Date.now(), ...runBits(st) };
+    if (S.run.sizing) S.run.seen = 0;
     poll();
   }
   // Every few seconds, on any tab: is a check running that the page does not
@@ -729,6 +772,7 @@ export function initMyHands({ els, toast, openHand }) {
     if (run) {
       let what;
       if (run.phase === 'pre') what = `<b>Checking before the flop:</b> hand ${many(Math.min(run.done + 1, run.total))} of ${many(run.total)}`;
+      else if (run.sizing) what = `<b>Sizing up the flops:</b> ${many(run.done)} of ${many(run.total)} · the quickest are solved first`;
       else {
         // the hand whose flop is on the solver now, then the pace and what is left
         const now = run.hand ? doc.hands.find(h => h.id === run.hand) : null;
@@ -737,11 +781,13 @@ export function initMyHands({ els, toast, openHand }) {
           now && now.board.length >= 3 ? `<span class="nw">${cards(now.cards)} on ${cards(now.board.slice(0, 3))}</span>` : '',
           // the server's clock moves when a flop ends: until the first one has, the page counts
           run.done > 0 ? esc(paceText(run.seconds / run.done)) : `running ${esc(ranText((Date.now() - run.since) / 1000))}`,
-          run.done > 0 ? esc(timeLeft((run.total - run.done) * run.seconds / run.done)) : '',
+          esc(timeLeft(secondsLeft(run))),
+          run.left ? `<span data-tip="Too big for the graphics card, so not solved: GPU only is ticked. Their rows say so.">${many(run.left)} left out</span>` : '',
         ];
         what = bits.filter(Boolean).join(' · ');
       }
-      const share = run.total ? run.done / run.total : 0;
+      // by the size of the flops when they were sized up, else by their number
+      const share = run.sizing ? 0 : run.work > 0 ? run.work : run.total ? run.done / run.total : 0;
       left = `<span class="mh-prog on" role="status"><button type="button" class="btn danger sm" data-act="stop" ${run.stopping ? 'disabled' : ''} data-tip="Stops the check. Flops already solved are kept, and CHECK THE REST goes on from there.">${run.stopping ? 'STOPPING…' : 'STOP'}</button>` +
         `<span class="mh-live"></span><span class="mh-progbar" data-tip="${many(run.done)} of ${many(run.total)} done"><i style="width:${Math.max(share * 100, run.done ? 1 : 0).toFixed(1)}%"></i></span><span>${what}</span></span>`;
     } else {
@@ -754,6 +800,14 @@ export function initMyHands({ els, toast, openHand }) {
         left = (waiting ? `<span ${can || !other ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn primary sm" data-act="rest" ${other ? 'disabled' : ''} data-tip="Solves the ${waiting} flop${waiting === 1 ? '' : 's'} the check has not reached yet.">CHECK THE REST</button></span>` : '') +
           `<span ${can ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn sm" data-act="check" ${off} data-tip="Checks every hand again, against the game that is open in the Preflop Lab now.">CHECK AGAIN</button></span>`;
       }
+    }
+    // how the flops are solved: shown where a check can be started
+    if (!run && canChoose() && (!doc.pre || waiting || S.game)) {
+      const seg = (v, label, tip) => `<button type="button" data-act="order" data-v="${v}" class="${S.opts.order === v ? 'active' : ''}" aria-pressed="${S.opts.order === v}" data-tip="${esc(tip)}">${label}</button>`;
+      left += `<span class="mh-opts"><span class="seg" role="group" aria-label="The order the flops are solved in">` +
+        seg('quickest', 'QUICKEST FIRST', 'Solves the small flops first, so most hands are checked early and the long solves come last.') +
+        seg('file', 'FILE ORDER', 'Solves the flops in the order of the hands in your file.') + `</span>` +
+        `<label class="chk" data-tip="Never solves a flop on the processor. A flop too big for the graphics card is left out and marked, and the check stops with a note if the card cannot be used. Without the tick such a flop is solved on the processor, which can take many minutes."><input type="checkbox" data-act="gpuonly" ${S.opts.gpuOnly ? 'checked' : ''}> GPU only</label></span>`;
     }
     const g = run || !doc.pre ? S.game : doc.game;
     const how = 'Before the flop every hand is walked down the game open in the Preflop Lab; a hand with fewer players is played from the later seats. A hand that two players take to the flop then gets its own flop solve, with the two ranges that reach it and the bet sizes really used. What a decision lost is what the best solved action is worth with your cards, less what yours is worth.';
@@ -848,6 +902,8 @@ export function initMyHands({ els, toast, openHand }) {
     if (act === 'all') { S.all = true; renderList(); return; }
     if (act === 'browse') return void browse(t.closest('[data-act]').dataset.id);
     if (act === 'goto') return void (S.run && select(S.run.name));
+    if (act === 'order') { S.opts.order = t.closest('[data-act]').dataset.v === 'file' ? 'file' : 'quickest'; keepOpts(); renderRun(); return; }
+    if (act === 'gpuonly') { S.opts.gpuOnly = !!t.closest('[data-act]').checked; keepOpts(); return; }
     if (act === 'step') return void stepTo(+t.closest('[data-act]').dataset.to);
     const row = t.closest('.mh-row');
     if (row) { S.open = S.open === row.dataset.id ? null : row.dataset.id; S.step = null; renderList(); }
@@ -903,6 +959,7 @@ export function initMyHands({ els, toast, openHand }) {
       started = true;
       render();
       await loadSessions();
+      try { S.level = (await api.version()).server_level || 0; } catch { /* an older server */ }
       try {
         const st = await api.handsStatus();
         if (st.running && !S.run) attach(st);

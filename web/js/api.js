@@ -147,7 +147,7 @@ export const api = {
   handsGet: (name, resultsOnly = false) => req('POST', '/api/hands/get', resultsOnly ? { name, results_only: true } : { name }),
   handsSave: (name, doc, fresh = false) => req('POST', '/api/hands/save', { name, doc, fresh }),
   handsDelete: name => req('POST', '/api/hands/delete', { name }),
-  handsRun: (name, jobs) => req('POST', '/api/hands/run', { name, jobs }),
+  handsRun: (name, jobs, opts = {}) => req('POST', '/api/hands/run', { name, jobs, ...opts }),
   handsStatus: () => req('GET', '/api/hands/status'),
   handsStop: () => req('POST', '/api/hands/stop'),
   pfTable: seats => req('POST', '/api/preflop/table', { seats }),

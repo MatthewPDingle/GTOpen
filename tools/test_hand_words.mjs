@@ -67,7 +67,7 @@ assert.equal(timeline(byId('9003')).length, 1);
 
 // ----- the page's rows: each decision the check priced sits on the user's action it is about -----
 {
-  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, dayText, whenText, dateKey, leftOutText, paceText, ranText, busyText } = await import('../web/js/my_hands.js');
+  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, dayText, whenText, dateKey, leftOutText, paceText, ranText, busyText, readOpts, secondsLeft } = await import('../web/js/my_hands.js');
   const dec = (street, loss) => ({ street, loss, chosen: 0, actions: [{ kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call' }], freqs: [0.5, 0.5], evs: [0, loss], mine: [0, 1], held: 1 });
   const h = byId('9001');
   const doc = {
@@ -79,6 +79,11 @@ assert.equal(timeline(byId('9003')).length, 1);
   let rows = rowsOf(doc, {}, false);
   assert.equal(rows[0].tag, 'flop not solved yet');
   assert.equal(rowsOf(doc, {}, true)[0].tag, 'flop being solved');
+  // a flop left out as too big for the card is still to be solved, and says why
+  const leftOut = rowsOf(doc, { 9001: { ok: false, left: 'gpu', error: 'This flop needs about 40 GB on the graphics card, which has 32 GB.' } }, false)[0];
+  assert.equal(leftOut.tag, 'too big for the GPU');
+  assert.match(leftOut.why, /^This flop needs about 40 GB .* Untick it and press CHECK THE REST/);
+  assert.equal(leftOut.flop, null);
   assert.equal(summaryOf(doc, rows).waiting, 1);
   // the worker priced the user's first four decisions after the flop and stopped
   const flop = { ok: true, cut: { street: 2, who: 'other', action: 'Bet 17', freq: 0.01 }, decisions: [dec(0, 0), dec(0, 0), dec(1, 0), dec(1, 1.5)] };
@@ -118,6 +123,18 @@ assert.equal(timeline(byId('9003')).length, 1);
   assert.equal(daysText(['2026-12-06 20:15:01']), '6 Dec 2026');
   assert.equal(daysText(['2026-12-10 09:00', '2026-03-03 10:00', '']), '3 Mar to 10 Dec 2026');
   assert.equal(daysText(['2025-12-30', '2026-01-02']), '30 Dec 2025 to 2 Jan 2026');
+  // how the flops are solved: quickest first unless the file's order was picked
+  assert.deepEqual(readOpts(null), { order: 'quickest', gpuOnly: false });
+  assert.deepEqual(readOpts('{"order":"file","gpuOnly":true}'), { order: 'file', gpuOnly: true });
+  assert.deepEqual(readOpts('{"order":"biggest","gpuOnly":"yes"}'), { order: 'quickest', gpuOnly: false });
+  assert.deepEqual(readOpts('not json'), { order: 'quickest', gpuOnly: false });
+  assert.deepEqual(readOpts('null'), { order: 'quickest', gpuOnly: false });
+  // the time left: by the flops' sizes when the server sized them up, else by their number
+  assert.equal(secondsLeft({ done: 0, total: 10, seconds: 0 }), null);
+  assert.equal(secondsLeft({ done: 5, total: 10, seconds: 100 }), 100);
+  assert.equal(secondsLeft({ done: 5, total: 10, seconds: 100, work: 0.1 }), 900, 'half the flops, a tenth of the work');
+  assert.equal(secondsLeft({ done: 10, total: 10, seconds: 100, work: 1 }), 0);
+  assert.equal(busyText({ phase: 'flop', sizing: true, done: 40, total: 900 }), 'checking hands · sizing up the flops');
   assert.equal(daysText([]), '');
   // the list's DATE column: the day in the row, the clock in its tooltip
   assert.equal(dayText('2026-12-06 20:15:01'), '6 Dec 2026');

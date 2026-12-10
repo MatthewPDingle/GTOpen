@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.33.0 - 2026-12-11
+
+- **My Hands: choose the order the flops are solved in.** QUICKEST FIRST (the new default) sizes every flop up and solves the small ones first, so most hands are checked early and the long solves come last. FILE ORDER solves them as they are in your file. With the quickest first, the time left is worked out from the flops' sizes, not their number.
+- **My Hands: GPU only.** Tick it and no flop is solved on the processor. A flop too big for the graphics card is left out and marked in its row, and CHECK THE REST tries it again. If the card cannot be used at all (other programs fill it, or its driver stopped), the check stops and says so instead of crawling on the processor for hours.
+- GTOpen has to be closed and started again for this one.
+
 ## 1.32.3 - 2026-12-11
 
 - **My Hands: the list shows each hand's number and date.** The number is the hand's place in your file, the date is the day it was played; point at either for the site's own hand number and the time. Both columns sort, and in those two orders every hand keeps its place, the unchecked ones too.

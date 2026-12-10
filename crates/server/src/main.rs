@@ -3946,6 +3946,96 @@ fn report_solve(
     report_solve_watch(solver, max_iterations, target, stop, &|_, _| {})
 }
 
+/// How a solve on the graphics card went.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+enum GpuRun {
+    /// Iterations and accuracy (% of the pot) at the end.
+    Done(u32, f64),
+    /// Stopped by the user at this iteration.
+    Stopped(u32),
+    /// The card could not take the solve or lost it part way: why.
+    Failed(String),
+}
+
+/// One solve on the graphics card and nowhere else, to `target` (% of the
+/// pot) or `max_iterations` more iterations. The solver holds the result
+/// only after `Done` or `Stopped`.
+#[cfg(feature = "gpu")]
+fn gpu_solve(
+    solver: &mut Solver,
+    max_iterations: u32,
+    target: f64,
+    stop: &AtomicBool,
+    seen: &dyn Fn(u32, f64),
+) -> GpuRun {
+    if !gpu_enabled() {
+        return GpuRun::Failed("the graphics card is switched off (SOLVER_GPU=0)".into());
+    }
+    let pot = solver.spot.tree.config.starting_pot;
+    let base = solver.iteration;
+    // Both fresh and profile-adaptation solves can run on the GPU. New
+    // devices upload the current arenas and locks, preserving the baseline.
+    let mut gpu = match solver::gpu::GpuSolver::new(solver) {
+        Ok(gpu) => gpu,
+        Err(e) => return GpuRun::Failed(format!("it does not fit the card: {e}")),
+    };
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            let _ = gpu.sync_to_cpu(solver);
+            return GpuRun::Stopped(gpu.iteration);
+        }
+        if let Err(e) = gpu.iterate() {
+            return GpuRun::Failed(format!("the card failed in the middle of the solve: {e}"));
+        }
+        // max_iterations is an ADDITIONAL iteration budget, just like the
+        // CPU path (adaptation starts at a nonzero base).
+        let it = gpu.iteration - base;
+        if it % 20 == 0 || it >= max_iterations {
+            let e = match gpu.exploitability(solver) {
+                Ok(e) => e,
+                Err(e) => {
+                    return GpuRun::Failed(format!(
+                        "the card failed in the middle of the solve: {e}"
+                    ))
+                }
+            };
+            let pct = e / pot * 100.0;
+            seen(it, pct);
+            if pct <= target || it >= max_iterations {
+                return match gpu.sync_to_cpu(solver) {
+                    Ok(_) => GpuRun::Done(gpu.iteration, pct),
+                    Err(e) => GpuRun::Failed(format!(
+                        "the result could not be read back from the card: {e}"
+                    )),
+                };
+            }
+        }
+    }
+}
+
+#[cfg(not(feature = "gpu"))]
+fn gpu_solve(
+    _solver: &mut Solver,
+    _max_iterations: u32,
+    _target: f64,
+    _stop: &AtomicBool,
+    _seen: &dyn Fn(u32, f64),
+) -> GpuRun {
+    GpuRun::Failed("this GTOpen was built without the graphics card engine".into())
+}
+
+/// Free and total memory of the graphics card in MB; `None` when no card
+/// answers (none fitted, switched off, or a driver that has stopped).
+fn card_mb() -> Option<(u64, u64)> {
+    #[cfg(feature = "gpu")]
+    {
+        if gpu_enabled() {
+            return solver::gpu::vram_info_mb();
+        }
+    }
+    None
+}
+
 /// `report_solve`, telling `seen` the iterations run so far and the accuracy
 /// (% of the pot) each time it is measured.
 fn report_solve_watch(
@@ -3957,51 +4047,17 @@ fn report_solve_watch(
 ) -> (u32, f64, &'static str) {
     let pot = solver.spot.tree.config.starting_pot;
     let base = solver.iteration;
-    // Both fresh and profile-adaptation solves can run on the GPU. New
-    // devices upload the current arenas and locks, preserving the baseline.
     #[cfg(feature = "gpu")]
     if gpu_enabled() {
-        match solver::gpu::GpuSolver::new(solver) {
-            Err(e) => {
-                // LOUD fallback: a report silently crawling on CPU because the
-                // trees don't fit VRAM is the worst way to lose an afternoon
-                println!(
-                    "report: GPU unavailable for {} ({e}); solving on CPU",
-                    solver.spot.config.board
-                );
-            }
-            Ok(mut gpu) => {
-                loop {
-                    if stop.load(Ordering::Relaxed) {
-                        let _ = gpu.sync_to_cpu(solver);
-                        return (gpu.iteration, -1.0, "gpu");
-                    }
-                    if gpu.iterate().is_err() {
-                        println!(
-                            "report: GPU failed mid-solve on {}; continuing on CPU",
-                            solver.spot.config.board
-                        );
-                        break; // fall through to CPU
-                    }
-                    // max_iterations is an ADDITIONAL iteration budget, just
-                    // like the CPU path (adaptation starts at a nonzero base).
-                    let it = gpu.iteration - base;
-                    if it % 20 == 0 || it >= max_iterations {
-                        let e = match gpu.exploitability(solver) {
-                            Ok(e) => e,
-                            Err(_) => break,
-                        };
-                        let pct = e / pot * 100.0;
-                        seen(it, pct);
-                        if pct <= target || it >= max_iterations {
-                            if gpu.sync_to_cpu(solver).is_ok() {
-                                return (gpu.iteration, pct, "gpu");
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
+        match gpu_solve(solver, max_iterations, target, stop, seen) {
+            GpuRun::Done(iterations, pct) => return (iterations, pct, "gpu"),
+            GpuRun::Stopped(iterations) => return (iterations, -1.0, "gpu"),
+            // LOUD fallback: a report silently crawling on CPU because the
+            // trees don't fit VRAM is the worst way to lose an afternoon
+            GpuRun::Failed(e) => println!(
+                "report: no GPU solve of {} ({e}); solving on CPU",
+                solver.spot.config.board
+            ),
         }
     }
     loop {
