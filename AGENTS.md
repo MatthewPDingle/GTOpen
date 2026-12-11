@@ -605,7 +605,11 @@ the browser (`readOpts`, shown beside CHECK only against a server of level 18,
 `OPTS_LEVEL`): `order` "quickest" (the default; the worker sizes every flop
 up first on a few threads, `size_up`, status `phase: "sizing"`, then solves
 by `vram_estimate_bytes` ascending and reports `work`, the share of the
-summed sizes done, which the page's time left uses) or "file"; and
+summed sizes done, which the page's time left uses; the bar itself goes by
+the NUMBER of flops, `barShare`, so it agrees with the words beside it, and
+the pace shown is the last minute's, `recentPace`, with the check's average
+in its tooltip) or
+"file"; and
 `gpu_only`, which solves with `gpu_solve` alone and never on the processor.
 A flop that fails on the card is judged by `card_verdict`: with no card
 answering, under 2 GB free (full, or a stopped driver that reports 0), or a

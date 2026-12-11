@@ -86,7 +86,31 @@ const many = n => Math.round(n || 0).toLocaleString('en-US');
 /** How long one flop takes, in words: "38 s a flop", "2.4 min a flop". */
 export function paceText(seconds) {
   if (!(seconds > 0)) return '';
-  return seconds < 90 ? `${Math.max(1, Math.round(seconds))} s a flop` : `${(seconds / 60).toFixed(1)} min a flop`;
+  if (seconds < 9.95) return `${Math.max(0.1, seconds).toFixed(1)} s a flop`;
+  return seconds < 90 ? `${Math.round(seconds)} s a flop` : `${(seconds / 60).toFixed(1)} min a flop`;
+}
+
+/** Note where a running check stands, for the pace: `marks` holds {done,
+ *  seconds} (the server's count and solve clock) each time the count moved,
+ *  for about the last two minutes of solving. Returns the list to keep. */
+export function notePace(marks, done, seconds) {
+  const last = marks?.[marks.length - 1];
+  if (!last || done < last.done || seconds < last.seconds) return [{ done, seconds }];
+  if (done === last.done) return marks;
+  const kept = marks.filter(m => seconds - m.seconds <= 120);
+  return [...(kept.length ? kept : [last]), { done, seconds }];
+}
+/** Seconds a flop over about the last minute of solving (the last flop alone
+ *  when it took longer), or null until the count has moved while the page
+ *  watched. The server's average over the whole check says little once the
+ *  quickest flops are done. */
+export function recentPace(marks) {
+  if (!marks || marks.length < 2) return null;
+  const last = marks[marks.length - 1];
+  let first = marks.find(m => last.seconds - m.seconds <= 60);
+  if (!first || first === last) first = marks[marks.length - 2];
+  const n = last.done - first.done, t = last.seconds - first.seconds;
+  return n > 0 && t > 0 ? t / n : null;
 }
 
 /** How long something has run, in words: "40 s", "12 min", "3.2 hours". */
@@ -119,6 +143,15 @@ export function secondsLeft(run) {
   if (!run || !(run.done > 0) || !(run.seconds > 0)) return null;
   if (run.work > 0) return run.seconds * (1 - Math.min(run.work, 1)) / run.work;
   return (run.total - run.done) * run.seconds / run.done;
+}
+
+/** How full the progress bar of a check is, 0 to 1: the share of the flops
+ *  that are done, so it agrees with "flop 216 of 1,395" beside it (Pan,
+ *  2026-12-11: a bar that went by the size of the flops stood near empty with
+ *  a sixth of them solved). The time left is what goes by size. */
+export function barShare(run) {
+  if (!run || run.sizing || !(run.total > 0)) return 0;
+  return Math.min(Math.max(run.done / run.total, 0), 1);
 }
 
 export function busyText(run) {
@@ -501,6 +534,7 @@ export function initMyHands({ els, toast, openHand }) {
       if (st.running && st.name === run.name) {
         Object.assign(run, { done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, ...runBits(st) });
         if (run.sizing) run.seen = 0;
+        run.marks = run.sizing ? [] : notePace(run.marks, st.done, st.seconds);
         // the list fills in while the flops are solved (the worker saves every few hands)
         if (S.name === run.name && !run.sizing && st.done >= run.seen + 4) {
           run.seen = st.done;
@@ -761,6 +795,16 @@ export function initMyHands({ els, toast, openHand }) {
     if (box) box.innerHTML = listHtml();
   }
 
+  // How fast the flops go: over about the last minute once the page has
+  // watched that long, the average of the check until then. The tooltip says
+  // which, and gives the other.
+  function paceHtml(run) {
+    if (!(run.done > 0)) return `running ${esc(ranText((Date.now() - run.since) / 1000))}`;
+    const all = run.seconds / run.done, now = recentPace(run.marks);
+    if (now == null) return `<span data-tip="The average over the ${many(run.done)} flops solved in this check so far.">${esc(paceText(all))} so far</span>`;
+    return `<span data-tip="How fast the flops went over about the last minute of solving. The average over the whole check so far is ${esc(paceText(all))}.">${esc(paceText(now))} now</span>`;
+  }
+
   // The CHECK button, the progress beside it and the game it runs against.
   function runHtml() {
     const doc = S.doc;
@@ -776,20 +820,25 @@ export function initMyHands({ els, toast, openHand }) {
       else {
         // the hand whose flop is on the solver now, then the pace and what is left
         const now = run.hand ? doc.hands.find(h => h.id === run.hand) : null;
+        // quickest first: the flops to come are bigger than the ones done
+        const bySize = run.work > 0 && run.done > 0;
         const bits = [
           `<b>Solving flop ${many(Math.min(run.done + 1, run.total))} of ${many(run.total)}</b>`,
           now && now.board.length >= 3 ? `<span class="nw">${cards(now.cards)} on ${cards(now.board.slice(0, 3))}</span>` : '',
           // the server's clock moves when a flop ends: until the first one has, the page counts
-          run.done > 0 ? esc(paceText(run.seconds / run.done)) : `running ${esc(ranText((Date.now() - run.since) / 1000))}`,
-          esc(timeLeft(secondsLeft(run))),
+          paceHtml(run),
+          bySize && timeLeft(secondsLeft(run))
+            ? `<span data-tip="The quickest flops are solved first, so the ones still to come take longer each. The time left goes by their size, not their number.">${esc(timeLeft(secondsLeft(run)))}</span>`
+            : esc(timeLeft(secondsLeft(run))),
           run.left ? `<span data-tip="Too big for the graphics card, so not solved: GPU only is ticked. Their rows say so.">${many(run.left)} left out</span>` : '',
         ];
         what = bits.filter(Boolean).join(' · ');
       }
-      // by the size of the flops when they were sized up, else by their number
-      const share = run.sizing ? 0 : run.work > 0 ? run.work : run.total ? run.done / run.total : 0;
+      // the bar goes by the number of flops, like the words beside it
+      const share = barShare(run);
+      const barTip = run.sizing ? 'The flops are solved once they are sized up.' : `${many(run.done)} of ${many(run.total)} flops solved`;
       left = `<span class="mh-prog on" role="status"><button type="button" class="btn danger sm" data-act="stop" ${run.stopping ? 'disabled' : ''} data-tip="Stops the check. Flops already solved are kept, and CHECK THE REST goes on from there.">${run.stopping ? 'STOPPING…' : 'STOP'}</button>` +
-        `<span class="mh-live"></span><span class="mh-progbar" data-tip="${many(run.done)} of ${many(run.total)} done"><i style="width:${Math.max(share * 100, run.done ? 1 : 0).toFixed(1)}%"></i></span><span>${what}</span></span>`;
+        `<span class="mh-live"></span><span class="mh-progbar" data-tip="${esc(barTip)}"><i style="width:${Math.max(share * 100, run.done ? 1 : 0).toFixed(1)}%"></i></span><span>${what}</span></span>`;
     } else {
       const can = !!S.game && !other;
       const why = other ? 'Another session is being checked. This one can be checked when it ends.' : S.gameWhy;
