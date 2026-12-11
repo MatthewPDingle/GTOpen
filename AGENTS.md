@@ -660,7 +660,15 @@ share `saves/hands/` but not their state, so the program that runs a check
 keeps `saves/hands/checking.now` fresh (`keep_mark` in `hands.rs`: its
 process id, the time, its status, every two seconds) and the other answers
 `/api/hands/status` from it, refuses `run`, a fresh `save` and `delete`, and
-passes `stop` on through `checking.stop`. The page needs nothing for this: it
+passes `stop` on through `checking.stop`. The mark only SHOWS a check; it
+cannot keep two apart (both programs asked at the same moment read "nobody",
+both start, and on one session each writes the whole results file over the
+other's: 77 of 100 tries in a test with two real programs). What does is
+`RunLock` (`claim_in`): `run` takes an operating-system lock on
+`saves/hands/checking.lock` (`File::try_lock`) before it starts the worker
+and the worker gives it back when it ends. A program that crashes or is
+killed loses the lock with its process, so there is never a stale lock to
+clear; the file itself stays and holds nothing. The page needs nothing for this: it
 follows that check like any it did not start, and reads the session again
 when it ends (`finish(name, own)`) instead of writing back its own copy.
 Reports and solves are NOT told of each other across programs. The server's
