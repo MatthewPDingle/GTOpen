@@ -58,6 +58,7 @@ class FakeHub:
         self.endpoint, self.token = "https://hub.invalid", None
         self.commits = []              # messages of the files written to main
         self.after_merge = None        # called with the number right after a merge (to stop a pass part-way)
+        self.sizes = {}                # path -> the size the Hub reports, when not the real one
 
     # --- upload.py
     def whoami(self):
@@ -76,6 +77,13 @@ class FakeHub:
     # --- validate.py
     def list_repo_tree(self, repo, repo_type, recursive, revision=None):
         return [types.SimpleNamespace(path=p, blob_id="x") for p in self.main]
+
+    def get_paths_info(self, repo, paths, repo_type, revision=None):
+        files = dict(self.main)
+        if revision and revision.startswith("refs/pr/"):
+            files.update(self.prs[int(revision.rsplit("/", 1)[1])]["files"])
+        return [types.SimpleNamespace(path=p, size=self.sizes.get(p, len(files[p])), lfs=None)
+                for p in paths if p in files]
 
     def get_repo_discussions(self, repo, repo_type, discussion_type, discussion_status):
         return [types.SimpleNamespace(num=n, title=pr["title"], status=pr["status"])
@@ -141,6 +149,10 @@ def fake_verify(cli, path, sample, max_vram=None):
     with open(path, encoding="utf-8") as f:
         head = json.loads(f.readline())
         examples = sum(1 for line in f if '"type": "example"' in line)
+    if head.get("format") == "gtopen-user-solves":
+        return {"ok": True, "kind": "user", "contributor": head["contributor"], "batch": head["batch"],
+                "examples": examples, "errors": list(head.get("plant_errors", [])), "sources": {},
+                "resolved": [{"index": 0, "mean_abs_diff": 0.0, "max_abs_diff": 0.0}], "max_vram": max_vram}
     if head.get("format") == "gtopen-real-range":
         return {"ok": True, "kind": "real", "contributor": head["contributor"], "set": head["set"],
                 "game": head["game"], "examples": examples, "errors": list(head.get("plant_errors", [])),

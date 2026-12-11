@@ -103,6 +103,11 @@ struct HandJob {
     /// The user's two cards, e.g. "AsQd".
     combo: String,
     steps: Vec<Step>,
+    /// The Preflop Lab export the spot was built from, untouched (the spot
+    /// itself has the hand's real pot and stacks, and may hold the user's
+    /// cards as an extra). Only SHARE SOLVES reads it; the check does not.
+    #[serde(default)]
+    lab: Option<share::LabRef>,
 }
 
 #[derive(Deserialize)]
@@ -245,6 +250,12 @@ fn busy(state: &AppState) -> Option<HandsStatus> {
         return Some(own);
     }
     elsewhere_in(&hands_dir())
+}
+
+/// True while hands are being checked, by this program or by another one on
+/// this folder (SHARE SOLVES keeps off the card meanwhile).
+pub(crate) fn checking(state: &AppState) -> bool {
+    busy(state).is_some()
 }
 
 /// While this program's check runs: keep the mark fresh and hear a STOP
@@ -694,6 +705,7 @@ pub(crate) async fn run(
             ));
         }
         state.hands.stop.store(false, Ordering::Relaxed);
+        state.share.stand_down();
         *st = HandsStatus {
             running: true,
             name: req.name.clone(),
@@ -779,6 +791,11 @@ pub(crate) async fn run(
                         break;
                     }
                 };
+                // a hand whose flop was solved: SHARE SOLVES may give its Lab
+                // situation, on a new random flop, to the pool
+                if let (Some(lab), true) = (&job.lab, result["ok"] == true) {
+                    share::offer_hand(&app.share, lab);
+                }
                 results.insert(job.id.clone(), result);
                 done = i + 1;
                 worked += sizes.as_ref().map_or(0.0, |s| s[k]);

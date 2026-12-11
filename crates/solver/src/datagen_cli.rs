@@ -32,7 +32,8 @@ const USAGE: &str = "usage:
   solve-cli datagen spot JOB INDEX          (the example as a solve-cli spot config)
   solve-cli datagen tree-sizes FILE.jsonl...   (the estimated tree size of every example, for weighing the pool)
   solve-cli datagen verify FILE.jsonl [--sample K] [--max-mean D] [--max-diff D] [--max-vram GB] [--reserve-gb G]
-                        (a pooled job file or a real-range game file; --max-vram: re-solve only trees that fit)
+                        (a pooled job file, a real-range game file or a file of solves shared from the app;
+                         --max-vram: re-solve only trees that fit)
   solve-cli datagen block LOGIN
   solve-cli datagen mixes                   (the published game mixes and the one being solved now)
   solve-cli datagen situations NAME DIR [DIR ...] [--out FILE]
@@ -1236,6 +1237,12 @@ fn verify(o: &Opts, env: &EnvOpts) {
     {
         three::verify3(file, o);
     }
+    // a file of solves shared from the app: its own header, tags and limits
+    if serde_json::from_str::<serde_json::Value>(&first)
+        .map_or(false, |v| v["format"] == solver::share::USER_FORMAT)
+    {
+        verify_user(file, o, env);
+    }
     let reader = std::io::BufReader::new(open());
     let mut header: Option<JobHeader> = None;
     let mut real: Option<RealHeader> = None;
@@ -1623,6 +1630,242 @@ fn verify_real(
         "set": h.set,
         "game": h.game,
         "examples": records.len(),
+        "errors": errors,
+        "resolved": resolved,
+        "skipped_over_cap": over_cap,
+    });
+    println!("{summary}");
+    std::io::stdout().flush().ok();
+    std::process::exit(if errors.is_empty() { 0 } else { 2 })
+}
+
+/// Check a file of solves shared from the app (`solver::share`). Anyone can
+/// send one and its inputs cannot be regenerated, so everything in it is
+/// treated as a stranger's text: the header and every example are held to
+/// the pool's menu, accuracy and plausible numbers, the tags to short plain
+/// words, the file to a small size, and a sample is re-solved (with
+/// --max-vram only trees estimated to fit that many GB; a file with no such
+/// tree is rejected, since nothing else stands behind its values).
+fn verify_user(file: &str, o: &Opts, env: &EnvOpts) -> ! {
+    use solver::share::{self, UserExample, UserHeader};
+    let mut errors: Vec<String> = Vec::new();
+    let mut header: Option<UserHeader> = None;
+    let mut examples: Vec<UserExample> = Vec::new();
+    let mut done_seen = false;
+    let reader = match std::fs::File::open(file) {
+        Ok(f) => std::io::BufReader::new(f),
+        Err(e) => {
+            eprintln!("{file}: {e}");
+            std::process::exit(1)
+        }
+    };
+    for (n, line) in reader.lines().enumerate() {
+        if n > share::MAX_EXAMPLES + 2 {
+            errors.push(format!(
+                "more than {} lines: a file of shared solves holds at most {} examples",
+                share::MAX_EXAMPLES + 2,
+                share::MAX_EXAMPLES
+            ));
+            break;
+        }
+        let line = match line {
+            Ok(l) => l,
+            Err(e) => {
+                errors.push(format!("line {}: {e}", n + 1));
+                break;
+            }
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let v: serde_json::Value = match serde_json::from_str(&line) {
+            Ok(v) => v,
+            Err(e) => {
+                errors.push(format!("line {}: bad JSON ({e})", n + 1));
+                continue;
+            }
+        };
+        match v["type"].as_str() {
+            Some("header") if n == 0 => match serde_json::from_value::<UserHeader>(v) {
+                Ok(h) => header = Some(h),
+                Err(e) => errors.push(format!("bad header: {e}")),
+            },
+            Some("example") => match serde_json::from_value::<UserExample>(v) {
+                Ok(r) => examples.push(r),
+                Err(e) => errors.push(format!("line {}: bad example ({e})", n + 1)),
+            },
+            Some("done") => done_seen = true,
+            _ => errors.push(format!("line {}: unexpected record", n + 1)),
+        }
+    }
+    let (contributor, batch) = match &header {
+        Some(h) => (h.contributor.clone(), h.batch.clone()),
+        None => {
+            errors.push("no header".into());
+            (String::new(), String::new())
+        }
+    };
+    if let Some(h) = &header {
+        if h.format_version != share::USER_FORMAT_VERSION || h.menu != datagen::MENU {
+            errors.push(format!(
+                "header is {} v{} menu {}; this build expects v{} menu {}",
+                h.format,
+                h.format_version,
+                h.menu,
+                share::USER_FORMAT_VERSION,
+                datagen::MENU
+            ));
+        }
+        for (what, name) in [("contributor", &h.contributor), ("batch", &h.batch)] {
+            if !datagen::plain_name(name) {
+                errors.push(format!(
+                    "{what} {name:?} is not a plain name (letters, digits, - or _)"
+                ));
+            }
+        }
+        if examples.len() as u32 != h.examples {
+            errors.push(format!(
+                "{} examples, header says {}",
+                examples.len(),
+                h.examples
+            ));
+        }
+        // the pool's own accuracy and round limit, so the values compare with the pool's
+        if h.target_pct != share::TARGET_PCT || h.max_iterations != share::MAX_ITERATIONS {
+            errors.push(format!(
+                "solved to {}% of the pot in up to {} rounds; shared solves use {}% and {}",
+                h.target_pct,
+                h.max_iterations,
+                share::TARGET_PCT,
+                share::MAX_ITERATIONS
+            ));
+        }
+        if h.tokens != share::TOKEN {
+            errors.push(format!(
+                "ranges written with a token of {}; shared solves use {}",
+                h.tokens,
+                share::TOKEN
+            ));
+        }
+    }
+    if examples.is_empty() {
+        errors.push("no examples".into());
+    }
+    if examples.len() > share::MAX_EXAMPLES {
+        errors.push(format!(
+            "{} examples: a file holds at most {}",
+            examples.len(),
+            share::MAX_EXAMPLES
+        ));
+    }
+    if !done_seen {
+        errors.push("file is incomplete (no done line)".into());
+    }
+    let jobs = share::USER_JOB_BASE..share::USER_JOB_BASE + share::USER_JOB_SPAN;
+    let mut seen = std::collections::HashSet::new();
+    for (i, ex) in examples.iter().enumerate() {
+        let r = &ex.record;
+        if !jobs.contains(&r.inputs.job) || !seen.insert((r.inputs.job, r.inputs.index)) {
+            errors.push(format!(
+                "example {i}: number {}/{} repeats or is not a shared solve's",
+                r.inputs.job, r.inputs.index
+            ));
+            continue;
+        }
+        if let Some(msg) = datagen::check_real_inputs(&r.inputs) {
+            errors.push(format!("example {i}: {msg}"));
+            continue;
+        }
+        if r.inputs.situation.is_some() || r.inputs.pot_scale != 1.0 || r.inputs.attempt != 0 {
+            errors.push(format!(
+                "example {i}: carries a pooled job's fields (situation, pot_scale or attempt)"
+            ));
+        }
+        if let Some(msg) = share::check_tags(ex) {
+            errors.push(format!("example {i}: {msg}"));
+        }
+        if let Some(msg) = sanity(r) {
+            errors.push(format!("example {i}: {msg}"));
+        }
+        if r.exploit_pct_pot > share::TARGET_PCT * 1.5 && r.iterations < share::MAX_ITERATIONS {
+            errors.push(format!(
+                "example {i}: exploitability {}% above target",
+                r.exploit_pct_pot
+            ));
+        }
+    }
+    let mut resolved = Vec::new();
+    let mut over_cap = 0usize;
+    if errors.is_empty() {
+        // Which examples are solved again is drawn afresh on every run, from
+        // the operating system's randomness: the sender is a stranger and
+        // must not be able to tell which ones will be looked at.
+        let seed = {
+            use std::hash::{BuildHasher, Hasher};
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_usize(examples.len());
+            h.finish()
+        };
+        let mut rng = datagen::Rng::new(seed);
+        let mut order: Vec<usize> = (0..examples.len()).collect();
+        for i in (1..order.len()).rev() {
+            order.swap(i, rng.below(i as u64 + 1) as usize);
+        }
+        let cap = o.max_vram.filter(|&x| x > 0.0);
+        let ro = Opts {
+            target: share::TARGET_PCT,
+            max_iters: share::MAX_ITERATIONS,
+            ..parse(&[])
+        };
+        for i in order {
+            if resolved.len() >= o.sample {
+                break;
+            }
+            let r = &examples[i].record;
+            if let Some(gb) = cap {
+                if datagen::estimated_vram_bytes(&r.inputs) as f64 / 1e9 > gb {
+                    over_cap += 1;
+                    continue;
+                }
+            }
+            let before = resolved.len();
+            resolve_check(i, r, &ro, o, env, &mut errors, &mut resolved);
+            if resolved.len() == before {
+                break; // the re-solve itself failed: reported above
+            }
+        }
+        if errors.is_empty() && resolved.is_empty() && o.sample > 0 {
+            // Nothing fits --max-vram. A stranger's file is never taken
+            // unchecked, and an honest one is not turned away for holding
+            // big games only: its smallest example is solved again whatever
+            // its size (the card is shared in turns, `gpu_turn`).
+            let small = (0..examples.len())
+                .min_by_key(|&i| datagen::estimated_vram_bytes(&examples[i].record.inputs));
+            if let Some(i) = small {
+                resolve_check(
+                    i,
+                    &examples[i].record,
+                    &ro,
+                    o,
+                    env,
+                    &mut errors,
+                    &mut resolved,
+                );
+            }
+        }
+    }
+    let mut sources = std::collections::BTreeMap::new();
+    for ex in &examples {
+        *sources.entry(ex.source.clone()).or_insert(0u32) += 1;
+    }
+    let summary = serde_json::json!({
+        "file": file,
+        "ok": errors.is_empty(),
+        "kind": "user",
+        "contributor": contributor,
+        "batch": batch,
+        "examples": examples.len(),
+        "sources": sources,
         "errors": errors,
         "resolved": resolved,
         "skipped_over_cap": over_cap,

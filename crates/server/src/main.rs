@@ -30,6 +30,7 @@ mod hands;
 mod multiway_api;
 mod rangelab;
 mod report_queue;
+mod share;
 mod sweep;
 mod version;
 mod why;
@@ -142,6 +143,8 @@ struct AppState {
     why: why::WhyState,
     /// My Hands: the run that checks played hands against their flop solves.
     hands: hands::HandsState,
+    /// SHARE SOLVES: the opt-in gift of studied flops to the public pool.
+    share: share::ShareState,
 }
 
 /// A report's per-board line summaries (see solver::report), in memory.
@@ -1134,6 +1137,7 @@ async fn start_solve(
 
     // the solve wants the memory, and WHY's private copy is of the old strategies
     state.why.forget_aside();
+    state.share.stand_down();
     {
         let mut status = state.status.lock().unwrap();
         status.state = "running".to_string();
@@ -1206,6 +1210,21 @@ async fn start_solve(
             if let Some(sw) = st.trust_sweep.as_mut() {
                 sw.running = false;
             }
+        }
+        // a flop solved to the end is one the user studied: SHARE SOLVES may give it to the pool
+        let solved = {
+            let st = lock_unpoisoned(&app.status);
+            (st.state == "done")
+                .then(|| st.spot_request.clone())
+                .flatten()
+        };
+        if let Some(spot) = solved {
+            share::offer(
+                &app.share,
+                &spot,
+                std::slice::from_ref(&spot.board),
+                "postflop",
+            );
         }
     });
     session.worker = Some(handle);
@@ -2116,6 +2135,7 @@ async fn pf_solve(
                 "a preflop solve is already running".to_string(),
             ));
         }
+        state.share.stand_down();
         stop.store(false, Ordering::Relaxed);
         abandon.store(false, Ordering::Relaxed);
         st.plan = st.size.map(|size| size.plan());
@@ -3365,6 +3385,7 @@ fn report_launch(
             // excludes.
             let storage = Storage::Compressed;
             let cap_mb = mem_cap_mb();
+            let mut solved_flops: Vec<String> = Vec::new();
             for (i, (board, weight)) in flops.iter().enumerate() {
                 if app.report_stop.load(Ordering::Relaxed) {
                     stopped = true;
@@ -3399,12 +3420,15 @@ fn report_launch(
                     }
                 };
                 rows.push(b.row(board, *weight));
+                solved_flops.push(board.clone());
                 // a report that was open in the tab must not serve stale boards
                 app.report_cache.lock().unwrap().clear();
                 if rows.len() % 8 == 0 {
                     let _ = write_report(&path, &req, &rows, false);
                 }
             }
+            // SHARE SOLVES may give the flops this report solved to the pool
+            share::offer(&app.share, &req.spot, &solved_flops, "report");
             let done = rows.len();
             // a user STOP is not an error, but the report is NOT complete: the
             // library must show it as PARTIAL, not pass it off as a full study
@@ -3497,6 +3521,8 @@ fn claim_report(state: &AppState, name: &str, total: usize) -> Result<(), ApiErr
         total,
         ..Default::default()
     };
+    drop(r);
+    state.share.stand_down();
     Ok(())
 }
 
@@ -4872,6 +4898,7 @@ async fn pf_export(
     Json(req): Json<PfPathRequest>,
 ) -> Result<Json<PfPublished<solver::preflop::PreflopExport>>, ApiError> {
     let (solver, _, status) = pf_session(&state)?;
+    let app = state.clone();
     let out = tokio::task::spawn_blocking(move || {
         let s = pf_solver_lock(&solver);
         let view = s.node_view(&req.path)?;
@@ -4879,6 +4906,9 @@ async fn pf_export(
             return Err(note);
         }
         let result = s.export_spot(&req.path)?;
+        // with SHARE SOLVES on, remember what the Lab handed over: only a
+        // spot built from it, untouched, is ever shared
+        share::note_export(&app.share, &s, &req.path);
         let publication = status.lock().unwrap().publication();
         Ok(PfPublished {
             result,
@@ -5736,7 +5766,9 @@ async fn main() {
         report_queue: Default::default(),
         why: Default::default(),
         hands: Default::default(),
+        share: Default::default(),
     });
+    share::start(state.clone());
 
     // The UI is a no-build set of ES modules; without a Cache-Control the
     // browser heuristically caches them for a while and users run stale JS
@@ -5769,6 +5801,9 @@ async fn main() {
             post(profile_locks).delete(profile_locks_clear),
         )
         .route("/api/trust", post(set_trust))
+        .route("/api/share", get(share::get).post(share::set))
+        .route("/api/share/sent", get(share::sent))
+        .route("/api/share/sent/file", get(share::sent_file))
         .route("/api/reports/run", post(report_run))
         .route("/api/reports/status", get(report_status))
         .route("/api/reports/stop", post(report_stop_run))

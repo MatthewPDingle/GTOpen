@@ -172,14 +172,21 @@ export function timeLeft(seconds) {
 // ------------------------------------------------------------ ranges --
 
 // The job as the server takes it: the two ranges written out.
-function unpackJob(job, ranges) {
+function unpackJob(job, ranges, withLab = false) {
   const full = ref => {
     if (typeof ref !== 'string' || ref[0] !== '#') return ref;
     const [ix, add] = ref.slice(1).split('+');
     return (ranges[+ix] || '') + (add ? `,${add}` : '');
   };
-  const { added, ...rest } = job;
-  return { ...rest, spot: { ...job.spot, range_oop: full(job.spot.range_oop), range_ip: full(job.spot.range_ip) } };
+  const { added, lab, ...rest } = job;
+  const out = { ...rest, spot: { ...job.spot, range_oop: full(job.spot.range_oop), range_ip: full(job.spot.range_ip) } };
+  // the Preflop Lab export the flop was built from, untouched: with SHARE
+  // SOLVES on, the server gives that situation to the pool on a new random
+  // flop (it looks at nothing of the hand itself)
+  const ref = r => (typeof r === 'string' && r[0] === '#' ? ranges[+r.slice(1).split('+')[0]] : null);
+  const [oop, ip] = [ref(job.spot.range_oop), ref(job.spot.range_ip)];
+  if (withLab && lab && oop && ip) out.lab = { range_oop: oop, range_ip: ip, pot_bb: lab.pot_bb, stack_bb: lab.stack_bb };
+  return out;
 }
 
 // ------------------------------------------------------------- colours --
@@ -343,7 +350,7 @@ const say = text => Object.assign(new Error(text), { plain: true });
 
 const OPTS_KEY = 'gtopen-hands-opts';
 
-export function initMyHands({ els, toast, openHand }) {
+export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   const store = typeof localStorage === 'undefined' ? null : localStorage;
   const S = {
     sessions: [], name: null, doc: null, results: {}, rows: [],
@@ -492,6 +499,7 @@ export function initMyHands({ els, toast, openHand }) {
               const refs = [exp.range_oop, exp.range_ip].map(keep);
               const mine = `${job.combo}:`;
               const add = job.added ? job.spot[job.hero === 0 ? 'range_oop' : 'range_ip'].split(',').filter(p => p.startsWith(mine)).pop() : '';
+              if (Number.isFinite(exp.pot_bb) && Number.isFinite(exp.eff_stack_bb)) job.lab = { pot_bb: exp.pot_bb, stack_bb: exp.eff_stack_bb };
               job.spot.range_oop = `#${refs[0]}${job.hero === 0 && add ? `+${add}` : ''}`;
               job.spot.range_ip = `#${refs[1]}${job.hero === 1 && add ? `+${add}` : ''}`;
               jobs[hand.id] = job;
@@ -511,7 +519,7 @@ export function initMyHands({ els, toast, openHand }) {
       if (!todo.length) { S.run = null; await finish(name); return; }
       // the server takes 5,000 flops a run; CHECK THE REST goes on with the others
       const now = todo.slice(0, 5000);
-      await api.handsRun(name, now.map(j => unpackJob(j, doc.ranges || [])),
+      await api.handsRun(name, now.map(j => unpackJob(j, doc.ranges || [], namesLab())),
         canChoose() ? { order: S.opts.order, gpu_only: S.opts.gpuOnly } : {});
       S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now(), own: true };
       rebuild(); render(); renderSide();

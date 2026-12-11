@@ -16,6 +16,7 @@ import { allinThresholdPercent, allinThresholdRequest } from './threshold.js';
 import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
 import { initPixelGrids } from './pixel_grid.js';
 import { initVersion } from './version.js';
+import { initShare, SHARE_LEVEL } from './share.js';
 import { cleanPositions, tabLabel, withPositions } from './positions.js';
 import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
 
@@ -30,6 +31,20 @@ initVersion($('app-version'), () => versionInfo, $('app-restart'));
 let serverKeepsPositions = false;
 const positionsReady = versionInfo.then(info => {
   serverKeepsPositions = (info?.server_level ?? 0) >= 9;
+});
+// SHARE SOLVES: the top bar's opt-in switch (off until the user turns it on)
+const serverLevel = versionInfo.then(info => info?.server_level ?? 0);
+let serverShares = false;
+serverLevel.then(lv => { serverShares = lv >= SHARE_LEVEL; });
+initShare({
+  els: {
+    item: $('share-item'), label: $('share-label'), light: $('share-light'), note: $('share-note'),
+    panel: $('share-panel'), toggle: $('share-switch'), word: $('share-switch-word'),
+    name: $('share-name'), nameNote: $('share-name-note'),
+    postflop: $('share-postflop'), reports: $('share-reports'), hands: $('share-hands'),
+    counts: $('share-counts'), warn: $('share-warn'), sentOpen: $('share-sent-open'), sent: $('share-sent'),
+  },
+  api, toast, level: serverLevel,
 });
 
 // ---------------------------------------------------------------------------
@@ -1737,6 +1752,8 @@ const myHands = initMyHands({
   toast,
   // a hand's flop, solved again in Browse at one of its decisions
   openHand: ({ spot, board, path, player, cell }) => openReportSpot(spot, board, path, { player, cell }),
+  // an older server refuses a job that names its Lab export
+  namesLab: () => serverShares,
 });
 handsBusy = myHands.busy;
 $('status-pill').addEventListener('click', () => { if (handsBusy()) showTab('hands'); });
