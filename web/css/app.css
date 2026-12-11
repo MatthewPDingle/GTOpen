@@ -1,5 +1,20 @@
 /* GTOpen — precision-instrument dark UI */
 
+/* A zero without the dot, for the medium and bold numbers only. IBM Plex
+   Mono's dotted zero fills in at those weights in small sizes and reads as
+   an 8 or a 9. These two tiny fonts hold just that one glyph (the font's
+   own plain zero) and lie over the Google copy for the digit zero; the
+   regular weight keeps its dotted zero. Made by tools/fonts/make_plain_zero.py
+   from IBM Plex Mono, Copyright 2017 IBM Corp., SIL Open Font License 1.1. */
+@font-face {
+  font-family: "IBM Plex Mono"; font-style: normal; font-weight: 500; unicode-range: U+30;
+  src: url(data:font/woff2;base64,d09GMgABAAAAAAKIAA0AAAAABUwAAAI3AAIBRwAAAAAAAAAAAAAAAAAAAAAAAAAAGyAcMAZgADQREAp0gRUBNgIkAwgLCAAEIAWEXAcgG4YEERWUuwBfHfCGUuM3cJaOKpg+/aiDgzjAxnbNQXwE0VpZPbsH/CQBXTZADtkhWUCSLhrBCCD3sVlkk32mkAGryqpzvhbHBcDWnANlcn7EDoBdIQ8t5zMSfkrv+JvPh9kDbngBhhqtaWGAi9OsiCNMp68JEkWR/ulO3BxuRKJVgaZho2LNui3b1OVQloBAU2GOjHPf0NHLZ44ZPXb43Amj/GKQp10xo0J6cruwub5YHLA1FtcbqVVtVFImZQgA2Lhq63gwz7ysXU5HkUcMIiDl6RnGZUjIMCQTGJIbRy4XmFeWzii/Cpg0U9fUp1aWeiADVSRMYjGqaANSWQ51Dz9ZQHH7UetpkVtpsqOPuL3mk3Crs1qrDs1btnfkfiMPjMf2qh7+wJH7kZX7Ni89dfj8ocLYDLBDF86SqoJxKMqZVKSXgRTrn6vZ3pJ/9Vb2A986G95l8H0lVT6isSII8vj/l7RLoUiFAABE2mVcoRDITEo5zi0pBGr2yETewB4wFabtoZKuG8l8RlVNov6oToB/m12L4qNhnHxJS8WgpqKqDcwHa2A+paQE9IMAtizTMbAGfN0XuiXT0zbBCDyQYrBGVz/DA8pnYJGpzi56J6VvepM4+rjAMRb8tggBywu0o2cZFQAegwvksUKFcL6C23H19EoFCtZFwTWa54GqUs4GJ3Vb/SjPelk6sOxgSn9rViCZ29/j/z33AMWc9JSVGYd0wqbE6KAkJlm2naz2nLzArbxvnREAAAAA) format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono"; font-style: normal; font-weight: 600; unicode-range: U+30;
+  src: url(data:font/woff2;base64,d09GMgABAAAAAAKkAA0AAAAABVAAAAJTAAIBRwAAAAAAAAAAAAAAAAAAAAAAAAAAGyAcMAZgADQREApwgQ0BNgIkAwgLCAAEIAWEZAcgG4YEaC4KbGPi2DA+aOYg5tpFeRMHY/3VeIhfo72Z/aeaRLxdE+2KWCoHkVIpjWbSNESxSGUv13LzRdSZLUgEBUTqIHTHSZ5kEZyqqzZFHNxebJGmCXhucAPZvsi4QTguWt3/JPSQ/7r1/MB2PF2KAg0xim5qwgBv0LVia7zoPkGiKNL6h+3MGr0jlnvMOUnJBVoNocjewe4pNCpQAxA0S0bUXNe7VR0BPccmQOkwKHmRF+rIx4UCTk8Wt11mu7kl25paGrKSFQIAjmcPCWvGur0ulkpEHxCQJZ8GY2qQqNCvRqBfrTGgKAJrzxn1RwGjVpq16tZQ0wUq0IjEGLAKNKIdkLXubufNgeL2y2h7l2uevd9+kIdufSPXWmzbezC2eEMfz8/ok/HgWX3pPyBDpgb+n7VvLpevZ8T6emrXlfcoKDQKxgBT/9zK1wIZh+2DT96yY+dfc1v1A761bX6A70vz9TSiZUEQlPj/l7wwaLC2EABA5AU0aBBBZUzBCBIRMdDkSo0oLbgCgMOca5w6PfKXD2404wd3xJjfJjtt5atdqUyVpgiShSaMGTcLbVm2B7m7WmYEWhKJoKIalFkB9uwSxjdiw6kDGSaBrjFaCp1gYsqyVMR3jBGKIg6tCc4+bJ6S1LC5LpXsjnAixVllDo1BjBwV1WsE4/GhIgAftGlJTHe27MJxsju42wFD6vk1DEWZaNxI+nEbOSzsScxR4lAiDleEQWWKJSHnGEuO4H9vLUCSZWUWjBpleDQlYxkjDCUyIqUJow6s25X0GsGtngsgAAAAAA==) format("woff2");
+}
+
 :root {
   /* neutral dark theme */
   --bg: #141414;
