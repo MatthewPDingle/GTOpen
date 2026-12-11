@@ -26,7 +26,7 @@ import { preWords, timeline, num } from './hand_words.js';
 import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine } from './hand_replay.js';
 import { SUIT_GLYPH } from './cards.js';
 import { RARE_STEP } from './preflop_reach.js';
-import { leaksOf, sortLeaks, GROUPS } from './hand_leaks.js';
+import { leaksOf, sortLeaks, statsOf, GROUPS } from './hand_leaks.js';
 import {
   emptyFilter, keeps, anyOn, isOn, KINDS, kindText, toggle, toggleShape, SHAPES, gridClass, pickCounts, seatsOf, daysOf, dayBefore,
   POTS, PARTS, FLOPS, STREETS, LOSSES,
@@ -368,8 +368,9 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     sessions: [], name: null, doc: null, results: {}, rows: [],
     sort: { key: 'lost', dir: -1 }, open: null, all: false,
     filter: emptyFilter(), pop: null, counts: null, kept: null,
-    // the view under the filters ('hands' the list, 'leaks'), how the leaks
-    // are grouped and sorted, and the leak whose hands the list shows
+    // the view under the filters ('hands' the list, 'leaks', 'stats' you
+    // against the solve), how the leaks are grouped and sorted, and the leak
+    // or stat whose hands the list shows
     view: 'hands', group: 'spot', lsort: { key: 'lost', dir: -1 }, lall: false, leak: null,
     game: undefined, gameWhy: '', run: null, note: '', old: false, addNote: '',
     opts: readOpts(store?.getItem(OPTS_KEY)), level: 0,
@@ -894,18 +895,22 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     lost: 'What those mistakes gave up against the solve, in all.',
     per100: 'This leak’s loss for every 100 hands checked.',
   };
+  const SOLVE_TH = `<th class="r">THE SOLVE <button type="button" class="info-dot" aria-label="What the solve's number is" data-tip="${esc(LEAK_TIPS.solve)}">?</button></th>`;
+  // the words at the end of a row that opens its hands
+  const goCell = hands => `<td class="go">${hands ? `<b>SEE THE ${hands === 1 ? 'HAND' : `${many(hands)} HANDS`} </b>▸` : ''}</td>`;
+  const noneHtml = (hands, head = '') => {
+    const why = !hands ? (S.kept ? 'No checked hand passes these filters.' : 'No hand is checked yet.') : `No mistakes in ${hands === 1 ? 'this hand' : `these ${many(hands)} hands`}.`;
+    return `${head}<div class="mh-none">${why}${S.kept ? ' <button type="button" class="btn sm" data-act="fclear">CLEAR THE FILTERS</button>' : ''}</div>`;
+  };
   function leaksHtml() {
     const rows = passing();
     const L = leaksOf(rows, S.group);
     const groups = `<div class="mh-lhead"><span class="seg-cap">GROUP BY</span><div class="seg">${GROUPS.map(([k, label]) =>
       `<button type="button" class="${S.group === k ? 'active' : ''}" data-act="lgroup" data-v="${k}">${label}</button>`).join('')}</div></div>`;
-    if (!L.leaks.length) {
-      const why = !L.hands ? (S.kept ? 'No checked hand passes these filters.' : 'No hand is checked yet.') : `No mistakes in ${L.hands === 1 ? 'this hand' : `these ${many(L.hands)} hands`}.`;
-      return `${groups}<div class="mh-none">${why}${S.kept ? ' <button type="button" class="btn sm" data-act="fclear">CLEAR THE FILTERS</button>' : ''}</div>`;
-    }
+    if (!L.leaks.length) return noneHtml(L.hands, groups);
     const all = sortLeaks(L.leaks, S.lsort.key, S.lsort.dir);
     const shown = S.lall ? all : all.slice(0, LEAKS_SHOWN);
-    S.leaks = shown;
+    S.leaks = shown.map(l => ({ label: 'Leak', text: `${l.where}: ${l.what}`, ids: l.ids, at: l.at }));
     const th = (key, label, tip) => {
       const on = S.lsort.key === key;
       return `<th class="r${on ? ' s' : ''}"><button type="button" data-lsort="${key}" data-tip="${esc(`${tip} Click to sort by it.`)}">${label}${on ? (S.lsort.dir < 0 ? ' ▾' : ' ▴') : ''}</button></th>`;
@@ -922,7 +927,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         `<td class="num">${many(l.mistakes)}</td>` +
         `<td class="lost"><span class="${share >= 0.1 ? 'bg' : share >= 0.04 ? 'sm' : ''}">${bbText(l.lost)}</span></td>` +
         `<td class="num dim">${l.per100 >= 0.995 ? l.per100.toFixed(1) : l.per100.toFixed(2)}</td>` +
-        `<td class="go"><b>SEE THE ${hands === 1 ? 'HAND' : `${many(hands)} HANDS`} </b>▸</td></tr>`;
+        `${goCell(hands)}</tr>`;
     };
     const part = shown.reduce((x, l) => x + l.lost, 0);
     const foot = all.length > shown.length
@@ -930,20 +935,57 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         `<button type="button" class="btn sm" data-act="lall">SHOW ALL ${all.length}</button></div>`
       : '';
     return `${groups}<table class="mh-list mh-leaks"><thead><tr><th>THE LEAK</th>${th('times', 'TIMES', LEAK_TIPS.times)}` +
-      `<th class="r" data-tip="${esc(LEAK_TIPS.you)}">YOU</th><th class="r" data-tip="${esc(LEAK_TIPS.solve)}">THE SOLVE</th><th>${TRACK_KEY}</th>` +
+      `<th class="r" data-tip="${esc(LEAK_TIPS.you)}">YOU</th>${SOLVE_TH}<th>${TRACK_KEY}</th>` +
       `${th('mistakes', 'MISTAKES', LEAK_TIPS.mistakes)}${th('lost', 'LOST, BB', LEAK_TIPS.lost)}<th class="r" data-tip="${esc(LEAK_TIPS.per100)}">PER 100 HANDS</th><th></th></tr></thead>` +
       `<tbody>${shown.map(row).join('')}</tbody></table>${foot}`;
   }
-  // A leak was clicked: the list, with only the hands of that leak.
+  // ---------------------------------------------------- you vs the solve --
+
+  const STAT_TIPS = {
+    times: 'How often the choice came up.',
+    mistakes: 'The mistakes that move this number: doing it where the solve’s best play is something else, or not doing it where it is.',
+    cost: 'What those mistakes gave up against the solve, in all.',
+  };
+  function statsHtml() {
+    const rows = passing();
+    const stats = statsOf(rows).filter(st => st.times);
+    if (!stats.length) return noneHtml(0);
+    const lost = rows.reduce((x, r) => x + r.lost, 0);
+    S.leaks = stats.map(st => ({ label: 'Mistakes', text: st.name, ids: st.ids, at: st.at }));
+    // one decimal where there are hands enough for it to mean something
+    const pct = (x, st) => (x == null ? '' : st.times >= 2000 ? `${(x * 100).toFixed(1)}%` : pc(x));
+    let group = '';
+    const row = (st, i) => {
+      const head = st.group === group ? '' : `<tr class="mh-sgroup"><td colspan="8">${group = st.group}</td></tr>`;
+      const share = lost > 0 ? st.cost / lost : 0;
+      const near = st.you != null && Math.abs(st.you - st.solve) < GAP_SHOWN;
+      return `${head}<tr class="${st.ids.length ? 'mh-leak' : 'mh-still'}${near ? ' near' : ''}" ${st.ids.length ? `data-leak="${i}" tabindex="0"` : ''}>` +
+        `<td class="w"><span data-tip="${esc(st.tip)}">${esc(st.name)}</span></td>` +
+        `<td class="num dim">${many(st.times)}</td>` +
+        `<td class="num">${pct(st.you, st)}</td>` +
+        `<td class="num dim">${pct(st.solve, st)}</td>` +
+        `<td>${trackHtml(st.you, st.solve)}</td>` +
+        `<td class="num">${st.mistakes ? many(st.mistakes) : ''}</td>` +
+        `<td class="lost"><span class="${share >= 0.1 ? 'bg' : share >= 0.04 ? 'sm' : ''}">${st.mistakes ? bbText(st.cost) : ''}</span></td>` +
+        `${goCell(st.ids.length)}</tr>`;
+    };
+    const th = (label, tip) => `<th class="r" data-tip="${esc(tip)}">${label}</th>`;
+    return `<table class="mh-list mh-leaks mh-stats"><thead><tr><th>HOW OFTEN YOU</th>${th('TIMES', STAT_TIPS.times)}` +
+      `<th class="r" data-tip="${esc(LEAK_TIPS.you)}">YOU</th>${SOLVE_TH}<th>${TRACK_KEY}</th>` +
+      `${th('MISTAKES', STAT_TIPS.mistakes)}${th('COST YOU, BB', STAT_TIPS.cost)}<th></th></tr></thead>` +
+      `<tbody>${stats.map(row).join('')}</tbody></table>`;
+  }
+
+  // A leak or a stat was clicked: the list, with only the hands of its mistakes.
   function openLeak(i) {
     const l = S.leaks?.[i];
     if (!l) return;
-    S.leak = { text: `${l.where}: ${l.what}`, ids: new Set(l.ids), at: l.at };
+    S.leak = { label: l.label, text: l.text, ids: new Set(l.ids), at: l.at };
     S.view = 'hands'; S.open = null; S.step = null; S.all = false; S.sort = { key: 'lost', dir: -1 };
     renderViews(); renderList(); renderFilters();
     els.main.querySelector('#mh-views')?.scrollIntoView({ block: 'nearest' });
   }
-  const viewsHtml = () => `<div class="seg">${[['hands', 'HANDS'], ['leaks', 'LEAKS']].map(([k, label]) =>
+  const viewsHtml = () => `<div class="seg">${[['hands', 'HANDS'], ['leaks', 'LEAKS'], ['stats', 'YOU VS THE SOLVE']].map(([k, label]) =>
     `<button type="button" class="${S.view === k ? 'active' : ''}" data-act="view" data-v="${k}">${label}</button>`).join('')}</div>`;
   function renderViews() {
     const box = els.main.querySelector('#mh-views');
@@ -952,7 +994,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
 
   function renderList() {
     const box = els.main.querySelector('#mh-listbox');
-    if (box) box.innerHTML = S.view === 'leaks' ? leaksHtml() : listHtml();
+    if (box) box.innerHTML = S.view === 'leaks' ? leaksHtml() : S.view === 'stats' ? statsHtml() : listHtml();
     const sum = els.main.querySelector('#mh-fsum');
     if (sum) sum.innerHTML = keptHtml();
   }
@@ -968,7 +1010,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     : '');
   // the leak whose hands the list shows, as one more button of the line
   const leakChip = () => (S.leak && S.view === 'hands'
-    ? `<button type="button" class="mh-fb on mh-leakchip" data-act="lclear" data-tip="The list shows the hands of this leak, and each opens at that decision. Click to show every hand again.">Leak: <b>${esc(S.leak.text)}</b><em>✕</em></button>`
+    ? `<button type="button" class="mh-fb on mh-leakchip" data-act="lclear" data-tip="The list shows the hands of these mistakes, and each opens at that decision. Click to show every hand again.">${esc(S.leak.label)}: <b>${esc(S.leak.text)}</b><em>✕</em></button>`
     : '');
   // are the two days of the filter the session's last `n` days?
   const lastDays = n => { const last = daysOf(S.rows).last; return !!last && S.filter.to === last && S.filter.from === dayBefore(last, n - 1); };
@@ -1253,7 +1295,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       if (v === S.view) return;
       // back at the leaks, the list is every hand's again
       S.view = v; S.open = null; S.step = null; S.lall = false;
-      if (v === 'leaks') S.leak = null;
+      if (v !== 'hands') S.leak = null;
       renderViews(); renderList(); renderFilters();
       return;
     }

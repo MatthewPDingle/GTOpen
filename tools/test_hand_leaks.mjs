@@ -1,6 +1,6 @@
 // The leaks of My Hands: node tools/test_hand_leaks.mjs
 import assert from 'node:assert/strict';
-import { contexts, factsOf, leaksOf, leakWords, sortLeaks, article, GROUPS, OFTEN } from '../web/js/hand_leaks.js';
+import { contexts, factsOf, leaksOf, leakWords, sortLeaks, article, GROUPS, OFTEN, STATS, statsOf } from '../web/js/hand_leaks.js';
 import { timeline } from '../web/js/hand_words.js';
 
 // six seats in the order they act before the flop; the user is `hero`
@@ -26,7 +26,10 @@ assert.deepEqual(GROUPS.map(g => g[0]), ['spot', 'street', 'line', 'held']);
 // --- where a decision was made: before the flop ---
 // folded to the user on the cutoff
 let h = hand(2, ['Ks', '7d'], [...folds(0, 1), [2, 'fold']]);
-assert.deepEqual(contexts(h), [{ street: 'Preflop', spot: 'CO, folded to you', line: 'Preflop, folded to you', held: 'Preflop, with other offsuit cards' }]);
+assert.deepEqual(contexts(h), [{
+  street: 'Preflop', spot: 'CO, folded to you', line: 'Preflop, folded to you', held: 'Preflop, with other offsuit cards',
+  tag: { pre: 'first', seat: 'CO', first: true },
+}]);
 // the big blind against a button open
 h = hand(5, ['9h', '8h'], [...folds(0, 1, 2), [3, 'raise', 2.5], [4, 'fold'], [5, 'fold']]);
 assert.equal(contexts(h)[0].spot, 'BB against a BTN open');
@@ -233,5 +236,86 @@ assert.deepEqual(L.leaks.map(l => l.where), ['CO, folded to you', 'BB against a 
 assert.deepEqual(sortLeaks(L.leaks, 'mistakes', -1).map(l => l.mistakes), [3, 1]);
 assert.deepEqual(sortLeaks(L.leaks, 'times', 1).map(l => l.times), [1, 14]);
 assert.deepEqual(sortLeaks(L.leaks, 'lost', -1).map(l => l.where), ['CO, folded to you', 'BB against a BTN open']);
+
+// --- the tags the stats read ---
+// opened the button, bet the flop, checked the turn back, folded the river (the hand above)
+h = hand(3, ['As', 'Kd'], [...folds(0, 1, 2), [3, 'raise', 2.5], [4, 'fold'], [5, 'call', 2.5]], {
+  board: ['Qh', '8s', '4d', '2c', '9h'],
+  flop: [[5, 'check'], [3, 'bet', 1.8], [5, 'call', 1.8]],
+  turn: [[5, 'check'], [3, 'check']],
+  river: [[5, 'bet', 3], [3, 'fold']],
+});
+assert.deepEqual(contexts(h).map(x => x.tag), [
+  { pre: 'first', seat: 'BTN', first: true },
+  { post: 0, facing: 'none', had: 'me', ip: true },
+  { post: 1, facing: 'none', had: 'me', ip: true },
+  { post: 2, facing: 'bet', had: 'nobody', ip: true },
+]);
+// the big blind calls an open, check-raises the flop and is called, bets the turn and is raised
+h = hand(5, ['Jh', 'Th'], [...folds(0, 1, 2), [3, 'raise', 2.5], [4, 'fold'], [5, 'call', 2.5]], {
+  board: ['Jd', '7h', '2h', '2s'],
+  flop: [[5, 'check'], [3, 'bet', 2], [5, 'raise', 7], [3, 'call', 7]],
+  turn: [[5, 'bet', 12], [3, 'raise', 40], [5, 'fold']],
+});
+assert.deepEqual(contexts(h).map(x => x.tag), [
+  { pre: 'open', seat: 'BB', first: true },
+  { post: 0, facing: 'none', had: 'them', ip: false },
+  { post: 0, facing: 'bet', had: 'them', ip: false },
+  { post: 1, facing: 'none', had: 'me', ip: false },
+  { post: 1, facing: 'raise', had: 'me', ip: false },
+]);
+// an open that is 3-bet: the second decision is not the hand's first
+h = hand(2, ['Ah', 'Qh'], [...folds(0, 1), [2, 'raise', 2.5], [3, 'raise', 8], ...folds(4, 5), [2, 'fold']]);
+assert.deepEqual(contexts(h).map(x => x.tag), [{ pre: 'first', seat: 'CO', first: true }, { pre: 'threebet', seat: 'CO', first: false }]);
+h = hand(5, ['Ac', '9d'], [[0, 'fold'], [1, 'raise', 2.5], [2, 'raise', 8], ...folds(3, 4), [5, 'fold']]);
+assert.equal(contexts(h)[0].tag.pre, 'cold');
+
+// --- you against the solve ---
+assert.deepEqual(STATS.map(st => st.key), ['vpip', 'pfr', 'rfi', '3bet', 'f3b', 'bb', 'cbet', 'fcb', 'rf', 'bt', 'ft', 'br', 'fr', 'rr']);
+assert.ok(STATS.every(st => st.tip && st.name && st.group));
+// the big blind against a button open ten times: six folds, three of them hands the solve calls
+rows = bbRows(10, 6, 3);
+let st = Object.fromEntries(statsOf(rows).map(x => [x.key, x]));
+assert.equal(st.vpip.times, 10);
+assert.ok(Math.abs(st.vpip.you - 0.4) < 1e-9, 'the user plays 4 of 10');
+assert.ok(Math.abs(st.vpip.solve - 0.7) < 1e-9, 'the solve plays 7 of those 10 hands');
+assert.equal(st.vpip.mistakes, 3);
+assert.ok(Math.abs(st.vpip.cost - 1.2) < 1e-9);
+assert.deepEqual(st.vpip.ids, rows.slice(0, 3).map(r => r.hand.id));
+assert.equal(st.vpip.at[st.vpip.ids[0]], 0);
+assert.ok(Math.abs(st.bb.you - 0.4) < 1e-9 && Math.abs(st.bb.solve - 0.7) < 1e-9 && st.bb.times === 10);
+assert.equal(st.pfr.you, 0);
+assert.equal(st.pfr.solve, 0);
+assert.equal(st.pfr.mistakes, 0, 'a fold where the solve calls does not move the raises');
+assert.equal(st['3bet'].times, 10);
+assert.equal(st.rfi.times, 0);
+assert.equal(st.rfi.you, null, 'no times, no number');
+assert.equal(st.cbet.times, 0);
+// after the flop: the button's hand above, with a bet the solve checks and a river fold the solve calls
+h = hand(3, ['As', 'Kd'], [...folds(0, 1, 2), [3, 'raise', 2.5], [4, 'fold'], [5, 'call', 2.5]], {
+  board: ['Qh', '8s', '4d', '2c', '9h'],
+  flop: [[5, 'check'], [3, 'bet', 1.8], [5, 'call', 1.8]],
+  turn: [[5, 'check'], [3, 'check']],
+  river: [[5, 'bet', 3], [3, 'fold']],
+});
+e = timeline(h);
+e[0].d = dec('pre', [{ kind: 'fold' }, { kind: 'raise' }], 1, [0, 1], [0, 0.4]);
+e[1].d = dec(0, CHECK_BET_BET, 1, [1, 0, 0], [1.0, 0.6, 0.2]);          // a c-bet the solve checks: 0.4
+e[2].d = dec(1, CHECK_BET_BET, 0, [0.5, 0.5, 0], [1.0, 1.0, 0.5]);      // the solve mixes: no mistake
+e[3].d = dec(2, FOLD_CALL_RAISE, 0, [0, 1, 0], [0, 0.9, -3]);           // a river fold the solve calls: 0.9
+st = Object.fromEntries(statsOf([{ hand: h, entries: e, any: true }]).map(x => [x.key, x]));
+assert.deepEqual([st.vpip.you, st.pfr.you, st.rfi.you, st.rfi.solve], [1, 1, 1, 1]);
+assert.deepEqual([st.cbet.times, st.cbet.you, st.cbet.solve, st.cbet.mistakes], [1, 1, 0, 1]);
+assert.ok(Math.abs(st.cbet.cost - 0.4) < 1e-9);
+assert.deepEqual([st.bt.times, st.bt.you, st.bt.solve, st.bt.mistakes], [1, 0, 0.5, 0]);
+assert.deepEqual([st.fr.times, st.fr.you, st.fr.solve, st.fr.mistakes], [1, 1, 0, 1]);
+assert.ok(Math.abs(st.fr.cost - 0.9) < 1e-9);
+assert.deepEqual([st.rr.times, st.rr.you, st.rr.solve, st.rr.mistakes], [1, 0, 0, 0], 'folding where the solve calls does not move the raises');
+assert.equal(st.br.times, 0, 'the river was bet into: no bet of the user to count');
+assert.equal(st.fcb.times, 0);
+// a wrong size moves no number
+e[1].d = dec(0, CHECK_BET_BET, 2, [0, 1, 0], [0.5, 1.0, 0.6]);
+st = Object.fromEntries(statsOf([{ hand: h, entries: e, any: true }]).map(x => [x.key, x]));
+assert.deepEqual([st.cbet.you, st.cbet.solve, st.cbet.mistakes, st.cbet.cost], [1, 1, 0, 0]);
 
 console.log('hand leaks: ok');

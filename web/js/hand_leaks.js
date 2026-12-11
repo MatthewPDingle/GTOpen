@@ -78,8 +78,15 @@ function heldAfter(cards, board) {
 
 /**
  * Where each of the user's decisions was made, one per entry of the hand's
- * timeline and in its order: `{ street, spot, line, held }`, each a short
- * phrase that reads before a colon.
+ * timeline and in its order: `{ street, spot, line, held, tag }`. The first
+ * four are short phrases that read before a colon. `tag` says the same for
+ * the stats: before the flop `{ pre, seat, first }` (`pre` is 'first' when
+ * folded to the user, 'limpers', 'open' against an open, 'limped', 'threebet'
+ * when the user's open was 3-bet, 'cold' against an open and a 3-bet,
+ * 'fourbet'; `first` on the user's first decision of the hand), after it
+ * `{ post, facing, had, ip }` (`post` 0 / 1 / 2; `facing` 'none', 'bet' or
+ * 'raise'; `had` who made the last bet or raise before this street: 'me',
+ * 'them' or 'nobody').
  */
 export function contexts(hand) {
   const out = [];
@@ -95,26 +102,33 @@ export function contexts(hand) {
   for (const s of hand.pre) {
     const raise = s.a === 'raise' || s.a === 'bet';
     if (s.p === hand.hero) {
-      let what, line;
+      let what, line, kind;
       if (level === 0) {
         what = limpers ? `${me}, behind ${limpers === 1 ? 'a limper' : 'limpers'}` : `${me}, folded to you`;
         line = limpers ? 'behind limpers' : 'folded to you';
+        kind = limpers ? 'limpers' : 'first';
       } else if (level === 1) {
-        if (mine.includes('call') || mine.includes('check')) { what = `${me}, you limped and were raised`; line = 'you limped and were raised'; }
+        if (mine.includes('call') || mine.includes('check')) { what = `${me}, you limped and were raised`; line = 'you limped and were raised'; kind = 'limped'; }
         else {
           what = `${me} against ${article(pos(raiser))} ${pos(raiser)} open${callers ? (callers === 1 ? ' and a caller' : ' and callers') : ''}`;
           line = 'against an open';
+          kind = 'open';
         }
       } else if (level === 2) {
         if (mine.includes('raise')) {
           what = `Your open was 3-bet, ${later(hand.hero, raiser) ? 'in position' : 'out of position'}`;
           line = 'your open was 3-bet';
-        } else { what = 'Against an open and a 3-bet'; line = 'against an open and a 3-bet'; }
+          kind = 'threebet';
+        } else { what = 'Against an open and a 3-bet'; line = 'against an open and a 3-bet'; kind = 'cold'; }
       } else {
         what = level === 3 ? 'Facing a 4-bet' : 'Facing a 5-bet or more';
         line = level === 3 ? 'facing a 4-bet' : 'facing a 5-bet or more';
+        kind = 'fourbet';
       }
-      out.push({ street: 'Preflop', spot: what, line: `Preflop, ${line}`, held: known ? `Preflop, with ${HELD_PRE(hand.cards)}` : 'Preflop' });
+      out.push({
+        street: 'Preflop', spot: what, line: `Preflop, ${line}`, held: known ? `Preflop, with ${HELD_PRE(hand.cards)}` : 'Preflop',
+        tag: { pre: kind, seat: me, first: !mine.length },
+      });
       mine.push(raise ? 'raise' : s.a);
     }
     if (raise) { level++; raiser = s.p; callers = 0; }
@@ -129,6 +143,8 @@ export function contexts(hand) {
   const others = order.filter(p => p !== hand.hero);
   const done = [];   // the user's own actions, street by street
   let ended = '';    // how the last street ended, from the user's side
+  // who made the last bet or raise before this street: 'me', 'them' or 'nobody'
+  let had = part.pot === 'unraised' ? 'nobody' : part.part === 'raiser' ? 'me' : 'them';
   // what a street's chips come to once the part nobody called has gone back
   const matched = put => {
     const sorted = [...put].sort((a, b) => b - a);
@@ -165,7 +181,8 @@ export function contexts(hand) {
         else what = ended;
         const lineWords = street === 0 ? beforeLine
           : `after you ${done.map((acts, i) => `${didOn(acts)} the ${STREET_LOW[i]}`).join(' and ')}`;
-        out.push({ street: name, spot: `${name}, ${where}, ${what}`, line: `${name}, ${lineWords}`, held: heldHere });
+        const faced = !(facing > 0) ? 'none' : mineHere.includes('bet') || mineHere.includes('raise') ? 'raise' : 'bet';
+        out.push({ street: name, spot: `${name}, ${where}, ${what}`, line: `${name}, ${lineWords}`, held: heldHere, tag: { post: street, facing: faced, had, ip } });
         mineHere.push(s.a);
       }
       if (raise) { aggressor = s.p; lastRaise = s.a === 'raise'; }
@@ -174,6 +191,7 @@ export function contexts(hand) {
     done.push(mineHere);
     pot += matched(put);
     const low = STREET_LOW[street];
+    had = aggressor < 0 ? 'nobody' : aggressor === hand.hero ? 'me' : 'them';
     ended = aggressor < 0 ? `after the ${low} was checked through`
       : aggressor === hand.hero ? `after your ${low} ${lastRaise ? 'raise' : 'bet'} was called`
       : `after you called a ${low} ${lastRaise ? 'raise' : 'bet'}`;
@@ -214,7 +232,7 @@ export function factsOf(row) {
       const b = bestAction(d, d.street === 'pre' ? RARE_STEP : PLAYED);
       if (b >= 0 && b !== d.chosen) best = kindOf(d.actions[b], d);
     }
-    out.push({ id: row.hand.id, k, day: (row.hand.date || '').slice(0, 10), street: STREET_KEY[d.street], where: at, did, kinds, mix, loss, best });
+    out.push({ id: row.hand.id, k, day: (row.hand.date || '').slice(0, 10), street: STREET_KEY[d.street], where: at, tag: at.tag, did, kinds, mix, loss, best });
   });
   kept.set(row, out);
   return out;
@@ -289,4 +307,72 @@ export const LEAK_SORTS = {
 export function sortLeaks(leaks, key = 'lost', dir = -1) {
   const f = LEAK_SORTS[key] || LEAK_SORTS.lost;
   return [...leaks].sort((a, b) => (f(a) - f(b)) * dir || b.lost - a.lost || a.key.localeCompare(b.key));
+}
+
+// ---------------------------------------------------------------- stats --
+
+const pre = f => f.tag.pre, post = (f, street) => f.tag.post === street;
+/**
+ * The numbers a tracker shows, each beside the solve's: `in` picks the
+ * decisions a stat is about, `does` the kinds of action it counts.
+ */
+export const STATS = [
+  { key: 'vpip', group: 'BEFORE THE FLOP', name: 'Put money in (VPIP)', in: f => !!pre(f) && f.tag.first, does: ['call', 'raise'],
+    tip: 'Your first choice of each hand: a call or a raise. Hands where everybody folded to your big blind are not counted.' },
+  { key: 'pfr', group: 'BEFORE THE FLOP', name: 'Raise (PFR)', in: f => !!pre(f) && f.tag.first, does: ['raise'],
+    tip: 'Your first choice of each hand: a raise.' },
+  { key: 'rfi', group: 'BEFORE THE FLOP', name: 'Raise first in', in: f => pre(f) === 'first', does: ['raise'],
+    tip: 'Everybody before you folded: you raise.' },
+  { key: '3bet', group: 'BEFORE THE FLOP', name: '3-bet', in: f => pre(f) === 'open', does: ['raise'],
+    tip: 'One player has raised before you: you raise again.' },
+  { key: 'f3b', group: 'BEFORE THE FLOP', name: 'Fold to a 3-bet', in: f => pre(f) === 'threebet', does: ['fold'],
+    tip: 'You raised first and were raised: you fold.' },
+  { key: 'bb', group: 'BEFORE THE FLOP', name: 'Defend the big blind against a raise', in: f => pre(f) === 'open' && f.tag.seat === 'BB', does: ['call', 'raise'],
+    tip: 'You are the big blind and one player has raised: you call or raise.' },
+  { key: 'cbet', group: 'FLOP', name: 'Bet after raising before the flop (c-bet)', in: f => post(f, 0) && f.tag.facing === 'none' && f.tag.had === 'me', does: ['bet'],
+    tip: 'You made the last raise before the flop and nobody has bet on it yet: you bet.' },
+  { key: 'fcb', group: 'FLOP', name: 'Fold to a c-bet', in: f => post(f, 0) && f.tag.facing === 'bet' && f.tag.had === 'them', does: ['fold'],
+    tip: 'The player who made the last raise before the flop bets it: you fold.' },
+  { key: 'rf', group: 'FLOP', name: 'Raise a bet', in: f => post(f, 0) && f.tag.facing === 'bet', does: ['raise'],
+    tip: 'You face a bet on the flop: you raise.' },
+  { key: 'bt', group: 'TURN', name: 'Bet again after betting the flop', in: f => post(f, 1) && f.tag.facing === 'none' && f.tag.had === 'me', does: ['bet'],
+    tip: 'Your bet or raise on the flop was called and nobody has bet the turn yet: you bet.' },
+  { key: 'ft', group: 'TURN', name: 'Fold to a bet', in: f => post(f, 1) && f.tag.facing === 'bet', does: ['fold'],
+    tip: 'You face a bet on the turn: you fold.' },
+  { key: 'br', group: 'RIVER', name: 'Bet', in: f => post(f, 2) && f.tag.facing === 'none', does: ['bet'],
+    tip: 'Nobody has bet the river yet: you bet.' },
+  { key: 'fr', group: 'RIVER', name: 'Fold to a bet', in: f => post(f, 2) && f.tag.facing === 'bet', does: ['fold'],
+    tip: 'You face a bet on the river: you fold.' },
+  { key: 'rr', group: 'RIVER', name: 'Raise a bet', in: f => post(f, 2) && f.tag.facing === 'bet', does: ['raise'],
+    tip: 'You face a bet on the river: you raise.' },
+];
+
+/**
+ * The stats of these rows, in the order of `STATS`:
+ * `{ key, group, name, tip, times, you, solve, mistakes, cost, ids, at }`.
+ * `you` and `solve` are how often the user and the solve (with the user's
+ * very cards) do it, over the times the solve holds those cards (null with
+ * none); `mistakes` and `cost` are the mistakes that move the number: doing
+ * it where the solve's best play is something else, or the other way round.
+ */
+export function statsOf(rows) {
+  const out = STATS.map(st => ({ key: st.key, group: st.group, name: st.name, tip: st.tip, times: 0, n: 0, mine: 0, theirs: 0, mistakes: 0, cost: 0, ids: [], at: {} }));
+  for (const row of rows) {
+    if (!row.any) continue;
+    for (const f of factsOf(row)) {
+      if (!f.tag) continue;
+      STATS.forEach((st, i) => {
+        if (!st.in(f)) return;
+        const t = out[i], did = st.does.includes(f.did);
+        t.times++;
+        if (f.mix) { t.n++; if (did) t.mine++; for (const k of st.does) t.theirs += f.mix[k] || 0; }
+        if (f.loss > 0 && f.best && did !== st.does.includes(f.best)) {
+          t.mistakes++;
+          t.cost += f.loss;
+          if (!(f.id in t.at)) { t.ids.push(f.id); t.at[f.id] = f.k; }
+        }
+      });
+    }
+  }
+  return out.map(({ n, mine, theirs, ...t }) => ({ ...t, you: n ? mine / n : null, solve: n ? theirs / n : null }));
 }
