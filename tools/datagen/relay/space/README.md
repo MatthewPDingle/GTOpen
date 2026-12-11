@@ -15,7 +15,7 @@ short_description: Takes shared solves from the GTOpen app
 The [GTOpen](https://github.com/MatthewPDingle/GTOpen) poker solver has a switch,
 SHARE SOLVES, that gives the flops a user studies to the public training data
 [GTOpen/gtopen-leaf-values](https://huggingface.co/datasets/GTOpen/gtopen-leaf-values).
-This Space is where the app sends them, so that sharing needs no account.
+This service is where the app sends them, so that sharing needs no account.
 
 For every upload it checks that the file is a file of shared solves and nothing
 else, and opens a pull request on the dataset that adds it. It cannot merge:

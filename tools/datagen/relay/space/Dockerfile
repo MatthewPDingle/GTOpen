@@ -1,4 +1,5 @@
-# GTOpen's solve relay as a Hugging Face Space (Docker). See relay.py.
+# GTOpen's solve relay as a container (Render: render.yaml at the repository
+# root; a Hugging Face Space works too). See relay.py.
 FROM python:3.12-slim
 
 RUN useradd -m -u 1000 user

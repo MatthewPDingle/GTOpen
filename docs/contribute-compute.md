@@ -372,8 +372,7 @@ share. Shared solves are published under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) like the rest.
 
 **No account.** The app sends each file to GTOpen's relay, a small public
-service (`tools/datagen/relay/`, a Hugging Face Space of the GTOpen
-organisation). The relay checks that the file is a file of shared solves
+service (`tools/datagen/relay/`). The relay checks that the file is a file of shared solves
 and nothing else, and opens the pull request on the dataset. It cannot
 merge anything, it keeps nothing, and it limits how much one sender can
 send.
@@ -601,31 +600,51 @@ no such tree is rejected rather than merged unchecked).
 
 ### The relay for shared solves
 
-The app's SHARE SOLVES switch sends files to `https://gtopen-solve-relay.hf.space`
-(`RELAY_URL` in `crates/server/src/share.rs`), a Hugging Face Space made from
-`tools/datagen/relay/space/`. Its one secret is a token it opens pull
-requests with: a fine-grained token that can open pull requests on the
-dataset and nothing else, so it cannot change the dataset or anything
-besides it. The validator then checks and merges as for any upload; give it
+The app's SHARE SOLVES switch sends files to the relay, a small web service
+made from `tools/datagen/relay/space/`. It runs on Render's free plan
+(`render.yaml` at the root of the repository), and the app finds it through
+`tools/datagen/relay/address.json` on `master`, which it reads before it
+sends. So the relay can move to another host by changing that one file; no
+app has to be rebuilt. `"relay": ""` in that file pauses sharing everywhere:
+apps keep their solves and send them when an address is back.
+
+The relay's one secret is a token it opens pull requests with: a
+fine-grained Hugging Face token that can open pull requests on the dataset
+and nothing else, so it cannot change the dataset or anything besides it.
+The validator then checks and merges as for any upload; give it
 `--real-max-vram` as above and it re-solves only shared examples that fit
 (a file with none has its smallest example solved again, never merged
 unchecked).
 
-```sh
-python tools/datagen/relay/deploy.py           # once, and after a change to the relay: asks for the token, hidden
-python tools/datagen/relay/deploy.py --code    # update the relay's code only
-python tools/datagen/relay/deploy.py --pause   # take it offline; apps keep their solves and send them later
-python tools/datagen/relay/deploy.py --resume
-python tools/datagen/relay/test_relay.py       # the relay's tests (nothing is sent)
-```
+To put it online:
 
-`deploy.py` reads what the token is allowed to do before it stores it, and
-refuses one that can do more than the relay needs to be given. Update and
-restart the validator before the relay goes online: an older validator
-closes shared files as unexpected. The relay limits a sender to 12 files an
-hour and 80 a day, an address to 24 an hour and everybody together to 150
-an hour; a file is 4 MB and 200 examples at most. Senders without a name
-are counted together as `anonymous` in `progress.json` and on the graph.
+1. Update and restart the validator first: an older validator closes shared
+   files as unexpected.
+2. Make the token and check it: `python tools/datagen/relay/deploy.py` asks
+   for it, hidden, and says what it may do. Its text says which boxes to
+   tick.
+3. Open <https://render.com/deploy?repo=https://github.com/MatthewPDingle/GTOpen>,
+   sign in to Render, paste the token where it asks for `HF_TOKEN` and
+   deploy. The token is kept by Render as a secret and is never in the
+   repository.
+4. Put the service's address into `tools/datagen/relay/address.json` and
+   merge that to `master`.
+
+A free service sleeps when nobody has used it for a while and takes about a
+minute to wake. The app waits for the answer, or keeps its file and tries
+again later, so nothing is lost. The relay never changes by a push
+(`autoDeployTrigger: off`): after a change to its code, press Manual Deploy
+on the service's page. Suspend there takes it offline.
+`python tools/datagen/relay/test_relay.py` runs its tests (nothing is sent).
+Until July 2026 it could have been a free Hugging Face Space; those now need
+a paid plan (`deploy.py --hf-space` is kept for an account that has one).
+
+The relay limits a sender to 12 files an hour and 80 a day, an address to 24
+an hour and everybody together to 150 an hour; a file is 4 MB and 200
+examples at most. Its counters are kept in memory, so they start again after
+a sleep; the validator, not the relay, is what decides what gets in. Senders
+without a name are counted together as `anonymous` in `progress.json` and on
+the graph.
 
 ### Changing what contributors solve
 

@@ -45,9 +45,19 @@ use solver::{
 use super::*;
 
 /// Where files are sent: GTOpen's relay (tools/datagen/relay). It opens the
-/// dataset pull request, so the app holds no token and a user needs no
-/// account. `GTOPEN_SHARE_RELAY` names another one (tests, a fork).
-const RELAY_URL: &str = "https://gtopen-solve-relay.hf.space";
+/// pull request on the dataset, so nobody who shares needs a Hugging Face
+/// account. Its address is published in a small file on GitHub
+/// (`ADDRESS_URL`), read before a file is sent, so the relay can move to
+/// another host without a new build of the app; `RELAY_URL` is the address
+/// used while that file cannot be read. `GTOPEN_SHARE_RELAY` names another
+/// relay outright (tests, a fork), `GTOPEN_SHARE_ADDRESS` another file.
+const RELAY_URL: &str = "https://gtopen-solve-relay.onrender.com";
+const ADDRESS_URL: &str =
+    "https://raw.githubusercontent.com/MatthewPDingle/GTOpen/master/tools/datagen/relay/address.json";
+/// How long a read address is used before the file is read again, and how
+/// soon a failed read is tried again.
+const ADDRESS_EVERY: Duration = Duration::from_secs(30 * 60);
+const ADDRESS_AGAIN: Duration = Duration::from_secs(5 * 60);
 /// Examples a file holds before it is sent while nothing more is waiting
 /// (with flops still waiting it fills up to `solver::share::MAX_EXAMPLES`).
 const BATCH: usize = 25;
@@ -208,6 +218,11 @@ struct Live {
 pub(crate) struct ShareState {
     dir: PathBuf,
     relay: String,
+    /// The published address file, when the relay is not named outright,
+    /// and what it last said: when it was read, and the address (`None`
+    /// while the file says sharing is paused).
+    address_file: Option<String>,
+    address: Mutex<Option<(Instant, Option<String>)>>,
     /// Kept situations by key, and their keys oldest first.
     kept: Mutex<(HashMap<u64, Situation>, Vec<u64>)>,
     live: Mutex<Live>,
@@ -222,13 +237,15 @@ pub(crate) struct ShareState {
 
 impl Default for ShareState {
     fn default() -> Self {
-        ShareState::at(
-            PathBuf::from("saves/share"),
-            std::env::var("GTOPEN_SHARE_RELAY")
-                .ok()
-                .filter(|v| !v.trim().is_empty())
-                .unwrap_or_else(|| RELAY_URL.to_string()),
-        )
+        let env = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        let dir = PathBuf::from("saves/share");
+        match env("GTOPEN_SHARE_RELAY") {
+            Some(relay) => ShareState::at(dir, relay),
+            None => ShareState::published(
+                dir,
+                env("GTOPEN_SHARE_ADDRESS").unwrap_or_else(|| ADDRESS_URL.to_string()),
+            ),
+        }
     }
 }
 
@@ -262,10 +279,48 @@ fn files_of(dir: &Path, ext: &str) -> Vec<PathBuf> {
 }
 
 impl ShareState {
+    /// The app's own state: the relay's address comes from the published
+    /// file `source` (a web address, or a local file in tests).
+    pub(crate) fn published(dir: PathBuf, source: String) -> Self {
+        ShareState {
+            address_file: Some(source),
+            ..ShareState::at(dir, RELAY_URL.to_string())
+        }
+    }
+
+    /// The relay to send to now, or `None` while the published file says
+    /// sharing is paused. The file is read at most every `ADDRESS_EVERY`; a
+    /// read that fails keeps the address known so far.
+    fn relay_now(&self) -> Option<String> {
+        let Some(source) = &self.address_file else {
+            return Some(self.relay.clone());
+        };
+        let mut known = lock_unpoisoned(&self.address);
+        if let Some((at, address)) = known.as_ref() {
+            if Instant::now() < *at {
+                return address.clone();
+            }
+        }
+        let read = read_small(source).and_then(|text| relay_address(&text));
+        let (address, again) = match read {
+            Ok(address) => (address, ADDRESS_EVERY),
+            Err(_) => (
+                known
+                    .take()
+                    .map_or_else(|| Some(self.relay.clone()), |(_, a)| a),
+                ADDRESS_AGAIN,
+            ),
+        };
+        *known = Some((Instant::now() + again, address.clone()));
+        address
+    }
+
     pub(crate) fn at(dir: PathBuf, relay: String) -> Self {
         ShareState {
             dir,
             relay: relay.trim_end_matches('/').to_string(),
+            address_file: None,
+            address: Mutex::new(None),
             kept: Mutex::new((HashMap::new(), Vec::new())),
             live: Mutex::new(Live::default()),
             stop: Arc::new(AtomicBool::new(false)),
@@ -840,7 +895,13 @@ impl ShareState {
             let examples = std::fs::read_to_string(&path)
                 .map_or(0, |t| t.lines().count().saturating_sub(2))
                 as u64;
-            match post_file(&self.relay, &path, &batch, settings) {
+            let Some(relay) = self.relay_now() else {
+                lock_unpoisoned(&self.live).error =
+                    "sharing is paused for now; your solves are kept and sent later".to_string();
+                w.retry_at = Instant::now() + ADDRESS_AGAIN;
+                return;
+            };
+            match post_file(&relay, &path, &batch, settings) {
                 Ok(()) => {
                     let sent = self.dir.join("sent");
                     let _ = std::fs::create_dir_all(&sent);
@@ -880,6 +941,73 @@ enum Refused {
     Later(String),
     /// The relay will not take this file.
     ForGood(String),
+}
+
+/// The relay's address out of the published file: `{"relay": "https://host"}`.
+/// `Ok(None)` when the file says `"relay": ""` (sharing is paused). Only a
+/// plain https address of a host is taken, so a damaged file cannot send
+/// anything anywhere odd.
+pub(crate) fn relay_address(text: &str) -> Result<Option<String>, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(text.trim()).map_err(|e| format!("not JSON ({e})"))?;
+    let relay = v["relay"]
+        .as_str()
+        .ok_or("no \"relay\" in the address file")?
+        .trim()
+        .trim_end_matches('/');
+    if relay.is_empty() {
+        return Ok(None);
+    }
+    let host = relay
+        .strip_prefix("https://")
+        .ok_or("the relay's address must start with https://")?;
+    let plain = !host.is_empty()
+        && host.len() <= 120
+        && host.contains('.')
+        && !host.starts_with(['.', '-'])
+        && !host.ends_with(['.', '-'])
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    if !plain {
+        return Err("the relay's address is not a plain host name".to_string());
+    }
+    Ok(Some(relay.to_string()))
+}
+
+/// A small text from a web address (with the system's `curl`) or, in
+/// tests, a local file.
+fn read_small(source: &str) -> Result<String, String> {
+    const MAX: usize = 4096;
+    let data = if source.starts_with("https://") || source.starts_with("http://") {
+        let out = std::process::Command::new("curl")
+            .args([
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--connect-timeout",
+                "15",
+                "--max-time",
+                "30",
+                "--max-filesize",
+                &MAX.to_string(),
+                source,
+            ])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("curl could not be started ({e})"))?;
+        if !out.status.success() {
+            return Err("the address file could not be read".to_string());
+        }
+        out.stdout
+    } else {
+        std::fs::read(source).map_err(|e| e.to_string())?
+    };
+    if data.len() > MAX {
+        return Err("the address file is too large".to_string());
+    }
+    String::from_utf8(data).map_err(|_| "the address file is not text".to_string())
 }
 
 /// POST one sealed file to the relay with the system's `curl` (Windows 10
