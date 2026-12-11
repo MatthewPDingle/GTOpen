@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.34.1 - 2026-12-11
+
+- My Hands: the progress bar of a check now fills with the number of flops solved, so it agrees with "flop 216 of 1,395" beside it. With the quickest first it went by the size of the flops and stood near empty for a long time. The time left still goes by size, and pointing at it says why. A refresh of the page is enough for this one.
+- My Hands: the pace of a check says what it is. "2.1 s a flop now" is how fast the flops went over about the last minute; before, it was the average since the check began, which says little once the quick flops are done. Pointing at it gives that average too. Also a refresh only.
+- My Hands, GPU only: a flop that would fit the graphics card but not the memory other programs leave free on it right now is left out and marked, like one too big for the whole card. Before, it ended the check. The check still stops with a note when the card has no room at all or stops answering. GTOpen has to be closed and started again for this one.
 ## 1.34.0 - 2026-12-11
 
 - **Share your solves with the public pool (off unless you turn it on).** A new switch at the right of the top bar, SHARE SOLVES. With it on, each flop you solve with ranges from a Preflop Lab solve is solved once more on the pool's bet sizes, while nothing else is solving, and added to the public training data behind the Preflop Lab's flop values. It stops the moment you solve something yourself.

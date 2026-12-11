@@ -67,7 +67,7 @@ assert.equal(timeline(byId('9003')).length, 1);
 
 // ----- the page's rows: each decision the check priced sits on the user's action it is about -----
 {
-  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, dayText, whenText, dateKey, leftOutText, paceText, ranText, busyText, readOpts, secondsLeft } = await import('../web/js/my_hands.js');
+  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, dayText, whenText, dateKey, leftOutText, paceText, ranText, busyText, readOpts, secondsLeft, barShare, notePace, recentPace } = await import('../web/js/my_hands.js');
   const dec = (street, loss) => ({ street, loss, chosen: 0, actions: [{ kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call' }], freqs: [0.5, 0.5], evs: [0, loss], mine: [0, 1], held: 1 });
   const h = byId('9001');
   const doc = {
@@ -82,7 +82,7 @@ assert.equal(timeline(byId('9003')).length, 1);
   // a flop left out as too big for the card is still to be solved, and says why
   const leftOut = rowsOf(doc, { 9001: { ok: false, left: 'gpu', error: 'This flop needs about 40 GB on the graphics card, which has 32 GB.' } }, false)[0];
   assert.equal(leftOut.tag, 'too big for the GPU');
-  assert.match(leftOut.why, /^This flop needs about 40 GB .* Untick it and press CHECK THE REST/);
+  assert.match(leftOut.why, /^This flop needs about 40 GB .* CHECK THE REST tries it again.* Untick GPU only/);
   assert.equal(leftOut.flop, null);
   assert.equal(summaryOf(doc, rows).waiting, 1);
   // the worker priced the user's first four decisions after the flop and stopped
@@ -108,7 +108,10 @@ assert.equal(timeline(byId('9003')).length, 1);
   assert.equal(timeLeft(3 * 3600), 'about 3.0 hours left');
   // a running check in words: the pace, how long it has run, and the top bar's line
   assert.equal(paceText(0), '');
-  assert.equal(paceText(0.2), '1 s a flop');
+  assert.equal(paceText(0.2), '0.2 s a flop');
+  assert.equal(paceText(0.01), '0.1 s a flop');
+  assert.equal(paceText(1.96), '2.0 s a flop');
+  assert.equal(paceText(9.96), '10 s a flop');
   assert.equal(paceText(38.4), '38 s a flop');
   assert.equal(paceText(144), '2.4 min a flop');
   assert.equal(ranText(0), '');
@@ -134,6 +137,29 @@ assert.equal(timeline(byId('9003')).length, 1);
   assert.equal(secondsLeft({ done: 5, total: 10, seconds: 100 }), 100);
   assert.equal(secondsLeft({ done: 5, total: 10, seconds: 100, work: 0.1 }), 900, 'half the flops, a tenth of the work');
   assert.equal(secondsLeft({ done: 10, total: 10, seconds: 100, work: 1 }), 0);
+  // the bar goes by the number of flops, whatever their size
+  assert.equal(barShare({ done: 216, total: 1395, seconds: 300, work: 0.026 }), 216 / 1395);
+  assert.equal(barShare({ done: 5, total: 10 }), 0.5);
+  assert.equal(barShare({ done: 3, total: 10, sizing: true }), 0, 'sizing up is not solving');
+  assert.equal(barShare({ done: 0, total: 0 }), 0);
+  assert.equal(barShare(null), 0);
+  // the pace now: over about the last minute of solving
+  let marks = [];
+  assert.equal(recentPace(marks), null);
+  marks = notePace(marks, 10, 20);
+  assert.equal(recentPace(marks), null, 'one look is no pace');
+  marks = notePace(marks, 10, 20);
+  assert.equal(marks.length, 1, 'the count did not move');
+  marks = notePace(marks, 20, 30);
+  assert.equal(recentPace(marks), 1);
+  marks = notePace(marks, 30, 70);
+  assert.equal(recentPace(marks), 2.5, '20 flops in the last 50 s');
+  marks = notePace(marks, 35, 100);
+  assert.equal(recentPace(marks), 6, 'the first look is over a minute old: 5 flops in 30 s');
+  marks = notePace(marks, 36, 400);
+  assert.equal(recentPace(marks), 300, 'a long flop: that flop alone');
+  assert.ok(marks.length <= 2, 'old looks are dropped');
+  assert.deepEqual(notePace(marks, 3, 5), [{ done: 3, seconds: 5 }], 'a new check starts the list anew');
   assert.equal(busyText({ phase: 'flop', sizing: true, done: 40, total: 900 }), 'checking hands · sizing up the flops');
   assert.equal(daysText([]), '');
   // the list's DATE column: the day in the row, the clock in its tooltip

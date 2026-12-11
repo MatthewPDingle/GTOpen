@@ -605,15 +605,20 @@ the browser (`readOpts`, shown beside CHECK only against a server of level 18,
 `OPTS_LEVEL`): `order` "quickest" (the default; the worker sizes every flop
 up first on a few threads, `size_up`, status `phase: "sizing"`, then solves
 by `vram_estimate_bytes` ascending and reports `work`, the share of the
-summed sizes done, which the page's time left uses) or "file"; and
+summed sizes done, which the page's time left uses; the bar itself goes by
+the NUMBER of flops, `barShare`, so it agrees with the words beside it, and
+the pace shown is the last minute's, `recentPace`, with the check's average
+in its tooltip) or
+"file"; and
 `gpu_only`, which solves with `gpu_solve` alone and never on the processor.
-A flop that fails on the card is judged by `card_verdict`: over 90% of the
-card's WHOLE memory by the estimate it is left out (`{ok: false, left:
-"gpu"}`, tag "too big for the GPU", counted as not solved, tried again by
-CHECK THE REST), anything smaller means the card itself cannot be used (in
-use by other programs, or a stopped driver that reports 0 GB free or no
-card) and ENDS the run with a sentence, because going on would leave out
-every flop. Pan's overnight check once crawled on the processor for hours
+A flop that fails on the card is judged by `card_verdict`: with no card
+answering, under 2 GB free (full, or a stopped driver that reports 0), or a
+flop that had plenty of room (under 60% of the free memory by the estimate)
+the card itself cannot be used and the run ENDS with a sentence, because
+going on would leave out every flop; any other flop is too big for what is
+free now and is left out (`{ok: false, left: "gpu"}`, tag "too big for the
+GPU", counted as not solved, tried again by CHECK THE REST, since closing
+another program may make room). Pan's overnight check once crawled on the processor for hours
 after a driver crash; that is what GPU only is for. Not built yet:
 typing in a live hand, three players on the flop.
 The open hand is a REPLAY (`web/js/hand_replay.js` the pure part,
