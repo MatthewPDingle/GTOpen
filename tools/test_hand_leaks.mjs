@@ -1,6 +1,6 @@
 // The leaks of My Hands: node tools/test_hand_leaks.mjs
 import assert from 'node:assert/strict';
-import { contexts, factsOf, leaksOf, leakWords, sortLeaks, article, GROUPS, OFTEN, STATS, statsOf } from '../web/js/hand_leaks.js';
+import { contexts, factsOf, leaksOf, leakWords, sortLeaks, article, GROUPS, OFTEN, STATS, statsOf, CHART_SPOTS, CHART_KINDS, FAR_TIMES, chartSpots, chartOf } from '../web/js/hand_leaks.js';
 import { timeline } from '../web/js/hand_words.js';
 
 // six seats in the order they act before the flop; the user is `hero`
@@ -28,7 +28,7 @@ assert.deepEqual(GROUPS.map(g => g[0]), ['spot', 'street', 'line', 'held']);
 let h = hand(2, ['Ks', '7d'], [...folds(0, 1), [2, 'fold']]);
 assert.deepEqual(contexts(h), [{
   street: 'Preflop', spot: 'CO, folded to you', line: 'Preflop, folded to you', held: 'Preflop, with other offsuit cards',
-  tag: { pre: 'first', seat: 'CO', first: true },
+  tag: { pre: 'first', seat: 'CO', first: true, vs: '' },
 }]);
 // the big blind against a button open
 h = hand(5, ['9h', '8h'], [...folds(0, 1, 2), [3, 'raise', 2.5], [4, 'fold'], [5, 'fold']]);
@@ -246,7 +246,7 @@ h = hand(3, ['As', 'Kd'], [...folds(0, 1, 2), [3, 'raise', 2.5], [4, 'fold'], [5
   river: [[5, 'bet', 3], [3, 'fold']],
 });
 assert.deepEqual(contexts(h).map(x => x.tag), [
-  { pre: 'first', seat: 'BTN', first: true },
+  { pre: 'first', seat: 'BTN', first: true, vs: '' },
   { post: 0, facing: 'none', had: 'me', ip: true },
   { post: 1, facing: 'none', had: 'me', ip: true },
   { post: 2, facing: 'bet', had: 'nobody', ip: true },
@@ -258,7 +258,7 @@ h = hand(5, ['Jh', 'Th'], [...folds(0, 1, 2), [3, 'raise', 2.5], [4, 'fold'], [5
   turn: [[5, 'bet', 12], [3, 'raise', 40], [5, 'fold']],
 });
 assert.deepEqual(contexts(h).map(x => x.tag), [
-  { pre: 'open', seat: 'BB', first: true },
+  { pre: 'open', seat: 'BB', first: true, vs: 'BTN' },
   { post: 0, facing: 'none', had: 'them', ip: false },
   { post: 0, facing: 'bet', had: 'them', ip: false },
   { post: 1, facing: 'none', had: 'me', ip: false },
@@ -266,7 +266,7 @@ assert.deepEqual(contexts(h).map(x => x.tag), [
 ]);
 // an open that is 3-bet: the second decision is not the hand's first
 h = hand(2, ['Ah', 'Qh'], [...folds(0, 1), [2, 'raise', 2.5], [3, 'raise', 8], ...folds(4, 5), [2, 'fold']]);
-assert.deepEqual(contexts(h).map(x => x.tag), [{ pre: 'first', seat: 'CO', first: true }, { pre: 'threebet', seat: 'CO', first: false }]);
+assert.deepEqual(contexts(h).map(x => x.tag), [{ pre: 'first', seat: 'CO', first: true, vs: '' }, { pre: 'threebet', seat: 'CO', first: false, vs: 'BTN' }]);
 h = hand(5, ['Ac', '9d'], [[0, 'fold'], [1, 'raise', 2.5], [2, 'raise', 8], ...folds(3, 4), [5, 'fold']]);
 assert.equal(contexts(h)[0].tag.pre, 'cold');
 
@@ -317,5 +317,50 @@ assert.equal(st.fcb.times, 0);
 e[1].d = dec(0, CHECK_BET_BET, 2, [0, 1, 0], [0.5, 1.0, 0.6]);
 st = Object.fromEntries(statsOf([{ hand: h, entries: e, any: true }]).map(x => [x.key, x]));
 assert.deepEqual([st.cbet.you, st.cbet.solve, st.cbet.mistakes, st.cbet.cost], [1, 1, 0, 0]);
+
+// --- the preflop chart ---
+assert.deepEqual(CHART_SPOTS.map(x => x[0]), ['first', 'open', 'limpers', 'threebet', 'cold', 'limped', 'fourbet']);
+assert.deepEqual(CHART_KINDS, ['raise', 'call', 'check', 'fold']);
+rows = bbRows(10, 6, 3);
+// one more spot: the cutoff opens K7o where the solve folds, and a CO open the big blind folds rightly
+h = hand(2, ['Ks', '7d'], [...folds(0, 1), [2, 'raise', 2.5], ...folds(3, 4, 5)]);
+e = timeline(h);
+e[0].d = dec('pre', [{ kind: 'fold' }, { kind: 'raise' }], 1, [1, 0], [0, -0.3]);
+rows.push({ hand: h, entries: e, any: true });
+h = hand(5, ['7c', '2d'], [...folds(0, 1), [2, 'raise', 2.5], ...folds(3, 4), [5, 'fold']]);
+e = timeline(h);
+e[0].d = dec('pre', FOLD_CALL_RAISE, 0, [1, 0, 0], [-1, -1.5, -2]);
+rows.push({ hand: h, entries: e, any: true });
+assert.deepEqual(chartSpots(rows), { spots: { open: 11, first: 1 }, vs: { BTN: 10, CO: 1 } });
+let ch = chartOf(rows, { pre: 'open' });
+assert.equal(ch.times, 11);
+assert.equal(ch.n, 11);
+assert.deepEqual(ch.kinds, ['raise', 'call', 'fold']);
+assert.deepEqual(Object.keys(ch.cells).sort(), ['72o', '98s']);
+let cell = ch.cells['98s'];
+assert.deepEqual([cell.times, cell.n, cell.mistakes, cell.far], [10, 10, 3, false]);
+assert.deepEqual(cell.did, { fold: 6, call: 4 });
+assert.ok(Math.abs(cell.solve.fold - 0.3) < 1e-9 && Math.abs(cell.solve.call - 0.7) < 1e-9 && cell.solve.raise === 0);
+assert.ok(Math.abs(cell.lost - 1.2) < 1e-9);
+assert.equal(cell.ids.length, 10, 'a cell opens every deal of the hand in the spot');
+assert.ok(Math.abs(ch.you.fold - 7 / 11) < 1e-9 && Math.abs(ch.solve.fold - 4 / 11) < 1e-9);
+assert.equal(ch.differ.length, 1);
+assert.deepEqual([ch.differ[0].did, ch.differ[0].best, ch.differ[0].mistakes, ch.differ[0].ids.length], ['fold', 'call', 3, 3]);
+assert.deepEqual(ch.differ[0].classes.map(x => [x.cls, x.mistakes]), [['98s', 3]]);
+// by the seat that opened
+ch = chartOf(rows, { pre: 'open', vs: 'CO' });
+assert.deepEqual([ch.times, Object.keys(ch.cells), ch.differ.length], [1, ['72o'], 0]);
+// folded to the user
+ch = chartOf(rows, { pre: 'first' });
+assert.deepEqual([ch.times, ch.you.raise, ch.solve.raise, ch.solve.fold], [1, 1, 0, 1]);
+assert.deepEqual([ch.differ[0].did, ch.differ[0].best, ch.differ[0].classes[0].cls], ['raise', 'fold', 'K7o']);
+assert.equal(ch.cells.K7o.far, false, 'one mistake is no habit');
+// far from the solve: the same mistake at least twice and at least every other time
+assert.equal(FAR_TIMES, 2);
+assert.equal(chartOf(bbRows(4, 3, 3), { pre: 'open' }).cells['98s'].far, true);
+assert.equal(chartOf(bbRows(4, 3, 1), { pre: 'open' }).cells['98s'].far, false);
+// a spot that never came up
+ch = chartOf(rows, { pre: 'cold' });
+assert.deepEqual([ch.times, ch.kinds, ch.differ, ch.you], [0, [], [], {}]);
 
 console.log('hand leaks: ok');

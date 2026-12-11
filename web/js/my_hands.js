@@ -26,7 +26,8 @@ import { preWords, timeline, num } from './hand_words.js';
 import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine } from './hand_replay.js';
 import { SUIT_GLYPH } from './cards.js';
 import { RARE_STEP } from './preflop_reach.js';
-import { leaksOf, sortLeaks, statsOf, GROUPS } from './hand_leaks.js';
+import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, chartWords } from './hand_leaks.js';
+import { textOn } from './cell_text.js';
 import {
   emptyFilter, keeps, anyOn, isOn, KINDS, kindText, toggle, toggleShape, SHAPES, gridClass, pickCounts, seatsOf, daysOf, dayBefore,
   POTS, PARTS, FLOPS, STREETS, LOSSES,
@@ -369,9 +370,12 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     sort: { key: 'lost', dir: -1 }, open: null, all: false,
     filter: emptyFilter(), pop: null, counts: null, kept: null,
     // the view under the filters ('hands' the list, 'leaks', 'stats' you
-    // against the solve), how the leaks are grouped and sorted, and the leak
+    // against the solve, 'chart' the preflop chart), how the leaks are grouped and sorted, and the leak
     // or stat whose hands the list shows
     view: 'hands', group: 'spot', lsort: { key: 'lost', dir: -1 }, lall: false, leak: null,
+    // the preflop chart's spot (a key of CHART_SPOTS; null: the first that
+    // came up) and, against an open, the seat that opened ('' any)
+    cspot: null, cvs: '',
     game: undefined, gameWhy: '', run: null, note: '', old: false, addNote: '',
     opts: readOpts(store?.getItem(OPTS_KEY)), level: 0,
   };
@@ -395,7 +399,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
 
   async function select(name) {
     S.name = name; S.doc = null; S.results = {}; S.rows = []; S.open = null; S.step = null; S.all = false; S.note = '';
-    S.filter = emptyFilter(); S.pop = null; S.leak = null; S.lall = false;
+    S.filter = emptyFilter(); S.pop = null; S.leak = null; S.lall = false; S.cspot = null; S.cvs = '';
     renderSide(); render();
     if (!name) return;
     try {
@@ -976,6 +980,82 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<tbody>${stats.map(row).join('')}</tbody></table>`;
   }
 
+  // ------------------------------------------------------- preflop chart --
+
+  const CHART_COLOR = { raise: '#c24345', call: '#5ca75f', check: '#5ca75f', fold: '#4a78c8' };
+  const CHART_DOES = { raise: 'raises', call: 'calls', check: 'checks', fold: 'folds' };
+  const CHART_TIPS = {
+    solve: 'What the solve does with each hand, over the very times you were dealt it in this spot. A hand you were not dealt here is dark in both charts.',
+    far: 'You made a mistake with this hand at least twice here, and at least every other time you were dealt it.',
+  };
+  const Cap = w => w.charAt(0).toUpperCase() + w.slice(1);
+  // One cell: the kinds of action side by side, as wide as their share.
+  function chartCell(cls, shares, kinds, far, attrs) {
+    if (!shares) return `<button type="button" class="none" ${attrs}>${cls}</button>`;
+    let bars = '', top = 'fold', most = -1;
+    for (const k of kinds) {
+      const x = shares[k] || 0;
+      if (x > most) { most = x; top = k; }
+      if (k !== 'fold' && x > 0.004) bars += `<i style="width:${(x * 100).toFixed(1)}%;background:${CHART_COLOR[k]}"></i>`;
+    }
+    return `<button type="button" class="${far ? 'far' : ''}" style="color:${textOn(CHART_COLOR[top])}" ${attrs}>${bars}<span>${cls}</span></button>`;
+  }
+  function chartHtml() {
+    const rows = passing();
+    const seen = chartSpots(rows);
+    const spots = CHART_SPOTS.filter(([k]) => seen.spots[k]);
+    const seats = seatsOf(S.rows), fs = S.filter.seats;
+    const seatSeg = seats.length > 1 ? `<span class="seg-cap">SEAT</span><div class="seg">` +
+      `<button type="button" class="${fs.size ? '' : 'active'}" data-act="cseat" data-v="">ALL</button>` +
+      seats.map(p => `<button type="button" class="${fs.has(p) ? 'active' : ''}" data-act="cseat" data-v="${esc(p)}">${esc(p)}</button>`).join('') + `</div>` : '';
+    if (!spots.length) return noneHtml(0, `<div class="mh-lhead">${seatSeg}</div>`);
+    // the spot stays the picked one; before any pick, the first of the list that came up
+    const pre = seen.spots[S.cspot] ? S.cspot : spots[0][0];
+    const openers = pre === 'open' ? seats.filter(p => seen.vs[p]) : [];
+    const vs = openers.includes(S.cvs) ? S.cvs : '';
+    const head = `<div class="mh-lhead">${seatSeg}<span class="seg-cap">THE SPOT</span><div class="seg">${spots.map(([k, label]) =>
+      `<button type="button" class="${k === pre ? 'active' : ''}" data-act="cspot" data-v="${k}" data-tip="${many(seen.spots[k])} times">${label}</button>`).join('')}</div>` +
+      (openers.length > 1 ? `<span class="seg-cap">OPENED BY</span><div class="seg"><button type="button" class="${vs ? '' : 'active'}" data-act="cvs" data-v="">ANY</button>` +
+        openers.map(p => `<button type="button" class="${p === vs ? 'active' : ''}" data-act="cvs" data-v="${esc(p)}" data-tip="${many(seen.vs[p])} times">${esc(p)}</button>`).join('') + `</div>` : '') + `</div>`;
+    const ch = chartOf(rows, { pre, vs });
+    const where = `${fs.size === 1 ? `${[...fs][0]}, ` : ''}${chartWords(pre, vs)}`;
+    S.leaks = [];
+    const link = (label, text, ids, at) => S.leaks.push({ label, text, ids, at }) - 1;
+    let mine = '', theirs = '';
+    for (let r = 0; r < 13; r++) for (let c = 0; c < 13; c++) {
+      const cls = gridClass(r, c), cell = ch.cells[cls];
+      if (!cell) { mine += chartCell(cls, null, [], false, 'disabled'); theirs += chartCell(cls, null, [], false, 'disabled'); continue; }
+      const did = Object.fromEntries(ch.kinds.map(k => [k, (cell.did[k] || 0) / cell.times]));
+      const lines = ch.kinds.filter(k => cell.did[k] || cell.solve[k] > 0.004).map(k => [Cap(k), `${cell.did[k] || 0} of ${cell.times}`, cell.n ? pc(cell.solve[k]) : '', CHART_COLOR[k]]);
+      const note = cell.mistakes ? `${cell.mistakes === 1 ? '1 mistake' : `${cell.mistakes} mistakes`}, ${bbText(cell.lost)} bb lost` : cell.n ? 'No mistake' : 'The solve does not get here with these cards';
+      const text = [`${cls} · ${where} · dealt ${cell.times === 1 ? 'once' : `${many(cell.times)} times`}`, ...lines.map(l => `${l[0]}: you ${l[1]}, the solve ${l[2] || 'never here'}`), `${note}.`, 'Click to see the hands.'].join('\n');
+      const html = `<div class="rep-tip-heading"><b>${cls}</b><span class="dim">${esc(Cap(where))} · dealt ${cell.times === 1 ? 'once' : `${many(cell.times)} times`}</span></div>` +
+        `<div class="mh-tip c3"><span></span><b>YOU</b><b>THE SOLVE</b>` +
+        lines.map(l => `<span><i class="rep-tip-swatch" style="background:${l[3]}"></i>${l[0]}</span><span>${l[1]}</span><span>${l[2]}</span>`).join('') + `</div>` +
+        `<div class="dim sr-tipnote">${esc(note)}. Click to see the hands.</div>`;
+      const attrs = `data-leak="${link('Chart', `${cls} · ${where}`, cell.ids, cell.at)}" data-tip="${esc(text)}" data-tip-html="${esc(html)}" data-tip-follow-pointer`;
+      mine += chartCell(cls, did, ch.kinds, cell.far, attrs);
+      theirs += chartCell(cls, cell.n ? cell.solve : null, ch.kinds, false, attrs);
+    }
+    const keys = ch.kinds.filter(k => k !== 'check' || !ch.kinds.includes('call')).map(k => `<span><i style="background:${CHART_COLOR[k]}"></i>${k === 'call' && ch.kinds.includes('check') ? 'call or check' : k}</span>`).join('') +
+      `<span><i class="none"></i>not dealt</span><span data-tip="${esc(CHART_TIPS.far)}"><i class="far"></i>far from the solve</span>`;
+    const lost = ch.differ.reduce((x, d) => x + d.lost, 0);
+    const boxes = ch.differ.map(d => {
+      const words = d.did === d.best ? `You ${d.did} the wrong size` : `You ${d.did}, the solve ${CHART_DOES[d.best] || d.best}`;
+      const shown = d.classes.slice(0, 14), more = d.classes.length - shown.length;
+      const share = lost > 0 ? d.lost / lost : 0;
+      return `<button type="button" class="mh-dbox" data-leak="${link('Chart', `${where}: ${words.charAt(0).toLowerCase()}${words.slice(1)}`, d.ids, d.at)}">` +
+        `<span class="hd"><b>${words}</b><em class="${share >= 0.4 ? 'bg' : share >= 0.15 ? 'sm' : ''}">${bbText(d.lost)} bb</em></span>` +
+        `<span class="cl">${shown.map(x => x.cls).join(' ')}${more > 0 ? ` <i>and ${more} more</i>` : ''}</span>` +
+        `<span class="ft">${d.mistakes === 1 ? '1 time' : `${many(d.mistakes)} times`} · <u>SEE THE ${d.ids.length === 1 ? 'HAND' : 'HANDS'} ▸</u></span></button>`;
+    }).join('');
+    const sums = ch.n ? ch.kinds.filter(k => k === 'raise' || k === 'call').map(k => `You ${k} <b>${pc(ch.you[k])}</b> here, the solve <b>${pc(ch.solve[k])}</b>.`).join(' ') : '';
+    return `${head}<div class="mh-chart">` +
+      `<div class="g"><h4>WHAT YOU DID <em>${esc(where)} · ${ch.times === 1 ? 'once' : `${many(ch.times)} times`}</em></h4><div class="mh-grid">${mine}</div><div class="key">${keys}</div></div>` +
+      `<div class="g"><h4>THE SOLVE, WITH THE SAME CARDS <button type="button" class="info-dot" aria-label="What the solve's chart is" data-tip="${esc(CHART_TIPS.solve)}">?</button></h4><div class="mh-grid">${theirs}</div></div>` +
+      `<div class="df"><h4>WHERE YOU DIFFER</h4>${boxes || '<p class="dim">No mistakes in this spot.</p>'}${sums ? `<p>${sums}</p>` : ''}</div></div>`;
+  }
+
   // A leak or a stat was clicked: the list, with only the hands of its mistakes.
   function openLeak(i) {
     const l = S.leaks?.[i];
@@ -985,7 +1065,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     renderViews(); renderList(); renderFilters();
     els.main.querySelector('#mh-views')?.scrollIntoView({ block: 'nearest' });
   }
-  const viewsHtml = () => `<div class="seg">${[['hands', 'HANDS'], ['leaks', 'LEAKS'], ['stats', 'YOU VS THE SOLVE']].map(([k, label]) =>
+  const viewsHtml = () => `<div class="seg">${[['hands', 'HANDS'], ['leaks', 'LEAKS'], ['stats', 'YOU VS THE SOLVE'], ['chart', 'PREFLOP CHART']].map(([k, label]) =>
     `<button type="button" class="${S.view === k ? 'active' : ''}" data-act="view" data-v="${k}">${label}</button>`).join('')}</div>`;
   function renderViews() {
     const box = els.main.querySelector('#mh-views');
@@ -994,7 +1074,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
 
   function renderList() {
     const box = els.main.querySelector('#mh-listbox');
-    if (box) box.innerHTML = S.view === 'leaks' ? leaksHtml() : S.view === 'stats' ? statsHtml() : listHtml();
+    if (box) box.innerHTML = S.view === 'leaks' ? leaksHtml() : S.view === 'stats' ? statsHtml() : S.view === 'chart' ? chartHtml() : listHtml();
     const sum = els.main.querySelector('#mh-fsum');
     if (sum) sum.innerHTML = keptHtml();
   }
@@ -1010,7 +1090,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     : '');
   // the leak whose hands the list shows, as one more button of the line
   const leakChip = () => (S.leak && S.view === 'hands'
-    ? `<button type="button" class="mh-fb on mh-leakchip" data-act="lclear" data-tip="The list shows the hands of these mistakes, and each opens at that decision. Click to show every hand again.">${esc(S.leak.label)}: <b>${esc(S.leak.text)}</b><em>✕</em></button>`
+    ? `<button type="button" class="mh-fb on mh-leakchip" data-act="lclear" data-tip="The list shows only these hands, and each opens at that decision. Click to show every hand again.">${esc(S.leak.label)}: <b>${esc(S.leak.text)}</b><em>✕</em></button>`
     : '');
   // are the two days of the filter the session's last `n` days?
   const lastDays = n => { const last = daysOf(S.rows).last; return !!last && S.filter.to === last && S.filter.from === dayBefore(last, n - 1); };
@@ -1301,7 +1381,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     }
     if (act === 'lgroup') { S.group = t.closest('[data-act]').dataset.v; S.lall = false; renderList(); return; }
     if (act === 'lall') { S.lall = true; renderList(); return; }
-    const leak = t.closest('.mh-leak');
+    if (act === 'cspot') { S.cspot = t.closest('[data-act]').dataset.v; S.cvs = ''; renderList(); return; }
+    if (act === 'cvs') { S.cvs = t.closest('[data-act]').dataset.v; renderList(); return; }
+    // the chart's seat is the filter's: one seat, or every seat
+    if (act === 'cseat') { const v = t.closest('[data-act]').dataset.v; S.filter.seats = new Set(v ? [v] : []); filtered(); return; }
+    const leak = t.closest('[data-leak]');
     if (leak) return void openLeak(+leak.dataset.leak);
     if (act === 'browse') return void browse(t.closest('[data-act]').dataset.id);
     if (act === 'goto') return void (S.run && select(S.run.name));

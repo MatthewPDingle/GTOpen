@@ -10,7 +10,7 @@
 
 import { counted, bestAction, mixOf, STREET_NAME } from './hand_check.js';
 import { RARE_STEP } from './preflop_reach.js';
-import { spotOf } from './hand_filter.js';
+import { spotOf, cardsOf } from './hand_filter.js';
 import { classify } from './classify.js';
 import { cardFromString } from './cards.js';
 
@@ -80,7 +80,8 @@ function heldAfter(cards, board) {
  * Where each of the user's decisions was made, one per entry of the hand's
  * timeline and in its order: `{ street, spot, line, held, tag }`. The first
  * four are short phrases that read before a colon. `tag` says the same for
- * the stats: before the flop `{ pre, seat, first }` (`pre` is 'first' when
+ * the stats: before the flop `{ pre, seat, first, vs }` (`vs` the seat of the
+ * last raise the user faces; `pre` is 'first' when
  * folded to the user, 'limpers', 'open' against an open, 'limped', 'threebet'
  * when the user's open was 3-bet, 'cold' against an open and a 3-bet,
  * 'fourbet'; `first` on the user's first decision of the hand), after it
@@ -127,7 +128,7 @@ export function contexts(hand) {
       }
       out.push({
         street: 'Preflop', spot: what, line: `Preflop, ${line}`, held: known ? `Preflop, with ${HELD_PRE(hand.cards)}` : 'Preflop',
-        tag: { pre: kind, seat: me, first: !mine.length },
+        tag: { pre: kind, seat: me, first: !mine.length, vs: level >= 1 ? pos(raiser) : '' },
       });
       mine.push(raise ? 'raise' : s.a);
     }
@@ -204,7 +205,7 @@ export function contexts(hand) {
 const kept = new WeakMap();
 /**
  * What the leaks need of each checked decision of a row:
- * `{ id, k, day, street, where: { spot, street, line, held }, did, kinds,
+ * `{ id, k, day, cls, street, where: { spot, street, line, held }, did, kinds,
  *    mix, loss, best }`: `k` the entry's place in the row, `did` the kind of
  * the user's action, `kinds` the kinds that could be taken, `mix` the solve's
  * share of each kind with the user's very cards (null when the solve does not
@@ -232,7 +233,7 @@ export function factsOf(row) {
       const b = bestAction(d, d.street === 'pre' ? RARE_STEP : PLAYED);
       if (b >= 0 && b !== d.chosen) best = kindOf(d.actions[b], d);
     }
-    out.push({ id: row.hand.id, k, day: (row.hand.date || '').slice(0, 10), street: STREET_KEY[d.street], where: at, tag: at.tag, did, kinds, mix, loss, best });
+    out.push({ id: row.hand.id, k, day: (row.hand.date || '').slice(0, 10), cls: cardsOf(row.hand), street: STREET_KEY[d.street], where: at, tag: at.tag, did, kinds, mix, loss, best });
   });
   kept.set(row, out);
   return out;
@@ -375,4 +376,101 @@ export function statsOf(rows) {
     }
   }
   return out.map(({ n, mine, theirs, ...t }) => ({ ...t, you: n ? mine / n : null, solve: n ? theirs / n : null }));
+}
+
+// ---------------------------------------------------------------- chart --
+
+/** The spots before the flop a chart can be drawn for, with the button's words. */
+export const CHART_SPOTS = [
+  ['first', 'FOLDED TO YOU'], ['open', 'AGAINST AN OPEN'], ['limpers', 'BEHIND LIMPERS'], ['threebet', 'YOUR OPEN WAS 3-BET'],
+  ['cold', 'AN OPEN AND A 3-BET'], ['limped', 'YOU LIMPED AND WERE RAISED'], ['fourbet', 'A 4-BET OR MORE'],
+];
+/** The kinds of action before the flop, in the order a chart cell stacks them. */
+export const CHART_KINDS = ['raise', 'call', 'check', 'fold'];
+/** A hand is "far from the solve" with this many mistakes, when they are half its deals or more. */
+export const FAR_TIMES = 2;
+
+/** A chart's spot in words that read after a seat: "against a BTN open". */
+export function chartWords(pre, vs = '') {
+  return {
+    first: 'folded to you', open: vs ? `against ${article(vs)} ${vs} open` : 'against an open', limpers: 'behind limpers',
+    threebet: 'your open was 3-bet', cold: 'against an open and a 3-bet', limped: 'you limped and were raised', fourbet: 'facing a 4-bet or more',
+  }[pre] || '';
+}
+
+/**
+ * How often each spot of `CHART_SPOTS` came up in these rows, and against an
+ * open by the seat that opened: `{ spots: { first: 903 }, vs: { BTN: 120 } }`.
+ */
+export function chartSpots(rows) {
+  const spots = {}, vs = {};
+  for (const row of rows) {
+    if (!row.any) continue;
+    for (const f of factsOf(row)) {
+      const k = f.tag?.pre;
+      if (!k || !f.cls) continue;
+      spots[k] = (spots[k] || 0) + 1;
+      if (k === 'open' && f.tag.vs) vs[f.tag.vs] = (vs[f.tag.vs] || 0) + 1;
+    }
+  }
+  return { spots, vs };
+}
+
+/**
+ * The user's chart beside the solve's for one spot before the flop (`pre` a
+ * key of `CHART_SPOTS`; `vs` the opener's seat, '' for any):
+ * `{ times, n, kinds, you, solve, cells, differ }`.
+ * - `cells[cls]` is `{ cls, times, n, did, solve, mistakes, lost, far, ids,
+ *   at }`: the deals of that hand class there, `did[kind]` how often the user
+ *   took each kind of action, `solve[kind]` the solve's share of it with
+ *   those very cards (over the `n` deals the solve holds them), and `far`
+ *   when the user made a mistake with it `FAR_TIMES` times or more and at
+ *   least every other time.
+ * - `you` / `solve` are the shares of each kind over the whole spot.
+ * - `differ` adds the mistakes up by what was done and what the solve likes
+ *   best: `{ did, best, mistakes, lost, classes: [{ cls, mistakes, lost }],
+ *   ids, at }`, costliest first.
+ */
+export function chartOf(rows, { pre = 'first', vs = '' } = {}) {
+  const cells = {}, differ = new Map(), kinds = new Set();
+  const you = {}, solve = {};
+  let times = 0, n = 0;
+  for (const row of rows) {
+    if (!row.any) continue;
+    for (const f of factsOf(row)) {
+      if (f.tag?.pre !== pre || !f.cls || (vs && f.tag.vs !== vs)) continue;
+      times++;
+      const c = cells[f.cls] || (cells[f.cls] = { cls: f.cls, times: 0, n: 0, did: {}, solve: {}, mistakes: 0, lost: 0, ids: [], at: {} });
+      c.times++;
+      c.did[f.did] = (c.did[f.did] || 0) + 1;
+      for (const k of f.kinds) kinds.add(k);
+      if (!(f.id in c.at)) { c.ids.push(f.id); c.at[f.id] = f.k; }
+      if (f.mix) {
+        n++; c.n++;
+        you[f.did] = (you[f.did] || 0) + 1;
+        for (const k of f.kinds) { c.solve[k] = (c.solve[k] || 0) + (f.mix[k] || 0); solve[k] = (solve[k] || 0) + (f.mix[k] || 0); }
+      }
+      if (!(f.loss > 0) || !f.best) continue;
+      c.mistakes++;
+      c.lost += f.loss;
+      const key = `${f.did}>${f.best}`;
+      let d = differ.get(key);
+      if (!d) differ.set(key, d = { did: f.did, best: f.best, mistakes: 0, lost: 0, by: {}, ids: [], at: {} });
+      d.mistakes++;
+      d.lost += f.loss;
+      const b = d.by[f.cls] || (d.by[f.cls] = { cls: f.cls, mistakes: 0, lost: 0 });
+      b.mistakes++; b.lost += f.loss;
+      if (!(f.id in d.at)) { d.ids.push(f.id); d.at[f.id] = f.k; }
+    }
+  }
+  for (const c of Object.values(cells)) {
+    for (const k of Object.keys(c.solve)) c.solve[k] /= c.n;
+    c.far = c.mistakes >= FAR_TIMES && c.mistakes * 2 >= c.times;
+  }
+  const share = sums => Object.fromEntries(Object.entries(sums).map(([k, x]) => [k, x / n]));
+  return {
+    times, n, kinds: CHART_KINDS.filter(k => kinds.has(k)), you: n ? share(you) : {}, solve: n ? share(solve) : {}, cells,
+    differ: [...differ.values()].map(({ by, ...d }) => ({ ...d, classes: Object.values(by).sort((a, b) => b.lost - a.lost || a.cls.localeCompare(b.cls)) }))
+      .sort((a, b) => b.lost - a.lost || b.mistakes - a.mistakes),
+  };
 }

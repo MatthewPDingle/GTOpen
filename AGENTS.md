@@ -637,8 +637,8 @@ words on the buttons (`filtered(true)`), so the box keeps the focus. The
 tiles and In short stay the whole session's; the line gives the count and the
 loss of what is left. Filters go back to empty when another session opens.
 Page only. `.mh-chip` is the replay table's chips: the picks are `.mh-pick`.
-Under the tiles a switch picks the VIEW (`S.view`): HANDS (the list), LEAKS
-or YOU VS THE SOLVE. LEAKS came first
+Under the tiles a switch picks the VIEW (`S.view`): HANDS (the list), LEAKS,
+YOU VS THE SOLVE or PREFLOP CHART. LEAKS came first
 (Pan, 2026-12-11, after reading DriveHUD's manual: "My Hands is missing a lot
 of potential analytics ... to help identify leaks"; he picked four views,
 leaks first; `web/js/hand_leaks.js` the pure part,
@@ -674,6 +674,20 @@ the other way round). VPIP and PFR go by the first choice of a hand, and a
 walk in the big blind is no choice. A click goes to the list with those
 hands, like a leak. Known poker terms stay (VPIP, PFR, 3-bet, c-bet), each
 with plain words in the tooltip. Page only.
+The fourth view is the PREFLOP CHART (`chartHtml`; `chartOf(rows, { pre,
+vs })`, `chartSpots`, `chartWords`, `CHART_SPOTS` in `hand_leaks.js`): for one
+spot before the flop (`tag.pre`; against an open also by the seat that
+opened, `tag.vs`) two 13 x 13 charts, what the user did with each hand class
+and the solve's mix WITH THOSE VERY DEALS (the mean of the mix over the times
+the class was dealt there, so no Preflop Lab game has to be open and a class
+never dealt is dark in both). A class is "far from the solve" (yellow frame)
+with two mistakes or more that are at least half its deals (`FAR_TIMES`): one
+spot gives a class only a few deals, so shares alone would mark noise.
+WHERE YOU DIFFER adds the mistakes up by what was done and what the solve
+likes best ("You fold, the solve raises") with the classes, costliest first.
+A cell opens every deal of its class in the spot, a box its mistakes. The
+SEAT buttons are the filter line's Seat (one seat or all; `cseat` writes
+`S.filter.seats`), so there is one truth for the seat. Page only.
 The open hand is a REPLAY (`web/js/hand_replay.js` the pure part,
 `node tools/test_hand_replay.mjs`; the view is `replayHtml` in `my_hands.js`):
 `replayFrames(hand)` is the table after each action (frame 0 the deal, one
