@@ -725,7 +725,11 @@ app reads the relay's address from `tools/datagen/relay/address.json` on
 master before it sends (`relay_now`, `relay_address`: a plain https host
 only; `""` pauses sharing), so the relay moves without a rebuild; `RELAY_URL`
 is the fallback, `GTOPEN_SHARE_RELAY` names one outright for tests. A free
-relay sleeps: a page that is not its JSON answer is never a taken file. The validator
+relay sleeps: a page that is not its JSON answer is never a taken file. A My
+Hands job names its Lab export in `job.lab` (set by CHECK; for a session
+checked before the switch, `nameLab` in my_hands.js walks the waiting hands
+again at CHECK THE REST and asks for the exports while the switch is on,
+which is what lets the server match them). The validator
 (`validate.py`: `USER_PATH_RE`, `check_user`, size caps on every file) and
 `solve-cli datagen verify` (`verify_user`: exact fields, a sample the sender
 cannot predict) treat every file as a stranger's data. Hugging Face cannot

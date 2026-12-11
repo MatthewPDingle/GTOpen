@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.35.2 - 2026-12-11
+
+- **Share solves: My Hands sessions checked before the switch now share too.** With SHARE SOLVES on, CHECK THE REST first finds the Preflop Lab spot behind each waiting flop again (the same game has to be open in the Lab), and each flop it then solves puts that spot on the sharing list. They show as waiting while the check runs and are solved for the pool once it has ended. A refresh of the page is enough.
+
 ## 1.35.1 - 2026-12-11
 
 - **Share solves: the relay has a new home.** The small service that takes shared solves moved to another host, and GTOpen now looks its address up before it sends, so a later move needs no update. Solves waiting to be sent are kept. GTOpen has to be closed and started again for this one.
