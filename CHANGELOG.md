@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.35.1 - 2026-12-11
+
+- **Share solves: the relay has a new home.** The small service that takes shared solves moved to another host, and GTOpen now looks its address up before it sends, so a later move needs no update. Solves waiting to be sent are kept. GTOpen has to be closed and started again for this one.
+
 ## 1.35.0 - 2026-12-11
 
 - **My Hands: filters for the list.** A line of six buttons over the list: Date, Spot, Seat, Worst street, Hole cards and Lost. Each opens a small box of picks, and the line says how many hands are left and what they lost. Picks inside one filter are alternatives (CO or BTN), and the filters narrow each other (CO or BTN, in 3-bet pots, in the last 7 days).

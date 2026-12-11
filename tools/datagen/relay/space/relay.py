@@ -2,8 +2,9 @@
 the pull request on the public dataset for them, so that sharing needs no
 account of any kind (docs/contribute-compute.md, "Shared solves from the app").
 
-It runs as a small Hugging Face Space under the GTOpen organisation. What it
-does with an upload:
+It runs as a small web service on a free host (Render: render.yaml at the
+repository root; the app finds it through tools/datagen/relay/address.json).
+What it does with an upload:
 
 1. refuses anything but POST /upload of plain text under 4 MB, and more than
    a few files an hour from one sender or one address;
@@ -13,10 +14,11 @@ does with an upload:
    user/<sender>/<batch>.jsonl.gz. It cannot merge: the pool's validator
    solves a sample of every file again and merges or closes it.
 
-The only secret is the token in the Space's secret HF_TOKEN. It should be a
-fine-grained token that can open pull requests on that one dataset and
-nothing else (deploy.py says how to make it). The relay keeps nothing on disk
-and prints no addresses; its counters live in memory.
+The only secret is the token in the host's secret setting HF_TOKEN. It should
+be a fine-grained token that can open pull requests on that one dataset and
+nothing else (deploy.py says how to make it, and checks one). The relay keeps
+nothing on disk and prints no addresses; its counters live in memory, so
+they start again when a free host puts the relay to sleep and wakes it.
 
 Standard library plus huggingface_hub. Settings by environment: HF_TOKEN,
 RELAY_REPO (default: hf_repo of the pool), PORT (7860), RELAY_OUT (write the
@@ -130,7 +132,7 @@ def make_handler(limits, publish=open_pull_request):
         protocol_version = "HTTP/1.1"
         timeout = 60  # a sender that stops talking is dropped
 
-        def log_message(self, *args):  # no addresses in the Space's log
+        def log_message(self, *args):  # no addresses in the host's log
             pass
 
         def say(self, status, body):
@@ -163,7 +165,7 @@ def make_handler(limits, publish=open_pull_request):
             name = self.headers.get("X-GTOpen-Name", "")
             key = self.headers.get("X-GTOpen-Key", "")
             batch = self.headers.get("X-GTOpen-Batch", "")
-            # the address as the Space's front door reports it (first hop)
+            # the address as the host's front door reports it (first hop)
             address = (self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
                        or self.client_address[0])
             try:
@@ -204,7 +206,7 @@ def serve(port, limits=None, publish=open_pull_request, host="0.0.0.0"):
 
 if __name__ == "__main__":
     if not os.environ.get("HF_TOKEN") and not os.environ.get("RELAY_OUT"):
-        sys.exit("HF_TOKEN is not set: add it as a secret of the Space (see deploy.py)")
+        sys.exit("HF_TOKEN is not set: add it as a secret setting of the service (see deploy.py)")
     port = int(os.environ.get("PORT", "7860"))
     print(f"GTOpen solve relay on port {port}, for {REPO}", flush=True)
     serve(port).serve_forever()

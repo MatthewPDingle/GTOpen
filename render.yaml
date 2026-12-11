@@ -1,0 +1,25 @@
+# GTOpen's solve relay on Render's free plan: the small service the app's
+# SHARE SOLVES switch sends files to (tools/datagen/relay, and "The relay
+# for shared solves" in docs/contribute-compute.md).
+#
+# One click sets it up: https://render.com/deploy?repo=https://github.com/MatthewPDingle/GTOpen
+# Render asks for HF_TOKEN once: a fine-grained Hugging Face token that can
+# only open pull requests on the dataset. It is kept by Render as a secret
+# and is never in this repository.
+services:
+  - type: web
+    name: gtopen-solve-relay
+    runtime: docker
+    plan: free
+    rootDir: tools/datagen/relay/space
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    # the relay changes only when its maintainer presses Deploy, never by a push
+    autoDeployTrigger: "off"
+    envVars:
+      - key: HF_TOKEN
+        sync: false
+      - key: RELAY_REPO
+        value: GTOpen/gtopen-leaf-values
+      - key: PORT
+        value: 10000

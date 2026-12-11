@@ -460,7 +460,7 @@ fn a_failed_send_keeps_the_file_and_a_refused_file_is_set_aside() {
     let _ = std::fs::remove_dir_all(&share.dir);
 
     // a page that is not the relay's (its host says it is asleep): not taken
-    let (url, _got) = fake_relay(200, "<html>This Space is sleeping</html>");
+    let (url, _got) = fake_relay(200, "<html>This service is waking up</html>");
     let share = ShareState::at(temp("asleep"), url);
     let settings = switched_on(&share);
     let mut w = worker();
@@ -484,6 +484,86 @@ fn a_failed_send_keeps_the_file_and_a_refused_file_is_set_aside() {
     assert_eq!(files_of(&share.dir.join("refused"), "jsonl").len(), 1);
     assert!(w.retry_at <= Instant::now());
     let _ = std::fs::remove_dir_all(&share.dir);
+}
+
+#[test]
+fn the_relay_is_found_through_the_published_address() {
+    // only a plain https host is an address
+    assert_eq!(
+        relay_address(r#"{"relay": "https://gtopen-solve-relay.onrender.com/"}"#),
+        Ok(Some("https://gtopen-solve-relay.onrender.com".to_string()))
+    );
+    assert_eq!(relay_address(r#"{"relay": ""}"#), Ok(None)); // paused
+    for bad in [
+        r#"{"relay": "http://relay.example.com"}"#,
+        r#"{"relay": "https://relay.example.com/upload?x=1"}"#,
+        r#"{"relay": "https://user:pw@relay.example.com"}"#,
+        r#"{"relay": "https://localhost"}"#,
+        r#"{"relay": "https://relay.example.com -o x"}"#,
+        r#"{"relay": 7}"#,
+        r#"{"other": "https://relay.example.com"}"#,
+        "<html>not found</html>",
+    ] {
+        assert!(relay_address(bad).is_err(), "{bad}");
+    }
+
+    // the program named outright (tests, a fork) reads no file
+    let fixed = ShareState::at(temp("fixed"), "http://127.0.0.1:9/".into());
+    assert_eq!(fixed.relay_now().as_deref(), Some("http://127.0.0.1:9"));
+
+    // the app reads the file; a file it cannot read leaves the built-in address
+    let dir = temp("address");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("address.json");
+    let share = ShareState::published(dir.clone(), file.display().to_string());
+    assert_eq!(share.relay_now().as_deref(), Some(RELAY_URL));
+    // the file as the repository ships it
+    let shipped = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tools/datagen/relay/address.json"
+    );
+    let share = ShareState::published(dir.clone(), shipped.to_string());
+    let found = share.relay_now().expect("the shipped file names a relay");
+    assert!(found.starts_with("https://"));
+    // a moved relay is followed, and what was read is kept for a while
+    std::fs::write(&file, r#"{"relay": "https://relay.example.org"}"#).unwrap();
+    let share = ShareState::published(dir.clone(), file.display().to_string());
+    assert_eq!(
+        share.relay_now().as_deref(),
+        Some("https://relay.example.org")
+    );
+    std::fs::write(&file, r#"{"relay": "https://other.example.org"}"#).unwrap();
+    assert_eq!(
+        share.relay_now().as_deref(),
+        Some("https://relay.example.org")
+    );
+    // a damaged file keeps the address known so far
+    *lock_unpoisoned(&share.address) = Some((
+        Instant::now() - Duration::from_secs(1),
+        Some("https://relay.example.org".to_string()),
+    ));
+    std::fs::write(&file, "oops").unwrap();
+    assert_eq!(
+        share.relay_now().as_deref(),
+        Some("https://relay.example.org")
+    );
+
+    // a paused relay: the sealed file waits, and the panel says so
+    std::fs::write(&file, r#"{"relay": ""}"#).unwrap();
+    let share = ShareState::published(dir.clone(), file.display().to_string());
+    let settings = switched_on(&share);
+    let mut w = worker();
+    share
+        .store(&mut w, &example(&situation(), "AsKd7c", "report"))
+        .unwrap();
+    w.open_since = Some(Instant::now() - BATCH_WAIT);
+    share.seal(&mut w, &settings, true);
+    share.send(&mut w, &settings);
+    let st = share.status();
+    assert_eq!((st.ready, st.sent_files), (1, 0));
+    assert!(st.error.contains("paused"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&fixed.dir);
 }
 
 #[test]

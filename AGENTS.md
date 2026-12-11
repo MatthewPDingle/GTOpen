@@ -718,9 +718,14 @@ file moves to `saves/share/refused/`, anything else is retried. Everything
 is in `saves/share/` (gitignored). Two GTOpen programs on one folder share
 the list through files; only the holder of `worker.lock` solves. The top-bar
 item says on every tab when a shared solve is on the solver (the lesson of
-"my gpu is pegged"). The relay (a Hugging Face Space, `deploy.py`) checks
-the format strictly and opens the pull request with a token that can do
-only that; `RELAY_URL`, or `GTOPEN_SHARE_RELAY` for tests. The validator
+"my gpu is pegged"). The relay (Render's free plan, `render.yaml` at the
+root; Hugging Face Spaces stopped being free in July 2026) checks the format
+strictly and opens the pull request with a token that can do only that. The
+app reads the relay's address from `tools/datagen/relay/address.json` on
+master before it sends (`relay_now`, `relay_address`: a plain https host
+only; `""` pauses sharing), so the relay moves without a rebuild; `RELAY_URL`
+is the fallback, `GTOPEN_SHARE_RELAY` names one outright for tests. A free
+relay sleeps: a page that is not its JSON answer is never a taken file. The validator
 (`validate.py`: `USER_PATH_RE`, `check_user`, size caps on every file) and
 `solve-cli datagen verify` (`verify_user`: exact fields, a sample the sender
 cannot predict) treat every file as a stranger's data. Hugging Face cannot
