@@ -1000,6 +1000,62 @@ impl PreflopSolver {
     }
 }
 
+impl PreflopSolver {
+    /// The heads-up flop at the end of `path` as a situation the app may
+    /// share with the public pool (`crate::share`), or why it may not be.
+    /// Only a plain solve of this game counts: the dataset holds ranges a
+    /// GTOpen solve produced, so a game with a player model, a frozen seat,
+    /// a lock or a seat that may not raise is refused (its ranges are partly
+    /// somebody's own input), and so are tournament payouts (their flop
+    /// values are not chips) and a game solved for too few rounds to mean
+    /// anything.
+    pub fn share_situation(&self, path: &[usize]) -> Result<crate::share::Situation, String> {
+        use crate::share::{class_weights, Situation, Table, MIN_ROUNDS};
+        if self.has_overrides() || self.hero.is_some() {
+            return Err("the game has a player model, a hero or a lock".into());
+        }
+        if !self.cfg.call_only_seats.is_empty() {
+            return Err("a seat of the game may not raise".into());
+        }
+        if self.cfg.icm.is_some() {
+            return Err("the game pays tournament prizes".into());
+        }
+        if self.iteration < MIN_ROUNDS {
+            return Err(format!("the game was solved for under {MIN_ROUNDS} rounds"));
+        }
+        let (node, _) = self.walk(path)?;
+        let nd = &self.nodes[node];
+        if nd.kind != KIND_POT_SHARE || nd.live.count_ones() != 2 || !nd.side_pots.is_empty() {
+            return Err("not a flop with two players and one pot".into());
+        }
+        // the very text the Lab hands to the postflop solver, read back the way a spot reads it
+        let ex = self.export_spot(path)?;
+        if !(ex.eff_stack_bb > 1e-9 && ex.pot_bb > 1e-9) {
+            return Err("nothing is left to bet".into());
+        }
+        let classes = |text: &str| -> Result<Vec<f32>, String> {
+            class_weights(&crate::range::Range::parse(text)?)
+                .filter(|w| w.iter().any(|&x| x > 0.0))
+                .ok_or_else(|| "a range is empty".to_string())
+        };
+        Ok(Situation {
+            range: [classes(&ex.range_oop)?, classes(&ex.range_ip)?],
+            pot_bb: ex.pot_bb,
+            stack_bb: ex.eff_stack_bb,
+            rake_pct: self.cfg.rake_pct / 100.0,
+            rake_cap_bb: self.cfg.rake_cap,
+            pot_type: super::leafnet::POT_TYPES[nd.raises.min(3) as usize].to_string(),
+            seats: [ex.oop_pos, ex.ip_pos],
+            table: Table {
+                players: self.n as u8,
+                stack_bb: self.cfg.max_stack(),
+                ante_bb: self.cfg.ante_total(),
+                straddle: self.cfg.has_straddle(),
+            },
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

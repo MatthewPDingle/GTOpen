@@ -28,10 +28,44 @@
         <button id="btn-stop-top" class="btn danger sm hidden">STOP</button>
       </div>
       <div id="status-pill"><span class="dot"></span><span id="status-text">idle</span></div>
+      <button id="share-item" class="sh-item hidden" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="share-panel">
+        <span id="share-label">Share solves</span><i id="share-light" class="sh-sw" aria-hidden="true"></i><em id="share-note"></em>
+      </button>
       <span id="app-restart" class="app-restart hidden" role="status" tabindex="0"></span>
       <a id="app-version" class="app-version" href="https://github.com/MatthewPDingle/GTOpen/blob/master/CHANGELOG.md" target="_blank" rel="noopener" data-tip="Click to see what changed in each version (opens the change log on GitHub).">change log</a>
     </div>
   </header>
+
+  <!-- SHARE SOLVES: the opt-in gift of studied flops to the public pool (web/js/share.js) -->
+  <div id="share-panel" class="sh-panel hidden" role="dialog" aria-label="Share my solves with the public pool">
+    <div class="sh-hd">
+      <b>Share my solves with the public pool</b>
+      <button id="share-switch" class="sh-switch" type="button" role="switch" aria-checked="false" aria-label="Share my solves"><span id="share-switch-word">OFF</span><i class="sh-sw big" aria-hidden="true"></i></button>
+    </div>
+    <p>Each flop you solve with ranges from a Preflop Lab solve is solved once more on the pool&rsquo;s bet sizes, while nothing else is solving, and added to the public training data behind the Preflop Lab&rsquo;s flop values. No account is needed. <button type="button" class="info-dot" aria-label="Which flops are shared" data-tip="Only flops whose two ranges came out of a GTOpen Preflop Lab solve as they are. A flop with ranges you typed, pasted or edited, or from the Pre-solved GTO charts, is never sent: the public data only holds ranges GTOpen solved.&#10;Every file is checked by the pool before it is added.">?</button></p>
+    <div class="sh-two">
+      <i class="yes">SENT</i><span>The flop, both ranges, pot, stacks, rake and the solved values. Anonymous unless you give a name.</span>
+      <i class="no">NEVER SENT</i><span>Hand histories, your cards, anything anyone did, screen names. My Hands sends the kind of spot on a new random flop, not the hand you played.</span>
+    </div>
+    <details id="share-setup" class="sh-setup">
+      <summary>Set up <small>a name to be credited under, and which solves to share</small></summary>
+      <div class="sh-set">
+        <label for="share-name">Public name</label>
+        <span><input id="share-name" type="text" maxlength="32" placeholder="anonymous" spellcheck="false" autocomplete="off"><span id="share-name-note" class="sh-name-note" role="status"></span></span>
+        <span>Share from</span>
+        <span class="sh-ck">
+          <label><input id="share-postflop" type="checkbox" checked> Postflop solves</label>
+          <label><input id="share-reports" type="checkbox" checked> Reports</label>
+          <label><input id="share-hands" type="checkbox" checked> My Hands</label>
+        </span>
+      </div>
+    </details>
+    <div class="sh-ft">
+      <span><span id="share-counts"></span> <span id="share-warn" class="sh-warn hidden" tabindex="0" role="img" aria-label="The last send did not go through">&#9888;</span></span>
+      <button id="share-sent-open" class="sh-link" type="button" aria-expanded="false" aria-controls="share-sent">see what was sent</button>
+    </div>
+    <div id="share-sent" class="sh-sent hidden"></div>
+  </div>
 
   <!-- Loaded spot + tree/solve state, shared by SETUP/SOLVE POSTFLOP, BROWSE POSTFLOP, POSTFLOP REPORTS -->
   <div id="spot-strip" class="hidden" role="group" aria-label="Loaded spot">

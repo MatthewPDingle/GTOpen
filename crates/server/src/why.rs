@@ -58,6 +58,11 @@ impl WhyState {
     pub(crate) fn forget_aside(&self) {
         *lock_unpoisoned(&self.aside) = None;
     }
+
+    /// True while a WHY request is being worked on.
+    pub(crate) fn running(&self) -> bool {
+        lock_unpoisoned(&self.progress).running
+    }
 }
 
 #[derive(Clone, Copy, Default, Serialize)]
