@@ -2429,6 +2429,7 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .sh-switch.on { color: var(--accent); }
 .sh-switch:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
 .sh-panel p { margin: 0 0 9px; }
+.sh-panel p.sh-old { color: #efca80; }
 .sh-two {
   display: grid; grid-template-columns: 74px 1fr; row-gap: 5px; column-gap: 10px;
   margin: 0 0 10px; padding: 9px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);

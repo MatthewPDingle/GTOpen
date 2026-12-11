@@ -64,6 +64,61 @@ fn switched_on(share: &ShareState) -> Settings {
     s
 }
 
+/// The option to also solve on the pool's bet sizes, ticked.
+fn with_pool(share: &ShareState) -> Settings {
+    let s = Settings {
+        pool: true,
+        ..switched_on(share)
+    };
+    share.save_settings(&s).unwrap();
+    s
+}
+
+/// The situation's spot with real bet sizes, as a user would set it up.
+fn sized_spot(s: &Situation, board: &str) -> SpotRequest {
+    let street = serde_json::json!({"bet": "50, 120", "raise": "2.5x", "donk": ""});
+    let mut v = serde_json::to_value(spot_of(s, board)).unwrap();
+    v["oop"] = serde_json::json!([street, street, street]);
+    v["ip"] = serde_json::json!([street, street, street]);
+    v["max_raises"] = 2.into();
+    serde_json::from_value(v).unwrap()
+}
+
+/// Solve a spot as a report solves a flop: (solver, rounds, % of the pot).
+fn solved(spot: &SpotRequest) -> (Solver, u32, f64) {
+    let built = Spot::new(spot.to_spot_config().unwrap()).unwrap();
+    let mut solver = Solver::with_storage(Arc::new(built), Storage::Compressed);
+    let stop = AtomicBool::new(false);
+    let (iterations, pct, _) = report_solve(&mut solver, 400, 0.4, &stop);
+    solver.ensure_symmetric();
+    (solver, iterations, pct)
+}
+
+fn finished<'a>(
+    solver: &'a Solver,
+    iterations: u32,
+    pct: f64,
+    source: &'a str,
+    lab: Option<&'a LabRef>,
+) -> Finished<'a> {
+    Finished {
+        solver,
+        view: None,
+        iterations,
+        exploit_pct: pct,
+        seconds: 1.5,
+        source,
+        lab,
+    }
+}
+
+fn inbox_solved(share: &ShareState) -> Vec<UserExample> {
+    files_of(&share.dir.join("inbox"), "ex")
+        .iter()
+        .map(|p| read_json::<UserExample>(p).unwrap())
+        .collect()
+}
+
 fn worker() -> Worker {
     Worker {
         queue: Vec::new(),
@@ -97,6 +152,8 @@ fn example(s: &Situation, board: &str, source: &str) -> UserExample {
     .unwrap();
     UserExample {
         record,
+        menu: Some(datagen::MENU.into()),
+        tree: None,
         source: source.into(),
         seats: s.seats.clone(),
         table: s.table.clone(),
@@ -156,6 +213,7 @@ fn it_is_off_until_switched_on_and_anonymous_until_named() {
     let s = share.settings();
     assert!(!s.on && s.name.is_empty() && s.key.is_empty());
     assert!(s.postflop && s.reports && s.hands);
+    assert!(!s.pool, "nothing is solved a second time unless asked for");
     let st = share.status();
     assert!(!st.on && st.sender.is_empty());
 
@@ -200,7 +258,12 @@ fn only_a_flop_of_a_kept_lab_situation_is_shared() {
     offer(&share, &spot, &flop, "postflop");
     assert!(inbox_items(&share).is_empty());
 
+    // switched on: still nothing for the solver, until the option to also
+    // solve on the pool's bet sizes is ticked
     switched_on(&share);
+    offer(&share, &spot, &flop, "postflop");
+    assert!(inbox_items(&share).is_empty());
+    with_pool(&share);
     offer(&share, &spot, &flop, "postflop");
     let items = inbox_items(&share);
     assert_eq!(items.len(), 1);
@@ -617,10 +680,10 @@ fn a_kept_situation_is_solved_sealed_and_passes_the_check() {
         ..Default::default()
     };
     let share = &app.share;
-    switched_on(share);
     let s = situation();
     share.keep(s.clone());
     let boards = ["AsKd7c", "9h8h2c", "QdJd5s"];
+    with_pool(share);
     for b in boards {
         offer(share, &spot_of(&s, b), &[b.to_string()], "postflop");
     }
@@ -647,6 +710,8 @@ fn a_kept_situation_is_solved_sealed_and_passes_the_check() {
         let ex: UserExample = serde_json::from_str(line).unwrap();
         assert!(ex.record.exploit_pct_pot <= fmt::TARGET_PCT);
         assert_eq!(fmt::check_tags(&ex), None);
+        assert_eq!(ex.check(fmt::USER_FORMAT_VERSION), None);
+        assert_eq!(ex.menu.as_deref(), Some(datagen::MENU));
     }
     if let Ok(cli) = std::env::var("GTOPEN_SOLVE_CLI") {
         let sent = files_of(&dir.join("sent"), "jsonl");
@@ -662,6 +727,359 @@ fn a_kept_situation_is_solved_sealed_and_passes_the_check() {
             "the validator's check refused the file"
         );
         assert!(said.contains("\"kind\": \"user\"") || said.contains("\"kind\":\"user\""));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_finished_solve_is_shared_as_it_is() {
+    let share = ShareState::at(temp("own"), "http://127.0.0.1:9".into());
+    let s = situation();
+    share.keep(s.clone());
+    let spot = sized_spot(&s, "As Kd 7c");
+    let (solver, iterations, pct) = solved(&spot);
+    assert!(pct <= fmt::OWN_MAX_EXPLOIT, "solved to {pct}%");
+
+    // switched off: nothing leaves the solve
+    offer_solved(&share, finished(&solver, iterations, pct, "postflop", None));
+    assert!(inbox_solved(&share).is_empty());
+
+    switched_on(&share);
+    offer_solved(&share, finished(&solver, iterations, pct, "postflop", None));
+    assert!(
+        inbox_items(&share).is_empty(),
+        "nothing waits for a second solve"
+    );
+    let got = inbox_solved(&share);
+    assert_eq!(got.len(), 1);
+    let ex = &got[0];
+    assert!(ex.own());
+    assert_eq!(ex.check(fmt::USER_FORMAT_VERSION), None);
+    assert_eq!(fmt::check_tags(ex), None);
+    let r = &ex.record;
+    // the spot as it was solved: the flop written the one way, the Lab's
+    // ranges without tokens, the pot, stack and rake of the spot
+    assert_eq!(r.inputs.board, "AsKd7c");
+    assert_eq!(r.inputs.range, s.range);
+    assert_eq!(
+        (
+            r.inputs.pot_bb,
+            r.inputs.stack_bb,
+            r.inputs.rake_pct,
+            r.inputs.rake_cap_bb
+        ),
+        (40.0, 12.0, 0.05, 3.0)
+    );
+    assert_eq!(
+        (r.iterations, r.inputs.pot_type.as_str()),
+        (iterations, "3bet")
+    );
+    assert_eq!(
+        (ex.source.as_str(), &ex.seats, &ex.table),
+        ("postflop", &s.seats, &s.table)
+    );
+    // its own bet sizes come with it, so the same tree can be solved again
+    let tree = ex.tree.as_ref().unwrap();
+    assert_eq!(
+        serde_json::to_value(&tree.oop[0]).unwrap(),
+        serde_json::json!({"bet": [{"PotPct": 50.0}, {"PotPct": 120.0}], "raise": [{"PrevMult": 2.5}], "donk": []})
+    );
+    assert_eq!((tree.max_raises, tree.add_allin), (2, false));
+    let again = Spot::new(tree.spot_config(&r.inputs)).unwrap();
+    assert_eq!(again.tree.nodes.len(), solver.spot.tree.nodes.len());
+    assert_eq!(again.weights, solver.spot.weights);
+    // the values are the solve's own
+    let mine = datagen::extract_values(&solver).unwrap();
+    assert_eq!(r.values.value, mine.value);
+    assert_eq!(r.values.reach, mine.reach);
+    assert!(r.values.value[0].iter().any(|v| v.is_some()));
+    // never the number of the situation's example on the pool's bet sizes
+    let pool = s.inputs("AsKd7c").unwrap();
+    assert_ne!(r.inputs.job, pool.job);
+    assert_eq!(r.inputs.index, pool.index);
+    assert!((fmt::USER_JOB_BASE..fmt::USER_JOB_BASE + fmt::USER_JOB_SPAN).contains(&r.inputs.job));
+
+    // the worker puts it into the file that is sent, once: the same solve
+    // offered again is not sent twice
+    let mut w = worker();
+    share.take_solved(&mut w);
+    assert!(inbox_solved(&share).is_empty());
+    assert_eq!((share.status().ready, share.status().waiting), (1, 0));
+    offer_solved(&share, finished(&solver, iterations, pct, "report", None));
+    share.take_solved(&mut w);
+    assert_eq!(share.status().ready, 1);
+    let line = std::fs::read_to_string(share.dir.join("outbox").join("current.jsonl")).unwrap();
+    for word in ["hero", "hole", "action", "history", "path", "/home", "C:"] {
+        assert!(!line.contains(word), "{word} in a shared solve");
+    }
+
+    // not shared: a solve that is not accurate, a source the user unticked
+    offer_solved(&share, finished(&solver, iterations, 1.3, "postflop", None));
+    offer_solved(
+        &share,
+        finished(&solver, iterations, f64::NAN, "postflop", None),
+    );
+    offer_solved(&share, finished(&solver, 0, pct, "postflop", None));
+    let mut off = share.settings();
+    off.reports = false;
+    share.save_settings(&off).unwrap();
+    offer_solved(&share, finished(&solver, iterations, pct, "report", None));
+    off.reports = true;
+    share.save_settings(&off).unwrap();
+    // a spot whose ranges are not the Lab's: a hand added, another pot
+    let mut w2 = s.range[0].clone();
+    let free = w2.iter().position(|&x| x == 0.0).unwrap();
+    w2[free] = 0.5;
+    let mut edited = sized_spot(&s, "9h8h2c");
+    edited.range_oop = datagen::range_text(&w2);
+    let (other, it2, pct2) = solved(&edited);
+    offer_solved(&share, finished(&other, it2, pct2, "postflop", None));
+    let mut edited = sized_spot(&s, "9h8h2c");
+    edited.starting_pot = 41.0;
+    let (other, it2, pct2) = solved(&edited);
+    offer_solved(&share, finished(&other, it2, pct2, "postflop", None));
+    // a turn spot, and a solve with a lock in it (somebody's play, not the solve)
+    let (turn, it3, pct3) = solved(&sized_spot(&s, "AsKd7c2h"));
+    offer_solved(&share, finished(&turn, it3, pct3, "postflop", None));
+    let (mut locked, it4, pct4) = solved(&sized_spot(&s, "QdJd5s"));
+    locked
+        .lock_node(&[], solver::LockMode::Freeze, "kept".into())
+        .unwrap();
+    offer_solved(&share, finished(&locked, it4, pct4, "postflop", None));
+    assert!(inbox_solved(&share).is_empty(), "none of these is shared");
+    let _ = std::fs::remove_dir_all(&share.dir);
+}
+
+#[test]
+fn my_hands_shares_the_solve_of_the_flop_that_was_played() {
+    let share = ShareState::at(temp("own-hands"), "http://127.0.0.1:9".into());
+    let s = situation();
+    share.keep(s.clone());
+    switched_on(&share);
+    let lab_spot = spot_of(&s, "AsKd7c");
+    let lab = LabRef {
+        range_oop: lab_spot.range_oop.clone(),
+        range_ip: lab_spot.range_ip.clone(),
+        pot_bb: s.pot_bb,
+        stack_bb: s.stack_bb,
+    };
+    // the hand's flop: the Lab's two ranges, the pot and stacks of the hand
+    let mut played = sized_spot(&s, "Td9d4c");
+    played.starting_pot = 37.5;
+    played.effective_stack = 14.0;
+    let (solver, iterations, pct) = solved(&played);
+    offer_solved(
+        &share,
+        finished(&solver, iterations, pct, "my-hands", Some(&lab)),
+    );
+    let got = inbox_solved(&share);
+    assert_eq!(got.len(), 1);
+    let r = &got[0].record;
+    assert_eq!(got[0].source, "my-hands");
+    assert_eq!(
+        (r.inputs.board.as_str(), r.inputs.pot_bb, r.inputs.stack_bb),
+        ("Td9d4c", 37.5, 14.0)
+    );
+    assert_eq!(r.inputs.range, s.range);
+    assert_eq!(r.inputs.pot_type, "3bet");
+    assert!(
+        inbox_items(&share).is_empty(),
+        "no random flop waits for the solver"
+    );
+
+    // My Hands unticked, an export the Lab never made, and a hand whose
+    // cards had to be added to a range: none of them is shared
+    let before = inbox_solved(&share).len();
+    let mut off = share.settings();
+    off.hands = false;
+    share.save_settings(&off).unwrap();
+    offer_solved(
+        &share,
+        finished(&solver, iterations, pct, "my-hands", Some(&lab)),
+    );
+    off.hands = true;
+    share.save_settings(&off).unwrap();
+    let typed = LabRef {
+        pot_bb: 41.0,
+        ..lab.clone()
+    };
+    offer_solved(
+        &share,
+        finished(&solver, iterations, pct, "my-hands", Some(&typed)),
+    );
+    let mut added = sized_spot(&s, "Td9d4c");
+    added.range_oop = format!("{},7h2c:0.05", added.range_oop);
+    let (other, it2, pct2) = solved(&added);
+    offer_solved(&share, finished(&other, it2, pct2, "my-hands", Some(&lab)));
+    assert_eq!(inbox_solved(&share).len(), before);
+    let _ = std::fs::remove_dir_all(&share.dir);
+}
+
+#[test]
+fn unticking_the_pool_option_forgets_what_was_waiting() {
+    let share = ShareState::at(temp("pool-off"), "http://127.0.0.1:9".into());
+    let s = situation();
+    share.keep(s.clone());
+    with_pool(&share);
+    let mut w = worker();
+    share.enqueue(s.key(), &["AsKd7c".into(), "9h8h2c".into()], "report");
+    share.take_inbox(&mut w);
+    assert_eq!((w.queue.len(), share.status().waiting), (2, 2));
+    // a solve that was sent stays known
+    share.mark_seen(&mut w, "700000000001 5");
+    share.drop_queue(&mut w);
+    assert!(w.queue.is_empty());
+    assert_eq!(share.status().waiting, 0);
+    let seen = std::fs::read_to_string(share.dir.join("seen.txt")).unwrap();
+    assert_eq!(seen.trim(), "700000000001 5");
+    // ticked again later, the same flops can be listed again
+    share.enqueue(s.key(), &["AsKd7c".into()], "report");
+    share.take_inbox(&mut w);
+    assert_eq!(w.queue.len(), 1);
+    let _ = std::fs::remove_dir_all(&share.dir);
+}
+
+#[test]
+fn a_relay_is_asked_whether_it_reads_this_builds_files() {
+    assert!(relay_reads(
+        r#"{"ok": true, "formats": [1, 2], "what": "x"}"#
+    ));
+    // the relay as it was before own solves, a page of the host, nothing
+    assert!(!relay_reads(
+        r#"{"ok": true, "what": "GTOpen solve relay"}"#
+    ));
+    assert!(!relay_reads(r#"{"ok": true, "formats": [1]}"#));
+    assert!(!relay_reads("<html>waking up</html>"));
+    assert!(!relay_reads(""));
+
+    // the published relay is asked before a file goes: one that does not
+    // read version 2 yet leaves the file waiting, never refused for good
+    let dir = temp("reads");
+    let s = situation();
+    for (health, sent) in [
+        (r#"{"ok":true}"#, false),
+        (r#"{"ok":true,"formats":[1,2]}"#, true),
+    ] {
+        let (url, got) = fake_relay(200, health);
+        let address = dir.join("address.json");
+        std::fs::write(&address, format!(r#"{{"relay": "{url}"}}"#)).unwrap();
+        let share = ShareState {
+            // a local test relay is plain http, which the published file may not name
+            address: Mutex::new(Some((Instant::now() + ADDRESS_EVERY, Some(url.clone())))),
+            ..ShareState::published(
+                dir.join(if sent { "b" } else { "a" }),
+                address.display().to_string(),
+            )
+        };
+        let settings = switched_on(&share);
+        let mut w = worker();
+        share
+            .store(&mut w, &example(&s, "AsKd7c", "report"))
+            .unwrap();
+        w.open_since = Some(Instant::now() - BATCH_WAIT);
+        share.seal(&mut w, &settings, true);
+        share.send(&mut w, &settings);
+        let (head, _) = got.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(head.starts_with("get /health "), "{head}");
+        if sent {
+            let (head, _) = got.recv_timeout(Duration::from_secs(20)).unwrap();
+            assert!(head.starts_with("post /upload "), "{head}");
+            // (the fake relay's answer to the upload is not a taken file)
+        } else {
+            assert!(got.recv_timeout(Duration::from_millis(300)).is_err());
+            let st = share.status();
+            assert_eq!((st.ready, st.sent_files), (1, 0));
+            assert!(st.error.contains("not ready yet"), "{}", st.error);
+            assert!(files_of(&share.dir.join("refused"), "jsonl").is_empty());
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_example_kept_by_an_older_build_gets_its_menu_named() {
+    let s = situation();
+    let mut old = example(&s, "AsKd7c", "report");
+    old.menu = None;
+    let line = serde_json::to_string(&old).unwrap();
+    let named: UserExample = serde_json::from_str(&named_menu(&line)).unwrap();
+    assert_eq!(named.menu.as_deref(), Some(datagen::MENU));
+    assert_eq!(named.check(fmt::USER_FORMAT_VERSION), None);
+    assert_eq!(named.record.inputs, old.record.inputs);
+    let new = serde_json::to_string(&example(&s, "AsKd7c", "report")).unwrap();
+    assert_eq!(named_menu(&new), new);
+}
+
+/// An own solve the whole way (a few seconds of solving): with
+/// `GTOPEN_SOLVE_CLI` naming a built solve-cli, the sealed file is put
+/// through the validator's own check, which solves the stored bet sizes
+/// again. `cargo test --release -p server share -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn an_own_solve_is_sealed_and_passes_the_check() {
+    let (url, got) = fake_relay(200, r#"{"ok":true}"#);
+    let dir = temp("own-whole");
+    let app = AppState {
+        share: ShareState::at(dir.clone(), url),
+        ..Default::default()
+    };
+    let share = &app.share;
+    switched_on(share);
+    let s = situation();
+    share.keep(s.clone());
+    let boards = ["AsKd7c", "9h8h2c", "QdJd5s", "Td9d4c"];
+    for b in boards {
+        let (solver, iterations, pct) = solved(&sized_spot(&s, b));
+        offer_solved(share, finished(&solver, iterations, pct, "report", None));
+    }
+    let mut w = worker();
+    assert!(!tick(&app, &mut w), "nothing is solved by the worker");
+    assert_eq!(
+        (share.status().ready, share.status().waiting),
+        (boards.len(), 0)
+    );
+    w.open_since = Some(Instant::now() - BATCH_WAIT);
+    tick(&app, &mut w);
+    let (_, body) = got.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert_eq!(body.lines().count(), boards.len() + 2);
+    let header: UserHeader = serde_json::from_str(body.lines().next().unwrap()).unwrap();
+    assert_eq!(header.format_version, 2);
+    assert_eq!(header.check(), None);
+    if let Ok(cli) = std::env::var("GTOPEN_SOLVE_CLI") {
+        let sent = files_of(&dir.join("sent"), "jsonl");
+        let out = std::process::Command::new(&cli)
+            .args(["datagen", "verify"])
+            .arg(&sent[0])
+            .args(["--sample", "4"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        eprintln!("{said}{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "the validator's check refused the file"
+        );
+        assert!(said.contains("\"own\":4"), "{said}");
+        // a value changed by hand is found by the re-solve
+        let text = std::fs::read_to_string(&sent[0]).unwrap();
+        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+        for line in lines.iter_mut().skip(1).take(boards.len()) {
+            let mut ex: UserExample = serde_json::from_str(line).unwrap();
+            for v in ex.record.values.value[0].iter_mut().flatten() {
+                *v = (*v + 0.3).min(1.0);
+            }
+            *line = serde_json::to_string(&ex).unwrap();
+        }
+        let forged = dir.join("forged.jsonl");
+        std::fs::write(&forged, lines.join("\n") + "\n").unwrap();
+        let out = std::process::Command::new(&cli)
+            .args(["datagen", "verify"])
+            .arg(&forged)
+            .args(["--sample", "2"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "changed values passed the check");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("re-solve differs"));
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

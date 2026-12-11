@@ -42,10 +42,11 @@
       <b>Share my solves with the public pool</b>
       <button id="share-switch" class="sh-switch" type="button" role="switch" aria-checked="false" aria-label="Share my solves"><span id="share-switch-word">OFF</span><i class="sh-sw big" aria-hidden="true"></i></button>
     </div>
-    <p>Each flop you solve with ranges from a Preflop Lab solve is solved once more on the pool&rsquo;s bet sizes, while nothing else is solving, and added to the public training data behind the Preflop Lab&rsquo;s flop values. No account is needed. <button type="button" class="info-dot" aria-label="Which flops are shared" data-tip="Only flops whose two ranges came out of a GTOpen Preflop Lab solve as they are. A flop with ranges you typed, pasted or edited, or from the Pre-solved GTO charts, is never sent: the public data only holds ranges GTOpen solved.&#10;Every file is checked by the pool before it is added.">?</button></p>
+    <p>Each flop you solve with ranges from a Preflop Lab solve is added, just as you solved it, to the public training data behind the Preflop Lab&rsquo;s flop values. Nothing is solved a second time. No account is needed. <button type="button" class="info-dot" aria-label="Which flops are shared" data-tip="Only flops whose two ranges came out of a GTOpen Preflop Lab solve as they are. A flop with ranges you typed, pasted or edited, or from the Pre-solved GTO charts, is never sent: the public data only holds ranges GTOpen solved.&#10;Only a plain, finished solve is sent: none with a lock, a player model or tournament payouts, and none stopped before it was accurate to 1% of the pot.&#10;Every file is checked by the pool before it is added.">?</button></p>
+    <p id="share-old" class="sh-old hidden">Restart GTOpen to share this way. The program running now is older: it solves each spot once more on the pool&rsquo;s bet sizes and sends that.</p>
     <div class="sh-two">
-      <i class="yes">SENT</i><span>The flop, both ranges, pot, stacks, rake and the solved values. Anonymous unless you give a name.</span>
-      <i class="no">NEVER SENT</i><span>Hand histories, your cards, anything anyone did, screen names. My Hands sends the kind of spot on a new random flop, not the hand you played.</span>
+      <i class="yes">SENT</i><span>The flop, both ranges, pot, stacks, rake, the bet sizes of your solve and the solved values. Anonymous unless you give a name.</span>
+      <i class="no">NEVER SENT</i><span>Hand histories, your cards, turn and river cards, screen names, dates. From My Hands the flop you played is sent with its pot and stacks, and the bet sizes of that solve include the sizes that were bet in the hand.</span>
     </div>
     <details id="share-setup" class="sh-setup">
       <summary>Set up <small>a name to be credited under, and which solves to share</small></summary>
@@ -57,6 +58,10 @@
           <label><input id="share-postflop" type="checkbox" checked> Postflop solves</label>
           <label><input id="share-reports" type="checkbox" checked> Reports</label>
           <label><input id="share-hands" type="checkbox" checked> My Hands</label>
+        </span>
+        <span id="share-pool-word" class="hidden">Also</span>
+        <span id="share-pool-row" class="sh-ck hidden">
+          <label data-tip="Off unless you tick it. GTOpen then also solves each shared spot a second time, on the one set of bet sizes all of the pool&rsquo;s own solves use, while nothing else is solving (from My Hands on a new random flop). That doubles the solving, for data that compares directly with the rest of the pool."><input id="share-pool" type="checkbox"> Solve each spot once more on the pool&rsquo;s bet sizes</label>
         </span>
       </div>
     </details>

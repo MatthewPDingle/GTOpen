@@ -216,6 +216,7 @@ fn solve_size(
         cap_mb,
         lines_dir,
         false,
+        None,
     )?;
     let pot = req.spot.starting_pot;
     let ev = |p: usize| {

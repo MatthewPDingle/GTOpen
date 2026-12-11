@@ -128,6 +128,42 @@ class Catalog(unittest.TestCase):
             self.run_cmd("pick", "--select", "players=3", "--out", os.path.join(self.tmp, "none"))
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "none")))
 
+    def test_own_bet_size_solves_are_labelled_and_picked_only_on_purpose(self):
+        # a version 2 file: each example names its menu, an own solve carries its bet sizes
+        tree = {"oop": [{"bet": [{"PotPct": 50.0}], "raise": ["AllIn"], "donk": []}] * 3,
+                "ip": [{"bet": [{"PotPct": 50.0}], "raise": ["AllIn"], "donk": []}] * 3,
+                "allin_threshold": 0.67, "add_allin": False, "max_raises": 3}
+        d = os.path.join(self.data, "user", "anon-0123456789abcdef")
+        head = {"type": "header", "format": "gtopen-user-solves", "format_version": 2,
+                "contributor": "anon-0123456789abcdef", "batch": "b1796860800-0003", "examples": 3}
+        rows = [head, example(700_000_000_007, 1, menu="own", tree=tree),
+                example(700_000_000_007, 2, menu="own", tree=tree, source="my-hands"),
+                example(700_000_000_008, 1, menu="lean-v2"), {"type": "done", "examples": 3}]
+        with gzip.open(os.path.join(d, "b1796860800-0003.jsonl.gz"), "wt", encoding="utf-8") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows))
+        _, text = self.run_cmd("list")
+        self.assertIn("8 solves", text)
+        self.assertIn("Bet sizes", text)
+        self.assertEqual(self.kept("menu=own"), [(7, 1), (7, 2)])
+        self.assertEqual(len(self.kept("menu=lean-v2")), 6)             # version 1 files are the pool's menu
+        # a pick takes the pool's menu and says what it left out
+        out = os.path.join(self.tmp, "plain")
+        selection, text = self.run_cmd("pick", "--out", out)
+        self.assertEqual((selection["examples"], selection["counts"]["menu"]), (6, {"lean-v2": 6}))
+        self.assertIn("2 more are solves with the users' own bet sizes: add menu=own", text)
+        # asked for, the own solves are picked with their bet sizes still on them
+        out = os.path.join(self.tmp, "own")
+        selection, text = self.run_cmd("pick", "--select", "menu=own", "--out", out)
+        self.assertEqual((selection["examples"], selection["counts"]["menu"]), (2, {"own": 2}))
+        self.assertNotIn("more are solves", text)
+        name, = os.listdir(os.path.join(out, "train"))
+        with gzip.open(os.path.join(out, "train", name), "rt", encoding="utf-8") as f:
+            picked = [json.loads(l) for l in f][1:]
+        self.assertEqual([e["menu"] for e in picked], ["own", "own"])
+        self.assertEqual(picked[0]["tree"], tree)
+        selection, _ = self.run_cmd("pick", "--select", "menu=*", "--out", os.path.join(self.tmp, "both"))
+        self.assertEqual(selection["examples"], 8)
+
     def test_the_same_pick_is_the_same_bytes(self):
         a, b = os.path.join(self.tmp, "a"), os.path.join(self.tmp, "b")
         self.run_cmd("pick", "--out", a)

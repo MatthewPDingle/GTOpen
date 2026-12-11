@@ -263,9 +263,22 @@ fn use_gpu() -> bool {
 
 /// Solve one example's inputs; returns the record.
 fn solve_example(inputs: &ExampleInputs, o: &Opts, env: &EnvOpts) -> Result<ExampleRecord, String> {
+    solve_config(inputs.spot_config(), None, inputs, o, env)
+}
+
+/// Solve the spot `config` of an example (the pool's menu, or the stored
+/// bet sizes of a shared own solve, then built under a node budget);
+/// returns the record.
+fn solve_config(
+    config: solver::SpotConfig,
+    max_nodes: Option<usize>,
+    inputs: &ExampleInputs,
+    o: &Opts,
+    env: &EnvOpts,
+) -> Result<ExampleRecord, String> {
     let t0 = std::time::Instant::now();
     let gpu = use_gpu();
-    let spot = Spot::new(inputs.spot_config())?;
+    let spot = Spot::new_with_limit(config, max_nodes)?;
     let mut solver = Solver::with_storage(Arc::new(spot), env.storage_for(gpu));
     solver.algo = env.algo;
     solver.use_isomorphism = env.iso;
@@ -1469,7 +1482,35 @@ fn resolve_check(
     errors: &mut Vec<String>,
     resolved: &mut Vec<datagen::VerifyResult>,
 ) {
-    match solve_example(&r.inputs, ro, env) {
+    resolve_check_on(i, r, None, 1.0, ro, o, env, errors, resolved)
+}
+
+/// [`resolve_check`] for a shared solve: `own` holds the stored bet sizes of
+/// a user's own solve (None: the pool's menu), and `slack` widens the
+/// allowed difference for a solve that was less accurate than the pool's.
+#[allow(clippy::too_many_arguments)]
+fn resolve_check_on(
+    i: usize,
+    r: &ExampleRecord,
+    own: Option<&solver::share::OwnTree>,
+    slack: f64,
+    ro: &Opts,
+    o: &Opts,
+    env: &EnvOpts,
+    errors: &mut Vec<String>,
+    resolved: &mut Vec<datagen::VerifyResult>,
+) {
+    let solved = match own {
+        Some(tree) => solve_config(
+            tree.spot_config(&r.inputs),
+            Some(solver::share::OWN_MAX_NODES),
+            &r.inputs,
+            ro,
+            env,
+        ),
+        None => solve_example(&r.inputs, ro, env),
+    };
+    match solved {
         Ok(mine) => {
             let (mean, max) = datagen::compare_values(&mine.values, &r.values);
             let reach_ok = mine
@@ -1485,7 +1526,7 @@ fn resolve_check(
             if !reach_ok {
                 errors.push(format!("example {i}: reach differs from a re-solve"));
             }
-            if mean > o.max_mean || max > o.max_diff {
+            if mean > o.max_mean * slack || max > o.max_diff * slack {
                 errors.push(format!(
                     "example {i}: re-solve differs (mean {mean:.4}, max {max:.4} pot)"
                 ));
@@ -1706,15 +1747,15 @@ fn verify_user(file: &str, o: &Opts, env: &EnvOpts) -> ! {
         }
     };
     if let Some(h) = &header {
-        if h.format_version != share::USER_FORMAT_VERSION || h.menu != datagen::MENU {
+        if h.format != share::USER_FORMAT {
             errors.push(format!(
-                "header is {} v{} menu {}; this build expects v{} menu {}",
+                "header is {}, not {}",
                 h.format,
-                h.format_version,
-                h.menu,
-                share::USER_FORMAT_VERSION,
-                datagen::MENU
+                share::USER_FORMAT
             ));
+        }
+        if let Some(msg) = h.check() {
+            errors.push(format!("header: {msg}"));
         }
         for (what, name) in [("contributor", &h.contributor), ("batch", &h.batch)] {
             if !datagen::plain_name(name) {
@@ -1728,23 +1769,6 @@ fn verify_user(file: &str, o: &Opts, env: &EnvOpts) -> ! {
                 "{} examples, header says {}",
                 examples.len(),
                 h.examples
-            ));
-        }
-        // the pool's own accuracy and round limit, so the values compare with the pool's
-        if h.target_pct != share::TARGET_PCT || h.max_iterations != share::MAX_ITERATIONS {
-            errors.push(format!(
-                "solved to {}% of the pot in up to {} rounds; shared solves use {}% and {}",
-                h.target_pct,
-                h.max_iterations,
-                share::TARGET_PCT,
-                share::MAX_ITERATIONS
-            ));
-        }
-        if h.tokens != share::TOKEN {
-            errors.push(format!(
-                "ranges written with a token of {}; shared solves use {}",
-                h.tokens,
-                share::TOKEN
             ));
         }
     }
@@ -1761,6 +1785,7 @@ fn verify_user(file: &str, o: &Opts, env: &EnvOpts) -> ! {
     if !done_seen {
         errors.push("file is incomplete (no done line)".into());
     }
+    let version = header.as_ref().map_or(0, |h| h.format_version);
     let jobs = share::USER_JOB_BASE..share::USER_JOB_BASE + share::USER_JOB_SPAN;
     let mut seen = std::collections::HashSet::new();
     for (i, ex) in examples.iter().enumerate() {
@@ -1776,22 +1801,14 @@ fn verify_user(file: &str, o: &Opts, env: &EnvOpts) -> ! {
             errors.push(format!("example {i}: {msg}"));
             continue;
         }
-        if r.inputs.situation.is_some() || r.inputs.pot_scale != 1.0 || r.inputs.attempt != 0 {
-            errors.push(format!(
-                "example {i}: carries a pooled job's fields (situation, pot_scale or attempt)"
-            ));
+        if let Some(msg) = ex.check(version) {
+            errors.push(format!("example {i}: {msg}"));
         }
         if let Some(msg) = share::check_tags(ex) {
             errors.push(format!("example {i}: {msg}"));
         }
         if let Some(msg) = sanity(r) {
             errors.push(format!("example {i}: {msg}"));
-        }
-        if r.exploit_pct_pot > share::TARGET_PCT * 1.5 && r.iterations < share::MAX_ITERATIONS {
-            errors.push(format!(
-                "example {i}: exploitability {}% above target",
-                r.exploit_pct_pot
-            ));
         }
     }
     let mut resolved = Vec::new();
@@ -1817,19 +1834,61 @@ fn verify_user(file: &str, o: &Opts, env: &EnvOpts) -> ! {
             max_iters: share::MAX_ITERATIONS,
             ..parse(&[])
         };
+        // An own solve is solved again on its own stored bet sizes, to the
+        // accuracy it says it has (never finer than `OWN_CHECK_TARGET`, so
+        // a very long solve does not cost the checker as long). Measured on
+        // CPU solves (2026-12-11): solved again to the same accuracy, values
+        // differ by 0.002 to 0.003 of the pot on average; a solve of 0.1%
+        // against one of 0.5% by 0.012. Solves with other bet sizes also
+        // come from other algorithms and engines than the checker's, so they
+        // get twice the pool's allowance, which still finds made-up values.
+        let size = |ex: &UserExample| -> u64 {
+            match &ex.tree {
+                Some(tree) => Spot::new_with_limit(
+                    tree.spot_config(&ex.record.inputs),
+                    Some(share::OWN_MAX_NODES),
+                )
+                .map(|s| s.vram_estimate_bytes())
+                .unwrap_or(u64::MAX),
+                None => datagen::estimated_vram_bytes(&ex.record.inputs),
+            }
+        };
+        let again =
+            |i: usize, errors: &mut Vec<String>, resolved: &mut Vec<datagen::VerifyResult>| {
+                let ex = &examples[i];
+                if !ex.own() {
+                    return resolve_check(i, &ex.record, &ro, o, env, errors, resolved);
+                }
+                let said = ex.record.exploit_pct_pot;
+                let own = Opts {
+                    target: said.clamp(share::OWN_CHECK_TARGET, share::OWN_MAX_EXPLOIT),
+                    max_iters: share::OWN_CHECK_ITERATIONS,
+                    ..parse(&[])
+                };
+                resolve_check_on(
+                    i,
+                    &ex.record,
+                    ex.tree.as_ref(),
+                    share::OWN_CHECK_SLACK,
+                    &own,
+                    o,
+                    env,
+                    errors,
+                    resolved,
+                );
+            };
         for i in order {
             if resolved.len() >= o.sample {
                 break;
             }
-            let r = &examples[i].record;
             if let Some(gb) = cap {
-                if datagen::estimated_vram_bytes(&r.inputs) as f64 / 1e9 > gb {
+                if size(&examples[i]) as f64 / 1e9 > gb {
                     over_cap += 1;
                     continue;
                 }
             }
             let before = resolved.len();
-            resolve_check(i, r, &ro, o, env, &mut errors, &mut resolved);
+            again(i, &mut errors, &mut resolved);
             if resolved.len() == before {
                 break; // the re-solve itself failed: reported above
             }
@@ -1839,20 +1898,16 @@ fn verify_user(file: &str, o: &Opts, env: &EnvOpts) -> ! {
             // unchecked, and an honest one is not turned away for holding
             // big games only: its smallest example is solved again whatever
             // its size (the card is shared in turns, `gpu_turn`).
-            let small = (0..examples.len())
-                .min_by_key(|&i| datagen::estimated_vram_bytes(&examples[i].record.inputs));
+            let small = (0..examples.len()).min_by_key(|&i| size(&examples[i]));
             if let Some(i) = small {
-                resolve_check(
-                    i,
-                    &examples[i].record,
-                    &ro,
-                    o,
-                    env,
-                    &mut errors,
-                    &mut resolved,
-                );
+                again(i, &mut errors, &mut resolved);
             }
         }
+    }
+    let mut menus = std::collections::BTreeMap::new();
+    for ex in &examples {
+        let menu = ex.menu.clone().unwrap_or_else(|| datagen::MENU.to_string());
+        *menus.entry(menu).or_insert(0u32) += 1;
     }
     let mut sources = std::collections::BTreeMap::new();
     for ex in &examples {
@@ -1866,6 +1921,7 @@ fn verify_user(file: &str, o: &Opts, env: &EnvOpts) -> ! {
         "batch": batch,
         "examples": examples.len(),
         "sources": sources,
+        "menus": menus,
         "errors": errors,
         "resolved": resolved,
         "skipped_over_cap": over_cap,

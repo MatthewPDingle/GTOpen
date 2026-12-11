@@ -331,32 +331,48 @@ There is a second way to add to the dataset that needs no command, no
 account and no setup: the app's **SHARE SOLVES** switch, at the right of the
 top bar. It is off until you turn it on.
 
-With it on, each flop you study with ranges from a Preflop Lab solve is
-given to the pool. What is shared is the situation, not your solve: the two
-ranges your Preflop Lab solve brings to the flop, with that game's pot,
-stacks and rake. Your own solve has your bet sizes, and the pool's values
-only compare, and can only be checked, on one fixed menu. So while nothing
-else is solving, GTOpen solves the situation once more on the pool's menu
-(a few seconds on a GPU) and keeps that example. It stops the moment you
-solve something yourself. Examples go out a file at a time.
+With it on, each flop you solve with ranges from a Preflop Lab solve is
+given to the pool just as you solved it: the flop, the two ranges, the pot,
+stacks and rake, the bet sizes of your solve and the solved values. Nothing
+is solved a second time, so sharing costs no solving. The pool's own solves
+all use one fixed set of bet sizes; solves with many other sizes are worth
+having beside them, and each shared solve carries its sizes so it can be
+picked, skipped or solved again. Examples go out a file at a time.
 
-- **A postflop solve** that reaches its target on a flop shares that flop.
-- **A report** shares each flop it solved.
-- **My Hands** shares the Preflop Lab situation a hand's preflop line leads
-  to, on a new random flop. Nothing of the hand you played is used: not its
-  board, not its cards, not its bets.
+- **A postflop solve** that reaches its target on a flop shares that solve.
+- **A report** shares each flop it solved (not a size sweep, and not a
+  report against a villain).
+- **My Hands** shares the solve of each hand's flop: the Preflop Lab's two
+  ranges on the flop that was played, with that hand's pot and stacks. The
+  bet sizes of that solve include the sizes that were bet in the hand, on
+  every street. Nothing else of the hand is sent: not your cards, not the
+  turn or river cards, not who did what, no names and no dates. A hand
+  whose cards had to be added to a range is left out. Untick My Hands under
+  "Set up" to keep these to yourself.
+
+Only a plain, finished solve is shared: none with a lock, a player model, a
+trust dial or tournament payouts in it, and none that stopped before it was
+accurate to 1% of the pot.
+
+One option under "Set up", off unless you tick it, also solves each shared
+spot **once more on the pool's bet sizes** while nothing else is solving
+(from My Hands on a new random flop). That doubles the solving, for data
+that compares directly with the rest of the pool. It stops the moment you
+solve something yourself.
 
 **What is sent:** the flop, both ranges, the pot, the stacks behind, the
-rake, the solved values, equities and reach, the solve's accuracy and time,
-where in the app it came from (postflop, report or my-hands), the two seat
-names, the table's size, stack and ante, the GTOpen version and whether it
-ran on GPU or CPU. **What is never sent:** hand histories, your cards,
-anything anyone did in a hand, screen names, file names or anything else
-from your computer. The panel's "see what was sent" lists the last files
-exactly as they left, and they stay on your PC in `saves/share/sent/`.
+rake, the bet sizes of the solve, the solved values, equities and reach, the
+solve's accuracy and time, where in the app it came from (postflop, report
+or my-hands), the two seat names, the table's size, stack and ante, the
+GTOpen version and whether it ran on GPU or CPU. **What is never sent:** hand
+histories, your cards, turn and river cards, screen names, dates, file names
+or anything else from your computer. The panel's "see what was sent" lists
+the last files exactly as they left, and they stay on your PC in
+`saves/share/sent/`.
 
-**Only ranges GTOpen solved.** A flop is shared only when its two ranges,
-pot and stack are exactly what your Preflop Lab solve exported. A range you
+**Only ranges GTOpen solved.** A flop is shared only when its two ranges
+(and, outside My Hands, its pot and stack) are exactly what your Preflop Lab
+solve exported. A range you
 typed, pasted or edited is never sent, nor one from the Pre-solved GTO
 charts, nor a game with player models, a fixed hero or tournament payouts,
 nor a game solved for fewer than 50 rounds. So the rule of the dataset
@@ -379,14 +395,17 @@ send.
 
 **Checked like every upload.** The validator reads each file as plain data
 of a limited size, holds it to exact fields and sane numbers, and solves a
-sample again that the sender cannot predict. A file that fails is closed
+sample again that the sender cannot predict: a solve with its own bet sizes
+on those very sizes, built under a size limit. A file that fails is closed
 with the reason.
 
 **Kept apart for training.** Shared solves sit under `user/`, not `data/`,
 and a training snapshot holds none of them unless somebody picks them.
-`tools/leafnet/catalog.py` counts what is there (by where in the app, kind
-of pot, table size, stack depth, sender, day) and writes the kinds a filter
-keeps as training files, with a note of the filter that chose them:
+`tools/leafnet/catalog.py` counts what is there (by bet sizes, where in the
+app, kind of pot, table size, stack depth, sender, day) and writes the kinds
+a filter keeps as training files, with a note of the filter that chose them.
+A pick takes solves on the pool's bet sizes only, and says how many with
+other sizes it left out; `menu=own` picks those, `menu=*` both:
 
 ```sh
 python tools/leafnet/catalog.py fetch
@@ -397,22 +416,30 @@ python tools/leafnet/prepare.py --files-from SNAPSHOT --extra PICK/train --side 
 
 ### Shared solve files
 
-`user/<sender>/<batch>.jsonl.gz` (format `gtopen-user-solves`): a header
-line (sender, file name, number of examples, bet menu, accuracy target,
-GTOpen version, engine), up to 200 examples and a done line. An example has
-the fields of a pooled example below and four more:
+`user/<sender>/<batch>.jsonl.gz` (format `gtopen-user-solves`, version 2):
+a header line (sender, file name, number of examples, GTOpen version,
+engine), up to 200 examples and a done line. An example has the fields of a
+pooled example below and these:
 
 | Field | Meaning |
 | --- | --- |
-| `source` | `postflop`, `report` or `my-hands`: where in the app the situation was studied |
+| `menu` | `own`: the user's own solve, with its bet sizes in `tree`. `lean-v2`: solved on the pool's bet sizes (to 0.5% of the pot, like a pooled job) |
+| `tree` | Only with `menu: own`: `oop` and `ip` (per street, flop to river: lists `bet`, `raise`, `donk` of sizes `{"PotPct": 75}`, `{"PrevMult": 3}` or `"AllIn"`), `allin_threshold` (a fraction of the stack), `add_allin`, `max_raises`. With the example's pot, stack and rake it is the whole tree |
+| `source` | `postflop`, `report` or `my-hands`: where in the app the spot was studied |
 | `seats` | The two seats, first to act after the flop first |
 | `table` | The preflop game the ranges come from: `players`, `stack_bb` (deepest stack), `ante_bb` (all antes in the pot), `straddle` |
 
-`job` is a number of the situation (the same ranges, pot, stack and rake give
-the same number on every PC) and `index` a number of the flop, so one
-situation on one flop is one example whoever sends it. Each range has its
-most played hand at 1 and a weight of 0.0001 on every hand it does not
-hold, so the solve prices those hands too.
+`job` is a number of the spot (the same ranges, pot, stack and rake, and for
+an own solve the same bet sizes, give the same number on every PC) and
+`index` a number of the flop, so one solve is one example whoever sends it.
+An own solve has its ranges as they were solved: a hand a range does not
+hold has weight 0 and no value. On the pool's menu each range has its most
+played hand at 1 and a weight of 0.0001 on every hand it does not hold, so
+the solve prices those hands too. An own solve is as accurate as its
+`exploit_pct_pot` says (1% of the pot at most).
+
+Version 1 files (GTOpen 1.34 and 1.35) hold solves on the pool's menu only:
+the header names the menu once and the examples have no `menu` or `tree`.
 
 ## The data
 
@@ -606,7 +633,12 @@ made from `tools/datagen/relay/space/`. It runs on Render's free plan
 `tools/datagen/relay/address.json` on `master`, which it reads before it
 sends. So the relay can move to another host by changing that one file; no
 app has to be rebuilt. `"relay": ""` in that file pauses sharing everywhere:
-apps keep their solves and send them when an address is back.
+apps keep their solves and send them when an address is back. The relay
+does not deploy itself on a push: after a change to `tools/datagen/relay/`
+press "Manual Deploy" on Render. Its `/health` answer lists the file
+versions it reads (`"formats"`), and an app asks before it sends a file of a
+newer version, so a relay that was not deployed again yet makes apps wait
+instead of refusing their files.
 
 The relay's one secret is a token it opens pull requests with: a
 fine-grained Hugging Face token that can open pull requests on the dataset
@@ -619,7 +651,7 @@ unchecked).
 To put it online:
 
 1. Update and restart the validator first: an older validator closes shared
-   files as unexpected.
+   files as unexpected (and files of a newer format version than it knows).
 2. Make the token and check it: `python tools/datagen/relay/deploy.py` asks
    for it, hidden, and says what it may do. Its text says which boxes to
    tick.

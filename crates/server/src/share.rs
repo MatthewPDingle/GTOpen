@@ -1,34 +1,48 @@
 //! SHARE SOLVES: the switch that gives the flops a user studies to the
 //! public pool of training data (off unless the user turns it on).
 //!
-//! What is shared is never the user's own solve, which has the user's own
-//! bet sizes. It is the SITUATION: the two ranges a Preflop Lab solve brings
-//! to a flop, with that game's pot, stacks and rake (`solver::share`). While
-//! nothing else wants the solver, a worker solves each shared situation once
-//! more on the pool's fixed menu and keeps the example; a batch of examples
-//! goes to GTOpen's relay, which opens the pull request on the dataset, so
-//! a user needs no account anywhere. The pool's validator checks every file
-//! before it is merged.
+//! What is shared is the user's OWN SOLVE, as it finished: the flop, the two
+//! ranges, the pot, stacks and rake, the bet sizes it was solved with and
+//! the solved values (`solver::share`, an example of the menu "own").
+//! Nothing is solved a second time: the user asked for exactly that
+//! (2026-12-11, "I just don't want users to have to be double-solving
+//! everything"), and a pool of solves with many different bet sizes is worth
+//! having beside the pool's own, which all use one menu. A batch of examples
+//! goes to GTOpen's relay, which opens the pull request on the dataset, so a
+//! user needs no account anywhere. The pool's validator checks every file
+//! before it is merged, an own solve by solving its stored bet sizes again.
 //!
 //! Only ranges a GTOpen solve produced are shared. Whenever the Lab hands a
 //! flop to the postflop side (`/api/preflop/export`) the server keeps that
 //! situation, and a solved spot is shared only when its ranges, pot and
 //! stack are exactly those of a kept one: a range somebody typed, pasted or
 //! edited never matches. Charts have their own export and are never kept.
+//! And only a plain solve is shared: no locks, no player model, no trust
+//! dial, no tournament payouts, and accurate to 1% of the pot or better.
 //!
-//! - a postflop solve that finishes on a flop shares that flop;
-//! - a report shares each flop it solved;
-//! - My Hands shares the Lab situation of a hand's preflop line on a NEW
-//!   RANDOM flop: nothing of the hand that was played leaves the PC.
+//! - a postflop solve that finishes on a flop shares that solve;
+//! - a report shares each flop it solved (not a sweep, not one against a
+//!   villain);
+//! - My Hands shares the solve of each hand's flop: the Lab's two ranges on
+//!   the flop that was played, with that hand's pot, stacks and the bet
+//!   sizes of its tree (the user chose this on a card, 2026-12-11). A hand
+//!   whose cards had to be added to a range is left out. Nothing else of
+//!   the hand leaves the PC: no cards, no actions, no turn or river.
+//!
+//! One option, off unless ticked (`Settings::pool`), brings the first
+//! version's way back on top: each shared situation is ALSO solved once more
+//! on the pool's fixed menu, by a worker, while nothing else wants the
+//! solver (for My Hands on a new random flop).
 //!
 //! Everything lives in `saves/share/` (gitignored): `settings.json`,
-//! `situations/<key>.json` (what the Lab exported), `inbox/` (one small
-//! file per flop to share, written by whichever GTOpen program saw it),
+//! `situations/<key>.json` (what the Lab exported), `inbox/` (written by
+//! whichever GTOpen program saw it: one `.ex` file per finished solve to
+//! share, one `.json` file per flop to solve on the pool's menu),
 //! `queue.json` and `seen.txt` (the worker's list and what it has taken
-//! before), `outbox/` (solved examples and sealed files that wait to be
-//! sent), `sent/` (the last files sent, so a user can read exactly what
-//! left the PC) and `stats.json`. Two GTOpen programs can run from one
-//! folder: only the one holding `worker.lock` works the list.
+//! before), `outbox/` (examples and sealed files that wait to be sent),
+//! `sent/` (the last files sent, so a user can read exactly what left the
+//! PC) and `stats.json`. Two GTOpen programs can run from one folder: only
+//! the one holding `worker.lock` works the list and sends.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -79,6 +93,9 @@ const MAX_SITUATIONS: usize = 1500;
 const MAX_SENT_FILES: usize = 40;
 /// Flops waiting at most; more are dropped, oldest kept.
 const MAX_QUEUE: usize = 20_000;
+/// Files that wait to be sent at most; finished solves past that are not
+/// kept (a relay that stays away for weeks must not fill the disk).
+const MAX_OUTBOX_FILES: usize = 150;
 /// Without a graphics card a shared solve runs on the CPU only when its
 /// tree is small (MB of solver data), so it never ties the PC up.
 const CPU_MAX_MB: f64 = 700.0;
@@ -97,6 +114,9 @@ pub(crate) struct Settings {
     postflop: bool,
     reports: bool,
     hands: bool,
+    /// Also solve each shared situation once more on the pool's own bet
+    /// sizes (while nothing else wants the solver). Off unless ticked.
+    pool: bool,
 }
 
 impl Default for Settings {
@@ -108,6 +128,7 @@ impl Default for Settings {
             postflop: true,
             reports: true,
             hands: true,
+            pool: false,
         }
     }
 }
@@ -191,7 +212,8 @@ pub(crate) struct ShareStatus {
     postflop: bool,
     reports: bool,
     hands: bool,
-    /// Flops still to solve.
+    pool: bool,
+    /// Flops still to solve on the pool's bet sizes (with `pool` only).
     waiting: usize,
     /// Solved examples not sent yet.
     ready: usize,
@@ -233,6 +255,8 @@ pub(crate) struct ShareState {
     seq: std::sync::atomic::AtomicU64,
     /// Settings as last read, so the hooks do not read a file per call.
     settings: Mutex<Option<(SystemTime, Settings)>>,
+    /// Relays that said they read this build's files (`relay_reads`).
+    reads: Mutex<HashSet<String>>,
 }
 
 impl Default for ShareState {
@@ -301,7 +325,7 @@ impl ShareState {
                 return address.clone();
             }
         }
-        let read = read_small(source).and_then(|text| relay_address(&text));
+        let read = read_small(source, 30).and_then(|text| relay_address(&text));
         let (address, again) = match read {
             Ok(address) => (address, ADDRESS_EVERY),
             Err(_) => (
@@ -328,7 +352,13 @@ impl ShareState {
             last_busy: Mutex::new(Instant::now()),
             seq: Default::default(),
             settings: Mutex::new(None),
+            reads: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// True while the switch is on.
+    pub(crate) fn on(&self) -> bool {
+        self.settings().on
     }
 
     fn settings_path(&self) -> PathBuf {
@@ -463,6 +493,16 @@ impl ShareState {
         }
     }
 
+    /// Hand a finished example to the worker (as a small file any program
+    /// may write; the worker puts it into the file that is sent).
+    fn hand_in(&self, ex: &UserExample) {
+        let n = self.seq.fetch_add(1, Ordering::Relaxed);
+        let name = format!("{:013}-{}-{n}.ex", now_ms(), std::process::id());
+        if let Ok(text) = serde_json::to_string(ex) {
+            let _ = write_atomic(&self.dir.join("inbox").join(name), &text);
+        }
+    }
+
     /// The user wants the solver: end a shared solve now and wait until it
     /// has let go of the card (it checks every round, so this is quick).
     pub(crate) fn stand_down(&self) {
@@ -525,6 +565,7 @@ impl ShareState {
             postflop: s.postflop,
             reports: s.reports,
             hands: s.hands,
+            pool: s.pool,
             waiting,
             ready: self.ready(),
             sent_examples: stats.sent_examples,
@@ -555,11 +596,125 @@ pub(crate) fn note_export(
     }
 }
 
-fn flop(board: &str) -> bool {
-    solver::cards::parse_cards(board).is_ok_and(|c| c.len() == 3)
+/// The flop as every file writes it ("AsKd7c"), however it was typed.
+fn plain_board(board: &str) -> Option<String> {
+    let cards = solver::cards::parse_cards(board).ok()?;
+    (cards.len() == 3).then(|| solver::cards::cards_to_string(&cards).replace(' ', ""))
 }
 
-/// A postflop spot was solved on these flops: share them when the spot is a
+/// A finished solve, as a hook hands it over.
+pub(crate) struct Finished<'a> {
+    /// The solver as the solve left it, made symmetric.
+    pub solver: &'a Solver,
+    /// Its root view, when the caller has read it anyway.
+    pub view: Option<&'a solver::NodeView>,
+    pub iterations: u32,
+    /// Exploitability, % of the pot.
+    pub exploit_pct: f64,
+    pub seconds: f64,
+    /// postflop, report or my-hands.
+    pub source: &'a str,
+    /// My Hands: the Lab export the hand's flop was built from.
+    pub lab: Option<&'a LabRef>,
+}
+
+/// A solve finished: share it as it is (its own bet sizes, nothing solved
+/// again) when the switch is on, it is a plain solve of a flop, and its
+/// ranges are a kept Lab situation's as the Lab wrote them.
+pub(crate) fn offer_solved(share: &ShareState, f: Finished) {
+    let s = share.settings();
+    let wanted = match f.source {
+        "postflop" => s.postflop,
+        "report" => s.reports,
+        "my-hands" => s.hands,
+        _ => false,
+    };
+    if !s.on || !wanted {
+        return;
+    }
+    if let Some(ex) = own_example(share, &f) {
+        share.hand_in(&ex);
+    }
+}
+
+fn own_example(share: &ShareState, f: &Finished) -> Option<UserExample> {
+    let solver = f.solver;
+    let cfg = &solver.spot.config;
+    let tree_cfg = &solver.spot.tree.config;
+    let board = plain_board(&cfg.board)?;
+    let accurate = f.exploit_pct.is_finite()
+        && (0.0..=fmt::OWN_MAX_EXPLOIT).contains(&f.exploit_pct)
+        && f.iterations > 0;
+    if !accurate {
+        return None;
+    }
+    // a plain solve only: a lock, a player model or the trust dial makes it
+    // somebody's play, not the solve of the spot
+    let locks = solver.locks_view();
+    if !locks.locks.is_empty()
+        || locks.profile != [0, 0]
+        || solver.trust().is_some()
+        || solver.has_fits()
+    {
+        return None;
+    }
+    let tree = fmt::OwnTree::of(tree_cfg)?;
+    let classes = |text: &str| fmt::class_weights(&Range::parse(text).ok()?);
+    let (oop, ip) = (classes(&cfg.range_oop)?, classes(&cfg.range_ip)?);
+    let situation = match f.lab {
+        // My Hands: the Lab's ranges, with the pot and stacks of the hand
+        Some(lab) => share
+            .find(&lab.range_oop, &lab.range_ip, lab.pot_bb, lab.stack_bb)
+            .map(|(_, s)| s)
+            .filter(|s| s.same_ranges(&oop, &ip))?,
+        None => {
+            share
+                .find(
+                    &cfg.range_oop,
+                    &cfg.range_ip,
+                    tree_cfg.starting_pot,
+                    tree_cfg.effective_stack,
+                )?
+                .1
+        }
+    };
+    let inputs = fmt::own_inputs(
+        &board,
+        [&oop, &ip],
+        tree_cfg.starting_pot,
+        tree_cfg.effective_stack,
+        tree_cfg.rake_pct,
+        tree_cfg.rake_cap,
+        &situation.pot_type,
+        &tree,
+    )
+    .ok()?;
+    let values = match f.view {
+        Some(view) => datagen::values_of(view, tree_cfg.starting_pot),
+        None => datagen::extract_values(solver).ok()?,
+    };
+    let ex = UserExample {
+        record: ExampleRecord {
+            kind: "example".into(),
+            inputs,
+            values,
+            iterations: f.iterations,
+            exploit_pct_pot: (f.exploit_pct * 10_000.0).round() / 10_000.0,
+            seconds: (f.seconds.max(0.0) * 100.0).round() / 100.0,
+            tree_bytes: Some(solver.spot.vram_estimate_bytes()),
+        },
+        menu: Some(fmt::MENU_OWN.into()),
+        tree: Some(tree),
+        source: f.source.to_string(),
+        seats: situation.seats.clone(),
+        table: situation.table.clone(),
+    };
+    // an example that would not pass the validator's cheap checks is not kept
+    (fmt::check_tags(&ex).is_none() && ex.check(fmt::USER_FORMAT_VERSION).is_none()).then_some(ex)
+}
+
+/// A postflop spot was solved on these flops: with the option to also solve
+/// on the pool's bet sizes, put them on the worker's list when the spot is a
 /// kept Lab situation as the Lab wrote it.
 pub(crate) fn offer(share: &ShareState, spot: &SpotRequest, boards: &[String], source: &str) {
     let s = share.settings();
@@ -568,10 +723,10 @@ pub(crate) fn offer(share: &ShareState, spot: &SpotRequest, boards: &[String], s
         "report" => s.reports,
         _ => false,
     };
-    if !s.on || !wanted {
+    if !s.on || !s.pool || !wanted {
         return;
     }
-    let boards: Vec<String> = boards.iter().filter(|b| flop(b)).cloned().collect();
+    let boards: Vec<String> = boards.iter().filter_map(|b| plain_board(b)).collect();
     if boards.is_empty() {
         return;
     }
@@ -596,12 +751,13 @@ pub(crate) struct LabRef {
     stack_bb: f64,
 }
 
-/// My Hands checked a hand whose flop came from this Lab export: share the
-/// export's situation on a new random flop. The hand's own board, pot,
+/// My Hands checked a hand whose flop came from this Lab export: with the
+/// option to also solve on the pool's bet sizes, put the export's situation
+/// on the worker's list, on a new random flop. The hand's own board, pot,
 /// stacks and cards are not looked at.
 pub(crate) fn offer_hand(share: &ShareState, lab: &LabRef) {
     let s = share.settings();
-    if !s.on || !s.hands {
+    if !s.on || !s.pool || !s.hands {
         return;
     }
     if let Some((key, _)) = share.find(&lab.range_oop, &lab.range_ip, lab.pot_bb, lab.stack_bb) {
@@ -784,6 +940,47 @@ impl ShareState {
         }
     }
 
+    /// Take the finished solves of the inbox into the file that is sent:
+    /// each solve once, ever (the same spot solved again is not sent twice).
+    fn take_solved(&self, w: &mut Worker) {
+        for path in files_of(&self.dir.join("inbox"), "ex") {
+            let ex: Option<UserExample> = read_json(&path);
+            let _ = std::fs::remove_file(&path);
+            let Some(ex) = ex else { continue };
+            let key = seen_key(ex.record.inputs.job, ex.record.inputs.index);
+            // a relay that stays away must not fill the disk
+            let full = files_of(&self.dir.join("outbox"), "jsonl").len() > MAX_OUTBOX_FILES;
+            if w.seen.contains(&key) || full {
+                continue;
+            }
+            match self.store(w, &ex) {
+                Ok(()) => self.mark_seen(w, &key),
+                Err(e) => {
+                    lock_unpoisoned(&self.live).error = format!("could not keep a solve: {e}")
+                }
+            }
+        }
+    }
+
+    /// The option to also solve on the pool's bet sizes is off: nothing
+    /// waits for the solver. What was waiting is forgotten, so it can be
+    /// listed again if the option is ever ticked.
+    fn drop_queue(&self, w: &mut Worker) {
+        for item in std::mem::take(&mut w.queue) {
+            let inputs = u64::from_str_radix(&item.key, 16)
+                .ok()
+                .and_then(|k| self.situation(k))
+                .and_then(|s| s.inputs(&item.board).ok());
+            if let Some(inputs) = inputs {
+                w.seen.remove(&seen_key(inputs.job, inputs.index));
+            }
+        }
+        let mut text: Vec<&str> = w.seen.iter().map(String::as_str).collect();
+        text.sort_unstable();
+        let _ = write_atomic(&self.dir.join("seen.txt"), &(text.join("\n") + "\n"));
+        self.save_queue(w);
+    }
+
     /// Take the inbox files into the list: each flop of a situation once,
     /// ever (a flop solved before is not solved again).
     fn take_inbox(&self, w: &mut Worker) {
@@ -855,7 +1052,7 @@ impl ShareState {
         let mut out = serde_json::to_string(&header).unwrap_or_default();
         for l in &lines[..take] {
             out.push('\n');
-            out.push_str(l);
+            out.push_str(&named_menu(l));
         }
         out.push_str(&format!("\n{{\"type\":\"done\",\"examples\":{take}}}\n"));
         if write_atomic(
@@ -901,6 +1098,20 @@ impl ShareState {
                 w.retry_at = Instant::now() + ADDRESS_AGAIN;
                 return;
             };
+            // The published relay is asked once whether it reads this
+            // build's files: one that was not updated yet would refuse them
+            // for good, so they wait instead.
+            if self.address_file.is_some() && !lock_unpoisoned(&self.reads).contains(&relay) {
+                let health = read_small(&format!("{relay}/health"), 60);
+                if !health.is_ok_and(|text| relay_reads(&text)) {
+                    lock_unpoisoned(&self.live).error =
+                        "the relay is not ready yet; your solves are kept and sent later"
+                            .to_string();
+                    w.retry_at = Instant::now() + ADDRESS_AGAIN;
+                    return;
+                }
+                lock_unpoisoned(&self.reads).insert(relay.clone());
+            }
             match post_file(&relay, &path, &batch, settings) {
                 Ok(()) => {
                     let sent = self.dir.join("sent");
@@ -934,6 +1145,33 @@ impl ShareState {
             }
         }
     }
+}
+
+/// A line of the open file with its menu named: an example kept by a build
+/// from before own solves (1.35) names none and is of the pool's menu.
+fn named_menu(line: &str) -> std::borrow::Cow<'_, str> {
+    if line.contains("\"menu\":") {
+        return line.into();
+    }
+    match serde_json::from_str::<serde_json::Value>(line) {
+        Ok(mut v) if v.is_object() => {
+            v["menu"] = datagen::MENU.into();
+            v.to_string().into()
+        }
+        _ => line.into(),
+    }
+}
+
+/// True when a relay's answer at `/health` says it reads the files this
+/// build writes (`"formats": [1, 2]`). A relay from before own solves says
+/// nothing of formats and would refuse such a file for good.
+pub(crate) fn relay_reads(health: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(health.trim()).is_ok_and(|v| {
+        v["formats"].as_array().is_some_and(|a| {
+            a.iter()
+                .any(|x| x.as_u64() == Some(fmt::USER_FORMAT_VERSION as u64))
+        })
+    })
 }
 
 enum Refused {
@@ -975,9 +1213,9 @@ pub(crate) fn relay_address(text: &str) -> Result<Option<String>, String> {
     Ok(Some(relay.to_string()))
 }
 
-/// A small text from a web address (with the system's `curl`) or, in
-/// tests, a local file.
-fn read_small(source: &str) -> Result<String, String> {
+/// A small text from a web address (with the system's `curl`, given this
+/// many seconds) or, in tests, a local file.
+fn read_small(source: &str, seconds: u32) -> Result<String, String> {
     const MAX: usize = 4096;
     let data = if source.starts_with("https://") || source.starts_with("http://") {
         let out = std::process::Command::new("curl")
@@ -989,7 +1227,7 @@ fn read_small(source: &str) -> Result<String, String> {
                 "--connect-timeout",
                 "15",
                 "--max-time",
-                "30",
+                &seconds.to_string(),
                 "--max-filesize",
                 &MAX.to_string(),
                 source,
@@ -1095,8 +1333,15 @@ fn tick(app: &AppState, w: &mut Worker) -> bool {
         return false;
     }
     lock_unpoisoned(&share.live).elsewhere = false;
+    share.take_solved(w);
     share.take_inbox(w);
-    share.seal(w, &settings, w.queue.is_empty());
+    if !settings.pool && !w.queue.is_empty() {
+        share.drop_queue(w);
+    }
+    // while a hands check or a report runs more solves are on their way: the
+    // file fills up, so a long check goes out as a few big files
+    let more = hands::checking(app) || lock_unpoisoned(&app.report).running;
+    share.seal(w, &settings, w.queue.is_empty() && !more);
     share.send(w, &settings);
     if w.queue.is_empty() {
         return false;
@@ -1132,7 +1377,10 @@ fn tick(app: &AppState, w: &mut Worker) -> bool {
         let stop = || {
             rounds.set(rounds.get() + 1);
             share.stop.load(Ordering::Relaxed)
-                || (rounds.get() % 25 == 0 && (busy(app) || !share.settings().on))
+                || (rounds.get() % 25 == 0 && {
+                    let now = share.settings();
+                    busy(app) || !now.on || !now.pool
+                })
         };
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pool_solve(&inputs, &stop)))
             .unwrap_or_else(|p| Solved::Failed(panic_msg(p.as_ref()).to_string()))
@@ -1147,6 +1395,8 @@ fn tick(app: &AppState, w: &mut Worker) -> bool {
         Solved::Done(record) => {
             let ex = UserExample {
                 record: *record,
+                menu: Some(datagen::MENU.into()),
+                tree: None,
                 source: item.source.clone(),
                 seats: situation.seats.clone(),
                 table: situation.table.clone(),
@@ -1205,6 +1455,7 @@ pub(crate) struct SetRequest {
     postflop: Option<bool>,
     reports: Option<bool>,
     hands: Option<bool>,
+    pool: Option<bool>,
 }
 
 pub(crate) async fn set(
@@ -1220,11 +1471,12 @@ pub(crate) async fn set(
     s.postflop = req.postflop.unwrap_or(s.postflop);
     s.reports = req.reports.unwrap_or(s.reports);
     s.hands = req.hands.unwrap_or(s.hands);
+    s.pool = req.pool.unwrap_or(s.pool);
     if s.on && s.key.is_empty() {
         s.key = new_key();
     }
     share.save_settings(&s).map_err(bad_request)?;
-    if !s.on {
+    if !s.on || !s.pool {
         // switched off: a shared solve on the card ends now
         share.stand_down();
     }
