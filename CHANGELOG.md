@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.40.2 - 2026-12-11
+
+- Bold zeros are easier to read. In small bold numbers (the WHY tables in Browse and every other bold number in the app) the zero no longer has a dot in the middle, so it cannot be mistaken for an 8 or a 9. Numbers that are not bold look as before, and nothing moved or changed size. A refresh of the page is enough.
+
 ## 1.40.1 - 2026-12-11
 
 - My Hands: the CHECK THE REST button now says how many hands it is for ("CHECK THE REST · 258 HANDS"). When some of them were left out before as too big for the graphics card, a note beside the button says how many, and what happens to them this time with and without GPU only. A refresh of the page is enough.
