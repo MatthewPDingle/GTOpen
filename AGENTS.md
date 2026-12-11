@@ -618,7 +618,10 @@ the card itself cannot be used and the run ENDS with a sentence, because
 going on would leave out every flop; any other flop is too big for what is
 free now and is left out (`{ok: false, left: "gpu"}`, tag "too big for the
 GPU", counted as not solved, tried again by CHECK THE REST, since closing
-another program may make room). Pan's overnight check once crawled on the processor for hours
+another program may make room). CHECK THE REST carries the number of hands
+it is for, and beside it how many of them were left out as too big (Pan,
+2026-12-11: "It's unclear to me how many of My Hands I can Check The Rest
+for"). Pan's overnight check once crawled on the processor for hours
 after a driver crash; that is what GPU only is for. Not built yet:
 typing in a live hand, three players on the flop.
 The list has FILTERS (Pan, 2026-12-11: "by date, spot type, lost bb, worst
