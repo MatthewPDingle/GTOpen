@@ -638,7 +638,7 @@ tiles and In short stay the whole session's; the line gives the count and the
 loss of what is left. Filters go back to empty when another session opens.
 Page only. `.mh-chip` is the replay table's chips: the picks are `.mh-pick`.
 Under the tiles a switch picks the VIEW (`S.view`): HANDS (the list), LEAKS,
-YOU VS THE SOLVE or PREFLOP CHART. LEAKS came first
+YOU VS THE SOLVE, PREFLOP CHART or OVER TIME. LEAKS came first
 (Pan, 2026-12-11, after reading DriveHUD's manual: "My Hands is missing a lot
 of potential analytics ... to help identify leaks"; he picked four views,
 leaks first; `web/js/hand_leaks.js` the pure part,
@@ -688,6 +688,19 @@ likes best ("You fold, the solve raises") with the classes, costliest first.
 A cell opens every deal of its class in the spot, a box its mistakes. The
 SEAT buttons are the filter line's Seat (one seat or all; `cseat` writes
 `S.filter.seats`), so there is one truth for the seat. Page only.
+The fifth view is OVER TIME (`timeHtml`; `web/js/hand_trend.js` the pure
+part, `node tools/test_hand_trend.mjs`): `periodsOf(rows, by)` cuts the
+checked hands that have a date into sittings (a break over `SITTING_GAP`
+minutes starts a new one), weeks (from Monday) or months, on the file's own
+clock, and the page draws one bar of bb lost per 100 hands for each (the
+last 60 at most; the scale goes by the bars with 50 hands or more, a taller
+one is cut and marked). `trendsOf(rows)` takes the costliest leaks by spot
+and compares the first third of the hands with the last third, by the
+NUMBER of hands so both sides weigh the same: `fixed` or `worse` only when
+the count of mistakes moved by two standard errors or more and the cost
+moved the same way, `early` under `TREND_MISTAKES` mistakes, else `same`.
+Do not call a trend from the bb alone: a few big pots swing them. A bar and
+a leak row open their hands like a leak. Page only.
 The open hand is a REPLAY (`web/js/hand_replay.js` the pure part,
 `node tools/test_hand_replay.mjs`; the view is `replayHtml` in `my_hands.js`):
 `replayFrames(hand)` is the table after each action (frame 0 the deal, one

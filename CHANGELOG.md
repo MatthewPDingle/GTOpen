@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.40.0 - 2026-12-11
+
+- **My Hands: OVER TIME.** A fifth view. One bar per sitting, week or month shows the big blinds per 100 hands your mistakes cost, so you can see whether the number is coming down. Point at a bar for its hands and loss; click it to see those hands.
+- Below it, your biggest leaks then and now: what each cost per 100 hands in your first third of the hands and in your last third, a small line of the time between, and a plain verdict: getting fixed, getting worse, no change, or too few to tell.
+- A verdict is only given when the number of mistakes moved more than chance would move it. Click a leak to see its hands.
+- A sitting ends with a break of more than an hour. The filters above narrow it: pick a seat to see that seat over time.
+- Nothing has to be checked again, and a refresh of the page is enough.
+
 ## 1.39.0 - 2026-12-11
 
 - **My Hands: PREFLOP CHART.** A fourth view. Pick a seat and a spot (folded to you, against an open, your open was 3-bet and so on) and see two charts side by side: what you did with each hand, and what the solve does with the very same cards.
