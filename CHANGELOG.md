@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.38.0 - 2026-12-11
+
+- **My Hands: YOU VS THE SOLVE.** A third view beside HANDS and LEAKS. It lists the numbers a tracker shows (VPIP, PFR, raise first in, 3-bet, fold to a 3-bet, big blind defence, c-bet, fold to a c-bet, and the turn and river bets, folds and raises), each beside how often the solve does the same thing with the very cards you were dealt in the very same spots.
+- So the yardstick is not a "healthy range" taken from other players: it is the solve of your own hands. A dot and a tick on one line show the gap, and numbers close to the solve are dimmed.
+- Each line also shows the mistakes that moved the number and the big blinds they cost. Click a line to see those hands in the list, each opened at that decision.
+- The filters above narrow it: pick a seat to see your numbers from that seat only.
+- Nothing has to be checked again, and a refresh of the page is enough.
+
 ## 1.37.0 - 2026-12-11
 
 - **My Hands: LEAKS.** A new view beside the list of hands (the HANDS / LEAKS switch under the four tiles). It adds your mistakes up by habit, costliest first: "BB against a BTN open: you fold too often".

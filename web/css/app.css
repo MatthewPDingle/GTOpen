@@ -2309,6 +2309,12 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-key .sv { width: 2px; height: 11px; background: #fff; }
 .mh-lfoot { display: flex; align-items: center; gap: 14px; margin-top: 9px; font-size: 11.5px; color: var(--ink-dim); }
 .mh-lfoot b { color: var(--ink); font-weight: 600; }
+/* you against the solve: the tracker's numbers, street by street */
+.mh-stats tr.mh-sgroup td { font: 700 9.5px var(--font-disp); letter-spacing: .18em; color: var(--ink-dim); padding: 12px 8px 4px; border-bottom: 1px solid var(--line2); }
+.mh-stats tr:first-child.mh-sgroup td { padding-top: 6px; }
+.mh-stats td.w span[data-tip] { cursor: help; }
+.mh-stats tr.near td.w, .mh-stats tr.near td.num { color: var(--ink-dim); }
+.mh-leaks th .info-dot { margin-left: 3px; }
 .mh-list tr.mh-openrow > td { padding: 0; border-bottom: 0; white-space: normal; }
 .mh-open { border: 1px solid var(--accent); border-top: 0; background: #191d1a; padding: 9px 12px 11px; margin-bottom: 6px; }
 .mh-open .hd, .mh-open .st { display: grid; grid-template-columns: 66px minmax(0, 1fr) 150px 230px 72px; gap: 10px; align-items: center; }

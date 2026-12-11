@@ -637,7 +637,8 @@ words on the buttons (`filtered(true)`), so the box keeps the focus. The
 tiles and In short stay the whole session's; the line gives the count and the
 loss of what is left. Filters go back to empty when another session opens.
 Page only. `.mh-chip` is the replay table's chips: the picks are `.mh-pick`.
-Under the tiles a switch picks the VIEW (`S.view`): HANDS (the list) or LEAKS
+Under the tiles a switch picks the VIEW (`S.view`): HANDS (the list), LEAKS
+or YOU VS THE SOLVE. LEAKS came first
 (Pan, 2026-12-11, after reading DriveHUD's manual: "My Hands is missing a lot
 of potential analytics ... to help identify leaks"; he picked four views,
 leaks first; `web/js/hand_leaks.js` the pure part,
@@ -659,6 +660,20 @@ with only its hands (`S.leak`, shown as one more button of the filter line),
 and the replay of such a hand opens at the leak's decision (`replayAt`). No
 letter grades, no radar chart, no "healthy range" taken from other players:
 the yardstick is the solve of the user's own spots. Page only.
+The third view is YOU VS THE SOLVE (`statsHtml`; the second of the four
+views): a fixed list of known numbers (`STATS` in `hand_leaks.js`: VPIP, PFR,
+raise first in, 3-bet, fold to a 3-bet, big blind defence, c-bet, fold to a
+c-bet, turn and river bets, folds and raises), counted by `statsOf(rows)`.
+Each context carries a `tag` for this (before the flop: what the user faced,
+the seat, whether it is the hand's first choice; after it: the street, what
+they face, who made the last raise or bet before, position), a number is the
+decisions its `in(f)` takes and the kinds of action its `does` names, and
+`you` / `solve` are counted like a leak's. Its cost is the mistakes that
+moved the number (the user did the thing where the best action is not it, or
+the other way round). VPIP and PFR go by the first choice of a hand, and a
+walk in the big blind is no choice. A click goes to the list with those
+hands, like a leak. Known poker terms stay (VPIP, PFR, 3-bet, c-bet), each
+with plain words in the tooltip. Page only.
 The open hand is a REPLAY (`web/js/hand_replay.js` the pure part,
 `node tools/test_hand_replay.mjs`; the view is `replayHtml` in `my_hands.js`):
 `replayFrames(hand)` is the table after each action (frame 0 the deal, one
