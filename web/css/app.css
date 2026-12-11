@@ -2277,6 +2277,38 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-tag { font: 10px var(--font-data); color: var(--ink-dim); border: 1px solid var(--line2); border-radius: 3px; padding: 1px 5px; white-space: nowrap; }
 .mh-tag[data-tip] { cursor: help; }
 .mh-more { margin-top: 8px; }
+/* the views under the session's numbers (the list of hands, the leaks) */
+.mh-views { display: flex; margin: 2px 0 8px; }
+.mh-views .seg button { padding: 5px 12px; font-size: 10.5px; }
+.mh-lhead { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; }
+.mh-lhead .seg button { padding: 4px 9px; font-size: 10px; letter-spacing: .08em; }
+.mh-leakchip { max-width: 520px; }
+.mh-leaks th button[data-lsort] { font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.mh-leaks th button[data-lsort]:hover { color: var(--accent); }
+.mh-leaks th[data-tip] { cursor: help; }
+.mh-leaks td.num { font: 500 12px var(--font-data); text-align: right; color: var(--ink); }
+.mh-leaks td.num.dim { color: var(--ink-dim); }
+.mh-leak { cursor: pointer; }
+.mh-leak:hover td { background: rgba(255, 255, 255, .035); }
+.mh-leak:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.mh-leak td.go { text-align: right; font: 700 9.5px var(--font-disp); letter-spacing: .12em; color: var(--ink-dim); }
+.mh-leak td.go b { font-weight: inherit; visibility: hidden; }
+.mh-leak:hover td.go, .mh-leak:focus-visible td.go { color: var(--accent); }
+.mh-leak:hover td.go b, .mh-leak:focus-visible td.go b { visibility: visible; }
+/* you against the solve on one line from 0 to 100% */
+.mh-trk { position: relative; display: inline-block; width: 190px; height: 14px; vertical-align: middle; }
+.mh-trk::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 2px; border-radius: 1px; background: var(--line2); }
+.mh-trk .gap { position: absolute; top: 5px; height: 4px; border-radius: 2px; background: #e0b84a; opacity: .8; }
+.mh-trk .gap.big { background: #e05548; }
+.mh-trk .sv { position: absolute; top: 1px; width: 2px; height: 12px; margin-left: -1px; background: #fff; }
+.mh-trk .me { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--panel); }
+.mh-leak:hover .mh-trk .me { box-shadow: 0 0 0 2px #282828; }
+.mh-key { display: inline-flex; align-items: center; gap: 5px; margin-right: 12px; font: 400 11px var(--font-body); letter-spacing: 0; color: var(--ink-dim); }
+.mh-key i { display: inline-block; }
+.mh-key .me { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+.mh-key .sv { width: 2px; height: 11px; background: #fff; }
+.mh-lfoot { display: flex; align-items: center; gap: 14px; margin-top: 9px; font-size: 11.5px; color: var(--ink-dim); }
+.mh-lfoot b { color: var(--ink); font-weight: 600; }
 .mh-list tr.mh-openrow > td { padding: 0; border-bottom: 0; white-space: normal; }
 .mh-open { border: 1px solid var(--accent); border-top: 0; background: #191d1a; padding: 9px 12px 11px; margin-bottom: 6px; }
 .mh-open .hd, .mh-open .st { display: grid; grid-template-columns: 66px minmax(0, 1fr) 150px 230px 72px; gap: 10px; align-items: center; }

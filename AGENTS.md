@@ -637,6 +637,28 @@ words on the buttons (`filtered(true)`), so the box keeps the focus. The
 tiles and In short stay the whole session's; the line gives the count and the
 loss of what is left. Filters go back to empty when another session opens.
 Page only. `.mh-chip` is the replay table's chips: the picks are `.mh-pick`.
+Under the tiles a switch picks the VIEW (`S.view`): HANDS (the list) or LEAKS
+(Pan, 2026-12-11, after reading DriveHUD's manual: "My Hands is missing a lot
+of potential analytics ... to help identify leaks"; he picked four views,
+leaks first; `web/js/hand_leaks.js` the pure part,
+`node tools/test_hand_leaks.mjs`; the view is `leaksHtml` in `my_hands.js`).
+Every checked decision gets a place in words (`contexts(hand)`, one per
+timeline entry: the spot, the street, the line that led there, what the user
+held), and a group's mistakes of one kind of action are one leak
+(`leaksOf(rows, by)`): `times` the decisions of the group where the action
+could be taken, `you` and `solve` how often it was taken there by the user
+and by the solve WITH THE USER'S VERY CARDS (the mean of `mixOf(d)`, counted
+only where the solve holds those cards), `mistakes` and `lost` by `counted`,
+so the leaks add up to the list's losses. "Too often" needs the user two
+points over the solve (`OFTEN`); otherwise the line reads "the wrong hands",
+and a bet where the best action is another bet is "the wrong size". A bet is
+an aggressive action where a check is on the menu after the flop, a raise
+everywhere else, all-ins included (`kindOf`). The filters narrow the hands
+the leaks are counted from (`passing`). A click on a leak goes to the list
+with only its hands (`S.leak`, shown as one more button of the filter line),
+and the replay of such a hand opens at the leak's decision (`replayAt`). No
+letter grades, no radar chart, no "healthy range" taken from other players:
+the yardstick is the solve of the user's own spots. Page only.
 The open hand is a REPLAY (`web/js/hand_replay.js` the pure part,
 `node tools/test_hand_replay.mjs`; the view is `replayHtml` in `my_hands.js`):
 `replayFrames(hand)` is the table after each action (frame 0 the deal, one
