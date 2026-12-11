@@ -26,9 +26,12 @@ for plausibility, and a sample is re-solved like any other upload
 
 It also accepts files of shared solves (user/<sender>/<batch>.jsonl.gz) that the
 app's SHARE SOLVES switch sends through GTOpen's relay (tools/datagen/relay): the
-situations app users studied, solved on the pool's menu. Their senders are
-strangers, so these files are held to a small size, to exact fields and sane
-numbers, and a sample drawn afresh on every pass is solved again.
+flops app users solved, each as it was solved with its own bet sizes (or, as an
+option of the app, once more on the pool's menu). Their senders are strangers, so
+these files are held to a small size, to exact fields and sane numbers, and a
+sample drawn afresh on every pass is solved again, an own solve on its stored bet
+sizes (solve-cli datagen verify does all of that; an older solve-cli refuses the
+newer file version, so update and rebuild it before the relay and the apps).
 
 Every file of a pull request is data from a stranger: its size is read before it
 is downloaded, it is unpacked up to a limit, and it is only ever parsed as JSON.

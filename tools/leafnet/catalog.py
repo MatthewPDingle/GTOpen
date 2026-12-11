@@ -22,6 +22,10 @@ A filter is words of the form key=value. A value is a list (a,b), a range of
 numbers (lo..hi, either end may be left out) or a pattern with * for names:
 
     source     postflop, report, my-hands (where in the app it was studied)
+    menu       lean-v2 (solved on the pool's bet sizes) or own (the user's own solve, with its
+               own bet sizes in each example's "tree"); pick takes lean-v2 unless you say
+               menu=own or menu=* : values solved on other bet sizes are a different kind of
+               label, so they go into a snapshot only on purpose
     pot_type   limped, srp, 3bet, 4bet
     players    seats at the table the ranges come from (2..10)
     stack      that table's stack in bb          pot, spr   the flop's pot (bb), stack to pot
@@ -56,7 +60,9 @@ REAL_FORMAT = "gtopen-real-range"
 REAL_GENERATOR = 100             # prepare.REAL_GENERATOR: how train.py finds real-range rows
 PICK_BASE = 600_000_000_000      # job numbers of picked solves: below shared (700e9) and real-range (900e9) numbers
 PICK_SPAN = 90_000_000_000
-TEXT_KEYS = ("source", "pot_type", "sender", "seats", "kind")
+TEXT_KEYS = ("source", "pot_type", "sender", "seats", "kind", "menu")
+POOL_MENU = "lean-v2"            # datagen::MENU: the pool's one set of bet sizes
+OWN_MENU = "own"                 # solver::share::MENU_OWN: a user's own solve
 NUMBER_KEYS = {"players": "players", "stack": "table_stack_bb", "pot": "pot_bb", "spr": "spr",
                "rake": "rake_pct", "ante": "ante_bb", "accuracy": "exploit_pct_pot"}
 STACK_BANDS = ((0, 40), (40, 80), (80, 120), (120, 200), (200, 10_001))
@@ -200,6 +206,9 @@ def row_of(kind, path, header, rec):
         "day": day_of_batch(header.get("batch")) if kind == "user" else None,
         "job": int(rec["job"]), "index": int(rec["index"]), "board": rec["board"],
         "source": rec.get("source") or header.get("source"),
+        # version 2 names the menu on each example, version 1 once in the header; real-range game
+        # files are solved on the pool's menu
+        "menu": rec.get("menu") or header.get("menu") or POOL_MENU,
         "pot_type": rec["pot_type"], "pot_bb": pot, "stack_bb": stack, "spr": round(stack / pot, 3),
         "rake_pct": float(rec["rake_pct"]), "rake_cap_bb": float(rec.get("rake_cap_bb", 0.0)),
         "seats": "/".join(seats) if seats else None,
@@ -239,9 +248,10 @@ def band(stack):
 
 
 def counts(rows):
-    by = {"kind": {}, "source": {}, "pot_type": {}, "players": {}, "stack": {}, "sender": {}}
+    by = {"kind": {}, "menu": {}, "source": {}, "pot_type": {}, "players": {}, "stack": {}, "sender": {}}
     for r in rows:
-        for key, value in (("kind", r["kind"]), ("source", r["source"]), ("pot_type", r["pot_type"]),
+        for key, value in (("kind", r["kind"]), ("menu", r["menu"]), ("source", r["source"]),
+                           ("pot_type", r["pot_type"]),
                            ("players", r["players"]), ("stack", band(r["table_stack_bb"])), ("sender", r["sender"])):
             name = "?" if value is None else str(value)
             by[key][name] = by[key].get(name, 0) + 1
@@ -249,7 +259,8 @@ def counts(rows):
 
 
 def print_counts(by, total, top=12):
-    titles = {"kind": "Kind", "source": "Where in the app", "pot_type": "Kind of pot", "players": "Seats at the table",
+    titles = {"kind": "Kind", "menu": "Bet sizes", "source": "Where in the app", "pot_type": "Kind of pot",
+              "players": "Seats at the table",
               "stack": "Stack at the table", "sender": "Sender"}
     print(f"{total:,} solves")
     for key, title in titles.items():
@@ -316,12 +327,21 @@ def train_number(old, taken):
 def cmd_pick(args):
     tests = parse_select(args.select)
     kinds = kinds_of(tests, ["user"])
+    # solves on other bet sizes than the pool's are picked on purpose only
+    left_out = "menu" not in tests
+    if left_out:
+        tests["menu"] = ("glob", [POOL_MENU])
     folder = dataset_dir(args)
     if os.path.exists(args.out) and os.listdir(args.out):
         sys.exit(f"{args.out} exists and is not empty: a pick is written once (snapshots point at its files)")
     rows, files = selected(folder, tests, kinds)
+    own = 0
+    if left_out:
+        own = len(selected(folder, dict(tests, menu=("glob", [OWN_MENU])), kinds)[0])
+    note = (f"{own:,} more are solves with the users' own bet sizes: add menu=own to pick those, "
+            f"or menu=* for both") if own else ""
     if not rows:
-        sys.exit("the filter keeps no solve: nothing was written")
+        sys.exit("the filter keeps no solve: nothing was written" + (f" ({note})" if note else ""))
     # one job file per situation (its solves on every flop), numbered into the training split;
     # sorted, so the same pick of the same files is the same bytes
     groups = {}
@@ -348,6 +368,8 @@ def cmd_pick(args):
     with open(os.path.join(args.out, "selection.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(selection, f, indent=1)
     print_counts(selection["counts"], len(rows))
+    if note:
+        print(f"\n{note}")
     print(f"\n{len(rows):,} solves of {len(groups):,} situations -> {os.path.join(args.out, 'train')}\n"
           f"freeze them with:  python tools/leafnet/prepare.py --files-from SNAPSHOT --extra "
           f"{os.path.join(args.out, 'train')} --side --name NAME")

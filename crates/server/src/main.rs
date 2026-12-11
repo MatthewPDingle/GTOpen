@@ -1211,14 +1211,35 @@ async fn start_solve(
                 sw.running = false;
             }
         }
-        // a flop solved to the end is one the user studied: SHARE SOLVES may give it to the pool
+        // a flop solved to the end is one the user studied: SHARE SOLVES may
+        // give that solve, as it is, to the pool
         let solved = {
             let st = lock_unpoisoned(&app.status);
             (st.state == "done")
                 .then(|| st.spot_request.clone())
                 .flatten()
+                .map(|spot| (spot, st.iteration, st.exploit_pct, st.elapsed_secs))
         };
-        if let Some(spot) = solved {
+        if let Some((spot, iterations, exploit_pct, seconds)) = solved {
+            if app.share.on() {
+                let mut s = lock_unpoisoned(&solver);
+                // the status is this solver's still (no other spot was built since)
+                if s.iteration == iterations && s.spot.config.board == spot.board {
+                    s.ensure_symmetric();
+                    share::offer_solved(
+                        &app.share,
+                        share::Finished {
+                            solver: &s,
+                            view: None,
+                            iterations,
+                            exploit_pct,
+                            seconds,
+                            source: "postflop",
+                            lab: None,
+                        },
+                    );
+                }
+            }
             share::offer(
                 &app.share,
                 &spot,
@@ -3408,6 +3429,7 @@ fn report_launch(
                     cap_mb,
                     Some(&lines_dir),
                     req.why,
+                    Some(&app.share),
                 ) {
                     Ok(b) => b,
                     Err(BoardErr::Stopped) => {
@@ -3582,6 +3604,7 @@ fn solve_board(
     cap_mb: f64,
     lines_dir: Option<&std::path::Path>,
     why: bool,
+    share: Option<&share::ShareState>,
 ) -> Result<BoardSolve, BoardErr> {
     let mut sr = spot.clone();
     sr.board = board.to_string();
@@ -3644,6 +3667,22 @@ fn solve_board(
     solver.ensure_symmetric();
     let view = solver.node_view(&[]).map_err(BoardErr::Failed)?;
     let pot = spot.starting_pot;
+    // SHARE SOLVES may give this flop's solve, as it is, to the pool (never
+    // one against a villain: that is his play, not the solve of the spot)
+    if let (Some(share), None) = (share, villain) {
+        share::offer_solved(
+            share,
+            share::Finished {
+                solver: &solver,
+                view: Some(&view),
+                iterations: iters,
+                exploit_pct: pct,
+                seconds: bt0.elapsed().as_secs_f64(),
+                source: "report",
+                lab: None,
+            },
+        );
+    }
     let (players, root_strat) = report_node_stats(&view, pot);
     // IP's response after a root check, when the root has one
     let mut vs_check = serde_json::Value::Null;

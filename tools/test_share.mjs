@@ -2,10 +2,10 @@
 //   node tools/test_share.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { itemView, countsText, countsTip, nameProblem, sentRows, SHARE_LEVEL } from '../web/js/share.js';
+import { itemView, countsText, countsTip, nameProblem, sentRows, SHARE_LEVEL, OWN_LEVEL } from '../web/js/share.js';
 import { NEEDS_SERVER_LEVEL } from '../web/js/version.js';
 
-const off = { on: false, name: '', sender: '', postflop: true, reports: true, hands: true, waiting: 0, ready: 0, sent_examples: 0, sent_files: 0, too_big: 0, solving: '', error: '', elsewhere: false };
+const off = { on: false, name: '', sender: '', postflop: true, reports: true, hands: true, pool: false, waiting: 0, ready: 0, sent_examples: 0, sent_files: 0, too_big: 0, solving: '', error: '', elsewhere: false };
 const on = { ...off, on: true, sender: 'anon-0123456789abcdef' };
 
 // off: says so, and nothing more
@@ -22,7 +22,10 @@ const on = { ...off, on: true, sender: 'anon-0123456789abcdef' };
 // on: the count sent; while flops wait or one is on the solver, that instead
 {
   let v = itemView({ ...on, sent_examples: 1214 });
-  assert.deepEqual([v.on, v.busy, v.label, v.note], [true, false, 'Sharing solves', '1,214 sent']);
+  // the label is the same on and off (the user's wish): the light says which
+  assert.deepEqual([v.on, v.busy, v.label, v.note], [true, false, 'Share solves', '1,214 sent']);
+  assert.match(v.tip, /as you solved it/);
+  assert.match(v.tip, /Nothing is solved twice/);
   v = itemView({ ...on, waiting: 41, sent_examples: 7 });
   assert.deepEqual([v.busy, v.note], [false, '41 waiting']);
   assert.match(v.tip, /41 flops wait/);
@@ -83,9 +86,15 @@ const on = { ...off, on: true, sender: 'anon-0123456789abcdef' };
   const panel = page.slice(page.indexOf('id="share-panel"'), page.indexOf('<!-- Loaded spot'));
   for (const id of ['share-item', 'share-label', 'share-light', 'share-note', 'share-switch', 'share-switch-word',
     'share-name', 'share-name-note', 'share-postflop', 'share-reports', 'share-hands', 'share-counts', 'share-warn',
-    'share-sent-open', 'share-sent']) assert.ok(page.includes(`id="${id}"`), id);
-  assert.match(panel, /NEVER SENT<\/i><span>Hand histories, your cards, anything anyone did, screen names\./);
-  assert.match(panel, /SENT<\/i><span>The flop, both ranges, pot, stacks, rake and the solved values\./);
+    'share-sent-open', 'share-sent', 'share-pool', 'share-pool-row', 'share-pool-word', 'share-old']) assert.ok(page.includes(`id="${id}"`), id);
+  assert.ok(NEEDS_SERVER_LEVEL >= OWN_LEVEL && OWN_LEVEL > SHARE_LEVEL);
+  // what is sent is said in full: the user's own bet sizes, and what My Hands gives away
+  assert.match(panel, /NEVER SENT<\/i><span>Hand histories, your cards, turn and river cards, screen names, dates\./);
+  assert.match(panel, /SENT<\/i><span>The flop, both ranges, pot, stacks, rake, the bet sizes of your solve and the solved values\./);
+  assert.match(panel, /From My Hands the flop you played is sent with its pot and stacks, and the bet sizes of that solve include the sizes that were bet in the hand\./);
+  assert.match(panel, /Nothing is solved a second time/);
+  // the second solve on the pool's sizes is an option, never ticked for the user
+  assert.match(panel, /<input id="share-pool" type="checkbox"> Solve each spot once more/);
   assert.match(panel, /Anonymous unless you give a name/);
   assert.match(panel, /No account is needed/);
   // the switch is beside those lines, not inside the Set up opener

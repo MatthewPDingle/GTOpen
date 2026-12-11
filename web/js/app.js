@@ -42,6 +42,7 @@ initShare({
     panel: $('share-panel'), toggle: $('share-switch'), word: $('share-switch-word'),
     name: $('share-name'), nameNote: $('share-name-note'),
     postflop: $('share-postflop'), reports: $('share-reports'), hands: $('share-hands'),
+    pool: $('share-pool'), poolRow: $('share-pool-row'), poolWord: $('share-pool-word'), old: $('share-old'),
     counts: $('share-counts'), warn: $('share-warn'), sentOpen: $('share-sent-open'), sent: $('share-sent'),
   },
   api, toast, level: serverLevel,

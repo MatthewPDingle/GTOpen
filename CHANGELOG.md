@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.36.0 - 2026-12-11
+
+- **Share solves: your own solve is shared, and nothing is solved twice.** With SHARE SOLVES on, each flop you solve with ranges from a Preflop Lab solve now goes to the public pool just as you solved it, with your bet sizes. Before, GTOpen solved every shared spot a second time on the pool's bet sizes. The pool gets solves with many different bet sizes this way, each labelled with its sizes so it can be picked or skipped for training.
+- The panel says what is sent: the flop, both ranges, pot, stacks, rake, the bet sizes of your solve and the solved values. From My Hands the flop you played is sent with its pot and stacks, and the bet sizes of that solve include the sizes that were bet in the hand; your cards, the turn and river cards, names and dates are never sent. Untick My Hands under Set up to keep those to yourself.
+- Only a plain, finished solve is shared: none with a lock, a player model or tournament payouts, and none stopped before it was accurate to 1% of the pot.
+- Solving each spot once more on the pool's bet sizes is now an option under Set up, off unless you tick it. Flops that were waiting for that second solve are dropped from the list.
+- The top bar item reads SHARE SOLVES whether it is on or off; the light beside it shows which.
+- GTOpen has to be closed and started again for this one.
+
 ## 1.35.3 - 2026-12-11
 
 - My Hands, with two GTOpen programs open on one PC: when both were asked to check hands at the very same moment, both could start, and on the same session one could write over the other's results. Now only one can start, whatever the timing; the other says "Hands are being checked already." If GTOpen is closed or crashes in the middle of a check, nothing is left behind to clear. GTOpen has to be closed and started again for this one.

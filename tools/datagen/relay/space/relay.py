@@ -147,7 +147,10 @@ def make_handler(limits, publish=open_pull_request):
 
         def do_GET(self):
             if self.path in ("/", "/health"):
-                return self.say(200, {"ok": True, "what": "GTOpen solve relay: takes shared solves from the "
+                # "formats": the file versions this relay reads. The app asks before it sends a
+                # file of a newer version, so a relay that was not deployed again yet makes it wait.
+                return self.say(200, {"ok": True, "formats": list(check.FORMAT_VERSIONS),
+                                      "what": "GTOpen solve relay: takes shared solves from the "
                                       "GTOpen app and opens pull requests on " + REPO})
             self.say(404, {"error": "nothing here"})
 

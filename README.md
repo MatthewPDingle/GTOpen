@@ -172,7 +172,7 @@ The version and its date show at the right end of the top bar. Click it for the 
 
 Have an NVIDIA GPU that sits idle? GTOpen pools flop solves to train the neural net behind the Preflop Lab's hand values. One command builds the solver, generates examples and uploads them to a public dataset, with credit to your GitHub login. [How to contribute](docs/contribute-compute.md).
 
-You can also help just by studying. Turn on **SHARE SOLVES** at the right of the top bar and the flops you solve with your Preflop Lab ranges are added to the same dataset: solved once more on the pool's bet sizes while your PC is idle, with no account and no name needed. Only the flop, the ranges, the pot, the stacks, the rake and the solved values are sent, never a hand history, your cards or a screen name. It is off until you turn it on. [What is shared and how it is checked](docs/contribute-compute.md#sharing-solves-from-the-app).
+You can also help just by studying. Turn on **SHARE SOLVES** at the right of the top bar and the flops you solve with your Preflop Lab ranges are added to the same dataset just as you solved them, with nothing solved twice and no account or name needed. Only the flop, the ranges, the pot, the stacks, the rake, your bet sizes and the solved values are sent, never a hand history, your cards or a screen name. It is off until you turn it on. [What is shared and how it is checked](docs/contribute-compute.md#sharing-solves-from-the-app).
 
 [![Training data progress](https://raw.githubusercontent.com/MatthewPDingle/GTOpen/datagen-progress/progress.svg)](docs/contribute-compute.md)
 

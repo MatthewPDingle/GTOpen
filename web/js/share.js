@@ -3,17 +3,25 @@
 // until the user turns it on, and the panel says beside the switch what is
 // sent and what never is.
 //
-// The top-bar item is on every tab. It opens the panel; the switch itself is
+// What is sent is the user's own solve as it finished, with its bet sizes;
+// nothing is solved a second time (the user's wish, 2026-12-11). One option
+// under Set up, off unless ticked, also solves each spot once more on the
+// pool's own bet sizes while nothing else wants the solver.
+//
+// The top-bar item is on every tab and reads SHARE SOLVES whether on or off
+// (the light beside it says which). It opens the panel; the switch itself is
 // in the panel, next to those two lines, so nobody turns it on without
-// having them in front of them. While the server solves a shared flop for
-// the pool (only while nothing else wants the solver) the item says so, on
-// every tab, so a busy graphics card is never a riddle.
+// having them in front of them. While the server solves a flop for the pool
+// (only with that option) the item says so, on every tab, so a busy graphics
+// card is never a riddle.
 //
 // The pure parts (`itemView`, `countsText`, `nameProblem`, `sentRows`) are
 // tested by tools/test_share.mjs.
 
 /** The server level that has /api/share (SERVER_LEVEL in version.rs). */
 export const SHARE_LEVEL = 19;
+/** The server level that shares the user's own solve (and has `pool`). */
+export const OWN_LEVEL = 20;
 
 const count = n => Math.max(0, Math.round(+n || 0)).toLocaleString('en-US');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,7 +31,7 @@ export function itemView(st) {
   if (!st?.on) {
     return {
       on: false, busy: false, label: 'Share solves', note: '',
-      tip: 'Off. Turn it on to give the flops you solve to the public training data behind the Preflop Lab’s flop values. Click to read what is sent and what never is.',
+      tip: 'Off. Turn it on to give the flops you solve to the public training data behind the Preflop Lab’s flop values, just as you solved them. Click to read what is sent and what never is.',
     };
   }
   const waiting = +st.waiting || 0;
@@ -37,10 +45,10 @@ export function itemView(st) {
     tip = `${count(waiting)} ${waiting === 1 ? 'flop waits' : 'flops wait'} to be solved for the public pool. That starts when nothing else is solving. Click to see more or to turn it off.`;
   } else {
     note = `${count(st.sent_examples)} sent`;
-    tip = 'On: the flops you solve with ranges from a Preflop Lab solve are given to the public pool. Click to see what is sent, or to turn it off.';
+    tip = 'On: each flop you solve with ranges from a Preflop Lab solve is given to the public pool as you solved it. Nothing is solved twice. Click to see what is sent, or to turn it off.';
   }
   if (st.error) tip += `\nThe last send did not go through (${st.error}). It is tried again by itself.`;
-  return { on: true, busy, label: 'Sharing solves', note, tip, error: !!st.error };
+  return { on: true, busy, label: 'Share solves', note, tip, error: !!st.error };
 }
 
 /** The panel's line of counts, as pieces `[text, stressed?]`. */
@@ -56,7 +64,7 @@ export function countsTip(st) {
   const lines = [];
   const w = +st?.waiting || 0, r = +st?.ready || 0;
   if (w) lines.push(`${count(w)} ${w === 1 ? 'flop' : 'flops'} still to solve on the pool’s bet sizes (while nothing else is solving).`);
-  if (r) lines.push(`${count(r)} solved, sent with the next file (a file goes out when it holds 25 flops, or after 20 minutes).`);
+  if (r) lines.push(`${count(r)} solved, sent with the next file (a file goes out when it holds 25 flops, or after 20 minutes; during a hands check or a report when it holds 200).`);
   if (+st?.too_big) lines.push(`${count(st.too_big)} left out: too big to solve on this PC.`);
   if (st?.elsewhere) lines.push('The other GTOpen window on this PC does the solving and sending.');
   if (st?.sender) lines.push(`Your solves go into the folder ${st.sender} of the public data.`);
@@ -83,7 +91,8 @@ export function sentRows(list) {
 /**
  * Wire the top-bar item and its panel. `els`: item, label, light, note,
  * panel, toggle, word, name, nameNote, postflop, reports, hands, counts,
- * warn, sentOpen, sent. `level` resolves to the running server's level.
+ * warn, sentOpen, sent, pool, poolRow, poolWord, old. `level` resolves to
+ * the running server's level.
  */
 export function initShare({ els, api, toast, level }) {
   let st = null;
@@ -106,6 +115,7 @@ export function initShare({ els, api, toast, level }) {
     els.toggle.classList.toggle('on', v.on);
     els.word.textContent = v.on ? 'ON' : 'OFF';
     for (const k of ['postflop', 'reports', 'hands']) els[k].checked = st ? !!st[k] : true;
+    els.pool.checked = !!st?.pool;
     // never write into the box while the user is typing in it
     if (document.activeElement !== els.name) els.name.value = st?.name || '';
     els.counts.innerHTML = countsText(st).map(([t, b]) => (b ? `<b>${esc(t)}</b>` : esc(t))).join('');
@@ -162,7 +172,7 @@ export function initShare({ els, api, toast, level }) {
     if (e.key === 'Escape' && open()) { setOpen(false); els.item.focus({ preventScroll: true }); }
   });
   els.toggle.addEventListener('click', () => change({ on: !st?.on }));
-  for (const k of ['postflop', 'reports', 'hands']) {
+  for (const k of ['postflop', 'reports', 'hands', 'pool']) {
     els[k].addEventListener('change', () => change({ [k]: els[k].checked }));
   }
   const saveName = () => {
@@ -185,6 +195,12 @@ export function initShare({ els, api, toast, level }) {
   // (the header already asks for a restart)
   Promise.resolve(level).then(async lv => {
     if (!((lv ?? 0) >= SHARE_LEVEL)) return;
+    // an older running program still shares the first way and knows no
+    // `pool`: the panel says so, and the option stays away
+    const own = lv >= OWN_LEVEL;
+    els.old.classList.toggle('hidden', own);
+    els.poolRow.classList.toggle('hidden', !own);
+    els.poolWord.classList.toggle('hidden', !own);
     await refresh();
     if (!st) return;
     els.item.classList.remove('hidden');

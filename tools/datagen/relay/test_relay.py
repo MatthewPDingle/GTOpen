@@ -132,6 +132,84 @@ class Check(unittest.TestCase):
         self.assertEqual(check.check_file(data, "anon", KEY, BATCH)[1], check.MAX_EXAMPLES)
 
 
+def tree(**over):
+    street = {"bet": [{"PotPct": 33.0}, {"PotPct": 75.0}], "raise": [{"PrevMult": 3.0}, "AllIn"], "donk": []}
+    t = {"oop": [dict(street) for _ in range(3)], "ip": [dict(street) for _ in range(3)],
+         "allin_threshold": 0.67, "add_allin": False, "max_raises": 3}
+    t.update(over)
+    return t
+
+
+def own(k=0, **over):
+    """An example of a user's own solve: its menu is "own" and its bet sizes come with it."""
+    e = example(k, menu="own", tree=tree(), iterations=2400, exploit_pct_pot=0.29,
+                range=[[1.0] + [0.0] * 168, [0.5] * 169])
+    e.update(over)
+    return e
+
+
+def make2(examples=None, header=None, **kw):
+    """A version 2 file: the header names no menu, each example names its own."""
+    examples = [own(0), example(1, menu="lean-v2")] if examples is None else examples
+    data = make(examples=examples, **kw)
+    head, rest = data.split(b"\n", 1)
+    h = json.loads(head)
+    for k in ("menu", "target_pct", "max_iterations", "tokens"):
+        del h[k]
+    h["format_version"] = 2
+    h.update(header or {})
+    return json.dumps(h).encode() + b"\n" + rest
+
+
+class Version2(Check):
+    def test_an_own_solve_passes_with_its_bet_sizes_beside_one_of_the_pools_menu(self):
+        self.assertEqual(check.check_file(make2(), "anon", KEY, BATCH)[1], 2)
+        # a full file of own solves fits the size limit
+        data = make2(examples=[own(k) for k in range(check.MAX_EXAMPLES)])
+        self.assertLess(len(data), check.MAX_BYTES)
+        self.assertEqual(check.check_file(data, "anon", KEY, BATCH)[1], check.MAX_EXAMPLES)
+        # version 1 files are still taken as they were
+        self.assertEqual(check.check_file(make(), "anon", KEY, BATCH)[1], 2)
+
+    def test_the_header_names_no_menu_and_each_example_names_one(self):
+        self.refused(make2(header={"menu": "lean-v2"}))
+        self.refused(make2(header={"format_version": 3}))
+        self.refused(make2(header={"format_version": True}))
+        for e in (example(1), example(1, menu="other"), example(1, menu=None), example(1, menu=["own"]),
+                  example(1, menu="lean-v2", tree=tree()),      # bet sizes on the pool's menu
+                  {k: v for k, v in own(1).items() if k != "tree"},   # an own solve without them
+                  example(1, menu="lean-v2", iterations=5000),  # the pool's round limit still holds there
+                  own(1, exploit_pct_pot=1.5), own(1, hand="AhKh"), own(1, actions=["bet 3"])):
+            why = self.refused(make2(examples=[own(0), e]))
+            self.assertTrue(why.startswith("line 3"), why)
+        # a version 1 file has no such fields
+        self.refused(make(examples=[example(0), own(1)]))
+        self.refused(make(examples=[example(0), example(1, menu="lean-v2")]))
+
+    def test_bet_sizes_are_short_lists_of_sane_sizes_and_nothing_else(self):
+        street = tree()["oop"][0]
+
+        def with_street(**over):
+            t = tree()
+            t["ip"][1] = dict(street, **over)
+            return t
+        bad = [
+            "33 75", [], {}, tree(note="x"), {k: v for k, v in tree().items() if k != "ip"},
+            tree(allin_threshold=67), tree(allin_threshold="0.67"), tree(add_allin="no"),
+            tree(max_raises=40), tree(max_raises=2.5), tree(oop=tree()["oop"][:2]), tree(ip="x"),
+            with_street(bet=[{"PotPct": 33.0}] * 9), with_street(bet="33"), with_street(bet=[33]),
+            with_street(bet=[{"PotPct": 0}]), with_street(bet=[{"PotPct": -5}]), with_street(bet=[{"PotPct": 1e9}]),
+            with_street(bet=[{"PotPct": "33"}]), with_street(bet=[{"PotPct": 33.0, "x": 1}]),
+            with_street(bet=[{"PrevMult": 3.0}]),                # a multiple is a raise size only
+            with_street(**{"raise": [{"PrevMult": 1.0}]}), with_street(**{"raise": [{"PrevMult": 1e6}]}),
+            with_street(bet=["allin"]), with_street(bet=[{"Exec": "rm"}]), with_street(extra=[]),
+            {k: v for k, v in street.items() if k != "donk"},
+        ]
+        for t in bad:
+            why = self.refused(make2(examples=[own(0), own(1, tree=t)]))
+            self.assertTrue(why.startswith("line 3"), (why, t))
+
+
 class Relay(unittest.TestCase):
     def setUp(self):
         self.clock = [1_000_000.0]
@@ -161,6 +239,12 @@ class Relay(unittest.TestCase):
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"{}")
+
+    def test_health_says_which_file_versions_it_reads(self):
+        # the app asks before it sends a version 2 file (relay_reads in crates/server/src/share.rs)
+        with urllib.request.urlopen(self.url + "/health") as r:
+            said = json.loads(r.read())
+        self.assertEqual((said["ok"], said["formats"]), (True, [1, 2]))
 
     def test_a_good_file_becomes_one_gzipped_file_in_the_senders_folder(self):
         data = make()

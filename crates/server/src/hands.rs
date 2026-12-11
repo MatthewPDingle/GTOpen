@@ -625,6 +625,7 @@ fn run_job(
     target: f64,
     cap_mb: f64,
     gpu_only: bool,
+    share: &share::ShareState,
 ) -> Result<serde_json::Value, JobErr> {
     let storage = Storage::Compressed;
     let cfg = job.spot.to_spot_config().map_err(JobErr::Failed)?;
@@ -652,6 +653,22 @@ fn run_job(
         return Err(JobErr::Stopped);
     }
     solver.ensure_symmetric();
+    // SHARE SOLVES may give this flop's solve, as it is, to the pool: before
+    // the walk, which may solve an unsolved line of the hand on
+    if let Some(lab) = &job.lab {
+        share::offer_solved(
+            share,
+            share::Finished {
+                solver: &solver,
+                view: None,
+                iterations,
+                exploit_pct: pct,
+                seconds: t0.elapsed().as_secs_f64(),
+                source: "my-hands",
+                lab: Some(lab),
+            },
+        );
+    }
     let Some(walked) = walk_hand(&mut solver, job, pct, stop).map_err(JobErr::Failed)? else {
         return Err(JobErr::Stopped);
     };
@@ -832,6 +849,7 @@ pub(crate) async fn run(
                     req.target,
                     cap_mb,
                     req.gpu_only,
+                    &app.share,
                 ) {
                     Ok(r) => r,
                     Err(JobErr::Stopped) => break,
@@ -847,8 +865,9 @@ pub(crate) async fn run(
                         break;
                     }
                 };
-                // a hand whose flop was solved: SHARE SOLVES may give its Lab
-                // situation, on a new random flop, to the pool
+                // a hand whose flop was solved: with the option to also solve
+                // on the pool's bet sizes, its Lab situation goes on the
+                // worker's list, on a new random flop
                 if let (Some(lab), true) = (&job.lab, result["ok"] == true) {
                     share::offer_hand(&app.share, lab);
                 }
@@ -1278,7 +1297,15 @@ mod tests {
         ]);
         let job = job(steps, 0, "KhKd");
         check_job(&job).unwrap();
-        let out = match run_job(&stop, &job, 300, 0.5, 4000.0, false) {
+        let out = match run_job(
+            &stop,
+            &job,
+            300,
+            0.5,
+            4000.0,
+            false,
+            &share::ShareState::default(),
+        ) {
             Ok(v) => v,
             Err(JobErr::Failed(e) | JobErr::Left(e) | JobErr::NoCard(e)) => panic!("{e}"),
             Err(JobErr::Stopped) => panic!("stopped"),

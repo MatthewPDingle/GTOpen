@@ -777,7 +777,12 @@ fn r5(x: f64) -> f32 {
 /// Extract per-class values at the root of a solved (symmetric) solver.
 pub fn extract_values(solver: &Solver) -> Result<ExampleValues, String> {
     let view = solver.node_view(&[])?;
-    let pot = solver.spot.tree.config.starting_pot;
+    Ok(values_of(&view, solver.spot.tree.config.starting_pot))
+}
+
+/// The per-class values of a root view somebody already has (a report reads
+/// the root of every flop anyway); `pot` is the tree's starting pot.
+pub fn values_of(view: &crate::NodeView, pot: f64) -> ExampleValues {
     let mut reach: [Vec<f32>; 2] = [vec![0.0; NUM_CLASSES], vec![0.0; NUM_CLASSES]];
     let mut eq: [Vec<Option<f32>>; 2] = [vec![None; NUM_CLASSES], vec![None; NUM_CLASSES]];
     let mut value: [Vec<Option<f32>>; 2] = [vec![None; NUM_CLASSES], vec![None; NUM_CLASSES]];
@@ -808,7 +813,7 @@ pub fn extract_values(solver: &Solver) -> Result<ExampleValues, String> {
             }
         }
     }
-    Ok(ExampleValues { reach, eq, value })
+    ExampleValues { reach, eq, value }
 }
 
 /// One line of an output file.
