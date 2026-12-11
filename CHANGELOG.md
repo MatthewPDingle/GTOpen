@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.35.0 - 2026-12-11
+
+- **My Hands: filters for the list.** A line of six buttons over the list: Date, Spot, Seat, Worst street, Hole cards and Lost. Each opens a small box of picks, and the line says how many hands are left and what they lost. Picks inside one filter are alternatives (CO or BTN), and the filters narrow each other (CO or BTN, in 3-bet pots, in the last 7 days).
+- Spot has three parts: the pot before the flop (limped, single-raised, 3-bet, 4-bet or more), your part in it (you made the last raise, you called or checked, you folded) and the players on the flop (two, three or more, or no flop for you). Hole cards is a grid of all 169 hands with buttons for pairs, suited, offsuit, broadway, suited aces and suited connectors. Date takes two days or the session's last day, 7 days or 30 days.
+- A refresh of the page is enough for this one.
+
 ## 1.34.1 - 2026-12-11
 
 - My Hands: the progress bar of a check now fills with the number of flops solved, so it agrees with "flop 216 of 1,395" beside it. With the quickest first it went by the size of the flops and stood near empty for a long time. The time left still goes by size, and pointing at it says why. A refresh of the page is enough for this one.

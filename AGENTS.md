@@ -621,6 +621,22 @@ GPU", counted as not solved, tried again by CHECK THE REST, since closing
 another program may make room). Pan's overnight check once crawled on the processor for hours
 after a driver crash; that is what GPU only is for. Not built yet:
 typing in a live hand, three players on the flop.
+The list has FILTERS (Pan, 2026-12-11: "by date, spot type, lost bb, worst
+decision street, seat, hole card type at least"; `web/js/hand_filter.js` the
+pure part, `node tools/test_hand_filter.mjs`; the view is `filtersHtml` /
+`popHtml` in `my_hands.js`): one line of buttons over the list, each opens a
+small box (`S.pop`, one at a time; a click elsewhere or Escape closes it).
+`S.filter` holds a set per kind; picks of one kind are alternatives, the
+kinds narrow each other (`keeps`). The kind of spot is `spotOf(hand)`: the
+pot by the number of raises before the flop, the user's part (the last raise
+is theirs, they stayed in without it, they folded) and who saw the flop. The
+hole cards are a 13 x 13 grid with groups (`SHAPES`). The line sits in
+`#mh-filters`, outside `#mh-listbox`, so the list can be drawn again under an
+open box while a check runs; typing in a box redraws only the list and the
+words on the buttons (`filtered(true)`), so the box keeps the focus. The
+tiles and In short stay the whole session's; the line gives the count and the
+loss of what is left. Filters go back to empty when another session opens.
+Page only. `.mh-chip` is the replay table's chips: the picks are `.mh-pick`.
 The open hand is a REPLAY (`web/js/hand_replay.js` the pure part,
 `node tools/test_hand_replay.mjs`; the view is `replayHtml` in `my_hands.js`):
 `replayFrames(hand)` is the table after each action (frame 0 the deal, one

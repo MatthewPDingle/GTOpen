@@ -26,6 +26,10 @@ import { preWords, timeline, num } from './hand_words.js';
 import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine } from './hand_replay.js';
 import { SUIT_GLYPH } from './cards.js';
 import { RARE_STEP } from './preflop_reach.js';
+import {
+  emptyFilter, keeps, anyOn, isOn, KINDS, kindText, toggle, toggleShape, SHAPES, gridClass, pickCounts, seatsOf, daysOf, dayBefore,
+  POTS, PARTS, FLOPS, STREETS, LOSSES,
+} from './hand_filter.js';
 
 /** After the flop an action counts as solved from this share of the range
  *  (`PLAYED` in the solver). */
@@ -355,6 +359,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   const S = {
     sessions: [], name: null, doc: null, results: {}, rows: [],
     sort: { key: 'lost', dir: -1 }, open: null, all: false,
+    filter: emptyFilter(), pop: null, counts: null, kept: null,
     game: undefined, gameWhy: '', run: null, note: '', old: false, addNote: '',
     opts: readOpts(store?.getItem(OPTS_KEY)), level: 0,
   };
@@ -378,6 +383,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
 
   async function select(name) {
     S.name = name; S.doc = null; S.results = {}; S.rows = []; S.open = null; S.step = null; S.all = false; S.note = '';
+    S.filter = emptyFilter(); S.pop = null;
     renderSide(); render();
     if (!name) return;
     try {
@@ -393,6 +399,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   const runningHere = () => !!S.run && S.run.name === S.name;
   function rebuild() {
     S.rows = S.doc ? rowsOf(S.doc, S.results, runningHere()) : [];
+    S.counts = null;
   }
 
   // The game open in the Preflop Lab, for the line beside CHECK.
@@ -638,7 +645,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   function sorted() {
     const { key, dir } = S.sort;
     const f = sortKey[key];
-    return [...S.rows].sort((a, b) => {
+    const on = anyOn(S.filter);
+    const rows = on ? S.rows.filter(r => keeps(S.filter, r)) : [...S.rows];
+    // what the filters leave, for the line beside them
+    S.kept = on ? { n: rows.length, lost: rows.reduce((x, r) => x + r.lost, 0) } : null;
+    return rows.sort((a, b) => {
       // hands with nothing checked stay at the bottom, except in the file's
       // own order and by date, where every hand keeps its place
       if (key !== 'n' && key !== 'date' && a.any !== b.any) return a.any ? -1 : 1;
@@ -788,6 +799,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
 
   function listHtml() {
     const rows = sorted();
+    if (!rows.length && S.kept) return `<div class="mh-none">No hand passes these filters. <button type="button" class="btn sm" data-act="fclear">CLEAR THE FILTERS</button></div>`;
     const shown = S.all ? rows : rows.slice(0, ROWS_SHOWN);
     const th = (key, label, cls = '') => {
       const on = S.sort.key === key;
@@ -801,6 +813,123 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   function renderList() {
     const box = els.main.querySelector('#mh-listbox');
     if (box) box.innerHTML = listHtml();
+    const sum = els.main.querySelector('#mh-fsum');
+    if (sum) sum.innerHTML = keptHtml();
+  }
+
+  // ----------------------------------------------------------- filters --
+
+  // One line of buttons over the list; each opens a small box of picks.
+  const FILTER_NAME = { date: 'Date', spot: 'Spot', seats: 'Seat', streets: 'Worst street', cards: 'Hole cards', lost: 'Lost' };
+  const dayWords = (a, b) => (a && b ? daysText([a, b]) : dayText(a || b));
+  const keptHtml = () => (S.kept
+    ? `<span><b>${many(S.kept.n)}</b> of ${many(S.rows.length)} hands${S.doc?.pre ? ` · ${bbText(S.kept.lost)} bb lost` : ''}</span>` +
+      `<button type="button" class="mh-fx" data-act="fclear" data-tip="Takes every filter off.">CLEAR</button>`
+    : '');
+  // are the two days of the filter the session's last `n` days?
+  const lastDays = n => { const last = daysOf(S.rows).last; return !!last && S.filter.to === last && S.filter.from === dayBefore(last, n - 1); };
+  function popHtml(kind) {
+    const f = S.filter;
+    const n = S.counts || (S.counts = pickCounts(S.rows));
+    const chip = (set, key, label, count) => `<button type="button" class="mh-pick${f[set].has(key) ? ' on' : ''}${count ? '' : ' zero'}" data-act="fpick" data-set="${set}" data-v="${esc(key)}" aria-pressed="${f[set].has(key)}">${esc(label)}<i>${many(count || 0)}</i></button>`;
+    const chips = (set, pairs) => `<div class="picks">${pairs.map(([k, label]) => chip(set, String(k), label, n[set][k])).join('')}</div>`;
+    const off = isOn(f, kind) ? `<button type="button" class="mh-fx" data-act="fkind" data-k="${kind}">CLEAR</button>` : '';
+    const head = text => `<div class="hd"><span>${text}</span>${off}</div>`;
+    let body = '';
+    if (kind === 'date') {
+      const d = daysOf(S.rows);
+      const lim = `min="${d.first}" max="${d.last}"`;
+      body = head(d.first ? `Played ${esc(dayWords(d.first, d.last === d.first ? '' : d.last))}` : 'These hands have no dates') +
+        `<div class="days"><label>From <input type="date" data-f="from" value="${esc(f.from)}" ${lim}></label><label>To <input type="date" data-f="to" value="${esc(f.to)}" ${lim}></label></div>` +
+        `<div class="picks">${[[1, 'Last day played'], [7, 'Last 7 days'], [30, 'Last 30 days']].map(([v, label]) =>
+          `<button type="button" class="mh-pick${lastDays(v) ? ' on' : ''}" data-act="fday" data-v="${v}" data-tip="Counted back from the last day of this session, ${esc(dayText(d.last))}.">${label}</button>`).join('')}</div>`;
+    } else if (kind === 'spot') {
+      body = head('The pot before the flop') + chips('pots', POTS) +
+        `<div class="hd"><span>Your part in it</span></div>` + chips('parts', PARTS) +
+        `<div class="hd"><span>Players on the flop</span></div>` + chips('flops', FLOPS);
+    } else if (kind === 'seats') {
+      body = head('The seat you played from') + chips('seats', seatsOf(S.rows).map(p => [p, p]));
+    } else if (kind === 'streets') {
+      body = head('The street of your costliest decision') + chips('streets', STREETS);
+    } else if (kind === 'lost') {
+      body = head('What the hand lost against the solve') +
+        `<div class="picks">${LOSSES.map(([v, label]) => `<button type="button" class="mh-pick${f.lost === v ? ' on' : ''}" data-act="flost" data-v="${v}">${label}</button>`).join('')}</div>` +
+        `<div class="days"><label>At least <input type="number" min="0" step="0.5" data-f="lost" value="${f.lost >= 0.5 ? f.lost : ''}"> bb</label></div>`;
+    } else if (kind === 'cards') {
+      let grid = '';
+      for (let r = 0; r < 13; r++) for (let c = 0; c < 13; c++) {
+        const k = gridClass(r, c), have = n.cards[k] || 0;
+        grid += `<button type="button" class="${r === c ? 'p' : r < c ? 's' : 'o'}${f.cards.has(k) ? ' on' : ''}${have ? '' : ' zero'}" data-act="fcard" data-v="${k}" data-tip="${k}: ${have === 1 ? '1 hand' : `${many(have)} hands`} in this session" aria-pressed="${f.cards.has(k)}">${k}</button>`;
+      }
+      body = head('Click the hands to show') +
+        `<div class="picks">${Object.entries(SHAPES).map(([name, [label, list]]) => `<button type="button" class="mh-pick${list.every(k => f.cards.has(k)) ? ' on' : ''}" data-act="fshape" data-v="${name}">${label}</button>`).join('')}</div>` +
+        `<div class="mh-cgrid">${grid}</div>`;
+    }
+    return `<div class="mh-pop ${kind}" id="mh-pop" role="group" aria-label="${FILTER_NAME[kind]} filter">${body}</div>`;
+  }
+  function filtersHtml() {
+    if (!S.doc?.hands?.length) return '';
+    const f = S.filter;
+    const btn = k => `<button type="button" class="mh-fb${isOn(f, k) ? ' on' : ''}${S.pop === k ? ' open' : ''}" data-act="fpop" data-k="${k}" aria-expanded="${S.pop === k}">${FILTER_NAME[k]}: <b>${esc(kindText(f, k, dayWords))}</b><em>▾</em></button>`;
+    return `<span class="k">FILTERS</span>${KINDS.map(btn).join('')}<span class="mh-fsum" id="mh-fsum">${keptHtml()}</span>${S.pop ? popHtml(S.pop) : ''}`;
+  }
+  // The open box sits under its button, inside the line's width.
+  function placePop() {
+    const bar = els.main.querySelector('#mh-filters'), pop = bar?.querySelector('#mh-pop'), btn = bar?.querySelector('.mh-fb.open');
+    if (!pop || !btn) return;
+    pop.style.left = `${Math.max(0, Math.min(btn.offsetLeft, bar.clientWidth - pop.offsetWidth))}px`;
+    pop.style.top = `${btn.offsetTop + btn.offsetHeight + 4}px`;
+  }
+  function renderFilters() {
+    const bar = els.main.querySelector('#mh-filters');
+    if (!bar) return;
+    bar.innerHTML = filtersHtml();
+    placePop();
+  }
+  // A filter changed: the list from its top, and the words on the buttons.
+  // `typed` leaves the open box alone, so a box being typed in keeps its place.
+  function filtered(typed = false) {
+    S.all = false;
+    renderList();
+    if (!typed) return void renderFilters();
+    for (const b of els.main.querySelectorAll('#mh-filters .mh-fb')) {
+      b.classList.toggle('on', isOn(S.filter, b.dataset.k));
+      b.querySelector('b').textContent = kindText(S.filter, b.dataset.k, dayWords);
+    }
+    for (const b of els.main.querySelectorAll('#mh-pop [data-act="fday"]')) b.classList.toggle('on', lastDays(+b.dataset.v));
+    for (const b of els.main.querySelectorAll('#mh-pop [data-act="flost"]')) b.classList.toggle('on', S.filter.lost === +b.dataset.v);
+    placePop();
+  }
+  function closePop(focus = false) {
+    if (!S.pop) return;
+    const k = S.pop;
+    S.pop = null;
+    renderFilters();
+    if (focus) els.main.querySelector(`.mh-fb[data-k="${k}"]`)?.focus();
+  }
+  function clearKind(kind) {
+    const f = S.filter;
+    if (kind === 'date') { f.from = ''; f.to = ''; }
+    else if (kind === 'spot') { f.pots.clear(); f.parts.clear(); f.flops.clear(); }
+    else if (kind === 'lost') f.lost = 0;
+    else f[kind].clear();
+  }
+  // A click on something of the filters; false when it was not one.
+  function filterClick(t) {
+    const el = t.closest('[data-act]'), act = el?.dataset.act, v = el?.dataset.v, f = S.filter;
+    if (act === 'fpop') { S.pop = S.pop === el.dataset.k ? null : el.dataset.k; renderFilters(); return true; }
+    if (act === 'fclear') { S.filter = emptyFilter(); S.pop = null; filtered(); return true; }
+    if (act === 'fkind') clearKind(el.dataset.k);
+    else if (act === 'fpick') toggle(f, el.dataset.set, v);
+    else if (act === 'fcard') toggle(f, 'cards', v);
+    else if (act === 'fshape') toggleShape(f, v);
+    else if (act === 'flost') f.lost = +v || 0;
+    else if (act === 'fday') {
+      const last = daysOf(S.rows).last;
+      if (lastDays(+v)) { f.from = ''; f.to = ''; } else if (last) { f.from = dayBefore(last, +v - 1); f.to = last; }
+    } else return !!t.closest('#mh-pop');
+    filtered();
+    return true;
   }
 
   // How fast the flops go: over about the last minute once the page has
@@ -924,6 +1053,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<div class="mh-run" id="mh-run">${runHtml()}</div>` +
       (sum ? `<div class="mh-short"><div class="k">IN SHORT</div>${shortHtml(sum, waiting)}</div>${tiles}` : '') +
       `<div id="mh-listbox">${listHtml()}</div>`;
+    // the filters sit over the list, in a box of their own so that the list
+    // can be drawn again under an open one
+    const list = els.main.querySelector('#mh-listbox');
+    list.insertAdjacentHTML('beforebegin', `<div class="mh-filters" id="mh-filters">${filtersHtml()}</div>`);
+    placePop();
   }
 
   // ----------------------------------------------------------- events --
@@ -952,6 +1086,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       renderList();
       return;
     }
+    if (filterClick(t)) return;
     const act = t.closest('[data-act]')?.dataset.act;
     if (act === 'check') return void check('all');
     if (act === 'rest') return void check('rest');
@@ -964,6 +1099,21 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     if (act === 'step') return void stepTo(+t.closest('[data-act]').dataset.to);
     const row = t.closest('.mh-row');
     if (row) { S.open = S.open === row.dataset.id ? null : row.dataset.id; S.step = null; renderList(); }
+  });
+  // a day or a number typed into an open filter
+  els.main.addEventListener('input', e => {
+    const key = e.target?.dataset?.f;
+    if (!key || !e.target.closest('#mh-pop')) return;
+    if (key === 'lost') S.filter.lost = Math.max(0, parseFloat(e.target.value) || 0);
+    else S.filter[key] = /^\d{4}-\d{2}-\d{2}$/.test(e.target.value) ? e.target.value : '';
+    filtered(true);
+  });
+  // an open filter closes on a click anywhere else, and on Escape
+  document.addEventListener('click', e => {
+    if (S.pop && !e.target.closest?.('#mh-pop, [data-act="fpop"], [data-act="fkind"]')) closePop();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && S.pop) { e.preventDefault(); closePop(true); }
   });
   // the arrow keys step the open hand's replay
   document.addEventListener('keydown', e => {
