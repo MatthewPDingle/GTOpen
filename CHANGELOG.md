@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.35.3 - 2026-12-11
+
+- My Hands, with two GTOpen programs open on one PC: when both were asked to check hands at the very same moment, both could start, and on the same session one could write over the other's results. Now only one can start, whatever the timing; the other says "Hands are being checked already." If GTOpen is closed or crashes in the middle of a check, nothing is left behind to clear. GTOpen has to be closed and started again for this one.
+
 ## 1.35.2 - 2026-12-11
 
 - **Share solves: My Hands sessions checked before the switch now share too.** With SHARE SOLVES on, CHECK THE REST first finds the Preflop Lab spot behind each waiting flop again (the same game has to be open in the Lab), and each flop it then solves puts that spot on the sharing list. They show as waiting while the check runs and are solved for the pool once it has ended. A refresh of the page is enough.

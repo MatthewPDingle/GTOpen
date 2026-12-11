@@ -30,9 +30,12 @@
 //! a tunnel for the phone). They share `saves/hands/` but each has its own
 //! `HandsState`, so a running check says so in a small file beside the
 //! sessions (`MARK_FILE`, rewritten every `MARK_EVERY`). The other program
-//! answers `status` from it, refuses a second check on the same card and
-//! passes STOP on through `STOP_FILE`: a page shows the check, its progress
-//! and a working STOP whichever program it was opened from.
+//! answers `status` from it and passes STOP on through `STOP_FILE`: a page
+//! shows the check, its progress and a working STOP whichever program it was
+//! opened from. The mark is for showing only. What keeps two checks apart is
+//! `RunLock`, a lock of the operating system on `LOCK_FILE` that a program
+//! takes before it starts a worker and holds until the worker has ended:
+//! two programs asked at the same moment cannot both get it.
 
 use std::collections::BTreeMap;
 
@@ -280,6 +283,37 @@ fn keep_mark(app: Arc<AppState>, on: Arc<AtomicBool>) -> std::thread::JoinHandle
         }
         let _ = std::fs::remove_file(dir.join(MARK_FILE));
     })
+}
+
+/// The file a running check holds locked. It stays in the folder between
+/// checks and holds nothing: only the lock on it counts. Not `*.json`.
+const LOCK_FILE: &str = "checking.lock";
+
+/// The one check allowed on the sessions of a folder, across every GTOpen
+/// program that runs from it. The mark (`MARK_FILE`) cannot do this: a
+/// program reads it and then writes its own, and two programs asked at the
+/// same moment both read "nobody" and both start, each then writing the
+/// whole results file of the session over the other's.
+///
+/// The lock is the operating system's, on an open file, so it is taken or
+/// refused in one step and it ends with the program however the program
+/// ends: a crash or a kill leaves no lock behind to clear. Dropping this
+/// gives it back.
+struct RunLock(#[allow(dead_code)] std::fs::File);
+
+/// Takes the folder's lock, or `None` while another check holds it (in this
+/// program or any other).
+fn claim_in(dir: &std::path::Path) -> std::io::Result<Option<RunLock>> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(LOCK_FILE))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(RunLock(file))),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
 }
 
 // ------------------------------------------------------------- the walk --
@@ -686,6 +720,7 @@ pub(crate) async fn run(
         ));
     }
     std::fs::create_dir_all(hands_dir()).map_err(|e| bad_request(e.to_string()))?;
+    let lock;
     {
         // one lock scope for both checks: a report and a hands run never
         // start side by side (`claim_report` looks at this status too)
@@ -697,13 +732,34 @@ pub(crate) async fn run(
             ));
         }
         let mut st = lock_unpoisoned(&state.hands.status);
-        // in this program, or in another one on the same folder and card
-        if st.running || elsewhere_in(&hands_dir()).is_some() {
-            return Err((
+        let taken = || {
+            (
                 StatusCode::CONFLICT,
-                "Hands are being checked already.".into(),
-            ));
+                "Hands are being checked already.".to_string(),
+            )
+        };
+        if st.running {
+            return Err(taken());
         }
+        // another program on the same folder and card: the lock decides, in
+        // one step, so two programs asked at the same moment cannot both
+        // start. A folder that cannot be locked at all (some network
+        // drives) is left with the mark alone, as before the lock.
+        let held = match claim_in(&hands_dir()) {
+            Ok(Some(lock)) => Some(lock),
+            Ok(None) => return Err(taken()),
+            Err(e) => {
+                eprintln!("hands: saves/hands cannot be locked ({e}); going by the mark alone");
+                None
+            }
+        };
+        // the mark is still asked: a program built before the lock keeps
+        // only the mark, and a program that was killed leaves a fresh one
+        // for a few seconds (`MARK_STALE_MS`)
+        if elsewhere_in(&hands_dir()).is_some() {
+            return Err(taken());
+        }
+        lock = held;
         state.hands.stop.store(false, Ordering::Relaxed);
         state.share.stand_down();
         *st = HandsStatus {
@@ -827,6 +883,8 @@ pub(crate) async fn run(
             }
         }
         drop(st);
+        // the mark is gone and this program says so: the next check may start
+        drop(lock);
         // a report that asked for the slot meanwhile starts now
         report_queue::start_next(&app);
     });
@@ -1070,6 +1128,91 @@ mod tests {
         assert!(elsewhere_in(&dir).is_none());
         std::fs::write(dir.join(MARK_FILE), "{ half a fi").unwrap();
         assert!(elsewhere_in(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn lock_dir(tag: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("gtopen-hands-lock-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Many checks asked for at the same moment: exactly one starts, and
+    /// the next may start once it has ended.
+    #[test]
+    fn only_one_check_gets_the_folder_at_a_time() {
+        let dir = lock_dir("many");
+        for _ in 0..20 {
+            let gate = Arc::new(std::sync::Barrier::new(16));
+            let asked: Vec<_> = (0..16)
+                .map(|_| {
+                    let (dir, gate) = (dir.clone(), gate.clone());
+                    std::thread::spawn(move || {
+                        gate.wait();
+                        claim_in(&dir).unwrap()
+                    })
+                })
+                .collect();
+            // every answer is kept until all are in: a winner that let go
+            // early would make room for a second one
+            let got: Vec<_> = asked.into_iter().map(|t| t.join().unwrap()).collect();
+            assert_eq!(got.iter().filter(|l| l.is_some()).count(), 1);
+        }
+        let first = claim_in(&dir)
+            .unwrap()
+            .expect("free once the last check ended");
+        assert!(claim_in(&dir).unwrap().is_none());
+        drop(first);
+        assert!(claim_in(&dir).unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const HOLDER_DIR: &str = "GTOPEN_TEST_HANDS_LOCK_DIR";
+
+    /// Not a test of its own: the other program of the test below. It takes
+    /// the lock, says so, and waits to be killed.
+    #[test]
+    #[ignore]
+    fn the_other_program_holds_the_lock() {
+        let Ok(dir) = std::env::var(HOLDER_DIR) else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        let _lock = claim_in(&dir).unwrap().expect("the folder is free");
+        std::fs::write(dir.join("held"), "").unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(120));
+    }
+
+    /// Two programs for real: while another process holds the lock this one
+    /// is refused, and when that process is killed mid-check (no clean-up of
+    /// any kind) the folder is free again at once.
+    #[test]
+    fn another_program_is_refused_and_a_killed_one_leaves_no_lock() {
+        let dir = lock_dir("two");
+        let mut other = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "hands::tests::the_other_program_holds_the_lock",
+                "--ignored",
+            ])
+            .env(HOLDER_DIR, &dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let t0 = std::time::Instant::now();
+        while !dir.join("held").exists() {
+            assert!(
+                t0.elapsed().as_secs() < 60 && other.try_wait().unwrap().is_none(),
+                "the other program never took the lock"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(claim_in(&dir).unwrap().is_none());
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert!(claim_in(&dir).unwrap().is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
