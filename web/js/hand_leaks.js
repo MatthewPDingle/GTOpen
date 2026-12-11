@@ -250,6 +250,9 @@ export function leakWords(kind, size, you, solve) {
   return `you ${DOES[kind]} the wrong hands`;
 }
 
+/** The leak a mistake belongs to: its group, the kind of action, and "the wrong size". */
+export const leakKey = (f, by = 'spot') => `${f.where[by] || f.where.spot}|${f.did}|${f.best === f.did ? 'size' : ''}`;
+
 /**
  * The leaks of these rows, grouped `by` 'spot', 'street', 'line' or 'held'.
  * `{ leaks, lost, hands, decisions }`; a leak is
@@ -282,7 +285,7 @@ export function leaksOf(rows, by = 'spot') {
       if (!(f.loss > 0)) continue;
       lost += f.loss;
       const size = f.best === f.did;
-      const key = `${where}|${f.did}|${size ? 'size' : ''}`;
+      const key = leakKey(f, by);
       let leak = made.get(key);
       if (!leak) made.set(key, leak = { key, where, street: f.street, kind: f.did, size, mistakes: 0, lost: 0, ids: [], at: {} });
       leak.mistakes++;
