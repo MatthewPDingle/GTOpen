@@ -187,8 +187,10 @@ function unpackJob(job, ranges, withLab = false) {
   // the Preflop Lab export the flop was built from, untouched: with SHARE
   // SOLVES on, the server gives that situation to the pool on a new random
   // flop (it looks at nothing of the hand itself)
+  // (a session checked before the switch names the export it found later,
+  // in `lab.oop` / `lab.ip`: the Lab's solve may have moved on since)
   const ref = r => (typeof r === 'string' && r[0] === '#' ? ranges[+r.slice(1).split('+')[0]] : null);
-  const [oop, ip] = [ref(job.spot.range_oop), ref(job.spot.range_ip)];
+  const [oop, ip] = lab?.oop ? [ref(lab.oop), ref(lab.ip)] : [ref(job.spot.range_oop), ref(job.spot.range_ip)];
   if (withLab && lab && oop && ip) out.lab = { range_oop: oop, range_ip: ip, pot_bb: lab.pot_bb, stack_bb: lab.stack_bb };
   return out;
 }
@@ -463,6 +465,46 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
 
   // ------------------------------------------------------------- check --
 
+  /** With SHARE SOLVES on: find the Preflop Lab export behind each of these
+   *  flops again, so the server can give that situation to the pool on a new
+   *  random flop. Only when the game open in the Lab is the session's game.
+   *  The export is asked for while the switch is on, which is what lets the
+   *  server share it. Returns how many flops were named. */
+  async function nameLab(doc, jobs) {
+    const sh = await api.share().catch(() => null);
+    if (!sh?.on || !sh.hands) return 0;
+    const game = await api.pfSession().catch(() => null);
+    if (!game || game.state === 'running' || !(game.iteration > 0)) return 0;
+    const now = gameInfo(game), was = doc.game || {};
+    if (now.text !== was.text || (now.positions || []).join() !== (was.positions || []).join()) return 0;
+    const cfg = game.config;
+    const memo = fn => { const kept = new Map(); return path => { const k = path.join(','); if (!kept.has(k)) kept.set(k, fn(path)); return kept.get(k); }; };
+    const io = {
+      node: memo(path => api.pfNode(path).then(v => ({ ...v, history: null, model_evidence: null }))),
+      evs: memo(() => Promise.resolve(null)),
+    };
+    const exportAt = memo(path => api.pfExport(path).catch(() => null));
+    const ranges = doc.ranges || (doc.ranges = []);
+    const where = new Map(ranges.map((text, i) => [text, i]));
+    const keep = text => { if (!where.has(text)) { where.set(text, ranges.length); ranges.push(text); } return where.get(text); };
+    const hands = new Map(doc.hands.map(h => [h.id, h]));
+    let named = 0;
+    if (S.run) Object.assign(S.run, { phase: 'pre', done: 0, total: jobs.length });
+    for (const [i, job] of jobs.entries()) {
+      if (stopAsked) break;
+      const hand = hands.get(job.id);
+      const w = hand ? await walkPreflop(hand, cfg, io).catch(() => null) : null;
+      const exp = w && !w.cut && w.end?.two ? await exportAt(w.path) : null;
+      if (exp && exp.range_oop && exp.range_ip && Number.isFinite(exp.pot_bb) && Number.isFinite(exp.eff_stack_bb)) {
+        job.lab = { pot_bb: exp.pot_bb, stack_bb: exp.eff_stack_bb, oop: `#${keep(exp.range_oop)}`, ip: `#${keep(exp.range_ip)}` };
+        named += 1;
+      }
+      if (S.run) S.run.done = i + 1;
+      if (i % 5 === 4) renderRun();
+    }
+    return named;
+  }
+
   /** CHECK: every hand before the flop, then the flops ('all'), or only the
    *  flops a stopped check left ('rest'). */
   async function check(mode) {
@@ -526,6 +568,12 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       if (!todo.length) { S.run = null; await finish(name); return; }
       // the server takes 5,000 flops a run; CHECK THE REST goes on with the others
       const now = todo.slice(0, 5000);
+      // a session checked before SHARE SOLVES was on names no Lab export yet
+      if (namesLab() && now.some(j => !j.lab)) {
+        const named = await nameLab(doc, now.filter(j => !j.lab)).catch(() => 0);
+        if (stopAsked) throw say('Stopped. Nothing was changed.');
+        if (named) await api.handsSave(name, doc).catch(() => {});
+      }
       await api.handsRun(name, now.map(j => unpackJob(j, doc.ranges || [], namesLab())),
         canChoose() ? { order: S.opts.order, gpu_only: S.opts.gpuOnly } : {});
       S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now(), own: true };
