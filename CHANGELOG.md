@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.40.1 - 2026-12-11
+
+- My Hands: the CHECK THE REST button now says how many hands it is for ("CHECK THE REST · 258 HANDS"). When some of them were left out before as too big for the graphics card, a note beside the button says how many, and what happens to them this time with and without GPU only. A refresh of the page is enough.
+
 ## 1.40.0 - 2026-12-11
 
 - **My Hands: OVER TIME.** A fifth view. One bar per sitting, week or month shows the big blinds per 100 hands your mistakes cost, so you can see whether the number is coming down. Point at a bar for its hands and loss; click it to see those hands.

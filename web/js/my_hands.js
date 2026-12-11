@@ -295,6 +295,9 @@ function decisionTip(hand, e) {
 
 // --------------------------------------------------------------- rows --
 
+/** The tag of a hand whose flop was left out by GPU only. */
+const TOO_BIG = 'too big for the GPU';
+
 /**
  * One row per hand: the hand, its score, and its decisions in order with
  * what was said about each (`entries[i].d`, missing where nothing was
@@ -318,7 +321,7 @@ export function rowsOf(doc, results, running = false) {
     let tag = score?.tag || null, why = score?.why || null;
     if (score && job && !flop && !tag) {
       if (got?.left) {
-        tag = 'too big for the GPU';
+        tag = TOO_BIG;
         why = `${got.error || 'This flop is too big for the graphics card.'} It was left out because GPU only is ticked. CHECK THE REST tries it again, which helps once other programs have let go of the card. Untick GPU only to solve it on the processor, which is slow.`;
       } else {
         tag = running ? 'flop being solved' : 'flop not solved yet';
@@ -1323,7 +1326,14 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       if (!doc.pre) {
         left = `<span ${can ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn primary sm" data-act="check" ${off}>CHECK ${doc.hands.length} HANDS</button></span>`;
       } else {
-        left = (waiting ? `<span ${can || !other ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn primary sm" data-act="rest" ${other ? 'disabled' : ''} data-tip="Solves the ${waiting} flop${waiting === 1 ? '' : 's'} the check has not reached yet.">CHECK THE REST</button></span>` : '') +
+        // how many hands the button is for, and how many of them were left out as too big before
+        const big = S.rows.filter(r => r.job && !r.flop && r.tag === TOO_BIG).length;
+        const hands = n => `${many(n)} hand${n === 1 ? '' : 's'}`;
+        const restTip = `Solves the flop${waiting === 1 ? '' : 's'} of the ${hands(waiting)} whose flop is not solved yet. Everything checked so far is kept.`;
+        const bigTip = `The flop${big === 1 ? '' : 's'} of ${big === waiting ? (big === 1 ? 'this hand' : 'these hands') : `${many(big)} of these hands`} did not fit the graphics card last time. ` +
+          (S.opts.gpuOnly ? 'With GPU only ticked they are tried again, and left out again unless the card has more room now. Untick GPU only to solve them on the processor, which is slow.' : 'GPU only is not ticked, so this time they are solved on the processor, which is slow.');
+        left = (waiting ? `<span ${can || !other ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn primary sm" data-act="rest" ${other ? 'disabled' : ''} data-tip="${esc(restTip)}">CHECK THE REST · ${hands(waiting).toUpperCase()}</button></span>` +
+          (big ? `<span class="mh-big" data-tip="${esc(bigTip)}">${many(big)} too big for the GPU</span>` : '') : '') +
           `<span ${can ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn sm" data-act="check" ${off} data-tip="Checks every hand again, against the game that is open in the Preflop Lab now.">CHECK AGAIN</button></span>`;
       }
     }
@@ -1464,7 +1474,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     if (act === 'browse') return void browse(t.closest('[data-act]').dataset.id);
     if (act === 'goto') return void (S.run && select(S.run.name));
     if (act === 'order') { S.opts.order = t.closest('[data-act]').dataset.v === 'file' ? 'file' : 'quickest'; keepOpts(); renderRun(); return; }
-    if (act === 'gpuonly') { S.opts.gpuOnly = !!t.closest('[data-act]').checked; keepOpts(); return; }
+    if (act === 'gpuonly') { S.opts.gpuOnly = !!t.closest('[data-act]').checked; keepOpts(); renderRun(); return; }
     if (act === 'step') return void stepTo(+t.closest('[data-act]').dataset.to);
     const row = t.closest('.mh-row');
     if (row) { S.open = S.open === row.dataset.id ? null : row.dataset.id; S.step = null; renderList(); }
