@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.37.0 - 2026-12-11
+
+- **My Hands: LEAKS.** A new view beside the list of hands (the HANDS / LEAKS switch under the four tiles). It adds your mistakes up by habit, costliest first: "BB against a BTN open: you fold too often".
+- Each line shows how often you were in the spot, how often you took the action and how often the solve takes it with the very cards you were dealt, how many times it was a mistake, the big blinds it cost, and the cost per 100 hands. A dot and a tick on one line show you against the solve at a glance.
+- When you take an action no more often than the solve but with other hands, the line says "the wrong hands" instead of "too often". A bet or raise of the wrong size is a line of its own.
+- GROUP BY puts the same mistakes together by spot, by street, by the line you took to get there ("River, after you bet the flop and checked the turn"), or by what you held (top pair, a flush draw, a pocket pair).
+- Click a leak to see its hands in the list. Each opens with the replay at that very decision. The filters above (date, seat, spot and the rest) narrow the leaks too.
+- Nothing has to be checked again: the leaks are counted from the hands already checked.
+
 ## 1.36.0 - 2026-12-11
 
 - **Share solves: your own solve is shared, and nothing is solved twice.** With SHARE SOLVES on, each flop you solve with ranges from a Preflop Lab solve now goes to the public pool just as you solved it, with your bet sizes. Before, GTOpen solved every shared spot a second time on the pool's bet sizes. The pool gets solves with many different bet sizes this way, each labelled with its sizes so it can be picked or skipped for training.
