@@ -2315,6 +2315,46 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-stats td.w span[data-tip] { cursor: help; }
 .mh-stats tr.near td.w, .mh-stats tr.near td.num { color: var(--ink-dim); }
 .mh-leaks th .info-dot { margin-left: 3px; }
+/* the preflop chart: what the user did beside the solve, hand by hand */
+.mh-lhead { flex-wrap: wrap; row-gap: 6px; }
+.mh-lhead .seg + .seg-cap { margin-left: 8px; }
+.mh-chart { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: flex-start; margin-top: 10px; }
+.mh-chart .g { flex: 1 1 400px; max-width: 580px; min-width: 0; }
+.mh-chart .df { flex: 1 1 260px; max-width: 460px; min-width: 0; }
+.mh-chart h4 { font: 700 10px var(--font-disp); letter-spacing: .18em; color: var(--ink-dim); margin: 0 0 8px; min-height: 16px; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.mh-chart h4 em { font: 400 11.5px var(--font-body); letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; }
+.mh-grid { display: grid; grid-template-columns: repeat(13, minmax(0, 1fr)); gap: 1px; }
+.mh-grid button { position: relative; height: 30px; padding: 0; border: 0; border-radius: 0; overflow: hidden; display: flex; background: var(--c-fold); font: 500 10.5px var(--font-data); cursor: pointer; }
+.mh-grid button i { display: block; height: 100%; flex: none; }
+.mh-grid button span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.mh-grid button.none { background: #232323; color: #6c6c6c; cursor: default; align-items: center; justify-content: center; }
+.mh-grid button.far { box-shadow: inset 0 0 0 2px #f5c542; }
+.mh-grid button:not(.none):hover { outline: 1px solid #fff; outline-offset: -1px; z-index: 1; }
+.mh-grid button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; z-index: 1; }
+.mh-chart .key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 11px; color: var(--ink-dim); }
+.mh-chart .key span { display: inline-flex; align-items: center; gap: 5px; }
+.mh-chart .key span[data-tip] { cursor: help; }
+.mh-chart .key i { width: 10px; height: 10px; border-radius: 2px; }
+.mh-chart .key i.none { background: #232323; border: 1px solid var(--line2); }
+.mh-chart .key i.far { box-shadow: inset 0 0 0 2px #f5c542; }
+.mh-dbox { display: block; width: 100%; text-align: left; margin: 0 0 8px; padding: 9px 11px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 4px; color: var(--ink); font: 400 12px var(--font-body); cursor: pointer; }
+.mh-dbox:hover, .mh-dbox:focus-visible { border-color: var(--accent); outline: none; }
+.mh-dbox span { display: block; }
+.mh-dbox .hd { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.mh-dbox .hd b { font-weight: 600; font-size: 12.5px; }
+.mh-dbox .hd em { font: 500 12.5px var(--font-data); font-style: normal; white-space: nowrap; }
+.mh-dbox .hd em.sm { color: #e0b84a; }
+.mh-dbox .hd em.bg { color: #e8695e; }
+.mh-dbox .cl { margin: 6px 0; font: 400 11.5px var(--font-data); line-height: 1.6; word-spacing: 6px; }
+.mh-dbox .cl i { font: 400 11px var(--font-body); color: var(--ink-dim); word-spacing: 0; }
+.mh-dbox .ft { font-size: 11px; color: var(--ink-dim); }
+.mh-dbox .ft u { text-decoration: none; font: 700 9.5px var(--font-disp); letter-spacing: .12em; }
+.mh-dbox:hover .ft u, .mh-dbox:focus-visible .ft u { color: var(--accent); }
+.mh-chart .df p { font-size: 12px; color: var(--ink-dim); line-height: 1.5; margin: 2px 0 0; }
+.mh-chart .df p b { color: var(--ink); font-weight: 600; }
+#tip .mh-tip.c3 { grid-template-columns: auto auto auto; }
+#tip .mh-tip.c3 > span:not(:nth-child(4n + 1)) { text-align: left; font-family: inherit; }
+#tip .mh-tip.c3 > span:not(:nth-child(3n + 1)) { text-align: right; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
 .mh-list tr.mh-openrow > td { padding: 0; border-bottom: 0; white-space: normal; }
 .mh-open { border: 1px solid var(--accent); border-top: 0; background: #191d1a; padding: 9px 12px 11px; margin-bottom: 6px; }
 .mh-open .hd, .mh-open .st { display: grid; grid-template-columns: 66px minmax(0, 1fr) 150px 230px 72px; gap: 10px; align-items: center; }

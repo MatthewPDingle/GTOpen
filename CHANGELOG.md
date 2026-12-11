@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.39.0 - 2026-12-11
+
+- **My Hands: PREFLOP CHART.** A fourth view. Pick a seat and a spot (folded to you, against an open, your open was 3-bet and so on) and see two charts side by side: what you did with each hand, and what the solve does with the very same cards.
+- Hands where you made the same mistake again and again are framed in yellow. Point at a hand for the numbers; click it to see its hands in the list.
+- WHERE YOU DIFFER adds the mistakes up in words ("You fold, the solve raises"), with the hands, how often and what it cost. Click one to see those hands.
+- Against an open you can pick the seat that opened: the big blind against a button open is a chart of its own.
+- A hand you were not dealt in the spot is dark in both charts. The filters above (date and the rest) narrow the charts too.
+- Nothing has to be checked again, and a refresh of the page is enough.
+
 ## 1.38.0 - 2026-12-11
 
 - **My Hands: YOU VS THE SOLVE.** A third view beside HANDS and LEAKS. It lists the numbers a tracker shows (VPIP, PFR, raise first in, 3-bet, fold to a 3-bet, big blind defence, c-bet, fold to a c-bet, and the turn and river bets, folds and raises), each beside how often the solve does the same thing with the very cards you were dealt in the very same spots.
