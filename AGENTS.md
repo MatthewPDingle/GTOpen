@@ -122,6 +122,21 @@ game). Config shape (see `PreflopConfig` in
   it faces as a note in brackets ("2.75x", or "3x + callers" when
   `caller_extra` added the callers' money); `web/js/preflop_actions.js`,
   `node tools/test_preflop_actions.mjs`.
+- Rake type (the form's "Rake type", `web/js/preflop_rake.js`,
+  `node tools/test_preflop_rake.mjs`): No Flop, No Drop is the default
+  (`no_flop_no_drop: true`); Full is `no_flop_no_drop: false` and rakes every
+  pot; GG Network is `no_flop_no_drop: true` plus `rake_threebet: true`, which
+  rakes a preflop fold-out once the line had a 3-bet or more (`PNode.raises
+  >= 2`, open = raise 1), on the matched pot only. Any raise counts, including
+  an all-in too small to reopen the betting. Postflop pots are raked the same
+  way under all three. GG games save as `GTOPREFLOPB` (preflop v11, a superset
+  of the splash v10), which older binaries refuse; the page asks for a restart
+  before building one (`unsupportedPreflopFeatures` in `web/js/version.js`:
+  GG Network rake alone needs server level 21, the new raise sizes and a big
+  blind ante need 8 and a splash pot 12), never sends `rake_threebet` with
+  `no_flop_no_drop: false`, and with rake 0 (including ICM's forced zero)
+  sends the plain No Flop, No Drop game, which needs neither the restart nor
+  the `GTOPREFLOPB` format.
 - Seat names come from the page (`positionsFor` in `web/js/seat_names.js`,
   `node tools/test_seat_names.mjs`); the engine treats them as plain labels.
   The seat before HJ is `LJ` (UTG when it is the first seat). Up to 1.14.3 it

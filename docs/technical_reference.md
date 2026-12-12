@@ -241,7 +241,7 @@ None of them changes how a total is split between the two players, and none has 
 
 The API identifies the active model as `multiway_equity_model` in build/load responses and session/status readbacks. Existing saves without this field load as `legacy_product`, preserving their payoffs, regrets, and strategy sums. **RE-SOLVE does not migrate a saved game**: save it first, then build and solve a fresh game to use the new model. New coupled-deck files use `GTOPREFLOP2`, so older binaries reject them instead of silently using the wrong payoff model; legacy games continue to save as `GTOPREFLOP1`.
 
-Games with `balanced` or `leafnet` realization or separate 4-bet+ menus use `GTOPREFLOP4`, retaining both continuation models and all sizing overrides. UTG-straddle games without those features use `GTOPREFLOP3`. A game with a `straddle` set-up (several straddles, the button or another seat: [straddles.md](straddles.md)) uses `GTOPREFLOP9`, whatever else it has, and a game with a splash pot `GTOPREFLOPA`. Older binaries refuse unsupported versions.
+Games with `balanced` or `leafnet` realization or separate 4-bet+ menus use `GTOPREFLOP4`, retaining both continuation models and all sizing overrides. UTG-straddle games without those features use `GTOPREFLOP3`. A game with a `straddle` set-up (several straddles, the button or another seat: [straddles.md](straddles.md)) uses `GTOPREFLOP9`, a game with a splash pot `GTOPREFLOPA`, and a game with the 3-bet rake rule `GTOPREFLOPB`, each superseding the earlier formats. Older binaries refuse unsupported versions.
 
 ## Per-seat stacks and side pots
 
@@ -262,6 +262,10 @@ Games with `balanced` or `leafnet` realization or separate 4-bet+ menus use `GTO
 - **Dead money.** A node's `invested` holds each seat's ante, and the ante never counts toward matching a bet (`ante_of(seat)`). Uncalled chips, fold-win rake and side-pot levels compare what the seats bet, so the big blind's ante is never returned as an uncalled bet; it sits in the main pot.
 - **Same game, different payer.** A big blind ante of `A` and a per-seat ante of `A / n` build the same tree, pots and stacks. Every terminal pays a seat the same up to the constant it paid in, and regrets are differences between actions, so the two solves match step for step to float noise (`same_game_as_each_seat_paying_a_share`); each seat's EV differs by that constant (the big blind's is lower by what it paid for the table). One exception: with ICM payouts who holds the chips matters. (Up to 1.6.1 learned flop values with blockers were a second one, because the leaf net's input carried a term in what the seat had put in; see "Blockers" above.)
 - **Saves.** Games with a big blind ante save as `GTOPREFLOP8`, so older binaries refuse them rather than drop the ante. Without one, the config and the save are unchanged.
+
+## Preflop rake
+
+`rake_pct`/`rake_cap` apply once to every pot that reaches the flop. `no_flop_no_drop` (default true) exempts a preflop fold-out from rake; `false` (the Lab's "Full") rakes every pot. `PreflopConfig.rake_threebet` (default false, the Lab's "GG Network") rakes a preflop fold-out once the line had a 3-bet or more: `PNode.raises >= 2`, with the open as raise 1, and the rake on the matched pot only. Any raise counts, including an all-in too small to reopen the betting — the same raise depth is what labels a pot a 3-bet elsewhere in the app. A game with `rake_threebet` saves as `GTOPREFLOPB` (preflop v11, a superset of the splash v10), which older binaries refuse; with no rake, or under ICM's forced zero rake, the type has no effect and the game saves as the plain no-rake one.
 
 ## Splash pots
 

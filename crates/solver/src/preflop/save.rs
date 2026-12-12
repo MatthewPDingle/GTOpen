@@ -50,6 +50,12 @@ pub(super) const MAGIC_STRADDLE_SETUP: &[u8] = b"GTOPREFLOP9\n";
 // continue them as a game without it, so it must refuse. Version 10: the
 // magic stays twelve bytes, so the number is written "A". A superset of v9.
 pub(super) const MAGIC_SPLASH: &[u8] = b"GTOPREFLOPA\n";
+// The 3-bet rake rule changes preflop fold-win payoffs but not the tree's
+// shape, so the arenas would fit an older binary's rebuilt tree: it would
+// drop `rake_threebet` and continue them as a no-flop-no-drop game, so it
+// must refuse. Version 11: the magic stays twelve bytes, so the number is
+// written "B". A superset of v10 (each earlier feature may be present or not).
+pub(super) const MAGIC_RAKE3BET: &[u8] = b"GTOPREFLOPB\n";
 
 fn legacy_multiway_equity_model() -> String {
     "legacy_product".into()
@@ -184,7 +190,9 @@ impl PreflopSolver {
     fn write_game(&self, path: &str) -> Result<(), String> {
         let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
         let mut w = BufWriter::new(file);
-        let magic = if self.cfg.splash != 0.0 {
+        let magic = if self.cfg.rake_threebet {
+            MAGIC_RAKE3BET
+        } else if self.cfg.splash != 0.0 {
             MAGIC_SPLASH
         } else if self.cfg.straddle.is_some() {
             MAGIC_STRADDLE_SETUP
@@ -257,10 +265,12 @@ impl PreflopSolver {
             && magic != MAGIC_BB_ANTE
             && magic != MAGIC_STRADDLE_SETUP
             && magic != MAGIC_SPLASH
+            && magic != MAGIC_RAKE3BET
         {
             return Err("not a preflop game save".to_string());
         }
-        let splash = magic == MAGIC_SPLASH;
+        let rake_threebet = magic == MAGIC_RAKE3BET;
+        let splash = magic == MAGIC_SPLASH || rake_threebet;
         // from v10 on a straddle set-up is present or not, like the rest
         let setup = magic == MAGIC_STRADDLE_SETUP;
         // from v9 on a big blind ante is present or not, like the rest
@@ -299,13 +309,18 @@ impl PreflopSolver {
             return Err("preflop v4 save is missing its heads-up realization model".into());
         }
         let header: Header = serde_json::from_value(raw_header).map_err(|e| e.to_string())?;
-        if splash != (header.config.splash != 0.0) {
+        if rake_threebet != header.config.rake_threebet {
+            return Err(
+                "3-bet rake saves require preflop v11 format and their rake setting".into(),
+            );
+        }
+        if !rake_threebet && splash != (header.config.splash != 0.0) {
             return Err("splash pot saves require preflop v10 format and their splash".into());
         }
-        if !splash && setup != header.config.straddle.is_some() {
+        if !rake_threebet && !splash && setup != header.config.straddle.is_some() {
             return Err("straddle set-ups require preflop v9 format and their settings".into());
         }
-        if !setup && !splash && bb_ante != (header.config.bb_ante != 0.0) {
+        if !rake_threebet && !setup && !splash && bb_ante != (header.config.bb_ante != 0.0) {
             return Err("big blind ante saves require preflop v8 format and their ante".into());
         }
         if !bb_ante && sizing != header.config.situational_sizing() {
@@ -408,6 +423,7 @@ mod tests {
             rake_pct: 0.0,
             rake_cap: 0.0,
             no_flop_no_drop: true,
+            rake_threebet: false,
             realization: "raw".into(),
             call_only_seats: vec![],
             open_raises_by_seat: None,

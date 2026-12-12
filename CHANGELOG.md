@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.41.0 - 2026-12-12
+
+- Preflop Lab: a new "Rake type" choice decides which pots the rake is charged on. "No Flop, No Drop" (the default) only rakes pots that reach the flop; "Full" rakes every pot, including one that ends before the flop; "GG Network" rakes a preflop pot once there has been a 3-bet.
+- The choice belongs to the game you build, so saved scenarios and saved games keep theirs. Older scenarios and saves stay No Flop, No Drop.
+- Update and refresh the page. GG Network needs the program rebuilt and restarted (close and reopen GTOpen); the header says when a restart is waiting.
+
 ## 1.40.2 - 2026-12-11
 
 - Bold zeros are easier to read. In small bold numbers (the WHY tables in Browse and every other bold number in the app) the zero no longer has a dot in the middle, so it cannot be mistaken for an 8 or a 9. Numbers that are not bold look as before, and nothing moved or changed size. A refresh of the page is enough.
