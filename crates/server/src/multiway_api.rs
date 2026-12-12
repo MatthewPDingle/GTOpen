@@ -229,12 +229,14 @@ fn spot_config(req: &MwSpotRequest) -> Result<MwSpotConfig, String> {
     if let Some(m) = req.max_raises {
         t.max_raises = m;
     }
-    if let Some(a) = req.allin_threshold {
-        if !(a > 0.0 && a <= 100.0) {
-            return Err("all-in threshold must be in (0, 100]".into());
-        }
-        t.allin_threshold = a / 100.0;
+    // left out: the same default as a two-player spot
+    let a = req
+        .allin_threshold
+        .unwrap_or(crate::DEFAULT_ALLIN_THRESHOLD_PCT);
+    if !(a > 0.0 && a <= 100.0) {
+        return Err("all-in threshold must be in (0, 100]".into());
     }
+    t.allin_threshold = a / 100.0;
     t.add_allin = req.add_allin;
     t.icm = req.icm.clone();
     let seats = req
@@ -413,6 +415,11 @@ fn default_target() -> f64 {
 }
 fn default_check() -> u32 {
     10
+}
+
+/// True while a three-player solve runs.
+pub(crate) fn running() -> bool {
+    lock_unpoisoned(&MW.status).state == "running"
 }
 
 async fn solve(Json(req): Json<SolveRequest>) -> Result<Json<serde_json::Value>, ApiError> {

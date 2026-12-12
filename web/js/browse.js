@@ -4,7 +4,15 @@
 import { cellInfo, cellCombos, comboIndex, cardToString, cardFromString,
          rank, suit, RANKS, SUIT_GLYPH, SUITS } from './cards.js';
 import { api, toast } from './api.js';
+import { cleanPositions, positionLabel, samePositions } from './positions.js';
+import { placeGridTip } from './tip_place.js';
+import { paintGridText, remeasureGridText, textOn, BLACK } from './cell_text.js';
+import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, GAIN_NOTES,
+         GROUPS, storyGroup, kindKey, readWhy, cellStory, handTypeRows, rangeStory, popRows,
+         popFoot, verbsOf, netOf, comboStories, comboKinds, subsetWords, rareLines, sideNote, howRarely,
+         partLabel, betType, typeLabel, sortOfGroups, rangeBet, rangeBetText, MIXES } from './why.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
+import { rangeStats, compareRows } from './range_compare.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
 
@@ -125,6 +133,7 @@ export class Browser {
     this.lineHistory = null; // cached node history for the whole line (ribbon source)
     this.preflop = null;   // {oop, ip, potBb, effStackBb, segments} from preflop study setup, else null
     this.seats = null;     // seat names of a three-player spot, in the order they act
+    this.positions = null; // [first, last] position names of a two-player spot, else null
     this.view = null;
     this._refreshGen = 0;  // serializes overlapping /api/node refreshes (stale-response guard)
     this.lockHistory = null; // server's lock undo/redo stacks (labels), see setLockHistory
@@ -136,6 +145,10 @@ export class Browser {
       const saved = localStorage.getItem('gtopen.freezeLine');
       if (saved != null) this.freezeLine = saved === '1';
     } catch { /* storage off */ }
+    // The lock box is folded away under its heading until it is opened; the
+    // choice is remembered across reloads.
+    this.lockOpen = false;
+    try { this.lockOpen = localStorage.getItem('gtopen.lockOpen') === '1'; } catch { /* storage off */ }
     // Hands picked in the grid for the lock box (cells "i,j" at the viewed
     // node), the numbers typed there, and the list of every lock.
     this.lockSel = new Set();
@@ -166,6 +179,8 @@ export class Browser {
     this._exploitHands = null;    // view-shaped cache of exploit.hands
     this._exploitLoading = false;
     this._exploitGen = 0;         // bumped whenever a cached BR becomes stale (see loadExploit)
+    this.why = null;              // the finished /api/why answer for the decision shown (WHY view)
+    this._whyAsk = null;          // the WHY request in flight, or the one that failed
     this.comboRows = false; // orientation: false = Horizontal (combined bar), true = Vertical (per-combo columns)
     this.fillMode = 'normalized'; // 'normalized' | 'range' | 'full'
     this.selectedCell = null; // pinned by click
@@ -276,16 +291,14 @@ export class Browser {
           this.drawEquityChart();
           this.showHandPop(i, j, cell);
         });
-        // keyboard: focus shows the same hand the pointer would, and a visible
-        // ring replaces the transparent outline the grid uses for the mouse
+        // keyboard: focus shows the same hand the pointer would (the ring
+        // round it is the grid's `keys` class, set below)
         cell.addEventListener('focus', () => {
-          cell.style.outline = '2px solid var(--accent)';
           this.hoverCell = [i, j];
           this.renderHandsPanel();
           this.drawEquityChart();
         });
         cell.addEventListener('blur', () => {
-          cell.style.outline = '';
           if (document.activeElement?.closest?.('.matrix')) return;
           this.hoverCell = null;
           this.renderHandsPanel();
@@ -302,6 +315,7 @@ export class Browser {
       if (!cell || cell.parentElement !== m) return;
       const i = +cell.dataset.i, j = +cell.dataset.j;
       const delta = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+      if (delta || e.key === 'Enter' || e.key === ' ') m.classList.add('keys');
       if (delta) {
         e.preventDefault();
         this.focusCell(Math.max(0, Math.min(12, i + delta[0])), Math.max(0, Math.min(12, j + delta[1])));
@@ -311,6 +325,14 @@ export class Browser {
         this.focusCell(i, j);
       }
     });
+    // The ring round the focused hand is for the keyboard only (class `keys`
+    // on the grid: Tab, the arrows, Enter or Space turn it on, a mouse press
+    // turns it off). A mouse press focuses the hand too, and a ring there hid
+    // the lock colour of the hand just picked and stayed on after the hand was
+    // let go. `:focus-visible` will not do: after a click any key, Esc or
+    // Shift, makes it match the clicked hand.
+    document.addEventListener('keydown', e => { if (e.key === 'Tab') m.classList.add('keys'); }, true);
+    document.addEventListener('mousedown', () => m.classList.remove('keys'), true);
     m.style.userSelect = 'none'; // dragging over hands picks them, not their text
     window.addEventListener('mouseup', () => { this.dragPick = null; });
     m.addEventListener('mouseleave', () => {
@@ -365,11 +387,14 @@ export class Browser {
     const host = document.getElementById('view-browse');
     const top = host?.querySelector('.browse-top');
     if (host && top) {
-      // the list of locks: who, where, what — and what to do next
+      // the list of locks: who, where, what — and what to do next. It sits on
+      // the HANDS OF line, after the view switches, so it costs no row of its own
       this.locksBar = document.createElement('div');
       this.locksBar.className = 'locks-bar';
       this.locksBar.style.display = 'none';
-      host.insertBefore(this.locksBar, top);
+      this.browseTop = top;
+      const modes = top.querySelector('.browse-modes');
+      if (modes) modes.after(this.locksBar); else top.prepend(this.locksBar);
     }
     // A filter/blocker edit must survive the pointer passing over the grid:
     // keep the hover-flip off while the panel holds the pointer or the keyboard.
@@ -383,6 +408,28 @@ export class Browser {
       };
       content.addEventListener('pointerenter', enter);
       content.addEventListener('pointerleave', leave);
+      // Hover preview: while the pointer is on a filter row, a suit button or
+      // a WHY row the grid shows that group's combos only. Listened for here,
+      // on the panel itself: a click rebuilds the rows under the pointer, and
+      // a row that is replaced never gets its mouseleave.
+      content.addEventListener('mouseover', e => {
+        const row = e.target.closest?.('.filter-row, .why-row[data-key], .cmp-row[data-key]');
+        const btn = row ? null : e.target.closest?.('.suit-btn');
+        this.setFilterPreview(row ? { type: 'cat', key: row.dataset.key }
+          : btn ? { type: 'suit', key: btn.dataset.suit } : null);
+      });
+      content.addEventListener('mouseleave', () => this.setFilterPreview(null));
+      // A WHY row is a filter too: a click keeps its kind of hand on, as a
+      // click on a FILTERS row does. On the panel, because a repaint of the
+      // WHY tab that changes nothing leaves its rows as they are.
+      content.addEventListener('click', e => {
+        const row = e.target.closest?.('.why-row[data-key], .cmp-row[data-key]');
+        if (!row) return;
+        const k = row.dataset.key;
+        if (this.filterCats.has(k)) this.filterCats.delete(k);
+        else this.filterCats.add(k);
+        this.applyFilters();
+      });
       content.addEventListener('focusin', enter);
       // defer: during focusout the browser has not moved focus to the next
       // control yet, and rebuilding the panel here would drop it
@@ -481,10 +528,12 @@ export class Browser {
     } catch (e) { this.fail(e); }
   }
 
-  /** The list of locks above the grid: one chip per locked decision (who,
-   *  where, what), click to go there, x to remove. After a lock change it
-   *  also says the solve is older than the locks and offers to solve again
-   *  (the instant answer is the EXPLOIT view, which has its own button). */
+  /** The list of locks on the HANDS OF line: one chip per locked decision
+   *  (who, where, what), click to go there, x to remove. A player model that
+   *  is on comes first, as one chip for all its decisions; trust the read
+   *  hangs off that chip (trust.js). After a lock change the list also says
+   *  the solve is older than the locks and offers to solve again (the instant
+   *  answer is the EXPLOIT view, which has its own button). */
   renderLocksBar() {
     this.renderStaleNote();
     const bar = this.locksBar;
@@ -495,17 +544,37 @@ export class Browser {
     const count = lv ? lv.locks.length + (profile[0] ? 1 : 0) + (profile[1] ? 1 : 0) : labels.length;
     const pending = this.pendingLockEdits > 0;
     const solve = this.solveInfo?.() || { label: 'RE-SOLVE', drift: false, running: false };
-    if (!this.view || (!count && !pending)) {
+    const shown = !!this.view && (count > 0 || pending);
+    // the line stays in view while the page scrolls, as long as it carries locks
+    this.browseTop?.classList.toggle('has-locks', shown);
+    // a model that is on is the chip here, not a second button beside it
+    const modelChip = shown && lv && this.villainLocked !== null && profile[this.villainLocked] &&
+      this.preflop?.villains?.[this.villainLocked === 0 ? 'oop' : 'ip'] ? this.villainLocked : null;
+    if (modelChip !== this._modelChipFor) {
+      this._modelChipFor = modelChip;
+      this.renderVillainLocks();
+    }
+    if (!shown) {
       bar.style.display = 'none';
       bar.innerHTML = '';
       this._locksBarKey = null;
       return;
     }
+    const dial = modelChip !== null ? this.modelDial?.() || null : null;
     // repaint only on a real change: this runs on every status poll, and a
     // rebuilt bar would drop the tooltip or the focus the user has on it
     const key = JSON.stringify([lv, lv ? null : labels, pending, solve, this.path, this.player,
-      this.villainLocked, [...this.lockCells].map(([at, cells]) => [at, cells.size])]);
-    if (key === this._locksBarKey) return;
+      this.villainLocked, dial?.label, [...this.lockCells].map(([at, cells]) => [at, cells.size])]);
+    // open or closed is set on the chip as it stands: a chip rebuilt under
+    // the pointer would leave its tooltip behind
+    const syncModelChip = () => {
+      const main = bar.querySelector('.lb-chip.model .lb-go');
+      if (!main || !dial) return;
+      main.setAttribute('aria-expanded', dial.open ? 'true' : 'false');
+      if (dial.open) delete main.dataset.tip; // the open box says it all, and the tip would cover it
+      else main.dataset.tip = main._tip;
+    };
+    if (key === this._locksBarKey) { syncModelChip(); return; }
     this._locksBarKey = key;
     bar.style.display = 'flex';
     bar.innerHTML = '';
@@ -515,12 +584,13 @@ export class Browser {
     bar.appendChild(head);
 
     const here = JSON.stringify(this.path);
-    const chip = (text, tip, { current = false, go = null, remove = null, removeTip = '' } = {}) => {
+    const chip = (text, tip, { current = false, go = null, remove = null, removeTip = '', model = false } = {}) => {
       const c = document.createElement('span');
-      c.className = 'lb-chip' + (current ? ' current' : '');
+      c.className = 'lb-chip' + (current ? ' current' : '') + (model ? ' model' : '');
       const main = document.createElement(go ? 'button' : 'span');
       main.className = 'lb-go';
       if (go) { main.type = 'button'; main.addEventListener('click', go); }
+      main._tip = tip;
       main.textContent = text;
       main.dataset.tip = tip;
       c.appendChild(main);
@@ -537,6 +607,24 @@ export class Browser {
       bar.appendChild(c);
     };
     if (lv) {
+      profile.forEach((n, p) => {
+        if (!n) return;
+        const who = this.posLabel(p);
+        const v = this.preflop?.villains?.[p === 0 ? 'oop' : 'ip'];
+        const remove = () => (v && this.villainLocked === p ? this.toggleVillainLock(p, v) : this.clearProfileLocks());
+        const removeTip = `Remove the player model from ${who}. Your own locks stay.`;
+        if (modelChip === p) {
+          // the model this page turned on: its chip also opens trust the read
+          chip(`\u{1F512} ${who} = ${v.name}${dial ? ` \u00b7 ${dial.label} \u25be` : ''}`,
+            `Every ${who} decision after the flop is locked to ${v.name}: ${n} decisions, at the model's bet, fold and raise rates.` +
+            (dial ? ' Click for trust the read and SWEEP.' : ''), {
+              model: true, go: dial ? () => this.onModelChip?.() : null, remove, removeTip,
+            });
+          return;
+        }
+        chip(`${who} · every decision · plays like a player model`,
+          `${n} of ${who}'s decisions are locked to the model's bet, fold and raise rates.`, { remove, removeTip });
+      });
       for (const l of lv.locks) {
         const who = this.posLabel(l.player);
         const what = l.kind === 'kept' ? 'kept as solved' : lockMix(l.actions, l.freqs);
@@ -556,17 +644,6 @@ export class Browser {
           removeTip: 'Remove this lock. The other locks stay.',
         });
       }
-      profile.forEach((n, p) => {
-        if (!n) return;
-        const who = this.posLabel(p);
-        const v = this.preflop?.villains?.[p === 0 ? 'oop' : 'ip'];
-        const name = this.villainLocked === p && v?.name ? v.name : 'a player model';
-        chip(`${who} · every decision · plays like ${name}`,
-          `${n} of ${who}'s decisions are locked to the model's bet, fold and raise rates.`, {
-            remove: () => (v && this.villainLocked === p ? this.toggleVillainLock(p, v) : this.clearProfileLocks()),
-            removeTip: `Remove the player model from ${who}. Your own locks stay.`,
-          });
-      });
     } else {
       // an older server only names the locks: restart GTOpen for the full list
       for (const l of labels) chip(l, 'Restart GTOpen to jump to a lock or remove it from here.');
@@ -585,7 +662,8 @@ export class Browser {
       all.addEventListener('click', () => this.clearAllLocks());
       bar.appendChild(all);
     }
-    if (!pending || solve.running) return;
+    syncModelChip();
+    if (!pending || solve.running) { this.onLocksBar?.(); return; }
     // the next step after a lock change sits with the locks; the grid itself
     // says that it is out of date (renderStaleNote)
     const next = document.createElement('span');
@@ -602,6 +680,7 @@ export class Browser {
       next.appendChild(again);
     }
     bar.appendChild(next);
+    this.onLocksBar?.();
   }
 
   /** Is the solve on screen older than the locks? True from a lock change
@@ -814,7 +893,7 @@ export class Browser {
     if (this.els.matrix) this.els.matrix.style.opacity = '.55';
     // Serialize overlapping navigations: the ribbon stays clickable during the
     // multi-second fetch, so only the LATEST refresh may apply its response
-    // (same staleness idea as loadRunouts/loadExploit, generation-counted).
+    // (same staleness idea as loadExploit, generation-counted).
     const gen = ++this._refreshGen;
     this.loadingNode = true;
     this.renderEmptyState();
@@ -843,10 +922,19 @@ export class Browser {
     this.pruneLockCells();
     if (gen !== this._refreshGen) return;
     // lock undo/redo labels: cheap, and kept off the critical path
-    api.lockHistory().then(h => { if (gen === this._refreshGen) this.setLockHistory(h); }).catch(() => {});
+    api.lockHistory().then(h => {
+      if (gen !== this._refreshGen) return;
+      this.setLockHistory(h);
+      // a model that was on before a page refresh is still on: the server
+      // says whose, so its chip and trust the read come back
+      const was = this.villainLocked;
+      if (!this.villainLockTask && Array.isArray(h?.profile_players)) this.syncVillainLocked(h);
+      if (was !== this.villainLocked) { this.renderLocksBar(); this.renderVillainLocks(); }
+    }).catch(() => {});
     this.exploit = null;        // stale for the new node/strategy state
     this._exploitGen++;         // ...and so is any BR request still in flight
     this._exploitHands = null;
+    this.dropWhy();
     // Maintain the full line: viewing a node ON the line keeps the line intact;
     // a path that isn't a prefix of the line (a new/diverging action) replaces it.
     if (!this.lineHistory || !isPrefix(this.path, this.line)) {
@@ -873,6 +961,11 @@ export class Browser {
       })));
     // auto-follow actor: matrix shows the player to act when at action node
     if (this.view.node_type === 'action') this.player = this.view.player;
+    // WHY is for two players
+    if (this.threeWay) {
+      if (this.mode === 'why') this.mode = 'strategy';
+      if (this.handsTab === 'why') this.handsTab = 'hands';
+    }
     this.blockerSort = null; // action list may differ per node
     this.filterPreview = null;
     this.actionFilter = null; // action set differs per node
@@ -899,7 +992,6 @@ export class Browser {
     this.buildEqCurves();
     this.renderEqStats();
     this.drawEquityChart();
-    this.applyFilterPreview(); // clears any stale preview dim
     this.syncSegs();
     // matrix opacity is owned by renderMatrix(): it clears the loading dim on a
     // normal paint and keeps the .45 dim while EXPLOIT data for this node loads
@@ -941,6 +1033,7 @@ export class Browser {
     this.exploit = null;
     this._exploitHands = null;
     this._exploitGen++;
+    this.dropWhy();
     this.preflop = null; // build handler re-sets this after reset when applicable
     this.villainLocked = null; // player index whose postflop profile is locked in
     this.villainLockEvidence = null;
@@ -956,18 +1049,26 @@ export class Browser {
     this.renderLocksBar();
   }
 
-  /** Position label for player p: BB/BTN/… from the preflop study setup, else
-   *  the generic OOP/IP. Used everywhere the two players are named. */
+  /** Position label for player p: BB/BTN/… when the spot knows its positions
+   *  (from the Preflop Lab or typed in SETUP), else the generic OOP/IP. Used
+   *  everywhere the two players are named. */
   posLabel(p) {
     if (this.np === 3) return this.seats?.[p] || `P${p + 1}`;
-    if (this.preflop) return p === 0 ? this.preflop.oop : this.preflop.ip;
-    return p === 0 ? 'OOP' : 'IP';
+    return positionLabel(this.positions, p);
+  }
+
+  /** Take the two-player spot's position names; true when they changed. */
+  setPositions(names) {
+    const next = cleanPositions(names);
+    if (samePositions(next, this.positions)) return false;
+    this.positions = next;
+    return true;
   }
 
   /** How many players the spot being browsed has (2 until a node is read). */
   get np() { return this.view?.players?.length || (this.seats ? 3 : 2); }
   everyPlayer() { return Array.from({ length: this.np }, (_, p) => p); }
-  /** A three-player spot: node locking, find best size and runouts are for
+  /** A three-player spot: node locking, find best size and street reports are for
    *  two players only for now. */
   get threeWay() { return this.np === 3; }
   /** False for a player who has folded on the way to this node. */
@@ -1159,8 +1260,6 @@ export class Browser {
     const picker = this.els.cardPicker;
     el.innerHTML = '';
     picker.classList.add('hidden');
-    this.els.runouts && (this.els.runouts.innerHTML = '');
-    this.runoutRep = null; // drop any prior runouts report when the node changes
     // BROWSE is reachable before any solve (and after a failed root fetch)
     if (!this.view) { this.els.actionsTitle.textContent = ''; return; }
     if (this.mode === 'exploit') this.renderExploitBanner(el);
@@ -1193,7 +1292,10 @@ export class Browser {
       this.view.actions.forEach((a, k) => {
         const freq = totalReach > 0 ? freqs[k] / totalReach : 0;
         const ev = evs[k].d > 1e-9 ? evs[k].n / evs[k].d : null;
-        const sel = this.actionFilter === k;
+        // in WHY the marked tile is the bet being explained
+        const whyOn = this.mode === 'why' && !this.whyBlock();
+        const sel = whyOn ? k === this.whyTarget() : this.actionFilter === k;
+        const explains = a.kind === 'bet' || a.kind === 'raise';
         // a toggle button: the badge + aria-pressed say the grid is filtered
         const tile = document.createElement('button');
         tile.type = 'button';
@@ -1202,7 +1304,9 @@ export class Browser {
         tile.style.background = colors[k];
         tile.style.font = 'inherit';
         tile.style.textAlign = 'left';
-        tile.dataset.tip = `${a.label}: average EV ${ev != null ? fmt(ev) : '—'}. Click to show only the hands that take it. The arrow goes to what happens after it.`;
+        tile.dataset.tip = `${a.label}: average EV ${ev != null ? fmt(ev) : '—'}. ` +
+          (whyOn ? (explains ? 'Click to have WHY explain this one. ' : '')
+            : 'Click to show only the hands that take it. ') + 'The arrow goes to what happens after it.';
         tile.innerHTML = `
           <div class="at-label">${a.label}</div>
           <div class="at-foot">
@@ -1211,12 +1315,14 @@ export class Browser {
           </div>` +
           (sel ? `<span class="at-badge" aria-hidden="true" style="position:absolute;top:4px;right:27px;` +
             `font:9px/1 var(--font-disp);letter-spacing:.08em;background:#fff;color:#111;` +
-            `border-radius:2px;padding:2px 4px">filter</span>` : '');
+            `border-radius:2px;padding:2px 4px">${whyOn ? 'why' : 'filter'}</span>` : '');
         tile.addEventListener('click', () => {
+          if (whyOn && !explains) return; // WHY explains bets and raises
           this.actionFilter = this.actionFilter === k ? null : k;
           this.renderActions();
           this.renderMatrix();
           this.renderLegend();
+          if (this.handsTab === 'why') this.renderHandsPanel();
         });
         // the tile filters; this arrow follows the action, like its name in the line above
         const go = document.createElement('span');
@@ -1276,18 +1382,20 @@ export class Browser {
           picker.appendChild(b);
         }
       }
-      // runouts report
-      const btn = document.createElement('button');
-      btn.className = 'btn';
-      btn.style.marginTop = '12px';
-      btn.textContent = 'RUNOUTS REPORT';
-      btn.dataset.tip = 'Strategy and equity for every possible next card.';
-      btn.addEventListener('click', () => this.loadRunouts(btn));
+      // the turn or river report: this decision on every card, in REPORTS
+      const street = this.view.street === 1 ? 'turn' : 'river';
+      const rep = document.createElement('button');
+      rep.className = 'btn primary';
+      rep.style.marginTop = '12px';
+      rep.textContent = `${street.toUpperCase()} REPORT`;
+      rep.dataset.tip = `Opens POSTFLOP REPORTS with a report of every ${street} card: which hands bet which cards and with what size, hand grids per kind of card, who keeps barreling, and why. Read from this solve in a few seconds.`;
+      const path = this.path.slice();
+      rep.addEventListener('click', () => this.onStreetReport?.(path));
       if (this.threeWay) {
-        btn.disabled = true;
-        btn.dataset.tip = 'The runouts report is for two players only for now.';
+        rep.disabled = true;
+        rep.dataset.tip = `The ${street} report is for two players only for now.`;
       }
-      el.appendChild(btn);
+      el.appendChild(rep);
     } else {
       this.els.actionsTitle.textContent = 'Terminal';
       const banner = document.createElement('div');
@@ -1397,14 +1505,28 @@ export class Browser {
     const cur = target ? mixOf(target.combos.map(c => c.hi)) : whole;
 
     const wrap = document.createElement('div');
-    wrap.className = 'lock-panel';
+    // folded: only the heading shows. It still says what is locked here and,
+    // with hands picked in the grid, that they wait in the box.
+    const nPicked = target?.kind === 'picked' ? this.lockSel.size : 0;
+    const pickedText = nPicked === 1 && target.names.length === 1 ? `${target.names[0]} picked`
+      : `${nPicked} hand${nPicked === 1 ? '' : 's'} picked`;
+    wrap.className = 'lock-panel' + (this.lockOpen ? '' : ' collapsed');
     wrap.innerHTML = `
-      <div class="lock-head">NODE LOCKING <button type="button" class="info-dot" aria-label="How node locking works" data-tip="A lock fixes how ${who} plays at this decision until you remove it. Then EXPLOIT shows the other player's best reply at once, and RE-SOLVE lets both players adjust. On a turn or river, a lock also covers the runouts that differ only by suit.">?</button>${summary ? ` <span class="lock-badge" data-lock-summary data-tip="What is locked at this decision now.">${summary}</span>` : ''}${this.view.fit ? ' <span class="lock-badge">FITTING</span>' : ''}<span class="lock-history"></span>${locked ? '<button type="button" class="btn ghost xs lock-unlock" data-tip="Remove the lock at this decision. Locks elsewhere stay.">unlock this decision</button>' : ''}</div>
+      <div class="lock-head"><button type="button" class="lock-toggle" aria-expanded="${this.lockOpen}" data-tip="Show or hide the lock box."><span class="lock-caret" aria-hidden="true">▸</span>NODE LOCKING</button> <button type="button" class="info-dot" aria-label="How node locking works" data-tip="A lock fixes how ${who} plays at this decision until you remove it. Then EXPLOIT shows the other player's best reply at once, and RE-SOLVE lets both players adjust. On a turn or river, a lock also covers the runouts that differ only by suit.">?</button>${summary ? ` <span class="lock-badge" data-lock-summary data-tip="What is locked at this decision now.">${summary}</span>` : ''}${this.view.fit ? ' <span class="lock-badge">FITTING</span>' : ''}${nPicked ? ` <span class="lock-badge lock-picked" data-tip="Picked in the grid for the lock box. Click to open it.">${pickedText}</span>` : ''}<span class="lock-history"></span>${locked ? '<button type="button" class="btn ghost xs lock-unlock" data-tip="Remove the lock at this decision. Locks elsewhere stay.">unlock this decision</button>' : ''}</div>
       <div class="lk-for"></div>
       <div class="lock-body"></div>`;
     const body = wrap.querySelector('.lock-body');
     const forEl = wrap.querySelector('.lk-for');
     this.paintLockHistory(wrap.querySelector('.lock-history'));
+    // the heading opens and closes the box; its own buttons keep their job
+    const toggle = wrap.querySelector('.lock-toggle');
+    wrap.querySelector('.lock-head').addEventListener('click', e => {
+      if (e.target.closest('button') && !e.target.closest('.lock-toggle')) return;
+      this.lockOpen = !this.lockOpen;
+      try { localStorage.setItem('gtopen.lockOpen', this.lockOpen ? '1' : '0'); } catch { /* storage off */ }
+      wrap.classList.toggle('collapsed', !this.lockOpen);
+      toggle.setAttribute('aria-expanded', String(this.lockOpen));
+    });
     wrap.querySelector('.lock-unlock')?.addEventListener('click', async () => {
       try {
         const out = await api.unlock(this.path);
@@ -1794,185 +1916,6 @@ export class Browser {
     foot.appendChild(freeze);
   }
 
-  async loadRunouts(btn) {
-    btn.disabled = true; btn.textContent = 'computing…';
-    const forPath = JSON.stringify(this.path); // guard against navigating away mid-compute
-    let rep;
-    try { rep = await api.runouts(this.path); }
-    catch (e) { this.fail(e); btn.disabled = false; btn.textContent = 'RUNOUTS REPORT'; return; }
-    btn.disabled = false; btn.textContent = 'RUNOUTS REPORT';
-    if (JSON.stringify(this.path) !== forPath) return; // stale: user moved on
-    this.runoutRep = rep;
-    this.runoutSort = { col: 'card', dir: -1 }; // default: high card -> low
-    this.renderRunouts();
-  }
-
-  renderRunouts() {
-    const rep = this.runoutRep;
-    const el = this.els.runouts;
-    if (!el) return;
-    // keep keyboard focus on the sort column across the rebuild
-    const focusSort = document.activeElement?.classList?.contains('ro-sort')
-      ? document.activeElement.dataset.sort : null;
-    el.innerHTML = '';
-    if (!rep) return;
-    if (!this.runoutMetric) this.runoutMetric = 'eq';
-    if (!this.runoutTex) this.runoutTex = 'all';
-    const colors = computeActionColors(rep.actions, this.view ? this.view.pot : 0);
-    // aggression = combined bet/raise frequency; the natural "strategy" sort key
-    const aggrIdx = rep.actions
-      .map((a, k) => (a.kind === 'bet' || a.kind === 'raise') ? k : -1).filter(k => k >= 0);
-    const stratVal = row => {
-      if (!row.freqs || !row.freqs.length) return null;          // all-in runout, no action
-      if (aggrIdx.length) return aggrIdx.reduce((s, k) => s + (row.freqs[k] || 0), 0);
-      return 1 - (row.freqs[0] || 0);                            // fallback: non-first action share
-    };
-    const metric = this.runoutMetric;
-    const eqr = (row, p) =>
-      row.ev && row.ev[p] != null && row.eq[p] != null && row.eq[p] > 0.02 && rep.pot > 0
-        ? row.ev[p] / (rep.pot * row.eq[p]) : null;
-    const mval = (row, p) =>
-      metric === 'eq' ? (row.eq[p] != null ? row.eq[p] : null) :
-      metric === 'ev' ? (row.ev && row.ev[p] != null ? row.ev[p] : null) :
-      eqr(row, p);
-    const mfmt = v =>
-      v == null ? '—' :
-      metric === 'eq' ? (v * 100).toFixed(1) :
-      metric === 'ev' ? fmt(v) : v.toFixed(2);
-
-    // card textures vs the current board
-    const board = (this.view && this.view.board) || [];
-    const bRanks = board.map(c => RANKS.indexOf(c[0]));
-    const bSuits = board.map(c => c[1]);
-    const bMax = Math.max(...bRanks);
-    const texOf = card => {
-      const r = RANKS.indexOf(card[0]);
-      const flushy = bSuits.filter(x => x === card[1]).length >= 2;
-      const paired = bRanks.includes(r);
-      const over = r > bMax;
-      const straighty = bRanks.filter(x => x !== r && Math.abs(x - r) <= 3).length >= 2;
-      return { all: true, flushy, paired, over, straighty,
-        brick: !flushy && !paired && !over && !straighty };
-    };
-    const TEX = [
-      ['all', 'ALL', ''],
-      ['flushy', 'FLUSH', 'Cards bringing a third (or fourth) card of a suit.'],
-      ['paired', 'PAIRS', ''],
-      ['straighty', 'STRAIGHTY', 'Cards within 3 ranks of two or more board cards.'],
-      ['over', 'OVER', 'Overcards to the board.'],
-      ['brick', 'BRICK', 'None of the above.'],
-    ];
-
-    const valOf = (row, col) =>
-      col === 'card' ? RANKS.indexOf(row.card[0]) * 4 + SUITS.indexOf(row.card[1]) :
-      col === 'strat' ? stratVal(row) :
-      col === 'oop' ? mval(row, 0) : mval(row, 1);
-
-    const { col: sortCol, dir: sortDir } = this.runoutSort;
-    const rows = rep.rows.filter(r => texOf(r.card)[this.runoutTex]).sort((a, b) => {
-      const av = valOf(a, sortCol), bv = valOf(b, sortCol);
-      if (av == null && bv == null) return 0;
-      if (av == null) return 1;                                  // nulls always last
-      if (bv == null) return -1;
-      return sortDir === -1 ? bv - av : av - bv;
-    });
-
-    // metric + texture controls
-    const bar = document.createElement('div');
-    bar.className = 'ro-controls';
-    const MET = [
-      ['eq', 'EQ', ''],
-      ['ev', 'EV', 'Average EV on each runout (pot-share: EV OOP + EV IP = pot).'],
-      ['eqr', 'EQR', 'Equity realization = EV / (pot \u00d7 equity). 1.00 = exactly your equity share; above 1 over-realizes, below under-realizes.'],
-    ];
-    bar.innerHTML =
-      `<div class="seg">${MET.map(([k, l, t]) =>
-        `<button data-m="${k}" class="${k === metric ? 'active' : ''}" data-tip="${t}">${l}</button>`).join('')}</div>` +
-      `<div class="seg">${TEX.map(([k, l, t]) =>
-        `<button data-t="${k}" class="${k === this.runoutTex ? 'active' : ''}" data-tip="${t}">${l}</button>`).join('')}</div>`;
-    el.appendChild(bar);
-    bar.querySelectorAll('button[data-m]').forEach(b =>
-      b.addEventListener('click', () => { this.runoutMetric = b.dataset.m; this.renderRunouts(); }));
-    bar.querySelectorAll('button[data-t]').forEach(b =>
-      b.addEventListener('click', () => { this.runoutTex = b.dataset.t; this.renderRunouts(); }));
-
-    const arrow = key => key === sortCol ? (sortDir === -1 ? ' ▼' : ' ▲') : '';
-    const cls = key => `ro-sort${key === sortCol ? ' sorted' : ''}`;
-    const ariaSort = key => key === sortCol ? (sortDir === -1 ? 'descending' : 'ascending') : 'none';
-    // real buttons (role=columnheader carries aria-sort); one shared hint below
-    const sortBtn = (clsName, key, label, style = '') =>
-      `<button type="button" role="columnheader" aria-sort="${ariaSort(key)}" ` +
-      `class="${clsName} ${cls(key)}" data-sort="${key}" ` +
-      `style="background:none;border:0;font:inherit;color:inherit;padding:0;text-align:inherit;cursor:pointer;${style}">` +
-      `${label}${arrow(key)}</button>`;
-    const stratLabel = rep.player != null ? this.posLabel(rep.player) + ' strategy' : 'strategy';
-    const mname = metric.toUpperCase();
-    const hint = document.createElement('div');
-    hint.className = 'dim';
-    hint.style.cssText = 'font-size:10px;margin:2px 0 5px';
-    hint.textContent = 'click a column to sort';
-    el.appendChild(hint);
-    const head = document.createElement('div');
-    head.className = 'combo-row head';
-    head.innerHTML =
-      sortBtn('cname', 'card', 'card') +
-      sortBtn('cbar', 'strat', stratLabel, 'height:auto;display:block') +
-      sortBtn('cnum', 'oop', `OOP ${mname}`, 'text-align:right') +
-      sortBtn('cnum', 'ip', `IP ${mname}`, 'text-align:right');
-    el.appendChild(head);
-
-    // aggregate over the visible (filtered) cards, equal weight per card
-    if (rows.length) {
-      const mean = xs => {
-        const v = xs.filter(x => x != null);
-        return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
-      };
-      const withAct = rows.filter(r => r.freqs && r.freqs.length);
-      const aggBar = rep.actions.map((a, k) => {
-        const f = mean(withAct.map(r => r.freqs[k] || 0)) || 0;
-        return `<div style="width:${(f * 100).toFixed(1)}%;background:${colors[k]}" data-tip="${a.label}: ${(f * 100).toFixed(1)}% averaged over ${withAct.length} cards"></div>`;
-      }).join('');
-      const agg = document.createElement('div');
-      agg.className = 'combo-row ro-agg';
-      agg.innerHTML =
-        `<span class="cname" data-tip="Equal-weight average over the ${rows.length} cards shown.">avg·${rows.length}</span>` +
-        `<span class="cbar">${aggBar}</span>` +
-        `<span class="cnum">${mfmt(mean(rows.map(r => mval(r, 0))))}</span>` +
-        `<span class="cnum">${mfmt(mean(rows.map(r => mval(r, 1))))}</span>`;
-      el.appendChild(agg);
-    }
-
-    for (const row of rows) {
-      const r = document.createElement('div');
-      r.className = 'combo-row';
-      const name = `<span class="suit-${row.card[1]}">${row.card[0]}${SUIT_GLYPH[row.card[1]]}</span>`;
-      const rbar = row.freqs.map((f, k) =>
-        `<div style="width:${(f * 100).toFixed(1)}%;background:${colors[k]}" data-tip="${rep.actions[k].label}: ${(f * 100).toFixed(1)}% of range"></div>`).join('');
-      r.innerHTML = `<span class="cname">${name}</span><span class="cbar">${rbar}</span>
-        <span class="cnum">${mfmt(mval(row, 0))}</span>
-        <span class="cnum">${mfmt(mval(row, 1))}</span>`;
-      el.appendChild(r);
-    }
-    // legend
-    const leg = document.createElement('div');
-    leg.className = 'legend';
-    rep.actions.forEach((a, k) => {
-      leg.innerHTML += `<span class="key"><i style="background:${colors[k]}"></i>${a.label}</span>`;
-    });
-    el.appendChild(leg);
-
-    head.querySelectorAll('.ro-sort').forEach(h =>
-      h.addEventListener('click', () => {
-        const col = h.dataset.sort;
-        if (this.runoutSort.col === col) this.runoutSort.dir *= -1; // same column: flip
-        else this.runoutSort = { col, dir: -1 };                    // new column: desc first
-        this.renderRunouts();
-      }));
-    if (focusSort != null) {
-      el.querySelector(`.ro-sort[data-sort="${focusSort}"]`)?.focus();
-    }
-  }
-
   // ----- matrix -----
 
   // ----- filters -----
@@ -1981,34 +1924,31 @@ export class Browser {
     return this.filterCats.size > 0 || this.filterSuits.size > 0;
   }
 
-  /** Hover-preview: dim matrix cells with no combos matching the hovered filter. */
-  applyFilterPreview() {
+  /** Does hand index hi of player p belong to the filter row or suit button
+   *  under the pointer? */
+  previewMatches(p, hi) {
     const pv = this.filterPreview;
-    const p = this.player;
-    for (let i = 0; i < 13; i++) {
-      for (let j = 0; j < 13; j++) {
-        const cell = this.cells[i * 13 + j];
-        if (!pv) { cell.classList.remove('pdim'); continue; }
-        let hasMatch = false;
-        for (const [a, b] of cellCombos(cellInfo(i, j))) {
-          const hi = this.handIdx[p].get(comboIndex(a, b));
-          if (hi === undefined) continue;
-          const h = this.view.players[p].hands[hi];
-          if (h.reach <= 1e-9) continue;
-          const c = this.cats[p][hi];
-          const m = pv.type === 'suit'
-            ? c.suits.has(pv.key)
-            : (c.made === pv.key || c.draw === pv.key || c.eqs === pv.key || c.eqa === pv.key);
-          if (m) { hasMatch = true; break; }
-        }
-        cell.classList.toggle('pdim', !hasMatch);
-      }
-    }
+    const c = this.cats[p][hi];
+    return pv.type === 'suit'
+      ? c.suits.has(pv.key)
+      : (c.made === pv.key || c.draw === pv.key || c.eqs === pv.key || c.eqa === pv.key
+        || kindKey(c) === pv.key);
   }
 
+  /** Is this combo one the grid draws? With the pointer on a filter row
+   *  (`preview`) that is the row's group alone, whatever filters are on:
+   *  the same hands the bar beside the row describes. Otherwise it is the
+   *  hands that pass the filters. */
+  gridShows(p, hi, preview = false) {
+    return preview ? this.previewMatches(p, hi) : this.handMatches(p, hi);
+  }
+
+  /** Hover preview: while the pointer is on a filter row the grid shows that
+   *  group's combos only (colours and numbers), the other hands dimmed. */
   setFilterPreview(pv) {
+    const same = (pv?.type === this.filterPreview?.type) && (pv?.key === this.filterPreview?.key);
     this.filterPreview = pv;
-    this.applyFilterPreview();
+    if (!same && this.view) this.renderMatrix();
   }
 
   /** Does hand index hi of player p pass the active filters? */
@@ -2018,7 +1958,8 @@ export class Browser {
     let match = true;
     if (this.filterCats.size) {
       match = this.filterCats.has(c.made) || this.filterCats.has(c.draw)
-        || this.filterCats.has(c.eqs) || this.filterCats.has(c.eqa);
+        || this.filterCats.has(c.eqs) || this.filterCats.has(c.eqa)
+        || this.filterCats.has(kindKey(c)); // a WHY row
     }
     if (match && this.filterSuits.size) {
       match = [...c.suits].some(t => this.filterSuits.has(t));
@@ -2038,6 +1979,7 @@ export class Browser {
    *  for none, green for some: never the red-to-green EV scale, where the
    *  lowest value on the grid is red and "nothing to gain" read as a jam). */
   effMode() {
+    if (this.mode === 'why') return this.whyShows() ? 'why' : 'strategy';
     if (this.mode !== 'exploit') return this.mode;
     return this.exploitReady() && this.exploit.player === this.exploit.exploiter
       ? 'strategy' : 'gain';
@@ -2112,6 +2054,475 @@ export class Browser {
     if (stale && this.mode === 'exploit' && !this.exploitReady()) this.loadExploit();
   }
 
+  // ----- WHY: the reasons behind a bet -----
+
+  /** Why WHY has nothing to show at this point, in plain words; null when it has. */
+  whyBlock() {
+    if (!this.view) return 'No spot loaded.';
+    if (this.threeWay) return 'WHY is for two-player spots.';
+    if (this.view.node_type !== 'action') return 'Nobody acts here. WHY explains a bet: pick a decision in the line above.';
+    if (!this.view.actions.some(a => a.kind === 'bet' || a.kind === 'raise')) {
+      return `${this.posLabel(this.view.player)} cannot bet or raise here, so there is no bet to explain.`;
+    }
+    // the range hardly ever bets here and no size was picked: nothing to explain
+    const quiet = this.whyQuiet();
+    if (quiet) return quiet;
+    // a lock changed and no solve has finished since: the reasons would be
+    // read off the old solve, with the locked play pasted on top
+    if (this.pendingLockEdits > 0) {
+      const solve = this.solveInfo?.() || { label: 'RE-SOLVE', running: false };
+      return solve.running ? 'Solving again with your locks in place. WHY shows the reasons when it finishes.'
+        : `A lock changed after this was solved, so the reasons would be read off the old solve. Press ${solve.label} first.`;
+    }
+    return null;
+  }
+
+  /** The grid can show the reasons: there is a bet, and these are the bettor's hands. */
+  whyShows() {
+    return !this.whyBlock() && this.player === this.view.player;
+  }
+
+  /** The bet or raise WHY explains: the one picked on the tiles, else the one used most. */
+  whyTarget() {
+    const acts = this.view.actions;
+    const bets = k => acts[k]?.kind === 'bet' || acts[k]?.kind === 'raise';
+    if (this.actionFilter != null && bets(this.actionFilter)) return this.actionFilter;
+    const hands = this.view.players[this.view.player].hands;
+    let best = -1, most = -1;
+    acts.forEach((a, k) => {
+      if (!bets(k)) return;
+      let m = 0;
+      for (const h of hands) if (h.strategy) m += h.reach * h.strategy[k];
+      if (m > most) { most = m; best = k; }
+    });
+    return best;
+  }
+
+  whyKey() {
+    return `${JSON.stringify(this.path)}|${this.whyTarget()}`;
+  }
+
+  whyReady() {
+    return !!this.why && !this.whyBlock() && this.why.key === this.whyKey();
+  }
+
+  /** The action the bet is compared with: the check, or the call facing a bet
+   *  (the server's own default, see reasons_plan). */
+  whyBase() {
+    return this.view.actions.findIndex(a => a.kind === 'check' || a.kind === 'call');
+  }
+
+  /** Which of the two actions compared the range hardly ever takes here. The
+   *  solve never learned the play after such an action: the server works it
+   *  out on the side before it splits (see sideNote). */
+  whyRare() {
+    if (!this.view || this.view.node_type !== 'action') return [];
+    const key = this.whyKey();
+    const c = this._whyRare;
+    if (c && c.view === this.view && c.key === key) return c.list;
+    const list = rareLines(this.view.players[this.view.player].hands, [this.whyBase(), this.whyTarget()]);
+    this._whyRare = { view: this.view, key, list };
+    return list;
+  }
+
+  /** The range hardly ever makes the bet WHY would explain, and nobody picked
+   *  it: the words for that (null otherwise). A size picked on the action
+   *  tiles is explained all the same: what the bet would gain and cost. */
+  whyQuiet() {
+    const acts = this.view.actions, target = this.whyTarget();
+    if (this.actionFilter === target) return null;
+    const rare = this.whyRare().find(r => r.action === target);
+    if (!rare) return null;
+    const v = verbsOf(acts[target], acts[this.whyBase()]);
+    return `${this.posLabel(this.view.player)} ${v.does} ${howRarely(rare.share)} here, so there is no ${v.act} to explain. ` +
+      `Click a ${v.act}'s tile to see what it would gain and cost.`;
+  }
+
+  /** The node or the strategies changed: a finished answer is stale. A request
+   *  still in flight is left alone: the server ends it by itself if anything
+   *  it reads has changed, so what it brings back is good when it lands. */
+  dropWhy() {
+    this.why = null;
+    if (this._whyAsk && !this._whyAsk.loading) this._whyAsk = null;
+  }
+
+  /** Ask for the reasons when the WHY view or tab is open and they are not in. */
+  ensureWhy() {
+    if (this.whyBlock() || this.whyReady()) return;
+    const key = this.whyKey();
+    if (this._whyAsk?.key === key) return; // in flight, or failed: see the retry button
+    this.loadWhy(key);
+  }
+
+  async loadWhy(key, retried = false) {
+    const ask = this._whyAsk = { key, loading: true, done: 0, total: 0, error: null };
+    const actor = this.view.player;
+    const target = this.whyTarget();
+    const groups = this.cats[1 - actor].map(storyGroup);
+    const own = this.cats[actor].map(storyGroup);
+    const acts = this.view.actions;
+    const path = this.path.slice();
+    const tick = setInterval(async () => {
+      try {
+        const p = await api.whyProgress();
+        if (this._whyAsk === ask && ask.loading && p.running) {
+          const stage = ask.line;
+          ask.done = p.done; ask.total = p.total;
+          ask.line = !!p.line; ask.rounds = p.line_rounds || 0;
+          // the words change when the side solve is over: paint them anew
+          if (stage !== ask.line) { this.renderLegend(); this.renderHandsPanel(); }
+          else this.paintWhyProgress();
+        }
+      } catch { /* the answer itself will say what is wrong */ }
+    }, 500);
+    let again = false;
+    try {
+      const reply = await api.why(path, target, groups);
+      if (this._whyAsk !== ask) return; // a newer question took over
+      ask.loading = false;
+      // a server from before the side solve reads a hardly played line off
+      // the solve as it is: those reasons are guesses, so none are shown
+      if (!reply.aside && (reply.base_solved === false || reply.target_solved === false)) {
+        throw new Error('WHY needs the newer GTOpen for this decision: restart GTOpen.');
+      }
+      if (this.view && !this.whyBlock() && this.whyKey() === key) {
+        const why = readWhy(reply);
+        why.key = key;
+        why.own = own;
+        why.verbs = verbsOf(acts[target], acts[why.base]);
+        why.verbs.other = this.posLabel(1 - actor);
+        // gains this close count as the same either way: half a percent of the pot
+        why.eps = Math.max(0.01, 0.005 * (this.view.pot || 0));
+        why.byCombo = new Map(why.hands.map((h, i) => [comboIndex(h.c1, h.c2), i]));
+        why.byName = new Map();
+        why.hands.forEach(h => {
+          why.byName.set(cardToString(h.c1) + cardToString(h.c2), h);
+          why.byName.set(cardToString(h.c2) + cardToString(h.c1), h);
+        });
+        this.why = why;
+        this._whyAsk = null;
+      } else {
+        this._whyAsk = null; // the page moved on meanwhile
+      }
+    } catch (e) {
+      if (this._whyAsk !== ask) return;
+      ask.loading = false;
+      const msg = String(e?.message || e);
+      // a line that was never solved stays unsolved: asking again changes nothing
+      ask.final = /^(\d+ — )?Nothing after/.test(msg);
+      if (/strategies changed/.test(msg) && !retried) again = true;
+      else ask.error = /solve is running/.test(msg) ? 'A solve is running. WHY shows when it stops or finishes.'
+        : (e?.status === 404 || e?.status === 405) ? 'WHY needs the newer GTOpen: restart GTOpen.'
+        : /strategies changed/.test(msg) ? 'The strategies changed while this was being worked out.'
+        : msg.replace(/^\d+ — /, '');
+    } finally {
+      clearInterval(tick);
+    }
+    if (again) {
+      this._whyAsk = null;
+      if ((this.mode === 'why' || this.handsTab === 'why') && !this.whyBlock() && this.whyKey() === key) {
+        return this.loadWhy(key, true);
+      }
+      return;
+    }
+    this.renderActions();
+    this.renderMatrix();
+    this.renderLegend();
+    this.renderHandsPanel();
+  }
+
+  /** The why-hands of the combos a grid cell shows. */
+  whyCellHands(i, j, preview = false) {
+    const p = this.player, idx = this.handIdx[p], out = [];
+    for (const [a, b] of cellCombos(cellInfo(i, j))) {
+      const hi = idx.get(comboIndex(a, b));
+      if (hi === undefined || !this.gridShows(p, hi, preview)) continue;
+      const k = this.why.byCombo.get(comboIndex(a, b));
+      if (k !== undefined) out.push(this.why.hands[k]);
+    }
+    return out;
+  }
+
+  /** A grid cell's bet in one short word: the kind of bet its hands make. */
+  whyCellWord(i, j, story, preview = false) {
+    const why = this.why;
+    const groups = new Set(this.whyCellHands(i, j, preview).map(h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))]));
+    const type = betType(story.parts, { river: why.river, sort: sortOfGroups(groups) });
+    return { value: 'value', denial: 'eq. denial', bluff: 'bluff', semi: 'semi-bluff', block: 'block' }[type?.main] || '';
+  }
+
+  /** "working out…" with a bar: under the grid and in the WHY tab. */
+  whyProgressHtml() {
+    const ask = this._whyAsk;
+    const who = this.posLabel(this.view.player);
+    const verbs = verbsOf(this.view.actions[this.whyTarget()], null);
+    if (ask?.error) {
+      return `<span class="why-wait">${ask.error}${ask.final ? '' : ' <button type="button" class="btn sm why-retry">TRY AGAIN</button>'}</span>`;
+    }
+    // first the play after a hardly made action, on the side (see sideNote);
+    // known from the grid before the server says so
+    const acts = this.view.actions, base = this.whyBase();
+    const side = (ask?.line || (ask?.loading && !ask.total)) &&
+      sideNote(this.whyRare(), base, who, verbsOf(acts[this.whyTarget()], acts[base]));
+    if (side) {
+      return `<span class="why-wait"><span class="why-prog busy"><i></i></span>` +
+        `<span>${side.text}… <b class="why-rounds">${ask.rounds ? `${ask.rounds} rounds` : ''}</b></span>` +
+        `<button type="button" class="info-dot" data-tip-click data-tip="${side.tip}">?</button></span>`;
+    }
+    const f = ask?.total ? ask.done / ask.total : 0;
+    return `<span class="why-wait"><span class="why-prog"><i style="width:${(f * 100).toFixed(1)}%"></i></span>` +
+      `<span>Working out why ${who} ${verbs.head}… <b class="why-pct">${ask?.total ? `${Math.round(f * 100)}%` : ''}</b></span>` +
+      `<button type="button" class="info-dot" data-tip-click data-tip="Each hand the other player can hold is priced on its own. ` +
+      `A flop takes a minute or two; turns and rivers take seconds. Once it is done, coming back to this spot is instant.">?</button></span>`;
+  }
+
+  /** Why a hand's popup shows its strategy and not its reasons in the WHY
+   *  view, in a line: there is nothing to explain, or the reasons are not in. */
+  whyWaitNote() {
+    const block = this.whyBlock();
+    if (block) return block;
+    const actor = this.view.player;
+    if (this.player !== actor) return `${this.posLabel(actor)} acts here: WHY explains ${this.posLabel(actor)}'s hands.`;
+    if (this.whyReady()) return '';
+    const ask = this._whyAsk;
+    if (ask?.error) return ask.error;
+    // what is being worked out, as the progress line has it
+    const acts = this.view.actions, base = this.whyBase();
+    const v = verbsOf(acts[this.whyTarget()], acts[base]);
+    const who = this.posLabel(actor);
+    const side = (ask?.line || !ask?.total) && sideNote(this.whyRare(), base, who, v);
+    return `${side ? `${side.text}.` : `WHY is working out why ${who} ${v.head}.`} The reasons show here when it is done.`;
+  }
+
+  paintWhyProgress() {
+    const ask = this._whyAsk;
+    if (ask?.line) {
+      document.querySelectorAll('#view-browse .why-rounds').forEach(b => { b.textContent = ask.rounds ? `${ask.rounds} rounds` : ''; });
+      return;
+    }
+    if (!ask?.total) return;
+    const f = ask.done / ask.total;
+    document.querySelectorAll('#view-browse .why-prog i').forEach(i => { i.style.width = `${(f * 100).toFixed(1)}%`; });
+    document.querySelectorAll('#view-browse .why-pct').forEach(b => { b.textContent = `${Math.round(f * 100)}%`; });
+  }
+
+  wireWhyRetry(el) {
+    el.querySelector('.why-retry')?.addEventListener('click', () => {
+      this._whyAsk = null;
+      this.ensureWhy();
+      this.renderLegend();
+      this.renderHandsPanel();
+    });
+  }
+
+  renderWhyLegend(el) {
+    const note = text => {
+      const k = document.createElement('span');
+      k.className = 'key dim';
+      k.textContent = text;
+      el.appendChild(k);
+    };
+    const block = this.whyBlock();
+    if (block) { note(block); return; }
+    const actor = this.view.player;
+    if (this.player !== actor) {
+      note(`These are ${this.posLabel(this.player)}'s hands. ${this.posLabel(actor)} acts here: WHY explains ${this.posLabel(actor)}'s bet.`);
+      return;
+    }
+    if (!this.whyReady()) {
+      el.innerHTML = this.whyProgressHtml();
+      this.wireWhyRetry(el);
+      return;
+    }
+    const rest = this.why.verbs.restKey;
+    // the river has no card to come: nothing to draw to, no free card to deny
+    const river = this.why.river;
+    const means = n => river && n === 'denial' ? 'worse hands fold before they can bluff' : GAIN_NOTES[n];
+    const v = this.why.verbs;
+    const says = n => n !== 'draw' ? means(n)
+      : river ? `better hands call, for less than a ${v.base} costs`
+      : `better hands call, and it still beats ${v.basing}`;
+    el.innerHTML = GAINS.map(n =>
+      `<span class="key why-key"><i style="background:${WHY_COLORS[n]}"></i><b>${partLabel(n, { river })}</b>${says(n)}</span>`).join('') +
+      `<span class="key why-key"><i style="background:${WHY_REST};border:1px solid #3e3e3e"></i>${rest}</span>`;
+  }
+
+  /** The WHY tab: where the gain of all the bets comes from, then one line
+   *  per kind of hand. */
+  renderWhyPanel(content) {
+    const set = html => {
+      // hovering the grid repaints this panel: leave it alone when nothing changed
+      if (content.firstElementChild?.classList.contains('why-wrap') && content._why === html) return;
+      content.innerHTML = html;
+      content._why = html;
+      this.wireWhyRetry(content);
+      // a previewed row that is gone no longer holds the pointer
+      const pv = this.filterPreview;
+      if (pv?.type === 'cat' && pv.key.startsWith('kind:') && !content.querySelector(`.why-row[data-key="${pv.key}"]`)) {
+        this.setFilterPreview(null);
+      }
+    };
+    const block = this.whyBlock();
+    if (block) { set(`<div class="why-wrap"><div class="dim why-msg">${block}</div></div>`); return; }
+    this.ensureWhy();
+    if (!this.whyReady()) { set(`<div class="why-wrap"><div class="why-msg">${this.whyProgressHtml()}</div></div>`); return; }
+    const why = this.why, v = why.verbs;
+    const who = this.posLabel(this.view.player);
+    if (!why.rows) {
+      const opts = { base: v.base, river: why.river };
+      why.rows = handTypeRows(why.hands, (h, i) => why.own[i], opts);
+      why.all = rangeStory(why.hands);
+    }
+    const pct = x => `${Math.round(x * 100)}%`;
+    const bar = sh => GAINS.map(n => `<div style="width:${(sh[n] * 100).toFixed(1)}%;background:${WHY_COLORS[n]}"></div>`).join('');
+    // every row is a filter, as in the FILTERS tab: point to see its hands, click to keep it
+    const tip = 'Point at the row and the grid shows these hands only. Click to keep the filter on.';
+    const on = key => this.filterCats.has(`kind:${key}`);
+    const rows = why.rows.map(r => {
+      // the kind of bet first, then where its money comes from (a part that
+      // has the kind's own name is not named twice)
+      const kind = typeLabel(r.type, v);
+      const type = kind ? `<b class="ty">${kind}.</b> ` : '';
+      const gains = r.gains.map(g => {
+        const label = partLabel(g.part, { river: why.river, own: r.own });
+        return label === kind ? g.text[0].toUpperCase() + g.text.slice(1)
+          : `<em>${label}:</em> ${g.text}`;
+      }).join('; ');
+      const cost = r.cost ? `Cost: ${r.cost.text}.` : '';
+      const text = r.quiet || !gains ? `${v.quiet} ${cost}` : `${type}${gains}. <span class="c">${cost}</span>`;
+      return `<div class="why-row${r.quiet ? ' quiet' : ''}${on(r.key) ? ' sel' : ''}" data-key="kind:${r.key}">` +
+        `<div class="n" data-tip="${tip}">${r.title}<small>${r.examples.join(' ')}</small></div>` +
+        `<div class="f">${pct(r.bet)}<small>${v.count}</small></div><div class="b">${r.quiet ? '' : bar(r.shares)}</div>` +
+        `<div class="t">${text}</div></div>`;
+    }).join('') +
+      // a kind kept on at another decision that has no line here stays in
+      // sight, so it can be taken off
+      GROUPS.filter(([key]) => on(key) && !why.rows.some(r => r.key === key)).map(([key, title]) =>
+        `<div class="why-row quiet sel" data-key="kind:${key}"><div class="n">${title}</div><div class="f"></div><div class="b"></div>` +
+        `<div class="t">No line here: fewer than two combos. Click to take the filter off.</div></div>`).join('');
+    const a = why.all;
+    const allLabel = n => partLabel(n, { river: why.river });
+    // the range hardly ever checks: said once on top, for the range as a whole
+    const range = rangeBet(why.hands, why.baseShare, v, why.eps);
+    const all = a.any
+      ? `<div class="why-all">${GAINS.filter(n => a.shares[n] > 0.005).map(n =>
+          `<div style="width:${(a.shares[n] * 100).toFixed(1)}%;background:${WHY_COLORS[n]}">` +
+          `${a.shares[n] > (allLabel(n).length > 8 ? 0.24 : 0.14) ? `${allLabel(n)} ` : ''}${a.shares[n] > 0.04 ? pct(a.shares[n]) : ''}</div>`).join('')}</div>` +
+        `<div class="why-sub">All of ${who}'s ${v.count.toLowerCase()} together: where the gain comes from.</div>` +
+        (range ? `<div class="why-sub why-range"><b>Range ${v.act}.</b> ${rangeBetText(range, who, v)}</div>` : '')
+      : `<div class="why-sub">${who} hardly ever ${v.does} this size here.</div>`;
+    set(`<div class="why-wrap"><div class="why-head"><b>WHY ${who} ${v.head} HERE</b>` +
+      `<span>what each kind of hand gains by ${v.doing} instead of ${v.basing}</span>` +
+      `<button type="button" class="info-dot" data-tip-click data-tip="The split is exact: for every hand the gains and costs add up to what ${v.doing} earns it more than ${v.basing}, ` +
+      `with the hand playing its best after either. A hand that does both earns the same either way: balance sets how often it ${v.does}. ` +
+      `A kind of hand with fewer than two combos here gets no line.` +
+      (why.aside ? ` ${who} hardly ever ${why.baseSolved && why.baseShare < 0.05 ? `${v.base}s` : `${v.does} this size`} here, so the solve never learned the play after it. ` +
+        `WHY worked that play out on the side to get these numbers. Your solve is as it was.` : '') +
+      `">?</button></div>` +
+      all + rows + `</div>`);
+  }
+
+  /** A combo's two cards with their suits, as the combo tiles write them. */
+  comboNameHtml(a, b) {
+    const one = c => `<span class="suit-${SUITS[suit(c)]}">${RANKS[rank(c)]}${SUIT_GLYPH[SUITS[suit(c)]]}</span>`;
+    return one(a) + one(b);
+  }
+
+  /** "+0.86" / "−0.64": an amount with its sign. */
+  whyNum(x) {
+    return `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(2)}`;
+  }
+
+  /** The rows of a split (a part, its amount, a bar and the words). */
+  whyPartRows(rows) {
+    return rows.map(r => {
+      const gain = r.amount > 0;
+      return `<div class="pr"><span class="l">${r.label}</span>` +
+        `<span class="v${gain ? '' : ' cost'}">${this.whyNum(r.amount)}</span>` +
+        `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${gain ? WHY_COLORS[r.part] : WHY_COST}"></i></span>` +
+        `<span class="w">${r.only ? `<b class="only">Only ${this.whySubsetHtml(r.only)}:</b> ` : ''}${r.text}</span></div>`;
+    }).join('');
+  }
+
+  /** Some of a hand's combos in words, the cards in their suit colours:
+   *  "Q♠8♠", "with a ♠", "3 of 12 combos". */
+  whySubsetHtml(sub) {
+    const mark = (c, text) => `<span class="suit-${SUITS[c]}">${text}</span>`;
+    return subsetWords(sub, {
+      card: c => mark(suit(c), RANKS[rank(c)] + SUIT_GLYPH[SUITS[suit(c)]]),
+      suitMark: s => mark(s, SUIT_GLYPH[SUITS[s]]),
+    });
+  }
+
+  /** The combos of a cell in WHY, each with its own split (nothing averaged). */
+  whyComboStories(i, j) {
+    const why = this.why, v = why.verbs;
+    return comboStories(this.whyCellHands(i, j), {
+      base: v.base, river: why.river,
+      ownOf: h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))],
+    });
+  }
+
+  /** The one-hand popup in WHY: what the bet gains and costs this hand, for
+   *  its combos together and then combo by combo. */
+  whyPopHtml(i, j) {
+    const hs = this.whyCellHands(i, j);
+    if (!hs.length) return '';
+    const why = this.why, v = why.verbs;
+    const agg = cellStory(hs);
+    if (!agg.any) return '';
+    const name = cellInfo(i, j).label;
+    const groups = new Set(hs.map(h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))]));
+    const own = groups.size === 1 ? [...groups][0] : null, sort = sortOfGroups(groups);
+    const ownOf = h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))];
+    // a reason that is only some combos' says so (Q8s on a spade flop: only
+    // Q♠8♠, the flush, is called by worse)
+    const body = this.whyPartRows(popRows(agg, { own, sort, base: v.base, river: why.river, hands: hs }));
+    // the kind of bet: the hand's, or when its combos make different kinds,
+    // the kind most of them make and then the others by name
+    const kinds = agg.bet > MIXES ? comboKinds(hs, { river: why.river, ownOf }) : null;
+    const type = agg.bet <= MIXES ? ''
+      : !kinds ? typeLabel(betType(agg.parts, { sort, river: why.river }), v)
+      : typeLabel(kinds.main.type, v) + ` <span class="ex">(${kinds.others.length > 2 ? 'the other combos differ'
+          : kinds.others.map(k => `${this.whySubsetHtml(k.sub)}: ${typeLabel(k.type, v).toLowerCase()}`).join('; ')})</span>`;
+    const combos = this.whyComboStories(i, j);
+    const maxReach = Math.max(...combos.map(c => c.hand.reach), 0);
+    // one line per combo: how often it bets, where its gain comes from (the
+    // bar), the gains, the costs and what is left
+    const list = combos.length > 1 ? `<div class="pc-list"><div class="pc pc-head"><span>each combo</span>` +
+      `<span>${v.does}</span><span></span><span>gains</span><span>costs</span><span>${v.act} − ${v.base}</span></div>` +
+      combos.map(c => {
+        const segs = GAINS.map(n => `<i style="width:${(c.width * c.shares[n] * 100).toFixed(1)}%;background:${WHY_COLORS[n]}"></i>`).join('');
+        const dim = c.hand.reach < maxReach * 0.01;
+        return `<div class="pc${dim ? ' dim' : ''}"><span class="n">${this.comboNameHtml(c.hand.c1, c.hand.c2)}</span>` +
+          `<span class="f">${Math.round(c.bet * 100)}%</span><span class="bar">${segs}</span>` +
+          `<span class="g">${this.whyNum(c.gains)}</span><span class="c">${this.whyNum(c.costs)}</span>` +
+          `<span class="net">${this.whyNum(c.net)}</span></div>`;
+      }).join('') + `</div>` : '';
+    const net = netOf(agg.parts).net;
+    return `<div class="why-pop"><div class="ph"><b>${name}${type ? ` · ${type}` : ''}</b>` +
+      `<span><b>${v.does} ${Math.round(agg.bet * 100)}%</b> · ${v.doing} compared with ${v.basing}</span></div>` +
+      (body || `<div class="pf">Nothing to gain or lose either way.</div>`) +
+      (body ? `<div class="pr pr-net"><span class="l">${v.act} − ${v.base}</span><span class="v">${this.whyNum(net)}</span></div>` : '') +
+      (body ? `<div class="pf">${popFoot(agg, name, v)}</div>` : '') + list + `</div>`;
+  }
+
+  /** The HANDS tab in the WHY view: every combo of the hand with its own
+   *  gains, costs and words. */
+  whyCombosHtml(i, j) {
+    const v = this.why.verbs;
+    const combos = this.whyComboStories(i, j);
+    if (!combos.length) return '';
+    return `<div class="why-pop why-combos"><div class="pf top">Each combo on its own: what ${v.doing} gains and costs it, compared with ${v.basing}.</div>` +
+      combos.map(c => {
+        const body = this.whyPartRows(c.rows);
+        const type = typeLabel(c.type, v);
+        return `<div class="wc"><div class="ph"><b>${this.comboNameHtml(c.hand.c1, c.hand.c2)}${type ? ` · ${type}` : ''}</b>` +
+          `<span><b>${v.does} ${Math.round(c.bet * 100)}%</b> · ${v.act} − ${v.base} <b>${this.whyNum(c.net)}</b></span></div>` +
+          (body || `<div class="pf">Nothing to gain or lose either way.</div>`) + `</div>`;
+      }).join('') + `</div>`;
+  }
+
   renderExploitBanner(el) {
     const b = document.createElement('div');
     b.className = 'exploit-banner';
@@ -2135,15 +2546,29 @@ export class Browser {
     el.appendChild(b);
   }
 
+  /** Lowest and highest EV among the combos the EV grid shows (in range here
+   *  and passing the filters): the two ends of its red-to-green scale. The
+   *  combo tiles use the same scale, so a tile has its cell's colour. */
+  evRange(p) {
+    let min = Infinity, max = -Infinity;
+    this.handsFor(p).forEach((h, hi) => {
+      if (h.reach > 1e-9 && h.ev != null && this.handMatches(p, hi)) {
+        if (h.ev < min) min = h.ev;
+        if (h.ev > max) max = h.ev;
+      }
+    });
+    return { min, span: max - min };
+  }
+
   /** Per-combo data for a cell (present + filter-matching, with reach): for the
-   *  per-combo EV/EQ columns. */
-  cellCombosData(i, j, p) {
+   *  per-combo EV/EQ columns. `preview`: see gridShows. */
+  cellCombosData(i, j, p, preview = false) {
     const idx = this.handIdx[p];
     const hands = this.handsFor(p);
     const out = [];
     for (const [a, b] of cellCombos(cellInfo(i, j))) {
       const hi = idx.get(comboIndex(a, b));
-      if (hi === undefined || !this.handMatches(p, hi)) continue;
+      if (hi === undefined || !this.gridShows(p, hi, preview)) continue;
       const h = hands[hi];
       const reach = this.presence(h, p);
       if (reach <= 1e-9) continue;
@@ -2153,8 +2578,9 @@ export class Browser {
     return out;
   }
 
-  cellAgg(i, j, p) {
-    // Aggregate hands of player p within a cell class.
+  cellAgg(i, j, p, preview = false) {
+    // Aggregate hands of player p within a cell class: the combos the grid
+    // shows only, so a cell's colours and number are theirs alone.
     const combos = cellCombos(cellInfo(i, j));
     const hands = this.handsFor(p);
     const idx = this.handIdx[p];
@@ -2172,7 +2598,7 @@ export class Browser {
       possible++;
       const hi = idx.get(comboIndex(a, b));
       if (hi === undefined) continue;
-      if (!this.handMatches(p, hi)) continue;
+      if (!this.gridShows(p, hi, preview)) continue;
       const h = hands[hi];
       const pr = this.presence(h, p);
       present++;
@@ -2206,10 +2632,39 @@ export class Browser {
     }
     this.els.matrix.style.opacity = '';
     const effMode = this.effMode();
+    // WHY: the reason word sits bottom left, under the bar it names
+    if (this.els.matrix.classList.contains('why') !== (effMode === 'why')) {
+      this.els.matrix.classList.toggle('why', effMode === 'why');
+      remeasureGridText(this.els.matrix);
+    }
+    if (this.mode === 'why') this.ensureWhy();
+    const whyOn = effMode === 'why' && this.whyReady();
+    const whyAt = effMode === 'why' ? this.whyTarget() : -1;
+    // a bet split into its reasons (grey until they are in), then the rest of the hand
+    const whySegs = (story, f, dir) => {
+      const size = x => `${dir}:${(Math.max(0, x) * 100).toFixed(2)}%`;
+      const known = story && GAINS.some(n => story.shares[n] > 0);
+      const bet = known
+        ? GAINS.map(n => `<div style="${size(f * story.shares[n])};background:${WHY_COLORS[n]}"></div>`)
+        : [`<div style="${size(f)};background:${WHY_PENDING}"></div>`];
+      const rest = `<div style="${size(1 - f)};background:${WHY_REST}"></div>`;
+      // across: the bet on the left; in a column: the bet at the bottom
+      return dir === 'width' ? bet.join('') + rest : rest + bet.reverse().join('');
+    };
     const hands = this.handsFor(p);
-    const aggs = [];
-    for (let i = 0; i < 13; i++)
-      for (let j = 0; j < 13; j++) aggs.push(this.cellAgg(i, j, p));
+    // With the pointer on a filter row, a cell holding hands of that group
+    // shows those combos alone (`lit`); every other cell keeps what it showed
+    // and is dimmed.
+    const previewing = !!this.filterPreview;
+    const aggs = [], lit = [];
+    for (let i = 0; i < 13; i++) {
+      for (let j = 0; j < 13; j++) {
+        const pv = previewing ? this.cellAgg(i, j, p, true) : null;
+        const on = !!pv && pv.present > 0 && pv.reach > 1e-9;
+        lit.push(on);
+        aggs.push(on ? pv : this.cellAgg(i, j, p));
+      }
+    }
     // lock coverage for this node, painted as a corner dot per cell
     const lockAt = this.lockNodeLabel();
     const lockState = this.lockSummary(lockAt);
@@ -2247,16 +2702,7 @@ export class Browser {
       return Math.min(1, perCombo / maxReach);
     };
     // EV colour ramp range across the displayed (filtered) combos
-    let evMin = Infinity, evMax = -Infinity;
-    if (effMode === 'ev') {
-      this.handsFor(p).forEach((h, hi) => {
-        if (h.reach > 1e-9 && h.ev != null && this.handMatches(p, hi)) {
-          if (h.ev < evMin) evMin = h.ev;
-          if (h.ev > evMax) evMax = h.ev;
-        }
-      });
-    }
-    const evSpan = evMax - evMin;
+    const evRange = effMode === 'ev' ? this.evRange(p) : null;
     // EXPLOIT with the other player to act: grey = nothing to gain, greener =
     // more to gain with the best reply from here on
     let gainMax = 0;
@@ -2272,11 +2718,8 @@ export class Browser {
       const t = Math.min(1, g / gainMax);
       return `hsl(130 ${(25 + 40 * t).toFixed(0)}% ${(30 + 16 * t).toFixed(0)}%)`;
     };
-    const evColor = (ev) => {
-      const t = evSpan > 1e-6 ? Math.max(0, Math.min(1, (ev - evMin) / evSpan)) : 0.5;
-      return `hsl(${(t * 130).toFixed(0)} 70% 50%)`;
-    };
-    const eqColor = (eq) => `hsl(${(eq * 130).toFixed(0)} 75% 52%)`;
+    const evColor = (ev) => evHeat(ev, evRange);
+    const eqColor = eqHeat;
     // render each combo as its own bottom-anchored vertical column
     const renderCols = (bars, fill, sub, list, colorFn, aggText) => {
       fill.style.opacity = 0;
@@ -2305,6 +2748,8 @@ export class Browser {
       for (let j = 0; j < 13; j++) {
         const cell = this.cells[i * 13 + j];
         const agg = aggs[i * 13 + j];
+        const pv = lit[i * 13 + j];
+        cell.classList.toggle('pdim', previewing && !pv);
         const bars = cell.querySelector('.bars');
         const fill = cell.querySelector('.fill');
         const sub = cell.querySelector('.sub');
@@ -2347,7 +2792,7 @@ export class Browser {
           if (this.comboRows) {
             // Vertical: one column per combo, height = reach-fill x this combo's
             // frequency for the selected action.
-            const list = this.cellCombosData(i, j, p).filter(c => c.strat);
+            const list = this.cellCombosData(i, j, p, pv).filter(c => c.strat);
             if (!list.length) { bars.style.opacity = 0; sub.textContent = ''; }
             else {
               bars.style.opacity = 1;
@@ -2372,11 +2817,39 @@ export class Browser {
             bars.style.height = `${(intensity * f * 100).toFixed(1)}%`;
             sub.textContent = show ? `${Math.round(f * 100)}%` : '';
           }
+        } else if (effMode === 'why' && this.comboRows) {
+          // one column per combo: the part that bets, by reason, at the bottom
+          const list = this.cellCombosData(i, j, p, pv).filter(c => c.strat);
+          if (!list.length) { bars.style.opacity = 0; sub.textContent = ''; }
+          else {
+            bars.style.opacity = 1;
+            bars.style.height = '100%';
+            bars.style.alignItems = 'flex-end';
+            const w = (100 / list.length).toFixed(3);
+            bars.innerHTML = list.map(c => {
+              const h = whyOn ? this.why.byName.get(c.combo) : null;
+              const story = h?.parts ? cellStory([h]) : null;
+              return `<div data-combo="${c.combo}" style="width:${w}%;height:${(fillH(c.reach) * 100).toFixed(1)}%;` +
+                `display:flex;flex-direction:column">${whySegs(story, c.strat[whyAt] || 0, 'height')}</div>`;
+            }).join('');
+            sub.textContent = '';
+          }
+        } else if (effMode === 'why') {
+          // the part of the hand that bets, coloured by what the bet gains
+          const f = agg.strat ? (agg.strat[whyAt] || 0) : 0;
+          const story = whyOn ? cellStory(this.whyCellHands(i, j, pv)) : null;
+          bars.innerHTML = whySegs(story, f, 'width');
+          bars.style.opacity = agg.reach > 1e-9 ? 1 : 0;
+          bars.style.height = `${(intensity * 100).toFixed(1)}%`;
+          // the main reason, where the bar is big enough to carry the word
+          // (the kind of bet it is, in a word that fits a cell)
+          sub.textContent = story?.main && f >= 0.2 && intensity >= 0.18
+            ? this.whyCellWord(i, j, story, pv) : '';
         } else if (effMode === 'strategy' && agg.strat && this.comboRows) {
           // one vertical column per combo (cell chopped vertically): column
           // height = its reach, split by that combo's action frequencies with
           // the most aggressive actions (reds) at the bottom
-          const list = this.cellCombosData(i, j, p).filter(c => c.strat);
+          const list = this.cellCombosData(i, j, p, pv).filter(c => c.strat);
           if (!list.length) { bars.style.opacity = 0; sub.textContent = ''; }
           else {
             bars.style.opacity = 1;
@@ -2421,7 +2894,7 @@ export class Browser {
           // STRAT/EQ). Horizontal: one combined bar coloured by aggregate EV.
           const evText = agg.ev != null && agg.reach > 1e-9 ? fmt(agg.ev) : '';
           if (this.comboRows) {
-            const list = this.cellCombosData(i, j, p).filter(c => c.ev != null);
+            const list = this.cellCombosData(i, j, p, pv).filter(c => c.ev != null);
             renderCols(bars, fill, sub, list, c => evColor(c.ev), evText);
           } else {
             renderAgg(bars, fill, sub, agg.ev != null ? evColor(agg.ev) : null,
@@ -2430,7 +2903,7 @@ export class Browser {
         } else if (effMode === 'gain') {
           const gainText = agg.ev != null && agg.reach > 1e-9 && !faded ? fmt(agg.ev) : '';
           if (this.comboRows) {
-            const list = this.cellCombosData(i, j, p).filter(c => c.ev != null);
+            const list = this.cellCombosData(i, j, p, pv).filter(c => c.ev != null);
             renderCols(bars, fill, sub, list, c => gainColor(faded ? 0 : c.ev), gainText);
           } else {
             renderAgg(bars, fill, sub, agg.ev != null ? gainColor(faded ? 0 : agg.ev) : null,
@@ -2439,7 +2912,7 @@ export class Browser {
         } else if (effMode === 'eq') {
           const eqText = agg.eq != null && agg.reach > 1e-9 ? `${Math.round(agg.eq * 100)}%` : '';
           if (this.comboRows) {
-            const list = this.cellCombosData(i, j, p).filter(c => c.eq != null);
+            const list = this.cellCombosData(i, j, p, pv).filter(c => c.eq != null);
             renderCols(bars, fill, sub, list, c => eqColor(c.eq), eqText);
           } else {
             renderAgg(bars, fill, sub, agg.eq != null ? eqColor(agg.eq) : null,
@@ -2448,6 +2921,8 @@ export class Browser {
         }
       }
     }
+    // the names and numbers in plain black or white, by what is behind them
+    paintGridText(this.els.matrix);
     this.renderFilterState();
   }
 
@@ -2455,6 +2930,7 @@ export class Browser {
     const el = this.els.legend;
     el.innerHTML = '';
     if (!this.view) return; // BROWSE controls are usable before any solve
+    if (this.mode === 'why') { this.renderWhyLegend(el); return; }
     if (this.mode === 'exploit') {
       const key = document.createElement('span');
       key.className = 'key';
@@ -2570,19 +3046,22 @@ export class Browser {
     box.setAttribute('aria-busy', task ? 'true' : 'false');
     const pf = this.preflop;
     if (!pf || !pf.villains) return;
-    if (pf.villains.oop || pf.villains.ip) {
+    // a model that is on shows as its chip in LOCKS, with the x that removes
+    // it; here are the models that can be turned on (and one that is changing)
+    const asChip = p => this._modelChipFor === p && this.villainLocked === p && !task;
+    if ([['oop', 0], ['ip', 1]].some(([side, p]) => pf.villains[side] && !asChip(p))) {
       // a caption says what the buttons are: "LOCK BB TO <name>" on its own
       // read as a second way to do what the lock box does
       const cap = document.createElement('span');
       cap.className = 'seg-cap';
       cap.textContent = 'PLAY AS MODEL';
       cap.dataset.tip = 'Make a player play like a saved player model at every decision after the flop: its bet, fold and raise rates. ' +
-        'This is separate from the lock box, which sets one decision. Nothing is locked until you press a button, and a model that is on shows in LOCKS.';
+        'This is separate from the lock box, which sets one decision. Nothing is locked until you press a button. A model that is on moves into LOCKS, where a click on it opens trust the read.';
       box.appendChild(cap);
     }
     for (const [side, p] of [['oop', 0], ['ip', 1]]) {
       const v = pf.villains[side];
-      if (!v) continue;
+      if (!v || asChip(p)) continue;
       const on = this.villainLocked === p;
       const who = this.posLabel(p);
       const b = document.createElement('button');
@@ -2603,14 +3082,6 @@ export class Browser {
       b.addEventListener('click', () => this.toggleVillainLock(p, v));
       box.appendChild(b);
     }
-    if (this.villainLockEvidence && this.villainLocked !== null) {
-      const evidence = document.createElement('div');
-      evidence.className = 'dim';
-      evidence.style.cssText = 'font-size:11px;flex-basis:100%;line-height:1.4';
-      evidence.textContent = rootBettingEvidence(this.villainLockEvidence);
-      evidence.dataset.tip = [this.villainLockEvidence.note, this.villainLockEvidence.source].filter(Boolean).join(' · ');
-      box.appendChild(evidence);
-    }
     if (task) {
       const feedback = document.createElement('div');
       feedback.className = 'vlock-progress';
@@ -2627,6 +3098,16 @@ export class Browser {
       box.appendChild(feedback);
       this.updateVillainLockElapsed();
     }
+  }
+
+  /** What the model's first bet rests on, for the trust the read box: one
+   *  line and its tooltip, or null when no model is on. */
+  modelEvidence() {
+    if (!this.villainLockEvidence || this.villainLocked === null) return null;
+    return {
+      text: rootBettingEvidence(this.villainLockEvidence),
+      tip: [this.villainLockEvidence.note, this.villainLockEvidence.source].filter(Boolean).join(' · '),
+    };
   }
 
   updateVillainLockElapsed() {
@@ -2689,15 +3170,28 @@ export class Browser {
       this.els.handsTabs.querySelectorAll('.htab').forEach(x =>
         x.classList.toggle('active', x.dataset.v === eff));
     }
-    if (eff === 'filters') {
+    const filtersOn = () => {
       const n = this.filterCats.size + this.filterSuits.size;
-      label.textContent = n ? `${n} active · ${this.filterMode}` : '';
+      return n ? `${n} active · ${this.filterMode}` : '';
+    };
+    if (eff === 'filters') {
+      label.textContent = filtersOn();
       this.renderFiltersPanel(content);
       return;
     }
     if (eff === 'blockers') {
       label.textContent = '';
       this.renderBlockersPanel(content);
+      return;
+    }
+    if (eff === 'why') {
+      label.textContent = filtersOn(); // its rows are filters too
+      this.renderWhyPanel(content);
+      return;
+    }
+    if (eff === 'compare') {
+      label.textContent = filtersOn(); // so are its equity rows
+      this.renderComparePanel(content);
       return;
     }
     const ref = this.hoverCell || this.selectedCell;
@@ -2716,7 +3210,10 @@ export class Browser {
       content.innerHTML = '<div class="dim" style="padding:10px 4px;font-size:11px">not in range</div>';
       return;
     }
-    if (eff === 'hands') {
+    if (eff === 'hands' && this.mode === 'why' && this.whyShows() && this.whyReady()) {
+      // in the WHY view the combos show their reasons, one by one
+      content.innerHTML = this.whyCombosHtml(i, j) || this.handTilesHtml(d);
+    } else if (eff === 'hands') {
       content.innerHTML = this.handTilesHtml(d);
     } else {
       content.innerHTML = this.summaryHtml(
@@ -2747,9 +3244,19 @@ export class Browser {
       if (h.reach > cellMaxReach) cellMaxReach = h.reach;
       cand.push([h, a, b, this.handMatches(p, hi)]);
     }
+    // In the EV and EQ views the tiles show what the grid shows: the combo's
+    // EV or equity, on the grid's own colour scale.
+    let val = null;
+    if (this.mode === 'ev') {
+      const range = this.evRange(p);
+      val = { mode: 'ev', color: ev => evHeat(ev, range) };
+    } else if (this.mode === 'eq') {
+      val = { mode: 'eq', color: eqHeat };
+    }
     return {
       cand,
       best,
+      val,
       // a best reply holds for a combo however rarely it gets here: no dimming
       minReach: best ? 0 : Math.max(1e-9, cellMaxReach * 0.01),
       isActor: this.view.node_type === 'action' && this.view.player === p,
@@ -2758,12 +3265,12 @@ export class Browser {
     };
   }
 
-  handTilesHtml({ cand, best, minReach, isActor, colors, acts }, mini = false) {
+  handTilesHtml({ cand, best, val, minReach, isActor, colors, acts }, mini = false) {
     // Layout: 2 columns up to 4 combos, 3 columns beyond.
     const cols3 = cand.length > 4;
     const tiles = cand.map(([h, a, b, m]) =>
       this.handTile(h, a, b, isActor, colors, acts, cols3,
-        !m || h.reach < minReach, mini, best));
+        !m || h.reach < minReach, mini, best, val));
     return `<div class="hand-tiles${cols3 ? ' cols3' : ''}">${tiles.join('')}</div>`;
   }
 
@@ -2776,18 +3283,27 @@ export class Browser {
       this.handPop.id = 'hand-pop';
       document.body.appendChild(this.handPop);
     }
+    const pop = this.handPop;
+    // WHY: the hand's gains and costs instead of its combo tiles
+    const why = this.mode === 'why' && this.whyShows() && this.whyReady();
+    pop.classList.toggle('why', why);
+    if (why) {
+      const html = this.whyPopHtml(i, j);
+      if (!html) return this.hideHandPop();
+      pop.innerHTML = html;
+      pop.classList.remove('hidden');
+      placeGridTip(cellEl, pop);
+      return;
+    }
     const d = this.cellHandData(i, j, { reply: true });
     if (!d.cand.length) return this.hideHandPop();
-    const pop = this.handPop;
-    pop.innerHTML = this.handTilesHtml(d, true);
+    // WHY with nothing to show yet: say so, over the hand's strategy
+    const wait = this.mode === 'why' ? this.whyWaitNote() : '';
+    pop.innerHTML = (wait ? `<div class="pop-note">${wait}</div>` : '') + this.handTilesHtml(d, true);
     pop.classList.remove('hidden');
-    // beside the hovered cell, flipped/clamped to stay on screen
-    const r = cellEl.getBoundingClientRect();
-    let x = r.right + 10;
-    if (x + pop.offsetWidth > window.innerWidth - 8) x = r.left - pop.offsetWidth - 10;
-    const y = Math.max(8, Math.min(r.top - 8, window.innerHeight - pop.offsetHeight - 8));
-    pop.style.left = `${Math.max(8, x)}px`;
-    pop.style.top = `${y}px`;
+    // beside the hovered cell, inside the grid's panel (never over the
+    // right-hand side), where it covers the fewest hands of the range
+    placeGridTip(cellEl, pop);
   }
 
   hideHandPop() {
@@ -2804,14 +3320,40 @@ export class Browser {
     return shortAction(act.label).toUpperCase();
   }
 
-  handTile(h, a, b, isActor, colors, acts, compact, dimmed, mini = false, best = false) {
+  handTile(h, a, b, isActor, colors, acts, compact, dimmed, mini = false, best = false, val = null) {
     const name =
       `<span class="suit-${SUITS[suit(a)]}">${RANKS[rank(a)]}${SUIT_GLYPH[SUITS[suit(a)]]}</span>` +
       `<span class="suit-${SUITS[suit(b)]}">${RANKS[rank(b)]}${SUIT_GLYPH[SUITS[suit(b)]]}</span>`;
-    const meta = best ? 'best reply' : (h.eq != null ? `${(h.eq * 100).toFixed(0)}% eq` : '');
+    let meta = best ? 'best reply' : (h.eq != null ? `${(h.eq * 100).toFixed(0)}% eq` : '');
     let body;
     let heads = '';
-    if (isActor && h.strategy) {
+    if (val) {
+      // EV / EQ view: the tile is the grid cell for one combo. Its colour is
+      // the cell's colour and the number is the EV or the equity. In EV, the
+      // player to act also gets what each action is worth.
+      const isEq = val.mode === 'eq';
+      const v = isEq ? h.eq : h.ev;
+      const lines = [];
+      if (!isEq && isActor && h.evs) {
+        for (let k = acts.length - 1; k >= 0; k--) {
+          lines.push(`<div class="hand-line"><span class="hl-lab">${mini ? this.miniLabel(acts[k]) : acts[k].label}</span>` +
+            `<span class="hl-ev">${h.evs[k] != null ? fmt(h.evs[k]) : '—'}</span></div>`);
+        }
+      }
+      const tip = isEq
+        ? 'This hand\'s equity here: the colour and the number the grid shows in EQ.'
+        : 'What this hand is worth here, in the same units as the pot: the colour and the number the grid shows in EV.' +
+          (lines.length ? ' Under it, what each action is worth to this hand.' : '');
+      // the top line's small note gives the other number, not the same one twice
+      if (isEq) meta = h.ev != null ? `EV ${fmt(h.ev)}` : '';
+      // plain black letters on a bright colour, white on the others
+      const bg = v != null ? val.color(v) : null;
+      const ink = bg && textOn(bg) === BLACK ? ' ink' : '';
+      body = `<div class="htb-h val${compact ? ' short' : ''}${ink}"${bg ? ` style="background:${bg}"` : ''} data-tip="${tip}">` +
+        `<div class="hand-lines"><div class="hand-line hv-main"><span class="hl-lab">${isEq ? 'Equity' : 'EV'}</span>` +
+        `<span class="hv-num">${v == null ? '—' : isEq ? (v * 100).toFixed(1) + '%' : fmt(v)}</span></div>` +
+        `${lines.join('')}</div></div>`;
+    } else if (isActor && h.strategy) {
       // Horizontal split, aggressive actions on the left; over it a small
       // table, one row per action: name, how often, EV. The two column
       // heads sit right above the numbers (in the popup: in the tile's top
@@ -2876,7 +3418,7 @@ export class Browser {
     let totalReach = 0;
     hands.forEach((h, i) => {
       totalReach += h.reach;
-      for (const key of [cats[i].made, cats[i].draw, cats[i].eqs, cats[i].eqa]) {
+      for (const key of [cats[i].made, cats[i].draw, cats[i].eqs, cats[i].eqa, kindKey(cats[i])]) {
         if (!key) continue;
         let a = agg.get(key);
         if (!a) { a = { reach: 0, strat: new Array(na).fill(0) }; agg.set(key, a); }
@@ -2896,7 +3438,7 @@ export class Browser {
           `<div style="width:${((s / a.reach) * 100).toFixed(1)}%;background:${colors[k]}"></div>`).join('');
       }
       return `<div class="filter-row${sel ? ' sel' : ''}" data-key="${key}"
-        data-tip="The bar shows how these hands play here.">
+        data-tip="The bar shows how these hands play here. Point at the row and the grid shows these hands only. Click to keep the filter on.">
         <span class="fname">${label}</span>
         <span class="fpct">${pct.toFixed(1)}%</span>
         <span class="fbar">${bar}</span></div>`;
@@ -2925,6 +3467,10 @@ export class Browser {
       ? DRAW_ORDER
       : DRAW_ORDER.filter(k => this.filterCats.has(k));
 
+    // kinds of hand kept on from the WHY tab's rows: shown here while they
+    // are on, so this tab accounts for every filter it counts
+    const kinds = GROUPS.filter(([k]) => this.filterCats.has(`kind:${k}`)).map(([k, l]) => [`kind:${k}`, l]);
+
     content.innerHTML = `
       <div class="filter-top">
         <div class="seg">
@@ -2939,6 +3485,7 @@ export class Browser {
       </div>
       <div class="filter-cols">
         <div>
+          ${section('From the WHY tab', kinds)}
           ${section('Hands', MADE_ORDER.map(k => [k, MADE_LABELS[k]]))}
           ${section('EQ buckets — simple', Object.entries(EQS_LABELS))}
         </div>
@@ -2955,10 +3502,6 @@ export class Browser {
         else this.filterCats.add(k);
         this.applyFilters();
       });
-      // hover preview: highlight matching hands in the matrix
-      r.addEventListener('mouseenter', () =>
-        this.setFilterPreview({ type: 'cat', key: r.dataset.key }));
-      r.addEventListener('mouseleave', () => this.setFilterPreview(null));
     });
     content.querySelectorAll('.suit-btn').forEach(b => {
       b.addEventListener('click', () => {
@@ -2967,9 +3510,6 @@ export class Browser {
         else this.filterSuits.add(t);
         this.applyFilters();
       });
-      b.addEventListener('mouseenter', () =>
-        this.setFilterPreview({ type: 'suit', key: b.dataset.suit }));
-      b.addEventListener('mouseleave', () => this.setFilterPreview(null));
     });
     content.querySelectorAll('[data-fmode]').forEach(b =>
       b.addEventListener('click', () => {
@@ -2981,8 +3521,12 @@ export class Browser {
       this.filterSuits.clear();
       this.applyFilters();
     });
-    // panel was rebuilt: re-sync the preview dim (hovered row may be gone)
-    this.applyFilterPreview();
+    // the panel was rebuilt: a previewed row that is gone no longer holds the pointer
+    const pv = this.filterPreview;
+    if (pv && !content.querySelector(pv.type === 'suit'
+        ? `.suit-btn[data-suit="${pv.key}"]` : `.filter-row[data-key="${pv.key}"]`)) {
+      this.setFilterPreview(null);
+    }
     if (focusSel) content.querySelector(focusSel)?.focus();
   }
 
@@ -3024,19 +3568,8 @@ export class Browser {
     const np = this.np;
     el.classList.toggle('three', np === 3);
     el.innerHTML = this.everyPlayer().map(p => {
-      const hands = this.view.players[p].hands;
-      let r = 0, ev = 0, evW = 0, eq = 0, eqW = 0;
-      hands.forEach(h => {
-        r += h.reach;
-        // weight by reach x valid (card-removal-adjusted opponent mass, when
-        // the server provides it) so EV_OOP + EV_IP = pot holds in the sidebar
-        const w = h.reach * (h.valid != null ? h.valid : 1);
-        if (h.ev != null) { ev += h.ev * w; evW += w; }
-        if (h.eq != null) { eq += h.eq * w; eqW += w; }
-      });
-      const avgEv = evW > 1e-12 ? ev / evW : null;
-      const avgEq = eqW > 1e-12 ? eq / eqW : null;
-      const eqr = avgEv != null && avgEq > 1e-9 ? avgEv / (avgEq * pot) : null;
+      // the COMPARE tab shows the same four numbers (range_compare.js)
+      const { combos: r, ev: avgEv, eq: avgEq, eqr } = rangeStats(this.view.players[p].hands, pot);
       // three players: one row of numbers each, so the three cards fit
       if (np === 3) {
         const out = !this.isLive(p);
@@ -3094,6 +3627,8 @@ export class Browser {
       ctx.fillText(`${v * 100}`, px(v), H - B + 14);
       ctx.textAlign = 'right';
     }
+    // the same line on all four edges of the plot (0 and 100 on both axes)
+    ctx.strokeRect(px(0), py(1), px(1) - px(0), py(0) - py(1));
     ctx.font = '11px IBM Plex Sans';
     ctx.textAlign = 'center';
     ctx.fillText('% of range', L + (W - L - R) / 2, H - 6);
@@ -3179,6 +3714,58 @@ export class Browser {
         ctx.fillStyle = playerColor(l.p, np);
         ctx.fillText(l.text, bx + 8, by + 16 + 18 * k);
       });
+    }
+  }
+
+  // ----- Compare tab -----
+
+  /** The ranges side by side: combos, EV, equity and EQR, then how much of
+   *  each range sits in each equity bucket. Two players face each other
+   *  across the row's name, bars growing out from the middle; three get a
+   *  column each. The numbers are the whole ranges, whatever filters are on. */
+  renderComparePanel(content) {
+    const np = this.np;
+    const every = this.everyPlayer();
+    const { top, buckets } = compareRows(
+      every.map(p => (this.isLive(p) ? this.view.players[p].hands : null)), this.view.pot);
+    const pct = (v, d = 1) => `${(v * 100).toFixed(d)}%`;
+    const text = {
+      combos: v => v.toFixed(1), ev: v => fmt(v), eq: v => pct(v), eqr: v => `${Math.round(v * 100)}%`,
+    };
+    const names = { combos: 'Combos', ev: 'EV', eq: 'Equity', eqr: 'EQR' };
+    const tips = {
+      combos: 'How many combos each range holds here.',
+      ev: 'What each range is worth here on average, in the same units as the pot. The bar is its share of the pot.',
+      eq: 'How often each range wins at showdown if all betting stopped here.',
+      eqr: 'EQR = equity realization: EV as a fraction of (equity × pot). Under 100% a range under-realizes its equity.',
+    };
+    const who = this.posLabel(this.player).replace(/["<>&]/g, ''); // it goes into an attribute
+    const bucketTip = `How much of each range has this much equity. Point at the row and the grid shows ${who}'s hands in it. Click to keep the filter on.`;
+    const val = (r, p, show) =>
+      `<span class="cv${r.top === p ? ' hi' : ''}">${r.vals[p] != null ? show(r.vals[p]) : '—'}</span>`;
+    const bar = (r, p) =>
+      `<span class="cb"><i style="width:${(r.fill[p] * 100).toFixed(1)}%;background:${playerColor(p, np)}"></i></span>`;
+    const line = (r, name, show, tip, key) => {
+      const cells = np === 3
+        ? every.map(p => `<span class="cc">${bar(r, p)}${val(r, p, show)}</span>`).join('')
+        : `${val(r, 0, show)}${bar(r, 0)}<span class="cn">${name}</span>${bar(r, 1)}${val(r, 1, show)}`;
+      const sel = key && this.filterCats.has(key) ? ' sel' : '';
+      return `<div class="cmp-row${sel}"${key ? ` data-key="${key}"` : ''} data-tip="${tip}">` +
+        `${np === 3 ? `<span class="cn">${name}</span>` : ''}${cells}</div>`;
+    };
+    const head = p =>
+      `<span class="cw"><i style="background:${playerColor(p, np)}"></i>${this.posLabel(p)}` +
+      `${this.isLive(p) ? '' : '<small>folded</small>'}</span>`;
+    content.innerHTML = `<div class="cmp${np === 3 ? ' three' : ''}">
+      <div class="cmp-head">${np === 3 ? '<span></span>' : ''}${every.map(head).join('')}</div>
+      ${top.map(r => line(r, names[r.key], text[r.key], tips[r.key])).join('')}
+      ${buckets.length ? `<div class="fsec-title">Equity buckets</div>
+      ${buckets.map(r => line(r, r.label, pct, bucketTip, r.key)).join('')}` : ''}
+    </div>`;
+    // a row that is gone no longer holds the pointer
+    const pv = this.filterPreview;
+    if (pv && pv.type === 'cat' && !content.querySelector(`.cmp-row[data-key="${pv.key}"]`)) {
+      this.setFilterPreview(null);
     }
   }
 
@@ -3355,10 +3942,14 @@ export class Browser {
       const p = +b.dataset.v;
       b.classList.toggle('active', p === this.player);
       b.classList.toggle('out', !this.isLive(p)); // folded on the way here
-      b.textContent = this.posLabel(p); // BB/BTN… from preflop setup, else OOP/IP
+      b.textContent = this.posLabel(p); // BB/BTN… when the spot knows them, else OOP/IP
+    });
+    this.els.handsTabs?.querySelectorAll('.htab[data-v="why"]').forEach(b => {
+      b.style.display = np === 3 ? 'none' : '';
     });
     this.els.segMode.querySelectorAll('button').forEach(b => {
       b.classList.toggle('active', b.dataset.v === this.mode);
+      if (b.dataset.v === 'why') b.style.display = np === 3 ? 'none' : ''; // two players only
       // EQ and EXPLOIT say who the hands are up against
       const tips = MODE_TIPS[b.dataset.v];
       if (tips) b.dataset.tip = tips[np === 3 ? 1 : 0];
@@ -3440,6 +4031,19 @@ export function freqPct(f) {
   if (p >= 99.95) return '100%';
   if (p < 0.05) return '0%';
   return `${p.toFixed(1)}%`;
+}
+
+/** The EV view's colour for one value: red at the lowest EV on the grid,
+ *  green at the highest (`range` from `evRange`). */
+function evHeat(ev, range) {
+  const t = range && range.span > 1e-6
+    ? Math.max(0, Math.min(1, (ev - range.min) / range.span)) : 0.5;
+  return `hsl(${(t * 130).toFixed(0)} 70% 50%)`;
+}
+
+/** The EQ view's colour: red at 0% equity, green at 100%. */
+function eqHeat(eq) {
+  return `hsl(${(eq * 130).toFixed(0)} 75% 52%)`;
 }
 
 function fmt(x) {

@@ -12,6 +12,7 @@ fn config(n: usize) -> PreflopConfig {
     posts[n - 1] = 1.0;
     PreflopConfig {
         bb_ante: 0.0,
+        splash: 0.0,
         leaf_net: None,
         card_removal: false,
         limper_extra: 0.0,
@@ -19,6 +20,7 @@ fn config(n: usize) -> PreflopConfig {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: (0..n).map(|p| format!("P{p}")).collect(),
         stack: if n >= 7 { 150.0 } else { 100.0 },
         stacks: None,

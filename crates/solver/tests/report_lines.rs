@@ -154,6 +154,13 @@ fn pooled_turn_matches_per_card_views() {
     let mut weq = [0f64; 2];
     let mut w = [0f64; 2];
     let mut fs = vec![0f64; turn.freqs.len()];
+    // the same pooling again, per kind of turn card
+    let flop = solver::cards::parse_cards("Th9h2c").unwrap();
+    let nk = solver::report::TURN_KINDS.len();
+    let mut kind_w = vec![[0f64; 2]; nk];
+    let mut kind_wev = vec![[0f64; 2]; nk];
+    let mut kind_fs = vec![vec![0f64; turn.freqs.len()]; nk];
+    let mut kind_cards = vec![0u32; nk];
     for c in &cards {
         let v = s
             .node_view(&[
@@ -162,6 +169,11 @@ fn pooled_turn_matches_per_card_views() {
                 PathStep::Card { card: c.clone() },
             ])
             .unwrap();
+        let is = solver::report::turn_kinds(&flop, solver::cards::card_from_str(c).unwrap());
+        assert!(is.iter().any(|&on| on), "{c} is some kind of turn card");
+        for (k, _) in is.iter().enumerate().filter(|(_, on)| **on) {
+            kind_cards[k] += 1;
+        }
         for p in 0..2 {
             let (ev, eq, freqs, wt) = view_stats(&v, p);
             wev[p] += wt * ev;
@@ -172,8 +184,57 @@ fn pooled_turn_matches_per_card_views() {
                     fs[a] += wt * freqs[a];
                 }
             }
+            for (k, _) in is.iter().enumerate().filter(|(_, on)| **on) {
+                kind_w[k][p] += wt;
+                kind_wev[k][p] += wt * ev;
+                if p == actor {
+                    for a in 0..fs.len() {
+                        kind_fs[k][a] += wt * freqs[a];
+                    }
+                }
+            }
         }
     }
+    // the turn-card split holds each kind's own pooled numbers
+    assert_eq!(
+        turn.turns.len(),
+        nk,
+        "a flop's first turn decision is split"
+    );
+    for (k, name) in solver::report::TURN_KINDS.iter().enumerate() {
+        let t = &turn.turns[k];
+        assert_eq!(t.cards, kind_cards[k], "{name}: cards");
+        if kind_cards[k] == 0 {
+            continue;
+        }
+        for p in 0..2 {
+            let ev = kind_wev[k][p] / kind_w[k][p];
+            assert!(
+                (t.ev[p] as f64 - ev).abs() < 3e-3,
+                "{name} p{p} ev {} vs {ev}",
+                t.ev[p]
+            );
+            assert!(
+                (t.w[p] as f64 - kind_w[k][p]).abs() < 1e-3 * kind_w[k][p].max(1.0),
+                "{name} p{p} weight"
+            );
+        }
+        for a in 0..fs.len() {
+            let f = kind_fs[k][a] / kind_w[k][actor];
+            assert!(
+                (t.freqs[a] as f64 - f).abs() < 3e-3,
+                "{name} freq {a}: {} vs {f}",
+                t.freqs[a]
+            );
+        }
+    }
+    // an overcard to T-9-2 exists, and the flop's own decisions are not split
+    let over = solver::report::TURN_KINDS
+        .iter()
+        .position(|k| *k == "over")
+        .unwrap();
+    assert!(turn.turns[over].cards > 0);
+    assert!(root.turns.is_empty());
     for p in 0..2 {
         let ev = wev[p] / w[p];
         let eq = weq[p] / w[p];

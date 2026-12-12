@@ -940,6 +940,8 @@ pub struct MwGpuSolver {
     nh_max: i32,
     max_sorted: [usize; NP],
     show_threads: Option<u32>,
+    /// The showdown kernel runs in its lean shared-memory layout.
+    show_lean: bool,
     bufs: Bufs,
     bytes: GpuBytes,
     /// Reach buffers hold current-strategy reaches for every player.
@@ -1022,19 +1024,37 @@ impl MwGpuSolver {
         let func = |name: &str| module.load_function(name).map_err(e);
         let f_up_show = func("mw_up_show")?;
         // Always opt in: the kernel's static shared memory counts toward the
-        // 48 KB default too.
-        let show_need = (0..NP)
-            .map(|p| Self::show_shared_bytes(&plan.max_sorted, p))
-            .max()
-            .unwrap();
-        f_up_show
-            .set_attribute(
-                sys::CUfunction_attribute::CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
-                show_need as i32,
-            )
-            .map_err(|err| {
-                format!("showdown kernel needs {show_need} bytes of shared memory: {err:?}")
-            })?;
+        // 48 KB default too. A card may give less than the kernel's fast
+        // layout asks for on wide ranges (64 KB a block on 20-series cards,
+        // where up to 80 KB is asked): the lean layout then reads the rank
+        // table and the card lists where they lie instead of from copies in
+        // shared memory. Same numbers, slower reads.
+        let show_attr = |lean: bool| {
+            let need = (0..NP)
+                .map(|p| Self::show_shared_bytes(&plan.max_sorted, p, lean))
+                .max()
+                .unwrap();
+            f_up_show
+                .set_attribute(
+                    sys::CUfunction_attribute::CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
+                    need as i32,
+                )
+                .map_err(|err| {
+                    format!("showdown kernel needs {need} bytes of shared memory: {err:?}")
+                })
+        };
+        let show_lean = if std::env::var("SOLVER_SHOW_LEAN")
+            .map(|v| v == "1")
+            .unwrap_or(false)
+        {
+            show_attr(true)?;
+            true
+        } else if show_attr(false).is_ok() {
+            false
+        } else {
+            show_attr(true)?;
+            true
+        };
         let f_icm_order = match spot.icm {
             Some(_) => {
                 let f = func("mw_icm_order")?;
@@ -1183,6 +1203,7 @@ impl MwGpuSolver {
             nh: nh.map(|x| x as i32),
             nh_max: nh_max as i32,
             max_sorted: plan.max_sorted,
+            show_lean,
             show_threads: std::env::var("SOLVER_SHOW_THREADS")
                 .ok()
                 .and_then(|v| v.parse::<u32>().ok())
@@ -1200,10 +1221,16 @@ impl MwGpuSolver {
         })
     }
 
-    /// Dynamic shared memory of the showdown kernel for traverser p.
-    fn show_shared_bytes(max_sorted: &[usize; NP], p: usize) -> usize {
+    /// Dynamic shared memory of the showdown kernel for traverser p: the
+    /// fast layout, or the lean one without the copies of the rank table
+    /// and the card lists (see `mw_up_show`).
+    fn show_shared_bytes(max_sorted: &[usize; NP], p: usize, lean: bool) -> usize {
         let (q, r) = others(p);
-        (3 * 2704 + 6 * max_sorted[q] + 5 * max_sorted[r]) * 4
+        if lean {
+            (2 * 2704 + 4 * max_sorted[q] + 3 * max_sorted[r]) * 4
+        } else {
+            (3 * 2704 + 6 * max_sorted[q] + 5 * max_sorted[r]) * 4
+        }
     }
 
     /// Dynamic shared memory of the ICM order kernel for traverser p.
@@ -1469,7 +1496,7 @@ impl MwGpuSolver {
         let (pi, qi, ri) = (p as i32, q as i32, r as i32);
         let (nh_p, nh_q, nh_r, nh_max) = (self.nh[p], self.nh[q], self.nh[r], self.nh_max);
         let fold_shared = 2 * 2704 * 4;
-        let show_shared = Self::show_shared_bytes(&self.max_sorted, p);
+        let show_shared = Self::show_shared_bytes(&self.max_sorted, p, self.show_lean);
         // One thread per hand of p in whole warps, at most 256 (the kernel's
         // launch bound; SOLVER_SHOW_THREADS overrides, for tuning).
         let show_threads = self
@@ -1567,6 +1594,7 @@ impl MwGpuSolver {
                             nh_q,
                             nh_r,
                             nh_max,
+                            self.show_lean as i32,
                         ]
                     )
                 })?;

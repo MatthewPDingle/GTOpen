@@ -179,10 +179,15 @@ impl DatasetModel {
         if cfg.has_ante() != self.ante {
             note.push_str(" Ante format differs from the source; transfer is unvalidated.");
         }
-        if cfg.utg_straddle {
-            note.push_str(" Live UTG straddle: source histories are unstraddled; transferred hand policies and sizes are estimates, not measured straddle behavior.");
+        if cfg.splash != 0.0 {
+            note.push_str(" Splash pot: source hands have none; transfer is unvalidated.");
         }
         if cfg.utg_straddle {
+            note.push_str(" Live UTG straddle: source histories are unstraddled; transferred hand policies and sizes are estimates, not measured straddle behavior.");
+        } else if cfg.has_straddle() {
+            note.push_str(" Live straddle: source histories are unstraddled; transferred hand policies and sizes are estimates, not measured straddle behavior.");
+        }
+        if cfg.has_straddle() {
             note.push_str(" BB unopened entry is inferred from aggregate stats; its unstraddled free-check placeholder is not a paid calling range.");
         }
         if let Some(sb) = self.small_blind_bb {

@@ -43,6 +43,10 @@ struct Header {
     locks: Vec<(u32, Vec<f32>)>,
     #[serde(default)]
     lock_labels: Vec<(u32, String)>,
+    // The players' position names (labels only). Left out when unknown, so a
+    // save without names keeps the header it always had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    positions: Option<[String; 2]>,
 }
 
 /// Validate saved lock entries against the tree a [`Spot`] built.
@@ -158,6 +162,7 @@ impl Solver {
             use_isomorphism: Some(self.use_isomorphism),
             locks,
             lock_labels,
+            positions: self.positions.clone(),
         };
         let hjson = serde_json::to_string(&header).map_err(|e| e.to_string())?;
         w.write_all(hjson.as_bytes()).map_err(|e| e.to_string())?;
@@ -237,6 +242,7 @@ impl Solver {
         }
         solver.locks = header.locks.into_iter().collect();
         solver.lock_labels = header.lock_labels.into_iter().collect();
+        solver.positions = header.positions;
         if !solver.locks.is_empty() {
             // sibling branches must re-materialize the locked sigmas
             solver.mark_sym_dirty();

@@ -24,12 +24,14 @@ Optional environment:
 
 `POST /api/spot` and the nested `spot` in `POST /api/reports/run` use
 **percent of effective stack** for `allin_threshold`. Omission defaults to
-`85` (85%). Numeric values must be in `[1, 100]`; invalid values return HTTP
+`67` (67%), the value a new setup shows on the page; `/api/mw/spot` (three
+players) has the same default. Numeric values must be in `[1, 100]`; invalid values return HTTP
 422 before building a tree or replacing the current session.
 
 | HTTP value | Meaning | Solver/CLI fraction |
 | --- | --- | --- |
-| omitted or `85` | 85% | `0.85` |
+| omitted or `67` | 67% | `0.67` |
+| `85` | 85% | `0.85` |
 | `1` | 1%, preserving the existing HTTP convention | `0.01` |
 | `100` | 100%; keep sizes until they reach the stack | `1.0` |
 | `{"percent": 0.85}` | intentional 0.85% | `0.0085` |
@@ -48,7 +50,13 @@ by 100: CLI `1` becomes HTTP `100`, not HTTP `1`. Units are never auto-detected.
 Clients that deliberately sent numeric values below 1 must migrate to the
 explicit percent object. Values above 100 are now rejected; use 100 to retain
 configured sizes until they reach the stack. Existing solver save formats and
-their tree configuration are unchanged.
+their tree configuration are unchanged: a CLI spot file or save without the
+field still gets the fraction `0.85`, so it builds the tree it always did.
+
+What the threshold is measured against: the stack the player had when the
+street began. A bet or raise whose total for the street reaches that share of
+it is offered as all-in instead. With 76 behind on the flop and a threshold of
+67, any bet of 50.92 or more is all-in.
 
 ## Engine
 
@@ -163,7 +171,8 @@ never takes tells him he faces the free villain.
   - STOP ends the sweep with the levels it finished.
   - The curve stays through later plain solves, so you can pick a level and RE-SOLVE. A lock edit clears it.
   - While a sweep runs, `/api/trust` is refused.
-- **Browse.** With a villain locked, the TRUST THE READ panel shows the slider (5% steps), the last readout and SWEEP. The sweep curve plots the hero's EV against the read (solid) and his worst case (dashed) over trust, and clicking a point sets that level.
+- **Browse.** With a villain locked, the model's chip in the LOCKS list shows the trust level. A click on it drops the TRUST THE READ box down over the grid: the slider (5% steps), the last readout and SWEEP. The sweep curve plots the hero's EV against the read (solid) and his worst case (dashed) over trust, and clicking a point sets that level.
+- **After a refresh.** The preflop line and the models of a spot are page memory (`browser.preflop`). When the page has none for the spot the server holds, `restoreLabContext` (app.js) finds the export it was built from among the ones SEND TO POSTFLOP kept in this browser (`gtopen-pfl-spots`), comparing pot, stack and both ranges as SETUP writes them (`web/js/lab_context.js`). Which seat's model is on comes from the lock history's `profile_players` on every Browse refresh.
 - **Reports.** A vs-villain report takes `villain.trust`. The hero then re-adapts at that level, and each flop's `villain_lock.trust` holds the readout. The REPORTS form adds the level to the villain's name, so the library and Compare show it.
 
 ## Trust the read (preflop hero mode)
@@ -232,7 +241,7 @@ None of them changes how a total is split between the two players, and none has 
 
 The API identifies the active model as `multiway_equity_model` in build/load responses and session/status readbacks. Existing saves without this field load as `legacy_product`, preserving their payoffs, regrets, and strategy sums. **RE-SOLVE does not migrate a saved game**: save it first, then build and solve a fresh game to use the new model. New coupled-deck files use `GTOPREFLOP2`, so older binaries reject them instead of silently using the wrong payoff model; legacy games continue to save as `GTOPREFLOP1`.
 
-Games with `balanced` or `leafnet` realization or separate 4-bet+ menus use `GTOPREFLOP4`, retaining both continuation models and all sizing overrides. Straddle games without those features use `GTOPREFLOP3`. Older binaries refuse unsupported versions.
+Games with `balanced` or `leafnet` realization or separate 4-bet+ menus use `GTOPREFLOP4`, retaining both continuation models and all sizing overrides. UTG-straddle games without those features use `GTOPREFLOP3`. A game with a `straddle` set-up (several straddles, the button or another seat: [straddles.md](straddles.md)) uses `GTOPREFLOP9`, a game with a splash pot `GTOPREFLOPA`, and a game with the 3-bet rake rule `GTOPREFLOPB`, each superseding the earlier formats. Older binaries refuse unsupported versions.
 
 ## Per-seat stacks and side pots
 
@@ -256,7 +265,21 @@ Games with `balanced` or `leafnet` realization or separate 4-bet+ menus use `GTO
 
 ## Preflop rake
 
-`rake_pct`/`rake_cap` apply once to every pot that reaches the flop. `no_flop_no_drop` (default true) exempts a preflop fold-out from rake; `false` (the Lab's "Full") rakes every pot. `PreflopConfig.rake_threebet` (default false, the Lab's "GG Network") rakes a preflop fold-out once the line had a 3-bet or more: `PNode.raises >= 2`, with the open as raise 1, and the rake on the matched pot only. Any raise counts, including an all-in too small to reopen the betting — the same raise depth is what labels a pot a 3-bet elsewhere in the app. A game with `rake_threebet` saves as `GTOPREFLOP9`, which older binaries refuse; with no rake, or under ICM's forced zero rake, the type has no effect and the game saves as the plain no-rake one.
+`rake_pct`/`rake_cap` apply once to every pot that reaches the flop. `no_flop_no_drop` (default true) exempts a preflop fold-out from rake; `false` (the Lab's "Full") rakes every pot. `PreflopConfig.rake_threebet` (default false, the Lab's "GG Network") rakes a preflop fold-out once the line had a 3-bet or more: `PNode.raises >= 2`, with the open as raise 1, and the rake on the matched pot only. Any raise counts, including an all-in too small to reopen the betting — the same raise depth is what labels a pot a 3-bet elsewhere in the app. A game with `rake_threebet` saves as `GTOPREFLOPB` (preflop v11, a superset of the splash v10), which older binaries refuse; with no rake, or under ICM's forced zero rake, the type has no effect and the game saves as the plain no-rake one.
+
+## Splash pots
+
+`PreflopConfig.splash` (default 0) is a splash pot: money the card room puts in the pot before the cards are dealt, in bb. The Preflop Lab form has one Splash box.
+
+- **Nobody pays it.** It is in every node's `pot` and in no seat's `invested` (`pot_of`), so the tree, the menus and the stacks are those of the game without it; `invested` no longer sums to `pot`. Everything that prices a terminal reads the node's `pot` and the seat's own `invested`, on the CPU and on the GPU (the host hands both to the kernels), so nothing else changed.
+- **Who wins it.** Whoever wins the hand, a preflop fold-out included (a walk gives it to the big blind). With side pots it sits in the main pot. A flop sent to the postflop solver starts from the pot with the splash in it.
+- **Rake.** It is raked like the rest of the pot, under the game's own rake settings.
+- **Same game as an ante nobody paid.** A splash of `S` and a big blind ante of `S` build the same tree, pots and stacks; every terminal pays the big blind `S` more and the others the same, so the two solves match step for step to float noise and the big blind's EV is higher by `S` (`same_game_as_a_big_blind_ante_nobody_had_to_pay`). The seats' EVs sum to the splash less the rake.
+- **Not with tournament payouts.** Chips from outside the table would change every prize share; such a config is refused and the form greys the box while payouts are on.
+- **Learned flop values.** The leaf net sees the pot, the stacks and the ranges, never where the money came from, so it prices a splash pot as any pot of that size. It was trained on pots as big as betting makes them (limped to about 14 bb, single-raised to about 30), so a large splash goes past that.
+- **Saves.** Games with a splash save as `GTOPREFLOPA` (version 10; the magic stays twelve bytes), so older binaries refuse them rather than drop the splash. Without one, the config and the save are unchanged.
+
+Tests: `crates/solver/src/preflop/splash_tests.rs`, `gpu_matches_cpu_splash_pot` (needs a card), `node tools/test_preflop_splash.mjs`.
 
 ## The raise cap
 
@@ -282,7 +305,7 @@ So the cap belongs one raise above the last raise a study cares about. The form'
 
 ### Postflop ICM
 
-Heads-up and 3-way postflop spots take the same payouts: `TreeConfig.icm` / `MwTreeConfig.icm` (and `icm` in `/api/spot` and `/api/mw/spot`) is `{"payouts": [50, 30, 20], "behind": [8, 21], "others": [15, 12, 30], "field_groups": [{"stack": 20, "count": 5}]}`. `others` and `field_groups` are every player still in who is not in the hand (folded players at the table and players at other tables). `behind` is heads-up only: each player's chips behind at the root, at least the effective stack; the deeper player's extra chips are never at risk but count for ICM (default: the effective stack for both). 3-way spots take each stack from `stacks`. A Preflop Lab flop export from an ICM game fills all of it in, and the Postflop Setup & Solve page has the same tick box for both kinds of spot, with the payout fields under it.
+Heads-up and 3-way postflop spots take the same payouts: `TreeConfig.icm` / `MwTreeConfig.icm` (and `icm` in `/api/spot` and `/api/mw/spot`) is `{"payouts": [50, 30, 20], "behind": [8, 21], "others": [15, 12, 30], "field_groups": [{"stack": 20, "count": 5}]}`. `others` and `field_groups` are every player still in who is not in the hand (folded players at the table and players at other tables). `behind` is heads-up only: each player's chips behind at the root, at least the effective stack; the deeper player's extra chips are never at risk but count for ICM (default: the effective stack for both). 3-way spots take each stack from `stacks`. A Preflop Lab flop export from an ICM game fills all of it in, and the Setup/Solve Postflop page has the same tick box for both kinds of spot, with the payout fields under it.
 
 - **Payoffs.** Every terminal pays each player the change in its Malmuth–Harville prize equity in bb equivalents, measured from the root with the pot split evenly between the players in the hand (a constant per player, so strategies do not depend on the split). Final stacks are exact: a fold or showdown settles the pot (side pots in 3-way) and adds it to what each player had behind. Winner-take-all payouts reproduce chip EV exactly. The game is general-sum, so exploitability compares each player's best response with its actual value, as with rake.
 - **Heads-up.** Each player gets its own win, lose and tie value per terminal (`icm::postflop::HuIcmPayoffs`); the CPU evaluators and the GPU kernels read the traverser's values instead of the shared chip amounts.

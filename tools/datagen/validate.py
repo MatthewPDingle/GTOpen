@@ -24,6 +24,18 @@ they are taken only from the logins in config.json's real_contributors, checked
 for plausibility, and a sample is re-solved like any other upload
 (--real-max-vram keeps the biggest trees off a shared GPU).
 
+It also accepts files of shared solves (user/<sender>/<batch>.jsonl.gz) that the
+app's SHARE SOLVES switch sends through GTOpen's relay (tools/datagen/relay): the
+flops app users solved, each as it was solved with its own bet sizes (or, as an
+option of the app, once more on the pool's menu). Their senders are strangers, so
+these files are held to a small size, to exact fields and sane numbers, and a
+sample drawn afresh on every pass is solved again, an own solve on its stored bet
+sizes (solve-cli datagen verify does all of that; an older solve-cli refuses the
+newer file version, so update and rebuild it before the relay and the apps).
+
+Every file of a pull request is data from a stranger: its size is read before it
+is downloaded, it is unpacked up to a limit, and it is only ever parsed as JSON.
+
 What pooled jobs are drawn from is a published "game mix" (tools/datagen/mixes.json
 on the master branch). solve-cli reads that list itself while checking, so a new
 mix needs no update or restart here. --publish-situations puts a situation list
@@ -45,6 +57,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -53,6 +66,16 @@ THREE_PATH_RE = re.compile(r"^three/([A-Za-z0-9_-]+)/job-(\d+)\.jsonl\.gz$")  # 
 THREE = "three-player"  # the name three-player solves are counted under, beside the situation lists
 REAL_PATH_RE = re.compile(r"^real/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)\.jsonl\.gz$")
 REAL_FORMAT = "gtopen-real-range"
+# Shared solves from the app's SHARE SOLVES switch, sent through GTOpen's relay (tools/datagen/relay):
+# user/<name or anon>-<16 hex of the sender's key>/<batch>.jsonl.gz
+USER_PATH_RE = re.compile(r"^user/([A-Za-z0-9_-]{1,32}-[0-9a-f]{16})/(b[0-9]{9,11}-[0-9a-f]{4})\.jsonl\.gz$")
+USER_FORMAT = "gtopen-user-solves"
+ANON_RE = re.compile(r"^anon-[0-9a-f]{16}$")
+ANONYMOUS = "anonymous"  # every sender without a name is counted under this one name
+# Every file of a pull request is a stranger's: nothing larger than this is downloaded or unpacked.
+# (compressed bytes, unpacked bytes); a full file of 200 shared solves is about 1.5 MB unpacked.
+MAX_FILE_BYTES = (200 * 1024 * 1024, 2 * 1024 * 1024 * 1024)
+MAX_USER_BYTES = (3 * 1024 * 1024, 8 * 1024 * 1024)
 BLOCK = 1 << 24
 MIX_SHIFT = 44  # a job number of generator v5 on: its game mix above this bit, a number of the block below
 EXIT_LATER = 3  # solve-cli datagen verify: this machine cannot check the file right now
@@ -273,11 +296,86 @@ def check_game(cli, login, set_name, game, local_jsonl, sample, max_vram=None, a
     return errors, summary
 
 
+def is_user_file(path):
+    """True for a file of shared solves (plain .jsonl), by its header."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            head = json.loads(f.readline(1 << 16))
+    except (OSError, ValueError):
+        return False
+    return isinstance(head, dict) and head.get("format") == USER_FORMAT
+
+
+def check_user(cli, sender, batch, local_jsonl, sample, max_vram=None):
+    """Check one file of shared solves against where it sits (user/<sender>/<batch>)."""
+    errors = []
+    summary = verify_file(cli, local_jsonl, sample, max_vram)
+    if summary.get("kind") != "user":
+        errors.append("not a file of shared solves")
+    for key, want in (("contributor", sender), ("batch", batch)):
+        if summary.get(key) != want:
+            errors.append(f"header {key} {summary.get(key)!r} does not match the path ({want!r})")
+    errors += summary.get("errors", [])
+    return errors, summary
+
+
+def credit(sender):
+    """The name a sender of shared solves is counted under: their own folder, or one shared
+    name for everybody who gave none."""
+    return ANONYMOUS if ANON_RE.match(sender) else sender
+
+
+class TooBig(Exception):
+    """A file of a pull request is larger than anything the pool takes."""
+
+
+def unpack_capped(gz_path, plain_path, cap):
+    """Gunzip gz_path into plain_path, stopping with TooBig past `cap` unpacked bytes
+    (a few kilobytes of gzip can unpack to gigabytes)."""
+    done = 0
+    with gzip.open(gz_path, "rb") as src, open(plain_path, "wb") as dst:
+        while True:
+            chunk = src.read(1 << 20)
+            if not chunk:
+                return done
+            done += len(chunk)
+            if done > cap:
+                raise TooBig(f"unpacks to more than {cap // (1024 * 1024)} MB")
+            dst.write(chunk)
+
+
+def pr_file_sizes(api, repo, paths, revision):
+    """path -> compressed size in bytes of a pull request's files, before anything is downloaded."""
+    sizes = {}
+    for start in range(0, len(paths), 100):
+        for info in api.get_paths_info(repo, paths[start:start + 100], repo_type="dataset", revision=revision):
+            size = getattr(info, "size", None)
+            lfs = getattr(info, "lfs", None)
+            if lfs is not None:
+                size = getattr(lfs, "size", None) or (lfs.get("size") if isinstance(lfs, dict) else size)
+            sizes[info.path] = size
+    return sizes
+
+
 def run_local(args):
     total, bad = 0, 0
     for dirpath, _, files in os.walk(args.local):
         for name in sorted(files):
             path = os.path.join(dirpath, name)
+            if name.endswith(".jsonl") and not name.startswith("job-") and is_user_file(path):
+                # user/<sender>/<batch>.jsonl: a file of shared solves as the app wrote it
+                sender = os.path.basename(dirpath)
+                errors, summary = check_user(args.solve_cli, sender, name[:-len(".jsonl")], path,
+                                             args.sample, args.real_max_vram)
+                diffs = ", ".join(f"#{r['index']} mean {r['mean_abs_diff']:.4f} max {r['max_abs_diff']:.4f}"
+                                  for r in summary.get("resolved", []))
+                print(f"{'ok ' if not errors else 'BAD'} shared {sender}/{name}: "
+                      f"{summary.get('examples', 0)} examples  {diffs}")
+                for e in errors:
+                    print(f"     {e}")
+                total += 1
+                bad += bool(errors)
+                continue
             if name.endswith(".jsonl") and not name.startswith("job-") and is_game_file(path):
                 # real/<login>/<set>/<game>.jsonl as realrange.py publish writes it
                 set_name = os.path.basename(dirpath)
@@ -364,6 +462,7 @@ def save_progress(api, repo, progress, message):
         by[e["contributor"]] = by.get(e["contributor"], 0) + e["examples"]
     progress["contributors"] = dict(sorted(by.items(), key=lambda kv: -kv[1]))
     progress["real_examples"] = sum(e["examples"] for e in events if e.get("kind") == "real")
+    progress["user_examples"] = sum(e["examples"] for e in events if e.get("kind") == "user")  # shared from the app
     kinds = {"spots": {}, "spot_types": {}, "sizes": {}}
     for e in events:
         add_kinds(kinds, e)
@@ -541,7 +640,7 @@ def backfill_times(api, repo, progress):
     return filled
 
 
-TITLE_RE = re.compile(r"^([A-Za-z0-9_-]+): (\d+) (jobs|real-range games), (\d+) examples$")
+TITLE_RE = re.compile(r"^([A-Za-z0-9_-]+): (\d+) (jobs|real-range games|shared files?), (\d+) examples$")
 VALIDATED_RE = re.compile(r"^Validated (\d+) jobs \((\d+) examples\)")
 GRAPH_EVERY_S = 600  # during a long pass, redraw the GitHub graph at most this often
 RETRY_MIN = 5        # after a failed pass in --watch mode, try again this many minutes later
@@ -646,8 +745,10 @@ def merged_pr_events(api, repo, pr):
             raise  # asked to slow down: the caller waits and reads this pull request again
         added, other = [], []
     for path in added + other:  # it was merged, so the validator saw that it only adds files
-        m, real = job_match(path), REAL_PATH_RE.match(path)
-        if m or real:
+        m, real, user = job_match(path), REAL_PATH_RE.match(path), USER_PATH_RE.match(path)
+        if user:
+            groups.setdefault((credit(user.group(1)), "user"), []).append(path)
+        elif m or real:
             groups.setdefault(((m or real).group(1), "real" if real else "pool"), []).append(path)
     counts = {}  # (login, kind) -> (jobs, examples)
     if len(groups) == 1 and said and said[0] == len(next(iter(groups.values()))):
@@ -659,13 +760,14 @@ def merged_pr_events(api, repo, pr):
         t = TITLE_RE.match(pr.title or "")
         if not (t and said == (int(t.group(2)), int(t.group(4)))):
             raise RuntimeError("its files could not be listed and its title does not match the validator's comment")
-        counts[(t.group(1), "real" if t.group(3) != "jobs" else "pool")] = said
+        kind = {"jobs": "pool", "real-range games": "real"}.get(t.group(3), "user")
+        counts[(credit(t.group(1)) if kind == "user" else t.group(1), kind)] = said
     events = []
     for (login, kind), (jobs, examples) in sorted(counts.items()):
         event = {"date": when.date().isoformat(), "time": when.isoformat(timespec="seconds"),
                  "contributor": login, "jobs": jobs, "examples": examples, "pr": pr.num}
-        if kind == "real":
-            event["kind"] = "real"
+        if kind in ("real", "user"):
+            event["kind"] = kind
         elif (login, kind) in groups:
             set_kinds(event, functools.reduce(add_kinds, (file_kinds(api, repo, p) for p in groups[(login, kind)]), {}))
         events.append(event)
@@ -750,17 +852,37 @@ def run_prs(args):
             try:
                 if not new:
                     errors.append("no new files")
+                known = [p for p in new if job_match(p) or REAL_PATH_RE.match(p) or USER_PATH_RE.match(p)]
+                sizes = patiently(pr_file_sizes, api, repo, known, rev) if known else {}
                 for n, path in enumerate(new):
-                    m, real = job_match(path), REAL_PATH_RE.match(path)
-                    if not m and not real:
+                    m, real, user = job_match(path), REAL_PATH_RE.match(path), USER_PATH_RE.match(path)
+                    if not m and not real and not user:
                         errors.append(f"unexpected file {path} (only data/<login>/job-<n>.jsonl.gz, "
-                                      "three/<login>/job-<n>.jsonl.gz and real/<login>/<set>/<game>.jsonl.gz)")
+                                      "three/<login>/job-<n>.jsonl.gz, real/<login>/<set>/<game>.jsonl.gz "
+                                      "and user/<sender>/<batch>.jsonl.gz)")
+                        continue
+                    # a stranger's file: its size is looked at before it is downloaded, and again as it unpacks
+                    max_gz, max_plain = MAX_USER_BYTES if user else MAX_FILE_BYTES
+                    size = sizes.get(path)
+                    if size is None or size > max_gz:
+                        errors.append(f"{path}: {'its size could not be read' if size is None else f'{size} bytes'}; "
+                                      f"a file here is {max_gz // (1024 * 1024)} MB at most")
                         continue
                     gz = patiently(hf_hub_download, repo, path, repo_type="dataset", revision=rev, cache_dir=stage)
                     plain = os.path.join(stage, f"file-{n}.jsonl")
-                    with gzip.open(gz, "rb") as src, open(plain, "wb") as dst:
-                        shutil.copyfileobj(src, dst)
-                    if real:
+                    try:
+                        if os.path.getsize(gz) > max_gz:
+                            raise TooBig(f"{os.path.getsize(gz)} bytes")
+                        unpack_capped(gz, plain, max_plain)
+                    except (TooBig, OSError, EOFError, zlib.error) as err:
+                        errors.append(f"{path}: not a gzip file the pool takes ({err})")
+                        continue
+                    if user:
+                        sender = user.group(1)
+                        errs, summary = check_user(args.solve_cli, sender, user.group(2), plain,
+                                                   args.sample, args.real_max_vram)
+                        jobs.append((credit(sender), "user", summary.get("examples", 0), {}))
+                    elif real:
                         login = real.group(1)
                         errs, summary = check_game(args.solve_cli, login, real.group(2), real.group(3), plain,
                                                    args.sample, args.real_max_vram, set(cfg.get("real_contributors", [])))
@@ -781,10 +903,13 @@ def run_prs(args):
                 for e in errors[:20]:
                     print(f"   {e}")
                 if not args.dry_run:
+                    shared = any(USER_PATH_RE.match(p) for p in new)
                     body = "Thanks for contributing! The validator could not accept this upload:\n\n" + \
                            "\n".join(f"- {e}" for e in errors[:30]) + \
-                           "\n\nPlease update GTOpen (git pull, rebuild) and run the generator again. " \
-                           "See docs/contribute-compute.md."
+                           ("\n\nThis file came from the GTOpen app's SHARE SOLVES switch. An app that is up to "
+                            "date sends files the pool takes. See docs/contribute-compute.md." if shared else
+                            "\n\nPlease update GTOpen (git pull, rebuild) and run the generator again. "
+                            "See docs/contribute-compute.md.")
                     api.comment_discussion(repo, pr.num, body, repo_type="dataset")
                     api.change_discussion_status(repo, pr.num, "closed", repo_type="dataset")
                 continue
@@ -803,8 +928,8 @@ def run_prs(args):
                 event = {"date": now.date().isoformat(), "time": now.isoformat(timespec="seconds"),
                          "contributor": login, "jobs": len(mine),
                          "examples": sum(j[2] for j in mine), "pr": pr.num}
-                if kind == "real":
-                    event["kind"] = "real"  # jobs = game files here
+                if kind in ("real", "user"):
+                    event["kind"] = kind  # jobs = game files, or files of shared solves, here
                 else:
                     set_kinds(event, functools.reduce(add_kinds, (j[3] for j in mine), {}))
                 events.append(event)
@@ -885,8 +1010,9 @@ def real_main():
                     help="add merged pull requests that progress.json does not hold yet and stop (every "
                          "pass does this first anyway); with --dry-run, only list them")
     ap.add_argument("--real-max-vram", type=float, default=0, metavar="GB",
-                    help="in real-range game files, re-solve only trees estimated to fit this much GPU memory "
-                         "(0 = any size); a file with no such tree is rejected")
+                    help="in real-range game files and files of shared solves, re-solve only trees estimated "
+                         "to fit this much GPU memory (0 = any size); a real-range file with no such tree is "
+                         "rejected, a file of shared solves then has its smallest example solved again")
     ap.add_argument("--publish-notes", action="store_true",
                     help="write the real-range notes into the dataset (real/README.md and a section of the "
                          "dataset card) and stop; with --dry-run, print the card instead")

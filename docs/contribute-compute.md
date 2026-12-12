@@ -307,8 +307,10 @@ Anyone can upload, so every upload is checked before it is merged:
   block of job numbers. The validator regenerates every example's inputs
   from the published mix and rejects any mismatch, and a job that names a
   mix that was never published is rejected.
-  (The one exception is the [real-range game files](#real-range-game-files),
-  which only the maintainers upload for now.)
+  (The exceptions are the [real-range game files](#real-range-game-files),
+  which only the maintainers upload for now, and the
+  [solves shared from the app](#sharing-solves-from-the-app), whose ranges
+  come from the sender's own Preflop Lab solve.)
 - **A sample is re-solved.** The maintainer's machine re-solves three
   examples of every job and compares the values. A failed check rejects
   the upload, and a contributor caught sending bad data has all of their
@@ -322,6 +324,122 @@ Anyone can upload, so every upload is checked before it is merged:
   withdrawn.
 
 Rejected uploads get a comment on their Hugging Face pull request saying why.
+
+## Sharing solves from the app
+
+There is a second way to add to the dataset that needs no command, no
+account and no setup: the app's **SHARE SOLVES** switch, at the right of the
+top bar. It is off until you turn it on.
+
+With it on, each flop you solve with ranges from a Preflop Lab solve is
+given to the pool just as you solved it: the flop, the two ranges, the pot,
+stacks and rake, the bet sizes of your solve and the solved values. Nothing
+is solved a second time, so sharing costs no solving. The pool's own solves
+all use one fixed set of bet sizes; solves with many other sizes are worth
+having beside them, and each shared solve carries its sizes so it can be
+picked, skipped or solved again. Examples go out a file at a time.
+
+- **A postflop solve** that reaches its target on a flop shares that solve.
+- **A report** shares each flop it solved (not a size sweep, and not a
+  report against a villain).
+- **My Hands** shares the solve of each hand's flop: the Preflop Lab's two
+  ranges on the flop that was played, with that hand's pot and stacks. The
+  bet sizes of that solve include the sizes that were bet in the hand, on
+  every street. Nothing else of the hand is sent: not your cards, not the
+  turn or river cards, not who did what, no names and no dates. A hand
+  whose cards had to be added to a range is left out. Untick My Hands under
+  "Set up" to keep these to yourself.
+
+Only a plain, finished solve is shared: none with a lock, a player model, a
+trust dial or tournament payouts in it, and none that stopped before it was
+accurate to 1% of the pot.
+
+One option under "Set up", off unless you tick it, also solves each shared
+spot **once more on the pool's bet sizes** while nothing else is solving
+(from My Hands on a new random flop). That doubles the solving, for data
+that compares directly with the rest of the pool. It stops the moment you
+solve something yourself.
+
+**What is sent:** the flop, both ranges, the pot, the stacks behind, the
+rake, the bet sizes of the solve, the solved values, equities and reach, the
+solve's accuracy and time, where in the app it came from (postflop, report
+or my-hands), the two seat names, the table's size, stack and ante, the
+GTOpen version and whether it ran on GPU or CPU. **What is never sent:** hand
+histories, your cards, turn and river cards, screen names, dates, file names
+or anything else from your computer. The panel's "see what was sent" lists
+the last files exactly as they left, and they stay on your PC in
+`saves/share/sent/`.
+
+**Only ranges GTOpen solved.** A flop is shared only when its two ranges
+(and, outside My Hands, its pot and stack) are exactly what your Preflop Lab
+solve exported. A range you
+typed, pasted or edited is never sent, nor one from the Pre-solved GTO
+charts, nor a game with player models, a fixed hero or tournament payouts,
+nor a game solved for fewer than 50 rounds. So the rule of the dataset
+holds: every range in it was drawn by the generator or came out of a GTOpen
+solve.
+
+**Anonymous unless you give a name.** Your solves go into a folder of their
+own, `user/anon-<id>/`, where the id is made from a random key that never
+leaves your PC as it is; nobody else can write into your folder. Under "Set
+up" you can give a public name to be credited under instead
+(`user/<name>-<id>/`), and untick the kinds of solve you do not want to
+share. Shared solves are published under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) like the rest.
+
+**No account.** The app sends each file to GTOpen's relay, a small public
+service (`tools/datagen/relay/`). The relay checks that the file is a file of shared solves
+and nothing else, and opens the pull request on the dataset. It cannot
+merge anything, it keeps nothing, and it limits how much one sender can
+send.
+
+**Checked like every upload.** The validator reads each file as plain data
+of a limited size, holds it to exact fields and sane numbers, and solves a
+sample again that the sender cannot predict: a solve with its own bet sizes
+on those very sizes, built under a size limit. A file that fails is closed
+with the reason.
+
+**Kept apart for training.** Shared solves sit under `user/`, not `data/`,
+and a training snapshot holds none of them unless somebody picks them.
+`tools/leafnet/catalog.py` counts what is there (by bet sizes, where in the
+app, kind of pot, table size, stack depth, sender, day) and writes the kinds
+a filter keeps as training files, with a note of the filter that chose them.
+A pick takes solves on the pool's bet sizes only, and says how many with
+other sizes it left out; `menu=own` picks those, `menu=*` both:
+
+```sh
+python tools/leafnet/catalog.py fetch
+python tools/leafnet/catalog.py list
+python tools/leafnet/catalog.py pick --select "pot_type=3bet,4bet players=6 stack=80..120" --out PICK
+python tools/leafnet/prepare.py --files-from SNAPSHOT --extra PICK/train --side --name with-shared
+```
+
+### Shared solve files
+
+`user/<sender>/<batch>.jsonl.gz` (format `gtopen-user-solves`, version 2):
+a header line (sender, file name, number of examples, GTOpen version,
+engine), up to 200 examples and a done line. An example has the fields of a
+pooled example below and these:
+
+| Field | Meaning |
+| --- | --- |
+| `menu` | `own`: the user's own solve, with its bet sizes in `tree`. `lean-v2`: solved on the pool's bet sizes (to 0.5% of the pot, like a pooled job) |
+| `tree` | Only with `menu: own`: `oop` and `ip` (per street, flop to river: lists `bet`, `raise`, `donk` of sizes `{"PotPct": 75}`, `{"PrevMult": 3}` or `"AllIn"`), `allin_threshold` (a fraction of the stack), `add_allin`, `max_raises`. With the example's pot, stack and rake it is the whole tree |
+| `source` | `postflop`, `report` or `my-hands`: where in the app the spot was studied |
+| `seats` | The two seats, first to act after the flop first |
+| `table` | The preflop game the ranges come from: `players`, `stack_bb` (deepest stack), `ante_bb` (all antes in the pot), `straddle` |
+
+`job` is a number of the spot (the same ranges, pot, stack and rake, and for
+an own solve the same bet sizes, give the same number on every PC) and
+`index` a number of the flop, so one solve is one example whoever sends it.
+An own solve has its ranges as they were solved: a hand a range does not
+hold has weight 0 and no value. On the pool's menu each range has its most
+played hand at 1 and a weight of 0.0001 on every hand it does not hold, so
+the solve prices those hands too. An own solve is as accurate as its
+`exploit_pct_pot` says (1% of the pot at most).
+
+Version 1 files (GTOpen 1.34 and 1.35) hold solves on the pool's menu only:
+the header names the menu once and the examples have no `menu` or `tree`.
 
 ## The data
 
@@ -506,6 +624,59 @@ A published game file is never changed: solves that finish later go up as
 another set. On a GPU that is shared with a generator, give the validator
 `--real-max-vram 8` so it re-solves only trees that fit in 8 GB (a file with
 no such tree is rejected rather than merged unchecked).
+
+### The relay for shared solves
+
+The app's SHARE SOLVES switch sends files to the relay, a small web service
+made from `tools/datagen/relay/space/`. It runs on Render's free plan
+(`render.yaml` at the root of the repository), and the app finds it through
+`tools/datagen/relay/address.json` on `master`, which it reads before it
+sends. So the relay can move to another host by changing that one file; no
+app has to be rebuilt. `"relay": ""` in that file pauses sharing everywhere:
+apps keep their solves and send them when an address is back. The relay
+does not deploy itself on a push: after a change to `tools/datagen/relay/`
+press "Manual Deploy" on Render. Its `/health` answer lists the file
+versions it reads (`"formats"`), and an app asks before it sends a file of a
+newer version, so a relay that was not deployed again yet makes apps wait
+instead of refusing their files.
+
+The relay's one secret is a token it opens pull requests with: a
+fine-grained Hugging Face token that can open pull requests on the dataset
+and nothing else, so it cannot change the dataset or anything besides it.
+The validator then checks and merges as for any upload; give it
+`--real-max-vram` as above and it re-solves only shared examples that fit
+(a file with none has its smallest example solved again, never merged
+unchecked).
+
+To put it online:
+
+1. Update and restart the validator first: an older validator closes shared
+   files as unexpected (and files of a newer format version than it knows).
+2. Make the token and check it: `python tools/datagen/relay/deploy.py` asks
+   for it, hidden, and says what it may do. Its text says which boxes to
+   tick.
+3. Open <https://render.com/deploy?repo=https://github.com/MatthewPDingle/GTOpen>,
+   sign in to Render, paste the token where it asks for `HF_TOKEN` and
+   deploy. The token is kept by Render as a secret and is never in the
+   repository.
+4. Put the service's address into `tools/datagen/relay/address.json` and
+   merge that to `master`.
+
+A free service sleeps when nobody has used it for a while and takes about a
+minute to wake. The app waits for the answer, or keeps its file and tries
+again later, so nothing is lost. The relay never changes by a push
+(`autoDeployTrigger: off`): after a change to its code, press Manual Deploy
+on the service's page. Suspend there takes it offline.
+`python tools/datagen/relay/test_relay.py` runs its tests (nothing is sent).
+Until July 2026 it could have been a free Hugging Face Space; those now need
+a paid plan (`deploy.py --hf-space` is kept for an account that has one).
+
+The relay limits a sender to 12 files an hour and 80 a day, an address to 24
+an hour and everybody together to 150 an hour; a file is 4 MB and 200
+examples at most. Its counters are kept in memory, so they start again after
+a sleep; the validator, not the relay, is what decides what gets in. Senders
+without a name are counted together as `anonymous` in `progress.json` and on
+the graph.
 
 ### Changing what contributors solve
 

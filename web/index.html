@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script src="js/viewport.js"></script>
 <title>GTOpen — Poker Solver</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2016%2016'%3E%3Crect%20width='16'%20height='16'%20rx='3'%20fill='%23141414'/%3E%3Cpath%20fill='%232fc26e'%20d='M8%201.6C6%204.2%203.2%205.6%203.2%208.3a2.4%202.4%200%200%200%203.9%201.9C7%2011.4%206.4%2012.5%205.5%2013.6c-.2.2%200%20.4.2.4h4.6c.2%200%20.4-.2.2-.4-.9-1.1-1.5-2.2-1.6-3.4a2.4%202.4%200%200%200%203.9-1.9C12.8%205.6%2010%204.2%208%201.6z'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -15,10 +16,11 @@
   <header id="topbar">
     <div class="wordmark"><span>GTO</span>pen<em>open-source solver</em></div>
     <nav id="tabs">
-      <button class="tab active" data-tab="preflop">00 · PREFLOP LAB</button>
-      <button class="tab" data-tab="setup">01 · POSTFLOP SETUP &amp; SOLVE</button>
-      <button class="tab" data-tab="browse">02 · BROWSE</button>
-      <button class="tab" data-tab="reports">03 · REPORTS</button>
+      <button class="tab active" data-tab="preflop">0 · PREFLOP LAB</button>
+      <button class="tab" data-tab="setup">1 · SETUP/SOLVE POSTFLOP</button>
+      <button class="tab" data-tab="browse">2 · BROWSE POSTFLOP</button>
+      <button class="tab" data-tab="reports">3 · POSTFLOP REPORTS</button>
+      <button class="tab" data-tab="hands">4 · MY HANDS</button>
     </nav>
     <div id="hdr-right">
       <div id="solve-controls" class="hidden">
@@ -26,12 +28,51 @@
         <button id="btn-stop-top" class="btn danger sm hidden">STOP</button>
       </div>
       <div id="status-pill"><span class="dot"></span><span id="status-text">idle</span></div>
+      <button id="share-item" class="sh-item hidden" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="share-panel">
+        <span id="share-label">Share solves</span><i id="share-light" class="sh-sw" aria-hidden="true"></i><em id="share-note"></em>
+      </button>
       <span id="app-restart" class="app-restart hidden" role="status" tabindex="0"></span>
       <a id="app-version" class="app-version" href="https://github.com/MatthewPDingle/GTOpen/blob/master/CHANGELOG.md" target="_blank" rel="noopener" data-tip="Click to see what changed in each version (opens the change log on GitHub).">change log</a>
     </div>
   </header>
 
-  <!-- Loaded spot + tree/solve state, shared by POSTFLOP SETUP & SOLVE, BROWSE, REPORTS -->
+  <!-- SHARE SOLVES: the opt-in gift of studied flops to the public pool (web/js/share.js) -->
+  <div id="share-panel" class="sh-panel hidden" role="dialog" aria-label="Share my solves with the public pool">
+    <div class="sh-hd">
+      <b>Share my solves with the public pool</b>
+      <button id="share-switch" class="sh-switch" type="button" role="switch" aria-checked="false" aria-label="Share my solves"><span id="share-switch-word">OFF</span><i class="sh-sw big" aria-hidden="true"></i></button>
+    </div>
+    <p>Each flop you solve with ranges from a Preflop Lab solve is added, just as you solved it, to the public training data behind the Preflop Lab&rsquo;s flop values. Nothing is solved a second time. No account is needed. <button type="button" class="info-dot" aria-label="Which flops are shared" data-tip="Only flops whose two ranges came out of a GTOpen Preflop Lab solve as they are. A flop with ranges you typed, pasted or edited, or from the Pre-solved GTO charts, is never sent: the public data only holds ranges GTOpen solved.&#10;Only a plain, finished solve is sent: none with a lock, a player model or tournament payouts, and none stopped before it was accurate to 1% of the pot.&#10;Every file is checked by the pool before it is added.">?</button></p>
+    <p id="share-old" class="sh-old hidden">Restart GTOpen to share this way. The program running now is older: it solves each spot once more on the pool&rsquo;s bet sizes and sends that.</p>
+    <div class="sh-two">
+      <i class="yes">SENT</i><span>The flop, both ranges, pot, stacks, rake, the bet sizes of your solve and the solved values. Anonymous unless you give a name.</span>
+      <i class="no">NEVER SENT</i><span>Hand histories, your cards, turn and river cards, screen names, dates. From My Hands the flop you played is sent with its pot and stacks, and the bet sizes of that solve include the sizes that were bet in the hand.</span>
+    </div>
+    <details id="share-setup" class="sh-setup">
+      <summary>Set up <small>a name to be credited under, and which solves to share</small></summary>
+      <div class="sh-set">
+        <label for="share-name">Public name</label>
+        <span><input id="share-name" type="text" maxlength="32" placeholder="anonymous" spellcheck="false" autocomplete="off"><span id="share-name-note" class="sh-name-note" role="status"></span></span>
+        <span>Share from</span>
+        <span class="sh-ck">
+          <label><input id="share-postflop" type="checkbox" checked> Postflop solves</label>
+          <label><input id="share-reports" type="checkbox" checked> Reports</label>
+          <label><input id="share-hands" type="checkbox" checked> My Hands</label>
+        </span>
+        <span id="share-pool-word" class="hidden">Also</span>
+        <span id="share-pool-row" class="sh-ck hidden">
+          <label data-tip="Off unless you tick it. GTOpen then also solves each shared spot a second time, on the one set of bet sizes all of the pool&rsquo;s own solves use, while nothing else is solving (from My Hands on a new random flop). That doubles the solving, for data that compares directly with the rest of the pool."><input id="share-pool" type="checkbox"> Solve each spot once more on the pool&rsquo;s bet sizes</label>
+        </span>
+      </div>
+    </details>
+    <div class="sh-ft">
+      <span><span id="share-counts"></span> <span id="share-warn" class="sh-warn hidden" tabindex="0" role="img" aria-label="The last send did not go through">&#9888;</span></span>
+      <button id="share-sent-open" class="sh-link" type="button" aria-expanded="false" aria-controls="share-sent">see what was sent</button>
+    </div>
+    <div id="share-sent" class="sh-sent hidden"></div>
+  </div>
+
+  <!-- Loaded spot + tree/solve state, shared by SETUP/SOLVE POSTFLOP, BROWSE POSTFLOP, POSTFLOP REPORTS -->
   <div id="spot-strip" class="hidden" role="group" aria-label="Loaded spot">
     <span class="ss-k">SPOT</span>
     <span id="ss-board" class="ss-board"></span>
@@ -52,15 +93,15 @@
     <button id="error-dismiss" class="btn ghost xs" aria-label="Dismiss error">✕</button>
   </div>
 
-  <!-- ======================= POSTFLOP SETUP & SOLVE ======================= -->
+  <!-- ======================= SETUP/SOLVE POSTFLOP ======================= -->
   <!-- One page: set the spot up (01 to 04), then build and solve it (05). -->
   <main id="view-setup" class="view">
     <div class="setup-heading">
-      <div><h1>Postflop setup &amp; solve</h1></div>
+      <div><h1>Setup/Solve Postflop</h1></div>
       <span class="setup-format">
-        <span class="seg-cap" data-tip="How many players are in the hand. Two is the heads-up solver. Three is in beta: node locking, find best size, runouts and Reports are for two players only for now.">PLAYERS</span>
+        <span class="seg-cap" data-tip="How many players are in the hand. Two is the heads-up solver. Three is in beta: node locking, find best size, the turn and river reports and Reports are for two players only for now.">PLAYERS</span>
         <span class="seg" id="seg-players" role="group" aria-label="Number of players">
-          <button type="button" data-v="2" class="active" aria-pressed="true" data-tip="Two players (heads-up).">2</button><button type="button" data-v="3" aria-pressed="false" data-tip="Three players. In beta: node locking, find best size, runouts and Reports are for two players only for now.">3 <small>BETA</small></button>
+          <button type="button" data-v="2" class="active" aria-pressed="true" data-tip="Two players (heads-up).">2</button><button type="button" data-v="3" aria-pressed="false" data-tip="Three players. In beta: node locking, find best size, the turn and river reports and Reports are for two players only for now.">3 <small>BETA</small></button>
         </span>
         <span>FLOP / TURN / RIVER</span>
       </span>
@@ -110,6 +151,8 @@
             <legend>Pot &amp; stack</legend>
             <label data-tip="The players' previous bets plus any dead money.">Starting pot <input type="number" id="cfg-pot" value="60" min="1"></label>
             <label class="only-2" data-tip="The smaller of the two stacks behind.">Effective stack <input type="number" id="cfg-stack" value="970" min="1"></label>
+            <label class="only-2 pos-name" data-tip="Optional. The seat of the player who acts first (out of position), for example BB. Browse then shows this name instead of OOP. A Preflop Lab spot fills it in for you.">OOP position <input type="text" id="cfg-pos-0" maxlength="6" placeholder="e.g. BB" autocomplete="off" spellcheck="false"></label>
+            <label class="only-2 pos-name" data-tip="Optional. The seat of the player who acts last (in position), for example BTN. Browse then shows this name instead of IP. A Preflop Lab spot fills it in for you.">IP position <input type="text" id="cfg-pos-1" maxlength="6" placeholder="e.g. BTN" autocomplete="off" spellcheck="false"></label>
             <label class="only-3 seat-stack" data-tip="Chips behind for the player who acts first. Click the name to change it."><span><input type="text" class="seat-name" id="cfg-seat-0" value="BB" maxlength="6" aria-label="Name of the player who acts first"> stack</span> <input type="number" id="cfg-stack-0" value="975" min="1" aria-label="Stack of the player who acts first"></label>
             <label class="only-3 seat-stack" data-tip="Chips behind for the player who acts second. Click the name to change it."><span><input type="text" class="seat-name" id="cfg-seat-1" value="CO" maxlength="6" aria-label="Name of the player who acts second"> stack</span> <input type="number" id="cfg-stack-1" value="975" min="1" aria-label="Stack of the player who acts second"></label>
             <label class="only-3 seat-stack" data-tip="Chips behind for the player who acts last. Click the name to change it."><span><input type="text" class="seat-name" id="cfg-seat-2" value="BTN" maxlength="6" aria-label="Name of the player who acts last"> stack</span> <input type="number" id="cfg-stack-2" value="975" min="1" aria-label="Stack of the player who acts last"></label>
@@ -121,7 +164,7 @@
           </fieldset>
           <fieldset class="field-group">
             <legend>All-in</legend>
-            <label data-tip="A bet or raise committing this much of the remaining stack becomes all-in; 100 = only a full-stack commitment.">All-in threshold % <input type="number" id="cfg-allinthr" value="85" min="0" max="100" step="any"></label>
+            <label data-tip="A bet or raise committing this much of the remaining stack becomes all-in; 100 = only a full-stack commitment.">All-in threshold % <input type="number" id="cfg-allinthr" value="67" min="0" max="100" step="any"></label>
             <label class="only-3" data-tip="How many raises a street allows after the first bet. 2 = bet, raise, re-raise.">Max raises <input type="number" id="cfg-maxraises" value="2" min="0" max="4"></label>
             <label class="check"><input type="checkbox" id="cfg-addallin"> add all-in</label>
           </fieldset>
@@ -191,7 +234,7 @@
 
   <!-- ============================== BROWSE ============================== -->
   <main id="view-browse" class="view">
-    <h1 class="sr-only">Browse</h1>
+    <h1 class="sr-only">Browse Postflop</h1>
     <div id="history-wrap">
       <button id="hist-left" class="hist-nav hidden" aria-label="scroll history left">‹</button>
       <div id="history-bar" tabindex="0" data-tip="Each box is one decision, and the name on it is the player who acts there. Click an action to go down that line, including ones not taken, or a turn or river card to change it. A padlock marks a locked decision. Scroll with the arrows, wheel, or drag."></div>
@@ -204,7 +247,7 @@
           <button data-v="0" class="active" data-tip="Whose hands the grid shows. It switches to the player to act each time you move along the line above.">OOP</button><button data-v="1" data-tip="Whose hands the grid shows. It switches to the player to act each time you move along the line above.">IP</button>
         </div>
         <div class="seg" id="seg-mode">
-          <button data-v="strategy" class="active" data-tip="Cells split into action colors by frequency; brightness = how much of the hand reaches this node.">STRAT</button><button data-v="ev" data-tip="EV in chips, pot-share: capturing the whole pot = pot, a fold = 0. Colors are relative to the displayed hands (red = lowest here, green = highest), not win/lose. Bar height = how much of the hand reaches this node.">EV</button><button data-v="eq" data-tip="Equity at showdown vs the opponent's current range if all betting stopped. Compare with EV to see which hands over/under-realize their equity.">EQ</button><button data-v="exploit" data-tip="The best play for the player whose hands are showing, against the other player as that player plays now, locks included. It needs no solve. Lock how someone plays, then read here what beats it. The number is what each hand gains.">EXPLOIT</button>
+          <button data-v="strategy" class="active" data-tip="Cells split into action colors by frequency; brightness = how much of the hand reaches this node.">STRAT</button><button data-v="ev" data-tip="EV in chips, pot-share: capturing the whole pot = pot, a fold = 0. Colors are relative to the displayed hands (red = lowest here, green = highest), not win/lose. Bar height = how much of the hand reaches this node.">EV</button><button data-v="eq" data-tip="Equity at showdown vs the opponent's current range if all betting stopped. Compare with EV to see which hands over/under-realize their equity.">EQ</button><button data-v="exploit" data-tip="The best play for the player whose hands are showing, against the other player as that player plays now, locks included. It needs no solve. Lock how someone plays, then read here what beats it. The number is what each hand gains.">EXPLOIT</button><button data-v="why" data-tip="Why each hand bets: what the bet gains over a check, split into value, bluff, denial and draw. The colored part of a hand is how often it bets. Hover a hand for its gains and costs.">WHY</button>
         </div>
         <div class="view-menu-wrap">
           <button id="view-menu-btn" class="view-menu-btn" data-tip="Vertical = per-combo columns; horizontal = combined bar.">▦ display ▾</button>
@@ -220,8 +263,8 @@
       </div>
       <div id="villain-locks"></div>
       <div id="browse-pot" class="mono dim"></div>
+      <div id="trust-panel" class="hidden" role="group" aria-label="Trust the read" aria-live="polite"></div>
     </div>
-    <div id="trust-panel" class="hidden" aria-live="polite"></div>
     <div class="browse-grid">
       <section class="panel matrix-panel">
         <div id="browse-matrix" class="matrix browse"></div>
@@ -238,7 +281,6 @@
           <h2 id="actions-title">Actions</h2>
           <div id="action-list"></div>
           <div id="card-picker" class="deck-picker hidden"></div>
-          <div id="runouts-report"></div>
           <div id="bestsize-browse" class="bs-browse hidden"></div>
         </section>
         <section class="panel" id="panel-hands">
@@ -247,6 +289,8 @@
             <button class="htab" data-v="summary">SUMMARY</button>
             <button class="htab" data-v="filters" data-tip="Click rows to include or exclude them in the matrix; suit buttons narrow by suit.">FILTERS</button>
             <button class="htab" data-v="blockers" data-tip="How holding each card shifts strategy vs the range average. Big positive numbers under a bet = best bluff cards (they block calls); under check/call = good bluff-catchers.">BLOCKERS</button>
+            <button class="htab" data-v="compare" data-tip="The ranges side by side: combos, EV, equity and EQR, and how much of each range sits in each equity bucket.">COMPARE</button>
+            <button class="htab" data-v="why" data-tip="The reasons behind the bet, one line per kind of hand: what it gains over a check and what it costs.">WHY</button>
             <span id="hands-label" class="mono dim"></span>
           </div>
           <div id="hands-content"></div>
@@ -256,36 +300,57 @@
   </main>
 
   <!-- ============================= REPORTS ============================== -->
+  <!-- ============================ MY HANDS ============================ -->
+  <!-- Played hands from a hand history file, checked against the solve. -->
+  <main id="view-hands" class="view">
+    <div class="mh">
+      <section class="panel mh-side">
+        <h2>Add hands</h2>
+        <label class="mh-drop" id="mh-drop" data-tip="The hand history text a poker site writes, one file or several. The file is read here and kept by GTOpen on this computer; nobody's name is kept.">Drop a hand history file here<br>or <b>choose a file</b><input type="file" id="mh-file" accept=".txt,.log,text/plain" multiple hidden></label>
+        <div id="mh-add-note" class="mh-note hidden" role="status"></div>
+        <h2 class="mh-sessions-h">Sessions <span id="mh-count"></span></h2>
+        <div id="mh-sessions"></div>
+      </section>
+      <section class="panel mh-main" id="mh-main"></section>
+    </div>
+  </main>
+
   <main id="view-reports" class="view">
     <div class="reports-layout">
+      <button type="button" id="rep-side-show" class="rep-rail" aria-label="Show the report library" data-tip="Show the library and New report.">▸<span>LIBRARY</span></button>
       <section class="panel rep-sidebar">
+        <button type="button" id="rep-side-hide" class="rep-side-hide" aria-label="Hide the report library" data-tip="Hide this panel to give the report the full width. A LIBRARY tab at the left edge brings it back.">◂</button>
         <details class="rep-create"><summary>New report</summary>
-        <h2>New report <button type="button" class="info-dot" aria-label="What a report solves" data-tip="Solves the current SETUP spot (ranges, sizes, pot, rake) across a canonical flop subset and aggregates strategy, EV, EQ and EQR per flop. Runs in the background.">?</button></h2>
+        <h2>New report</h2>
+        <div id="rep-spot" class="rep-spot" data-tip="A report solves the spot you set up in SETUP (ranges, sizes, pot, rake) on many flops and adds up strategy, EV, equity and EQR for each. It runs in the background."></div>
         <label class="pfl-row" style="font-size:11px">Name <input type="text" id="rep-name" placeholder="BTN vs BB SRP…" style="flex:1"></label>
-        <label class="pfl-row" style="font-size:11px" data-tip="47 for a quick look, 95 standard, 184 fine-grained; 1755 = every strategically distinct flop (long).">Flops <select id="rep-flops" style="flex:1">
+        <label class="pfl-row" style="font-size:11px" data-tip="How many flops to solve: 47 for a quick look, 95 standard, 184 fine-grained, 1755 is every flop that plays differently (long).">Flops <select id="rep-flops" style="flex:1">
           <option>47</option><option>95</option><option selected>184</option><option value="1755">1755 (all)</option>
         </select></label>
-        <label class="chk" style="font-size:11px" data-tip="Fixed menu: flop 33/75%, turn and river 75%, raises 60% pot, 3 raises max — bets committing past the all-in threshold become jams. Untick to use SETUP's sizes."><input type="checkbox" id="rep-stdsizes" checked> standard report sizes</label>
-        <label class="chk" style="font-size:11px" data-tip="One single-size tree per candidate size of one bet on every flop, to 0.15% pot, then refined between the best size's neighbours. Reports the best size per flop, ties, and the EV lost by always using one size. Costs about (sizes + 3) solves per flop; the rest of the tree uses the menu above."><input type="checkbox" id="rep-sweep"> best size sweep</label>
+        <label class="chk" style="font-size:11px" data-tip="Bets of 33% and 75% of the pot on the flop and 75% on the turn and river, raises of 60%, three raises at most. A bet that puts in most of the stack becomes an all-in. Untick to use the sizes from SETUP."><input type="checkbox" id="rep-stdsizes" checked> Standard report sizes</label>
+        <label class="chk" style="font-size:11px" data-tip="Tries each size for one bet on every flop and keeps the best. The result shows the best size per flop, the sizes that tie, and what always using one size costs. It takes about (sizes + 3) solves per flop; the rest of the tree uses the sizes above."><input type="checkbox" id="rep-sweep"> Find the best bet size</label>
         <div id="rep-sweep-opts" class="hidden">
           <label class="pfl-row" style="font-size:11px">Bet <select id="rep-sweep-player" style="flex:1"><option value="1">IP's flop bet after a check</option><option value="0">OOP's first flop bet</option></select></label>
           <label class="pfl-row" style="font-size:11px">Sizes % pot <input type="text" id="rep-sweep-sizes" value="25 33 50 75 125" style="flex:1"></label>
-          <label class="pfl-row" style="font-size:11px" data-tip="Extra golden-section solves between the best size's neighbours; 0 = grid only. Skipped at the smallest or largest candidate.">Refine <select id="rep-sweep-refine" style="flex:1"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option></select></label>
-          <label class="chk" style="font-size:11px" data-tip="Each size is also saved as a browsable report (a few MB per flop per size)."><input type="checkbox" id="rep-sweep-keep" checked> keep per-size reports</label>
+          <label class="pfl-row" style="font-size:11px" data-tip="Extra solves between the two sizes next to the best one, to find the size more exactly. 0 tries only the sizes listed.">Refine <select id="rep-sweep-refine" style="flex:1"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option></select></label>
+          <label class="chk" style="font-size:11px" data-tip="Each size is also saved as a report you can open (a few MB per flop per size)."><input type="checkbox" id="rep-sweep-keep" checked> Keep a report per size</label>
         </div>
-        <label class="chk" style="font-size:11px" id="rep-villain-row" data-tip="Extra solve per flop. Requires a Preflop Lab export with a modeled seat."><input type="checkbox" id="rep-vsvillain"> vs modeled villain</label>
-        <label class="pfl-row" style="font-size:11px" id="rep-villain-trust-row" data-tip="How sure the hero is of the villain's profile: at p% the villain plays it p% of the time and otherwise plays like a solver. 100% = max exploit, 0% = GTO. Below 100% each flop also records EV against the read and the worst case.">Trust the read % <input type="number" id="rep-villain-trust" value="100" min="0" max="100" step="5" style="width:64px"></label>
+        <label class="chk hidden" style="font-size:11px" id="rep-why-row" data-tip="Also works out why each kind of hand bets (the WHY of Browse) on every flop, for the report's Why view. It adds time to each flop, most with wide ranges. Not with a best bet size run."><input type="checkbox" id="rep-why-on"> Explain the bets (WHY)</label>
+        <label class="chk" style="font-size:11px" id="rep-villain-row" data-tip="Solves each flop once more against the player model of your Preflop Lab export, so the report shows how to play against that player."><input type="checkbox" id="rep-vsvillain"> Against a player model</label>
+        <label class="pfl-row" style="font-size:11px" id="rep-villain-trust-row" data-tip="How sure you are of the player model: at p% the player follows it p% of the time and otherwise plays like a solver. 100% = max exploit, 0% = GTO. Below 100% each flop also records the EV against the read and in the worst case.">Trust the read % <input type="number" id="rep-villain-trust" value="100" min="0" max="100" step="5" style="width:64px"></label>
+        <div id="rep-estimate" class="rep-estimate hidden"></div>
         <div class="btn-row">
-          <button id="rep-run" class="btn primary" data-tip="Uses the spot currently configured in SETUP.">RUN REPORT</button>
-          <button id="rep-stop" class="btn danger hidden">STOP</button>
+          <button id="rep-run" class="btn primary">RUN REPORT</button>
+          <button id="rep-stop" class="btn danger hidden" data-tip="Stops the report that is running. Its finished flops are kept. The next report in the queue then starts.">STOP</button>
         </div>
         </details>
         <div id="rep-progress" class="mono dim" style="font-size:11px;margin-top:6px"></div>
+        <div id="rep-queue" class="rep-queue hidden"></div>
         <h2 class="rep-library-heading">Library <span id="rep-library-count"></span></h2>
         <input type="search" id="rep-search" placeholder="Search reports…" aria-label="Search reports">
         <div id="rep-library"></div>
       </section>
-      <div id="rep-empty-state" class="panel rep-empty-state"><h1>Aggregate reports</h1><p>Select a report from the library.</p></div>
+      <div id="rep-empty-state" class="panel rep-empty-state"><h1>Postflop reports</h1><p>Select a report from the library.</p></div>
       <section class="panel hidden" id="rep-viewer">
         <div class="pfl-nodehead"><h1 id="rep-title"></h1></div>
         <div id="rep-context"></div>
@@ -293,6 +358,7 @@
         <div id="rep-subtitle" class="mono dim" style="font-size:10px;margin-bottom:6px"></div>
         </details>
         <div id="rep-ribbon" class="hidden"></div>
+        <div id="rep-short" class="hidden"></div>
         <div id="rep-display" class="seg rep-display" aria-label="Report view"></div>
         <div id="rep-controls" class="ro-controls"></div>
         <div id="rep-aggregate" class="rep-summary"></div>
@@ -303,9 +369,12 @@
         <div id="rep-cats" class="rep-section hidden"></div>
         <div id="rep-textures" class="rep-section hidden"></div>
         <div id="rep-features" class="rep-section hidden"></div>
+        <div id="rep-turns" class="rep-section hidden"></div>
+        <div id="rep-why" class="rep-section hidden"></div>
         <div id="rep-compare" class="rep-section hidden"></div>
       </section>
       <section class="panel hidden" id="rep-sweep-viewer"></section>
+      <section class="panel hidden" id="rep-street-viewer"></section>
     </div>
   </main>
 
@@ -343,10 +412,15 @@
           <label data-tip="Everyone's starting stack. To give seats different stacks, open Stacks by seat below.">Stack (bb) <input id="pfl-stack" type="number" value="100" min="2" step="0.5"></label>
           <label data-tip="The small blind in big blinds, like every amount here: 0.5 for $1/$2, 1 for $2/$2, 0.4 for $2/$5.">Small blind (bb) <input id="pfl-sb" type="number" value="0.5" min="0.01" max="1" step="any"></label>
           <label data-tip="Every amount in the Preflop Lab is in big blinds, so the big blind is always 1.">Big blind (bb) <input id="pfl-bb" type="number" value="1" disabled></label>
-          <label class="pfl-straddle-toggle" data-tip="The seat after the big blind posts a straddle and acts last before the flop. Amounts stay in big blinds.">UTG straddle <input id="pfl-straddle-on" type="checkbox"></label>
-          <label>Straddle (bb) <input id="pfl-straddle" type="number" value="2" min="2" step="0.5" disabled></label>
-          <div id="pfl-straddle-note" class="dim pfl-straddle-note" role="status" hidden></div>
-          <label>Open sizes (bb) <input id="pfl-opens" type="text" value="2.5" data-tip="What an open raises to, in big blinds. Separate several sizes with commas. With a 2 bb straddle use at least 4. Leave empty for no raises (all-in can still be allowed)."></label>
+          <label class="pfl-straddle" data-tip="A blind raise posted before the cards. The straddler acts last before the flop. Pick who posts it: the first seat, two or three seats in a row, the button, or another seat. Amounts stay in big blinds.">Straddle <select id="pfl-straddle-type" aria-label="Straddle"></select>
+            <input id="pfl-straddle" type="number" value="2" min="2" step="0.5" disabled aria-label="Straddle in big blinds" data-tip="The straddle in big blinds, at least 2. With two or three straddles this is the first one, and each one after it is double."> <span>bb</span></label>
+          <details id="pfl-straddle-more" class="pfl-straddle-more" hidden>
+            <summary id="pfl-straddle-note" data-tip="Who posts, who acts first and what a first raise must be. Click to change any of it."></summary>
+            <label data-tip="The seat that posts the straddle.">Posted by <select id="pfl-straddle-seat"></select></label>
+            <label data-tip="Card rooms differ. Either the seat after the straddle starts the action, or the first seat starts as in a hand without a straddle and the straddler waits until the blinds have acted. Either way the straddler acts last before the flop.">First to act <select id="pfl-straddle-first"></select></label>
+            <label data-tip="One amount for each straddle, separated by commas. Each must be at least double the one before.">Amounts (bb) <input id="pfl-straddle-amounts" type="text"></label>
+          </details>
+          <label>Open sizes (bb) <input id="pfl-opens" type="text" value="2.5" data-tip="What an open raises to, in big blinds. Separate several sizes with commas. With a straddle use at least double the straddle. Leave empty for no raises (all-in can still be allowed)."></label>
           <label>3-bet ×prev <input id="pfl-mult" type="text" value="3" data-tip="A 3-bet is this many times the raise it faces: 3 turns a 2.5 bb open into 7.5 bb. Separate several sizes with commas. With the box beside it filled, this is the size in position. Sizes by seat are set below."></label>
           <div class="pfl-raises">
             <label data-tip="How many raises a hand can have. The open is raise 1, a 3-bet is 2, a 4-bet is 3, a 5-bet is 4. The last one can never be re-raised, so a solve leans on it too much: allow one more raise than the last one you want to study.">Max raises <input id="pfl-maxraises" type="number" value="4" min="1" max="8"></label>
@@ -364,6 +438,7 @@
           </select></label>
           <label data-tip="Percent of the pot, taken when it is won. The rake type decides which pots are charged.">Rake % <input id="pfl-rakepct" type="number" value="0" min="0" step="0.5"></label>
           <label data-tip="0 means no cap.">Rake cap (bb) <input id="pfl-rakecap" type="number" value="0" min="0" step="0.5"></label>
+          <label class="pfl-newrow" data-tip="A splash pot: money the card room adds to the pot before the cards are dealt, in big blinds. Nobody pays it and whoever wins the hand takes it, also when everyone folds before the flop. It is raked like the rest of the pot. 0 means no splash.">Splash (bb) <input id="pfl-splash" type="number" value="0" min="0" step="1"></label>
         </div>
         <div class="pfl-row">
           <label class="chk" data-tip="Lets players call the big blind instead of raising or folding."><input id="pfl-limp" type="checkbox"> allow limps</label>

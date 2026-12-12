@@ -2,6 +2,10 @@
 
 import { cellInfo, cellCombos, comboIndex, weightsToText } from './cards.js';
 import { api } from './api.js';
+import { paintCellText } from './cell_text.js';
+
+// the editor's orange (the middle of the gradient in app.css), for the text colour
+const FILL = { fillColor: '#ec8c29' };
 
 export class RangeEditor {
   constructor(matrixEl, opts) {
@@ -104,6 +108,7 @@ export class RangeEditor {
     fill.style.opacity = max > 0 ? 0.35 + 0.5 * (sum / combos.length / Math.max(max, 1e-9)) : 0;
     sub.textContent = max > 0 && max < 0.9995 ? Math.round(max * 100) + '' : '';
     cell.classList.toggle('empty', max <= 0);
+    paintCellText(cell, FILL);
   }
 
   render() {

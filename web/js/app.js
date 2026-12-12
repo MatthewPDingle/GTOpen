@@ -1,31 +1,66 @@
-// App bootstrap: tabs, the postflop setup & solve page, browser wiring.
+// App bootstrap: tabs, the Setup/Solve Postflop page, browser wiring.
 
 import { api, toast, normalizeError, spotPlayers, isThreeWay } from './api.js';
 import { RangeEditor } from './range_editor.js';
 import { Browser, cardChip } from './browse.js';
-import { RANKS, SUITS, SUIT_GLYPH, cardToString } from './cards.js';
+import { RANKS, SUITS, SUIT_GLYPH, cardToString, weightsToText } from './cards.js';
 import { initTooltips } from './tooltip.js';
 import { initPreflopLab } from './preflop_lab.js';
 import { exportPublicationLabel } from './preflop_preview.js';
+import { findLabExport, labBrowseContext } from './lab_context.js';
 import { initReports } from './reports.js';
+import { initMyHands } from './my_hands.js';
 import { initBrowseBestSize } from './best_size.js';
 import { initTrust } from './trust.js';
 import { allinThresholdPercent, allinThresholdRequest } from './threshold.js';
 import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
 import { initPixelGrids } from './pixel_grid.js';
 import { initVersion } from './version.js';
+import { initShare, SHARE_LEVEL } from './share.js';
+import { cleanPositions, tabLabel, withPositions } from './positions.js';
+import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
 
 const $ = id => document.getElementById(id);
 initTooltips();
 initPixelGrids();
-initVersion($('app-version'), api.version, $('app-restart'));
+const versionInfo = api.version().catch(() => null); // an older server has no /api/version
+initVersion($('app-version'), () => versionInfo, $('app-restart'));
+/** True once the running server is known to keep position names with a spot
+ *  (server level 9). An older one refuses a spot request that carries them,
+ *  so until then the names stay on this page only. */
+let serverKeepsPositions = false;
+const positionsReady = versionInfo.then(info => {
+  serverKeepsPositions = (info?.server_level ?? 0) >= 9;
+});
+// SHARE SOLVES: the top bar's opt-in switch (off until the user turns it on)
+const serverLevel = versionInfo.then(info => info?.server_level ?? 0);
+let serverShares = false;
+serverLevel.then(lv => { serverShares = lv >= SHARE_LEVEL; });
+initShare({
+  els: {
+    item: $('share-item'), label: $('share-label'), light: $('share-light'), note: $('share-note'),
+    panel: $('share-panel'), toggle: $('share-switch'), word: $('share-switch-word'),
+    name: $('share-name'), nameNote: $('share-name-note'),
+    postflop: $('share-postflop'), reports: $('share-reports'), hands: $('share-hands'),
+    pool: $('share-pool'), poolRow: $('share-pool-row'), poolWord: $('share-pool-word'), old: $('share-old'),
+    counts: $('share-counts'), warn: $('share-warn'), sentOpen: $('share-sent-open'), sent: $('share-sent'),
+  },
+  api, toast, level: serverLevel,
+});
 
 // ---------------------------------------------------------------------------
 // Tabs
 // ---------------------------------------------------------------------------
 
 const tabs = document.querySelectorAll('.tab');
+// The tab this page was on before a refresh (read before anything shows a
+// tab), and whether a tab has been shown since the page loaded.
+let tabBeforeRefresh = null;
+try { tabBeforeRefresh = sessionStorage.getItem(TAB_STORE); } catch { /* storage off */ }
+let tabShown = false;
 function showTab(name) {
+  tabShown = true;
+  try { sessionStorage.setItem(TAB_STORE, name); } catch { /* storage off */ }
   tabs.forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   document.querySelectorAll('.view').forEach(v =>
     v.classList.toggle('active', v.id === `view-${name}`));
@@ -35,6 +70,7 @@ function showTab(name) {
   // PREVIOUS tree's solution until the first solve finished
   if (name === 'browse' && state.built) browser.refresh();
   if (name === 'setup') drawChart(chartHistory); // canvas can't size/draw while hidden
+  if (name === 'hands') myHands.show();
   renderStrip();
 }
 tabs.forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
@@ -116,6 +152,60 @@ function syncSeatNames() {
 }
 for (let i = 0; i < 3; i++) $(`cfg-seat-${i}`).addEventListener('input', syncSeatNames);
 
+/** The two-player position names typed in SETUP ([first to act, last to
+ *  act]), or null when both are empty: the players are then OOP and IP. */
+const positionNames = () => cleanPositions([$('cfg-pos-0').value, $('cfg-pos-1').value]);
+
+/** The two range tabs carry the names: "BB · OOP" / "BTN · IP". */
+function syncPositionNames() {
+  const names = positionNames();
+  [0, 1].forEach(p => {
+    const tab = document.querySelector(`.rtab[data-player="${p}"]`);
+    const text = tabLabel(names, p);
+    if (tab && tab.textContent !== text) tab.textContent = text;
+  });
+}
+
+function setPositionFields(names) {
+  const clean = cleanPositions(names);
+  [0, 1].forEach(p => { $(`cfg-pos-${p}`).value = clean?.[p] || ''; });
+  syncPositionNames();
+}
+
+/** Names are labels, so typing one never asks for a rebuild: while SETUP
+ *  still describes the loaded two-player spot, the loaded spot (Browse, and
+ *  the next save of it) takes the new names at once. */
+let positionsTimer = null;
+/** Names typed here are still on their way to the server: a status reply
+ *  from before they land must not put the old ones back. */
+let positionsDirty = false;
+async function pushPositions() {
+  positionsTimer = null;
+  try {
+    if (!state.built || state.building || spotPlayers() !== 2 || setupPlayers !== 2) return;
+    const cfg = currentSpotRequest({ quiet: true });
+    if (!cfg || spotFingerprint(cfg) !== state.builtFingerprint) return;
+    const names = positionNames();
+    browser.setPositions(names);
+    state.builtSpot = withPositions(state.builtSpot, names);
+    try { localStorage.setItem('gtopen-last-spot', JSON.stringify(withPositions(cfg, names))); } catch { /* storage off */ }
+    if (serverKeepsPositions) await api.setPositions(names);
+  } catch (e) {
+    reportError(e, pushPositions, 'position names not saved');
+  } finally {
+    if (positionsTimer == null) positionsDirty = false;
+  }
+}
+for (const p of [0, 1]) {
+  $(`cfg-pos-${p}`).addEventListener('input', () => {
+    syncPositionNames();
+    renderStrip();
+    positionsDirty = true;
+    clearTimeout(positionsTimer);
+    positionsTimer = setTimeout(pushPositions, 400);
+  });
+}
+
 const REPORT_RUN_TIP = $('rep-run').dataset.tip || '';
 /** Switch the form between two and three players. Each count keeps its own
  *  ranges, stacks and sizes, so switching back loses nothing. */
@@ -134,7 +224,7 @@ function setSetupPlayers(n) {
   // Reports solve many flops with the two-player solver
   $('rep-run').disabled = three;
   $('rep-run').dataset.tip = three
-    ? 'Reports are for two players only for now. Set Players to 2 on the Setup & Solve page to run one.'
+    ? 'Reports are for two players only for now. Set Players to 2 on the Setup/Solve Postflop page to run one.'
     : REPORT_RUN_TIP;
   try { localStorage.setItem('gtopen-setup-players', String(setupPlayers)); } catch { /* storage off */ }
 }
@@ -199,6 +289,35 @@ function preflopKey() {
     +$('cfg-pot').value, +$('cfg-stack').value]);
 }
 
+// A range's text as SETUP sends it (an export's own text is written
+// differently), kept so each export is parsed once.
+const setupTextCache = new Map();
+function setupTextOf(text) {
+  if (!setupTextCache.has(text)) {
+    const p = api.parseRange(text)
+      .then(r => weightsToText(Array.from(Float32Array.from(r.weights))));
+    p.catch(() => setupTextCache.delete(text));
+    setupTextCache.set(text, p);
+  }
+  return setupTextCache.get(text);
+}
+
+/** Give Browse the Preflop Lab hand of the spot the server holds when the
+ *  page no longer has it: after a page refresh, an app restart or a loaded
+ *  save. The exports SEND TO POSTFLOP kept in this browser are matched by
+ *  ranges, pot and stack, so an edited spot stays without one. Looked up
+ *  once per built spot. */
+let labCheckedFor = null;
+async function restoreLabContext() {
+  const fp = state.builtFingerprint, req = state.builtSpot;
+  if (!state.built || !fp || !req || isThreeWay(req) || browser.preflop || labCheckedFor === fp) return;
+  labCheckedFor = fp;
+  const ex = await findLabExport(pflSpots(), req, setupTextOf).catch(() => null);
+  if (!ex || browser.preflop || state.builtFingerprint !== fp) return;
+  browser.preflop = labBrowseContext(ex);
+  if ($('view-browse').classList.contains('active')) browser.refresh();
+}
+
 /** Load a preflop-lab export into SETUP: both ranges, pot, stack, tab labels.
  *  Also remembered so BUILD TREE hands the preflop line to Browse's ribbon. */
 async function applyExportedSpot(ex) {
@@ -223,13 +342,10 @@ async function applyExportedSpot(ex) {
   previewNote.classList.toggle('hidden', !ex.publication);
   state.pendingPreflop = ex;
   state.pendingPreflopKey = preflopKey();
-  // the range tabs carry the positions from the lab: "BB · OOP" / "UTG · IP"
-  const rtabs = document.querySelectorAll('.rtab');
-  rtabs.forEach((x, i) => x.classList.toggle('active', i === 0));
-  if (rtabs.length >= 2) {
-    rtabs[0].textContent = `${ex.oop_pos} \u00b7 OOP`;
-    rtabs[1].textContent = `${ex.ip_pos} \u00b7 IP`;
-  }
+  // the positions from the lab: the range tabs read "BB · OOP" / "UTG · IP"
+  // and Browse names the players by them
+  setPositionFields([ex.oop_pos, ex.ip_pos]);
+  document.querySelectorAll('.rtab').forEach((x, i) => x.classList.toggle('active', i === 0));
   showTab('setup');
   refreshSession();
 }
@@ -297,6 +413,7 @@ async function applySpotToSetup(spot, { ranges = true } = {}) {
     return;
   }
   setSetupPlayers(2);
+  setPositionFields(spot.positions);
   if (spot.starting_pot != null) $('cfg-pot').value = spot.starting_pot;
   if (spot.effective_stack != null) $('cfg-stack').value = spot.effective_stack;
   if (spot.rake_pct != null) $('cfg-rake').value = spot.rake_pct;
@@ -550,6 +667,8 @@ function currentSpotRequest({ quiet = false } = {}) {
     oop: collectSizes('oop'),
     ip: collectSizes('ip'),
     ...(icm ? { icm } : {}),
+    // labels only (not part of the fingerprint below): BB, BTN, …
+    ...(serverKeepsPositions && positionNames() ? { positions: positionNames() } : {}),
   };
 }
 
@@ -763,7 +882,7 @@ function engineToken(st) {
 
 /** The strip's state: what to show, its tone, where clicking it should go
  *  (`target`: 'setup' = BUILD TREE, 'solve' = the SOLVE button; both are on
- *  the Postflop Setup & Solve page), and the phase to announce. `phase` changes only on a real state change, so the
+ *  the Setup/Solve Postflop page), and the phase to announce. `phase` changes only on a real state change, so the
  *  live region does not read the iteration count on every poll. */
 function stripStateInfo() {
   const st = state.status;
@@ -906,6 +1025,7 @@ window.addEventListener('mouseup', scheduleSessionRefresh);
  *  reports' OPEN IN BROWSE build-then-solve. */
 async function buildTree() {
   if (state.building) return false;
+  await positionsReady; // whether the request may carry the position names
   const cfg = currentSpotRequest();
   if (!cfg) {
     if (state.board.length < 3) reportError(new Error('pick at least a 3-card flop'));
@@ -964,23 +1084,18 @@ async function buildTree() {
     // Preflop context for Browse (position labels + ribbon prefix) comes from
     // the last Preflop Lab export — but only while SETUP still matches it. A
     // build with edited ranges/pot/stack is a different spot: drop the stale
-    // lab context (ribbon, positions, villain profiles) for good.
+    // lab context (ribbon, villain profiles) for good. The position names
+    // are SETUP's own fields now, so they stay until they are changed there.
     if (!three && state.pendingPreflop && preflopKey() !== state.pendingPreflopKey) {
       state.pendingPreflop = null;
       state.pendingPreflopKey = null;
-      const rtabs = document.querySelectorAll('.rtab');
-      if (rtabs.length >= 2) { rtabs[0].textContent = 'OOP'; rtabs[1].textContent = 'IP'; }
     }
     browser.seats = three ? cfg.seats.slice() : null; // Browse names three players by seat
-    if (!three && state.pendingPreflop) {
-      const ex = state.pendingPreflop;
-      browser.preflop = { oop: ex.oop_pos, ip: ex.ip_pos, potBb: ex.pot_bb,
-        effStackBb: ex.eff_stack_bb, segments: ex.segments || [],
-        villains: ex.villains || null, aggressor: ex.aggressor ?? null,
-        pot_type: ex.pot_type ?? null };
-    } else {
-      browser.preflop = null;
-    }
+    browser.setPositions(three ? null : positionNames()); // and two by their positions
+    // (With no export on the page, e.g. after a refresh, the status poll
+    // below looks the spot up among the exports this browser kept.)
+    browser.preflop = !three && state.pendingPreflop ? labBrowseContext(state.pendingPreflop) : null;
+    labCheckedFor = null;
     localStorage.setItem(three ? 'gtopen-last-spot-3' : 'gtopen-last-spot', JSON.stringify(cfg));
     // the server reset its status to "ready" (iteration 0, no history): resync
     // the pill, strip, readouts, chart and header solve bar — after a finished
@@ -1021,7 +1136,7 @@ async function buildTree() {
 $('btn-build').addEventListener('click', () => { buildTree(); });
 
 // ---------------------------------------------------------------------------
-// Solve (step 05 of the Postflop Setup & Solve page)
+// Solve (step 05 of the Setup/Solve Postflop page)
 // ---------------------------------------------------------------------------
 
 /** SOLVE: rebuild first when SETUP no longer describes the tree, then run.
@@ -1104,6 +1219,8 @@ function updateIps(st) {
   if (!ipsPrev || st.iteration !== ipsPrev.iter) ipsPrev = { iter: st.iteration, t: now };
 }
 
+// What a running My Hands check says in the top bar ('' when none runs).
+let handsBusy = () => '';
 function startPolling() {
   if (state.polling) clearInterval(state.polling);
   state.polling = setInterval(pollStatus, 1000);
@@ -1121,6 +1238,15 @@ async function pollStatus() {
   else if (st.state === 'done') pill.classList.add('done');
   else if (st.state === 'ready') pill.classList.add('ready');
   $('status-text').textContent = (state.stopping ? 'stopping' : st.state) + (st.state === 'running' ? ` · iter ${st.iteration}` : '');
+  // a My Hands check works the solver too (it solves each hand's flop): say
+  // so here, on every tab, with the way to its progress and its STOP
+  const hands = st.state === 'running' ? '' : handsBusy();
+  pill.classList.toggle('hands', !!hands);
+  if (hands) {
+    pill.classList.add('running');
+    $('status-text').textContent = hands;
+    pill.dataset.tip = 'My Hands is checking your hands: each flop you played is solved on its own, which keeps the GPU busy. Click to see how far it is, or to stop it.';
+  } else delete pill.dataset.tip;
 
   $('iter-now').textContent = st.iteration;
   $('elapsed-now').textContent = `${Math.round(st.elapsed_secs)}s`;
@@ -1142,7 +1268,16 @@ async function pollStatus() {
   $('mem-info').textContent = st.tree ? detailLine(st.tree, st) : '';
   // Browse names three players by their seats (also after a page reload)
   browser.seats = isThreeWay(st.spot_request) ? (st.spot_request.seats || SEAT_DEFAULTS).slice() : null;
+  // ... and two players by their positions; the server keeps those with the
+  // spot, so they are there after a reload and on a loaded save. (An older
+  // server does not: the names set at BUILD then stay as they are.)
+  if (serverKeepsPositions && !positionsDirty && st.spot_request &&
+      browser.setPositions(isThreeWay(st.spot_request) ? null : st.spot_request.positions) &&
+      $('view-browse').classList.contains('active')) {
+    browser.refresh();
+  }
   refreshSession();
+  restoreLabContext();
   if (st.state === 'error' && st.error && st.error !== solveErrorShown) {
     solveErrorShown = st.error;
     reportError(new Error(st.error), null, 'solve');
@@ -1165,25 +1300,29 @@ async function pollStatus() {
       state.polling = null;
     }
   }
-  // first poll after a reload: land on Browse when a solve has already
-  // finished (AFTER state.solved is settled above, so the tab switch renders)
+  // first poll after the page loads: the page opens on the Preflop Lab
+  // unless this is a refresh (then the tab it was on) or a link to a Browse
+  // node (start_tab.js). AFTER state.solved is settled above, so the tab
+  // switch renders. A tab the user clicked in the meantime stays.
   if (firstPoll) {
     firstPoll = false;
-    if (st.tree) {
-      // Deep link: open Browse at a node, e.g. /#line=a1,a1,cQh
-      // (a<i> = action index i, c<card> = turn/river card). Honored whenever
-      // a tree exists — done, stopped and mid-solve are all browsable.
-      const m = location.hash.match(/^#line=([a-zA-Z0-9,]+)$/);
-      if (m) {
-        // set the path first: the tab switch does the (single) node fetch,
-        // and a malformed link falls back to the root via refresh()'s recovery
-        browser.path = m[1].split(',').map(t =>
-          t[0] === 'a' ? { type: 'action', index: +t.slice(1) }
-                       : { type: 'card', card: t.slice(1) });
-        showTab('browse');
-      } else if (st.state === 'done') {
-        showTab('browse');
-      }
+    // Deep link: open Browse at a node, e.g. /#line=a1,a1,cQh
+    // (a<i> = action index i, c<card> = turn/river card). Honored whenever
+    // a tree exists — done, stopped and mid-solve are all browsable.
+    const m = location.hash.match(/^#line=([a-zA-Z0-9,]+)$/);
+    const tab = startTab({
+      navType: performance.getEntriesByType?.('navigation')[0]?.type,
+      saved: tabBeforeRefresh, hasTree: !!st.tree, deepLink: !!m,
+    });
+    if (m && st.tree) {
+      // set the path first: the tab switch does the (single) node fetch,
+      // and a malformed link falls back to the root via refresh()'s recovery
+      browser.path = m[1].split(',').map(t =>
+        t[0] === 'a' ? { type: 'action', index: +t.slice(1) }
+                     : { type: 'card', card: t.slice(1) });
+      showTab('browse');
+    } else if (!tabShown && tab !== DEFAULT_TAB) {
+      showTab(tab);
     }
   }
 }
@@ -1324,6 +1463,7 @@ async function loadSolve() {
     state.running = false; // the loaded session is settled, not running
     state.saved = true; // it IS the on-disk copy
     browser.reset(); // different solve: drop any stale browse line
+    labCheckedFor = null; // ... and look its Preflop Lab hand up again
     // SETUP must describe the loaded solve: SOLVE compares SETUP's
     // fingerprint against the session's and rebuilds on a mismatch. Left
     // holding the previous spot, that would throw the loaded solve (and its
@@ -1331,6 +1471,7 @@ async function loadSolve() {
     try {
       const st = await api.status();
       if (st && st.spot_request) {
+        browser.setPositions(isThreeWay(st.spot_request) ? null : st.spot_request.positions);
         await applySpotToSetup(st.spot_request);
         // a page refresh restores SETUP from this key: left on the last BUILT
         // spot, the refreshed page would call the loaded solve "SETUP changed"
@@ -1359,7 +1500,6 @@ const browser = new Browser({
   actionList: $('action-list'),
   actionsTitle: $('actions-title'),
   cardPicker: $('card-picker'),
-  runouts: $('runouts-report'),
   handsContent: $('hands-content'),
   handsLabel: $('hands-label'),
   handsTabs: document.querySelector('.hands-tabs'),
@@ -1383,6 +1523,10 @@ const trustDial = initTrust($('trust-panel'), {
   toast,
   villain: () => browser.villainLocked,
   posLabel: p => browser.posLabel(p),
+  // the box hangs under the model's chip in the LOCKS list, which shows the level
+  anchor: () => document.querySelector('#view-browse .lb-chip.model'),
+  evidence: () => browser.modelEvidence(),
+  onChange: () => browser.renderLocksBar(),
   startSweep: async () => {
     // A sweep is a solve: it discards a running or unsaved solve, so it takes
     // the same discard confirms as LOAD and BUILD rather than silently losing work.
@@ -1402,6 +1546,9 @@ const trustDial = initTrust($('trust-panel'), {
   },
 });
 browser.onVillainLocksChange = () => trustDial.refresh();
+browser.modelDial = () => trustDial.chip();
+browser.onModelChip = () => trustDial.toggle();
+browser.onLocksBar = () => trustDial.place();
 // lock edits clear the server's trust readout: resync once
 browser.onLockEdit = () => pollStatus();
 // Browse "find best size": a one-board size sweep of the bet at this node
@@ -1409,6 +1556,8 @@ const browseBestSize = initBrowseBestSize($('bestsize-browse'), {
   toast,
   // the tree being browsed (not SETUP, which may have been edited since)
   currentSpot: () => state.builtSpot ? JSON.parse(JSON.stringify(state.builtSpot)) : currentSpotRequest(),
+  // the bettor's name in the box: its seat (BB, BTN) when the spot has one
+  posLabel: p => browser.posLabel(p),
   openInBrowse: (spot, board) => openReportSpot(spot, board, []),
   // the saved sweep lives in the Reports library: refresh it, then open the
   // report by name (the library search may not list its card)
@@ -1429,6 +1578,8 @@ $('seg-player').addEventListener('click', e => {
 $('seg-mode').querySelectorAll('button').forEach(b =>
   b.addEventListener('click', () => {
     browser.mode = b.dataset.v;
+    // WHY opens its story beside the grid
+    if (browser.mode === 'why') browser.handsTab = 'why';
     // renderActions too: the EXPLOIT banner lives in the actions panel and
     // must appear/disappear with the mode
     browser.syncSegs(); browser.renderActions(); browser.renderMatrix(); browser.renderLegend();
@@ -1475,9 +1626,11 @@ initPreflopLab({
     preset: $('pfl-preset'), scnSave: $('pfl-scn-save'), scnDel: $('pfl-scn-del'),
     players: $('pfl-players'), stack: $('pfl-stack'),
     smallBlind: $('pfl-sb'), bigBlind: $('pfl-bb'),
-    straddleOn: $('pfl-straddle-on'), straddle: $('pfl-straddle'), straddleNote: $('pfl-straddle-note'),
+    straddleType: $('pfl-straddle-type'), straddle: $('pfl-straddle'),
+    straddleMore: $('pfl-straddle-more'), straddleNote: $('pfl-straddle-note'),
+    straddleSeat: $('pfl-straddle-seat'), straddleFirst: $('pfl-straddle-first'), straddleAmounts: $('pfl-straddle-amounts'),
     opens: $('pfl-opens'), mult: $('pfl-mult'), maxRaises: $('pfl-maxraises'),
-    ante: $('pfl-ante'), anteBy: $('pfl-ante-by'), rakePct: $('pfl-rakepct'), rakeCap: $('pfl-rakecap'), rakeType: $('pfl-raketype'),
+    ante: $('pfl-ante'), anteBy: $('pfl-ante-by'), splash: $('pfl-splash'), rakeType: $('pfl-raketype'), rakePct: $('pfl-rakepct'), rakeCap: $('pfl-rakecap'),
     limp: $('pfl-limp'), allin: $('pfl-allin'), jamPct: $('pfl-jampct'), eq3: $('pfl-eq3'),
     build: $('pfl-build'), solve: $('pfl-solve'), stop: $('pfl-stopbtn'),
     prog: $('pfl-prog'),
@@ -1521,9 +1674,13 @@ initPreflopLab({
 // Flop reports
 // ---------------------------------------------------------------------------
 
-/** Apply a report's spot + a chosen board into SETUP, then build and solve. */
-async function openReportSpot(spot, board, steps = []) {
+/** Apply a report's spot + a chosen board into SETUP, then build and solve.
+ *  `steps` is where Browse lands: action indices up to the first card, or a
+ *  whole Browse path (My Hands). `pin` = `{ player, cell }` also picks a hand
+ *  in that player's grid. */
+async function openReportSpot(spot, board, steps = [], pin = null) {
   setSetupPlayers(2); // reports are two-player spots
+  setPositionFields(spot.positions);
   $('cfg-pot').value = spot.starting_pot;
   $('cfg-stack').value = spot.effective_stack;
   $('cfg-rake').value = spot.rake_pct;
@@ -1547,14 +1704,15 @@ async function openReportSpot(spot, board, steps = []) {
   await editor.setWeightsFromText(spot.range_oop);
   showTab('setup');
   refreshSession();
-  toast(`report spot loaded on ${board} — building…`);
+  toast(`${pin ? 'hand' : 'report spot'} loaded on ${board} — building…`);
   // await the build directly (polling a client flag raced against in-flight
   // builds), then solve, then land in Browse
   if (!await buildTree()) return;
   startSolve();
   // land at the report's line on this flop (its action steps up to the
   // first card; the tree is browsable mid-solve)
-  if (steps.length) browser.path = steps.map(i => ({ type: 'action', index: i }));
+  if (steps.length) browser.path = steps.map(i => (typeof i === 'number' ? { type: 'action', index: i } : i));
+  if (pin) { browser.player = pin.player; browser.selectedCell = pin.cell; }
   showTab('browse');
 }
 
@@ -1571,7 +1729,7 @@ const reports = initReports({
   },
   toast,
   onError: reportError,
-  currentSpot: () => (setupPlayers === 3 ? null : currentSpotRequest()),
+  currentSpot: opts => (setupPlayers === 3 ? null : currentSpotRequest(opts)),
   villains: () => {
     const pf = browser.preflop;
     if (!pf || !pf.villains) return null;
@@ -1583,8 +1741,25 @@ const reports = initReports({
     return null;
   },
   openInBrowse: openReportSpot,
+  // a card of a turn or river report: the open solve at that line
+  openLine: path => { browser.path = path; showTab('browse'); },
 });
-void reports;
+// MY HANDS: played hands checked against the solve
+const myHands = initMyHands({
+  els: {
+    drop: $('mh-drop'), file: $('mh-file'), addNote: $('mh-add-note'),
+    sessions: $('mh-sessions'), count: $('mh-count'), main: $('mh-main'),
+  },
+  toast,
+  // a hand's flop, solved again in Browse at one of its decisions
+  openHand: ({ spot, board, path, player, cell }) => openReportSpot(spot, board, path, { player, cell }),
+  // an older server refuses a job that names its Lab export
+  namesLab: () => serverShares,
+});
+handsBusy = myHands.busy;
+$('status-pill').addEventListener('click', () => { if (handsBusy()) showTab('hands'); });
+// Browse's TURN REPORT / RIVER REPORT button at the card picker
+browser.onStreetReport = path => { showTab('reports'); reports.buildStreetReport(path); };
 
 // ---------------------------------------------------------------------------
 // State lines for controls this file does not drive
@@ -1632,6 +1807,13 @@ try {
     await fillThreeWayForm(lastSpot3, { ranges: false }).catch(() => {});
   }
   if (want !== setupPlayers) setSetupPlayers(want);
+  // the server's names for the two-player spot it holds win over the ones
+  // this browser remembered (they may have been typed somewhere else)
+  await positionsReady;
+  const held2 = st?.spot_request && !isThreeWay(st.spot_request) ? st.spot_request : null;
+  if (serverKeepsPositions && held2 && spotFingerprint(held2) === spotFingerprint(lastSpot)) {
+    setPositionFields(held2.positions);
+  }
   refreshSession();
   // initial status poll
   pollStatus();

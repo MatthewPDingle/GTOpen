@@ -72,6 +72,24 @@ const KIND_POT_SHARE: u8 = 2;
 const DCFR_ALPHA: f64 = 1.5;
 const DCFR_GAMMA: f64 = 2.0;
 
+/// Live straddles other than the single UTG straddle (`utg_straddle`). The
+/// amounts are in `posts`; the blinds stay in the last two seats and seat
+/// identities never move. The last straddler acts last before the flop;
+/// after the flop every seat acts in its usual place.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StraddleSetup {
+    /// Seats that post a straddle, in the order they post: each amount is at
+    /// least double the one before (the first at least double the big blind).
+    pub seats: Vec<usize>,
+    /// False: the seat after the last straddle acts first and action runs
+    /// clockwise from there (re-straddles from UTG, a Mississippi straddle).
+    /// True, with one straddle: seat 0 acts first as in an unstraddled hand
+    /// and the straddler is passed over, acting after the big blind for the
+    /// whole preflop round (the button straddle where UTG starts).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub utg_first: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PreflopConfig {
     /// Seats clockwise from the usual first preflop seat (UTG..BTN,SB,BB).
@@ -92,6 +110,11 @@ pub struct PreflopConfig {
     /// remain SB/BB in the final two seats. False preserves legacy trees.
     #[serde(default, skip_serializing_if = "is_false")]
     pub utg_straddle: bool,
+    /// Every other straddle set-up: several straddles, a straddle from the
+    /// button or another seat, either order of action. Absent (every older
+    /// game) leaves the tree exactly as `utg_straddle` alone makes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub straddle: Option<StraddleSetup>,
     /// Dead ante per seat (goes to the pot, does not count toward calls).
     #[serde(default)]
     pub ante: f64,
@@ -101,6 +124,13 @@ pub struct PreflopConfig {
     /// every older save) leaves the game exactly as it was.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub bb_ante: f64,
+    /// Splash pot: money the house puts in the pot before the cards are
+    /// dealt. No seat pays it, so it is in every node's `pot` and in no
+    /// seat's `invested`; whoever wins the hand wins it, a preflop fold-out
+    /// included, and it is raked like the rest of the pot. Zero (the
+    /// default, and every older save) leaves the game exactly as it was.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub splash: f64,
     /// Allow open-limps / limps behind (calls with no raise pending).
     #[serde(default)]
     pub limp: bool,
@@ -254,20 +284,72 @@ impl PreflopConfig {
     pub fn left(&self, seat: usize, invested: f64) -> f64 {
         self.stack_of(seat) - invested + self.ante_of(seat)
     }
+    /// True with any live straddle.
+    pub fn has_straddle(&self) -> bool {
+        self.utg_straddle || self.straddle.is_some()
+    }
+    /// Seats holding a live straddle, in the order they posted.
+    pub fn straddle_seats(&self) -> &[usize] {
+        match &self.straddle {
+            Some(setup) => &setup.seats,
+            None if self.utg_straddle => &[0],
+            None => &[],
+        }
+    }
+    /// The straddler who is passed over and acts after the big blind
+    /// (`StraddleSetup::utg_first`).
+    fn late_seat(&self) -> Option<usize> {
+        self.straddle
+            .as_ref()
+            .filter(|setup| setup.utg_first)
+            .map(|setup| setup.seats[0])
+    }
     pub fn first_to_act(&self) -> usize {
-        usize::from(self.utg_straddle)
+        match &self.straddle {
+            Some(setup) if setup.utg_first => 0,
+            Some(setup) => (setup.seats[setup.seats.len() - 1] + 1) % self.positions.len(),
+            None => usize::from(self.utg_straddle),
+        }
+    }
+    /// The seat whose turn follows `seat`'s before the flop: the next seat
+    /// clockwise, except around a straddler who acts after the big blind.
+    #[inline]
+    pub fn next_to_act(&self, seat: usize) -> usize {
+        let n = self.positions.len();
+        match self.late_seat() {
+            None => (seat + 1) % n,
+            Some(late) if seat == late => 0,
+            Some(late) if seat + 1 == n => late,
+            Some(late) if seat + 1 == late => seat + 2,
+            Some(_) => seat + 1,
+        }
+    }
+    /// Every seat in the order they act before the flop.
+    pub fn preflop_order(&self) -> Vec<usize> {
+        let mut out = vec![self.first_to_act()];
+        while out.len() < self.positions.len() {
+            out.push(self.next_to_act(out[out.len() - 1]));
+        }
+        out
     }
     pub fn unraised_winner(&self) -> Option<usize> {
-        if self.utg_straddle {
+        if self.straddle.is_some() {
+            self.preflop_order().last().copied()
+        } else if self.utg_straddle {
             Some(0)
         } else {
             self.posts.iter().rposition(|p| *p > 0.0)
         }
     }
     fn posted_blind(&self, seat: usize) -> bool {
-        self.posts[seat] > 0.0 && !(self.utg_straddle && seat == 0)
+        self.posts[seat] > 0.0 && !self.straddle_seats().contains(&seat)
     }
     fn acts_before(&self, a: usize, b: usize) -> bool {
+        if self.late_seat().is_some() {
+            let order = self.preflop_order();
+            let rank = |s: usize| order.iter().position(|&x| x == s);
+            return rank(a) < rank(b);
+        }
         let n = self.positions.len();
         let start = self.first_to_act();
         (a + n - start) % n < (b + n - start) % n
@@ -322,6 +404,11 @@ impl PreflopConfig {
                     .then_with(|| b.cmp(&a))
             }); // Equal blinds: seat 1 is still the BB/OOP.
             return out;
+        }
+        if self.straddle.is_some() {
+            // A straddle buys last action before the flop only: after it
+            // the blinds act first and every other seat keeps its place.
+            return [n - 2, n - 1].into_iter().chain(0..n - 2).collect();
         }
         let mut blinds: Vec<usize> = (0..n).filter(|&i| self.posts[i] > 0.0).collect();
         blinds.sort_by(|&a, &b| self.posts[a].partial_cmp(&self.posts[b]).unwrap());
@@ -1294,12 +1381,12 @@ impl PreflopSolver {
     }
 
     fn next_actor(&self, st: &BuildState) -> Option<usize> {
-        next_actor_of(self.n, st)
+        next_actor_of(&self.cfg, self.n, st)
     }
 
     fn build(&mut self, st: BuildState, lim_nodes: u64, lim_mb: f64) -> Result<u32, String> {
         let live = ((1u32 << self.n) - 1) & !st.folded;
-        let pot: f64 = st.invested.iter().sum();
+        let pot = pot_of(&self.cfg, &st.invested);
 
         // fold-win terminal
         if self.live_count(live) == 1 {
@@ -1331,7 +1418,7 @@ impl PreflopSolver {
             let idx = self.nodes.len() as u32;
             let (invested, pot, side_pots) = match settle_pots(&self.cfg, &st.invested, live) {
                 Some((invested, side_pots)) => {
-                    let pot = invested.iter().sum();
+                    let pot = pot_of(&self.cfg, &invested);
                     (invested, pot, side_pots)
                 }
                 None => (st.invested.clone(), pot, Vec::new()),
@@ -3370,7 +3457,7 @@ impl PreflopSolver {
         // In unstraddled histories BB's unopened "policy" is only a free-check
         // placeholder. Facing a live straddle it is a paid decision. Generate
         // that unsupported entry from aggregate stats instead of copying 100% calls.
-        let paid_bb_entry = self.cfg.utg_straddle && seat + 1 == self.n;
+        let paid_bb_entry = self.cfg.has_straddle() && seat + 1 == self.n;
         if self.iteration == 0 {
             return Err("solve the unlocked game first — profiles distort that equilibrium".into());
         }
@@ -3999,27 +4086,77 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
     if cfg.card_removal && cfg.icm.is_some() {
         return Err("blockers (card_removal) do not support ICM games yet".into());
     }
-    if cfg.utg_straddle {
-        if n < 3
+    if cfg.utg_straddle && cfg.straddle.is_some() {
+        return Err("set `utg_straddle` or `straddle`, not both".into());
+    }
+    if cfg.utg_straddle
+        && (n < 3
             || cfg.posts[n - 1] <= 0.0
             || cfg.posts[n - 2] <= 0.0
             || cfg.posts[n - 2] > cfg.posts[n - 1]
             || cfg.posts[0] < 2.0 * cfg.posts[n - 1]
-            || cfg.posts[1..n - 2].iter().any(|p| *p != 0.0)
-        {
-            return Err("UTG straddle requires 3+ seats, SB/BB in the last two seats, and posts[0] at least twice BB".into());
+            || cfg.posts[1..n - 2].iter().any(|p| *p != 0.0))
+    {
+        return Err("UTG straddle requires 3+ seats, SB/BB in the last two seats, and posts[0] at least twice BB".into());
+    }
+    if let Some(setup) = &cfg.straddle {
+        let seats = &setup.seats;
+        if n < 4 {
+            return Err("this straddle needs 4 or more players".into());
         }
+        if seats.is_empty()
+            || seats.iter().any(|&q| q + 2 >= n)
+            || (1..seats.len()).any(|i| seats[..i].contains(&seats[i]))
+        {
+            return Err("straddle seats must be different seats, none of them a blind".into());
+        }
+        if seats.len() == 1 && seats[0] == 0 {
+            return Err("one straddle on the first seat is `utg_straddle`".into());
+        }
+        if setup.utg_first && seats.len() != 1 {
+            return Err("the first seat can only start the action around a single straddle".into());
+        }
+        if cfg.posts[n - 1] <= 0.0
+            || cfg.posts[n - 2] <= 0.0
+            || cfg.posts[n - 2] > cfg.posts[n - 1]
+            || (0..n - 2).any(|q| !seats.contains(&q) && cfg.posts[q] != 0.0)
+        {
+            return Err(
+                "a straddle needs the small and big blind in the last two seats and no other posts"
+                    .into(),
+            );
+        }
+        let mut least = 2.0 * cfg.posts[n - 1];
+        for &q in seats {
+            // (NaN fails this too, so it never reaches the tree)
+            if !(cfg.posts[q] >= least - 1e-9) {
+                return Err(format!(
+                    "{}'s straddle must be at least {} bb, double the post before it",
+                    cfg.positions[q], least
+                ));
+            }
+            least = 2.0 * cfg.posts[q];
+        }
+    }
+    if cfg.has_straddle() {
+        // A first raise is at least double the last (biggest) straddle.
+        let straddle = cfg
+            .straddle_seats()
+            .iter()
+            .map(|&q| cfg.posts[q])
+            .fold(0.0, f64::max);
         for sizes in
             std::iter::once(&cfg.open_raises).chain(cfg.open_raises_by_seat.iter().flatten())
         {
             if sizes
                 .iter()
-                .any(|&to| to < 2.0 * cfg.posts[0] - 1e-9 && to < cfg.max_stack() - 1e-9)
+                .any(|&to| to < 2.0 * straddle - 1e-9 && to < cfg.max_stack() - 1e-9)
             {
                 return Err(format!(
-                    "With a {} bb UTG straddle, opening raises must be at least {} bb (or all-in)",
-                    cfg.posts[0],
-                    2.0 * cfg.posts[0]
+                    "With a {} bb {}straddle, opening raises must be at least {} bb (or all-in)",
+                    straddle,
+                    if cfg.utg_straddle { "UTG " } else { "" },
+                    2.0 * straddle
                 ));
             }
         }
@@ -4043,6 +4180,16 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
             "bb_ante must be finite and >= 0, got {}",
             cfg.bb_ante
         ));
+    }
+    if !cfg.splash.is_finite() || cfg.splash < 0.0 {
+        return Err(format!(
+            "splash must be finite and >= 0, got {}",
+            cfg.splash
+        ));
+    }
+    if cfg.splash != 0.0 && cfg.icm.is_some() {
+        // chips from outside the table would change every prize equity
+        return Err("a splash pot cannot be combined with tournament payouts (ICM)".into());
     }
     let biggest_post = cfg.posts.iter().cloned().fold(0.0, f64::max);
     if let Some(stacks) = &cfg.stacks {
@@ -4187,13 +4334,14 @@ fn root_state(cfg: &PreflopConfig, n: usize) -> BuildState {
     }
 }
 
-fn next_actor_of(n: usize, st: &BuildState) -> Option<usize> {
-    for k in 0..n {
-        let s = (st.next_seat + k) % n;
+fn next_actor_of(cfg: &PreflopConfig, n: usize, st: &BuildState) -> Option<usize> {
+    let mut s = st.next_seat;
+    for _ in 0..n {
         let bit = 1u32 << s;
         if st.folded & bit == 0 && st.allin & bit == 0 && st.needs & bit != 0 {
             return Some(s);
         }
+        s = cfg.next_to_act(s);
     }
     None
 }
@@ -4325,7 +4473,7 @@ fn next_state_of(
         limpers: st.limpers,
         callers: st.callers,
         call_money: st.call_money,
-        next_seat: (actor + 1) % n,
+        next_seat: cfg.next_to_act(actor),
         aggressor: st.aggressor,
         acted: st.acted.clone(),
     };
@@ -4374,14 +4522,26 @@ fn next_state_of(
     ns
 }
 
+/// The pot: what every seat has put in, plus the splash when there is one
+/// (the test keeps a game without one on the sum it always had, bit for bit).
+#[inline]
+fn pot_of(cfg: &PreflopConfig, invested: &[f64]) -> f64 {
+    let bets: f64 = invested.iter().sum();
+    if cfg.splash != 0.0 {
+        bets + cfg.splash
+    } else {
+        bets
+    }
+}
+
 /// Settle a POT_SHARE terminal's money: return the top contributor's
 /// uncalled chips, then split the pot into a main pot and side pots by
 /// all-in level. Returns None when nothing changes and there is one pot
 /// (always so with equal stacks), so those terminals stay bit-identical.
 ///
-/// Antes and folded seats' chips are dead money: antes go to the main pot,
-/// folded chips to every pot their contribution reaches. Each pot is
-/// (amount, mask of live seats eligible to win it).
+/// Antes, a splash and folded seats' chips are dead money: antes and the
+/// splash go to the main pot, folded chips to every pot their contribution
+/// reaches. Each pot is (amount, mask of live seats eligible to win it).
 fn settle_pots(
     cfg: &PreflopConfig,
     invested: &[f64],
@@ -4425,6 +4585,9 @@ fn settle_pots(
             .sum();
         if k == 0 {
             amount += cfg.ante * n as f64 + cfg.bb_ante;
+            if cfg.splash != 0.0 {
+                amount += cfg.splash;
+            }
         }
         let mask = (0..n)
             .filter(|&i| is_live(i) && inv[i] - cfg.ante_of(i) >= level - 1e-9)
@@ -4584,7 +4747,7 @@ impl CountWalk<'_> {
         if live.count_ones() == 1 {
             return; // fold-win terminal
         }
-        let Some(actor) = next_actor_of(n, &st) else {
+        let Some(actor) = next_actor_of(self.cfg, n, &st) else {
             self.pot_share(&st, live, &sources);
             return;
         };
@@ -4636,7 +4799,7 @@ impl CountWalk<'_> {
             let invested = settled
                 .as_ref()
                 .map_or(&st.invested, |(invested, _)| invested);
-            let pot: f64 = invested.iter().sum();
+            let pot = pot_of(cfg, invested);
             let left = (0..n)
                 .filter(|&q| live & (1 << q) != 0)
                 .map(|q| cfg.left(q, invested[q]))
@@ -4928,31 +5091,60 @@ pub fn archetypes_all() -> Vec<Archetype> {
 /// the postflop half of the same player (see `query::PostflopStats`).
 pub fn archetype_postflop(name: &str) -> crate::query::PostflopStats {
     use crate::query::PostflopStats;
-    let mk = |cbet: [f32; 3], fold_to_bet: [f32; 3], raise_bet: f32, donk: f32, sz: &str| {
-        PostflopStats {
-            cbet,
-            fold_to_bet,
-            raise_bet,
-            donk,
-            bet_size: sz.into(),
-            contextual_betting: None,
-        }
-    };
+    // lead = betting into the last raiser, stab = betting once he has
+    // checked; bet = the usual bet in percent of the pot (the nearest size on
+    // the menu is used). These are judgment, not measured rates.
+    let mk =
+        |cbet: [f32; 3], fold_to_bet: [f32; 3], raise_bet: f32, lead: f32, stab: f32, bet: f32| {
+            PostflopStats {
+                cbet,
+                fold_to_bet,
+                raise_bet,
+                // the one number older code read; kept between the two
+                donk: (lead + stab) / 2.0,
+                lead: Some(lead),
+                stab: Some(stab),
+                bet_size: "min".into(),
+                bet_pct: Some(bet),
+                contextual_betting: None,
+            }
+        };
     if name.starts_with("Whale") {
         // passive and sticky: rarely barrels, near-never folds or raises
-        mk([45.0, 34.0, 25.0], [28.0, 32.0, 38.0], 4.0, 16.0, "min")
+        mk(
+            [45.0, 34.0, 25.0],
+            [28.0, 32.0, 38.0],
+            4.0,
+            12.0,
+            25.0,
+            33.0,
+        )
     } else if name.starts_with("Nit") {
         // honest: bets when strong, folds when bet at, raises only the nuts
-        mk([50.0, 38.0, 28.0], [55.0, 60.0, 65.0], 4.0, 5.0, "max")
+        mk([50.0, 38.0, 28.0], [55.0, 60.0, 65.0], 4.0, 3.0, 15.0, 66.0)
     } else if name.starts_with("Calling") {
-        mk([40.0, 30.0, 22.0], [18.0, 22.0, 30.0], 3.0, 12.0, "min")
+        mk([40.0, 30.0, 22.0], [18.0, 22.0, 30.0], 3.0, 8.0, 20.0, 33.0)
     } else if name.starts_with("LAG") {
-        mk([75.0, 62.0, 50.0], [35.0, 38.0, 45.0], 13.0, 10.0, "min")
+        mk(
+            [75.0, 62.0, 50.0],
+            [35.0, 38.0, 45.0],
+            13.0,
+            8.0,
+            50.0,
+            66.0,
+        )
     } else if name.starts_with("Maniac") {
-        mk([90.0, 80.0, 70.0], [18.0, 22.0, 28.0], 22.0, 30.0, "max")
+        mk(
+            [90.0, 80.0, 70.0],
+            [18.0, 22.0, 28.0],
+            22.0,
+            15.0,
+            65.0,
+            75.0,
+        )
     } else {
         // TAG / default: near-solver aggression, honest-ish folds
-        mk([65.0, 55.0, 45.0], [42.0, 45.0, 50.0], 9.0, 6.0, "min")
+        mk([65.0, 55.0, 45.0], [42.0, 45.0, 50.0], 9.0, 4.0, 40.0, 50.0)
     }
 }
 
@@ -5176,6 +5368,68 @@ impl PreflopSolver {
         }
         Some(pairs.into_iter().unzip())
     }
+
+    /// What each action at `path`'s decision is worth to every hand class of
+    /// the seat to act, in bb won or lost over the whole hand: `na x 169`,
+    /// action-major like `PreflopNodeView::strategy`. The other seats play
+    /// their average strategies; after the action the seat itself plays its
+    /// best reply to them, so a class the solve never takes an action with
+    /// still gets a value for it (its own average play behind that action
+    /// was never trained). `None` for a class no opponent hand can sit
+    /// beside. The difference between two actions of a class is what the
+    /// worse one gives up; behind an action the range hardly takes the other
+    /// seats' replies are not solved either, so its value is rough.
+    pub fn action_values(&self, path: &[usize]) -> Result<Vec<Option<f32>>, String> {
+        let (node, reaches) = self.walk(path)?;
+        let nd = &self.nodes[node];
+        if nd.kind != KIND_ACTION {
+            return Err("no decision at the end of this line".into());
+        }
+        let p = nd.actor as usize;
+        // the reach mass of the other seats each class's value is scaled by
+        // (see terminal_value): one number, or one per class with card removal
+        let mut mass = [1f64; NUM_CLASSES];
+        if self.cfg.card_removal && self.icm.is_none() {
+            let mut one = [0f64; NUM_CLASSES];
+            for q in (0..self.n).filter(|&q| q != p) {
+                removal::conditioned_mass(&reaches[q], &mut one);
+                for h in 0..NUM_CLASSES {
+                    mass[h] *= one[h];
+                }
+            }
+        } else {
+            let mut plain = 1f64;
+            for q in (0..self.n).filter(|&q| q != p) {
+                plain *= reaches[q].iter().sum::<f32>() as f64;
+            }
+            mass = [plain; NUM_CLASSES];
+        }
+        let br_mode = if self.constrained_br(p) { 3 } else { 2 };
+        let na = nd.actions.len();
+        let mut out = Vec::with_capacity(na * NUM_CLASSES);
+        for a in 0..na {
+            let mut r = reaches.clone();
+            let values = self
+                .traverse_checkpoint(
+                    self.child(node, a),
+                    p,
+                    &mut r,
+                    br_mode,
+                    CheckpointNeeds {
+                        br: true,
+                        avg: false,
+                    },
+                    0,
+                )
+                .ok_or("stopped before the values were worked out")?
+                .br
+                .expect("requested best-reply values");
+            for h in 0..NUM_CLASSES {
+                out.push((mass[h] > 1e-12).then(|| (values[h] as f64 / mass[h]) as f32));
+            }
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -5188,5 +5442,7 @@ mod equity_invariant_tests;
 mod rake_tests;
 #[cfg(test)]
 mod removal_tests;
+#[cfg(test)]
+mod splash_tests;
 #[cfg(test)]
 mod stacks_tests;

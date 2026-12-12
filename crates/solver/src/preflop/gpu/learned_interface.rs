@@ -186,6 +186,7 @@ impl PreflopGpu {
             || s.cfg.realization != "balanced"
             || (!configured_rake_hu && s.cfg.rake_pct != 0.)
             || s.cfg.has_ante()
+            || s.cfg.splash != 0.0
             || self.research.is_some()
             || self.research_cohorts.is_some()
             || self.research_exact_reuse.is_some()

@@ -1,5 +1,7 @@
 // Thin API layer.
 
+import { readSeatGame, readSeatLibrary, readSeatScenario, readSeatView } from './seat_names.js';
+
 /** Longest error detail the UI will show — the first line of an error body,
  *  clamped, never a whole HTML response. */
 const MAX_DETAIL = 180;
@@ -73,7 +75,7 @@ function keepLine(keep) {
 }
 
 // One postflop spot is loaded at a time: a heads-up one (/api/*) or a
-// three-player one (/api/mw/*). The Setup & Solve and Browse pages call the
+// three-player one (/api/mw/*). The Setup/Solve Postflop and Browse Postflop pages call the
 // same functions for both; this is the number of players of the loaded spot.
 let players = 2;
 export const spotPlayers = () => players;
@@ -119,8 +121,14 @@ export const api = {
   stop: () => req('POST', mw() ? '/api/mw/stop' : '/api/stop'),
   status: () => mw() ? req('GET', '/api/mw/status').then(mwStatus) : req('GET', '/api/status'),
   version: () => req('GET', '/api/version'),
+  /** Name the two players of the loaded two-player spot (labels only, no rebuild). */
+  setPositions: positions => req('POST', '/api/spot/positions', { positions }),
   node: path => req('POST', mw() ? '/api/mw/node' : '/api/node', { path }),
   exploit: (path, exploiter) => req('POST', mw() ? '/api/mw/exploit' : '/api/exploit', { path, exploiter }),
+  /** Why a bet (action `target`) gains over the check, hand by hand; `groups`
+   *  labels the other player's hands. Two-player spots only. */
+  why: (path, target, groups) => req('POST', '/api/why', { path, target, groups }),
+  whyProgress: () => req('GET', '/api/why/progress'),
   pfBuild: (cfg, model) => req('POST', '/api/preflop/spot' + (model ? `?multiway_model=${encodeURIComponent(model)}` : ''), cfg),
   pfEstimate: cfg => req('POST', '/api/preflop/estimate', cfg),
   pfSolve: opts => req('POST', '/api/preflop/solve', opts || {}),
@@ -128,28 +136,41 @@ export const api = {
   pfCapabilities: () => req('GET', '/api/preflop/capabilities'),
   pfLeafNets: () => req('GET', '/api/preflop/leafnets'),
   pfStatus: () => req('GET', '/api/preflop/status'),
-  pfSession: () => req('GET', '/api/preflop/session'),
-  pfNode: path => req('POST', '/api/preflop/node', { path }),
+  pfSession: () => req('GET', '/api/preflop/session').then(readSeatGame),
+  pfNode: path => req('POST', '/api/preflop/node', { path }).then(readSeatView),
   pfExport: path => req('POST', '/api/preflop/export', { path }),
   pfExport3: path => req('POST', '/api/preflop/export3', { path }),
+  // what each action is worth to each hand class (My Hands)
+  pfActionEvs: path => req('POST', '/api/preflop/action-evs', { path }),
+  // My Hands: sessions of played hands and the worker that solves their flops
+  handsList: () => req('GET', '/api/hands'),
+  handsGet: (name, resultsOnly = false) => req('POST', '/api/hands/get', resultsOnly ? { name, results_only: true } : { name }),
+  handsSave: (name, doc, fresh = false) => req('POST', '/api/hands/save', { name, doc, fresh }),
+  handsDelete: name => req('POST', '/api/hands/delete', { name }),
+  handsRun: (name, jobs, opts = {}) => req('POST', '/api/hands/run', { name, jobs, ...opts }),
+  handsStatus: () => req('GET', '/api/hands/status'),
+  handsStop: () => req('POST', '/api/hands/stop'),
+  share: () => req('GET', '/api/share'),
+  shareSet: body => req('POST', '/api/share', body),
+  shareSent: () => req('GET', '/api/share/sent'),
   pfTable: seats => req('POST', '/api/preflop/table', { seats }),
   pfGenerate: (seat, stats, name, adaptive_from = 0.25) => req('POST', '/api/preflop/generate', { seat, stats, name, adaptive_from }),
   pfContextualPreview: (version, cfg, seat, context) => req('POST', '/api/preflop/contextual-preview', { version, cfg, seat, context }),
   pfModelEvidence: body => req('POST', '/api/preflop/model-evidence', body),
   pfArchetypes: () => req('GET', '/api/preflop/archetypes'),
-  rangeLab: () => req('GET', '/api/preflop/rangelab'),
-  rangeLabNode: request => req('POST', '/api/preflop/rangelab/node', request),
+  rangeLab: () => req('GET', '/api/preflop/rangelab').then(readSeatLibrary),
+  rangeLabNode: request => req('POST', '/api/preflop/rangelab/node', request).then(readSeatView),
   rangeLabExport: request => req('POST', '/api/preflop/rangelab/export', request),
   pfHero: seat => req('POST', '/api/preflop/hero', { seat }),
   pfTrust: trust => req('POST', '/api/preflop/trust', { trust }),
   pfProfiles: () => req('GET', '/api/preflop/profiles'),
   pfProfileSave: (name, profile) => req('POST', '/api/preflop/profiles/save', { name, profile }),
   pfProfileGet: name => req('POST', '/api/preflop/profiles/get', { name }),
-  pfScenarios: () => req('GET', '/api/preflop/scenarios'),
+  pfScenarios: () => req('GET', '/api/preflop/scenarios').then(list => Array.isArray(list) ? list.map(readSeatScenario) : list),
   pfScenarioSave: (name, scenario) => req('POST', '/api/preflop/scenarios/save', { name, scenario }),
   pfScenarioDelete: name => req('POST', '/api/preflop/scenarios/delete', { name }),
   pfSaveGame: name => req('POST', '/api/preflop/save', { name }),
-  pfLoadGame: name => req('POST', '/api/preflop/load', { name }),
+  pfLoadGame: name => req('POST', '/api/preflop/load', { name }).then(readSeatGame),
   pfSavedGames: () => req('GET', '/api/preflop/saves'),
   // keep: false = lock this decision only; 'own' = also keep the locked
   // player's earlier decisions on the line as solved; 'all' = both players'
@@ -166,6 +187,10 @@ export const api = {
   profileLocksClear: () => req('DELETE', '/api/profile_locks'),
   trust: trust => req('POST', '/api/trust', { trust }),
   reportsRun: body => req('POST', '/api/reports/run', body),
+  // run now, or wait in line while another report runs (server level 14)
+  reportsQueue: body => req('POST', '/api/reports/queue', body),
+  reportsQueueRemove: id => req('POST', '/api/reports/queue/remove', { id }),
+  reportsEstimate: body => req('POST', '/api/reports/estimate', body),
   reportsStatus: () => req('GET', '/api/reports/status'),
   reportsStop: () => req('POST', '/api/reports/stop'),
   reportsList: () => req('GET', '/api/reports'),

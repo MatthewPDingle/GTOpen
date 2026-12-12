@@ -54,6 +54,55 @@ pub const EQA: [&str; 7] = [
     "eqa_90", "eqa_80", "eqa_70", "eqa_60", "eqa_50", "eqa_25", "eqa_0",
 ];
 
+/// What a turn card does to the flop it lands on (mirrors
+/// web/js/report_turns.js — keep the two in lockstep). A card can be several
+/// at once (an overcard that also brings a third suit); `blank` is none.
+pub const TURN_KINDS: [&str; 6] = ["over", "pair_top", "pair_low", "flush", "straight", "blank"];
+
+/// Which `TURN_KINDS` the turn `card` is on `flop`.
+/// - over: higher than every flop card
+/// - pair_top / pair_low: pairs the highest flop rank / a lower one
+/// - flush: the third (or fourth) card of a suit
+/// - straight: a straight becomes possible with it (it and two flop ranks
+///   inside one run of five, an ace also low)
+pub fn turn_kinds(flop: &[Card], card: Card) -> [bool; 6] {
+    let r = rank(card) as i32;
+    let top = flop.iter().map(|&c| rank(c) as i32).max().unwrap_or(-1);
+    let paired = flop.iter().any(|&c| rank(c) as i32 == r);
+    let over = r > top;
+    let flush = flop.iter().filter(|&&c| suit(c) == suit(card)).count() >= 2;
+    // A straight becomes possible with this card: it and two other flop
+    // ranks sit inside one run of five (an ace also plays low, below the 2).
+    let mut ranks: Vec<i32> = Vec::new();
+    for &c in flop {
+        let x = rank(c) as i32;
+        for x in if x == 12 { vec![12, -1] } else { vec![x] } {
+            if !ranks.contains(&x) {
+                ranks.push(x);
+            }
+        }
+    }
+    let runs = |r: i32| {
+        (r - 4..=r).any(|lo| {
+            ranks
+                .iter()
+                .filter(|&&x| x != r && x >= lo && x <= lo + 4)
+                .count()
+                >= 2
+        })
+    };
+    let straight = !paired && (runs(r) || (r == 12 && runs(-1)));
+    let any = over || paired || flush || straight;
+    [
+        over,
+        paired && r == top,
+        paired && r != top,
+        flush,
+        straight,
+        !any,
+    ]
+}
+
 fn has_straight(rank_mask: u32) -> bool {
     let m = (rank_mask << 1) | ((rank_mask >> 12) & 1); // ace low
     let mut run = 0;
@@ -326,6 +375,28 @@ pub struct LineSummary {
     pub freqs: Vec<f32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub players: Vec<PlayerStat>,
+    /// On a flop board, at the turn's first decision and the replies to it:
+    /// this node split by what the turn card did to the flop, indexed like
+    /// `TURN_KINDS` (a card can count under several).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<TurnStat>,
+    /// Why the actor bets here, by kind of hand (`reasons::why_summary`):
+    /// only where a report was asked for it, at each player's first bet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<crate::reasons::WhySummary>,
+}
+
+/// One kind of turn card at a turn decision, pooled over its cards.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TurnStat {
+    /// How many turn cards of this kind the node was reached on.
+    pub cards: u32,
+    /// Each player's pair mass on these cards (the weight for pooling).
+    pub w: [f32; 2],
+    pub ev: [f32; 2],
+    pub eq: [f32; 2],
+    /// The actor's action frequencies on these cards.
+    pub freqs: Vec<f32>,
 }
 
 // ---------------------------------------------------------------------------
@@ -349,6 +420,16 @@ struct PAcc {
     cats: Option<[Vec<Acc1>; 3]>,
 }
 
+#[derive(Clone, Default)]
+struct TurnAcc {
+    cards: u32,
+    fsum: Vec<f64>,
+    fw: f64,
+    w: [f64; 2],
+    wev: [f64; 2],
+    weq: [f64; 2],
+}
+
 #[derive(Clone)]
 struct LineAcc {
     kind: &'static str,
@@ -360,6 +441,8 @@ struct LineAcc {
     fsum: Vec<f64>,
     fw: f64,
     players: [PAcc; 2],
+    /// Indexed like `TURN_KINDS`; empty where turn cards are not split.
+    turns: Vec<TurnAcc>,
 }
 
 fn merge_acc1(a: &mut Acc1, b: &Acc1) {
@@ -379,6 +462,25 @@ fn merge_line(a: &mut LineAcc, b: &LineAcc) {
         *x += y;
     }
     a.fw += b.fw;
+    if a.turns.is_empty() {
+        a.turns = b.turns.clone();
+    } else {
+        for (x, y) in a.turns.iter_mut().zip(&b.turns) {
+            x.cards += y.cards;
+            x.fw += y.fw;
+            if x.fsum.len() < y.fsum.len() {
+                x.fsum.resize(y.fsum.len(), 0.0);
+            }
+            for (f, g) in x.fsum.iter_mut().zip(&y.fsum) {
+                *f += g;
+            }
+            for p in 0..2 {
+                x.w[p] += y.w[p];
+                x.wev[p] += y.wev[p];
+                x.weq[p] += y.weq[p];
+            }
+        }
+    }
     for p in 0..2 {
         let (pa, pb) = (&mut a.players[p], &b.players[p]);
         pa.w += pb.w;
@@ -472,6 +574,21 @@ fn finish(acc: LineAcc) -> LineSummary {
             .map(|&f| if acc.fw > 1e-12 { r4(f / acc.fw) } else { 0.0 })
             .collect(),
         players,
+        why: None,
+        turns: acc
+            .turns
+            .iter()
+            .map(|t| {
+                let mean = |sum: f64, w: f64| if w > 1e-12 { r4(sum / w) } else { 0.0 };
+                TurnStat {
+                    cards: t.cards,
+                    w: [r4(t.w[0]), r4(t.w[1])],
+                    ev: [mean(t.wev[0], t.w[0]), mean(t.wev[1], t.w[1])],
+                    eq: [mean(t.weq[0], t.w[0]), mean(t.weq[1], t.w[1])],
+                    freqs: t.fsum.iter().map(|&f| mean(f, t.fw)).collect(),
+                }
+            })
+            .collect(),
     }
 }
 
@@ -625,6 +742,7 @@ impl Solver {
                         fsum: Vec::new(),
                         fw: 0.0,
                         players: [PAcc::default(), PAcc::default()],
+                        turns: Vec::new(),
                     });
                 }
                 cfv
@@ -712,6 +830,7 @@ impl Solver {
                         fsum: Vec::new(),
                         fw: 0.0,
                         players: [PAcc::default(), PAcc::default()],
+                        turns: Vec::new(),
                     };
                     for p in 0..2 {
                         let valid = self.valid_opp_sum(p, reach[1 - p]);
@@ -782,6 +901,7 @@ impl Solver {
                         fsum: vec![0f64; na],
                         fw: 0.0,
                         players: [PAcc::default(), PAcc::default()],
+                        turns: Vec::new(),
                     };
                     for p in 0..2 {
                         let valid = self.valid_opp_sum(p, reach[1 - p]);
@@ -848,6 +968,27 @@ impl Solver {
                             }
                         }
                     }
+                    // a flop board's turn decision: the same numbers again
+                    // under each thing this turn card did to the flop
+                    if full && node.street == 1 && dealt.len == 1 && spot.board.len() == 3 {
+                        let is = turn_kinds(&spot.board, dealt.cards[0]);
+                        acc.turns = is
+                            .iter()
+                            .map(|&on| {
+                                if !on {
+                                    return TurnAcc::default();
+                                }
+                                TurnAcc {
+                                    cards: 1,
+                                    fsum: acc.fsum.clone(),
+                                    fw: acc.fw,
+                                    w: [acc.players[0].w, acc.players[1].w],
+                                    wev: [acc.players[0].wev, acc.players[1].wev],
+                                    weq: [acc.players[0].weq, acc.players[1].weq],
+                                }
+                            })
+                            .collect();
+                    }
                     match out.get_mut(key) {
                         Some(a) => merge_line(a, &acc),
                         None => {
@@ -881,6 +1022,46 @@ mod tests {
             .map(|i| c(&board[2 * i..2 * i + 2]))
             .collect();
         DRAW[classify(&b, c(&hand[0..2]), c(&hand[2..4])).1 as usize]
+    }
+
+    fn turn(flop: &str, card: &str) -> Vec<&'static str> {
+        let b: Vec<Card> = (0..flop.len() / 2)
+            .map(|i| c(&flop[2 * i..2 * i + 2]))
+            .collect();
+        let is = turn_kinds(&b, c(card));
+        TURN_KINDS
+            .iter()
+            .zip(is)
+            .filter(|(_, on)| *on)
+            .map(|(k, _)| *k)
+            .collect()
+    }
+
+    #[test]
+    fn turn_cards_are_named_by_what_they_do_to_the_flop() {
+        assert_eq!(turn("Ks7h2d", "Ac"), ["over"]);
+        assert_eq!(turn("Ks7h2d", "Kc"), ["pair_top"]);
+        assert_eq!(turn("Ks7h2d", "7c"), ["pair_low"]);
+        assert_eq!(turn("Ks7h2d", "4c"), ["blank"]);
+        assert_eq!(turn("Ks7s2d", "4s"), ["flush"]);
+        assert_eq!(turn("Ks7s2d", "As"), ["over", "flush"]);
+        assert_eq!(turn("Ks7s7d", "7c"), ["pair_low"]);
+        // a straight becomes possible: the card and two flop ranks in a run of five
+        assert_eq!(turn("9s8h2d", "Tc"), ["over", "straight"]);
+        assert_eq!(turn("9s8h2d", "6c"), ["straight"]);
+        assert_eq!(turn("9s8h2d", "5c"), ["straight"]); // 5 6 7 8 9
+        assert_eq!(turn("9s8h2d", "4c"), ["blank"]);
+        assert_eq!(turn("Ks8h2d", "5c"), ["blank"]); // 2 to 8 is too wide
+        assert_eq!(turn("Ks9h2d", "6c"), ["blank"]); // only the 9 is near
+                                                     // a paired flop has one rank less to run with
+        assert_eq!(turn("9s9h2d", "Tc"), ["over"]);
+        // the ace plays low too
+        assert_eq!(turn("As3h9d", "4c"), ["straight"]);
+        assert_eq!(turn("4s3h9d", "Ac"), ["over", "straight"]);
+        assert_eq!(turn("AsKh4d", "5c"), ["straight"]); // A 2 3 4 5
+        assert_eq!(turn("AsKh4d", "7c"), ["blank"]);
+        assert_eq!(turn("AsKh4d", "Qc"), ["straight"]);
+        assert_eq!(turn("Ks7s2s", "9s"), ["flush"]); // the fourth of a suit
     }
 
     #[test]

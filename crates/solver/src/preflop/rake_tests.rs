@@ -132,7 +132,7 @@ fn payoffs_conserve_chips_under_the_three_bet_rule() {
 }
 
 #[test]
-fn saves_use_v9_and_round_trip() {
+fn saves_use_v11_and_round_trip() {
     let mut s = PreflopSolver::new(three(true, true), table()).unwrap();
     for _ in 0..3 {
         s.iterate();
@@ -146,7 +146,7 @@ fn saves_use_v9_and_round_trip() {
     let loaded = PreflopSolver::load_game(path, table()).unwrap();
     assert!(loaded.cfg.rake_threebet);
     assert_eq!(loaded.arena_snapshot(), s.arena_snapshot());
-    // A v9 file whose header lost the setting must not continue as another game.
+    // A v11 file whose header lost the setting must not continue as another game.
     let end = 12 + bytes[12..].iter().position(|&b| b == b'\n').unwrap();
     let mut header: serde_json::Value = serde_json::from_slice(&bytes[12..end]).unwrap();
     header["config"]
@@ -160,8 +160,8 @@ fn saves_use_v9_and_round_trip() {
     assert!(PreflopSolver::load_game(path, table())
         .err()
         .unwrap()
-        .contains("v9"));
-    // Without the rule the config omits the field and the save is not v9.
+        .contains("v11"));
+    // Without the rule the config omits the field and the save is not v11.
     let old = PreflopSolver::new(three(false, true), table()).unwrap();
     assert!(!serde_json::to_string(&old.cfg)
         .unwrap()
@@ -171,7 +171,7 @@ fn saves_use_v9_and_round_trip() {
         &std::fs::read(path).unwrap()[..12],
         super::save::MAGIC_RAKE3BET
     );
-    // A pre-v9 file claiming the setting must not be read as one.
+    // A pre-v11 file claiming the setting must not be read as one.
     let bytes = std::fs::read(path).unwrap();
     let end = 12 + bytes[12..].iter().position(|&b| b == b'\n').unwrap();
     let mut header: serde_json::Value = serde_json::from_slice(&bytes[12..end]).unwrap();
@@ -183,8 +183,8 @@ fn saves_use_v9_and_round_trip() {
     assert!(PreflopSolver::load_game(path, table())
         .err()
         .unwrap()
-        .contains("v9"));
-    // A v9 game can carry any earlier feature too: the big blind ante here.
+        .contains("v11"));
+    // A v11 game can carry any earlier feature too: the big blind ante here.
     let mut both = three(true, true);
     both.bb_ante = 1.0;
     let mut s = PreflopSolver::new(both, table()).unwrap();
@@ -199,7 +199,7 @@ fn saves_use_v9_and_round_trip() {
     let loaded = PreflopSolver::load_game(path, table()).unwrap();
     assert!((loaded.cfg.bb_ante - 1.0).abs() < 1e-12 && loaded.cfg.rake_threebet);
     assert_eq!(loaded.arena_snapshot(), s.arena_snapshot());
-    // ... and action-dependent raise sizes, the other feature a v9 header skips
+    // ... and action-dependent raise sizes, the other feature a v11 header skips
     // the old cross-check for.
     let mut sized = three(true, true);
     sized.limper_extra = 1.0;
@@ -214,6 +214,22 @@ fn saves_use_v9_and_round_trip() {
     );
     let loaded = PreflopSolver::load_game(path, table()).unwrap();
     assert!((loaded.cfg.limper_extra - 1.0).abs() < 1e-12 && loaded.cfg.rake_threebet);
+    assert_eq!(loaded.arena_snapshot(), s.arena_snapshot());
+    // ... and a splash pot (v10): v11 is a superset of it, so a game with
+    // both saves as v11 and loads with the splash still there.
+    let mut splashed = three(true, true);
+    splashed.splash = 2.0;
+    let mut s = PreflopSolver::new(splashed, table()).unwrap();
+    for _ in 0..3 {
+        s.iterate();
+    }
+    s.save_game(path).unwrap();
+    assert_eq!(
+        &std::fs::read(path).unwrap()[..12],
+        super::save::MAGIC_RAKE3BET
+    );
+    let loaded = PreflopSolver::load_game(path, table()).unwrap();
+    assert!((loaded.cfg.splash - 2.0).abs() < 1e-12 && loaded.cfg.rake_threebet);
     assert_eq!(loaded.arena_snapshot(), s.arena_snapshot());
     std::fs::remove_file(path).unwrap();
 }

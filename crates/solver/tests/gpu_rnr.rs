@@ -63,6 +63,9 @@ fn folder() -> PostflopStats {
         raise_bet: 0.0,
         donk: 30.0,
         bet_size: "min".into(),
+        lead: None,
+        stab: None,
+        bet_pct: None,
     }
 }
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { unsupportedPreflopFeatures } from '../web/js/version.js';
 import { RAKE_TYPES, RAKE_TYPE_TIPS, effectiveRakeType, rakeTypeConfig, rakeTypeOf, scenarioRakeType, sameRakeType, usesThreeBetRake } from '../web/js/preflop_rake.js';
 
 // The three choices map to the engine's two switches.
@@ -37,7 +38,7 @@ assert.equal(usesThreeBetRake(rakeTypeConfig('full')), false);
 assert.equal(usesThreeBetRake({}), false);
 
 // With no rake, or under ICM's forced zero, the choice is inert: the game is
-// the plain No Flop, No Drop one, so no restart and no v9 save are needed.
+// the plain No Flop, No Drop one, so no restart and no v11 save are needed.
 assert.equal(effectiveRakeType('gg', 5, false), 'gg');
 assert.equal(effectiveRakeType('full', 5, false), 'full');
 assert.equal(effectiveRakeType('gg', 0, false), 'noflop');
@@ -51,3 +52,15 @@ assert.deepEqual(rakeTypeConfig(effectiveRakeType('gg', 0, false)), { no_flop_no
 for (const type of RAKE_TYPES) assert.ok(RAKE_TYPE_TIPS[type], type);
 assert.equal(RAKE_TYPE_TIPS.full.includes('before the flop'), true);
 assert.equal(RAKE_TYPE_TIPS.gg.includes('3-bet'), true);
+// A level-20 server already supports the existing features, even with the new UI.
+const oldFeatures = { sizing: true, bbAnte: true, splash: true };
+assert.deepEqual(unsupportedPreflopFeatures({ server_level: 20 }, oldFeatures), []);
+const allFeatures = { ...oldFeatures, threeBetRake: true };
+assert.deepEqual(unsupportedPreflopFeatures({ server_level: 20 }, allFeatures), ['GG Network rake']);
+assert.deepEqual(unsupportedPreflopFeatures({ server_level: 21 }, allFeatures), []);
+assert.deepEqual(unsupportedPreflopFeatures({ server_level: 11 }, { splash: true }), ['a splash pot']);
+assert.deepEqual(unsupportedPreflopFeatures({ server_level: 12 }, { splash: true }), []);
+assert.deepEqual(unsupportedPreflopFeatures(null, allFeatures), [
+  'the new raise sizes', 'a big blind ante', 'a splash pot', 'GG Network rake',
+]);
+assert.deepEqual(unsupportedPreflopFeatures(null, {}), []);

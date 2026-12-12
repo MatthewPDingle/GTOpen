@@ -40,11 +40,22 @@ pub(super) const MAGIC_SIZING: &[u8] = b"GTOPREFLOP7\n";
 // and continue them as a game without it, so it must refuse. A superset of
 // v7 (each earlier feature may be present or not).
 pub(super) const MAGIC_BB_ANTE: &[u8] = b"GTOPREFLOP8\n";
+
+// A straddle set-up beyond the single UTG straddle changes who acts when:
+// an older binary would drop `straddle`, rebuild another tree and misread
+// the arenas, so it must refuse. A superset of v8.
+pub(super) const MAGIC_STRADDLE_SETUP: &[u8] = b"GTOPREFLOP9\n";
+// A splash pot changes every payoff but not the tree's shape, so the arenas
+// would fit an older binary's rebuilt tree: it would drop `splash` and
+// continue them as a game without it, so it must refuse. Version 10: the
+// magic stays twelve bytes, so the number is written "A". A superset of v9.
+pub(super) const MAGIC_SPLASH: &[u8] = b"GTOPREFLOPA\n";
 // The 3-bet rake rule changes preflop fold-win payoffs but not the tree's
 // shape, so the arenas would fit an older binary's rebuilt tree: it would
 // drop `rake_threebet` and continue them as a no-flop-no-drop game, so it
-// must refuse. A superset of v8 (each earlier feature may be present or not).
-pub(super) const MAGIC_RAKE3BET: &[u8] = b"GTOPREFLOP9\n";
+// must refuse. Version 11: the magic stays twelve bytes, so the number is
+// written "B". A superset of v10 (each earlier feature may be present or not).
+pub(super) const MAGIC_RAKE3BET: &[u8] = b"GTOPREFLOPB\n";
 
 fn legacy_multiway_equity_model() -> String {
     "legacy_product".into()
@@ -181,6 +192,10 @@ impl PreflopSolver {
         let mut w = BufWriter::new(file);
         let magic = if self.cfg.rake_threebet {
             MAGIC_RAKE3BET
+        } else if self.cfg.splash != 0.0 {
+            MAGIC_SPLASH
+        } else if self.cfg.straddle.is_some() {
+            MAGIC_STRADDLE_SETUP
         } else if self.cfg.bb_ante != 0.0 {
             MAGIC_BB_ANTE
         } else if self.cfg.situational_sizing() {
@@ -248,12 +263,18 @@ impl PreflopSolver {
             && magic != MAGIC_ICM
             && magic != MAGIC_SIZING
             && magic != MAGIC_BB_ANTE
+            && magic != MAGIC_STRADDLE_SETUP
+            && magic != MAGIC_SPLASH
             && magic != MAGIC_RAKE3BET
         {
             return Err("not a preflop game save".to_string());
         }
-        let v9 = magic == MAGIC_RAKE3BET;
-        let bb_ante = magic == MAGIC_BB_ANTE || v9;
+        let rake_threebet = magic == MAGIC_RAKE3BET;
+        let splash = magic == MAGIC_SPLASH || rake_threebet;
+        // from v10 on a straddle set-up is present or not, like the rest
+        let setup = magic == MAGIC_STRADDLE_SETUP;
+        // from v9 on a big blind ante is present or not, like the rest
+        let bb_ante = magic == MAGIC_BB_ANTE || setup || splash;
         // from v7 on, the earlier features are each present or not
         let sizing = magic == MAGIC_SIZING || bb_ante;
         let mut line = Vec::new();
@@ -288,10 +309,18 @@ impl PreflopSolver {
             return Err("preflop v4 save is missing its heads-up realization model".into());
         }
         let header: Header = serde_json::from_value(raw_header).map_err(|e| e.to_string())?;
-        if v9 != header.config.rake_threebet {
-            return Err("3-bet rake saves require preflop v9 format and their rake setting".into());
+        if rake_threebet != header.config.rake_threebet {
+            return Err(
+                "3-bet rake saves require preflop v11 format and their rake setting".into(),
+            );
         }
-        if !v9 && bb_ante != (header.config.bb_ante != 0.0) {
+        if !rake_threebet && splash != (header.config.splash != 0.0) {
+            return Err("splash pot saves require preflop v10 format and their splash".into());
+        }
+        if !rake_threebet && !splash && setup != header.config.straddle.is_some() {
+            return Err("straddle set-ups require preflop v9 format and their settings".into());
+        }
+        if !rake_threebet && !setup && !splash && bb_ante != (header.config.bb_ante != 0.0) {
             return Err("big blind ante saves require preflop v8 format and their ante".into());
         }
         if !bb_ante && sizing != header.config.situational_sizing() {
@@ -371,6 +400,7 @@ mod tests {
         static EQ: OnceLock<Arc<EquityTable>> = OnceLock::new();
         let cfg = PreflopConfig {
             bb_ante: 0.0,
+            splash: 0.0,
             leaf_net: None,
             card_removal: false,
             limper_extra: 0.0,
@@ -378,6 +408,7 @@ mod tests {
             raise_mults_oop: None,
             fourbet_mults_oop: None,
             utg_straddle: false,
+            straddle: None,
             positions: vec!["BTN".into(), "SB".into(), "BB".into()],
             stack: 2.0,
             stacks: None,

@@ -1,0 +1,182 @@
+// My Hands, the words (web/js/hand_words.js) and the page's pure helpers
+// (web/js/my_hands.js): a hand told from the user's side, one entry per
+// decision, and the rows the list is made of.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { readHistory } from '../web/js/hand_history.js';
+import { preWords, timeline, num } from '../web/js/hand_words.js';
+
+const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
+const { hands } = readHistory(readFileSync(new URL('./fixtures/hands_sample.txt', import.meta.url), 'utf8'));
+const byId = id => hands.find(h => h.id === id);
+
+assert.equal(num(2.5), '2.5');
+assert.equal(num(17), '17');
+assert.equal(num(22.7), '22.7');
+assert.equal(num(131.5), '132');
+assert.equal(num(NaN), '');
+
+// ----- the play before the flop, from the user's side -----
+assert.equal(preWords(byId('9001')), "Called BTN's open");
+assert.equal(preWords(byId('9002')), "Called CO's open");
+assert.equal(preWords(byId('9003')), 'Folded first in');
+assert.equal(preWords(byId('9004')), 'Limped');
+assert.equal(preWords(byId('9005')), 'Opened, everyone folded');
+{
+  // an open, a 3-bet behind, a call: both of the user's actions are told
+  const h = { hero: 0, seats: [{ pos: 'CO' }, { pos: 'BTN' }, { pos: 'SB' }, { pos: 'BB' }],
+    pre: [{ p: 0, a: 'raise', to: 2.5 }, { p: 1, a: 'raise', to: 8 }, { p: 2, a: 'fold' }, { p: 3, a: 'fold' }, { p: 0, a: 'call', to: 8 }] };
+  assert.equal(preWords(h), "Opened, called BTN's 3-bet");
+  h.pre = [{ p: 0, a: 'raise', to: 2.5 }, { p: 1, a: 'fold' }, { p: 2, a: 'call', to: 2.5 }, { p: 3, a: 'call', to: 2.5 }];
+  assert.equal(preWords(h), 'Opened, SB and BB called');
+  h.hero = 1;
+  h.pre = [{ p: 0, a: 'raise', to: 2.5 }, { p: 1, a: 'raise', to: 8 }, { p: 2, a: 'fold' }, { p: 3, a: 'fold' }, { p: 0, a: 'raise', to: 20 }, { p: 1, a: 'fold' }];
+  assert.equal(preWords(h), "3-bet CO's open, folded to CO's 4-bet");
+  h.hero = 3;
+  h.pre = [{ p: 0, a: 'fold' }, { p: 1, a: 'fold' }, { p: 2, a: 'call', to: 1 }, { p: 3, a: 'check' }];
+  assert.equal(preWords(h), 'Checked the big blind');
+}
+
+// ----- one entry per decision of the user, with what came before it -----
+{
+  const t = timeline(byId('9001'));
+  assert.deepEqual(t.map(e => e.street), ['pre', 0, 0, 1, 1, 2, 2]);
+  assert.deepEqual(t.map(e => e.text), ['Call 1.5', 'Check', 'Call 1.8', 'Check', 'Call 6.8', 'Check', 'Fold']);
+  assert.deepEqual(t.map(e => e.first), [true, true, false, true, false, true, false]);
+  assert.equal(t[0].before, '3 players fold, BTN raises to 2.5, SB folds');
+  assert.equal(t[2].before, 'you check, BTN bets 1.8');
+  // the pot each street begins with: blinds and calls, bets nobody called left out
+  near(t[0].pot, 1.5);
+  near(t[1].pot, 5.5);
+  near(t[3].pot, 9.1);
+  near(t[5].pot, 22.7);
+  // and the pot when the user acted, with what there was to call
+  near(t[6].potNow, 39.7);
+  near(t[6].facing, 17);
+  assert.deepEqual(t[5].cards, ['Ks']);
+}
+{
+  const t = timeline(byId('9002'));
+  assert.deepEqual(t.map(e => e.text), ['Call 2', 'Check', 'Bet 4 (67%)', 'Call 9', 'Check', 'Fold']);
+  assert.equal(t[3].before, 'you bet 4, CO raises to 13');
+  assert.equal(t[5].before, 'you check, CO bets 60 (all-in)');
+  near(t[4].pot, 32);
+}
+// a hand the user folded before the flop has one entry and no board
+assert.equal(timeline(byId('9003')).length, 1);
+
+// ----- the page's rows: each decision the check priced sits on the user's action it is about -----
+{
+  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, dayText, whenText, dateKey, leftOutText, paceText, ranText, busyText, readOpts, secondsLeft, barShare, notePace, recentPace } = await import('../web/js/my_hands.js');
+  const dec = (street, loss) => ({ street, loss, chosen: 0, actions: [{ kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call' }], freqs: [0.5, 0.5], evs: [0, loss], mine: [0, 1], held: 1 });
+  const h = byId('9001');
+  const doc = {
+    hands: [h, byId('9003')],
+    pre: { 9001: { decisions: [dec('pre', 0)], cut: null, end: {} }, 9003: { decisions: [dec('pre', 0.4)], cut: null, end: {} } },
+    jobs: { 9001: { id: '9001' } }, skips: {},
+  };
+  // before the flop results are in: the flop is waiting, and says so
+  let rows = rowsOf(doc, {}, false);
+  assert.equal(rows[0].tag, 'flop not solved yet');
+  assert.equal(rowsOf(doc, {}, true)[0].tag, 'flop being solved');
+  // a flop left out as too big for the card is still to be solved, and says why
+  const leftOut = rowsOf(doc, { 9001: { ok: false, left: 'gpu', error: 'This flop needs about 40 GB on the graphics card, which has 32 GB.' } }, false)[0];
+  assert.equal(leftOut.tag, 'too big for the GPU');
+  assert.match(leftOut.why, /^This flop needs about 40 GB .* CHECK THE REST tries it again.* Untick GPU only/);
+  assert.equal(leftOut.flop, null);
+  assert.equal(summaryOf(doc, rows).waiting, 1);
+  // the worker priced the user's first four decisions after the flop and stopped
+  const flop = { ok: true, cut: { street: 2, who: 'other', action: 'Bet 17', freq: 0.01 }, decisions: [dec(0, 0), dec(0, 0), dec(1, 0), dec(1, 1.5)] };
+  rows = rowsOf(doc, { 9001: flop }, false);
+  const r = rows[0];
+  assert.deepEqual(r.entries.map(e => (e.d ? e.d.street : null)), ['pre', 0, 0, 1, 1, null, null]);
+  assert.equal(r.worst.text, 'Call 6.8');
+  near(r.lost, 1.5);
+  assert.equal(r.tag, 'checked to the river');
+  assert.equal(rows[1].worst.text, 'Fold');
+  const sum = summaryOf(doc, rows);
+  assert.equal(sum.hands, 2);
+  near(sum.lost, 1.9);
+  assert.equal(sum.waiting, 0);
+  assert.equal(summaryOf({ hands: [h] }, []).checked, false);
+
+  assert.equal(cleanName('NL100 6 Dec 2026'), 'NL100 6 Dec 2026');
+  assert.equal(cleanName('  a/b\\c: "d"  '), 'a b c d');
+  assert.equal(timeLeft(0), '');
+  assert.equal(timeLeft(50), 'about a minute left');
+  assert.equal(timeLeft(1000), 'about 17 min left');
+  assert.equal(timeLeft(3 * 3600), 'about 3.0 hours left');
+  // a running check in words: the pace, how long it has run, and the top bar's line
+  assert.equal(paceText(0), '');
+  assert.equal(paceText(0.2), '0.2 s a flop');
+  assert.equal(paceText(0.01), '0.1 s a flop');
+  assert.equal(paceText(1.96), '2.0 s a flop');
+  assert.equal(paceText(9.96), '10 s a flop');
+  assert.equal(paceText(38.4), '38 s a flop');
+  assert.equal(paceText(144), '2.4 min a flop');
+  assert.equal(ranText(0), '');
+  assert.equal(ranText(40), '40 s');
+  assert.equal(ranText(720), '12 min');
+  assert.equal(ranText(3.2 * 3600), '3.2 hours');
+  assert.equal(busyText(null), '');
+  assert.equal(busyText({ phase: 'pre', done: 10, total: 16415 }), 'checking hands · before the flop');
+  assert.equal(busyText({ phase: 'flop', done: 12, total: 2104 }), 'checking hands · flop 13 of 2,104');
+  assert.equal(busyText({ phase: 'flop', done: 2104, total: 2104 }), 'checking hands · flop 2,104 of 2,104');
+  // a session is named by its days, the year once when it is the same
+  assert.equal(daysText(['2026-12-06 20:15:01']), '6 Dec 2026');
+  assert.equal(daysText(['2026-12-10 09:00', '2026-03-03 10:00', '']), '3 Mar to 10 Dec 2026');
+  assert.equal(daysText(['2025-12-30', '2026-01-02']), '30 Dec 2025 to 2 Jan 2026');
+  // how the flops are solved: quickest first unless the file's order was picked
+  assert.deepEqual(readOpts(null), { order: 'quickest', gpuOnly: false });
+  assert.deepEqual(readOpts('{"order":"file","gpuOnly":true}'), { order: 'file', gpuOnly: true });
+  assert.deepEqual(readOpts('{"order":"biggest","gpuOnly":"yes"}'), { order: 'quickest', gpuOnly: false });
+  assert.deepEqual(readOpts('not json'), { order: 'quickest', gpuOnly: false });
+  assert.deepEqual(readOpts('null'), { order: 'quickest', gpuOnly: false });
+  // the time left: by the flops' sizes when the server sized them up, else by their number
+  assert.equal(secondsLeft({ done: 0, total: 10, seconds: 0 }), null);
+  assert.equal(secondsLeft({ done: 5, total: 10, seconds: 100 }), 100);
+  assert.equal(secondsLeft({ done: 5, total: 10, seconds: 100, work: 0.1 }), 900, 'half the flops, a tenth of the work');
+  assert.equal(secondsLeft({ done: 10, total: 10, seconds: 100, work: 1 }), 0);
+  // the bar goes by the number of flops, whatever their size
+  assert.equal(barShare({ done: 216, total: 1395, seconds: 300, work: 0.026 }), 216 / 1395);
+  assert.equal(barShare({ done: 5, total: 10 }), 0.5);
+  assert.equal(barShare({ done: 3, total: 10, sizing: true }), 0, 'sizing up is not solving');
+  assert.equal(barShare({ done: 0, total: 0 }), 0);
+  assert.equal(barShare(null), 0);
+  // the pace now: over about the last minute of solving
+  let marks = [];
+  assert.equal(recentPace(marks), null);
+  marks = notePace(marks, 10, 20);
+  assert.equal(recentPace(marks), null, 'one look is no pace');
+  marks = notePace(marks, 10, 20);
+  assert.equal(marks.length, 1, 'the count did not move');
+  marks = notePace(marks, 20, 30);
+  assert.equal(recentPace(marks), 1);
+  marks = notePace(marks, 30, 70);
+  assert.equal(recentPace(marks), 2.5, '20 flops in the last 50 s');
+  marks = notePace(marks, 35, 100);
+  assert.equal(recentPace(marks), 6, 'the first look is over a minute old: 5 flops in 30 s');
+  marks = notePace(marks, 36, 400);
+  assert.equal(recentPace(marks), 300, 'a long flop: that flop alone');
+  assert.ok(marks.length <= 2, 'old looks are dropped');
+  assert.deepEqual(notePace(marks, 3, 5), [{ done: 3, seconds: 5 }], 'a new check starts the list anew');
+  assert.equal(busyText({ phase: 'flop', sizing: true, done: 40, total: 900 }), 'checking hands · sizing up the flops');
+  assert.equal(daysText([]), '');
+  // the list's DATE column: the day in the row, the clock in its tooltip
+  assert.equal(dayText('2026-12-06 20:15:01'), '6 Dec 2026');
+  assert.equal(dayText(''), '');
+  assert.equal(whenText('2026-12-06 20:15:01'), '6 Dec 2026 at 20:15');
+  assert.equal(whenText('2026-12-06'), '6 Dec 2026');
+  assert.equal(whenText(undefined), '');
+  // and its order: by day and clock, a hand without a date first
+  assert.ok(dateKey('2026-12-06 20:15:01') > dateKey('2026-12-06 20:14:59'));
+  assert.ok(dateKey('2026-12-06') < dateKey('2026-12-06 00:00:01'));
+  assert.ok(dateKey('2026-03-03 23:59:59') < dateKey('2026-12-06'));
+  assert.equal(dateKey(''), 0);
+  assert.equal(cleanName(`NL10 ${daysText(['2026-03-03', '2026-12-10'])}`), 'NL10 3 Mar to 10 Dec 2026');
+  // what a file's reading left out
+  assert.equal(leftOutText({ skipped: 0, left: { bomb: 0, other: 0 } }), '');
+  assert.equal(leftOutText({ skipped: 0, left: { bomb: 1390, other: 125 } }), 'Left out: 1,390 bomb pots and 125 hands of other games. My Hands checks no-limit hold’em.');
+  assert.equal(leftOutText({ skipped: 2, left: { bomb: 1, other: 0 } }), 'Left out: 1 bomb pot. My Hands checks no-limit hold’em. 2 hands in the file could not be read.');
+}
+console.log('hand words: ok');

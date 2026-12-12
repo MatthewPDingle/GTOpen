@@ -18,6 +18,9 @@ fn station_folder() -> PostflopStats {
         raise_bet: 3.0,
         donk: 10.0,
         bet_size: "min".into(),
+        lead: None,
+        stab: None,
+        bet_pct: None,
     }
 }
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BRUSH_ACTIONS, pureBrush, setShare, brushParts, handBrush, brushText, classCombos, rangeTotals } from '../web/js/preflop_brush.js';
+import { BRUSH_ACTIONS, pureBrush, setShare, brushParts, handBrush, brushText, classCombos, rangeTotals, copyChart, pasteChart,
+  wheelActions, nudgeHand, isMixedBrush, rememberMix, mixBrush } from '../web/js/preflop_brush.js';
 
 const shares = brush => [brush.call, brush.raise, brush.jam];
 
@@ -102,14 +103,128 @@ assert.equal(totals.fold, 0);
 assert.ok(Math.abs(totals.raise + totals.call - 100) < 1e-9);
 assert.deepEqual(rangeTotals(null), { raise: 0, jam: 0, call: 0, fold: 0 });
 
+// Copy and paste of a whole chart. The copy is its own arrays, an over-full
+// hand is scaled to 1, and a missing chart copies as nothing.
+{
+  const source = { call: new Array(169).fill(0), raise: new Array(169).fill(0), jam: new Array(169).fill(0), raise_size: 'min' };
+  source.raise[168] = 0.9; source.call[168] = 0.1;          // AA raise 90 / call 10
+  source.call[5] = 0.6;                                     // a hand that calls 60, folds 40
+  source.raise[7] = 0.8; source.call[7] = 0.8;              // over-full
+  const clip = copyChart(source);
+  assert.deepEqual(Object.keys(clip), ['call', 'raise', 'jam'], 'only the hands travel, never the raise size');
+  assert.equal(clip.raise.length, 169);
+  assert.equal(clip.raise[168], 0.9);
+  assert.equal(clip.call[168], 0.1);
+  assert.ok(Math.abs(clip.raise[7] - 0.5) < 1e-9 && Math.abs(clip.call[7] - 0.5) < 1e-9);
+  source.raise[168] = 0;
+  assert.equal(clip.raise[168], 0.9, 'later edits to the source leave the copy alone');
+  // pasting gives fresh arrays each time, the same shares
+  const pasted = pasteChart(clip);
+  assert.deepEqual(pasted, clip);
+  assert.notEqual(pasted.call, clip.call);
+  // where checking is free nothing folds: the folding share checks
+  const free = pasteChart(clip, true);
+  assert.ok(Math.abs(free.call[5] - 1) < 1e-9);
+  assert.ok(Math.abs(free.call[168] - 0.1) < 1e-9 && free.raise[168] === 0.9);
+  assert.equal(free.call[0], 1, 'a folded hand checks');
+  assert.equal(copyChart(null), null);
+  assert.equal(pasteChart(null), null);
+}
+
+// The mouse wheel on a hand. With a brush of two actions the wheel trades
+// those two: up gives the hand more of the bigger one.
+{
+  const mixed = setShare(setShare(pureBrush('fold'), 'call', 10), 'raise', 90);
+  assert.deepEqual(wheelActions(mixed), { main: 'raise', other: 'call' });
+  assert.deepEqual(nudgeHand({ call: 0.8, raise: 0.2, jam: 0 }, mixed, 1), { call: 0.7, raise: 0.3, jam: 0 });
+  assert.deepEqual(nudgeHand({ call: 0.1, raise: 0.9, jam: 0 }, mixed, -1), { call: 0.2, raise: 0.8, jam: 0 });
+  // a pure raise goes to raise or call, never to fold, with a raise-and-call brush
+  assert.deepEqual(nudgeHand({ call: 0, raise: 1, jam: 0 }, mixed, -1), { call: 0.1, raise: 0.9, jam: 0 });
+  // up and down undo each other
+  let hand = { call: 0.3, raise: 0.5, jam: 0 };
+  hand = nudgeHand(nudgeHand(hand, mixed, 1), mixed, -1);
+  assert.deepEqual(hand, { call: 0.3, raise: 0.5, jam: 0 });
+  // at the end nothing changes
+  assert.deepEqual(nudgeHand({ call: 0, raise: 1, jam: 0 }, mixed, 1), { call: 0, raise: 1, jam: 0 });
+  assert.deepEqual(nudgeHand({ call: 1, raise: 0, jam: 0 }, mixed, -1), { call: 1, raise: 0, jam: 0 });
+  // the other action has nothing left: folding gives first
+  assert.deepEqual(nudgeHand({ call: 0, raise: 0.2, jam: 0 }, mixed, 1), { call: 0, raise: 0.3, jam: 0 });
+  // an odd share lands on a whole step
+  assert.deepEqual(nudgeHand({ call: 0, raise: 0.37, jam: 0 }, pureBrush('raise'), 1), { call: 0, raise: 0.4, jam: 0 });
+  assert.deepEqual(nudgeHand({ call: 0, raise: 0.37, jam: 0 }, pureBrush('raise'), -1), { call: 0, raise: 0.3, jam: 0 });
+  // an over-full hand is read as the engine reads it
+  assert.deepEqual(nudgeHand({ call: 0.8, raise: 0.8, jam: 0 }, mixed, 1), { call: 0.4, raise: 0.6, jam: 0 });
+}
+// A brush that does one thing trades with whatever else the hand does most.
+{
+  const raise = pureBrush('raise');
+  assert.deepEqual(wheelActions(raise, false, { call: 0.5, raise: 0.5, jam: 0 }), { main: 'raise', other: 'call' });
+  assert.deepEqual(wheelActions(raise, false, { call: 0, raise: 0.6, jam: 0 }), { main: 'raise', other: 'fold' });
+  assert.deepEqual(wheelActions(raise, false, { call: 0, raise: 1, jam: 0 }), { main: 'raise', other: 'fold' });
+  assert.deepEqual(nudgeHand({ call: 1, raise: 0, jam: 0 }, raise, 1), { call: 0.9, raise: 0.1, jam: 0 });
+  assert.deepEqual(nudgeHand({ call: 0.5, raise: 0.5, jam: 0 }, raise, -1), { call: 0.6, raise: 0.4, jam: 0 });
+  assert.deepEqual(nudgeHand({ call: 0, raise: 0, jam: 0 }, raise, 1), { call: 0, raise: 0.1, jam: 0 });
+  assert.deepEqual(nudgeHand({ call: 0, raise: 0.6, jam: 0 }, raise, -1), { call: 0, raise: 0.5, jam: 0 });
+  // the fold brush: up folds more, taken from what the hand does most
+  assert.deepEqual(nudgeHand({ call: 0.3, raise: 0.7, jam: 0 }, pureBrush('fold'), 1), { call: 0.3, raise: 0.6, jam: 0 });
+  assert.deepEqual(nudgeHand({ call: 0.3, raise: 0.6, jam: 0 }, pureBrush('fold'), -1), { call: 0.3, raise: 0.7, jam: 0 });
+  // all-in works like any other action
+  assert.deepEqual(nudgeHand({ call: 0, raise: 1, jam: 0 }, pureBrush('jam'), 1), { call: 0, raise: 0.9, jam: 0.1 });
+}
+// Where checking is free nothing folds: the wheel trades with checking.
+{
+  const raise = pureBrush('raise');
+  assert.deepEqual(wheelActions(raise, true), { main: 'raise', other: 'call' });
+  assert.deepEqual(nudgeHand({ call: 1, raise: 0, jam: 0 }, raise, 1, true), { call: 0.9, raise: 0.1, jam: 0 });
+  assert.deepEqual(nudgeHand({ call: 0.9, raise: 0.1, jam: 0 }, raise, -1, true), { call: 1, raise: 0, jam: 0 });
+  // a stored fold share checks there
+  assert.deepEqual(nudgeHand({ call: 0.2, raise: 0.3, jam: 0 }, raise, 1, true), { call: 0.6, raise: 0.4, jam: 0 });
+}
+// The row of recent mixes: only brushes that mix, each once, a mix already
+// in the row keeps its place, the oldest drops out.
+{
+  const a = setShare(pureBrush('call'), 'raise', 90);       // call 10 / raise 90
+  const b = setShare(pureBrush('fold'), 'raise', 40);       // raise 40 / fold 60
+  assert.equal(isMixedBrush(a), true);
+  assert.equal(isMixedBrush(b), true, 'a share of folding is a mix too');
+  assert.equal(isMixedBrush(pureBrush('raise')), false);
+  assert.equal(isMixedBrush(pureBrush('fold')), false);
+  let row = rememberMix([], a);
+  assert.deepEqual(row, [{ call: 10, raise: 90, jam: 0 }]);
+  row = rememberMix(row, pureBrush('raise'));
+  assert.equal(row.length, 1, 'a click on a name is not a recent mix');
+  row = rememberMix(row, b);
+  assert.deepEqual(row, [{ call: 0, raise: 40, jam: 0 }, { call: 10, raise: 90, jam: 0 }]);
+  assert.deepEqual(rememberMix(row, a), row, 'painting a mix in the row again does not move it');
+  for (let k = 1; k <= 9; k++) row = rememberMix(row, setShare(pureBrush('call'), 'jam', k));
+  assert.equal(row.length, 8);
+  assert.deepEqual(row[0], { call: 91, raise: 0, jam: 9 });
+  // what was stored by an older page or by hand is cleaned up
+  assert.deepEqual(rememberMix([null, { call: 100, raise: 0, jam: 0 }, { call: 30, raise: 70, jam: 0 }], null), [{ call: 30, raise: 70, jam: 0 }]);
+  assert.deepEqual(rememberMix('nonsense', null), []);
+  const back = mixBrush({ call: 10, raise: 90, jam: 0 });
+  assert.deepEqual([back.call, back.raise, back.jam], [10, 90, 0]);
+}
+
 // The editor is wired to the brush: a tile per action, a number box for each
 // share, one undo step per stroke, and right-click to pick a hand up.
 const lab = readFileSync(new URL('../web/js/preflop_lab.js', import.meta.url), 'utf8');
 for (const action of BRUSH_ACTIONS) assert.match(lab, new RegExp(`id="pfe-mix-${action}"`));
 for (const action of ['fold', ...BRUSH_ACTIONS]) assert.match(lab, new RegExp(`data-part="${action}"><button type="button" data-a="${action}"`));
 assert.match(lab, /brushParts\(S\.brush, editorFreeCheck\(\)\)/);
-assert.match(lab, /if \(before && strokeStart\)/);
+assert.match(lab, /if \(before && strokeStart\) rememberPaint\(pm, key, before\)/);
 assert.match(lab, /addEventListener\('contextmenu'/);
 assert.doesNotMatch(lab, /paintWeight|paintAction/);
+// the wheel changes a hand only where painting can, leaves a chart the solver
+// plays alone, and lets a scroll in progress go on scrolling
+assert.match(lab, /addEventListener\('wheel'/);
+assert.match(lab, /if \(!canPaint\(\) \|\| !bucketPol\(\)\) return;/);
+assert.match(lab, /if \(t - lastScrollWheel < 400\)/);
+assert.match(lab, /id="pfe-recent"/);
+// copy and paste: two buttons, one undo step for a paste, no paste into a read-only grid
+assert.match(lab, /id="pfe-chart-copy"/);
+assert.match(lab, /id="pfe-chart-paste"/);
+assert.match(lab, /pasteChart\(chartClip\.chart, editorFreeCheck\(\)\)/);
+assert.match(lab, /if \(!chartClip \|\| !canPaint\(\)\) return;/);
 
 console.log('preflop brush tests passed');

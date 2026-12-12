@@ -1,5 +1,5 @@
 // Tournament (ICM) payoffs for postflop spots: a collapsible panel that turns
-// the spot request's `icm` on and off, on the Postflop Setup & Solve page for
+// the spot request's `icm` on and off, on the Setup/Solve Postflop page for
 // two or three players; the Preflop Lab's flop exports fill it in.
 
 import { holdRakeBoxes, releaseRakeBoxes } from './icm_rake.js';

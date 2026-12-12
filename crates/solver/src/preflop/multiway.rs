@@ -314,6 +314,7 @@ mod tests {
     fn coupled_payoffs_flow_through_cfr_and_charge_rake_once() {
         let cfg = PreflopConfig {
             bb_ante: 0.0,
+            splash: 0.0,
             leaf_net: None,
             card_removal: false,
             limper_extra: 0.0,
@@ -321,6 +322,7 @@ mod tests {
             raise_mults_oop: None,
             fourbet_mults_oop: None,
             utg_straddle: false,
+            straddle: None,
             positions: vec!["BTN".into(), "SB".into(), "BB".into()],
             stack: 4.0,
             stacks: None,

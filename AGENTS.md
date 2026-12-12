@@ -129,11 +129,24 @@ game). Config shape (see `PreflopConfig` in
   rakes a preflop fold-out once the line had a 3-bet or more (`PNode.raises
   >= 2`, open = raise 1), on the matched pot only. Any raise counts, including
   an all-in too small to reopen the betting. Postflop pots are raked the same
-  way under all three. GG games save as `GTOPREFLOP9`, which older binaries
-  refuse; the page asks for a restart (`SERVER_LEVEL` 9) before building one,
-  never sends `rake_threebet` with `no_flop_no_drop: false`, and with rake 0
-  (including ICM's forced zero) sends the plain No Flop, No Drop game, which
-  needs neither the restart nor the `GTOPREFLOP9` format.
+  way under all three. GG games save as `GTOPREFLOPB` (preflop v11, a superset
+  of the splash v10), which older binaries refuse; the page asks for a restart
+  before building one (`unsupportedPreflopFeatures` in `web/js/version.js`:
+  GG Network rake alone needs server level 21, the new raise sizes and a big
+  blind ante need 8 and a splash pot 12), never sends `rake_threebet` with
+  `no_flop_no_drop: false`, and with rake 0 (including ICM's forced zero)
+  sends the plain No Flop, No Drop game, which needs neither the restart nor
+  the `GTOPREFLOPB` format.
+- Seat names come from the page (`positionsFor` in `web/js/seat_names.js`,
+  `node tools/test_seat_names.mjs`); the engine treats them as plain labels.
+  The seat before HJ is `LJ` (UTG when it is the first seat). Up to 1.14.3 it
+  was `MP` at 7 and 8 players, and older saves, sessions and scenarios still
+  say so: the page reads them as LJ on arrival (`readSeatView`,
+  `readSeatGame`, `readSeatScenario`, hooked in `web/js/api.js`), nothing on
+  disk changes. Nine players keep MP (the seat before LJ). The straddling
+  seat shows as "UTG (str)" in the Preflop Lab's results and in Browse's
+  preflop boxes (`straddleLabel`); that is display only, because the page
+  tells seats apart by name.
 - `max_raises` counts ALL raises (open=1 … 5-bet=4). Re-raise TO = to_call ×
   mult, min-raise clamped; sizes ≥ `allin_threshold` of the stack become
   jams (API default 0.85). The form sets it with "Jam if a raise commits
@@ -178,6 +191,15 @@ game). Config shape (see `PreflopConfig` in
   blind ante" in `docs/technical_reference.md`; tests in
   `crates/solver/src/preflop/bb_ante_tests.rs` and
   `node tools/test_preflop_ante.mjs`.
+- Splash pots: `splash` (default 0, the form's Splash box) is money the card
+  room adds to the pot before the deal. No seat pays it: it is in every
+  node's `pot` and in no seat's `invested`, so never rebuild a pot by summing
+  `invested` (use the node's `pot`, or `pot_of`). The winner of the hand
+  takes it, a preflop fold-out included; it is raked with the pot; not with
+  ICM. Saves as `GTOPREFLOPA` (v10). See "Splash pots" in
+  `docs/technical_reference.md`; tests in
+  `crates/solver/src/preflop/splash_tests.rs` and
+  `node tools/test_preflop_splash.mjs`.
 - New games use `coupled_deck_v1` for 3+ live-player leaves: 1,024 deterministic
   latent-strength samples (seed 90210), whole-pot shares net configured rake,
   no positional realization multiplier. This is not a shared physical deal;
@@ -293,8 +315,538 @@ each drop the other kind's session. Per-hand `eq` is showdown equity against
 both other ranges; EVs are pot-share, so the three range EVs sum to the pot
 without rake. On big trees EVs at root-street nodes are cut back (`ev_skipped`:
 `others` = actor only, `all` = none). The page (`web/js/api.js`) routes the
-same calls by which kind is loaded; the Players switch on Setup & Solve picks
+same calls by which kind is loaded; the Players switch on Setup/Solve Postflop picks
 the kind to build (`node tools/test_three_players.mjs`).
+
+Player models after the flop (`PostflopStats`, `crates/solver/src/query.rs`;
+used only by Play as model, `/api/profile_locks`, and vs-villain reports):
+`cbet[3]`, `fold_to_bet[3]`, `raise_bet`, then `lead` (bets first into the
+player who made the last bet or raise and has not checked since) and `stab`
+(bets without the initiative once that player checked, this street or by
+checking the last one through, or when nobody raised), and `bet_pct`, the
+usual bet in percent of the pot: all bet and raise mass goes to the size on
+the menu nearest to it (a raise is measured against the pot after the call;
+a tie goes to the smaller size), and each hand first moves all its solved
+betting onto that size, so who bets follows the solve at any size. All three
+are optional: without them `donk` serves both rates and `bet_size`
+("min" / "max") picks the smallest or largest size, which is how every
+profile saved before 2026-11-29 keeps playing until it is edited. The
+built-in types carry all three (judgment, not measured); the "Data ·" types
+do not. Page logic: `web/js/postflop_context.js`,
+`node tools/test_postflop_context.mjs`; solver tests in
+`crates/solver/tests/postflop_profile.rs`.
+
+Position names of a two-player spot (BB, BTN; `web/js/positions.js`,
+`node tools/test_positions.mjs`): `/api/spot` takes an optional
+`positions: [first to act, last to act]`. They are labels only, never part of
+the tree or the page's spot fingerprint. The server keeps them on the
+session's `spot_request` (echoed by `/api/status`), `POST /api/spot/positions
+{positions}` renames the loaded spot without a rebuild, and `/api/save` writes
+them to the save header (`Solver::positions`; older saves load without). The
+page fills them from a Preflop Lab export or the two SETUP boxes, and Browse
+(`posLabel`) falls back to OOP / IP for a player with no name.
+
+Browse's COMPARE tab (`web/js/range_compare.js`, `renderComparePanel` in
+`browse.js`, `node tools/test_range_compare.mjs`): the ranges side by side at
+the node on screen, in the panel under the actions. Four rows (combos, EV,
+equity, EQR) come from `rangeStats`, which the cards beside the equity graph
+use too, so the two cannot disagree; seven rows are the equity buckets of
+`EQA_LABELS` (`eqaKey` in `classify.js`, the FILTERS tab's rule), the share of
+each range by reach. Two players face each other across the row's name with
+bars growing out from the middle; three get a column each, and a folded
+player's column is empty. A bucket row is a filter row (`.cmp-row[data-key]`:
+point to preview, click to keep), and the numbers stay the whole ranges'
+whatever filters are on. Page only.
+
+Hover tips on the hand grids (the Browse combo popup `#hand-pop` and the
+Preflop Lab cell tip) are placed by `web/js/tip_place.js`
+(`node tools/test_tip_place.mjs`): inside the grid's own panel, so never over
+the panel beside it; never on the hovered hand; on a side that covers no hand
+of the range when there is one (`.cell.empty` is free space), else on the
+usual side (Browse right, Lab below) unless another covers two hands less.
+
+Text on the hand grids (`.cell .tag` the name, `.cell .sub` the number) is
+plain black or plain white, no outline and no shadow (the user's choice,
+2026-11-29): `web/js/cell_text.js` (`node tools/test_cell_text.mjs`) picks the
+one that reads better on what the cell shows behind that piece of text, and
+splits the letters only where no single colour reads (half on a bright bar,
+half on the dark cell). It reads the `.bars` / `.fill` inline styles the grid
+code wrote, so a grid only calls `paintGridText(grid)` after painting (or
+`paintCellText(cell)`); a new way of filling a cell must stay readable from
+those inline sizes and colours. The EV / EQ combo tiles use `textOn(colour)`.
+
+Tablets and unfolded foldable phones get the desktop page, not the
+narrow-window one (the user's wish, 2026-12-01): `web/js/viewport.js`
+(`node tools/test_viewport.mjs`), a plain script in `<head>`, sets the
+viewport tag to `width=1640` when the screen's short side is 600 CSS pixels
+or more and the screen is narrower than that, so the browser lays the desktop
+page out and shrinks it to fit. 1640 sits above the widest narrow-window rule
+in `app.css` (1600px); a wider rule needs that number raised, and the test
+says so. Normal phones keep `width=device-width`; desktop browsers ignore the
+tag. When the screen changes under an open page (the phone is unfolded), the
+tag names the fitting scale once so the browser zooms out to the whole page.
+
+The page opens on the Preflop Lab (the user's wish, 2026-12-03), whatever the
+server holds: `web/js/start_tab.js` (`node tools/test_start_tab.mjs`). Only a
+refresh of the page keeps the tab it was on (kept in `sessionStorage`, read
+with the navigation type `reload`), and a `/#line=...` link opens Browse.
+Do not send a fresh open to another tab because a solve is finished.
+
+Browse's WHY view (why a hand bets; `crates/solver/src/reasons.rs`,
+`crates/server/src/why.rs`, `web/js/why.js`): with both strategies fixed a
+hand's value is linear in the other player's reach, so `POST /api/why {path,
+base?, target?, groups}` runs the EV traversal once per piece of that range (a
+combo with its suit twins) on the check child and on each reply to the bet,
+and returns per hand the bet-minus-check EV split into eight `parts` (gains
+value / denial / bluff / draw; costs lost / pays / bloat / raised, by the
+reply, its sign and who is ahead on raw equity) plus `who`: which of the
+caller's `groups` (one label per hand of the other player, in `/api/node`
+order; the page sends its own hand types) each part comes from. The parts sum
+to the EV gap exactly (`cargo test --release -p solver --test reasons`). After
+each of the two actions the hand plays its BEST REPLY to the other player's
+solved strategy, worked out once against the whole range and held fixed
+(`ReplyPolicy`, `best_reply_policy` / `traverse_reply` in
+`best_response.rs`), not its average strategy: a hand that never checks has
+no solved play after a check (the average is weighted by the hand's own
+reach), and valuing the check by it made every such bet look too good
+(audit of 2026-12-04, `why-audit` in the project files). So the gap equals
+the one `/api/node` shows only for hands that take both actions. The best
+reply is right only where the other player's side of the line is solved: an
+action the range takes under 5% of the time (`PLAYED`; `ReasonsPlan::unsolved`)
+is a line nobody was trained on, and reasons read off it ARE WRONG, not just
+rough: the unsolved line plays badly against some hands, and that shows up
+as a reason to bet (KK on As9h5s read "draw +1.8" against aces, where the
+solved check says it pays them; 2026-12-05). So the server never splits on
+such a line as it stands. `why.rs` makes a PRIVATE COPY of the session's
+solver (`Solver::fork`), holds the play on the way to the decision as solved
+and makes every hand take the hardly played action half the time
+(`play_sometimes`, which also starts that line anew with `forget_below`),
+solves the copy on (`line_copy`, `report_solve_watch`, GPU when there is
+one), splits on the copy and shows the answer with the session's own
+frequencies and shares (`ReasonsView::show_as`, `aside: true`). The
+session's solver, strategy and locks are never touched, and nothing of this
+is a control on the page: the user asked for exactly that (2026-12-05, after
+a visible "SOLVE THE CHECK" button and its 10% lock confused him). Do not
+bring a lock, a button or a "rough" mark back. One copy is kept per session
+for the other bet sizes at the decision (`WhyState::aside`); it goes when a
+solve starts or the spot is replaced. A decision BEHIND a hardly taken step
+(`Solver::rare_step`) is refused with a plain sentence, and a bet the range
+hardly makes is not explained unless its size is picked on the tiles
+(`whyQuiet` in `browse.js`). Reports do the same per flop for a range bet
+(`board_why`; the summary's `aside`), and their page leaves out only flops
+whose bet is hardly made, or old reports' range-bet flops (`poolWhy`'s
+`left`). Do not "fix" an unsolved line with the best reply: it feeds on the
+other player's leftover play and reports about zero. `target` defaults to the bet or raise used most, `base` to
+the check or call. It is refused (409) while a solve runs. The work is done
+in short turns so Browse keeps answering; `GET /api/why/progress` is `{running,
+done, total, line, line_rounds}` (`line`: the private copy is being solved
+first); only the newest request is worked on, one in flight ends with a
+409 if the iteration, the locks or the loaded spot change, and the last eight
+answers are kept. A flop is hundreds of pieces (minutes on a few threads), a
+turn or river seconds. Two players only. The page's words, hand-type lines
+and colours are in `web/js/why.js` (`node tools/test_why.mjs`); the bars draw
+value, bluff, denial, draw in that order because red beside orange is hard to
+tell apart for colour-blind readers. The words the user asked for
+(2026-12-05): the part `denial` reads "Equity denial"; the part `draw` is
+every gain from a better hand that stays in, so it reads "Draw" for a hand
+that is drawing and "Block" for a made hand and on the river (`partLabel`;
+on the river a call by a better hand that still gains is counted there, not
+as bluff); every hand that bets gets a KIND OF BET on top of the money split
+(`betType`, `typeLabel`: value bet, equity denial, bluff, semi-bluff, block
+bet); a range that hardly ever checks gets one "Range bet" line on top of the
+WHY tab (`rangeBet`), since a range bet describes the range and not a hand;
+and a hand that mixes is told that balance sets how often it bets
+(`popFoot`). In a solved strategy no hand bets at a loss "for balance", so
+balance is never a part of the split. The reason word in a cell sits bottom
+left (`.matrix.why`), which `cell_text.js` reads from the style sheet
+(`remeasureGridText`). The reply is per combo and the page shows it per combo
+too (the user's wish, 2026-12-04): the hover popup has the hand's combos
+together (`cellStory`, weighted by how often each bets), their total "bet −
+check" (`netOf`), and one line per combo (`comboStories`: bets, gains, costs,
+net); in the WHY view the HANDS tab shows each combo's own rows and words
+(`whyCombosHtml`). The popup's top rows are the combos TOGETHER, so a row
+that is true of half the combos or fewer says which (the user's wish,
+2026-12-07, after Q8s on a spade flop read "Value: called by top pair" when
+only Q♠8♠ bets for value): `partCombos` gives the combos a part comes from,
+`comboSubset` / `subsetWords` name them the shortest way ("Q♠8♠", "with a
+♠", "3 of 12 combos"), and the row starts "Only Q♠8♠:". The heading does the
+same for the kind of bet (`comboKinds`): "Bluff (Q♠8♠: value bet)". A reason
+most combos share is left untagged, to keep the popup short.
+
+REPORTS "In short" (`web/js/report_short.js`, `node tools/test_report_short.mjs`):
+the block on top of an open report that says its main points in words at the
+ribbon's decision. It is page only and reads what the report already stores
+per flop (action frequencies, the actor's EV, the `made` hand classes), each
+flop weighted like the page's other aggregates, so it works on old reports
+and solves nothing. `inShort(rows, {names})` returns lines made of pieces
+(`t` text, `b` stressed, `tex` a kind of flop that is also a flop filter key,
+`board` a flop), and the page turns `tex` and `board` into links. A kind of
+flop needs three flops (and 5% of the report's) to be named, and a line shows
+only when its two extremes differ enough; keep the wording plain. Ordinary
+reports name the players with `posName` (the report's `spot.positions`, else
+OOP / IP): never write OOP or IP into a Reports label.
+
+The report queue and time estimate (`crates/server/src/report_queue.rs`,
+`web/js/report_form.js`, `node tools/test_report_form.mjs`): one report runs
+at a time. `POST /api/reports/queue` takes the body of `/api/reports/run`; it
+starts the report when nothing runs and otherwise keeps it in line (`{ok,
+queued, position, id}`; 409 for a name that is running or waiting). A report
+worker starts the next one as its last step, `/api/reports/status` lists the
+line in `queue`, `POST /api/reports/queue/remove {id}` takes one out, and STOP
+stops only the running report. The line is in memory only. `/api/reports/run`
+itself still answers 409 while a report runs (Browse's best size box relies
+on it). `POST /api/reports/estimate` (same body, the name may be empty)
+answers `{flops, estimate?: {seconds, basis, from, why_unknown?}}`: the flops
+times the mean seconds per flop of the newest report of the same spot
+(`basis: "same"`; the spot without board and seat names), else of the newest
+report (`"other"`, rough; always for a sweep). The paces are taken when the
+library is listed. The New report form shows the spot it runs, the estimate,
+and ADD TO QUEUE while a report runs.
+
+Turn cards in reports (`TURN_KINDS` / `turn_kinds` in
+`crates/solver/src/report.rs`, `web/js/report_turns.js`,
+`node tools/test_report_turns.mjs`): at a flop board's first turn decision and
+the replies to it, a line summary also holds `turns`, the node's numbers once
+per kind of turn card (over, pair_top, pair_low, flush, straight, blank; a
+card can be several). The page pools them over flops in the Turn cards view
+and adds a line to In short. The JS test reads the Rust test's cases, so the
+two rules cannot drift apart. Reports from before 1.18 have no `turns`.
+
+WHY in reports (`why_summary` / `STORY` in `crates/solver/src/reasons.rs`,
+`board_why` in the server, `web/js/report_why.js`,
+`node tools/test_report_why.mjs`): a run with `"why": true` also runs Browse's
+WHY at each player's first bet on every board (the root, and the reply to a
+root check) and keeps it by kind of hand as SUMS (`why` on those two line
+summaries), so the page pools flops by adding and reuses `why.js` for shares
+and words. `STORY` must match `GROUPS` in `web/js/why.js` (the test checks).
+The explained bet is each flop's most used size. It is skipped for sweeps and
+with a trust dial, costs run time (`why_seconds` per flop, which the estimate
+counts when a report of the spot has timed it), and STOP is heard between its
+steps.
+
+Turn and river reports (`web/js/street_report.js` the arithmetic and words,
+`web/js/street_report_view.js` the page, `node tools/test_street_report.mjs`):
+Browse's TURN REPORT / RIVER REPORT button at the card picker
+(`browser.onStreetReport`) hands its path to REPORTS, which reads ONE decision
+of the new street on every card over `/api/node` (four at a time, seconds) and
+keeps it as a "level" per line of the street (`''` the first to act, `'0'`
+after action 0, ...). It is PAGE ONLY: no endpoint, no file on the server; a
+report lives in the browser's IndexedDB (`gtopen-street-reports`, a small row
+for the library and a big one with the numbers) and the library lists it
+before the server's reports. Everything read later (another level, WHY per
+card for KIND OF BET and Compare, the rivers of Barrel paths, the size sweep)
+needs the same solve to be open still (`sameSolve`: the spot and the
+iteration), else the page says so in one sentence. Rules worth keeping: every
+card is exactly ONE kind (`cardKind`: pairs the board, flush, straight,
+overcard, high card T+, blank, in that order; the pair, flush and straight
+rules are `report_turns.js`'s and the test holds them together) so a grid per
+kind adds up to the whole; hand kinds are `handGroup` (coarser than WHY's
+list; a pocket pair under the top card is split at the board's second rank,
+"KK to 88" against "Low pairs (66 to 33)") as held BEFORE the new card by
+default, and the sentences of In short count a hand only on the cards that
+did not change its kind (55 on a 5 is a set); range numbers weight a hand by
+reach x valid like the rest of the app, the bar height of a grid cell is reach
+alone; WHY is asked only on cards where the range takes both actions at
+least 5% (`whyAsk`), never on the others, because the server would solve a
+private copy per card; bets are a ramp of reds by size (`actionColors`) and
+not Browse's four fixed shades, since two sizes side by side must be told
+apart. "Try sizes that are not in the solve" builds the street as a spot of
+its own (`streetSpot`: both ranges as their reach at the street's first
+decision, the pot and stack there, the same menus) and runs the ordinary
+size sweep on that one 4- or 5-card board, saved as "Best size <board>
+<seat>". Two players only. Layout rules Pan set
+while testing: the Chart is ONE CSS grid with a track per card, so columns
+cannot overlap at any width; every hand grid is the same box in every view
+(`.sr-grids`, four to a row, never under 330 px, text in a line that cannot
+widen it); Chart, Grids and Barrel paths share one grouping (`S.by`: kind of
+card, rank or suit); a river read keeps one sum per river card and its kind
+(`rivers[..].v === 2`) so it can be grouped any way when drawn; a card in a
+name or a menu is written in its suit colour (`cardsHtml`, `SUIT_COLOR` in
+cards.js). The hand filter of the Grids is a FILTERS panel beside them that reuses
+Browse's `.filter-row` look and rules (point to preview, click to keep,
+INCLUDE / EXCLUDE, `S.hands`), not a row of chips. Browse's old runouts report was removed for these reports.
+
+MY HANDS, played hands checked against the solve (tab `hands`; reader
+`web/js/hand_history.js`, arithmetic `web/js/hand_check.js`, words
+`web/js/hand_words.js`, page `web/js/my_hands.js`, server
+`crates/server/src/hands.rs`; `node tools/test_hand_history.mjs`,
+`test_hand_check.mjs`, `test_hand_words.mjs`, `cargo test -p server hands`).
+A hand history file is read IN THE BROWSER into plain hands (amounts in bb,
+seats in preflop order, nobody's name kept) and stored as a session document
+the page owns (`POST /api/hands/save {name, doc, fresh?}`, `get {name,
+results_only?}`, `delete`, GET `/api/hands`; files in `saves/hands/`, which is
+gitignored: a user's hands never go into the repo). CHECK has two parts.
+BEFORE THE FLOP the page walks each hand down the game open in the Preflop
+Lab (`walkPreflop`): a hand with fewer players than the game has seats is
+played from the later seats (the first ones fold), a real raise takes the
+tree's nearest raise, and at each decision of the user it reads the solve's
+mix for the hand class and `POST /api/preflop/action-evs {path}`
+(`PreflopSolver::action_values`: bb per action and class, the seat's best
+reply afterwards against the others' solved play; a fold is minus what the
+seat has in). AFTER THE FLOP, two players only, the page builds one job per
+hand (`flopJob`: the two ranges of `/api/preflop/export` at the line's end,
+the real pot and stacks, the report menus with every real bet size put in
+place of the nearest one, real raises as `N.NNx`) and `POST /api/hands/run
+{name, jobs}` starts the hands worker: it solves each flop like a report
+board (0.3% of the pot, 600 rounds), walks the hand and prices each decision
+of the user with the best-reply values of `exploit_view`. Progress is GET
+`/api/hands/status`, `POST /api/hands/stop` stops it; results are written
+beside the session (`<name>.flops.json`) every few hands, so a stopped check
+is picked up by CHECK THE REST. Reports and a hands run both want the solver,
+so each refuses to start while the other runs (`claim_report`,
+`hands::run`), and the worker starts the report queue when it ends. Rules:
+a decision's loss is the best SOLVED action's value less the chosen one's
+(solved: the range takes it 5% of the time after the flop, `PLAYED`, 1 in
+1,000 before it, `RARE_STEP`, or it is the one chosen), under 0.05 bb counts
+as nothing (`NOISE_BB`), and so does an action the solve itself takes with
+the user's very cards 5% of the time or more (`MIXED`, `inTheMix`: a solve of
+finite accuracy does not price the two sides of its own mix alike, and
+calling that a mistake would be wrong); the user's fold ends the check of the
+hand; nothing is read behind an action of the OTHER player
+that the solve does not make (the walk is cut and the row gets a grey tag
+that says why); the user's own unsolved action after the flop is priced by
+`play_sometimes` and solving on, as WHY does, and before the flop it is
+priced roughly and ends the check; the user's cards are added to their flop
+range at weight 0.05 when the solve never brings them there (`ADDED_WEIGHT`).
+Keep the page in Pan's taste: one slim sortable line per hand, numbers in a
+formatted tooltip at the pointer, progress beside the CHECK button, cards in
+suit colours, grey tags with a tooltip instead of boxes. The list's first
+two columns are the hand's number (its place among the session's hands, the
+file's order; the site's own hand id is in the tooltip) and the day it was
+played (`dayText`, the clock in the tooltip as the file has it, no time zone
+change); sorted by either, unchecked hands keep their place instead of
+going to the bottom. How the flops are solved is the user's choice, kept in
+the browser (`readOpts`, shown beside CHECK only against a server of level 18,
+`OPTS_LEVEL`): `order` "quickest" (the default; the worker sizes every flop
+up first on a few threads, `size_up`, status `phase: "sizing"`, then solves
+by `vram_estimate_bytes` ascending and reports `work`, the share of the
+summed sizes done, which the page's time left uses; the bar itself goes by
+the NUMBER of flops, `barShare`, so it agrees with the words beside it, and
+the pace shown is the last minute's, `recentPace`, with the check's average
+in its tooltip) or
+"file"; and
+`gpu_only`, which solves with `gpu_solve` alone and never on the processor.
+A flop that fails on the card is judged by `card_verdict`: with no card
+answering, under 2 GB free (full, or a stopped driver that reports 0), or a
+flop that had plenty of room (under 60% of the free memory by the estimate)
+the card itself cannot be used and the run ENDS with a sentence, because
+going on would leave out every flop; any other flop is too big for what is
+free now and is left out (`{ok: false, left: "gpu"}`, tag "too big for the
+GPU", counted as not solved, tried again by CHECK THE REST, since closing
+another program may make room). CHECK THE REST carries the number of hands
+it is for, and beside it how many of them were left out as too big (Pan,
+2026-12-11: "It's unclear to me how many of My Hands I can Check The Rest
+for"). Pan's overnight check once crawled on the processor for hours
+after a driver crash; that is what GPU only is for. Not built yet:
+typing in a live hand, three players on the flop.
+The list has FILTERS (Pan, 2026-12-11: "by date, spot type, lost bb, worst
+decision street, seat, hole card type at least"; `web/js/hand_filter.js` the
+pure part, `node tools/test_hand_filter.mjs`; the view is `filtersHtml` /
+`popHtml` in `my_hands.js`): one line of buttons over the list, each opens a
+small box (`S.pop`, one at a time; a click elsewhere or Escape closes it).
+`S.filter` holds a set per kind; picks of one kind are alternatives, the
+kinds narrow each other (`keeps`). The kind of spot is `spotOf(hand)`: the
+pot by the number of raises before the flop, the user's part (the last raise
+is theirs, they stayed in without it, they folded) and who saw the flop. The
+hole cards are a 13 x 13 grid with groups (`SHAPES`). The line sits in
+`#mh-filters`, outside `#mh-listbox`, so the list can be drawn again under an
+open box while a check runs; typing in a box redraws only the list and the
+words on the buttons (`filtered(true)`), so the box keeps the focus. The
+tiles and In short stay the whole session's; the line gives the count and the
+loss of what is left. Filters go back to empty when another session opens.
+Page only. `.mh-chip` is the replay table's chips: the picks are `.mh-pick`.
+Under the tiles a switch picks the VIEW (`S.view`): HANDS (the list), LEAKS,
+YOU VS THE SOLVE, PREFLOP CHART or OVER TIME. LEAKS came first
+(Pan, 2026-12-11, after reading DriveHUD's manual: "My Hands is missing a lot
+of potential analytics ... to help identify leaks"; he picked four views,
+leaks first; `web/js/hand_leaks.js` the pure part,
+`node tools/test_hand_leaks.mjs`; the view is `leaksHtml` in `my_hands.js`).
+Every checked decision gets a place in words (`contexts(hand)`, one per
+timeline entry: the spot, the street, the line that led there, what the user
+held), and a group's mistakes of one kind of action are one leak
+(`leaksOf(rows, by)`): `times` the decisions of the group where the action
+could be taken, `you` and `solve` how often it was taken there by the user
+and by the solve WITH THE USER'S VERY CARDS (the mean of `mixOf(d)`, counted
+only where the solve holds those cards), `mistakes` and `lost` by `counted`,
+so the leaks add up to the list's losses. "Too often" needs the user two
+points over the solve (`OFTEN`); otherwise the line reads "the wrong hands",
+and a bet where the best action is another bet is "the wrong size". A bet is
+an aggressive action where a check is on the menu after the flop, a raise
+everywhere else, all-ins included (`kindOf`). The filters narrow the hands
+the leaks are counted from (`passing`). A click on a leak goes to the list
+with only its hands (`S.leak`, shown as one more button of the filter line),
+and the replay of such a hand opens at the leak's decision (`replayAt`). No
+letter grades, no radar chart, no "healthy range" taken from other players:
+the yardstick is the solve of the user's own spots. Page only.
+The third view is YOU VS THE SOLVE (`statsHtml`; the second of the four
+views): a fixed list of known numbers (`STATS` in `hand_leaks.js`: VPIP, PFR,
+raise first in, 3-bet, fold to a 3-bet, big blind defence, c-bet, fold to a
+c-bet, turn and river bets, folds and raises), counted by `statsOf(rows)`.
+Each context carries a `tag` for this (before the flop: what the user faced,
+the seat, whether it is the hand's first choice; after it: the street, what
+they face, who made the last raise or bet before, position), a number is the
+decisions its `in(f)` takes and the kinds of action its `does` names, and
+`you` / `solve` are counted like a leak's. Its cost is the mistakes that
+moved the number (the user did the thing where the best action is not it, or
+the other way round). VPIP and PFR go by the first choice of a hand, and a
+walk in the big blind is no choice. A click goes to the list with those
+hands, like a leak. Known poker terms stay (VPIP, PFR, 3-bet, c-bet), each
+with plain words in the tooltip. Page only.
+The fourth view is the PREFLOP CHART (`chartHtml`; `chartOf(rows, { pre,
+vs })`, `chartSpots`, `chartWords`, `CHART_SPOTS` in `hand_leaks.js`): for one
+spot before the flop (`tag.pre`; against an open also by the seat that
+opened, `tag.vs`) two 13 x 13 charts, what the user did with each hand class
+and the solve's mix WITH THOSE VERY DEALS (the mean of the mix over the times
+the class was dealt there, so no Preflop Lab game has to be open and a class
+never dealt is dark in both). A class is "far from the solve" (yellow frame)
+with two mistakes or more that are at least half its deals (`FAR_TIMES`): one
+spot gives a class only a few deals, so shares alone would mark noise.
+WHERE YOU DIFFER adds the mistakes up by what was done and what the solve
+likes best ("You fold, the solve raises") with the classes, costliest first.
+A cell opens every deal of its class in the spot, a box its mistakes. The
+SEAT buttons are the filter line's Seat (one seat or all; `cseat` writes
+`S.filter.seats`), so there is one truth for the seat. Page only.
+The fifth view is OVER TIME (`timeHtml`; `web/js/hand_trend.js` the pure
+part, `node tools/test_hand_trend.mjs`): `periodsOf(rows, by)` cuts the
+checked hands that have a date into sittings (a break over `SITTING_GAP`
+minutes starts a new one), weeks (from Monday) or months, on the file's own
+clock, and the page draws one bar of bb lost per 100 hands for each (the
+last 60 at most; the scale goes by the bars with 50 hands or more, a taller
+one is cut and marked). `trendsOf(rows)` takes the costliest leaks by spot
+and compares the first third of the hands with the last third, by the
+NUMBER of hands so both sides weigh the same: `fixed` or `worse` only when
+the count of mistakes moved by two standard errors or more and the cost
+moved the same way, `early` under `TREND_MISTAKES` mistakes, else `same`.
+Do not call a trend from the bb alone: a few big pots swing them. A bar and
+a leak row open their hands like a leak. Page only.
+The open hand is a REPLAY (`web/js/hand_replay.js` the pure part,
+`node tools/test_hand_replay.mjs`; the view is `replayHtml` in `my_hands.js`):
+`replayFrames(hand)` is the table after each action (frame 0 the deal, one
+frame for each later street's cards), and a frame of the user's own action
+carries `mine`, its index in `timeline(hand)`, where the checker's decision
+sits (`entries[k].d`), so the replay judges nothing itself. The seats are in
+preflop order, which is clockwise, and `seatSpots` puts the user at the
+bottom. It opens at the costliest decision (`S.step` null), steps without
+drawing the list again (`stepTo`), and the arrow keys work while it is on
+screen. Green / yellow / red are `lossClass` of `counted(d)`, the same as the
+list's numbers. A RUNNING CHECK must be plain to see wherever the user is
+(Pan, 2026-12-10: "my gpu is pegged", "i can't tell what's happening from the
+UI"): the module asks `/api/hands/status` every 5 s on any tab (`watch`) and
+follows a check it did not start (`attach`), the top bar's status pill shows
+`busyText` ("checking hands · flop 13 of 2,104"; `handsBusy` in app.js, a
+click opens the tab), the run line has STOP, the hand on the solver, the pace
+and the time left, and the session list marks the busy session. Two GTOpen
+programs can run from one folder (Pan has one on port 3737 for the phone and
+one from the Start Menu, and looked at the one that was not checking): they
+share `saves/hands/` but not their state, so the program that runs a check
+keeps `saves/hands/checking.now` fresh (`keep_mark` in `hands.rs`: its
+process id, the time, its status, every two seconds) and the other answers
+`/api/hands/status` from it, refuses `run`, a fresh `save` and `delete`, and
+passes `stop` on through `checking.stop`. The mark only SHOWS a check; it
+cannot keep two apart (both programs asked at the same moment read "nobody",
+both start, and on one session each writes the whole results file over the
+other's: 77 of 100 tries in a test with two real programs). What does is
+`RunLock` (`claim_in`): `run` takes an operating-system lock on
+`saves/hands/checking.lock` (`File::try_lock`) before it starts the worker
+and the worker gives it back when it ends. A program that crashes or is
+killed loses the lock with its process, so there is never a stale lock to
+clear; the file itself stays and holds nothing. The page needs nothing for this: it
+follows that check like any it did not start, and reads the session again
+when it ends (`finish(name, own)`) instead of writing back its own copy.
+Reports and solves are NOT told of each other across programs. The server's
+`seconds` only moves when a flop ends, so until the first one has the page
+counts the time itself. The reader keeps no shown cards and no winner, so the replay
+ends at the last action; a showdown needs the reader to keep them.
+CoinPoker's own export is NOT the PokerStars text (1.30.0 read every hand of
+it as "not no-limit hold'em"; made-up hands in every shape are in
+`tools/fixtures/hands_coinpoker.txt`): the header says `NLH (₮sb/₮bb)` or
+`(₮sb/₮bb/₮ante)`, and `NLH BombPot` or `PLO 4` for the games the reader
+leaves out and counts (`gameOf`, `readHistory`'s `left`); the user is always
+`Hero` and the others a new random id each hand; `P: ALLIN ₮x` is an all-in
+call, bet or raise alike, x the chips put in NOW; `P: STRADDLE ₮x` is the
+first line AFTER the cards; `P: posts auto big blind ₮x` is an extra blind;
+a blind posted all-in ends in ` ALLIN`; `P: RETURN ₮x` is the uncalled bet;
+`SPLASH dropped ₮x` before the blinds is a splash pot; a hand run twice
+names its streets `FIRST FLOP` (even one with betting on it), `SECOND TURN`,
+and the reader keeps the first board, since everyone is all-in before the
+boards part. One table has small blind = big blind = ante, where the small
+blind may check: `gameFit` does not check a hand whose ante or small blind
+is more than `FAR_BB` from the game's. One export holds every stake the user
+played, so a session is named by the usual one (`usualBb`).
+
+SHARE SOLVES, the opt-in gift of studied flops to the public pool (top bar
+item and panel `web/js/share.js`, `node tools/test_share.mjs`; server
+`crates/server/src/share.rs`, `cargo test --release -p server share`; file
+format and matching `crates/solver/src/share.rs`; relay
+`tools/datagen/relay/`; user guide: docs/contribute-compute.md, "Sharing
+solves from the app"). It is OFF until the user turns it on, and the user
+agreed to exactly this (2026-12-11): every upload passes the pool's
+validator; shared solves stay apart from the training mix (`user/` in the
+dataset) and are picked by kind with `tools/leafnet/catalog.py`; no hand
+history, none of the user's cards and no screen name is ever sent, and the
+panel says beside the switch what is; no account of any kind and no name are
+needed (anonymous is the default, the name an optional box). Keep all of
+that true in any change, and when a change sends anything more, say it in
+the panel's two lines first.
+What is shared is the user's OWN SOLVE as it finished, with its bet sizes
+(the user, 2026-12-11: "I just don't want users to have to be double-solving
+everything if they select to share their solves", and a pool with varying
+bet sizes is worth having beside the pool's one menu). `offer_solved` takes
+a finished solver from three hooks: a postflop solve that ends "done" on a
+flop, each flop a plain report solved (`solve_board`, never a sweep or one
+with a villain), and each flop My Hands solved (`run_job`, before the walk).
+`own_example` keeps it only when it is a plain solve (no locks, profile
+locks, trust dial, fits or ICM), accurate to 1% of the pot
+(`OWN_MAX_EXPLOIT`), and its ranges are a kept Lab situation's: the server
+keeps what `/api/preflop/export` handed out while the switch is on
+(`note_export`, `PreflopSolver::share_situation`: a plain Lab solve only, 50
+rounds or more) and matches class weights, pot and stack
+(`Situation::matches`), so typed, pasted or edited ranges and the charts
+never match, which is how the dataset's promise (no outside ranges) holds.
+My Hands names its Lab export in `job.lab` (set by CHECK; `nameLab` in
+my_hands.js names it for sessions checked before the switch) and shares the
+export's two ranges on the flop that was played with the hand's own pot and
+stacks (`Situation::same_ranges`; the user chose the real flop on a card). A
+hand whose cards were added to a range is not class-uniform and is left
+out. That solve's bet sizes hold the sizes bet in the hand, and the panel
+says so. The example is `menu: "own"` with a `tree` (`OwnTree`: the sizing
+only), ranges as solved (no tokens), values from `datagen::values_of`, a job
+number made from all of it. Nothing is solved again.
+One option (`Settings::pool`, a tick under Set up, off by default) brings
+the first version back ON TOP: the SITUATION is also solved once more on the
+pool's menu (`offer`, `offer_hand` on a new random flop, `pool_solve`) by
+the worker, only while nothing else wants the solver (`busy`), eight quiet
+seconds after it; every job entry point calls `share.stand_down()`, which
+ends such a solve at once. A new kind of job must call it too and be added
+to `busy`. With a GPU build it uses the GPU only (takes `gpu_turn`), without
+one only small trees. Unticked, whatever waited is forgotten (`drop_queue`).
+Hooks write small files into `saves/share/inbox/` (`.ex` a finished example,
+`.json` flops for the pool solve); the one program holding `worker.lock`
+takes them in (each solve once, `seen.txt`), seals files of up to 200
+examples (25 when nothing more is coming; while a hands check or a report
+runs the file fills up) and sends them to the relay with the system's
+`curl`; a refused file moves to `saves/share/refused/`, anything else is
+retried. Everything is in `saves/share/` (gitignored). The top-bar item
+reads SHARE SOLVES on and off (the user's wording) and says on every tab
+when a pool solve is on the solver (the lesson of "my gpu is pegged"). The
+relay (Render's free plan, `render.yaml` at the root, deployed by hand
+there; Hugging Face Spaces stopped being free in July 2026) checks the
+format strictly (`space/check.py`, versions 1 and 2) and opens the pull
+request with a token that can do only that. The app reads the relay's
+address from `tools/datagen/relay/address.json` on master before it sends
+(`relay_now`, `relay_address`: a plain https host only; `""` pauses
+sharing), so the relay moves without a rebuild, and asks its `/health`
+whether it reads this build's file version (`relay_reads`), so an old relay
+makes files wait instead of refusing them for good; `RELAY_URL` is the
+fallback, `GTOPEN_SHARE_RELAY` names one outright for tests. A free relay
+sleeps: a page that is not its JSON answer is never a taken file. The
+validator (`validate.py`: `USER_PATH_RE`, `check_user`, size caps on every
+file) and `solve-cli datagen verify` (`verify_user`: exact fields,
+`OwnTree::check` before any tree is built, a node budget, a sample the
+sender cannot predict, an own solve solved again on its stored sizes) treat
+every file as a stranger's data. A format change needs all three updated:
+validator first, then the relay, then apps. Hugging Face cannot be reached
+from the cloud machines: uploads are tested on the maintainer's desktop.
 
 Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
 `crates/solver/src/size_sweep.rs`): `/api/reports/run` with
@@ -312,6 +864,18 @@ the EV gap is within the two solves' summed exploitability. The sweep file has
 sweep deletes them. `"boards": [...]` replaces the canonical flop subset (any
 report; Browse uses it for one board). A villain lock works (`villain.player`
 must not be the swept player): the hero re-adapts on every size.
+
+Browse's "find best size" box (`initBrowseBestSize` in `web/js/best_size.js`)
+shows a thin progress bar while its one-board sweep runs. `/api/reports/status`
+only says which solve is running (`step`: "size 50% (3/5)", then "refine 62%
+(1/3)") and its `seconds` moves only when a solve starts, so the page works the
+bar and the minutes out itself (`sweepProgress`,
+`node tools/test_best_size_progress.mjs`): finished solves out of sizes +
+`refine`, plus the clock inside the running solve. No refinement runs when the
+best size is at an edge, so the result can show with the bar near 60%. The box
+and the sweep's Reports view name the players by seat (BB, BTN) when the
+sweep's saved `spot.positions` has them, else OOP / IP; the saved name ends in
+the bettor's name ("Find best size JsTh6d BB").
 
 ## The standard study recipe (used for everything in gtopen-studies)
 

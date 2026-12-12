@@ -1,0 +1,326 @@
+// My Hands, the checker (web/js/hand_check.js): a hand walked down a game,
+// its flop turned into a job, and what the mistakes add up to.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { readHistory } from '../web/js/hand_history.js';
+import {
+  classIndex, className, gameFit, gameNotes, walkPreflop, atTheFlop, flopJob, lossOf,
+  handScore, sessionSummary, mistakeKind, bestAction, bbText, counted, inTheMix, mixOf, ADDED_WEIGHT, NOISE_BB,
+} from '../web/js/hand_check.js';
+
+const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
+
+// ----- hand classes, in the solver's order (crates/solver/src/preflop/equity.rs) -----
+assert.equal(classIndex(['2c', '2d']), 0);
+assert.equal(classIndex(['Ah', 'As']), 12 * 14);
+assert.equal(classIndex(['As', 'Ks']), 12 * 13 + 11);
+assert.equal(classIndex(['Kd', 'As']), 11 * 13 + 12);
+assert.equal(className(['Qd', 'As']), 'AQo');
+assert.equal(className(['9s', 'Ts']), 'T9s');
+assert.equal(className(['7h', '7c']), '77');
+
+assert.equal(lossOf([1, 3, 9], [0.5, 0.48, 0.02], 0, 0.05), 2);
+assert.equal(lossOf([1, 3, 9], [0.5, 0.48, 0.02], 2, 0.05), 0);
+assert.equal(lossOf([null, 3], [0.5, 0.5], 0, 0.05), null);
+
+// ----- a tiny game tree to walk: a six-seat game where a seat folds, calls or raises -----
+// A node is found by its path; every seat has fold / call / raise to 2.5 first in,
+// and fold / call / 3-bet to 8 against a raise. Frequencies are set per test.
+const POS = ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'];
+function fakeGame({ rare = {}, noLimp = false } = {}) {
+  const calls = [];
+  const state = path => {
+    // replay: who has folded, the bet to match, who acts next
+    const live = POS.map(() => true), put = [0, 0, 0, 0, 0.5, 1];
+    let high = 1, raises = 0, actor = 0, last = 5, acted = 0, closed = false;
+    const menu = () => {
+      const facing = high > put[actor];
+      const m = [];
+      if (facing) m.push({ kind: 'fold', to: 0, label: 'Fold' });
+      if (!facing) m.push({ kind: 'check', to: 0, label: 'Check' });
+      else if (!(noLimp && raises === 0)) m.push({ kind: 'call', to: high, label: 'Call' });
+      if (raises === 0) m.push({ kind: 'raise', to: 2.5, label: 'Raise 2.5' });
+      else if (raises === 1) m.push({ kind: 'raise', to: 8, label: '3-bet 8' });
+      else if (raises === 2) m.push({ kind: 'jam', to: 100, label: 'All-in' });
+      return m;
+    };
+    for (const a of path) {
+      const act = menu()[a];
+      if (act.kind === 'fold') live[actor] = false;
+      else if (act.kind === 'call') put[actor] = high;
+      else if (act.kind === 'raise' || act.kind === 'jam') { put[actor] = act.to; high = act.to; raises++; last = actor; acted = 0; }
+      acted++;
+      const alive = live.filter(Boolean).length;
+      if (alive === 1) { closed = 'fold_win'; break; }
+      // next live seat; the round ends when it comes back to the last raiser (or past the big blind)
+      let next = actor;
+      do { next = (next + 1) % 6; } while (!live[next]);
+      const roundOver = raises === 0 ? actor === 5 : next === last;
+      if (roundOver) { closed = 'pot_share'; break; }
+      actor = next;
+    }
+    return { live, put, actor, closed, menu };
+  };
+  return {
+    calls,
+    config: { positions: POS, stack: 100, ante: 0 },
+    io: {
+      node: async path => {
+        calls.push(['node', path.join(',')]);
+        const s = state(path);
+        if (s.closed) {
+          const n = s.live.filter(Boolean).length;
+          return {
+            kind: s.closed, live: s.live, exportable: s.closed === 'pot_share' && n === 2, exportable3: s.closed === 'pot_share' && n === 3,
+            reaches_all: s.live.map(l => (l ? Array(169).fill(0.4) : [])), actions: [],
+          };
+        }
+        const actions = s.menu().map(a => ({ ...a, freq: rare[`${path.join(',')}:${a.kind}`] ?? 1 / s.menu().length }));
+        const na = actions.length;
+        return {
+          kind: 'action', actor: s.actor, actor_pos: POS[s.actor], pot: s.put.reduce((a, b) => a + b, 0), branch_probability: 0.01,
+          actions, strategy: Array.from({ length: na * 169 }, (_, i) => actions[Math.floor(i / 169)].freq),
+        };
+      },
+      // every action is worth its index in bb more than the one before
+      evs: async path => {
+        calls.push(['evs', path.join(',')]);
+        const na = state(path).menu().length;
+        return { evs: Array.from({ length: na * 169 }, (_, i) => Math.floor(i / 169)) };
+      },
+    },
+  };
+}
+
+const { hands } = readHistory(readFileSync(new URL('./fixtures/hands_sample.txt', import.meta.url), 'utf8'));
+const [river, turn, fold, limped, tourney] = hands;
+
+// ----- hand 1: the big blind calls the button's raise -----
+{
+  const game = fakeGame();
+  assert.deepEqual(gameFit(river, game.config), { ok: true, offset: 0 });
+  const pre = await walkPreflop(river, game.config, game.io);
+  assert.equal(pre.cut, null);
+  // folds are action 0, the raise is action 2 first in; the caller's call is action 1
+  assert.deepEqual(pre.path, [0, 0, 0, 2, 0, 1]);
+  assert.equal(pre.decisions.length, 1);
+  const d = pre.decisions[0];
+  assert.equal(d.street, 'pre');
+  assert.equal(d.pos, 'BB');
+  assert.deepEqual(d.actions.map(a => a.kind), ['fold', 'call', 'raise']);
+  assert.equal(d.chosen, 1);
+  assert.deepEqual(d.evs, [0, 1, 2]);
+  assert.equal(d.loss, 1);            // the 3-bet is worth 1 bb more than the call here
+  assert.deepEqual(d.path, [0, 0, 0, 2, 0]);
+  assert.deepEqual(pre.end, { kind: 'pot_share', live: [false, false, false, true, false, true], two: true, three: false, held: [0, 0, 0, 0.4, 0, 0.4] });
+  // only the user's own decision is priced
+  assert.equal(game.calls.filter(c => c[0] === 'evs').length, 1);
+
+  // the flop: pot and stacks as they really were
+  const flop = atTheFlop(river);
+  near(flop.pot, 5.5);
+  assert.deepEqual(flop.players, [3, 5]);
+  near(flop.behind[5], 101.5);
+  near(flop.behind[3], 247.5);
+  const exp = { range_oop: 'AA,AQo', range_ip: 'KK', rake_pct: 5, rake_cap: 3, oop_pos: 'BB', ip_pos: 'BTN' };
+  const job = flopJob(river, exp, { held: pre.end.held, offset: 0 });
+  assert.equal(job.id, '9001');
+  assert.equal(job.hero, 0);                       // the big blind acts first after the flop
+  assert.equal(job.combo, 'AsQd');
+  assert.equal(job.added, false);
+  assert.equal(job.spot.board, 'Qh8s4d');
+  assert.equal(job.spot.starting_pot, 5.5);
+  assert.equal(job.spot.effective_stack, 101.5);
+  assert.deepEqual(job.spot.positions, ['BB', 'BTN']);
+  assert.equal(job.spot.range_oop, 'AA,AQo');
+  assert.equal(job.spot.rake_pct, 5);
+  // the button's real bets are on its menu: 1.8 into 5.5 (33%), 6.8 into 9.1 (75%), 17 into 22.7 (75%)
+  assert.equal(job.spot.ip[0].bet, '33 75');
+  assert.equal(job.spot.ip[1].bet, '75');
+  assert.equal(job.spot.ip[2].bet, '75');
+  assert.equal(job.spot.allin_threshold, 67);
+  assert.deepEqual(job.steps.slice(0, 4), [
+    { kind: 'action', who: 0, action: 'check' }, { kind: 'action', who: 1, action: 'bet', to: 1.8 },
+    { kind: 'action', who: 0, action: 'call' }, { kind: 'card', card: '2c' },
+  ]);
+  // the steps end with the user's last decision
+  assert.deepEqual(job.steps.at(-1), { kind: 'action', who: 0, action: 'fold' });
+  assert.equal(job.steps.filter(s => s.kind === 'card').length, 2);
+
+  // cards the range does not hold are added at a small weight
+  const out = flopJob(river, exp, { held: [0, 0, 0, 0.4, 0, 0.001], offset: 0 });
+  assert.equal(out.added, true);
+  assert.equal(out.spot.range_oop, `AA,AQo,AsQd:${ADDED_WEIGHT}`);
+  assert.equal(out.spot.range_ip, 'KK');
+}
+
+// ----- hand 2: odd sizes go on the menus -----
+{
+  const game = fakeGame();
+  const pre = await walkPreflop(turn, game.config, game.io);
+  assert.equal(pre.cut, null);
+  assert.equal(pre.decisions[0].pos, 'SB');
+  const exp = { range_oop: 'KJo', range_ip: 'QQ', rake_pct: 0, rake_cap: 0 };
+  const job = flopJob(turn, exp, { held: pre.end.held });
+  assert.equal(job.hero, 0);
+  // pot 6 (2.5 + 2.5 + the big blind's 1): the user leads the turn for 4, two thirds
+  near(atTheFlop(turn).pot, 6);
+  assert.equal(job.spot.oop[1].bet, '67');
+  // raised to 13 over 4: 3.25 times
+  assert.equal(job.spot.ip[1].raise, '3.25x');
+  assert.equal(job.spot.ip[0].raise, '60');
+  // the all-in on the river: 60 into 32 goes on the menu as its share of the pot
+  assert.equal(job.spot.ip[2].bet, '188');
+  assert.deepEqual(job.steps.at(-1), { kind: 'action', who: 0, action: 'fold' });
+}
+
+// ----- hand 3: five players in a six-seat game, the first seat is folded for them -----
+{
+  const game = fakeGame();
+  assert.deepEqual(gameFit(fold, game.config), { ok: true, offset: 1 });
+  const pre = await walkPreflop(fold, game.config, game.io);
+  assert.equal(pre.cut, null);
+  assert.deepEqual(pre.path.slice(0, 4), [0, 0, 0, 0]);
+  assert.equal(pre.decisions.length, 1);
+  assert.equal(pre.decisions[0].pos, 'BTN');
+  assert.equal(pre.decisions[0].loss, 2);        // folded where the raise is worth 2 more
+  // the check ends at the user's fold: what the others did after it is not walked
+  assert.equal(pre.end.kind, 'folded');
+  assert.deepEqual(pre.path, [0, 0, 0, 0]);
+  assert.deepEqual(flopJob(fold, {}, {}), { skip: 'no flop' });
+  // a game with too few seats cannot hold the hand
+  assert.equal(gameFit(river, { positions: ['BTN', 'SB', 'BB'] }).ok, false);
+  assert.equal(gameFit(river, null).why, 'no game is open in the Preflop Lab');
+  // an ante or a small blind far from the game's is another game; a small gap is only a note
+  const six = { positions: ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'], posts: [0, 0, 0, 0, 0.5, 1], ante: 0 };
+  assert.equal(gameFit(river, six).ok, true);
+  assert.equal(gameFit({ ...river, ante: 0.16 }, six).ok, true);
+  assert.equal(gameFit({ ...river, ante: 1 }, six).why, 'played with an ante of 1 bb, the game has none');
+  assert.equal(gameFit(river, { ...six, ante: 1 }).why, 'played with no ante, the game has 1 bb');
+  assert.equal(gameFit({ ...river, posts: [0, 0, 0, 0, 0.4, 1] }, six).ok, true);
+  assert.equal(gameFit({ ...river, posts: [0, 0, 0, 0, 1, 1] }, six).why, 'the small blind was 1 bb, the game’s is 0.5 bb');
+  // heads-up, the small blind is the first seat
+  assert.equal(gameFit({ ...river, n: 2, posts: [0.5, 1] }, six).ok, true);
+}
+
+// ----- hand 4: a limped pot -----
+{
+  // in a game solved without limps the first limp is where the check stops
+  const none = fakeGame({ noLimp: true });
+  const cut = (await walkPreflop(limped, none.config, none.io)).cut;
+  assert.equal(cut.who, 'other');
+  assert.match(cut.why, /limp/);
+  // with limps, five players see the flop: checked before the flop only
+  const game = fakeGame();
+  const pre = await walkPreflop(limped, game.config, game.io);
+  assert.equal(pre.cut, null);
+  assert.equal(pre.end.two, false);
+  assert.deepEqual(flopJob(limped, {}, {}), { skip: '5 players saw the flop' });
+  // a limp the solve all but never makes: nothing behind it is solved
+  const rare = fakeGame({ rare: { '0:call': 0.0001 } });
+  const off = await walkPreflop(limped, rare.config, rare.io);
+  assert.equal(off.cut.who, 'other');
+  assert.equal(off.cut.pos, 'HJ');
+  assert.equal(off.decisions.length, 0);
+}
+
+// ----- the user's own play the solve never makes: priced roughly, then the check stops -----
+{
+  const game = fakeGame({ rare: { '0,0,0,2,0:call': 0 } });
+  const pre = await walkPreflop(river, game.config, game.io);
+  assert.equal(pre.decisions.length, 1);
+  assert.equal(pre.decisions[0].rough, true);
+  assert.equal(pre.cut.who, 'you');
+  assert.equal(pre.end, null);
+  const row = handScore(river, pre, null, null);
+  assert.equal(row.tag, 'off the solve');
+  assert.equal(row.lost, 1);
+}
+
+// ----- a tournament hand is listed, not checked -----
+{
+  const game = fakeGame();
+  const pre = await walkPreflop(tourney, game.config, game.io);
+  assert.deepEqual(pre.cut, { street: 'pre', who: 'game', why: 'a tournament hand' });
+  const row = handScore(tourney, pre, null, null);
+  assert.equal(row.tag, 'not checked');
+  assert.equal(row.lost, 0);
+}
+
+// ----- an older server prices nothing: the frequencies still show -----
+{
+  const game = fakeGame();
+  const pre = await walkPreflop(river, game.config, { node: game.io.node, evs: async () => null });
+  assert.equal(pre.decisions[0].evs, null);
+  assert.equal(pre.decisions[0].loss, null);
+  assert.equal(handScore(river, pre, null, null).lost, 0);
+}
+
+// ----- notes on a table that is not the game's -----
+assert.deepEqual(gameNotes(river, { stack: 100, ante: 0 }), []);
+assert.deepEqual(gameNotes(river, { stack: 100, ante: 0.1 }), ['played without an ante, the game has 0.1 bb']);
+assert.deepEqual(gameNotes({ ...river, seats: river.seats.map(s => ({ ...s, stack: 40 })) }, { stack: 100, ante: 0 }), ['you had 40 bb, the game is solved at 100 bb']);
+
+// ----- rows and the session in short -----
+const dec = (street, kinds, chosen, evs, freqs) => ({
+  street, actions: kinds.map(kind => ({ kind, label: kind })), chosen, evs, freqs: freqs || kinds.map(() => 1 / kinds.length), loss: lossOf(evs, freqs || kinds.map(() => 0.5), chosen, 0.05),
+});
+{
+  const foldRiver = dec(2, ['fold', 'call'], 0, [0, 6.4]);
+  const fine = dec(0, ['fold', 'call', 'raise'], 1, [0, 2, 2.01]);
+  assert.equal(counted(fine), 0, `a gap under ${NOISE_BB} bb is noise`);
+  assert.equal(bestAction(foldRiver), 1);
+  assert.deepEqual(mistakeKind(foldRiver), { key: '2:fold:call', text: 'folding on the river where the solve calls' });
+  assert.equal(mistakeKind(fine), null);
+  assert.equal(mistakeKind(dec(1, ['check', 'bet', 'bet'], 1, [0, 1, 2])).text, 'betting the wrong size on the turn');
+  assert.equal(mistakeKind(dec('pre', ['fold', 'call', 'raise'], 1, [0, 1, 2])).text, 'calling before the flop where the solve raises');
+
+  const row = handScore(river, { decisions: [fine], cut: null }, { ok: true, decisions: [fine, foldRiver], cut: null }, null);
+  near(row.lost, 6.4);
+  assert.equal(row.worst, foldRiver);
+  assert.equal(row.tag, null);
+  assert.equal(row.decisions.length, 3);
+  // the other player left the solve on the turn: checked as far as it went
+  const cutRow = handScore(river, { decisions: [fine], cut: null }, { ok: true, decisions: [fine], cut: { street: 1, who: 'other', action: 'Bet 6.8 (75%)', freq: 0.02 } }, null);
+  assert.equal(cutRow.tag, 'checked to the turn');
+  assert.match(cutRow.why, /hardly makes here \(2% of the time\)/);
+  assert.equal(handScore(limped, { decisions: [fine], cut: null }, null, '5 players saw the flop').tag, 'preflop only');
+  assert.equal(handScore(river, { decisions: [], cut: null }, { ok: false, error: 'too large' }, null).tag, 'flop not solved');
+
+  const rows = [
+    row,
+    handScore(turn, { decisions: [fine], cut: null }, { ok: true, decisions: [dec(2, ['fold', 'call'], 0, [0, 3.4])], cut: null }, null),
+    handScore(fold, { decisions: [dec('pre', ['fold', 'raise'], 0, [0, 0.3])], cut: null }, null, null),
+    handScore(limped, { decisions: [fine], cut: null }, null, '5 players saw the flop'),
+    handScore(tourney, { decisions: [], cut: { street: 'pre', who: 'game', why: 'a tournament hand' } }, null, null),
+  ];
+  const sum = sessionSummary(rows);
+  assert.equal(sum.hands, 5);
+  assert.equal(sum.checked, 3);
+  assert.equal(sum.partly, 1);
+  assert.equal(sum.unchecked, 1);
+  near(sum.lost, 10.1);
+  near(sum.per100, 10.1 / 4 * 100);
+  near(sum.streets[2], 9.8);
+  near(sum.streets.pre, 0.3);
+  assert.equal(sum.leak.text, 'folding on the river where the solve calls');
+  assert.equal(sum.leak.hands, 2);
+  // one hand is not a habit
+  assert.equal(sessionSummary([row]).leak, null);
+}
+// an action the solve itself takes with these cards is no mistake, whatever
+// a solve of finite accuracy says it is worth; one it never takes is
+{
+  const d = { street: 2, chosen: 0, loss: 2.7, mine: [0.27, 0.73], held: 0.6, freqs: [0.7, 0.3], evs: [0, 2.7], actions: [{ kind: 'fold' }, { kind: 'call' }] };
+  assert.ok(inTheMix(d));
+  assert.equal(counted(d), 0);
+  assert.equal(counted({ ...d, mine: [0.01, 0.99] }), 2.7);
+  // the solve does not bring these cards here: its "mix" for them says nothing
+  assert.equal(mixOf({ ...d, held: 0.0002 }), null);
+  assert.equal(counted({ ...d, held: 0.0002 }), 2.7);
+  assert.equal(counted({ ...d, mine: null }), 2.7);
+}
+assert.equal(bbText(6.44), '6.4');
+assert.equal(bbText(0.02), '0.0');
+assert.equal(bbText(null), '');
+console.log('hand check: ok');

@@ -14,6 +14,7 @@ fn table() -> Arc<EquityTable> {
 fn config() -> PreflopConfig {
     PreflopConfig {
         bb_ante: 0.0,
+        splash: 0.0,
         leaf_net: None,
         card_removal: false,
         limper_extra: 0.0,
@@ -21,6 +22,7 @@ fn config() -> PreflopConfig {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: vec!["BTN".into(), "SB".into(), "BB".into()],
         stack: 20.0,
         stacks: None,

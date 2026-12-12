@@ -1,0 +1,49 @@
+// The two players' position names on a two-player postflop spot (BB, BTN, …).
+//
+// A spot always has a player who acts first (OOP) and one who acts last (IP).
+// When the spot also knows the seats they sit in, the page shows those names
+// instead: in Browse's action ribbon, the HANDS OF switch and every sentence
+// that names a player. The names come from a Preflop Lab export or are typed
+// in SETUP, travel with the spot request (`positions: [first, last]`), and the
+// server keeps them with the loaded spot and in its saves. They are labels
+// only: no number depends on them.
+
+export const SIDES = ['OOP', 'IP'];
+
+/** Longest name kept (the server caps at the same length). */
+export const MAX_NAME = 12;
+
+/** One name as it is kept: no markup characters, trimmed, capped. */
+export function cleanName(name) {
+  return String(name ?? '').replace(/[<>&"'`]/g, '').trim().slice(0, MAX_NAME).trim();
+}
+
+/** `[first to act, last to act]` cleaned, or null when neither is named. */
+export function cleanPositions(names) {
+  if (!Array.isArray(names)) return null;
+  const out = [cleanName(names[0]), cleanName(names[1])];
+  return out[0] || out[1] ? out : null;
+}
+
+/** What to call player p (0 acts first): the seat name, else OOP / IP. */
+export function positionLabel(positions, p) {
+  return cleanName(positions?.[p]) || SIDES[p] || `P${p + 1}`;
+}
+
+/** The SETUP range tab of player p: "BB · OOP" when named, else "OOP". */
+export function tabLabel(positions, p) {
+  const name = cleanName(positions?.[p]);
+  return name ? `${name} · ${SIDES[p]}` : SIDES[p];
+}
+
+export function samePositions(a, b) {
+  const x = cleanPositions(a), y = cleanPositions(b);
+  return (x?.[0] || '') === (y?.[0] || '') && (x?.[1] || '') === (y?.[1] || '');
+}
+
+/** A spot request with the names put in (or taken out when there are none). */
+export function withPositions(spot, names) {
+  const { positions: _old, ...rest } = spot || {};
+  const clean = cleanPositions(names);
+  return clean ? { ...rest, positions: clean } : rest;
+}

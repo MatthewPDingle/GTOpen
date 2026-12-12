@@ -5,24 +5,29 @@
 
 import { api } from './api.js';
 import { createPositionSizing, usesSituationalSizes } from './preflop_sizing.js';
-import { needsRestart } from './version.js';
+import { positionsFor, seatNameAt, straddleLabel } from './seat_names.js';
+import { unsupportedPreflopFeatures } from './version.js';
 import { createSeatStacks } from './preflop_stacks.js';
 import { createIcmControls } from './preflop_icm.js';
 import { RARE_STEP, HOW_LABEL, frequencyText, frequencyDetail, lineStatus, lineNote, lineNoteText, segmentLevels } from './preflop_reach.js';
 import { studyTarget, studyGuide, studyEditorHint } from './preflop_study.js';
 import { publishedIteration, publicationKey, publicationLabel, showsPublicationBanner, supportsEarlyPreview, earlyPreviewRequest } from './preflop_preview.js';
 import { cellInfo } from './cards.js';
+import { paintGridText } from './cell_text.js';
 import { actionText, formatPreflopView } from './preflop_actions.js';
 import { blindSizes, blindPosts, smallBlindBb, unraisedWinner } from './preflop_blinds.js';
+import { createStraddle, preflopOrder, straddleConfig, straddleSeats } from './preflop_straddle.js';
 import { renderModelEvidence, renderEvidenceLink } from './model_evidence.js';
-import { editPostflopStats, hasContextualBetting } from './postflop_context.js';
+import { editPostflopBoxes, hasContextualBetting, postflopBoxes } from './postflop_context.js';
 import { defaultGame } from './rangelab_ref.js';
 import { initPreflopTrust } from './preflop_trust.js';
 import { createLeafNet, modelFor, valueTip } from './preflop_leafnet.js';
 import { blockersConfig, blockersOf } from './preflop_blockers.js';
 import { anteBy, anteConfig, anteOf, sameAnte, usesBbAnte } from './preflop_ante.js';
+import { createSplashBox, sameSplash, usesSplash } from './preflop_splash.js';
 import { JAM_PCT_DEFAULT, jamConfig, jamPct, jamPctOf, sameJam, scenarioJamPct } from './preflop_jam.js';
-import { BRUSH_ACTIONS, DRAW_ORDER, pureBrush, setShare, brushParts, handBrush, brushText, rangeTotals } from './preflop_brush.js';
+import { BRUSH_ACTIONS, DRAW_ORDER, pureBrush, setShare, brushParts, handBrush, brushText, rangeTotals, copyChart, pasteChart,
+  wheelActions, nudgeHand, rememberMix, mixBrush, sameMix } from './preflop_brush.js';
 import { RAKE_TYPE_TIPS, effectiveRakeType, rakeTypeConfig, rakeTypeOf, scenarioRakeType, sameRakeType, usesThreeBetRake } from './preflop_rake.js';
 import { estimateView } from './preflop_memory.js';
 import { statusChips as chipsFor, isStopping, runningLabel, endedLabel } from './preflop_status.js';
@@ -44,24 +49,24 @@ const OLD_LEARNED_STORE = 'pfl-leaf';
 // One window-level pointer release for the paint grid: a handler registered
 // per editor open would pile up one more copy on every open.
 let onPaintRelease = null;
+// The chart taken with "copy" in the player editor: { chart, from, who }. It
+// lives here so it outlasts the editor and can go to another tab or player.
+let chartClip = null;
+// The mixes painted lately, newest first, kept across visits: a click on one
+// gives that brush again.
+const RECENT_MIXES_KEY = 'gtopen-pfe-recent-mixes';
+let recentMixes = [];
+try { recentMixes = rememberMix(JSON.parse(localStorage.getItem(RECENT_MIXES_KEY) || '[]'), null); } catch { recentMixes = []; }
+// A wheel turn that is scrolling the page must not start changing hands when
+// the grid slides under the pointer: the time of the last turn that scrolled.
+let lastScrollWheel = -1e9;
+window.addEventListener('wheel', e => {
+  if (!(e.target instanceof Element && e.target.closest('#pfl-paint .cell'))) lastScrollWheel = performance.now();
+}, { capture: true, passive: true });
 window.addEventListener('mouseup', () => { if (onPaintRelease) onPaintRelease(); });
 
 const CHIP_STYLE = 'display:inline-block;padding:1px 6px;border:1px solid var(--line2);' +
   'border-radius:9px;font-size:10px;line-height:1.5;white-space:nowrap';
-
-function positionsFor(nPlayers) {
-  const NAMED = {
-    2: ['SB', 'BB'], // HU: SB is the button, acts first pre
-    3: ['BTN', 'SB', 'BB'],
-    6: ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'],
-    7: ['UTG', 'MP', 'HJ', 'CO', 'BTN', 'SB', 'BB'],
-    8: ['UTG', 'UTG1', 'MP', 'HJ', 'CO', 'BTN', 'SB', 'BB'],
-    9: ['UTG', 'UTG1', 'MP', 'LJ', 'HJ', 'CO', 'BTN', 'SB', 'BB'],
-  };
-  if (NAMED[nPlayers]) return NAMED[nPlayers];
-  const all = ['UTG', 'UTG1', 'MP', 'LJ', 'HJ', 'CO', 'BTN'];
-  return [...all.slice(7 - (nPlayers - 2)), 'SB', 'BB'];
-}
 
 // How players really size raises: 1 bb more per limper, a re-raise adds the
 // callers' money, and 3-bets are 3x in position, 4x out of position. The
@@ -109,8 +114,13 @@ const PRESETS = [
 export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const positionSizing = createPositionSizing(els, positionsFor, () => estSoon());
   const seatStacks = createSeatStacks(els, positionsFor, () => estSoon());
+  const straddle = createStraddle(els, positionsFor, () => estSoon());
   localStorage.removeItem(OLD_LEARNED_STORE);
-  const icmControls = createIcmControls(els, positionsFor, () => estSoon());
+  // The splash box gives way to tournament payouts: no splash pot in a tournament.
+  const splashBox = createSplashBox(els.splash);
+  const syncSplash = () => splashBox.hold('icm' in icmControls.scenario());
+  const icmControls = createIcmControls(els, positionsFor, () => { syncSplash(); estSoon(); });
+  syncSplash();
   const leafNets = createLeafNet();
   // hero mode's trust dial, fed by every status poll
   const trustDial = els.trust ? initPreflopTrust(els.trust, { toast, positions: () => S.positions || [] }) : null;
@@ -298,6 +308,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     exportCard.classList.remove('hidden');
     const flop = v.kind === 'pot_share';
     const live = flop ? v.positions.filter((_, i) => v.live[i]) : [];
+    const shown = seatShown();
     // exportable is false both for a multiway flop and when the engine has no
     // published strategy at this point (a table change resets it), so the two
     // preconditions are named separately: an unsolved point is not "not
@@ -322,7 +333,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       : `POSTFLOP · ${live.length}-WAY`;
     const rows = [];
     if (flop) {
-      rows.push(['ranges', live.join(' · ')]);
+      rows.push(['ranges', live.map(shown).join(' · ')]);
       rows.push(['pot', `${v.pot.toFixed(1)} bb`]);
       if (stack != null) rows.push(['stack', `${Number(Number(stack).toFixed(2))} bb`]);
       const rakePct = canon.on ? Number(els.canonRakePct.value) || 0 : Number(cfg.rake_pct) || 0;
@@ -332,11 +343,11 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       else rows.push(['models', live.map(p => {
         const i = S.positions.indexOf(p);
         const m = i >= 0 ? S.model?.seats[i] : null;
-        return m && m.mode === 'ruled' ? `${p} ${m.label}` : `${p} solver`;
+        return m && m.mode === 'ruled' ? `${shown(p)} ${m.label}` : `${shown(p)} solver`;
       }).join(' · ')]);
       let aggressor = null;
       takenSteps(S.cursor.length).forEach(st => { if (st.kind === 'raise' || st.kind === 'jam') aggressor = st.pos; });
-      rows.push(['aggressor', aggressor || 'none']);
+      rows.push(['aggressor', shown(aggressor) || 'none']);
     }
     // the single reason the export is not ready, in the order the checks run
     const why = !ready && flop
@@ -580,9 +591,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     els.smallBlind.value = smallBlindBb(p);
     els.bigBlind.value = 1;
     els.players.value = p.players;
-    els.straddleOn.checked = Number(p.straddle || 0) > 0;
-    els.straddle.value = p.straddle || 2;
-    syncStraddleControls();
+    straddle.restore(p);
     els.stack.value = p.stack;
     els.opens.value = p.opens;
     els.mult.value = p.mult;
@@ -601,6 +610,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     syncRakeTypeTip();
     // after the rake fields: ICM re-reads them as the numbers to restore
     icmControls.restore(p);
+    splashBox.set(p.splash);
+    syncSplash();
     // Scenarios configure fresh games and carry no model choice: picking one
     // goes back to the default net after a loaded game showed its own, and
     // starts fresh when the loaded game was valued another way than a new
@@ -611,7 +622,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const currentScenario = () => ({
     players: +els.players.value, stack: +els.stack.value,
     smallBlind: +els.smallBlind.value, bigBlind: 1,
-    straddle: els.straddleOn.checked ? +els.straddle.value : 0,
+    ...straddle.scenario(),
     opens: els.opens.value.trim(), mult: els.mult.value.trim(),
     ...positionSizing.scenario(),
     ...seatStacks.scenario(),
@@ -619,6 +630,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     jamPct: jamPct(els.jamPct.value) ?? '',
     ante: +els.ante.value, anteBy: anteBy(els.anteBy.value), rakePct: +els.rakePct.value, rakeCap: +els.rakeCap.value,
     rakeType: els.rakeType.value,
+    splash: splashBox.amount(),
     // ICM owns the rake fields while it is on (they show 0): last, so its
     // remembered numbers replace the zero the form is displaying
     ...icmControls.scenario(),
@@ -633,7 +645,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       k === 'jamPct' ? sameJam(s, cur) :
       k === 'rakeType' ? sameRakeType(s, cur) :
       k === 'ante' || k === 'anteBy' ? sameAnte(s, cur) :
+      k === 'splash' ? sameSplash(s, cur) :
       k === 'straddle' ? Number(s.straddle || 0) === v :
+      k === 'straddleType' || k === 'straddleSeat' || k === 'straddleFirst' || k === 'straddleAmounts' ? String(s[k] || '') === v :
       k === 'opens' || k === 'mult' ? String(s[k]).replace(/\s/g, '') === String(v).replace(/\s/g, '') : s[k] === v);
     const idx = SCENARIOS.findIndex(same);
     if (idx >= 0) {
@@ -757,18 +771,6 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   window.addEventListener('focus', () => estSoon());
   let estT = null;
   const estSoon = () => { clearTimeout(estT); estT = setTimeout(updateEstimate, 350); };
-  function syncStraddleControls() {
-    const n = +els.players.value;
-    els.straddleOn.disabled = n < 3;
-    if (n < 3) els.straddleOn.checked = false;
-    els.straddle.disabled = !els.straddleOn.checked;
-    els.straddleNote.hidden = !els.straddleOn.checked;
-    const amount = +els.straddle.value, positions = positionsFor(n);
-    els.straddleNote.textContent = `${positions[0]} posts ${amount} bb · ${positions[1]} acts first · minimum open ${2 * amount} bb.`;
-  }
-  [els.players, els.straddleOn, els.straddle].forEach(el => el.addEventListener('change', syncStraddleControls));
-  els.straddle.addEventListener('input', syncStraddleControls);
-  syncStraddleControls();
   // Who pays matters only once there is an ante to pay.
   function syncAnteBy() {
     els.anteBy.closest('label').classList.toggle('pfl-off', !(+els.ante.value > 0));
@@ -786,8 +788,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   }
   els.rakeType.addEventListener('change', syncRakeTypeTip);
   syncRakeTypeTip();
-  [els.players, els.stack, els.smallBlind, els.bigBlind, els.straddleOn, els.straddle, els.opens, els.mult, els.maxRaises,
-   els.ante, els.anteBy, els.limp, els.allin, els.jamPct].forEach(el => {
+  [els.players, els.stack, els.smallBlind, els.bigBlind, els.opens, els.mult, els.maxRaises,
+   els.ante, els.anteBy, els.splash, els.limp, els.allin, els.jamPct].forEach(el => {
     el.addEventListener('input', estSoon);
     el.addEventListener('change', estSoon);
   });
@@ -807,8 +809,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       positions,
       stack: +els.stack.value || 100,
       posts,
-      ...(els.straddleOn.checked ? { utg_straddle: true } : {}),
+      ...straddleConfig(positions, currentScenario()),
       ...anteConfig(els.ante.value, els.anteBy.value),
+      ...splashBox.config(),
       limp: els.limp.checked,
       open_raises: nums(els.opens.value),
       raise_mults: nums(els.mult.value),
@@ -890,17 +893,21 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     let cfg;
     try { cfg = config(); } catch (e) { toast(e.message, true); return false; }
     // A GTOpen program from before these settings would ignore them and
-    // quietly build the old game instead.
-    const newer = [
-      usesSituationalSizes(cfg) ? 'the new raise sizes' : null,
-      usesBbAnte(cfg) ? 'a big blind ante' : null,
-      usesThreeBetRake(cfg) ? 'GG Network rake' : null,
-    ].filter(Boolean);
-    if (newer.length) {
+    // quietly build the old game instead. Each feature names the server
+    // level that introduced it, so a program that knows the older settings
+    // is not refused for them.
+    const requestedFeatures = {
+      sizing: usesSituationalSizes(cfg),
+      bbAnte: usesBbAnte(cfg),
+      splash: usesSplash(cfg),
+      threeBetRake: usesThreeBetRake(cfg),
+    };
+    if (Object.values(requestedFeatures).some(Boolean)) {
       let info = null;
       try { info = await api.version(); } catch { /* no reply: older still */ }
-      if (needsRestart(info)) {
-        toast(`Restart GTOpen to use ${newer.join(' and ')}: the program that is running is older than this page.`, true);
+      const unsupported = unsupportedPreflopFeatures(info, requestedFeatures);
+      if (unsupported.length) {
+        toast(`Restart GTOpen to use ${unsupported.join(' and ')}: the program that is running is older than this page.`, true);
         return false;
       }
     }
@@ -1116,9 +1123,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     els.stack.value = cfg.stack;
     els.smallBlind.value = cfg.posts[cfg.positions.indexOf('SB')] ?? 0.5;
     els.bigBlind.value = 1;
-    els.straddleOn.checked = !!cfg.utg_straddle;
-    els.straddle.value = cfg.utg_straddle ? cfg.posts[0] : 2;
-    syncStraddleControls();
+    straddle.load(cfg);
     els.opens.value = (cfg.open_raises || []).join(',');
     els.mult.value = (cfg.raise_mults || []).join(',');
     positionSizing.load(cfg);
@@ -1138,6 +1143,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     // after the rake fields: ICM shows 0 there while it is on, and reads the
     // loaded numbers as the ones to give back when it is turned off
     icmControls.load(cfg);
+    splashBox.set(cfg.splash);
+    syncSplash();
     S.activeModel = cfg.realization || 'static';
     leafNets.load(cfg);
     S.built = true;
@@ -1417,10 +1424,22 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     renderNode();
   }
 
+  /** How the results name a seat: a straddling seat reads "UTG (str)".
+   *  The pre-solved charts name their straddle seat themselves. */
+  function seatShown() {
+    const cfg = !canon.on && S.builtCfg ? JSON.parse(S.builtCfg) : {};
+    const straddlers = straddleSeats(cfg).map(seat => cfg.positions[seat]);
+    return pos => straddleLabel(pos, straddlers);
+  }
+
+  /** The built game's straddles, in the order they were posted: [{pos, label, kind}]. */
+  const straddlePostsOf = cfg =>
+    straddleSeats(cfg).map(seat => ({ pos: cfg.positions[seat], label: `Straddle ${cfg.posts[seat]} bb`, kind: 'straddle' }));
+
   /** Chosen steps of the line up to the cursor: [{pos, label, kind}]. */
   function takenSteps(upTo) {
     const cfg = !canon.on && S.builtCfg ? JSON.parse(S.builtCfg) : {};
-    const out = cfg.utg_straddle ? [{pos: cfg.positions[0], label: `Straddle ${cfg.posts[0]} bb`, kind: 'straddle'}] : [];
+    const out = straddlePostsOf(cfg);
     (S.lineHist || []).slice(0, upTo).forEach(h => {
       if (h.chosen != null && h.actions[h.chosen]) {
         const a = h.actions[h.chosen];
@@ -1440,13 +1459,14 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const scrollLeft = el.scrollLeft;
     el.innerHTML = '';
     const cfg = !canon.on && S.builtCfg ? JSON.parse(S.builtCfg) : {};
-    if (cfg.utg_straddle) {
+    const shown = seatShown();
+    straddlePostsOf(cfg).forEach(st => {
       const post = document.createElement('div');
       post.className = 'hist-seg pfl-straddle-post';
-      post.innerHTML = `<div class="hist-head"><span>${esc(cfg.positions[0])}</span></div><div class="hist-chip">Straddle ${cfg.posts[0]} bb</div>`;
-      post.dataset.tip = 'The straddle. The next seat acts first before the flop.';
+      post.innerHTML = `<div class="hist-head"><span>${esc(shown(st.pos))}</span></div><div class="hist-chip">${esc(st.label)}</div>`;
+      post.dataset.tip = `A straddle. ${cfg.positions[preflopOrder(cfg)[0]]} acts first before the flop.`;
       el.appendChild(post);
-    }
+    });
     const hist = S.lineHist || [];
     const cursor = S.cursor.length;
     // spots the solve never really worked on (pre-solved GTO charts are not a solve: no marks)
@@ -1466,7 +1486,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         const adaptive = S.model?.seats[si]?.profile?.response?.adaptive_from != null && !S.engineFrozen?.[si];
         head.title = adaptive ? 'Modeled ordinary actions; adaptive large-bet responses' : '';
         // a seat the charts fold automatically says why where its pot would be
-        head.innerHTML = `<span>${adaptive ? '↔ ' : locked ? '🔒 ' : ''}${esc(h.actor_pos)}</span>` +
+        head.innerHTML = `<span>${adaptive ? '↔ ' : locked ? '🔒 ' : ''}${esc(shown(h.actor_pos))}</span>` +
           (h.forced ? '<b class="no-chart">no chart</b>' : `<b>${h.pot.toFixed(1)}</b>`);
         const position = head.querySelector('span');
         position.dataset.modelSeat = si;
@@ -1503,8 +1523,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
           frequency.textContent = h.forced ? '' : h.strategy_note ? "—" : frequencyText(a.freq);
           chip.append(actionLabel, frequency);
           chip.dataset.tip = h.chosen === k
-            ? `${h.actor_pos} takes ${a.label} ${frequencyDetail(a.freq)} of the time here. Click to view the moment just after it.`
-            : `${h.actor_pos}: ${a.label} ${frequencyDetail(a.freq)} of the time. Click to ${h.chosen == null ? 'take' : 'branch the line onto'} this action.`;
+            ? `${shown(h.actor_pos)} takes ${a.label} ${frequencyDetail(a.freq)} of the time here. Click to view the moment just after it.`
+            : `${shown(h.actor_pos)}: ${a.label} ${frequencyDetail(a.freq)} of the time. Click to ${h.chosen == null ? 'take' : 'branch the line onto'} this action.`;
           if (h.strategy_note) chip.dataset.tip = h.strategy_note;
           else if (h.forced) chip.dataset.tip = autoFoldTip(h.actor_pos);
           else if (a.freq === 0) chip.dataset.tip += ' Never played here, so the spots after it may not be solved.';
@@ -1578,17 +1598,18 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     renderEvidenceLink(nodeEvidence, v.model_evidence);
     renderStudy();
 
+    const shown = seatShown();
     // seats strip: only while there's action (the ribbon carries the rest)
     els.seats.innerHTML = v.kind !== 'action' ? '' : v.positions.map((p, i) => {
       const dead = !v.live[i];
       const cur = v.actor === i;
-      return `<span class="pfl-seat${dead ? ' dead' : ''}${cur ? ' cur' : ''}">${esc(p)} <small>${v.invested[i].toFixed(1)}</small></span>`;
+      return `<span class="pfl-seat${dead ? ' dead' : ''}${cur ? ' cur' : ''}">${esc(shown(p))} <small>${v.invested[i].toFixed(1)}</small></span>`;
     }).join('');
 
     if (v.strategy_note) {
       hideGrid();
       renderExportCard();
-      els.nodeTitle.textContent = v.actor_pos ? `${v.actor_pos} · strategy unavailable` : 'Unreachable continuation';
+      els.nodeTitle.textContent = v.actor_pos ? `${shown(v.actor_pos)} · strategy unavailable` : 'Unreachable continuation';
       els.gridCap.innerHTML = `<div class="pfl-unavailable" role="status"><strong>${canon.on ? "No pre-solved GTO chart here" : v.strategy_note.startsWith("Unreachable") ? "The solution never reaches this line" : "No solved strategy at this point"}</strong><p>${esc(v.strategy_note)}</p></div>`;
       return;
     }
@@ -1599,11 +1620,11 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       const past = takenSteps(S.cursor.length);
       const lastAggr = [...past].reverse().find(s => s.kind === 'raise' || s.kind === 'jam');
       const facing = lastAggr && lastAggr.pos !== v.actor_pos
-        ? ` — facing ${lastAggr.pos}'s ${lastAggr.phrase || lastAggr.label}`
+        ? ` — facing ${shown(lastAggr.pos)}'s ${lastAggr.phrase || lastAggr.label}`
         : lastAggr && lastAggr.pos === v.actor_pos
           ? '' // their own raise came back around (someone called/limped behind)
           : past.length ? ' — unraised pot' : ' — first to act';
-      els.nodeTitle.textContent = `${v.actor_pos} to act${facing}`;
+      els.nodeTitle.textContent = `${shown(v.actor_pos)} to act${facing}`;
       S.colors = colors;
       els.rangeSeg.innerHTML = '';
       els.grid.classList.remove('hidden');
@@ -1611,7 +1632,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       paintGrid();
       renderLegend(v, colors);
       els.gridCap.innerHTML =
-        `Showing <b>${esc(v.actor_pos)}</b>. Hover a hand for exact numbers.`;
+        `Showing <b>${esc(shown(v.actor_pos))}</b>. Hover a hand for exact numbers.`;
       if (canon.on) {
         els.gridCap.innerHTML =
           `Grid = <b>${esc(v.actor_pos)}</b>'s pre-solved GTO chart at this point (${esc(v.game.label)} · ${esc(v.game.variant_label)} · ${v.game.depth} bb)` +
@@ -1628,7 +1649,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       }
     } else if (v.kind === 'fold_win') {
       const wi = v.live.findIndex(x => x);
-      els.nodeTitle.textContent = `everyone folded — ${v.positions[wi]} takes ${v.pot.toFixed(1)} bb`;
+      els.nodeTitle.textContent = `everyone folded — ${shown(v.positions[wi])} takes ${v.pot.toFixed(1)} bb`;
       // still worth seeing: the range the winner got through with
       S.rangeSeat = wi;
       els.rangeSeg.innerHTML = '';
@@ -1636,14 +1657,14 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       els.fillSeg.classList.remove('hidden');
       paintGrid();
       els.legend.innerHTML =
-        `<span class="key"><i style="background:#f28c26"></i>${esc(v.positions[wi])}'s range when everyone folds. Bar height = how much of each hand gets here</span>`;
+        `<span class="key"><i style="background:#f28c26"></i>${esc(shown(v.positions[wi]))}'s range when everyone folds. Bar height = how much of each hand gets here</span>`;
       els.gridCap.innerHTML = '';
     } else {
-      const live = v.positions.filter((_, i) => v.live[i]);
+      const live = v.positions.filter((_, i) => v.live[i]).map(shown);
       els.nodeTitle.textContent =
         `FLOP: ${live.join(' vs ')} · pot ${v.pot.toFixed(1)} bb` +
         (v.side_pots?.length
-          ? ' · ' + v.side_pots.map((sp, k) => `${k ? `side pot ${k}` : 'main'} ${sp.amount.toFixed(1)} (${sp.seats.join(', ')})`).join(' · ')
+          ? ' · ' + v.side_pots.map((sp, k) => `${k ? `side pot ${k}` : 'main'} ${sp.amount.toFixed(1)} (${sp.seats.map(shown).join(', ')})`).join(' · ')
           : '') +
         (v.spr != null ? ` · SPR ${v.spr.toFixed(1)}` : '');
       // keep the hand grid up: it shows each live player's arriving range
@@ -1653,7 +1674,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       liveSeats.forEach(i => {
         const b = document.createElement('button');
         b.className = S.rangeSeat === i ? 'active' : '';
-        b.textContent = v.positions[i];
+        b.textContent = shown(v.positions[i]);
         b.addEventListener('click', () => {
           S.rangeSeat = i;
           renderNode();
@@ -1664,7 +1685,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       els.fillSeg.classList.remove('hidden');
       paintGrid();
       els.legend.innerHTML =
-        `<span class="key"><i style="background:#f28c26"></i>${esc(v.positions[S.rangeSeat])}'s range at the flop. Bar height = how much of each hand gets here</span>`;
+        `<span class="key"><i style="background:#f28c26"></i>${esc(shown(v.positions[S.rangeSeat]))}'s range at the flop. Bar height = how much of each hand gets here</span>`;
       els.gridCap.innerHTML = '';
       if (v.continuation) {
         const estimate = v.continuation;
@@ -2217,15 +2238,16 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         <label data-tip="How often they fold to a bet or raise on the turn, whatever its size.">fold vs bet turn % <input id="pfe-fb1" type="number" min="0" max="100"></label>
         <label data-tip="How often they fold to a bet or raise on the river, whatever its size.">fold vs bet river % <input id="pfe-fb2" type="number" min="0" max="100"></label>
         <label data-tip="How often they raise when facing a bet or raise, on any street. Fold, raise and call add up to 100. Their strongest hands raise first.">raise vs bet % <input id="pfe-rvb" type="number" min="0" max="100" step="0.5"></label>
-        <label data-tip="How often they bet without the initiative when nobody has bet: leading into the last raiser, or betting after that player checks. One number for all streets.">donk / stab % <input id="pfe-donk" type="number" min="0" max="100"></label>
-        <label data-tip="Whether their bets and raises after the flop use the smallest or the largest size on offer.">bet size <select id="pfe-bsz"><option value="min">min</option><option value="max">max</option></select></label>
+        <label data-tip="How often they bet first into the player who made the last bet or raise, before that player has checked. One number for all streets.">lead % <input id="pfe-lead" type="number" min="0" max="100"></label>
+        <label data-tip="How often they bet without the initiative once the player who had it has checked, or when nobody raised. One number for all streets.">stab % <input id="pfe-stab" type="number" min="0" max="100"></label>
+        <label data-tip="The bet they usually make, as a percent of the pot. They use the nearest size on the menu, for raises too.">usual bet, % of pot <input id="pfe-bpct" type="number" min="0" step="1"></label>
       </div>
       <div class="btn-row" style="margin-top:8px">
         <button class="btn" id="pfe-gen" data-tip="Rebuilds this seat's ranges from the numbers above, replacing any hands you painted. It lights up when the numbers and the ranges disagree.">GENERATE FROM STATS</button>
         <button class="btn ghost" id="pfe-copyall" data-tip="Copies these numbers to every other seat and builds each seat's ranges for its position. Painted hands are not copied.">COPY TO ALL SEATS</button>
       </div>
       <div id="pfe-implied" class="mono dim" style="font-size:10px;margin:4px 0 6px" data-tip="What the ranges below actually come to. Compare with the numbers above."></div>
-      </div><div class="pfe-ranges"><div class="pfl-step" style="margin-top:6px" data-tip="What this seat does with each hand in each situation. Built from the numbers above. Pick a brush and click or drag over hands to change them. A brush can mix actions, such as call 60% and raise 40%. Painted hands stay until GENERATE FROM STATS runs again.">THE RANGES THIS PLAYER PLAYS</div>
+      </div><div class="pfe-ranges"><div class="pfl-step" style="margin-top:6px" data-tip="What this seat does with each hand in each situation. Built from the numbers above. Pick a brush and click or drag over hands to change them. A brush can mix actions, such as call 60% and raise 40%. The mouse wheel over a hand shifts it 10% at a time. Copy and paste take a whole chart to another tab or another player. Painted hands stay until GENERATE FROM STATS runs again.">THE RANGES THIS PLAYER PLAYS</div>
       <div id="pfe-rangenote"></div>
       <div id="pfe-study-hint" class="pfe-study-hint hidden" role="note"></div>
       <div class="seg" id="pfe-buckets" style="margin-top:8px">${
@@ -2253,6 +2275,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         <span id="pfe-paint-badge" class="hidden" style="background:#4b3a1a;color:#f3dfb2;padding:1px 6px;border-radius:8px;font-size:9px;letter-spacing:.08em">painted</span>
         <button type="button" class="btn ghost xs hidden" id="pfe-paint-undo" data-tip="Undo the last stroke in this bucket. A drag over several hands is one stroke.">undo</button>
         <button type="button" class="btn ghost xs hidden" id="pfe-paint-clear" data-tip="Discard every stroke in this bucket from this session.">clear</button>
+        <button type="button" class="btn ghost xs hidden" id="pfe-chart-copy" data-tip="Copies the chart on show. Open another tab, or another player, and press paste to start from it.">copy</button>
+        <button type="button" class="btn ghost xs hidden" id="pfe-chart-paste">paste</button>
       </div>
       <div id="pfe-paint-controls" class="pfl-gridbar pfe-brush" style="margin-top:6px">
         <div class="pfe-brush-parts" id="pfe-palette" role="group" aria-label="Brush">
@@ -2263,6 +2287,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         </div>
         <div class="pfe-brush-swatch" id="pfe-brush-swatch" role="img" data-tip-click></div>
       </div>
+      <div id="pfe-recent" class="pfe-recent hidden" role="group" aria-label="Recent mixes"></div>
       <div id="pfe-not-applicable" class="pfe-not-applicable hidden" role="status">
         <strong>Not applicable — everyone folded; the last live blind wins</strong>
         <p>There is no opening or calling range here.</p>
@@ -2321,14 +2346,23 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     }
     const originalInputs = new Map([...document.querySelectorAll('#pfe-stats input, #pfe-stats select')].map(e => [e.id,e.value]));
     const inputUnchanged = id => document.getElementById(id).value === originalInputs.get(id);
-    const pfDef = { cbet: [65, 55, 45], fold_to_bet: [45, 48, 52], raise_bet: 9, donk: 8, bet_size: 'min' };
+    const pfDef = { cbet: [65, 55, 45], fold_to_bet: [45, 48, 52], raise_bet: 9, donk: 22, lead: 4, stab: 40, bet_size: 'min', bet_pct: 50 };
     const pf = m.postflop || pfDef;
+    const boxes = postflopBoxes(pf);
+    const sizeBox = document.getElementById('pfe-bpct');
+    if (boxes.betPct === '') {
+      // a profile from before the box: say what it does while the box is empty
+      sizeBox.placeholder = boxes.betEmpty;
+      sizeBox.closest('label').dataset.tip += ` Empty: always the ${boxes.betEmpty} size on the menu.`;
+    }
     if (hasContextualBetting(pf)) {
-      const legacy = document.getElementById('pfe-donk');
+      // one disabled box for the old single number; no separate stab box
+      const legacy = document.getElementById('pfe-lead');
       legacy.disabled = true;
       legacy.closest('label').firstChild.textContent = 'legacy donk / stab % ';
       legacy.closest('label').dataset.tip = 'Shown for reference only. This player\u2019s bets without the initiative are estimated for each street and pot type instead.';
-      document.getElementById('pfe-bsz').closest('label').dataset.tip = 'The size they prefer for their other bets and raises. Bets without the initiative keep the solver\u2019s mix of sizes.';
+      document.getElementById('pfe-stab').closest('label').classList.add('hidden');
+      sizeBox.closest('label').dataset.tip = `The bet they usually make with their other bets and raises, as a percent of the pot (the nearest size on the menu is used). Bets without the initiative keep the solver\u2019s mix of sizes.${boxes.betPct === '' ? ` Empty: always the ${boxes.betEmpty} size on the menu.` : ''}`;
       const note = document.createElement('div');
       note.className = 'dim';
       note.style.cssText = 'font-size:10px;line-height:1.4;margin:4px 0';
@@ -2338,16 +2372,18 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     }
     [['pfe-cb0', pf.cbet[0]], ['pfe-cb1', pf.cbet[1]], ['pfe-cb2', pf.cbet[2]],
      ['pfe-fb0', pf.fold_to_bet[0]], ['pfe-fb1', pf.fold_to_bet[1]], ['pfe-fb2', pf.fold_to_bet[2]],
-     ['pfe-rvb', pf.raise_bet], ['pfe-donk', pf.donk], ['pfe-bsz', pf.bet_size || 'min']]
+     ['pfe-rvb', pf.raise_bet], ['pfe-lead', boxes.lead], ['pfe-stab', boxes.stab], ['pfe-bpct', boxes.betPct]]
       .forEach(([id, v]) => { document.getElementById(id).value = typeof v === 'number' ? Math.round(v * 10) / 10 : v; });
     const originalPfInputs = new Map([...document.querySelectorAll('#pfe-pf input')].map(e => [e.id,e.value]));
     const pfValue = (id, original) => document.getElementById(id).value === originalPfInputs.get(id) ? original : +document.getElementById(id).value;
-    const collectPf = () => editPostflopStats(pf, {
+    const collectPf = () => editPostflopBoxes(pf, {
       cbet: pf.cbet.map((v,j) => pfValue(`pfe-cb${j}`,v)),
       fold_to_bet: pf.fold_to_bet.map((v,j) => pfValue(`pfe-fb${j}`,v)),
       raise_bet: pfValue('pfe-rvb',pf.raise_bet),
-      donk: pfValue('pfe-donk',pf.donk),
-      bet_size: document.getElementById('pfe-bsz').value,
+    }, {
+      lead: document.getElementById('pfe-lead').value,
+      stab: document.getElementById('pfe-stab').value,
+      betPct: document.getElementById('pfe-bpct').value,
     });
     document.getElementById('pfe-pf').addEventListener('input', () => {
       m.postflop = collectPf();
@@ -2572,6 +2608,16 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     document.getElementById('pfe-paint-clear').addEventListener('click', () => {
       clearPaint(); paintBucket(); updateRangeNote();
     });
+    document.getElementById('pfe-chart-copy').addEventListener('click', e => {
+      const chart = canCopyChart() ? copyChart(bucketPol()) : null;
+      if (!chart) return;
+      chartClip = { chart, from: paintSituation(), who: editingModel()?.label || '' };
+      // say so on the button for a moment, then show paste beside it
+      e.currentTarget.textContent = 'copied';
+      setTimeout(() => { const b = document.getElementById('pfe-chart-copy'); if (b) b.textContent = 'copy'; }, 1200);
+      renderPaintState();
+    });
+    document.getElementById('pfe-chart-paste').addEventListener('click', pasteCopiedChart);
     document.getElementById('pfe-save').addEventListener('click', async () => {
       const name = document.getElementById('pfe-name').value.trim();
       if (!name) return editorMessage('Give the model a name before saving');
@@ -2659,8 +2705,42 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         paintClass(+cell.dataset.idx);
       } else if (e.key === 'c' || e.key === 'C') {
         pickUpHand(+cell.dataset.idx);
+      } else if (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        strokeStart = true;
+        nudgeClass(+cell.dataset.idx, e.key === '-' || e.key === '_' ? -1 : 1);
       }
     });
+    // The mouse wheel over a hand shifts it one step. A wheel notch is one
+    // step (its size in pixels changes with the zoom, so anything of 30 or
+    // more counts as one, at most one every 60 ms); the small movements of a
+    // trackpad add up to one. A turn that was scrolling the page a moment
+    // ago goes on scrolling.
+    let wheelCell = -1, wheelAt = 0, wheelSum = 0, wheelStepAt = 0;
+    g.addEventListener('wheel', e => {
+      const cell = e.target instanceof Element ? e.target.closest('.cell') : null;
+      if (!cell || !g.contains(cell) || e.ctrlKey || !e.deltaY) return;
+      if (!canPaint() || !bucketPol()) return;
+      const t = performance.now();
+      if (t - lastScrollWheel < 400) { lastScrollWheel = t; return; }
+      e.preventDefault();
+      const idx = +cell.dataset.idx;
+      // one undo step for a run of turns on the same hand
+      if (idx !== wheelCell || t - wheelAt > 700) { wheelSum = 0; strokeStart = true; }
+      wheelCell = idx; wheelAt = t;
+      const delta = e.deltaMode === 0 ? e.deltaY : e.deltaY * 100;
+      let steps = 0;
+      if (Math.abs(delta) >= 30) {
+        wheelSum = 0;
+        if (t - wheelStepAt >= 60) steps = Math.sign(delta);
+      } else {
+        if (Math.sign(delta) !== Math.sign(wheelSum)) wheelSum = 0;
+        wheelSum += delta;
+        if (Math.abs(wheelSum) >= 100) { steps = Math.sign(wheelSum); wheelSum = 0; }
+      }
+      if (steps) wheelStepAt = t;
+      if (steps) nudgeClass(idx, -steps); // wheel up = more
+    }, { passive: false });
   }
   // The window-level mouseup lives at module scope (one handler, not one per
   // editor open).
@@ -2998,6 +3078,57 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const canClear = !!m.paintBase?.[key];
     clear.disabled = !canClear;
     clear.dataset.tip = canClear ? 'Discard every stroke in this bucket from this session.' : 'No pre-paint copy in this session.';
+    const copy = document.getElementById('pfe-chart-copy');
+    const paste = document.getElementById('pfe-chart-paste');
+    if (!copy || !paste) return;
+    copy.classList.toggle('hidden', !canCopyChart());
+    paste.classList.toggle('hidden', !chartClip || !canPaint());
+    if (chartClip) {
+      paste.dataset.tip = `Replaces this chart with the one you copied: ${chartClip.from}${chartClip.who ? ` of ${chartClip.who}` : ''}. `
+        + 'Each hand keeps how often it raises, goes all-in and calls (a call is a limp in UNOPENED and VS LIMPS). '
+        + (editorFreeCheck() ? 'Checking is free here, so the folding share checks. ' : '')
+        + 'Undo takes it back.';
+    }
+  }
+
+  /** Hands can be changed in the grid on show (it is not a read-only view). */
+  function canPaint() {
+    return !editorUnopenedNotApplicable() && !editingModel()?.needsGeneration
+      && !(S.editBucket === 4 && editorContextualVersion());
+  }
+  /** There is a chart on show to copy. */
+  function canCopyChart() {
+    return !editorUnopenedNotApplicable() && !editingModel()?.needsGeneration && !!bucketPol();
+  }
+  /** One undo step for a change to the chart on show: `before` is paintSnapshot()
+   *  taken before bucketPol(true) could create the policy. */
+  function rememberPaint(pm, key, before) {
+    const history = (pm.paintHistory ??= {})[key] ??= [];
+    history.push(before);
+    if (history.length > 40) history.shift();
+    (pm.paintBase ??= {})[key] ??= before;
+    (pm.paintedBuckets ??= new Set()).add(key);
+  }
+  /** "paste": the chart on show becomes the copied one, as one undo step. */
+  function pasteCopiedChart() {
+    if (!chartClip || !canPaint()) return;
+    const pm = editingModel();
+    const key = bucketKey();
+    const before = paintSnapshot();
+    const pol = bucketPol(true);
+    if (!pm || !pol) return;
+    pm.painted = true; // stat edits now need explicit GENERATE
+    if (before) rememberPaint(pm, key, before);
+    const chart = pasteChart(chartClip.chart, editorFreeCheck());
+    for (const action of BRUSH_ACTIONS) pol[action] = [...chart[action]];
+    // A pasted cold response must reach the live size-band policies too.
+    if (S.editBucket === 2 && pm.profile.vs_raise_bands) {
+      for (const [, band] of pm.profile.vs_raise_bands) {
+        for (const action of BRUSH_ACTIONS) band[action] = [...chart[action]];
+      }
+    }
+    paintBucket();
+    updateRangeNote();
   }
 
   /** Under the grid: the colour key, with what the grid adds up to. */
@@ -3072,7 +3203,45 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       return bar;
     }));
     swatch.setAttribute('aria-label', `Brush: ${text}`);
-    swatch.dataset.tip = `A click or drag paints: ${text}. Right-click a hand to copy its mix into the brush.`;
+    swatch.dataset.tip = `A click or drag paints: ${text}. Right-click a hand to copy its mix into the brush. ${wheelTip(free)}`;
+    renderRecentMixes(free);
+  }
+
+  /** What the mouse wheel does with the brush as it is, in words. */
+  function wheelTip(free) {
+    const name = a => ({ raise: 'raise', jam: 'all-in', call: free ? 'check' : 'call', fold: 'fold' }[a]);
+    const parts = brushParts(S.brush, free);
+    const mixed = DRAW_ORDER.filter(a => parts[a] > 0.0005).length > 1;
+    const { main, other } = wheelActions(S.brush, free);
+    return `The mouse wheel over a hand shifts it 10% at a time: up for more ${name(main)}, down for less, `
+      + (mixed ? `traded with ${name(other)}.` : 'traded with whatever else that hand does most.');
+  }
+
+  /** Under the brush: the mixes painted lately. A click gives that brush again. */
+  function renderRecentMixes(free) {
+    const row = document.getElementById('pfe-recent');
+    if (!row) return;
+    row.classList.toggle('hidden', !recentMixes.length);
+    const label = document.createElement('span');
+    label.textContent = 'recent';
+    row.replaceChildren(label, ...recentMixes.map(mix => {
+      const brush = mixBrush(mix);
+      const parts = brushParts(brush, free);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.classList.toggle('on', sameMix(mix, S.brush));
+      const text = brushText(brush, free);
+      button.setAttribute('aria-label', `Paint with ${text}`);
+      button.dataset.tip = `${text}. Click to paint with this mix again.`;
+      button.replaceChildren(...DRAW_ORDER.filter(a => parts[a] > 0.0005).map(a => {
+        const bar = document.createElement('div');
+        bar.style.width = `${parts[a] * 100}%`;
+        bar.style.background = a === 'fold' ? '#20242a' : PCOLORS[a];
+        return bar;
+      }));
+      button.addEventListener('click', () => { S.brush = brush; brushBase = null; renderBrush(); });
+      return button;
+    }));
   }
 
   /** Right-click (or C on a focused hand): the brush takes that hand's mix. */
@@ -3085,8 +3254,10 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     renderBrush();
   }
 
-  function paintClass(idx) {
-    if (editorUnopenedNotApplicable() || editingModel()?.needsGeneration || (S.editBucket === 4 && editorContextualVersion())) return;
+  /** Gives one hand a new mix, with the undo bookkeeping of a stroke.
+   *  `mixOf(pol)` returns the hand's call, raise and all-in shares. */
+  function changeHand(idx, mixOf) {
+    if (!canPaint()) return;
     const pm = editingModel();
     const key = bucketKey();
     const before = paintSnapshot();
@@ -3094,18 +3265,11 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     if (!pol) return;
     if (pm) {
       pm.painted = true; // stat edits now need explicit GENERATE
-      if (before && strokeStart) {
-        const history = (pm.paintHistory ??= {})[key] ??= [];
-        history.push(before);
-        if (history.length > 40) history.shift();
-        (pm.paintBase ??= {})[key] ??= before;
-        (pm.paintedBuckets ??= new Set()).add(key);
-      }
+      if (before && strokeStart) rememberPaint(pm, key, before);
     }
     strokeStart = false;
-    // Where checking is free there is no fold: the brush's remainder checks.
-    const parts = brushParts(S.brush, editorFreeCheck());
-    for (const action of BRUSH_ACTIONS) pol[action][idx] = parts[action];
+    const mix = mixOf(pol);
+    for (const action of BRUSH_ACTIONS) pol[action][idx] = mix[action];
     // A hand-painted cold response must reach the live size-band policies too.
     if (S.editBucket === 2 && pm?.profile.vs_raise_bands) {
       for (const [, band] of pm.profile.vs_raise_bands) {
@@ -3114,6 +3278,33 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     }
     paintBucket();
     updateRangeNote();
+  }
+
+  function paintClass(idx) {
+    if (!canPaint()) return;
+    if (strokeStart) {
+      // a mix that gets painted joins the row of recent mixes
+      const next = rememberMix(recentMixes, S.brush);
+      if (next.length !== recentMixes.length || next.some((m, k) => !sameMix(m, recentMixes[k]))) {
+        recentMixes = next;
+        try { localStorage.setItem(RECENT_MIXES_KEY, JSON.stringify(recentMixes)); } catch { /* private mode */ }
+      }
+    }
+    // Where checking is free there is no fold: the brush's remainder checks.
+    changeHand(idx, () => brushParts(S.brush, editorFreeCheck()));
+  }
+
+  /** The mouse wheel (or + and -) on a hand: one step more or less of the
+   *  brush's main action. A chart the solver still plays is left alone. */
+  function nudgeClass(idx, direction) {
+    if (!canPaint()) return false;
+    const pol = bucketPol();
+    if (!pol) return false;
+    const now = { call: pol.call[idx] || 0, raise: pol.raise[idx] || 0, jam: pol.jam[idx] || 0 };
+    const next = nudgeHand(now, S.brush, direction, editorFreeCheck());
+    if (BRUSH_ACTIONS.every(a => Math.abs(next[a] - now[a]) < 1e-6)) return true; // already at the end
+    changeHand(idx, () => next);
+    return true;
   }
 
   function paintBucket() {
@@ -3152,6 +3343,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         cell.dataset.tip = 'Solver-managed range · paint a hand to create a fixed policy';
         cell.setAttribute('aria-label', cell.dataset.tip);
       }
+      paintGridText(document.getElementById('pfl-paint'));
       return;
     }
     for (let i = 0; i < 13; i++) {
@@ -3174,12 +3366,15 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         cell.setAttribute('aria-label', cell.dataset.tip);
       }
     }
+    paintGridText(document.getElementById('pfl-paint'));
   }
 
   els.exportBtn.addEventListener('click', async () => {
     if (S.view && S.view.exportable3 && !canon.on) {
       try {
         const ex = await api.pfExport3(S.cursor);
+        // a game from before the seat was renamed still answers "MP"
+        ex.positions = ex.positions.map(pos => seatNameAt(S.positions, pos));
         await onExport3?.(ex);
       } catch (e) { toast(e.message, true); }
       return;
@@ -3188,7 +3383,12 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       const ex = canon.on
         ? await api.rangeLabExport({ ...canonRequest(S.cursor), rake_pct: Number(els.canonRakePct.value) || 0, rake_cap: Number(els.canonRakeCap.value) || 0 })
         : await api.pfExport(S.cursor);
+      // a game from before the seat was renamed still answers "MP"
+      const table = S.view?.positions || S.positions;
+      ex.oop_pos = seatNameAt(table, ex.oop_pos);
+      ex.ip_pos = seatNameAt(table, ex.ip_pos);
       const steps = takenSteps(S.cursor.length);
+      const shown = seatShown();
       const lineText = canon.on
         ? 'Pre-solved GTO charts · ' + (steps.filter(s => s.kind !== 'fold').map(s => `${s.pos} ${s.label}`).join(' · ') || 'root')
         : steps.map(s => `${s.pos} ${s.label}`).join(' · ') || 'root';
@@ -3196,7 +3396,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       // dead money in the pot, same convention as the study module)
       ex.segments = steps
         .filter(st => st.kind !== 'fold')
-        .map(st => ({ pos: st.pos, label: st.label }));
+        .map(st => ({ pos: shown(st.pos), label: st.label }));
       // carry each flop player's postflop profile (if the seat is modeled)
       // and who arrives with the initiative, for villain locks in Browse
       const profFor = pos => {
@@ -3228,6 +3428,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   function paintGrid() {
     const v = S.view;
     if (!v) return;
+    const shown = seatShown();
     // action nodes paint the actor's strategy; flop terminals paint the
     // selected live player's ARRIVING RANGE (single-color, reach heights)
     let reachVec = null, na = 0;
@@ -3273,7 +3474,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
           const pct = k => `${(v.strategy[k * 169 + idx] * 100).toFixed(1)}%`;
           const inRange = reach < 0.995 ? `${(reach * 100).toFixed(0)}% of combos still in range` : '';
           if (reach < 0.002) {
-            cell.dataset.tip = `${lab} — ${v.actor_pos} almost never holds this here`;
+            cell.dataset.tip = `${lab} — ${shown(v.actor_pos)} almost never holds this here`;
             cell.dataset.tipHtml = '';
           } else {
             cell.dataset.tip = lab + (inRange ? ` — ${inRange}` : '') + '\n' +
@@ -3285,7 +3486,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
               `</div>`;
           }
         } else {
-          const pos = v.positions[S.rangeSeat];
+          const pos = shown(v.positions[S.rangeSeat]);
           cell.dataset.tip = reach < 0.002
             ? `${lab} — not in ${pos}'s range here`
             : `${lab} — ${(reach * 100).toFixed(0)}% of ${pos}'s combos still held here`;
@@ -3297,12 +3498,13 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         cell.querySelector('.sub').textContent = mixed ? `${Math.round(cont * 100)}%` : '';
       }
     }
+    paintGridText(els.grid);
   }
 
 
   function renderLegend(v, colors) {
     els.legend.innerHTML =
-      `<span class="key dim">colors = what ${esc(v.actor_pos)} does:</span>` +
+      `<span class="key dim">colors = what ${esc(seatShown()(v.actor_pos))} does:</span>` +
       [...v.actions.keys()].reverse().map(k =>
         `<span class="key"><i style="background:${colors[k]}"></i>${esc(actionText(v.actions[k]))}</span>`).join('') +
       `<span class="key dim">\u00b7 bar height = how much of the hand is still in the range \u00b7 number = how often a mixed hand continues \u00b7 dark = hand no longer in the range</span>`;
@@ -3364,7 +3566,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     }
     els.canonGame.innerHTML = sm.games.map(g => `<option value="${esc(g.tag)}">${esc(g.label)}</option>`).join('');
     if (!sm.games.some(g => g.tag === canon.tag)) {
-      const table = { players: Number(els.players.value), straddle: els.straddleOn.checked, ante: Number(els.ante.value) };
+      const table = { players: Number(els.players.value), straddle: straddle.classic(), ante: Number(els.ante.value) };
       canon.tag = (defaultGame(table, sm.games) || sm.games[0]).tag;
     }
     els.canonGame.value = canon.tag;

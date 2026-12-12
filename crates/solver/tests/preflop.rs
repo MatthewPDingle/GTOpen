@@ -360,6 +360,7 @@ fn published_ignition_responses_generate_and_roundtrip_for_all_table_sizes() {
 fn hu_push_fold_config(stack: f64) -> PreflopConfig {
     PreflopConfig {
         bb_ante: 0.0,
+        splash: 0.0,
         leaf_net: None,
         card_removal: false,
         limper_extra: 0.0,
@@ -367,6 +368,7 @@ fn hu_push_fold_config(stack: f64) -> PreflopConfig {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: vec!["SB".into(), "BB".into()],
         stack,
         stacks: None,
@@ -551,6 +553,7 @@ fn six_max_limp_tree_sanity() {
     let eq = table();
     let cfg = PreflopConfig {
         bb_ante: 0.0,
+        splash: 0.0,
         leaf_net: None,
         card_removal: false,
         limper_extra: 0.0,
@@ -558,6 +561,7 @@ fn six_max_limp_tree_sanity() {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: vec![
             "UTG".into(),
             "HJ".into(),
@@ -690,6 +694,7 @@ use solver::preflop::{
 fn hu_limp_config() -> PreflopConfig {
     PreflopConfig {
         bb_ante: 0.0,
+        splash: 0.0,
         leaf_net: None,
         card_removal: false,
         limper_extra: 0.0,
@@ -697,6 +702,7 @@ fn hu_limp_config() -> PreflopConfig {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: vec!["SB".into(), "BB".into()],
         stack: 25.0,
         stacks: None,
@@ -1127,6 +1133,7 @@ fn unreached_bucket_falls_back_to_card_appeal() {
     let eq = table();
     let cfg = PreflopConfig {
         bb_ante: 0.0,
+        splash: 0.0,
         leaf_net: None,
         card_removal: false,
         limper_extra: 0.0,
@@ -1134,6 +1141,7 @@ fn unreached_bucket_falls_back_to_card_appeal() {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: vec!["BTN".into(), "SB".into(), "BB".into()],
         stack: 40.0,
         stacks: None,
@@ -1972,6 +1980,7 @@ fn call_only_seat_never_raises() {
     let eq = table();
     let cfg = PreflopConfig {
         bb_ante: 0.0,
+        splash: 0.0,
         leaf_net: None,
         card_removal: false,
         limper_extra: 0.0,
@@ -1979,6 +1988,7 @@ fn call_only_seat_never_raises() {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: vec!["BTN".into(), "SB".into(), "BB".into()],
         stack: 100.0,
         stacks: None,
@@ -2052,6 +2062,7 @@ fn per_seat_size_menus() {
     let eq = table();
     let mut cfg = PreflopConfig {
         bb_ante: 0.0,
+        splash: 0.0,
         leaf_net: None,
         card_removal: false,
         limper_extra: 0.0,
@@ -2059,6 +2070,7 @@ fn per_seat_size_menus() {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: vec!["BTN".into(), "SB".into(), "BB".into()],
         stack: 100.0,
         stacks: None,
@@ -2130,6 +2142,7 @@ fn banded_vs_raise_tightens_vs_big_opens() {
     let eq = table();
     let cfg = PreflopConfig {
         bb_ante: 0.0,
+        splash: 0.0,
         leaf_net: None,
         card_removal: false,
         limper_extra: 0.0,
@@ -2137,6 +2150,7 @@ fn banded_vs_raise_tightens_vs_big_opens() {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: vec!["BTN".into(), "SB".into(), "BB".into()],
         stack: 40.0,
         stacks: None,
@@ -2795,6 +2809,7 @@ fn cold_vs_3bet_is_gated_by_the_3betting_hands() {
     let eq = table();
     let cfg = PreflopConfig {
         bb_ante: 0.0,
+        splash: 0.0,
         leaf_net: None,
         card_removal: false,
         limper_extra: 0.0,
@@ -2802,6 +2817,7 @@ fn cold_vs_3bet_is_gated_by_the_3betting_hands() {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: vec!["BTN".into(), "SB".into(), "BB".into()],
         stack: 100.0,
         stacks: None,
@@ -2914,6 +2930,7 @@ fn reach_freq(s: &PreflopSolver, path: &[usize], act_pred: impl Fn(&str) -> bool
 fn six_max_cfg() -> PreflopConfig {
     PreflopConfig {
         bb_ante: 0.0,
+        splash: 0.0,
         leaf_net: None,
         card_removal: false,
         limper_extra: 0.0,
@@ -2921,6 +2938,7 @@ fn six_max_cfg() -> PreflopConfig {
         raise_mults_oop: None,
         fourbet_mults_oop: None,
         utg_straddle: false,
+        straddle: None,
         positions: vec![
             "UTG".into(),
             "HJ".into(),

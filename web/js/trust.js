@@ -11,6 +11,11 @@
 // case, the EV left when the villain knows the hero's strategy and best
 // responds. SWEEP solves a row of levels warm-started from each other and
 // draws the tradeoff curve; clicking a point picks that level.
+//
+// On the page the dial is a drop-down: the model's chip in the LOCKS list
+// (browse.js) shows the level and opens this box under it, over the grid.
+// Closed, it takes no room. It stays open until the chip, its own x or Esc
+// closes it, so a RE-SOLVE or a sweep can be watched from it.
 
 import { api } from './api.js';
 
@@ -23,6 +28,13 @@ const chips = x => (x == null ? '—' : (+x).toFixed(1));
 const C_READ = '#29ad62';
 const C_WORST = '#3d86c6';
 
+/** What the model's chip says about the dial: the level, or how far a
+ *  running sweep is. An unset dial plays as 100%. */
+export function trustChipLabel(trust, sweep) {
+  if (sweep?.running) return `sweeping ${sweep.current + 1}/${sweep.levels.length}`;
+  return `trust ${pct(trust ?? 1)}`;
+}
+
 /**
  * @param {HTMLElement} panel  the #trust-panel container (Browse)
  * @param {object} o
@@ -30,8 +42,11 @@ const C_WORST = '#3d86c6';
  * @param {() => number|null} o.villain  the profile-locked player, or null
  * @param {(p: number) => string} o.posLabel  "OOP"/"IP" or the seat name
  * @param {() => Promise<void>} o.startSweep  start a sweep solve (app.js)
+ * @param {() => HTMLElement|null} [o.anchor]  the model's chip, which the box hangs under
+ * @param {() => {text: string, tip: string}|null} [o.evidence]  what the model's betting rests on
+ * @param {() => void} [o.onChange]  the chip's label or open state changed
  */
-export function initTrust(panel, { toast, villain, posLabel, startSweep }) {
+export function initTrust(panel, { toast, villain, posLabel, startSweep, anchor, evidence, onChange }) {
   const S = {
     trust: null,      // server's dial (null = unset, plays as 100%)
     readout: null,    // status.trust_readout
@@ -40,9 +55,38 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep }) {
     pot: null,
     busy: false,
     stamp: '',        // last rendered status, to skip no-op repaints
-    showCurve: true,  // the sweep curve's <details> (kept across repaints)
-    showTable: false,
+    showTable: false, // the table's <details> (kept across repaints)
+    open: false,      // the drop-down under the model's chip
+    chipStamp: '',    // last chip state told to the page
   };
+
+  /** What the model's chip shows: the level (or the sweep's progress) and
+   *  whether the box is open. Null while no player model is on. */
+  function chip() {
+    const v = villain();
+    if (v === null || v === undefined) return null;
+    return { label: trustChipLabel(S.trust, S.sweep), open: S.open };
+  }
+
+  /** Hang the box under the model's chip, inside the line the chip sits on. */
+  function place() {
+    if (panel.classList.contains('hidden')) return;
+    const host = panel.offsetParent;
+    const a = anchor?.();
+    if (!host) return;
+    const h = host.getBoundingClientRect();
+    const left = a ? a.getBoundingClientRect().left - h.left : 0;
+    panel.style.left = `${Math.max(0, Math.min(left, h.width - panel.offsetWidth))}px`;
+  }
+
+  function setOpen(open) {
+    if (S.open === open) return;
+    // closing with the focus inside the box: hand it back to the chip, and
+    // do it now, while the chip carries no tooltip to pop up over the grid
+    if (!open && panel.contains(document.activeElement)) anchor?.()?.querySelector('.lb-go')?.focus?.();
+    S.open = open;
+    render(true);
+  }
 
   async function setTrust(t) {
     if (S.busy) return;
@@ -71,14 +115,19 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep }) {
 
   function render(force = false) {
     const v = villain();
-    if (v === null || v === undefined) {
+    if (v === null || v === undefined) S.open = false;
+    // the chip carries the level: tell the page when it (or open) changes
+    const cs = JSON.stringify(chip());
+    if (cs !== S.chipStamp) { S.chipStamp = cs; onChange?.(); }
+    if (!S.open) {
       panel.classList.add('hidden');
       panel.innerHTML = '';
       S.stamp = '';
       return;
     }
-    const stamp = JSON.stringify([v, S.trust, S.readout, S.sweep, S.running, S.busy]);
-    if (!force && stamp === S.stamp) return;
+    const ev = evidence?.() || null;
+    const stamp = JSON.stringify([v, S.trust, S.readout, S.sweep, S.running, S.busy, ev]);
+    if (!force && stamp === S.stamp) { place(); return; }
     S.stamp = stamp;
     panel.classList.remove('hidden');
     const t = S.trust ?? 1;
@@ -93,12 +142,14 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep }) {
         <span class="dim">100% max exploit · 0% GTO</span>
         <button class="btn ghost sm trust-sweep" ${S.running ? 'disabled' : ''}
           data-tip="Solve 100%, 90%, 80%, 70%, 50%, 25% and 0% and chart EV against the read versus the worst case.">${sweeping ? `SWEEPING ${S.sweep.current + 1}/${S.sweep.levels.length}…` : 'SWEEP'}</button>
+        <button type="button" class="trust-close" aria-label="Close trust the read" data-tip="Close (Esc). The level stays on the chip.">×</button>
         <span class="trust-readout mono">${readoutText()}</span>
       </div>
-      ${S.sweep && S.sweep.points.length ? `<details class="trust-curve"${S.showCurve ? ' open' : ''}>
-        <summary>sweep curve · ${S.sweep.points.length} level${S.sweep.points.length > 1 ? 's' : ''}</summary>${chart()}</details>` : ''}`;
-    panel.querySelector('.trust-curve')?.addEventListener('toggle', e => { S.showCurve = e.target.open; });
+      ${S.sweep && S.sweep.points.length ? chart() : ''}
+      ${ev ? `<div class="trust-evidence dim" data-tip="${esc(ev.tip)}">${esc(ev.text)}</div>` : ''}`;
     panel.querySelector('.trust-table')?.addEventListener('toggle', e => { S.showTable = e.target.open; });
+    panel.querySelector('.trust-close').addEventListener('click', () => setOpen(false));
+    place();
     const slider = panel.querySelector('.trust-slider');
     const val = panel.querySelector('.trust-val');
     slider.addEventListener('input', () => { val.textContent = `${slider.value}%`; });
@@ -113,6 +164,17 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep }) {
       });
     });
   }
+
+  // Esc closes the box from anywhere on the page. A click elsewhere does not,
+  // so the readout can be watched while RE-SOLVE or a sweep runs.
+  // It takes the key for itself: the same Esc must not also drop the hands
+  // picked in the grid.
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !S.open) return;
+    e.stopPropagation();
+    setOpen(false);
+  }, true);
+  window.addEventListener('resize', place);
 
   /** The tradeoff curve: x = trust, y = chips; EV vs the read (solid)
    *  and the worst case (dashed). One y-axis: both are the hero's EV. */
@@ -202,6 +264,12 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep }) {
     },
     /** The villain lock changed (Browse): show or hide the dial. */
     refresh() { render(true); },
+    /** The model's chip was clicked: open the box under it, or close it. */
+    toggle() { setOpen(!S.open); },
+    /** What the model's chip shows ({label, open}), or null with no model on. */
+    chip,
+    /** The chip moved (the locks list was redrawn): follow it. */
+    place,
     /** The locks changed under the readout. */
     invalidate() { S.readout = null; render(true); },
   };

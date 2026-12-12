@@ -93,3 +93,29 @@ export function comboPretty(c1, c2) {
   let [a, b] = rank(c1) >= rank(c2) ? [c1, c2] : [c2, c1];
   return [a, b];
 }
+
+const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const GLYPH_SUIT = { '♣': 'c', '♦': 'd', '♥': 'h', '♠': 's' };
+
+/** One card ("As") as HTML: the rank, then the suit sign in the suit's colour. */
+export const cardHtml = c => `${c[0]}<span class="suit-${c[1]}">${SUIT_GLYPH[c[1]]}</span>`;
+
+/** The app's four suit colours (the `.suit-*` classes), for places that cannot
+ *  take a class, like the options of a menu. */
+export const SUIT_COLOR = { s: '#d4d9e0', h: '#e05548', d: '#5b8fd6', c: '#2eaf63' };
+
+/** A name or a line of text as HTML, with the cards in it written in their
+ *  suit colours: a run of three to five cards ("As7h2dQs", as in a report's
+ *  name) or a card written with its sign ("Q♠"). Two letters alone are
+ *  left be, so the word "As" stays a word. Everything else is escaped. */
+export function cardsHtml(text) {
+  const re = /(?<![A-Za-z0-9])(?:(?:[2-9TJQKA][shdc]){3,5}|[2-9TJQKA][♠♥♦♣])(?![A-Za-z0-9])/g;
+  let out = '', at = 0;
+  for (const m of String(text).matchAll(re)) {
+    out += escHtml(String(text).slice(at, m.index));
+    const t = m[0];
+    for (let i = 0; i < t.length; i += 2) out += cardHtml(t[i] + (GLYPH_SUIT[t[i + 1]] || t[i + 1]));
+    at = m.index + t.length;
+  }
+  return out + escHtml(String(text).slice(at));
+}

@@ -2,11 +2,454 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.11.0 - 2026-11-28
+## 1.41.0 - 2026-12-12
 
 - Preflop Lab: a new "Rake type" choice decides which pots the rake is charged on. "No Flop, No Drop" (the default) only rakes pots that reach the flop; "Full" rakes every pot, including one that ends before the flop; "GG Network" rakes a preflop pot once there has been a 3-bet.
 - The choice belongs to the game you build, so saved scenarios and saved games keep theirs. Older scenarios and saves stay No Flop, No Drop.
 - Update and refresh the page. GG Network needs the program rebuilt and restarted (close and reopen GTOpen); the header says when a restart is waiting.
+
+## 1.40.2 - 2026-12-11
+
+- Bold zeros are easier to read. In small bold numbers (the WHY tables in Browse and every other bold number in the app) the zero no longer has a dot in the middle, so it cannot be mistaken for an 8 or a 9. Numbers that are not bold look as before, and nothing moved or changed size. A refresh of the page is enough.
+
+## 1.40.1 - 2026-12-11
+
+- My Hands: the CHECK THE REST button now says how many hands it is for ("CHECK THE REST · 258 HANDS"). When some of them were left out before as too big for the graphics card, a note beside the button says how many, and what happens to them this time with and without GPU only. A refresh of the page is enough.
+
+## 1.40.0 - 2026-12-11
+
+- **My Hands: OVER TIME.** A fifth view. One bar per sitting, week or month shows the big blinds per 100 hands your mistakes cost, so you can see whether the number is coming down. Point at a bar for its hands and loss; click it to see those hands.
+- Below it, your biggest leaks then and now: what each cost per 100 hands in your first third of the hands and in your last third, a small line of the time between, and a plain verdict: getting fixed, getting worse, no change, or too few to tell.
+- A verdict is only given when the number of mistakes moved more than chance would move it. Click a leak to see its hands.
+- A sitting ends with a break of more than an hour. The filters above narrow it: pick a seat to see that seat over time.
+- Nothing has to be checked again, and a refresh of the page is enough.
+
+## 1.39.0 - 2026-12-11
+
+- **My Hands: PREFLOP CHART.** A fourth view. Pick a seat and a spot (folded to you, against an open, your open was 3-bet and so on) and see two charts side by side: what you did with each hand, and what the solve does with the very same cards.
+- Hands where you made the same mistake again and again are framed in yellow. Point at a hand for the numbers; click it to see its hands in the list.
+- WHERE YOU DIFFER adds the mistakes up in words ("You fold, the solve raises"), with the hands, how often and what it cost. Click one to see those hands.
+- Against an open you can pick the seat that opened: the big blind against a button open is a chart of its own.
+- A hand you were not dealt in the spot is dark in both charts. The filters above (date and the rest) narrow the charts too.
+- Nothing has to be checked again, and a refresh of the page is enough.
+
+## 1.38.0 - 2026-12-11
+
+- **My Hands: YOU VS THE SOLVE.** A third view beside HANDS and LEAKS. It lists the numbers a tracker shows (VPIP, PFR, raise first in, 3-bet, fold to a 3-bet, big blind defence, c-bet, fold to a c-bet, and the turn and river bets, folds and raises), each beside how often the solve does the same thing with the very cards you were dealt in the very same spots.
+- So the yardstick is not a "healthy range" taken from other players: it is the solve of your own hands. A dot and a tick on one line show the gap, and numbers close to the solve are dimmed.
+- Each line also shows the mistakes that moved the number and the big blinds they cost. Click a line to see those hands in the list, each opened at that decision.
+- The filters above narrow it: pick a seat to see your numbers from that seat only.
+- Nothing has to be checked again, and a refresh of the page is enough.
+
+## 1.37.0 - 2026-12-11
+
+- **My Hands: LEAKS.** A new view beside the list of hands (the HANDS / LEAKS switch under the four tiles). It adds your mistakes up by habit, costliest first: "BB against a BTN open: you fold too often".
+- Each line shows how often you were in the spot, how often you took the action and how often the solve takes it with the very cards you were dealt, how many times it was a mistake, the big blinds it cost, and the cost per 100 hands. A dot and a tick on one line show you against the solve at a glance.
+- When you take an action no more often than the solve but with other hands, the line says "the wrong hands" instead of "too often". A bet or raise of the wrong size is a line of its own.
+- GROUP BY puts the same mistakes together by spot, by street, by the line you took to get there ("River, after you bet the flop and checked the turn"), or by what you held (top pair, a flush draw, a pocket pair).
+- Click a leak to see its hands in the list. Each opens with the replay at that very decision. The filters above (date, seat, spot and the rest) narrow the leaks too.
+- Nothing has to be checked again: the leaks are counted from the hands already checked.
+
+## 1.36.0 - 2026-12-11
+
+- **Share solves: your own solve is shared, and nothing is solved twice.** With SHARE SOLVES on, each flop you solve with ranges from a Preflop Lab solve now goes to the public pool just as you solved it, with your bet sizes. Before, GTOpen solved every shared spot a second time on the pool's bet sizes. The pool gets solves with many different bet sizes this way, each labelled with its sizes so it can be picked or skipped for training.
+- The panel says what is sent: the flop, both ranges, pot, stacks, rake, the bet sizes of your solve and the solved values. From My Hands the flop you played is sent with its pot and stacks, and the bet sizes of that solve include the sizes that were bet in the hand; your cards, the turn and river cards, names and dates are never sent. Untick My Hands under Set up to keep those to yourself.
+- Only a plain, finished solve is shared: none with a lock, a player model or tournament payouts, and none stopped before it was accurate to 1% of the pot.
+- Solving each spot once more on the pool's bet sizes is now an option under Set up, off unless you tick it. Flops that were waiting for that second solve are dropped from the list.
+- The top bar item reads SHARE SOLVES whether it is on or off; the light beside it shows which.
+- GTOpen has to be closed and started again for this one.
+
+## 1.35.3 - 2026-12-11
+
+- My Hands, with two GTOpen programs open on one PC: when both were asked to check hands at the very same moment, both could start, and on the same session one could write over the other's results. Now only one can start, whatever the timing; the other says "Hands are being checked already." If GTOpen is closed or crashes in the middle of a check, nothing is left behind to clear. GTOpen has to be closed and started again for this one.
+
+## 1.35.2 - 2026-12-11
+
+- **Share solves: My Hands sessions checked before the switch now share too.** With SHARE SOLVES on, CHECK THE REST first finds the Preflop Lab spot behind each waiting flop again (the same game has to be open in the Lab), and each flop it then solves puts that spot on the sharing list. They show as waiting while the check runs and are solved for the pool once it has ended. A refresh of the page is enough.
+
+## 1.35.1 - 2026-12-11
+
+- **Share solves: the relay has a new home.** The small service that takes shared solves moved to another host, and GTOpen now looks its address up before it sends, so a later move needs no update. Solves waiting to be sent are kept. GTOpen has to be closed and started again for this one.
+
+## 1.35.0 - 2026-12-11
+
+- **My Hands: filters for the list.** A line of six buttons over the list: Date, Spot, Seat, Worst street, Hole cards and Lost. Each opens a small box of picks, and the line says how many hands are left and what they lost. Picks inside one filter are alternatives (CO or BTN), and the filters narrow each other (CO or BTN, in 3-bet pots, in the last 7 days).
+- Spot has three parts: the pot before the flop (limped, single-raised, 3-bet, 4-bet or more), your part in it (you made the last raise, you called or checked, you folded) and the players on the flop (two, three or more, or no flop for you). Hole cards is a grid of all 169 hands with buttons for pairs, suited, offsuit, broadway, suited aces and suited connectors. Date takes two days or the session's last day, 7 days or 30 days.
+- A refresh of the page is enough for this one.
+
+## 1.34.1 - 2026-12-11
+
+- My Hands: the progress bar of a check now fills with the number of flops solved, so it agrees with "flop 216 of 1,395" beside it. With the quickest first it went by the size of the flops and stood near empty for a long time. The time left still goes by size, and pointing at it says why. A refresh of the page is enough for this one.
+- My Hands: the pace of a check says what it is. "2.1 s a flop now" is how fast the flops went over about the last minute; before, it was the average since the check began, which says little once the quick flops are done. Pointing at it gives that average too. Also a refresh only.
+- My Hands, GPU only: a flop that would fit the graphics card but not the memory other programs leave free on it right now is left out and marked, like one too big for the whole card. Before, it ended the check. The check still stops with a note when the card has no room at all or stops answering. GTOpen has to be closed and started again for this one.
+## 1.34.0 - 2026-12-11
+
+- **Share your solves with the public pool (off unless you turn it on).** A new switch at the right of the top bar, SHARE SOLVES. With it on, each flop you solve with ranges from a Preflop Lab solve is solved once more on the pool's bet sizes, while nothing else is solving, and added to the public training data behind the Preflop Lab's flop values. It stops the moment you solve something yourself.
+- No account and no setup are needed, and sharing is anonymous unless you give a name. The panel says what is sent (the flop, both ranges, pot, stacks, rake and the solved values) and what never is (hand histories, your cards, anything anyone did, screen names), and "see what was sent" shows the files exactly as they left your PC.
+- Postflop solves, reports and My Hands can each be left out. My Hands shares the kind of spot on a new random flop, never the hand you played. Flops with ranges you typed, pasted or edited, or from the Pre-solved GTO charts, are never sent.
+- GTOpen has to be closed and started again for this one.
+
+## 1.33.0 - 2026-12-11
+
+- **My Hands: choose the order the flops are solved in.** QUICKEST FIRST (the new default) sizes every flop up and solves the small ones first, so most hands are checked early and the long solves come last. FILE ORDER solves them as they are in your file. With the quickest first, the time left is worked out from the flops' sizes, not their number.
+- **My Hands: GPU only.** Tick it and no flop is solved on the processor. A flop too big for the graphics card is left out and marked in its row, and CHECK THE REST tries it again. If the card cannot be used at all (other programs fill it, or its driver stopped), the check stops and says so instead of crawling on the processor for hours.
+- GTOpen has to be closed and started again for this one.
+
+## 1.32.3 - 2026-12-11
+
+- **My Hands: the list shows each hand's number and date.** The number is the hand's place in your file, the date is the day it was played; point at either for the site's own hand number and the time. Both columns sort, and in those two orders every hand keeps its place, the unchecked ones too.
+
+## 1.32.2 - 2026-12-10
+
+- **My Hands: a running check shows in every GTOpen on the PC.** With two GTOpen programs open at once (say one for the desk and one for the phone), a check started in one now shows in the other too, with its progress and a working STOP, and the other can no longer start a second check on top of it. GTOpen has to be closed and started again for this one.
+
+## 1.32.1 - 2026-12-10
+
+- **My Hands says clearly when a check is running.** The top bar shows "checking hands · flop 13 of 2,104" on every tab, also after a refresh, and a click on it opens My Hands. Solving the flops is what keeps the GPU busy.
+- The progress line beside STOP now shows the hand whose flop is being solved, how long a flop takes and about how long is left. The session list marks the session being checked, and another session's page says which one is running, with a button to go there.
+
+## 1.32.0 - 2026-12-10
+
+- **My Hands: a hand replayer.** Click a hand and a table plays it back, starting at your costliest decision. Step back and on with the two arrow buttons or the arrow keys, or jump with NEXT MISTAKE. Your seat and your action are marked green where you played as the solve, yellow for a small loss and red for a mistake.
+- Beside the table, at each of your decisions: what the solve does with your exact cards and what each action gives up. Under the table there is one dot per step of the hand, your decisions as the bigger dots in the same three colours. A click on a dot, or on a line of the list below, jumps there.
+
+## 1.31.1 - 2026-12-10
+
+- **My Hands now reads CoinPoker's own hand history files.** A file exported from CoinPoker was read as "not no-limit hold'em" from the first hand to the last, so CHECK ran for a second and checked nothing. It is read properly now, all-ins, straddles and hands run twice included. A file read by the older version has to be dropped on the tab once more: delete the old session, drop the file, press CHECK.
+- Bomb pots and Omaha hands in a file are left out, and the tab says how many. A hand with a straddle, an extra blind or a splash pot is listed and not checked, and so is a hand whose ante or small blind is far from the game's in the Preflop Lab (the grey tag says which).
+- A session is named by the stakes most of its hands were played at and by its first and last day.
+
+## 1.31.0 - 2026-12-10
+
+- **Browse: a COMPARE tab puts the two ranges side by side.** It sits with HANDS, FILTERS and the other tabs under the actions. One row each for combos, EV, equity and EQR, with one player's number on the left, the other's on the right and a bar for each growing out from the middle. Under them, the equity buckets: how much of each range has 90 to 100% equity, 80 to 90, and so on down to 0 to 25, so you can see at a glance who holds more of the strong hands and who holds more of the weak ones. The larger number of each row is the brighter one.
+- The equity rows work like the rows of FILTERS: point at one and the grid shows those hands of the player it is on, click to keep the filter. The numbers stay those of the whole ranges. Three-player spots get the same rows with a column per player.
+
+## 1.30.0 - 2026-12-07
+
+- **New tab: 4 · MY HANDS. Load the hands you played and see where your play cost the most against the solve, worst first.** Drop a hand history file (the text a poker site writes) on the tab and press CHECK. Every hand is checked before the flop against the game open in the Preflop Lab, and every hand that two players took to the flop gets its own flop solve, with the two ranges that reach it and the bet sizes really used.
+- **The list is one line per hand:** your cards, your seat, the spot, your costliest decision, what the solve does there with your exact cards, and the big blinds it cost. Click a column to sort. On top, in words: what you gave up in all, per 100 hands, the one mistake that costs most if there is one, and the loss street by street.
+- **Click a hand to see it street by street,** with every decision you made, the solve's mix for your cards as a bar, and what you lost. Point at a bar for each action: how often the solve takes it with your hand and with all hands, and what it gives up. OPEN IN BROWSE solves that flop again and opens it at your decision with your hand picked.
+- **Only solved play is judged.** A hand with three or more players on the flop is checked before the flop only, and a hand that leaves what the solve covers (a limp in a game solved without limps, a play the solve never makes) is checked up to there. A grey tag in the row says which, and why.
+- The hands stay on your computer, in GTOpen's saves folder. Nobody's name is kept. Checking the flops uses the same solver as the reports, so the two take turns. Typing in a live hand is not in yet.
+- This version needs GTOpen restarted (it rebuilds itself): the header shows "restart GTOpen" until then.
+
+## 1.29.1 - 2026-12-07
+
+- **WHY: a reason that is true of only some combos now says which.** On A♠7♠6♠ the popup for Q8s read "Value: called by flush draws and top pair", but only Q♠8♠, the flush, bets for value; the other three combos are bluffs. Such a line now starts with the combos it is about ("Only Q♠8♠: called by top pair and flush draws", or "Only with a ♠:" for an offsuit hand), and the heading names the odd combos' kind of bet: "Q8s · Bluff and equity denial (Q♠8♠: value bet)". A reason most of the hand's combos share reads as before.
+
+## 1.29.0 - 2026-12-06
+
+- **Turn and river reports: strong hands and draws are listed one by one.** The filters beside the grids used to pool every strong hand into "Two pair or better" and every draw into "Draws". They now list straight flush, quads, full house, flush, straight, set, trips and two pair apart, and combo draw, flush draw nuts, flush draw, OESD and gutshot apart, under the same names as Browse. The rare ones show too, with their share of the range. The same finer kinds are in the Follow menu of Barrel paths, the rows of Best size and the menu of Compare. A river read made before this is read again once.
+- **Grids: a filter for a rare kind of hand lights its cells.** With a filter on, a cell went dark when the hands left in it were under 1% of its combos, so a filter such as "Flush" could show a number over a grid with no cell lit. Under a filter the cut now follows the fullest cell of the grid.
+
+## 1.28.3 - 2026-12-06
+
+- **Best size: the card to try sizes on is picked from a box of cards in the four suit colours.** The old menu was drawn by the phone itself, which ignores the app's colours (diamonds came out red, clubs black). The button now opens the app's own box: one row per suit, ace to two, each card in its suit colour. Sizes already typed beside it are kept when a card is picked.
+
+## 1.28.2 - 2026-12-06
+
+- **Turn and river reports: a read no longer fails on one bad reply.** Reading the rivers is about a thousand replies, and on a phone over the tunnel one of them can be dropped or cut short, which stopped the whole read with "200 — invalid JSON response". A reply that fails like that is now asked for again, up to four times. If the connection really is gone, the message says so in plain words beside the button, and pressing READ THE RIVERS again reads only the rivers that are still missing.
+
+## 1.28.1 - 2026-12-06
+
+- **Turn and river reports by rank: a rank is no longer called a "Flush card" when only one of its cards brings the flush.** On a flop with two of a suit, every rank row read "Flush card", named after its one card of that suit. A rank now says what its cards are (overcard, blank, straight card, pairs the board) and names the flush card beside it, for example "Overcard · A♠ flush". This shows in the Grids list and grid headings, Barrel paths and the tooltips. Grouping by KIND OF CARD is unchanged: there the flush cards are their own group.
+
+## 1.28.0 - 2026-12-06
+
+- **Barrel paths: pick the hand to follow from a grid, down to the exact combo.** The text box is replaced by a "one hand" button. It opens the 13 by 13 grid with the hands the player holds lit; click one to follow it, and the combos it is made of appear under the grid (A♣3♣, A♥3♥ and so on) so you can follow just one of them. For one exact combo the rivers are read again once per visit (seconds).
+
+## 1.27.1 - 2026-12-06
+
+- **Best size: cleaner rows.** The two columns of words to the right of the bars are gone (the size in words and the average size). Point at a row for a formatted box with the share of each bet size. The number left of a bar is now headed "bets, any size": how often the player bets at all there; the bar splits those bets by size.
+
+## 1.27.0 - 2026-12-06
+
+- **Turn and river reports, Barrel paths: follow one hand.** A box beside Follow takes a hand (55, A5s, KQo, or AK for the suited and the offsuit hand together) and the three columns then show that hand alone: how often it bet the flop, what it does on each kind of turn card, rank or suit, and on the rivers after a bet and a call. Rivers read before this version are read again once (seconds).
+
+## 1.26.0 - 2026-12-06
+
+- **Turn and river reports, Barrel paths by rank: slim rows.** With a row per rank, each row is now one line (the rank, its bar and the number side by side), so all thirteen fit in about half the height. The river column does the same when it lists ranks.
+- **Barrel paths: both lists sort.** A "Sort by" line over the turn list and the river list sorts by rank (or kind of card, or suit) or by any one action: each bet size, the check, or all bets together. Click again to turn the order round. Sorted by an action, the number on each row is that action's share.
+- **An all-in shows its size as a share of the pot**, like the other bets ("All-in 81.37 (215%)"), everywhere in the turn and river reports.
+
+## 1.25.0 - 2026-12-06
+
+- **Turn and river reports: tooltips laid out like the rest of the app, and at the pointer.** Pointing at a column of the Chart (a card, a group heading or a TOTALS bar) now shows a formatted box beside the pointer, not a line of text under the chart: the card, one row per action with its colour, and EV, equity and EQR for both seats. The hands in Grids get the same kind of box in every view (STRATEGY, CHANGE FROM AVERAGE, KIND OF BET, EV).
+- **Chart: EV, EQUITY and EQR bars are shaded** like Browse's EV view, red at the lowest card (or group) through yellow to green at the highest, with a key under the chart.
+
+## 1.24.1 - 2026-12-06
+
+- **Turn and river reports: progress shows where you pressed.** READ THE RIVERS on Barrel paths, WORK OUT WHY on Compare and KIND OF BET on Grids now show their count and a progress bar in place of the button (or beside the switch), not in a line at the top of the page.
+
+## 1.24.0 - 2026-12-06
+
+- **Turn and river reports, Grids: a FILTERS panel in place of the long row of hand types.** The kinds of hand now sit in a panel beside the grids, built like the FILTERS tab of Browse: each row shows the hand's share of the range and a bar of how it plays over all the cards. Point at a row and the grids show those hands only; click to keep it on. Several can be on at once, INCLUDE / EXCLUDE turns the choice round, and clear takes them all off. "As held on the flop / turn" is in the panel too.
+- With the panel beside them the grids keep their size: four to a row when the library panel is hidden or the window is wide, three otherwise.
+
+## 1.23.1 - 2026-12-06
+
+- **Turn and river reports, Chart: TOTALS.** A new switch beside the grouping shows one bar per group (each kind of card, rank or suit, its cards added up) in place of a column for every card. Works with STRATEGY, EV, EQUITY and EQR. A click on a bar opens the hand grid for those cards.
+- **Grids, ONE AT A TIME: the list sorts by column.** Click a heading (rank, kind of card, or the number) to sort by it; click again to turn the order round.
+- **In short folds away.** It now shows a small arrow; click the line to close or open it. Reports remember how you left it.
+
+## 1.23.0 - 2026-12-06
+
+Edits to the turn and river reports from testing.
+
+- **Grids: every grid is the same size, four to a row.** The size no longer changes with the text above a grid, with what the grids show (KIND OF BET used to rearrange them) or with how many there are. A narrower window gets fewer grids on a row instead of smaller ones.
+- **Grids: ONE AT A TIME.** A new switch beside ALL GRIDS shows a list with one row per rank, suit or kind of card, each with its bar and number, and one bigger grid beside it. Point at a row to see its grid; click to keep it.
+- **Barrel paths by rank or suit.** The turn column and the river column can be grouped by KIND OF CARD, RANK or SUIT. Rivers read before this version are read again once.
+- **Cards in their suit colours** in the card menu of Best size and in report names such as "Best size As7h2dQs BTN", in the library and on top of the report.
+- **The library panel can be hidden.** A small arrow on the panel puts it away so the report gets the full width; a LIBRARY tab at the left edge brings it back. The choice is remembered.
+- **The RUNOUTS REPORT is gone from Browse's card picker.** The TURN REPORT and RIVER REPORT replace it.
+- Compare can also set one suit against another.
+
+## 1.22.1 - 2026-12-06
+
+- **Turn and river reports, Chart: columns no longer overlap.** In a window that was not very wide, the EV, EQUITY and EQR views ran the columns of one group into the next. Every card now gets a column of the same width that shrinks to fit the page, and the numbers over the columns stand on end when there is no room to lay them flat.
+- **Chart and Grids: group the cards by KIND OF CARD, RANK or SUIT.** A new switch on the Chart (and one more choice on the Grids) shows the cards rank by rank, ace to deuce, or suit by suit, without the grouping by what the card does to the board.
+
+## 1.22.0 - 2026-12-05
+
+- **Turn reports and river reports.** Where Browse asks you to pick the next card, a new **TURN REPORT** (or **RIVER REPORT**) button opens Postflop Reports with that decision on every card that can come: which hands bet which cards, with what size, who keeps barreling and who gives up, and why. It is read from the solve you have open in a few seconds; nothing is solved again. The report sits in the library beside your flop reports.
+- **In short** says the main points in words, and the ribbon on top steps through the street: the check, each bet, and the reply to it.
+- **Chart**: one bar per card, in groups by what the card does to the board (high card, blank, straight card, flush card, pairs the board, overcard). Also as EV, equity and EQR.
+- **Grids**: one hand grid per kind of card, or per rank, side by side. Chips on top keep one kind of hand ("low pairs (66 to 33)"), as held before the card or with it. Three more ways to colour the grids: CHANGE FROM AVERAGE (which hands bet more or less on these cards), KIND OF BET (the WHY colours: value, bluff, equity denial, draw) and EV.
+- **Barrel paths**: one kind of hand street by street. How often it bet the flop, how often it bets again on each kind of turn card, and, after a click, how often it fires a third time on each kind of river.
+- **Best size**: which size is picked on each card and by which hands, from the sizes in the solve. **Try sizes that are not in the solve** takes one card, solves that street once per size in the background and names the best size with what each earns.
+- **Compare**: two kinds of card for one kind of hand, with **why here and not there**: only the reasons that change between the two.
+- **Table**: every card with both players' EV, equity and EQR. Click a row, or a bar of the chart, to open that card in Browse.
+- These reports are kept in the browser you made them in. The parts that are read when you first open them (another step of the street, KIND OF BET, the rivers, other sizes) need the same solve to be open still.
+
+## 1.21.0 - 2026-12-05
+
+- **WHY is right on range bets, with nothing extra to press.** The SOLVE THE CHECK button is gone, and so is the lock it put on your solve. Where a player bets nearly their whole range, WHY now works out by itself what a check would earn, on a hidden copy of the solve. Your solve, its strategy and its locks stay exactly as they are. The first WHY at such a decision takes about as long as a solve, and the line under the grid says what it is doing. After that, other bet sizes at the same decision come quickly.
+- **Every hand that bets gets a kind of bet**: value bet, equity denial, bluff, semi-bluff or block bet. It shows in the popup, in the WHY tab and in the grid. The exact split of the money stays underneath.
+  - A **semi-bluff** makes better hands fold, and can still get there when they call.
+  - A **block bet** is a made hand that better hands call, and that still loses less than it would after a check. On a flop this is rare; it is mostly a turn and river thing.
+- **Names.** "Denial" is now "Equity denial". The old "Draw" covered every gain from a better hand that calls: it now reads "Draw" for a hand that is drawing and "Block" for a made hand, and on the river, where nothing is left to draw to.
+- **Range bet.** Where a player hardly ever checks, the WHY tab says so in one line on top, with how many of the hands earn more by betting than by checking. Each hand still has its own reason below it.
+- **Balance.** A hand that both bets and checks earns the same either way. Its popup now says that balance sets how often it bets.
+- **No more unexplained grey grid.** While WHY is working, or where it has nothing to show, pointing at a hand says why, over the hand's strategy. Where a player hardly ever bets, WHY says there is no bet to explain; click a bet's tile to see what that bet would gain and cost.
+- **Reports.** The Why view now includes the flops where the range bets nearly always, worked out the same hidden way, and names the kind of bet for each kind of hand. A report made before this version still leaves those flops out: run it again to have them in.
+
+Needs GTOpen rebuilt and restarted.
+
+## 1.20.0 - 2026-12-05
+
+- **WHY no longer guesses on range bets.** Where a player bets nearly their whole range (checks under 5% of the time), the solve never learned what a check earns, and the reasons WHY read off it could be plain wrong: on an ace-high flop KK showed a big "draw" gain against aces, when betting into aces really costs it money. On such a decision WHY now shows no reasons. It says so and offers one button, **SOLVE THE CHECK**: every hand is made to check 10% of the time and the spot is solved again, so both players learn the play after a check, and WHY then shows the true reasons. The lock shows in NODE LOCKING; undo it there and solve again to get the first solve back. The same goes for a bet size that is hardly used (**SOLVE THE BET**).
+- **Reports.** The Why view leaves such flops out and says how many, instead of adding their guesses to the rest.
+
+Nothing to restart: refresh the page.
+
+## 1.19.0 - 2026-12-04
+
+The WHY view was checked against solves made for the purpose, and three things changed:
+
+- **Combo by combo.** Point at a hand in the WHY view and the popup now also lists each of its combos on a line of its own: how often it bets, what the bet gains it, what it costs it, and what is left (bet minus check). A combo that always bets shows its own gain instead of being averaged with the combos that mix. With the HANDS tab open, each combo of the hand you point at (or click) gets its own reasons in words. The popup also shows the hand's own total, bet minus check, as a number.
+- **A hand that always bets no longer looks better than it is.** WHY compares the bet with what the hand would earn by checking instead. For a hand that never checks, that used the hand's own play after a check, which the solve hardly worked on, so the gain came out too big. Now the hand plays its best after either action. Hands that mix read as before.
+- **Range bets are marked as rough.** Where a player checks less than 5% of the time, nobody's play after a check was solved. The numbers are then about right for the range as a whole and rough hand by hand, and WHY says so; the **!** beside it gives the steps to get exact numbers.
+
+The second and third need GTOpen restarted.
+
+## 1.18.0 - 2026-12-03
+
+Postflop Reports got a round of work:
+
+- **In short.** A block on top of every report says its main points in words: how often the player bets and with which size, on which kinds of flop the big bet and the check are used most, which hands they come from, where the player does best, and the flops that play unlike the rest. It follows the action line, so it also reads the reply to a bet, or the turn. Click a kind of flop to see those flops, or a flop to pick it. It works on the reports you already have.
+- **Seat names.** Reports name the two players by seat (BB, BTN) when the spot knows the seats, instead of OOP and IP.
+- **The queue.** While a report runs, the button reads ADD TO QUEUE and the new report starts by itself when its turn comes. Waiting reports are listed under the running one, each with a × to take it out. The queue is forgotten when GTOpen is closed.
+- **Time.** The New report form names the spot it will run and says about how long it will take, going by your last report of that spot (or, marked as rough, by your last report of any spot).
+- **Turn cards.** A new view reads a turn decision by what the turn card did to the flop (overcard, pairs the top card, pairs a lower card, flush card, straight card, blank), over all flops of the report. Reports run before this version need a new run to show it.
+- **Why.** Tick "Explain the bets (WHY)" in New report and the report also works out why each kind of hand bets on every flop, as in Browse's WHY, added up by kind of flop and by kind of hand. It adds time to each flop.
+- The chart names the flop groups under its bars (A-high, K-high and so on) when it is sorted by board rank. The flop you pick shows its cards in suit colors, with both players' numbers side by side.
+- A report opened while its first flop is still solving no longer shows an error, and an open report fills in while it runs. The report you had open comes back after a page refresh.
+- Plainer words in the New report form: "Find the best bet size" and "Against a player model".
+- In short, seat names and the chart work after a page refresh. The queue, the time estimate, Turn cards and Why need a restart of GTOpen (it rebuilds itself).
+
+## 1.17.1 - 2026-12-03
+
+- Browse Postflop, WHY tab: every line is now a filter, as in the FILTERS tab. Point at a kind of hand (Sets, Top pair, Gutshots) and the grid shows those hands only; click to keep it on, click again to take it off. It works in every view (STRAT, EV, EQ, WHY) and with the filters of the FILTERS tab, and the lock box can lock just those hands.
+- A kind of hand here counts each hand once: under its made hand, or under its draw when it has nothing else. So "Gutshots" in WHY is the gutshots with no pair, while "Gutshot" in FILTERS is every hand with a gutshot. Page only: no restart needed.
+
+## 1.17.0 - 2026-12-03
+
+- Browse Postflop: a new **WHY** view, after EXPLOIT. It shows why each hand bets: what the bet gains over a check, split into **value** (worse hands put money in), **bluff** (better hands fold), **denial** (worse hands fold instead of seeing a free card) and **draw** (a bigger pot for when it hits).
+- In the grid, the colored part of a hand is how often it bets, colored by those reasons, with the main one written on it. Hover a hand for its gains and its costs in chips, and which of the other player's hands each comes from: "called by top pair", "raised by sets", "folds out air, which pay more after a check".
+- A new **WHY** tab beside HANDS, SUMMARY, FILTERS and BLOCKERS tells the story one line per kind of hand (sets, overpairs, top pair, draws, ace high and so on), with a bar on top for all the bets together.
+- The numbers are exact, not an estimate: for every hand the gains and costs add up to the difference between its bet EV and its check EV, later streets included.
+- With several bet sizes, WHY explains the one used most; click another size's tile to explain that one. Facing a bet it explains the raise compared with the call.
+- Worth knowing: a flop takes a minute or two to work out (a bar shows how far it is), turns and rivers take seconds, and coming back to a spot is instant. It works on two-player spots, once the solve has stopped or finished.
+- Needs a restart of GTOpen after you update (it rebuilds itself). Until then the header shows "restart GTOpen".
+
+## 1.16.2 - 2026-12-03
+
+- Browse Postflop: the equity graph now has a line on its top, bottom, left and right edges, in the same style as the lines at 25, 50 and 75.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.16.1 - 2026-12-03
+
+- The page is slightly more compact: the dark gaps between the parts of each tab (the top strip, the action boxes, the hand grid and the panels beside it) are a little smaller, on all four tabs. Nothing else about the look changed.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.16.0 - 2026-12-03
+
+- Preflop Lab: **splash pots**. A new **Splash (bb)** box under the rake sets money the card room adds to the pot before the cards are dealt. Nobody pays it and whoever wins the hand takes it, also when everyone folds before the flop.
+- Everything else about the hand is as usual: the same blinds, stacks and raise sizes. Ranges widen because there is more to win. You may want bigger open sizes for a big splash; the sizes stay the ones you set.
+- The splash is raked like the rest of the pot. A flop you send on to the postflop solver starts with the splash in its pot.
+- No splash pot together with tournament payouts: the box is greyed while they are on.
+- Games without a splash are built and solved exactly as before, at the same speed. Your saved games and scenarios still load.
+- Worth knowing: the learned flop values were trained on pots as big as betting makes them. A small splash stays inside that; with a large one (well over 10 bb) read the results as rough.
+- A game with a splash saves in a new format that an older GTOpen refuses to open.
+- Needs a restart of GTOpen after you update (it rebuilds itself). Until then the header shows "restart GTOpen".
+
+## 1.15.2 - 2026-12-03
+
+- GTOpen now **always opens on the Preflop Lab**. Before, if it was holding a finished postflop solve, the page jumped to Browse Postflop a moment after it opened.
+- Refreshing the page keeps you on the tab you were on, so a refresh in Browse stays in Browse.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.15.1 - 2026-12-01
+
+- Postflop Reports, best size report: the boards in the **FLOPS** list now show each card in its suit's color (spades white, hearts red, diamonds blue, clubs green), the same colors as the SPOT line at the top. Before, every card was white.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.15.0 - 2026-12-01
+
+- Preflop Lab: **more straddle types**. The UTG straddle tick box is now a **Straddle** list: none, UTG, a double or triple straddle from UTG, the button with the small blind acting first (the Mississippi straddle), the button with UTG acting first, or another seat. It takes the same space in the scenario form as before.
+- The line under the list says who posts what, who acts first and the smallest legal open, for example "BTN posts 2 bb · SB acts first · BTN acts last · minimum open 4 bb". Click it to change who posts, who acts first, or each amount (for a double or triple that is not plain doubles, such as 2, 5).
+- In a double or triple straddle each one is at least double the one before, and the first straddler has to call, raise or fold like anyone else. The last straddler acts last and can check or raise. After the flop every seat acts in its usual place.
+- **Button · UTG acts first**: the button is passed over the first time round and acts after the big blind, and keeps that place for the whole preflop round. Card rooms that put the button back in its normal turn once somebody raises are not covered.
+- Every straddling seat reads "(str)" in the results, and the action ribbon starts with each straddle.
+- Games you could already set up, with or without a UTG straddle, are built and solved exactly as before, at the same speed. Your saved games and scenarios still load.
+- Worth knowing: the learned flop values were trained on pots as big as one straddle makes. A double straddle goes somewhat past that and a triple well past it, so read triple-straddle results as rough. The pre-solved charts cover only the 2 bb UTG straddle.
+- A game with one of the new straddles saves in a new format that an older GTOpen refuses to open.
+- Needs a restart of GTOpen after you update (it rebuilds itself). Until then the header shows "restart GTOpen".
+## 1.14.6 - 2026-12-01
+
+- Browse, Find best size: a **progress bar** now runs under the box while the sizes solve, and the minutes beside it count up all the time (before, they only moved when the next size started). The bar fills one share per size, with up to three extra solves between the best size's neighbours at the end. Those extra solves are skipped when the best size is the smallest or largest one you gave, so the result can appear while the bar is a little past half.
+- Find best size now names the players **by their seats** (BB, BTN) instead of OOP and IP, when the hand knows them: in "BB's bet here", in "EV of BB in % pot", in the saved report's name and in that report's page in Reports. A spot with no seat names still says OOP and IP.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.14.5 - 2026-12-01
+
+- On a tablet or an unfolded foldable phone (a Galaxy Z Fold, for one) GTOpen now shows **the same page as on a desktop**, shrunk to fit the screen: the top bar on one line and the side panels beside the hand grid, on every tab. Before, such a screen got the narrow-window page, with the tabs folded onto two lines and the panels pushed under a very large grid.
+- The text is small at that size. Pinch to zoom in on a part of the page, as on any web page.
+- A normal phone, a foldable's cover screen and every desktop browser show what they showed before.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.14.4 - 2026-12-01
+
+- Preflop Lab: in a game with a straddle, the straddling seat now reads **UTG (str)** in the action ribbon, in the line under it ("UTG (str) to act") and in the seat chips, so it is clear why that seat acts last. The preflop boxes at the left of Browse's action ribbon show it too.
+- The seat just before HJ is now called **LJ** instead of MP, at 7 and 8 players. With 6 players that seat is UTG and stays UTG. With 9 players nothing changes: LJ was already there and MP is the seat before it.
+- Games you saved earlier and your saved scenarios show LJ as well, and settings you typed for MP under "Sizes by seat" or "Stacks by seat" now sit under LJ. Nothing in the saved files changes.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.14.3 - 2026-11-29
+
+- Browse now **remembers the Preflop Lab hand** a spot came from. The preflop boxes at the left of the action ribbon and the **PLAY AS MODEL** button used to vanish after a page refresh, a GTOpen restart or loading a saved solve, and came back only when the flop was sent from the Preflop Lab again. Now they are there whenever the spot on screen is one you sent from the Preflop Lab.
+- A player model that was on before a page refresh still shows as its chip in LOCKS, with its name and the trust level, and still opens trust the read. Before, the refreshed page showed a chip without the model's name.
+- The page finds the hand among the last 20 flops sent with SEND TO POSTFLOP in this browser, by ranges, pot and stack. A spot whose ranges, pot or stack you changed in Setup is a different spot and gets no preflop boxes, as before.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.14.2 - 2026-11-29
+
+- Browse: the controls above the hand grid take one line in place of three, so the grid sits higher on the page.
+- The **LOCKS** list moved onto the HANDS OF line. Same chips as before: click one to go to that decision, × to remove it. With more locks than fit, they run onto a second line.
+- A player model that is on is now the first chip in LOCKS, for example "CO = Maniac Alt · trust 0%". It replaces the PLAY AS MODEL button while the model is on, and its × turns the model off. With the model off, the PLAY AS MODEL button is where it was.
+- **Trust the read** opens from that chip. Click the chip and the slider, SWEEP, the numbers and the sweep curve drop down over the grid, with the curve drawn larger. The box stays open while you re-solve or sweep. Close it with the chip, its × or Esc. Closed, it takes no room, and the chip still shows the trust level, or the sweep's progress.
+- While there are locks, the whole HANDS OF line stays in view when you scroll down, as the LOCKS list did.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.14.1 - 2026-11-29
+
+- Hand grids: the hand names and the numbers in the cells are now plain **black or white**, whichever is easier to read on the colour behind them. The dark outline round the letters is gone. In practice: white on the action colours and on the dark cell, black on the bright yellows and greens of EV and EQ.
+- Where a name or a number sits half on a bright bar and half on the dark cell, its letters change colour where the bar ends, so every part of it stays readable.
+- The combo tiles in the hover pop-up and under HANDS follow the same rule in EV and EQ: black letters on a bright tile, white on the others, no outline.
+- This goes for Browse (three players too), the Preflop Lab grid, the player editor's grid and the range editor.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.14.0 - 2026-11-29
+
+- Player models bet a real size after the flop. In the player editor, **usual bet, % of pot** replaces the old min / max choice: the model bets and raises with the nearest size on your menu. A maniac set to 75 now bets 75% of the pot and only shoves when all-in is the nearest size.
+- **Lead %** and **stab %** replace the single donk / stab number. Lead is betting first into the player who made the last bet or raise. Stab is betting once that player has checked, or when nobody raised.
+- With a usual bet set, the hands that bet are the ones the solve bets most at any size, not only at that one size.
+- The built-in types (Whale, Nit, Calling station, LAG, Maniac, TAG) have their own numbers for all three. They lead rarely and stab more often, and none of them always takes the largest size any more.
+- A model you saved before today plays exactly as it did until you edit it: its lead and stab boxes show the old single number, and the empty size box says "smallest" or "largest".
+- These numbers are used by **Play as model** in Browse and by vs-villain reports.
+- Needs a restart of GTOpen after you update (it rebuilds itself). Until then the header shows "restart GTOpen".
+
+## 1.13.3 - 2026-11-29
+
+- The tabs at the top have new names: **0 · Preflop Lab**, **1 · Setup/Solve Postflop**, **2 · Browse Postflop**, **3 · Postflop Reports**. The pages themselves are unchanged.
+- On windows narrower than 1600 pixels the tab names sit a little closer together, so the longer names still fit on one line.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.13.2 - 2026-11-29
+
+- Browse: the **Node locking** box under the action tiles now folds away, and it starts closed. Click its heading to open or close it. Your choice is remembered after a refresh.
+- Closed, the heading still tells you what matters: what is locked at this decision, "unlock this decision", Undo and Redo, and a small "picked" mark when hands are picked in the grid for the box.
+- The action tiles above it and Find best size below it are as before, always in view.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.13.1 - 2026-11-29
+
+- Postflop setup & solve, "All-in threshold %": a new setup now starts on **67** in place of 85. A bet or raise that puts in two thirds or more of the stack you had when the street began is offered as all-in. It is a common setting among solver users.
+- The page remembers the setup you built last, so a threshold you typed before stays as it is until you change it. Saved solves keep the value they were made with.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.13.0 - 2026-11-29
+
+- Player editor, "The ranges this player plays": two shortcuts for giving many hands their own mix. Painting itself works as before.
+- **Mouse wheel over a hand** shifts that hand 10% at a time, with no click. Up gives it more of the brush's biggest action, down gives it less. With a brush of two actions (say raise 90% and call 10%) the wheel trades those two, so a hand goes between raise and call. With a brush that does one thing (a click on RAISE) it trades with whatever else that hand does most. A share such as 37% lands on 40% or 30%. On a hand that has the keyboard focus, + and - do the same.
+- **Recent mixes**: under the brush, the mixes you painted last show as small swatches, up to eight. Click one to paint with that mix again. They are still there after a refresh.
+- Undo takes back a whole run of wheel turns on one hand in one step. While the wheel is scrolling the page it keeps scrolling when the chart comes under the pointer; move the pointer off the chart to scroll past it.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.12.0 - 2026-11-29
+
+- Player editor, "The ranges this player plays": two new small buttons beside undo and clear, **copy** and **paste**. Copy takes the chart on show. Open another tab (VS LIMPS, VS RAISE and so on) or another player and press paste: that chart becomes the copied one, ready to edit from there.
+- Every hand keeps how often it raises, goes all-in and calls. A call is a limp in UNOPENED and VS LIMPS. Where checking is free (a blind facing limps), the folding share checks. The raise size of the tab you paste into stays as it was.
+- Undo takes a paste back in one step, and the copied chart stays ready until you copy another one or reload the page. Paste does not show on a grid that cannot be painted.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.11.3 - 2026-11-29
+
+- Browse: the pop-up you get when you hover a hand in the grid now stays inside the grid. It never lies over the panels on the right (the action tiles, node locking, HANDS) any more.
+- The pop-up never covers the hand it is about. Where the hands beside it are outside the range, it sits over those, so nothing of the range is hidden. In a full part of the grid something has to be covered: there it stays on the right of the hand as before (on the left near the right edge), and moves only when another side hides clearly fewer hands.
+- Preflop Lab: the tooltip of a hand in the grid follows the same rule and stays inside the grid's panel.
+- Page only: update and refresh the page, no restart needed.
+
+## 1.11.2 - 2026-11-29
+
+- Browse grid: a hand you press for the lock box now gets its yellow box at once. Before, the hand pressed last had a thick green box instead, so of two picked hands one was yellow and one green.
+- No green box stays behind on the last hand pressed after you press it again to let it go, or after Esc. That leftover box was also thinner on its right and bottom sides.
+- The boxes in short: thin green is the hand under the pointer, yellow is a hand picked for the lock box, thick green is the hand pinned in HANDS when the grid shows the other player's hands. The thick green box also still follows the arrow keys.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.11.1 - 2026-11-29
+
+- Browse, FILTERS tab: while you point at a row (Flush, Top pair, a suit button and so on), the hands of that group now show only their matching combos in the grid. The colours and the number of a hand are for those combos alone, in STRAT, EV, EQ and EXPLOIT. Before, a hand such as AKs kept the colours of all its combos, so it could look mostly check while its flushes mostly bet. The other hands stay dimmed as before.
+- Clicking a row keeps the filter on and already showed the matching combos only. The row's tooltip now says so.
+- The dimming no longer stays on the grid after a click on a row.
+- Page only: update and refresh the page, no restart needed for this change.
+
+## 1.11.0 - 2026-11-29
+
+- Browse now names the two players by their positions (BB, BTN and so on) instead of OOP and IP: in the action ribbon, the "Hands of" switch and everywhere else a player is named.
+- A spot sent from the Preflop Lab knows its positions already. For a spot you set up by hand, Setup & Solve has two new boxes under Pot & stack, "OOP position" and "IP position". Type the names there at any time, also on a solve that is already done; nothing is rebuilt or solved again. Leave them empty and the players stay OOP and IP.
+- The positions now stay with the spot: they are still there after a page refresh, and a saved solve keeps them. Solves saved before this version have no positions yet: load one, type them in, and save it again.
+- Needs a restart of GTOpen after updating.
+
+## 1.10.3 - 2026-11-29
+
+- Browse: the pop-up on a hand and the HANDS tiles now show what the grid shows. In EQ each combo is a block in its equity colour with its equity. In EV each combo is in its EV colour with its EV, and for the player to act also what each action is worth. STRAT and EXPLOIT are as before.
+- Page only: update and refresh the page, no restart needed.
+
+## 1.10.2 - 2026-11-29
+
+- Three-player solves on the graphics card now also start on 20-series cards (RTX 2060 to 2080) when the ranges are wide. Before, such a solve stopped at once with "showdown kernel needs ... bytes of shared memory".
+- Needs a restart of GTOpen after updating.
 
 ## 1.10.1 - 2026-11-25
 
