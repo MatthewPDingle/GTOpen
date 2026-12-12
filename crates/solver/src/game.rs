@@ -273,8 +273,9 @@ impl Spot {
         )?;
         let river = build_river_table(&board, board_mask, &hands);
 
-        // Suit symmetry group: permutations fixing the board pointwise and
-        // leaving both ranges invariant (equal weights for permuted combos).
+        // Suit symmetry group: permutations fixing the board setwise (so paired
+        // and trips boards can swap identical-rank board suits) and leaving
+        // both ranges invariant (equal weights for permuted combos).
         let mut suit_perms: Vec<[u8; 4]> = Vec::new();
         let mut hand_perm: [Vec<Vec<u16>>; 2] = [Vec::new(), Vec::new()];
         let idx_of: [std::collections::HashMap<usize, u16>; 2] = [0, 1].map(|p| {
@@ -303,9 +304,9 @@ impl Spot {
             }
         }
         'perm: for pm in perm4 {
-            // board fixed pointwise (each board card maps to itself)
+            // board fixed setwise (each board card maps onto the board)
             for &c in &board {
-                if permute_card(c, &pm) != c {
+                if (board_mask & (1u64 << permute_card(c, &pm))) == 0 {
                     continue 'perm;
                 }
             }
