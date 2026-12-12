@@ -3249,7 +3249,10 @@ mod tests {
             fold_to_bet: [70.0, 70.0, 75.0],
             raise_bet: 0.0,
             donk: 30.0,
+            lead: None,
+            stab: None,
             bet_size: "min".into(),
+            bet_pct: None,
         };
         let mut s = scratch_solver("KsQs2d", 0.0);
         for _ in 0..20 {
