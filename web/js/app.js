@@ -594,7 +594,7 @@ function gpuPlanText(info) {
   const budget = (info.gpu_cap_mb / 1000).toFixed(1);
   if (!info.vram_mb) return `${budget} GB of GPU memory free`;
   if (info.vram_mb <= info.gpu_cap_mb) return `fits the GPU (${budget} GB free)`;
-  // a three-player spot can also run on the GPU a part at a time
+  // a spot too big to fit whole can also run on the GPU a part at a time
   if (info.gpu_min_mb > 0) {
     return info.gpu_min_mb <= info.gpu_cap_mb
       ? `fits the GPU a part at a time (${budget} GB free)`
