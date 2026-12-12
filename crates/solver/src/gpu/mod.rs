@@ -171,6 +171,29 @@ pub fn estimate_hu_layout(
     }
 }
 
+/// The low-memory layouts [`GpuSolver::new_auto`] falls back to.
+fn low_memory_options(
+    budget_bytes: Option<u64>,
+    max_cards_per_group: Option<usize>,
+) -> HuGpuOptions {
+    HuGpuOptions {
+        budget_bytes,
+        terminal_scratch: Some(true),
+        full_arenas: None,
+        max_cards_per_group,
+    }
+}
+
+/// The least VRAM [`GpuSolver::new_auto`] can solve `spot` in (one
+/// first-layer card per group, its last resort), with the 512 MiB the budget
+/// check keeps free. For a solve without node locks, fits or "trust the
+/// read". CPU only: builds the plan, no CUDA.
+pub fn estimate_low_memory_bytes(spot: &crate::game::Spot, use_iso: bool) -> u64 {
+    estimate_hu_layout(spot, use_iso, &low_memory_options(None, Some(1)))
+        .bytes
+        .total()
+}
+
 /// The device layout of a resident `plan`: arenas full or compact, and
 /// optionally first-layer card groups (the layout and the groups for
 /// `GpuPlan::regroup`).
@@ -672,6 +695,27 @@ impl GpuSolver {
     /// check counts every device buffer including the tables.
     pub fn with_options(solver: &Solver, o: &HuGpuOptions) -> Result<GpuSolver, String> {
         Self::construct(solver, o, false)
+    }
+
+    /// The app's constructor, with nothing to configure: the normal layout
+    /// whenever it fits `budget_bytes` (exactly [`GpuSolver::new_with_budget`],
+    /// so a solve that fits is built, and runs, as it always has). Only when
+    /// that is refused does it try the low-memory layouts of
+    /// [`GpuSolver::with_options`]: terminal cfvs in the scratch, then the
+    /// fewest first-layer card groups that fit (each group costs time, so
+    /// never more than needed). Solves with node locks, least-exploitable
+    /// fits or "trust the read" have no low-memory layout: for them, and
+    /// when nothing fits, the error is the normal layout's.
+    pub fn new_auto(solver: &Solver, budget_bytes: u64) -> Result<GpuSolver, String> {
+        let normal = match Self::new_with_budget(solver, budget_bytes) {
+            Ok(gpu) => return Ok(gpu),
+            Err(err) => err,
+        };
+        if !solver.locks.is_empty() || solver.has_fits() || solver.rnr_active().is_some() {
+            return Err(normal);
+        }
+        Self::with_options(solver, &low_memory_options(Some(budget_bytes), None))
+            .map_err(|_| normal)
     }
 
     fn construct(
@@ -3599,6 +3643,77 @@ mod tests {
             assert_eq!(l, last, "bench_spot k={k}: 50 iterations");
             assert_eq!(e, expl, "bench_spot k={k}: exploitability");
         }
+    }
+
+    /// `new_auto`, the app's constructor: the normal layout whenever it fits
+    /// (the very solver `new_with_budget` builds), a low-memory layout with
+    /// the same arithmetic only when it does not, and the normal layout's
+    /// error when a lock rules the low-memory layouts out or nothing fits.
+    #[test]
+    fn new_auto_is_normal_when_it_fits_and_groups_only_when_it_must() {
+        let s = scratch_solver("KsQs2d", 0.0);
+        // what the normal layout's budget rule asks for: staging + arenas + 512 MiB
+        let normal_need = {
+            let b = GpuSolver::new(&s)
+                .expect("test requires CUDA")
+                .device_bytes();
+            b.arenas + b.reach + b.cfv + b.headroom
+        };
+        let mut normal = GpuSolver::new_with_budget(&s, normal_need).unwrap();
+        let mut auto = GpuSolver::new_auto(&s, normal_need).unwrap();
+        assert!(auto.groups().is_empty() && !auto.terminal_scratch());
+        assert_eq!(auto.device_bytes(), normal.device_bytes());
+        assert_same_exploitability(&mut normal, &mut auto, &s, 30, "auto, fits");
+        assert_same_arenas(&normal, &auto, "auto, fits");
+        drop((normal, auto));
+
+        // one byte short: the normal layout is refused, a low-memory one is used
+        let refused = GpuSolver::new_with_budget(&s, normal_need - 1)
+            .err()
+            .expect("one byte short of the normal layout");
+        let est = |k: usize| {
+            estimate_hu_layout(
+                &s.spot,
+                s.use_isomorphism,
+                &low_memory_options(None, Some(k)),
+            )
+            .bytes
+            .total()
+        };
+        let mut reference = GpuSolver::with_options(&s, &resident(None)).unwrap();
+        // room for groups of three cards, not for the whole tree at once
+        let three = est(3);
+        assert!(
+            three < est(0),
+            "groups of three must be smaller than no groups"
+        );
+        let mut lean = GpuSolver::new_auto(&s, three).unwrap();
+        assert!(!lean.groups().is_empty(), "grouped when only groups fit");
+        assert!(lean.max_group_cards() >= 3, "no more groups than needed");
+        assert!(lean.device_bytes().total() <= three);
+        assert_same_exploitability(&mut reference, &mut lean, &s, 30, "auto, groups");
+        assert_same_arenas(&reference, &lean, "auto, groups");
+        drop(lean);
+
+        // nothing fits: the normal layout's own error, as before
+        let floor = estimate_low_memory_bytes(&s.spot, s.use_isomorphism);
+        assert_eq!(floor, est(1));
+        let none = GpuSolver::new_with_budget(&s, floor - 1).err().unwrap();
+        assert_eq!(GpuSolver::new_auto(&s, floor - 1).err().unwrap(), none);
+        // at the floor it solves, one card at a time
+        let last = GpuSolver::new_auto(&s, floor).unwrap();
+        assert!(last.device_bytes().total() <= floor);
+        drop(last);
+
+        // a node lock has no low-memory layout: refused like the normal layout
+        let mut locked = scratch_solver("KsQs2d", 0.0);
+        locked
+            .lock_node(&[], LockMode::Freeze, "root".into())
+            .unwrap();
+        assert_eq!(
+            GpuSolver::new_auto(&locked, normal_need - 1).err().unwrap(),
+            refused
+        );
     }
 
     /// Single-card groups converge like any layout, and the device's

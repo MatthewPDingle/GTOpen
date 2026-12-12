@@ -497,7 +497,11 @@ struct TreeInfo {
     /// Estimated VRAM (MB) to solve this spot on the GPU.
     #[serde(default)]
     vram_mb: f64,
-    /// VRAM ceiling (MB); a spot above this runs on the CPU.
+    /// The least VRAM (MB) the GPU can solve this spot in, a part at a time;
+    /// 0 when the spot fits whole (not worked out) or there is no GPU.
+    #[serde(default)]
+    gpu_min_mb: f64,
+    /// VRAM ceiling (MB); a spot above `gpu_min_mb` and this runs on the CPU.
     #[serde(default)]
     gpu_cap_mb: u64,
     /// Whether the GPU solver is compiled in and enabled (SOLVER_GPU != 0).
@@ -804,11 +808,22 @@ fn gpu_budget() -> (u64, bool) {
 /// and estimated VRAM footprint plus the live GPU budget for this spot.
 fn tree_info(spot: &Spot, arena_mb: f64) -> TreeInfo {
     let (gpu_cap_mb, gpu_available) = gpu_budget();
+    let vram_mb = spot.vram_estimate_bytes() as f64 / 1e6;
+    // Only a spot that may not fit whole pays for the second plan.
+    #[cfg(feature = "gpu")]
+    let gpu_min_mb = if gpu_available && vram_mb > gpu_cap_mb as f64 {
+        solver::gpu::estimate_low_memory_bytes(spot, true) as f64 / 1e6
+    } else {
+        0.0
+    };
+    #[cfg(not(feature = "gpu"))]
+    let gpu_min_mb = 0.0;
     TreeInfo {
         nodes: spot.tree.nodes.len(),
         action_nodes: spot.num_action_nodes(),
         arena_mb,
-        vram_mb: spot.vram_estimate_bytes() as f64 / 1e6,
+        vram_mb,
+        gpu_min_mb,
         gpu_cap_mb,
         gpu_available,
         hands_oop: spot.hands[0].len(),
@@ -1497,11 +1512,19 @@ fn gpu_solve_loop(
         // fits restart their node's average before the arenas are uploaded
         s.prepare_fits();
         let cap_mb = gpu_budget().0;
+        // the normal layout whenever it fits; a tree too big for it is swept
+        // a part at a time rather than sent to the CPU (GpuSolver::new_auto)
         (
-            GpuSolver::new_with_budget(&s, cap_mb * 1_000_000)?,
+            GpuSolver::new_auto(&s, cap_mb * 1_000_000)?,
             s.spot.tree.config.starting_pot,
         )
     };
+    if !gpu.groups().is_empty() {
+        println!(
+            "the tree does not fit the GPU whole: solving it {} parts at a time",
+            gpu.groups().len()
+        );
+    }
     {
         let mut st = app.status.lock().unwrap();
         st.gpu = true;

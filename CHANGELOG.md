@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.42.0 - 2026-12-12
+
+- Postflop solves too big for your graphics card's memory now still run on the graphics card, a part at a time, instead of dropping to the much slower CPU. Trees about one and a half to two times bigger than before fit this way. There is nothing to set: GTOpen picks it by itself.
+- A solve that fits the card runs exactly as before, with the same results at the same speed. A part-at-a-time solve gives the same results too; each step takes about a quarter longer than a normal GPU solve, or more when the card is very tight.
+- Before a solve, the memory line says "fits the GPU a part at a time" for such a tree. Solves with node locks, least-exploitable fitting or Trust the Read are not covered yet: when too big they go to the CPU as before.
+- Thanks to soray42, who built this (pull request 115).
+- This version needs GTOpen restarted (it rebuilds itself): the header shows "restart GTOpen" until then.
+
 ## 1.41.0 - 2026-12-12
 
 - Preflop Lab: a new "Rake type" choice decides which pots the rake is charged on. "No Flop, No Drop" (the default) only rakes pots that reach the flop; "Full" rakes every pot, including one that ends before the flop; "GG Network" rakes a preflop pot once there has been a 3-bet.
