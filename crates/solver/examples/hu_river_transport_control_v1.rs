@@ -1,15 +1,15 @@
 //! CPU-only qualification of a research river replacement hook.
 #![allow(dead_code)]
 #[path = "research_sampled/policy_walk_allin_v1.rs"]
-mod baseline;
+pub mod baseline;
 #[path = "research_sampled/policy_walk_river_conditional_v1.rs"]
-mod candidate;
+pub mod candidate;
 #[path = "research_sampled/observation_v1.rs"]
-mod observation_v1;
+pub mod observation_v1;
 #[path = "research_sampled/poker_reference_v1.rs"]
-mod poker_reference_v1;
+pub mod poker_reference_v1;
 #[path = "research_sampled/state.rs"]
-mod state;
+pub mod state;
 use std::{
     cell::RefCell,
     collections::BTreeMap,

@@ -1,14 +1,14 @@
 //! Physical-poker neural adapter qualification against the frozen scalar traversal.
 #[path = "research_sampled/network_v1.rs"]
-mod network_v1;
+pub mod network_v1;
 #[path = "research_sampled/observation_v1.rs"]
-mod observation_v1;
+pub mod observation_v1;
 #[path = "research_sampled/poker_reference_v1.rs"]
-mod poker_reference_v1;
+pub mod poker_reference_v1;
 #[path = "research_sampled/policy_walk_v1.rs"]
-mod policy_walk_v1;
+pub mod policy_walk_v1;
 #[path = "research_sampled/state.rs"]
-mod state;
+pub mod state;
 use std::collections::BTreeSet;
 
 use network_v1::Network;
@@ -21,8 +21,8 @@ use state::State;
 fn add(table: &mut Table, key: Key, p: [f64; 4], n: usize) {
     if let Some(e) = table.get(&key) {
         assert_eq!(e.n, n);
-        for a in 0..n {
-            assert!((e.policy()[a] - p[a]).abs() < 1e-12);
+        for (a, &pa) in p.iter().enumerate().take(n) {
+            assert!((e.policy()[a] - pa).abs() < 1e-12);
         }
     } else {
         table.insert(
