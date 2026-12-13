@@ -636,7 +636,7 @@ fn fully_ruled(p: &Option<SeatProfile>) -> bool {
                 .as_ref()
                 .and_then(|r| r.adaptive_from)
                 .is_none()
-                && (0..NUM_BUCKETS).all(|b| prof.buckets.get(b).map_or(false, |x| x.is_some()))
+                && (0..NUM_BUCKETS).all(|b| prof.buckets.get(b).is_some_and(|x| x.is_some()))
         })
         .unwrap_or(false)
 }
@@ -1130,7 +1130,9 @@ impl PreflopSolver {
                 .enumerate()
                 .map(|(k, w)| w * class_prob(k))
                 .sum();
-            if range.len() != NUM_CLASSES || !(mass > 0.0) {
+            if range.len() != NUM_CLASSES
+                || mass.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
+            {
                 (
                     self.cfg.stack,
                     self.cfg.stacks,
@@ -1352,9 +1354,9 @@ impl PreflopSolver {
         let mut r = vec![0f32; self.n];
         let spr = {
             let mut min_left = f64::MAX;
-            for i in 0..self.n {
+            for (i, &inv) in invested.iter().enumerate() {
                 if live & (1 << i) != 0 {
-                    min_left = min_left.min(self.cfg.left(i, invested[i]));
+                    min_left = min_left.min(self.cfg.left(i, inv));
                 }
             }
             (min_left / pot).max(0.0)
@@ -2384,9 +2386,9 @@ impl PreflopSolver {
         checkpoint_tests::observe_terminal();
         if let Some(tables) = &self.icm {
             let mut prob = 1f64;
-            for q in 0..self.n {
+            for (q, reach_q) in reaches.iter().enumerate() {
                 if q != p {
-                    let s: f32 = reaches[q].iter().sum();
+                    let s: f32 = reach_q.iter().sum();
                     prob *= s as f64;
                 }
             }
@@ -2415,9 +2417,9 @@ impl PreflopSolver {
     fn plain_terminal_value(&self, node: usize, p: usize, reaches: &[Vec<f32>], out: &mut [f32]) {
         let nd = &self.nodes[node];
         let mut prob = 1f64;
-        for q in 0..self.n {
+        for (q, reach_q) in reaches.iter().enumerate() {
             if q != p {
-                let s: f32 = reaches[q].iter().sum();
+                let s: f32 = reach_q.iter().sum();
                 prob *= s as f64;
             }
         }
@@ -2449,11 +2451,11 @@ impl PreflopSolver {
                 }
                 // normalized opponent class distributions
                 let mut dists: Vec<Vec<f32>> = Vec::new();
-                for q in 0..self.n {
+                for (q, reach_q) in reaches.iter().enumerate() {
                     if q != p && nd.live & (1 << q) != 0 {
-                        let s: f32 = reaches[q].iter().sum();
+                        let s: f32 = reach_q.iter().sum();
                         if s > 0.0 {
-                            dists.push(reaches[q].iter().map(|&x| x / s).collect());
+                            dists.push(reach_q.iter().map(|&x| x / s).collect());
                         }
                     }
                 }
@@ -2600,8 +2602,8 @@ impl PreflopSolver {
         if let [dist] = opponents {
             // Symmetrized so a two-way pot pays out exactly what is in it
             // despite sampling noise in the equity table.
-            for h in 0..NUM_CLASSES {
-                out[h] = (0..NUM_CLASSES)
+            for (h, slot) in out.iter_mut().enumerate() {
+                *slot = (0..NUM_CLASSES)
                     .map(|j| dist[j] as f64 * self.balanced_raw_equity(h, j) as f64)
                     .sum();
             }
@@ -2684,7 +2686,7 @@ impl PreflopSolver {
                         }
                         if updates_here
                             && (self.iteration < PRUNE_WARMUP
-                                || self.iteration % PRUNE_REFRESH == 0)
+                                || self.iteration.is_multiple_of(PRUNE_REFRESH))
                         {
                             return false;
                         }
@@ -2809,7 +2811,7 @@ impl PreflopSolver {
     fn stop_requested(&self) -> bool {
         self.stop_flag
             .as_ref()
-            .map_or(false, |f| f.load(Ordering::Relaxed))
+            .is_some_and(|f| f.load(Ordering::Relaxed))
     }
 
     pub fn iterate(&mut self) {
@@ -3302,8 +3304,8 @@ impl PreflopSolver {
             .collect();
         let range_of = |seat: usize| -> String {
             let mut parts: Vec<String> = Vec::new();
-            for h in 0..NUM_CLASSES {
-                let w = (reaches[seat][h] / class_prob(h)).min(1.0);
+            for (h, &rw) in reaches[seat].iter().enumerate() {
+                let w = (rw / class_prob(h)).min(1.0);
                 if w > 0.995 {
                     parts.push(equity::class_label(h));
                 } else if w > 0.005 {
@@ -3346,8 +3348,8 @@ impl PreflopSolver {
         let (oop, ip) = (live_seats[0], live_seats[1]);
         let range_of = |seat: usize| -> String {
             let mut parts: Vec<String> = Vec::new();
-            for h in 0..NUM_CLASSES {
-                let w = (reaches[seat][h] / class_prob(h)).min(1.0);
+            for (h, &rw) in reaches[seat].iter().enumerate() {
+                let w = (rw / class_prob(h)).min(1.0);
                 if w > 0.995 {
                     parts.push(equity::class_label(h));
                 } else if w > 0.005 {
@@ -3853,8 +3855,7 @@ impl PreflopSolver {
         // the player's raising range, for the re-raise bucket: what it raises
         // with in any of the entry buckets (built first — bucket order)
         let mut raise_range = vec![0f64; NUM_CLASSES];
-        for b in 0..NUM_BUCKETS {
-            let (t_cont, t_raise) = targets[b];
+        for (b, &(t_cont, t_raise)) in targets.iter().enumerate() {
             if b == BUCKET_VS_LIMPS as usize {
                 if let Some(c) = limp_contexts
                     .iter()
@@ -4129,7 +4130,10 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
         let mut least = 2.0 * cfg.posts[n - 1];
         for &q in seats {
             // (NaN fails this too, so it never reaches the tree)
-            if !(cfg.posts[q] >= least - 1e-9) {
+            if matches!(
+                cfg.posts[q].partial_cmp(&(least - 1e-9)),
+                None | Some(std::cmp::Ordering::Less)
+            ) {
                 return Err(format!(
                     "{}'s straddle must be at least {} bb, double the post before it",
                     cfg.positions[q], least
@@ -4534,6 +4538,10 @@ fn pot_of(cfg: &PreflopConfig, invested: &[f64]) -> f64 {
     }
 }
 
+/// The settled pots: per-seat amounts to award, and (amount, eligible
+/// live-seat mask) per pot.
+type SettledPots = (Vec<f64>, Vec<(f64, u32)>);
+
 /// Settle a POT_SHARE terminal's money: return the top contributor's
 /// uncalled chips, then split the pot into a main pot and side pots by
 /// all-in level. Returns None when nothing changes and there is one pot
@@ -4542,11 +4550,7 @@ fn pot_of(cfg: &PreflopConfig, invested: &[f64]) -> f64 {
 /// Antes, a splash and folded seats' chips are dead money: antes and the
 /// splash go to the main pot, folded chips to every pot their contribution
 /// reaches. Each pot is (amount, mask of live seats eligible to win it).
-fn settle_pots(
-    cfg: &PreflopConfig,
-    invested: &[f64],
-    live: u32,
-) -> Option<(Vec<f64>, Vec<(f64, u32)>)> {
+fn settle_pots(cfg: &PreflopConfig, invested: &[f64], live: u32) -> Option<SettledPots> {
     let n = invested.len();
     let is_live = |i: usize| live & (1 << i) != 0;
     // What each seat bet, on the common base of the per-seat ante: only the
