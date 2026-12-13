@@ -865,7 +865,7 @@ fn pool_solve(inputs: &datagen::ExampleInputs, stop: &dyn Fn() -> bool) -> Solve
             return Solved::Stopped;
         }
         solver.iterate();
-        if solver.iteration % 20 == 0 || solver.iteration >= fmt::MAX_ITERATIONS {
+        if solver.iteration.is_multiple_of(20) || solver.iteration >= fmt::MAX_ITERATIONS {
             let pct = solver.exploitability() / pot * 100.0;
             if pct <= fmt::TARGET_PCT || solver.iteration >= fmt::MAX_ITERATIONS {
                 let iterations = solver.iteration;
@@ -1377,7 +1377,7 @@ fn tick(app: &AppState, w: &mut Worker) -> bool {
         let stop = || {
             rounds.set(rounds.get() + 1);
             share.stop.load(Ordering::Relaxed)
-                || (rounds.get() % 25 == 0 && {
+                || (rounds.get().is_multiple_of(25) && {
                     let now = share.settings();
                     busy(app) || !now.on || !now.pool
                 })

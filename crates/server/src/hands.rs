@@ -957,7 +957,7 @@ pub(crate) async fn list() -> Json<serde_json::Value> {
             ));
         }
     }
-    rows.sort_by(|a, b| b.0.cmp(&a.0));
+    rows.sort_by_key(|r| std::cmp::Reverse(r.0));
     Json(serde_json::json!({
         "sessions": rows.into_iter().map(|r| r.1).collect::<Vec<_>>(),
     }))
