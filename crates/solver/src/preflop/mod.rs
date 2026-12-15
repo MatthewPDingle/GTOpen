@@ -546,6 +546,10 @@ pub struct ProfileResponse {
     pub cold_reraise: Option<BucketPolicy>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limp_contexts: Vec<LimpContextPolicy>,
+    /// Measured corrections of the answers to a raise, by raiser's seat and
+    /// size faced; they act on top of the policies above, edits included.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub raise_tilts: dataset::RaiseTilts,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -667,6 +671,9 @@ pub(crate) fn validate_profiles(profiles: &[Option<SeatProfile>]) -> Result<(), 
         if let Some(response) = &p.response {
             if let Some(version) = &response.contextual_reraise {
                 contextual::validate_version(version)?;
+            }
+            if !dataset::valid_tilts(&response.raise_tilts) {
+                return Err("invalid raise tilts".into());
             }
             let mut contexts = std::collections::HashSet::new();
             for c in &response.limp_contexts {
@@ -1600,7 +1607,7 @@ impl PreflopSolver {
                         .or(prof.limp_defense.as_ref())
                 };
                 if let Some(ld) = ld {
-                    return Some(self.policy_sigma(node, ld));
+                    return Some(self.raise_sigma(node, prof, "limp_defense", ld));
                 }
             }
             // Size-banded VS_RAISE response: facing a single raise, the band
@@ -1616,7 +1623,7 @@ impl PreflopSolver {
                         .find(|(max_to, _)| faced <= *max_to + 1e-9)
                         .map(|(_, p)| p)
                         .unwrap_or(&bands[bands.len() - 1].1);
-                    return Some(self.policy_sigma(node, pol));
+                    return Some(self.raise_sigma(node, prof, "raise", pol));
                 }
             }
             if let Some(pol) = prof
@@ -1633,7 +1640,7 @@ impl PreflopSolver {
                 // player cold-call 3-bets with 70% of all hands.
                 if nd.bucket == BUCKET_VS_3BET && self.is_cold(nd) {
                     if let Some(p) = prof.response.as_ref().and_then(|r| r.cold_reraise.as_ref()) {
-                        return Some(self.policy_sigma(node, p));
+                        return Some(self.raise_sigma(node, prof, "cold_reraise", p));
                     }
                     if let Some(vr) = prof
                         .buckets
@@ -1643,10 +1650,58 @@ impl PreflopSolver {
                         return Some(self.policy_sigma(node, &cold_vs_3bet_policy(vr, pol)));
                     }
                 }
-                return Some(self.policy_sigma(node, pol));
+                let key = match nd.bucket {
+                    BUCKET_VS_RAISE => "raise",
+                    BUCKET_SQUEEZE => "squeeze",
+                    BUCKET_VS_3BET => "reraise",
+                    _ => "",
+                };
+                return Some(self.raise_sigma(node, prof, key, pol));
             }
         }
         None
+    }
+
+    /// `policy_sigma` for an answer to a raise: a profile that measured how the
+    /// answer moves with the raiser's seat and the size plays the moved policy.
+    fn raise_sigma(
+        &self,
+        node: usize,
+        prof: &SeatProfile,
+        key: &str,
+        pol: &BucketPolicy,
+    ) -> Vec<f32> {
+        match self.raise_tilt(node, prof, key) {
+            Some((table, spot)) => self.policy_sigma(node, &dataset::tilt(pol, table, &spot)),
+            None => self.policy_sigma(node, pol),
+        }
+    }
+
+    fn raise_tilt<'a>(
+        &self,
+        node: usize,
+        prof: &'a SeatProfile,
+        key: &str,
+    ) -> Option<(&'a [f32], dataset::RaiseSpot)> {
+        let table = prof.response.as_ref()?.raise_tilts.get(key)?;
+        let nd = &self.nodes[node];
+        let (seat, raiser) = (nd.actor as usize, nd.aggressor as usize);
+        if raiser >= self.n {
+            return None;
+        }
+        let own = self.cfg.stack_of(seat);
+        let covers = (0..self.n)
+            .filter(|&i| i != seat && nd.live & (1 << i) != 0)
+            .map(|i| self.cfg.stack_of(i))
+            .fold(0.0, f64::max);
+        let spot = dataset::RaiseSpot {
+            heads_up: self.n == 2,
+            role: dataset::DatasetModel::role_of(&self.cfg, seat),
+            raiser: dataset::DatasetModel::role_of(&self.cfg, raiser),
+            faced: self.faced_to(node).min(own),
+            effective: own.min(covers),
+        };
+        Some((table, spot))
     }
 
     /// The actor has put nothing in voluntarily yet (blind/ante only).
@@ -4054,6 +4109,13 @@ impl PreflopSolver {
                     source_stats: Some(stats.clone()),
                     cold_reraise: measured("cold_reraise"),
                     limp_contexts,
+                    // "every raise is a jam" is a what-if, not the measured play
+                    raise_tilts: stats
+                        .dataset
+                        .as_ref()
+                        .filter(|_| stats.raise_size != "jam")
+                        .map(|d| d.raise_tilts.clone())
+                        .unwrap_or_default(),
                 }),
             },
             implied,

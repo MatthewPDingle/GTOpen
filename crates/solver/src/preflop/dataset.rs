@@ -21,6 +21,108 @@ pub struct DatasetModel {
     pub response_policies: Vec<BucketPolicy>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub response_notes: std::collections::BTreeMap<String, String>,
+    /// How the answers to a raise move with the raiser's seat and the size
+    /// faced: one `TILT_LEN` table per situation in `TILT_KEYS` (see `tilt`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub raise_tilts: RaiseTilts,
+}
+
+pub type RaiseTilts = std::collections::BTreeMap<String, Vec<f32>>;
+
+pub const TILT_KEYS: [&str; 5] = [
+    "raise",
+    "squeeze",
+    "reraise",
+    "cold_reraise",
+    "limp_defense",
+];
+const TILT_CONTEXT: usize = 21;
+const TILT_HAND: usize = 5;
+/// [context][hand feature][fold, call, raise, jam]
+pub const TILT_LEN: usize = TILT_CONTEXT * TILT_HAND * 4;
+
+pub(super) fn valid_tilts(tilts: &RaiseTilts) -> bool {
+    tilts.iter().all(|(key, t)| {
+        TILT_KEYS.contains(&key.as_str())
+            && t.len() == TILT_LEN
+            && t.iter().all(|v| v.is_finite() && v.abs() <= 50.0)
+    })
+}
+
+/// The spot a raise is answered in. Roles as in `DatasetRow`.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RaiseSpot {
+    pub heads_up: bool,
+    pub role: i32,
+    pub raiser: i32,
+    /// TO amount faced, never more than the player's own stack (bb).
+    pub faced: f64,
+    /// The smaller of the player's stack and the biggest other live one (bb).
+    pub effective: f64,
+}
+
+/// Move a policy's log odds by the spot. docs/raise_corrections.md lists the
+/// features in the table's order; whoever fits a table must use the same ones.
+pub(super) fn tilt(policy: &BucketPolicy, table: &[f32], spot: &RaiseSpot) -> BucketPolicy {
+    let mut c = [0f64; TILT_CONTEXT];
+    let own = match spot.role {
+        -2 => 0,
+        -1 => 1,
+        _ => 2,
+    };
+    if !spot.heads_up {
+        let seat = spot.raiser.max(-1) + 1; // blinds, BTN, CO, HJ, LJ, earlier
+        c[seat.min(5) as usize] = 1.0;
+        c[6 + own] = seat as f64 / 4.0;
+    }
+    let f = (spot.faced.clamp(2.0, 60.0) / 2.0).ln();
+    let big = if spot.faced > 5.0 { 1.0 } else { 0.0 };
+    let q = if spot.effective > 0.0 {
+        (spot.faced / spot.effective).min(1.0)
+    } else {
+        0.0
+    };
+    c[9..15].copy_from_slice(&[f, f * f, big, big * f, q, big * q]);
+    c[15 + own] = 1.0;
+    if spot.effective > 0.0 {
+        c[18 + own] = (spot.effective.clamp(5.0, 100.0) / 25.0).ln();
+    }
+    // the spot is the same for all hands: fold it in once
+    let mut by_hand = [[0f64; 4]; TILT_HAND];
+    for (i, c) in c.iter().enumerate().filter(|(_, c)| **c != 0.0) {
+        for (j, row) in by_hand.iter_mut().enumerate() {
+            for (a, v) in row.iter_mut().enumerate() {
+                *v += c * table[(i * TILT_HAND + j) * 4 + a] as f64;
+            }
+        }
+    }
+    let mut out = policy.clone();
+    for h in 0..169 {
+        let (r, k) = (h / 13, h % 13);
+        let hand = [
+            1.0,
+            r.max(k) as f64 / 12.0 - 0.6,
+            r.min(k) as f64 / 12.0 - 0.4,
+            (r == k) as u8 as f64,
+            (r > k) as u8 as f64,
+        ];
+        let (call, raise, jam) = (
+            policy.call[h] as f64,
+            policy.raise[h] as f64,
+            policy.jam[h] as f64,
+        );
+        let mut odds = [1.0 - call - raise - jam, call, raise, jam].map(|p| p.max(1e-6).ln());
+        for (a, z) in odds.iter_mut().enumerate() {
+            *z += (0..TILT_HAND).map(|j| hand[j] * by_hand[j][a]).sum::<f64>();
+        }
+        let top = odds.iter().copied().fold(f64::MIN, f64::max);
+        let odds = odds.map(|z| (z - top).exp());
+        let total: f64 = odds.iter().sum();
+        out.call[h] = (odds[1] / total) as f32;
+        out.raise[h] = (odds[2] / total) as f32;
+        out.jam[h] = (odds[3] / total) as f32;
+    }
+    out
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,6 +168,9 @@ impl DatasetModel {
                         && v.iter().sum::<f32>() <= 1.000001
                 })
         };
+        if !valid_tilts(&self.raise_tilts) {
+            return Err("dataset: invalid raise tilts".into());
+        }
         if self.response_policies.iter().any(|p| !shaped(p)) {
             return Err("dataset: invalid response probabilities".into());
         }
@@ -136,11 +241,12 @@ impl DatasetModel {
         Ok(())
     }
 
-    pub fn resolve(&self, cfg: &PreflopConfig, seat: usize) -> Result<&DatasetRow, String> {
+    /// A seat as measured data names it: BTN=0, CO=1, ...; SB=-1, BB=-2.
+    pub(super) fn role_of(cfg: &PreflopConfig, seat: usize) -> i32 {
         let blinds: Vec<usize> = (0..cfg.posts.len())
             .filter(|&s| cfg.posted_blind(s))
             .collect();
-        let role = if blinds.last() == Some(&seat) {
+        if blinds.last() == Some(&seat) {
             -2
         } else if blinds.contains(&seat) {
             -1
@@ -148,7 +254,11 @@ impl DatasetModel {
             (seat + 1..cfg.posts.len())
                 .filter(|&s| !cfg.posted_blind(s))
                 .count() as i32
-        };
+        }
+    }
+
+    pub fn resolve(&self, cfg: &PreflopConfig, seat: usize) -> Result<&DatasetRow, String> {
+        let role = Self::role_of(cfg, seat);
         self.rows
             .iter()
             .find(|r| r.players == cfg.posts.len() && r.role == role)
@@ -203,5 +313,68 @@ impl DatasetModel {
             }
         }
         note
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The numbers come from a separate implementation of the rule in
+    /// docs/raise_corrections.md, on the same made-up table.
+    #[test]
+    fn tilt_follows_the_written_rule() {
+        let table: Vec<f32> = (0..TILT_LEN)
+            .map(|i| ((i * 37 % 11) as f32 - 5.0) / 20.0)
+            .collect();
+        let policy = BucketPolicy {
+            raise_multiples: vec![],
+            raise_sizes: vec![],
+            call: vec![0.2; 169],
+            raise: vec![0.3; 169],
+            jam: vec![0.05; 169],
+            raise_size: "max".into(),
+        };
+        let spot = |heads_up, role, raiser, faced, effective| RaiseSpot {
+            heads_up,
+            role,
+            raiser,
+            faced,
+            effective,
+        };
+        for (spot, hand, want) in [
+            (spot(false, 0, 2, 7.5, 24.0), 20, [0.1601, 0.24817, 0.08983]),
+            (
+                spot(false, 0, 2, 7.5, 24.0),
+                155,
+                [0.11011, 0.27107, 0.07864],
+            ),
+            (
+                spot(true, -2, -1, 2.0, 40.0),
+                168,
+                [0.26995, 0.311, 0.03977],
+            ),
+            (
+                spot(false, -2, 5, 2.2, 18.0),
+                0,
+                [0.14187, 0.33714, 0.06883],
+            ),
+        ] {
+            let p = tilt(&policy, &table, &spot);
+            for (got, want) in [p.call[hand], p.raise[hand], p.jam[hand]].iter().zip(want) {
+                assert!(
+                    (got - want).abs() < 2e-5,
+                    "{spot:?} hand {hand}: {got} vs {want}"
+                );
+            }
+        }
+        // an empty table changes nothing, and bad tables are refused
+        let same = tilt(&policy, &[0.0; TILT_LEN], &spot(false, 0, 2, 7.5, 24.0));
+        assert!((same.call[33] - 0.2).abs() < 1e-6 && (same.jam[33] - 0.05).abs() < 1e-6);
+        let one = |key: &str, t: Vec<f32>| valid_tilts(&RaiseTilts::from([(key.into(), t)]));
+        assert!(one("raise", table.clone()));
+        assert!(!one("open", table.clone()));
+        assert!(!one("raise", vec![0.0; 7]));
+        assert!(!one("raise", vec![f32::NAN; TILT_LEN]));
     }
 }

@@ -798,6 +798,26 @@ impl PreflopSolver {
         strategy_note: Option<&str>,
     ) -> Option<ModelEvidence> {
         let mut e = self.node_model_evidence_inner(node, strategy_note)?;
+        let tilted = e.policy_key.as_deref().and_then(|key| {
+            let key = if key.starts_with("raise_") {
+                "raise"
+            } else {
+                key
+            };
+            let profile = self.seat_profiles[self.nodes[node].actor as usize].as_ref()?;
+            self.raise_tilt(node, profile, key)
+        });
+        if let Some((_, spot)) = tilted {
+            e.details.insert(
+                0,
+                format!(
+                    "Corrected for this raise: made by {}, {:.1} bb to face with {:.1} bb effective.",
+                    self.cfg.positions[self.nodes[node].aggressor as usize],
+                    spot.faced,
+                    spot.effective
+                ),
+            );
+        }
         if let Some(sizing) = e.sizing.as_mut() {
             if !self.nodes[node].actions.iter().any(|a| a.kind == "raise") {
                 sizing.details.insert(0, sizing.summary.clone());
