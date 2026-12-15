@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.42.1 - 2026-12-16
+
+- Fixed a rare wrong EV. When a hand's own cards block nearly everything the other player can hold, so it is only up against a tiny sliver of their range, the EV shown for it could be off by several big blinds (a fold could show +7 bb instead of 0). Those hands now show the right EV, whether the solve ran on the CPU or the graphics card.
+- Solving speed is unchanged.
+- Thanks to Tomasz Boguslawski, who found and fixed this (pull request 219).
+- This version needs GTOpen restarted (it rebuilds itself): the header shows "restart GTOpen" until then.
+
 ## 1.42.0 - 2026-12-12
 
 - Postflop solves too big for your graphics card's memory now still run on the graphics card, a part at a time, instead of dropping to the much slower CPU. Trees about one and a half to two times bigger than before fit this way. There is nothing to set: GTOpen picks it by itself.
