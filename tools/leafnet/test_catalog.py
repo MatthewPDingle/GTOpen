@@ -164,6 +164,47 @@ class Catalog(unittest.TestCase):
         selection, _ = self.run_cmd("pick", "--select", "menu=*", "--out", os.path.join(self.tmp, "both"))
         self.assertEqual(selection["examples"], 8)
 
+    def write_real(self, game, job, held_out, config):
+        d = os.path.join(self.data, "real", "maintainer", "set-1")
+        os.makedirs(d, exist_ok=True)
+        head = {"type": "header", "format": "gtopen-real-range", "format_version": 1, "menu": "lean-v2",
+                "contributor": "maintainer", "set": "set-1", "game": game, "examples": 1, "source": config["realization"],
+                "held_out": held_out, "config": config}
+        with gzip.open(os.path.join(d, game + ".jsonl.gz"), "wt", encoding="utf-8") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in (head, example(job, 1), {"type": "done", "examples": 1})))
+
+    def test_held_out_games_are_never_picked(self):
+        self.write_real("g1", 900_000_000_000, False, {"stack": 100.0, "realization": "leafnet", "leaf_net": "v3"})
+        self.write_real("g2", 900_000_000_001, True, {"stack": 40.0, "realization": "leafnet", "leaf_net": "v3"})
+        # held-out game g2 again, solved under another model and not marked itself
+        self.write_real("g2-bal", 900_000_000_002, False, {"stack": 40.0, "realization": "balanced"})
+        for i, (select, examples) in enumerate((("kind=real", 1), ("kind=user,real", 6), ("kind=real menu=*", 1))):
+            out = os.path.join(self.tmp, f"real{i}")
+            selection, text = self.run_cmd("pick", "--select", select, "--out", out)
+            self.assertEqual(selection["examples"], examples, select)
+            self.assertEqual(selection["held_out_left_out"],
+                             ["real/maintainer/set-1/g2-bal.jsonl.gz", "real/maintainer/set-1/g2.jsonl.gz"])
+            self.assertIn("2 real-range files were left out", text)
+            shared = set()
+            for name in os.listdir(os.path.join(out, "train")):
+                with gzip.open(os.path.join(out, "train", name), "rt", encoding="utf-8") as f:
+                    shared.add(json.loads(f.readline())["shared_job"])
+            self.assertIn(900_000_000_000, shared)
+            self.assertFalse(shared & {900_000_000_001, 900_000_000_002}, select)
+        # the default pick never reads real-range files, and list still shows what is there
+        selection, text = self.run_cmd("pick", "--out", os.path.join(self.tmp, "default"))
+        self.assertEqual((selection["examples"], selection["held_out_left_out"]), (5, []))
+        self.assertNotIn("left out", text)
+        self.assertIn("3 solves", self.run_cmd("list", "--select", "kind=real")[1])
+
+    def test_a_game_is_named_as_the_packer_names_it(self):
+        try:
+            import realrange
+        except ImportError:
+            self.skipTest("numpy is not installed")
+        config = {"stack": 40.0, "realization": "leafnet", "leaf_net": "v3", "posts": [0.5, 1.0]}
+        self.assertEqual(catalog.game_key(config), realrange.game_key(config))
+
     def test_the_same_pick_is_the_same_bytes(self):
         a, b = os.path.join(self.tmp, "a"), os.path.join(self.tmp, "b")
         self.run_cmd("pick", "--out", a)
