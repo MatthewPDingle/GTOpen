@@ -592,8 +592,9 @@ pub fn fold_cfv(
         } else {
             0.0
         };
-        let valid = (t - s[h.c1 as usize] - s[h.c2 as usize]) as f32 + same_r;
-        out[i] = amount * valid;
+        // Restore the double-blocked combo before narrowing.
+        let valid = t - s[h.c1 as usize] - s[h.c2 as usize] + same_r as f64;
+        out[i] = (amount as f64 * valid) as f32;
     }
 }
 
@@ -626,8 +627,8 @@ pub fn showdown_cfv(
     }
 
     // Pass 1 (ascending): strictly weaker opponent reach for each of my hands.
-    // Each valid hand appears once in mine. Its output slot can hold the
-    // intermediate lower mass until the reverse pass overwrites that slot.
+    // Keep both sweeps in f64 until the tie mass and payoff are complete.
+    let mut lower = [0f64; NUM_COMBOS];
     {
         let mut t = 0f64;
         let mut s = [0f64; 52];
@@ -643,7 +644,7 @@ pub fn showdown_cfv(
                 j += 1;
             }
             let h = &hands_me[i as usize];
-            out[i as usize] = (t - s[h.c1 as usize] - s[h.c2 as usize]) as f32;
+            lower[i as usize] = t - s[h.c1 as usize] - s[h.c2 as usize];
         }
     }
 
@@ -664,17 +665,17 @@ pub fn showdown_cfv(
                 s[h.c2 as usize] += r;
             }
             let h = &hands_me[i as usize];
-            let higher = (t - s[h.c1 as usize] - s[h.c2 as usize]) as f32;
+            let higher = t - s[h.c1 as usize] - s[h.c2 as usize];
             let same = same_combo_me[i as usize];
             let same_r = if same != SENTINEL {
                 reach_opp[same as usize]
             } else {
                 0.0
             };
-            let valid = (t_all - s_all[h.c1 as usize] - s_all[h.c2 as usize]) as f32 + same_r;
-            let lo = out[i as usize];
+            let valid = t_all - s_all[h.c1 as usize] - s_all[h.c2 as usize] + same_r as f64;
+            let lo = lower[i as usize];
             let ti = valid - lo - higher;
-            out[i as usize] = win * lo + lose * higher + tie * ti;
+            out[i as usize] = (win as f64 * lo + lose as f64 * higher + tie as f64 * ti) as f32;
         }
     }
 }
