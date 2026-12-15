@@ -19,6 +19,8 @@ pub mod fit;
 pub mod game;
 #[cfg(feature = "gpu")]
 pub mod gpu;
+#[cfg(any(feature = "cuda", feature = "hip"))]
+pub mod gpu_rt;
 pub mod gpu_turn;
 pub mod icm;
 pub mod lock_history;

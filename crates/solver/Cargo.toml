@@ -16,6 +16,7 @@ cudarc = { version = "0.19", default-features = false, features = [
     "dynamic-loading",
     "cuda-12060",
 ], optional = true }
+libloading = { version = "0.9", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
@@ -25,7 +26,9 @@ name = "solve-cli"
 path = "src/bin/solve_cli.rs"
 
 [features]
-gpu = ["dep:cudarc"]
+cuda = ["dep:cudarc"]
+hip = ["dep:libloading"]
+gpu = ["cuda", "hip"]
 preflop-research = ["gpu"]
 continuation-transfer-research = ["preflop-research", "serde_json/float_roundtrip"]
 
@@ -244,3 +247,7 @@ required-features = ["gpu"]
 [[example]]
 name = "large_game_bench"
 required-features = ["gpu"]
+
+[[example]]
+name = "hip_smoke"
+required-features = ["hip"]
