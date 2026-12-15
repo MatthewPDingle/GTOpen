@@ -1035,9 +1035,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     // straight away, not at the next status poll
     progLab.textContent = progLab.textContent.replace(/^solving/, 'stopping');
     // follow the stop closely, so its end shows as soon as it happens
-    if (S.polling) clearInterval(S.polling);
-    S.polling = setInterval(poll, 250);
-    api.pfStop().then(poll, e => {
+    startPolling(250);
+    api.pfStop().then(() => poll(), e => {
       // a swallowed failure would leave the button dead at "stopping…"
       S.stopRequested = false;
       showStopping(false);
@@ -1205,18 +1204,36 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     if (!opts.quiet) toast(`loaded “${name}” — iter ${out.iteration}; RE-SOLVE continues converging`);
   }
 
-  function startPolling() {
-    if (S.polling) clearInterval(S.polling);
-    S.polling = setInterval(poll, 1000);
-    poll();
+  // A status read sent before a solve starts (BUILD, apply, a loaded game,
+  // STOP) can come back after the solve's startPolling(): /status waits on
+  // the engine lock, so it can be late. It still describes the idle engine,
+  // so it must not end the new run's polling or its progress line. Each
+  // startPolling() opens a new generation, and replies from an older one are
+  // dropped. The next read is scheduled only after the last one came back,
+  // so at most one is in flight and replies cannot arrive out of order.
+  let pollEpoch = 0;
+  function stopPolling(epoch) {
+    if (epoch !== pollEpoch) return;
+    if (S.polling !== null) clearTimeout(S.polling);
+    S.polling = null;
+    pollEpoch++;
+  }
+  function startPolling(every = 1000) {
+    if (S.polling !== null) clearTimeout(S.polling);
+    const epoch = ++pollEpoch;
+    const tick = async () => {
+      await poll(epoch);
+      if (epoch === pollEpoch && S.polling !== null) S.polling = setTimeout(tick, every);
+    };
+    S.polling = setTimeout(tick, 0);
   }
   let lastIter = -1;
   let lastPublicationKey = '';
-  async function poll() {
+  async function poll(epoch = pollEpoch) {
     const he = heroEpoch; // hero changes during this fetch make st.hero stale
     let st;
     try { st = await api.pfStatus(); } catch { return; }
-    if (!st.state) return;
+    if (epoch !== pollEpoch || !st.state) return;
     if (st.multiway_equity_model !== undefined && st.multiway_equity_model !== S.multiwayModel) {
       S.multiwayModel = st.multiway_equity_model;
       renderModelStrip();
@@ -1329,10 +1346,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       renderSaveState();
       refresh(); // only a coherent published snapshot changed
     }
-    if (st.state !== 'running' && S.polling && shown === lastIter) {
-      clearInterval(S.polling);
-      S.polling = null;
-    }
+    if (st.state !== 'running' && S.polling !== null && shown === lastIter) stopPolling(epoch);
   }
 
   // ----- node navigation / rendering -----

@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.42.1 - 2026-12-14
+
+- A solve's progress no longer freezes just after it starts. If you started a solve right after building, editing a lock, stopping or loading, a late status reply from before the solve could stop the progress line, the iteration count and the chart from updating while the solve went on. In the postflop solver it could also show "solve done" at once, and then miss the real end of the solve and the Browse refresh. Fixed in the Preflop Lab and the postflop solver. A refresh of the page is enough.
+
 ## 1.42.0 - 2026-12-12
 
 - Postflop solves too big for your graphics card's memory now still run on the graphics card, a part at a time, instead of dropping to the much slower CPU. Trees about one and a half to two times bigger than before fit this way. There is nothing to set: GTOpen picks it by itself.
