@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.44.1 - 2026-12-17
+
+- Preflop Lab: solving with the Leafnet model is faster. Most of the model's file turned out to be dead weight that does nothing except slow the processor down, and GTOpen now skips it. The results are exactly the same as before, to the last digit.
+- The speed-up arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.44.0 - 2026-12-16
 
 - Preflop Lab: games with tournament payouts (ICM) now use the Leafnet model for two-player flops, like every other game. Until now they used a simpler estimate. GTOpen turns Leafnet's answer into prize money and counts the risk to the stacks still behind.
