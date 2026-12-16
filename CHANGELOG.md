@@ -5,6 +5,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 ## 1.44.1 - 2026-12-17
 
 - Preflop Lab: solving with the Leafnet model is faster. Most of the model's file turned out to be dead weight that does nothing except slow the processor down, and GTOpen now skips it. The results are exactly the same as before, to the last digit.
+- How much it saves depends on the game. On our test PC a six-player 100 bb cash game solved about a fifth faster (200 rounds in 60 seconds instead of 75). A game with few two-player flops, such as a short-stacked tournament table, hardly changes.
 - The speed-up arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.44.0 - 2026-12-16
