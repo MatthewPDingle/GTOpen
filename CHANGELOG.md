@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.43.0 - 2026-12-16
+
+- Preflop Lab: a player model built from real hands can now answer a raise differently depending on which seat raised and how big the raise is. Until now it had one answer per situation, with only a few size steps. The models that ship with GTOpen do not have this data and play as before; docs/raise_corrections.md says how to add it to a model of your own.
+- Such a model also answers big raises itself when you put it on a seat. Other models still leave a raise of 25% of the stack or more to the solver. "Adaptive responses from % of stack" in the model editor changes this for either kind.
+- This version needs GTOpen restarted (it rebuilds itself): the header shows "restart GTOpen" until then.
+
 ## 1.42.1 - 2026-12-16
 
 - Fixed a rare wrong EV. When a hand's own cards block nearly everything the other player can hold, so it is only up against a tiny sliver of their range, the EV shown for it could be off by several big blinds (a fold could show +7 bb instead of 0). Those hands now show the right EV, whether the solve ran on the CPU or the graphics card.

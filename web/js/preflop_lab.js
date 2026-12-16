@@ -30,6 +30,7 @@ import { BRUSH_ACTIONS, DRAW_ORDER, pureBrush, setShare, brushParts, handBrush, 
   wheelActions, nudgeHand, rememberMix, mixBrush, sameMix } from './preflop_brush.js';
 import { RAKE_TYPE_TIPS, effectiveRakeType, rakeTypeConfig, rakeTypeOf, scenarioRakeType, sameRakeType, usesThreeBetRake } from './preflop_rake.js';
 import { estimateView } from './preflop_memory.js';
+import { adaptiveFrom } from './model_defaults.js';
 import { statusChips as chipsFor, isStopping, runningLabel, endedLabel } from './preflop_status.js';
 
 // Same key as the Browse matrix (browse.js): fold blue, check/call green,
@@ -1965,7 +1966,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
           return;
         }
         const a = ARCHETYPES[+v.slice(5)];
-        const out = await api.pfGenerate(i, a.stats, a.name);
+        const out = await api.pfGenerate(i, a.stats, a.name, adaptiveFrom(a.stats));
         if (!fresh()) return;
         Object.assign(m, { mode: 'ruled', profile: out.profile, implied: out.implied, label: a.name, stats: { ...a.stats },
           postflop: a.postflop ? JSON.parse(JSON.stringify(a.postflop)) : null, painted: false, note: a.note || '' });
@@ -2148,7 +2149,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         const stats = arch ? structuredClone(arch.stats) : defaultModelStats();
         const label = arch ? `${arch.name} copy` : 'New player';
         draft = { mode:'ruled', label, stats, postflop:arch?.postflop ? structuredClone(arch.postflop) : null, note:arch?.note || '', painted:false, needsGeneration:true,
-          profile:{ name:label, buckets:[], response:{adaptive_from:.25}, stats } };
+          profile:{ name:label, buckets:[], response:{adaptive_from:adaptiveFrom(stats)}, stats } };
       }
       if (request !== editorEpoch) return;
       openEditor(0, draft);
