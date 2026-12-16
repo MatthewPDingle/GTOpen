@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.44.0 - 2026-12-16
+
+- Preflop Lab: games with tournament payouts (ICM) now use the Leafnet model for two-player flops, like every other game. Until now they used a simpler estimate. GTOpen turns Leafnet's answer into prize money and counts the risk to the stacks still behind.
+- We checked it on 24 two-player flop pots from four tournament stages (final tables, the bubble and 10% left), each solved on 8 flops with the payouts on. What a whole range is worth was off by 1.5% of the pot on average, against 2.7% with the simpler estimate. Single hands are still rougher than that, so treat close decisions as approximate.
+- These games take about twice as long to solve as before. They are still solved without blockers.
+- A saved tournament game keeps the flop values it was solved with. Press BUILD GAME and solve again to get the new ones.
+- This version needs GTOpen restarted (it rebuilds itself): the header shows "restart GTOpen" until then.
+
 ## 1.43.0 - 2026-12-16
 
 - Preflop Lab: a player model built from real hands can now answer a raise differently depending on which seat raised and how big the raise is. Until now it had one answer per situation, with only a few size steps. The models that ship with GTOpen do not have this data and play as before; docs/raise_corrections.md says how to add it to a model of your own.

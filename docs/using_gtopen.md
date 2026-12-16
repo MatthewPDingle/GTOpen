@@ -29,7 +29,7 @@ The details behind the [README](../README.md)'s tour: units, preflop sizes and v
 The Preflop Lab does not play out the flop, turn and river. It estimates what each hand is worth once the flop comes:
 
 - **Two-player flops** use **learned flop values**: a neural net (the leaf net, `cache/leaf_net_v4.bin`) trained on exact flop solves. It values hands by how they play after the flop and counts rake on the final pot.
-- **Pots with three or more players, all-in pots and games with tournament payouts** use a simpler estimate.
+- **Pots with three or more players and all-in pots** use a simpler estimate.
 - **Blockers** are on for every new cash game: each hand accounts for the cards it takes away from the other players' ranges.
 
 There is no switch for any of this. The small tag under **4 · MODEL** says what a game used. A game can still ask for the simpler estimate alone through the API (`realization: "balanced"`, about twice as fast). [What the net is and how it was checked](technical_reference.md#preflop-continuation-model) · [The simpler estimate and rake](preflop_balanced_model.md).

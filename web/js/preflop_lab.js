@@ -21,7 +21,7 @@ import { renderModelEvidence, renderEvidenceLink } from './model_evidence.js';
 import { editPostflopBoxes, hasContextualBetting, postflopBoxes } from './postflop_context.js';
 import { defaultGame } from './rangelab_ref.js';
 import { initPreflopTrust } from './preflop_trust.js';
-import { createLeafNet, modelFor, valueTip } from './preflop_leafnet.js';
+import { createLeafNet, NEW_GAME_MODEL, valueTip } from './preflop_leafnet.js';
 import { blockersConfig, blockersOf } from './preflop_blockers.js';
 import { anteBy, anteConfig, anteOf, sameAnte, usesBbAnte } from './preflop_ante.js';
 import { createSplashBox, sameSplash, usesSplash } from './preflop_splash.js';
@@ -38,8 +38,8 @@ import { statusChips as chipsFor, isStopping, runningLabel, endedLabel } from '.
 // jams in the overbet shade.
 const COLORS = { fold: '#4a78c8', check: '#5ca75f', call: '#5ca75f' };
 const RAISE_SHADES = ['#e8484c', '#c24345', '#a23a3c', '#7c3134'];
-// The balanced model alone: games with ICM payouts, and games built with
-// it through the API.
+// The balanced model alone: games built with it through the API, and
+// tournament games from before 1.44.0.
 const DEFAULT_REALIZATION = 'balanced';
 // What a new game uses: balanced plus the learned flop correction.
 const LEARNED_REALIZATION = 'leafnet';
@@ -830,9 +830,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   }
   // the value model and, for learned flop values, its net
   function model() {
-    const realization = modelFor(!!icmControls.config().icm);
     return {
-      realization, ...leafNets.config(realization === LEARNED_REALIZATION),
+      realization: NEW_GAME_MODEL, ...leafNets.config(true),
       ...blockersConfig(!!icmControls.config().icm),
     };
   }
