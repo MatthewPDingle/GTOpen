@@ -131,3 +131,47 @@ fn learned_corrections_match_the_cpu() {
         }
     }
 }
+
+/// ICM swaps the money a terminal pays before the correction is added, so the
+/// GPU has to scale the correction by the swapped amount, as the CPU does.
+#[test]
+fn learned_corrections_match_the_cpu_under_icm() {
+    for (stacks, stack_off) in [(None, 0.4), (Some([25.0, 12.0, 18.0]), 0.4), (None, 0.0)] {
+        let mut v = serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "stack": 25.0, "posts": [0.0, 0.5, 1.0], "bb_ante": 1.0,
+            "limp": true, "open_raises": [2.0], "raise_mults": [2.5], "max_raises": 3, "add_allin": true,
+            "realization": "leafnet",
+            "icm": {"payouts": [40.0, 25.0, 15.0, 10.0], "field": [12.0, 30.0], "stack_off": stack_off},
+        });
+        if let Some(x) = stacks {
+            v["stacks"] = serde_json::json!(x);
+        }
+        let cfg: PreflopConfig = serde_json::from_value(v).unwrap();
+        let mut s = PreflopSolver::new(cfg, table()).unwrap();
+        s.install_leaf_net(Arc::new(constant_net(&pattern(0.2, 0.1))))
+            .unwrap();
+        s.set_leaf_schedule(u32::MAX, Some(1.0));
+        for _ in 0..20 {
+            s.iterate();
+        }
+        s.refresh_leaf_values().unwrap();
+        let mut g = PreflopGpu::new(&s, 2000).expect("test requires CUDA");
+        let (cpu, gpu) = (s.gaps_and_evs(), g.gaps_and_evs().unwrap());
+        assert!(close(&cpu, &gpu), "{stacks:?}: cpu {cpu:?} gpu {gpu:?}");
+        let saved = s.leaf.take();
+        let plain = s.gaps_and_evs();
+        s.leaf = saved;
+        assert!(!close(&cpu, &plain), "the correction changes nothing");
+        for _ in 0..10 {
+            g.iterate(&mut s).unwrap();
+        }
+        g.sync_to_cpu(&mut s).unwrap();
+        s.refresh_leaf_values().unwrap();
+        g.upload_leaf_corr(&s).unwrap();
+        let (cpu, gpu) = (s.gaps_and_evs(), g.gaps_and_evs().unwrap());
+        assert!(
+            close(&cpu, &gpu),
+            "{stacks:?}, after learning: cpu {cpu:?} gpu {gpu:?}"
+        );
+    }
+}

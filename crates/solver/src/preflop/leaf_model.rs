@@ -175,9 +175,6 @@ impl PreflopSolver {
         if self.cfg.realization != "leafnet" {
             return Err("the leaf net is only used under realization \"leafnet\"".into());
         }
-        if self.cfg.icm.is_some() {
-            return Err("the learned realization does not support ICM payouts yet".into());
-        }
         if self.fit.is_none() {
             return Err("the learned realization needs the balanced realization fit (cache/realization_fit.json)".into());
         }
@@ -1949,17 +1946,70 @@ mod tests {
         }
     }
 
+    /// Corrections are chips of the pot: ICM turns each class's share of the
+    /// pot into prize money after they are added, so a winner-take-all
+    /// tournament prices exactly like the chip game, corrections included.
     #[test]
-    fn icm_games_refuse_the_learned_model() {
-        let cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
-            "positions": ["SB", "BB"], "stack": 20.0, "posts": [0.5, 1.0], "open_raises": [2.0],
-            "raise_mults": [3.0], "max_raises": 2, "add_allin": true, "realization": "leafnet",
-            "icm": {"payouts": [60.0, 40.0], "field": []},
-        }))
-        .unwrap();
-        let err = PreflopSolver::new(cfg, table())
-            .err()
-            .expect("ICM + leafnet must fail");
-        assert!(err.contains("ICM"), "{err}");
+    fn winner_take_all_prices_the_corrections_as_chips() {
+        let cfg = |icm: Option<serde_json::Value>| -> PreflopConfig {
+            let mut v = serde_json::json!({
+                "positions": ["BTN", "SB", "BB"], "stack": 20.0, "posts": [0.0, 0.5, 1.0], "bb_ante": 1.0,
+                "limp": true, "open_raises": [2.0], "raise_mults": [2.5], "max_raises": 3, "add_allin": true,
+                "realization": "leafnet",
+            });
+            if let Some(icm) = icm {
+                v["icm"] = icm;
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        let solve = |icm| {
+            let mut s = PreflopSolver::new(cfg(icm), table()).unwrap();
+            s.install_leaf_net(Arc::new(constant_net(&pattern(0.04))))
+                .unwrap();
+            s.set_leaf_schedule(u32::MAX, Some(1.0));
+            for _ in 0..20 {
+                s.iterate();
+            }
+            let stats = s.refresh_leaf_values().unwrap();
+            assert!(stats.priced > 3 && stats.mean_abs > 0.0);
+            s
+        };
+        let chips = solve(None);
+        for stack_off in [0.0, 0.4] {
+            let wta = solve(Some(
+                serde_json::json!({"payouts": [100.0], "field": [20.0, 35.0], "stack_off": stack_off}),
+            ));
+            let (a, b) = (chips.gaps_and_evs(), wta.gaps_and_evs());
+            for (x, y) in a.0.iter().chain(&a.1).zip(b.0.iter().chain(&b.1)) {
+                assert!((x - y).abs() < 2e-3, "stack-off {stack_off}: {x} vs {y}");
+            }
+        }
+        // with a pay ladder a correction is worth what its chips are worth in prize money there
+        let mut ladder = solve(Some(
+            serde_json::json!({"payouts": [50.0, 30.0, 20.0], "field": [20.0], "stack_off": 0.0}),
+        ));
+        let st = ladder.leaf.as_ref().unwrap();
+        let (node, seat) = (st.nodes[0] as usize, st.seats[0][0] as usize);
+        let corr = st.corr[..NUM_CLASSES].to_vec();
+        let reaches: Vec<Vec<f32>> = (0..3)
+            .map(|_| (0..NUM_CLASSES).map(class_prob).collect())
+            .collect();
+        let (mut with, mut without) = (vec![0f32; NUM_CLASSES], vec![0f32; NUM_CLASSES]);
+        ladder.terminal_value(node, seat, &reaches, &mut with);
+        ladder.leaf = None;
+        ladder.terminal_value(node, seat, &reaches, &mut without);
+        let per_pot: Vec<f64> = (0..NUM_CLASSES)
+            .filter(|&h| corr[h].abs() > 1e-3)
+            .map(|h| (with[h] - without[h]) as f64 / corr[h] as f64)
+            .collect();
+        assert!(per_pot.len() > 100);
+        let pot = ladder.nodes[node].pot;
+        for x in &per_pot {
+            assert!((x - per_pot[0]).abs() < 1e-2, "{x} vs {}", per_pot[0]);
+            assert!(
+                *x > 0.3 * pot && (x - pot).abs() > 1e-2,
+                "{x} for a pot of {pot}"
+            );
+        }
     }
 }
