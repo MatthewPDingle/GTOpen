@@ -35,8 +35,9 @@ fn main() -> Result<(), String> {
         }
         let mut cfg: PreflopConfig = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         cfg.realization = realization.into();
+        // refreshes driven here (the solver reads the interval when it is built)
+        std::env::set_var("PREFLOP_LEAF_REFRESH", u32::MAX.to_string());
         let mut s = PreflopSolver::new(cfg, eq.clone())?;
-        std::env::set_var("PREFLOP_LEAF_REFRESH", u32::MAX.to_string()); // refreshes driven here
         let t0 = Instant::now();
         let mut leaf_secs = 0f64;
         for i in 1..=iterations {
@@ -49,6 +50,10 @@ fn main() -> Result<(), String> {
                           corrected from a file {}, pinned {}, booked above the {} known totals {:+.4}",
                          r.priced, r.terminals, t.elapsed().as_secs_f64(), r.mean_abs, r.max_abs, r.mean_excess,
                          r.fixed, r.pinned, r.known, r.surplus);
+                if let Some(t) = s.leaf_seconds() {
+                    println!("       seconds: walk {:.3}, inputs {:.3}, net {:.3}, book {:.3}, blend {:.3}",
+                             t.walk, t.inputs, t.net, t.book, t.blend);
+                }
             }
         }
         let (gaps, evs) = s.gaps_and_evs();

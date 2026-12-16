@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use rayon::prelude::*;
+use std::time::Instant;
 
 use super::{
     equity::{class_prob, NUM_CLASSES},
@@ -85,6 +86,8 @@ pub(crate) struct LeafState {
     /// Research setting: corrections from a file, added to the net's output
     /// (leaf_fix.rs). None by default.
     pub(crate) fix: Option<LeafFixAt>,
+    /// Where the time of the last refresh went.
+    pub(crate) seconds: LeafSeconds,
 }
 
 /// A corrections file matched to this game's learned terminals.
@@ -129,6 +132,24 @@ pub struct LeafRefresh {
     /// above that total (fraction of the pot).
     pub known: usize,
     pub surplus: f64,
+}
+
+/// Where the time of one refresh went, in seconds of wall clock
+/// (`PreflopSolver::leaf_seconds`). For the bench and for tuning: a refresh
+/// stops the solve, so on a game with many learned terminals it is a real
+/// part of the solve's time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]
+pub struct LeafSeconds {
+    /// Walking the average strategies to every learned terminal.
+    pub walk: f64,
+    /// Each terminal's inputs: the balanced shares, the blocker shift, the features.
+    pub inputs: f64,
+    /// The net.
+    pub net: f64,
+    /// Corrections from a file, the clamp, the pin and the sums of each terminal.
+    pub book: f64,
+    /// Putting the output into the corrections table, with the refresh's statistics.
+    pub blend: f64,
 }
 
 /// The sums of one learned terminal at the current average strategies
@@ -241,6 +262,7 @@ impl PreflopSolver {
             version: 0,
             books,
             fix,
+            seconds: LeafSeconds::default(),
         }));
         Ok(())
     }
@@ -348,6 +370,7 @@ impl PreflopSolver {
         let st = self.leaf.take()?;
         let rows = self
             .leaf_predictions(&st, true)
+            .0
             .into_iter()
             .enumerate()
             .filter_map(|(k, pred)| {
@@ -422,7 +445,7 @@ impl PreflopSolver {
         let mut table = vec![0f32; st.nodes.len() * 2 * NUM_CLASSES];
         let stored = st.aside.as_ref().unwrap_or(&st.corr);
         let (mut diff, mut weight) = (0f64, 0f64);
-        for (k, pred) in self.leaf_predictions(st, false).into_iter().enumerate() {
+        for (k, pred) in self.leaf_predictions(st, false).0.into_iter().enumerate() {
             let Some(LeafPred {
                 corr: new,
                 reach,
@@ -544,6 +567,11 @@ impl PreflopSolver {
             .map(|st| (st.nodes.as_slice(), st.seats.as_slice(), st.corr.as_slice()))
     }
 
+    /// Where the time of the last refresh went (all zero before the first).
+    pub fn leaf_seconds(&self) -> Option<LeafSeconds> {
+        self.leaf.as_ref().map(|st| st.seconds)
+    }
+
     /// Number of refreshes so far.
     pub fn leaf_refreshes(&self) -> u32 {
         self.leaf.as_ref().map_or(0, |st| st.refreshes)
@@ -559,7 +587,8 @@ impl PreflopSolver {
     pub fn refresh_leaf_values(&mut self) -> Option<LeafRefresh> {
         self.leaf_measure_end();
         let mut st = self.leaf.take()?;
-        let fresh = self.leaf_predictions(&st, false);
+        let (fresh, mut seconds) = self.leaf_predictions(&st, false);
+        let blending = Instant::now();
         let n = st.nodes.len() * 2 * NUM_CLASSES;
         let first = st.corr.is_empty();
         let mut stats = LeafRefresh {
@@ -626,6 +655,8 @@ impl PreflopSolver {
         } else {
             0.0
         };
+        seconds.blend = blending.elapsed().as_secs_f64();
+        st.seconds = seconds;
         st.refreshes += 1;
         st.version += 1;
         st.latest = latest;
@@ -639,11 +670,25 @@ impl PreflopSolver {
     /// reach masses, for weighting. `measure` asks for the dealt sums of
     /// every terminal (leaf_total.rs), needed or not. Runs with
     /// `self.leaf` taken, so terminal_value prices plain balanced.
-    fn leaf_predictions(&self, st: &LeafState, measure: bool) -> Vec<Option<LeafPred>> {
+    fn leaf_predictions(
+        &self,
+        st: &LeafState,
+        measure: bool,
+    ) -> (Vec<Option<LeafPred>>, LeafSeconds) {
+        let mut seconds = LeafSeconds::default();
+        let mut clock = Instant::now();
+        // the seconds since the last call, for one step of the work
+        let mut lap = move || {
+            let now = Instant::now();
+            let took = (now - clock).as_secs_f64();
+            clock = now;
+            took
+        };
         // reaches of both seats at every learned terminal, under the average strategies
         let mut at: Vec<Option<[Vec<f32>; 2]>> = vec![None; st.nodes.len()];
         let mut reaches: Vec<Vec<f32>> = self.root_reaches();
         self.leaf_walk(0, &mut reaches, st, &mut at);
+        seconds.walk = lap();
         // inputs of every reached terminal
         struct Leaf {
             k: usize,
@@ -727,6 +772,7 @@ impl PreflopSolver {
                 })
             })
             .collect();
+        seconds.inputs = lap();
         // the net, in batches (each weight row is read once per batch)
         const BATCH: usize = 32;
         let corrs: Vec<Vec<f32>> = leaves
@@ -739,6 +785,7 @@ impl PreflopSolver {
                     .collect::<Vec<_>>()
             })
             .collect();
+        seconds.net = lap();
         let mut result: Vec<Option<LeafPred>> = (0..st.nodes.len()).map(|_| None).collect();
         let booked: Vec<(usize, LeafPred)> = leaves
             .into_par_iter()
@@ -793,7 +840,8 @@ impl PreflopSolver {
         for (k, pred) in booked {
             result[k] = Some(pred);
         }
-        result
+        seconds.book = lap();
+        (result, seconds)
     }
 
     /// The net's balanced input at a learned terminal: each class's share of
