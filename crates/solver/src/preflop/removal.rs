@@ -127,6 +127,13 @@ pub fn weights() -> &'static [f32] {
     })
 }
 
+/// [`weights`] by opponent class, `[j * 169 + h]`, as the heads-up pricing
+/// reads it (pairwise.rs).
+pub(crate) fn weights_by_opponent() -> &'static [f32] {
+    static W: OnceLock<Vec<f32>> = OnceLock::new();
+    W.get_or_init(|| super::pairwise::transposed(weights()))
+}
+
 impl PreflopSolver {
     /// `chip_terminal_value` with card removal: each hero class's value
     /// times its own chance that the other seats hold their reaching hands.
@@ -185,7 +192,6 @@ impl PreflopSolver {
         out: &mut [f32],
     ) {
         let nd = &self.nodes[node];
-        let w = weights();
         let inv_p = nd.invested[p];
         let pot_eff = nd.pot - self.rake_of(nd.pot);
         if balanced_family(&self.cfg.realization) {
@@ -193,20 +199,16 @@ impl PreflopSolver {
             let r = nd.r[p];
             let blend = ((r - 1.0).abs() / 0.08).min(1.0) as f64;
             let tables = self.balanced_tables();
-            let rel = &tables.rel[if r < 1.0 { 0 } else { 1 }];
+            let rel_t = &tables.rel_t[if r < 1.0 { 0 } else { 1 }];
+            // every class's three sums over the opponent's classes at once (pairwise.rs)
+            let (norms, raws, relatives) = super::pairwise::conditioned_shares(
+                opp,
+                weights_by_opponent(),
+                &tables.raw_t,
+                rel_t,
+            );
             for h in 0..NUM_CLASSES {
-                let row = &w[h * NUM_CLASSES..][..NUM_CLASSES];
-                let (raw_row, rel_row) = (
-                    &tables.raw[h * NUM_CLASSES..][..NUM_CLASSES],
-                    &rel[h * NUM_CLASSES..][..NUM_CLASSES],
-                );
-                let (mut norm, mut raw, mut relative) = (0f64, 0f64, 0f64);
-                for j in 0..NUM_CLASSES {
-                    let d = opp[j] as f64 * row[j] as f64;
-                    norm += d;
-                    raw += d * raw_row[j] as f64;
-                    relative += d * rel_row[j] as f64;
-                }
+                let (norm, raw, relative) = (norms[h], raws[h], relatives[h]);
                 if !(norm > 0.0) {
                     out[h] = 0.0;
                     continue;
@@ -223,6 +225,7 @@ impl PreflopSolver {
         }
         let spr = (min_left / nd.pot).max(0.0);
         let rp = nd.r[p] as f64;
+        let w = weights();
         for h in 0..NUM_CLASSES {
             let row = &w[h * NUM_CLASSES..][..NUM_CLASSES];
             let (mut norm, mut eq) = (0f64, 0f64);
