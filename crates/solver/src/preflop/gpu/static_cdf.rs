@@ -67,6 +67,11 @@ fn source(base: &str) -> String {
         ("u32 batch_capacity, const u32* aliases)","u32 batch_capacity, const u32* aliases, u32 row_stride, const u32* prefix_map, const u32* sample_offsets)"),
         ("size_t base = ((size_t)(compact ? blockIdx.x : slot) * batch_capacity + local) * (NC + 1);","size_t base = (size_t)(compact ? blockIdx.x : slot) * row_stride + sample_offsets[particle] - sample_offsets[sample_start];"),
         ("if (index < NC) cdf[base + index + 1] = carry + value;","if (index < NC) { u32 packed = prefix_map[(size_t)particle * (NC + 1) + index + 1]; if (packed != 0xffffffffu) cdf[base + packed] = carry + value; }"),
+        // A block takes every gridDim.y-th group of four samples from its own on. Launched with
+        // one block per slot it does them all, so a slot that needs no table costs one block
+        // instead of one per group; each sample's scan is the same warp doing the same additions.
+        ("    u32 local = blockIdx.y * 4 + threadIdx.x / 32;\n    if (local >= sample_count || mass[block] <= 0.f) return;","    if (mass[block] <= 0.f) return;\n    for (u32 local = blockIdx.y * 4 + threadIdx.x / 32; local < sample_count; local += gridDim.y * 4) {"),
+        ("        carry += __shfl_sync(0xffffffff, value, 31);\n    }\n}","        carry += __shfl_sync(0xffffffff, value, 31);\n    }\n    }\n}"),
     ]{assert_eq!(writer.matches(old).count(),1,"{old}");writer=writer.replace(old,new);}
     let begin = base.find("template<int Q, int O>").unwrap();
     let end = base[begin..]
@@ -236,6 +241,8 @@ fn static_cdf_matches_required_prefixes_and_hands() {
                                 stream.clone_htod(&vec![sentinel; old_len + 32]).unwrap();
                             let mut out_new =
                                 stream.clone_htod(&vec![sentinel; new_len + 32]).unwrap();
+                            let mut out_one =
+                                stream.clone_htod(&vec![sentinel; new_len + 32]).unwrap();
                             unsafe {
                                 stream
                                     .launch_builder(&normal)
@@ -284,9 +291,44 @@ fn static_cdf_matches_required_prefixes_and_hands() {
                                         shared_mem_bytes: 0,
                                     })
                                     .unwrap();
+                                // The solver launches one block per slot, which then takes
+                                // every group of four samples itself: the same table to the bit.
+                                stream
+                                    .launch_builder(&packed)
+                                    .arg(&work)
+                                    .arg(&start)
+                                    .arg(&blocks)
+                                    .arg(&d_order)
+                                    .arg(&normalized)
+                                    .arg(&mass)
+                                    .arg(&active)
+                                    .arg(&gate)
+                                    .arg(&compact)
+                                    .arg(&mut out_one)
+                                    .arg(&sample_start)
+                                    .arg(&count)
+                                    .arg(&batch)
+                                    .arg(&aliases)
+                                    .arg(&maps.stride)
+                                    .arg(&d_prefix)
+                                    .arg(&d_offsets)
+                                    .launch(LaunchConfig {
+                                        grid_dim: (4, 1, 1),
+                                        block_dim: (128, 1, 1),
+                                        shared_mem_bytes: 0,
+                                    })
+                                    .unwrap();
                             }
                             let old = stream.clone_dtoh(&out_old).unwrap();
                             let new = stream.clone_dtoh(&out_new).unwrap();
+                            let one = stream.clone_dtoh(&out_one).unwrap();
+                            assert!(
+                                new.iter()
+                                    .zip(&one)
+                                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                                "one block per slot, case={}",
+                                cases.len()
+                            );
                             let mut written = vec![false; new.len()];
                             let mut live_rows = Vec::new();
                             for block in 0..4 {

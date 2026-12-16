@@ -446,7 +446,10 @@ impl PreflopGpu {
                                     .arg(&k.prefix)
                                     .arg(&k.offsets)
                                     .launch(LaunchConfig {
-                                        grid_dim: (count, sample_count.div_ceil(4), 1),
+                                        // One block per slot takes the whole batch, so a slot
+                                        // that needs no table costs one block instead of one
+                                        // per four samples.
+                                        grid_dim: (count, 1, 1),
                                         block_dim: (128, 1, 1),
                                         shared_mem_bytes: 0,
                                     })
