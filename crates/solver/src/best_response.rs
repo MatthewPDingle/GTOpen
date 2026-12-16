@@ -32,6 +32,34 @@ impl ReplyPolicy {
     }
 }
 
+/// A hand of the player on its way down `traverse_reply_against`.
+#[derive(Clone, Copy)]
+struct Carried {
+    /// Row of the output its numbers go to.
+    row: u32,
+    /// The hand's index here: under a suit twin's branch it goes by the name
+    /// the swap gives it.
+    hand: u32,
+    /// How much of the hand comes this way (chance and mixed play so far).
+    x: f32,
+    /// Its strength once all five board cards are out, else `OFF_BOARD`.
+    stren: u32,
+}
+
+/// No strength: the board is not complete, or the hand holds one of its cards.
+const OFF_BOARD: u32 = u32::MAX;
+
+/// Give every carried hand its strength on a complete board.
+fn rank_on(eval: &crate::game::RiverBoardEval, p: usize, nh: usize, carried: &mut [Carried]) {
+    let mut stren = vec![OFF_BOARD; nh];
+    for &(s, i) in &eval.sorted[p] {
+        stren[i as usize] = s;
+    }
+    for e in carried {
+        e.stren = stren[e.hand as usize];
+    }
+}
+
 /// The policy while a (parallel) best-response traversal fills it in.
 type Recorder = Mutex<HashMap<u32, Box<[u8]>>>;
 
@@ -92,6 +120,243 @@ impl Solver {
         let mut out = vec![0f32; self.spot.hands[p].len()];
         self.avg_into(node_idx, p, reach_o, dealt, false, Some(policy), &mut out);
         out
+    }
+
+    /// `traverse_reply` turned round: what each of the hands `hands` of `p`
+    /// earns against EACH hand of the opponent, already times that hand's
+    /// reach. One row of `nh_o` numbers per listed hand, kept in f64: a row
+    /// adds up thousands of wins and losses that mostly cancel. For an opponent
+    /// reach `r` that the suit swaps fixing `dealt` leave as it is, and any
+    /// set `J` of opponent hands those swaps map onto itself (`r_J`: `r`
+    /// with every other hand at zero),
+    ///
+    /// `Σ_{j in J} row_n[j]  =  traverse_reply(.., r_J, ..)[hands[n]]`
+    ///
+    /// so one walk gives what `traverse_reply` needs one walk per piece of
+    /// the opponent's range for. It is far less work, too. A hand of `p`
+    /// takes ONE action at each decision the policy holds, so a hand is
+    /// only carried down that action, where a walk for the whole of `p`'s
+    /// range against one opponent hand visits every node for every hand.
+    /// And the opponent's side (its strategy at a node, its reach below it)
+    /// is worked out once per node for all the listed hands together. The
+    /// opponent's reach is carried down whole, and where none of it gets to
+    /// nothing is walked, as in `traverse_reply`.
+    pub fn traverse_reply_against(
+        &self,
+        node_idx: u32,
+        p: usize,
+        hands: &[u32],
+        reach_o: &[f32],
+        dealt: Dealt,
+        policy: &ReplyPolicy,
+    ) -> Vec<f64> {
+        let spot = &*self.spot;
+        let mut out = vec![0f64; hands.len() * spot.hands[1 - p].len()];
+        let mut carried: Vec<Carried> = hands
+            .iter()
+            .enumerate()
+            .map(|(row, &hand)| Carried {
+                row: row as u32,
+                hand,
+                x: 1.0,
+                stren: OFF_BOARD,
+            })
+            .collect();
+        if spot.board.len() + dealt.len as usize == 5 {
+            rank_on(spot.river.get(&dealt), p, spot.hands[p].len(), &mut carried);
+        }
+        self.against_into(
+            node_idx, p, &carried, reach_o, dealt, false, policy, &mut out,
+        );
+        out
+    }
+
+    /// The walk of `traverse_reply_against`. ADDS to `out` (a row per listed
+    /// hand); every kind of node only ever adds, so one buffer serves the
+    /// whole walk.
+    #[allow(clippy::too_many_arguments)]
+    fn against_into(
+        &self,
+        node_idx: u32,
+        p: usize,
+        w: &[Carried],
+        reach_o: &[f32],
+        dealt: Dealt,
+        free: bool,
+        policy: &ReplyPolicy,
+        out: &mut [f64],
+    ) {
+        if w.is_empty() || reach_o.iter().all(|&r| r <= 0.0) {
+            return;
+        }
+        let node = &self.spot.tree.nodes[node_idx as usize];
+        let spot = &*self.spot;
+        let o = 1 - p;
+        let (hands_p, hands_o) = (&spot.hands[p], &spot.hands[o]);
+        let nh_o = hands_o.len();
+        match node.kind {
+            KIND_TERM_FOLD => {
+                // fold_cfv seen from the other side: against every opponent
+                // hand it shares no card with, the hand gets `amount`
+                let amount = spot.fold_payoff(node_idx, node, p);
+                for e in w {
+                    let mask = hands_p[e.hand as usize].mask;
+                    let pay = e.x as f64 * amount as f64;
+                    let row = &mut out[e.row as usize * nh_o..(e.row as usize + 1) * nh_o];
+                    for ((v, &r), h) in row.iter_mut().zip(reach_o).zip(hands_o) {
+                        if h.mask & mask == 0 {
+                            *v += r as f64 * pay;
+                        }
+                    }
+                }
+            }
+            KIND_TERM_SHOWDOWN => {
+                let (t_win, t_lose, t_tie) = spot.showdown_payoffs(node_idx, node, p);
+                // the opponent's hands from weakest to strongest: the ones
+                // below the hand pay it, the ones above are paid
+                let theirs = &spot.river.get(&dealt).sorted[o];
+                for e in w {
+                    // a hand that holds a board card earns nothing here
+                    if e.stren == OFF_BOARD {
+                        continue;
+                    }
+                    let mask = hands_p[e.hand as usize].mask;
+                    let row = &mut out[e.row as usize * nh_o..(e.row as usize + 1) * nh_o];
+                    let lo = theirs.partition_point(|t| t.0 < e.stren);
+                    let hi = lo + theirs[lo..].partition_point(|t| t.0 == e.stren);
+                    let x = e.x as f64;
+                    for (part, pay) in [
+                        (&theirs[..lo], x * t_win as f64),
+                        (&theirs[lo..hi], x * t_tie as f64),
+                        (&theirs[hi..], x * t_lose as f64),
+                    ] {
+                        for &(_, j) in part {
+                            let j = j as usize;
+                            if hands_o[j].mask & mask == 0 {
+                                row[j] += reach_o[j] as f64 * pay;
+                            }
+                        }
+                    }
+                }
+            }
+            KIND_CHANCE => {
+                // The cards and their suit twins, exactly as `chance_node`
+                // groups them: a twin card's branch is its representative's
+                // with the hands renamed, so a hand goes down the
+                // representative's branch under its new name.
+                let inv = 1.0 / (46 - node.street as i32) as f32;
+                let first = node.children_start as usize;
+                let valid = if self.use_isomorphism && spot.suit_perms.len() > 1 {
+                    spot.perms_fixing(&dealt)
+                } else {
+                    Vec::new()
+                };
+                let last_card = spot.board.len() + dealt.len as usize == 4;
+                let mut below: [Vec<Carried>; 52] = std::array::from_fn(|_| Vec::new());
+                for c in 0..52u8 {
+                    if spot.tree.children[first + c as usize] == SENTINEL || dealt.contains(c) {
+                        continue;
+                    }
+                    let (mut rep, mut k_rep) = (c, 0usize);
+                    for &k in &valid {
+                        let pc = crate::cards::permute_card(c, &spot.suit_perms[k]);
+                        if pc < rep {
+                            rep = pc;
+                            k_rep = k;
+                        }
+                    }
+                    let cm = 1u64 << c;
+                    let list = &mut below[rep as usize];
+                    for e in w {
+                        if hands_p[e.hand as usize].mask & cm != 0 {
+                            continue;
+                        }
+                        let hand = if rep == c {
+                            e.hand
+                        } else {
+                            spot.hand_perm[p][k_rep][e.hand as usize] as u32
+                        };
+                        list.push(Carried {
+                            row: e.row,
+                            hand,
+                            x: e.x * inv,
+                            stren: OFF_BOARD,
+                        });
+                    }
+                }
+                let mut ro = Buf::for_overwrite(nh_o);
+                for (c, list) in below.iter_mut().enumerate() {
+                    if list.is_empty() {
+                        continue;
+                    }
+                    if !valid.is_empty() {
+                        // twins that came to the same name go down as one
+                        list.sort_unstable_by_key(|e| (e.row, e.hand));
+                        list.dedup_by(|b, a| {
+                            let same = a.row == b.row && a.hand == b.hand;
+                            if same {
+                                a.x += b.x;
+                            }
+                            same
+                        });
+                    }
+                    let cm = 1u64 << c;
+                    for (j, h) in hands_o.iter().enumerate() {
+                        ro[j] = if h.mask & cm != 0 { 0.0 } else { reach_o[j] };
+                    }
+                    let next = dealt.push(c as u8);
+                    if last_card {
+                        rank_on(spot.river.get(&next), p, hands_p.len(), list);
+                    }
+                    let child = spot.tree.children[first + c];
+                    self.against_into(child, p, list, &ro, next, free, policy, out);
+                }
+            }
+            KIND_ACTION => {
+                let na = node.num_children as usize;
+                let first = node.children_start as usize;
+                if node.player as usize == p {
+                    let mut wa: Vec<Carried> = Vec::with_capacity(w.len());
+                    if let Some(picked) = policy.nodes.get(&node_idx) {
+                        // each hand goes down its one written-down action
+                        for a in 0..na {
+                            wa.clear();
+                            wa.extend(w.iter().filter(|e| picked[e.hand as usize] as usize == a));
+                            let child = spot.tree.children[first + a];
+                            self.against_into(child, p, &wa, reach_o, dealt, free, policy, out);
+                        }
+                        return;
+                    }
+                    let nh = hands_p.len();
+                    let mut sigma = Buf::for_overwrite(na * nh);
+                    self.average_strategy_view(node_idx, node, &mut sigma, free);
+                    for a in 0..na {
+                        wa.clear();
+                        for e in w {
+                            let x = e.x * sigma[a * nh + e.hand as usize];
+                            if x != 0.0 {
+                                wa.push(Carried { x, ..*e });
+                            }
+                        }
+                        let child = spot.tree.children[first + a];
+                        self.against_into(child, p, &wa, reach_o, dealt, free, policy, out);
+                    }
+                } else {
+                    let mut sigma = Buf::for_overwrite(na * nh_o);
+                    self.average_strategy_view(node_idx, node, &mut sigma, free);
+                    let mut reach_buf = Buf::for_overwrite(nh_o);
+                    for a in 0..na {
+                        let sig = &sigma[a * nh_o..(a + 1) * nh_o];
+                        for j in 0..nh_o {
+                            reach_buf[j] = reach_o[j] * sig[j];
+                        }
+                        let child = spot.tree.children[first + a];
+                        self.against_into(child, p, w, &reach_buf, dealt, free, policy, out);
+                    }
+                }
+            }
+            _ => unreachable!(),
+        }
     }
 
     /// Best-response traversal writing into `out` (must be zeroed on entry).
@@ -440,6 +705,54 @@ impl Solver {
     pub fn equity(&self, p: usize, reach_o: &[f32], dealt: Dealt) -> Vec<f32> {
         equity_for_spot(&self.spot, p, reach_o, dealt)
     }
+}
+
+/// One hand of `p` against EACH hand of the opponent, over every way the
+/// board can still run out: `[runouts the hand wins, runouts tied, runouts
+/// the two hands can both be in]` per opponent hand. `equity_for_spot` for
+/// a reach `r` is `Σ r·(wins + ties / 2) / Σ r·both` of this.
+pub fn showdowns_against(
+    spot: &crate::game::Spot,
+    p: usize,
+    i: usize,
+    dealt: Dealt,
+) -> Vec<[u32; 3]> {
+    let o = 1 - p;
+    let mut out = vec![[0u32; 3]; spot.hands[o].len()];
+    let mask = spot.hands[p][i].mask;
+    let mut board = |d: Dealt| {
+        let eval = spot.river.get(&d);
+        let Some(&(stren, _)) = eval.sorted[p].iter().find(|e| e.1 as usize == i) else {
+            return;
+        };
+        for &(stren_o, j) in &eval.sorted[o] {
+            let j = j as usize;
+            if spot.hands[o][j].mask & mask != 0 {
+                continue;
+            }
+            let row = &mut out[j];
+            row[0] += u32::from(stren > stren_o);
+            row[1] += u32::from(stren == stren_o);
+            row[2] += 1;
+        }
+    };
+    let free = |c: u8| spot.board_mask & (1 << c) == 0 && !dealt.contains(c);
+    match spot.board.len() + dealt.len as usize {
+        5 => board(dealt),
+        4 => {
+            for c in (0..52u8).filter(|&c| free(c)) {
+                board(dealt.push(c));
+            }
+        }
+        _ => {
+            for t in (0..52u8).filter(|&c| free(c)) {
+                for r in ((t + 1)..52).filter(|&c| free(c)) {
+                    board(Dealt::default().push(t).push(r));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Showdown equity depends on cards and opposing reach, not strategy arenas.

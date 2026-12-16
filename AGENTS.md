@@ -395,8 +395,8 @@ Do not send a fresh open to another tab because a solve is finished.
 Browse's WHY view (why a hand bets; `crates/solver/src/reasons.rs`,
 `crates/server/src/why.rs`, `web/js/why.js`): with both strategies fixed a
 hand's value is linear in the other player's reach, so `POST /api/why {path,
-base?, target?, groups}` runs the EV traversal once per piece of that range (a
-combo with its suit twins) on the check child and on each reply to the bet,
+base?, target?, groups}` values every hand against each piece of that range (a
+combo with its suit twins) after the check and after each reply to the bet,
 and returns per hand the bet-minus-check EV split into eight `parts` (gains
 value / denial / bluff / draw; costs lost / pays / bloat / raised, by the
 reply, its sign and who is ahead on raw equity) plus `who`: which of the
@@ -442,8 +442,25 @@ in short turns so Browse keeps answering; `GET /api/why/progress` is `{running,
 done, total, line, line_rounds}` (`line`: the private copy is being solved
 first); only the newest request is worked on, one in flight ends with a
 409 if the iteration, the locks or the loaded spot change, and the last eight
-answers are kept. A flop is hundreds of pieces (minutes on a few threads), a
-turn or river seconds. Two players only. The page's words, hand-type lines
+answers are kept. Two players only. HOW IT IS WORKED OUT (2026-12-17, the
+user asked for speed): not one EV traversal per piece for all the player's
+hands (`traverse_reply`, the plain way: hundreds of walks of the whole tree
+on a flop, minutes), but the tree walked the other way round, up to 32 of the
+PLAYER'S hands at a time against every opponent hand at once
+(`traverse_reply_against` in `best_response.rs`; `reasons_step` takes a range
+of the player's hands, `ReasonsPlan::turn` says how many to give it at a
+time). A hand with a written-down best reply takes one action at each of its
+decisions, so it is only carried down that line, and the other player's
+strategy at a node is read once for all the hands carried there. Same
+numbers, about a fiftieth of the work: a wide single-raised flop (360 hands
+against 472) took 179 s the plain way and 3.3 s this way on 4 cloud threads,
+every gain and part equal to six decimals. The rows are summed in f64 on
+purpose: a row adds thousands of wins and losses that mostly cancel, and in
+f32 it drifted in the fourth digit. `tests/reasons.rs` keeps the plain way
+(`split_piece_by_piece`) and holds the two together on turns, rivers and
+flops with and without suit symmetry; keep that test when touching either.
+What is still slow is a RANGE BET: the private copy has to be solved first
+(next sentences), and that is a solve, not a split. The page's words, hand-type lines
 and colours are in `web/js/why.js` (`node tools/test_why.mjs`); the bars draw
 value, bluff, denial, draw in that order because red beside orange is hard to
 tell apart for colour-blind readers. The words the user asked for

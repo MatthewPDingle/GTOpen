@@ -113,7 +113,7 @@ Walk any line of the solved tree, including lines the solution does not take, an
 - **Grid.** The colored part of each hand is how often it bets, colored by its reasons, with the main one named. Hover a hand for each gain and cost in chips and the villain hands behind it: "called by top pair", "raised by sets".
 - **WHY tab.** One line per hand class (sets, overpairs, top pair, draws, ace high) tells the story of the betting range, under a bar for all the bets together. Each line also filters the grid, as a row of the FILTERS tab does.
 - **Sizes and raises.** With several bet sizes it explains the one used most; click another size's tile for that one. Facing a bet it explains the raise against the call.
-- **Speed.** A flop takes a minute or two with a progress bar, turns and rivers take seconds, and a spot you come back to is instant.
+- **Speed.** A flop takes a few seconds, turns and rivers less, and a spot you come back to is instant. A range bet takes longer the first time, while its check line is solved.
 
 ![Browse Postflop, WHY view: what each of the button's hands gains by betting after the big blind checks, and the story by hand class](docs/screenshots/why.png)
 

@@ -498,3 +498,319 @@ fn a_private_copy_learns_the_hardly_played_line_and_leaves_the_solve_alone() {
     assert!(s.fork().unwrap().play_sometimes(&path, &[2]).is_err());
     assert!(s.fork().unwrap().play_sometimes(&path, &[]).is_err());
 }
+
+/// A spot with betting on every street of the board it is given, small
+/// enough to solve from the flop in a test.
+fn solve_all_streets(board: &str, iters: usize) -> Solver {
+    let spot = Spot::new(SpotConfig {
+        board: board.to_string(),
+        range_oop: "QQ-99,AQs,ATs,KQs,JTs,98s,AQo".to_string(),
+        range_ip: "AA-JJ,AKs,AJs,KQs,QJs,76s,AKo".to_string(),
+        tree: TreeConfig {
+            starting_pot: 20.0,
+            effective_stack: 90.0,
+            rake_pct: 0.05,
+            rake_cap: 2.0,
+            oop: [sizing("", "60"), sizing("66", ""), sizing("66", "")],
+            ip: [sizing("50", ""), sizing("66", ""), sizing("66", "")],
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    let mut s = Solver::new(Arc::new(spot));
+    for _ in 0..iters {
+        s.iterate();
+    }
+    s.ensure_symmetric();
+    s
+}
+
+/// The opponent's hands that get to `path`, each with its suit twins: the
+/// pieces the split is made of.
+fn pieces(s: &Solver, o: usize, reach_o: &[f32], dealt: solver::game::Dealt) -> Vec<Vec<usize>> {
+    let perms = if s.use_isomorphism {
+        s.spot.perms_fixing(&dealt)
+    } else {
+        vec![0]
+    };
+    let mut seen = vec![false; reach_o.len()];
+    let mut out = Vec::new();
+    for j in 0..reach_o.len() {
+        if seen[j] || reach_o[j] <= 1e-9 {
+            continue;
+        }
+        let mut members = Vec::new();
+        for &k in &perms {
+            let m = s.spot.hand_perm[o][k][j] as usize;
+            if !seen[m] {
+                seen[m] = true;
+                members.push(m);
+            }
+        }
+        out.push(members);
+    }
+    out
+}
+
+/// The split worked out the plain way, straight from its definition: one EV
+/// traversal per piece of the other player's range, for all of the player's
+/// hands at once. Per hand: the gain, the eight parts and, per part, the
+/// amount from each of the caller's groups. `view` only says which two
+/// actions are compared and whether their lines count as solved.
+#[allow(clippy::type_complexity)]
+fn split_piece_by_piece(
+    s: &Solver,
+    path: &[PathStep],
+    view: &solver::reasons::ReasonsView,
+    groups: &[u16],
+) -> Vec<Option<(f64, [f64; 8], Vec<Vec<f64>>)>> {
+    use solver::tree::Action;
+    let spot = &*s.spot;
+    let walk = s.walk_path(path).unwrap();
+    let node = &spot.tree.nodes[walk.node_idx as usize];
+    let (p, o) = (node.player as usize, 1 - node.player as usize);
+    let (nh, nh_o) = (spot.hands[p].len(), spot.hands[o].len());
+    let child = |a: usize| spot.tree.children[node.children_start as usize + a];
+    let (base_child, target_child) = (child(view.base), child(view.target));
+    let tnode = &spot.tree.nodes[target_child as usize];
+    let nr = tnode.num_children as usize;
+    let replies =
+        &spot.tree.actions[tnode.actions_start as usize..tnode.actions_start as usize + nr];
+    let sigma_o = s.average_strategy(target_child, tnode);
+    let reach_o = &walk.reach[o];
+    let mut roots = Vec::new();
+    if view.base_solved {
+        roots.push(base_child);
+    }
+    if view.target_solved {
+        roots.push(target_child);
+    }
+    let reaches: Vec<&[f32]> = roots.iter().map(|_| &reach_o[..]).collect();
+    let policy = s.best_reply_policy(&roots, p, &reaches, walk.dealt);
+    let ng = groups.iter().copied().max().unwrap_or(0) as usize + 1;
+    let name = |n: &str| PARTS.iter().position(|&x| x == n).unwrap();
+    let mut parts = vec![[0f64; 8]; nh];
+    let mut who = vec![vec![vec![0f64; ng]; 8]; nh];
+    let mut gain = vec![0f64; nh];
+    for members in pieces(s, o, reach_o, walk.dealt) {
+        let mut r = vec![0f32; nh_o];
+        for &j in &members {
+            r[j] = reach_o[j];
+        }
+        let eq = s.equity(p, &r, walk.dealt);
+        let base = s.traverse_reply(base_child, p, &r, walk.dealt, &policy);
+        let j0 = members[0];
+        for k in 0..nr {
+            let mut rk = vec![0f32; nh_o];
+            for &j in &members {
+                rk[j] = reach_o[j] * sigma_o[k * nh_o + j];
+            }
+            let after = s.traverse_reply(
+                spot.tree.children[tnode.children_start as usize + k],
+                p,
+                &rk,
+                walk.dealt,
+                &policy,
+            );
+            for i in 0..nh {
+                if eq[i].is_nan() {
+                    continue;
+                }
+                let ahead = eq[i] > 0.5;
+                let g = after[i] as f64 - sigma_o[k * nh_o + j0] as f64 * base[i] as f64;
+                gain[i] += g;
+                if g == 0.0 {
+                    continue;
+                }
+                let part = match (&replies[k], g > 0.0) {
+                    (Action::Fold, true) => name(if ahead { "denial" } else { "bluff" }),
+                    (Action::Fold, false) => name("lost"),
+                    (Action::Check | Action::Call(_), true) => {
+                        name(if ahead { "value" } else { "draw" })
+                    }
+                    (Action::Check | Action::Call(_), false) => {
+                        name(if ahead { "bloat" } else { "pays" })
+                    }
+                    (_, true) if ahead => name("value"),
+                    (_, true) => name(if node.street == 2 { "bluff" } else { "draw" }),
+                    (_, false) => name("raised"),
+                };
+                parts[i][part] += g;
+                who[i][part][groups[j0] as usize] += g;
+            }
+        }
+    }
+    let hands = &s.node_view(path).unwrap().players[p].hands;
+    (0..nh)
+        .map(|i| {
+            let v = hands[i].valid as f64;
+            (v > 1e-9).then(|| {
+                (
+                    gain[i] / v,
+                    parts[i].map(|x| x / v),
+                    who[i]
+                        .iter()
+                        .map(|row| row.iter().map(|x| x / v).collect())
+                        .collect(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// `bet_reasons` gives what the plain way gives: every gain, every part and
+/// every "who" of every hand. Returns how many hands were compared.
+fn check_against_the_plain_way(s: &Solver, path: &[PathStep]) -> usize {
+    let p = s.node_view(path).unwrap().player.unwrap() as usize;
+    let groups = s.story_groups(1 - p);
+    let view = s.bet_reasons(path, None, None, &groups).unwrap();
+    let plain = split_piece_by_piece(s, path, &view, &groups);
+    let mut seen = 0;
+    for (h, plain) in view.hands.iter().zip(&plain) {
+        let (Some(gain), Some(parts), Some((plain_gain, plain_parts, plain_who))) =
+            (h.gain, h.parts, plain)
+        else {
+            assert!(h.gain.is_none() && plain.is_none(), "{}", h.combo);
+            continue;
+        };
+        seen += 1;
+        assert!(
+            (gain as f64 - plain_gain).abs() < 1e-3,
+            "{}: gain {gain} vs {plain_gain}",
+            h.combo
+        );
+        for k in 0..PARTS.len() {
+            assert!(
+                (parts[k] as f64 - plain_parts[k]).abs() < 1e-3,
+                "{} {}: {} vs {}",
+                h.combo,
+                PARTS[k],
+                parts[k],
+                plain_parts[k]
+            );
+            // the view lists a group from 0.0005 on
+            for (g, &x) in plain_who[k].iter().enumerate() {
+                let listed = h.who[k]
+                    .iter()
+                    .find(|e| e.0 as usize == g)
+                    .map_or(0.0, |e| e.1 as f64);
+                assert!(
+                    (listed - x).abs() < 1.5e-3,
+                    "{} {} group {g}: {listed} vs {x}",
+                    h.combo,
+                    PARTS[k]
+                );
+            }
+        }
+    }
+    seen
+}
+
+#[test]
+fn the_split_is_the_one_made_piece_by_piece() {
+    // a turn with no suit symmetry: after a check, at the root, facing a bet
+    let s = solve("Ks8s4d2c", 60);
+    assert!(check_against_the_plain_way(&s, &[act(0)]) > 20);
+    assert!(check_against_the_plain_way(&s, &[]) > 20);
+    assert!(check_against_the_plain_way(&s, &[act(0), act(1)]) > 20);
+    // a river
+    let river = [act(0), act(0), PathStep::Card { card: "3h".into() }];
+    assert!(check_against_the_plain_way(&s, &river) > 20);
+    // two suits that can be swapped
+    let mut s = solve("Ks8s4s2d", 60);
+    assert!(s.spot.suit_perms.len() > 1);
+    assert!(check_against_the_plain_way(&s, &[act(0)]) > 20);
+    // and every card branch walked on its own
+    s.use_isomorphism = false;
+    assert!(check_against_the_plain_way(&s, &[act(0)]) > 20);
+    // a line the range hardly plays: no best reply there, average play
+    let mut s = solve("Ks8s4d2c", 60);
+    let edits = s.spot.hands[1]
+        .iter()
+        .map(|h| solver::query::HandEdit {
+            combo: solver::combo_to_string(h.c1, h.c2),
+            freqs: vec![0.01, 0.99],
+        })
+        .collect();
+    s.lock_node(
+        &[act(0)],
+        solver::query::LockMode::Hands { edits },
+        "range bet".into(),
+    )
+    .unwrap();
+    s.ensure_symmetric();
+    assert!(check_against_the_plain_way(&s, &[act(0)]) > 20);
+}
+
+#[test]
+fn the_split_from_the_flop_is_the_one_made_piece_by_piece() {
+    // three suits that can be swapped, then two, then none as cards come
+    let s = solve_all_streets("Ks8s4s", 40);
+    assert!(s.spot.suit_perms.len() > 2, "{}", s.spot.suit_perms.len());
+    assert!(check_against_the_plain_way(&s, &[act(0)]) > 20);
+    // on a turn that leaves two suits alike, and on its river
+    let turn = [act(0), act(0), PathStep::Card { card: "2d".into() }];
+    assert!(check_against_the_plain_way(&s, &turn) > 20);
+    // a flop with no symmetry at all
+    let s = solve_all_streets("Ks8h4d", 40);
+    assert!(check_against_the_plain_way(&s, &[act(0)]) > 20);
+}
+
+/// `traverse_reply_against` is `traverse_reply` turned round: a hand's row,
+/// summed over a piece, is what the hand earns against that piece.
+#[test]
+fn one_walk_for_a_few_hands_is_the_walk_per_piece_turned_round() {
+    use solver::best_response::ReplyPolicy;
+    for board in ["Ks8s4s", "Ks8s4d"] {
+        let s = solve_all_streets(board, 30);
+        let spot = &*s.spot;
+        let walk = s.walk_path(&[act(0)]).unwrap();
+        let node = &spot.tree.nodes[walk.node_idx as usize];
+        let (p, o) = (node.player as usize, 1 - node.player as usize);
+        let nh_o = spot.hands[o].len();
+        let reach_o = &walk.reach[o];
+        let hands: Vec<u32> = (0..spot.hands[p].len() as u32).collect();
+        for a in 0..node.num_children as usize {
+            let child = spot.tree.children[node.children_start as usize + a];
+            // with a best reply written down, and with none: average play
+            let best = s.best_reply_policy(&[child], p, &[&reach_o[..]], walk.dealt);
+            assert!(!best.is_empty());
+            for policy in [&best, &ReplyPolicy::default()] {
+                // all hands in one walk, and in walks of five
+                let rows = s.traverse_reply_against(child, p, &hands, reach_o, walk.dealt, policy);
+                let fives: Vec<f64> = hands
+                    .chunks(5)
+                    .flat_map(|h| {
+                        s.traverse_reply_against(child, p, h, reach_o, walk.dealt, policy)
+                    })
+                    .collect();
+                let mut seen = 0;
+                for members in pieces(&s, o, reach_o, walk.dealt) {
+                    let mut r = vec![0f32; nh_o];
+                    for &j in &members {
+                        r[j] = reach_o[j];
+                    }
+                    let plain = s.traverse_reply(child, p, &r, walk.dealt, policy);
+                    for (i, &v) in plain.iter().enumerate() {
+                        let sum = |rows: &[f64]| -> f32 {
+                            members.iter().map(|&j| rows[i * nh_o + j]).sum::<f64>() as f32
+                        };
+                        let scale = 1e-4 * (1.0 + v.abs());
+                        assert!(
+                            (sum(&rows) - v).abs() < scale,
+                            "{board} {i}: {} vs {v}",
+                            sum(&rows)
+                        );
+                        assert!(
+                            (sum(&fives) - v).abs() < scale,
+                            "{board} {i}: {} vs {v}",
+                            sum(&fives)
+                        );
+                        seen += usize::from(v != 0.0);
+                    }
+                }
+                assert!(seen > 500, "{seen}");
+            }
+        }
+    }
+}

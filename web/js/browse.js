@@ -2273,7 +2273,7 @@ export class Browser {
     return `<span class="why-wait"><span class="why-prog"><i style="width:${(f * 100).toFixed(1)}%"></i></span>` +
       `<span>Working out why ${who} ${verbs.head}… <b class="why-pct">${ask?.total ? `${Math.round(f * 100)}%` : ''}</b></span>` +
       `<button type="button" class="info-dot" data-tip-click data-tip="Each hand the other player can hold is priced on its own. ` +
-      `A flop takes a minute or two; turns and rivers take seconds. Once it is done, coming back to this spot is instant.">?</button></span>`;
+      `A flop takes a few seconds; turns and rivers take less. Once it is done, coming back to this spot is instant.">?</button></span>`;
   }
 
   /** Why a hand's popup shows its strategy and not its reasons in the WHY
