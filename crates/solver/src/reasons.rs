@@ -3,10 +3,10 @@
 //! opponent answers.
 //!
 //! With both strategies fixed, a hand's counterfactual value is LINEAR in the
-//! opponent's reach. So the opponent's range can be cut into pieces and one
-//! EV traversal run per piece: the pieces add back up to the EV gap between
-//! the two actions exactly, later streets included. Nothing here is
-//! estimated.
+//! opponent's reach. So the opponent's range can be cut into pieces and the
+//! hand's value worked out against each piece on its own: the pieces add back
+//! up to the EV gap between the two actions exactly, later streets included.
+//! Nothing here is estimated.
 //!
 //! A piece is one opponent combo together with its suit-symmetric twins (its
 //! orbit under the suit swaps that fix the board and the cards dealt so far).
@@ -61,9 +61,22 @@
 //! accuracy figure count the new line as much as the old one, so it says
 //! when the new line is learned. The server's WHY does this unseen.
 //!
+//! How it is worked out. The plain way is one EV traversal per piece, each
+//! for all of the player's hands (`traverse_reply`): hundreds of walks of the
+//! whole tree on a flop. The same numbers come from walking the tree the
+//! other way round, a few of the PLAYER'S hands at a time against every
+//! opponent hand at once (`traverse_reply_against`). A hand that plays a
+//! fixed best reply takes one action at each of its decisions, so it is
+//! only carried down that one line, and the opponent's strategy at a node
+//! is read once for all the hands carried there. On a wide single-raised
+//! flop that is about a sixtieth of the work (4 threads: 184 s the plain
+//! way, 3 s this way, every number the same to four decimals of a big
+//! blind). `tests/reasons.rs` holds the plain way and checks the two agree.
+//!
 //! The work is offered in steps (`reasons_plan` / `reasons_step` /
-//! `reasons_finish`) so a server can let other requests at the solver between
-//! steps and report progress; `bet_reasons` runs them all.
+//! `reasons_finish`; a step is some of the player's hands) so a server can
+//! let other requests at the solver between steps and report progress;
+//! `bet_reasons` runs them all.
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -125,6 +138,42 @@ enum Reply {
     Raise,
 }
 
+/// The part a gain or a cost belongs to: by the reply, by its sign and by who
+/// is ahead on raw equity (the table in the module notes).
+fn part_of(reply: Reply, gains: bool, ahead: bool, river: bool) -> usize {
+    match (reply, gains, ahead) {
+        (Reply::Fold, true, true) => DENIAL,
+        (Reply::Fold, true, false) => BLUFF,
+        (Reply::Fold, false, _) => LOST,
+        (Reply::Call, true, true) | (Reply::Raise, true, true) => VALUE,
+        (Reply::Call, true, false) => DRAW,
+        (Reply::Raise, true, false) => {
+            if river {
+                BLUFF
+            } else {
+                DRAW
+            }
+        }
+        (Reply::Call, false, true) => BLOAT,
+        (Reply::Call, false, false) => PAYS,
+        (Reply::Raise, false, _) => RAISED,
+    }
+}
+
+/// Most hands of the acting player that go down the tree in one walk. The
+/// opponent's side of a node is worked out once for all of them, so more is
+/// cheaper per hand, up to about this many (measured on a wide flop: 4 hands
+/// a walk take 1.8 times the work of 32, 64 the same as 32).
+const TOGETHER: usize = 32;
+
+/// One hand's sums over the pieces (`ReasonsAcc`'s rows for it).
+struct HandRow {
+    base: f64,
+    target: f64,
+    parts: [f64; NP],
+    who: Vec<f64>,
+}
+
 /// Everything fixed before the first step: the decision, the two actions
 /// compared, the opponent's replies and the pieces of the opponent's range.
 pub struct ReasonsPlan {
@@ -153,8 +202,13 @@ pub struct ReasonsPlan {
     pub target_share: f32,
     pub base_solved: bool,
     pub target_solved: bool,
-    /// The acting player's best reply after each action whose line is solved.
-    policy: ReplyPolicy,
+    /// The children of the decision whose line is solved: after those the
+    /// acting player plays its best reply.
+    reply_roots: Vec<u32>,
+    /// That best reply, written down by the first `reasons_step` (it costs
+    /// two walks of the tree, and a plan made only to see which actions are
+    /// compared, or to look an answer up, never needs it).
+    policy: std::sync::OnceLock<ReplyPolicy>,
     /// Opponent hand indexes, one list per piece.
     orbits: Vec<Vec<u32>>,
     valid: Vec<f64>,
@@ -176,13 +230,25 @@ impl ReasonsPlan {
         out
     }
 
-    /// Number of pieces, i.e. of `reasons_step` units.
+    /// Number of `reasons_step` units: the acting player's hands.
     pub fn len(&self) -> usize {
-        self.orbits.len()
+        self.reach_p.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.orbits.is_empty()
+        self.reach_p.is_empty()
+    }
+
+    /// Pieces the opponent's range is cut into.
+    pub fn pieces(&self) -> usize {
+        self.orbits.len()
+    }
+
+    /// A good number of hands to give `reasons_step` at a time when other
+    /// work waits for the solver in between: enough for every thread to
+    /// carry two full walks.
+    pub fn turn(&self) -> usize {
+        2 * TOGETHER * rayon::current_num_threads().max(1)
     }
 }
 
@@ -506,8 +572,6 @@ impl Solver {
         if target_solved {
             roots.push(target_child);
         }
-        let reaches: Vec<&[f32]> = roots.iter().map(|_| &reach_o[..]).collect();
-        let policy = self.best_reply_policy(&roots, p, &reaches, walk.dealt);
 
         // Pieces: each opponent combo with its suit-symmetric twins. Without
         // the shared-branch traversal there is nothing to keep symmetric.
@@ -553,7 +617,8 @@ impl Solver {
             target_share,
             base_solved,
             target_solved,
-            policy,
+            reply_roots: roots,
+            policy: std::sync::OnceLock::new(),
             orbits,
             actions: self
                 .action_views(walk.node_idx)
@@ -592,8 +657,12 @@ impl Solver {
         })
     }
 
-    /// Work through the pieces `range` (indexes below `plan.len()`), in
-    /// parallel, and add them to `acc`.
+    /// Work through the acting player's hands `range` (indexes below
+    /// `plan.len()`), in parallel, and write their sums to `acc`.
+    ///
+    /// One hand at a time against every piece of the opponent's range at
+    /// once (`traverse_reply_against`), not one piece at a time against
+    /// every hand: the same sums, in a small part of the work.
     pub fn reasons_step(
         &self,
         plan: &ReasonsPlan,
@@ -601,84 +670,138 @@ impl Solver {
         groups: &[u16],
         acc: &mut ReasonsAcc,
     ) {
+        let ng = acc.ng;
+        // before the walks share it out
+        self.reply_policy(plan);
+        let all: Vec<u32> = range.clone().map(|i| i as u32).collect();
+        // A walk is one thread's work: at least two per thread, so the
+        // threads stay busy when some hands take longer than others.
+        let walks = 2 * rayon::current_num_threads().max(1);
+        let together = all.len().div_ceil(walks).clamp(TOGETHER / 4, TOGETHER);
+        let rows: Vec<HandRow> = all
+            .par_chunks(together)
+            .flat_map_iter(|hands| self.reasons_hands(plan, hands, groups, ng))
+            .collect();
+        for (i, row) in range.zip(rows) {
+            acc.cfv_base[i] = row.base;
+            acc.cfv_target[i] = row.target;
+            acc.parts[i * NP..(i + 1) * NP].copy_from_slice(&row.parts);
+            acc.who[i * NP * ng..(i + 1) * NP * ng].copy_from_slice(&row.who);
+        }
+    }
+
+    /// The acting player's best reply after each action whose line is
+    /// solved, worked out against the opponent's whole range when first asked for.
+    fn reply_policy<'a>(&self, plan: &'a ReasonsPlan) -> &'a ReplyPolicy {
+        plan.policy.get_or_init(|| {
+            let reaches: Vec<&[f32]> = plan.reply_roots.iter().map(|_| &plan.reach_o[..]).collect();
+            self.best_reply_policy(&plan.reply_roots, plan.player, &reaches, plan.dealt)
+        })
+    }
+
+    /// A few hands of the acting player in one walk: their sums over all pieces.
+    fn reasons_hands(
+        &self,
+        plan: &ReasonsPlan,
+        hands: &[u32],
+        groups: &[u16],
+        ng: usize,
+    ) -> Vec<HandRow> {
         let spot = &*self.spot;
         let p = plan.player;
-        let nh = spot.hands[p].len();
         let nh_o = spot.hands[1 - p].len();
         let nr = plan.reply_children.len();
-        struct Piece {
-            eq: Vec<f32>,
-            base: Vec<f32>,
-            replies: Vec<Vec<f32>>,
-        }
-        let pieces: Vec<Piece> = plan.orbits[range.clone()]
-            .par_iter()
-            .map(|members| {
-                let mut r = vec![0f32; nh_o];
-                for &j in members {
-                    r[j as usize] = plan.reach_o[j as usize];
+        let policy = self.reply_policy(plan);
+        let base = self.traverse_reply_against(
+            plan.base_child,
+            p,
+            hands,
+            &plan.reach_o,
+            plan.dealt,
+            policy,
+        );
+        let mut rk = vec![0f32; nh_o];
+        let replies: Vec<Vec<f64>> = (0..nr)
+            .map(|k| {
+                let sigma = &plan.sigma_o[k * nh_o..(k + 1) * nh_o];
+                for ((x, &r), &sig) in rk.iter_mut().zip(&plan.reach_o).zip(sigma) {
+                    *x = r * sig;
                 }
-                let eq = self.equity(p, &r, plan.dealt);
-                let base = self.traverse_reply(plan.base_child, p, &r, plan.dealt, &plan.policy);
-                let mut rk = vec![0f32; nh_o];
-                let replies = (0..nr)
-                    .map(|k| {
-                        for &j in members {
-                            let j = j as usize;
-                            rk[j] = plan.reach_o[j] * plan.sigma_o[k * nh_o + j];
-                        }
-                        self.traverse_reply(
-                            plan.reply_children[k],
-                            p,
-                            &rk,
-                            plan.dealt,
-                            &plan.policy,
-                        )
-                    })
-                    .collect();
-                Piece { eq, base, replies }
+                self.traverse_reply_against(
+                    plan.reply_children[k],
+                    p,
+                    hands,
+                    &rk,
+                    plan.dealt,
+                    policy,
+                )
             })
             .collect();
-        for (members, piece) in plan.orbits[range].iter().zip(&pieces) {
+        hands
+            .iter()
+            .enumerate()
+            .map(|(n, &i)| {
+                let row = n * nh_o..(n + 1) * nh_o;
+                let replies: Vec<&[f64]> = replies.iter().map(|v| &v[row.clone()]).collect();
+                self.reasons_hand(plan, i as usize, &base[row.clone()], &replies, groups, ng)
+            })
+            .collect()
+    }
+
+    /// One hand's sums over the pieces, from what it earns against each
+    /// opponent hand after the base action and after each reply.
+    fn reasons_hand(
+        &self,
+        plan: &ReasonsPlan,
+        i: usize,
+        base: &[f64],
+        replies: &[&[f64]],
+        groups: &[u16],
+        ng: usize,
+    ) -> HandRow {
+        let spot = &*self.spot;
+        let p = plan.player;
+        let nh_o = spot.hands[1 - p].len();
+        let meets = crate::best_response::showdowns_against(spot, p, i, plan.dealt);
+        let mut row = HandRow {
+            base: 0.0,
+            target: 0.0,
+            parts: [0.0; NP],
+            who: vec![0.0; NP * ng],
+        };
+        for members in &plan.orbits {
+            // raw equity against this piece: who is ahead
+            let (mut win, mut tie, mut valid) = (0f64, 0f64, 0f64);
+            for &j in members {
+                let j = j as usize;
+                let r = plan.reach_o[j] as f64;
+                win += r * meets[j][0] as f64;
+                tie += r * meets[j][1] as f64;
+                valid += r * meets[j][2] as f64;
+            }
+            // no compatible holding in this piece: nothing to add
+            if valid <= 1e-12 {
+                continue;
+            }
+            let ahead = ((win + 0.5 * tie) / valid) as f32 > 0.5;
             let j0 = members[0] as usize;
             let group = groups[j0] as usize;
-            for i in 0..nh {
-                // no compatible holding in this piece: nothing to add
-                if piece.eq[i].is_nan() {
+            let sum = |v: &[f64]| -> f64 { members.iter().map(|&j| v[j as usize]).sum() };
+            let b = sum(base);
+            row.base += b;
+            for (k, after) in replies.iter().enumerate() {
+                let v = sum(after);
+                row.target += v;
+                let g = v - plan.sigma_o[k * nh_o + j0] as f64 * b;
+                if g == 0.0 {
                     continue;
                 }
-                let ahead = piece.eq[i] > 0.5;
-                let base = piece.base[i] as f64;
-                acc.cfv_base[i] += base;
-                for k in 0..nr {
-                    let v = piece.replies[k][i] as f64;
-                    acc.cfv_target[i] += v;
-                    let g = v - plan.sigma_o[k * nh_o + j0] as f64 * base;
-                    if g == 0.0 {
-                        continue;
-                    }
-                    let part = match (plan.reply_kind[k], g > 0.0, ahead) {
-                        (Reply::Fold, true, true) => DENIAL,
-                        (Reply::Fold, true, false) => BLUFF,
-                        (Reply::Fold, false, _) => LOST,
-                        (Reply::Call, true, true) | (Reply::Raise, true, true) => VALUE,
-                        (Reply::Call, true, false) => DRAW,
-                        (Reply::Raise, true, false) => {
-                            if plan.river {
-                                BLUFF
-                            } else {
-                                DRAW
-                            }
-                        }
-                        (Reply::Call, false, true) => BLOAT,
-                        (Reply::Call, false, false) => PAYS,
-                        (Reply::Raise, false, _) => RAISED,
-                    };
-                    acc.parts[i * NP + part] += g;
-                    acc.who[(i * NP + part) * acc.ng + group] += g;
-                }
+                let part = part_of(plan.reply_kind[k], g > 0.0, ahead, plan.river);
+                row.parts[part] += g;
+                row.who[part * ng + group] += g;
             }
         }
+        row
     }
 
     /// Per-hand results from the finished sums, in EV units: the gain is the
@@ -729,7 +852,7 @@ impl Solver {
             parts: PARTS.to_vec(),
             hands,
             river: plan.river,
-            pieces: plan.orbits.len(),
+            pieces: plan.pieces(),
             iteration: plan.iteration,
             base_share: plan.base_share,
             target_share: plan.target_share,

@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.44.2 - 2026-12-17
+
+- Browse and Reports: WHY is worked out much faster. It used to go through the other player's range one hand at a time and replay the whole spot for each; it now follows each of your hands down only the lines that hand actually plays. The answers are the same as before.
+- On our test machine (4 processor threads) WHY on a wide single-raised flop took 3 seconds instead of 3 minutes. A report with WHY switched on saves that time on every flop.
+- A bet the whole range makes (a range bet) still takes a while the first time: GTOpen has to work out what a check would have earned first, and that part is a solve of its own.
+- The speed-up arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.44.1 - 2026-12-17
 
 - Preflop Lab: solving with the Leafnet model is faster. Most of the model's file turned out to be dead weight that does nothing except slow the processor down, and GTOpen now skips it. The results are exactly the same as before, to the last digit.
