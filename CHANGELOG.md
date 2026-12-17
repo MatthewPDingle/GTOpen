@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.44.3 - 2026-12-17
+
+- Preflop Lab: solves with three or more players in a pot are faster on a graphics card, with the same results to the last digit. On our test desktop (RTX 5090) 200 rounds of a six-player 100 bb game took 42 seconds instead of 53.
+- The card used to start eight small jobs for every range it might need in a pass, and most of them had nothing to do. It now starts one.
+- Leafnet games: preparing what the net reads at each refresh takes a little over half the time (0.4 seconds instead of 0.7 per refresh on that game).
+- The speed-up arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.44.2 - 2026-12-17
 
 - Browse and Reports: WHY is worked out much faster. It used to go through the other player's range one hand at a time and replay the whole spot for each; it now follows each of your hands down only the lines that hand actually plays. The answers are the same as before.
