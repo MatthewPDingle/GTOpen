@@ -807,8 +807,27 @@ follows that check like any it did not start, and reads the session again
 when it ends (`finish(name, own)`) instead of writing back its own copy.
 Reports and solves are NOT told of each other across programs. The server's
 `seconds` only moves when a flop ends, so until the first one has the page
-counts the time itself. The reader keeps no shown cards and no winner, so the replay
-ends at the last action; a showdown needs the reader to keep them.
+counts the time itself.
+The replay's last step is HOW THE HAND ENDED (Pan, 2026-12-17, at the last
+action of a river bet that was called: "Do I not get to see the outcome of my
+hands?"). The reader keeps it as `hand.end` (`endOf` in `hand_history.js`):
+`won` by seat from the "collected" lines, `shown` only from a "shows [..]"
+line (the SUMMARY says "showed" of the user even when nobody showed, so it is
+not read), `rank` the file's own words for a shown hand, `out` a CoinPoker
+cash-out ("cashed out the hand for", paid by the site and not from the pot),
+and `runs` for a hand run more than once (each board with its winners; the
+first board stays the hand's `board`). `replayFrames` adds one frame with
+`end: true`: the uncalled part of the last bet goes back, the pot is paid,
+`net` is the user's stack after less before, `rake` the pot less what was
+taken (null with a cash-out). `endWords` writes the panel (`endPanel` in
+`my_hands.js`), the table turns the shown cards over and puts WINS on the
+seat, the strip gets a RESULT dot. The result is plain ink, never green or
+red: those colours mean a decision against the solve, and losing a pot is
+not a mistake. A session read in before 1.48 has no `end`; the last step
+then says to drop the file again, and `addFiles` puts the endings on the
+hands the sessions already hold (`fillEnds`, saved without `fresh`, so no
+check is lost and no session is made). Checked on Pan's own export
+(16,290 hands): see the pull request. Page only.
 CoinPoker's own export is NOT the PokerStars text (1.30.0 read every hand of
 it as "not no-limit hold'em"; made-up hands in every shape are in
 `tools/fixtures/hands_coinpoker.txt`): the header says `NLH (₮sb/₮bb)` or

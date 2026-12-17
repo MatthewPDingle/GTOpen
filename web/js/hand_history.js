@@ -12,12 +12,22 @@
 // act before the flop, so the big blind is last):
 //   { id, date, bb, n, seats: [{ pos, stack }], hero, cards: ['Ah','Kd'],
 //     ante, posts: [..], pre: [..], flop: [..], turn: [..], river: [..],
-//     board: ['Qh','8s','4d','2c','Ks'], odd }
+//     board: ['Qh','8s','4d','2c','Ks'], odd, end }
 // An action is { p, a, to?, allin? }: p the seat's index, a one of fold /
 // check / call / bet / raise, `to` what the seat has put in on that street
 // once the action is made. `odd` says in a few words why a hand cannot be
 // checked (a tournament, a straddle, a dead blind); such a hand is still
 // listed. Hands of another game (Omaha, a bomb pot) are counted and left out.
+// `end` is how the hand ended, when the file says: `{ won: { seat: bb },
+// shown: { seat: ['Qs','Qc'] }, rank: { seat: 'Three Of A Kind' }, out:
+// { seat: bb }, runs: [{ board, won, rank }] }`. `won` is what a seat took
+// from the pot, `shown` the cards a seat turned over (a mucked hand is not
+// in it), `rank` the file's own words for that hand, `out` what a seat was
+// paid for cashing out of an all-in (CoinPoker; the pot share then stays
+// with the house). `runs` is only there when the board was run more than
+// once: one entry per board, and `won` is the total. Parts with nothing in
+// them are left out (`won` is always there), and a file that says nothing
+// of the ending gives no `end`.
 // Nobody's name is kept: the other players are only their seats.
 
 import { positionsFor } from './seat_names.js';
@@ -155,14 +165,29 @@ export function readHand(lines) {
   const put = order.map(s => posted.get(s.name).blind);   // chips in on this street
   const left = order.map((s, i) => s.chips - antes[i] - put[i]);
   let high = Math.max(...put);
+  // how it ended: once the action is over only who showed and who took what
+  // is read. `run` is the board those lines belong to (0 the first).
+  const runs = [];
+  const runAt = k => (runs[k] ||= { board: [], won: {}, rank: {} });
+  const out = {}, shown = {};
+  let over = false, run = 0;
   for (const line of lines.slice(deal + 1)) {
     const mark = line.match(/^\*\*\* ([A-Z ]+?) \*\*\*(.*)$/);
     if (mark) {
       const name = mark[1].trim();
-      if (/SUMMARY|SHOW ?DOWN/.test(name)) break;
+      if (/SUMMARY/.test(name)) break;
+      const nth = RUNS[name.split(' ')[0]] || 0;
+      if (/SHOW ?DOWN/.test(name)) { over = true; run = nth; continue; }
       // run more than once: everyone is all-in by the time the boards part, so
-      // the first board ("FIRST FLOP") holds every decision and the rest is left
-      if (/^(SECOND|THIRD|FOURTH)\b/.test(name)) break;
+      // the first board ("FIRST FLOP") holds every decision; of the others only
+      // the cards are kept, for the end of the replay
+      if (nth) {
+        over = true;
+        const cards = cardsIn(mark[2]);
+        if (cards.length >= 3 && cards.length <= 5 && !cards.includes(null)) runAt(nth).board = cards;
+        continue;
+      }
+      if (over) continue;
       const next = STREETS[name.replace(/^FIRST /, '')];
       if (!next || next === 'pre') continue;
       const cards = cardsIn(mark[2]);
@@ -187,9 +212,31 @@ export function readHand(lines) {
       continue;
     }
     const who = speaker(line, names);
-    if (!who) continue;
+    if (!who) {
+      // "<name> collected ₮5.70 from pot" (also "from side pot"), and CoinPoker's
+      // "<name> cashed out the hand for ₮0.45 | Cash Out Fee ₮0.01"
+      const got = taker(line, names);
+      const chips = got ? amount(got.rest.replace(/^\D*/, '')) : NaN;
+      if (got && Number.isFinite(chips)) {
+        const p = index.get(got.name);
+        const to = got.cashed ? out : runAt(run).won;
+        to[p] = r4((to[p] || 0) + chips / bb);
+      }
+      continue;
+    }
     const p = index.get(who);
     const rest = line.slice(who.length + 2);
+    // "shows [Qs Qc] (Three Of A Kind)": the cards, and the file's words for the hand
+    const shows = rest.match(/^shows \[([^\]]+)\](?:\s*\(([^)]*)\))?/);
+    if (shows) {
+      const cards = shows[1].trim().split(/\s+/).map(readCard);
+      if (cards.length === 2 && !cards.includes(null)) {
+        shown[p] = cards;
+        if (shows[2]) runAt(run).rank[p] = shows[2].trim();
+      }
+      continue;
+    }
+    if (over) continue;
     // CoinPoker: a straddle is the first line after the cards, "STRADDLE ₮0.04"
     const straddle = rest.match(/^STRADDLE (\S+)/);
     if (straddle) {
@@ -230,7 +277,47 @@ export function readHand(lines) {
     hand[street].push(step);
   }
   if (hand.hero < 0) odd('your cards are not in the hand');
+  const end = endOf(runs, shown, out, hand.board);
+  if (end) hand.end = end;
   return hand;
+}
+
+const RUNS = { SECOND: 1, THIRD: 2, FOURTH: 3 };
+const some = o => Object.keys(o).length > 0;
+
+// A line where a seated player takes money: the longest name wins, as in `speaker`.
+function taker(line, names) {
+  let best = null;
+  for (const name of names) {
+    if (best && name.length <= best.name.length) continue;
+    for (const [verb, cashed] of [[' collected ', false], [' cashed out ', true]]) {
+      if (line.startsWith(name + verb)) best = { name, cashed, rest: line.slice(name.length + verb.length) };
+    }
+  }
+  return best;
+}
+
+// What was read of the ending as a hand's `end`, or null when the file named no winner.
+function endOf(runs, shown, out, board) {
+  const won = {}, rank = {};
+  for (const r of runs) {
+    if (!r) continue;
+    for (const [p, x] of Object.entries(r.won)) won[p] = r4((won[p] || 0) + x);
+    for (const [p, x] of Object.entries(r.rank)) rank[p] ??= x;
+  }
+  if (!some(won) && !some(out) && !some(shown)) return null;
+  const end = { won };
+  if (some(shown)) end.shown = shown;
+  if (some(rank)) end.rank = rank;
+  if (some(out)) end.out = out;
+  if (runs.length > 1) {
+    end.runs = Array.from(runs, (r, k) => ({
+      board: k === 0 || !r?.board.length ? (k === 0 ? [...board] : []) : r.board,
+      won: r?.won || {},
+      ...(r && some(r.rank) ? { rank: r.rank } : {}),
+    }));
+  }
+  return end;
 }
 
 /**
