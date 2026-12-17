@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.45.1 - 2026-12-17
+
+- Preflop Lab: eight new built-in scenarios for CoinPoker's six-max cash tables, one per stake from NL2 to NL500. They differ only in the rake cap: 5% rake at every stake, capped at 10 bb (NL2, NL5, NL10), 8 bb (NL25, NL50), 5 bb (NL100), 3 bb (NL200) and 1.6 bb (NL500).
+- The rest is the same in all eight: 100 bb stacks, opens of 2 bb, 3-bets and later raises of 3 times the raise in position and 3.5 times out of position with the callers' money added, up to 4 raises, all-in as a raise size, a jam once a raise commits over 33% of the stack, and limps allowed.
+- Their rake type is GG Network, because CoinPoker uses the same rule: a pot that ends before the flop is raked only after a 3-bet.
+- The caps are the ones for five or more players dealt in, as listed by rake trackers in October 2026. Check the lobby if a cap matters to you.
+
 ## 1.45.0 - 2026-12-17
 
 - Preflop Lab: solves with three or more players in a pot are about two and a half times faster on a graphics card. On our test desktop (RTX 5090) 200 rounds of a six-player 100 bb game took 19 seconds instead of 50.
