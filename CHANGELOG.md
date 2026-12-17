@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.48.3 - 2026-12-17
+
+- My Hands: the green line round an opened hand now goes all the way round. The hand's row in the list had no line on top, a double line on its left and none on its right.
+- A refresh of the page is enough to get this.
+
 ## 1.48.2 - 2026-12-17
 
 - Preflop Lab: the ante in the built-in CoinPoker scenarios from NL25 up is now 0.24 bb from every seat, not 0.16. CoinPoker's NL25 tables charge $0.06 today; the 0.16 came from hands played in the spring, when it was $0.04.
