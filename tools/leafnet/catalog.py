@@ -39,7 +39,9 @@ numbers (lo..hi, either end may be left out) or a pattern with * for names:
 Picked solves are training rows only, like every real-range row: their job
 numbers are rewritten to ones of the training split, so the validation and
 test examples of a snapshot stay the pool's. One situation on one flop is
-kept once, whoever sent it.
+kept once, whoever sent it. A real-range game that is held out as a check set
+(`held_out` in its file), and the same game solved under another model, are
+never picked, whatever the filter says; list still counts them.
 """
 
 import argparse
@@ -218,10 +220,36 @@ def row_of(kind, path, header, rec):
     }
 
 
-def selected(folder, tests, kinds):
-    """Every kept solve once: [(row, record)], and the files they came from."""
+def read_header(path):
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                rec = json.loads(line)
+                return rec if rec.get("type") == "header" else {}
+    return {}
+
+
+def game_key(config):
+    """The same as realrange.game_key: a game whatever it was solved under (this file does without numpy)."""
+    return json.dumps({k: v for k, v in (config or {}).items() if k not in ("realization", "leaf_net")}, sort_keys=True)
+
+
+def held_out_files(folder):
+    """The real-range files that must never be trained on: the games marked as held out, and any file of the
+    same game solved under another model (realrange.py pack refuses those two as well)."""
+    heads = {path: read_header(path) for _, path in solve_files(folder, ["real"])}
+    held = {game_key(h["config"]) for h in heads.values() if h.get("held_out") and h.get("config")}
+    return {path for path, h in heads.items()
+            if h.get("held_out") or (h.get("config") and game_key(h["config"]) in held)}
+
+
+def selected(folder, tests, kinds, skip=()):
+    """Every kept solve once: [(row, record)], and the files they came from. `skip`: files left out whole."""
     seen, out, files = set(), [], []
     for kind, path in solve_files(folder, kinds):
+        if path in skip:
+            continue
         _, rows = read_rows(kind, path)
         kept = 0
         for row, rec in rows:
@@ -334,12 +362,16 @@ def cmd_pick(args):
     folder = dataset_dir(args)
     if os.path.exists(args.out) and os.listdir(args.out):
         sys.exit(f"{args.out} exists and is not empty: a pick is written once (snapshots point at its files)")
-    rows, files = selected(folder, tests, kinds)
+    held = held_out_files(folder) if "real" in kinds else set()
+    rows, files = selected(folder, tests, kinds, held)
     own = 0
     if left_out:
-        own = len(selected(folder, dict(tests, menu=("glob", [OWN_MENU])), kinds)[0])
+        own = len(selected(folder, dict(tests, menu=("glob", [OWN_MENU])), kinds, held)[0])
     note = (f"{own:,} more are solves with the users' own bet sizes: add menu=own to pick those, "
             f"or menu=* for both") if own else ""
+    if held:
+        note += ("\n" if note else "") + (f"{len(held):,} real-range files were left out: games held out as a check set, "
+                                          "or the same game under another model")
     if not rows:
         sys.exit("the filter keeps no solve: nothing was written" + (f" ({note})" if note else ""))
     # one job file per situation (its solves on every flop), numbered into the training split;
@@ -364,6 +396,7 @@ def cmd_pick(args):
     selection = {"created": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                  "select": args.select or "", "kinds": kinds, "dataset": os.path.abspath(folder),
                  "examples": len(rows), "situations": len(groups), "generator_version": REAL_GENERATOR,
+                 "held_out_left_out": sorted(os.path.relpath(p, folder).replace(os.sep, "/") for p in held),
                  "counts": counts([r for r, _ in rows]), "files": files}
     with open(os.path.join(args.out, "selection.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(selection, f, indent=1)
