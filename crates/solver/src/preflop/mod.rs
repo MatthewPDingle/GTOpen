@@ -1032,15 +1032,12 @@ pub struct PreflopSolver {
     balanced_cache: std::sync::OnceLock<Arc<BalancedTables>>,
 }
 
-/// The balanced model's pairwise shares for every class pair, row h then
-/// column j: the symmetrized raw equity, and the relative share for hero
-/// out of position and in position. Exactly the values chip_terminal_value
-/// used to compute pair by pair.
+/// The balanced model's pairwise shares for every class pair: the
+/// symmetrized raw equity, and the relative share for hero out of position
+/// and in position. Exactly the values chip_terminal_value used to compute
+/// pair by pair, kept by opponent class, `[j * 169 + h]`, as the terminal
+/// pricing reads them (pairwise.rs).
 pub(crate) struct BalancedTables {
-    pub raw: Vec<f32>,
-    pub rel: [Vec<f32>; 2],
-    /// The same tables by opponent class, `[j * 169 + h]`, as the terminal
-    /// pricing reads them (pairwise.rs).
     pub raw_t: Vec<f32>,
     pub rel_t: [Vec<f32>; 2],
 }
@@ -1084,12 +1081,7 @@ impl PreflopSolver {
             }
             let raw_t = pairwise::transposed(&raw);
             let rel_t = [pairwise::transposed(&rel[0]), pairwise::transposed(&rel[1])];
-            Arc::new(BalancedTables {
-                raw,
-                rel,
-                raw_t,
-                rel_t,
-            })
+            Arc::new(BalancedTables { raw_t, rel_t })
         })
     }
     /// Heads-up flop leaf values under this solver's realization model, for

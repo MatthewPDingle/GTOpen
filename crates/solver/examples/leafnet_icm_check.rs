@@ -47,7 +47,7 @@ fn solve(config: SpotConfig, pot_bb: f64, sums: &mut Sums) -> Result<f64, String
     };
     #[cfg(not(feature = "gpu"))]
     let gap = {
-        let _ = (most, target, &mut solver);
+        let _ = (most, target, pot, pot_bb, &mut solver, &sums);
         return Err("build with --features gpu".into());
         #[allow(unreachable_code)]
         0.0
