@@ -79,11 +79,11 @@ const REAL_SIZES = { limperExtra: '1', callerMoney: true, multOop: '4' };
 // ends before the flop is raked only after a 3-bet, which is the rule the
 // form calls GG Network. Caps as listed after the October 2026 increase.
 // Each row: stake, small blind and big blind in dollars, rake cap in bb, ante
-// in bb. NL25 and up are ante tables: every seat pays 0.16 bb ($0.04 at
-// $0.10/$0.25, $0.08 at $0.25/$0.50, both read from hand histories; NL100 and
-// up are taken to follow the same share and are not confirmed).
+// in bb. NL25 and up are ante tables: every seat pays 0.24 bb ($0.06 at
+// $0.10/$0.25, seen at the table in December 2026; it was $0.04 in the spring.
+// NL50 and up are taken to follow the same share and are not confirmed).
 // The sizes, the 33% jam rule and the limps are one set chosen for all eight.
-const COINPOKER_ANTE = 0.16;
+const COINPOKER_ANTE = 0.24;
 const COINPOKER_TABLES = [
   ['NL2', 0.01, 0.02, 10, 0], ['NL5', 0.02, 0.05, 10, 0], ['NL10', 0.05, 0.1, 10, 0],
   ['NL25', 0.1, 0.25, 8, COINPOKER_ANTE], ['NL50', 0.25, 0.5, 8, COINPOKER_ANTE],
