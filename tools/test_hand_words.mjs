@@ -67,7 +67,7 @@ assert.equal(timeline(byId('9003')).length, 1);
 
 // ----- the page's rows: each decision the check priced sits on the user's action it is about -----
 {
-  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, dayText, whenText, dateKey, leftOutText, paceText, ranText, busyText, readOpts, secondsLeft, barShare, notePace, recentPace } = await import('../web/js/my_hands.js');
+  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, dayText, whenText, dateKey, leftOutText, newHands, knownFrom, repeatsText, paceText, ranText, busyText, readOpts, secondsLeft, barShare, notePace, recentPace } = await import('../web/js/my_hands.js');
   const dec = (street, loss) => ({ street, loss, chosen: 0, actions: [{ kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call' }], freqs: [0.5, 0.5], evs: [0, loss], mine: [0, 1], held: 1 });
   const h = byId('9001');
   const doc = {
@@ -178,5 +178,37 @@ assert.equal(timeline(byId('9003')).length, 1);
   assert.equal(leftOutText({ skipped: 0, left: { bomb: 0, other: 0 } }), '');
   assert.equal(leftOutText({ skipped: 0, left: { bomb: 1390, other: 125 } }), 'Left out: 1,390 bomb pots and 125 hands of other games. My Hands checks no-limit hold’em.');
   assert.equal(leftOutText({ skipped: 2, left: { bomb: 1, other: 0 } }), 'Left out: 1 bomb pot. My Hands checks no-limit hold’em. 2 hands in the file could not be read.');
+  // a hand another session holds is not taken twice
+  {
+    const h = (id, odd = null) => ({ id, odd });
+    const known = knownFrom(new Map(), 'NL10 3 Mar 2026', [h('1'), h('2'), h('3', 'a straddle')]);
+    knownFrom(known, 'NL10 4 Mar 2026', [h('2'), h('4'), h('5')]);
+    // the first session to hold a hand names it
+    assert.equal(known.get('2').name, 'NL10 3 Mar 2026');
+    let got = newHands([h('1'), h('2'), h('4'), h('6'), h('7')], known);
+    assert.deepEqual(got.fresh.map(x => x.id), ['6', '7']);
+    assert.equal(got.repeats, 3);
+    assert.deepEqual(got.names, ['NL10 3 Mar 2026', 'NL10 4 Mar 2026']);
+    // nothing known: every hand is new, in the file's order
+    got = newHands([h('9'), h('8')], new Map());
+    assert.deepEqual(got.fresh.map(x => x.id), ['9', '8']);
+    assert.equal(got.repeats, 0);
+    assert.deepEqual(got.names, []);
+    // a hand the old session could not read comes in once this reading can;
+    // one neither can read is a repeat like any other
+    assert.equal(newHands([h('3')], known).fresh.length, 1);
+    assert.equal(newHands([h('3', 'a straddle')], known).fresh.length, 0);
+    // and a readable copy in a later session then stands for the hand
+    knownFrom(known, 'NL10 5 Mar 2026', [h('3')]);
+    assert.equal(known.get('3').name, 'NL10 5 Mar 2026');
+    assert.equal(newHands([h('3')], known).fresh.length, 0);
+    assert.equal(repeatsText(0, []), '');
+    assert.equal(repeatsText(1, ['NL10 3 Mar 2026']), '1 hand already in “NL10 3 Mar 2026” was skipped.');
+    assert.equal(repeatsText(16290, ['NL10 3 Mar to 10 Dec 2026']), '16,290 hands already in “NL10 3 Mar to 10 Dec 2026” were skipped.');
+    assert.equal(repeatsText(3, ['a', 'b']), '3 hands already in 2 other sessions were skipped.');
+    assert.equal(repeatsText(9, ['NL10 3 Mar 2026'], true), 'Nothing new: all 9 hands in that file are already in “NL10 3 Mar 2026”. To read them in again, delete that session first.');
+    assert.equal(repeatsText(1, ['NL10 3 Mar 2026'], true), 'Nothing new: the hand in that file is already in “NL10 3 Mar 2026”. To read it in again, delete that session first.');
+    assert.equal(repeatsText(9, ['a', 'b'], true), 'Nothing new: all 9 hands in that file are already in 2 other sessions. To read them in again, delete those sessions first.');
+  }
 }
 console.log('hand words: ok');

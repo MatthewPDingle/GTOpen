@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.46.0 - 2026-12-17
+
+- My Hands: a hand that is already in one of your sessions is no longer read in twice. Drop a newer export of the same tables and the new session holds only the hands you did not have yet, so no flop is solved a second time.
+- Under the drop area it says how many hands were skipped and which session has them. If the file holds nothing new, no session is made.
+- Sessions you already have are not changed. To read a file in from the start, delete its session first.
+- A refresh of the page is enough to get this.
+
 ## 1.45.1 - 2026-12-17
 
 - Preflop Lab: eight new built-in scenarios for CoinPoker's six-max cash tables, one per stake from NL2 to NL500. They differ only in the rake cap: 5% rake at every stake, capped at 10 bb (NL2, NL5, NL10), 8 bb (NL25, NL50), 5 bb (NL100), 3 bb (NL200) and 1.6 bb (NL500).
