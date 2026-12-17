@@ -2285,7 +2285,8 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-list .lost { font: 600 12.5px var(--font-data); text-align: right; }
 .mh-list .nw, .mh-open .nw { white-space: nowrap; }
 .mh-list .ok, .mh-open .ok { color: #5ca75f; }
-.mh-list .sm, .mh-open .sm { color: #e0b84a; }
+/* a small loss is yellow; :not(.btn) because a small button is .sm too and must keep its own text color */
+.mh-list .sm:not(.btn), .mh-open .sm:not(.btn) { color: #e0b84a; }
 .mh-list .bg, .mh-open .bg { color: #f0705f; }
 /* the user's action in the charts' action colours, lifted a little where the chart colour is too dark for text */
 .mh-act.fold { color: #6f97e2; }
