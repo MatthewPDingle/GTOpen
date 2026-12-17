@@ -272,8 +272,9 @@ impl Spot {
         )?;
         let river = build_river_table(&board, board_mask, &hands);
 
-        // Suit symmetry group: permutations fixing the board pointwise and
-        // leaving both ranges invariant (equal weights for permuted combos).
+        // Suit symmetry group: permutations fixing the board setwise (so paired
+        // and trips boards can swap identical-rank board suits) and leaving
+        // both ranges invariant (equal weights for permuted combos).
         let mut suit_perms: Vec<[u8; 4]> = Vec::new();
         let mut hand_perm: [Vec<Vec<u16>>; 2] = [Vec::new(), Vec::new()];
         let idx_of: [std::collections::HashMap<usize, u16>; 2] = [0, 1].map(|p| {
@@ -302,9 +303,9 @@ impl Spot {
             }
         }
         'perm: for pm in perm4 {
-            // board fixed pointwise (each board card maps to itself)
+            // board fixed setwise (each board card maps onto the board)
             for &c in &board {
-                if permute_card(c, &pm) != c {
+                if (board_mask & (1u64 << permute_card(c, &pm))) == 0 {
                     continue 'perm;
                 }
             }
@@ -395,6 +396,79 @@ impl Spot {
             })
             .map(|(k, _)| k)
             .collect()
+    }
+
+    /// Whether a suit symmetry of this spot moves a board card: the swap of
+    /// the two suits of a paired board's pair, or of a trips board's three.
+    /// Solvers before these swaps were accepted ran such boards with the
+    /// card-by-card subgroup only, which matters when one of their saves is
+    /// loaded (see `save.rs`).
+    pub fn symmetry_moves_board(&self) -> bool {
+        self.suit_perms
+            .iter()
+            .any(|pm| self.board.iter().any(|&c| permute_card(c, pm) != c))
+    }
+
+    /// Whether locks (node index, sigma) made with every card branch solved
+    /// on its own mean the same once the shared-branch traversal is on: each
+    /// locked node's sigma is the same for hands the symmetries mirror, and
+    /// no locked node sits under a card that has a mirror card (the lock
+    /// would spread to the mirror branch, or never be visited). `lock_node`
+    /// keeps new locks symmetric itself; this is for a save from a solver
+    /// that knew fewer symmetries on this board.
+    pub fn locks_hold_with_symmetry(&self, locks: &[(u32, Vec<f32>)]) -> bool {
+        if self.suit_perms.len() < 2 || locks.is_empty() {
+            return true;
+        }
+        let want: std::collections::HashMap<u32, &Vec<f32>> =
+            locks.iter().map(|(i, s)| (*i, s)).collect();
+        let mut left = want.len();
+        // (node, cards dealt so far, no card on the way has a mirror)
+        let mut todo = vec![(0u32, Dealt::default(), true)];
+        while let Some((i, dealt, alone)) = todo.pop() {
+            if left == 0 {
+                break;
+            }
+            let n = &self.tree.nodes[i as usize];
+            let cs = n.children_start as usize;
+            if n.kind == crate::tree::KIND_ACTION {
+                if let Some(sigma) = want.get(&i) {
+                    left -= 1;
+                    let nh = self.hands[n.player as usize].len();
+                    let na = n.num_children as usize;
+                    if !alone || sigma.len() != na * nh {
+                        return false;
+                    }
+                    for k in self.perms_fixing(&dealt) {
+                        let tbl = &self.hand_perm[n.player as usize][k];
+                        for a in 0..na {
+                            for h in 0..nh {
+                                let m = tbl[h] as usize;
+                                if (sigma[a * nh + h] - sigma[a * nh + m]).abs() > 1e-4 {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+                for a in 0..n.num_children as usize {
+                    todo.push((self.tree.children[cs + a], dealt, alone));
+                }
+            } else if n.kind == crate::tree::KIND_CHANCE {
+                let valid = self.perms_fixing(&dealt);
+                for c in 0..52u8 {
+                    let child = self.tree.children[cs + c as usize];
+                    if child == crate::tree::SENTINEL || dealt.contains(c) {
+                        continue;
+                    }
+                    let mirrored = valid
+                        .iter()
+                        .any(|&k| permute_card(c, &self.suit_perms[k]) != c);
+                    todo.push((child, dealt.push(c), alone && !mirrored));
+                }
+            }
+        }
+        true
     }
 
     /// Estimated memory for solver arenas, in bytes (f32 storage).

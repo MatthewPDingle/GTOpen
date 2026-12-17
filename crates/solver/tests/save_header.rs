@@ -402,3 +402,203 @@ fn position_names_round_trip_and_stay_out_of_unnamed_saves() {
     assert_eq!(loaded.iteration, solver.iteration);
     std::fs::remove_file(path).ok();
 }
+
+/// Paired rainbow flop: the suits of the two sevens can be swapped (c<->d).
+fn paired_flop_config() -> SpotConfig {
+    SpotConfig {
+        board: "7c7dAh".to_string(),
+        range_oop: "TT,99,88,AKs,AQs,KQs,JTs,T9s,AKo".to_string(),
+        range_ip: "QQ,JJ,TT,AKs,AQs,QJs,T9s,AQo".to_string(),
+        tree: TreeConfig {
+            starting_pot: 60.0,
+            effective_stack: 90.0,
+            max_raises: 1,
+            oop: [sizing("50", ""), sizing("50", ""), sizing("50", "")],
+            ip: [sizing("50", ""), sizing("50", ""), sizing("50", "")],
+            ..Default::default()
+        },
+    }
+}
+
+/// A save of the paired flop as a solver from before the pair swap wrote it:
+/// every card branch solved on its own, a header that says isomorphism on (it
+/// found no symmetry on this board) and no `board_swaps`. `lock` runs part way
+/// through the solve. Returns the file and the solve's gap in chips.
+fn old_paired_save(tag: &str, lock: impl FnOnce(&mut Solver)) -> (PathBuf, f64) {
+    let path = temp_path(tag);
+    let mut solver = Solver::new(Arc::new(Spot::new(paired_flop_config()).unwrap()));
+    assert_eq!(solver.spot.suit_perms.len(), 2);
+    solver.use_isomorphism = false;
+    for _ in 0..30 {
+        solver.iterate();
+    }
+    lock(&mut solver);
+    for _ in 0..60 {
+        solver.iterate();
+    }
+    let gap = solver.exploitability();
+    solver.save(path.to_str().unwrap()).unwrap();
+    doctor_header(&path, |h| {
+        let h = h.as_object_mut().unwrap();
+        h.insert("use_isomorphism".into(), serde_json::json!(true));
+        h.remove("board_swaps")
+            .expect("a paired board's save is marked");
+    });
+    (path, gap)
+}
+
+/// Lock the given combos to always take the node's last action.
+fn lock_hands(solver: &mut Solver, path: &[PathStep], combos: &[String]) {
+    let na = solver.node_view(path).unwrap().actions.len();
+    let mut freqs = vec![0.0; na];
+    freqs[na - 1] = 1.0;
+    let edits = combos
+        .iter()
+        .map(|c| solver::query::HandEdit {
+            combo: c.clone(),
+            freqs: freqs.clone(),
+        })
+        .collect();
+    solver
+        .lock_node(path, LockMode::Hands { edits }, "hands".into())
+        .unwrap();
+}
+
+/// Every combo of player `p`'s range.
+fn all_combos(solver: &Solver, p: usize) -> Vec<String> {
+    solver.spot.hands[p]
+        .iter()
+        .map(|h| solver::combo_to_string(h.c1, h.c2))
+        .collect()
+}
+
+/// A solver that did not use the pair swap let one suit of a mirrored pair of
+/// combos be locked alone. Read with the swap on, such a save shows wrong EVs
+/// and a gap that can go below zero. It must load as the solve it was: every
+/// branch on its own, same gap, and a re-save keeps that.
+#[test]
+fn old_paired_save_with_a_one_suit_lock_keeps_every_branch_on_its_own() {
+    let (path, gap) = old_paired_save("pair_one_suit", |s| {
+        lock_hands(s, &[], &["AcKc".to_string()])
+    });
+    let mut loaded = Solver::load(path.to_str().unwrap()).unwrap();
+    assert!(
+        !loaded.use_isomorphism,
+        "the one-suit lock rules the swap out"
+    );
+    assert_eq!(loaded.list_locks().len(), 1);
+    let again = loaded.exploitability();
+    assert!((again - gap).abs() < 1e-4, "gap {again} vs {gap} as saved");
+
+    loaded.save(path.to_str().unwrap()).unwrap();
+    let header = header_json(&path);
+    assert_eq!(header["use_isomorphism"], serde_json::json!(false));
+    assert_eq!(header["board_swaps"], serde_json::json!(true));
+    assert!(
+        !Solver::load(path.to_str().unwrap())
+            .unwrap()
+            .use_isomorphism
+    );
+    std::fs::remove_file(path).ok();
+}
+
+/// The same for a lock under one of two turn cards the swap makes one branch
+/// (4c and 4d): with the swap on it would spread to the other card.
+#[test]
+fn old_paired_save_with_a_lock_under_one_mirrored_turn_card_keeps_every_branch() {
+    let turn = |card: &str| {
+        vec![
+            PathStep::Action { index: 0 },
+            PathStep::Action { index: 0 },
+            PathStep::Card { card: card.into() },
+        ]
+    };
+    for card in ["4c", "4d"] {
+        let (path, gap) = old_paired_save(&format!("pair_turn_{card}"), |s| {
+            s.lock_node(&turn(card), LockMode::Freeze, "turn".into())
+                .unwrap()
+        });
+        let loaded = Solver::load(path.to_str().unwrap()).unwrap();
+        assert!(!loaded.use_isomorphism, "{card}");
+        let again = loaded.exploitability();
+        assert!((again - gap).abs() < 1e-4, "{card}: gap {again} vs {gap}");
+        std::fs::remove_file(path).ok();
+    }
+    // a turn card with no mirror (4s) is the same branch either way, so a
+    // lock there that treats mirror hands alike leaves the swap usable
+    let (path, _) = old_paired_save("pair_turn_4s", |s| {
+        lock_hands(s, &turn("4s"), &all_combos(s, 0))
+    });
+    assert!(
+        Solver::load(path.to_str().unwrap())
+            .unwrap()
+            .use_isomorphism
+    );
+    std::fs::remove_file(path).ok();
+}
+
+/// Old saves of a paired flop that the swap does not disturb get it: no lock,
+/// or a lock that treats mirror hands exactly alike.
+#[test]
+fn old_paired_saves_that_fit_the_swap_use_it() {
+    let (path, gap) = old_paired_save("pair_no_lock", |_| {});
+    let loaded = Solver::load(path.to_str().unwrap()).unwrap();
+    assert!(loaded.use_isomorphism);
+    let again = loaded.exploitability();
+    assert!((again - gap).abs() < 0.01, "gap {again} vs {gap} as saved");
+    std::fs::remove_file(path).ok();
+
+    let (path, gap) = old_paired_save("pair_whole_range", |s| {
+        lock_hands(s, &[], &all_combos(s, 0))
+    });
+    let loaded = Solver::load(path.to_str().unwrap()).unwrap();
+    assert!(loaded.use_isomorphism);
+    let again = loaded.exploitability();
+    assert!((again - gap).abs() < 0.01, "gap {again} vs {gap} as saved");
+    std::fs::remove_file(path).ok();
+}
+
+/// Naming both mirror combos is not enough in an old save: the hands the
+/// lock left alone were frozen as that solve had them, and a solve with
+/// every branch on its own drifts apart between mirror hands (a part in a
+/// thousand). It stays the solve it was instead of being read as symmetric.
+#[test]
+fn old_paired_save_with_both_suits_locked_still_keeps_every_branch() {
+    let (path, gap) = old_paired_save("pair_both_suits", |s| {
+        lock_hands(s, &[], &["AcKc".to_string(), "AdKd".to_string()])
+    });
+    let loaded = Solver::load(path.to_str().unwrap()).unwrap();
+    assert!(!loaded.use_isomorphism);
+    let again = loaded.exploitability();
+    assert!((again - gap).abs() < 1e-4, "gap {again} vs {gap} as saved");
+    std::fs::remove_file(path).ok();
+}
+
+/// A save written with the swap in use says so and is not second-guessed;
+/// boards without such a swap keep the header they always had.
+#[test]
+fn board_swaps_marks_only_boards_whose_symmetry_moves_board_cards() {
+    let path = temp_path("pair_new");
+    let mut solver = Solver::new(Arc::new(Spot::new(paired_flop_config()).unwrap()));
+    for _ in 0..30 {
+        solver.iterate();
+    }
+    lock_hands(&mut solver, &[], &["AcKc".to_string(), "AdKd".to_string()]);
+    solver.save(path.to_str().unwrap()).unwrap();
+    assert_eq!(header_json(&path)["board_swaps"], serde_json::json!(true));
+    assert!(
+        Solver::load(path.to_str().unwrap())
+            .unwrap()
+            .use_isomorphism
+    );
+    std::fs::remove_file(path).ok();
+
+    for (config, tag) in [
+        (symmetric_flop_config(), "swap_two_tone"),
+        (tiny_config(), "swap_tiny"),
+    ] {
+        let (path, _) = solve_saved(config, tag, Algorithm::Dcfr, true);
+        assert!(header_json(&path).get("board_swaps").is_none(), "{tag}");
+        std::fs::remove_file(path).ok();
+    }
+}
