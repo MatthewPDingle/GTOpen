@@ -2443,8 +2443,15 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-seat.me .cds .mh-cd { font-size: 15px; padding: 2px 5px; }
 .mh-seat.me .bx { border-color: #6a6a6a; }
 .mh-seat.me .bx b { color: var(--ink); }
-.mh-seat.out { opacity: .55; }
+/* who is still in the hand must be plain at a glance: a seat that folded
+   fades far back, a player still in against the user gets a lit box and
+   card backs that stand out from the felt */
+.mh-seat.out { opacity: .38; }
 .mh-seat.out.act { opacity: 1; }
+.mh-seat.vs .cds { height: 27px; }
+.mh-seat.vs .cds .bk { width: 19px; height: 26px; border-color: #a9c4ea; background: repeating-linear-gradient(135deg, #3d6cb3 0 3px, #4f80c9 3px 6px); box-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
+.mh-seat.vs .bx { background: #262626; border-color: #8f8f8f; }
+.mh-seat.vs .bx b { color: var(--ink); }
 .mh-seat.act .bx { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
 .mh-seat .bdg { position: absolute; bottom: 100%; margin-bottom: 3px; z-index: 1; font: 700 9.5px var(--font-disp); letter-spacing: .1em; white-space: nowrap; padding: 2px 6px; border-radius: 3px; background: #e6e6e6; color: #111; }
 .mh-seat.low .bdg { bottom: auto; top: 100%; margin: 3px 0 0; }

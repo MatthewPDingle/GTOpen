@@ -722,7 +722,8 @@ an aggressive action where a check is on the menu after the flop, a raise
 everywhere else, all-ins included (`kindOf`). The filters narrow the hands
 the leaks are counted from (`passing`). A click on a leak goes to the list
 with only its hands (`S.leak`, shown as one more button of the filter line),
-and the replay of such a hand opens at the leak's decision (`replayAt`). No
+and the replay of such a hand opens at the deal like any other (`replayAt`;
+`at` still names the leak's decision for each hand). No
 letter grades, no radar chart, no "healthy range" taken from other players:
 the yardstick is the solve of the user's own spots. Page only.
 The third view is YOU VS THE SOLVE (`statsHtml`; the second of the four
@@ -773,7 +774,11 @@ frame for each later street's cards), and a frame of the user's own action
 carries `mine`, its index in `timeline(hand)`, where the checker's decision
 sits (`entries[k].d`), so the replay judges nothing itself. The seats are in
 preflop order, which is clockwise, and `seatSpots` puts the user at the
-bottom. It opens at the costliest decision (`S.step` null), steps without
+bottom. Who is still in must be plain at a glance (Pan, 2026-12-17: "It's hard
+to see who is the villain"): a seat still in against the user is `.mh-seat.vs`
+(a lit box, bigger blue card backs), a folded one `.out` fades far back; keep
+that gap when restyling the table. It opens at the deal (`S.step` null; Pan, 2026-12-17: "start these
+from the beginning"), NEXT MISTAKE jumps to the next costly decision, it steps without
 drawing the list again (`stepTo`), and the arrow keys work while it is on
 screen. Green / yellow / red are `lossClass` of `counted(d)`, the same as the
 list's numbers. A RUNNING CHECK must be plain to see wherever the user is

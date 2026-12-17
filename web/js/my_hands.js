@@ -839,13 +839,9 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   // ------------------------------------------------------------ replay --
 
   // The frame the open hand's replay shows: the one asked for, else the
-  // costliest decision, else the deal.
+  // deal, so every hand plays back from its beginning (NEXT MISTAKE jumps on).
   function replayAt(r, frames) {
-    if (Number.isInteger(S.step)) return Math.max(0, Math.min(frames.length - 1, S.step));
-    // a hand opened from a leak starts at that leak's decision
-    const from = S.leak?.at[r.hand.id];
-    const k = Number.isInteger(from) ? from : r.worst ? r.entries.indexOf(r.worst) : -1;
-    return Math.max(0, frameOfMine(frames, k));
+    return Number.isInteger(S.step) ? Math.max(0, Math.min(frames.length - 1, S.step)) : 0;
   }
   const verdictOf = e => (!e?.d || !Number.isFinite(e.d.loss) ? '' : lossClass(counted(e.d)));
 
@@ -858,7 +854,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const toward = (p, k) => ({ x: p.x + (50 - p.x) * k, y: p.y + (50 - p.y) * k });
     const seats = h.seats.map((seat, i) => {
       const me = i === h.hero, acted = f.step?.p === i;
-      const cls = ['mh-seat', me ? 'me' : '', spots[i].y > 50 ? 'low' : '', f.live[i] ? '' : 'out', acted ? 'act' : '', acted && me ? verdictOf(e) : ''].filter(Boolean).join(' ');
+      const cls = ['mh-seat', me ? 'me' : f.live[i] ? 'vs' : '', spots[i].y > 50 ? 'low' : '', f.live[i] ? '' : 'out', acted ? 'act' : '', acted && me ? verdictOf(e) : ''].filter(Boolean).join(' ');
       const shown = f.end && !me ? f.shown[i] : null;
       const held = me ? cards(h.cards) : shown ? cards(shown) : f.live[i] ? '<i class="bk"></i><i class="bk"></i>' : '';
       // the last step: who took the pot, and what a cash-out paid
