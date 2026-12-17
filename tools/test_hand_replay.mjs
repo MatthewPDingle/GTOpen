@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readHistory } from '../web/js/hand_history.js';
 import { timeline } from '../web/js/hand_words.js';
-import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine } from '../web/js/hand_replay.js';
+import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine, endWords, rankWords } from '../web/js/hand_replay.js';
 
 const { hands } = readHistory(readFileSync(new URL('./fixtures/hands_sample.txt', import.meta.url), 'utf8'));
 const [river, turn, fold] = hands;
@@ -11,8 +11,10 @@ const [river, turn, fold] = hands;
 // ----- hand 1: the big blind calls the button, check-calls twice, folds the river -----
 const frames = replayFrames(river);
 // the deal, six actions before the flop, then a frame for each street's cards and its three actions
-assert.equal(frames.length, 1 + 6 + 3 * (1 + 3));
-assert.deepEqual(frames.map(f => f.street), ['pre', ...Array(6).fill('pre'), ...Array(4).fill(0), ...Array(4).fill(1), ...Array(4).fill(2)]);
+// and, since the file says who took the pot, one last frame for how it ended
+assert.equal(frames.length, 1 + 6 + 3 * (1 + 3) + 1);
+assert.deepEqual(frames.map(f => f.street), ['pre', ...Array(6).fill('pre'), ...Array(4).fill(0), ...Array(4).fill(1), ...Array(5).fill(2)]);
+assert.deepEqual(frames.map(f => !!f.end), [...Array(19).fill(false), true]);
 
 // the deal: the blinds are in front of their seats, nothing in the middle
 assert.equal(frames[0].deal, true);
@@ -54,7 +56,7 @@ for (const e of told.filter(e => e.first && e.street !== 'pre')) {
 }
 
 // the river: the button's bet stays in front of it when the user folds
-const last = frames.at(-1);
+const last = frames.at(-2);
 assert.deepEqual(last.step, { p: 5, a: 'fold' });
 assert.equal(last.put[3], 17);
 assert.equal(last.live[5], false);
@@ -71,6 +73,93 @@ assert.equal(stepBadge(frames[1]), 'FOLD');
 assert.equal(stepBadge(frames[4]), 'RAISE TO 2.5');
 assert.equal(stepBadge(frames[6]), 'CALL 1.5');
 assert.equal(stepBadge(frames[8]), 'CHECK');
+
+// ----- how it ended: the bet nobody called goes back, the button takes the pot -----
+{
+  const end = frames.at(-1);
+  assert.equal(end.step, null);
+  assert.equal(end.mine, -1);
+  assert.equal(end.board.length, 5);
+  assert.equal(end.back[3], 17);
+  assert.deepEqual(end.put, [0, 0, 0, 0, 0, 0]);
+  assert.equal(end.pot, 22.7);
+  assert.equal(end.won[3], 21.65);
+  assert.equal(end.rake, 1.05);
+  // the stacks the hand ended with: what the user put in is gone
+  assert.equal(end.stacks[5], 103 - 10.1);
+  assert.equal(end.net, -11.1);
+  assert.equal(end.stacks[3], 250 - 11.1 + 21.65);
+  assert.deepEqual(end.shown, [null, null, null, null, null, null]);
+  const w = endWords(river, end);
+  assert.equal(w.head, 'End of the hand');
+  assert.equal(w.title, 'BTN wins the pot, 21.7 bb');
+  assert.equal(w.net, '−11.1 bb');
+  assert.deepEqual(w.lines, []);   // nobody showed: the title says it all
+  assert.equal(stepWords(river, end), 'How the hand ended');
+  assert.equal(stepBadge(end), '');
+}
+
+// ----- endings in CoinPoker's export (tools/fixtures/hands_coinpoker.txt) -----
+{
+  const coin = readHistory(readFileSync(new URL('./fixtures/hands_coinpoker.txt', import.meta.url), 'utf8')).hands;
+  const ends = Object.fromEntries(coin.map(h => [h.id, { h, f: replayFrames(h).at(-1) }]));
+  for (const { f } of Object.values(ends)) assert.equal(f.end, true);
+
+  // a river bet called and lost: the other player's cards are on the table
+  let { h, f } = ends['5012'];
+  assert.deepEqual(f.shown[2], ['Ah', '7h']);
+  assert.equal(f.pot, 62.3);
+  assert.equal(f.won[2], 59.2);
+  assert.equal(f.rake, 3.1);
+  assert.equal(f.net, -30.4);
+  let w = endWords(h, f);
+  assert.equal(w.head, 'Showdown');
+  assert.equal(w.title, 'CO wins the pot, 59.2 bb');
+  assert.equal(w.net, '−30.4 bb');
+  assert.deepEqual(w.lines.map(x => [x.name, x.cards.join(''), x.rank, x.won]), [['CO', 'Ah7h', 'straight', 59.2], ['You', '2s2d', 'one pair', 0]]);
+
+  // three at the showdown: the winner shows, one mucks, the user's own cards are known
+  ({ h, f } = ends['5013']);
+  w = endWords(h, f);
+  assert.deepEqual(w.lines.map(x => [x.name, x.cards?.join('') ?? null, x.rank]), [['BB', 'QdTc', 'full house'], ['You', 'Td8d', ''], ['CO', null, '']]);
+  assert.equal(w.net, '−20 bb');
+
+  // won without a showdown: what the user made is the pot less their own chips
+  ({ h, f } = ends['5005']);
+  w = endWords(h, f);
+  assert.equal(w.title, 'You win the pot, 12.8 bb');
+  assert.equal(w.net, '+6.8 bb');
+  assert.equal(f.back[1], 4.5);    // the flop bet nobody called
+  assert.deepEqual(w.lines, []);
+
+  // folded in the big blind: the blind is lost; folded with nothing in: nothing to say
+  assert.equal(endWords(ends['5001'].h, ends['5001'].f).net, '−1 bb');
+  assert.equal(endWords(ends['5009'].h, ends['5009'].f).net, '');
+
+  // run two times: one board each, so the pot is shared, and each board names its winner
+  ({ h, f } = ends['5004']);
+  w = endWords(h, f);
+  assert.equal(w.title, 'You and BB share the pot');
+  assert.equal(w.net, '−3 bb');
+  assert.deepEqual(w.boards.map(b => [b.board.join(''), b.who, b.rank]), [['Qd7h2h9c3s', 'BB', 'three of a kind'], ['Qd7h2hAh5d', 'You', 'flush']]);
+  assert.ok(w.lines.every(x => x.rank === ''));   // the hand differs by board
+  // all the money in the middle is paid out or raked: nothing is made up
+  assert.equal(Math.round((f.stacks[0] + f.stacks[1] + f.rake) * 100) / 100, 140 + 60);
+
+  // a cash-out is not the pot: the winner takes the pot alone
+  ({ h, f } = ends['5008']);
+  w = endWords(h, f);
+  assert.equal(w.title, 'BTN wins the pot, 109 bb');
+  assert.equal(f.out[3], 25);
+  assert.equal(f.rake, null);
+  assert.deepEqual(w.lines.map(x => [x.name, x.won, x.out]), [['BTN', 108.5, 0], ['BB', 0, 25]]);
+}
+assert.equal(rankWords('Three Of A Kind'), 'three of a kind');
+assert.equal(rankWords('a pair of Tens'), 'a pair of Tens');
+assert.equal(rankWords(undefined), '');
+
+// a hand whose file says nothing of the ending stops at the last action, as before
+assert.equal(replayFrames(turn).at(-1).end, undefined);
 
 // ----- hand 2: an all-in on the river; the part nobody called goes back -----
 {

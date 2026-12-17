@@ -358,3 +358,101 @@ Board [  ]
 Game ended: 2026/05/07 13:05:11 ACST
 Seat 2: Hero folded before Flop (didn't bet)
 Seat 1: aa11bb22 won (₮0.02)
+
+
+CoinPoker Hand #5012: NLH (₮0.05/₮0.10) 2026/05/08 20:00:00 ACST
+Table 'Fixture' 6-max Seat #4 is the button
+Seat 1: aa11bb22 (₮10.50 in chips)
+Seat 2: Hero (₮10 in chips)
+Seat 3: c4c4c4c4 (₮10.20 in chips)
+Seat 4: d5d5d5d5 (₮20 in chips)
+Seat 5: e6e6e6e6 (₮8.02 in chips)
+Seat 6: f7f7f7f7 (₮9.90 in chips)
+e6e6e6e6: posts small blind ₮0.05
+f7f7f7f7: posts big blind ₮0.10
+*** HOLE CARDS ***
+Dealt to aa11bb22
+Dealt to Hero [2s 2d]
+Dealt to c4c4c4c4
+Dealt to d5d5d5d5
+Dealt to e6e6e6e6
+Dealt to f7f7f7f7
+aa11bb22: folds
+Hero: raises ₮0.10 to ₮0.20
+c4c4c4c4: raises ₮0.50 to ₮0.70
+d5d5d5d5: folds
+e6e6e6e6: folds
+f7f7f7f7: folds
+Hero: calls ₮0.50
+*** FLOP *** [6d 4h 5c]
+Hero: checks
+c4c4c4c4: checks
+*** TURN *** [6d 4h 5c] [8c]
+Hero: bets ₮0.78
+c4c4c4c4: calls ₮0.78
+*** RIVER *** [6d 4h 5c 8c] [9c]
+Hero: bets ₮1.56
+c4c4c4c4: calls ₮1.56
+*** SHOWDOWN ***
+c4c4c4c4: shows [Ah 7h] (Straight)
+c4c4c4c4 collected ₮5.92 from pot
+Hero: shows [2s 2d] (One Pair)
+*** SUMMARY ***
+Total pot ₮6.23 | Rake ₮0.31
+Hand was run once
+Board [ 6d 4h 5c 8c 9c ]
+Game ended: 2026/05/08 20:01:30 ACST
+Seat 1: aa11bb22 folded before Flop (didn't bet)
+Seat 2: Hero showed [2s 2d] and lost with One Pair
+Seat 3: c4c4c4c4 showed [Ah 7h] and won (₮5.92) with Straight
+Seat 4: d5d5d5d5 folded before Flop (didn't bet)
+Seat 5: e6e6e6e6 folded before Flop (didn't bet)
+Seat 6: f7f7f7f7 folded before Flop (didn't bet)
+
+
+CoinPoker Hand #5013: NLH (₮0.05/₮0.10) 2026/05/08 20:05:00 ACST
+Table 'Fixture' 6-max Seat #3 is the button
+Seat 1: aa11bb22 (₮10 in chips)
+Seat 3: c4c4c4c4 (₮12 in chips)
+Seat 4: Hero (₮9 in chips)
+Seat 5: e6e6e6e6 (₮15 in chips)
+Hero: posts small blind ₮0.05
+e6e6e6e6: posts big blind ₮0.10
+*** HOLE CARDS ***
+Dealt to aa11bb22
+Dealt to c4c4c4c4
+Dealt to Hero [Td 8d]
+Dealt to e6e6e6e6
+aa11bb22: calls ₮0.10
+c4c4c4c4: folds
+Hero: calls ₮0.05
+e6e6e6e6: checks
+*** FLOP *** [Ts Th 6h]
+Hero: checks
+e6e6e6e6: bets ₮0.10
+aa11bb22: calls ₮0.10
+Hero: calls ₮0.10
+*** TURN *** [Ts Th 6h] [Qc]
+Hero: checks
+e6e6e6e6: bets ₮0.30
+aa11bb22: calls ₮0.30
+Hero: calls ₮0.30
+*** RIVER *** [Ts Th 6h Qc] [Jc]
+Hero: checks
+e6e6e6e6: bets ₮1.50
+aa11bb22: calls ₮1.50
+Hero: calls ₮1.50
+*** SHOWDOWN ***
+e6e6e6e6: shows [Qd Tc] (Full House)
+e6e6e6e6 collected ₮5.70 from pot
+aa11bb22: mucks hand
+Hero: mucks hand
+*** SUMMARY ***
+Total pot ₮6 | Rake ₮0.30
+Hand was run once
+Board [ Ts Th 6h Qc Jc ]
+Game ended: 2026/05/08 20:06:40 ACST
+Seat 1: aa11bb22 didn't show
+Seat 3: c4c4c4c4 folded before Flop (didn't bet)
+Seat 4: Hero showed [Td 8d] and lost with Three Of A Kind
+Seat 5: e6e6e6e6 showed [Qd Tc] and won (₮5.70) with Full House

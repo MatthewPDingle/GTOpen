@@ -7,6 +7,9 @@
 //    and each later street starts with a frame for its cards. A frame of the
 //    user's own action carries `mine`, the index of that decision in
 //    `timeline(hand)` (hand_words.js), where the checker's verdict sits.
+//    A hand whose ending the reader kept (`hand.end`) gets one last frame,
+//    `end: true`: the pot paid out, the shown cards, what the user made.
+//  - `endWords(hand, frame)`: that last frame in words, for the panel.
 //  - `seatSpots(n, hero)`: where each seat sits round the table, the user at
 //    the bottom, the others clockwise from there.
 //  - `stepWords(hand, frame)`: the frame in a few words ("BTN raises to 2.5").
@@ -25,6 +28,11 @@ const r4 = x => Math.round(x * 1e4) / 1e4;
  *   allin }`), null on a frame that only deals; `deal` true on such a frame;
  *   `added` the chips that action put in;
  * - `mine` the user's decision this frame shows, or -1.
+ * The last frame of a hand with an ending has `end: true` and, by seat, `won`
+ * (taken from the pot), `out` (paid for a cash-out), `back` (the part of a bet
+ * nobody called) and `shown` (the cards turned over, else null); `net` is what the
+ * user made in the hand, `rake` what the pot lost on the way (null when it
+ * cannot be told). Its `stacks` are the ones the hand ended with.
  */
 export function replayFrames(hand) {
   const n = hand.n;
@@ -63,6 +71,29 @@ export function replayFrames(hand) {
       keep({ street, board, step: s, added: r4(added), mine: s.p === hand.hero ? mine++ : -1 });
     }
   }
+  const end = hand.end;
+  if (end) {
+    const last = frames.at(-1);
+    // the part of a bet nobody called goes back, the rest is the pot
+    const sorted = [...put].sort((a, b) => b - a);
+    const cap = sorted[1] ?? sorted[0] ?? 0;
+    const back = put.map(x => r4(Math.max(0, x - cap)));
+    put.forEach((x, i) => { stacks[i] += Math.max(0, x - cap); pot += Math.min(x, cap); });
+    put = put.map(() => 0);
+    const won = hand.seats.map((_, i) => r4(end.won?.[i] || 0));
+    const out = hand.seats.map((_, i) => r4(end.out?.[i] || 0));
+    won.forEach((x, i) => { stacks[i] += x + out[i]; });
+    const paid = won.some(x => x > 0);
+    // what the pot lost on the way (rake and fees); a cash-out is paid by the
+    // house, not from the pot, so with one the difference says nothing
+    const rake = paid && !end.out ? r4(pot - won.reduce((a, b) => a + b, 0)) : null;
+    keep({
+      street: last.street, board: last.board, end: true, won, out, back,
+      shown: hand.seats.map((_, i) => end.shown?.[i] || null),
+      net: hand.hero >= 0 && paid ? r4(stacks[hand.hero] - hand.seats[hand.hero].stack) : null,
+      rake: rake != null && rake > 0.005 ? rake : null,
+    });
+  }
   return frames;
 }
 
@@ -86,8 +117,58 @@ const VERB = { fold: 'folds', check: 'checks', call: 'calls', bet: 'bets', raise
 const MY_VERB = { fold: 'fold', check: 'check', call: 'call', bet: 'bet', raise: 'raise to' };
 const DEALT = { pre: 'The cards are dealt', 0: 'The flop', 1: 'The turn', 2: 'The river' };
 
+const list = names => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+/** "three of a kind" for the file's "Three Of A Kind"; PokerStars' "a pair of Tens" stays. */
+export const rankWords = text => (/^[A-Z][a-z]*( [A-Z][a-z]*)*$/.test(text || '') ? text.toLowerCase() : text || '');
+
+/**
+ * The last frame in words:
+ * `{ head, title, net, lines: [{ p, name, me, cards, rank, won, out }], boards: [{ board, who, rank }], rake }`
+ * - `head` "Showdown" when cards were turned over, else "End of the hand";
+ * - `title` who took the pot ("CO wins the pot, 59.2 bb", "You and CO share the pot");
+ * - `net` what the hand did to the user's stack ("+6.8 bb", "−31.2 bb"; '' when
+ *   they folded without a chip in, or the file names no winner);
+ * - `lines`, only after a showdown: the seats still in, winners first, with
+ *   the cards they showed (`cards` null: they did not show), the file's words
+ *   for the hand (`rank`; '' when the board was run more than once, where it
+ *   differs by board), `won` from the pot and `out` paid for a cash-out;
+ * - `boards` only for a hand run more than once: each board, who won it and
+ *   with what.
+ */
+export function endWords(hand, frame) {
+  const name = i => (i === hand.hero ? 'You' : hand.seats[i]?.pos || 'A player');
+  const end = hand.end || {};
+  const seats = hand.seats.map((_, i) => i);
+  const got = i => frame.won[i] + frame.out[i];
+  const winners = seats.filter(i => frame.won[i] > 0).sort((a, b) => frame.won[b] - frame.won[a]);
+  const title = !winners.length ? 'The hand is over'
+    : winners.length === 1 ? `${name(winners[0])} ${winners[0] === hand.hero ? 'win' : 'wins'} the pot, ${num(frame.won[winners[0]])} bb`
+      : `${list(winners.map(name))} share the pot`;
+  const n = frame.net;
+  // a hand the user folded without a chip in says nothing about them
+  const net = n == null || (Math.abs(n) < 0.005 && !got(hand.hero)) ? ''
+    : Math.abs(n) < 0.005 ? '0 bb' : `${n > 0 ? '+' : '−'}${num(Math.abs(n))} bb`;
+  const showdown = frame.shown.some(Boolean);
+  const known = i => !!frame.shown[i] || i === hand.hero;   // the user's own cards are always known
+  const runs = end.runs || [];
+  const lines = !showdown ? [] : seats.filter(i => frame.live[i] || frame.shown[i])
+    .sort((a, b) => got(b) - got(a) || known(b) - known(a) || a - b)
+    .map(i => ({
+      p: i, me: i === hand.hero, name: name(i),
+      cards: frame.shown[i] || (i === hand.hero ? hand.cards : null),
+      rank: runs.length ? '' : rankWords(end.rank?.[i]),
+      won: frame.won[i], out: frame.out[i],
+    }));
+  const boards = runs.map(r => {
+    const who = Object.keys(r.won).map(Number);
+    return { board: r.board, who: list(who.map(name)), rank: who.length === 1 ? rankWords(r.rank?.[who[0]]) : '' };
+  });
+  return { head: showdown ? 'Showdown' : 'End of the hand', title, net, lines, boards, rake: frame.rake };
+}
+
 /** A frame in a few words: "BTN raises to 2.5", "You call 1.8", "The flop". */
 export function stepWords(hand, frame) {
+  if (frame.end) return 'How the hand ended';
   const s = frame.step;
   if (!s) return DEALT[frame.street];
   const me = s.p === hand.hero;
@@ -99,6 +180,7 @@ export function stepWords(hand, frame) {
 
 /** The short label on a seat for the action it just made: "RAISE 2.5", "FOLD". */
 export function stepBadge(frame) {
+  if (frame.end) return '';
   const s = frame.step;
   if (!s) return '';
   if (s.a === 'fold') return 'FOLD';
