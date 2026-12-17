@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.47.3 - 2026-12-17
+
+- Preflop Lab: the built-in CoinPoker scenarios from NL25 up now have the ante those tables play with: 0.16 bb from every seat ($0.04 at $0.10/$0.25, $0.08 at $0.25/$0.50). NL2, NL5 and NL10 have no ante, as before.
+- The NL25 and NL50 ante is read from real hands played there. For NL100, NL200 and NL500 we assumed the same 0.16 bb and have not confirmed it, so check the lobby if you play those.
+- The small blind is now 0.4 bb in the NL5, NL25 and NL500 scenarios, because those tables are $0.02/$0.05, $0.10/$0.25 and $2/$5. It was 0.5 bb.
+
 ## 1.47.2 - 2026-12-17
 
 - My Hands: in a hand's replay it is now plain who you are up against. A player still in the hand has a lit seat and blue card backs, and a seat that folded fades further into the table. Before, the two looked almost alike.

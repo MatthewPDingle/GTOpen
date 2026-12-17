@@ -75,13 +75,20 @@ const CHIP_STYLE = 'display:inline-block;padding:1px 6px;border:1px solid var(--
 const REAL_SIZES = { limperExtra: '1', callerMoney: true, multOop: '4' };
 
 // CoinPoker's six-max cash tables, NL2 to NL500: 5% rake at every stake, and
-// only the cap (in bb, with five or more players dealt in) changes. A pot that
+// the cap (in bb, with five or more players dealt in) changes. A pot that
 // ends before the flop is raked only after a 3-bet, which is the rule the
 // form calls GG Network. Caps as listed after the October 2026 increase.
+// Each row: stake, small blind and big blind in dollars, rake cap in bb, ante
+// in bb. NL25 and up are ante tables: every seat pays 0.16 bb ($0.04 at
+// $0.10/$0.25, $0.08 at $0.25/$0.50, both read from hand histories; NL100 and
+// up are taken to follow the same share and are not confirmed).
 // The sizes, the 33% jam rule and the limps are one set chosen for all eight.
-const COINPOKER_CAPS = [
-  ['NL2', 10], ['NL5', 10], ['NL10', 10], ['NL25', 8],
-  ['NL50', 8], ['NL100', 5], ['NL200', 3], ['NL500', 1.6],
+const COINPOKER_ANTE = 0.16;
+const COINPOKER_TABLES = [
+  ['NL2', 0.01, 0.02, 10, 0], ['NL5', 0.02, 0.05, 10, 0], ['NL10', 0.05, 0.1, 10, 0],
+  ['NL25', 0.1, 0.25, 8, COINPOKER_ANTE], ['NL50', 0.25, 0.5, 8, COINPOKER_ANTE],
+  ['NL100', 0.5, 1, 5, COINPOKER_ANTE], ['NL200', 1, 2, 3, COINPOKER_ANTE],
+  ['NL500', 2, 5, 1.6, COINPOKER_ANTE],
 ];
 
 const PRESETS = [
@@ -120,11 +127,12 @@ const PRESETS = [
     ...REAL_SIZES,
     limp: true, allin: false, ante: 0, rakePct: 5, rakeCap: 2.2,
   },
-  ...COINPOKER_CAPS.map(([stake, rakeCap]) => ({
+  ...COINPOKER_TABLES.map(([stake, smallBlind, bigBlind, rakeCap, ante]) => ({
     name: `CoinPoker ${stake} 6-max 100bb: 5%, ${rakeCap} cap rake`,
+    smallBlind, bigBlind,
     players: 6, stack: 100, opens: '2', mult: '3', maxRaises: 4, jamPct: 33,
     callerMoney: true, multOop: '3.5', laterMult: '3', laterOop: '3.5',
-    limp: true, allin: true, ante: 0, rakePct: 5, rakeCap, rakeType: 'gg',
+    limp: true, allin: true, ante, rakePct: 5, rakeCap, rakeType: 'gg',
   })),
 ];
 
