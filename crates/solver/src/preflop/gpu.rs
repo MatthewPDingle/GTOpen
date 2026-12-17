@@ -169,6 +169,10 @@ pub struct PreflopGpu {
     research_cohorts: Option<cohort_reuse::CohortReuse>,
     throughput_narrow: bool,
     static_cdf: Option<static_cdf::Packed>,
+    /// Samples the current pass prices multi-player pots on: all of them,
+    /// except in a learning pass under `learn_on_samples`.
+    mw_samples: u32,
+    rotation: Option<sample_rotation::Rotation>,
     #[cfg(feature = "preflop-research")]
     research_average_opponents: Option<CudaFunction>,
     #[cfg(feature = "preflop-research")]
@@ -2246,6 +2250,8 @@ impl PreflopGpu {
             research_cohorts: None,
             throughput_narrow: narrow,
             static_cdf: None,
+            mw_samples: super::multiway::SAMPLES as u32,
+            rotation: None,
             #[cfg(feature = "preflop-research")]
             research_average_opponents: None,
             #[cfg(feature = "preflop-research")]
@@ -2976,9 +2982,9 @@ impl PreflopGpu {
                     }
                 }
                 #[cfg(not(feature = "preflop-research"))]
-                let samples = super::multiway::SAMPLES as u32;
+                let samples = self.mw_samples;
                 #[cfg(feature = "preflop-research")]
-                let samples = self.research_samples;
+                let samples = self.research_samples.min(self.mw_samples);
                 #[cfg(feature = "preflop-research")]
                 self.research_pair_project(p, gate)?;
                 for sample_start in (0..samples).step_by(self.mw_batch as usize) {
@@ -3200,9 +3206,11 @@ impl PreflopGpu {
                 continue; // frozen / fully ruled: its own pass writes nothing
             }
             if stopped() {
+                self.rotate_samples(None)?;
                 self.stream.synchronize().map_err(e)?;
                 return Ok(false);
             }
+            self.rotate_samples(Some((*iteration, p)))?;
             #[cfg(feature = "preflop-research")]
             self.research_tables(true)?;
             #[cfg(feature = "preflop-research")]
@@ -3231,6 +3239,8 @@ impl PreflopGpu {
                 self.sweep(p, 0)?;
             }
         }
+        // Every check, download and refresh reads all samples in their original order.
+        self.rotate_samples(None)?;
         if stopped() {
             self.stream.synchronize().map_err(e)?;
             return Ok(false);
@@ -5972,4 +5982,6 @@ mod cdf_zero_predicate;
 #[cfg(all(test, feature = "preflop-research"))]
 mod rank_pipeline;
 
+mod sample_rotation;
+pub use sample_rotation::{LEARN_SAMPLES, LEARN_SEED, ROTATE_ABOVE_GAP};
 mod static_cdf;

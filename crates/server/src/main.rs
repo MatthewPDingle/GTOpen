@@ -2233,7 +2233,38 @@ async fn pf_solve(
                     let budget = gpu_budget().0;
                     let s = lock_unpoisoned(&solver);
                     match solver::preflop::gpu::PreflopGpu::new_throughput(&s, budget) {
-                        Ok((g, selection)) => {
+                        Ok((mut g, selection)) => {
+                            // Pots with three or more players: learn on a rotating
+                            // share of the sample deals, check on all of them. The
+                            // engine says where that does not apply (ICM, the trust
+                            // dial, side pots, large-game mode) and stays as it was.
+                            // A game already measured as close to solved starts on
+                            // every sample, as the check below switches a running one.
+                            // GTOPEN_FULL_SAMPLES=1 is for comparing against it.
+                            let close = {
+                                let st = status.lock().unwrap();
+                                st.accuracy_iteration == Some(s.iteration)
+                                    && st.gap_total < solver::preflop::gpu::ROTATE_ABOVE_GAP
+                            };
+                            let rotation = if std::env::var_os("GTOPEN_FULL_SAMPLES").is_some() {
+                                Err("GTOPEN_FULL_SAMPLES is set".to_string())
+                            } else {
+                                g.learn_on_samples(
+                                    &s,
+                                    solver::preflop::gpu::LEARN_SAMPLES,
+                                    solver::preflop::gpu::LEARN_SEED,
+                                )
+                                .and_then(|()| g.set_rotating(!close))
+                            };
+                            match &rotation {
+                                Ok(()) => println!(
+                                    "preflop learning on {} of 1024 multiway samples a pass",
+                                    g.learning_samples()
+                                ),
+                                Err(why) => {
+                                    println!("preflop learning on every multiway sample: {why}")
+                                }
+                            }
                             let mut st = status.lock().unwrap();
                             st.gpu = true;
                             st.gpu_note = if selection.mode == "large_game" {
@@ -2618,6 +2649,22 @@ async fn pf_solve(
                         .filter(|(_, l)| **l)
                         .map(|(g, _)| g)
                         .sum();
+                    // A share of the samples gets a game close; the last stretch
+                    // needs all of them (ROTATE_ABOVE_GAP says why, and why a
+                    // game whose gap rises again goes back to the share).
+                    #[cfg(feature = "gpu")]
+                    if let Some(g) = gpu.as_mut() {
+                        let share = total >= solver::preflop::gpu::ROTATE_ABOVE_GAP;
+                        if g.can_rotate() && g.rotating() != share {
+                            match g.set_rotating(share) {
+                                Ok(()) => println!(
+                                    "preflop learning on {} of 1024 multiway samples a pass from round {iteration} (gap {total:.5})",
+                                    g.learning_samples()
+                                ),
+                                Err(err) => println!("preflop gpu: changing the sample share failed ({err})"),
+                            }
+                        }
+                    }
                     let mut st = status.lock().unwrap();
                     st.iteration = iteration;
                     st.phase = "iterating".into();

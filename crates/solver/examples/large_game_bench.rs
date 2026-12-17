@@ -6,7 +6,13 @@
 //!   MODE  cpu | auto (what the app picks) | normal | large
 //!   parts pins the large-game cut (2, 3, 4, 6, 8, 12, 16, ...)
 //! Env: BENCH_BUDGET_MB (default: free graphics memory less 512 MB),
-//!      BENCH_PIN=batch,cache (large mode: e.g. "32,true", to match a normal run's layout).
+//!      BENCH_PIN=batch,cache (large mode: e.g. "32,true", to match a normal run's layout),
+//!      BENCH_LEARN_SAMPLES=64 (learn on a rotating share of the 1,024 multiway samples;
+//!      checks keep all of them), BENCH_LEARN_SEED (default 1),
+//!      BENCH_CHECK_EVERY=N (a full accuracy check every N rounds, timed apart),
+//!      BENCH_SWITCH_GAP=0.01 (as the app: every sample while a check is under this),
+//!      BENCH_CPU_CHECK=1 (also check the result on the processor),
+//!      BENCH_SAVE=path.gtop (save the solved game, for preflop_compare).
 use std::{sync::Arc, time::Instant};
 
 use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopConfig, PreflopSolver};
@@ -111,15 +117,64 @@ fn main() {
         serde_json::json!({"event": "engine", "selection": selection, "large_game": g.large_game(),
         "multiway_batch": g.layout().0, "hu_equity_cache": g.layout().1, "seconds": t.elapsed().as_secs_f64()})
     );
+    if let Some(samples) = std::env::var("BENCH_LEARN_SAMPLES")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+    {
+        let seed = std::env::var("BENCH_LEARN_SEED")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1u64);
+        g.learn_on_samples(&s, samples, seed)
+            .expect("sample rotation");
+        println!(
+            "{}",
+            serde_json::json!({"event": "rotation", "learning_samples": g.learning_samples(), "seed": seed})
+        );
+    }
+    let check_every: Option<u32> = std::env::var("BENCH_CHECK_EVERY")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|&n| n > 0);
+    let switch_gap: Option<f64> = std::env::var("BENCH_SWITCH_GAP")
+        .ok()
+        .and_then(|v| v.parse().ok());
     let (mut times, mut refreshes) = (Vec::new(), Vec::new());
+    let (mut learning, mut checking) = (0f64, 0f64);
     for _ in 0..iterations {
         let t = Instant::now();
         g.iterate(&mut s).expect("iterate");
         times.push(t.elapsed().as_secs_f64());
+        learning += times.last().unwrap();
         println!(
             "{}",
             serde_json::json!({"event": "iteration", "engine": mode, "iteration": s.iteration, "seconds": times.last()})
         );
+        // the app's accuracy check, on every sample; its time is kept apart from learning
+        if check_every.is_some_and(|n| s.iteration % n == 0) {
+            let t = Instant::now();
+            let (gaps, _) = g.gaps_and_evs().expect("evaluate");
+            let seconds = t.elapsed().as_secs_f64();
+            checking += seconds;
+            let total = gaps.iter().sum::<f64>();
+            println!(
+                "{}",
+                serde_json::json!({"event": "check", "iteration": s.iteration, "gap_total": total,
+                "gaps": gaps, "seconds": seconds, "learning_seconds": learning, "checking_seconds": checking,
+                "learning_samples": g.learning_samples()})
+            );
+            if let Some(level) = switch_gap {
+                let share = total >= level;
+                if g.can_rotate() && g.rotating() != share {
+                    g.set_rotating(share).expect("sample share");
+                    println!(
+                        "{}",
+                        serde_json::json!({"event": "sample_share", "iteration": s.iteration, "gap_total": total,
+                        "learning_samples": g.learning_samples()})
+                    );
+                }
+            }
+        }
         // learned flop values: the host refreshes them from the device's averages, as the app does
         if s.leaf_refresh_due(s.iteration) {
             let t = Instant::now();
@@ -129,6 +184,7 @@ fn main() {
             let refreshed = t.elapsed().as_secs_f64();
             g.upload_leaf_corr(&s).expect("upload");
             refreshes.push(t.elapsed().as_secs_f64());
+            learning += refreshes.last().unwrap();
             // the three parts of a refresh, and the host's part by step
             println!(
                 "{}",
@@ -151,6 +207,21 @@ fn main() {
         serde_json::json!({"event": "done", "engine": mode, "large_game": g.large_game(),
         "multiway_batch": g.layout().0, "hu_equity_cache": g.layout().1,
         "iteration_seconds": times, "refresh_seconds": refreshes, "first_check_seconds": first_check, "check_seconds": check,
+        "learning_samples": g.learning_samples(), "learning_seconds": learning,
         "gap_total": gaps.iter().sum::<f64>(), "gaps": gaps, "evs": evs, "fingerprint": fingerprint(&s)})
     );
+    // the processor's own check of the same strategies, on every sample: it must agree with the card's
+    if std::env::var("BENCH_CPU_CHECK").is_ok() {
+        let t = Instant::now();
+        let (gaps, evs) = s.gaps_and_evs();
+        println!(
+            "{}",
+            serde_json::json!({"event": "cpu_check", "seconds": t.elapsed().as_secs_f64(),
+            "gap_total": gaps.iter().sum::<f64>(), "gaps": gaps, "evs": evs})
+        );
+    }
+    if let Ok(path) = std::env::var("BENCH_SAVE") {
+        s.save_game(&path).expect("save");
+        println!("{}", serde_json::json!({"event": "saved", "path": path}));
+    }
 }
