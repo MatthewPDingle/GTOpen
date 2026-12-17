@@ -2233,7 +2233,30 @@ async fn pf_solve(
                     let budget = gpu_budget().0;
                     let s = lock_unpoisoned(&solver);
                     match solver::preflop::gpu::PreflopGpu::new_throughput(&s, budget) {
-                        Ok((g, selection)) => {
+                        Ok((mut g, selection)) => {
+                            // Pots with three or more players: learn on a rotating
+                            // share of the sample deals, check on all of them. The
+                            // engine says where that does not apply (ICM, the trust
+                            // dial, side pots, large-game mode) and stays as it was.
+                            // GTOPEN_FULL_SAMPLES=1 is for comparing against it.
+                            let rotation = if std::env::var_os("GTOPEN_FULL_SAMPLES").is_some() {
+                                Err("GTOPEN_FULL_SAMPLES is set".to_string())
+                            } else {
+                                g.learn_on_samples(
+                                    &s,
+                                    solver::preflop::gpu::LEARN_SAMPLES,
+                                    solver::preflop::gpu::LEARN_SEED,
+                                )
+                            };
+                            match &rotation {
+                                Ok(()) => println!(
+                                    "preflop learning on {} of 1024 multiway samples a pass",
+                                    g.learning_samples()
+                                ),
+                                Err(why) => {
+                                    println!("preflop learning on every multiway sample: {why}")
+                                }
+                            }
                             let mut st = status.lock().unwrap();
                             st.gpu = true;
                             st.gpu_note = if selection.mode == "large_game" {

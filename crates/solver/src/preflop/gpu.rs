@@ -3206,11 +3206,11 @@ impl PreflopGpu {
                 continue; // frozen / fully ruled: its own pass writes nothing
             }
             if stopped() {
-                self.rotate_samples(false)?;
+                self.rotate_samples(None)?;
                 self.stream.synchronize().map_err(e)?;
                 return Ok(false);
             }
-            self.rotate_samples(true)?;
+            self.rotate_samples(Some((*iteration, p)))?;
             #[cfg(feature = "preflop-research")]
             self.research_tables(true)?;
             #[cfg(feature = "preflop-research")]
@@ -3240,7 +3240,7 @@ impl PreflopGpu {
             }
         }
         // Every check, download and refresh reads all samples in their original order.
-        self.rotate_samples(false)?;
+        self.rotate_samples(None)?;
         if stopped() {
             self.stream.synchronize().map_err(e)?;
             return Ok(false);
@@ -5983,4 +5983,5 @@ mod cdf_zero_predicate;
 mod rank_pipeline;
 
 mod sample_rotation;
+pub use sample_rotation::{LEARN_SAMPLES, LEARN_SEED};
 mod static_cdf;

@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.45.0 - 2026-12-17
+
+- Preflop Lab: solves with three or more players in a pot are about two and a half times faster on a graphics card. On our test desktop (RTX 5090) 200 rounds of a six-player 100 bb game took 19 seconds instead of 50.
+- How: pots with three or more players are priced on 1,024 sample deals. A learning round now uses 64 of them, a different set every time, so every deal is still used equally often. Every accuracy check still uses all 1,024, so the accuracy shown is measured exactly as before.
+- Round for round a solve is as accurate as before, but its numbers are no longer the same to the last digit as an older version's. Solving the same game twice still gives the same answer.
+- Games with tournament payouts (ICM), the trust dial, side pots from unequal stacks, and games too big for the card in one piece are solved as before for now.
+- The speed-up arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.44.3 - 2026-12-17
 
 - Preflop Lab: solves with three or more players in a pot are faster on a graphics card, with the same results to the last digit. On our test desktop (RTX 5090) 200 rounds of a six-player 100 bb game took 42 seconds instead of 53.

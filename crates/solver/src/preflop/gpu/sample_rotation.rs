@@ -9,8 +9,9 @@
 //! The kernels and the launch sequence are untouched: the sample tables on
 //! the device are overwritten with a rotated copy before a seat's pass and
 //! restored after the round, so every address a captured graph holds stays
-//! valid. Results are deterministic for a given seed, but they are not the
-//! digits of a full-sample solve.
+//! valid. The window is a function of the seed, the round and the seat, so a
+//! solve gives the same digits whether it runs in one go or is stopped and
+//! picked up by a new engine. They are not the digits of a full-sample solve.
 use super::{
     super::multiway::{CoupledDeck, SAMPLES},
     *,
@@ -24,9 +25,16 @@ struct Tables {
     packed: Option<(Vec<u32>, Vec<u32>, Vec<u32>)>,
 }
 
+/// What the app learns on where the rotation applies (measured 2026-12-17 on
+/// a six-max 100 bb game: rounds 3.7 times cheaper, same closeness to a long
+/// reference solve round for round).
+pub const LEARN_SAMPLES: u32 = 64;
+/// The app's seed: results must not depend on the day or the machine.
+pub const LEARN_SEED: u64 = 90211;
+
 pub(super) struct Rotation {
     samples: u32,
-    rng: u64,
+    seed: u64,
     /// One entry per window start (entry i starts at sample i * batch).
     tables: Vec<Tables>,
     /// The entry on the device now; 0 is the original order.
@@ -34,10 +42,14 @@ pub(super) struct Rotation {
 }
 
 impl Rotation {
-    fn next(&mut self) -> usize {
-        // SplitMix64, as the September experiment drew its offsets.
-        self.rng = self.rng.wrapping_add(0x9e3779b97f4a7c15);
-        let mut z = self.rng;
+    /// The window of seat `seat`'s update in round `round` (SplitMix64 of the three).
+    fn window(&self, round: u32, seat: i32) -> usize {
+        let mut z = self
+            .seed
+            .wrapping_add(
+                ((round as u64) << 8 | (seat as u64 & 0xff)).wrapping_mul(0x9e3779b97f4a7c15),
+            )
+            .wrapping_add(0x9e3779b97f4a7c15);
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
         ((z ^ (z >> 31)) % self.tables.len() as u64) as usize
@@ -120,7 +132,7 @@ impl PreflopGpu {
         }
         self.rotation = Some(Rotation {
             samples,
-            rng: seed,
+            seed,
             tables,
             current: 0,
         });
@@ -132,14 +144,18 @@ impl PreflopGpu {
         self.rotation.as_ref().map_or(SAMPLES as u32, |r| r.samples)
     }
 
-    /// Before a seat's learning pass: the next window. Otherwise: all samples
-    /// in their original order, as every check and download expects.
-    pub(super) fn rotate_samples(&mut self, learning: bool) -> Result<(), String> {
+    /// Before a seat's learning pass (`Some((round, seat))`): its window.
+    /// Otherwise: all samples in their original order, as every check expects.
+    pub(super) fn rotate_samples(&mut self, learning: Option<(u32, i32)>) -> Result<(), String> {
         let Some(r) = self.rotation.as_mut() else {
             return Ok(());
         };
-        let index = if learning { r.next() } else { 0 };
-        self.mw_samples = if learning { r.samples } else { SAMPLES as u32 };
+        let index = learning.map_or(0, |(round, seat)| r.window(round, seat));
+        self.mw_samples = if learning.is_some() {
+            r.samples
+        } else {
+            SAMPLES as u32
+        };
         if index == r.current {
             return Ok(());
         }
@@ -205,11 +221,127 @@ mod tests {
         }
     }
 
+    fn four_seats() -> PreflopSolver {
+        let cfg: crate::preflop::PreflopConfig = serde_json::from_value(serde_json::json!({
+            "positions":["CO","BTN","SB","BB"],"stack":5.0,"posts":[0.0,0.0,0.5,1.0],
+            "limp":true,"open_raises":[2.0],"raise_mults":[3.0],"max_raises":1,
+            "add_allin":false,"rake_pct":5.0,"rake_cap":1.0,"realization":"raw"
+        }))
+        .unwrap();
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
+        let bytes = std::fs::read(path).expect("the equity cache");
+        let eq = Arc::new(crate::preflop::equity::EquityTable::load_or_build(
+            path,
+            u32::from_le_bytes(bytes[..4].try_into().unwrap()),
+        ));
+        PreflopSolver::new(cfg, eq).unwrap()
+    }
+
+    fn rotating(s: &PreflopSolver) -> PreflopGpu {
+        let (mut g, _) = PreflopGpu::new_throughput(s, 2000).unwrap();
+        g.learn_on_samples(s, 64, LEARN_SEED).unwrap();
+        assert_eq!(g.learning_samples(), 64);
+        g
+    }
+
+    /// Needs a card. A check after rotated rounds reads every sample in the
+    /// original order: a fresh full-sample engine on the same strategies agrees.
+    #[test]
+    fn checks_after_rotated_rounds_read_every_sample() {
+        let mut s = four_seats();
+        let mut g = rotating(&s);
+        for _ in 0..7 {
+            g.iterate(&mut s).unwrap();
+        }
+        let rotated = g.gaps_and_evs().unwrap();
+        // a second check replays the captured graph: still every sample
+        assert_eq!(g.gaps_and_evs().unwrap(), rotated);
+        g.sync_to_cpu(&mut s).unwrap();
+        drop(g);
+        let (mut fresh, _) = PreflopGpu::new_throughput(&s, 2000).unwrap();
+        assert_eq!(fresh.learning_samples(), SAMPLES as u32);
+        assert_eq!(fresh.gaps_and_evs().unwrap(), rotated);
+        let (cpu_gaps, cpu_evs) = s.gaps_and_evs();
+        for (a, b) in rotated
+            .0
+            .iter()
+            .chain(&rotated.1)
+            .zip(cpu_gaps.iter().chain(&cpu_evs))
+        {
+            assert!((a - b).abs() < 1e-4, "{a} {b}");
+        }
+    }
+
+    /// Needs a card. Stopped and picked up by a new engine, a solve ends on the
+    /// same digits as one that ran through; and they are not a full-sample solve's.
+    #[test]
+    fn a_rotated_solve_is_the_same_in_one_go_or_in_parts() {
+        let mut through = four_seats();
+        let mut g = rotating(&through);
+        for _ in 0..6 {
+            g.iterate(&mut through).unwrap();
+        }
+        g.sync_to_cpu(&mut through).unwrap();
+        drop(g);
+
+        let mut parts = four_seats();
+        let mut g = rotating(&parts);
+        for _ in 0..2 {
+            g.iterate(&mut parts).unwrap();
+        }
+        // an interrupted round changes nothing that the next one does not redo
+        let mut counter = parts.iteration;
+        assert!(!g
+            .try_iterate_counter(&mut counter, Some(&AtomicBool::new(true)))
+            .unwrap());
+        assert_eq!(counter, parts.iteration);
+        g.iterate(&mut parts).unwrap();
+        g.sync_to_cpu(&mut parts).unwrap();
+        drop(g);
+        let mut g = rotating(&parts);
+        for _ in 0..3 {
+            g.iterate(&mut parts).unwrap();
+        }
+        g.sync_to_cpu(&mut parts).unwrap();
+        drop(g);
+        assert_eq!(parts.iteration, through.iteration);
+        assert_eq!(parts.arena_snapshot(), through.arena_snapshot());
+
+        let mut full = four_seats();
+        let (mut g, _) = PreflopGpu::new_throughput(&full, 2000).unwrap();
+        for _ in 0..6 {
+            g.iterate(&mut full).unwrap();
+        }
+        g.sync_to_cpu(&mut full).unwrap();
+        assert_ne!(full.arena_snapshot(), through.arena_snapshot());
+    }
+
+    /// Needs a card. Sixty rotated rounds learn about as well as sixty full ones.
+    #[test]
+    fn rotated_rounds_converge_like_full_ones() {
+        let gap = |rotate: bool| {
+            let mut s = four_seats();
+            let (mut g, _) = PreflopGpu::new_throughput(&s, 2000).unwrap();
+            if rotate {
+                g.learn_on_samples(&s, 64, LEARN_SEED).unwrap();
+            }
+            for _ in 0..60 {
+                g.iterate(&mut s).unwrap();
+            }
+            g.gaps_and_evs().unwrap().0.iter().sum::<f64>()
+        };
+        let (full, rotated) = (gap(false), gap(true));
+        assert!(
+            rotated < 2.0 * full + 0.002,
+            "full {full} rotated {rotated}"
+        );
+    }
+
     #[test]
     fn every_window_start_is_drawn() {
-        let mut r = Rotation {
+        let r = Rotation {
             samples: 64,
-            rng: 1,
+            seed: 1,
             tables: (0..32)
                 .map(|_| Tables {
                     order: vec![],
@@ -221,9 +353,19 @@ mod tests {
             current: 0,
         };
         let mut seen = [0u32; 32];
-        for _ in 0..3200 {
-            seen[r.next()] += 1;
+        for round in 0..534 {
+            for seat in 0..6 {
+                seen[r.window(round, seat)] += 1;
+            }
         }
         assert!(seen.iter().all(|&n| n > 50 && n < 150), "{seen:?}");
+        // a seat must not be tied to a few windows, nor a round to one
+        for seat in 0..6 {
+            let mut own = [false; 32];
+            (0..534).for_each(|round| own[r.window(round, seat)] = true);
+            assert!(own.iter().all(|&x| x));
+        }
+        assert!((0..6).any(|seat| r.window(9, seat) != r.window(9, 0)));
+        assert_eq!(r.window(40, 3), r.window(40, 3));
     }
 }
