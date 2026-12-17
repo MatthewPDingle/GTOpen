@@ -475,6 +475,257 @@ fn suit_isomorphism_equivalence() {
     );
 }
 
+/// Setwise board isomorphism: verifies exact symmetry group orders and subgroup
+/// closure on paired, trips, and unpaired boards, and confirms setwise == pointwise
+/// on every unpaired flop texture.
+#[test]
+fn setwise_flop_isomorphism_group_orders_and_unpaired_identity() {
+    let make_spot = |board: &str| {
+        Spot::new(SpotConfig {
+            board: board.to_string(),
+            range_oop: "TT,99,88,77,AKs,AQs,AJs,JTs,T9s,87s,AKo,KQo".to_string(),
+            range_ip: "QQ,JJ,TT,AKs,KQs,QJs,T9s,98s,AQo".to_string(),
+            tree: TreeConfig {
+                starting_pot: 60.0,
+                effective_stack: 120.0,
+                max_raises: 1,
+                oop: [sizing("50", ""), sizing("50", ""), sizing("50", "")],
+                ip: [sizing("50", ""), sizing("50", ""), sizing("50", "")],
+                ..Default::default()
+            },
+        })
+        .unwrap()
+    };
+
+    for (board, want_perms) in [
+        ("7c7dAh", 2usize), // paired rainbow: c<->d
+        ("7c7dAc", 2),      // paired two-tone: h<->s
+        ("7c7d7h", 6),      // trips: S_3 on {c, d, h}
+        ("7c7dAhAs", 4),    // two-pair turn: {c<->d} x {h<->s}
+        ("Ks7h2d", 1),      // unpaired rainbow
+        ("Td9d6h", 2),      // unpaired two-tone: c<->s
+        ("Qs8s3s", 6),      // unpaired monotone: S_3 on {c, d, h}
+    ] {
+        let sp = make_spot(board);
+        assert_eq!(
+            sp.suit_perms.len(),
+            want_perms,
+            "{board}: suit_perms={:?}",
+            sp.suit_perms
+        );
+        assert_eq!(sp.suit_perms[0], [0, 1, 2, 3], "{board}: identity first");
+        for a in &sp.suit_perms {
+            for b in &sp.suit_perms {
+                let comp = [
+                    b[a[0] as usize],
+                    b[a[1] as usize],
+                    b[a[2] as usize],
+                    b[a[3] as usize],
+                ];
+                assert!(
+                    sp.suit_perms.contains(&comp),
+                    "{board}: suit_perms not closed under composition"
+                );
+            }
+        }
+    }
+
+    // On unpaired flops (three distinct ranks), suit permutations preserve rank,
+    // so setwise stabilization must match pointwise stabilization identically.
+    for board in ["Ks7h2d", "Td9d6h", "Qs8s3s"] {
+        let sp = make_spot(board);
+        let mut pointwise = Vec::new();
+        for a in 0..4u8 {
+            for b in 0..4u8 {
+                if b == a {
+                    continue;
+                }
+                for c in 0..4u8 {
+                    if c == a || c == b {
+                        continue;
+                    }
+                    let d = 6 - a - b - c;
+                    let pm = [a, b, c, d];
+                    if sp
+                        .board
+                        .iter()
+                        .all(|&card| (card / 4) * 4 + pm[(card % 4) as usize] == card)
+                    {
+                        pointwise.push(pm);
+                    }
+                }
+            }
+        }
+        assert_eq!(sp.suit_perms, pointwise, "{board}: setwise != pointwise");
+    }
+}
+
+/// Setwise flop isomorphism on paired-rainbow (7c7dAh, 2 perms) and trips
+/// (7c7d7h, 6 perms) boards: iso-on matches iso-off convergence, independent
+/// iso-off best response on the symmetrized strategy matches iso-on BR,
+/// mirrored turn runouts agree, and save/load preserves strategies and BR.
+#[test]
+fn setwise_flop_isomorphism_paired_and_trips_equivalence() {
+    use solver::{tree::KIND_ACTION, PathStep};
+
+    let cases: [(&str, usize, &[&str]); 2] = [
+        ("7c7dAh", 2, &["4c", "4d"]),
+        ("7c7d7h", 6, &["4c", "4d", "4h"]),
+    ];
+
+    for (board, want_perms, mirror_turns) in cases {
+        let config = SpotConfig {
+            board: board.to_string(),
+            range_oop: "TT,99,88,AKs,AQs,KQs,JTs,T9s,AKo".to_string(),
+            range_ip: "QQ,JJ,TT,AKs,AQs,QJs,T9s,AQo".to_string(),
+            tree: TreeConfig {
+                starting_pot: 60.0,
+                effective_stack: 90.0,
+                max_raises: 1,
+                oop: [sizing("50", ""), sizing("50", ""), sizing("50", "")],
+                ip: [sizing("50", ""), sizing("50", ""), sizing("50", "")],
+                ..Default::default()
+            },
+        };
+        let spot = Arc::new(Spot::new(config).unwrap());
+        assert_eq!(spot.suit_perms.len(), want_perms, "{board}");
+
+        let mut iso = Solver::new(spot.clone());
+        iso.use_isomorphism = true;
+        let mut plain = Solver::new(spot.clone());
+        plain.use_isomorphism = false;
+
+        let mut iters = 0u32;
+        while iters < 250 {
+            iso.iterate();
+            plain.iterate();
+            iters += 1;
+            if iters >= 40 && iters % 20 == 0 {
+                let ei = iso.exploitability() / 60.0 * 100.0;
+                let ep = plain.exploitability() / 60.0 * 100.0;
+                if ei <= 0.3 && ep <= 0.3 {
+                    break;
+                }
+            }
+        }
+        let e_iso = iso.exploitability() / 60.0 * 100.0;
+        let e_plain = plain.exploitability() / 60.0 * 100.0;
+        assert!(e_iso <= 0.3, "{board}: iso expl {e_iso}% > 0.3%");
+        assert!(e_plain <= 0.3, "{board}: plain expl {e_plain}% > 0.3%");
+        assert!(
+            (e_iso - e_plain).abs() < 0.05,
+            "{board}: iso {e_iso}% vs plain {e_plain}%"
+        );
+
+        // Symmetrize, then evaluate an independent iso-off best response on the
+        // iso-solved strategy.
+        iso.ensure_symmetric();
+        iso.use_isomorphism = false;
+        let e_indep = iso.exploitability() / 60.0 * 100.0;
+        assert!(
+            (e_indep - e_iso).abs() < 1e-4,
+            "{board}: independent iso-off BR {e_indep}% != iso BR {e_iso}%"
+        );
+
+        // Root EVs agree between iso and plain.
+        let va = iso.node_view(&[]).unwrap();
+        let vb = plain.node_view(&[]).unwrap();
+        for p in 0..2 {
+            let avg = |v: &solver::NodeView| {
+                let (mut n, mut d) = (0f64, 0f64);
+                for h in &v.players[p].hands {
+                    if let Some(ev) = h.ev {
+                        n += ev as f64 * h.reach as f64;
+                        d += h.reach as f64;
+                    }
+                }
+                n / d
+            };
+            let (a, b) = (avg(&va), avg(&vb));
+            assert!(
+                (a - b).abs() < 0.5,
+                "{board} player {p} root EV mismatch: iso {a} vs plain {b}"
+            );
+        }
+
+        // Mirrored turn branches after check/check must have identical aggregate
+        // strategy frequencies.
+        let agg_freq = |card: &str| {
+            let v = iso
+                .node_view(&[
+                    PathStep::Action { index: 0 },
+                    PathStep::Action { index: 0 },
+                    PathStep::Card {
+                        card: card.to_string(),
+                    },
+                ])
+                .unwrap();
+            let (mut n, mut d) = (0f64, 0f64);
+            for h in &v.players[0].hands {
+                if let Some(s) = &h.strategy {
+                    n += s[0] as f64 * h.reach as f64;
+                    d += h.reach as f64;
+                }
+            }
+            n / d
+        };
+        let f0 = agg_freq(mirror_turns[0]);
+        for &c in &mirror_turns[1..] {
+            let fc = agg_freq(c);
+            assert!(
+                (f0 - fc).abs() < 1e-4,
+                "{board}: mirrored turn {c} freq {fc} != {} freq {f0}",
+                mirror_turns[0]
+            );
+        }
+
+        // Save/load round-trip preserves every action node's strategy and the
+        // independent iso-off BR.
+        iso.use_isomorphism = true;
+        let save_path = std::env::temp_dir().join(format!(
+            "gtopen_setwise_iso_{board}_{}.gto",
+            std::process::id()
+        ));
+        let save_str = save_path.to_str().unwrap();
+        iso.save(save_str).unwrap();
+        let mut loaded = Solver::load(save_str).unwrap();
+        let _ = std::fs::remove_file(&save_path);
+        for (i, n) in spot.tree.nodes.iter().enumerate() {
+            if n.kind == KIND_ACTION {
+                let a = iso.average_strategy(i as u32, n);
+                let b = loaded.average_strategy(i as u32, n);
+                assert!(
+                    a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()),
+                    "{board}: save/load strategy mismatch at node {i}"
+                );
+            }
+        }
+        loaded.use_isomorphism = false;
+        let e_loaded = loaded.exploitability() / 60.0 * 100.0;
+        assert!(
+            (e_loaded - e_indep).abs() < 1e-6,
+            "{board}: loaded iso-off BR {e_loaded}% != {e_indep}%"
+        );
+
+        #[cfg(feature = "gpu")]
+        {
+            let plan_iso = solver::gpu::plan::GpuPlan::build(&spot, true);
+            let plan_plain = solver::gpu::plan::GpuPlan::build(&spot, false);
+            let elem_iso: usize = plan_iso.arena_elements.iter().sum();
+            let elem_plain: usize = plan_plain.arena_elements.iter().sum();
+            assert!(
+                elem_iso < elem_plain,
+                "{board}: GPU iso plan should shrink arenas ({elem_iso} vs {elem_plain})"
+            );
+            eprintln!(
+                "{board} (perms={want_perms}): gpu arena elements {elem_iso}/{elem_plain} ({:.3}x), \
+                 iters={iters}, iso_br={e_iso:.4}%, indep_br={e_indep:.4}%, plain_br={e_plain:.4}%",
+                elem_iso as f64 / elem_plain as f64
+            );
+        }
+    }
+}
+
 fn small_flop_config() -> SpotConfig {
     SpotConfig {
         board: "Th9h2c".to_string(),
