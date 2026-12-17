@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.48.2 - 2026-12-17
+
+- Preflop Lab: the ante in the built-in CoinPoker scenarios from NL25 up is now 0.24 bb from every seat, not 0.16. CoinPoker's NL25 tables charge $0.06 today; the 0.16 came from hands played in the spring, when it was $0.04.
+- Only NL25 is confirmed at the table. NL50, NL100, NL200 and NL500 use the same 0.24 bb as our best estimate, so check the lobby if you play those.
+
 ## 1.48.1 - 2026-12-17
 
 - Preflop Lab: the built-in CoinPoker scenarios from NL25 up now have the ante those tables play with: 0.16 bb from every seat ($0.04 at $0.10/$0.25, $0.08 at $0.25/$0.50). NL2, NL5 and NL10 have no ante, as before.
