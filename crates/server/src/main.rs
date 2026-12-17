@@ -2238,7 +2238,7 @@ async fn pf_solve(
                             // share of the sample deals, check on all of them. The
                             // engine says where that does not apply (ICM, the trust
                             // dial, side pots, large-game mode) and stays as it was.
-                            // A game already measured as close to solved goes on with
+                            // A game already measured as close to solved starts on
                             // every sample, as the check below switches a running one.
                             // GTOPEN_FULL_SAMPLES=1 is for comparing against it.
                             let close = {
@@ -2248,14 +2248,13 @@ async fn pf_solve(
                             };
                             let rotation = if std::env::var_os("GTOPEN_FULL_SAMPLES").is_some() {
                                 Err("GTOPEN_FULL_SAMPLES is set".to_string())
-                            } else if close {
-                                Err("the game is close to solved".to_string())
                             } else {
                                 g.learn_on_samples(
                                     &s,
                                     solver::preflop::gpu::LEARN_SAMPLES,
                                     solver::preflop::gpu::LEARN_SEED,
                                 )
+                                .and_then(|()| g.set_rotating(!close))
                             };
                             match &rotation {
                                 Ok(()) => println!(
@@ -2651,15 +2650,18 @@ async fn pf_solve(
                         .map(|(g, _)| g)
                         .sum();
                     // A share of the samples gets a game close; the last stretch
-                    // needs all of them (ROTATE_ABOVE_GAP says why).
+                    // needs all of them (ROTATE_ABOVE_GAP says why, and why a
+                    // game whose gap rises again goes back to the share).
                     #[cfg(feature = "gpu")]
                     if let Some(g) = gpu.as_mut() {
-                        if g.rotating() && total < solver::preflop::gpu::ROTATE_ABOVE_GAP {
-                            match g.learn_on_every_sample() {
+                        let share = total >= solver::preflop::gpu::ROTATE_ABOVE_GAP;
+                        if g.can_rotate() && g.rotating() != share {
+                            match g.set_rotating(share) {
                                 Ok(()) => println!(
-                                    "preflop learning on every multiway sample from round {iteration} (gap {total:.5})"
+                                    "preflop learning on {} of 1024 multiway samples a pass from round {iteration} (gap {total:.5})",
+                                    g.learning_samples()
                                 ),
-                                Err(err) => println!("preflop gpu: leaving the sample share failed ({err})"),
+                                Err(err) => println!("preflop gpu: changing the sample share failed ({err})"),
                             }
                         }
                     }

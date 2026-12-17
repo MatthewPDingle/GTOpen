@@ -31,12 +31,14 @@ struct Tables {
 pub const LEARN_SAMPLES: u32 = 64;
 /// The app's seed: results must not depend on the day or the machine.
 pub const LEARN_SEED: u64 = 90211;
-/// The app rotates only while the last check's total gap (bb) is at or above
-/// this, then learns on every sample again (`learn_on_every_sample`). A share
-/// of the samples is noise that a nearly solved game cannot average away: on a
+/// The app rotates while the last check's total gap (bb) is at or above this
+/// and learns on every sample while it is under (`set_rotating`). A share of
+/// the samples is noise that a nearly solved game cannot average away: on a
 /// six-max 100 bb game without Leafnet, 64 samples stood at 0.0023 bb after
 /// 400 rounds where every sample stood at 0.0005, and in time the two crossed
 /// near 0.003. Above this level the rotating rounds were ahead in every test.
+/// The rule goes both ways: a Leafnet game can read low at its first check and
+/// jump at the first refresh of the flop values, and it then rotates again.
 pub const ROTATE_ABOVE_GAP: f64 = 0.01;
 
 pub(super) struct Rotation {
@@ -46,6 +48,8 @@ pub(super) struct Rotation {
     tables: Vec<Tables>,
     /// The entry on the device now; 0 is the original order.
     current: usize,
+    /// Off: learning passes use every sample until it is switched on again.
+    on: bool,
 }
 
 impl Rotation {
@@ -142,34 +146,46 @@ impl PreflopGpu {
             seed,
             tables,
             current: 0,
+            on: true,
         });
         Ok(())
     }
 
-    /// Back to learning on every sample, from the next round on. The learning
-    /// graphs hold the share's batch count, so they are captured again.
-    pub fn learn_on_every_sample(&mut self) -> Result<(), String> {
-        if self.rotation.is_none() {
+    /// Learn on the rotating share (`true`) or on every sample (`false`) from
+    /// the next round on. Nothing happens without a rotation or when it is
+    /// already so. The learning graphs hold the batch count, so they are
+    /// captured again.
+    pub fn set_rotating(&mut self, on: bool) -> Result<(), String> {
+        if self.rotation.as_ref().is_none_or(|r| r.on == on) {
             return Ok(());
         }
         self.rotate_samples(None)?;
-        self.rotation = None;
-        self.mw_samples = SAMPLES as u32;
         self.stream.synchronize().map_err(e)?;
+        if let Some(r) = self.rotation.as_mut() {
+            r.on = on;
+        }
         for graph in &mut self.learning_graphs {
             *graph = None;
         }
         Ok(())
     }
 
-    /// Whether learning passes use a rotating share of the samples.
-    pub fn rotating(&self) -> bool {
+    /// Whether a rotation is set up (`learn_on_samples` accepted the game).
+    pub fn can_rotate(&self) -> bool {
         self.rotation.is_some()
     }
 
-    /// Samples a learning pass uses (1,024 unless a rotation is set).
+    /// Whether learning passes use a rotating share of the samples now.
+    pub fn rotating(&self) -> bool {
+        self.rotation.as_ref().is_some_and(|r| r.on)
+    }
+
+    /// Samples a learning pass uses now (1,024 unless a rotation is on).
     pub fn learning_samples(&self) -> u32 {
-        self.rotation.as_ref().map_or(SAMPLES as u32, |r| r.samples)
+        self.rotation
+            .as_ref()
+            .filter(|r| r.on)
+            .map_or(SAMPLES as u32, |r| r.samples)
     }
 
     /// Before a seat's learning pass (`Some((round, seat))`): its window.
@@ -178,6 +194,7 @@ impl PreflopGpu {
         let Some(r) = self.rotation.as_mut() else {
             return Ok(());
         };
+        let learning = learning.filter(|_| r.on);
         let index = learning.map_or(0, |(round, seat)| r.window(round, seat));
         self.mw_samples = if learning.is_some() {
             r.samples
@@ -368,8 +385,8 @@ mod tests {
                 let gap = total(&mut g);
                 assert!(gap < 0.5, "round {round}: {gap}");
                 if gap < ROTATE_ABOVE_GAP {
-                    g.learn_on_every_sample().unwrap();
-                    assert!(!g.rotating());
+                    g.set_rotating(false).unwrap();
+                    assert!(!g.rotating() && g.can_rotate());
                     switched_at = Some(round);
                 }
             }
@@ -383,20 +400,30 @@ mod tests {
         );
     }
 
-    /// Needs a card. After the switch a round is exactly a full-sample round:
-    /// a fresh engine on the same state does the same.
+    /// Needs a card. Switched off, a round is exactly a full-sample round, and
+    /// switched on again exactly a rotated one: a fresh engine on the same
+    /// state does the same both times.
     #[test]
-    fn after_the_switch_rounds_are_full_sample_rounds() {
+    fn switched_rounds_are_what_a_fresh_engine_does() {
         let mut kept = four_seats();
         let mut g = rotating(&kept);
         for _ in 0..5 {
             g.iterate(&mut kept).unwrap();
         }
-        g.learn_on_every_sample().unwrap();
+        g.set_rotating(false).unwrap();
+        assert_eq!(g.learning_samples(), SAMPLES as u32);
         for _ in 0..3 {
             g.iterate(&mut kept).unwrap();
         }
-        let checked = g.gaps_and_evs().unwrap();
+        let off = g.gaps_and_evs().unwrap();
+        g.sync_to_cpu(&mut kept).unwrap();
+        let off_arena = kept.arena_snapshot();
+        g.set_rotating(true).unwrap();
+        assert_eq!(g.learning_samples(), LEARN_SAMPLES);
+        for _ in 0..3 {
+            g.iterate(&mut kept).unwrap();
+        }
+        let on = g.gaps_and_evs().unwrap();
         g.sync_to_cpu(&mut kept).unwrap();
         drop(g);
 
@@ -411,7 +438,15 @@ mod tests {
         for _ in 0..3 {
             g.iterate(&mut fresh).unwrap();
         }
-        assert_eq!(g.gaps_and_evs().unwrap(), checked);
+        assert_eq!(g.gaps_and_evs().unwrap(), off);
+        g.sync_to_cpu(&mut fresh).unwrap();
+        assert_eq!(fresh.arena_snapshot(), off_arena);
+        drop(g);
+        let mut g = rotating(&fresh);
+        for _ in 0..3 {
+            g.iterate(&mut fresh).unwrap();
+        }
+        assert_eq!(g.gaps_and_evs().unwrap(), on);
         g.sync_to_cpu(&mut fresh).unwrap();
         assert_eq!(fresh.arena_snapshot(), kept.arena_snapshot());
     }
@@ -430,6 +465,7 @@ mod tests {
                 })
                 .collect(),
             current: 0,
+            on: true,
         };
         let mut seen = [0u32; 32];
         for round in 0..534 {
