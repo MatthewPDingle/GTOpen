@@ -2461,6 +2461,11 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-seat.ok .bdg { background: #5ca75f; }
 .mh-seat.sm .bdg { background: #e0b84a; }
 .mh-seat.bg .bdg { background: #e05548; color: #fff; }
+/* the last step of a replay: the cards a player showed, and who took the pot */
+.mh-seat.shown .cds { height: 27px; }
+.mh-seat.shown .cds .mh-cd { font-size: 15px; padding: 2px 5px; }
+.mh-seat.took .bx { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.mh-seat.took .bx b { color: var(--ink); }
 .mh-chip { position: absolute; transform: translate(-50%, -50%); font: 600 11.5px var(--font-data); color: #f1e3a8; background: rgba(0, 0, 0, .5); border: 1px solid #7a6a2c; border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
 .mh-dealer { position: absolute; transform: translate(-50%, -50%); width: 16px; height: 16px; border-radius: 50%; background: #e6e6e6; color: #111; font: 700 9.5px/16px var(--font-disp); text-align: center; }
 .mh-say { display: flex; flex-direction: column; gap: 6px; padding: 14px 4px 0 0; min-width: 0; }
@@ -2483,6 +2488,11 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-say .acts .a .rep-tip-swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
 .mh-say .acts .mh-bar { width: 150px; }
 .mh-say .acts .n { font: 12px var(--font-data); font-variant-numeric: tabular-nums; text-align: right; color: var(--ink); white-space: nowrap; }
+.mh-say .ends { display: grid; grid-template-columns: repeat(4, auto); column-gap: 14px; row-gap: 6px; align-items: center; justify-content: start; margin-top: 6px; font-size: 12.5px; white-space: nowrap; }
+.mh-say .ends.runs { grid-template-columns: repeat(3, auto); }
+.mh-say .ends .a.me { font-weight: 700; }
+.mh-say .ends .n { font: 12px var(--font-data); font-variant-numeric: tabular-nums; color: var(--ink); }
+.mh-say .ends .mh-cd { font-size: 13px; }
 .mh-strip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; padding: 7px 0 9px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line2); }
 .mh-strip .btn { flex: none; min-width: 30px; }
 .mh-strip .grp { display: inline-flex; align-items: center; gap: 7px; margin-left: 14px; }
@@ -2490,6 +2500,7 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-strip .dots { display: inline-flex; align-items: center; gap: 4px; }
 .mh-strip .dot { width: 9px; height: 9px; padding: 0; border-radius: 50%; border: 0; background: #4a4a4a; cursor: pointer; }
 .mh-strip .dot.deal { border-radius: 2px; background: #3a3a3a; }
+.mh-strip .dot.end { border-radius: 2px; background: #e6e6e6; transform: rotate(45deg); }
 .mh-strip .dot.me { width: 15px; height: 15px; }
 .mh-strip .dot.me.ok { background: #5ca75f; }
 .mh-strip .dot.me.sm { background: #e0b84a; }

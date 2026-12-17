@@ -145,7 +145,7 @@ Drop a hand history file on the tab, open the game you play in the Preflop Lab, 
 - **Preflop chart.** For a seat and a spot, the chart of what you did beside the solve's with the same cards, the hands you keep getting wrong framed, and the differences added up in words with their cost.
 - **Over time.** What your mistakes cost per 100 hands by sitting, week or month, and each of your biggest leaks then and now: getting fixed, getting worse or no change.
 - **Filters.** Narrow the list, the leaks, the numbers and the charts by date, kind of spot (the pot before the flop, your part in it, players on the flop), seat, the street of your costliest decision, hole cards and big blinds lost.
-- **A replay of every hand.** Click a hand and a table plays it back from the deal, with your seat marked green, yellow or red by what the play cost. Step through it with the arrow keys, or jump to the next mistake.
+- **A replay of every hand.** Click a hand and a table plays it back from the deal, with your seat marked green, yellow or red by what the play cost. Step through it with the arrow keys, or jump to the next mistake. The last step shows how the hand ended: who took the pot, the cards that were shown, and what you won or lost.
 - **Street by street.** Under the table, every decision you made beside the solve's mix for your cards. **Open in Browse** solves that flop again and opens it at your decision with your hand picked.
 - **Only solved play is judged.** Three or more players on the flop are checked before the flop only, and a line the solve never plays is checked up to where it leaves the solve. A grey tag says which.
 

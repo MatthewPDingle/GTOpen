@@ -23,7 +23,7 @@ import {
   gameNotes, STREET_NAME, bbText, NOISE_BB, RANKS, browseMenus,
 } from './hand_check.js';
 import { preWords, timeline, num } from './hand_words.js';
-import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine } from './hand_replay.js';
+import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine, endWords } from './hand_replay.js';
 import { SUIT_GLYPH } from './cards.js';
 import { RARE_STEP } from './preflop_reach.js';
 import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, chartWords } from './hand_leaks.js';
@@ -125,6 +125,28 @@ export function repeatsText(repeats, names = [], all = false) {
       `To read ${repeats === 1 ? 'it' : 'them'} in again, delete ${names.length > 1 ? 'those sessions' : 'that session'} first.`;
   }
   return `${n} ${repeats === 1 ? 'hand' : 'hands'} already in ${where} ${repeats === 1 ? 'was' : 'were'} skipped.`;
+}
+
+/**
+ * Puts how a hand ended (`end`: the shown cards, who took the pot) on the
+ * hands of a session that have none, from a new reading of their file (`read`:
+ * hand id to hand). A session read in before the reader kept the ending gets
+ * it this way without losing what was checked. Returns how many it filled.
+ */
+export function fillEnds(hands, read) {
+  let n = 0;
+  for (const h of hands || []) {
+    const end = !h.end && read?.get(h.id)?.end;
+    if (end) { h.end = end; n++; }
+  }
+  return n;
+}
+
+/** What `fillEnds` did, in a sentence ('' for nothing). */
+export function endsText(n, names = []) {
+  if (!n) return '';
+  const where = names.length === 1 ? `“${names[0]}”` : `${names.length} sessions`;
+  return `${n === 1 ? 'The hand' : `${n.toLocaleString('en-US')} hands`} in ${where} now ${n === 1 ? 'shows' : 'show'} how ${n === 1 ? 'it' : 'they'} ended, at the last step of the replay. What was checked is kept.`;
 }
 
 /** A session name the server keeps as it is (letters, digits, space, - _). */
@@ -500,8 +522,25 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       // a hand another session holds is not taken twice: a newer export of the
       // same table brings only its new hands, and no flop is solved again
       await loadSessions();
-      const { fresh: hands, repeats, names } = newHands(all, await knownHands());
-      const again = repeatsText(repeats, names, !hands.length);
+      const docs = await sessionDocs();
+      const known = new Map();
+      for (const [name, doc] of docs) knownFrom(known, name, doc.hands);
+      const { fresh: hands, repeats, names } = newHands(all, known);
+      // a session read in before 1.48 does not know how its hands ended: the
+      // file says, so a hand it holds gets its ending now and keeps its check
+      const read = new Map(all.map(h => [h.id, h]));
+      const ended = [];
+      let endings = 0;
+      for (const [name, doc] of docs) {
+        const n = fillEnds(doc.hands, read);
+        if (!n) continue;
+        await api.handsSave(name, doc, false);
+        endings += n;
+        ended.push(name);
+      }
+      const ends = endsText(endings, ended);
+      if (ended.includes(S.name)) render();
+      const again = ends && !hands.length ? `Nothing new in that file. ${ends}` : [repeatsText(repeats, names, !hands.length), ends].filter(Boolean).join(' ');
       if (!hands.length) throw say(again);
       // named by the stakes most of the hands were played at, and their days
       const bb = usualBb(hands);
@@ -521,18 +560,17 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     }
   }
 
-  /** Every hand the sessions hold, for `newHands`. A session's document is
-   *  the only place its hand ids are, so each is read once per drop (the open
-   *  one is at hand); one that cannot be read shuts nothing out. */
-  async function knownHands() {
-    const known = new Map();
-    // the list is newest first: go from the other end, so a hand two old
-    // sessions share is named by the older one
+  /** Every session's document, oldest first: the only place a session's hand
+   *  ids are, so each is read once per drop (the open one is at hand); one
+   *  that cannot be read shuts nothing out. The list is newest first, and
+   *  going from the other end names a hand two sessions share by the older. */
+  async function sessionDocs() {
+    const docs = [];
     for (const s of [...S.sessions].reverse()) {
       const doc = s.name === S.name && S.doc ? S.doc : (await api.handsGet(s.name).catch(() => null))?.doc;
-      knownFrom(known, s.name, doc?.hands);
+      if (doc) docs.push([s.name, doc]);
     }
-    return known;
+    return docs;
   }
 
   async function remove(name) {
@@ -817,12 +855,15 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const seats = h.seats.map((seat, i) => {
       const me = i === h.hero, acted = f.step?.p === i;
       const cls = ['mh-seat', me ? 'me' : f.live[i] ? 'vs' : '', spots[i].y > 50 ? 'low' : '', f.live[i] ? '' : 'out', acted ? 'act' : '', acted && me ? verdictOf(e) : ''].filter(Boolean).join(' ');
-      const held = me ? cards(h.cards) : f.live[i] ? '<i class="bk"></i><i class="bk"></i>' : '';
+      const shown = f.end && !me ? f.shown[i] : null;
+      const held = me ? cards(h.cards) : shown ? cards(shown) : f.live[i] ? '<i class="bk"></i><i class="bk"></i>' : '';
+      // the last step: who took the pot, and what a cash-out paid
+      const took = !f.end ? '' : f.won[i] > 0 ? `WINS ${num(f.won[i])}` : f.out[i] > 0 ? `CASHED OUT ${num(f.out[i])}` : '';
       const chip = f.put[i] > 0 ? toward(spots[i], 0.42) : null;
       // the button sits beside the seat's box, on the side of the middle
       const dealer = i === btn ? { x: spots[i].x + (spots[i].x < 49 ? 9.5 : -9.5), y: spots[i].y + (me ? 6 : 4) } : null;
-      return `<div class="${cls}" style="left:${spots[i].x}%;top:${spots[i].y}%">` +
-        (acted ? `<span class="bdg">${esc(stepBadge(f))}</span>` : '') +
+      return `<div class="${cls}${shown ? ' shown' : ''}${took ? ' took' : ''}" style="left:${spots[i].x}%;top:${spots[i].y}%">` +
+        (acted ? `<span class="bdg">${esc(stepBadge(f))}</span>` : took ? `<span class="bdg">${took}</span>` : '') +
         `<span class="cds">${held}</span><span class="bx"><b>${esc(seat.pos)}</b><span>${num(f.stacks[i])}</span></span></div>` +
         (chip ? `<span class="mh-chip" style="left:${chip.x.toFixed(1)}%;top:${chip.y.toFixed(1)}%">${num(f.put[i])}</span>` : '') +
         (dealer ? `<span class="mh-dealer" style="left:${dealer.x.toFixed(1)}%;top:${dealer.y.toFixed(1)}%" data-tip="The button">D</span>` : '');
@@ -835,6 +876,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   // Beside the table: the step in words and, at the user's decision, the verdict.
   function replayPanel(r, f) {
     const h = r.hand;
+    if (f.end) return endPanel(h, f);
     const e = f.mine >= 0 ? r.entries[f.mine] : null;
     const head = `<div class="k">${STREET_NAME[f.street].toUpperCase()}</div><div class="w">${esc(stepWords(h, f))}${f.deal && f.board.length ? ` ${cards(f.board.slice(f.street === 0 ? 0 : -1))}` : ''}</div>`;
     if (!e) return head + `<div class="dim sm-note">${f.deal && f.street === 'pre' ? 'Step through the hand with the arrows. The bigger dots are your decisions: green as the solve, yellow a small loss, red a mistake.' : ''}</div>`;
@@ -850,14 +892,32 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       decisionNotes(d).map(n => `<div class="dim sm-note">${esc(n)}</div>`).join('');
   }
 
+  // The last step: who took the pot, the cards that were shown, what the user made.
+  function endPanel(h, f) {
+    const w = endWords(h, f);
+    const rows = w.lines.map(x =>
+      `<span class="a${x.me ? ' me' : ''}">${esc(x.name)}</span><span>${x.cards ? cards(x.cards) : '<span class="dim">did not show</span>'}</span>` +
+      `<span class="dim">${esc(x.rank)}</span><span class="n">${x.won > 0 ? `wins ${num(x.won)}` : x.out > 0 ? `cashed out ${num(x.out)}` : ''}</span>`).join('');
+    const boards = w.boards.map((b, k) =>
+      `<span class="dim">Board ${k + 1}</span><span>${cards(b.board)}</span><span>${b.who ? `${esc(b.who)}${b.rank ? ` <span class="dim">${esc(b.rank)}</span>` : ''}` : ''}</span>`).join('');
+    const out = w.lines.some(x => x.out > 0);
+    return `<div class="k">${esc(w.head.toUpperCase())}</div><div class="w">${esc(w.title)}</div>` +
+      (w.net ? `<div class="v none" data-tip="What this hand did to your stack: what you took from the pot less what you put in.">YOUR RESULT · ${esc(w.net.toUpperCase())}</div>` : '') +
+      (rows ? `<div class="ends">${rows}</div>` : '') +
+      (boards ? `<div class="ends runs">${boards}</div>` : '') +
+      `<div class="dim sm-note">pot ${num(f.pot)} bb${w.rake ? ` · ${num(w.rake)} bb of it went to rake and fees` : ''}` +
+      `${out ? ' · a cash-out is paid by the site, not from the pot' : ''}</div>`;
+  }
+
   // Under the table: the arrows and one dot per step, street by street.
   function replayStrip(r, frames, at) {
     const h = r.hand;
     const groups = [];
     frames.forEach((f, i) => {
-      if (!groups.length || groups.at(-1).street !== f.street) groups.push({ street: f.street, dots: [] });
+      const group = f.end ? 'end' : f.street;
+      if (!groups.length || groups.at(-1).street !== group) groups.push({ street: group, dots: [] });
       const e = f.mine >= 0 ? r.entries[f.mine] : null;
-      const cls = ['dot', f.mine >= 0 ? 'me' : '', f.mine >= 0 ? verdictOf(e) || 'none' : '', f.deal ? 'deal' : '', i === at ? 'on' : ''].filter(Boolean).join(' ');
+      const cls = ['dot', f.mine >= 0 ? 'me' : '', f.mine >= 0 ? verdictOf(e) || 'none' : '', f.deal ? 'deal' : '', f.end ? 'end' : '', i === at ? 'on' : ''].filter(Boolean).join(' ');
       groups.at(-1).dots.push(`<button type="button" class="${cls}" data-act="step" data-to="${i}" data-tip="${esc(stepWords(h, f))}" aria-label="${esc(stepWords(h, f))}"></button>`);
     });
     const next = frames.findIndex((f, i) => i > at && f.mine >= 0 && ['sm', 'bg'].includes(verdictOf(r.entries[f.mine])));
@@ -865,7 +925,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<button type="button" class="btn sm" data-act="step" data-to="${at - 1}" ${at <= 0 ? 'disabled' : ''} data-tip="One step back (left arrow key)" aria-label="One step back">◀</button>` +
       `<button type="button" class="btn sm" data-act="step" data-to="${at + 1}" ${at >= frames.length - 1 ? 'disabled' : ''} data-tip="One step on (right arrow key)" aria-label="One step on">▶</button>` +
       `<button type="button" class="btn sm" data-act="step" data-to="${next}" ${next < 0 ? 'disabled' : ''} data-tip="Jumps to your next decision that lost something.">NEXT MISTAKE</button>` +
-      groups.map(g => `<span class="grp"><span class="k">${STREET_NAME[g.street].toUpperCase()}</span><span class="dots">${g.dots.join('')}</span></span>`).join('') +
+      groups.map(g => `<span class="grp"><span class="k">${g.street === 'end' ? 'RESULT' : STREET_NAME[g.street].toUpperCase()}</span><span class="dots">${g.dots.join('')}</span></span>`).join('') +
       `</div>`;
   }
 
@@ -873,8 +933,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const frames = replayFrames(r.hand);
     const at = replayAt(r, frames);
     const f = frames[at];
+    // a session read in before the ending was kept: say at the last step how to get it
+    const more = !r.hand.end && at === frames.length - 1
+      ? `<div class="dim sm-note">How this hand ended is not stored yet. Drop your hand history file on My Hands again and it is added. Nothing is checked again.</div>` : '';
     return `<div class="mh-replay" data-at="${at}" data-frames="${frames.length}">` +
-      `<div class="top">${tableHtml(r, f)}<div class="mh-say">${replayPanel(r, f)}</div></div>${replayStrip(r, frames, at)}</div>`;
+      `<div class="top">${tableHtml(r, f)}<div class="mh-say">${replayPanel(r, f)}${more}</div></div>${replayStrip(r, frames, at)}</div>`;
   }
 
   // Step the open hand's replay without drawing the whole list again.

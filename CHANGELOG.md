@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.48.0 - 2026-12-17
+
+- My Hands: the replay of a hand now ends with how the hand ended. One more step after the last action, RESULT, shows who took the pot and how much, the cards the other players turned over at the showdown, and what the hand did to your stack ("YOUR RESULT · −30.4 BB").
+- A player who mucked reads "did not show". A hand run twice lists each board with who won it. A cash-out of an all-in is shown as what it paid.
+- Hands you read in before this version do not have their ending stored. Drop the same hand history file on My Hands again: the hands you already have get their ending, no new session is made and nothing is checked again. Until then the last step of a replay says so.
+- A refresh of the page is enough to get this.
+
 ## 1.47.2 - 2026-12-17
 
 - My Hands: in a hand's replay it is now plain who you are up against. A player still in the hand has a lit seat and blue card backs, and a seat that folded fades further into the table. Before, the two looked almost alike.

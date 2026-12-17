@@ -67,7 +67,7 @@ assert.equal(timeline(byId('9003')).length, 1);
 
 // ----- the page's rows: each decision the check priced sits on the user's action it is about -----
 {
-  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, dayText, whenText, dateKey, leftOutText, newHands, knownFrom, repeatsText, paceText, ranText, busyText, readOpts, secondsLeft, barShare, notePace, recentPace } = await import('../web/js/my_hands.js');
+  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, dayText, whenText, dateKey, leftOutText, newHands, knownFrom, repeatsText, fillEnds, endsText, paceText, ranText, busyText, readOpts, secondsLeft, barShare, notePace, recentPace } = await import('../web/js/my_hands.js');
   const dec = (street, loss) => ({ street, loss, chosen: 0, actions: [{ kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call' }], freqs: [0.5, 0.5], evs: [0, loss], mine: [0, 1], held: 1 });
   const h = byId('9001');
   const doc = {
@@ -209,6 +209,18 @@ assert.equal(timeline(byId('9003')).length, 1);
     assert.equal(repeatsText(9, ['NL10 3 Mar 2026'], true), 'Nothing new: all 9 hands in that file are already in “NL10 3 Mar 2026”. To read them in again, delete that session first.');
     assert.equal(repeatsText(1, ['NL10 3 Mar 2026'], true), 'Nothing new: the hand in that file is already in “NL10 3 Mar 2026”. To read it in again, delete that session first.');
     assert.equal(repeatsText(9, ['a', 'b'], true), 'Nothing new: all 9 hands in that file are already in 2 other sessions. To read them in again, delete those sessions first.');
+    // a session read in before the ending was kept gets it from a new reading
+    // of the file: only where it has none, and nothing else of the hand changes
+    const mine = [{ id: '1', pre: ['kept'] }, { id: '2', end: { won: { 0: 9 } } }, { id: '3' }];
+    const read = new Map([{ id: '1', pre: ['new'], end: { won: { 1: 2 } } }, { id: '2', end: { won: { 0: 1 } } }, { id: '4', end: { won: {} } }].map(x => [x.id, x]));
+    assert.equal(fillEnds(mine, read), 1);
+    assert.deepEqual(mine, [{ id: '1', pre: ['kept'], end: { won: { 1: 2 } } }, { id: '2', end: { won: { 0: 9 } } }, { id: '3' }]);
+    assert.equal(fillEnds(mine, read), 0);
+    assert.equal(fillEnds(undefined, read), 0);
+    assert.equal(endsText(0, []), '');
+    assert.equal(endsText(1, ['A']), 'The hand in “A” now shows how it ended, at the last step of the replay. What was checked is kept.');
+    assert.equal(endsText(16290, ['NL10 3 Mar to 10 Dec 2026']), '16,290 hands in “NL10 3 Mar to 10 Dec 2026” now show how they ended, at the last step of the replay. What was checked is kept.');
+    assert.equal(endsText(30, ['a', 'b']), '30 hands in 2 sessions now show how they ended, at the last step of the replay. What was checked is kept.');
   }
 }
 console.log('hand words: ok');

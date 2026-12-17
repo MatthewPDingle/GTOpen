@@ -132,8 +132,8 @@ assert.equal(gameOf("PokerStars Hand #1: Hold'em No Limit ($1/$2)"), 'holdem');
   // the bomb pot and the Omaha hand are counted and left out; nothing is unreadable
   assert.deepEqual(coin.left, { bomb: 1, other: 1 });
   assert.equal(coin.skipped, 0);
-  const [hu, extra, shove, twice, straddle, anted, even, splash, short] = coin.hands;
-  assert.equal(coin.hands.length, 9);
+  const [hu, extra, shove, twice, straddle, anted, even, splash, short, river, mucked] = coin.hands;
+  assert.equal(coin.hands.length, 11);
   assert.equal(usualBb(coin.hands), 0.1);
 
   // "NLH" is no-limit hold'em; "RETURN" and "Dealt to <player>" without cards are passed over
@@ -195,6 +195,39 @@ assert.equal(gameOf("PokerStars Hand #1: Hold'em No Limit ($1/$2)"), 'holdem');
   assert.equal(short.odd, null);
   assert.deepEqual(short.posts, [0, 0, 0.5, 1]);
   assert.equal(short.board.length, 5);
+
+  // ----- how a hand ended: the shown cards, who took the pot -----
+  // won without a showdown: the pot, in big blinds, and nobody's cards
+  assert.deepEqual(hu.end, { won: { 0: 2 } });
+  assert.deepEqual(straddle.end, { won: { 1: 12.8 } });
+  // a river bet called: both hands are turned over, the file's words for them kept
+  assert.equal(river.odd, null);
+  assert.deepEqual(river.end, {
+    won: { 2: 59.2 },
+    shown: { 1: ['2s', '2d'], 2: ['Ah', '7h'] },
+    rank: { 1: 'One Pair', 2: 'Straight' },
+  });
+  // a hand that is mucked is not shown; the user's own cards are known anyway
+  assert.deepEqual(mucked.end, { won: { 3: 57 }, shown: { 3: ['Qd', 'Tc'] }, rank: { 3: 'Full House' } });
+  // run two times: `won` is the total, `runs` has each board with its winner
+  assert.deepEqual(twice.end.won, { 0: 57, 1: 57 });
+  assert.deepEqual(twice.end.shown, { 0: ['Kh', 'Qh'], 1: ['Qs', 'Qc'] });
+  assert.deepEqual(twice.end.runs, [
+    { board: ['Qd', '7h', '2h', '9c', '3s'], won: { 1: 57 }, rank: { 0: 'One Pair', 1: 'Three Of A Kind' } },
+    { board: ['Qd', '7h', '2h', 'Ah', '5d'], won: { 0: 57 }, rank: { 0: 'Flush', 1: 'Three Of A Kind' } },
+  ]);
+  // the second board changes nothing of what was read before it
+  assert.deepEqual(twice.board, ['Qd', '7h', '2h', '9c', '3s']);
+  // a cash-out is not money from the pot
+  assert.deepEqual(splash.end.won, { 1: 108.5 });
+  assert.deepEqual(splash.end.out, { 3: 25 });
+  assert.deepEqual(Object.keys(splash.end.shown), ['1', '3']);
+  // nobody's name gets into the ending
+  assert.ok(!/[a-f]\d[a-f]\d/.test(JSON.stringify(coin.hands.map(h => h.end))));
+  // PokerStars text: "collected ... from pot" right after the last fold, no showdown
+  assert.deepEqual(readHistory(text).hands[0].end, { won: { 3: 21.65 } });
+  // a file that says nothing of the ending gives no `end`
+  assert.equal(readHistory(text).hands[1].end, undefined);
 
   // read on their own, the other games say what they are
   const blocks = splitHands(readFileSync(new URL('./fixtures/hands_coinpoker.txt', import.meta.url), 'utf8'));
