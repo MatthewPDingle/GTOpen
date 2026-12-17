@@ -801,13 +801,9 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   // ------------------------------------------------------------ replay --
 
   // The frame the open hand's replay shows: the one asked for, else the
-  // costliest decision, else the deal.
+  // deal, so every hand plays back from its beginning (NEXT MISTAKE jumps on).
   function replayAt(r, frames) {
-    if (Number.isInteger(S.step)) return Math.max(0, Math.min(frames.length - 1, S.step));
-    // a hand opened from a leak starts at that leak's decision
-    const from = S.leak?.at[r.hand.id];
-    const k = Number.isInteger(from) ? from : r.worst ? r.entries.indexOf(r.worst) : -1;
-    return Math.max(0, frameOfMine(frames, k));
+    return Number.isInteger(S.step) ? Math.max(0, Math.min(frames.length - 1, S.step)) : 0;
   }
   const verdictOf = e => (!e?.d || !Number.isFinite(e.d.loss) ? '' : lossClass(counted(e.d)));
 
