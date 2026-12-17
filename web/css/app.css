@@ -2495,6 +2495,21 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-say .acts .a .rep-tip-swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
 .mh-say .acts .mh-bar { width: 150px; }
 .mh-say .acts .n { font: 12px var(--font-data); font-variant-numeric: tabular-nums; text-align: right; color: var(--ink); white-space: nowrap; }
+.mh-why { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); max-width: 560px; }
+.mh-why .hd { display: flex; align-items: baseline; gap: 8px; margin-bottom: 5px; }
+.mh-why .hd b { font: 700 9.5px var(--font-disp); letter-spacing: .14em; color: var(--ink-dim); cursor: help; }
+.mh-why .hd span { font-size: 11.5px; color: var(--ink-dim); }
+.mh-why .hd i { font: 600 11.5px var(--font-data); font-style: normal; color: var(--ink); margin-left: auto; }
+.mh-why .rows { display: grid; grid-template-columns: max-content 42px 70px 1fr; column-gap: 10px; row-gap: 4px; align-items: center; }
+.mh-why .l { font-size: 12px; color: var(--ink); white-space: nowrap; }
+.mh-why .n { font: 600 12px var(--font-data); font-variant-numeric: tabular-nums; text-align: right; color: var(--ink); }
+.mh-why .n.cost { color: var(--ink-dim); }
+.mh-why .bar { height: 9px; background: #151515; border-radius: 2px; overflow: hidden; }
+.mh-why .bar i { display: block; height: 100%; }
+.mh-why .t { font-size: 11.5px; line-height: 1.3; color: var(--ink-dim); }
+.mh-why .net { margin-top: 3px; padding-top: 5px; border-top: 1px solid var(--line); }
+.mh-why .l.net { color: var(--ink-dim); }
+.mh-why .t.net { grid-column: 3 / 5; }
 .mh-say .ends { display: grid; grid-template-columns: repeat(4, auto); column-gap: 14px; row-gap: 6px; align-items: center; justify-content: start; margin-top: 6px; font-size: 12.5px; white-space: nowrap; }
 .mh-say .ends.runs { grid-template-columns: repeat(3, auto); }
 .mh-say .ends .a.me { font-weight: 700; }

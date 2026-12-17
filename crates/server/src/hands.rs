@@ -386,6 +386,79 @@ fn loss_of(evs: &[Option<f32>], freqs: &[f64], chosen: usize) -> Option<f64> {
     Some((best - mine).max(0.0))
 }
 
+/// WHY for the user's own cards at their decision: what the bet (or raise)
+/// gains over the check (or call), split as Browse's WHY splits it
+/// (`solver::reasons`), read while the hand's solve is still here. The bet
+/// explained is the user's own when they made one, else the one the range
+/// makes most. One hand against the other player's whole range is a small
+/// part of what the flop's solve took.
+///
+/// `{base, target, river, gain, parts, who}`, or `{none: why}` where there is
+/// nothing to say: "fold" (the user folded), "plain" (no bet or raise to
+/// compare with a check or call), "range" (the range hardly ever takes the
+/// check or call, so the line after it is not solved: a range bet the user
+/// went along with), "quiet" (the range hardly ever makes the bet or raise,
+/// and neither did the user). A hardly played action of the user's own was
+/// solved on before this (`play_sometimes`), so it has its line.
+fn why_of(
+    solver: &Solver,
+    path: &[PathStep],
+    view: &solver::query::NodeView,
+    who: usize,
+    want: (u8, u8),
+    chosen: usize,
+) -> serde_json::Value {
+    let none = |why: &str| serde_json::json!({ "none": why });
+    let kind = |i: usize| view.actions[i].kind.as_str();
+    if kind(chosen) == "fold" {
+        return none("fold");
+    }
+    let target = matches!(kind(chosen), "bet" | "raise").then_some(chosen);
+    let Ok(plan) = solver.reasons_plan(path, None, target) else {
+        return none("plain");
+    };
+    if !plan.base_solved {
+        return none("range");
+    }
+    if !plan.target_solved {
+        return none("quiet");
+    }
+    let Some(mine) = solver.spot.hands[who]
+        .iter()
+        .position(|h| same_combo((h.c1, h.c2), want))
+    else {
+        return none("plain");
+    };
+    // the other player's hands by kind, on the board as it is at the decision
+    let Ok(board) = solver::cards::parse_cards(&view.board.concat()) else {
+        return none("plain");
+    };
+    let groups: Vec<u16> = solver.spot.hands[1 - who]
+        .iter()
+        .map(|h| {
+            let (made, draw) = solver::report::classify(&board, h.c1, h.c2);
+            solver::reasons::story_group(made, draw)
+        })
+        .collect();
+    let Ok(mut acc) = solver.reasons_acc(&plan, &groups) else {
+        return none("plain");
+    };
+    solver.reasons_step(&plan, mine..mine + 1, &groups, &mut acc);
+    let split = solver.reasons_finish(&plan, &acc);
+    let hand = &split.hands[mine];
+    match (&hand.parts, hand.gain) {
+        (Some(parts), Some(gain)) => serde_json::json!({
+            "base": split.base,
+            "target": split.target,
+            "river": split.river,
+            "gain": gain,
+            "parts": parts,
+            "who": hand.who,
+        }),
+        _ => none("plain"),
+    }
+}
+
 struct Walked {
     decisions: Vec<serde_json::Value>,
     cut: serde_json::Value,
@@ -492,6 +565,7 @@ fn walk_hand(
             .and_then(|h| h.evs.clone())
             .unwrap_or_default();
         let loss = loss_of(&evs, &freqs, chosen);
+        let why = why_of(solver, &path, &view, who, want, chosen);
         out.decisions.push(serde_json::json!({
             "street": view.street,
             "board": view.board,
@@ -504,6 +578,8 @@ fn walk_hand(
             "evs": evs,
             "loss": loss,
             "aside": aside,
+            // why the bet earns more or less than the check with these cards
+            "why": why,
             // where Browse opens: the steps before this decision
             "path": path,
         }));
@@ -1314,13 +1390,53 @@ mod tests {
         let decisions = out["decisions"].as_array().unwrap();
         // every decision of the user up to where the walk ended
         assert!(!decisions.is_empty());
+        let mut seen_why = 0;
         for d in decisions {
             let na = d["actions"].as_array().unwrap().len();
             assert_eq!(d["freqs"].as_array().unwrap().len(), na);
             assert_eq!(d["evs"].as_array().unwrap().len(), na);
             assert!(d["loss"].as_f64().unwrap() >= 0.0);
             assert!(d["path"].is_array());
+            // WHY: the parts add up to the bet's value less the check's, and
+            // each part's hands add up to the part
+            let why = &d["why"];
+            let chosen = d["chosen"].as_u64().unwrap() as usize;
+            if d["actions"][chosen]["kind"] == "fold" {
+                assert_eq!(why["none"], "fold");
+            }
+            if let Some(parts) = why["parts"].as_array() {
+                let (base, target) = (
+                    why["base"].as_u64().unwrap() as usize,
+                    why["target"].as_u64().unwrap() as usize,
+                );
+                assert!(matches!(
+                    d["actions"][base]["kind"].as_str(),
+                    Some("check" | "call")
+                ));
+                assert!(matches!(
+                    d["actions"][target]["kind"].as_str(),
+                    Some("bet" | "raise")
+                ));
+                let sum: f64 = parts.iter().map(|x| x.as_f64().unwrap()).sum();
+                let gap = d["evs"][target].as_f64().unwrap() - d["evs"][base].as_f64().unwrap();
+                assert!((sum - gap).abs() < 0.01, "{sum} vs {gap}: {d}");
+                assert!((why["gain"].as_f64().unwrap() - gap).abs() < 0.01);
+                assert_eq!(parts.len(), solver::reasons::PARTS.len());
+                for (k, part) in parts.iter().enumerate() {
+                    let from: f64 = why["who"][k]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|g| g[1].as_f64().unwrap())
+                        .sum();
+                    assert!((from - part.as_f64().unwrap()).abs() < 0.01, "{d}");
+                }
+                seen_why += 1;
+            } else {
+                assert!(why["none"].is_string(), "{d}");
+            }
         }
+        assert!(seen_why > 0, "no decision of this hand got a WHY: {out}");
         assert_eq!(decisions[0]["street"], 0);
         assert_eq!(decisions[0]["path"].as_array().unwrap().len(), 0);
         if out["cut"].is_null() {
@@ -1330,6 +1446,46 @@ mod tests {
             assert_eq!(last["actions"][fold]["kind"], "fold");
             // top set folding to a 75% bet gives up at least the pot it faced
             assert!(last["loss"].as_f64().unwrap() > 5.0, "{last}");
+        }
+    }
+
+    /// The user's own bet is explained whatever the solve thinks of it: a
+    /// bet the range hardly makes is solved on first (`aside`), and then
+    /// both the bet and the check have a solved line to compare.
+    #[test]
+    fn the_users_own_bet_gets_its_why() {
+        let stop = AtomicBool::new(false);
+        // first to act with bottom set: a bet on the flop, called
+        let steps = serde_json::json!([
+            {"kind": "action", "who": 0, "action": "bet", "to": 3.0},
+            {"kind": "action", "who": 1, "action": "call"},
+        ]);
+        let job = job(steps, 0, "2h2d");
+        let Ok(out) = run_job(
+            &stop,
+            &job,
+            200,
+            0.5,
+            4000.0,
+            false,
+            &share::ShareState::default(),
+        ) else {
+            panic!("the hand was not solved");
+        };
+        let d = &out["decisions"][0];
+        let why = &d["why"];
+        let bet = d["chosen"].as_u64().unwrap();
+        assert_eq!(d["actions"][bet as usize]["kind"], "bet");
+        if d["aside"] == true {
+            assert!(why["parts"].is_array(), "{d}");
+        }
+        match why["none"].as_str() {
+            // the range hardly ever checks: no solved check to compare with
+            Some(none) => assert_eq!(none, "range", "{d}"),
+            None => {
+                assert_eq!(why["target"].as_u64(), Some(bet));
+                assert_eq!(why["river"], false);
+            }
         }
     }
 
