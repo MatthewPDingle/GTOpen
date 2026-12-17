@@ -54,6 +54,13 @@ impl Maps {
     }
 }
 
+/// The packed layout's host tables for a sample order: prefix rows, hand
+/// rows, cumulative offsets, and the widest batch (the row stride it needs).
+pub(super) fn host_tables(d: &CoupledDeck, batch: usize) -> (Vec<u32>, Vec<u32>, Vec<u32>, u32) {
+    let maps = Maps::with_batch(d, batch);
+    (maps.prefix, maps.hand, maps.offsets, maps.stride)
+}
+
 fn source(base: &str) -> String {
     let start = base
         .find("extern \"C\" __global__ void pf_exact_reuse_cdf(")

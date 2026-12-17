@@ -32,6 +32,7 @@ mod pairwise;
 pub mod removal;
 pub mod rnr;
 pub use continuation::{ContinuationEstimate, ContinuationPlayerValue};
+mod compare;
 #[cfg(feature = "preflop-research")]
 mod convergence_behavioral_transition;
 #[cfg(feature = "preflop-research")]
@@ -46,6 +47,7 @@ mod convergence_refine_gpu;
 pub mod convergence_research;
 #[cfg(feature = "gpu")]
 pub mod gpu;
+pub use compare::StrategyDistance;
 mod save;
 #[cfg(feature = "preflop-research")]
 pub use convergence_refine_gpu::AncestorResearchState;

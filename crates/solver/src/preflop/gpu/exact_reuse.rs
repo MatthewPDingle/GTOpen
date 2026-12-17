@@ -232,7 +232,7 @@ impl PreflopGpu {
                     shared_mem_bytes: 0,
                 })
                 .map_err(e)?;
-            let samples = super::super::multiway::SAMPLES as u32;
+            let samples = self.mw_samples;
             for sample_start in (0..samples).step_by(self.mw_batch as usize) {
                 let sample_count = self.mw_batch.min(samples - sample_start);
                 #[cfg(all(test, feature = "preflop-research"))]
