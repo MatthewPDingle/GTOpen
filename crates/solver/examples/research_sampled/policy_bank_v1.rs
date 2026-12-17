@@ -108,8 +108,8 @@ pub fn average(
         }
     }
     if total > 0. {
-        for a in 0..n {
-            numerator[a] /= total;
+        for x in numerator.iter_mut().take(n) {
+            *x /= total;
         }
     } else {
         numerator[..n].fill(1. / n as f64);
