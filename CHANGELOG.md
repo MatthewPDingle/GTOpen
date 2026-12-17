@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.49.1 - 2026-12-18
+
+- A solve's progress no longer freezes just after it starts. If you started a solve right after building, editing a lock, stopping or loading, a late status reply from before the solve could stop the progress line, the iteration count and the chart from updating while the solve went on. In the postflop solver it could also show "solve done" at once, and then miss the real end of the solve and the Browse refresh. Fixed in the Preflop Lab and the postflop solver. A refresh of the page is enough.
+- Thanks to Eric Hauser, who found and fixed this (pull request 218).
+
 ## 1.49.0 - 2026-12-17
 
 - My Hands: an opened hand now shows WHY at each of your decisions after the flop. Under the solve's mix for your cards it lists what your bet gains (value, equity denial, bluff) and what it costs (pays off, gets raised, loses action), in big blinds, with the kinds of hand each comes from, and how they net out against a check. It is the same split as WHY in Browse, for your own two cards.
