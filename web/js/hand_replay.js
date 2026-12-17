@@ -91,7 +91,9 @@ export function replayFrames(hand) {
       street: last.street, board: last.board, end: true, won, out, back,
       shown: hand.seats.map((_, i) => end.shown?.[i] || null),
       net: hand.hero >= 0 && paid ? r4(stacks[hand.hero] - hand.seats[hand.hero].stack) : null,
-      rake: rake != null && rake > 0.005 ? rake : null,
+      // a few files leave part of a pot unexplained (30 of 16,290 hands in one
+      // real export): more than rake can be is not called rake
+      rake: rake != null && rake > 0.005 && rake <= Math.max(1, 0.15 * pot) ? rake : null,
     });
   }
   return frames;

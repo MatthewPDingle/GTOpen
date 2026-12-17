@@ -154,6 +154,18 @@ assert.equal(stepBadge(frames[8]), 'CHECK');
   assert.equal(f.rake, null);
   assert.deepEqual(w.lines.map(x => [x.name, x.won, x.out]), [['BTN', 108.5, 0], ['BB', 0, 25]]);
 }
+// the pot less what was taken is only called rake when it can be rake
+{
+  const hand = {
+    n: 2, ante: 0, hero: 0, seats: [{ pos: 'SB', stack: 100 }, { pos: 'BB', stack: 100 }], posts: [0.5, 1],
+    pre: [{ p: 0, a: 'raise', to: 50 }, { p: 1, a: 'call', to: 50 }], flop: [], turn: [], river: [], board: [],
+    end: { won: { 1: 95 } },
+  };
+  assert.equal(replayFrames(hand).at(-1).rake, 5);
+  hand.end = { won: { 1: 70 } };
+  assert.equal(replayFrames(hand).at(-1).rake, null);
+  assert.equal(replayFrames(hand).at(-1).net, -50);
+}
 assert.equal(rankWords('Three Of A Kind'), 'three of a kind');
 assert.equal(rankWords('a pair of Tens'), 'a pair of Tens');
 assert.equal(rankWords(undefined), '');
