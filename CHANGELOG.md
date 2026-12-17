@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.47.2 - 2026-12-17
+
+- My Hands: in a hand's replay it is now plain who you are up against. A player still in the hand has a lit seat and blue card backs, and a seat that folded fades further into the table. Before, the two looked almost alike.
+- A refresh of the page is enough to get this.
+
 ## 1.47.0 - 2026-12-17
 
 - My Hands: OPEN IN BROWSE now fills Bet sizing with more than the hand's own sizes. The sizes the hand was played with are still there, and the common ones come beside them: a small bet (33%), a big one (75%) and an overbet (125%) on every street, the usual raise, and a lead on the turn and river into the player who bet last.
