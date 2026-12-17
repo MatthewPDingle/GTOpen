@@ -600,7 +600,7 @@ fn setwise_flop_isomorphism_paired_and_trips_equivalence() {
             iso.iterate();
             plain.iterate();
             iters += 1;
-            if iters >= 40 && iters % 20 == 0 {
+            if iters >= 40 && iters.is_multiple_of(20) {
                 let ei = iso.exploitability() / 60.0 * 100.0;
                 let ep = plain.exploitability() / 60.0 * 100.0;
                 if ei <= 0.3 && ep <= 0.3 {
