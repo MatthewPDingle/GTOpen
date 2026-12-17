@@ -1226,15 +1226,35 @@ function updateIps(st) {
 
 // What a running My Hands check says in the top bar ('' when none runs).
 let handsBusy = () => '';
+// A status read sent before a solve starts (after BUILD, a lock edit, STOP
+// or the page-load poll) can come back after the solve's startPolling(). It
+// still describes the old session, so it must not mark the new run done or
+// stop its polling. Each startPolling() opens a new generation, and replies
+// from an older one are dropped. The next read is scheduled only after the
+// last one came back, so at most one is in flight.
+let statusPollEpoch = 0;
+function stopPolling(epoch) {
+  if (epoch !== statusPollEpoch) return;
+  if (state.polling !== null) clearTimeout(state.polling);
+  state.polling = null;
+  statusPollEpoch++;
+}
 function startPolling() {
-  if (state.polling) clearInterval(state.polling);
-  state.polling = setInterval(pollStatus, 1000);
-  pollStatus();
+  if (state.polling !== null) clearTimeout(state.polling);
+  const epoch = ++statusPollEpoch;
+  const tick = async () => {
+    await pollStatus(epoch);
+    if (epoch === statusPollEpoch && state.polling !== null) {
+      state.polling = setTimeout(tick, 1000);
+    }
+  };
+  state.polling = setTimeout(tick, 0);
 }
 
-async function pollStatus() {
+async function pollStatus(epoch = statusPollEpoch) {
   let st;
   try { st = await api.status(); } catch { return; }
+  if (epoch !== statusPollEpoch) return;
   state.status = st;
   if (st.state !== 'running') state.stopping = false;
   const pill = $('status-pill');
@@ -1287,10 +1307,7 @@ async function pollStatus() {
     solveErrorShown = st.error;
     reportError(new Error(st.error), null, 'solve');
   }
-  if (st.state === 'error' && state.polling) {
-    clearInterval(state.polling);
-    state.polling = null;
-  }
+  if (st.state === 'error' && state.polling !== null) stopPolling(epoch);
   // solve completion: toast once per run, and refresh an open Browse view so
   // the lock → re-solve → inspect loop shows the adapted strategies (the view
   // renders from a cached node payload until refreshed)
@@ -1300,10 +1317,7 @@ async function pollStatus() {
       toast(`solve ${st.state} — exploitability ${st.exploit_pct.toFixed(3)}% pot${st.fit_note ? ` · ${st.fit_note}` : ''}`);
       if ($('view-browse').classList.contains('active')) browser.refresh();
     }
-    if (state.polling && st.state !== 'running') {
-      clearInterval(state.polling);
-      state.polling = null;
-    }
+    if (state.polling !== null) stopPolling(epoch);
   }
   // first poll after the page loads: the page opens on the Preflop Lab
   // unless this is a refresh (then the tab it was on) or a link to a Browse
@@ -1855,7 +1869,6 @@ try {
     setPositionFields(held2.positions);
   }
   refreshSession();
-  // initial status poll
-  pollStatus();
+  // initial status poll (startPolling reads at once)
   startPolling();
 })();
