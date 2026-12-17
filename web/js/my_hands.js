@@ -816,7 +816,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const toward = (p, k) => ({ x: p.x + (50 - p.x) * k, y: p.y + (50 - p.y) * k });
     const seats = h.seats.map((seat, i) => {
       const me = i === h.hero, acted = f.step?.p === i;
-      const cls = ['mh-seat', me ? 'me' : '', spots[i].y > 50 ? 'low' : '', f.live[i] ? '' : 'out', acted ? 'act' : '', acted && me ? verdictOf(e) : ''].filter(Boolean).join(' ');
+      const cls = ['mh-seat', me ? 'me' : f.live[i] ? 'vs' : '', spots[i].y > 50 ? 'low' : '', f.live[i] ? '' : 'out', acted ? 'act' : '', acted && me ? verdictOf(e) : ''].filter(Boolean).join(' ');
       const held = me ? cards(h.cards) : f.live[i] ? '<i class="bk"></i><i class="bk"></i>' : '';
       const chip = f.put[i] > 0 ? toward(spots[i], 0.42) : null;
       // the button sits beside the seat's box, on the side of the middle

@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.47.2 - 2026-12-17
+
+- My Hands: in a hand's replay it is now plain who you are up against. A player still in the hand has a lit seat and blue card backs, and a seat that folded fades further into the table. Before, the two looked almost alike.
+- A refresh of the page is enough to get this.
+
 ## 1.47.1 - 2026-12-17
 
 - My Hands: an opened hand now replays from the beginning, at the deal. Before, it opened at your costliest decision. NEXT MISTAKE still jumps straight to the mistakes.

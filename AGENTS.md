@@ -774,7 +774,10 @@ frame for each later street's cards), and a frame of the user's own action
 carries `mine`, its index in `timeline(hand)`, where the checker's decision
 sits (`entries[k].d`), so the replay judges nothing itself. The seats are in
 preflop order, which is clockwise, and `seatSpots` puts the user at the
-bottom. It opens at the deal (`S.step` null; Pan, 2026-12-17: "start these
+bottom. Who is still in must be plain at a glance (Pan, 2026-12-17: "It's hard
+to see who is the villain"): a seat still in against the user is `.mh-seat.vs`
+(a lit box, bigger blue card backs), a folded one `.out` fades far back; keep
+that gap when restyling the table. It opens at the deal (`S.step` null; Pan, 2026-12-17: "start these
 from the beginning"), NEXT MISTAKE jumps to the next costly decision, it steps without
 drawing the list again (`stepTo`), and the arrow keys work while it is on
 screen. Green / yellow / red are `lossClass` of `counted(d)`, the same as the
