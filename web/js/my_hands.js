@@ -28,6 +28,8 @@ import { SUIT_GLYPH } from './cards.js';
 import { RARE_STEP } from './preflop_reach.js';
 import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, chartWords } from './hand_leaks.js';
 import { textOn } from './cell_text.js';
+import { decisionWhy, whyNote, lacksWhy } from './hand_why.js';
+import { WHY_COLORS, WHY_COST } from './why.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
 import {
   emptyFilter, keeps, anyOn, isOn, KINDS, kindText, toggle, toggleShape, SHAPES, gridClass, pickCounts, seatsOf, daysOf, dayBefore,
@@ -209,6 +211,8 @@ export function readOpts(text) {
 }
 /** The server level that takes the order and GPU only with a run. */
 export const OPTS_LEVEL = 18;
+/** The server level whose check keeps WHY with each decision after the flop. */
+export const WHY_LEVEL = 26;
 
 /** Seconds a running check still needs, or null while nothing says. With
  *  the flops sized up (`work`, the share of the work done) the clock goes by
@@ -712,6 +716,26 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     }
   }
 
+  /** WHY for one hand that was checked before the check kept it: its flop
+   *  is solved again, alone, and the result takes the old one's place. It is
+   *  not offered to SHARE SOLVES a second time (no Lab export named). */
+  async function whyOne(id) {
+    const job = S.doc?.jobs?.[id];
+    if (S.run || !job) return;
+    const name = S.name;
+    stopAsked = false;
+    S.note = '';
+    try {
+      await api.handsRun(name, [unpackJob(job, S.doc.ranges || [], false)], canChoose() ? { order: 'file', gpu_only: S.opts.gpuOnly } : {});
+      S.run = { name, phase: 'flop', done: 0, total: 1, seconds: 0, seen: 0, since: Date.now(), own: true, one: id };
+      rebuild(); render(); renderSide();
+      poll();
+    } catch (e) {
+      S.note = plain(e);
+      render();
+    }
+  }
+
   let pollTimer = null;
   function poll() {
     clearTimeout(pollTimer);
@@ -896,7 +920,26 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     return head + `<div class="v ${cls}">${verdict}</div>` +
       `<div class="dim sm-note">pot ${num(e.potNow)} bb${e.facing > 0 ? ` · ${num(e.facing)} bb to call` : ''}</div>` +
       `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
-      decisionNotes(d).map(n => `<div class="dim sm-note">${esc(n)}</div>`).join('');
+      decisionNotes(d).map(n => `<div class="dim sm-note">${esc(n)}</div>`).join('') + whyHtml(h, d);
+  }
+
+  // WHY under the verdict: what the bet gains and costs the user's own cards,
+  // compared with the check (the raise with the call), as Browse's WHY says it.
+  function whyHtml(h, d) {
+    const w = decisionWhy(d, h.cards);
+    if (!w) {
+      const note = whyNote(d, S.level >= WHY_LEVEL);
+      return note ? `<div class="dim sm-note">${esc(note)}</div>` : '';
+    }
+    const signed = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(2)}`;
+    const rows = w.rows.map(r =>
+      `<span class="l">${esc(r.label)}</span><span class="n${r.amount > 0 ? '' : ' cost'}">${signed(r.amount)}</span>` +
+      `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${r.amount > 0 ? WHY_COLORS[r.part] : WHY_COST}"></i></span>` +
+      `<span class="t">${esc(r.text)}</span>`).join('');
+    return `<div class="mh-why"><div class="hd"><b data-tip="What the ${w.verbs.act} gains and what it costs with your cards, in bb, against everything the other player holds here. The parts add up to the ${w.verbs.act}’s value less the ${w.verbs.base}’s. The same split as WHY in Browse.">WHY</b>` +
+      `<span>${esc(w.head)}</span>${w.type ? `<i>${esc(w.type)}</i>` : ''}</div>` +
+      (rows ? `<div class="rows">${rows}<span class="l net">${w.verbs.act} − ${w.verbs.base}</span><span class="n net">${signed(w.net)}</span><span class="t net">${esc(w.foot)}</span></div>`
+        : `<div class="dim sm-note">${esc(w.foot)}</div>`) + `</div>`;
   }
 
   // The last step: who took the pot, the cards that were shown, what the user made.
@@ -980,7 +1023,18 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<div class="hd"><span>STREET</span><span>WHAT HAPPENED</span><span>YOU</span><span>THE SOLVE WITH YOUR HAND</span><span class="r">LOST, BB</span></div>` +
       (lines || `<div class="st"><span class="n"></span><span class="a dim">You had no decision in this hand.</span></div>`) +
       `<div class="ft">${at ? `<button type="button" class="btn primary sm" data-act="browse" data-id="${esc(h.id)}" data-tip="Builds this hand’s flop in Setup, solves it again and opens Browse at your ${STREET_NAME[at.street].toLowerCase()} decision with your hand picked. Bet sizing gets the sizes the hand was played with and common sizes beside them, as many as your machine has room for. It replaces the spot that is open in Browse.">OPEN IN BROWSE</button>` : ''}` +
-      `<span>${notes.map(esc).join(' ')}</span></div></div>`;
+      whyButton(r, post) + `<span>${notes.map(esc).join(' ')}</span></div></div>`;
+  }
+
+  // A hand checked before the check kept WHY: a button that solves its flop
+  // again, this hand alone, so its decisions get their WHY.
+  function whyButton(r, post) {
+    if (!(S.level >= WHY_LEVEL) || !r.job || !post.some(e => lacksWhy(e.d))) return '';
+    const mine = S.run?.one === r.hand.id;
+    return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. WHY for this hand can be worked out when that ends."' : ''}>` +
+      `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
+      `data-tip="This hand was checked before GTOpen kept WHY with a check. This solves its flop again, which takes as long as one flop of a check, and adds WHY to your decisions after the flop: what your bet gains and costs with your cards, compared with a check.">` +
+      `${mine ? 'WORKING OUT WHY…' : 'WHY'}</button></span>`;
   }
 
   function rowHtml(r) {
@@ -1604,6 +1658,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const leak = t.closest('[data-leak]');
     if (leak) return void openLeak(+leak.dataset.leak);
     if (act === 'browse') return void browse(t.closest('[data-act]').dataset.id);
+    if (act === 'why') return void whyOne(t.closest('[data-act]').dataset.id);
     if (act === 'goto') return void (S.run && select(S.run.name));
     if (act === 'order') { S.opts.order = t.closest('[data-act]').dataset.v === 'file' ? 'file' : 'quickest'; keepOpts(); renderRun(); return; }
     if (act === 'gpuonly') { S.opts.gpuOnly = !!t.closest('[data-act]').checked; keepOpts(); renderRun(); return; }

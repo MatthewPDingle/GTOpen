@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.49.0 - 2026-12-17
+
+- My Hands: an opened hand now shows WHY at each of your decisions after the flop. Under the solve's mix for your cards it lists what your bet gains (value, equity denial, bluff) and what it costs (pays off, gets raised, loses action), in big blinds, with the kinds of hand each comes from, and how they net out against a check. It is the same split as WHY in Browse, for your own two cards.
+- When you checked or called, WHY is about the bet or raise the solve makes most there, so you see what you passed up.
+- The check works WHY out while it has the hand's flop solved. On our test machine that added 0.2 seconds to a flop whose solve took a minute.
+- A hand that was checked before this version has no WHY stored. A WHY button under the opened hand solves that one flop again and adds it.
+- No WHY before the flop, for a fold, or in pots with three or more players. Where the solve bets its whole range and you bet too, the hand says so and Browse's WHY covers it.
+- This version needs GTOpen restarted (it rebuilds itself): the header shows "restart GTOpen" until then.
+
 ## 1.48.5 - 2026-12-17
 
 - Browse, HANDS: the tip on a color block of a hand card now looks like the app's other tips: the action with its color, the hand, and how often and EV lined up in a small table. It was one plain line of text.

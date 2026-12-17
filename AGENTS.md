@@ -664,6 +664,30 @@ it is for, and beside it how many of them were left out as too big (Pan,
 for"). Pan's overnight check once crawled on the processor for hours
 after a driver crash; that is what GPU only is for. Not built yet:
 typing in a live hand, three players on the flop.
+WHY IN THE OPENED HAND (Pan, 2026-12-17: "show the WHY for each of my
+decisions in the hand review"; server level 26, `WHY_LEVEL`): while a hand's
+flop is solved the worker also splits, for the user's own two cards, what the
+bet or raise gains over the check or call (`why_of` in `hands.rs`: one hand
+of `reasons_step` against the other player's whole range, about 0.2 s on a
+flop and a few thousandths on later streets, beside a solve of many
+seconds) and keeps it on the decision as `why: {base, target, river, gain,
+parts, who}`. The bet explained is the user's own when they made one, else
+the one the range makes most. `who` names the other player's kinds of hand on
+the board AT THE DECISION (`report::classify` with the turn and river cards,
+not `story_groups`, which knows the flop only). Where nothing can be said it
+is `why: {none}`: "fold", "plain" (nothing to compare), "range" (the range
+hardly ever checks and the user bet too: no solved check, and the worker does
+not run WHY's hidden solve, which would cost a second solve per hand; the page
+points to Browse) or "quiet" (the range hardly ever bets and the user did
+not). The user's own hardly played action was solved on already, so it always
+has its WHY. The page part is `web/js/hand_why.js` (pure, `node
+tools/test_hand_why.mjs`; rows and words come from `why.js`, so they read as
+Browse's popup does) and `whyHtml` in `my_hands.js`, under the solve's mix in
+the replay panel. A hand checked before level 26 has no `why` at all
+(`lacksWhy`): a WHY button under the hand (`whyButton`, `whyOne`) runs that
+one job again through `/api/hands/run`, without its Lab export so SHARE
+SOLVES is not offered the flop twice, and the new result takes the old one's
+place.
 OPEN IN BROWSE in an open hand (`browse` in `my_hands.js`, `openHandSpot` in
 `app.js`) puts the hand's flop into Setup, builds, solves and opens Browse at
 the user's decision with their cards picked. Its Bet sizing is WIDER than the
