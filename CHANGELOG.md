@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.48.6 - 2026-12-17
+
+- My Hands: OPEN IN BROWSE in an opened hand now has dark text on its green, like SOLVE and the app's other green buttons. Its text was yellow, which was hard to read.
+- The step buttons above it (back, on, NEXT MISTAKE) had the same stray yellow text and now read like the app's other buttons.
+- A refresh of the page is enough to get this.
+
 ## 1.48.5 - 2026-12-17
 
 - Browse, HANDS: the tip on a color block of a hand card now looks like the app's other tips: the action with its color, the hand, and how often and EV lined up in a small table. It was one plain line of text.
