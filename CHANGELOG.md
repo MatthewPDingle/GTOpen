@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.48.3 - 2026-12-17
+
+- My Hands: the text in the YOU column now has the color of the action you took, the same colors as the charts: a fold is blue, a check or call green, a bet or raise red, and a bet or raise all-in purple. This holds in the hands list and in the opened hand.
+- In the opened hand the row of your costliest decision keeps its red edge and tint. Its YOU text no longer turns red for that, so red there always means a bet or raise.
+- A refresh of the page is enough to get this.
+
 ## 1.48.2 - 2026-12-17
 
 - Preflop Lab: the ante in the built-in CoinPoker scenarios from NL25 up is now 0.24 bb from every seat, not 0.16. CoinPoker's NL25 tables charge $0.06 today; the 0.16 came from hands played in the spring, when it was $0.04.

@@ -2286,6 +2286,11 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-list .ok, .mh-open .ok { color: #5ca75f; }
 .mh-list .sm, .mh-open .sm { color: #e0b84a; }
 .mh-list .bg, .mh-open .bg { color: #f0705f; }
+/* the user's action in the charts' action colours, lifted a little where the chart colour is too dark for text */
+.mh-act.fold { color: #6f97e2; }
+.mh-act.check, .mh-act.call { color: #5ca75f; }
+.mh-act.bet, .mh-act.raise { color: #ee5a5d; }
+.mh-act.jam { color: #b279d6; }
 .mh-cd { display: inline-block; font: 600 12px var(--font-data); background: #151515; border: 1px solid var(--line2); border-radius: 3px; padding: 1px 4px; margin-right: 2px; }
 .mh-bar { display: inline-flex; width: 120px; height: 11px; border-radius: 2px; overflow: hidden; vertical-align: middle; background: #151515; }
 .mh-bar i { display: block; height: 100%; }

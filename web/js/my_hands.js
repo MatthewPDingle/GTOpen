@@ -280,6 +280,13 @@ function actionColors(actions) {
   });
 }
 
+/** The user's own action as words in its action's colour: fold blue,
+ *  check / call green, a bet or raise red, a bet or raise all-in purple. */
+function youHtml(e, cls = '') {
+  const act = e.allin && (e.a === 'bet' || e.a === 'raise') ? 'jam' : e.a;
+  return `<span class="${cls}${cls ? ' ' : ''}mh-act ${act}">${esc(e.text)}</span>`;
+}
+
 const DOES = { fold: 'folds', check: 'checks', call: 'calls', bet: 'bets', raise: 'raises', jam: 'goes all-in' };
 const WOULD = { fold: 'fold', check: 'check', call: 'call', bet: 'bet', raise: 'raise', jam: 'go all-in' };
 
@@ -964,7 +971,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       ].filter(Boolean).join(e.before ? ' · ' : '');
       const bad = r.worst === e;
       return `<div class="st${bad ? ' bad' : ''}${k === now ? ' now' : ''}" data-act="step" data-to="${frameOfMine(frames, k)}"><span class="n">${street}</span><span class="a">${what || '<span class="dim">first to act</span>'}</span>` +
-        `<span class="y${bad ? ' bg' : ''}">${esc(e.text)}</span><span>${solveCell(r, e)}</span><span class="l">${lostCell(e.d)}</span></div>`;
+        `${youHtml(e, 'y')}<span>${solveCell(r, e)}</span><span class="l">${lostCell(e.d)}</span></div>`;
     }).join('');
     const post = r.flop?.ok ? r.entries.filter(e => e.d && e.street !== 'pre') : [];
     const at = post.length ? (r.worst && r.worst.street !== 'pre' ? r.worst : post[post.length - 1]) : null;
@@ -980,7 +987,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const h = r.hand, w = r.worst;
     const board = h.board.length ? ` <span class="nw">${cards(h.board.slice(0, 3))}${h.board[3] ? ' ' + card(h.board[3]) : ''}${h.board[4] ? ' ' + card(h.board[4]) : ''}</span>` : '';
     const tag = r.tag ? ` <span class="mh-tag" ${r.why ? `data-tip="${esc(r.why)}"` : ''}>${esc(r.tag)}</span>` : '';
-    const you = w ? esc(w.text) : r.any ? '<span class="dim">All as the solve</span>' : '';
+    const you = w ? youHtml(w) : r.any ? '<span class="dim">All as the solve</span>' : '';
     const lost = r.any ? `<span class="${lossClass(r.lost)}">${bbText(r.lost)}</span>` : '<span class="dim">—</span>';
     // where the hand sits in the file, and when it was played
     const no = `Hand ${many(r.n + 1)} of ${many(S.rows.length)}, in the order of your file.${h.id ? ` The site’s number for it is ${h.id}.` : ''}`;
