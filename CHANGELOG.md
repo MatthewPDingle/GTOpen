@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.47.0 - 2026-12-17
+
+- My Hands: OPEN IN BROWSE now fills Bet sizing with more than the hand's own sizes. The sizes the hand was played with are still there, and the common ones come beside them: a small bet (33%), a big one (75%) and an overbet (125%) on every street, the usual raise, and a lead on the turn and river into the player who bet last.
+- A real size that is about the same as a common one takes its place (a 67% bet stands where 75% would be). Any other real size is added (a 188% shove sits beside 125%), and a real raise is added beside the usual one. Before, a real size always replaced the nearest one, and a real raise was the only raise.
+- How many of the common sizes you get depends on room. A 3-bet pot fits with all of them. A single-raised pot 100 bb deep with every size on every street is too big for any graphics card, so GTOpen tries the widest set first and steps down until the solve fits your card as it is at that moment: the flop overbet and the leads go first, then turn sizes, then river sizes. With no room for any of it you get what you had before. Without a graphics card the same is done by the size of the tree.
+- Browse still opens at your decision with your hand picked. The solve has more sizes than the check had, so it takes longer than before and its numbers can differ a little from the ones in the list.
+- A refresh of the page is enough to get this.
+
 ## 1.46.0 - 2026-12-17
 
 - My Hands: a hand that is already in one of your sessions is no longer read in twice. Drop a newer export of the same tables and the new session holds only the hands you did not have yet, so no flop is solved a second time.

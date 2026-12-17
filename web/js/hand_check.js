@@ -204,6 +204,35 @@ export const DEFAULT_MENU = {
 };
 const DEFAULT_ALLIN = 67;
 
+// OPEN IN BROWSE builds a hand's flop with more to study than the check's
+// own menus hold: a small bet, a big one and an overbet on every street, and
+// leads into the player who bet last, beside the sizes the hand was played
+// with. A tree that wide does not always fit (a single-raised pot 100 bb
+// deep with every size is over 70 GB on a graphics card, a 3-bet pot 16 GB),
+// so the menus are a ladder, widest first, and the page takes the first one
+// the machine has room for (`roomFor`). Each step down drops what costs the
+// most for what it shows: the flop overbet and the leads first, then turn
+// sizes, then river sizes.
+const rung = (flop, turn, river, lead = '') => ({
+  oop: { bet: [flop, turn, river], raise: ['60', '60', '60'], donk: ['', lead, lead] },
+  ip: { bet: [flop, turn, river], raise: ['60', '60', '60'], donk: ['', '', ''] },
+});
+export const BROWSE_MENUS = [
+  rung('33 75 125', '33 75 125', '33 75 125', '33'),
+  rung('33 75', '33 75', '33 75 125', '33'),
+  rung('33 75', '33 75', '33 75 125'),
+  rung('33 75', '33 75', '33 75'),
+  rung('33 75', '75', '33 75 125'),
+  rung('33 75', '75', '33 75'),
+  rung('33 75', '75', '75'),
+];
+/** With no graphics card in use, the most decision points a wider menu may
+ *  make (about twice a single-raised pot on the check's menus). */
+export const CPU_ROOM = 1_000_000;
+// A real bet this close to a menu size (as a share of that size) is the same
+// bet for study: it takes the menu size's place instead of sitting beside it.
+const SAME_BET = 0.15;
+
 /** What everybody had put in when the flop came, and who was still in. */
 export function atTheFlop(hand) {
   const put = [...hand.posts];
@@ -233,12 +262,30 @@ function withSize(list, pct) {
   return [...new Set(sizes)].join(' ');
 }
 
-/**
- * The job for the hands worker, or `{ skip }` with the reason in words.
- * `exp` is `/api/preflop/export` at the line's end; `held` how much of the
- * user's hand class each game seat holds there; `offset` from `gameFit`.
- */
-export function flopJob(hand, exp, { held = [], offset = 0, menu = DEFAULT_MENU } = {}) {
+// A size list with `pct` on it: in place of a menu size that is about the
+// same bet, or else beside the others, smallest first.
+function addSize(list, pct) {
+  const sizes = String(list || '').split(/[\s,;]+/).filter(Boolean);
+  const want = Math.max(1, Math.round(pct));
+  const num = s => (/^[\d.]+%?$/.test(s) ? parseFloat(s) : NaN);
+  let near = -1;
+  sizes.forEach((s, i) => {
+    const v = num(s);
+    if (!(Math.abs(v - want) <= v * SAME_BET)) return;
+    if (near < 0 || Math.abs(v - want) < Math.abs(num(sizes[near]) - want)) near = i;
+  });
+  if (near >= 0) sizes[near] = String(want);
+  else sizes.push(String(want));
+  const pcts = [...new Set(sizes.filter(s => Number.isFinite(num(s))))].sort((a, b) => num(a) - num(b));
+  return [...pcts, ...sizes.filter(s => !Number.isFinite(num(s)))].join(' ');
+}
+
+// The hand after the flop as a tree to solve: who acts first, the menus with
+// the real sizes on them, and the hand's steps. `wide` keeps the menu's own
+// sizes beside the real ones (OPEN IN BROWSE); without it a real size takes
+// the nearest menu size's place and real raises are the only raises (the
+// check, which solves a whole session and wants small trees).
+function handTree(hand, menu, wide) {
   if (hand.board.length < 3) return { skip: 'no flop' };
   const flop = atTheFlop(hand);
   if (flop.players.length !== 2) return { skip: `${flop.players.length} players saw the flop` };
@@ -253,7 +300,8 @@ export function flopJob(hand, exp, { held = [], offset = 0, menu = DEFAULT_MENU 
   if (!(stack > 0.01)) return { skip: 'all-in before the flop' };
   const hero = who(hand.hero);
 
-  // the real sizes go on the menus, in place of the nearest menu size
+  // the real sizes go on the menus
+  const place = wide ? addSize : withSize;
   const sides = ['oop', 'ip'];
   const sizes = sides.map(s => [0, 1, 2].map(st => ({ bet: menu[s].bet[st], raise: menu[s].raise[st], donk: s === 'oop' ? menu[s].donk[st] : '' })));
   const steps = [];
@@ -277,7 +325,7 @@ export function flopJob(hand, exp, { held = [], offset = 0, menu = DEFAULT_MENU 
           // a lead into the player who bet last on the street before
           const donk = w === 0 && st > 0 && aggressor === 1;
           const key = donk ? 'donk' : 'bet';
-          sizes[w][st][key] = withSize(sizes[w][st][key], pct);
+          sizes[w][st][key] = place(sizes[w][st][key], pct);
         }
         // the tree turns a bet that commits most of the stack into all-in:
         // a real bet that did, and was not all-in, turns that rule off
@@ -290,11 +338,86 @@ export function flopJob(hand, exp, { held = [], offset = 0, menu = DEFAULT_MENU 
       steps.push(step);
     }
     for (const w of [0, 1]) {
-      if (raises[w].length) sizes[w][st].raise = [...new Set(raises[w].map(m => `${Math.max(1.01, m).toFixed(2)}x`))].join(' ');
+      if (!raises[w].length) continue;
+      const real = raises[w].map(m => `${Math.max(1.01, m).toFixed(2)}x`);
+      const kept = wide ? String(sizes[w][st].raise || '').split(/[\s,;]+/).filter(Boolean) : [];
+      sizes[w][st].raise = [...new Set([...kept, ...real])].join(' ');
     }
     pot += put[0] + put[1];
     aggressor = streetAgg;
   }
+  return { flop, first, last, stack, hero, sizes, steps, lastMine, allin };
+}
+
+/**
+ * The Bet sizing OPEN IN BROWSE may fill in for a hand, widest first: each
+ * of `BROWSE_MENUS` with every size the hand was really played with on it
+ * (`{ oop, ip, allin_threshold }`, as a spot holds them). Empty when the
+ * hand has no two-player flop.
+ */
+export function browseMenus(hand, menus = BROWSE_MENUS) {
+  const out = [], seen = new Set();
+  for (const menu of menus) {
+    const t = handTree(hand, menu, true);
+    if (t.skip) return [];
+    const m = { oop: t.sizes[0], ip: t.sizes[1], allin_threshold: t.allin };
+    const key = JSON.stringify(m);
+    if (!seen.has(key)) { seen.add(key); out.push(m); }
+  }
+  return out;
+}
+
+/** Whether a built tree (`/api/spot`'s answer) solves whole on the graphics
+ *  card as it is now, or, with no card in use, is small enough for the
+ *  processor. */
+export function roomFor(info) {
+  if (!info) return false;
+  if (info.gpu_available) return info.vram_mb > 0 && info.vram_mb <= info.gpu_cap_mb;
+  return info.action_nodes <= CPU_ROOM;
+}
+
+/**
+ * Where a hand's steps lead in the tree that is built now: Browse's path.
+ * `steps` are a job's (`{ kind: 'card', card }` or `{ kind: 'action', who,
+ * action, to }`), `node(path)` reads a decision point (`api.node`). An action
+ * takes the tree's own of its kind, a bet or raise the nearest in size (as
+ * the hands worker does, `pick_action`); the walk ends early where the tree
+ * does, or where the hand does not fit it.
+ */
+export async function browsePath(steps, node) {
+  const path = [];
+  for (const s of steps) {
+    let view;
+    try { view = await node(path); } catch { break; }
+    if (s.kind === 'card') {
+      if (view.player != null || !(view.available_cards || []).includes(s.card)) break;
+      path.push({ type: 'card', card: s.card });
+      continue;
+    }
+    if (view.player !== s.who) break;
+    const acts = view.actions || [];
+    let pick = -1;
+    if (s.action === 'bet' || s.action === 'raise') {
+      acts.forEach((a, i) => {
+        if (a.kind !== 'bet' && a.kind !== 'raise') return;
+        if (pick < 0 || Math.abs(a.amount - s.to) < Math.abs(acts[pick].amount - s.to)) pick = i;
+      });
+    } else pick = acts.findIndex(a => a.kind === s.action);
+    if (pick < 0) break;
+    path.push({ type: 'action', index: pick });
+  }
+  return path;
+}
+
+/**
+ * The job for the hands worker, or `{ skip }` with the reason in words.
+ * `exp` is `/api/preflop/export` at the line's end; `held` how much of the
+ * user's hand class each game seat holds there; `offset` from `gameFit`.
+ */
+export function flopJob(hand, exp, { held = [], offset = 0, menu = DEFAULT_MENU } = {}) {
+  const tree = handTree(hand, menu, false);
+  if (tree.skip) return tree;
+  const { flop, first, last, stack, hero, sizes, steps, lastMine, allin } = tree;
   if (lastMine < 0) return { skip: 'you had nothing to decide after the flop' };
 
   // the user's cards are in the range that reaches the flop, or are added
