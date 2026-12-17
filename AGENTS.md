@@ -592,7 +592,15 @@ A hand history file is read IN THE BROWSER into plain hands (amounts in bb,
 seats in preflop order, nobody's name kept) and stored as a session document
 the page owns (`POST /api/hands/save {name, doc, fresh?}`, `get {name,
 results_only?}`, `delete`, GET `/api/hands`; files in `saves/hands/`, which is
-gitignored: a user's hands never go into the repo). CHECK has two parts.
+gitignored: a user's hands never go into the repo). A drop makes a NEW
+session of only the hands no other session holds (Pan, 2026-12-17, picked
+this over one growing session: his export is one growing file, and a second
+drop used to solve every flop again): `addFiles` reads each session's
+document for its hand ids (`knownHands`; the ids are nowhere else, and this
+keeps it page only), `newHands` keeps the rest and `repeatsText` says under
+the drop area how many were skipped and where they are; with nothing new no
+session is made. A hand an older session could not read (`odd`) and this
+reading can is taken again. CHECK has two parts.
 BEFORE THE FLOP the page walks each hand down the game open in the Preflop
 Lab (`walkPreflop`): a hand with fewer players than the game has seats is
 played from the later seats (the first ones fold), a real raise takes the

@@ -87,6 +87,46 @@ export function leftOutText({ skipped = 0, left = {} } = {}) {
   ].filter(Boolean).join(' ');
 }
 
+/**
+ * The hands of a file that no other session holds. `known` maps a hand's id
+ * to where it already is, `{ name, odd }` (see `knownFrom`). A hand an older
+ * session could not read (`odd` there) and this reading can is taken again:
+ * a better reader should not be shut out by its own past.
+ * Returns `{ fresh, repeats, names }`, the names by how many repeats each holds.
+ */
+export function newHands(hands, known) {
+  const fresh = [], by = new Map();
+  let repeats = 0;
+  for (const h of hands) {
+    const at = known?.get(h.id);
+    if (!at || (at.odd && !h.odd)) { fresh.push(h); continue; }
+    repeats++;
+    by.set(at.name, (by.get(at.name) || 0) + 1);
+  }
+  return { fresh, repeats, names: [...by].sort((a, b) => b[1] - a[1]).map(([name]) => name) };
+}
+
+/** Adds one session's hands to the `known` map of `newHands`; the first session to hold a hand keeps it. */
+export function knownFrom(known, name, hands) {
+  for (const h of hands || []) {
+    const at = known.get(h.id);
+    if (!at || (at.odd && !h.odd)) known.set(h.id, { name, odd: !!h.odd });
+  }
+  return known;
+}
+
+/** What a drop skipped as already there, in a sentence ('' for nothing). `all`: the file held nothing else. */
+export function repeatsText(repeats, names = [], all = false) {
+  if (!repeats) return '';
+  const n = repeats.toLocaleString('en-US');
+  const where = names.length === 1 ? `“${names[0]}”` : names.length > 1 ? `${names.length} other sessions` : 'My Hands';
+  if (all) {
+    return `Nothing new: ${repeats === 1 ? 'the hand in that file is' : `all ${n} hands in that file are`} already in ${where}. ` +
+      `To read ${repeats === 1 ? 'it' : 'them'} in again, delete ${names.length > 1 ? 'those sessions' : 'that session'} first.`;
+  }
+  return `${n} ${repeats === 1 ? 'hand' : 'hands'} already in ${where} ${repeats === 1 ? 'was' : 'were'} skipped.`;
+}
+
 /** A session name the server keeps as it is (letters, digits, space, - _). */
 export function cleanName(text) {
   return String(text || '').replace(/[^\p{L}\p{N} _-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 70);
@@ -446,17 +486,23 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     if (!list.length) return;
     S.addNote = 'Reading…'; renderSide();
     try {
-      const hands = [], seen = new Set();
+      const all = [], seen = new Set();
       const out = { skipped: 0, left: { bomb: 0, other: 0 } };
       for (const file of list) {
         const read = readHistory(await file.text());
         out.skipped += read.skipped;
         out.left.bomb += read.left.bomb;
         out.left.other += read.left.other;
-        for (const h of read.hands) if (!seen.has(h.id)) { seen.add(h.id); hands.push(h); }
+        for (const h of read.hands) if (!seen.has(h.id)) { seen.add(h.id); all.push(h); }
       }
-      if (!hands.length) throw say(leftOutText(out) ? `No hands to check in that file. ${leftOutText(out)}` : 'No hands found in that file. My Hands reads the hand history text that poker sites write.');
-      if (!hands.some(h => h.cards.length === 2)) throw say('The file has hands, but none shows your own cards, so there is nothing to check.');
+      if (!all.length) throw say(leftOutText(out) ? `No hands to check in that file. ${leftOutText(out)}` : 'No hands found in that file. My Hands reads the hand history text that poker sites write.');
+      if (!all.some(h => h.cards.length === 2)) throw say('The file has hands, but none shows your own cards, so there is nothing to check.');
+      // a hand another session holds is not taken twice: a newer export of the
+      // same table brings only its new hands, and no flop is solved again
+      await loadSessions();
+      const { fresh: hands, repeats, names } = newHands(all, await knownHands());
+      const again = repeatsText(repeats, names, !hands.length);
+      if (!hands.length) throw say(again);
       // named by the stakes most of the hands were played at, and their days
       const bb = usualBb(hands);
       const day = daysText(hands.map(h => h.date)) || dayText(new Date().toISOString());
@@ -466,13 +512,27 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       const doc = { v: 1, name, file: list.map(f => f.name).join(', ').slice(0, 200), added: new Date().toISOString(), bb, hands };
       doc.summary = summaryOf(doc, []);
       await api.handsSave(name, doc, true);
-      S.addNote = leftOutText(out);
+      S.addNote = [again, leftOutText(out)].filter(Boolean).join(' ');
       await loadSessions();
       await select(name);
     } catch (e) {
       S.addNote = plain(e);
       renderSide();
     }
+  }
+
+  /** Every hand the sessions hold, for `newHands`. A session's document is
+   *  the only place its hand ids are, so each is read once per drop (the open
+   *  one is at hand); one that cannot be read shuts nothing out. */
+  async function knownHands() {
+    const known = new Map();
+    // the list is newest first: go from the other end, so a hand two old
+    // sessions share is named by the older one
+    for (const s of [...S.sessions].reverse()) {
+      const doc = s.name === S.name && S.doc ? S.doc : (await api.handsGet(s.name).catch(() => null))?.doc;
+      knownFrom(known, s.name, doc?.hands);
+    }
+    return known;
   }
 
   async function remove(name) {
