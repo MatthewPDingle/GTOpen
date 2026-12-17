@@ -6,6 +6,7 @@ import { readHistory } from '../web/js/hand_history.js';
 import {
   classIndex, className, gameFit, gameNotes, walkPreflop, atTheFlop, flopJob, lossOf,
   handScore, sessionSummary, mistakeKind, bestAction, bbText, counted, inTheMix, mixOf, ADDED_WEIGHT, NOISE_BB,
+  browseMenus, browsePath, roomFor, BROWSE_MENUS, CPU_ROOM,
 } from '../web/js/hand_check.js';
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
@@ -172,6 +173,72 @@ const [river, turn, fold, limped, tourney] = hands;
   // the all-in on the river: 60 into 32 goes on the menu as its share of the pot
   assert.equal(job.spot.ip[2].bet, '188');
   assert.deepEqual(job.steps.at(-1), { kind: 'action', who: 0, action: 'fold' });
+
+  // OPEN IN BROWSE: the same real sizes, with the common ones kept beside them
+  const menus = browseMenus(turn);
+  assert.equal(menus.length, BROWSE_MENUS.length);
+  const wide = menus[0];
+  assert.equal(wide.allin_threshold, job.spot.allin_threshold);
+  // 67 is the same bet as 75 (it takes its place); 188 is no menu size (it is added)
+  assert.equal(wide.oop[1].bet, '33 67 125');
+  assert.equal(wide.ip[2].bet, '33 75 125 188');
+  // the real raise beside the menu's own, and leads into the player who bet last
+  assert.equal(wide.ip[1].raise, '60 3.25x');
+  assert.equal(wide.ip[0].raise, '60');
+  assert.deepEqual(wide.oop.map(s => s.donk), ['', '33', '33']);
+  assert.deepEqual(wide.ip.map(s => s.donk), ['', '', '']);
+  // each menu down the ladder is smaller and still holds the real sizes
+  const narrow = menus.at(-1);
+  assert.equal(narrow.oop[0].bet, '33 75');
+  assert.equal(narrow.oop[1].bet, '67');
+  assert.equal(narrow.ip[2].bet, '75 188');
+  assert.equal(narrow.ip[1].raise, '60 3.25x');
+  assert.deepEqual(narrow.oop.map(s => s.donk), ['', '', '']);
+  for (const m of menus) {
+    assert.ok(m.oop[1].bet.split(' ').includes('67'));
+    assert.ok(m.ip[2].bet.split(' ').includes('188'));
+  }
+  // a hand without a two-player flop has none
+  assert.deepEqual(browseMenus(fold), []);
+}
+
+// ----- OPEN IN BROWSE: is there room, and where the hand is in the new tree -----
+{
+  assert.equal(roomFor(null), false);
+  assert.equal(roomFor({ gpu_available: true, vram_mb: 23000, gpu_cap_mb: 30000, action_nodes: 5e6 }), true);
+  assert.equal(roomFor({ gpu_available: true, vram_mb: 41000, gpu_cap_mb: 30000, action_nodes: 10 }), false);
+  // no card in use: by the number of decision points
+  assert.equal(roomFor({ gpu_available: false, vram_mb: 41000, gpu_cap_mb: 20000, action_nodes: CPU_ROOM }), true);
+  assert.equal(roomFor({ gpu_available: false, vram_mb: 100, gpu_cap_mb: 20000, action_nodes: CPU_ROOM + 1 }), false);
+  assert.equal(roomFor({ action_nodes: 1000 }), true); // an older server says nothing of a card
+
+  // a tiny tree: check or bet 2 / 5 / 8, a bet can be folded, called or raised to 15
+  const key = p => p.map(s => (s.type === 'card' ? s.card : s.index)).join('.');
+  const bets = [{ kind: 'check', amount: 0 }, { kind: 'bet', amount: 2 }, { kind: 'bet', amount: 5 }, { kind: 'bet', amount: 8 }];
+  const facing = [{ kind: 'fold', amount: 0 }, { kind: 'call', amount: 5 }, { kind: 'raise', amount: 15 }];
+  const tree = {
+    '': { player: 0, actions: bets },
+    0: { player: 1, actions: bets },
+    '0.2': { player: 0, actions: facing },
+    '0.2.1': { player: null, available_cards: ['2c', '3d'] },
+    '0.2.1.2c': { player: 0, actions: bets },
+  };
+  const asked = [];
+  const node = async p => { asked.push(key(p)); const v = tree[key(p)]; if (!v) throw new Error('no node'); return v; };
+  const steps = [
+    { kind: 'action', who: 0, action: 'check' }, { kind: 'action', who: 1, action: 'bet', to: 4.6 },
+    { kind: 'action', who: 0, action: 'call' }, { kind: 'card', card: '2c' },
+  ];
+  // a bet takes the nearest size of the tree that is built now
+  assert.deepEqual(await browsePath(steps, node), [
+    { type: 'action', index: 0 }, { type: 'action', index: 2 }, { type: 'action', index: 1 }, { type: 'card', card: '2c' },
+  ]);
+  // the walk stops where the tree does not go on: a card it cannot deal, a seat out of turn, a missing node
+  assert.equal((await browsePath([...steps.slice(0, 3), { kind: 'card', card: '9h' }], node)).length, 3);
+  assert.equal((await browsePath([{ kind: 'action', who: 1, action: 'check' }], node)).length, 0);
+  assert.equal((await browsePath([{ kind: 'action', who: 0, action: 'call' }], node)).length, 0);
+  assert.equal((await browsePath([...steps, { kind: 'action', who: 0, action: 'bet', to: 9 }, { kind: 'action', who: 1, action: 'fold' }], node)).length, 5);
+  assert.deepEqual(await browsePath([], node), []);
 }
 
 // ----- hand 3: five players in a six-seat game, the first seat is folded for them -----

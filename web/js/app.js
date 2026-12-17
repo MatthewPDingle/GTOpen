@@ -10,6 +10,7 @@ import { exportPublicationLabel } from './preflop_preview.js';
 import { findLabExport, labBrowseContext } from './lab_context.js';
 import { initReports } from './reports.js';
 import { initMyHands } from './my_hands.js';
+import { browsePath, roomFor } from './hand_check.js';
 import { initBrowseBestSize } from './best_size.js';
 import { initTrust } from './trust.js';
 import { allinThresholdPercent, allinThresholdRequest } from './threshold.js';
@@ -1023,7 +1024,10 @@ window.addEventListener('mouseup', scheduleSessionRefresh);
 /** Build the tree from SETUP. Resolves true when the build landed — shared by
  *  the BUILD TREE button, SOLVE's auto-rebuild on a changed SETUP, and the
  *  reports' OPEN IN BROWSE build-then-solve. */
-async function buildTree() {
+/** `sure`: do not ask before discarding what is open (the caller's earlier
+ *  build asked). `quiet`: a build the server refuses returns null and shows
+ *  no error (the caller has another spot to try), and no toast on success. */
+async function buildTree({ quiet = false, sure = false } = {}) {
   if (state.building) return false;
   await positionsReady; // whether the request may carry the position names
   const cfg = currentSpotRequest();
@@ -1044,14 +1048,14 @@ async function buildTree() {
   // node locks live only in the session: a new tree throws them away, saved
   // solve or not, so every discard question names them. Editing a field never
   // raises a modal on its own (the run line carries it).
-  const locks = state.built ? await api.locks().catch(() => []) : [];
+  const locks = state.built && !sure ? await api.locks().catch(() => []) : [];
   const lockNote = locks.length
     ? ` It also throws away your ${locks.length} locked decision${locks.length > 1 ? 's' : ''}.` : '';
-  if (state.running &&
+  if (!sure && state.running &&
       !confirm(`A solve is RUNNING. Building a new tree stops and discards it.${lockNote} Continue?`)) {
     return false;
   }
-  if (state.solved && !state.saved &&
+  if (!sure && state.solved && !state.saved &&
       !confirm(`The current solve has not been saved. Building a new tree discards it.${lockNote} Continue?`)) {
     return false;
   }
@@ -1076,6 +1080,7 @@ async function buildTree() {
   try {
     const info = await api.buildSpot(cfg);
     clearError();
+    state.treeInfo = info;
     state.built = true;
     state.running = false; // the server reset its session to "ready"
     state.builtFingerprint = spotFingerprint(cfg); // what the tree now solves
@@ -1103,7 +1108,7 @@ async function buildTree() {
     state.building = false;
     refreshSession();
     pollStatus();
-    toast('tree built');
+    if (!quiet) toast('tree built');
     // building used to jump to the Solve tab; SOLVE is now on this page, so
     // only make sure it is in view (and leave Browse or Reports alone)
     if ($('view-setup').classList.contains('active')) {
@@ -1123,10 +1128,10 @@ async function buildTree() {
     state.builtSpot = prevBuiltSpot;
     state.builtFingerprint = prevFingerprint;
     state.building = false;
-    reportError(e, buildTree);
+    if (!quiet) reportError(e, buildTree);
     refreshSession();
     pollStatus(); // resync pill + header solve bar with the surviving session
-    return false;
+    return quiet ? null : false;
   } finally {
     $('btn-build').disabled = false;
     $('btn-build').textContent = 'BUILD TREE';
@@ -1674,12 +1679,11 @@ initPreflopLab({
 // Flop reports
 // ---------------------------------------------------------------------------
 
-/** Apply a report's spot + a chosen board into SETUP, then build and solve.
- *  `steps` is where Browse lands: action indices up to the first card, or a
- *  whole Browse path (My Hands). `pin` = `{ player, cell }` also picks a hand
- *  in that player's grid. */
-async function openReportSpot(spot, board, steps = [], pin = null) {
-  setSetupPlayers(2); // reports are two-player spots
+// A spot (a report's, or a hand's from My Hands) and a board put into SETUP.
+// `ranges: false` leaves the range editor alone (the same spot again with
+// other sizes).
+async function applySpot(spot, board, { ranges = true } = {}) {
+  setSetupPlayers(2); // reports and hands are two-player spots
   setPositionFields(spot.positions);
   $('cfg-pot').value = spot.starting_pot;
   $('cfg-stack').value = spot.effective_stack;
@@ -1698,13 +1702,20 @@ async function openReportSpot(spot, board, steps = [], pin = null) {
       }
     });
   }
+  if (!ranges) return;
   editor.setPlayer(1);
   await editor.setWeightsFromText(spot.range_ip);
   editor.setPlayer(0);
   await editor.setWeightsFromText(spot.range_oop);
+}
+
+/** Apply a report's spot + a chosen board into SETUP, then build and solve.
+ *  `steps` is where Browse lands: action indices up to the first card. */
+async function openReportSpot(spot, board, steps = []) {
+  await applySpot(spot, board);
   showTab('setup');
   refreshSession();
-  toast(`${pin ? 'hand' : 'report spot'} loaded on ${board} — building…`);
+  toast(`report spot loaded on ${board} — building…`);
   // await the build directly (polling a client flag raced against in-flight
   // builds), then solve, then land in Browse
   if (!await buildTree()) return;
@@ -1712,7 +1723,36 @@ async function openReportSpot(spot, board, steps = [], pin = null) {
   // land at the report's line on this flop (its action steps up to the
   // first card; the tree is browsable mid-solve)
   if (steps.length) browser.path = steps.map(i => (typeof i === 'number' ? { type: 'action', index: i } : i));
-  if (pin) { browser.player = pin.player; browser.selectedCell = pin.cell; }
+  showTab('browse');
+}
+
+/** A hand of My Hands into SETUP, built, solved and open in Browse at one of
+ *  its decisions with the user's cards picked. `spot` is the hand's flop as
+ *  the check solved it; `menus` are wider Bet sizing for it, widest first
+ *  (`browseMenus`): the first one the machine has room for is kept, and with
+ *  room for none the check's own sizes. `steps` are the hand's own steps to
+ *  the decision, found again in the tree that was built (`browsePath`). */
+async function openHandSpot({ spot, board, menus = [], steps = [], player, cell }) {
+  const tries = [...menus.map(m => ({ ...spot, ...m })), spot];
+  showTab('setup');
+  toast(`hand loaded on ${board} — building…`);
+  let built = false;
+  for (let i = 0; i < tries.length && !built; i++) {
+    await applySpot(tries[i], board, { ranges: i === 0 });
+    refreshSession();
+    const last = i === tries.length - 1;
+    // a wider tree the server refuses (not enough memory) is no error: the
+    // next one down is tried; only the first build asks before it discards
+    const ok = await buildTree({ quiet: !last, sure: i > 0 });
+    if (ok === false) return;
+    built = ok && (last || roomFor(state.treeInfo));
+  }
+  // the hand's line in this tree, read before the solve takes the machine
+  const path = await browsePath(steps, p => api.node(p));
+  startSolve();
+  browser.path = path;
+  browser.player = player;
+  browser.selectedCell = cell;
   showTab('browse');
 }
 
@@ -1752,7 +1792,7 @@ const myHands = initMyHands({
   },
   toast,
   // a hand's flop, solved again in Browse at one of its decisions
-  openHand: ({ spot, board, path, player, cell }) => openReportSpot(spot, board, path, { player, cell }),
+  openHand: openHandSpot,
   // an older server refuses a job that names its Lab export
   namesLab: () => serverShares,
 });

@@ -20,7 +20,7 @@ import { api } from './api.js';
 import { readHistory, stakesLabel, usualBb } from './hand_history.js';
 import {
   walkPreflop, flopJob, handScore, sessionSummary, counted, bestAction, mixOf, inTheMix,
-  gameNotes, STREET_NAME, bbText, NOISE_BB, RANKS,
+  gameNotes, STREET_NAME, bbText, NOISE_BB, RANKS, browseMenus,
 } from './hand_check.js';
 import { preWords, timeline, num } from './hand_words.js';
 import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine } from './hand_replay.js';
@@ -913,7 +913,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     return `<div class="mh-open">${h.cards.length === 2 ? replayHtml(r) : ''}` +
       `<div class="hd"><span>STREET</span><span>WHAT HAPPENED</span><span>YOU</span><span>THE SOLVE WITH YOUR HAND</span><span class="r">LOST, BB</span></div>` +
       (lines || `<div class="st"><span class="n"></span><span class="a dim">You had no decision in this hand.</span></div>`) +
-      `<div class="ft">${at ? `<button type="button" class="btn primary sm" data-act="browse" data-id="${esc(h.id)}" data-tip="Builds this hand’s flop in Setup, solves it again and opens Browse at your ${STREET_NAME[at.street].toLowerCase()} decision with your hand picked. It replaces the spot that is open in Browse.">OPEN IN BROWSE</button>` : ''}` +
+      `<div class="ft">${at ? `<button type="button" class="btn primary sm" data-act="browse" data-id="${esc(h.id)}" data-tip="Builds this hand’s flop in Setup, solves it again and opens Browse at your ${STREET_NAME[at.street].toLowerCase()} decision with your hand picked. Bet sizing gets the sizes the hand was played with and common sizes beside them, as many as your machine has room for. It replaces the spot that is open in Browse.">OPEN IN BROWSE</button>` : ''}` +
       `<span>${notes.map(esc).join(' ')}</span></div></div>`;
   }
 
@@ -1487,7 +1487,13 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const hi = 12 - Math.max(a[0], b[0]), lo = 12 - Math.min(a[0], b[0]);
     // Browse's grid: pairs on the diagonal, suited above it, offsuit below
     const cell = hi === lo ? [hi, hi] : a[1] === b[1] ? [hi, lo] : [lo, hi];
-    openHand({ spot: job.spot, board: job.spot.board, path: at.d.path || [], player: job.hero, cell });
+    // Bet sizing gets the hand's real sizes with common ones beside them, as
+    // wide as the machine has room for; the tree is then another one than the
+    // check's, so the decision is found again by the hand's own steps
+    openHand({
+      spot: job.spot, board: job.spot.board, menus: browseMenus(r.hand),
+      steps: job.steps.slice(0, (at.d.path || []).length), player: job.hero, cell,
+    });
   }
 
   els.main.addEventListener('click', e => {

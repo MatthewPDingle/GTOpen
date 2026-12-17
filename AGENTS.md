@@ -664,6 +664,28 @@ it is for, and beside it how many of them were left out as too big (Pan,
 for"). Pan's overnight check once crawled on the processor for hours
 after a driver crash; that is what GPU only is for. Not built yet:
 typing in a live hand, three players on the flop.
+OPEN IN BROWSE in an open hand (`browse` in `my_hands.js`, `openHandSpot` in
+`app.js`) puts the hand's flop into Setup, builds, solves and opens Browse at
+the user's decision with their cards picked. Its Bet sizing is WIDER than the
+check's (Pan, 2026-12-17: the fields should match the hand "but also
+include/enable other common bet sizes and lines"): `browseMenus(hand)` gives
+`BROWSE_MENUS`, a ladder from 33 / 75 / 125 on every street with turn and
+river leads down to the flop's two sizes alone, each with the hand's real
+sizes on it (`handTree(…, wide)`: a real bet within 15% of a menu size takes
+its place, `SAME_BET`, any other is added; a real raise is added beside the
+menu's 60). The page builds them widest first and keeps the first one with
+room (`roomFor`: the tree solves whole on the graphics card as it is now,
+`vram_mb <= gpu_cap_mb`, or with no card has at most `CPU_ROOM` decision
+points); a build the server refuses for memory is passed over without an
+error (`buildTree({ quiet })`), and with room for none the check's own spot
+is built as before. This is automatic on purpose, with no setting (Pan wants
+none): a single-raised pot 100 bb deep with the whole top rung is over 70 GB
+on a card, a 3-bet pot 16 GB, and each build takes under a second. The tree
+is then not the check's, so a decision's stored `path` (action indices in the
+check's tree) is not used: `browsePath` walks the job's own steps down the
+tree that was built (an action by kind, a bet or raise by the nearest amount,
+as `pick_action` does). The check itself keeps its small menus: it solves a
+session's worth of flops.
 The list has FILTERS (Pan, 2026-12-11: "by date, spot type, lost bb, worst
 decision street, seat, hole card type at least"; `web/js/hand_filter.js` the
 pure part, `node tools/test_hand_filter.mjs`; the view is `filtersHtml` /
