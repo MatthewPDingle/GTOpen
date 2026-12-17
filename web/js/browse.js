@@ -16,6 +16,8 @@ import { rangeStats, compareRows } from './range_compare.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
 
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 // Strategy color palette.
 const ACTION_COLORS = {
   fold: '#4a78c8',
@@ -3363,6 +3365,17 @@ export class Browser {
       const segs = [];
       const lines = [];
       const ev = k => (h.evs && h.evs[k] != null ? fmt(h.evs[k]) : '—');
+      // A colour block's tip, laid out like the reports' tips: the action
+      // with its colour and the hand, then the two numbers in a small table.
+      const combo = [a, b].map(c => RANKS[rank(c)] + SUIT_GLYPH[SUITS[suit(c)]]).join('');
+      const segTip = (k, f) => {
+        const text = `${acts[k].label} with ${combo}\nHow often ${freqPct(f)}\nEV ${ev(k)}`;
+        const html = `<div class="rep-tip-heading"><b><i class="rep-tip-swatch" style="background:${colors[k]}"></i>${esc(acts[k].label)}</b>` +
+          `<span class="dim">with ${name}</span></div>` +
+          `<div class="tip-rows sr-tipfacts"><span class="dim">How often</span><span>${freqPct(f)}</span>` +
+          `<span class="dim">EV</span><span>${ev(k)}</span></div>`;
+        return `data-tip="${esc(text)}" data-tip-html="${esc(html)}"`;
+      };
       const line = (k, f, off) =>
         `<div class="hand-line${off ? ' off' : ''}"><span class="hl-lab">${mini ? this.miniLabel(acts[k]) : acts[k].label}</span>` +
         `<span class="hl-f">${freqPct(f)}</span>` +
@@ -3374,9 +3387,7 @@ export class Browser {
           if (best) lines.push(line(k, 0, true));
           continue;
         }
-        segs.push(
-          `<div style="flex:${f.toFixed(4)};background:${colors[k]}" ` +
-          `data-tip="${acts[k].label}: ${freqPct(f)} of the time · EV ${ev(k)}"></div>`);
+        segs.push(`<div style="flex:${f.toFixed(4)};background:${colors[k]}" ${segTip(k, f)}></div>`);
         lines.push(line(k, f, false));
       }
       const headRow = mini ? '' : `<div class="hand-line hl-head"><span class="hl-lab"></span>${heads}</div>`;
