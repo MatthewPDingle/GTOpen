@@ -37,6 +37,7 @@ struct Audit {
     selected: Vec<Value>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn walk(
     s: &PreflopSolver,
     regrets: &[f32],

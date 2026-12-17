@@ -65,7 +65,6 @@ jobs:
         with:
           shared-key: linux-clippy
           save-if: ${{ github.ref == 'refs/heads/master' }}
-      # Warnings do not fail this job: ~158 remain in the tree. Clear them, then
-      # add `-D warnings` for the libraries.
+      # Warnings fail this job: the workspace is warning-clean, keep it that way.
       - name: Lint the workspace
-        run: cargo clippy --workspace --all-targets --locked
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
