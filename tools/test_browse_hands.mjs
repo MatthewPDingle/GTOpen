@@ -26,6 +26,17 @@ assert.equal(freqPct(undefined), '0%');
   assert.match(strat, /how often/, 'STRAT keeps its rows');
   assert.match(strat, /47% eq/);
 
+  // a colour block's tip is laid out like the reports' tips, with a plain
+  // version beside it
+  assert.match(strat, /data-tip="Raise 17\.90 with 2♣3♦\nHow often 1\.0%\nEV 1\.46"/, 'the plain tip');
+  const tipHtml = strat.match(/data-tip-html="([^"]*)"/g).pop().replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  assert.match(tipHtml, /rep-tip-heading"><b><i class="rep-tip-swatch" style="background:#0f0"><\/i>Call<\/b><span class="dim">with <span class="suit-c">2♣<\/span><span class="suit-d">3♦<\/span><\/span>/, 'the action with its colour, then the hand in its suit colours');
+  assert.match(tipHtml, /How often<\/span><span>99\.0%<\/span><span class="dim">EV<\/span><span>1\.49</, 'the two numbers in a table');
+  assert.equal((strat.match(/data-tip-html=/g) || []).length, 2, 'no block and no tip for an action never taken');
+  const odd = Browser.prototype.handTile.call({ miniLabel: a => a.label }, { strategy: [1], evs: [0], eq: 0.5, reach: 1 }, 0, 5, true, ['#00f'],
+    [{ label: 'A<b>"x', kind: 'fold' }], false, false);
+  assert.doesNotMatch(odd, /data-tip(-html)?="[^"]*[<>]/, 'a label cannot break out of the tip');
+
   const eq = tile(h, true, eqView);
   assert.match(eq, /background:eq\(0\.473\)/, 'the tile has the EQ colour');
   assert.match(eq, /Equity<\/span><span class="hv-num">47\.3%/);

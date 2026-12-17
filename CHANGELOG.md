@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.48.5 - 2026-12-17
+
+- Browse, HANDS: the tip on a color block of a hand card now looks like the app's other tips: the action with its color, the hand, and how often and EV lined up in a small table. It was one plain line of text.
+- A refresh of the page is enough to get this.
+
 ## 1.48.4 - 2026-12-17
 
 - My Hands: the text in the YOU column now has the color of the action you took, the same colors as the charts: a fold is blue, a check or call green, a bet or raise red, and a bet or raise all-in purple. This holds in the hands list and in the opened hand.
