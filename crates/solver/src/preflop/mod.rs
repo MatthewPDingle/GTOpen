@@ -28,6 +28,7 @@ pub mod leafnet_catalog;
 pub mod reference;
 pub use leaf_model::{FlopLeaf, LeafRefresh, LeafTerminalSums};
 mod continuation;
+mod pairwise;
 pub mod removal;
 pub mod rnr;
 pub use continuation::{ContinuationEstimate, ContinuationPlayerValue};
@@ -1036,6 +1037,10 @@ pub struct PreflopSolver {
 pub(crate) struct BalancedTables {
     pub raw: Vec<f32>,
     pub rel: [Vec<f32>; 2],
+    /// The same tables by opponent class, `[j * 169 + h]`, as the terminal
+    /// pricing reads them (pairwise.rs).
+    pub raw_t: Vec<f32>,
+    pub rel_t: [Vec<f32>; 2],
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -1075,7 +1080,14 @@ impl PreflopSolver {
                     }
                 }
             }
-            Arc::new(BalancedTables { raw, rel })
+            let raw_t = pairwise::transposed(&raw);
+            let rel_t = [pairwise::transposed(&rel[0]), pairwise::transposed(&rel[1])];
+            Arc::new(BalancedTables {
+                raw,
+                rel,
+                raw_t,
+                rel_t,
+            })
         })
     }
     /// Heads-up flop leaf values under this solver's realization model, for
@@ -2525,18 +2537,12 @@ impl PreflopSolver {
                     let blend = ((w - 1.0).abs() / 0.08).min(1.0);
                     let dist = &dists[0];
                     let tables = self.balanced_tables();
-                    let rel = &tables.rel[if w < 1.0 { 0 } else { 1 }];
+                    let rel_t = &tables.rel_t[if w < 1.0 { 0 } else { 1 }];
+                    // every class's two sums over the opponent's classes at once (pairwise.rs)
+                    let (raw_shares, relative_shares) =
+                        pairwise::shares(dist, &tables.raw_t, rel_t);
                     for h in 0..NUM_CLASSES {
-                        let mut raw_share = 0.0f32;
-                        let mut relative_share = 0.0f32;
-                        let (raw_row, rel_row) = (
-                            &tables.raw[h * NUM_CLASSES..][..NUM_CLASSES],
-                            &rel[h * NUM_CLASSES..][..NUM_CLASSES],
-                        );
-                        for j in 0..NUM_CLASSES {
-                            raw_share += dist[j] * raw_row[j];
-                            relative_share += dist[j] * rel_row[j];
-                        }
+                        let (raw_share, relative_share) = (raw_shares[h], relative_shares[h]);
                         let share = raw_share + blend * (relative_share - raw_share);
                         let learned = corr.map_or(0.0, |c| nd.pot * c[h] as f64);
                         out[h] = (prob * (pot_eff * share as f64 + learned - inv_p)) as f32;

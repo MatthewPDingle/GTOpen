@@ -124,9 +124,19 @@ fn main() {
         if s.leaf_refresh_due(s.iteration) {
             let t = Instant::now();
             g.sync_to_cpu(&mut s).expect("sync");
-            s.refresh_leaf_values();
+            let synced = t.elapsed().as_secs_f64();
+            let stats = s.refresh_leaf_values();
+            let refreshed = t.elapsed().as_secs_f64();
             g.upload_leaf_corr(&s).expect("upload");
             refreshes.push(t.elapsed().as_secs_f64());
+            // the three parts of a refresh, and the host's part by step
+            println!(
+                "{}",
+                serde_json::json!({"event": "refresh", "iteration": s.iteration, "seconds": refreshes.last(),
+                "download": synced, "host": refreshed - synced, "upload": refreshes.last().unwrap() - refreshed,
+                "host_steps": s.leaf_seconds(), "terminals": stats.as_ref().map(|r| r.terminals),
+                "priced": stats.as_ref().map(|r| r.priced)})
+            );
         }
     }
     let t = Instant::now();
