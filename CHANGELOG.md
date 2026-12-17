@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.48.4 - 2026-12-17
+
+- My Hands: the text in the YOU column now has the color of the action you took, the same colors as the charts: a fold is blue, a check or call green, a bet or raise red, and a bet or raise all-in purple. This holds in the hands list and in the opened hand.
+- In the opened hand the row of your costliest decision keeps its red edge and tint. Its YOU text no longer turns red for that, so red there always means a bet or raise.
+- A refresh of the page is enough to get this.
+
 ## 1.48.3 - 2026-12-17
 
 - My Hands: the green line round an opened hand now goes all the way round. The hand's row in the list had no line on top, a double line on its left and none on its right.
