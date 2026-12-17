@@ -59,12 +59,17 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
-          toolchain: stable
+          # One fixed Rust version, not `stable`: with warnings failing the job,
+          # a new release's new lints would turn every pull request red at once.
+          # Raise it on purpose, in a pull request that also clears what is new.
+          toolchain: '1.100.1'
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: linux-clippy
           save-if: ${{ github.ref == 'refs/heads/master' }}
       # Warnings fail this job: the workspace is warning-clean, keep it that way.
+      # Locally: `cargo +1.100.1 clippy --workspace --all-targets --locked -- -D warnings`.
+      # The gpu feature is not linted here.
       - name: Lint the workspace
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
