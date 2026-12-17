@@ -293,6 +293,170 @@ fn gpu_suit_isomorphism_equivalence() {
     );
 }
 
+/// Suit swaps that move board cards (the two suits of a pair, the three of
+/// trips, both pairs of a two-pair turn) on the GPU. With the swaps the
+/// solve must (a) converge like the GPU solve without them, (b) report the
+/// gap the CPU finds on the downloaded data, with the shared branches and
+/// with every branch walked on its own, (c) give mirrored strategies on
+/// mirror cards, and (d) do the same arithmetic in turn groups, the layout
+/// used when the card is short of memory.
+#[test]
+fn gpu_pair_and_trips_swaps_equivalence() {
+    use solver::{gpu::HuGpuOptions, PathStep};
+    let cases: [(&str, usize, &[&str]); 3] = [
+        ("7c7dAh", 2, &["4c", "4d"]),
+        ("7c7d7h", 6, &["4c", "4d", "4h"]),
+        ("7c7dAhAs", 4, &["4c", "4d"]),
+    ];
+    for (board, want_perms, mirror_cards) in cases {
+        let config = SpotConfig {
+            board: board.to_string(),
+            range_oop: "TT,99,88,AKs,AQs,KQs,JTs,T9s,AKo".to_string(),
+            range_ip: "QQ,JJ,TT,AKs,AQs,QJs,T9s,AQo".to_string(),
+            tree: TreeConfig {
+                starting_pot: 60.0,
+                effective_stack: 90.0,
+                max_raises: 1,
+                oop: [sizing("50", ""), sizing("50", ""), sizing("50", "")],
+                ip: [sizing("50", ""), sizing("50", ""), sizing("50", "")],
+                ..Default::default()
+            },
+        };
+        let spot = Arc::new(Spot::new(config).unwrap());
+        assert_eq!(spot.suit_perms.len(), want_perms, "{board}");
+        assert!(spot.symmetry_moves_board(), "{board}");
+
+        let mut host_iso = Solver::new(spot.clone()); // use_isomorphism = true
+        let mut gpu_iso = GpuSolver::new(&host_iso).unwrap();
+        let mut host_plain = Solver::new(spot.clone());
+        host_plain.use_isomorphism = false;
+        let mut gpu_plain = GpuSolver::new(&host_plain).unwrap();
+        // resident and turn-grouped in the same layout (compact arenas,
+        // terminal cfvs in the scratch), so they can be compared bit for bit
+        let layout = |k: usize| HuGpuOptions {
+            budget_bytes: None,
+            terminal_scratch: Some(true),
+            full_arenas: Some(false),
+            max_cards_per_group: Some(k),
+        };
+        let mut gpu_resident = GpuSolver::with_options(&host_iso, &layout(0)).unwrap();
+        let mut gpu_groups = GpuSolver::with_options(&host_iso, &layout(5)).unwrap();
+        assert!(gpu_groups.groups().len() > 1, "{board}");
+
+        // packed arenas hold only the branches the solve visits
+        let packed = gpu_resident.device_bytes().arenas;
+        let packed_plain = GpuSolver::with_options(&host_plain, &layout(0))
+            .unwrap()
+            .device_bytes()
+            .arenas;
+        assert!(
+            packed < packed_plain,
+            "{board}: the swaps should shrink the arenas ({packed} vs {packed_plain})"
+        );
+        for _ in 0..150 {
+            gpu_iso.iterate().unwrap();
+            gpu_plain.iterate().unwrap();
+            gpu_resident.iterate().unwrap();
+            gpu_groups.iterate().unwrap();
+        }
+        let e_iso = gpu_iso.exploitability(&host_iso).unwrap() / 60.0 * 100.0;
+        let e_plain = gpu_plain.exploitability(&host_plain).unwrap() / 60.0 * 100.0;
+        assert!(
+            e_iso < 1.0,
+            "{board}: GPU with swaps should converge, got {e_iso}%"
+        );
+        assert!(
+            e_plain < 1.0,
+            "{board}: plain GPU should converge, got {e_plain}%"
+        );
+        assert!(
+            (e_iso - e_plain).abs() < 0.3,
+            "{board}: with swaps {e_iso}% vs plain {e_plain}%"
+        );
+        assert_eq!(
+            gpu_groups.exploitability(&host_iso).unwrap().to_bits(),
+            gpu_resident.exploitability(&host_iso).unwrap().to_bits(),
+            "{board}: turn groups vs resident"
+        );
+
+        // The CPU's own number on the downloaded data, with the shared
+        // branches and then with every branch walked on its own.
+        gpu_iso.sync_to_cpu(&mut host_iso).unwrap();
+        let e_cpu = host_iso.exploitability() / 60.0 * 100.0;
+        assert!(
+            (e_cpu - e_iso).abs() < 0.02,
+            "{board}: CPU on synced data {e_cpu}% vs GPU {e_iso}%"
+        );
+        host_iso.ensure_symmetric();
+        host_iso.use_isomorphism = false;
+        let e_alone = host_iso.exploitability() / 60.0 * 100.0;
+        host_iso.use_isomorphism = true;
+        assert!(
+            (e_alone - e_iso).abs() < 0.02,
+            "{board}: every branch on its own {e_alone}% vs GPU {e_iso}%"
+        );
+
+        // Root EVs agree with the plain GPU solve.
+        gpu_plain.sync_to_cpu(&mut host_plain).unwrap();
+        let (va, vb) = (
+            host_iso.node_view(&[]).unwrap(),
+            host_plain.node_view(&[]).unwrap(),
+        );
+        for p in 0..2 {
+            let avg = |v: &solver::NodeView| {
+                let (mut n, mut d) = (0f64, 0f64);
+                for h in &v.players[p].hands {
+                    if let Some(ev) = h.ev {
+                        n += ev as f64 * h.reach as f64;
+                        d += h.reach as f64;
+                    }
+                }
+                n / d
+            };
+            let (a, b) = (avg(&va), avg(&vb));
+            assert!(
+                (a - b).abs() < 0.5,
+                "{board} player {p} root EV: with swaps {a} vs plain {b}"
+            );
+        }
+
+        // Mirror cards after check/check carry mirrored strategies.
+        let agg_freq = |card: &str| {
+            let v = host_iso
+                .node_view(&[
+                    PathStep::Action { index: 0 },
+                    PathStep::Action { index: 0 },
+                    PathStep::Card {
+                        card: card.to_string(),
+                    },
+                ])
+                .unwrap();
+            let (mut n, mut d) = (0f64, 0f64);
+            for h in &v.players[0].hands {
+                if let Some(s) = &h.strategy {
+                    n += s[0] as f64 * h.reach as f64;
+                    d += h.reach as f64;
+                }
+            }
+            n / d
+        };
+        let f0 = agg_freq(mirror_cards[0]);
+        for &c in &mirror_cards[1..] {
+            let fc = agg_freq(c);
+            assert!(
+                (f0 - fc).abs() < 1e-4,
+                "{board}: card {c} {fc} vs {} {f0}",
+                mirror_cards[0]
+            );
+        }
+        eprintln!(
+            "{board} ({want_perms} swaps): arenas {} vs {} bytes, gap with swaps {e_iso:.4}%, \
+             plain {e_plain:.4}%, CPU {e_cpu:.4}%, every branch {e_alone:.4}%",
+            packed, packed_plain
+        );
+    }
+}
+
 /// The clairvoyance game has a closed-form solution; the GPU must find it
 /// (exercises fold + showdown kernels and the update path end to end).
 #[test]

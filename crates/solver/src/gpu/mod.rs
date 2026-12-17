@@ -3518,8 +3518,16 @@ mod tests {
             ("KsQs2d", true, 0.0),
             ("Qs7h2d", false, 0.0),
             ("KsQs2d", true, 0.05),
+            // swaps that move board cards: a pair's two suits, trips' three,
+            // and both pairs of a two-pair turn
+            ("7c7dAh", true, 0.0),
+            ("7c7d7h", true, 0.0),
+            ("7c7dAhAs", true, 0.0),
         ] {
             let mut s = scratch_solver(board, rake);
+            if board.starts_with("7c7d") {
+                assert!(s.spot.symmetry_moves_board(), "{board}");
+            }
             s.use_isomorphism = iso;
             cases.push((format!("{board} iso={iso} rake={rake}"), s));
         }

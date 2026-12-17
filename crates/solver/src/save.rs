@@ -47,6 +47,13 @@ struct Header {
     // save without names keeps the header it always had.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     positions: Option<[String; 2]>,
+    // Written (as `true`) only on a board where a suit symmetry moves board
+    // cards (the two suits of a pair, the three of trips). A save of such a
+    // board without it comes from a solver that did not use those swaps, so
+    // its locks were never held to them. Every other board keeps the header
+    // it always had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    board_swaps: Option<bool>,
 }
 
 /// Validate saved lock entries against the tree a [`Spot`] built.
@@ -163,6 +170,7 @@ impl Solver {
             locks,
             lock_labels,
             positions: self.positions.clone(),
+            board_swaps: self.spot.symmetry_moves_board().then_some(true),
         };
         let hjson = serde_json::to_string(&header).map_err(|e| e.to_string())?;
         w.write_all(hjson.as_bytes()).map_err(|e| e.to_string())?;
@@ -239,6 +247,20 @@ impl Solver {
         }
         if let Some(use_isomorphism) = header.use_isomorphism {
             solver.use_isomorphism = use_isomorphism;
+        }
+        // A save from before the pair and trips swaps were used may hold a
+        // lock those swaps cannot honor: one suit of a mirrored pair of
+        // combos, or one of two turn cards that are now the same branch. The
+        // shared-branch traversal would silently solve a different game with
+        // it (wrong EVs, a gap that can read below zero). Such a solve keeps
+        // running the way it was made, every branch on its own; a save it
+        // writes records that, so the choice sticks.
+        if solver.use_isomorphism
+            && header.board_swaps.is_none()
+            && solver.spot.symmetry_moves_board()
+            && !solver.spot.locks_hold_with_symmetry(&header.locks)
+        {
+            solver.use_isomorphism = false;
         }
         solver.locks = header.locks.into_iter().collect();
         solver.lock_labels = header.lock_labels.into_iter().collect();

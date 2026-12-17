@@ -2,6 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.50.0 - 2026-12-18
+
+- Postflop solves are smaller and faster on flops with a pair in two suits and a third card in another suit (7♣7♦A♥, about 1 flop in 12), and on three-of-a-kind flops. On 7♣7♦A♥ nothing changes when clubs and diamonds swap, so the two halves of the game are the same and GTOpen now solves one of them. It did this for two-tone and one-suit flops already, but missed it when the suits to swap were on the board.
+- On our test spots the paired flop needed about 40% less memory and ran about one and a half times faster, the three-of-a-kind flop about 70% less and close to three times faster. Turn boards with two pairs gain the same way. Every other board solves exactly as before.
+- The results are the same, within the accuracy of the solve. There is nothing to set.
+- On these flops a lock on single combos now has to treat twin combos alike (A♣K♣ and A♦K♦ on 7♣7♦A♥), as it already did on two-tone flops. The lock editor names the twin that is missing.
+- A solve of such a flop that an older version saved with locks loads and runs as it always did. Where its locks treat twins differently, GTOpen keeps solving it the old way instead of reading it wrong.
+- Thanks to soray42, who found and built the speed-up (pull request 213).
+- The speed-up arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.49.1 - 2026-12-18
 
 - A solve's progress no longer freezes just after it starts. If you started a solve right after building, editing a lock, stopping or loading, a late status reply from before the solve could stop the progress line, the iteration count and the chart from updating while the solve went on. In the postflop solver it could also show "solve done" at once, and then miss the real end of the solve and the Browse refresh. Fixed in the Preflop Lab and the postflop solver. A refresh of the page is enough.
