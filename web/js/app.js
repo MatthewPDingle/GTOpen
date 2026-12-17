@@ -1243,9 +1243,12 @@ function startPolling() {
   if (state.polling !== null) clearTimeout(state.polling);
   const epoch = ++statusPollEpoch;
   const tick = async () => {
-    await pollStatus(epoch);
-    if (epoch === statusPollEpoch && state.polling !== null) {
-      state.polling = setTimeout(tick, 1000);
+    // finally: a read whose handling threw must not end the chain (with
+    // setInterval the next read came anyway)
+    try { await pollStatus(epoch); } finally {
+      if (epoch === statusPollEpoch && state.polling !== null) {
+        state.polling = setTimeout(tick, 1000);
+      }
     }
   };
   state.polling = setTimeout(tick, 0);

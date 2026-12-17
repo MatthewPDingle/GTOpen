@@ -1246,8 +1246,11 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     if (S.polling !== null) clearTimeout(S.polling);
     const epoch = ++pollEpoch;
     const tick = async () => {
-      await poll(epoch);
-      if (epoch === pollEpoch && S.polling !== null) S.polling = setTimeout(tick, every);
+      // finally: a read whose handling threw must not end the chain (with
+      // setInterval the next read came anyway)
+      try { await poll(epoch); } finally {
+        if (epoch === pollEpoch && S.polling !== null) S.polling = setTimeout(tick, every);
+      }
     };
     S.polling = setTimeout(tick, 0);
   }
