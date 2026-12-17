@@ -31,6 +31,13 @@ struct Tables {
 pub const LEARN_SAMPLES: u32 = 64;
 /// The app's seed: results must not depend on the day or the machine.
 pub const LEARN_SEED: u64 = 90211;
+/// The app rotates only while the last check's total gap (bb) is at or above
+/// this, then learns on every sample again (`learn_on_every_sample`). A share
+/// of the samples is noise that a nearly solved game cannot average away: on a
+/// six-max 100 bb game without Leafnet, 64 samples stood at 0.0023 bb after
+/// 400 rounds where every sample stood at 0.0005, and in time the two crossed
+/// near 0.003. Above this level the rotating rounds were ahead in every test.
+pub const ROTATE_ABOVE_GAP: f64 = 0.01;
 
 pub(super) struct Rotation {
     samples: u32,
@@ -137,6 +144,27 @@ impl PreflopGpu {
             current: 0,
         });
         Ok(())
+    }
+
+    /// Back to learning on every sample, from the next round on. The learning
+    /// graphs hold the share's batch count, so they are captured again.
+    pub fn learn_on_every_sample(&mut self) -> Result<(), String> {
+        if self.rotation.is_none() {
+            return Ok(());
+        }
+        self.rotate_samples(None)?;
+        self.rotation = None;
+        self.mw_samples = SAMPLES as u32;
+        self.stream.synchronize().map_err(e)?;
+        for graph in &mut self.learning_graphs {
+            *graph = None;
+        }
+        Ok(())
+    }
+
+    /// Whether learning passes use a rotating share of the samples.
+    pub fn rotating(&self) -> bool {
+        self.rotation.is_some()
     }
 
     /// Samples a learning pass uses (1,024 unless a rotation is set).
@@ -316,25 +344,76 @@ mod tests {
         assert_ne!(full.arena_snapshot(), through.arena_snapshot());
     }
 
-    /// Needs a card. Sixty rotated rounds learn about as well as sixty full ones.
+    /// Needs a card. Rotated rounds get a game close, and the app's rule (every
+    /// sample once a check is under ROTATE_ABOVE_GAP) then solves it as far as
+    /// a full-sample solve of the same length. Rotation alone would not: this
+    /// small game stood at 0.005 bb after 60 rotated rounds, 0.0001 after 60 full.
     #[test]
-    fn rotated_rounds_converge_like_full_ones() {
-        let gap = |rotate: bool| {
-            let mut s = four_seats();
-            let (mut g, _) = PreflopGpu::new_throughput(&s, 2000).unwrap();
-            if rotate {
-                g.learn_on_samples(&s, 64, LEARN_SEED).unwrap();
+    fn rotated_rounds_then_every_sample_converge_like_full_ones() {
+        let total = |g: &mut PreflopGpu| g.gaps_and_evs().unwrap().0.iter().sum::<f64>();
+        let mut s = four_seats();
+        let (mut full, _) = PreflopGpu::new_throughput(&s, 2000).unwrap();
+        for _ in 0..120 {
+            full.iterate(&mut s).unwrap();
+        }
+        let full_gap = total(&mut full);
+        drop(full);
+
+        let mut s = four_seats();
+        let mut g = rotating(&s);
+        let mut switched_at = None;
+        for round in 1..=120 {
+            g.iterate(&mut s).unwrap();
+            if round % 20 == 0 && switched_at.is_none() {
+                let gap = total(&mut g);
+                assert!(gap < 0.5, "round {round}: {gap}");
+                if gap < ROTATE_ABOVE_GAP {
+                    g.learn_on_every_sample().unwrap();
+                    assert!(!g.rotating());
+                    switched_at = Some(round);
+                }
             }
-            for _ in 0..60 {
-                g.iterate(&mut s).unwrap();
-            }
-            g.gaps_and_evs().unwrap().0.iter().sum::<f64>()
-        };
-        let (full, rotated) = (gap(false), gap(true));
+        }
+        let switched_at = switched_at.expect("the rotated rounds never got under the switch level");
+        assert!(switched_at <= 80, "switched at {switched_at}");
+        let gap = total(&mut g);
         assert!(
-            rotated < 2.0 * full + 0.002,
-            "full {full} rotated {rotated}"
+            gap < 4.0 * full_gap + 0.0005,
+            "full {full_gap} rotated-then-full {gap}"
         );
+    }
+
+    /// Needs a card. After the switch a round is exactly a full-sample round:
+    /// a fresh engine on the same state does the same.
+    #[test]
+    fn after_the_switch_rounds_are_full_sample_rounds() {
+        let mut kept = four_seats();
+        let mut g = rotating(&kept);
+        for _ in 0..5 {
+            g.iterate(&mut kept).unwrap();
+        }
+        g.learn_on_every_sample().unwrap();
+        for _ in 0..3 {
+            g.iterate(&mut kept).unwrap();
+        }
+        let checked = g.gaps_and_evs().unwrap();
+        g.sync_to_cpu(&mut kept).unwrap();
+        drop(g);
+
+        let mut fresh = four_seats();
+        let mut g = rotating(&fresh);
+        for _ in 0..5 {
+            g.iterate(&mut fresh).unwrap();
+        }
+        g.sync_to_cpu(&mut fresh).unwrap();
+        drop(g);
+        let (mut g, _) = PreflopGpu::new_throughput(&fresh, 2000).unwrap();
+        for _ in 0..3 {
+            g.iterate(&mut fresh).unwrap();
+        }
+        assert_eq!(g.gaps_and_evs().unwrap(), checked);
+        g.sync_to_cpu(&mut fresh).unwrap();
+        assert_eq!(fresh.arena_snapshot(), kept.arena_snapshot());
     }
 
     #[test]

@@ -2238,9 +2238,18 @@ async fn pf_solve(
                             // share of the sample deals, check on all of them. The
                             // engine says where that does not apply (ICM, the trust
                             // dial, side pots, large-game mode) and stays as it was.
+                            // A game already measured as close to solved goes on with
+                            // every sample, as the check below switches a running one.
                             // GTOPEN_FULL_SAMPLES=1 is for comparing against it.
+                            let close = {
+                                let st = status.lock().unwrap();
+                                st.accuracy_iteration == Some(s.iteration)
+                                    && st.gap_total < solver::preflop::gpu::ROTATE_ABOVE_GAP
+                            };
                             let rotation = if std::env::var_os("GTOPEN_FULL_SAMPLES").is_some() {
                                 Err("GTOPEN_FULL_SAMPLES is set".to_string())
+                            } else if close {
+                                Err("the game is close to solved".to_string())
                             } else {
                                 g.learn_on_samples(
                                     &s,
@@ -2641,6 +2650,19 @@ async fn pf_solve(
                         .filter(|(_, l)| **l)
                         .map(|(g, _)| g)
                         .sum();
+                    // A share of the samples gets a game close; the last stretch
+                    // needs all of them (ROTATE_ABOVE_GAP says why).
+                    #[cfg(feature = "gpu")]
+                    if let Some(g) = gpu.as_mut() {
+                        if g.rotating() && total < solver::preflop::gpu::ROTATE_ABOVE_GAP {
+                            match g.learn_on_every_sample() {
+                                Ok(()) => println!(
+                                    "preflop learning on every multiway sample from round {iteration} (gap {total:.5})"
+                                ),
+                                Err(err) => println!("preflop gpu: leaving the sample share failed ({err})"),
+                            }
+                        }
+                    }
                     let mut st = status.lock().unwrap();
                     st.iteration = iteration;
                     st.phase = "iterating".into();

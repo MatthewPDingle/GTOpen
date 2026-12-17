@@ -10,6 +10,7 @@
 //!      BENCH_LEARN_SAMPLES=64 (learn on a rotating share of the 1,024 multiway samples;
 //!      checks keep all of them), BENCH_LEARN_SEED (default 1),
 //!      BENCH_CHECK_EVERY=N (a full accuracy check every N rounds, timed apart),
+//!      BENCH_SWITCH_GAP=0.01 (as the app: every sample once a check is under this),
 //!      BENCH_CPU_CHECK=1 (also check the result on the processor),
 //!      BENCH_SAVE=path.gtop (save the solved game, for preflop_compare).
 use std::{sync::Arc, time::Instant};
@@ -135,6 +136,9 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|&n| n > 0);
+    let switch_gap: Option<f64> = std::env::var("BENCH_SWITCH_GAP")
+        .ok()
+        .and_then(|v| v.parse().ok());
     let (mut times, mut refreshes) = (Vec::new(), Vec::new());
     let (mut learning, mut checking) = (0f64, 0f64);
     for _ in 0..iterations {
@@ -152,11 +156,20 @@ fn main() {
             let (gaps, _) = g.gaps_and_evs().expect("evaluate");
             let seconds = t.elapsed().as_secs_f64();
             checking += seconds;
+            let total = gaps.iter().sum::<f64>();
             println!(
                 "{}",
-                serde_json::json!({"event": "check", "iteration": s.iteration, "gap_total": gaps.iter().sum::<f64>(),
-                "gaps": gaps, "seconds": seconds, "learning_seconds": learning, "checking_seconds": checking})
+                serde_json::json!({"event": "check", "iteration": s.iteration, "gap_total": total,
+                "gaps": gaps, "seconds": seconds, "learning_seconds": learning, "checking_seconds": checking,
+                "learning_samples": g.learning_samples()})
             );
+            if g.rotating() && switch_gap.is_some_and(|level| total < level) {
+                g.learn_on_every_sample().expect("every sample");
+                println!(
+                    "{}",
+                    serde_json::json!({"event": "every_sample", "iteration": s.iteration, "gap_total": total})
+                );
+            }
         }
         // learned flop values: the host refreshes them from the device's averages, as the app does
         if s.leaf_refresh_due(s.iteration) {
