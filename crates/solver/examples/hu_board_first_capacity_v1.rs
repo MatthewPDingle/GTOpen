@@ -1,16 +1,16 @@
 //! Read-only topology count for one complete public runout. No solve or arena.
 #[allow(dead_code)]
 #[path = "research_sampled/batch_queries_v1.rs"]
-mod batch_queries_v1;
+pub mod batch_queries_v1;
 #[allow(dead_code)]
 #[path = "research_sampled/observation_v1.rs"]
-mod observation_v1;
+pub mod observation_v1;
 #[allow(dead_code)]
 #[path = "research_sampled/poker_reference_v1.rs"]
-mod poker_reference_v1;
+pub mod poker_reference_v1;
 #[allow(dead_code)]
 #[path = "research_sampled/state.rs"]
-mod state;
+pub mod state;
 use poker_reference_v1::Game;
 use serde_json::json;
 use state::State;

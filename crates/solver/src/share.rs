@@ -31,7 +31,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cards::{combo_from_index, parse_cards, rank, suit, NUM_COMBOS},
+    cards::{combo_from_index, parse_cards, rank, suit},
     datagen::{self, ExampleInputs, ExampleRecord},
     game::SpotConfig,
     preflop::equity::{class_index, NUM_CLASSES},
@@ -128,13 +128,13 @@ fn fnv(h: u64, x: u64) -> u64 {
 /// of the Preflop Lab weighs a class as a whole).
 pub fn class_weights(range: &Range) -> Option<Vec<f32>> {
     let mut w: Vec<Option<f32>> = vec![None; NUM_CLASSES];
-    for i in 0..NUM_COMBOS {
+    for (i, &weight) in range.weights.iter().enumerate() {
         let (c1, c2) = combo_from_index(i);
         let (r1, r2) = (rank(c1), rank(c2));
         let k = class_index(r1.max(r2), r1.min(r2), suit(c1) == suit(c2));
         match w[k] {
-            None => w[k] = Some(range.weights[i]),
-            Some(x) if (x - range.weights[i]).abs() > 1e-4 => return None,
+            None => w[k] = Some(weight),
+            Some(x) if (x - weight).abs() > 1e-4 => return None,
             _ => {}
         }
     }

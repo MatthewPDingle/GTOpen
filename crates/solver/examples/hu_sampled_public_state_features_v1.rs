@@ -1,11 +1,11 @@
 //! Research-only public betting-state catalog. No policy, cards or training targets.
 #![allow(dead_code)]
 #[path = "research_sampled/observation_v1.rs"]
-mod observation_v1;
+pub mod observation_v1;
 #[path = "research_sampled/poker_reference_v1.rs"]
-mod poker_reference_v1;
+pub mod poker_reference_v1;
 #[path = "research_sampled/state.rs"]
-mod state;
+pub mod state;
 use std::collections::BTreeSet;
 
 use observation_v1::Observation;

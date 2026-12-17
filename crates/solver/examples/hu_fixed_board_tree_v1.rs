@@ -1,13 +1,13 @@
 //! Research-only public topology and visible observations on one fixed runout.
 #[allow(dead_code)]
 #[path = "research_sampled/observation_v1.rs"]
-mod observation_v1;
+pub mod observation_v1;
 #[allow(dead_code)]
 #[path = "research_sampled/poker_reference_v1.rs"]
-mod poker_reference_v1;
+pub mod poker_reference_v1;
 #[allow(dead_code)]
 #[path = "research_sampled/state.rs"]
-mod state;
+pub mod state;
 use observation_v1::Observation;
 use poker_reference_v1::{key, Game};
 use serde_json::{json, Value};

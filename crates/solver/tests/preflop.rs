@@ -869,11 +869,11 @@ fn omc_raises_get_respect() {
     pol.raise[aa] = 1.0;
     pol.raise[kk] = 1.0;
     // limps all pairs below KK and strong suited stuff; folds the rest
-    for h in 0..NUM_CLASSES {
+    for (h, call) in pol.call.iter_mut().enumerate() {
         if h != aa && h != kk {
             let (hi, lo, suited) = solver::preflop::equity::class_parts(h);
             if hi == lo || (suited && hi >= 8) {
-                pol.call[h] = 1.0;
+                *call = 1.0;
             }
         }
     }
@@ -935,10 +935,10 @@ fn whale_bleeds_and_gets_exploited() {
     let base_ev_sb = base.evs()[0];
 
     let mut s = legacy_solver(hu_limp_config(), eq).unwrap();
-    let mut buckets: Vec<Option<BucketPolicy>> = vec![None; NUM_BUCKETS];
-    for b in 0..NUM_BUCKETS {
-        buckets[b] = Some(flat_policy(1.0, 0.0)); // never folds, never raises
-    }
+    // never folds, never raises
+    let buckets: Vec<Option<BucketPolicy>> = (0..NUM_BUCKETS)
+        .map(|_| Some(flat_policy(1.0, 0.0)))
+        .collect();
     s.set_table(
         vec![false, false],
         vec![
@@ -1547,10 +1547,10 @@ fn fully_ruled_frozen_seat_allowed_as_hero() {
     for _ in 0..200 {
         s.iterate();
     }
-    let mut buckets: Vec<Option<BucketPolicy>> = vec![None; NUM_BUCKETS];
-    for b in 0..NUM_BUCKETS {
-        buckets[b] = Some(flat_policy(1.0, 0.0)); // never folds, never raises
-    }
+    // never folds, never raises
+    let buckets: Vec<Option<BucketPolicy>> = (0..NUM_BUCKETS)
+        .map(|_| Some(flat_policy(1.0, 0.0)))
+        .collect();
     s.set_table(
         vec![true, false],
         vec![
@@ -1600,10 +1600,10 @@ fn hero_on_ruled_seat_learns_free_exploit() {
     for _ in 0..200 {
         s.iterate();
     }
-    let mut buckets: Vec<Option<BucketPolicy>> = vec![None; NUM_BUCKETS];
-    for b in 0..NUM_BUCKETS {
-        buckets[b] = Some(flat_policy(1.0, 0.0)); // never folds, never raises
-    }
+    // never folds, never raises
+    let buckets: Vec<Option<BucketPolicy>> = (0..NUM_BUCKETS)
+        .map(|_| Some(flat_policy(1.0, 0.0)))
+        .collect();
     s.set_table(
         vec![false, false],
         vec![
