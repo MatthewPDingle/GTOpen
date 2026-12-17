@@ -3838,7 +3838,7 @@ fn board_why(
     let plan = side.as_ref().unwrap_or(&shown);
     let groups = from.story_groups(1 - plan.player);
     let mut acc = from.reasons_acc(plan, &groups).map_err(BoardErr::Failed)?;
-    let step = 4 * rayon::current_num_threads().max(1);
+    let step = plan.turn();
     let mut at = 0;
     while at < plan.len() {
         if stop.load(Ordering::Relaxed) {
