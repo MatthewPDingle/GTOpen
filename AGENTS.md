@@ -960,6 +960,26 @@ sweep deletes them. `"boards": [...]` replaces the canonical flop subset (any
 report; Browse uses it for one board). A villain lock works (`villain.player`
 must not be the swept player): the hero re-adapts on every size.
 
+Warm starts (`crates/solver/src/warm.rs`, `Carry` in `sweep.rs`): a size's solve
+does not start from nothing. `Carry` keeps the regrets of the latest solve and
+of the best-EV solve so far on the board (at most two, counted against the
+memory cap), and `Solver::warm_start` copies the nearest one's regrets into the
+new solver: trees walked together BY ACTION (fold/check/call alike, all-in with
+all-in, other bets in size order; where the trees part the new one is cold),
+average strategy empty, discount clock at `WARM_CLOCK` (20). The solver then
+runs as always to the same target, on the CPU or the GPU, so the result is a
+solve of the new tree to the usual accuracy, in fewer rounds. Measured: clock
+0 / 10 / 20 / 40 gave 1710 / 1330 / 1260 / 1270 rounds against 2240 cold;
+scaling the carried regrets up or down is worse than cold; a source more than
+twice or less than half the size (`WARM_REACH`) is about break-even, so it
+starts cold. With a villain lock the copy is taken before the lock goes on.
+`"warm_from"` in a detail row says which size a solve started from (null =
+cold). `SOLVER_WARM=0` solves every size cold: a test switch for
+`tools/research/size_sweep_timing.py` (run it against a cold and a warm server,
+then `compare`), not a setting. Tests: `tests/warm.rs`, the `Carry` tests in
+`sweep.rs`, `tests/gpu.rs::gpu_warm_start_is_a_head_start`; manual bench
+`tests/warm_bench.rs`.
+
 Browse's "find best size" box (`initBrowseBestSize` in `web/js/best_size.js`)
 shows a thin progress bar while its one-board sweep runs. `/api/reports/status`
 only says which solve is running (`step`: "size 50% (3/5)", then "refine 62%

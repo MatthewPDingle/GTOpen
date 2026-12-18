@@ -29,8 +29,9 @@ use std::sync::Arc;
 use rayon::prelude::*;
 
 use crate::{
+    cards::permute_card,
     cfr::{Algorithm, Solver},
-    game::Spot,
+    game::{Dealt, Spot},
     store::Store,
     tree::{Action, Node, Tree, KIND_ACTION, KIND_CHANCE, SENTINEL},
 };
@@ -64,7 +65,9 @@ impl WarmSource {
 pub struct WarmStats {
     /// Decisions of the new tree that took regrets from the old one.
     pub decisions: usize,
-    /// Share of the new tree's regret entries that were carried, 0 to 1.
+    /// Share of the regret entries the new solve walks that were carried, 0
+    /// to 1 (a solve that shares branches between cards alike by suit walks
+    /// one card of each group).
     pub share: f64,
 }
 
@@ -89,14 +92,14 @@ fn is_all_in(tree: &Tree, node: &Node, i: usize) -> bool {
 
 /// Match the actions of two decisions of the same player: fold with fold,
 /// check with check, call with call, all-in with all-in, and the other bets
-/// or raises in order of size.
-fn match_actions(old: &Tree, a: &Node, new: &Tree, b: &Node) -> Box<[u8]> {
-    let acts = |t: &Tree, n: &Node| -> Vec<Action> {
-        t.actions[n.actions_start as usize..n.actions_start as usize + n.num_children as usize]
-            .to_vec()
-    };
+/// or raises in order of size. Writes `map[new action] = old action`.
+fn match_actions(old: &Tree, a: &Node, new: &Tree, b: &Node, map: &mut Vec<u8>) {
+    fn acts<'t>(t: &'t Tree, n: &Node) -> &'t [Action] {
+        &t.actions[n.actions_start as usize..n.actions_start as usize + n.num_children as usize]
+    }
     let (oa, na) = (acts(old, a), acts(new, b));
-    let mut map = vec![NONE; na.len()].into_boxed_slice();
+    map.clear();
+    map.resize(na.len(), NONE);
     let passive = |x: &Action, y: &Action| {
         matches!(
             (x, y),
@@ -110,48 +113,65 @@ fn match_actions(old: &Tree, a: &Node, new: &Tree, b: &Node) -> Box<[u8]> {
             map[j] = i as u8;
         }
     }
-    let mut old_agg: Vec<usize> = (0..oa.len()).filter(|&i| oa[i].is_aggressive()).collect();
-    let mut new_agg: Vec<usize> = (0..na.len()).filter(|&j| na[j].is_aggressive()).collect();
-    if let (Some(&i), Some(&j)) = (old_agg.last(), new_agg.last()) {
+    // bets and raises come in size order, so the last one is the biggest
+    let mut old_agg = (0..oa.len()).filter(|&i| oa[i].is_aggressive());
+    let mut new_agg = (0..na.len()).filter(|&j| na[j].is_aggressive());
+    let (old_last, new_last) = (old_agg.clone().next_back(), new_agg.clone().next_back());
+    let mut all_in = false;
+    if let (Some(i), Some(j)) = (old_last, new_last) {
         if is_all_in(old, a, i) && is_all_in(new, b, j) {
             map[j] = i as u8;
-            old_agg.pop();
-            new_agg.pop();
+            all_in = true;
         }
     }
-    for (&i, &j) in old_agg.iter().zip(&new_agg) {
+    while let (Some(i), Some(j)) = (old_agg.next(), new_agg.next()) {
+        if all_in && (Some(i) == old_last || Some(j) == new_last) {
+            break;
+        }
         map[j] = i as u8;
     }
-    map
 }
 
 /// Walk the two trees together from their roots and list the decisions that
-/// correspond.
-fn pair_nodes(old: &Tree, new: &Tree) -> Vec<Pair> {
+/// correspond. With `shared` (the new solve's spot, when it solves one card
+/// of each group of cards its suit symmetries make alike), only the branches
+/// that solve really walks are followed: the others hold nothing until
+/// `ensure_symmetric` fills them from their twin.
+fn pair_nodes(old: &Tree, new: &Tree, shared: Option<&Spot>) -> Vec<Pair> {
     let mut pairs = Vec::new();
-    let mut todo = vec![(0u32, 0u32)];
-    while let Some((o, n)) = todo.pop() {
+    let mut map = Vec::new();
+    let mut todo = vec![(0u32, 0u32, Dealt::default())];
+    while let Some((o, n, dealt)) = todo.pop() {
         let (a, b) = (&old.nodes[o as usize], &new.nodes[n as usize]);
         if a.kind != b.kind || a.street != b.street {
             continue;
         }
         match a.kind {
             KIND_CHANCE => {
-                for card in 0..52usize {
-                    let co = old.children[a.children_start as usize + card];
-                    let cn = new.children[b.children_start as usize + card];
-                    if co != SENTINEL && cn != SENTINEL {
-                        todo.push((co, cn));
+                let valid = shared.map(|spot| (spot, spot.perms_fixing(&dealt)));
+                for card in 0..52u8 {
+                    let co = old.children[a.children_start as usize + card as usize];
+                    let cn = new.children[b.children_start as usize + card as usize];
+                    // a card already on the board has a branch no solve walks
+                    if co == SENTINEL || cn == SENTINEL || dealt.contains(card) {
+                        continue;
+                    }
+                    let twin = valid
+                        .as_ref()
+                        .is_some_and(|(spot, valid)| has_lower_twin(spot, valid, card));
+                    if !twin {
+                        todo.push((co, cn, dealt.push(card)));
                     }
                 }
             }
             KIND_ACTION if a.player == b.player => {
-                let map = match_actions(old, a, new, b);
+                match_actions(old, a, new, b, &mut map);
                 for (j, &i) in map.iter().enumerate() {
                     if i != NONE {
                         todo.push((
                             old.children[a.children_start as usize + i as usize],
                             new.children[b.children_start as usize + j],
+                            dealt,
                         ));
                     }
                 }
@@ -160,13 +180,59 @@ fn pair_nodes(old: &Tree, new: &Tree) -> Vec<Pair> {
                 pairs.push(Pair {
                     old: o,
                     new: n,
-                    map: (!same).then_some(map),
+                    map: (!same).then(|| map.clone().into_boxed_slice()),
                 });
             }
             _ => {}
         }
     }
     pairs
+}
+
+/// Whether a solve leaves `card` to its twin: a suit symmetry in `valid`
+/// maps it to a lower card (the solver's own choice of the card it walks).
+fn has_lower_twin(spot: &Spot, valid: &[usize], card: u8) -> bool {
+    valid
+        .iter()
+        .any(|&k| permute_card(card, &spot.suit_perms[k]) < card)
+}
+
+/// Regret entries of the decisions a solve of `spot` walks: every card that
+/// can still come, and with `shared` only the one card solved of each group.
+fn walked_entries(spot: &Spot, shared: bool) -> u64 {
+    let tree = &spot.tree;
+    let nh = [spot.hands[0].len() as u64, spot.hands[1].len() as u64];
+    let mut total = 0;
+    let mut todo = vec![(0u32, Dealt::default())];
+    while let Some((n, dealt)) = todo.pop() {
+        let node = &tree.nodes[n as usize];
+        match node.kind {
+            KIND_CHANCE => {
+                let valid = if shared {
+                    spot.perms_fixing(&dealt)
+                } else {
+                    Vec::new()
+                };
+                for card in 0..52u8 {
+                    let child = tree.children[node.children_start as usize + card as usize];
+                    if child != SENTINEL
+                        && !dealt.contains(card)
+                        && !has_lower_twin(spot, &valid, card)
+                    {
+                        todo.push((child, dealt.push(card)));
+                    }
+                }
+            }
+            KIND_ACTION => {
+                total += node.num_children as u64 * nh[node.player as usize];
+                for i in 0..node.num_children as usize {
+                    todo.push((tree.children[node.children_start as usize + i], dealt));
+                }
+            }
+            _ => {}
+        }
+    }
+    total
 }
 
 impl Solver {
@@ -242,7 +308,12 @@ impl Solver {
     pub fn warm_start(&mut self, from: &WarmSource, clock: u32) -> Result<WarmStats, String> {
         self.can_warm_start(from)?;
         let (old, new) = (&from.spot.tree, &self.spot.tree);
-        let pairs = pair_nodes(old, new);
+        // a solve that shares branches between cards alike by suit walks one
+        // card of each group: only those branches are filled (the source
+        // holds them whether or not it was made whole), and the others stay
+        // empty until `ensure_symmetric`, as in any such solve
+        let shared = self.use_isomorphism && self.spot.suit_perms.len() > 1;
+        let pairs = pair_nodes(old, new, shared.then_some(&*self.spot));
         let nh = [self.spot.hands[0].len(), self.spot.hands[1].len()];
         let regrets = &self.regrets;
         let carried: u64 = pairs
@@ -295,9 +366,9 @@ impl Solver {
                 n_new as u64
             })
             .sum();
-        let total = (new.data_size[0] + new.data_size[1]).max(1);
+        let total = walked_entries(&self.spot, shared).max(1);
         self.iteration = clock;
-        if from.sym_dirty {
+        if shared || from.sym_dirty {
             self.mark_sym_dirty();
         }
         Ok(WarmStats {
@@ -340,7 +411,7 @@ mod tests {
     /// The root's action map between two river trees (identity when `None`).
     fn root_map(old: &str, new: &str) -> Vec<u8> {
         let (a, b) = (river(old), river(new));
-        let pairs = pair_nodes(&a.tree, &b.tree);
+        let pairs = pair_nodes(&a.tree, &b.tree, None);
         let root = pairs.iter().find(|p| p.new == 0).unwrap();
         assert_eq!(root.old, 0);
         match &root.map {
@@ -369,7 +440,7 @@ mod tests {
     #[test]
     fn every_new_decision_is_paired_at_most_once() {
         let (a, b) = (river("50,a"), river("30"));
-        let pairs = pair_nodes(&a.tree, &b.tree);
+        let pairs = pair_nodes(&a.tree, &b.tree, None);
         let mut seen = std::collections::HashSet::new();
         for p in &pairs {
             assert!(seen.insert(p.new), "decision {} paired twice", p.new);

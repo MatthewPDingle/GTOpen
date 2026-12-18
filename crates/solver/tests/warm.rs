@@ -82,6 +82,51 @@ fn a_neighbouring_size_is_a_head_start() {
 }
 
 #[test]
+fn branches_alike_by_suit_are_filled_once() {
+    // Kh9h5d2d: clubs and spades are alike, so a solve walks one river card
+    // of each such pair and fills the twin at the end. A warm start fills
+    // the walked branches only, and counts its share against those.
+    let (board, target) = ("Kh9h5d2d", 0.15);
+    assert!(turn(board, "50", 600.0).suit_perms.len() > 1);
+    for storage in [Storage::F32, Storage::Compressed] {
+        let mut first = Solver::with_storage(turn(board, "50", 600.0), storage);
+        rounds_to(&mut first, target);
+        // one source as the solve left it, one made whole first
+        let as_left = first.warm_source();
+        first.ensure_symmetric();
+        let whole = first.into_warm_source();
+
+        let mut cold = Solver::with_storage(turn(board, "75", 600.0), storage);
+        let (n_cold, _) = rounds_to(&mut cold, target);
+        let mut rounds = Vec::new();
+        for from in [&as_left, &whole] {
+            let mut warm = Solver::with_storage(turn(board, "75", 600.0), storage);
+            let st = warm.warm_start(from, WARM_CLOCK).unwrap();
+            assert!(st.share > 0.99, "all walked branches carried: {st:?}");
+            let (n, x) = rounds_to(&mut warm, target);
+            warm.ensure_symmetric();
+            let pot = warm.spot.tree.config.starting_pot;
+            assert!(x <= target && warm.exploitability() / pot * 100.0 <= target);
+            assert!(n < n_cold, "{storage:?}: warm {n} rounds, cold {n_cold}");
+            rounds.push(n);
+        }
+        // the twin branches are not read, so both sources start the same solve
+        assert_eq!(rounds[0], rounds[1], "{storage:?}");
+
+        // a solve that walks every branch takes them all from the whole source
+        let mut every = Solver::with_storage(turn(board, "75", 600.0), storage);
+        every.use_isomorphism = false;
+        let st = every.warm_start(&whole, WARM_CLOCK).unwrap();
+        assert!(st.share > 0.99, "{st:?}");
+        let (n, x) = rounds_to(&mut every, target);
+        assert!(
+            x <= target && n < n_cold,
+            "{storage:?}: {n} rounds, cold {n_cold}"
+        );
+    }
+}
+
+#[test]
 fn the_same_tree_starts_nearly_solved() {
     let board = "Kh9d5c2h";
     let mut first = Solver::new(turn(board, "50", 600.0));

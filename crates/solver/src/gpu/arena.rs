@@ -29,6 +29,28 @@ struct InactiveBlock {
     initial: [usize; 2],
 }
 
+/// A host image that many threads fill at once, each its own blocks.
+struct Blocks(*mut f32, usize);
+
+// SAFETY: only `block` reads the pointer, and its callers hand every thread
+// blocks no other thread touches.
+unsafe impl Sync for Blocks {}
+
+impl Blocks {
+    fn of(data: &mut [f32]) -> Self {
+        Self(data.as_mut_ptr(), data.len())
+    }
+
+    /// # Safety
+    /// No other reference to the range may be live: blocks handed to
+    /// different threads must not overlap.
+    #[allow(clippy::mut_from_ref)]
+    unsafe fn block(&self, off: usize, len: usize) -> &mut [f32] {
+        assert!(off.checked_add(len).is_some_and(|end| end <= self.1));
+        std::slice::from_raw_parts_mut(self.0.add(off), len)
+    }
+}
+
 pub(super) struct ArenaLayout {
     compact: bool,
     len: usize,
@@ -196,40 +218,83 @@ impl ArenaLayout {
             // temporary f32 image would duplicate this buffer for each upload.
             let data = &mut staging[..self.len];
             let nh = solver.spot.hands[p].len();
-            for (i, node) in solver.spot.tree.nodes.iter().enumerate() {
-                if node.kind == KIND_ACTION && node.player as usize == p {
-                    let len = node.num_children as usize * nh;
-                    let off = node.data_offset as usize;
-                    unsafe {
-                        store.read_f32(i as u32, node.data_offset, len, &mut data[off..off + len]);
+            // Every node owns its own range of the image (as in write_arena),
+            // so the decoding runs on every core: an arena that already holds
+            // a solve (a warm start, a RE-SOLVE) is decoded whole here.
+            let image = Blocks::of(data);
+            solver
+                .spot
+                .tree
+                .nodes
+                .par_iter()
+                .enumerate()
+                .for_each(|(i, node)| {
+                    if node.kind == KIND_ACTION && node.player as usize == p {
+                        let len = node.num_children as usize * nh;
+                        unsafe {
+                            store.read_f32(
+                                i as u32,
+                                node.data_offset,
+                                len,
+                                image.block(node.data_offset as usize, len),
+                            );
+                        }
                     }
-                }
-            }
+                });
             let device = stream.clone_htod(&data[..]).map_err(e)?;
             stream.synchronize().map_err(e)?;
             return Ok(device);
         }
         let packed = &mut staging[..self.len];
+        // Active blocks have their own device ranges, and copy spans are runs
+        // of them: both fill the image on every core.
+        let image = Blocks::of(packed);
         if let Store::F32(buf) = store {
-            for span in &self.copies {
+            self.copies.par_iter().for_each(|span| {
                 let host = span.host as usize;
-                packed[span.device..span.device + span.len]
+                unsafe { image.block(span.device, span.len) }
                     .copy_from_slice(&buf.as_slice()[host..host + span.len]);
-            }
+            });
         } else {
-            for block in &self.active {
-                unsafe {
-                    store.read_f32(
-                        block.node,
-                        block.host,
-                        block.len,
-                        &mut packed[block.device..block.device + block.len],
-                    );
-                }
-            }
+            self.active.par_iter().for_each(|block| unsafe {
+                store.read_f32(
+                    block.node,
+                    block.host,
+                    block.len,
+                    image.block(block.device, block.len),
+                );
+            });
         }
+        // Which inactive blocks hold anything is found on every core; the
+        // few that do are then snapshotted in order, as before.
+        let held: Vec<usize> = self
+            .inactive
+            .par_iter()
+            .enumerate()
+            .map_init(
+                || vec![0.0f32; self.zeros.len()],
+                |scratch, (i, block)| {
+                    let values = if let Store::F32(buf) = store {
+                        let host = block.host as usize;
+                        &buf.as_slice()[host..host + block.len]
+                    } else {
+                        let values = &mut scratch[..block.len];
+                        unsafe {
+                            store.read_f32(block.node, block.host, block.len, values);
+                        }
+                        &values[..]
+                    };
+                    // A bitwise OR reduction can vectorize the cold zero-block
+                    // scan; comparison by bits still preserves -0.0 and
+                    // non-finite payloads.
+                    (values.iter().fold(0u32, |bits, v| bits | v.to_bits()) != 0).then_some(i)
+                },
+            )
+            .flatten_iter()
+            .collect();
         let mut scratch = vec![0.0; self.zeros.len()];
-        for block in &mut self.inactive {
+        for i in held {
+            let block = &mut self.inactive[i];
             let values = if let Store::F32(buf) = store {
                 let host = block.host as usize;
                 &buf.as_slice()[host..host + block.len]
@@ -240,12 +305,8 @@ impl ArenaLayout {
                 }
                 &values[..]
             };
-            // A bitwise OR reduction can vectorize the cold zero-block scan;
-            // comparison by bits still preserves -0.0 and non-finite payloads.
-            if values.iter().fold(0u32, |bits, v| bits | v.to_bits()) != 0 {
-                block.initial[which] = self.initial[which].len();
-                self.initial[which].extend_from_slice(values);
-            }
+            block.initial[which] = self.initial[which].len();
+            self.initial[which].extend_from_slice(values);
         }
         // These snapshots are immutable for the engine's lifetime. CPU
         // queries can materialize suit siblings between downloads; a later
