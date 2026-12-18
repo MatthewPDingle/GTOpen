@@ -90,7 +90,38 @@ export function sortOfGroups(groups) {
  *  still does better than a check: for a made hand that is a block bet's
  *  cheaper price, for a hand that is still drawing a bigger pot for when it
  *  hits; on the river nothing is left to draw to. */
+// PROTOTYPE (WHY for every action): which action is explained.
+//   bet    a bet or raise, compared with the check or call (as shipped)
+//   call   a call, compared with the fold
+//   check  a check, compared with the bet (the bet's split, turned round)
+//   fold   a fold, compared with the call (the call's split, turned round)
+let MODE = 'bet';
+export function setMode(m) { MODE = m || 'bet'; }
+let NOUN = 'bet';
+/** The loud action in the turned-round words: 'bet', 'raise', 'bigger bet'. */
+export function setNoun(n) { NOUN = n || 'bet'; }
+export function getMode() { return MODE; }
+const MODE_LABELS = {
+  call: { value: 'Ahead', draw: 'Catches up', pays: 'Loses', bloat: 'Loses later' },
+  check: { value: 'Pot control', denial: 'Keeps them in', bluff: 'Avoids a raise', draw: 'Small pot',
+    pays: 'Misses value', lost: 'Free card', raised: 'Misses a bluff', bloat: 'Smaller pot' },
+  fold: { value: 'Behind', draw: 'Loses later', pays: 'Gives up', bloat: 'Gives up' },
+};
+const MODE_NOTES = {
+  call: { value: 'beats hands that bet', draw: 'behind now, wins often enough later' },
+  check: { value: 'a bet is called by better hands', denial: 'worse hands pay more after a check',
+    bluff: 'a bet gets raised', draw: 'a bet builds a pot it loses later' },
+  fold: { value: 'a call loses to better hands', draw: 'ahead now, a call loses later' },
+};
+/** The key under the grid for a gain, in the mode's words ('' : not used in this mode). */
+export function gainNote(part, river) {
+  if (MODE !== 'bet') return MODE_NOTES[MODE][part] || '';
+  return river && part === 'denial' ? 'worse hands fold before they can bluff' : GAIN_NOTES[part];
+}
+/** A split turned round: what the quiet action gains is what the loud one costs. */
+const TURN = { value: 'pays', denial: 'lost', bluff: 'raised', draw: 'bloat', pays: 'value', lost: 'denial', raised: 'bluff', bloat: 'draw' };
 export function partLabel(part, { river = false, own = null, sort = sortOf(own) } = {}) {
+  if (MODE !== 'bet') return MODE_LABELS[MODE][part] || PART_LABELS[part];
   if (part !== 'draw') return PART_LABELS[part];
   if (river) return 'Block';
   return sort === 'made' ? 'Block' : sort ? 'Draw' : PART_LABELS.draw;
@@ -119,16 +150,22 @@ export function classLabel(c1, c2) {
 
 /** The server's reply, with every part under its name. Hands nothing can be
  *  said about (no holding of the other player goes with them) have no parts. */
-export function readWhy(reply) {
+export function readWhy(reply, turned = false) {
   const names = reply?.parts || [];
   const hands = (reply?.hands || []).map(h => {
     const out = {
       combo: h.combo, c1: h.c1, c2: h.c2, reach: h.reach || 0,
-      bet: h.freq || 0, base: h.base_freq || 0, gain: h.gain ?? null, parts: null, who: null,
+      bet: (turned ? h.base_freq : h.freq) || 0, base: (turned ? h.freq : h.base_freq) || 0,
+      gain: h.gain == null ? null : turned ? -h.gain : h.gain, parts: null, who: null,
     };
     if (Array.isArray(h.parts)) {
       out.parts = {}; out.who = {};
       names.forEach((n, k) => {
+        if (turned) {
+          out.parts[TURN[n]] = -(h.parts[k] || 0);
+          out.who[TURN[n]] = (h.who?.[k] || []).map(([g, x]) => [g, -x]);
+          return;
+        }
         out.parts[n] = h.parts[k] || 0;
         out.who[n] = h.who?.[k] || [];
       });
@@ -142,7 +179,7 @@ export function readWhy(reply) {
     // how much of the range takes each of the two actions, and whether the
     // line after it is played enough to be solved (an older server does not
     // say: nothing is marked then)
-    baseShare: reply?.base_share ?? null, targetShare: reply?.target_share ?? null,
+    baseShare: (turned ? reply?.target_share : reply?.base_share) ?? null, targetShare: (turned ? reply?.base_share : reply?.target_share) ?? null,
     baseSolved: reply?.base_solved !== false, targetSolved: reply?.target_solved !== false,
     // the numbers were worked out on the side, with a hardly played action
     // played (the server's private copy); the frequencies are the solve's own
@@ -224,6 +261,13 @@ export function betType(parts, { river = false, own = null, sort = sortOf(own) }
     return n;
   };
   const order = GAINS.filter(n => parts[n] > 1e-9).sort((a, b) => parts[b] - parts[a]);
+  if (MODE === 'call') {
+    const lose = -Math.min(0, parts.pays);
+    if (order[0] === 'value') return { main: lose >= 0.3 * pos ? 'catch' : 'valuecall', second: null };
+    return { main: sort === 'draw' ? 'drawcall' : sort === 'made' ? 'improve' : 'float', second: null };
+  }
+  if (MODE === 'check') return { main: { value: 'control', denial: 'trap', bluff: 'noraise', draw: 'control' }[order[0]], second: null };
+  if (MODE === 'fold') return null;
   const main = typeOf(order[0]);
   const next = order.slice(1).find(n => parts[n] >= SECOND * pos && typeOf(n) !== main);
   return { main, second: next ? typeOf(next) : null };
@@ -234,6 +278,10 @@ export function betType(parts, { river = false, own = null, sort = sortOf(own) }
 export function typeLabel(type, verbs) {
   if (!type) return '';
   const act = verbs?.act || 'bet';
+  if (MODE !== 'bet') {
+    return { catch: 'Bluff-catcher', valuecall: 'Value call', drawcall: 'Draw', improve: 'Call to improve', float: 'Float',
+      control: 'Pot control', trap: 'Trap', noraise: 'Avoids a raise' }[type.main] || '';
+  }
   const first = { value: `Value ${act}`, denial: 'Equity denial', bluff: 'Bluff', semi: 'Semi-bluff', block: `Block ${act}` };
   const then = { value: 'value', denial: 'equity denial', bluff: 'bluff', semi: 'semi-bluff', block: 'block' };
   return type.second ? `${first[type.main]} and ${then[type.second]}` : first[type.main];
@@ -256,7 +304,7 @@ export function whoNames(who, part, { n = 2, own = null } = {}) {
   const top = rows.slice(0, n).filter(([, x], k) => k === 0 || Math.abs(x) / total >= 0.15);
   return top.map(([g]) => {
     const name = GROUPS[g]?.[2] || 'other hands';
-    const side = g === own ? SAME_KIND[part] : null;
+    const side = g === own ? SAME_KIND[MODE === 'check' || MODE === 'fold' ? TURN[part] : part] : null;
     return side ? `${side} ${name}` : name;
   });
 }
@@ -270,6 +318,37 @@ export function listOf(words) {
  *  with; `own`: the hand's own group, which names the 'draw' part (partLabel). */
 export function partText(part, names, { base = 'check', river = false, own = null, sort = sortOf(own) } = {}) {
   const w = listOf(names);
+  if (MODE === 'call') {
+    switch (part) {
+      case 'value': return `beats ${w}`;
+      case 'draw': return `behind ${w} now, wins often enough later`;
+      case 'pays': return `loses to ${w}`;
+      case 'bloat': return `ahead of ${w} now, loses to them later`;
+      default: return '';
+    }
+  }
+  if (MODE === 'fold') {
+    switch (part) {
+      case 'value': return `a call loses to ${w}`;
+      case 'draw': return `ahead of ${w} now, a call loses to them later`;
+      case 'pays': return `a call beats ${w}`;
+      case 'bloat': return `a call catches up against ${w}`;
+      default: return '';
+    }
+  }
+  if (MODE === 'check') {
+    switch (part) {
+      case 'value': return `a ${NOUN} is called by better: ${w}`;
+      case 'denial': return `${w} fold to a ${NOUN} and pay more after a check`;
+      case 'bluff': return `a ${NOUN} is raised by ${w}`;
+      case 'draw': return `a ${NOUN} is called by ${w}, and the bigger pot costs it later`;
+      case 'pays': return `a ${NOUN} is called by ${w}`;
+      case 'lost': return river ? `a ${NOUN} folds out ${w} before they can bluff` : `a ${NOUN} folds out ${w} before a free card`;
+      case 'raised': return `a ${NOUN} folds out ${w}`;
+      case 'bloat': return `a ${NOUN} is called by ${w}, and still does better`;
+      default: return '';
+    }
+  }
   switch (part) {
     case 'value': return `called by ${w}`;
     case 'bluff': return `folds out ${w}`;
@@ -562,6 +641,19 @@ export function verbsOf(target, base) {
   const allIn = /^all-?in/i.test(target?.label || '');
   const amount = (/^(?:Bet|Raise)\s+([\d.,]+)/i.exec(target?.label || '') || [])[1];
   const call = base?.kind === 'call';
+  if (MODE === 'call') {
+    return { act: 'call', does: 'calls', doing: 'calling', head: 'calls', count: 'CALLS', base: 'fold', basing: 'folding',
+      rest: 'folds', quiet: 'Mostly folds.', restKey: 'folds or raises' };
+  }
+  if (MODE === 'fold') {
+    return { act: 'fold', does: 'folds', doing: 'folding', head: 'folds', count: 'FOLDS', base: 'call', basing: 'calling',
+      rest: 'calls', quiet: 'Hardly ever folds.', restKey: 'calls or raises' };
+  }
+  if (MODE === 'check') {
+    const amount = (/^(?:Bet|Raise)\s+([\d.,]+)/i.exec(target?.label || '') || [])[1];
+    return { act: 'check', does: 'checks', doing: 'checking', head: 'checks', count: 'CHECKS', base: 'bet',
+      basing: `betting${amount ? ` ${amount}` : ''}`, rest: 'bets', quiet: 'Hardly ever checks.', restKey: 'bets' };
+  }
   return {
     act: raise ? 'raise' : 'bet',                    // "bet − check"
     does: raise ? 'raises' : 'bets',                 // "KK bets 63%"

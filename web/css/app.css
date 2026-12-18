@@ -2638,3 +2638,18 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 @media (max-width: 1600px) {
   .sh-item { letter-spacing: .03em; gap: 6px; }
 }
+
+/* PROTOTYPE: the popup's every-action table */
+.why-pop .ea-list { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.why-pop .ea { display: grid; grid-template-columns: 96px 36px 52px 1fr; gap: 8px; align-items: baseline; padding: 3px 0; font-size: 11.5px; }
+.why-pop .ea-head { font: 10px var(--font-data); color: var(--ink-dim); }
+.why-pop .ea .a { font: 600 11.5px var(--font-data); color: var(--ink); white-space: nowrap; }
+.why-pop .ea .a i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.why-pop .ea .f, .why-pop .ea .g { font: 11.5px var(--font-data); text-align: right; color: var(--ink); }
+.why-pop .ea .g { font-weight: 600; }
+.why-pop .ea .g .best { color: #4fd28a; }
+.why-pop .ea .w { font-size: 11px; line-height: 1.35; color: var(--ink); }
+.why-pop .ea .w .c { color: var(--ink-dim); }
+.why-pop .ea-head span:nth-child(2), .why-pop .ea-head span:nth-child(3) { text-align: right; }
+.why-pop .ea-sub { font: 600 11px var(--font-data); color: var(--ink); margin: 7px 0 1px; text-transform: none; }
+.why-pop .ea-sub::first-letter { text-transform: uppercase; }

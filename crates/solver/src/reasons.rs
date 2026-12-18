@@ -501,19 +501,18 @@ impl Solver {
             &spot.tree.actions[node.actions_start as usize..node.actions_start as usize + na];
         let sigma_p = self.average_strategy(walk.node_idx, node);
 
+        // PROTOTYPE (every action): any two actions may be compared.
         let base = match base {
-            Some(b) if b < na && !acts[b].is_aggressive() && acts[b] != Action::Fold => b,
-            Some(_) => {
-                return Err("the action to compare with must be a check or a call".to_string())
-            }
+            Some(b) if b < na => b,
+            Some(_) => return Err("no such action to compare with".to_string()),
             None => acts
                 .iter()
                 .position(|a| matches!(a, Action::Check | Action::Call(_)))
                 .ok_or("no check or call here to compare a bet with")?,
         };
         let target = match target {
-            Some(t) if t < na && acts[t].is_aggressive() => t,
-            Some(_) => return Err("the action to explain must be a bet or a raise".to_string()),
+            Some(t) if t < na && t != base => t,
+            Some(_) => return Err("no such action to explain".to_string()),
             None => {
                 let mass = |a: usize| -> f64 {
                     (0..nh)
@@ -529,23 +528,28 @@ impl Solver {
         let child = |a: usize| spot.tree.children[node.children_start as usize + a];
         let target_child = child(target);
         let tnode = &spot.tree.nodes[target_child as usize];
-        if tnode.kind != KIND_ACTION || tnode.player as usize != o {
-            return Err("the other player has no reply to this action".to_string());
-        }
-        let nr = tnode.num_children as usize;
-        let reply_kind = spot.tree.actions
-            [tnode.actions_start as usize..tnode.actions_start as usize + nr]
-            .iter()
-            .map(|a| match a {
-                Action::Fold => Reply::Fold,
-                Action::Check | Action::Call(_) => Reply::Call,
-                Action::Bet(_) | Action::Raise(_) => Reply::Raise,
-            })
-            .collect();
-        let reply_children = (0..nr)
-            .map(|k| spot.tree.children[tnode.children_start as usize + k])
-            .collect();
-        let sigma_o = self.average_strategy(target_child, tnode);
+        // PROTOTYPE: an action that ends the betting (a call) has no reply:
+        // one stand-in "reply" that every opponent hand takes.
+        let closes = tnode.kind != KIND_ACTION || tnode.player as usize != o;
+        let (reply_kind, reply_children, sigma_o): (Vec<Reply>, Vec<u32>, Vec<f32>) = if closes {
+            (vec![Reply::Call], vec![target_child], vec![1.0; nh_o])
+        } else {
+            let nr = tnode.num_children as usize;
+            (
+                spot.tree.actions[tnode.actions_start as usize..tnode.actions_start as usize + nr]
+                    .iter()
+                    .map(|a| match a {
+                        Action::Fold => Reply::Fold,
+                        Action::Check | Action::Call(_) => Reply::Call,
+                        Action::Bet(_) | Action::Raise(_) => Reply::Raise,
+                    })
+                    .collect(),
+                (0..nr)
+                    .map(|k| spot.tree.children[tnode.children_start as usize + k])
+                    .collect(),
+                self.average_strategy(target_child, tnode),
+            )
+        };
         let reach_o = walk.reach[o].clone();
 
         // The best reply after each action, where the range plays the action
@@ -625,11 +629,14 @@ impl Solver {
                 .into_iter()
                 .map(|a| a.label)
                 .collect(),
-            replies: self
-                .action_views(target_child)
-                .into_iter()
-                .map(|a| a.label)
-                .collect(),
+            replies: if closes {
+                vec!["(ends the betting)".to_string()]
+            } else {
+                self.action_views(target_child)
+                    .into_iter()
+                    .map(|a| a.label)
+                    .collect()
+            },
         })
     }
 
