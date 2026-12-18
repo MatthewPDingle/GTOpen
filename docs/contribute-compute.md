@@ -190,6 +190,23 @@ Creating the file `datagen_out\STOP` pauses it until the file is deleted.
 Options after the login are passed to the generator, for example
 `--max-vram 21 --reserve-gb 4` to leave room on the card for another program.
 
+If the same machine also serves the GTOpen app (for example through a tunnel
+while you travel), have the generator step aside for it:
+
+```
+powershell -ExecutionPolicy Bypass -File tools\datagen\yield-to-app.ps1 -Install
+```
+
+This creates the scheduled task "GTOpen yield". While the app solves
+anything, or has the page open through the tunnel, it pauses the generator
+(the same stop file, written by itself) and ends the generator's solve, so
+the card is free within seconds. Ten quiet minutes later it starts the
+generator again. The solve that was cut short is solved again and does not
+count as a failed try. A pause you made by hand stays a pause. What it did
+is in `yield-to-app.log` beside the script; a file named `OFF` there switches
+it off, and `-Remove` takes the task away. A validator on the same machine is
+not paused: its checks are short and take turns with the generator only.
+
 ## Game mixes
 
 What the pool needs changes over time: more live rake structures one month,
