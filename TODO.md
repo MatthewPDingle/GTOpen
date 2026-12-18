@@ -457,3 +457,124 @@ says: nits and maniacs are must-identify (80-460 bb/100 for a wrong read), the m
 collapse to the fish counter-strategy within ~12 bb/100. Still open: fold to 4-bet as its own
 stat (a 3-bettor facing a 4-bet reuses the VS 3-BET policy); postflop cross-exploit for the
 station/folder modifiers via the report engine; mixed-table studies; the live read-training drill.
+
+## 10. Things to add or improve (notes, 2026-12-18)
+
+Notes from a look at what a study solver can offer today and where GTOpen
+is short. Nothing here is decided or scheduled. Each item says what is
+missing, what we have, and the first step. Two rules stand for all of
+them: no new technical settings for the user (the app works out the best
+method from the machine), and nothing ships that makes a solve slower.
+
+### Getting it running
+
+- **An installer.** Today a player installs Rust, Git and (on Windows) the
+  Visual Studio build tools, then waits for a build. Wanted: one setup file
+  for Windows and one app for Apple silicon that hold the built server and
+  the page, need nothing else, and offer the next version when the app
+  opens. First steps: build a release in CI from every green master; move
+  `saves/` and `cache/` out of the program folder into the user's own data
+  folder (an update must never touch them); check whether the CUDA runtime
+  compiler may be shipped inside the setup or must be fetched on first
+  run; decide what replaces `git pull` + restart and the header's "restart
+  GTOpen" note. Running from a checkout stays as it is, for contributors
+  and the compute pool. An unsigned setup file gets a Windows warning, so
+  say so in the README or buy a certificate.
+
+### Hardware
+
+- **Graphics cards that are not NVIDIA.** GPU solving is CUDA only, so
+  Apple silicon and AMD / Intel cards solve on the CPU. The kernels
+  (`crates/solver/src/gpu/`, `preflop/kernels.cu`) are close to plain C:
+  see how much of one kernel source can serve CUDA and OpenCL, and what a
+  Metal port costs. Start with the heads-up postflop engine and keep the
+  CPU-against-GPU equivalence tests as the gate.
+- **CPU and GPU on one solve.** A flop tree that does not fit the card is
+  solved on the card a part at a time, or on the CPU. The turn subtrees
+  of a flop tree do not depend on each other within a pass, so the card
+  can take some turn cards while the CPU threads walk the others. It
+  should also help on machines where memory is shared. Automatic, and
+  only where it measures faster than what we do now.
+- **Pick the device by measuring.** A short benchmark the first time the
+  app is idle (a few trees of different sizes on each device), kept per
+  machine, would let the app choose CPU, GPU or both by tree size instead
+  of always trying the card first.
+
+### Solve speed (for the performance sprint)
+
+Measure each on the bench flop and on small turn and river trees, to the
+same exploitability, before keeping any of them.
+
+- **Discount schedule.** We run the published DCFR values (alpha 1.5,
+  beta 0, gamma 2; `Discounts::for_iteration` in `cfr.rs`). Try alpha
+  1.3, gamma 4, and beta 0 for the first 50 rounds then 0.5. Our own
+  test of 17 Dec found gamma 4 with a ramp ahead on small trees and
+  behind on the full flop, so this fixed variant needs the same check.
+- **Pruning on the CPU.** Skip an action whose current strategy is zero
+  for every hand that can still hold it at the node, freeze its regrets,
+  and look again every eighth round. Item 8 has the reason whole-branch
+  skips rarely fire on 1,326-hand vectors; this rule is narrower and may
+  fire more. Results are then close to, not identical with, an unpruned
+  solve, which needs a yes before it ships.
+- **16-bit strategy sums rounded at random, not to nearest.** Rounding
+  to nearest can cost rounds at tight targets. Check how many rounds our
+  compressed storage needs against f32 at 0.1% of pot, then try it.
+- **16-bit state on the card** (regrets and strategy sums), so bigger
+  trees fit and less memory moves per round. Already on the speed list.
+- **No rows for a decision with one action** (a forced check, a street
+  that is checked down), and a check-down to showdown built as one
+  showdown node. Check what `tree.rs` does today first.
+- **When averaging starts.** Start the strategy average late, or restart
+  it once, and see whether a target is reached in fewer rounds.
+- **Browse before the solve is done.** Open Browse once a solve is within
+  about 1.5% of the pot and let it run on to its target underneath.
+
+### Study features
+
+- **Heads-up preflop with the flops played out** (item 4, parked). Notes
+  for when it is picked up: value every all-in and checked-down line of a
+  flop from one hand-against-hand table per flop instead of keeping the
+  runouts; say how much memory the tree takes before building it; measure
+  how few flops are enough (start at 50 to 100, weighted so that who is
+  ahead matches all flops) and how much is lost by stopping the betting
+  at the flop against the turn; and add a check that locks a solved
+  preflop strategy into a larger game and reports what it gives up in
+  bb/100.
+- **A drill mode.** Play a solved spot against the solve: the app deals a
+  hand from the range, the player picks an action, and it is graded by
+  the EV given up and by frequency. Start from "Drill here" at a Browse
+  node; My Hands already has the grading words and the replay table.
+- **Other bet sizes at a node, in place.** At any decision, re-solve the
+  subtree with other sizes for the player to act and show the result on
+  the same page, with one step back to the original. The ranges that
+  reach the node stay fixed, so it is for comparing sizes and not an
+  exploitability claim. On turns and rivers this can run by itself and
+  show the best size, which is "Find best size" without the wait.
+- **Solve further from a node.** Carry on solving only below the node on
+  screen, to a tighter target, without touching the play above it.
+- **One hand on every runout.** For a hand picked in the grid, a map of
+  turn card by river card that shows its most common line on each
+  runout, and a second view of how much it puts in.
+- **A lock described in words.** "Folds 60% to this bet, weakest hands
+  first" becomes a proposed lock the user can edit before locking. The
+  model only writes a small description of the lock; the server checks
+  it and does the arithmetic. Needs a model key, so it is optional.
+- **Smaller saves.** Save a solve without its rivers (or flop only) and
+  solve the missing streets again when they are browsed.
+- **Limit hold'em trees.** Bets in big blinds with a raise cap per
+  street. Low priority.
+
+### Working with other tools
+
+- **Read PioSOLVER's files.** Tree configuration files (the `#Key#Value`
+  header) into Setup, and a folder of ranges with one file per action,
+  named by its line, into the Preflop Lab as a range set. Item 8's
+  "External range import" is the small version of this.
+- **Report export.** CSV of a report per flop, per hand class and per
+  combo, in the layout other tools already read.
+- **A text interface for scripts.** A solver that can be driven line by
+  line over stdin and stdout with the commands study scripts already
+  use. `solve-cli` covers batch work; this is for people with scripts.
+- **A same-machine benchmark against PioSOLVER**, speed and equilibrium
+  EVs on a few standard trees, published in `docs/`. Professional players
+  ask for exactly this before they trust a new solver.
