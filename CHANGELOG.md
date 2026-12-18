@@ -2,6 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.51.0 - 2026-12-18
+
+- Finding the best bet size is faster. The comparison solves the same flop once for each candidate size, and those solves end close to each other. Each size now starts from what the solve of the nearest size learned instead of from nothing, and reaches the same accuracy in about half the rounds. This is the Best size report, FIND BEST SIZE in Browse and in a street report.
+- On our test desktop (RTX 5090), comparing five sizes plus the fine search on eight single-raised flops took about 4 minutes instead of 4 minutes 50. Four flops for the first player to act took 2 minutes 10 instead of 2 minutes 36, and four 3-bet pot flops 37 seconds instead of 47. The seconds fall less than the rounds because on a graphics card about 2 seconds of every solve are setting up and reading the result back, which this does not touch.
+- On a computer without a graphics card the gain is bigger, because there the rounds are nearly all of the time: in a processor test on turn spots, the solves that had a neighbour to start from took 10 seconds instead of 17.
+- The results are the same within the accuracy of the solves. In 82 pairs of solves on the desktop every EV agreed between the two ways. The best size was the same on 13 of 16 flops; on the other 3 the sizes tie, and the one named best changed inside the same tie band. One tie band came out one size wider.
+- There is nothing to set. A size more than twice or less than half the nearest solved one still starts from nothing, because a start from that far away does not help.
+- GTOpen is now built for the processor of your own computer instead of for any 64-bit processor. The results are identical to the last digit; the parts of a solve that run on the processor are faster. On the test desktop (Ryzen 5950X) 60 rounds of a deep flop on the processor took 31 seconds instead of 37. Solves on the graphics card change little.
+- Both arrive the next time GTOpen is restarted. That start rebuilds everything once, which takes about 4 minutes.
+
 ## 1.50.0 - 2026-12-18
 
 - Postflop solves are smaller and faster on flops with a pair in two suits and a third card in another suit (7♣7♦A♥, about 1 flop in 12), and on three-of-a-kind flops. On 7♣7♦A♥ nothing changes when clubs and diamonds swap, so the two halves of the game are the same and GTOpen now solves one of them. It did this for two-tone and one-suit flops already, but missed it when the suits to swap were on the board.

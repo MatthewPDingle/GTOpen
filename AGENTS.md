@@ -36,6 +36,16 @@ cargo test --release --features gpu --test gpu --test preflop_gpu -- --test-thre
 cargo test --release --features gpu -p solver --lib multiway -- --ignored --test-threads=1   # three-player GPU tests (ignored without a card)
 ```
 
+- Every build is for the processor of the machine that builds
+  (`.cargo/config.toml`: `-C target-cpu=native`). GTOpen is compiled where it
+  runs, so nothing is shipped that an older processor could not start. Results
+  are the same to the last bit (the saved solve of a turn spot has the same
+  SHA-256 with and without it, in the cloud and on the 5950X); the processor
+  parts of a solve are faster (5950X: bench flop, 60 rounds on the CPU, 37.0 s
+  to 30.6 s). `RUSTFLAGS`, even empty, replaces the list: set
+  `RUSTFLAGS="-C target-cpu=x86-64"` to build a program for another machine.
+  Changing the flags rebuilds every crate once.
+
 - Home desktop (2026-09): Windows 11, Ryzen 5950X (16 solver threads), 128 GB,
   RTX 3090 (24 GB). Repo at `T:\Dev\GTOpen`; nvrtc DLLs in `.cuda-nvrtc/`
   (pip wheel, gitignored). Everything runs on the GPU: postflop solves,
@@ -973,6 +983,14 @@ solve of the new tree to the usual accuracy, in fewer rounds. Measured: clock
 scaling the carried regrets up or down is worse than cold; a source more than
 twice or less than half the size (`WARM_REACH`) is about break-even, so it
 starts cold. With a villain lock the copy is taken before the lock goes on.
+Only the branches the new solve walks are filled (one card of each group its
+suit symmetries make alike, the same choice as `cfr.rs` and `gpu/plan.rs`);
+on the GPU a filled twin branch would count as held data and be snapshotted.
+On the 5090 (eight flops, grid + refine, 0.15%): warm-started solves 11,020 to
+6,280 rounds, 232 s to 170-177 s; whole run 289 s to 237-248 s; rounds repeat
+exactly run to run. About 2 s of each GPU report solve are not rounds (set-up,
+download, read-out), which is why seconds fall less than rounds. A solve that
+saves no rounds costs about 0.5 s more than cold (1 solve in 41).
 `"warm_from"` in a detail row says which size a solve started from (null =
 cold). `SOLVER_WARM=0` solves every size cold: a test switch for
 `tools/research/size_sweep_timing.py` (run it against a cold and a warm server,

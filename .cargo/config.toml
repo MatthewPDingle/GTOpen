@@ -1,0 +1,14 @@
+# Build for the processor of the machine that builds.
+#
+# GTOpen is compiled on the computer it runs on (GTOpen.cmd, start.sh, the
+# pool's contribute scripts), so the compiler may use every instruction that
+# processor has (AVX2, FMA, BMI2 on anything recent) instead of the 2003
+# baseline every 64-bit PC shares. The results are the same to the last bit;
+# the processor parts of a solve run faster (see CHANGELOG 1.51.0).
+#
+# A program built this way may not start on an OLDER processor than the one
+# that built it. To build one for another machine, set the environment
+# variable RUSTFLAGS (it replaces this list), for example
+# RUSTFLAGS="-C target-cpu=x86-64".
+[build]
+rustflags = ["-C", "target-cpu=native"]

@@ -60,7 +60,7 @@ python3 -m pip install --target ~/.local/cuda-nvrtc nvidia-cuda-nvrtc-cu12
 ./start.sh
 ```
 
-For a manual CPU build, run `cargo build --release -p server`, then `./target/release/gto-server` from the repository root.
+For a manual CPU build, run `cargo build --release -p server`, then `./target/release/gto-server` from the repository root. The build is made for the processor of the computer that builds it, so build GTOpen on the computer that will run it.
 
 ### macOS (Apple silicon)
 
