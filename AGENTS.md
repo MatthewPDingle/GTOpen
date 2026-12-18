@@ -476,7 +476,9 @@ value, bluff, denial, draw in that order because red beside orange is hard to
 tell apart for colour-blind readers. The words the user asked for
 (2026-12-05): the part `denial` reads "Equity denial"; the part `draw` is
 every gain from a better hand that stays in, so it reads "Draw" for a hand
-that is drawing and "Block" for a made hand and on the river (`partLabel`;
+that is drawing, "Improves" for a hand with neither a pair nor a draw (ace
+high that can pair up; the user, 2026-12-18: "is this draw WHY considering
+draws to two-pair or what?") and "Block" for a made hand and on the river (`partLabel`;
 on the river a call by a better hand that still gains is counted there, not
 as bluff); every hand that bets gets a KIND OF BET on top of the money split
 (`betType`, `typeLabel`: value bet, equity denial, bluff, semi-bluff, block
@@ -693,11 +695,31 @@ not). The user's own hardly played action was solved on already, so it always
 has its WHY. The page part is `web/js/hand_why.js` (pure, `node
 tools/test_hand_why.mjs`; rows and words come from `why.js`, so they read as
 Browse's popup does) and `whyHtml` in `my_hands.js`, under the solve's mix in
-the replay panel. A hand checked before level 26 has no `why` at all
-(`lacksWhy`): a WHY button under the hand (`whyButton`, `whyOne`) runs that
-one job again through `/api/hands/run`, without its Lab export so SHARE
-SOLVES is not offered the flop twice, and the new result takes the old one's
-place.
+the replay panel. EVERY CHOICE (Pan, 2026-12-18, of a call the solve folds:
+"it's comparing a raise to my call, but folding is the best action... I'd
+also like to see why folding is best"; server level 27, `WHY_LEVEL`): the
+worker also keeps `whys`, the user's action against every other choice at
+the decision (`whys_of`, `split_of`), each the same exact split. The engine
+compares any two actions as long as the one explained is the LOUDER (fold,
+then check or call, then bets and raises by size; `reasons_plan`), so a fold
+is explained by the call it is compared with. A call ends the betting, so
+the other player has no reply to it: it gets one stand-in reply that every
+hand takes (`closes`), and its split has four parts, read with their own
+words (`CALL_LABELS` in `why.js`: Ahead, Catches up, Loses, Loses later;
+kinds of call in `callType`). A fold is always "solved" (nothing follows it);
+a choice the range hardly makes has no solved line and is left out, and the
+hidden solve is still not run here. The page (`decisionWhys`) shows at most
+three blocks: where the user's action lost chips the solve's best action
+comes first with "X is best" in its heading, then the others by how often
+the solve takes them with these cards. Each split costs about what `why`
+does, so a decision with four actions adds about half a second on a flop. A
+hand checked before level 27 has no `whys` (`lacksWhy`; before 26 no `why`
+either): the page shows the one comparison it has, and a WHY button under
+the hand (`whyButton`, `whyOne`) runs that one job again through
+`/api/hands/run`, without its Lab export so SHARE SOLVES is not offered the
+flop twice, and the new result takes the old one's place. Browse's WHY still
+explains bets and raises only; WHY for every action there is scoped, not
+built.
 OPEN IN BROWSE in an open hand (`browse` in `my_hands.js`, `openHandSpot` in
 `app.js`) puts the hand's flop into Setup, builds, solves and opens Browse at
 the user's decision with their cards picked. Its Bet sizing is WIDER than the

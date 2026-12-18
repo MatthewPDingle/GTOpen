@@ -20,6 +20,11 @@ fn sizing(bet: &str, raise: &str) -> StreetSizing {
 }
 
 fn solve(board: &str, iters: usize) -> Solver {
+    solve_sized(board, iters, "50")
+}
+
+/// `ip_turn_bets`: the turn bet sizes of the player in position.
+fn solve_sized(board: &str, iters: usize, ip_turn_bets: &str) -> Solver {
     let spot = Spot::new(SpotConfig {
         board: board.to_string(),
         range_oop: "QQ-66,AQs-A9s,KQs,KJs,QJs,JTs,T9s,98s,AQo,KQo".to_string(),
@@ -30,7 +35,11 @@ fn solve(board: &str, iters: usize) -> Solver {
             rake_pct: 0.05,
             rake_cap: 2.0,
             oop: [sizing("", ""), sizing("66", "60"), sizing("66", "60")],
-            ip: [sizing("", ""), sizing("50", "60"), sizing("66", "60")],
+            ip: [
+                sizing("", ""),
+                sizing(ip_turn_bets, "60"),
+                sizing("66", "60"),
+            ],
             ..Default::default()
         },
     })
@@ -83,12 +92,29 @@ fn action_evs(s: &Solver, path: &[PathStep], a: usize, solved: bool) -> Vec<Opti
 /// Parts sum to the gain, and the gain is the gap between the two actions'
 /// EVs: each with the hand's best reply after it where the line is solved.
 fn check_adds_up(s: &Solver, path: &[PathStep]) -> solver::reasons::ReasonsView {
+    check_two_add_up(s, path, None, None)
+}
+
+/// The same for any two actions of the decision.
+fn check_two_add_up(
+    s: &Solver,
+    path: &[PathStep],
+    base: Option<usize>,
+    target: Option<usize>,
+) -> solver::reasons::ReasonsView {
     let node = s.node_view(path).unwrap();
     let p = node.player.unwrap() as usize;
-    let view = s.bet_reasons(path, None, None, &groups(s, 1 - p)).unwrap();
+    let view = s
+        .bet_reasons(path, base, target, &groups(s, 1 - p))
+        .unwrap();
     assert_eq!(view.parts, PARTS.to_vec());
     assert_eq!(view.player as usize, p);
-    assert_eq!(view.base_solved, view.base_share >= solver::reasons::PLAYED);
+    // a fold has no line after it, so it always counts as solved
+    let folds = node.actions[view.base].kind == "fold";
+    assert_eq!(
+        view.base_solved,
+        folds || view.base_share >= solver::reasons::PLAYED
+    );
     assert_eq!(
         view.target_solved,
         view.target_share >= solver::reasons::PLAYED
@@ -272,7 +298,7 @@ fn it_says_plainly_what_it_cannot_explain() {
         .bet_reasons(&path, None, None, &groups(&s, 1 - p))
         .unwrap_err();
     assert!(err.contains("no bet or raise"), "{err}");
-    // the action to explain must be aggressive, the one to compare with passive
+    // the action to explain must be the louder of the two
     assert!(s.bet_reasons(&[], None, Some(0), &root_groups).is_err());
     assert!(s.bet_reasons(&[], Some(1), None, &root_groups).is_err());
     // one group per opponent hand
@@ -297,6 +323,99 @@ fn a_raise_is_explained_against_the_call() {
         view.actions[view.target].starts_with("Raise")
             || view.actions[view.target].starts_with("All-in")
     );
+}
+
+#[test]
+fn a_call_is_explained_against_the_fold() {
+    let s = solve("Ks8s4d2c", 60);
+    // OOP checks, IP bets, OOP: fold, call or raise
+    let path = [act(0), act(1)];
+    let node = s.node_view(&path).unwrap();
+    assert_eq!(node.actions[0].kind, "fold");
+    assert_eq!(node.actions[1].kind, "call");
+    let view = check_two_add_up(&s, &path, Some(0), Some(1));
+    // the call ends the betting: no reply to split by, only what the other
+    // player holds, in four of the parts
+    assert!(view.closes && view.replies.is_empty());
+    let name = |n: &str| PARTS.iter().position(|&x| x == n).unwrap();
+    let allowed = [name("value"), name("draw"), name("pays"), name("bloat")];
+    let mut sums = [0f64; 8];
+    for h in &view.hands {
+        let Some(parts) = h.parts else { continue };
+        for (k, x) in parts.iter().enumerate() {
+            assert!(
+                allowed.contains(&k) || x.abs() < 1e-6,
+                "{} {}: {x}",
+                h.combo,
+                PARTS[k]
+            );
+            sums[k] += x.abs() as f64;
+        }
+    }
+    // a range that calls beats some hands that bet and loses to others
+    assert!(sums[name("value")] > 1.0 && sums[name("pays")] > 1.0);
+    // a raise against the fold is split by the replies, as any raise is
+    let raise = node.actions.iter().position(|a| a.kind == "raise").unwrap();
+    let view = check_two_add_up(&s, &path, Some(0), Some(raise));
+    assert!(!view.closes && !view.replies.is_empty());
+    // the same numbers the plain way
+    assert!(check_two_against_the_plain_way(&s, &path, Some(0), Some(1)) > 20);
+    assert!(check_two_against_the_plain_way(&s, &path, Some(0), Some(raise)) > 20);
+}
+
+#[test]
+fn a_fold_is_never_the_unsolved_line() {
+    let mut s = solve("Ks8s4d2c", 60);
+    let path = [act(0), act(1)];
+    let node = s.node_view(&path).unwrap();
+    let na = node.actions.len();
+    // the range never folds here
+    let edits = s.spot.hands[0]
+        .iter()
+        .map(|h| {
+            let mut freqs = vec![0.0; na];
+            freqs[1] = 1.0;
+            solver::query::HandEdit {
+                combo: solver::combo_to_string(h.c1, h.c2),
+                freqs,
+            }
+        })
+        .collect();
+    s.lock_node(
+        &path,
+        solver::query::LockMode::Hands { edits },
+        "never folds".into(),
+    )
+    .unwrap();
+    s.ensure_symmetric();
+    let plan = s.reasons_plan(&path, Some(0), Some(1)).unwrap();
+    assert!(plan.base_share < solver::reasons::PLAYED);
+    assert!(plan.base_solved && plan.unsolved().is_empty());
+    check_two_add_up(&s, &path, Some(0), Some(1));
+}
+
+#[test]
+fn a_bigger_bet_is_explained_against_a_smaller_one() {
+    let s = solve_sized("Ks8s4d2c", 60, "33,100");
+    // OOP checks, IP: check, bet small or bet big
+    let path = [act(0)];
+    let node = s.node_view(&path).unwrap();
+    assert_eq!(node.actions[1].kind, "bet");
+    assert_eq!(node.actions[2].kind, "bet");
+    let view = check_two_add_up(&s, &path, Some(1), Some(2));
+    assert!(!view.closes);
+    assert!(check_two_against_the_plain_way(&s, &path, Some(1), Some(2)) > 20);
+    // the quieter action cannot be the one explained
+    for (base, target) in [(2, 1), (1, 0), (1, 1)] {
+        let err = s
+            .reasons_plan(&path, Some(base), Some(target))
+            .err()
+            .unwrap();
+        assert!(err.contains("louder"), "{err}");
+    }
+    let facing = [act(0), act(1)];
+    let err = s.reasons_plan(&facing, Some(1), Some(0)).err().unwrap();
+    assert!(err.contains("louder"), "{err}");
 }
 
 #[test]
@@ -573,13 +692,25 @@ fn split_piece_by_piece(
     let child = |a: usize| spot.tree.children[node.children_start as usize + a];
     let (base_child, target_child) = (child(view.base), child(view.target));
     let tnode = &spot.tree.nodes[target_child as usize];
-    let nr = tnode.num_children as usize;
-    let replies =
-        &spot.tree.actions[tnode.actions_start as usize..tnode.actions_start as usize + nr];
-    let sigma_o = s.average_strategy(target_child, tnode);
+    // a call that ends the betting: one stand-in reply every hand takes
+    let (replies, reply_children, sigma_o): (Vec<Action>, Vec<u32>, Vec<f32>) = if view.closes {
+        (vec![Action::Check], vec![target_child], vec![1.0; nh_o])
+    } else {
+        let nr = tnode.num_children as usize;
+        (
+            spot.tree.actions[tnode.actions_start as usize..tnode.actions_start as usize + nr]
+                .to_vec(),
+            (0..nr)
+                .map(|k| spot.tree.children[tnode.children_start as usize + k])
+                .collect(),
+            s.average_strategy(target_child, tnode),
+        )
+    };
+    let nr = replies.len();
     let reach_o = &walk.reach[o];
     let mut roots = Vec::new();
-    if view.base_solved {
+    let folds = spot.tree.actions[node.actions_start as usize + view.base] == Action::Fold;
+    if view.base_solved && !folds {
         roots.push(base_child);
     }
     if view.target_solved {
@@ -605,13 +736,7 @@ fn split_piece_by_piece(
             for &j in &members {
                 rk[j] = reach_o[j] * sigma_o[k * nh_o + j];
             }
-            let after = s.traverse_reply(
-                spot.tree.children[tnode.children_start as usize + k],
-                p,
-                &rk,
-                walk.dealt,
-                &policy,
-            );
+            let after = s.traverse_reply(reply_children[k], p, &rk, walk.dealt, &policy);
             for i in 0..nh {
                 if eq[i].is_nan() {
                     continue;
@@ -661,9 +786,19 @@ fn split_piece_by_piece(
 /// `bet_reasons` gives what the plain way gives: every gain, every part and
 /// every "who" of every hand. Returns how many hands were compared.
 fn check_against_the_plain_way(s: &Solver, path: &[PathStep]) -> usize {
+    check_two_against_the_plain_way(s, path, None, None)
+}
+
+/// The same for any two actions of the decision.
+fn check_two_against_the_plain_way(
+    s: &Solver,
+    path: &[PathStep],
+    base: Option<usize>,
+    target: Option<usize>,
+) -> usize {
     let p = s.node_view(path).unwrap().player.unwrap() as usize;
     let groups = s.story_groups(1 - p);
-    let view = s.bet_reasons(path, None, None, &groups).unwrap();
+    let view = s.bet_reasons(path, base, target, &groups).unwrap();
     let plain = split_piece_by_piece(s, path, &view, &groups);
     let mut seen = 0;
     for (h, plain) in view.hands.iter().zip(&plain) {

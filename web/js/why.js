@@ -86,14 +86,23 @@ export function sortOfGroups(groups) {
   return sorts.has('made') || sorts.has(null) ? null : 'nothing';
 }
 
+/** The parts of a call compared with a fold (`closes`: the call ends the
+ *  betting, so the other player has no reply to name). The four that can
+ *  happen: ahead and it gains, behind now and it still gains, behind and it
+ *  loses, ahead now and it still loses. */
+export const CALL_LABELS = { value: 'Ahead', draw: 'Catches up', pays: 'Loses', bloat: 'Loses later' };
+
 /** A part's name for a hand of group `own`. A better hand calls and the bet
  *  still does better than a check: for a made hand that is a block bet's
  *  cheaper price, for a hand that is still drawing a bigger pot for when it
- *  hits; on the river nothing is left to draw to. */
-export function partLabel(part, { river = false, own = null, sort = sortOf(own) } = {}) {
+ *  hits, for a hand with neither a pair nor a draw a bigger pot for when it
+ *  improves (ace high pairing up); on the river nothing is left to draw to.
+ *  `closes`: the parts of a call against a fold (CALL_LABELS). */
+export function partLabel(part, { river = false, own = null, sort = sortOf(own), closes = false } = {}) {
+  if (closes && CALL_LABELS[part]) return CALL_LABELS[part];
   if (part !== 'draw') return PART_LABELS[part];
   if (river) return 'Block';
-  return sort === 'made' ? 'Block' : sort ? 'Draw' : PART_LABELS.draw;
+  return sort === 'made' ? 'Block' : sort === 'draw' ? 'Draw' : sort ? 'Improves' : PART_LABELS.draw;
 }
 
 /** The story group of a classified hand ({made, draw} from classify.js), as
@@ -213,9 +222,10 @@ const SECOND = 0.3;
  *               of its gain from calls)
  *    block      a made hand that better hands call, for less than a check
  *               would cost it */
-export function betType(parts, { river = false, own = null, sort = sortOf(own) } = {}) {
+export function betType(parts, { river = false, own = null, sort = sortOf(own), closes = false } = {}) {
   const pos = GAINS.reduce((s, n) => s + Math.max(0, parts[n]), 0);
   if (!(pos > 1e-9)) return null;
+  if (closes) return { main: callType(parts, pos, { river, sort }), second: null };
   const typeOf = n => {
     // a made hand that folds out better ones is a bluff; what it gains when
     // called is a block's cheaper price, not a draw getting there
@@ -229,12 +239,29 @@ export function betType(parts, { river = false, own = null, sort = sortOf(own) }
   return { main, second: next ? typeOf(next) : null };
 }
 
+/** The kinds of call a hand can be making, read off a call's split against
+ *  the fold:
+ *    catcher    ahead of enough of what bets, and loses a real share to the
+ *               better hands in it
+ *    valuecall  ahead of nearly everything that bets
+ *    drawing    a draw, behind now, that gets there often enough
+ *    float      neither a pair nor a draw, behind now, that wins later
+ *    improve    a made hand that is behind now and catches up */
+export const CALL_TYPES = ['catcher', 'valuecall', 'drawing', 'float', 'improve'];
+function callType(parts, pos, { river, sort }) {
+  if (!river && parts.draw > parts.value) return sort === 'draw' ? 'drawing' : sort === 'made' ? 'improve' : 'float';
+  return -parts.pays >= SECOND * pos ? 'catcher' : 'valuecall';
+}
+
 /** A bet type in words: "Value bet", "Semi-bluff", "Value bet and equity
- *  denial". `verbs`: verbsOf() of the two actions. */
+ *  denial"; a call's: "Bluff-catcher". `verbs`: verbsOf() of the two actions. */
 export function typeLabel(type, verbs) {
   if (!type) return '';
   const act = verbs?.act || 'bet';
-  const first = { value: `Value ${act}`, denial: 'Equity denial', bluff: 'Bluff', semi: 'Semi-bluff', block: `Block ${act}` };
+  const first = {
+    value: `Value ${act}`, denial: 'Equity denial', bluff: 'Bluff', semi: 'Semi-bluff', block: `Block ${act}`,
+    catcher: 'Bluff-catcher', valuecall: 'Value call', drawing: 'Drawing call', float: 'Float', improve: 'Call to improve',
+  };
   const then = { value: 'value', denial: 'equity denial', bluff: 'bluff', semi: 'semi-bluff', block: 'block' };
   return type.second ? `${first[type.main]} and ${then[type.second]}` : first[type.main];
 }
@@ -266,18 +293,31 @@ export function listOf(words) {
   return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 }
 
-/** One part in words. `base`: 'check' or 'call', what the bet is compared
- *  with; `own`: the hand's own group, which names the 'draw' part (partLabel). */
-export function partText(part, names, { base = 'check', river = false, own = null, sort = sortOf(own) } = {}) {
+/** One part in words. `base`: 'check', 'call', 'fold' or 'smaller bet', what
+ *  the bet is compared with; `own`: the hand's own group, which names the
+ *  'draw' part (partLabel); `closes`: a call compared with a fold. */
+export function partText(part, names, { base = 'check', river = false, own = null, sort = sortOf(own), closes = false } = {}) {
   const w = listOf(names);
+  if (closes) {
+    switch (part) {
+      case 'value': return `beats ${w}`;
+      case 'draw': return `behind ${w} now, wins often enough later`;
+      case 'pays': return `loses to ${w}`;
+      case 'bloat': return `ahead of ${w} now, loses to them later`;
+      default:
+    }
+  }
   switch (part) {
     case 'value': return `called by ${w}`;
     case 'bluff': return `folds out ${w}`;
     case 'denial': return river ? `folds out ${w} before they can bluff` : `folds out ${w} before a free card`;
     case 'draw': {
       const label = partLabel(part, { river, sort });
+      // against a fold nothing is lost by not playing: the hand comes out ahead
+      if (base === 'fold' && label !== 'Draw' && label !== 'Improves') return `called by ${w}, and still comes out ahead`;
       if (label === 'Block') return `called by ${w}, and still loses less than after a ${base}`;
       if (label === 'Draw') return `called by ${w}, with a bigger pot for when it hits`;
+      if (label === 'Improves') return `called by ${w}, with a bigger pot for when it improves`;
       return `called by ${w}, and still does better than after a ${base}`;
     }
     case 'lost': return `folds out ${w}, which pay more after a ${base}`;
@@ -556,24 +596,37 @@ export function comboStories(hands, opts = {}) {
 }
 
 /** The words for the two actions compared. `target`, `base`: their action
- *  views ({label, kind}). */
+ *  views ({label, kind}). The action explained is a bet or a raise against a
+ *  check or a call (Browse's WHY), and in the opened hand of My Hands also a
+ *  call against a fold, a raise against a fold and a bigger bet against a
+ *  smaller one. */
 export function verbsOf(target, base) {
   const raise = target?.kind === 'raise';
   const allIn = /^all-?in/i.test(target?.label || '');
   const amount = (/^(?:Bet|Raise)\s+([\d.,]+)/i.exec(target?.label || '') || [])[1];
-  const call = base?.kind === 'call';
-  return {
+  const act = target?.kind === 'call' ? {
+    act: 'call', does: 'calls', doing: 'calling', head: 'calls', count: 'CALLS',
+  } : {
     act: raise ? 'raise' : 'bet',                    // "bet − check"
     does: raise ? 'raises' : 'bets',                 // "KK bets 63%"
     doing: raise ? 'raising' : 'betting',
     head: allIn ? 'goes all-in' : `${raise ? 'raises' : 'bets'}${amount ? ` ${amount}` : ''}`,
     count: raise ? 'RAISES' : 'BETS',
-    base: call ? 'call' : 'check',
-    basing: call ? 'calling' : 'checking',
-    rest: call ? 'does not raise' : 'checks',
-    quiet: call ? 'Rarely raises.' : 'Mostly checks.',
-    restKey: call ? 'calls or folds' : 'checks',
   };
+  const kind = base?.kind;
+  const rest = kind === 'fold' ? {
+    base: 'fold', basing: 'folding', rest: 'folds', quiet: 'Mostly folds.', restKey: 'folds',
+  } : kind === 'bet' || kind === 'raise' ? {
+    // a bigger bet against a smaller one
+    base: `smaller ${kind}`, basing: kind === 'bet' ? 'betting less' : 'raising less',
+    rest: kind === 'bet' ? 'bets less' : 'raises less',
+    quiet: kind === 'bet' ? 'Mostly bets less.' : 'Mostly raises less.', restKey: kind === 'bet' ? 'bets less' : 'raises less',
+  } : kind === 'call' ? {
+    base: 'call', basing: 'calling', rest: 'does not raise', quiet: 'Rarely raises.', restKey: 'calls or folds',
+  } : {
+    base: 'check', basing: 'checking', rest: 'checks', quiet: 'Mostly checks.', restKey: 'checks',
+  };
+  return { ...act, ...rest };
 }
 
 /** A hand that takes an action more often than this and less often than
