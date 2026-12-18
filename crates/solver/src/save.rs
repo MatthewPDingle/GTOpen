@@ -351,6 +351,11 @@ impl Solver {
     /// stale data. `ensure_symmetric` is idempotent, so callers that already
     /// materialized (or disabled isomorphism) pay nothing.
     pub fn save(&mut self, path: &str) -> Result<(), String> {
+        if !self.has_arenas() {
+            return Err(
+                "a solve without host arenas (Solver::without_arenas) cannot be saved".into(),
+            );
+        }
         self.ensure_symmetric();
         replace_file(path, |w| self.write_full(w))
     }

@@ -1,0 +1,435 @@
+//! Host paging of turn groups: the regrets and strategy sums of
+//! the groups `GpuPlan::page` flags live in page-locked host memory in the
+//! compact host layout, and pass through two device windows while their
+//! sweep runs. Two copy streams (host to device, device to host) and events
+//! give a double-buffered pipeline: while the compute stream sweeps paged
+//! group k in one window, the next paged group's arenas are uploaded into
+//! the other window as soon as its previous occupant's download is done.
+//!
+//! Per traverser-p sweep a paged group uploads both players' regrets (the
+//! down sweep plays both) and the traverser's strategy sums, and downloads
+//! the traverser's regrets and strategy sums (the up sweep updates them);
+//! an evaluation sweep uploads both strategy sums and downloads nothing.
+//! The kernels read exactly the values the resident layout holds, so the
+//! arithmetic is unchanged bit for bit.
+//!
+//! Every sweep forks the copy streams off the compute stream at its start
+//! and joins them back at its end, so a sweep is self-contained (and can be
+//! captured into a CUDA graph like any other sweep: memcpy nodes from the
+//! pinned images, event dependencies across the three streams).
+
+use super::{e, plan::PageLayout, PinnedBuf};
+use cudarc::driver::{sys, CudaContext, CudaEvent, CudaStream};
+use std::cell::RefCell;
+use std::sync::Arc;
+
+/// What a paged sweep moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PageKind {
+    /// CFR sweep of traverser p: up R0, R1, S_p; down R_p, S_p.
+    Iterate(usize),
+    /// Evaluation: up S0, S1; down nothing.
+    Eval,
+}
+
+impl PageKind {
+    /// (which, player) uploaded; which: 0 regrets, 1 strategy sums.
+    fn uploads(self) -> &'static [(usize, usize)] {
+        match self {
+            PageKind::Iterate(0) => &[(0, 0), (0, 1), (1, 0)],
+            PageKind::Iterate(_) => &[(0, 0), (0, 1), (1, 1)],
+            PageKind::Eval => &[(1, 0), (1, 1)],
+        }
+    }
+
+    fn downloads(self) -> &'static [(usize, usize)] {
+        match self {
+            PageKind::Iterate(0) => &[(0, 0), (1, 0)],
+            PageKind::Iterate(_) => &[(0, 1), (1, 1)],
+            PageKind::Eval => &[],
+        }
+    }
+}
+
+/// Event timing of one eagerly issued iteration (`GpuSolver::iterate_timed`).
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct PageTiming {
+    /// Wall time of the iteration on the compute stream.
+    pub iter_ms: f64,
+    /// Time the compute stream waited for transfers.
+    pub stall_ms: f64,
+    /// iter_ms - stall_ms: kernel time.
+    pub compute_ms: f64,
+    /// Copy-engine busy time per direction (sum over transfer batches).
+    pub h2d_ms: f64,
+    pub d2h_ms: f64,
+    pub h2d_bytes: u64,
+    pub d2h_bytes: u64,
+}
+
+impl PageTiming {
+    pub fn h2d_gbps(&self) -> f64 {
+        if self.h2d_ms > 0.0 {
+            self.h2d_bytes as f64 / self.h2d_ms / 1e6
+        } else {
+            0.0
+        }
+    }
+
+    pub fn d2h_gbps(&self) -> f64 {
+        if self.d2h_ms > 0.0 {
+            self.d2h_bytes as f64 / self.d2h_ms / 1e6
+        } else {
+            0.0
+        }
+    }
+
+    /// Share of the transfer time (both directions) during which the compute
+    /// stream was not waiting: transfers hidden behind kernels.
+    pub fn hidden(&self) -> f64 {
+        let t = self.h2d_ms + self.d2h_ms;
+        if t > 0.0 {
+            (1.0 - self.stall_ms / t).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// Time two or more of {kernels, upload, download} ran at once.
+    pub fn overlap_ms(&self) -> f64 {
+        (self.compute_ms + self.h2d_ms + self.d2h_ms - self.iter_ms).max(0.0)
+    }
+
+    pub fn add(&mut self, o: &PageTiming) {
+        self.iter_ms += o.iter_ms;
+        self.stall_ms += o.stall_ms;
+        self.compute_ms += o.compute_ms;
+        self.h2d_ms += o.h2d_ms;
+        self.d2h_ms += o.d2h_ms;
+        self.h2d_bytes += o.h2d_bytes;
+        self.d2h_bytes += o.d2h_bytes;
+    }
+}
+
+/// Timing events of one iteration: (start, end) pairs.
+#[derive(Default)]
+struct Timer {
+    iter: Vec<CudaEvent>,
+    stall: Vec<(CudaEvent, CudaEvent)>,
+    h2d: Vec<(CudaEvent, CudaEvent, u64)>,
+    d2h: Vec<(CudaEvent, CudaEvent, u64)>,
+}
+
+pub(super) struct Pager {
+    ctx: Arc<CudaContext>,
+    h2d: Arc<CudaStream>,
+    d2h: Arc<CudaStream>,
+    pub(super) layout: PageLayout,
+    /// Per sweep: index into `layout.groups` when the sweep's group is paged.
+    of_sweep: Vec<Option<usize>>,
+    /// Paged host images [which][player] (regrets, strategy sums).
+    host: [[Option<PinnedBuf>; 2]; 2],
+    /// Device arenas [which][player] (raw pointers, set by `GpuSolver`).
+    pub(super) dev: [[u64; 2]; 2],
+    ev_fork: CudaEvent,
+    ev_up: [CudaEvent; 2],
+    ev_done: [CudaEvent; 2],
+    ev_dl: [CudaEvent; 2],
+    ev_join: [CudaEvent; 2],
+    timer: RefCell<Option<Timer>>,
+}
+
+// The pinned images and events are owned and only used under &mut / the
+// solver's single-threaded stream discipline (like the rest of GpuSolver).
+unsafe impl Send for Pager {}
+
+fn host_slice(buf: &PinnedBuf, start: usize, len: usize) -> &[f32] {
+    &buf.as_slice()[start..start + len]
+}
+
+impl Pager {
+    pub(super) fn new(
+        ctx: &Arc<CudaContext>,
+        layout: PageLayout,
+        sweeps: usize,
+    ) -> Result<Pager, String> {
+        let a = layout.arenas;
+        let mut host: [[Option<PinnedBuf>; 2]; 2] = Default::default();
+        for images in host.iter_mut() {
+            for (p, image) in images.iter_mut().enumerate() {
+                let mut buf = PinnedBuf::new(ctx, a.paged[p].max(1))?;
+                // page-locked memory is not zeroed; fresh arenas are
+                use rayon::prelude::*;
+                buf.as_mut_slice()
+                    .par_chunks_mut(1 << 20)
+                    .for_each(|c| c.fill(0.0));
+                *image = Some(buf);
+            }
+        }
+        let mut of_sweep = vec![None; sweeps];
+        for (j, g) in layout.groups.iter().enumerate() {
+            of_sweep[g.sweep] = Some(j);
+        }
+        let ev = || ctx.new_event(None).map_err(e);
+        Ok(Pager {
+            ctx: ctx.clone(),
+            h2d: ctx.new_stream().map_err(e)?,
+            d2h: ctx.new_stream().map_err(e)?,
+            layout,
+            of_sweep,
+            host,
+            dev: [[0; 2]; 2],
+            ev_fork: ev()?,
+            ev_up: [ev()?, ev()?],
+            ev_done: [ev()?, ev()?],
+            ev_dl: [ev()?, ev()?],
+            ev_join: [ev()?, ev()?],
+            timer: RefCell::new(None),
+        })
+    }
+
+    fn timing_event(&self, stream: &CudaStream) -> Result<CudaEvent, String> {
+        stream
+            .record_event(Some(sys::CUevent_flags::CU_EVENT_DEFAULT))
+            .map_err(e)
+    }
+
+    fn device_ptr(&self, which: usize, p: usize, window: usize) -> u64 {
+        let a = &self.layout.arenas;
+        self.dev[which][p] + ((a.resident[p] + window * a.window[p]) * 4) as u64
+    }
+
+    fn upload(&self, j: usize, kind: PageKind, wait: Option<&CudaEvent>) -> Result<(), String> {
+        let g = &self.layout.groups[j];
+        if let Some(ev) = wait {
+            self.h2d.wait(ev).map_err(e)?;
+        }
+        let mut t = self.timer.borrow_mut();
+        let start = match t.as_ref() {
+            Some(_) => Some(self.timing_event(&self.h2d)?),
+            None => None,
+        };
+        let mut bytes = 0u64;
+        for &(which, p) in kind.uploads() {
+            if g.len[p] == 0 {
+                continue;
+            }
+            let src = host_slice(
+                self.host[which][p].as_ref().unwrap(),
+                g.host_start[p],
+                g.len[p],
+            );
+            unsafe {
+                cudarc::driver::result::memcpy_htod_async(
+                    self.device_ptr(which, p, g.window),
+                    src,
+                    self.h2d.cu_stream(),
+                )
+            }
+            .map_err(e)?;
+            bytes += g.len[p] as u64 * 4;
+        }
+        if let (Some(t), Some(start)) = (t.as_mut(), start) {
+            t.h2d.push((start, self.timing_event(&self.h2d)?, bytes));
+        }
+        self.ev_up[g.window].record(&self.h2d).map_err(e)
+    }
+
+    /// Start of a sweep: fork the copy streams off the compute stream and
+    /// upload the first two paged groups (one per window).
+    pub(super) fn begin(&self, cs: &CudaStream, kind: PageKind) -> Result<(), String> {
+        self.ev_fork.record(cs).map_err(e)?;
+        self.h2d.wait(&self.ev_fork).map_err(e)?;
+        self.d2h.wait(&self.ev_fork).map_err(e)?;
+        for j in 0..self.layout.groups.len().min(2) {
+            self.upload(j, kind, None)?;
+        }
+        Ok(())
+    }
+
+    /// Before sweep s: wait for its group's upload.
+    pub(super) fn before(&self, cs: &CudaStream, s: usize) -> Result<(), String> {
+        let Some(j) = self.of_sweep[s] else {
+            return Ok(());
+        };
+        let w = self.layout.groups[j].window;
+        let mut t = self.timer.borrow_mut();
+        let start = match t.as_ref() {
+            Some(_) => Some(self.timing_event(cs)?),
+            None => None,
+        };
+        cs.wait(&self.ev_up[w]).map_err(e)?;
+        if let (Some(t), Some(start)) = (t.as_mut(), start) {
+            t.stall.push((start, self.timing_event(cs)?));
+        }
+        Ok(())
+    }
+
+    /// After sweep s: download what it updated, then refill its window with
+    /// the paged group two ahead.
+    pub(super) fn after(&self, cs: &CudaStream, s: usize, kind: PageKind) -> Result<(), String> {
+        let Some(j) = self.of_sweep[s] else {
+            return Ok(());
+        };
+        let g = &self.layout.groups[j];
+        let w = g.window;
+        self.ev_done[w].record(cs).map_err(e)?;
+        let downloads = kind.downloads();
+        if !downloads.is_empty() {
+            self.d2h.wait(&self.ev_done[w]).map_err(e)?;
+            let mut t = self.timer.borrow_mut();
+            let start = match t.as_ref() {
+                Some(_) => Some(self.timing_event(&self.d2h)?),
+                None => None,
+            };
+            let mut bytes = 0u64;
+            for &(which, p) in downloads {
+                if g.len[p] == 0 {
+                    continue;
+                }
+                let buf = self.host[which][p].as_ref().unwrap();
+                // the copy engine writes the pinned image; nothing on the
+                // host reads it until the solver synchronizes
+                let dst = unsafe {
+                    std::slice::from_raw_parts_mut(
+                        buf.as_slice().as_ptr().add(g.host_start[p]) as *mut f32,
+                        g.len[p],
+                    )
+                };
+                unsafe {
+                    cudarc::driver::result::memcpy_dtoh_async(
+                        dst,
+                        self.device_ptr(which, p, w),
+                        self.d2h.cu_stream(),
+                    )
+                }
+                .map_err(e)?;
+                bytes += g.len[p] as u64 * 4;
+            }
+            if let (Some(t), Some(start)) = (t.as_mut(), start) {
+                t.d2h.push((start, self.timing_event(&self.d2h)?, bytes));
+            }
+            drop(t);
+            self.ev_dl[w].record(&self.d2h).map_err(e)?;
+        }
+        if j + 2 < self.layout.groups.len() {
+            let free = if downloads.is_empty() {
+                &self.ev_done[w]
+            } else {
+                &self.ev_dl[w]
+            };
+            self.upload(j + 2, kind, Some(free))?;
+        }
+        Ok(())
+    }
+
+    /// End of a sweep: join the copy streams back into the compute stream.
+    pub(super) fn end(&self, cs: &CudaStream) -> Result<(), String> {
+        self.ev_join[0].record(&self.h2d).map_err(e)?;
+        self.ev_join[1].record(&self.d2h).map_err(e)?;
+        let mut t = self.timer.borrow_mut();
+        let start = match t.as_ref() {
+            Some(_) => Some(self.timing_event(cs)?),
+            None => None,
+        };
+        cs.wait(&self.ev_join[0]).map_err(e)?;
+        cs.wait(&self.ev_join[1]).map_err(e)?;
+        if let (Some(t), Some(start)) = (t.as_mut(), start) {
+            t.stall.push((start, self.timing_event(cs)?));
+        }
+        Ok(())
+    }
+
+    pub(super) fn synchronize(&self) -> Result<(), String> {
+        self.h2d.synchronize().map_err(e)?;
+        self.d2h.synchronize().map_err(e)
+    }
+
+    /// Start timing (the next sweeps until `stop_timer`).
+    pub(super) fn start_timer(&self, cs: &CudaStream) -> Result<(), String> {
+        let t = Timer {
+            iter: vec![self.timing_event(cs)?],
+            ..Default::default()
+        };
+        *self.timer.borrow_mut() = Some(t);
+        Ok(())
+    }
+
+    pub(super) fn stop_timer(&self, cs: &CudaStream) -> Result<PageTiming, String> {
+        let end = self.timing_event(cs)?;
+        let mut t = self.timer.borrow_mut().take().ok_or("timer not started")?;
+        t.iter.push(end);
+        cs.synchronize().map_err(e)?;
+        self.synchronize()?;
+        let ms = |a: &CudaEvent, b: &CudaEvent| a.elapsed_ms(b).map(|x| x as f64).map_err(e);
+        let mut r = PageTiming {
+            iter_ms: ms(&t.iter[0], &t.iter[1])?,
+            ..Default::default()
+        };
+        for (a, b) in &t.stall {
+            r.stall_ms += ms(a, b)?;
+        }
+        for (a, b, n) in &t.h2d {
+            r.h2d_ms += ms(a, b)?;
+            r.h2d_bytes += n;
+        }
+        for (a, b, n) in &t.d2h {
+            r.d2h_ms += ms(a, b)?;
+            r.d2h_bytes += n;
+        }
+        r.compute_ms = (r.iter_ms - r.stall_ms).max(0.0);
+        Ok(r)
+    }
+
+    /// The paged strategy-sum image of player p, kept alive with the
+    /// context (moved into the compact host store by `finish_compact`).
+    pub(super) fn take_strategy(&mut self, p: usize) -> PinnedArena {
+        PinnedArena {
+            buf: self.host[1][p].take(),
+            len: self.layout.arenas.paged[p],
+            ctx: self.ctx.clone(),
+        }
+    }
+
+    /// Free the paged regret images (not needed after the solve).
+    pub(super) fn drop_regrets(&mut self) {
+        let _ = self.ctx.bind_to_thread();
+        self.host[0] = [None, None];
+    }
+
+    /// The paged host image of (which, player), for tests and readouts.
+    pub(super) fn image(&self, which: usize, p: usize) -> &[f32] {
+        let len = self.layout.arenas.paged[p];
+        self.host[which][p]
+            .as_ref()
+            .map_or(&[], |b| &b.as_slice()[..len])
+    }
+}
+
+impl Drop for Pager {
+    fn drop(&mut self) {
+        let _ = self.ctx.bind_to_thread();
+    }
+}
+
+/// A page-locked host image that keeps its CUDA context alive, so it can
+/// outlive the device solver inside a `CompactStrategy`.
+pub(super) struct PinnedArena {
+    buf: Option<PinnedBuf>,
+    len: usize,
+    ctx: Arc<CudaContext>,
+}
+
+impl crate::compact::HostArena for PinnedArena {
+    fn as_f32(&self) -> &[f32] {
+        self.buf.as_ref().map_or(&[], |b| &b.as_slice()[..self.len])
+    }
+}
+
+impl Drop for PinnedArena {
+    fn drop(&mut self) {
+        // free_host with the context current
+        let _ = self.ctx.bind_to_thread();
+        self.buf = None;
+    }
+}

@@ -108,6 +108,12 @@ impl<'a> ZeroCheck<'a> {
 }
 
 impl ArenaLayout {
+    /// No host mapping (compact host store: nothing is uploaded from or
+    /// written back into the CPU solver's stores).
+    pub(super) fn empty() -> Self {
+        Self::default()
+    }
+
     pub(super) fn new(solver: &Solver, plan: &GpuPlan, p: usize) -> Self {
         if let Some(small) = &plan.small {
             return Self {

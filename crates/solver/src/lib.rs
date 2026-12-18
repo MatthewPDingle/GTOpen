@@ -17,6 +17,7 @@ pub mod check_plan;
 #[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
 pub mod clusters;
+pub mod compact;
 mod contextual_postflop;
 pub mod datagen;
 pub mod datagen3;

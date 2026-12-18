@@ -143,6 +143,7 @@ impl Solver {
     /// Go on from the current regrets with the discount clock at `clock` and
     /// what `kept` says of the rest.
     pub(crate) fn restart(&mut self, clock: u32, kept: Kept) {
+        assert!(self.has_arenas(), "a restart needs host arenas");
         // the free villain restarts everywhere, his profile nodes included
         self.sync_free_arenas(self.rnr_active());
         if kept.averages > 0.0 {
