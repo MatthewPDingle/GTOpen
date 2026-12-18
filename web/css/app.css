@@ -2475,6 +2475,11 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-seat.took .bx b { color: var(--ink); }
 .mh-chip { position: absolute; transform: translate(-50%, -50%); font: 600 11.5px var(--font-data); color: #f1e3a8; background: rgba(0, 0, 0, .5); border: 1px solid #7a6a2c; border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
 .mh-dealer { position: absolute; transform: translate(-50%, -50%); width: 16px; height: 16px; border-radius: 50%; background: #e6e6e6; color: #111; font: 700 9.5px/16px var(--font-disp); text-align: center; }
+/* every step's words share one cell, so the cell keeps the height of the
+   longest and the arrows under it do not move from step to step */
+.mh-says { display: grid; min-width: 0; align-items: start; }
+.mh-says > .mh-say { grid-area: 1 / 1; }
+.mh-say.unseen { visibility: hidden; pointer-events: none; }
 .mh-say { display: flex; flex-direction: column; gap: 6px; padding: 14px 4px 0 0; min-width: 0; }
 .mh-say .k { font: 700 9.5px var(--font-disp); letter-spacing: .16em; color: var(--ink-dim); }
 .mh-say .w { font-size: 15px; font-weight: 600; color: var(--ink); }
@@ -2495,7 +2500,9 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-say .acts .a .rep-tip-swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
 .mh-say .acts .mh-bar { width: 150px; }
 .mh-say .acts .n { font: 12px var(--font-data); font-variant-numeric: tabular-nums; text-align: right; color: var(--ink); white-space: nowrap; }
-.mh-why { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); max-width: 560px; }
+/* as wide as its longest line asks for, up to the room beside the table */
+.mh-whys { width: fit-content; min-width: min(560px, 100%); max-width: 100%; }
+.mh-why { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .mh-why .hd { display: flex; align-items: baseline; gap: 8px; margin-bottom: 5px; }
 .mh-why .hd b { font: 700 9.5px var(--font-disp); letter-spacing: .14em; color: var(--ink-dim); cursor: help; }
 .mh-why .hd span { font-size: 11.5px; color: var(--ink-dim); }

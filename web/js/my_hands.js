@@ -930,7 +930,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   // lost chips the solve's best action comes first (decisionWhys).
   function whyHtml(h, d) {
     const note = whyNote(d, S.level >= WHY_LEVEL);
-    return decisionWhys(d, h.cards).map(whyBlock).join('') + (note ? `<div class="dim sm-note">${esc(note)}</div>` : '');
+    const blocks = decisionWhys(d, h.cards).map(whyBlock).join('');
+    return (blocks ? `<div class="mh-whys">${blocks}</div>` : '') + (note ? `<div class="dim sm-note">${esc(note)}</div>` : '');
   }
 
   // One comparison: what the louder of two actions gains and costs the user's
@@ -991,8 +992,13 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     // a session read in before the ending was kept: say at the last step how to get it
     const more = !r.hand.end && at === frames.length - 1
       ? `<div class="dim sm-note">How this hand ended is not stored yet. Drop your hand history file on My Hands again and it is added. Nothing is checked again.</div>` : '';
+    // Every step's words lie in the one cell, all but this step's unseen, so the
+    // cell is as tall as the longest of them and the arrows under it stay
+    // where they are while the hand is stepped through.
+    const say = k => replayPanel(r, frames[k]) + (k === at ? more : '');
+    const unseen = frames.map((_, k) => (k === at ? '' : `<div class="mh-say unseen" aria-hidden="true">${say(k)}</div>`)).join('');
     return `<div class="mh-replay" data-at="${at}" data-frames="${frames.length}">` +
-      `<div class="top">${tableHtml(r, f)}<div class="mh-say">${replayPanel(r, f)}${more}</div></div>${replayStrip(r, frames, at)}</div>`;
+      `<div class="top">${tableHtml(r, f)}<div class="mh-says"><div class="mh-say">${say(at)}</div>${unseen}</div></div>${replayStrip(r, frames, at)}</div>`;
   }
 
   // Step the open hand's replay without drawing the whole list again.

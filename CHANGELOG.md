@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.52.1 - 2026-12-18
+
+- My Hands: the forward and back arrows of an opened hand stay where they are while you step through it. Before, a step with WHY under it was taller than the others, so the arrows and the table of streets below them jumped down under the mouse. The space beside the table is now as tall as the hand's longest step from the start.
+- A WHY line in the opened hand uses the room on its right before it goes onto a second line.
+
 ## 1.52.0 - 2026-12-18
 
 - My Hands: an opened hand now says why the solve's best action beats yours, folds included. Before, WHY only compared a bet with a check or a raise with a call, so after a call that should have been a fold it explained the raise and said nothing about the fold.
