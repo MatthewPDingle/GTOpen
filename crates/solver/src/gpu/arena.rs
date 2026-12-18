@@ -93,6 +93,20 @@ impl<'a> ZeroCheck<'a> {
 }
 
 impl ArenaLayout {
+    /// No host mapping (compact host store: nothing is uploaded from or
+    /// written back into the CPU solver's stores).
+    pub(super) fn empty() -> Self {
+        Self {
+            compact: false,
+            len: 0,
+            active: Vec::new(),
+            copies: Vec::new(),
+            inactive: Vec::new(),
+            initial: [Vec::new(), Vec::new()],
+            zeros: Vec::new(),
+        }
+    }
+
     pub(super) fn new(solver: &Solver, plan: &GpuPlan, p: usize) -> Self {
         let len = plan.arena_elements[p];
         let compact = len != solver.spot.tree.data_size[p] as usize

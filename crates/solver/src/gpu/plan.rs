@@ -794,6 +794,87 @@ impl GpuPlan {
         Ok(())
     }
 
+    /// Host paging on a grouped plan: the action nodes of the groups flagged
+    /// in `paged` (one flag per group, sweep order) leave the device arenas.
+    /// Device arenas become the resident region (root part + resident
+    /// groups, node order) followed by `windows` windows the size of the
+    /// largest paged group; paged groups alternate between the windows in
+    /// sweep order, so consecutive paged groups never share one. Only
+    /// `node_data_off` and `arena_elements` change: the kernels read the
+    /// same blocks at different addresses, bit for bit the same arithmetic.
+    /// Arenas are packed whatever the plan's packing was.
+    pub fn page(
+        &mut self,
+        spot: &Spot,
+        layout: &HuLayout,
+        paged: &[bool],
+    ) -> Result<PageLayout, String> {
+        if self.groups.is_empty() || paged.len() != self.groups.len() {
+            return Err("paging needs a grouped plan and one flag per group".into());
+        }
+        let mut group_of = [usize::MAX; 52];
+        for (g, cards) in self.groups.iter().enumerate() {
+            for &c in cards {
+                group_of[c as usize] = g;
+            }
+        }
+        let arenas = layout.paged_arenas(&self.groups, paged);
+        let mut index = vec![usize::MAX; self.groups.len()]; // group -> paged index
+        let mut groups = Vec::new();
+        let mut next_host = [0usize; 2];
+        for (g, cards) in self.groups.iter().enumerate() {
+            if paged[g] {
+                let len = layout.group_elements(cards);
+                index[g] = groups.len();
+                groups.push(PagedGroup {
+                    sweep: 1 + g,
+                    window: groups.len() % 2,
+                    len,
+                    host_start: next_host,
+                });
+                for p in 0..2 {
+                    next_host[p] += len[p];
+                }
+            }
+        }
+        let n = self.num_nodes;
+        let mut host_off = vec![u64::MAX; n];
+        let mut next_res = [0usize; 2];
+        let mut local: Vec<[usize; 2]> = vec![[0; 2]; groups.len()];
+        for ni in 0..n {
+            let node = &spot.tree.nodes[ni];
+            if node.kind != KIND_ACTION || layout.level[ni] == u32::MAX {
+                self.node_data_off[ni] = u64::MAX;
+                continue;
+            }
+            let p = node.player as usize;
+            let e = node.num_children as usize * self.nh[p];
+            let g = match layout.seg[ni] {
+                0 => usize::MAX,
+                sg => group_of[sg as usize - 1],
+            };
+            if g == usize::MAX || !paged[g] {
+                self.node_data_off[ni] = next_res[p] as u64;
+                host_off[ni] = next_res[p] as u64;
+                next_res[p] += e;
+            } else {
+                let pg = &groups[index[g]];
+                let at = local[index[g]][p];
+                self.node_data_off[ni] =
+                    (arenas.resident[p] + pg.window * arenas.window[p] + at) as u64;
+                host_off[ni] = (arenas.resident[p] + pg.host_start[p] + at) as u64;
+                local[index[g]][p] += e;
+            }
+        }
+        debug_assert_eq!(next_res, arenas.resident);
+        self.arena_elements = arenas.device();
+        Ok(PageLayout {
+            arenas,
+            groups,
+            host_off,
+        })
+    }
+
     /// `build_with` + `regroup` with the plan's own layout.
     pub fn build_grouped(
         spot: &Spot,
@@ -816,6 +897,63 @@ impl GpuPlan {
         for (i, node) in spot.tree.nodes.iter().enumerate() {
             self.node_data_off[i] = node.data_offset;
         }
+    }
+
+    /// Host bytes of this plan's vectors (lengths, not capacities): what
+    /// building it holds on the host until the device solver is built.
+    pub fn host_bytes(&self) -> u64 {
+        fn v<T>(x: &[T]) -> u64 {
+            std::mem::size_of_val(x) as u64
+        }
+        let mut b = v(&self.action_nodes)
+            + v(&self.action_spans)
+            + v(&self.chance_parents)
+            + v(&self.chance_children)
+            + v(&self.chance_cards)
+            + v(&self.chance_spans)
+            + v(&self.chance_nodes)
+            + v(&self.chance_node_spans)
+            + v(&self.fold_nodes)
+            + v(&self.fold_spans)
+            + v(&self.show_nodes)
+            + v(&self.show_spans)
+            + v(&self.cc_start)
+            + v(&self.cc_count)
+            + v(&self.cc_card)
+            + v(&self.cc_child)
+            + v(&self.cc_perm)
+            + v(&self.node_player)
+            + v(&self.node_na)
+            + v(&self.node_data_off)
+            + v(&self.node_children_start)
+            + v(&self.node_twin)
+            + v(&self.node_tlose)
+            + v(&self.node_ttie)
+            + v(&self.node_cdiv)
+            + v(&self.node_river_slot)
+            + v(&self.cfv_slot);
+        for p in 0..2 {
+            b += v(&self.hand_perm_flat[p])
+                + v(&self.reach_src[p])
+                + v(&self.reach_slot[p])
+                + v(&self.hand_c1[p])
+                + v(&self.hand_c2[p])
+                + v(&self.hand_mask[p])
+                + v(&self.same_combo[p])
+                + v(&self.weights[p])
+                + v(&self.riv_off[p])
+                + v(&self.riv_cnt[p])
+                + v(&self.riv_sorted_idx[p])
+                + v(&self.riv_sorted_str[p])
+                + v(&self.riv_lower[p])
+                + v(&self.riv_upper[p])
+                + v(&self.riv_card_off[p])
+                + v(&self.riv_card_pos[p]);
+        }
+        for sw in &self.sweeps {
+            b += v(&sw.levels);
+        }
+        b
     }
 
     /// Total bytes of GPU staging (reach + cfv) this plan needs.
@@ -869,12 +1007,84 @@ impl GpuPlan {
     }
 }
 
+/// Arena elements of a host-paged layout, per player.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PagedArenas {
+    /// Root part + resident groups (on the device for the whole solve).
+    pub resident: [usize; 2],
+    /// One device window: the largest paged group.
+    pub window: [usize; 2],
+    /// Device windows (2, or 1 with a single paged group, 0 without).
+    pub windows: usize,
+    /// All paged groups (the host image).
+    pub paged: [usize; 2],
+    /// Paged groups.
+    pub groups: usize,
+}
+
+impl PagedArenas {
+    /// Device elements per player: resident region + windows.
+    pub fn device(&self) -> [usize; 2] {
+        [
+            self.resident[0] + self.windows * self.window[0],
+            self.resident[1] + self.windows * self.window[1],
+        ]
+    }
+
+    /// Device bytes of the f32 regret + strategy arenas.
+    pub fn device_bytes(&self) -> u64 {
+        let d = self.device();
+        (d[0] + d[1]) as u64 * 8
+    }
+
+    /// Page-locked host bytes: regrets + strategy sums of the paged groups.
+    pub fn host_bytes(&self) -> u64 {
+        (self.paged[0] + self.paged[1]) as u64 * 8
+    }
+
+    /// PCIe bytes per CFR iteration (host to device, device to host): a
+    /// traverser-p sweep uploads a paged group's regrets of both players
+    /// and the traverser's strategy sums, and downloads the traverser's
+    /// regrets and strategy sums.
+    pub fn iteration_bytes(&self) -> (u64, u64) {
+        let e = (self.paged[0] + self.paged[1]) as u64 * 4;
+        (3 * e, 2 * e)
+    }
+}
+
+/// A host-paged group (`GpuPlan::page`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PagedGroup {
+    /// Its sweep (1 + group index).
+    pub sweep: usize,
+    /// Device window it passes through: paged groups alternate between the
+    /// two windows in sweep order.
+    pub window: usize,
+    /// Elements per player, and the start in the player's paged host image.
+    pub len: [usize; 2],
+    pub host_start: [usize; 2],
+}
+
+/// The arena layout of a grouped plan with host-paged groups.
+#[derive(Clone, Debug, Default)]
+pub struct PageLayout {
+    pub arenas: PagedArenas,
+    /// Paged groups in sweep order.
+    pub groups: Vec<PagedGroup>,
+    /// Per tree node: offset of each reached action node's block in the
+    /// compact host layout (u64::MAX for every other node): the resident
+    /// region first (same offsets as on the device), then the paged groups
+    /// at `arenas.resident + host_start`.
+    pub host_off: Vec<u64>,
+}
+
 /// Segments of a resident plan's reached nodes for first-layer grouping
 /// (multiway `Layout`, heads-up form): the root part (segment 0) and the
 /// subtrees below each first-layer card c (segment 1 + c): turn cards under
 /// a flop root, river cards under a turn root. With suit isomorphism only
 /// representative cards have subtrees (the others are synthesized from them
 /// at the first-layer chance nodes, which belong to the root part).
+#[derive(Clone)]
 pub struct HuLayout {
     /// 0 = root part, 1 + c = below first-layer card c.
     pub seg: Vec<u8>,
@@ -894,6 +1104,10 @@ pub struct HuLayout {
     /// Group roots: one resident cfv slot each.
     pub num_roots: usize,
     pub nh: [usize; 2],
+    /// Arena elements (num_children × hands) of the reached action nodes,
+    /// per player: of the root part, and below each first-layer card.
+    pub root_elements: [usize; 2],
+    pub card_elements: Vec<[usize; 2]>,
 }
 
 fn parity_max(widths: &[usize]) -> [usize; 2] {
@@ -916,6 +1130,8 @@ impl HuLayout {
         let mut root_width: Vec<usize> = Vec::new();
         let mut root_owners = [0usize; 2];
         let mut num_roots = 0usize;
+        let mut root_elements = [0usize; 2];
+        let mut card_elements = vec![[0usize; 2]; 52];
         // reached = has a cfv slot (resident plans give every reached node one)
         let reached = |ni: usize| plan.cfv_slot[ni] != u32::MAX;
         level[0] = 0;
@@ -961,6 +1177,16 @@ impl HuLayout {
                 continue;
             }
             let (s, l) = (seg[ni] as usize, level[ni] as usize);
+            let node = &tree.nodes[ni];
+            if node.kind == KIND_ACTION {
+                let p = node.player as usize;
+                let e = node.num_children as usize * plan.nh[p];
+                if s == 0 {
+                    root_elements[p] += e;
+                } else {
+                    card_elements[s - 1][p] += e;
+                }
+            }
             if s == 0 {
                 if root_width.len() <= l {
                     root_width.resize(l + 1, 0);
@@ -998,6 +1224,8 @@ impl HuLayout {
             card_width,
             num_roots,
             nh: plan.nh,
+            root_elements,
+            card_elements,
         }
     }
 
@@ -1045,6 +1273,42 @@ impl HuLayout {
             (r[0] * self.nh[0] + r[1] * self.nh[1]) as u64 * 4,
             c as u64 * nh_max * 4,
         )
+    }
+
+    /// Arena elements of a group of cards, per player.
+    pub fn group_elements(&self, cards: &[u8]) -> [usize; 2] {
+        let mut e = [0usize; 2];
+        for &c in cards {
+            for p in 0..2 {
+                e[p] += self.card_elements[c as usize][p];
+            }
+        }
+        e
+    }
+
+    /// Device arena account of `groups` (sweep order) with the groups
+    /// flagged in `paged` kept in host memory (`GpuPlan::page`).
+    pub fn paged_arenas(&self, groups: &[Vec<u8>], paged: &[bool]) -> PagedArenas {
+        let mut a = PagedArenas {
+            resident: self.root_elements,
+            ..Default::default()
+        };
+        let mut n = 0;
+        for (g, cards) in groups.iter().enumerate() {
+            let e = self.group_elements(cards);
+            for p in 0..2 {
+                if paged[g] {
+                    a.window[p] = a.window[p].max(e[p]);
+                    a.paged[p] += e[p];
+                } else {
+                    a.resident[p] += e[p];
+                }
+            }
+            n += paged[g] as usize;
+        }
+        a.windows = n.min(2);
+        a.groups = n;
+        a
     }
 
     /// Groups of at most `k` cards, in card order.
@@ -1345,6 +1609,165 @@ mod tests {
                     cards.sort_unstable();
                     assert_eq!(cards, layout.cards);
                 }
+            }
+        }
+    }
+
+    /// Host-paged layouts (no device): device blocks of the resident region
+    /// and of each window are disjoint, paged groups alternate windows, host
+    /// blocks partition the compact host layout, resident blocks keep their
+    /// device offsets, and the account matches `paged_arenas`.
+    #[test]
+    fn plan_page_layout() {
+        for (board, stack) in [("KsQs2d", 40.0), ("Td9d6h", 90.0), ("Qs7h2dKh", 40.0)] {
+            let spot = group_spot(board, stack);
+            for iso in [false, true] {
+                let resident = GpuPlan::build_with(
+                    &spot,
+                    iso,
+                    &PlanOptions {
+                        terminal_scratch: true,
+                    },
+                );
+                let layout = HuLayout::from_plan(&spot, &resident);
+                for groups in [layout.chunks(1), layout.chunks(3)] {
+                    let n = groups.len();
+                    for pattern in 0..3 {
+                        let paged: Vec<bool> = (0..n)
+                            .map(|g| match pattern {
+                                0 => true,
+                                1 => g % 2 == 1,
+                                _ => g == 0,
+                            })
+                            .collect();
+                        let label = format!("{board} iso={iso} {n} groups pattern {pattern}");
+                        let mut plan = GpuPlan::build_grouped(
+                            &spot,
+                            iso,
+                            &PlanOptions {
+                                terminal_scratch: true,
+                            },
+                            &groups,
+                        )
+                        .unwrap();
+                        let pl = plan.page(&spot, &layout, &paged).unwrap();
+                        let a = pl.arenas;
+                        assert_eq!(a, layout.paged_arenas(&groups, &paged), "{label}");
+                        assert_eq!(plan.arena_elements, a.device(), "{label}");
+                        assert_eq!(pl.groups.len(), paged.iter().filter(|&&x| x).count());
+                        for (j, g) in pl.groups.iter().enumerate() {
+                            assert_eq!(g.window, j % 2, "{label}: paged groups alternate windows");
+                            assert!(paged[g.sweep - 1]);
+                        }
+                        let group_of = |ni: usize| match layout.seg[ni] {
+                            0 => None,
+                            sg => groups.iter().position(|c| c.contains(&(sg - 1))),
+                        };
+                        let mut total = [0usize; 2];
+                        for p in 0..2 {
+                            let mut dev: Vec<(usize, usize, usize)> = Vec::new(); // (start, len, region)
+                            let mut host: Vec<(usize, usize)> = Vec::new();
+                            for ni in 0..plan.num_nodes {
+                                let node = &spot.tree.nodes[ni];
+                                let reached = layout.level[ni] != u32::MAX;
+                                if node.kind != KIND_ACTION || node.player as usize != p {
+                                    continue;
+                                }
+                                if !reached {
+                                    assert_eq!(
+                                        (plan.node_data_off[ni], pl.host_off[ni]),
+                                        (u64::MAX, u64::MAX)
+                                    );
+                                    continue;
+                                }
+                                let len = node.num_children as usize * plan.nh[p];
+                                let (d, h) =
+                                    (plan.node_data_off[ni] as usize, pl.host_off[ni] as usize);
+                                total[p] += len;
+                                match group_of(ni).filter(|&g| paged[g]) {
+                                    None => {
+                                        assert_eq!(
+                                            d, h,
+                                            "{label}: resident blocks keep their offsets"
+                                        );
+                                        assert!(d + len <= a.resident[p]);
+                                        dev.push((d, len, usize::MAX));
+                                    }
+                                    Some(g) => {
+                                        let pg =
+                                            pl.groups.iter().find(|x| x.sweep == g + 1).unwrap();
+                                        let w0 = a.resident[p] + pg.window * a.window[p];
+                                        assert!(
+                                            d >= w0 && d + len <= w0 + pg.len[p],
+                                            "{label}: block inside its window"
+                                        );
+                                        let h0 = a.resident[p] + pg.host_start[p];
+                                        assert!(
+                                            h >= h0 && h + len <= h0 + pg.len[p],
+                                            "{label}: block inside its host span"
+                                        );
+                                        dev.push((d, len, g));
+                                    }
+                                }
+                                host.push((h, len));
+                            }
+                            // device blocks of one region (resident, or one group) never overlap
+                            dev.sort();
+                            for w in dev.windows(2) {
+                                if w[0].2 == w[1].2
+                                    || (w[0].2 == usize::MAX) != (w[1].2 == usize::MAX)
+                                {
+                                    assert!(
+                                        w[0].0 + w[0].1 <= w[1].0 || w[0].2 != w[1].2,
+                                        "{label}: overlapping device blocks"
+                                    );
+                                }
+                            }
+                            let mut res: Vec<_> =
+                                dev.iter().filter(|x| x.2 == usize::MAX).collect();
+                            res.sort();
+                            for w in res.windows(2) {
+                                assert!(
+                                    w[0].0 + w[0].1 <= w[1].0,
+                                    "{label}: resident blocks overlap"
+                                );
+                            }
+                            // host blocks partition [0, resident + paged)
+                            host.sort();
+                            let mut at = 0;
+                            for &(h, len) in &host {
+                                assert_eq!(h, at, "{label}: host layout has a gap or an overlap");
+                                at += len;
+                            }
+                            assert_eq!(at, a.resident[p] + a.paged[p], "{label}");
+                        }
+                        for p in 0..2 {
+                            let reached: usize = layout.root_elements[p]
+                                + layout.card_elements.iter().map(|e| e[p]).sum::<usize>();
+                            assert_eq!(
+                                total[p], reached,
+                                "{label}: every reached block is placed once"
+                            );
+                        }
+                        let (up, down) = a.iteration_bytes();
+                        assert_eq!(
+                            (up, down),
+                            (
+                                3 * (a.paged[0] + a.paged[1]) as u64 * 4,
+                                2 * (a.paged[0] + a.paged[1]) as u64 * 4
+                            )
+                        );
+                    }
+                }
+                // a resident plan cannot be paged
+                let mut plain = GpuPlan::build_with(
+                    &spot,
+                    iso,
+                    &PlanOptions {
+                        terminal_scratch: true,
+                    },
+                );
+                assert!(plain.page(&spot, &layout, &[]).is_err());
             }
         }
     }

@@ -256,6 +256,7 @@ impl Solver {
     /// Leave this solve's regrets for the next solve to start from. The
     /// solver is used up: call it once everything has been read from it.
     pub fn into_warm_source(self) -> WarmSource {
+        assert!(self.has_arenas(), "a warm source needs host arenas");
         WarmSource {
             sym_dirty: self.is_sym_dirty(),
             clock: self.iteration,
@@ -267,6 +268,7 @@ impl Solver {
     /// A copy of this solve's regrets for the next solve to start from. The
     /// solver stays as it is. Costs the memory of one more regret arena.
     pub fn warm_source(&self) -> WarmSource {
+        assert!(self.has_arenas(), "a warm source needs host arenas");
         WarmSource {
             sym_dirty: self.is_sym_dirty(),
             clock: self.iteration,
@@ -278,6 +280,9 @@ impl Solver {
     /// Whether this (new, unsolved) solver may start from `from`: the same
     /// board and the same hands for both players, plain DCFR, nothing locked.
     pub fn can_warm_start(&self, from: &WarmSource) -> Result<(), String> {
+        if !self.has_arenas() {
+            return Err("the solve keeps no host arenas (Solver::without_arenas)".into());
+        }
         if self.iteration != 0 {
             return Err("the solve has already started".into());
         }
