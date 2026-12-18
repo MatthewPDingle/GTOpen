@@ -121,6 +121,7 @@ impl Solver {
     /// re-applying a profile rakes from it. A GPU solve picks this up in
     /// `GpuSolver::update_locks`.
     pub fn restart_averages(&mut self) {
+        assert!(self.has_arenas(), "restart_averages needs host arenas");
         // the free villain restarts everywhere, his profile nodes included
         self.sync_free_arenas(self.rnr_active());
         let kept: Vec<(u32, usize, Vec<f32>)> = self
