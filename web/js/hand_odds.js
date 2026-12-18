@@ -1,0 +1,274 @@
+// My Hands: the ODDS of one of the user's decisions after the flop, in the
+// opened hand. Four known numbers and the sums behind them:
+//   facing a bet
+//     pot odds   call ÷ (pot + call): the share of the pot with the call in
+//                it that the call has to get back
+//     equity     how often the user's cards win against what the other
+//                player bets with, if no more chips went in (`d.eq`)
+//     EQR        the share of that equity the call turns into chips. The
+//                call is worth  got × (pot + call) − call  to the cards, so
+//                got = (call − fold + call) ÷ (pot + call)  and EQR = got ÷
+//                equity. Written this way the three numbers close: the call
+//                beats the fold by (got − pot odds) × (pot + call), exactly.
+//     MDF        pot before the bet ÷ (that pot + the bet): how much of the
+//                RANGE has to continue so that a bet with any two cards does
+//                not profit, beside how much of it the solve continues
+//   a bet or raise that is a bluff (the user's own, or one the solve makes
+//   with their cards)
+//     folds needed   risk ÷ (risk + pot): how often it has to get a fold to
+//                    break even with no chance when called, beside how often
+//                    the solve's other player folds to it (`d.folds`)
+// The amounts come from the hand as it was played (`replayFrames`), the
+// values from the decision the hands worker kept (`evs`, `freqs`, `eq`,
+// `folds`; hands.rs). A hand checked before the worker kept `eq` and `folds`
+// (server level 28) shows the sums that need neither. Two players, after the
+// flop. Pure: `node tools/test_hand_odds.mjs`.
+
+import { replayFrames } from './hand_replay.js';
+import { num } from './hand_words.js';
+import { bestAction, mixOf, MIXED } from './hand_check.js';
+import { decisionWhy } from './hand_why.js';
+import { PLAYED, storyGroup, sortOf } from './why.js';
+import { classify } from './classify.js';
+import { SUIT_GLYPH, cardFromString } from './cards.js';
+
+const LOUD = a => a?.kind === 'bet' || a?.kind === 'raise';
+/** A whole percent: "29%". */
+export const pct = x => `${Math.round(x * 100)}%`;
+/** A percent with one decimal, for a difference of two: "2.3%". */
+const pct1 = x => `${(x * 100).toFixed(1)}%`;
+const r1 = x => Math.round(x * 10) / 10;
+const signed = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)}`;
+
+/**
+ * The money at the user's `k`-th decision of a hand (the k-th entry of
+ * `timeline(hand)`), as it stood when they acted, or null when the hand has
+ * no such decision:
+ *   pot      everything in the middle and in front of the players
+ *   call     what there is to call (0 when nothing is bet)
+ *   bet      the chips the other player put in with the bet or raise faced
+ *   before   the pot before that bet
+ *   mine     what the user has in front of them on this street
+ *   room     the most the user can put in on top of that and still be called
+ *   who      the seat that bet, -1 when nothing is faced; `other` the
+ *            other player still in, whoever bet
+ *   raise    that bet was a raise, `to` what it raised to
+ * A bet bigger than the user can call counts as far as they can call it: the
+ * rest goes back whatever they do.
+ */
+export function moneyAt(hand, k) {
+  const frames = replayFrames(hand);
+  const at = frames.findIndex(f => f.mine === k);
+  if (at < 1) return null;
+  const f = frames[at - 1], me = hand.hero;
+  const mine = f.put[me];
+  const top = Math.max(...f.put);
+  const call = Math.min(top - mine, f.stacks[me]);
+  const over = top - mine - call;
+  // the bet faced: the last bet or raise of the street by someone else
+  let who = -1, bet = 0, raise = false, to = 0;
+  for (let i = at - 1; i > 0 && frames[i].street === f.street && !frames[i].deal; i--) {
+    const s = frames[i].step;
+    if (s && (s.a === 'bet' || s.a === 'raise')) {
+      if (s.p !== me && call > 0) { who = s.p; bet = frames[i].added - over; raise = s.a === 'raise'; to = s.to - over; }
+      break;
+    }
+  }
+  const pot = f.pot + f.put.reduce((a, b) => a + b, 0) - over;
+  // the other players still in, and what the deepest of them can call
+  const others = f.live.map((on, i) => (on && i !== me ? f.put[i] + f.stacks[i] : -1));
+  const room = Math.max(0, Math.min(f.stacks[me], Math.max(...others) - mine));
+  const other = who >= 0 ? who : f.live.findIndex((on, i) => on && i !== me);
+  return { pot, call, bet, before: pot - bet, mine, room, who, other, raise, to };
+}
+
+/** A decision after the flop that the worker priced. */
+const priced = d => !!d && d.street !== 'pre' && Array.isArray(d.actions) && d.actions.length > 1;
+
+/** Such a decision, checked before the worker kept the user's equity and the
+ *  other player's folds: the hand's flop has to be solved again for them. */
+export function lacksOdds(d) {
+  return priced(d) && !('eq' in d);
+}
+
+/** An action whose line the solve was trained on: the range takes it often
+ *  enough, or it is the user's own (solved on by the worker). A fold has no
+ *  line. */
+const solved = (d, a) => a === d.chosen || d.actions[a]?.kind === 'fold' || (d.freqs?.[a] || 0) >= PLAYED;
+
+/**
+ * Pot odds, equity and EQR of the call the user faces, or null when they
+ * face no bet:
+ *   pot, call   the pot with the bet in it, and the price
+ *   odds        call ÷ (pot + call)
+ *   eq          the cards' equity (null: not kept, see lacksOdds)
+ *   gain        what the call earns the cards more than the fold, in bb
+ *               (null when the solve has no value for the call)
+ *   got         the share of the pot with the call in it that the call
+ *               brings back: (gain + call) ÷ (pot + call)
+ *   eqr         got ÷ eq
+ */
+export function callOdds(d, m) {
+  if (!priced(d) || !m || !(m.call > 0)) return null;
+  const call = d.actions.findIndex(a => a.kind === 'call'), fold = d.actions.findIndex(a => a.kind === 'fold');
+  if (call < 0) return null;
+  const total = m.pot + m.call;
+  const eq = Number.isFinite(d.eq) ? d.eq : null;
+  const ev = a => (a >= 0 && Number.isFinite(d.evs?.[a]) ? d.evs[a] : null);
+  const gain = solved(d, call) && ev(call) != null && ev(fold) != null ? ev(call) - ev(fold) : null;
+  const got = gain != null ? (gain + m.call) / total : null;
+  return {
+    pot: m.pot, call: m.call, total, odds: m.call / total, eq, gain, got,
+    eqr: got != null && eq > 0.005 ? got / eq : null,
+  };
+}
+
+/**
+ * MDF against the bet the user faces, or null when they face none:
+ *   mdf        before ÷ (before + bet)
+ *   defends    how much of the user's range the solve continues with here
+ *              (`calls` + `raises`)
+ */
+export function mdfOf(d, m) {
+  if (!priced(d) || !m || !(m.call > 0) || !(m.bet > 0) || !(m.before > 0)) return null;
+  const share = kinds => d.actions.reduce((s, a, i) => s + (kinds.includes(a.kind) ? d.freqs?.[i] || 0 : 0), 0);
+  const calls = share(['call']), raises = share(['raise', 'bet']);
+  return { bet: m.bet, before: m.before, mdf: m.before / (m.before + m.bet), defends: calls + raises, calls, raises };
+}
+
+/** Under this equity a hand with no pair is behind the range it bets into. */
+const WEAK = 0.5;
+// The kind of a bet that has no WHY split to read it from: by what the cards
+// are on the board and how they stand against the other player's range.
+function plainKind(d, cards) {
+  if (cards?.length !== 2 || !Array.isArray(d.board)) return null;
+  const sort = sortOf(storyGroup(classify(d.board.map(cardFromString), cardFromString(cards[0]), cardFromString(cards[1]))));
+  if (sort === 'made' || (Number.isFinite(d.eq) && d.eq >= WEAK)) return null;
+  return { main: sort === 'draw' && d.board.length < 5 ? 'semi' : 'bluff', second: null };
+}
+
+const isBluff = kind => !!kind && [kind.main, kind.second].some(k => k === 'bluff' || k === 'semi');
+
+/**
+ * The bets and raises at a decision that are bluffs with the user's cards:
+ * their own when they made one, and each one the solve makes with those
+ * cards (the best action, or 5% of the mix and more). What kind of bet an
+ * action is comes from its WHY split against the check, call or fold (`why`,
+ * `whys`); for a size that has no split of its own, from the user's own bet.
+ * Where the solve bets its whole range there is no split at all (no solved
+ * check to compare with): a bet with no pair or better that is behind the
+ * other player's range (equity under WEAK) is a bluff then, a draw's a
+ * semi-bluff.
+ * Two at most, the user's own first:
+ *   a, label   the action
+ *   mine       the user made it
+ *   risk       the chips it puts in now
+ *   pot        what it wins when the other player folds
+ *   needs      risk ÷ (risk + pot): how often that has to happen
+ *   folds      how often the solve's other player folds to it against these
+ *              cards (null: not kept, or nobody was trained on the reply)
+ *   semi       the hand can still win when called, so it needs less
+ */
+export function bluffsOf(d, m, cards) {
+  if (!priced(d) || !m) return [];
+  const splits = [...(Array.isArray(d.whys) ? d.whys : []), d.why].filter(w => Array.isArray(w?.parts) && LOUD(d.actions[w.target]));
+  const kindOf = a => {
+    const mine = splits.filter(w => w.target === a && !LOUD(d.actions[w.base]));
+    // the check or call it is compared with says most; a fold will do
+    const w = mine.find(x => d.actions[x.base].kind !== 'fold') || mine[0];
+    return w ? decisionWhy(d, cards, w)?.kind : null;
+  };
+  const own = (LOUD(d.actions[d.chosen]) ? kindOf(d.chosen) : null) || (splits.some(w => !LOUD(d.actions[w.base])) ? null : plainKind(d, cards));
+  const mix = mixOf(d), best = bestAction(d, PLAYED);
+  const out = [];
+  d.actions.forEach((a, i) => {
+    if (!LOUD(a) || !solved(d, i)) return;
+    const mine = i === d.chosen;
+    if (!mine && i !== best && !((mix?.[i] || 0) >= MIXED)) return;
+    const kind = kindOf(i) || own;
+    if (!isBluff(kind)) return;
+    const risk = Math.min(a.amount - m.mine, m.room);
+    if (!(risk > 0) || !(m.pot > 0)) return;
+    const folds = Number.isFinite(d.folds?.[i]) ? d.folds[i] : null;
+    out.push({ a: i, label: a.label, mine, best: i === best, risk, pot: m.pot, needs: risk / (risk + m.pot), folds, semi: kind.main === 'semi' || (kind.main !== 'bluff' && kind.second === 'semi') });
+  });
+  out.sort((x, y) => y.mine - x.mine || y.best - x.best || (mix?.[y.a] || 0) - (mix?.[x.a] || 0));
+  return out.slice(0, 2);
+}
+
+const TIPS = {
+  odds: 'What the call costs as a share of the pot with your call in it. The call pays when it gets you back more than this share of that pot.',
+  eq: 'How often your two cards win against every hand the solve’s other player has here, if the rest of the board were dealt with no more betting. A tie counts as half.',
+  eqr: 'Equity realization. The betting still to come changes what your equity is worth: you can be bet off the best hand, and you can win more when you hit. EQR is the share of your equity that calling turns into chips, by the solve’s play from here on. All-in or on the river after your call nothing is left to come, and it is 100% less rake.',
+  net: 'What you get less what you need, as a share of the pot with your call in it, is what the call earns more than the fold. The same difference as in the list above.',
+  mdf: 'Minimum defence frequency. If your whole range folded more often than this allows, the other player would profit by betting any two cards. It is about your range, not this one hand. A solve can defend less (the bettor’s range is strong, or rake) or more (a bluff that is called still has outs).',
+  bluff: 'A bet with no chance when called breaks even when it gets a fold this often: it risks the bet to win the pot. A hand that can still win when called, such as a draw, needs fewer folds. Beside it, how often the solve’s other player folds to this bet when you hold these cards.',
+};
+
+/**
+ * Everything the ODDS block of a decision shows, or null when there is
+ * nothing to show: `{ head, rows, held }` (`held`: the user's cards as the
+ * texts write them, for a page that draws cards its own way) with rows of
+ *   key     'odds' | 'eq' | 'eqr' | 'net' | 'mdf' | 'bluff'
+ *   label   the row's name, `value` its number as text
+ *   fill    0..1, the bar; `mark` 0..1, the line on it the bar is read against
+ *   over    the bar clears the mark (null: nothing to clear)
+ *   text    the sum behind the number, `tip` the name in plain words
+ * `hand`: the played hand, `k` the decision's place in `timeline(hand)`, `d`
+ * the checked decision.
+ */
+export function oddsOf(hand, k, d) {
+  if (!priced(d)) return null;
+  const m = moneyAt(hand, k);
+  if (!m) return null;
+  const pos = p => hand.seats[p]?.pos || 'the other player';
+  const they = pos(m.other);
+  const held = (hand.cards || []).map(x => x[0] + (SUIT_GLYPH[x[1]] || x[1])).join('');
+  const rows = [];
+  let head = '';
+  const c = callOdds(d, m);
+  if (c) {
+    head = m.raise ? `${they} raises to ${num(m.to)}` : `${they} bets ${num(m.bet)} into ${num(m.before)}`;
+    rows.push({ key: 'odds', label: 'Pot odds', value: pct(c.odds), fill: c.odds, mark: null, over: null, tip: TIPS.odds,
+      text: `${num(c.call)} to call ÷ (${num(c.pot)} pot + ${num(c.call)} call)` });
+    if (c.eq != null) {
+      rows.push({ key: 'eq', label: 'Equity', value: pct(c.eq), fill: c.eq, mark: c.odds, over: null, tip: TIPS.eq,
+        text: `${held} against what ${they} ${m.raise ? 'raises' : 'bets'} with, if no more chips went in` });
+    }
+    if (c.eqr != null) {
+      rows.push({ key: 'eqr', label: 'EQR', value: pct(c.eqr), fill: Math.max(0, Math.min(1, c.got)), mark: c.odds, over: c.got >= c.odds, tip: TIPS.eqr,
+        text: `${pct(c.eq)} equity × ${pct(c.eqr)} = ${pct(c.got)} of the pot is what the call gets you` });
+    }
+    if (c.got != null) {
+      const more = Math.abs(c.gain) < 0.05 ? 'calling and folding earn the same' : c.gain > 0 ? 'calling earns more' : 'folding earns more';
+      rows.push({ key: 'net', label: 'call − fold', value: signed(c.gain), fill: null, mark: null, over: c.gain >= 0, tip: TIPS.net,
+        // the difference of the two numbers as they are written, so the line adds up as read
+        text: `you get ${pct1(c.got)}, you need ${pct1(c.odds)}: ${signed(r1(c.got * 100) - r1(c.odds * 100))}% of the ${num(c.total)} bb pot, so ${more}` });
+    }
+    const f = mdfOf(d, m);
+    if (f) {
+      rows.push({ key: 'mdf', label: 'MDF', value: pct(f.mdf), fill: f.defends, mark: f.mdf, over: f.defends >= f.mdf, tip: TIPS.mdf,
+        text: `${num(f.before)} pot ÷ (${num(f.before)} + ${num(f.bet)} ${m.raise ? 'raise' : 'bet'}) · the solve continues ${pct(f.defends)} of your range` });
+    }
+  }
+  for (const b of bluffsOf(d, m, hand.cards)) {
+    const what = b.mine ? `your ${d.actions[b.a].kind}` : b.label;
+    const reply = b.folds != null ? ` · the solve’s ${they} folds ${pct(b.folds)}` : '';
+    rows.push({ key: 'bluff', label: 'Bluff needs', value: pct(b.needs), fill: b.folds, mark: b.needs, over: b.folds != null ? b.folds >= b.needs : null, tip: TIPS.bluff,
+      text: `${what}: ${num(b.risk)} ÷ (${num(b.risk)} + ${num(b.pot)} pot) folds${reply}${b.semi ? ' · less with a draw' : ''}` });
+  }
+  if (!rows.length) return null;
+  if (!head) head = `how often a bluff has to get a fold from ${they}`;
+  return { head, rows, held };
+}
+
+/** A sentence for a decision whose ODDS lack the numbers the worker keeps
+ *  since level 28, or ''. `canAdd`: the running server keeps them, so the
+ *  button under the hand can get them; `whyToo`: the hand lacks WHY as well,
+ *  and the note about that already says to press the button. */
+export function oddsNote(d, odds, { canAdd = true, whyToo = false } = {}) {
+  if (!odds || !lacksOdds(d) || !canAdd || whyToo) return '';
+  const bluff = odds.rows.some(r => r.key === 'bluff'), call = odds.rows.some(r => r.key === 'odds');
+  const what = [call ? 'your equity and EQR' : '', bluff ? 'how often the other player folds' : ''].filter(Boolean).join(' and ');
+  return `ODDS: ${what} were not kept when this hand was checked. Press ODDS under the hand to add them.`;
+}

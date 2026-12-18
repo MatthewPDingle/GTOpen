@@ -45,6 +45,7 @@ const sized = a => a?.kind === 'bet' || a?.kind === 'raise';
  *   other   the index of the action the user's own is compared with
  *   head    what is compared with what, for the heading
  *   type    the kind of bet or call ("Value bet"), when it earns its keep
+ *   kind    the same as betType() gives it ({ main, second }), earning or not
  *   rows    popRows(): a part, its amount in bb, a bar width and the words
  *   net     the explained action minus the other, in bb
  *   foot    how the gains and costs net out, in a sentence
@@ -64,7 +65,9 @@ export function decisionWhy(d, cards, w = d?.why) {
   const mine = d.chosen === w.target;
   // close beside what is at stake, and never more than a quarter of a big blind
   const same = Math.abs(net) < Math.max(SAME_BB, Math.min(0.06 * gains, SAME_MOST));
-  const type = net > -SAME_BB ? typeLabel(betType(parts, { own, river, closes }), verbs) : '';
+  // what kind of bet or call the action is, whether it earns its keep or not
+  const kind = betType(parts, { own, river, closes });
+  const type = net > -SAME_BB ? typeLabel(kind, verbs) : '';
   // two bets are told apart by their sizes, anything else by its name
   const both = sized(target) && sized(base);
   const name = mine ? `your ${verbs.act}` : sized(target) ? target.label : cap(verbs.act);
@@ -74,7 +77,7 @@ export function decisionWhy(d, cards, w = d?.why) {
     : same ? `${cap(verbs.doing)} and ${verbs.basing} earn this hand about the same here.`
     : net > 0 ? `The gains are bigger than the costs: ${verbs.doing} earns this hand more.`
     : `The costs are bigger than the gains: ${verbs.basing} earns this hand more.`;
-  return { mine, other: mine ? w.base : w.target, verbs, name, against, head, type, rows, gains, costs, net, same, foot };
+  return { mine, other: mine ? w.base : w.target, verbs, name, against, head, type, kind, rows, gains, costs, net, same, foot };
 }
 
 /**

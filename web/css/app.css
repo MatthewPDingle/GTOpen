@@ -2517,6 +2517,13 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-why .net { margin-top: 3px; padding-top: 5px; border-top: 1px solid var(--line); }
 .mh-why .l.net { color: var(--ink-dim); }
 .mh-why .t.net { grid-column: 3 / 5; }
+.mh-odds .l { cursor: help; }
+.mh-odds .bar { position: relative; overflow: visible; }
+.mh-odds .bar i { border-radius: 2px; background: #6f7f92; }
+.mh-odds .bar.over i { background: #a9b8c9; }
+.mh-odds .bar u { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); border-radius: 1px; }
+.mh-odds .gap { margin-top: 3px; }
+.mh-odds .n.net { white-space: nowrap; }
 .mh-say .ends { display: grid; grid-template-columns: repeat(4, auto); column-gap: 14px; row-gap: 6px; align-items: center; justify-content: start; margin-top: 6px; font-size: 12.5px; white-space: nowrap; }
 .mh-say .ends.runs { grid-template-columns: repeat(3, auto); }
 .mh-say .ends .a.me { font-weight: 700; }

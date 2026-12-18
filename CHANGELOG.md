@@ -2,6 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.53.0 - 2026-12-18
+
+- My Hands: an opened hand now shows the ODDS of each decision after the flop, with the sums written out in the hand's own amounts.
+- Facing a bet or a raise: your **pot odds** (the call ÷ the pot with your call in it), your **equity** against the hands the solve bets with there, and your **EQR**, the share of that equity the call really gets you once the betting still to come is counted. The three close: what you get less what you need, as a share of the pot, is exactly what the call earns more than the fold.
+- **MDF** against the bet (the pot ÷ the pot plus the bet), beside how much of your range the solve really continues with.
+- A bet or raise that is a bluff with your cards, your own or one the solve makes: **how often it has to get a fold** to break even (the bet ÷ the bet plus the pot), beside how often the solve's other player folds to it when you hold those cards.
+- Every row has a small bar with a line at the number it has to reach, and its name explains itself when you point at it.
+- Hands checked before this version show the pot odds, MDF and the folds a bluff needs right away. Their equity, EQR and the other player's folds were not kept: the ODDS button under an opened hand solves its flop again and adds them (the WHY button does too).
+- After the flop and two players only, like WHY.
+- Equity, EQR and the other player's folds arrive the next time GTOpen is restarted (it rebuilds itself). Until then the app asks for that restart.
+
 ## 1.52.1 - 2026-12-18
 
 - My Hands: the forward and back arrows of an opened hand stay where they are while you step through it. Before, a step with WHY under it was taller than the others, so the arrows and the table of streets below them jumped down under the mouse. The space beside the table is now as tall as the hand's longest step from the start.

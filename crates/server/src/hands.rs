@@ -506,6 +506,42 @@ fn whys_of(at: &Decision, chosen: usize, seen: &mut Splits) -> Vec<serde_json::V
         .collect()
 }
 
+/// How often the other player folds to each bet or raise the user has at a
+/// decision, as the solve replies to someone holding the user's two cards
+/// (`Solver::action_shares` leaves out the hands those cards block): what a
+/// bluff there can count on. `None` for an action that is no bet or raise,
+/// and for one the range hardly makes that the user did not make either,
+/// since nobody was trained on the reply to it (the user's own was solved on
+/// before this).
+fn folds_of(
+    solver: &Solver,
+    path: &[PathStep],
+    view: &solver::query::NodeView,
+    freqs: &[f64],
+    chosen: usize,
+    want: (u8, u8),
+) -> Vec<Option<f64>> {
+    let mut line = path.to_vec();
+    view.actions
+        .iter()
+        .enumerate()
+        .map(|(a, action)| {
+            if !matches!(action.kind.as_str(), "bet" | "raise") {
+                return None;
+            }
+            if a != chosen && freqs[a] < PLAYED as f64 {
+                return None;
+            }
+            line.push(PathStep::Action { index: a });
+            let reply = solver.action_shares(&line, &[want.0, want.1]);
+            line.pop();
+            let (actions, shares) = reply.ok()?;
+            let fold = actions.iter().position(|r| r.kind == "fold")?;
+            Some(shares[fold])
+        })
+        .collect()
+}
+
 struct Walked {
     decisions: Vec<serde_json::Value>,
     cut: serde_json::Value,
@@ -578,6 +614,9 @@ fn walk_hand(
             .iter()
             .find(|h| same_combo((h.c1, h.c2), want));
         let mine = held.and_then(|h| h.strategy.clone());
+        // how often these cards win at showdown against what the other
+        // player brings here, with no more betting
+        let eq = held.and_then(|h| h.eq);
         // how much of the user's cards the solve still brings here (1 = all)
         let held = held.map_or(0.0, |h| {
             if h.weight > 0.0 {
@@ -622,6 +661,7 @@ fn walk_hand(
         let mut seen = Splits::new();
         let why = why_of(&at, chosen, &mut seen);
         let whys = whys_of(&at, chosen, &mut seen);
+        let folds = folds_of(solver, &path, &view, &freqs, chosen, want);
         out.decisions.push(serde_json::json!({
             "street": view.street,
             "board": view.board,
@@ -638,6 +678,10 @@ fn walk_hand(
             "why": why,
             // the user's action against every other choice here
             "whys": whys,
+            // the user's equity with these cards, for the pot odds
+            "eq": eq,
+            // per action: how often the other player folds to that bet
+            "folds": folds,
             // where Browse opens: the steps before this decision
             "path": path,
         }));
@@ -1455,6 +1499,22 @@ mod tests {
             assert_eq!(d["evs"].as_array().unwrap().len(), na);
             assert!(d["loss"].as_f64().unwrap() >= 0.0);
             assert!(d["path"].is_array());
+            // the pot odds' numbers: the cards' equity, and per action how
+            // often the other player folds to it (a bet or raise only)
+            let eq = d["eq"].as_f64().unwrap();
+            assert!((0.0..=1.0).contains(&eq), "{d}");
+            let folds = d["folds"].as_array().unwrap();
+            assert_eq!(folds.len(), na);
+            for (a, f) in folds.iter().enumerate() {
+                let loud = matches!(d["actions"][a]["kind"].as_str(), Some("bet" | "raise"));
+                let solved = a as u64 == d["chosen"].as_u64().unwrap()
+                    || d["freqs"][a].as_f64().unwrap() >= PLAYED as f64;
+                if loud && solved {
+                    assert!((0.0..=1.0).contains(&f.as_f64().unwrap()), "{d}");
+                } else {
+                    assert!(f.is_null(), "{d}");
+                }
+            }
             // WHY: the parts add up to the bet's value less the check's, and
             // each part's hands add up to the part
             let why = &d["why"];
@@ -1535,6 +1595,21 @@ mod tests {
                 .find(|w| w["base"] == fold as u64 && w["closes"] == true)
                 .unwrap_or_else(|| panic!("no call against the fold: {last}"));
             assert!(call["gain"].as_f64().unwrap() > 5.0, "{last}");
+            // a river call ends the hand, so the cards get all of their
+            // equity: what the call is worth is that share of the pot with
+            // the call in it, less the call (the page's EQR is then 100%)
+            let call_at = last["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|a| a["kind"] == "call")
+                .unwrap();
+            let (pot, to_call) = (last["pot"].as_f64().unwrap(), 9.0);
+            let worth =
+                last["evs"][call_at].as_f64().unwrap() - last["evs"][fold].as_f64().unwrap();
+            let share = (worth + to_call) / (pot + to_call);
+            let eq = last["eq"].as_f64().unwrap();
+            assert!((share - eq).abs() < 0.01, "{share} vs {eq}: {last}");
         }
     }
 

@@ -693,6 +693,47 @@ impl Solver {
         })
     }
 
+    /// How the player to act at `path` splits the range they bring there
+    /// between their actions, by reach, counting only the hands that hold
+    /// none of the `dead` cards: what a player who is looking at those cards
+    /// can expect of the other. The node's actions and one share per action;
+    /// empty where nobody acts, or where no hand is left. The walk and one
+    /// read of the strategy, no values: cheap beside `node_view`.
+    pub fn action_shares(
+        &self,
+        path: &[PathStep],
+        dead: &[u8],
+    ) -> Result<(Vec<ActionView>, Vec<f64>), String> {
+        let spot = &*self.spot;
+        let walk = self.walk_path(path)?;
+        let node = &spot.tree.nodes[walk.node_idx as usize];
+        if node.kind != KIND_ACTION {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let (p, na) = (node.player as usize, node.num_children as usize);
+        let nh = spot.hands[p].len();
+        let dead = dead.iter().fold(0u64, |m, &c| m | card_mask(c));
+        let sigma = self.average_strategy(walk.node_idx, node);
+        let (mut sums, mut all) = (vec![0f64; na], 0f64);
+        for (i, h) in spot.hands[p].iter().enumerate() {
+            let r = walk.reach[p][i] as f64;
+            if h.mask & dead != 0 || r <= 0.0 {
+                continue;
+            }
+            all += r;
+            for (a, sum) in sums.iter_mut().enumerate() {
+                *sum += r * sigma[a * nh + i] as f64;
+            }
+        }
+        if all <= 1e-12 {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        for sum in &mut sums {
+            *sum /= all;
+        }
+        Ok((self.action_views(walk.node_idx), sums))
+    }
+
     /// Map every card step to its suit-isomorphism orbit representative, so
     /// operations land on the branch CFR actually traverses.
     pub fn canonical_path(&self, path: &[PathStep]) -> Vec<PathStep> {
