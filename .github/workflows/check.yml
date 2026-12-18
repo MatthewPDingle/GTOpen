@@ -21,6 +21,13 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # .cargo/config.toml builds for the processor of the machine that builds
+  # (target-cpu=native). Runners differ in processor and share one cache, so a
+  # proc macro built on a newer one stops rustc on an older one (SIGILL).
+  # RUSTFLAGS replaces the config's list: these jobs build for every 64-bit
+  # processor, as they did before 1.51.0. The code checked is the same (the
+  # AVX2 paths are chosen at run time, not at compile time).
+  RUSTFLAGS: -C target-cpu=x86-64
 
 jobs:
   check:
