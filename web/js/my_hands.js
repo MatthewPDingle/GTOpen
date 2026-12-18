@@ -28,7 +28,7 @@ import { SUIT_GLYPH } from './cards.js';
 import { RARE_STEP } from './preflop_reach.js';
 import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, chartWords } from './hand_leaks.js';
 import { textOn } from './cell_text.js';
-import { decisionWhy, whyNote, lacksWhy } from './hand_why.js';
+import { decisionWhys, whyNote, lacksWhy } from './hand_why.js';
 import { WHY_COLORS, WHY_COST } from './why.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
 import {
@@ -211,8 +211,10 @@ export function readOpts(text) {
 }
 /** The server level that takes the order and GPU only with a run. */
 export const OPTS_LEVEL = 18;
-/** The server level whose check keeps WHY with each decision after the flop. */
-export const WHY_LEVEL = 26;
+/** The server level whose check keeps WHY with each decision after the flop:
+ *  the user's action against every other choice (26 kept the bet against the
+ *  check only, and nothing for a fold). */
+export const WHY_LEVEL = 27;
 
 /** Seconds a running check still needs, or null while nothing says. With
  *  the flops sized up (`work`, the share of the work done) the clock goes by
@@ -923,14 +925,17 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       decisionNotes(d).map(n => `<div class="dim sm-note">${esc(n)}</div>`).join('') + whyHtml(h, d);
   }
 
-  // WHY under the verdict: what the bet gains and costs the user's own cards,
-  // compared with the check (the raise with the call), as Browse's WHY says it.
+  // WHY under the verdict: the user's action against the other choices at
+  // the decision, as Browse's WHY says it, one block each. Where their action
+  // lost chips the solve's best action comes first (decisionWhys).
   function whyHtml(h, d) {
-    const w = decisionWhy(d, h.cards);
-    if (!w) {
-      const note = whyNote(d, S.level >= WHY_LEVEL);
-      return note ? `<div class="dim sm-note">${esc(note)}</div>` : '';
-    }
+    const note = whyNote(d, S.level >= WHY_LEVEL);
+    return decisionWhys(d, h.cards).map(whyBlock).join('') + (note ? `<div class="dim sm-note">${esc(note)}</div>` : '');
+  }
+
+  // One comparison: what the louder of two actions gains and costs the user's
+  // own cards, compared with the other.
+  function whyBlock(w) {
     const signed = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(2)}`;
     const rows = w.rows.map(r =>
       `<span class="l">${esc(r.label)}</span><span class="n${r.amount > 0 ? '' : ' cost'}">${signed(r.amount)}</span>` +
@@ -1026,14 +1031,14 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       whyButton(r, post) + `<span>${notes.map(esc).join(' ')}</span></div></div>`;
   }
 
-  // A hand checked before the check kept WHY: a button that solves its flop
-  // again, this hand alone, so its decisions get their WHY.
+  // A hand checked before the check kept WHY for every choice: a button that
+  // solves its flop again, this hand alone, so its decisions get their WHY.
   function whyButton(r, post) {
     if (!(S.level >= WHY_LEVEL) || !r.job || !post.some(e => lacksWhy(e.d))) return '';
     const mine = S.run?.one === r.hand.id;
     return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. WHY for this hand can be worked out when that ends."' : ''}>` +
       `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
-      `data-tip="This hand was checked before GTOpen kept WHY with a check. This solves its flop again, which takes as long as one flop of a check, and adds WHY to your decisions after the flop: what your bet gains and costs with your cards, compared with a check.">` +
+      `data-tip="This hand was checked before GTOpen kept WHY for every choice. This solves its flop again, which takes as long as one flop of a check, and adds WHY to your decisions after the flop: your action compared with each other choice, folds too, and why the solve’s best action beats yours where you lost chips.">` +
       `${mine ? 'WORKING OUT WHY…' : 'WHY'}</button></span>`;
   }
 

@@ -73,6 +73,23 @@
 //! way, 3 s this way, every number the same to four decimals of a big
 //! blind). `tests/reasons.rs` holds the plain way and checks the two agree.
 //!
+//! Any two actions can be compared, not only a bet with a check: the louder
+//! one is the action explained (`target`) and the quieter one what it is
+//! compared with (`base`), in the order fold, check or call, then bets and
+//! raises by size. So a raise can be read against a fold, a big bet against a
+//! small one, and a CALL against a FOLD. A call that ends the betting has no
+//! reply from the opponent to split by, so the split is by what the opponent
+//! holds alone, in four of the parts:
+//!
+//! | the caller is | gains                           | costs                      |
+//! |---------------|---------------------------------|----------------------------|
+//! | ahead         | value: beats a hand that bet    | bloat: loses to it later   |
+//! | behind        | draw: catches up often enough   | pays: loses to a better one |
+//!
+//! (`ReasonsView::closes` says the split is of this kind, and a reader names
+//! the parts for a call: "ahead", "catches up", "loses later", "loses".) A
+//! fold has no line after it, so it is never the unsolved one of the two.
+//!
 //! The work is offered in steps (`reasons_plan` / `reasons_step` /
 //! `reasons_finish`; a step is some of the player's hands) so a server can
 //! let other requests at the solver between steps and report progress;
@@ -202,6 +219,9 @@ pub struct ReasonsPlan {
     pub target_share: f32,
     pub base_solved: bool,
     pub target_solved: bool,
+    /// The explained action ends the betting (a call): the opponent has no
+    /// reply to it, and the split is by what the opponent holds alone.
+    pub closes: bool,
     /// The children of the decision whose line is solved: after those the
     /// acting player plays its best reply.
     reply_roots: Vec<u32>,
@@ -303,6 +323,10 @@ pub struct ReasonsView {
     /// the range and wrong hand by hand, reasons included.
     pub base_solved: bool,
     pub target_solved: bool,
+    /// The explained action ends the betting (a call compared with a fold):
+    /// the parts are what the hand wins from and loses to, not replies.
+    #[serde(default)]
+    pub closes: bool,
     /// The split was read off a private copy of the solve in which a hardly
     /// played action is played (`show_as`); the frequencies are the solve's own.
     #[serde(default)]
@@ -477,9 +501,12 @@ impl Solver {
             .collect()
     }
 
-    /// Set up the split for the decision at `path`. `base` defaults to the
-    /// check (or the call when facing a bet); `target` to the bet or raise the
-    /// range uses most.
+    /// Set up the split for the decision at `path`: what `target` earns more
+    /// than `base`. `base` defaults to the check (or the call when facing a
+    /// bet); `target` to the bet or raise the range uses most. Any two
+    /// actions will do as long as `target` is the louder one (fold, then
+    /// check or call, then bets and raises by size): the parts are named by
+    /// the opponent's reply to it.
     pub fn reasons_plan(
         &self,
         path: &[PathStep],
@@ -501,7 +528,12 @@ impl Solver {
             &spot.tree.actions[node.actions_start as usize..node.actions_start as usize + na];
         let sigma_p = self.average_strategy(walk.node_idx, node);
 
-        // PROTOTYPE (every action): any two actions may be compared.
+        // fold, check or call, then bets and raises by size
+        let loud = |a: &Action| match a {
+            Action::Fold => -1.0,
+            Action::Check | Action::Call(_) => 0.0,
+            Action::Bet(x) | Action::Raise(x) => *x,
+        };
         let base = match base {
             Some(b) if b < na => b,
             Some(_) => return Err("no such action to compare with".to_string()),
@@ -511,7 +543,7 @@ impl Solver {
                 .ok_or("no check or call here to compare a bet with")?,
         };
         let target = match target {
-            Some(t) if t < na && t != base => t,
+            Some(t) if t < na => t,
             Some(_) => return Err("no such action to explain".to_string()),
             None => {
                 let mass = |a: usize| -> f64 {
@@ -525,12 +557,22 @@ impl Solver {
                     .ok_or("no bet or raise at this decision")?
             }
         };
+        if loud(&acts[target]) <= loud(&acts[base]) {
+            return Err(
+                "the action to explain must be the louder of the two: a call against a fold, \
+                 a bet or a raise against a check or a call, a bigger bet against a smaller one"
+                    .to_string(),
+            );
+        }
         let child = |a: usize| spot.tree.children[node.children_start as usize + a];
         let target_child = child(target);
         let tnode = &spot.tree.nodes[target_child as usize];
-        // PROTOTYPE: an action that ends the betting (a call) has no reply:
-        // one stand-in "reply" that every opponent hand takes.
+        // A call that ends the betting has no reply: one stand-in "reply"
+        // that every opponent hand takes, so the split is by holding alone.
         let closes = tnode.kind != KIND_ACTION || tnode.player as usize != o;
+        if closes && !matches!(acts[target], Action::Call(_)) {
+            return Err("the other player has no reply to this action".to_string());
+        }
         let (reply_kind, reply_children, sigma_o): (Vec<Reply>, Vec<u32>, Vec<f32>) = if closes {
             (vec![Reply::Call], vec![target_child], vec![1.0; nh_o])
         } else {
@@ -568,9 +610,11 @@ impl Solver {
             }
         };
         let (base_share, target_share) = (share(base), share(target));
-        let (base_solved, target_solved) = (base_share >= PLAYED, target_share >= PLAYED);
+        // a fold has no line after it: nothing there can be unsolved
+        let folds = acts[base] == Action::Fold;
+        let (base_solved, target_solved) = (folds || base_share >= PLAYED, target_share >= PLAYED);
         let mut roots = Vec::new();
-        if base_solved {
+        if base_solved && !folds {
             roots.push(child(base));
         }
         if target_solved {
@@ -621,6 +665,7 @@ impl Solver {
             target_share,
             base_solved,
             target_solved,
+            closes,
             reply_roots: roots,
             policy: std::sync::OnceLock::new(),
             orbits,
@@ -630,7 +675,7 @@ impl Solver {
                 .map(|a| a.label)
                 .collect(),
             replies: if closes {
-                vec!["(ends the betting)".to_string()]
+                Vec::new()
             } else {
                 self.action_views(target_child)
                     .into_iter()
@@ -865,6 +910,7 @@ impl Solver {
             target_share: plan.target_share,
             base_solved: plan.base_solved,
             target_solved: plan.target_solved,
+            closes: plan.closes,
             aside: false,
         }
     }

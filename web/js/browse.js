@@ -8,7 +8,7 @@ import { cleanPositions, positionLabel, samePositions } from './positions.js';
 import { placeGridTip } from './tip_place.js';
 import { paintGridText, remeasureGridText, textOn, BLACK } from './cell_text.js';
 import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, GAIN_NOTES,
-         GROUPS, storyGroup, kindKey, readWhy, setMode, setNoun, getMode, gainNote, partText, whoNames, COSTS, comboSubset, cellStory, handTypeRows, rangeStory, popRows,
+         GROUPS, storyGroup, kindKey, readWhy, cellStory, handTypeRows, rangeStory, popRows,
          popFoot, verbsOf, netOf, comboStories, comboKinds, subsetWords, rareLines, sideNote, howRarely,
          partLabel, betType, typeLabel, sortOfGroups, rangeBet, rangeBetText, MIXES } from './why.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
@@ -1296,8 +1296,8 @@ export class Browser {
         const ev = evs[k].d > 1e-9 ? evs[k].n / evs[k].d : null;
         // in WHY the marked tile is the bet being explained
         const whyOn = this.mode === 'why' && !this.whyBlock();
-        const sel = whyOn ? k === this.whyPick().shown : this.actionFilter === k;
-        const explains = true;
+        const sel = whyOn ? k === this.whyTarget() : this.actionFilter === k;
+        const explains = a.kind === 'bet' || a.kind === 'raise';
         // a toggle button: the badge + aria-pressed say the grid is filtered
         const tile = document.createElement('button');
         tile.type = 'button';
@@ -2085,22 +2085,7 @@ export class Browser {
   }
 
   /** The bet or raise WHY explains: the one picked on the tiles, else the one used most. */
-  /** PROTOTYPE: which action is explained, in which words, and the two
-   *  actions the server is asked to compare. */
-  whyPick() {
-    const acts = this.view.actions, f = this.actionFilter;
-    const kind = f != null ? acts[f]?.kind : null;
-    const idx = k => acts.findIndex(a => a.kind === k);
-    let out;
-    if (kind === 'call' && idx('fold') >= 0) out = { mode: 'call', target: f, base: idx('fold'), shown: f };
-    else if (kind === 'fold' && idx('call') >= 0) out = { mode: 'fold', target: idx('call'), base: f, shown: f };
-    else if (kind === 'check') out = { mode: 'check', target: this.whyBetMost(), base: f, shown: f };
-    else { const t = this.whyBetMost(); out = { mode: 'bet', target: t, base: acts.findIndex(a => a.kind === 'check' || a.kind === 'call'), shown: t }; }
-    setMode(out.mode);
-    return out;
-  }
-  whyTarget() { return this.whyPick().target; }
-  whyBetMost() {
+  whyTarget() {
     const acts = this.view.actions;
     const bets = k => acts[k]?.kind === 'bet' || acts[k]?.kind === 'raise';
     if (this.actionFilter != null && bets(this.actionFilter)) return this.actionFilter;
@@ -2116,8 +2101,7 @@ export class Browser {
   }
 
   whyKey() {
-    const p = this.whyPick();
-    return `${JSON.stringify(this.path)}|${p.target}|${p.base}|${p.mode}`;
+    return `${JSON.stringify(this.path)}|${this.whyTarget()}`;
   }
 
   whyReady() {
@@ -2127,7 +2111,6 @@ export class Browser {
   /** The action the bet is compared with: the check, or the call facing a bet
    *  (the server's own default, see reasons_plan). */
   whyBase() {
-    return this.whyPick().base;
     return this.view.actions.findIndex(a => a.kind === 'check' || a.kind === 'call');
   }
 
@@ -2149,7 +2132,7 @@ export class Browser {
    *  tiles is explained all the same: what the bet would gain and cost. */
   whyQuiet() {
     const acts = this.view.actions, target = this.whyTarget();
-    if (this.actionFilter != null) return null;
+    if (this.actionFilter === target) return null;
     const rare = this.whyRare().find(r => r.action === target);
     if (!rare) return null;
     const v = verbsOf(acts[target], acts[this.whyBase()]);
@@ -2196,8 +2179,7 @@ export class Browser {
     }, 500);
     let again = false;
     try {
-      const pick = this.whyPick();
-      const reply = await api.why(path, target, groups, pick.base);
+      const reply = await api.why(path, target, groups);
       if (this._whyAsk !== ask) return; // a newer question took over
       ask.loading = false;
       // a server from before the side solve reads a hardly played line off
@@ -2206,7 +2188,7 @@ export class Browser {
         throw new Error('WHY needs the newer GTOpen for this decision: restart GTOpen.');
       }
       if (this.view && !this.whyBlock() && this.whyKey() === key) {
-        const why = readWhy(reply, pick.mode === 'check' || pick.mode === 'fold');
+        const why = readWhy(reply);
         why.key = key;
         why.own = own;
         why.verbs = verbsOf(acts[target], acts[why.base]);
@@ -2221,7 +2203,6 @@ export class Browser {
         });
         this.why = why;
         this._whyAsk = null;
-        this.loadWhyAll(path, groups);
       } else {
         this._whyAsk = null; // the page moved on meanwhile
       }
@@ -2269,7 +2250,7 @@ export class Browser {
     const why = this.why;
     const groups = new Set(this.whyCellHands(i, j, preview).map(h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))]));
     const type = betType(story.parts, { river: why.river, sort: sortOfGroups(groups) });
-    return { value: 'value', denial: 'eq. denial', bluff: 'bluff', semi: 'semi-bluff', block: 'block', catch: 'bluff-catch', valuecall: 'value', drawcall: 'draw', improve: 'improve', float: 'float', control: 'pot control', trap: 'trap', noraise: 'no raise' }[type?.main] || (getMode() === 'fold' ? 'behind' : '');
+    return { value: 'value', denial: 'eq. denial', bluff: 'bluff', semi: 'semi-bluff', block: 'block' }[type?.main] || '';
   }
 
   /** "working out…" with a bar: under the grid and in the WHY tab. */
@@ -2360,10 +2341,10 @@ export class Browser {
     const river = this.why.river;
     const means = n => river && n === 'denial' ? 'worse hands fold before they can bluff' : GAIN_NOTES[n];
     const v = this.why.verbs;
-    const says = n => getMode() !== 'bet' ? gainNote(n, river) : n !== 'draw' ? means(n)
+    const says = n => n !== 'draw' ? means(n)
       : river ? `better hands call, for less than a ${v.base} costs`
       : `better hands call, and it still beats ${v.basing}`;
-    el.innerHTML = GAINS.filter(n => getMode() === 'bet' || gainNote(n, river)).map(n =>
+    el.innerHTML = GAINS.map(n =>
       `<span class="key why-key"><i style="background:${WHY_COLORS[n]}"></i><b>${partLabel(n, { river })}</b>${says(n)}</span>`).join('') +
       `<span class="key why-key"><i style="background:${WHY_REST};border:1px solid #3e3e3e"></i>${rest}</span>`;
   }
@@ -2465,115 +2446,6 @@ export class Browser {
     }).join('');
   }
 
-  /** PROTOTYPE: every pair of actions at this decision, for the popup's
-   *  "every action" table. */
-  async loadWhyAll(path, groups) {
-    const key = JSON.stringify(path);
-    if (this.whyAll?.key === key) return;
-    const na = this.view.actions.length, pairs = new Map();
-    this.whyAll = { key, pairs, ready: false };
-    for (let b = 0; b < na; b++) for (let t = b + 1; t < na; t++) {
-      try { pairs.set(`${b}|${t}`, readWhy(await api.why(path, t, groups, b))); } catch (e) { pairs.set(`${b}|${t}`, null); }
-    }
-    this.whyAll.ready = true;
-  }
-
-  /** The table: each action, how often the hand takes it, what it earns
-   *  against the hand's best action, and the main reason for the gap. */
-  whyAllHtml(hs) {
-    const all0 = this.whyAll;
-    if (!all0?.ready || all0.key !== JSON.stringify(this.path)) return '';
-    // combos that do not agree on what is best get a table each
-    const na0 = this.view.actions.length, eps0 = Math.max(0.02, 0.003 * (this.view.pot || 0));
-    const maxR = Math.max(...hs.map(h => h.reach), 0);
-    const live = hs.filter(h => h.reach >= 0.02 * maxR);
-    const sign = h => {
-      const rel = [0];
-      for (let k = 1; k < na0; k++) rel.push(all0.pairs.get(`0|${k}`)?.hands.find(x => x.combo === h.combo)?.gain ?? -99);
-      const top = Math.max(...rel);
-      return rel.map(x => (top - x <= eps0 ? '1' : '0')).join('');
-    };
-    const groups = new Map();
-    for (const h of live) { const k = sign(h); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(h); }
-    const list = [...groups.values()].sort((a, b) => b.length - a.length);
-    const head = `<div class="ea ea-head"><span>every action</span><span>plays</span><span>vs best</span><span>why it is not the best</span></div>`;
-    if (list.length === 1) return `<div class="ea-list">${head}${this.whyAllRows(live)}</div>`;
-    return `<div class="ea-list">${head}` + list.slice(0, 3).map(g =>
-      `<div class="ea-sub">${this.whySubsetHtml(comboSubset(g, live)) || 'the other combos'}</div>${this.whyAllRows(g)}`).join('') + `</div>`;
-  }
-
-  whyAllRows(hs) {
-    const all = this.whyAll;
-    if (!all?.ready || all.key !== JSON.stringify(this.path)) return '';
-    const acts = this.view.actions, na = acts.length, colors = this.actionColors();
-    const names = new Set(hs.map(h => h.combo));
-    const of = (b, t) => (all.pairs.get(`${b}|${t}`)?.hands || []).filter(h => names.has(h.combo) && h.parts && h.reach > 1e-9);
-    let R = 0;
-    const rel = Array(na).fill(0), freq = Array(na).fill(0), known = Array(na).fill(true);
-    known[0] = true;
-    for (let k = 1; k < na; k++) {
-      const hsK = of(0, k);
-      if (!all.pairs.get(`0|${k}`)) { known[k] = false; continue; }
-      let r = 0;
-      for (const h of hsK) { r += h.reach; rel[k] += h.reach * h.gain; freq[k] += h.reach * h.bet; if (k === 1) freq[0] += h.reach * h.base; }
-      if (r > 0) { rel[k] /= r; freq[k] /= r; if (k === 1) freq[0] /= r; R = r; }
-    }
-    if (!(R > 0)) return '';
-    const solved = k => { const p = all.pairs.get(k ? `0|${k}` : '0|1'); return k ? p?.targetSolved : p?.baseSolved; };
-    let best = 0;
-    for (let k = 1; k < na; k++) if (known[k] && solved(k) && (rel[k] > rel[best] || !solved(best))) best = k;
-    const eps = Math.max(0.02, 0.003 * (this.view.pot || 0));
-    // of the actions that earn the same as the best one, the one played most is called best
-    { const top = rel[best]; for (let k = 0; k < na; k++) if (known[k] && solved(k) && top - rel[k] <= eps && freq[k] > freq[best]) best = k; }
-    const cap = t => t[0].toUpperCase() + t.slice(1);
-    const loud = k => acts[k].kind === 'raise' ? 'raise' : 'bet';
-    const why = k => {
-      const lo = Math.min(k, best), hi = Math.max(k, best), turned = k === lo;
-      const pv = all.pairs.get(`${lo}|${hi}`), hsP = of(lo, hi);
-      if (!pv || !hsP.length) return '';
-      const parts = {}, who = {};
-      let r = 0;
-      for (const h of hsP) r += h.reach;
-      for (const n of [...GAINS, ...COSTS]) {
-        parts[n] = 0; who[n] = new Map();
-        for (const h of hsP) { parts[n] += h.reach / r * h.parts[n]; for (const [g, x] of h.who[n]) who[n].set(g, (who[n].get(g) || 0) + h.reach / r * x); }
-        who[n] = [...who[n]];
-      }
-      const kinds = [acts[lo].kind, acts[hi].kind];
-      const mode = kinds[0] === 'fold' && kinds[1] === 'call' ? 'call' : 'bet';
-      const sizes = (kinds[0] === 'bet' && kinds[1] === 'bet') || (kinds[0] === 'raise' && kinds[1] === 'raise');
-      const was = getMode();
-      setMode(mode);
-      const opts = { river: this.why.river, base: sizes ? `smaller ${kinds[0]}` : acts[lo].kind };
-      const say = n => partText(n, whoNames(who, n, {}), opts);
-      const top = (list, sign) => list.filter(n => sign * parts[n] > 1e-3).sort((a, b) => sign * (parts[b] - parts[a]));
-      const gains = top(GAINS, 1), costs = top(COSTS, -1);
-      const gsum = gains.reduce((s2, n) => s2 + parts[n], 0), csum = -costs.reduce((s2, n) => s2 + parts[n], 0);
-      const pick = (list, sum) => list.filter((n, x) => x === 0 || Math.abs(parts[n]) >= 0.3 * sum).slice(0, 2).map(say);
-      const g = pick(gains, gsum), c = pick(costs, csum);
-      setMode(was);
-      const and = l => l.join('; ');
-      const loudName = mode === 'call' ? 'a call' : sizes ? `the bigger ${kinds[1]}` : `a ${loud(hi)}`;
-      const same = Math.abs(rel[k] - rel[best]) <= eps;
-      if (!g.length && !c.length) return '';
-      if (turned) {
-        if (same) return `${cap(loudName)}: ${g[0] || 'gains nothing'}${c[0] ? `, but ${c[0]}` : ''}.`;
-        return `Misses what ${loudName} gains: ${and(g)}.${c.length ? ` <span class="c">That outweighs what it saves: ${c[0]}.</span>` : ''}`;
-      }
-      if (same) return `${cap(g[0] || c[0])}${g[0] && c[0] ? `, but ${c[0]}` : ''}.`;
-      return `${cap(and(c))}.${g.length ? ` <span class="c">That costs more than it gains: ${g[0]}.</span>` : ''}`;
-    };
-    const rows = acts.map((a, k) => {
-      const d = rel[k] - rel[best];
-      const rare = !solved(k);
-      const gap = k === best ? '<b class="best">best</b>' : rare ? '' : Math.abs(d) <= eps ? 'same' : this.whyNum(d);
-      const text = k === best ? '' : rare ? `<span class="c">Hardly ever played here. Click its tile for its reasons.</span>` : why(k);
-      return `<div class="ea"><span class="a"><i style="background:${colors[k]}"></i>${a.label.replace(/\s*\(.*\)/, '')}</span>` +
-        `<span class="f">${Math.round(freq[k] * 100)}%</span><span class="g">${gap}</span><span class="w">${text}</span></div>`;
-    }).join('');
-    return rows;
-  }
-
   /** Some of a hand's combos in words, the cards in their suit colours:
    *  "Q♠8♠", "with a ♠", "3 of 12 combos". */
   whySubsetHtml(sub) {
@@ -2634,7 +2506,7 @@ export class Browser {
       `<span><b>${v.does} ${Math.round(agg.bet * 100)}%</b> · ${v.doing} compared with ${v.basing}</span></div>` +
       (body || `<div class="pf">Nothing to gain or lose either way.</div>`) +
       (body ? `<div class="pr pr-net"><span class="l">${v.act} − ${v.base}</span><span class="v">${this.whyNum(net)}</span></div>` : '') +
-      (body ? `<div class="pf">${popFoot(agg, name, v)}</div>` : '') + this.whyAllHtml(hs) + (window.__noCombos ? '' : list) + `</div>`;
+      (body ? `<div class="pf">${popFoot(agg, name, v)}</div>` : '') + list + `</div>`;
   }
 
   /** The HANDS tab in the WHY view: every combo of the hand with its own

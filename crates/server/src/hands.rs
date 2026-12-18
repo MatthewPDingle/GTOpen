@@ -386,77 +386,124 @@ fn loss_of(evs: &[Option<f32>], freqs: &[f64], chosen: usize) -> Option<f64> {
     Some((best - mine).max(0.0))
 }
 
-/// WHY for the user's own cards at their decision: what the bet (or raise)
-/// gains over the check (or call), split as Browse's WHY splits it
-/// (`solver::reasons`), read while the hand's solve is still here. The bet
-/// explained is the user's own when they made one, else the one the range
-/// makes most. One hand against the other player's whole range is a small
-/// part of what the flop's solve took.
-///
-/// `{base, target, river, gain, parts, who}`, or `{none: why}` where there is
-/// nothing to say: "fold" (the user folded), "plain" (no bet or raise to
-/// compare with a check or call), "range" (the range hardly ever takes the
-/// check or call, so the line after it is not solved: a range bet the user
-/// went along with), "quiet" (the range hardly ever makes the bet or raise,
-/// and neither did the user). A hardly played action of the user's own was
-/// solved on before this (`play_sometimes`), so it has its line.
-fn why_of(
-    solver: &Solver,
-    path: &[PathStep],
-    view: &solver::query::NodeView,
+/// One decision of the user's, as the splits need it: the solve, the steps
+/// to the decision, its view, the user's seat and their two cards.
+#[derive(Clone, Copy)]
+struct Decision<'a> {
+    solver: &'a Solver,
+    path: &'a [PathStep],
+    view: &'a solver::query::NodeView,
     who: usize,
     want: (u8, u8),
-    chosen: usize,
-) -> serde_json::Value {
-    let none = |why: &str| serde_json::json!({ "none": why });
-    let kind = |i: usize| view.actions[i].kind.as_str();
-    if kind(chosen) == "fold" {
-        return none("fold");
+}
+
+/// The splits worked out at one decision, by `(base, target)`: `why_of` and
+/// `whys_of` ask for some of the same ones.
+type Splits = Vec<((usize, usize), Result<serde_json::Value, &'static str>)>;
+
+/// What `target` earns the user's own cards more than `base` at their
+/// decision, split as Browse's WHY splits it (`solver::reasons`), read while
+/// the hand's solve is still here: `{base, target, river, closes, gain,
+/// parts, who}`. One hand against the other player's whole range is a small
+/// part of what the flop's solve took. `Err` says why there is nothing:
+/// "plain" (the two cannot be compared, or the cards are not in the range),
+/// "range" (the range hardly ever takes `base`, so the line after it is not
+/// solved), "quiet" (the same for `target`).
+fn split_of(
+    at: &Decision,
+    base: Option<usize>,
+    target: Option<usize>,
+    seen: &mut Splits,
+) -> Result<serde_json::Value, &'static str> {
+    let Decision {
+        solver,
+        path,
+        view,
+        who,
+        want,
+    } = *at;
+    let plan = solver
+        .reasons_plan(path, base, target)
+        .map_err(|_| "plain")?;
+    let key = (plan.base, plan.target);
+    if let Some((_, known)) = seen.iter().find(|(k, _)| *k == key) {
+        return known.clone();
     }
-    let target = matches!(kind(chosen), "bet" | "raise").then_some(chosen);
-    let Ok(plan) = solver.reasons_plan(path, None, target) else {
-        return none("plain");
-    };
-    if !plan.base_solved {
-        return none("range");
+    let split = (|| {
+        if !plan.base_solved {
+            return Err("range");
+        }
+        if !plan.target_solved {
+            return Err("quiet");
+        }
+        let mine = solver.spot.hands[who]
+            .iter()
+            .position(|h| same_combo((h.c1, h.c2), want))
+            .ok_or("plain")?;
+        // the other player's hands by kind, on the board as it is at the decision
+        let board = solver::cards::parse_cards(&view.board.concat()).map_err(|_| "plain")?;
+        let groups: Vec<u16> = solver.spot.hands[1 - who]
+            .iter()
+            .map(|h| {
+                let (made, draw) = solver::report::classify(&board, h.c1, h.c2);
+                solver::reasons::story_group(made, draw)
+            })
+            .collect();
+        let mut acc = solver.reasons_acc(&plan, &groups).map_err(|_| "plain")?;
+        solver.reasons_step(&plan, mine..mine + 1, &groups, &mut acc);
+        let split = solver.reasons_finish(&plan, &acc);
+        let hand = &split.hands[mine];
+        match (&hand.parts, hand.gain) {
+            (Some(parts), Some(gain)) => Ok(serde_json::json!({
+                "base": split.base,
+                "target": split.target,
+                "river": split.river,
+                "closes": split.closes,
+                "gain": gain,
+                "parts": parts,
+                "who": hand.who,
+            })),
+            _ => Err("plain"),
+        }
+    })();
+    seen.push((key, split.clone()));
+    split
+}
+
+/// WHY for the user's own cards at their decision: what the bet (or raise)
+/// gains over the check (or call). The bet explained is the user's own when
+/// they made one, else the one the range makes most.
+///
+/// `{base, target, river, closes, gain, parts, who}`, or `{none: why}` where
+/// there is nothing to say: "fold" (the user folded), "plain" (no bet or
+/// raise to compare with a check or call), "range" (the range hardly ever
+/// takes the check or call, so the line after it is not solved: a range bet
+/// the user went along with), "quiet" (the range hardly ever makes the bet or
+/// raise, and neither did the user). A hardly played action of the user's own
+/// was solved on before this (`play_sometimes`), so it has its line.
+fn why_of(at: &Decision, chosen: usize, seen: &mut Splits) -> serde_json::Value {
+    let kind = at.view.actions[chosen].kind.as_str();
+    if kind == "fold" {
+        return serde_json::json!({ "none": "fold" });
     }
-    if !plan.target_solved {
-        return none("quiet");
-    }
-    let Some(mine) = solver.spot.hands[who]
-        .iter()
-        .position(|h| same_combo((h.c1, h.c2), want))
-    else {
-        return none("plain");
-    };
-    // the other player's hands by kind, on the board as it is at the decision
-    let Ok(board) = solver::cards::parse_cards(&view.board.concat()) else {
-        return none("plain");
-    };
-    let groups: Vec<u16> = solver.spot.hands[1 - who]
-        .iter()
-        .map(|h| {
-            let (made, draw) = solver::report::classify(&board, h.c1, h.c2);
-            solver::reasons::story_group(made, draw)
+    let target = matches!(kind, "bet" | "raise").then_some(chosen);
+    split_of(at, None, target, seen).unwrap_or_else(|why| serde_json::json!({ "none": why }))
+}
+
+/// The user's own action against EVERY other choice at the decision, one
+/// split each (the louder of the two is the one explained, see
+/// `reasons_plan`): why the solve's choice beats theirs when they erred, a
+/// call against a fold, one bet size against another. A choice the range
+/// hardly ever makes has no solved line to read and is left out; the user's
+/// own was solved on before this.
+fn whys_of(at: &Decision, chosen: usize, seen: &mut Splits) -> Vec<serde_json::Value> {
+    (0..at.view.actions.len())
+        .filter(|&other| other != chosen)
+        .filter_map(|other| {
+            let (base, target) = (chosen.min(other), chosen.max(other));
+            split_of(at, Some(base), Some(target), seen).ok()
         })
-        .collect();
-    let Ok(mut acc) = solver.reasons_acc(&plan, &groups) else {
-        return none("plain");
-    };
-    solver.reasons_step(&plan, mine..mine + 1, &groups, &mut acc);
-    let split = solver.reasons_finish(&plan, &acc);
-    let hand = &split.hands[mine];
-    match (&hand.parts, hand.gain) {
-        (Some(parts), Some(gain)) => serde_json::json!({
-            "base": split.base,
-            "target": split.target,
-            "river": split.river,
-            "gain": gain,
-            "parts": parts,
-            "who": hand.who,
-        }),
-        _ => none("plain"),
-    }
+        .collect()
 }
 
 struct Walked {
@@ -565,7 +612,16 @@ fn walk_hand(
             .and_then(|h| h.evs.clone())
             .unwrap_or_default();
         let loss = loss_of(&evs, &freqs, chosen);
-        let why = why_of(solver, &path, &view, who, want, chosen);
+        let at = Decision {
+            solver,
+            path: &path,
+            view: &view,
+            who,
+            want,
+        };
+        let mut seen = Splits::new();
+        let why = why_of(&at, chosen, &mut seen);
+        let whys = whys_of(&at, chosen, &mut seen);
         out.decisions.push(serde_json::json!({
             "street": view.street,
             "board": view.board,
@@ -580,6 +636,8 @@ fn walk_hand(
             "aside": aside,
             // why the bet earns more or less than the check with these cards
             "why": why,
+            // the user's action against every other choice here
+            "whys": whys,
             // where Browse opens: the steps before this decision
             "path": path,
         }));
@@ -1435,6 +1493,29 @@ mod tests {
             } else {
                 assert!(why["none"].is_string(), "{d}");
             }
+            // the user's action against every other choice: each split is
+            // about the action taken, explains the louder of the two and adds
+            // up to what the solve says the two are worth
+            for w in d["whys"].as_array().unwrap() {
+                let (base, target) = (
+                    w["base"].as_u64().unwrap() as usize,
+                    w["target"].as_u64().unwrap() as usize,
+                );
+                assert!(base < target && (base == chosen || target == chosen), "{d}");
+                let sum: f64 = w["parts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_f64().unwrap())
+                    .sum();
+                let gap = d["evs"][target].as_f64().unwrap() - d["evs"][base].as_f64().unwrap();
+                assert!((sum - gap).abs() < 0.01, "{sum} vs {gap}: {d}");
+                assert_eq!(
+                    w["closes"],
+                    d["actions"][target]["kind"] == "call",
+                    "only a call ends the betting: {d}"
+                );
+            }
         }
         assert!(seen_why > 0, "no decision of this hand got a WHY: {out}");
         assert_eq!(decisions[0]["street"], 0);
@@ -1446,6 +1527,14 @@ mod tests {
             assert_eq!(last["actions"][fold]["kind"], "fold");
             // top set folding to a 75% bet gives up at least the pot it faced
             assert!(last["loss"].as_f64().unwrap() > 5.0, "{last}");
+            // and the fold is explained: what the call earns over it
+            let call = last["whys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|w| w["base"] == fold as u64 && w["closes"] == true)
+                .unwrap_or_else(|| panic!("no call against the fold: {last}"));
+            assert!(call["gain"].as_f64().unwrap() > 5.0, "{last}");
         }
     }
 

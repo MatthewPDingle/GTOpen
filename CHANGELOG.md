@@ -2,6 +2,18 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.52.0 - 2026-12-18
+
+- My Hands: an opened hand now says why the solve's best action beats yours, folds included. Before, WHY only compared a bet with a check or a raise with a call, so after a call that should have been a fold it explained the raise and said nothing about the fold.
+- At each decision after the flop WHY now compares your action with every other choice the solve has there: a call with a fold, a bet with a check, a raise with a call, one bet size with another. Where your action lost chips, the solve's best action comes first and its heading says so, such as "Fold is best: your call compared with a fold".
+- A call compared with a fold has its own four lines: **Ahead** (the hands you beat), **Catches up** (hands that are ahead now, where calling still earns), **Loses** (the hands you lose to) and **Loses later** (hands you are ahead of now and lose to by the river). A call that earns its keep is named a bluff-catcher, a value call, a drawing call, a float or a call to improve.
+- When you folded, the same lines show what a call would have won and lost, so you can see whether the fold was right.
+- The numbers are exact, as before: the lines of a comparison add up to the difference between the two actions' EVs with your cards.
+- WHY in Browse and in the hand review: where a better hand calls and the bet still gains, the line read "Draw" for every hand without a pair. For a hand with no real draw, such as ace high that can pair up, it now reads **Improves**. "Draw" is kept for flush and straight draws.
+- Hands checked before this version keep the one comparison they had. The WHY button under an opened hand solves its flop again and adds the rest.
+- A choice the solve hardly ever makes at that spot is left out, because the solve never learned what follows it. After the flop and two players only, as before.
+- The new comparisons arrive the next time GTOpen is restarted (it rebuilds itself). Until then the app asks for that restart.
+
 ## 1.51.0 - 2026-12-18
 
 - Finding the best bet size is faster. The comparison solves the same flop once for each candidate size, and those solves end close to each other. Each size now starts from what the solve of the nearest size learned instead of from nothing, and reaches the same accuracy in about half the rounds. This is the Best size report, FIND BEST SIZE in Browse and in a street report.
