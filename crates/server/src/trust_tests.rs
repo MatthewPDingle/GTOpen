@@ -305,6 +305,7 @@ fn board_solve_reports_what_the_dial_bought() {
         None,
         false,
         None,
+        None,
     )
     .unwrap_or_else(|_| panic!("board solve failed"));
     let t = &b.villain_lock["trust"];
