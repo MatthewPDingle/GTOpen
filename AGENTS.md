@@ -720,6 +720,44 @@ the hand (`whyButton`, `whyOne`) runs that one job again through
 flop twice, and the new result takes the old one's place. Browse's WHY still
 explains bets and raises only; WHY for every action there is scoped, not
 built.
+ODDS IN THE OPENED HAND (Pan, 2026-12-18: "see my pot odds when facing a
+bet, how much equity I have, and what's my EQR. Seeing MDF would be helpful
+too. Show the equations intuitively. When it recommends making a bluff, I
+want to see how often that bluff needs to work"; server level 28,
+`ODDS_LEVEL`; `web/js/hand_odds.js`, pure, `node tools/test_hand_odds.mjs`;
+`oddsBlock` in `my_hands.js`, on top of the WHY blocks): one block of rows at
+a decision after the flop, each a name with a tooltip, the number, a bar with
+a line at the number it is read against, and the sum written out in the
+hand's own amounts. The amounts come from the played hand (`moneyAt`, off
+`replayFrames`; a bet bigger than the user can call counts as far as they
+can call it), the values from the decision. Facing a bet: pot odds = call ÷
+(pot + call); equity = `d.eq`, the cards' showdown equity against the range
+the other player brings to the decision (`HandView::eq`, kept by the worker);
+EQR is defined so that the three close: the call is worth `got × (pot +
+call) − call`, so `got = (EV call − EV fold + call) ÷ (pot + call)` and EQR =
+`got ÷ equity`, and the net row's "you get less you need" times the pot is
+exactly the gap between call and fold in the list above it. This is NOT
+Browse's EQR (`rangeStats`: EV ÷ (equity × pot), which is 0 for a hand that
+is indifferent between calling and folding): the hand review's is the one
+that answers "is my equity enough for these pot odds". After a river or
+all-in call nothing is left to come, so it is 100% less rake (the worker's
+test holds that). MDF = pot before the bet ÷ (that pot + the bet), beside
+`1 − freqs[fold]`, what the solve continues of the user's RANGE. A bluff:
+for the user's own bet or raise, and for each one the solve makes with their
+cards (the best action, or 5% of the mix), when its WHY split against the
+quieter action is a bluff or semi-bluff (`betType`, read off `d.why` /
+`d.whys`; a size with no split of its own takes the kind of the user's own
+bet): folds needed = risk ÷ (risk + pot), beside `d.folds[a]`, how often the
+other player folds to action `a` as the solve replies to someone holding the
+user's two cards (`folds_of` in `hands.rs`, `Solver::action_shares`, which
+leaves out the hands those cards block; null for a bet the range hardly
+makes that the user did not make). A value bet gets no bluff row. A hand
+checked before level 28 has no `eq` and no `folds` (`lacksOdds`): the sums
+that need neither show at once, and the button under the hand (it reads ODDS
+when the hand has its WHY already) runs the one job again as WHY's does.
+Colours: the bars are grey-blue on purpose; green, yellow and red mean a
+decision against the solve in this panel. Not before the flop (no equity is
+kept there) and two players only.
 OPEN IN BROWSE in an open hand (`browse` in `my_hands.js`, `openHandSpot` in
 `app.js`) puts the hand's flop into Setup, builds, solves and opens Browse at
 the user's decision with their cards picked. Its Bet sizing is WIDER than the

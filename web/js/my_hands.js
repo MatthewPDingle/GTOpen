@@ -29,6 +29,7 @@ import { RARE_STEP } from './preflop_reach.js';
 import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, chartWords } from './hand_leaks.js';
 import { textOn } from './cell_text.js';
 import { decisionWhys, whyNote, lacksWhy } from './hand_why.js';
+import { oddsOf, oddsNote, lacksOdds } from './hand_odds.js';
 import { WHY_COLORS, WHY_COST } from './why.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
 import {
@@ -215,6 +216,10 @@ export const OPTS_LEVEL = 18;
  *  the user's action against every other choice (26 kept the bet against the
  *  check only, and nothing for a fold). */
 export const WHY_LEVEL = 27;
+/** The server level whose check keeps, with each decision after the flop,
+ *  the user's equity and how often the other player folds to each bet: what
+ *  ODDS in the opened hand shows beside the pot odds. */
+export const ODDS_LEVEL = 28;
 
 /** Seconds a running check still needs, or null while nothing says. With
  *  the flops sized up (`work`, the share of the work done) the clock goes by
@@ -922,16 +927,35 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     return head + `<div class="v ${cls}">${verdict}</div>` +
       `<div class="dim sm-note">pot ${num(e.potNow)} bb${e.facing > 0 ? ` · ${num(e.facing)} bb to call` : ''}</div>` +
       `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
-      decisionNotes(d).map(n => `<div class="dim sm-note">${esc(n)}</div>`).join('') + whyHtml(h, d);
+      decisionNotes(d).map(n => `<div class="dim sm-note">${esc(n)}</div>`).join('') + whyHtml(h, d, f.mine);
   }
 
   // WHY under the verdict: the user's action against the other choices at
   // the decision, as Browse's WHY says it, one block each. Where their action
   // lost chips the solve's best action comes first (decisionWhys).
-  function whyHtml(h, d) {
+  // On top of them ODDS: the pot odds, the equity, EQR and MDF of a bet the
+  // user faces, and how often a bluff has to get a fold (oddsOf).
+  function whyHtml(h, d, k) {
     const note = whyNote(d, S.level >= WHY_LEVEL);
-    const blocks = decisionWhys(d, h.cards).map(whyBlock).join('');
-    return (blocks ? `<div class="mh-whys">${blocks}</div>` : '') + (note ? `<div class="dim sm-note">${esc(note)}</div>` : '');
+    const odds = oddsOf(h, k, d);
+    const more = oddsNote(d, odds, { canAdd: S.level >= ODDS_LEVEL, whyToo: lacksWhy(d) && S.level >= WHY_LEVEL });
+    const blocks = (odds ? oddsBlock(odds, h) : '') + decisionWhys(d, h.cards).map(whyBlock).join('');
+    return (blocks ? `<div class="mh-whys">${blocks}</div>` : '') + [more, note].filter(Boolean).map(n => `<div class="dim sm-note">${esc(n)}</div>`).join('');
+  }
+
+  // The sums of a decision, one row each: the name, the number, a bar with
+  // a line at what the number is read against, and the sum written out.
+  function oddsBlock(o, h) {
+    // the user's cards in their suit colours, as everywhere on the page
+    const text = t => (o.held ? esc(t).split(esc(o.held)).join(cards(h.cards)) : esc(t));
+    const at = x => `${(Math.max(0, Math.min(1, x)) * 100).toFixed(1)}%`;
+    const rows = o.rows.map(r => {
+      const cls = r.key === 'net' ? ' net' : r.key === 'mdf' || r.key === 'bluff' ? ' gap' : '';
+      const bar = r.key === 'net' ? '' : `<span class="bar${cls}${r.over === true ? ' over' : ''}">${r.fill != null ? `<i style="width:${at(r.fill)}"></i>` : ''}${r.mark != null ? `<u style="left:${at(r.mark)}"></u>` : ''}</span>`;
+      return `<span class="l${cls}" data-tip="${esc(r.tip)}">${esc(r.label)}</span><span class="n${cls}">${esc(r.value)}</span>${bar}<span class="t${cls}">${text(r.text)}</span>`;
+    }).join('');
+    return `<div class="mh-why mh-odds"><div class="hd"><b data-tip="The sums behind this decision, with the hand’s own amounts: what a call costs against what your cards are worth, how much of your range has to continue, and how often a bluff has to get a fold. The line on a bar is the number the bar has to reach.">ODDS</b>` +
+      `<span>${esc(o.head)}</span></div><div class="rows">${rows}</div></div>`;
   }
 
   // One comparison: what the louder of two actions gains and costs the user's
@@ -1039,12 +1063,22 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
 
   // A hand checked before the check kept WHY for every choice: a button that
   // solves its flop again, this hand alone, so its decisions get their WHY.
+  // The same button brings a hand checked before the check kept the equity
+  // and the other player's folds its ODDS (it reads ODDS when only they lack).
   function whyButton(r, post) {
-    if (!(S.level >= WHY_LEVEL) || !r.job || !post.some(e => lacksWhy(e.d))) return '';
+    const why = S.level >= WHY_LEVEL && post.some(e => lacksWhy(e.d));
+    const odds = S.level >= ODDS_LEVEL && post.some(e => lacksOdds(e.d));
+    if (!r.job || !(why || odds)) return '';
     const mine = S.run?.one === r.hand.id;
+    if (!why) {
+      return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. This hand’s odds can be worked out when that ends."' : ''}>` +
+        `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
+        `data-tip="This hand was checked before GTOpen kept your equity at each decision. This solves its flop again, which takes as long as one flop of a check, and adds your equity and EQR beside the pot odds, and how often the other player folds to a bluff.">` +
+        `${mine ? 'WORKING OUT THE ODDS…' : 'ODDS'}</button></span>`;
+    }
     return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. WHY for this hand can be worked out when that ends."' : ''}>` +
       `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
-      `data-tip="This hand was checked before GTOpen kept WHY for every choice. This solves its flop again, which takes as long as one flop of a check, and adds WHY to your decisions after the flop: your action compared with each other choice, folds too, and why the solve’s best action beats yours where you lost chips.">` +
+      `data-tip="This hand was checked before GTOpen kept WHY for every choice. This solves its flop again, which takes as long as one flop of a check, and adds WHY to your decisions after the flop: your action compared with each other choice, folds too, and why the solve’s best action beats yours where you lost chips. It also adds your equity and EQR to ODDS.">` +
       `${mine ? 'WORKING OUT WHY…' : 'WHY'}</button></span>`;
   }
 
