@@ -13,8 +13,143 @@
 //! are recorded as points only: their sizes differ per board.
 
 use solver::size_sweep::{self, BoardSweep, SizePoint};
+use solver::warm::{WarmSource, WARM_CLOCK};
 
 use super::*;
+
+/// Warm starts are on unless SOLVER_WARM=0 (a test switch, to time a size
+/// comparison both ways; not a setting).
+fn warm_enabled() -> bool {
+    std::env::var("SOLVER_WARM").as_deref() != Ok("0")
+}
+
+/// A solve starts from a kept one only when their sizes are at most this far
+/// apart, as a ratio. Neighbours on a grid are closer (25 to 33, 75 to 125)
+/// and every such pair tested took fewer rounds warm. At twice the size 20
+/// of 21 did, at three times 12 of 14, and a size five times the other was
+/// no head start at all, so further apart than this a solve starts cold.
+const WARM_REACH: f64 = 2.0;
+
+/// What a size comparison keeps of a board's finished solves, so that the
+/// next size starts from a neighbour's solve and not from nothing
+/// (`solver::warm`). Two solves at most: the latest one, and the one with the
+/// best EV so far when that is another. The sizes of the grid are solved in
+/// order, so the latest is the nearest there; the fine search then probes
+/// around the best size, where one of the two is always close.
+///
+/// A kept solve is its regrets, half of what the solve itself held. They are
+/// counted against the memory cap with the new tree (`start`), and a
+/// comparison that has no room for them runs as it always did.
+#[derive(Default)]
+pub(crate) struct Carry {
+    board: String,
+    /// The size being solved.
+    size: f64,
+    kept: Vec<Kept>,
+    /// What the solve in progress left, until its EV is known (`filed`).
+    fresh: Option<WarmSource>,
+    /// The size the solve in progress started from, if any.
+    from: Option<f64>,
+}
+
+struct Kept {
+    size: f64,
+    ev_pct: f64,
+    source: WarmSource,
+}
+
+impl Carry {
+    fn held_mb(&self) -> f64 {
+        self.kept.iter().map(|k| k.source.bytes()).sum::<u64>() as f64 / 1e6
+    }
+
+    /// The kept solve nearest to the size being solved (sizes compare by ratio).
+    fn nearest(&self) -> Option<usize> {
+        let far = |k: &Kept| (k.size / self.size).ln().abs();
+        (0..self.kept.len()).min_by(|&a, &b| far(&self.kept[a]).total_cmp(&far(&self.kept[b])))
+    }
+
+    /// A solve of `size` on `board` is about to start.
+    fn begin(&mut self, board: &str, size: f64) {
+        if self.board != board || !warm_enabled() {
+            self.kept.clear();
+            self.board = board.to_string();
+        }
+        self.size = size;
+        self.fresh = None;
+        self.from = None;
+    }
+
+    /// Start `solver` (new, `arena_mb` of data) from the nearest kept solve.
+    /// Returns where its round count begins: `WARM_CLOCK`, or 0 for a solve
+    /// from nothing.
+    pub(crate) fn start(&mut self, solver: &mut Solver, arena_mb: f64, cap_mb: f64) -> u32 {
+        // the cap was a budget for one solve: what is kept comes out of it
+        while !self.kept.is_empty() && arena_mb + self.held_mb() > cap_mb {
+            let near = self.nearest().unwrap_or(0);
+            let drop = if self.kept.len() > 1 { 1 - near } else { near };
+            self.kept.remove(drop);
+        }
+        let Some(i) = self.nearest() else {
+            return 0;
+        };
+        if (self.kept[i].size / self.size).ln().abs() > WARM_REACH.ln() + 1e-9 {
+            return 0;
+        }
+        match solver.warm_start(&self.kept[i].source, WARM_CLOCK) {
+            Ok(_) => {
+                self.from = Some(self.kept[i].size);
+                WARM_CLOCK
+            }
+            Err(_) => 0,
+        }
+    }
+
+    /// The solve is finished and read: its regrets are for the next size.
+    pub(crate) fn leave(&mut self, solver: Solver) {
+        if warm_enabled() {
+            self.fresh = Some(solver.into_warm_source());
+        }
+    }
+
+    /// The same from a solver that is still needed: a copy, when there is
+    /// room for it.
+    pub(crate) fn leave_copy(&mut self, solver: &Solver, arena_mb: f64, cap_mb: f64) {
+        if !warm_enabled() {
+            return;
+        }
+        let copy_mb = solver.regret_bytes() as f64 / 1e6;
+        while !self.kept.is_empty() && arena_mb + self.held_mb() + copy_mb > cap_mb {
+            self.kept.remove(0);
+        }
+        if arena_mb + copy_mb <= cap_mb {
+            self.fresh = Some(solver.warm_source());
+        }
+    }
+
+    /// File what the finished solve left, now that its EV is known: it is
+    /// the latest, the best so far stays, anything else goes.
+    fn filed(&mut self, ev_pct: f64) {
+        let Some(source) = self.fresh.take() else {
+            return;
+        };
+        let best = (0..self.kept.len())
+            .max_by(|&a, &b| self.kept[a].ev_pct.total_cmp(&self.kept[b].ev_pct));
+        let mut keep = Vec::with_capacity(2);
+        if let Some(b) = best {
+            let k = self.kept.swap_remove(b);
+            if k.ev_pct > ev_pct {
+                keep.push(k);
+            }
+        }
+        keep.push(Kept {
+            size: self.size,
+            ev_pct,
+            source,
+        });
+        self.kept = keep;
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -203,9 +338,11 @@ fn solve_size(
     storage: Storage,
     cap_mb: f64,
     lines_dir: Option<&std::path::Path>,
+    carry: &mut Carry,
 ) -> Result<(SizePoint, serde_json::Value, BoardSolve), BoardErr> {
     let sr =
         spot_with_size(&req.spot, spec.player, street_of(board), size).map_err(BoardErr::Failed)?;
+    carry.begin(board, size);
     let b = solve_board(
         stop,
         &sr,
@@ -218,6 +355,7 @@ fn solve_size(
         lines_dir,
         false,
         None,
+        Some(carry),
     )?;
     let pot = req.spot.starting_pot;
     let ev = |p: usize| {
@@ -233,10 +371,13 @@ fn solve_size(
         exploit_pct: b.adapt_exploit_pct.unwrap_or(b.exploit_pct),
         refined,
     };
+    carry.filed(point.ev_pct);
     let detail = serde_json::json!({
         "size": size, "refined": refined, "ev_pct": point.ev_pct, "exploit_pct": point.exploit_pct,
         "ev": [ev(0), ev(1)], "bet_freq": bet_freq(&b, spec.player),
         "iterations": b.iterations, "seconds": b.seconds, "engine": b.engine,
+        // the size whose solve this one started from (null: from nothing)
+        "warm_from": carry.from,
     });
     Ok((point, detail, b))
 }
@@ -351,6 +492,7 @@ fn run(
     let _ = write_all(&rows, &boards, variants, false);
     let storage = Storage::Compressed;
     let cap_mb = mem_cap_mb();
+    let mut carry = Carry::default();
     let stop = &app.report_stop;
     let status = |i: usize, board: &str, step: String| {
         let mut r = app.report.lock().unwrap();
@@ -382,7 +524,7 @@ fn run(
             );
             let lines_dir = variants.get(k).map(|v| v.lines_dir.as_path());
             match solve_size(
-                stop, req, spec, board, size, false, storage, cap_mb, lines_dir,
+                stop, req, spec, board, size, false, storage, cap_mb, lines_dir, &mut carry,
             ) {
                 Ok((p, d, b)) => {
                     points.push(p);
@@ -412,7 +554,9 @@ fn run(
                     spec.refine
                 ),
             );
-            let (p, d, _) = solve_size(stop, req, spec, board, size, true, storage, cap_mb, None)?;
+            let (p, d, _) = solve_size(
+                stop, req, spec, board, size, true, storage, cap_mb, None, &mut carry,
+            )?;
             details.push(d);
             Ok(p)
         });
@@ -546,6 +690,135 @@ mod tests {
         assert_eq!(variant_name("BTN v BB", 12.5), "BTN v BB size 12_5");
     }
 
+    /// The polar river's sizes solved in order with `carry`: the points and
+    /// the details (rounds, what each started from).
+    fn solve_sizes(carry: &mut Carry, sizes: &[f64]) -> Vec<(SizePoint, serde_json::Value)> {
+        let req = polar_river();
+        let spec = req.sweep.clone().unwrap();
+        let stop = AtomicBool::new(false);
+        sizes
+            .iter()
+            .map(|&size| {
+                let (p, d, _) = solve_size(
+                    &stop,
+                    &req,
+                    &spec,
+                    "Ks9h5d3c2s",
+                    size,
+                    false,
+                    Storage::Compressed,
+                    1e6,
+                    None,
+                    carry,
+                )
+                .unwrap_or_else(|_| panic!("solve of {size} failed"));
+                (p, d)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_size_starts_from_its_neighbour_and_agrees_with_a_cold_solve() {
+        let sizes = [25.0, 50.0, 100.0, 200.0];
+        let mut carry = Carry::default();
+        let warm = solve_sizes(&mut carry, &sizes);
+        let cold: Vec<_> = sizes
+            .iter()
+            .flat_map(|&s| solve_sizes(&mut Carry::default(), &[s]))
+            .collect();
+        let rounds = |v: &[(SizePoint, serde_json::Value)]| -> u64 {
+            v.iter()
+                .map(|(_, d)| d["iterations"].as_u64().unwrap())
+                .sum()
+        };
+        for (k, ((w, wd), (c, cd))) in warm.iter().zip(&cold).enumerate() {
+            assert!(cd["warm_from"].is_null());
+            match k {
+                0 => assert!(wd["warm_from"].is_null(), "the first size has no neighbour"),
+                _ => assert_eq!(wd["warm_from"], sizes[k - 1], "size {}", sizes[k]),
+            }
+            // the same accuracy, so the same EV within it
+            assert!(
+                w.exploit_pct <= 0.05 + 1e-9,
+                "{}: {}",
+                w.size,
+                w.exploit_pct
+            );
+            assert!(
+                (w.ev_pct - c.ev_pct).abs() <= w.exploit_pct + c.exploit_pct + 1e-6,
+                "{}: warm EV {} vs cold {}",
+                w.size,
+                w.ev_pct,
+                c.ev_pct
+            );
+            // rounds are the solve's own, not counted from the warm clock
+            assert_eq!(wd["iterations"].as_u64().unwrap() % 20, 0, "{wd}");
+        }
+        assert!(
+            rounds(&warm[1..]) < rounds(&cold[1..]),
+            "warm {} rounds, cold {}",
+            rounds(&warm[1..]),
+            rounds(&cold[1..])
+        );
+        // EV rises with the size here, so the latest solve is also the best:
+        // one solve is kept, and a new board starts from nothing
+        assert_eq!(carry.kept.len(), 1);
+        assert_eq!(carry.kept[0].size, 200.0);
+        carry.begin("Ks9h5d3c2h", 50.0);
+        assert!(carry.kept.is_empty());
+    }
+
+    #[test]
+    fn the_latest_and_the_best_solve_are_kept_and_the_nearest_is_used() {
+        let source = || {
+            let req = polar_river();
+            let cfg = req.spot.to_spot_config().unwrap();
+            Solver::with_storage(Arc::new(Spot::new(cfg).unwrap()), Storage::F32).into_warm_source()
+        };
+        let mut carry = Carry::default();
+        let board = "Ks9h5d3c2s";
+        // a grid whose EV peaks at 50
+        for (size, ev) in [(25.0, 1.0), (50.0, 3.0), (75.0, 2.0), (125.0, 0.5)] {
+            carry.begin(board, size);
+            carry.fresh = Some(source());
+            carry.filed(ev);
+        }
+        let mut sizes: Vec<f64> = carry.kept.iter().map(|k| k.size).collect();
+        sizes.sort_by(f64::total_cmp);
+        assert_eq!(sizes, vec![50.0, 125.0], "the best and the latest");
+        // the fine search probes beside the best size: it starts from there
+        carry.begin(board, 60.0);
+        assert_eq!(carry.kept[carry.nearest().unwrap()].size, 50.0);
+        carry.fresh = Some(source());
+        carry.filed(3.5);
+        // the probe is now both the latest and the best
+        assert_eq!(carry.kept.len(), 1);
+        assert_eq!(carry.kept[0].size, 60.0);
+        let req = polar_river();
+        let new_solver = |size: f64| {
+            let cfg = spot_with_size(&req.spot, 0, 2, size)
+                .unwrap()
+                .to_spot_config()
+                .unwrap();
+            Solver::with_storage(Arc::new(Spot::new(cfg).unwrap()), Storage::F32)
+        };
+        // a size far from everything kept starts cold, and nothing is lost
+        let mut solver = new_solver(200.0);
+        carry.begin(board, 200.0);
+        assert_eq!(carry.start(&mut solver, 1.0, 1e6), 0);
+        assert_eq!(carry.kept.len(), 1);
+        let mut solver = new_solver(100.0);
+        carry.begin(board, 100.0);
+        assert_eq!(carry.start(&mut solver, 1.0, 1e6), WARM_CLOCK);
+        assert_eq!(carry.from, Some(60.0));
+        // no room under the cap: what is kept goes, the solve starts cold
+        let mut solver = new_solver(55.0);
+        carry.begin(board, 55.0);
+        assert_eq!(carry.start(&mut solver, 10.0, 10.0), 0);
+        assert!(carry.kept.is_empty());
+        assert_eq!(solver.iteration, 0);
+    }
+
     #[test]
     fn polarized_river_bettor_picks_the_largest_size() {
         let req = polar_river();
@@ -565,6 +838,7 @@ mod tests {
                 Storage::F32,
                 1e6,
                 None,
+                &mut Carry::default(),
             )
             .unwrap_or_else(|e| match e {
                 BoardErr::Failed(e) => panic!("{e}"),

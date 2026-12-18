@@ -36,6 +36,7 @@ pub mod size_sweep;
 pub mod store;
 pub mod sysmem;
 pub mod tree;
+pub mod warm;
 
 pub use cards::*;
 pub use cfr::{Algorithm, Progress, RunOptions, Solver};

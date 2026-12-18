@@ -1072,6 +1072,11 @@ impl Solver {
 impl Solver {
     /// Mark sibling chance branches as stale (e.g. after the GPU wrote fresh
     /// data into the representative branches only).
+    /// Whether branches left out by suit symmetry are out of date.
+    pub(crate) fn is_sym_dirty(&self) -> bool {
+        self.sym_dirty
+    }
+
     pub fn mark_sym_dirty(&mut self) {
         self.sym_dirty = true;
     }

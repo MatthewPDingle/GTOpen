@@ -569,3 +569,64 @@ fn gpu_icm_matches_cpu() {
         "GPU best response {e_gpu_own}% vs CPU {e_gpu}%"
     );
 }
+
+/// A warm start (warm.rs) on the card: the device takes the carried regrets
+/// and the warm clock from the host solver, the solve reaches its target in
+/// fewer rounds than one from nothing, and a neighbour of another shape
+/// (compressed host arenas, suit symmetry on) works the same.
+#[test]
+fn gpu_warm_start_is_a_head_start() {
+    use solver::{warm::WARM_CLOCK, Storage};
+    let spot = |bet: &str, stack: f64| {
+        Arc::new(
+            Spot::new(SpotConfig {
+                board: "Th9h2c".to_string(),
+                range_oop: "QQ-22,AKs-A9s,KQs-KTs,QJs,JTs,T9s,98s,87s,76s,AKo-AJo,KQo".to_string(),
+                range_ip: "AA-55,AKs-A2s,KQs-K9s,QJs,QTs,JTs,T9s,98s,AKo-ATo,KQo,KJo".to_string(),
+                tree: TreeConfig {
+                    starting_pot: 60.0,
+                    effective_stack: stack,
+                    oop: [sizing("50", "60"), sizing("75", ""), sizing("75", "")],
+                    ip: [sizing(bet, "60"), sizing("75", ""), sizing("75", "")],
+                    ..Default::default()
+                },
+            })
+            .unwrap(),
+        )
+    };
+    // rounds on the device to 0.3% of the pot, measured every 10
+    let rounds_to = |host: &mut Solver| {
+        let base = host.iteration;
+        let mut gpu = GpuSolver::new(host).unwrap();
+        assert_eq!(gpu.iteration, base, "the device starts on the host's clock");
+        let mut x = f64::INFINITY;
+        while x > 0.3 && gpu.iteration - base < 1000 {
+            for _ in 0..10 {
+                gpu.iterate().unwrap();
+            }
+            x = gpu.exploitability(host).unwrap() / 60.0 * 100.0;
+        }
+        gpu.sync_to_cpu(host).unwrap();
+        host.ensure_symmetric();
+        // the device's own measure and the host's best response agree
+        let on_host = host.exploitability() / 60.0 * 100.0;
+        assert!((x - on_host).abs() < 0.02, "device {x}% vs host {on_host}%");
+        (host.iteration - base, x)
+    };
+    for (stack, storage) in [(600.0, Storage::F32), (150.0, Storage::Compressed)] {
+        let mut first = Solver::with_storage(spot("33", stack), storage);
+        rounds_to(&mut first);
+        let from = first.into_warm_source();
+        let mut cold = Solver::with_storage(spot("75", stack), storage);
+        let (n_cold, x_cold) = rounds_to(&mut cold);
+        let mut warm = Solver::with_storage(spot("75", stack), storage);
+        let st = warm.warm_start(&from, WARM_CLOCK).unwrap();
+        let (n_warm, x_warm) = rounds_to(&mut warm);
+        println!(
+            "stack {stack} {storage:?}: cold {n_cold} rounds ({x_cold:.3}%), warm {n_warm} ({x_warm:.3}%), carried {:.0}%",
+            st.share * 100.0
+        );
+        assert!(x_cold <= 0.3 && x_warm <= 0.3);
+        assert!(n_warm < n_cold, "warm {n_warm} rounds, cold {n_cold}");
+    }
+}

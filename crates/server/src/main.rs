@@ -3510,6 +3510,7 @@ fn report_launch(
                     Some(&lines_dir),
                     req.why,
                     Some(&app.share),
+                    None,
                 ) {
                     Ok(b) => b,
                     Err(BoardErr::Stopped) => {
@@ -3685,6 +3686,7 @@ fn solve_board(
     lines_dir: Option<&std::path::Path>,
     why: bool,
     share: Option<&share::ShareState>,
+    mut carry: Option<&mut sweep::Carry>,
 ) -> Result<BoardSolve, BoardErr> {
     let mut sr = spot.clone();
     sr.board = board.to_string();
@@ -3703,14 +3705,26 @@ fn solve_board(
     }
     let mut solver = Solver::with_storage(Arc::new(built), storage);
     let bt0 = std::time::Instant::now();
+    // a size comparison starts from a neighbouring size's solve of this
+    // board when it has one; `clock` is where the round count then begins
+    let clock = match carry.as_deref_mut() {
+        Some(c) => c.start(&mut solver, arena_mb, cap_mb),
+        None => 0,
+    };
     let (iters, pct, engine) = report_solve(&mut solver, max_iterations, target, stop);
     if pct < 0.0 {
         // STOP arrived mid-solve (the -1 sentinel): the board is
         // unconverged — discard it instead of recording a garbage row
         return Err(BoardErr::Stopped);
     }
+    let iters = iters - clock;
     let mut lock_summary = serde_json::Value::Null;
     let mut adapt_pct = None;
+    if let (Some(c), Some(_)) = (carry.as_deref_mut(), villain) {
+        // the next size starts from the solve of the spot, not from the
+        // hero's answer to the locked villain: keep a copy before the lock
+        c.leave_copy(&solver, arena_mb, cap_mb);
+    }
     if let Some(v) = villain {
         match solver.lock_profile_context(v.player, &v.stats, v.aggressor, v.pot_type) {
             Ok(sm) => {
@@ -3813,6 +3827,11 @@ fn solve_board(
             .map_err(|e| BoardErr::Failed(format!("{board}: writing line summaries: {e}")))?;
     }
     let seconds = bt0.elapsed().as_secs_f64();
+    if let (Some(c), None) = (carry, villain) {
+        // everything has been read from this solve: its regrets go to the
+        // next size of the board
+        c.leave(solver);
+    }
     Ok(BoardSolve {
         iterations: iters,
         exploit_pct: pct,
