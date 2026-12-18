@@ -8,9 +8,9 @@ fn dump() {
     let save = std::env::var("WHY_SAVE").unwrap();
     let mut s = Solver::load(&save).unwrap();
     s.ensure_symmetric();
-    let paths: Vec<(String, Vec<PathStep>)> = serde_json::from_str::<Vec<(String, Vec<serde_json::Value>)>>(
-        &std::env::var("WHY_PATHS").unwrap(),
-    )
+    let paths: Vec<(String, Vec<PathStep>)> = serde_json::from_str::<
+        Vec<(String, Vec<serde_json::Value>)>,
+    >(&std::env::var("WHY_PATHS").unwrap())
     .unwrap()
     .into_iter()
     .map(|(n, p)| {
@@ -19,7 +19,9 @@ fn dump() {
             p.into_iter()
                 .map(|v| match v.as_u64() {
                     Some(i) => PathStep::Action { index: i as usize },
-                    None => PathStep::Card { card: v.as_str().unwrap().into() },
+                    None => PathStep::Card {
+                        card: v.as_str().unwrap().into(),
+                    },
                 })
                 .collect(),
         )
@@ -86,5 +88,9 @@ fn dump() {
                 "actions": view.actions, "hands": hands, "pairs": pairs, "story": solver::reasons::STORY}),
         );
     }
-    std::fs::write(std::env::var("WHY_OUT").unwrap(), serde_json::to_string(&out).unwrap()).unwrap();
+    std::fs::write(
+        std::env::var("WHY_OUT").unwrap(),
+        serde_json::to_string(&out).unwrap(),
+    )
+    .unwrap();
 }
