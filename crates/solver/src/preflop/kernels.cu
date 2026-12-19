@@ -520,8 +520,10 @@ __device__ __forceinline__ void pf_terminal_impl(
     int k = kind_arr[nd];
     int lv = live_arr[nd];
     float invp = inv[(size_t)nd * np + p];
-    // The coupled kernel fills live multiway values after each CDF batch.
-    if (use_multiway && k == 2 && __popc((u32)lv) >= 3 && ((lv >> p) & 1)) return;
+    // Bit 0: coupled multiway kernel fills live 3+ way terminals.
+    // Bit 1: card removal (or side-pot) kernel immediately overwrites live HU pot-share terminals.
+    if ((use_multiway & 1) && k == 2 && __popc((u32)lv) >= 3 && ((lv >> p) & 1)) return;
+    if ((use_multiway & 2) && k == 2 && __popc((u32)lv) == 2 && ((lv >> p) & 1)) return;
     for (int h = threadIdx.x; h < NC; h += blockDim.x) {
         float v;
         if (prob <= 0.f) {

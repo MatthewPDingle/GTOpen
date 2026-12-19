@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.55.1 - 2026-12-19
+
+- Reports are a little faster on a graphics card. Between flops GTOpen now keeps its link to the card and its working memory instead of setting both up again, reads back only what the report shows, and keeps the solve on the card while the hero adapts to a player model. On our test desktop (RTX 5090) a report over eight flops took 51 seconds instead of 55, the same report against a player model 154 seconds instead of 162, and with the trust dial at 50% 150 seconds instead of 181.
+- A plain report gives the same numbers as before. A report against a player model can differ in the third decimal of a big blind (at most 0.002 bb on those eight flops): the solve used to be rounded on its way off the card and back before the hero adapted, and now it stays on the card as it is.
+- Preflop Lab: solves with three or more players in a pot are a little faster on a graphics card, with the same results to the last digit. On that desktop a learning round of a six-player 100 bb game took 40 thousandths of a second instead of 45 and an accuracy check 0.32 seconds instead of 0.39. With the Leafnet model, whose refreshes take as long as before, 300 rounds took 22.7 seconds instead of 23.9.
+- After its first postflop solve on a graphics card GTOpen now keeps a few hundred MB of the card's memory and up to 256 MB of the computer's memory until it is closed. That is what saves the set-up time.
+- The speed-up arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.55.0 - 2026-12-19
 
 - My Hands: the list of hands has a new column, RESULT, BB: what you won or lost in each hand, in big blinds (what you took from the pot less what you put in). Click the heading to sort by it, biggest loss first; click again for the biggest win first.

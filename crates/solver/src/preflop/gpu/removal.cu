@@ -17,27 +17,37 @@ typedef unsigned int u32;
 #define NR 13
 #define DECK_SCALE (1326.0f / 1225.0f)
 
+// 4 warps (128 threads) per block, one warp per reach block: coalesced loads
+// into shared memory, then lanes 0..12 accumulate each rank in ascending class
+// order (bit-identical to the original scalar loop).
 extern "C" __global__ void pf_removal_rank_mass(
     const float* __restrict__ reach, u32 blocks, float* rank_mass)
 {
-    u32 b = blockIdx.x * blockDim.x + threadIdx.x;
+    __shared__ float rs[4][NC];
+    u32 warp = threadIdx.x >> 5;
+    u32 lane = threadIdx.x & 31;
+    u32 b = blockIdx.x * 4 + warp;
     if (b >= blocks) return;
     const float* r = reach + (size_t)b * NC;
-    float m[NR];
-    for (int i = 0; i < NR; i++) m[i] = 0.f;
-    for (int j = 0; j < NC; j++) {
-        float x = r[j];
-        int a = j / 13, c = j % 13;
-        // Combos of this class holding one specific card of a rank, over the
-        // class's combos: pairs 3/6, suited 1/4, offsuit 3/12.
-        if (a == c) {
-            m[a] += 0.5f * x;
-        } else {
-            m[a] += 0.25f * x;
-            m[c] += 0.25f * x;
+    for (int j = lane; j < NC; j += 32) rs[warp][j] = r[j];
+    __syncwarp();
+    if (lane < NR) {
+        int rank = (int)lane;
+        float sum = 0.f;
+        // Combos of a class holding one specific card of `rank`, over the
+        // class's combos: pairs 3/6 (0.5), suited 1/4 (0.25), offsuit 3/12 (0.25).
+        for (int a = 0; a < NR; a++) {
+            if (a == rank) {
+                for (int c = 0; c < NR; c++) {
+                    float x = rs[warp][a * NR + c];
+                    sum += (c == rank ? 0.5f : 0.25f) * x;
+                }
+            } else {
+                sum += 0.25f * rs[warp][a * NR + rank];
+            }
         }
+        rank_mass[(size_t)b * NR + rank] = sum;
     }
-    for (int i = 0; i < NR; i++) rank_mass[(size_t)b * NR + i] = m[i];
 }
 
 // Reach mass of `block` compatible with one combo of hero class h, rescaled

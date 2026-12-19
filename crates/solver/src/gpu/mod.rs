@@ -786,12 +786,8 @@ impl GpuSolver {
             terminal_scratch = true;
         }
         let full_arenas = choice.full_arenas;
-        let ctx = CudaContext::new(0).map_err(e)?;
+        let (ctx, module) = shared_context_and_module()?;
         let stream = ctx.new_stream().map_err(e)?;
-        // Everything in a GpuSolver runs on this one stream, so cudarc's
-        // cross-stream event tracking is unnecessary — and the events it
-        // records would invalidate CUDA graph capture.
-        unsafe { ctx.disable_event_tracking() };
 
         let stores = [
             &solver.regrets[0],
@@ -810,40 +806,17 @@ impl GpuSolver {
         let overlap = q_bytes >= 64 * 1024 * 1024;
         // Only immutable store scans leave this caller. Context, compilation,
         // allocation and every CUDA API stay here; joining precedes all uploads.
-        let ((module, mut h_staging, mut arena_layout), zero_checks) = checks_with_setup(
+        let ((mut h_staging, mut arena_layout), zero_checks) = checks_with_setup(
             overlap,
             || {
-                // Compile the PTX for the device we actually found: hardcoded
-                // compute_86 refuses to load on an A100 (8.0) and makes newer cards
-                // JIT from stale PTX. (&'static is what cudarc's CompileOptions
-                // wants; one tiny leak per process is fine.)
-                let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
-                let arch: &'static str =
-                    Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
-                static PTX: std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>> =
-                    std::sync::OnceLock::new();
-                let ptx = PTX
-                    .get_or_init(|| {
-                        cudarc::nvrtc::compile_ptx_with_opts(
-                            include_str!("kernels.cu"),
-                            cudarc::nvrtc::CompileOptions {
-                                arch: Some(arch),
-                                ..Default::default()
-                            },
-                        )
-                        .map_err(e)
-                    })
-                    .clone()?;
-                let module = ctx.load_module(ptx).map_err(e)?;
-
                 let data_len = plan.arena_elements;
-                let mut h_staging = PinnedBuf::new(&ctx, data_len[0].max(data_len[1]))?;
-                let mut arena_layout = [
+                let h_staging = PinnedBuf::acquire(&ctx, data_len[0].max(data_len[1]))?;
+                let arena_layout = [
                     ArenaLayout::new(solver, &plan, 0),
                     ArenaLayout::new(solver, &plan, 1),
                 ];
 
-                Ok((module, h_staging, arena_layout))
+                Ok((h_staging, arena_layout))
             },
             || overlap.then(|| stores.map(ZeroCheck::new)),
         )?;
@@ -2147,6 +2120,41 @@ impl GpuSolver {
         Ok(())
     }
 
+    /// Copy only the cumulative regrets back without touching `solver.strat`
+    /// or `solver.iteration` (half the PCIe traffic; used when falling back
+    /// after an in-place lock update or for regret-only warm-start handoffs).
+    pub fn sync_regrets(&mut self, solver: &mut Solver) -> Result<(), String> {
+        self.stream.synchronize().map_err(e)?;
+        for p in 0..2 {
+            let len = self.d_regrets[p].len();
+            self.stream
+                .memcpy_dtoh(
+                    &self.d_regrets[p],
+                    &mut self.h_staging.as_mut_slice()[..len],
+                )
+                .map_err(e)?;
+            self.stream.synchronize().map_err(e)?;
+            self.arena_layout[p].write(solver, p, 0, &self.h_staging.as_slice()[..len]);
+        }
+        if self.d_free.is_some() {
+            self.sync_free_to_cpu(solver, true)?;
+        } else if let Some(r) = solver.rnr_active() {
+            // Re-seed host free_arenas from the freshly restored villain regrets
+            // if set_trust ran before GPU adaptation fell back to CPU.
+            solver.free_arenas = None;
+            solver.sync_free_arenas(Some(r));
+        }
+        if self.iso_active {
+            solver.mark_sym_dirty();
+        }
+        Ok(())
+    }
+
+    /// Current average-restart epoch on the device (mirrors `Solver::average_epoch`).
+    pub fn average_epoch(&self) -> u32 {
+        self.average_epoch
+    }
+
     /// Block until all queued GPU work is done (for timing).
     pub fn synchronize(&self) -> Result<(), String> {
         self.stream.synchronize().map_err(e)
@@ -2444,11 +2452,63 @@ impl GpuSolver {
     }
 }
 
+/// Shared CUDA context and compiled postflop module, kept for the life of
+/// the process once they exist, so repeated report/sweep solves skip
+/// PTX->SASS module loading. A failure is not kept: the card can be full
+/// (another program holds it) or away for a moment, and the next solve must
+/// be free to try again, as it was when every solve made its own context.
+fn shared_context_and_module() -> Result<(Arc<CudaContext>, Arc<CudaModule>), String> {
+    type Shared = (Arc<CudaContext>, Arc<CudaModule>);
+    static SHARED: std::sync::Mutex<Option<Shared>> = std::sync::Mutex::new(None);
+    let mut slot = SHARED.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(shared) = slot.as_ref() {
+        return Ok(shared.clone());
+    }
+    let ctx = CudaContext::new(0).map_err(e)?;
+    // Everything in a GpuSolver runs on one stream, so cudarc's
+    // cross-stream event tracking is unnecessary — and the events it
+    // records would invalidate CUDA graph capture.
+    unsafe { ctx.disable_event_tracking() };
+    // Compile the PTX for the device we actually found: hardcoded
+    // compute_86 refuses to load on an A100 (8.0) and makes newer cards
+    // JIT from stale PTX. (&'static is what cudarc's CompileOptions
+    // wants; one tiny leak per process is fine.)
+    static PTX: std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>> =
+        std::sync::OnceLock::new();
+    let ptx = PTX
+        .get_or_init(|| {
+            let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
+            let arch: &'static str =
+                Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
+            cudarc::nvrtc::compile_ptx_with_opts(
+                include_str!("kernels.cu"),
+                cudarc::nvrtc::CompileOptions {
+                    arch: Some(arch),
+                    ..Default::default()
+                },
+            )
+            .map_err(e)
+        })
+        .clone()?;
+    let module = ctx.load_module(ptx).map_err(e)?;
+    let shared = (ctx, module);
+    *slot = Some(shared.clone());
+    Ok(shared)
+}
+
+/// Cap pooled host staging memory at 256 MB (64M floats) so ordinary report
+/// and sweep boards reuse pinned memory without holding an occasional huge
+/// tree's staging buffer pinned indefinitely.
+const STAGING_POOL_MAX_FLOATS: usize = 64 * 1024 * 1024;
+static STAGING_POOL: std::sync::Mutex<Option<PinnedBuf>> = std::sync::Mutex::new(None);
+
 /// Cached (not write-combined) page-locked host memory: fast DMA in both
 /// directions and normal-speed CPU reads for the encode step.
 pub(crate) struct PinnedBuf {
+    ctx: Arc<CudaContext>,
     ptr: *mut f32,
     len: usize,
+    pooled: bool,
 }
 
 unsafe impl Send for PinnedBuf {}
@@ -2456,13 +2516,43 @@ unsafe impl Sync for PinnedBuf {}
 
 impl PinnedBuf {
     pub(crate) fn new(ctx: &Arc<CudaContext>, len: usize) -> Result<PinnedBuf, String> {
+        Self::alloc(ctx, len, false)
+    }
+
+    /// Acquire a pooled staging buffer of at least `min_len` floats, reusing
+    /// the last returned buffer to avoid repeated Windows WDDM page-locking
+    /// (`cuMemHostAlloc`/`cuMemFreeHost`) across report and sweep solves.
+    pub(crate) fn acquire(ctx: &Arc<CudaContext>, min_len: usize) -> Result<PinnedBuf, String> {
         ctx.bind_to_thread().map_err(e)?;
-        let ptr = unsafe { cudarc::driver::result::malloc_host(len * 4, 0) }.map_err(e)?;
+        let need = min_len.max(1);
+        let pooled = need <= STAGING_POOL_MAX_FLOATS;
+        if pooled {
+            let cached = STAGING_POOL.lock().ok().and_then(|mut slot| slot.take());
+            if let Some(mut buf) = cached {
+                if buf.len >= need {
+                    buf.pooled = true;
+                    return Ok(buf);
+                }
+                // Too small: release before allocating the larger replacement.
+                buf.pooled = false;
+                drop(buf);
+            }
+        }
+        Self::alloc(ctx, need, pooled)
+    }
+
+    fn alloc(ctx: &Arc<CudaContext>, len: usize, pooled: bool) -> Result<PinnedBuf, String> {
+        ctx.bind_to_thread().map_err(e)?;
+        let alloc_len = len.max(1);
+        let ptr = unsafe { cudarc::driver::result::malloc_host(alloc_len * 4, 0) }.map_err(e)?;
         Ok(PinnedBuf {
+            ctx: ctx.clone(),
             ptr: ptr as *mut f32,
-            len,
+            len: alloc_len,
+            pooled,
         })
     }
+
     pub(crate) fn as_slice(&self) -> &[f32] {
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
@@ -2473,6 +2563,28 @@ impl PinnedBuf {
 
 impl Drop for PinnedBuf {
     fn drop(&mut self) {
+        if self.ptr.is_null() {
+            return;
+        }
+        if self.pooled && self.len <= STAGING_POOL_MAX_FLOATS {
+            if let Ok(mut slot) = STAGING_POOL.lock() {
+                let keep = slot.as_ref().is_none_or(|b| self.len >= b.len);
+                if keep {
+                    if let Some(mut old) = slot.replace(PinnedBuf {
+                        ctx: self.ctx.clone(),
+                        ptr: self.ptr,
+                        len: self.len,
+                        pooled: false,
+                    }) {
+                        old.pooled = false;
+                        drop(old);
+                    }
+                    self.ptr = std::ptr::null_mut();
+                    return;
+                }
+            }
+        }
+        let _ = self.ctx.bind_to_thread();
         unsafe {
             cudarc::driver::result::free_host(self.ptr as _).ok();
         }

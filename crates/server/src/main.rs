@@ -1399,7 +1399,10 @@ fn cpu_solve_loop(
 ) {
     let start = std::time::Instant::now();
     let mut level_start = std::time::Instant::now();
-    let pot = lock_unpoisoned(solver).spot.tree.config.starting_pot;
+    let (pot, mut seen_epoch) = {
+        let s = lock_unpoisoned(solver);
+        (s.spot.tree.config.starting_pot, s.average_epoch)
+    };
     loop {
         if stop.load(Ordering::Relaxed) {
             let (note, last) = {
@@ -1420,14 +1423,15 @@ fn cpu_solve_loop(
             st.state = "stopped".to_string();
             break;
         }
-        let it = {
+        let (it, epoch) = {
             let mut s = lock_unpoisoned(solver);
             s.iterate();
-            s.iteration
+            (s.iteration, s.average_epoch)
         };
-        if it <= base {
+        if epoch != seen_epoch || it <= base {
             // the dial moved mid-solve (POST /api/trust): the new level
-            // restarted the count, so its budget and chart start again
+            // restarted the averages, so its budget and chart start again
+            seen_epoch = epoch;
             base = it - 1;
             level_start = std::time::Instant::now();
             app.status.lock().unwrap().history.clear();
@@ -1465,6 +1469,7 @@ fn cpu_solve_loop(
                     level_start.elapsed().as_secs_f64(),
                 ) {
                     base = s.iteration;
+                    seen_epoch = s.average_epoch;
                     level_start = std::time::Instant::now();
                     continue;
                 }
@@ -1590,10 +1595,11 @@ fn gpu_solve_inner(
             // added mid-solve restarts its node's average on both sides
             gpu.download_fits(&mut s)?;
             let fresh = s.prepare_fits();
+            let prev_epoch = gpu.average_epoch();
             gpu.update_locks(&s)?;
             gpu.update_fits(&s, &fresh)?;
-            if gpu.iteration < base {
-                // a new trust level (POST /api/trust) restarted the count:
+            if gpu.average_epoch() != prev_epoch || gpu.iteration < base {
+                // a new trust level (POST /api/trust) restarted the averages:
                 // its budget and chart start again
                 base = gpu.iteration;
                 level_start = std::time::Instant::now();
@@ -2318,6 +2324,11 @@ async fn pf_solve(
             // device work runs. Only the device worker advances this private clock.
             #[cfg(feature = "gpu")]
             let mut gpu_iteration = lock_unpoisoned(&solver).iteration;
+            // Tracks whether the CPU solver already holds an exact snapshot of the
+            // device arenas at `gpu_iteration`, avoiding duplicate full-arena
+            // downloads when Leafnet refreshes, previews, and checkpoints coincide.
+            #[cfg(feature = "gpu")]
+            let mut gpu_synced_iter: Option<u32> = Some(gpu_iteration);
 
             loop {
                 pf_yield_to_waiters();
@@ -2340,28 +2351,30 @@ async fn pf_solve(
                 if stopping && !check_at_stop {
                     #[cfg(feature = "gpu")]
                     if let Some(g) = gpu.as_ref() {
-                        let mut s = lock_unpoisoned(&solver);
-                        if let Err(err) =
-                            pf_publish_gpu_snapshot(&mut s, &status, gpu_iteration, |s| {
-                                g.sync_to_cpu(s)
-                            })
-                        {
-                            // final download failed: browse/save keep serving
-                            // the last successful checkpoint — say so instead
-                            // of silently presenting stale data as current
-                            println!(
-                                "preflop gpu final sync failed ({err}); \
-                             CPU data is from the last checkpoint"
-                            );
-                            let mut st = status.lock().unwrap();
-                            st.gpu = false;
-                            st.gpu_note = format!(
-                                "GPU final sync failed: {err} — browse/save show \
-                             the last completed checkpoint"
-                            );
-                            s.iteration = st.published_iteration;
-                        } else {
-                            status.lock().unwrap().published_iteration = s.iteration;
+                        if gpu_synced_iter != Some(gpu_iteration) {
+                            let mut s = lock_unpoisoned(&solver);
+                            if let Err(err) =
+                                pf_publish_gpu_snapshot(&mut s, &status, gpu_iteration, |s| {
+                                    g.sync_to_cpu(s)
+                                })
+                            {
+                                // final download failed: browse/save keep serving
+                                // the last successful checkpoint — say so instead
+                                // of silently presenting stale data as current
+                                println!(
+                                    "preflop gpu final sync failed ({err}); \
+                                 CPU data is from the last checkpoint"
+                                );
+                                let mut st = status.lock().unwrap();
+                                st.gpu = false;
+                                st.gpu_note = format!(
+                                    "GPU final sync failed: {err} — browse/save show \
+                                 the last completed checkpoint"
+                                );
+                                s.iteration = st.published_iteration;
+                            } else {
+                                status.lock().unwrap().published_iteration = s.iteration;
+                            }
                         }
                     }
                     let mut s = lock_unpoisoned(&solver);
@@ -2385,6 +2398,7 @@ async fn pf_solve(
                                 // GPU state is self-contained after construction. Do not
                                 // make each click wait for another full device iteration.
                                 drop(s);
+                                gpu_synced_iter = None;
                                 let result = g.try_iterate_counter(&mut gpu_iteration, Some(&stop));
                                 s = lock_unpoisoned(&solver);
                                 completed = matches!(result, Ok(true));
@@ -2400,6 +2414,7 @@ async fn pf_solve(
                                             |s| g.sync_to_cpu(s),
                                         ) {
                                             Ok(()) => {
+                                                gpu_synced_iter = Some(gpu_iteration);
                                                 s.refresh_leaf_values();
                                                 if let Err(err) = g.upload_leaf_corr(&s) {
                                                     failed = Some(format!(
@@ -2474,12 +2489,17 @@ async fn pf_solve(
                         // download stages BOTH arenas transactionally for coherent reads.
                         #[cfg(feature = "gpu")]
                         let published = if let Some(g) = gpu.as_ref() {
-                            if pf_preview_due(done, req.early_preview) {
+                            if gpu_synced_iter == Some(gpu_iteration) {
+                                true
+                            } else if pf_preview_due(done, req.early_preview) {
                                 status.lock().unwrap().phase = "publishing".into();
                                 match pf_publish_gpu_snapshot(&mut s, &status, gpu_iteration, |s| {
                                     g.sync_to_cpu(s)
                                 }) {
-                                    Ok(()) => true,
+                                    Ok(()) => {
+                                        gpu_synced_iter = Some(gpu_iteration);
+                                        true
+                                    }
                                     Err(err) => {
                                         status.lock().unwrap().preview_note = format!(
                                     "Early preview unavailable ({err}); keeping the previous snapshot.");
@@ -2537,9 +2557,14 @@ async fn pf_solve(
                             // at this snapshot's strategies (the gap a reload of it
                             // reports), not the blend the solve iterates on.
                             let leaf_ready = if s.leaf_terminals().is_some() {
-                                let synced = if s.leaf_values_stale_at(gpu_iteration) {
+                                let synced = if s.leaf_values_stale_at(gpu_iteration)
+                                    && gpu_synced_iter != Some(gpu_iteration)
+                                {
                                     pf_publish_gpu_snapshot(&mut s, &status, gpu_iteration, |s| {
                                         g.sync_to_cpu(s)
+                                    })
+                                    .map(|()| {
+                                        gpu_synced_iter = Some(gpu_iteration);
                                     })
                                     .map_err(|err| format!("learned correction sync failed: {err}"))
                                 } else {
@@ -2573,17 +2598,26 @@ async fn pf_solve(
                                     match measured.and_then(|ge| restored.map(|()| ge)) {
                                         Ok(ge) => {
                                             // keep browse/export in sync with the device
-                                            match pf_publish_gpu_snapshot(
-                                                &mut s,
-                                                &status,
-                                                gpu_iteration,
-                                                |s| g.sync_to_cpu(s),
-                                            ) {
-                                                Ok(()) => ge_gpu = Some(ge),
-                                                Err(err) => {
-                                                    gpu_err = Some(format!(
-                                                        "checkpoint sync failed: {err}"
-                                                    ))
+                                            // (skip if already synced at this iteration by a
+                                            // Leafnet refresh or measurement sync above)
+                                            if gpu_synced_iter == Some(gpu_iteration) {
+                                                ge_gpu = Some(ge);
+                                            } else {
+                                                match pf_publish_gpu_snapshot(
+                                                    &mut s,
+                                                    &status,
+                                                    gpu_iteration,
+                                                    |s| g.sync_to_cpu(s),
+                                                ) {
+                                                    Ok(()) => {
+                                                        gpu_synced_iter = Some(gpu_iteration);
+                                                        ge_gpu = Some(ge);
+                                                    }
+                                                    Err(err) => {
+                                                        gpu_err = Some(format!(
+                                                            "checkpoint sync failed: {err}"
+                                                        ))
+                                                    }
                                                 }
                                             }
                                         }
@@ -3711,21 +3745,101 @@ fn solve_board(
         Some(c) => c.start(&mut solver, arena_mb, cap_mb),
         None => 0,
     };
-    let (iters, pct, engine) = report_solve(&mut solver, max_iterations, target, stop);
-    if pct < 0.0 {
-        // STOP arrived mid-solve (the -1 sentinel): the board is
-        // unconverged — discard it instead of recording a garbage row
-        return Err(BoardErr::Stopped);
-    }
-    let iters = iters - clock;
     let mut lock_summary = serde_json::Value::Null;
     let mut adapt_pct = None;
-    if let (Some(c), Some(_)) = (carry.as_deref_mut(), villain) {
-        // the next size starts from the solve of the spot, not from the
-        // hero's answer to the locked villain: keep a copy before the lock
-        c.leave_copy(&solver, arena_mb, cap_mb);
-    }
-    if let Some(v) = villain {
+    let need_final_regrets = |has_trust: bool| lines_dir.is_some() && why && !has_trust;
+    let (iters, pct, engine) = if let Some(v) = villain {
+        // Keep the GpuSolver alive across baseline -> profile lock -> adaptation
+        // so we skip rebuilding GpuPlan, reallocating VRAM, and re-uploading
+        // gigabytes of arenas — and compute trust_readout directly on the GPU.
+        #[cfg(feature = "gpu")]
+        let mut live_gpu: Option<solver::gpu::GpuSolver> = None;
+        #[cfg(feature = "gpu")]
+        let baseline_need_regrets = carry.is_some();
+        let (iters, pct, engine) = {
+            #[cfg(feature = "gpu")]
+            {
+                if gpu_enabled() {
+                    match solver::gpu::GpuSolver::new(&solver) {
+                        Ok(mut gpu) => {
+                            let base = solver.iteration;
+                            match gpu_run_loop(
+                                &mut gpu,
+                                &solver,
+                                base,
+                                max_iterations,
+                                target,
+                                stop,
+                                &|_, _| {},
+                            ) {
+                                GpuRun::Done(it, pct) => {
+                                    match gpu_sync_solver(
+                                        &mut gpu,
+                                        &mut solver,
+                                        baseline_need_regrets,
+                                    ) {
+                                        Ok(()) => {
+                                            live_gpu = Some(gpu);
+                                            (it, pct, "gpu")
+                                        }
+                                        Err(e) => {
+                                            println!(
+                                                "report: GPU readback failed on {} ({e}); solving on CPU",
+                                                solver.spot.config.board
+                                            );
+                                            report_solve_cpu(
+                                                &mut solver,
+                                                max_iterations,
+                                                target,
+                                                stop,
+                                                &|_, _| {},
+                                            )
+                                        }
+                                    }
+                                }
+                                GpuRun::Stopped(it) => (it, -1.0, "gpu"),
+                                GpuRun::Failed(e) => {
+                                    println!(
+                                        "report: no GPU solve of {} ({e}); solving on CPU",
+                                        solver.spot.config.board
+                                    );
+                                    report_solve_cpu(
+                                        &mut solver,
+                                        max_iterations,
+                                        target,
+                                        stop,
+                                        &|_, _| {},
+                                    )
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            println!(
+                                "report: no GPU solve of {} (it does not fit the card: {e}); solving on CPU",
+                                solver.spot.config.board
+                            );
+                            report_solve_cpu(&mut solver, max_iterations, target, stop, &|_, _| {})
+                        }
+                    }
+                } else {
+                    report_solve_cpu(&mut solver, max_iterations, target, stop, &|_, _| {})
+                }
+            }
+            #[cfg(not(feature = "gpu"))]
+            {
+                report_solve_cpu(&mut solver, max_iterations, target, stop, &|_, _| {})
+            }
+        };
+        if pct < 0.0 {
+            // STOP arrived mid-solve (the -1 sentinel): the board is
+            // unconverged — discard it instead of recording a garbage row
+            return Err(BoardErr::Stopped);
+        }
+        if let Some(c) = carry.as_deref_mut() {
+            // the next size starts from the solve of the spot, not from the
+            // hero's answer to the locked villain: keep a copy before the lock
+            c.leave_copy(&solver, arena_mb, cap_mb);
+        }
         match solver.lock_profile_context(v.player, &v.stats, v.aggressor, v.pot_type) {
             Ok(sm) => {
                 lock_summary = serde_json::json!({
@@ -3735,8 +3849,70 @@ fn solve_board(
                 if v.trust.is_some() {
                     solver.set_trust(v.trust).map_err(BoardErr::Failed)?;
                 }
-                // hero re-adapts against the locked villain
-                let (_, pct2, _) = report_solve(&mut solver, max_iterations / 2, target, stop);
+                let final_need_regrets = need_final_regrets(v.trust.is_some());
+                #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]
+                let mut gpu_readout = None;
+                let pct2 = {
+                    #[cfg(feature = "gpu")]
+                    let mut adapted_on_gpu: Option<f64> = None;
+                    #[cfg(feature = "gpu")]
+                    if let Some(mut gpu) = live_gpu.take() {
+                        let adapt_res = gpu.update_locks(&solver).and_then(|()| {
+                            let base = gpu.iteration;
+                            match gpu_run_loop(
+                                &mut gpu,
+                                &solver,
+                                base,
+                                max_iterations / 2,
+                                target,
+                                stop,
+                                &|_, _| {},
+                            ) {
+                                GpuRun::Done(_, p2) => {
+                                    if v.trust.is_some() {
+                                        gpu_readout = gpu.trust_readout(&solver).ok();
+                                    }
+                                    gpu_sync_solver(&mut gpu, &mut solver, final_need_regrets)?;
+                                    Ok(p2)
+                                }
+                                GpuRun::Stopped(_) => Ok(-1.0),
+                                GpuRun::Failed(e) => Err(e),
+                            }
+                        });
+                        match adapt_res {
+                            Ok(p2) => adapted_on_gpu = Some(p2),
+                            Err(e) => {
+                                // Restore regrets if baseline only synced strat so
+                                // the CPU fallback starts from the exact baseline.
+                                if !baseline_need_regrets {
+                                    let _ = gpu.sync_regrets(&mut solver);
+                                }
+                                drop(gpu);
+                                println!(
+                                    "report: GPU adaptation failed on {} ({e}); adapting on CPU",
+                                    solver.spot.config.board
+                                );
+                            }
+                        }
+                    }
+                    #[cfg(feature = "gpu")]
+                    let fallback = adapted_on_gpu;
+                    #[cfg(not(feature = "gpu"))]
+                    let fallback: Option<f64> = None;
+                    match fallback {
+                        Some(p2) => p2,
+                        None => {
+                            let (_, p2, _) = report_solve_with_sync(
+                                &mut solver,
+                                max_iterations / 2,
+                                target,
+                                stop,
+                                final_need_regrets,
+                            );
+                            p2
+                        }
+                    }
+                };
                 if pct2 < 0.0 {
                     // STOP mid-re-adapt: hero is half-adapted to the
                     // locked villain — discard this board too
@@ -3744,9 +3920,7 @@ fn solve_board(
                 }
                 adapt_pct = Some(pct2);
                 if v.trust.is_some() {
-                    // what the dial bought and cost on this board (CPU
-                    // traversals of the synced solve, a few seconds)
-                    if let Ok(r) = solver.trust_readout() {
+                    if let Some(r) = gpu_readout.or_else(|| solver.trust_readout().ok()) {
                         lock_summary["trust"] = serde_json::json!(r);
                     }
                 }
@@ -3757,7 +3931,20 @@ fn solve_board(
                 )))
             }
         }
-    }
+        (iters - clock, pct, engine)
+    } else {
+        // Ordinary reports only read average strategies (`strat`), never
+        // `regrets`, unless warm-starting a sweep or running WHY aside copies.
+        let need_regrets = carry.is_some() || need_final_regrets(false);
+        let (iters, pct, engine) =
+            report_solve_with_sync(&mut solver, max_iterations, target, stop, need_regrets);
+        if pct < 0.0 {
+            // STOP arrived mid-solve (the -1 sentinel): the board is
+            // unconverged — discard it instead of recording a garbage row
+            return Err(BoardErr::Stopped);
+        }
+        (iters - clock, pct, engine)
+    };
     solver.ensure_symmetric();
     let view = solver.node_view(&[]).map_err(BoardErr::Failed)?;
     let pot = spot.starting_pot;
@@ -4110,6 +4297,25 @@ fn report_solve(
     report_solve_watch(solver, max_iterations, target, stop, &|_, _| {})
 }
 
+/// Like `report_solve`, allowing callers that only read average strategies
+/// (ordinary reports without warm-start or WHY) to skip downloading regrets.
+fn report_solve_with_sync(
+    solver: &mut Solver,
+    max_iterations: u32,
+    target: f64,
+    stop: &AtomicBool,
+    sync_regrets: bool,
+) -> (u32, f64, &'static str) {
+    report_solve_inner(
+        solver,
+        max_iterations,
+        target,
+        stop,
+        &|_, _| {},
+        sync_regrets,
+    )
+}
+
 /// How a solve on the graphics card went.
 #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
 enum GpuRun {
@@ -4121,31 +4327,22 @@ enum GpuRun {
     Failed(String),
 }
 
-/// One solve on the graphics card and nowhere else, to `target` (% of the
-/// pot) or `max_iterations` more iterations. The solver holds the result
-/// only after `Done` or `Stopped`.
+/// Run an existing `GpuSolver` for up to `max_iterations` additional rounds or
+/// until exploitability reaches `target` (% pot), without syncing or dropping
+/// the device engine.
 #[cfg(feature = "gpu")]
-fn gpu_solve(
-    solver: &mut Solver,
+fn gpu_run_loop(
+    gpu: &mut solver::gpu::GpuSolver,
+    solver: &Solver,
+    base: u32,
     max_iterations: u32,
     target: f64,
     stop: &AtomicBool,
     seen: &dyn Fn(u32, f64),
 ) -> GpuRun {
-    if !gpu_enabled() {
-        return GpuRun::Failed("the graphics card is switched off (SOLVER_GPU=0)".into());
-    }
     let pot = solver.spot.tree.config.starting_pot;
-    let base = solver.iteration;
-    // Both fresh and profile-adaptation solves can run on the GPU. New
-    // devices upload the current arenas and locks, preserving the baseline.
-    let mut gpu = match solver::gpu::GpuSolver::new(solver) {
-        Ok(gpu) => gpu,
-        Err(e) => return GpuRun::Failed(format!("it does not fit the card: {e}")),
-    };
     loop {
         if stop.load(Ordering::Relaxed) {
-            let _ = gpu.sync_to_cpu(solver);
             return GpuRun::Stopped(gpu.iteration);
         }
         if let Err(e) = gpu.iterate() {
@@ -4166,14 +4363,70 @@ fn gpu_solve(
             let pct = e / pot * 100.0;
             seen(it, pct);
             if pct <= target || it >= max_iterations {
-                return match gpu.sync_to_cpu(solver) {
-                    Ok(_) => GpuRun::Done(gpu.iteration, pct),
-                    Err(e) => GpuRun::Failed(format!(
-                        "the result could not be read back from the card: {e}"
-                    )),
-                };
+                return GpuRun::Done(gpu.iteration, pct);
             }
         }
+    }
+}
+
+#[cfg(feature = "gpu")]
+fn gpu_sync_solver(
+    gpu: &mut solver::gpu::GpuSolver,
+    solver: &mut Solver,
+    sync_regrets: bool,
+) -> Result<(), String> {
+    if sync_regrets {
+        gpu.sync_to_cpu(solver)
+    } else {
+        gpu.sync_strategy(solver)
+    }
+}
+
+/// One solve on the graphics card and nowhere else, to `target` (% of the
+/// pot) or `max_iterations` more iterations. The solver holds the result
+/// only after `Done` or `Stopped`.
+#[cfg(feature = "gpu")]
+fn gpu_solve(
+    solver: &mut Solver,
+    max_iterations: u32,
+    target: f64,
+    stop: &AtomicBool,
+    seen: &dyn Fn(u32, f64),
+) -> GpuRun {
+    gpu_solve_with_sync(solver, max_iterations, target, stop, seen, true)
+}
+
+#[cfg(feature = "gpu")]
+fn gpu_solve_with_sync(
+    solver: &mut Solver,
+    max_iterations: u32,
+    target: f64,
+    stop: &AtomicBool,
+    seen: &dyn Fn(u32, f64),
+    sync_regrets: bool,
+) -> GpuRun {
+    if !gpu_enabled() {
+        return GpuRun::Failed("the graphics card is switched off (SOLVER_GPU=0)".into());
+    }
+    let base = solver.iteration;
+    // Both fresh and profile-adaptation solves can run on the GPU. New
+    // devices upload the current arenas and locks, preserving the baseline.
+    let mut gpu = match solver::gpu::GpuSolver::new(solver) {
+        Ok(gpu) => gpu,
+        Err(e) => return GpuRun::Failed(format!("it does not fit the card: {e}")),
+    };
+    match gpu_run_loop(&mut gpu, solver, base, max_iterations, target, stop, seen) {
+        GpuRun::Done(it, pct) => match gpu_sync_solver(&mut gpu, solver, sync_regrets) {
+            Ok(_) => GpuRun::Done(it, pct),
+            Err(e) => GpuRun::Failed(format!(
+                "the result could not be read back from the card: {e}"
+            )),
+        },
+        GpuRun::Stopped(it) => {
+            let _ = gpu_sync_solver(&mut gpu, solver, sync_regrets);
+            GpuRun::Stopped(it)
+        }
+        GpuRun::Failed(e) => GpuRun::Failed(e),
     }
 }
 
@@ -4209,11 +4462,22 @@ fn report_solve_watch(
     stop: &AtomicBool,
     seen: &dyn Fn(u32, f64),
 ) -> (u32, f64, &'static str) {
-    let pot = solver.spot.tree.config.starting_pot;
-    let base = solver.iteration;
+    report_solve_inner(solver, max_iterations, target, stop, seen, true)
+}
+
+fn report_solve_inner(
+    solver: &mut Solver,
+    max_iterations: u32,
+    target: f64,
+    stop: &AtomicBool,
+    seen: &dyn Fn(u32, f64),
+    sync_regrets: bool,
+) -> (u32, f64, &'static str) {
+    #[cfg(not(feature = "gpu"))]
+    let _ = sync_regrets;
     #[cfg(feature = "gpu")]
     if gpu_enabled() {
-        match gpu_solve(solver, max_iterations, target, stop, seen) {
+        match gpu_solve_with_sync(solver, max_iterations, target, stop, seen, sync_regrets) {
             GpuRun::Done(iterations, pct) => return (iterations, pct, "gpu"),
             GpuRun::Stopped(iterations) => return (iterations, -1.0, "gpu"),
             // LOUD fallback: a report silently crawling on CPU because the
@@ -4224,6 +4488,18 @@ fn report_solve_watch(
             ),
         }
     }
+    report_solve_cpu(solver, max_iterations, target, stop, seen)
+}
+
+fn report_solve_cpu(
+    solver: &mut Solver,
+    max_iterations: u32,
+    target: f64,
+    stop: &AtomicBool,
+    seen: &dyn Fn(u32, f64),
+) -> (u32, f64, &'static str) {
+    let pot = solver.spot.tree.config.starting_pot;
+    let base = solver.iteration;
     loop {
         if stop.load(Ordering::Relaxed) {
             return (solver.iteration, -1.0, "cpu");

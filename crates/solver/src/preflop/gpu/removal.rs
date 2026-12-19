@@ -90,14 +90,16 @@ impl RemovalGpu {
 }
 
 impl PreflopGpu {
-    /// Per-rank masses of the current reach, and the heads-up showdowns
-    /// repriced against the conditioned opponent range. Runs right after
-    /// pf_terminal, before the kernels that add to its values.
-    pub(super) fn removal_heads_up(&mut self, p: i32) -> Result<(), String> {
+    /// Per-rank masses of the current reach (`d_reach`). Runs once right after
+    /// `pf_reach_mass` in `down()`, so evaluation shares one pass across all seats.
+    pub(super) fn removal_rank_mass(&mut self) -> Result<(), String> {
         let Some(r) = &mut self.removal else {
             return Ok(());
         };
         let blocks = self.d_reach_mass.len() as u32;
+        if blocks == 0 {
+            return Ok(());
+        }
         unsafe {
             self.stream
                 .launch_builder(&r.f_rank_mass)
@@ -105,11 +107,22 @@ impl PreflopGpu {
                 .arg(&blocks)
                 .arg(&mut r.d_rank_mass)
                 .launch(LaunchConfig {
-                    grid_dim: (blocks.div_ceil(256), 1, 1),
-                    block_dim: (256, 1, 1),
+                    grid_dim: (blocks.div_ceil(4), 1, 1),
+                    block_dim: (128, 1, 1),
                     shared_mem_bytes: 0,
                 })
                 .map_err(e)?;
+        }
+        Ok(())
+    }
+
+    /// Reprice heads-up showdowns against the conditioned opponent range.
+    /// Runs right after `pf_terminal`, before the kernels that add to its values.
+    pub(super) fn removal_heads_up(&mut self, p: i32) -> Result<(), String> {
+        let Some(r) = &mut self.removal else {
+            return Ok(());
+        };
+        unsafe {
             if r.hu_count > 0 {
                 let count = r.hu_count as i32;
                 self.stream

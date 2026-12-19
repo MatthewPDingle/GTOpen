@@ -631,7 +631,12 @@ impl Solver {
     pub fn trust_readout(&self) -> Result<TrustReadout, String> {
         let r = self.readout_trust()?;
         let c = self.rnr_root_cfvs(&r, true);
-        self.readout_from(&r, &c, self.exploitability())
+        let exploit = if self.rnr_active().is_some() {
+            self.rnr_exploitability_from(&r, &c)
+        } else {
+            self.exploitability()
+        };
+        self.readout_from(&r, &c, exploit)
     }
 }
 
