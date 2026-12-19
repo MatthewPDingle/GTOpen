@@ -2437,13 +2437,7 @@ impl GpuSolver {
             if let Some(f) = self.d_free.as_mut() {
                 self.stream.memset_zeros(&mut f.strat).map_err(e)?;
             }
-            // Use the device's own iteration if the host solver hasn't synced
-            // yet (mid-solve POST /api/trust), capped at WARM_CLOCK so DCFR
-            // preserves carried regrets.
-            self.iteration = self
-                .iteration
-                .max(solver.iteration)
-                .min(crate::warm::WARM_CLOCK);
+            self.iteration = solver.iteration;
             self.average_epoch = solver.average_epoch;
         }
         match self.rnr {
