@@ -125,6 +125,15 @@ pub struct HuGpuOptions {
     /// (tests, transfer measurements). [`estimate_compact_host_layout`]
     /// predicts the choice.
     pub host_paging: Option<bool>,
+    /// Page-locked host memory host paging may allocate: the paged groups'
+    /// regrets and strategy sums (`PagingInfo::host_pinned_bytes`), checked
+    /// before anything is allocated. The strategy-sum half stays pinned
+    /// after the solve, in the compact strategy `finish_compact` attaches
+    /// (`PagingInfo::host_pinned_after_solve_bytes`). A layout that needs
+    /// more is refused with the bytes it needs. Only the page-locked
+    /// images count: the resident groups' strategy sums are downloaded to
+    /// ordinary host memory by `finish_compact`. None: unlimited.
+    pub host_budget_bytes: Option<u64>,
 }
 
 impl HuGpuOptions {
@@ -147,6 +156,9 @@ pub struct PagingInfo {
     pub windows: usize,
     /// Page-locked host memory: regrets + strategy sums of the paged groups.
     pub host_pinned_bytes: u64,
+    /// Of it, the strategy sums: still pinned after the solve, in the
+    /// compact strategy (`finish_compact`); the regrets are freed.
+    pub host_pinned_after_solve_bytes: u64,
     /// Regrets + strategy sums of the resident region (root part + resident
     /// groups) on the device.
     pub resident_arena_bytes: u64,
@@ -167,6 +179,7 @@ impl PagingInfo {
             paged,
             windows: a.windows,
             host_pinned_bytes: a.host_bytes(),
+            host_pinned_after_solve_bytes: a.strategy_host_bytes(),
             resident_arena_bytes: (a.resident[0] + a.resident[1]) as u64 * 8,
             h2d_bytes_per_iter: up,
             d2h_bytes_per_iter: down,
@@ -498,6 +511,16 @@ struct NoFit {
     groups: Vec<Vec<u8>>,
 }
 
+/// Why a paged layout is refused for the host budget.
+fn host_nofit_msg(need: u64, kept: u64, budget: u64) -> String {
+    format!(
+        "host paging needs ~{:.0} MB of page-locked host memory ({:.0} MB of it stays pinned for the strategy after the solve; host budget {:.0} MB)",
+        need as f64 / 1e6,
+        kept as f64 / 1e6,
+        budget as f64 / 1e6
+    )
+}
+
 fn nofit_msg(need: u64, budget: u64) -> String {
     format!(
         "spot needs ~{:.0} MB VRAM (budget {:.0} MB)",
@@ -656,6 +679,14 @@ fn choose_layout(
                             "{} with host-paged turn groups",
                             nofit_msg(bytes.total(), budget)
                         ),
+                        bytes,
+                        ordered,
+                    ));
+                }
+                // the page-locked images, before anything is allocated
+                if let Some(host) = o.host_budget_bytes.filter(|&h| a.host_bytes() > h) {
+                    return Err(nofit(
+                        host_nofit_msg(a.host_bytes(), a.strategy_host_bytes(), host),
                         bytes,
                         ordered,
                     ));
@@ -1798,7 +1829,7 @@ impl GpuSolver {
         };
         if let Some(pl) = page_layout {
             let sweeps = gpu.sweeps.len();
-            let mut pager = Pager::new(&gpu._ctx, pl, sweeps)?;
+            let mut pager = Pager::new(&gpu._ctx, &gpu.stream, pl, sweeps)?;
             pager.dev = [
                 [
                     dptr(&gpu.d_regrets[0], &gpu.stream),
@@ -1858,6 +1889,7 @@ impl GpuSolver {
     }
 
     pub fn iterate(&mut self) -> Result<(), String> {
+        self.settle_paging()?;
         self.iteration += 1;
         let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration).regrets_ahead(
             self.algo,
@@ -1929,6 +1961,7 @@ impl GpuSolver {
     /// time per kernel kind. Sync overhead distorts absolute numbers, but the
     /// proportions show where the time goes.
     pub fn iterate_profiled(&mut self) -> Result<Profile, String> {
+        self.settle_paging()?;
         self.iteration += 1;
         let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration).regrets_ahead(
             self.algo,
@@ -1953,6 +1986,7 @@ impl GpuSolver {
     /// it waited for transfers and the copy engines' busy time and bytes per
     /// direction (same arithmetic as `iterate`).
     pub fn iterate_timed(&mut self) -> Result<PageTiming, String> {
+        self.settle_paging()?;
         self.iteration += 1;
         let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration).regrets_ahead(
             self.algo,
@@ -1995,6 +2029,7 @@ impl GpuSolver {
     /// the GPU (best-response and, with rake, average-EV sweeps). Mirrors
     /// `Solver::exploitability`.
     pub fn exploitability(&mut self, solver: &Solver) -> Result<f64, String> {
+        self.settle_paging()?;
         if let Some(r) = self.rnr {
             // "trust the read": convergence of the trust game (rnr.rs)
             let c = self.rnr_root_cfvs(r, false)?;
@@ -3125,8 +3160,8 @@ impl GpuSolver {
         match self.pager.take() {
             Some(mut pg) => {
                 // the paged groups' strategy sums are already in the pinned images
-                pg.synchronize()?;
-                pg.drop_regrets();
+                pg.drain()?;
+                pg.drop_regrets()?;
                 for p in 0..2 {
                     let res = pg.layout.arenas.resident[p];
                     if res > 0 {
@@ -3141,7 +3176,7 @@ impl GpuSolver {
                     }
                     parts[p].push(crate::compact::ArenaPart {
                         start: res as u64,
-                        data: Box::new(pg.take_strategy(p)),
+                        data: Box::new(pg.take_strategy(p)?),
                     });
                 }
             }
@@ -3160,6 +3195,16 @@ impl GpuSolver {
         solver.attach_compact(c);
         solver.iteration = iteration;
         Ok(())
+    }
+
+    /// Host paging: before issuing paged work, wait out the copies of a
+    /// sweep that stopped on an error (`Pager::settle`). Outside any graph
+    /// capture, so the wait never lands in one.
+    fn settle_paging(&self) -> Result<(), String> {
+        match &self.pager {
+            Some(pg) => pg.settle(),
+            None => Ok(()),
+        }
     }
 
     /// Block until all queued GPU work is done (for timing).
@@ -3307,9 +3352,12 @@ impl GpuSolver {
             .as_ref()
             .ok_or("arena_image needs a compact host solve")?;
         self.stream.synchronize().map_err(e)?;
-        if let Some(pg) = &self.pager {
-            pg.synchronize()?;
-        }
+        // drained (paged runs): the images are complete
+        let paged = self
+            .pager
+            .as_ref()
+            .map(|pg| pg.image(which, p))
+            .transpose()?;
         let dev = self
             .stream
             .clone_dtoh(if which == 0 {
@@ -3325,10 +3373,10 @@ impl GpuSolver {
                 continue;
             }
             let len = node.num_children as usize * nh;
-            match &self.pager {
-                Some(pg) if host_off[i] as usize >= pg.layout.arenas.resident[p] => {
+            match (&self.pager, paged) {
+                (Some(pg), Some(image)) if host_off[i] as usize >= pg.layout.arenas.resident[p] => {
                     let at = host_off[i] as usize - pg.layout.arenas.resident[p];
-                    out.extend_from_slice(&pg.image(which, p)[at..at + len]);
+                    out.extend_from_slice(&image[at..at + len]);
                 }
                 _ => {
                     let at = self.h_node_data_off[i] as usize;
@@ -3560,6 +3608,13 @@ impl GpuSolver {
 
 impl Drop for GpuSolver {
     fn drop(&mut self) {
+        // Host paging's copies run on their own streams, and the device
+        // arenas' frees are not ordered against them (event tracking is
+        // off): wait for every queued copy before a window or a pinned
+        // image is released — also after a sweep that stopped on an error.
+        if let Some(pg) = &self.pager {
+            let _ = pg.drain();
+        }
         let _ = self.stream.synchronize();
     }
 }
@@ -3787,6 +3842,28 @@ impl PinnedBuf {
     }
     pub(crate) fn as_mut_slice(&mut self) -> &mut [f32] {
         unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+    /// Pointer to `len` floats at `start` for the copy engine to write,
+    /// taken from the allocation this buffer owns (no slice of it is
+    /// formed). Bounds-checked. The caller keeps host reads of the range
+    /// until the copy is known complete.
+    pub(crate) fn write_ptr(&self, start: usize, len: usize) -> *mut f32 {
+        self.range_ptr(start, len)
+    }
+    /// Pointer to `len` floats at `start` for the copy engine to read
+    /// (bounds-checked, no slice formed): other ranges of the buffer may be
+    /// written by a copy at the same time.
+    pub(crate) fn read_ptr(&self, start: usize, len: usize) -> *const f32 {
+        self.range_ptr(start, len)
+    }
+    fn range_ptr(&self, start: usize, len: usize) -> *mut f32 {
+        assert!(
+            start.checked_add(len).is_some_and(|end| end <= self.len),
+            "pinned range {start}+{len} outside {}",
+            self.len
+        );
+        // SAFETY: in bounds of the allocation (checked above)
+        unsafe { self.ptr.add(start) }
     }
 }
 
@@ -5987,6 +6064,34 @@ mod tests {
                     !host_mid.fits && host_mid.paging.is_none(),
                     "{label}: a store with arenas never pages"
                 );
+                // the page-locked budget (every group paged, and auto): one
+                // byte short is refused with what it needs and what stays
+                // pinned after the solve; exactly enough fits unchanged
+                assert_eq!(pa.host_pinned_after_solve_bytes * 2, pa.host_pinned_bytes);
+                let all_o = HuGpuOptions {
+                    host_paging: Some(true),
+                    ..base.clone()
+                };
+                for (what, o, p) in [("all paged", all_o, &pa), ("auto", mixed_o.clone(), &pm)] {
+                    let need = p.host_pinned_bytes;
+                    let short = est(&HuGpuOptions {
+                        host_budget_bytes: Some(need - 1),
+                        ..o.clone()
+                    });
+                    assert!(!short.fits, "{label} {what}");
+                    let err = short.error.unwrap();
+                    assert_eq!(
+                        err,
+                        host_nofit_msg(need, p.host_pinned_after_solve_bytes, need - 1),
+                        "{label} {what}"
+                    );
+                    let ok = est(&HuGpuOptions {
+                        host_budget_bytes: Some(need),
+                        ..o
+                    });
+                    assert!(ok.fits, "{label} {what}: {:?}", ok.error);
+                    assert_eq!(ok.paging.as_ref(), Some(p), "{label} {what}");
+                }
                 if k == 1 {
                     let tight = est(&HuGpuOptions {
                         budget_bytes: Some(all.bytes.total() - 1),
@@ -6065,6 +6170,58 @@ mod tests {
     /// after 50 (captured graphs), after a timed and a profiled iteration;
     /// device exploitability bit for bit at every 10th iteration; the compact
     /// host stores read identically after `finish_compact`.
+    /// A paged sweep left open (copy streams forked, uploads queued, never
+    /// joined: the state an error inside a sweep leaves behind) is settled
+    /// by the next entry point, before the first iteration, between eager
+    /// iterations, with captured graphs and before an evaluation, and no
+    /// sweep is left open after each; regrets, strategy sums and
+    /// exploitability then match the resident layout bit for bit. The sweep
+    /// is abandoned before any kernel reads its windows, so this covers the
+    /// bookkeeping, not a half-finished iteration (which an error leaves
+    /// invalid). Dropping the solver with a sweep open drains it first.
+    #[test]
+    fn gpu_paged_abandoned_sweep_recovers() {
+        let s = scratch_solver("KsQs2d", 0.0);
+        let resident_o = HuGpuOptions {
+            host_paging: Some(false),
+            ..grouped(Some(1))
+        };
+        let all_o = HuGpuOptions {
+            host_paging: Some(true),
+            ..grouped(Some(1))
+        };
+        let (sr, sp) = (compact_solver(&s), compact_solver(&s));
+        let mut r = GpuSolver::with_options(&sr, &resident_o).expect("test requires CUDA");
+        let mut pg = GpuSolver::with_options(&sp, &all_o).unwrap();
+        let abandon = |g: &GpuSolver, p: usize| {
+            let pager = g.pager.as_ref().unwrap();
+            pager.begin(&g.stream, PageKind::Iterate(p)).unwrap();
+            pager.before(&g.stream, 1).unwrap();
+            assert!(pager.sweep_open());
+        };
+        abandon(&pg, 0);
+        for i in 1..=12u32 {
+            for g in [&mut r, &mut pg] {
+                g.iterate().unwrap();
+            }
+            assert!(!pg.pager.as_ref().unwrap().sweep_open());
+            if i == 1 || i == 6 {
+                // eager (the next iteration captures), then with graphs
+                abandon(&pg, i as usize % 2);
+            }
+        }
+        assert!(pg.graphs.is_some(), "paged sweeps were captured");
+        assert_same_images(&r, &sr, &pg, &sp, "after abandoned sweeps");
+        abandon(&pg, 1);
+        assert_eq!(
+            pg.exploitability(&sp).unwrap().to_bits(),
+            r.exploitability(&sr).unwrap().to_bits(),
+            "exploitability after an abandoned sweep"
+        );
+        abandon(&pg, 0);
+        drop(pg);
+    }
+
     #[test]
     fn gpu_paged_groups_match_resident() {
         let mut cases: Vec<(String, Solver)> = Vec::new();
