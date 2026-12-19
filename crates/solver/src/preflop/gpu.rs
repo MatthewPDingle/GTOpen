@@ -3461,40 +3461,6 @@ impl PreflopGpu {
         Ok(())
     }
 
-    /// Copy only the strategy-sum arena back to CPU (half the PCIe and copy
-    /// traffic of `sync_to_cpu`). Suitable when only average strategies are
-    /// read (e.g., Leafnet refresh between full checkpoints) and the GPU
-    /// remains the source of truth for regrets.
-    pub fn sync_strat_only_to_cpu(&self, s: &mut PreflopSolver) -> Result<(), String> {
-        if self.arena_len == 0 {
-            return Ok(());
-        }
-        let mut snapshot = self.h_snapshot.lock().map_err(e)?;
-        if snapshot.is_none() {
-            *snapshot = PinnedBuf::new(&self._ctx, self.arena_len * 2).ok();
-        }
-        let Some(buf) = snapshot.as_mut() else {
-            let strat = self
-                .stream
-                .clone_dtoh(&self.d_strat.slice(0..self.arena_len))
-                .map_err(e)?;
-            unsafe {
-                s.strat_sum.slice_mut().copy_from_slice(&strat);
-            }
-            return Ok(());
-        };
-        let strat = &mut buf.as_mut_slice()[..self.arena_len];
-        self.stream
-            .memcpy_dtoh(&self.d_strat.slice(0..self.arena_len), strat)
-            .map_err(e)?;
-        self.stream.synchronize().map_err(e)?;
-        // SAFETY: &mut PreflopSolver → no concurrent traversal
-        unsafe {
-            s.strat_sum.slice_mut().copy_from_slice(strat);
-        }
-        Ok(())
-    }
-
     /// Upload the host's learned corrections after `refresh_leaf_values`,
     /// `leaf_measure_begin` or `leaf_measure_end` (no-op when they have not
     /// changed since the last upload). Captured

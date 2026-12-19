@@ -360,7 +360,17 @@ mod tests {
     #[test]
     fn whole_batch_windows_fit_the_original_cdf_rows() {
         let d = CoupledDeck::shared();
-        let (_, _, orig_offsets, stride) = static_cdf::host_tables(&d, 32);
+        let (orig_prefix, orig_hand, orig_offsets, stride) = static_cdf::host_tables(&d, 32);
+        // What `copy_window_dtod` puts in the front of a live table: `samples`
+        // rows of the original from row `shift` on, wrapping at the end.
+        let window_rows = |orig: &[u32], shift: usize, row: usize| -> Vec<u32> {
+            (0..64)
+                .flat_map(|i| {
+                    let at = (shift + i) % SAMPLES * row;
+                    orig[at..at + row].iter().copied()
+                })
+                .collect()
+        };
         let (window_offsets, needed) = build_window_offsets(&orig_offsets, 32, 64);
         assert!(needed <= stride);
         for (w, start) in (0..SAMPLES).step_by(32).enumerate() {
@@ -374,6 +384,18 @@ mod tests {
             // on the active 0..65 prefix (including the wrap-around window 992).
             let got = &window_offsets[w * 65..(w + 1) * 65];
             assert_eq!(got, &offsets[..65], "window {w} (shift {start})");
+            // A sample's prefix and hand rows do not depend on where it sits,
+            // so the copied rows are the rotated tables' own first rows.
+            assert_eq!(
+                window_rows(&orig_prefix, start, NUM_CLASSES + 1),
+                &prefix[..64 * (NUM_CLASSES + 1)],
+                "prefix rows, window {w}"
+            );
+            assert_eq!(
+                window_rows(&orig_hand, start, NUM_CLASSES),
+                &hand[..64 * NUM_CLASSES],
+                "hand rows, window {w}"
+            );
         }
         // Restoring window 0 over 0..65 leaves the original table identical.
         assert_eq!(&window_offsets[..65], &orig_offsets[..65]);

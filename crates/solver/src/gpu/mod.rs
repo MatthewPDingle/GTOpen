@@ -2458,37 +2458,48 @@ impl GpuSolver {
     }
 }
 
-/// Shared CUDA context and compiled postflop module, initialized once per
-/// process so repeated report/sweep solves skip PTX->SASS module loading.
+/// Shared CUDA context and compiled postflop module, kept for the life of
+/// the process once they exist, so repeated report/sweep solves skip
+/// PTX->SASS module loading. A failure is not kept: the card can be full
+/// (another program holds it) or away for a moment, and the next solve must
+/// be free to try again, as it was when every solve made its own context.
 fn shared_context_and_module() -> Result<(Arc<CudaContext>, Arc<CudaModule>), String> {
-    static SHARED: std::sync::OnceLock<Result<(Arc<CudaContext>, Arc<CudaModule>), String>> =
+    type Shared = (Arc<CudaContext>, Arc<CudaModule>);
+    static SHARED: std::sync::Mutex<Option<Shared>> = std::sync::Mutex::new(None);
+    let mut slot = SHARED.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(shared) = slot.as_ref() {
+        return Ok(shared.clone());
+    }
+    let ctx = CudaContext::new(0).map_err(e)?;
+    // Everything in a GpuSolver runs on one stream, so cudarc's
+    // cross-stream event tracking is unnecessary — and the events it
+    // records would invalidate CUDA graph capture.
+    unsafe { ctx.disable_event_tracking() };
+    // Compile the PTX for the device we actually found: hardcoded
+    // compute_86 refuses to load on an A100 (8.0) and makes newer cards
+    // JIT from stale PTX. (&'static is what cudarc's CompileOptions
+    // wants; one tiny leak per process is fine.)
+    static PTX: std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>> =
         std::sync::OnceLock::new();
-    SHARED
+    let ptx = PTX
         .get_or_init(|| {
-            let ctx = CudaContext::new(0).map_err(e)?;
-            // Everything in a GpuSolver runs on one stream, so cudarc's
-            // cross-stream event tracking is unnecessary — and the events it
-            // records would invalidate CUDA graph capture.
-            unsafe { ctx.disable_event_tracking() };
-            // Compile the PTX for the device we actually found: hardcoded
-            // compute_86 refuses to load on an A100 (8.0) and makes newer cards
-            // JIT from stale PTX. (&'static is what cudarc's CompileOptions
-            // wants; one tiny leak per process is fine.)
             let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
             let arch: &'static str =
                 Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
-            let ptx = cudarc::nvrtc::compile_ptx_with_opts(
+            cudarc::nvrtc::compile_ptx_with_opts(
                 include_str!("kernels.cu"),
                 cudarc::nvrtc::CompileOptions {
                     arch: Some(arch),
                     ..Default::default()
                 },
             )
-            .map_err(e)?;
-            let module = ctx.load_module(ptx).map_err(e)?;
-            Ok((ctx, module))
+            .map_err(e)
         })
-        .clone()
+        .clone()?;
+    let module = ctx.load_module(ptx).map_err(e)?;
+    let shared = (ctx, module);
+    *slot = Some(shared.clone());
+    Ok(shared)
 }
 
 /// Cap pooled host staging memory at 256 MB (64M floats) so ordinary report

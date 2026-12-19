@@ -1171,6 +1171,7 @@ impl Solver {
     /// (zero decode/re-encode for compressed stores: permuting hands preserves
     /// the node's exact scale).
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     unsafe fn permute_store(
         store: &Store,
         src_idx: u32,
