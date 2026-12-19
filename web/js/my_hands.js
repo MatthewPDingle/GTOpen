@@ -210,6 +210,14 @@ export function readOpts(text) {
   try { o = JSON.parse(text || '{}') || {}; } catch { /* the defaults */ }
   return { order: o.order === 'file' ? 'file' : 'quickest', gpuOnly: o.gpuOnly === true };
 }
+/** Which blocks of an opened hand are folded to their one line, as kept
+ *  between visits: `odds` the ODDS block, `why` the WHY blocks (all of them
+ *  together, since a step has its own). Open unless the user folded them. */
+export function readFold(text) {
+  let o = {};
+  try { o = JSON.parse(text || '{}') || {}; } catch { /* nothing folded */ }
+  return { odds: o.odds === true, why: o.why === true };
+}
 /** The server level that takes the order and GPU only with a run. */
 export const OPTS_LEVEL = 18;
 /** The server level whose check keeps WHY with each decision after the flop:
@@ -446,6 +454,7 @@ function plain(e) {
 const say = text => Object.assign(new Error(text), { plain: true });
 
 const OPTS_KEY = 'gtopen-hands-opts';
+const FOLD_KEY = 'gtopen-hands-fold';
 
 export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   const store = typeof localStorage === 'undefined' ? null : localStorage;
@@ -465,7 +474,10 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     tby: null,
     game: undefined, gameWhy: '', run: null, note: '', old: false, addNote: '',
     opts: readOpts(store?.getItem(OPTS_KEY)), level: 0,
+    // the blocks of an opened hand the user folded to one line
+    fold: readFold(store?.getItem(FOLD_KEY)),
   };
+  const keepFold = () => { try { store?.setItem(FOLD_KEY, JSON.stringify(S.fold)); } catch { /* kept for this visit only */ } };
   const keepOpts = () => { try { store?.setItem(OPTS_KEY, JSON.stringify(S.opts)); } catch { /* kept for this visit only */ } };
   // an older GTOpen program takes no order and no GPU only: the choice is not shown
   const canChoose = () => S.level >= OPTS_LEVEL;
@@ -911,36 +923,38 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<div class="mid"><span class="bd">${f.board.length ? cards(f.board) : ''}</span><span class="pot">POT <b>${num(total)}</b> bb</span></div>${seats}</div>`;
   }
 
-  // Beside the table: the step in words and, at the user's decision, the verdict.
+  // A step in two parts. `say` goes beside the table: the step in words and,
+  // at the user's decision, the verdict, the solve's mix and ODDS (the pot
+  // odds, the equity, EQR and MDF of a bet the user faces, and how often a
+  // bluff has to get a fold; oddsOf). `under` goes under the two, across the
+  // whole width: WHY, the user's action against the other choices at the
+  // decision as Browse's WHY says it, one block each, side by side. Where
+  // their action lost chips the solve's best action comes first (decisionWhys).
   function replayPanel(r, f) {
     const h = r.hand;
-    if (f.end) return endPanel(h, f);
+    if (f.end) return { say: endPanel(h, f), under: '' };
     const e = f.mine >= 0 ? r.entries[f.mine] : null;
-    const head = `<div class="k">${STREET_NAME[f.street].toUpperCase()}</div><div class="w">${esc(stepWords(h, f))}${f.deal && f.board.length ? ` ${cards(f.board.slice(f.street === 0 ? 0 : -1))}` : ''}</div>`;
-    if (!e) return head + `<div class="dim sm-note">${f.deal && f.street === 'pre' ? 'Step through the hand with the arrows. The bigger dots are your decisions: green as the solve, yellow a small loss, red a mistake.' : ''}</div>`;
-    if (!e.d) return head + `<div class="v none">NOT CHECKED</div><div class="dim sm-note">${esc(r.why || 'The check has not reached this decision.')}</div>`;
+    const what = `${esc(stepWords(h, f))}${f.deal && f.board.length ? ` ${cards(f.board.slice(f.street === 0 ? 0 : -1))}` : ''}`;
+    // the verdict sits on the line of the action it is about
+    const head = v => `<div class="k">${STREET_NAME[f.street].toUpperCase()}</div><div class="wv"><span class="w">${what}</span>${v || ''}</div>`;
+    const note = n => (n ? `<div class="dim sm-note">${esc(n)}</div>` : '');
+    if (!e) return { say: head() + note(f.deal && f.street === 'pre' ? 'Step through the hand with the arrows. The bigger dots are your decisions: green as the solve, yellow a small loss, red a mistake.' : ''), under: '' };
+    if (!e.d) return { say: head(`<span class="v none">NOT CHECKED</span>`) + note(r.why || 'The check has not reached this decision.'), under: '' };
     const d = e.d, cls = verdictOf(e), loss = counted(d);
     const verdict = cls === 'ok' ? 'AS THE SOLVE' : `${cls === 'bg' ? 'MISTAKE' : 'SMALL MISTAKE'} · LOST ${d.rough ? '~' : ''}${bbText(loss)} bb`;
     const rows = decisionRows(d).map(x =>
       `<span class="a${x[5] ? ' me' : ''}"><i class="rep-tip-swatch" style="background:${x[4]}"></i>${esc(x[0])}</span>` +
       `<span class="mh-bar"><i style="width:${(x[6] * 100).toFixed(1)}%;background:${x[4]}"></i></span><span class="n">${x[1]}</span><span class="n${x[5] && cls !== 'ok' ? ' ' + cls : ''}">${x[3]}</span>`).join('');
-    return head + `<div class="v ${cls}">${verdict}</div>` +
-      `<div class="dim sm-note">pot ${num(e.potNow)} bb${e.facing > 0 ? ` · ${num(e.facing)} bb to call` : ''}</div>` +
-      `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
-      decisionNotes(d).map(n => `<div class="dim sm-note">${esc(n)}</div>`).join('') + whyHtml(h, d, f.mine);
-  }
-
-  // WHY under the verdict: the user's action against the other choices at
-  // the decision, as Browse's WHY says it, one block each. Where their action
-  // lost chips the solve's best action comes first (decisionWhys).
-  // On top of them ODDS: the pot odds, the equity, EQR and MDF of a bet the
-  // user faces, and how often a bluff has to get a fold (oddsOf).
-  function whyHtml(h, d, k) {
-    const note = whyNote(d, S.level >= WHY_LEVEL);
-    const odds = oddsOf(h, k, d);
-    const more = oddsNote(d, odds, { canAdd: S.level >= ODDS_LEVEL, whyToo: lacksWhy(d) && S.level >= WHY_LEVEL });
-    const blocks = (odds ? oddsBlock(odds, h) : '') + decisionWhys(d, h.cards).map(whyBlock).join('');
-    return (blocks ? `<div class="mh-whys">${blocks}</div>` : '') + [more, note].filter(Boolean).map(n => `<div class="dim sm-note">${esc(n)}</div>`).join('');
+    const odds = oddsOf(h, f.mine, d);
+    const whys = decisionWhys(d, h.cards).map(whyBlock).join('');
+    return {
+      say: head(`<span class="v ${cls}">${verdict}</span>`) +
+        `<div class="dim sm-note">pot ${num(e.potNow)} bb${e.facing > 0 ? ` · ${num(e.facing)} bb to call` : ''}</div>` +
+        `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
+        decisionNotes(d).map(note).join('') + (odds ? oddsBlock(odds, h) : '') +
+        note(oddsNote(d, odds, { canAdd: S.level >= ODDS_LEVEL, whyToo: lacksWhy(d) && S.level >= WHY_LEVEL })) + note(whyNote(d, S.level >= WHY_LEVEL)),
+      under: whys ? `<div class="mh-whys">${whys}</div>` : '',
+    };
   }
 
   // The sums of a decision, one row each: the name, the number, a bar with
@@ -949,13 +963,32 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     // the user's cards in their suit colours, as everywhere on the page
     const text = t => (o.held ? esc(t).split(esc(o.held)).join(cards(h.cards)) : esc(t));
     const at = x => `${(Math.max(0, Math.min(1, x)) * 100).toFixed(1)}%`;
-    const rows = o.rows.map(r => {
-      const cls = r.key === 'net' ? ' net' : r.key === 'mdf' || r.key === 'bluff' ? ' gap' : '';
-      const bar = r.key === 'net' ? '' : `<span class="bar${cls}${r.over === true ? ' over' : ''}">${r.fill != null ? `<i style="width:${at(r.fill)}"></i>` : ''}${r.mark != null ? `<u style="left:${at(r.mark)}"></u>` : ''}</span>`;
-      return `<span class="l${cls}" data-tip="${esc(r.tip)}">${esc(r.label)}</span><span class="n${cls}">${esc(r.value)}</span>${bar}<span class="t${cls}">${text(r.text)}</span>`;
+    // three sums in one block: the call (closed by its net row), MDF, the
+    // bluffs. A line parts one from the next.
+    const part = r => (r.key === 'mdf' ? 'mdf' : r.key === 'bluff' ? 'bluff' : 'call');
+    const rows = o.rows.map((r, i) => {
+      const cls = r.key === 'net' ? ' net' : '';
+      const sep = i > 0 && part(r) !== part(o.rows[i - 1]) ? '<span class="sep"></span>' : '';
+      const bar = r.key === 'net' ? '' : `<span class="bar${r.over === true ? ' over' : ''}">${r.fill != null ? `<i style="width:${at(r.fill)}"></i>` : ''}${r.mark != null ? `<u style="left:${at(r.mark)}"></u>` : ''}</span>`;
+      return `${sep}<span class="l${cls}" data-tip="${esc(r.tip)}">${esc(r.label)}</span><span class="n${cls}">${esc(r.value)}</span>${bar}<span class="t${cls}">${text(r.text)}</span>`;
     }).join('');
-    return `<div class="mh-why mh-odds"><div class="hd"><b data-tip="The sums behind this decision, with the hand’s own amounts: what a call costs against what your cards are worth, how much of your range has to continue, and how often a bluff has to get a fold. The line on a bar is the number the bar has to reach.">ODDS</b>` +
-      `<span>${esc(o.head)}</span></div><div class="rows">${rows}</div></div>`;
+    const tip = 'The sums behind this decision, with the hand’s own amounts: what a call costs against what your cards are worth, how much of your range has to continue, and how often a bluff has to get a fold. The line on a bar is the number the bar has to reach.';
+    return blockHtml('odds', 'ODDS', tip, esc(o.head), '', o.rows.map(r => [r.label, r.value]), `<div class="rows">${rows}</div>`);
+  }
+
+  // A block of the opened hand (ODDS, a WHY): a band with its name on a tag
+  // and what it is about, the rows under it. A click on the band folds the
+  // block to the band alone, which then carries the block's main numbers
+  // (`sums`: pairs of a name and a number); it stays folded from step to
+  // step and hand to hand until it is clicked again (S.fold).
+  function blockHtml(kind, name, tip, about, pill, sums, body) {
+    const shut = S.fold[kind];
+    const short = shut ? sums.map(([l, v]) => `<span class="s"><em>${esc(l)}</em> ${esc(v)}</span>`).join('') : '';
+    return `<div class="mh-why${kind === 'odds' ? ' mh-odds' : ''}${shut ? ' shut' : ''}">` +
+      `<button type="button" class="bh" data-act="fold" data-v="${kind}" aria-expanded="${!shut}">` +
+      `<span class="cv" data-tip="${shut ? `Show ${name} in full.` : `Fold ${name} to one line. It stays folded until you open it again.`}">${shut ? '▸' : '▾'}</span>` +
+      `<b data-tip="${esc(tip)}">${name}</b><span class="ab">${about}</span>${short ? `<span class="sum">${short}</span>` : ''}${pill ? `<i>${esc(pill)}</i>` : ''}</button>` +
+      (shut ? '' : body) + `</div>`;
   }
 
   // One comparison: what the louder of two actions gains and costs the user's
@@ -966,10 +999,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<span class="l">${esc(r.label)}</span><span class="n${r.amount > 0 ? '' : ' cost'}">${signed(r.amount)}</span>` +
       `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${r.amount > 0 ? WHY_COLORS[r.part] : WHY_COST}"></i></span>` +
       `<span class="t">${esc(r.text)}</span>`).join('');
-    return `<div class="mh-why"><div class="hd"><b data-tip="What the ${w.verbs.act} gains and what it costs with your cards, in bb, against everything the other player holds here. The parts add up to the ${w.verbs.act}’s value less the ${w.verbs.base}’s. The same split as WHY in Browse.">WHY</b>` +
-      `<span>${esc(w.head)}</span>${w.type ? `<i>${esc(w.type)}</i>` : ''}</div>` +
-      (rows ? `<div class="rows">${rows}<span class="l net">${w.verbs.act} − ${w.verbs.base}</span><span class="n net">${signed(w.net)}</span><span class="t net">${esc(w.foot)}</span></div>`
-        : `<div class="dim sm-note">${esc(w.foot)}</div>`) + `</div>`;
+    const tip = `What the ${w.verbs.act} gains and what it costs with your cards, in bb, against everything the other player holds here. The parts add up to the ${w.verbs.act}’s value less the ${w.verbs.base}’s. The same split as WHY in Browse.`;
+    const net = `${w.verbs.act} − ${w.verbs.base}`;
+    return blockHtml('why', 'WHY', tip, esc(w.head), w.type || '', rows ? [[net, signed(w.net)]] : [],
+      rows ? `<div class="rows">${rows}<span class="sep"></span><span class="l net">${net}</span><span class="n net">${signed(w.net)}</span><span class="t net">${esc(w.foot)}</span></div>`
+        : `<div class="dim sm-note">${esc(w.foot)}</div>`);
   }
 
   // The last step: who took the pot, the cards that were shown, what the user made.
@@ -981,8 +1015,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const boards = w.boards.map((b, k) =>
       `<span class="dim">Board ${k + 1}</span><span>${cards(b.board)}</span><span>${b.who ? `${esc(b.who)}${b.rank ? ` <span class="dim">${esc(b.rank)}</span>` : ''}` : ''}</span>`).join('');
     const out = w.lines.some(x => x.out > 0);
-    return `<div class="k">${esc(w.head.toUpperCase())}</div><div class="w">${esc(w.title)}</div>` +
-      (w.net ? `<div class="v none" data-tip="What this hand did to your stack: what you took from the pot less what you put in.">YOUR RESULT · ${esc(w.net.toUpperCase())}</div>` : '') +
+    return `<div class="k">${esc(w.head.toUpperCase())}</div><div class="wv"><span class="w">${esc(w.title)}</span>` +
+      (w.net ? `<span class="v none" data-tip="What this hand did to your stack: what you took from the pot less what you put in.">YOUR RESULT · ${esc(w.net.toUpperCase())}</span>` : '') + `</div>` +
       (rows ? `<div class="ends">${rows}</div>` : '') +
       (boards ? `<div class="ends runs">${boards}</div>` : '') +
       `<div class="dim sm-note">pot ${num(f.pot)} bb${w.rake ? ` · ${num(w.rake)} bb of it went to rake and fees` : ''}` +
@@ -1014,15 +1048,18 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const at = replayAt(r, frames);
     const f = frames[at];
     // a session read in before the ending was kept: say at the last step how to get it
-    const more = !r.hand.end && at === frames.length - 1
+    // (the note is in that step's words seen or unseen, so it moves nothing)
+    const more = !r.hand.end
       ? `<div class="dim sm-note">How this hand ended is not stored yet. Drop your hand history file on My Hands again and it is added. Nothing is checked again.</div>` : '';
     // Every step's words lie in the one cell, all but this step's unseen, so the
     // cell is as tall as the longest of them and the arrows under it stay
-    // where they are while the hand is stepped through.
-    const say = k => replayPanel(r, frames[k]) + (k === at ? more : '');
-    const unseen = frames.map((_, k) => (k === at ? '' : `<div class="mh-say unseen" aria-hidden="true">${say(k)}</div>`)).join('');
+    // where they are while the hand is stepped through. The same for the WHY
+    // blocks under the table, in a cell of their own.
+    const steps = frames.map(x => replayPanel(r, x));
+    const cell = (cls, part) => `<div class="${cls}s">` + steps.map((p, k) =>
+      `<div class="${cls}${k === at ? '' : ' unseen" aria-hidden="true'}">${p[part]}${part === 'say' && k === frames.length - 1 ? more : ''}</div>`).join('') + `</div>`;
     return `<div class="mh-replay" data-at="${at}" data-frames="${frames.length}">` +
-      `<div class="top">${tableHtml(r, f)}<div class="mh-says"><div class="mh-say">${say(at)}</div>${unseen}</div></div>${replayStrip(r, frames, at)}</div>`;
+      `<div class="top">${tableHtml(r, f)}${cell('mh-say', 'say')}${steps.some(p => p.under) ? cell('mh-under', 'under') : ''}</div>${replayStrip(r, frames, at)}</div>`;
   }
 
   // Step the open hand's replay without drawing the whole list again.
@@ -1034,6 +1071,18 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const focus = document.activeElement?.closest?.('.mh-strip') ? document.activeElement.dataset.to : null;
     cell.innerHTML = openInner(r);
     if (focus != null) (cell.querySelector(`.mh-strip .dot.on`) || cell.querySelector('.mh-strip .btn:not([disabled])'))?.focus();
+  }
+
+  // Fold or open the ODDS block or the WHY blocks of the open hand, and keep it so.
+  function foldBlock(kind) {
+    if (!(kind in S.fold)) return;
+    S.fold[kind] = !S.fold[kind];
+    keepFold();
+    const r = S.rows.find(x => x.hand.id === S.open);
+    const cell = els.main.querySelector('.mh-openrow > td');
+    if (!r || !cell) return;
+    cell.innerHTML = openInner(r);
+    cell.querySelector(`${kind === 'odds' ? '.mh-say' : '.mh-under'}:not(.unseen) [data-act="fold"][data-v="${kind}"]`)?.focus();
   }
 
   function openHtml(r) { return `<tr class="mh-openrow"><td colspan="9">${openInner(r)}</td></tr>`; }
@@ -1708,6 +1757,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     if (act === 'order') { S.opts.order = t.closest('[data-act]').dataset.v === 'file' ? 'file' : 'quickest'; keepOpts(); renderRun(); return; }
     if (act === 'gpuonly') { S.opts.gpuOnly = !!t.closest('[data-act]').checked; keepOpts(); renderRun(); return; }
     if (act === 'step') return void stepTo(+t.closest('[data-act]').dataset.to);
+    if (act === 'fold') return void foldBlock(t.closest('[data-act]').dataset.v);
     const row = t.closest('.mh-row');
     if (row) { S.open = S.open === row.dataset.id ? null : row.dataset.id; S.step = null; renderList(); }
   });

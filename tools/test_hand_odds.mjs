@@ -174,9 +174,11 @@ const turn = (extra = {}) => ({
   assert.deepEqual(bluffsOf(d({ why: value(0, 2), whys: [value(0, 2)] }), m, h.cards), []);
   assert.equal(oddsOf(h, 2, d({ why: value(0, 2), whys: [value(0, 2)] })), null);
   // a bluff of another size the solve prefers, when the user's own bet was one: both, the user's first
-  const two = bluffsOf(d({ chosen: 1, mine: [0.1, 0, 0.9], evs: [1.0, 0.9, 1.3], why: bluff(0, 1), whys: [bluff(0, 1), bluff(1, 2)] }), m, h.cards);
+  // (they bet 2.4, which the solve has as 2.41: their own row counts their own chips)
+  const small = hand({ turn: [{ p: 5, a: 'check' }, { p: 2, a: 'bet', to: 2.4 }, { p: 5, a: 'fold' }], cards: ['Kd', 'Qh'] });
+  const two = bluffsOf(d({ chosen: 1, mine: [0.1, 0, 0.9], evs: [1.0, 0.9, 1.3], why: bluff(0, 1), whys: [bluff(0, 1), bluff(1, 2)] }), moneyAt(small, 2), small.cards);
   assert.deepEqual(two.map(b => [b.a, b.mine]), [[1, true], [2, false]]);
-  near(two[0].needs, 2.41 / (2.41 + 7.3));
+  near(two[0].needs, 2.4 / (2.4 + 7.3)); near(two[1].needs, 5.5 / (5.5 + 7.3));
   // the solve bets its whole range: no check to compare the bet with, so no split.
   // King high with no draw, behind the other player's range, is a bluff all the same
   const range = d({ why: { none: 'range' }, whys: [bluff(1, 2)] });
@@ -196,6 +198,17 @@ const turn = (extra = {}) => ({
   const rd = { street: 0, board: ['4c', '3s', '5d'], actions: racts, freqs: [0.3, 0.6, 0.1], mine: [0, 0.5, 0.5], chosen: 2, evs: [0, 2, 2], eq: 0.3, folds: [null, null, 0.6], why: bluff(1, 2), whys: [bluff(1, 2)] };
   const rb = bluffsOf(rd, moneyAt(r, 2), r.cards);
   near(rb[0].risk, 24); near(rb[0].pot, 18); near(rb[0].needs, 24 / 42);
+  // the user's own raise counts the chips they really put in, not the solve's nearest size for it
+  // (Pan, 2026-12-19: a raise to 7.5 over a bet of 2 into 5.5 read "7.4 ÷ (7.4 + 7.5 pot)")
+  near(moneyAt(r, 2).did, 24); near(moneyAt(r, 1).did, 3); near(moneyAt(hand(line), 1).did, 0);
+  for (const tree of [26.7, 27.4]) {
+    const acts = [FCR[0], racts[1], { kind: 'raise', label: `Raise ${tree}`, amount: tree }];
+    const b = bluffsOf({ ...rd, actions: acts }, moneyAt(r, 2), r.cards);
+    near(b[0].risk, 24); near(b[0].pot, 18); near(b[0].needs, 24 / 42);
+  }
+  // a raise the solve makes and the user did not keeps the solve's size
+  const called = bluffsOf({ ...rd, chosen: 1, actions: [FCR[0], racts[1], { kind: 'raise', label: 'Raise 26.7', amount: 26.7 }] }, moneyAt(hand({ flop: [{ p: 5, a: 'check' }, { p: 2, a: 'bet', to: 3 }, { p: 5, a: 'raise', to: 10.5 }, { p: 2, a: 'call', to: 10.5 }], turn: [], board: ['4c', '3s', '5d'] }), 2), r.cards);
+  near(called[0].risk, 23.7);
   // a draw's bluff says that it needs less: ace-seven has two gutshots here
   assert.match(oddsOf(hand(line), 2, d()).rows[0].text, /BB folds 52% · less with a draw$/);
 }

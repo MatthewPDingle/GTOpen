@@ -758,6 +758,29 @@ when the hand has its WHY already) runs the one job again as WHY's does.
 Colours: the bars are grey-blue on purpose; green, yellow and red mean a
 decision against the solve in this panel. Not before the flop (no equity is
 kept there) and two players only.
+THE OPENED HAND'S LAYOUT (Pan, 2026-12-19, of ODDS and WHY in one long
+column beside the table: "it seems suboptimally arranged. The Odds & Why
+headers blend in a bit too much", then "I wonder if the odds and why
+sections would be better as collapsible sections"): `replayPanel` returns a
+step in two parts. `say` goes beside the table (the action with its verdict
+on the same line, the solve's mix, ODDS, the notes); `under` goes under the
+table across the whole width (`.mh-unders`): the WHY blocks side by side,
+as many as fit at 520 px each (`.mh-whys`, an auto-fit grid). Both parts
+keep every step's copy in one grid cell, so the arrows stay where they are
+(`.mh-says`, `.mh-unders`; a page script counts only `:not(.unseen)`). A
+block is `blockHtml`: a band (`.bh`, a button) with the name on a lit tag
+and what the block is about in plain ink, the rows under it. The band must
+not be called `.hd`: `.mh-open .hd` is the street table's header and its
+small spaced capitals were what made the headers blend in. A click on a
+band folds ODDS, or every WHY block, to the band alone with the block's
+main numbers on it (`S.fold`, `readFold`, kept in the browser under
+`gtopen-hands-fold`; open by default); the reserved height follows, so
+folded the hand is shorter at every step. Not tooltips: too much to read in
+a box that goes away, and two WHY blocks could not be compared. In ODDS a
+line (`.sep`) parts the call's rows, MDF and the bluffs. The user's own
+bluff bet counts the chips they put in (`moneyAt`'s `did`), not the tree's
+nearest size for it (a bet of 36.4% of the pot is solved as 36%, so a
+raise to 7.5 over it was 7.42 in the tree). Page only.
 OPEN IN BROWSE in an open hand (`browse` in `my_hands.js`, `openHandSpot` in
 `app.js`) puts the hand's flop into Setup, builds, solves and opens Browse at
 the user's decision with their cards picked. Its Bet sizing is WIDER than the
