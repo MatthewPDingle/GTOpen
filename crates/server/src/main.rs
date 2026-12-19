@@ -850,12 +850,116 @@ fn mem_cap_mb() -> f64 {
     }
 }
 
-/// Arena storage for new/loaded solves: compressed unless SOLVER_COMPRESS=0.
+/// Arena storage for new/loaded interactive solves: compressed unless SOLVER_COMPRESS=0.
 fn storage_from_env() -> Storage {
     match std::env::var("SOLVER_COMPRESS").as_deref() {
         Ok("0") => Storage::F32,
         _ => Storage::Compressed,
     }
+}
+
+/// Arena storage policy for batch solves (reports, size sweeps, My Hands):
+/// full-precision `F32` when the solve goes to the graphics card and the tree
+/// and its working copies fit under `cap_mb`; 16-bit `Compressed` otherwise
+/// (tight host RAM, or a solve on the processor, where `F32` is a little
+/// slower). Setting `SOLVER_COMPRESS=0` or `SOLVER_COMPRESS=1` forces a
+/// fixed format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StoragePolicy {
+    Auto,
+    Fixed(Storage),
+}
+
+fn batch_storage_policy_from(env: Option<&str>) -> StoragePolicy {
+    match env {
+        Some("0") => StoragePolicy::Fixed(Storage::F32),
+        Some("1") => StoragePolicy::Fixed(Storage::Compressed),
+        _ => StoragePolicy::Auto,
+    }
+}
+
+pub(crate) fn batch_storage_policy() -> StoragePolicy {
+    batch_storage_policy_from(std::env::var("SOLVER_COMPRESS").ok().as_deref())
+}
+
+impl StoragePolicy {
+    /// Widest storage this policy may choose, used to bound `Spot::new_with_limit`
+    /// before the exact arena bytes are known.
+    pub(crate) fn budget_storage(self) -> Storage {
+        match self {
+            StoragePolicy::Auto => Storage::Compressed,
+            StoragePolicy::Fixed(s) => s,
+        }
+    }
+
+    /// Pick arena storage for `spot` under `cap_mb`. In `Auto` mode
+    /// `Storage::F32` needs a graphics card whose budget (`card_mb`, MB; `None`
+    /// when no card is usable) takes the whole solve, and room for
+    /// `f32_factor` copies of the arenas (plus `tree_mb`) under `cap_mb`.
+    ///
+    /// Returns `Ok((storage, arena_mb))` when the chosen storage fits under
+    /// `cap_mb`, or `Err((storage, arena_mb))` when even the fallback exceeds it.
+    pub(crate) fn choose(
+        self,
+        spot: &Spot,
+        cap_mb: f64,
+        f32_factor: f64,
+        card_mb: Option<f64>,
+    ) -> Result<(Storage, f64), (Storage, f64)> {
+        let pick = match self {
+            StoragePolicy::Fixed(s) => s,
+            StoragePolicy::Auto => {
+                let f32_mb = spot.arena_bytes_for(Storage::F32) as f64 / 1e6;
+                let tree_mb = spot.tree_bytes() as f64 / 1e6;
+                let on_card =
+                    card_mb.is_some_and(|card| spot.vram_estimate_bytes() as f64 / 1e6 <= card);
+                if on_card && f32_mb * f32_factor + tree_mb <= cap_mb {
+                    Storage::F32
+                } else {
+                    Storage::Compressed
+                }
+            }
+        };
+        let arena_mb = spot.arena_bytes_for(pick) as f64 / 1e6;
+        if arena_mb > cap_mb {
+            Err((pick, arena_mb))
+        } else {
+            Ok((pick, arena_mb))
+        }
+    }
+}
+
+/// The graphics card's budget (MB) for a batch solve's `StoragePolicy::choose`,
+/// or `None` when no card is usable (then `Auto` keeps the 16-bit store).
+pub(crate) fn batch_card_mb() -> Option<f64> {
+    let (budget_mb, usable) = gpu_budget();
+    usable.then_some(budget_mb as f64)
+}
+
+/// Arena-copy headroom multiplier required before `StoragePolicy::Auto` picks
+/// `Storage::F32` for a report board, so working copies (warm-start `Carry`,
+/// `WHY` aside forks, or trust-dial `free_arenas`) are not starved on tight RAM.
+fn report_f32_factor(villain: Option<&ReportVillain>, has_why: bool, has_carry: bool) -> f64 {
+    let has_trust = villain.is_some_and(|v| v.trust.is_some());
+    let mut factor = 1.0;
+    if has_carry {
+        // Carry keeps up to two warm sources (regrets only = 2 * 0.5 arenas);
+        // with a villain, leave_copy adds 0.5 and trust free_arenas adds 0.5.
+        factor += if has_trust {
+            2.0
+        } else if villain.is_some() {
+            1.5
+        } else {
+            1.0
+        };
+    } else if has_why && !has_trust {
+        // board_why may fork one full copy of the solver alongside the board.
+        factor += 1.0;
+    } else if has_trust {
+        // Trust the read allocates one player's free_arenas (0.5 of the arenas).
+        factor += 0.5;
+    }
+    factor
 }
 
 /// True when the memory cap is a manual SOLVER_MEM_MB override (an absolute
@@ -3518,7 +3622,7 @@ fn report_launch(
             // against the same budget; no old-arena credit — the report never
             // drops the browse session, whose memory MemAvailable already
             // excludes.
-            let storage = Storage::Compressed;
+            let storage = batch_storage_policy();
             let cap_mb = mem_cap_mb();
             let mut solved_flops: Vec<String> = Vec::new();
             for (i, (board, weight)) in flops.iter().enumerate() {
@@ -3715,7 +3819,7 @@ fn solve_board(
     villain: Option<&ReportVillain>,
     max_iterations: u32,
     target: f64,
-    storage: Storage,
+    storage: StoragePolicy,
     cap_mb: f64,
     lines_dir: Option<&std::path::Path>,
     why: bool,
@@ -3727,16 +3831,19 @@ fn solve_board(
     let cfg = sr.to_spot_config().map_err(BoardErr::Failed)?;
     // STRICT build (this is a new tree, not a saved one), under the
     // node budget derived from the memory cap.
-    let node_cap = node_budget(cap_mb, &cfg, storage);
+    let node_cap = node_budget(cap_mb, &cfg, storage.budget_storage());
     let built = Spot::new_with_limit(cfg, Some(node_cap))
         .map_err(|e| BoardErr::Failed(format!("{board}: {e}")))?;
-    let arena_mb = built.arena_bytes_for(storage) as f64 / 1e6;
-    if arena_mb > cap_mb {
-        return Err(BoardErr::Failed(format!(
-            "{board}: tree too large ({arena_mb:.0} MB of solver data, \
-             cap {cap_mb:.0} MB); reduce bet sizes or set SOLVER_MEM_MB to override"
-        )));
-    }
+    let has_why = lines_dir.is_some() && why;
+    let factor = report_f32_factor(villain, has_why, carry.is_some());
+    let (storage, arena_mb) = storage
+        .choose(&built, cap_mb, factor, batch_card_mb())
+        .map_err(|(_, arena_mb)| {
+            BoardErr::Failed(format!(
+                "{board}: tree too large ({arena_mb:.0} MB of solver data, \
+                 cap {cap_mb:.0} MB); reduce bet sizes or set SOLVER_MEM_MB to override"
+            ))
+        })?;
     let mut solver = Solver::with_storage(Arc::new(built), storage);
     let bt0 = std::time::Instant::now();
     // a size comparison starts from a neighbouring size's solve of this
@@ -7073,5 +7180,170 @@ mod bind_addr_tests {
             let error = bind_addr(Some(host), 3737).unwrap_err();
             assert!(error.contains("is not an IP address"), "{host:?}: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod batch_storage_tests {
+    use super::*;
+
+    fn tiny_spot() -> Spot {
+        let req: SpotRequest = serde_json::from_value(serde_json::json!({
+            "board": "Ks7h2d3c4s",
+            "range_oop": "QQ,JJ,TT,99,AhKh,AsKs,87s,A5s",
+            "range_ip": "AA,KK,AQs,JTs,T9s,65s",
+            "starting_pot": 60.0,
+            "effective_stack": 300.0,
+            "oop": [
+                {"bet": "75", "raise": "100", "donk": ""},
+                {"bet": "75", "raise": "100", "donk": ""},
+                {"bet": "75", "raise": "100", "donk": ""}
+            ],
+            "ip": [
+                {"bet": "75", "raise": "100", "donk": ""},
+                {"bet": "75", "raise": "100", "donk": ""},
+                {"bet": "75", "raise": "100", "donk": ""}
+            ]
+        }))
+        .unwrap();
+        Spot::new(req.to_spot_config().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn env_override_controls_batch_storage_policy() {
+        assert_eq!(batch_storage_policy_from(None), StoragePolicy::Auto);
+        assert_eq!(batch_storage_policy_from(Some("auto")), StoragePolicy::Auto);
+        assert_eq!(
+            batch_storage_policy_from(Some("0")),
+            StoragePolicy::Fixed(Storage::F32)
+        );
+        assert_eq!(
+            batch_storage_policy_from(Some("1")),
+            StoragePolicy::Fixed(Storage::Compressed)
+        );
+    }
+
+    /// A card budget that takes any test spot.
+    const CARD: Option<f64> = Some(1e9);
+
+    #[test]
+    fn auto_picks_f32_on_the_card_when_it_fits_and_falls_back_to_compressed() {
+        let spot = tiny_spot();
+        let f32_mb = spot.arena_bytes_for(Storage::F32) as f64 / 1e6;
+        let comp_mb = spot.arena_bytes_for(Storage::Compressed) as f64 / 1e6;
+        let tree_mb = spot.tree_bytes() as f64 / 1e6;
+        assert!(f32_mb > comp_mb);
+
+        // Plenty of room: picks F32.
+        let (s, mb) = StoragePolicy::Auto
+            .choose(&spot, f32_mb + tree_mb + 1.0, 1.0, CARD)
+            .unwrap();
+        assert_eq!(s, Storage::F32);
+        assert!((mb - f32_mb).abs() < 1e-9);
+
+        // Enough for Compressed (and even 1x F32), but not 2x F32 (e.g. sweep/WHY):
+        // falls back cleanly to Compressed.
+        let tight_for_double = f32_mb * 1.5 + tree_mb;
+        let (s, mb) = StoragePolicy::Auto
+            .choose(&spot, tight_for_double, 2.0, CARD)
+            .unwrap();
+        assert_eq!(s, Storage::Compressed);
+        assert!((mb - comp_mb).abs() < 1e-9);
+
+        // Between comp_mb and f32_mb + tree_mb: Auto falls back to Compressed,
+        // whereas Fixed(F32) refuses rather than silently compressing.
+        let between = (comp_mb + f32_mb) * 0.5;
+        assert_eq!(
+            StoragePolicy::Auto
+                .choose(&spot, between, 1.0, CARD)
+                .unwrap()
+                .0,
+            Storage::Compressed
+        );
+        assert_eq!(
+            StoragePolicy::Fixed(Storage::F32)
+                .choose(&spot, between, 1.0, CARD)
+                .unwrap_err()
+                .0,
+            Storage::F32
+        );
+        assert_eq!(
+            StoragePolicy::Fixed(Storage::Compressed)
+                .choose(&spot, f32_mb * 10.0, 1.0, CARD)
+                .unwrap()
+                .0,
+            Storage::Compressed
+        );
+
+        // Without a usable card, or with one too small for the whole solve,
+        // the solve runs on the processor, where F32 is slower: Compressed.
+        let roomy = f32_mb * 10.0 + tree_mb;
+        assert_eq!(
+            StoragePolicy::Auto
+                .choose(&spot, roomy, 1.0, None)
+                .unwrap()
+                .0,
+            Storage::Compressed
+        );
+        let vram_mb = spot.vram_estimate_bytes() as f64 / 1e6;
+        assert_eq!(
+            StoragePolicy::Auto
+                .choose(&spot, roomy, 1.0, Some(vram_mb * 0.5))
+                .unwrap()
+                .0,
+            Storage::Compressed
+        );
+        // SOLVER_COMPRESS=0 still forces F32 without a card.
+        assert_eq!(
+            StoragePolicy::Fixed(Storage::F32)
+                .choose(&spot, roomy, 1.0, None)
+                .unwrap()
+                .0,
+            Storage::F32
+        );
+
+        // Below comp_mb: even Auto rejects.
+        assert_eq!(
+            StoragePolicy::Auto
+                .choose(&spot, comp_mb * 0.5, 1.0, CARD)
+                .unwrap_err()
+                .0,
+            Storage::Compressed
+        );
+    }
+
+    #[test]
+    fn f32_headroom_factor_accounts_for_working_copies() {
+        let stats: solver::query::PostflopStats = serde_json::from_value(serde_json::json!({
+            "cbet": [70.0, 60.0, 50.0],
+            "fold_to_bet": [50.0, 50.0, 50.0],
+            "raise_bet": 10.0,
+            "donk": 5.0,
+            "bet_size": "min"
+        }))
+        .unwrap();
+        let villain = ReportVillain {
+            player: 1,
+            name: "V".into(),
+            stats: stats.clone(),
+            aggressor: Some(1),
+            pot_type: None,
+            trust: None,
+        };
+        let trusted = ReportVillain {
+            trust: Some(0.5),
+            ..villain.clone()
+        };
+
+        assert_eq!(report_f32_factor(None, false, false), 1.0);
+        assert_eq!(report_f32_factor(Some(&villain), false, false), 1.0);
+        assert_eq!(report_f32_factor(Some(&trusted), false, false), 1.5);
+        assert_eq!(report_f32_factor(None, true, false), 2.0);
+        assert_eq!(report_f32_factor(Some(&villain), true, false), 2.0);
+        // Trust skips WHY aside forks, so only free_arenas needs headroom.
+        assert_eq!(report_f32_factor(Some(&trusted), true, false), 1.5);
+        assert_eq!(report_f32_factor(None, false, true), 2.0);
+        assert_eq!(report_f32_factor(Some(&villain), false, true), 2.5);
+        assert_eq!(report_f32_factor(Some(&trusted), false, true), 3.0);
     }
 }

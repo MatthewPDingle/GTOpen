@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.55.2 - 2026-12-20
+
+- Reports, size comparisons and My Hands keep each flop's solve in full precision when it runs on a graphics card and the computer has the memory for it. Reports against a player model, with or without the trust dial, are then faster and their numbers no longer drift (by up to 0.2 bb in a 5.5 bb pot in our tests). When memory is short, or the flop is solved on the processor, they keep the smaller form as before, so nothing gets slower.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.55.1 - 2026-12-19
 
 - Reports are a little faster on a graphics card. Between flops GTOpen now keeps its link to the card and its working memory instead of setting both up again, reads back only what the report shows, and keeps the solve on the card while the hero adapts to a player model. On our test desktop (RTX 5090) a report over eight flops took 51 seconds instead of 55, the same report against a player model 154 seconds instead of 162, and with the trust dial at 50% 150 seconds instead of 181.
