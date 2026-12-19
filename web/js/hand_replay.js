@@ -10,6 +10,7 @@
 //    A hand whose ending the reader kept (`hand.end`) gets one last frame,
 //    `end: true`: the pot paid out, the shown cards, what the user made.
 //  - `endWords(hand, frame)`: that last frame in words, for the panel.
+//  - `handNet(hand)`: what the hand did to the user's stack, for the list.
 //  - `seatSpots(n, hero)`: where each seat sits round the table, the user at
 //    the bottom, the others clockwise from there.
 //  - `stepWords(hand, frame)`: the frame in a few words ("BTN raises to 2.5").
@@ -97,6 +98,28 @@ export function replayFrames(hand) {
     });
   }
   return frames;
+}
+
+// one answer per ending: a list of many thousand hands is drawn again and
+// again, and an ending added later (a file dropped again) is a new object
+const NETS = new WeakMap();
+/**
+ * What the hand did to the user's stack, in bb: what they took from the pot
+ * (or were paid for a cash-out) less what they put in. 0 for a hand folded
+ * with nothing in; null when the hand has no ending kept (read in before
+ * 1.48) or its file names no winner.
+ */
+export function handNet(hand) {
+  const end = hand?.end;
+  if (!end || typeof end !== 'object') return null;
+  if (!NETS.has(end)) NETS.set(end, replayFrames(hand).at(-1).net);
+  return NETS.get(end);
+}
+/** That amount as the list writes it: "+6.8", "−31.2", "0.0" ('' for none). */
+export function netText(x) {
+  if (!Number.isFinite(x)) return '';
+  const r = Math.round(x * 10) / 10;
+  return r === 0 ? '0.0' : `${r > 0 ? '+' : '−'}${Math.abs(r).toFixed(1)}`;
 }
 
 /**

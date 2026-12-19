@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.55.0 - 2026-12-19
+
+- My Hands: the list of hands has a new column, RESULT, BB: what you won or lost in each hand, in big blinds (what you took from the pot less what you put in). Click the heading to sort by it, biggest loss first; click again for the biggest win first.
+- A session read in before version 1.48 shows a dash there. Drop the same hand history file again and the results are added; nothing is checked again.
+
 ## 1.54.3 - 2026-12-19
 
 - My Hands: the table of streets under an opened hand comes right under what the step shows. No empty room is kept any more for steps with ODDS and WHY when the step you are on has neither. The arrows stay where they are while you step through the hand.
