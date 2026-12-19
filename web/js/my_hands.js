@@ -895,13 +895,18 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   }
   const verdictOf = e => (!e?.d || !Number.isFinite(e.d.loss) ? '' : lossClass(counted(e.d)));
 
-  // The table: seats round the felt, the user at the bottom.
+  // The table: seats round the felt, the user at the bottom. It is 300 px
+  // tall (app.css) so the arrows under it end about level with ODDS beside
+  // it; `ry` and the chips' places are worked out for that height.
   function tableHtml(r, f) {
     const h = r.hand;
-    const spots = seatSpots(h.n, h.hero, { rx: 42, ry: 34 });
+    const spots = seatSpots(h.n, h.hero, { rx: 42, ry: 32.3 });
     const btn = buttonSeat(h.n);
     const e = f.mine >= 0 ? r.entries[f.mine] : null;
-    const toward = (p, k) => ({ x: p.x + (50 - p.x) * k, y: p.y + (50 - p.y) * k });
+    // a seat's chips: toward the middle, in the free row over the board or
+    // under the pot line (35% and 64.5% of the height); a seat beside the
+    // middle keeps them beside it
+    const chipSpot = p => ({ x: p.x + (50 - p.x) * 0.42, y: Math.abs(p.y - 50) <= 12 ? p.y + (50 - p.y) * 0.42 : p.y < 50 ? 35 : 64.5 });
     const seats = h.seats.map((seat, i) => {
       const me = i === h.hero, acted = f.step?.p === i;
       const cls = ['mh-seat', me ? 'me' : f.live[i] ? 'vs' : '', spots[i].y > 50 ? 'low' : '', f.live[i] ? '' : 'out', acted ? 'act' : '', acted && me ? verdictOf(e) : ''].filter(Boolean).join(' ');
@@ -909,7 +914,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       const held = me ? cards(h.cards) : shown ? cards(shown) : f.live[i] ? '<i class="bk"></i><i class="bk"></i>' : '';
       // the last step: who took the pot, and what a cash-out paid
       const took = !f.end ? '' : f.won[i] > 0 ? `WINS ${num(f.won[i])}` : f.out[i] > 0 ? `CASHED OUT ${num(f.out[i])}` : '';
-      const chip = f.put[i] > 0 ? toward(spots[i], 0.42) : null;
+      const chip = f.put[i] > 0 ? chipSpot(spots[i]) : null;
       // the button sits beside the seat's box, on the side of the middle
       const dealer = i === btn ? { x: spots[i].x + (spots[i].x < 49 ? 9.5 : -9.5), y: spots[i].y + (me ? 6 : 4) } : null;
       return `<div class="${cls}${shown ? ' shown' : ''}${took ? ' took' : ''}" style="left:${spots[i].x}%;top:${spots[i].y}%">` +
