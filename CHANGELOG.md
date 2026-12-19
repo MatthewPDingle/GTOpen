@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.54.0 - 2026-12-19
+
+- My Hands: the opened hand is laid out tighter, in two columns of one width. The table is on the left with the first WHY block under it; your action, the solve's mix and ODDS are on the right with the second WHY block under them, edge on edge. Before, everything was in one long column beside the table. The hand takes about a fifth less room.
+- ODDS and WHY each have a header that stands out: the name on a lit tag and what the block is about in plain words. The verdict (AS THE SOLVE, MISTAKE) sits on the line of your action.
+- A click on a header folds that block to one line with its main numbers (pot odds, equity, EQR, MDF, what a bluff needs; for WHY the net and the kind of bet). It stays folded while you step through hands, until you click it again.
+- In ODDS a line now parts the three sums: the call, MDF and the bluffs.
+- Fixed: "Bluff needs" for your own bet or raise wrote the solve's nearest size instead of the chips you put in (a raise to 7.5 read "7.4 ÷ (7.4 + 7.5 pot)"). It now counts your own chips. The percent was right to within a point.
+
 ## 1.53.0 - 2026-12-18
 
 - My Hands: an opened hand now shows the ODDS of each decision after the flop, with the sums written out in the hand's own amounts.

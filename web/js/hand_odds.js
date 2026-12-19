@@ -53,6 +53,8 @@ const signed = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)
  *   who      the seat that bet, -1 when nothing is faced; `other` the
  *            other player still in, whoever bet
  *   raise    that bet was a raise, `to` what it raised to
+ *   did      the chips the user's own bet or raise put in at this decision
+ *            (0 for a fold, check or call)
  * A bet bigger than the user can call counts as far as they can call it: the
  * rest goes back whatever they do.
  */
@@ -79,7 +81,9 @@ export function moneyAt(hand, k) {
   const others = f.live.map((on, i) => (on && i !== me ? f.put[i] + f.stacks[i] : -1));
   const room = Math.max(0, Math.min(f.stacks[me], Math.max(...others) - mine));
   const other = who >= 0 ? who : f.live.findIndex((on, i) => on && i !== me);
-  return { pot, call, bet, before: pot - bet, mine, room, who, other, raise, to };
+  const own = frames[at].step;
+  const did = own && (own.a === 'bet' || own.a === 'raise') ? frames[at].added : 0;
+  return { pot, call, bet, before: pot - bet, mine, room, who, other, raise, to, did };
 }
 
 /** A decision after the flop that the worker priced. */
@@ -187,7 +191,10 @@ export function bluffsOf(d, m, cards) {
     if (!mine && i !== best && !((mix?.[i] || 0) >= MIXED)) return;
     const kind = kindOf(i) || own;
     if (!isBluff(kind)) return;
-    const risk = Math.min(a.amount - m.mine, m.room);
+    // the user's own bet is the chips they really put in: the solve's size
+    // for it is the nearest one its tree has, a little off (a bet of 36.4% of
+    // the pot is solved as 36%, and the raise over it moves with it)
+    const risk = Math.min(mine && m.did > 0 ? m.did : a.amount - m.mine, m.room);
     if (!(risk > 0) || !(m.pot > 0)) return;
     const folds = Number.isFinite(d.folds?.[i]) ? d.folds[i] : null;
     out.push({ a: i, label: a.label, mine, best: i === best, risk, pot: m.pot, needs: risk / (risk + m.pot), folds, semi: kind.main === 'semi' || (kind.main !== 'bluff' && kind.second === 'semi') });
