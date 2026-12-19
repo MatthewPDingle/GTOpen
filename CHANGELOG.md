@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.54.1 - 2026-12-19
+
+- My Hands: the line with the back and forward arrows, NEXT MISTAKE and the street dots sits right under the table of an opened hand, above the WHY blocks. Nothing over it changes height, so it is in the same place at every step and in every hand. In a long hand the street dots go onto a second line under the first street.
+
 ## 1.54.0 - 2026-12-19
 
 - My Hands: the opened hand is laid out tighter, in two columns of one width. The table is on the left with the first WHY block under it; your action, the solve's mix and ODDS are on the right with the second WHY block under them, edge on edge. Before, everything was in one long column beside the table. The hand takes about a fifth less room.

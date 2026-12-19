@@ -1023,7 +1023,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `${out ? ' · a cash-out is paid by the site, not from the pot' : ''}</div>`;
   }
 
-  // Under the table: the arrows and one dot per step, street by street.
+  // Right under the table, in its column: the arrows and one dot per step,
+  // street by street. Nothing above it changes height, so it never moves.
   function replayStrip(r, frames, at) {
     const h = r.hand;
     const groups = [];
@@ -1039,8 +1040,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<button type="button" class="btn sm" data-act="step" data-to="${at - 1}" ${at <= 0 ? 'disabled' : ''} data-tip="One step back (left arrow key)" aria-label="One step back">◀</button>` +
       `<button type="button" class="btn sm" data-act="step" data-to="${at + 1}" ${at >= frames.length - 1 ? 'disabled' : ''} data-tip="One step on (right arrow key)" aria-label="One step on">▶</button>` +
       `<button type="button" class="btn sm" data-act="step" data-to="${next}" ${next < 0 ? 'disabled' : ''} data-tip="Jumps to your next decision that lost something.">NEXT MISTAKE</button>` +
+      // the streets keep together: in a narrow column they go onto a second
+      // line under the first street, and the arrows stay where they are
+      `<span class="grps">` +
       groups.map(g => `<span class="grp"><span class="k">${g.street === 'end' ? 'RESULT' : STREET_NAME[g.street].toUpperCase()}</span><span class="dots">${g.dots.join('')}</span></span>`).join('') +
-      `</div>`;
+      `</span></div>`;
   }
 
   function replayHtml(r) {
@@ -1059,7 +1063,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const cell = (cls, part) => `<div class="${cls}s">` + steps.map((p, k) =>
       `<div class="${cls}${k === at ? '' : ' unseen" aria-hidden="true'}">${p[part]}${part === 'say' && k === frames.length - 1 ? more : ''}</div>`).join('') + `</div>`;
     return `<div class="mh-replay" data-at="${at}" data-frames="${frames.length}">` +
-      `<div class="top">${tableHtml(r, f)}${cell('mh-say', 'say')}${steps.some(p => p.under) ? cell('mh-under', 'under') : ''}</div>${replayStrip(r, frames, at)}</div>`;
+      `<div class="top"><div class="mh-left">${tableHtml(r, f)}${replayStrip(r, frames, at)}</div>${cell('mh-say', 'say')}${steps.some(p => p.under) ? cell('mh-under', 'under') : ''}</div></div>`;
   }
 
   // Step the open hand's replay without drawing the whole list again.

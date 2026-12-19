@@ -770,7 +770,13 @@ side (`.mh-whys`). The top and the WHY blocks use ONE grid template
 954 px of room), so the table stands over the first WHY block and the
 words and ODDS over the second, edge on edge (Pan, the same day: "align
 the top sections ... with the why boxes below"); keep the two on that one
-template, and the table no wider than its column. Both parts
+template, and the table no wider than its column. The arrows and street
+dots (`.mh-strip`) sit right under the table, inside its column
+(`.mh-left`), over the WHY blocks (Pan, the same day: "directly below the
+table, above the WHY sections ... I don't think it'll move"): nothing over
+them changes height, so they are in one place at every step of every
+hand; the streets are one wrapping group (`.grps`), so a long hand's last
+streets go under the first and the arrows do not move. Both parts
 keep every step's copy in one grid cell, so the arrows stay where they are
 (`.mh-says`, `.mh-unders`; a page script counts only `:not(.unseen)`). A
 block is `blockHtml`: a band (`.bh`, a button) with the name on a lit tag
