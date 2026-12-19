@@ -1023,8 +1023,6 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `${out ? ' · a cash-out is paid by the site, not from the pot' : ''}</div>`;
   }
 
-  // Right under the table, in its column: the arrows and one dot per step,
-  // street by street. Nothing above it changes height, so it never moves.
   // a street's name in the arrows line, in the parts a narrow column drops:
   // `.c` first (PREFLOP to PRE, RESULT to END), then `.b` (down to P F T R)
   const STRIP_NAME = {
@@ -1035,6 +1033,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     end: '<span class="k b"><span class="c">RESULT</span><span class="s">END</span></span>',
   };
 
+  // Right under the table, in its column: the arrows and one dot per step,
+  // street by street. Nothing above it changes height, so it never moves.
   function replayStrip(r, frames, at) {
     const h = r.hand;
     const groups = [];
