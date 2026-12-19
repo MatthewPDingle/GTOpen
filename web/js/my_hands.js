@@ -23,7 +23,7 @@ import {
   gameNotes, STREET_NAME, bbText, NOISE_BB, RANKS, browseMenus,
 } from './hand_check.js';
 import { preWords, timeline, num } from './hand_words.js';
-import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine, endWords } from './hand_replay.js';
+import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine, endWords, handNet, netText } from './hand_replay.js';
 import { SUIT_GLYPH } from './cards.js';
 import { RARE_STEP } from './preflop_reach.js';
 import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, chartWords } from './hand_leaks.js';
@@ -41,6 +41,10 @@ import {
  *  (`PLAYED` in the solver). */
 const PLAYED = 0.05;
 const played = d => (d.street === 'pre' ? RARE_STEP : PLAYED);
+/** Said where a hand read in before 1.48 has no ending. */
+const NO_END = 'How this hand ended is not stored yet. Drop your hand history file on My Hands again and it is added. Nothing is checked again.';
+/** The RESULT column's heading tip. */
+const NET_TIP = 'What you won or lost in the hand, in big blinds: what you took from the pot less what you put in. Click to sort by it, biggest loss first.';
 /** Rows drawn before SHOW ALL is pressed. */
 const ROWS_SHOWN = 200;
 /** Leaks drawn before SHOW ALL is pressed. */
@@ -417,7 +421,7 @@ export function rowsOf(doc, results, running = false) {
       }
     }
     const any = entries.some(e => e.d);
-    return { n, hand, score, entries, worst, lost: score?.lost || 0, tag, why, job, flop, any };
+    return { n, hand, score, entries, worst, lost: score?.lost || 0, net: handNet(hand), tag, why, job, flop, any };
   });
 }
 
@@ -857,6 +861,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     date: r => dateKey(r.hand.date),
     seat: r => r.hand.hero - r.hand.n,
     street: r => (r.worst ? ['pre', 0, 1, 2].indexOf(r.worst.street) : 9),
+    net: r => r.net ?? 0,
     lost: r => r.lost,
   };
   // The hands the filters leave, and (in the list) the hands of the leak
@@ -874,8 +879,10 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const f = sortKey[key];
     return passing().sort((a, b) => {
       // hands with nothing checked stay at the bottom, except in the file's
-      // own order and by date, where every hand keeps its place
-      if (key !== 'n' && key !== 'date' && a.any !== b.any) return a.any ? -1 : 1;
+      // own order and by date, where every hand keeps its place; by result
+      // it is the hands with no result that do, checked or not
+      if (key === 'net') { if ((a.net == null) !== (b.net == null)) return a.net == null ? 1 : -1; }
+      else if (key !== 'n' && key !== 'date' && a.any !== b.any) return a.any ? -1 : 1;
       return (f(a) - f(b)) * dir || b.lost - a.lost || a.n - b.n;
     });
   }
@@ -1068,7 +1075,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const f = frames[at];
     // a session read in before the ending was kept: say at the last step how to get it
     const more = !r.hand.end && at === frames.length - 1
-      ? `<div class="dim sm-note">How this hand ended is not stored yet. Drop your hand history file on My Hands again and it is added. Nothing is checked again.</div>` : '';
+      ? `<div class="dim sm-note">${NO_END}</div>` : '';
     // Only this step's words and blocks are there: the arrows are over them,
     // under the table, so nothing has to keep room for the longer steps, and
     // the table of streets comes right under what the step shows.
@@ -1124,7 +1131,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     cell.querySelector(`${kind === 'odds' ? '.mh-say' : '.mh-under'} [data-act="fold"][data-v="${kind}"]`)?.focus();
   }
 
-  function openHtml(r) { return `<tr class="mh-openrow"><td colspan="9">${openInner(r)}</td></tr>`; }
+  function openHtml(r) { return `<tr class="mh-openrow"><td colspan="10">${openInner(r)}</td></tr>`; }
   function openInner(r) {
     const h = r.hand;
     const frames = replayFrames(h);
@@ -1176,6 +1183,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const tag = r.tag ? ` <span class="mh-tag" ${r.why ? `data-tip="${esc(r.why)}"` : ''}>${esc(r.tag)}</span>` : '';
     const you = w ? youHtml(w) : r.any ? '<span class="dim">All as the solve</span>' : '';
     const lost = r.any ? `<span class="${lossClass(r.lost)}">${bbText(r.lost)}</span>` : '<span class="dim">—</span>';
+    // what the hand did to their stack: plain ink, as in the replay (green
+    // and red are for decisions against the solve)
+    const net = r.net == null
+      ? `<span class="dim" data-tip="${esc(h.end ? 'The file does not say who took this pot.' : NO_END)}">—</span>`
+      : Math.abs(r.net) < 0.05 ? '<span class="dim">0.0</span>' : netText(r.net);
     // where the hand sits in the file, and when it was played
     const no = `Hand ${many(r.n + 1)} of ${many(S.rows.length)}, in the order of your file.${h.id ? ` The site’s number for it is ${h.id}.` : ''}`;
     const day = dayText(h.date);
@@ -1183,7 +1195,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<td class="no" data-tip="${esc(no)}">${many(r.n + 1)}</td>` +
       `<td class="day" ${day ? `data-tip="${esc(`${whenText(h.date)}, as the file has it.`)}"` : ''}>${day ? esc(day) : '<span class="dim">—</span>'}</td>` +
       `<td>${h.cards.length === 2 ? cards(h.cards) : '<span class="dim">—</span>'}</td><td class="seat">${esc(h.seats[h.hero]?.pos || '')}</td>` +
-      `<td class="w">${esc(preWords(h))}.${board}${tag}</td><td>${w ? STREET_NAME[w.street] : ''}</td><td>${you}</td>` +
+      `<td class="w">${esc(preWords(h))}.${board}${tag}</td><td class="net">${net}</td><td>${w ? STREET_NAME[w.street] : ''}</td><td>${you}</td>` +
       `<td>${w ? solveCell(r, w) : ''}</td><td class="lost">${lost}</td></tr>` + (S.open === h.id ? openHtml(r) : '');
   }
 
@@ -1191,11 +1203,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const rows = sorted();
     if (!rows.length && S.kept) return `<div class="mh-none">No hand passes these filters. <button type="button" class="btn sm" data-act="fclear">CLEAR THE FILTERS</button></div>`;
     const shown = S.all ? rows : rows.slice(0, ROWS_SHOWN);
-    const th = (key, label, cls = '') => {
+    const th = (key, label, cls = '', tip = 'Sort by this column.') => {
       const on = S.sort.key === key;
-      return `<th class="${cls}${on ? ' s' : ''}"><button type="button" data-sort="${key}" data-tip="Sort by this column. Click again to turn the order round.">${label}${on ? (S.sort.dir < 0 ? ' ▾' : ' ▴') : ''}</button></th>`;
+      return `<th class="${cls}${on ? ' s' : ''}"><button type="button" data-sort="${key}" data-tip="${esc(`${tip} Click again to turn the order round.`)}">${label}${on ? (S.sort.dir < 0 ? ' ▾' : ' ▴') : ''}</button></th>`;
     };
-    return `<table class="mh-list"><thead><tr>${th('n', '#', 'r')}${th('date', 'DATE')}<th>HAND</th>${th('seat', 'SEAT')}<th>THE SPOT</th>${th('street', 'WORST DECISION')}<th>YOU</th>` +
+    return `<table class="mh-list"><thead><tr>${th('n', '#', 'r')}${th('date', 'DATE')}<th>HAND</th>${th('seat', 'SEAT')}<th>THE SPOT</th>${th('net', 'RESULT, BB', 'r net', NET_TIP)}${th('street', 'WORST DECISION')}<th>YOU</th>` +
       `<th>THE SOLVE <button type="button" class="info-dot" aria-label="What the solve column shows" data-tip="What the solve does with your exact cards at your costliest decision of the hand. Point at a bar for every action: how often the solve takes it and what it gives up.">?</button></th>${th('lost', 'LOST, BB', 'r')}</tr></thead>` +
       `<tbody>${shown.map(rowHtml).join('')}</tbody></table>` +
       (rows.length > shown.length ? `<button type="button" class="btn sm mh-more" data-act="all">SHOW ALL ${rows.length} HANDS</button>` : '');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readHistory } from '../web/js/hand_history.js';
 import { timeline } from '../web/js/hand_words.js';
-import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine, endWords, rankWords } from '../web/js/hand_replay.js';
+import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine, endWords, rankWords, handNet, netText } from '../web/js/hand_replay.js';
 
 const { hands } = readHistory(readFileSync(new URL('./fixtures/hands_sample.txt', import.meta.url), 'utf8'));
 const [river, turn, fold] = hands;
@@ -165,6 +165,32 @@ assert.equal(stepBadge(frames[8]), 'CHECK');
   hand.end = { won: { 1: 70 } };
   assert.equal(replayFrames(hand).at(-1).rake, null);
   assert.equal(replayFrames(hand).at(-1).net, -50);
+}
+// ----- the list's RESULT column: what each hand did to the user's stack -----
+{
+  const coin = readHistory(readFileSync(new URL('./fixtures/hands_coinpoker.txt', import.meta.url), 'utf8')).hands;
+  const by = Object.fromEntries(coin.map(h => [h.id, h]));
+  assert.equal(handNet(by['5012']), -30.4);   // called a river bet and lost
+  assert.equal(handNet(by['5005']), 6.8);     // took the pot without a showdown
+  assert.equal(handNet(by['5001']), -1);      // folded the big blind
+  assert.equal(handNet(by['5009']), 0);       // folded with nothing in: a real 0
+  assert.equal(handNet(by['5004']), -3);      // run twice, one board each, less the rake
+  // every made-up hand has a result, and it is the replay's own last frame
+  for (const h of coin) assert.equal(handNet(h), replayFrames(h).at(-1).net);
+  // a session read in before the endings were kept has none
+  const old = { ...by['5012'] }; delete old.end;
+  assert.equal(handNet(old), null);
+  // the ending comes later (the file is dropped again): the answer follows it
+  old.end = by['5012'].end;
+  assert.equal(handNet(old), -30.4);
+  // a file that names no winner says nothing about the result
+  assert.equal(handNet({ ...by['5012'], end: { won: {} } }), null);
+  assert.equal(netText(6.84), '+6.8');
+  assert.equal(netText(-31.26), '−31.3');
+  assert.equal(netText(-112), '−112.0');
+  assert.equal(netText(0), '0.0');
+  assert.equal(netText(-0.04), '0.0');
+  assert.equal(netText(null), '');
 }
 assert.equal(rankWords('Three Of A Kind'), 'three of a kind');
 assert.equal(rankWords('a pair of Tens'), 'a pair of Tens');

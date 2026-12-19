@@ -972,6 +972,17 @@ then says to drop the file again, and `addFiles` puts the endings on the
 hands the sessions already hold (`fillEnds`, saved without `fresh`, so no
 check is lost and no session is made). Checked on Pan's own export
 (16,290 hands): see the pull request. Page only.
+The list shows that result too (Pan, 2026-12-19: "Can you show a column of
+how much I won/lost in the hand so I can sort by that as well"): the column
+RESULT, BB after THE SPOT, the facts of the hand on its left and the check
+on its right. `handNet(hand)` in `hand_replay.js` is the last frame's `net`
+(kept per ending, the list is drawn often; 0 for a hand folded with nothing
+in, null with no ending or no winner named) and `netText` writes it with its
+sign, in plain ink like the replay. The first click on the heading sorts the
+biggest loss first, the second the biggest win; hands with no result go to
+the bottom either way, and unchecked hands keep their place (their result is
+as real as any). Under 1,400 px of window the list's cells sit closer, so
+the list is no wider than it was before the column. Page only.
 CoinPoker's own export is NOT the PokerStars text (1.30.0 read every hand of
 it as "not no-limit hold'em"; made-up hands in every shape are in
 `tools/fixtures/hands_coinpoker.txt`): the header says `NLH (₮sb/₮bb)` or
