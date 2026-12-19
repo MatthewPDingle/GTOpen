@@ -543,8 +543,8 @@ mod tests {
         PreflopConfig,
     };
 
-    /// Exact host mirror of `pf_leaf_normalize` + tiled 64x64x16 `pf_leaf_linear`
-    /// + `pf_leaf_finalize` (verifies kernel tiling, bounds checks, near-zero
+    /// Exact host mirror of `pf_leaf_normalize`, tiled 64x64x16 `pf_leaf_linear`
+    /// and `pf_leaf_finalize` (verifies kernel tiling, bounds checks, near-zero
     /// expansion, and ensemble averaging without requiring a local GPU).
     #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
     fn simulate_gpu_net_chunk(

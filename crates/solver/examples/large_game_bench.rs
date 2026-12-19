@@ -12,6 +12,8 @@
 //!      BENCH_CHECK_EVERY=N (a full accuracy check every N rounds, timed apart),
 //!      BENCH_SWITCH_GAP=0.01 (as the app: every sample while a check is under this),
 //!      BENCH_CPU_CHECK=1 (also check the result on the processor),
+//!      BENCH_LEAF_GPU=1 (refresh learned flop values on the card, as the app
+//!      does when it can; otherwise on the processor),
 //!      BENCH_SAVE=path.gtop (save the solved game, for preflop_compare).
 use std::{sync::Arc, time::Instant};
 
@@ -139,6 +141,7 @@ fn main() {
     let switch_gap: Option<f64> = std::env::var("BENCH_SWITCH_GAP")
         .ok()
         .and_then(|v| v.parse().ok());
+    let leaf_gpu = std::env::var("BENCH_LEAF_GPU").is_ok();
     let (mut times, mut refreshes) = (Vec::new(), Vec::new());
     let (mut learning, mut checking) = (0f64, 0f64);
     for _ in 0..iterations {
@@ -176,6 +179,22 @@ fn main() {
             }
         }
         // learned flop values: the host refreshes them from the device's averages, as the app does
+        if s.leaf_refresh_due(s.iteration) && leaf_gpu {
+            let t = Instant::now();
+            let iteration = s.iteration;
+            if g.refresh_leaf_on_gpu(&mut s, iteration)
+                .expect("refresh on the card")
+            {
+                refreshes.push(t.elapsed().as_secs_f64());
+                learning += refreshes.last().unwrap();
+                println!(
+                    "{}",
+                    serde_json::json!({"event": "refresh", "iteration": s.iteration,
+                    "seconds": refreshes.last(), "on_card": true})
+                );
+                continue;
+            }
+        }
         if s.leaf_refresh_due(s.iteration) {
             let t = Instant::now();
             g.sync_to_cpu(&mut s).expect("sync");
