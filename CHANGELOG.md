@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.54.3 - 2026-12-19
+
+- My Hands: the table of streets under an opened hand comes right under what the step shows. No empty room is kept any more for steps with ODDS and WHY when the step you are on has neither. The arrows stay where they are while you step through the hand.
+
 ## 1.54.2 - 2026-12-19
 
 - My Hands: the table of an opened hand is less tall. The line with the arrows and street dots under it now ends about level with the ODDS box beside it when you face a bet, so the WHY blocks start right under both and the hand takes less room. Each seat's chips sit in the free row over the board or under the pot, where they no longer run into the board in a narrow window.

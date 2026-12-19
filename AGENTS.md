@@ -764,7 +764,7 @@ headers blend in a bit too much", then "I wonder if the odds and why
 sections would be better as collapsible sections"): `replayPanel` returns a
 step in two parts. `say` goes beside the table (the action with its verdict
 on the same line, the solve's mix, ODDS, the notes); `under` goes under the
-table across the whole width (`.mh-unders`): the WHY blocks two side by
+table across the whole width (`.mh-under`): the WHY blocks two side by
 side (`.mh-whys`). The top and the WHY blocks use ONE grid template
 (`--mh-cols` on `.mh-replay`: two columns of one width, one column under
 954 px of room), so the table stands over the first WHY block and the
@@ -785,17 +785,24 @@ that the navigation line ... doesn't extend below the Odds box"): table
 plus arrows end at 341 px, ODDS when facing a bet at 344; 300 is the least
 that holds two seats with cards and badges, the board, the pot line and
 two rows of chips (`ry: 32.3` and `chipSpot` in `tableHtml` go with that
-height, change them together). Both parts
-keep every step's copy in one grid cell, so the arrows stay where they are
-(`.mh-says`, `.mh-unders`; a page script counts only `:not(.unseen)`). A
+height, change them together). Only the step on screen is drawn
+(`.mh-say`, `.mh-under`); no room is kept for longer steps, so the table of
+streets comes right under what the step shows (Pan, the same day: "move
+the hand history section at the bottom up ... No need to leave blank space
+when Odds/Why aren't shown"). The arrows do not need that room, they are
+over it. One thing must hold: a shorter step makes the page shorter, and
+with the page scrolled further than it is then long the browser would
+slide the arrows down under the pointer; `drawOpen` keeps that much empty
+room at the very END of the page (a bottom margin on the panel, never
+inside the hand) and gives it back when it can. Step and fold through
+`drawOpen`, not `cell.innerHTML`. A
 block is `blockHtml`: a band (`.bh`, a button) with the name on a lit tag
 and what the block is about in plain ink, the rows under it. The band must
 not be called `.hd`: `.mh-open .hd` is the street table's header and its
 small spaced capitals were what made the headers blend in. A click on a
 band folds ODDS, or every WHY block, to the band alone with the block's
 main numbers on it (`S.fold`, `readFold`, kept in the browser under
-`gtopen-hands-fold`; open by default); the reserved height follows, so
-folded the hand is shorter at every step. Not tooltips: too much to read in
+`gtopen-hands-fold`; open by default). Not tooltips: too much to read in
 a box that goes away, and two WHY blocks could not be compared. In ODDS a
 line (`.sep`) parts the call's rows, MDF and the bluffs. The user's own
 bluff bet counts the chips they put in (`moneyAt`'s `did`), not the tree's
