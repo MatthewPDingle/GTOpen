@@ -87,8 +87,8 @@ fn metadata(p: &GpuPlan, s: &Spot) -> u64 {
             + bytes(&p.riv_off[q])
             + bytes(&p.riv_cnt[q])
             + bytes(&p.riv_sorted_idx[q])
-            + bytes(&p.riv_lower[q])
-            + bytes(&p.riv_upper[q])
+            + bytes(&p.riv_rank_bounds[q])
+            + bytes(&p.riv_card_bounds[q])
             + bytes(&p.riv_card_off[q])
             + bytes(&p.riv_card_pos[q]);
         n += 53 * 4 + (2 * p.nh[q] * 4) as u64; // fold-card offsets and two entries per hand
@@ -107,8 +107,8 @@ pub(super) fn observed_metadata(g: &GpuSolver) -> u64 {
     for q in 0..2 {
         macro_rules! arr {($($f:ident:$t:ty),*)=>{0u64 $(+(g.$f[q].len()*size_of::<$t>()) as u64)*};}
         n += arr!(d_hand_perm:u32,d_rsrc:u32,d_fold_card_off:u32,d_fold_card_idx:u32,d_hand_c1:u32,d_hand_c2:u32,
-            d_hand_mask:u64,d_same:u32,d_weights:f32,d_riv_off:u32,d_riv_cnt:u32,d_riv_idx:u32,d_riv_lower:u32,
-            d_riv_upper:u32,d_riv_card_off:u32,d_riv_card_pos:u32);
+            d_hand_mask:u64,d_same:u32,d_weights:f32,d_riv_off:u32,d_riv_cnt:u32,d_riv_idx:u32,d_riv_rank_bounds:u32,
+            d_riv_card_bounds:u32,d_riv_card_off:u32,d_riv_card_pos:u32);
     }
     n
 }

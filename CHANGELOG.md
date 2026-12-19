@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.55.2 - 2026-12-20
+
+- Postflop solves on a graphics card evaluate showdowns faster, speeding up Browse, Reports, size comparisons, and My Hands with the same equilibrium accuracy and no extra graphics-card memory.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.55.1 - 2026-12-19
 
 - Reports are a little faster on a graphics card. Between flops GTOpen now keeps its link to the card and its working memory instead of setting both up again, reads back only what the report shows, and keeps the solve on the card while the hero adapts to a player model. On our test desktop (RTX 5090) a report over eight flops took 51 seconds instead of 55, the same report against a player model 154 seconds instead of 162, and with the trust dial at 50% 150 seconds instead of 181.
