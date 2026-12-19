@@ -1025,6 +1025,16 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
 
   // Right under the table, in its column: the arrows and one dot per step,
   // street by street. Nothing above it changes height, so it never moves.
+  // a street's name in the arrows line, in the parts a narrow column drops:
+  // `.c` first (PREFLOP to PRE, RESULT to END), then `.b` (down to P F T R)
+  const STRIP_NAME = {
+    pre: '<span class="k">P<span class="b">RE</span><span class="c">FLOP</span></span>',
+    0: '<span class="k">F<span class="b">LOP</span></span>',
+    1: '<span class="k">T<span class="b">URN</span></span>',
+    2: '<span class="k">R<span class="b">IVER</span></span>',
+    end: '<span class="k b"><span class="c">RESULT</span><span class="s">END</span></span>',
+  };
+
   function replayStrip(r, frames, at) {
     const h = r.hand;
     const groups = [];
@@ -1040,10 +1050,10 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<button type="button" class="btn sm" data-act="step" data-to="${at - 1}" ${at <= 0 ? 'disabled' : ''} data-tip="One step back (left arrow key)" aria-label="One step back">◀</button>` +
       `<button type="button" class="btn sm" data-act="step" data-to="${at + 1}" ${at >= frames.length - 1 ? 'disabled' : ''} data-tip="One step on (right arrow key)" aria-label="One step on">▶</button>` +
       `<button type="button" class="btn sm" data-act="step" data-to="${next}" ${next < 0 ? 'disabled' : ''} data-tip="Jumps to your next decision that lost something.">NEXT MISTAKE</button>` +
-      // the streets keep together: in a narrow column they go onto a second
-      // line under the first street, and the arrows stay where they are
+      // always one line: a column too narrow for the whole names shows the
+      // short ones (PRE, END), a narrower one the first letters (app.css)
       `<span class="grps">` +
-      groups.map(g => `<span class="grp"><span class="k">${g.street === 'end' ? 'RESULT' : STREET_NAME[g.street].toUpperCase()}</span><span class="dots">${g.dots.join('')}</span></span>`).join('') +
+      groups.map(g => `<span class="grp">${STRIP_NAME[g.street]}<span class="dots">${g.dots.join('')}</span></span>`).join('') +
       `</span></div>`;
   }
 

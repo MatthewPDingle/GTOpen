@@ -4,7 +4,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.54.1 - 2026-12-19
 
-- My Hands: the line with the back and forward arrows, NEXT MISTAKE and the street dots sits right under the table of an opened hand, above the WHY blocks. Nothing over it changes height, so it is in the same place at every step and in every hand. In a long hand the street dots go onto a second line under the first street.
+- My Hands: the line with the back and forward arrows, NEXT MISTAKE and the street dots sits right under the table of an opened hand, above the WHY blocks. Nothing over it changes height, so it is in the same place at every step and in every hand. It is always a single line: where the room is short the streets read PRE, FLOP, TURN, RIVER, END, and in a very long hand the dots get smaller.
 
 ## 1.54.0 - 2026-12-19
 
