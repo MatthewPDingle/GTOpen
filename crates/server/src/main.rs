@@ -859,9 +859,11 @@ fn storage_from_env() -> Storage {
 }
 
 /// Arena storage policy for batch solves (reports, size sweeps, My Hands):
-/// full-precision `F32` whenever the tree and its working copies fit under
-/// `cap_mb`, falling back to 16-bit `Compressed` when host RAM is tight.
-/// Setting `SOLVER_COMPRESS=0` or `SOLVER_COMPRESS=1` forces a fixed format.
+/// full-precision `F32` when the solve goes to the graphics card and the tree
+/// and its working copies fit under `cap_mb`; 16-bit `Compressed` otherwise
+/// (tight host RAM, or a solve on the processor, where `F32` is a little
+/// slower). Setting `SOLVER_COMPRESS=0` or `SOLVER_COMPRESS=1` forces a
+/// fixed format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StoragePolicy {
     Auto,
@@ -890,9 +892,10 @@ impl StoragePolicy {
         }
     }
 
-    /// Pick arena storage for `spot` under `cap_mb`, reserving room for
-    /// `f32_factor` copies of the arenas (plus `tree_mb`) before choosing
-    /// `Storage::F32` in `Auto` mode.
+    /// Pick arena storage for `spot` under `cap_mb`. In `Auto` mode
+    /// `Storage::F32` needs a graphics card whose budget (`card_mb`, MB; `None`
+    /// when no card is usable) takes the whole solve, and room for
+    /// `f32_factor` copies of the arenas (plus `tree_mb`) under `cap_mb`.
     ///
     /// Returns `Ok((storage, arena_mb))` when the chosen storage fits under
     /// `cap_mb`, or `Err((storage, arena_mb))` when even the fallback exceeds it.
@@ -901,13 +904,16 @@ impl StoragePolicy {
         spot: &Spot,
         cap_mb: f64,
         f32_factor: f64,
+        card_mb: Option<f64>,
     ) -> Result<(Storage, f64), (Storage, f64)> {
         let pick = match self {
             StoragePolicy::Fixed(s) => s,
             StoragePolicy::Auto => {
                 let f32_mb = spot.arena_bytes_for(Storage::F32) as f64 / 1e6;
                 let tree_mb = spot.tree_bytes() as f64 / 1e6;
-                if f32_mb * f32_factor + tree_mb <= cap_mb {
+                let on_card =
+                    card_mb.is_some_and(|card| spot.vram_estimate_bytes() as f64 / 1e6 <= card);
+                if on_card && f32_mb * f32_factor + tree_mb <= cap_mb {
                     Storage::F32
                 } else {
                     Storage::Compressed
@@ -921,6 +927,13 @@ impl StoragePolicy {
             Ok((pick, arena_mb))
         }
     }
+}
+
+/// The graphics card's budget (MB) for a batch solve's `StoragePolicy::choose`,
+/// or `None` when no card is usable (then `Auto` keeps the 16-bit store).
+pub(crate) fn batch_card_mb() -> Option<f64> {
+    let (budget_mb, usable) = gpu_budget();
+    usable.then_some(budget_mb as f64)
 }
 
 /// Arena-copy headroom multiplier required before `StoragePolicy::Auto` picks
@@ -3824,7 +3837,7 @@ fn solve_board(
     let has_why = lines_dir.is_some() && why;
     let factor = report_f32_factor(villain, has_why, carry.is_some());
     let (storage, arena_mb) = storage
-        .choose(&built, cap_mb, factor)
+        .choose(&built, cap_mb, factor, batch_card_mb())
         .map_err(|(_, arena_mb)| {
             BoardErr::Failed(format!(
                 "{board}: tree too large ({arena_mb:.0} MB of solver data, \
@@ -7210,8 +7223,11 @@ mod batch_storage_tests {
         );
     }
 
+    /// A card budget that takes any test spot.
+    const CARD: Option<f64> = Some(1e9);
+
     #[test]
-    fn auto_picks_f32_when_it_fits_and_falls_back_to_compressed_under_tight_cap() {
+    fn auto_picks_f32_on_the_card_when_it_fits_and_falls_back_to_compressed() {
         let spot = tiny_spot();
         let f32_mb = spot.arena_bytes_for(Storage::F32) as f64 / 1e6;
         let comp_mb = spot.arena_bytes_for(Storage::Compressed) as f64 / 1e6;
@@ -7220,7 +7236,7 @@ mod batch_storage_tests {
 
         // Plenty of room: picks F32.
         let (s, mb) = StoragePolicy::Auto
-            .choose(&spot, f32_mb + tree_mb + 1.0, 1.0)
+            .choose(&spot, f32_mb + tree_mb + 1.0, 1.0, CARD)
             .unwrap();
         assert_eq!(s, Storage::F32);
         assert!((mb - f32_mb).abs() < 1e-9);
@@ -7229,7 +7245,7 @@ mod batch_storage_tests {
         // falls back cleanly to Compressed.
         let tight_for_double = f32_mb * 1.5 + tree_mb;
         let (s, mb) = StoragePolicy::Auto
-            .choose(&spot, tight_for_double, 2.0)
+            .choose(&spot, tight_for_double, 2.0, CARD)
             .unwrap();
         assert_eq!(s, Storage::Compressed);
         assert!((mb - comp_mb).abs() < 1e-9);
@@ -7238,28 +7254,58 @@ mod batch_storage_tests {
         // whereas Fixed(F32) refuses rather than silently compressing.
         let between = (comp_mb + f32_mb) * 0.5;
         assert_eq!(
-            StoragePolicy::Auto.choose(&spot, between, 1.0).unwrap().0,
+            StoragePolicy::Auto
+                .choose(&spot, between, 1.0, CARD)
+                .unwrap()
+                .0,
             Storage::Compressed
         );
         assert_eq!(
             StoragePolicy::Fixed(Storage::F32)
-                .choose(&spot, between, 1.0)
+                .choose(&spot, between, 1.0, CARD)
                 .unwrap_err()
                 .0,
             Storage::F32
         );
         assert_eq!(
             StoragePolicy::Fixed(Storage::Compressed)
-                .choose(&spot, f32_mb * 10.0, 1.0)
+                .choose(&spot, f32_mb * 10.0, 1.0, CARD)
                 .unwrap()
                 .0,
             Storage::Compressed
         );
 
+        // Without a usable card, or with one too small for the whole solve,
+        // the solve runs on the processor, where F32 is slower: Compressed.
+        let roomy = f32_mb * 10.0 + tree_mb;
+        assert_eq!(
+            StoragePolicy::Auto
+                .choose(&spot, roomy, 1.0, None)
+                .unwrap()
+                .0,
+            Storage::Compressed
+        );
+        let vram_mb = spot.vram_estimate_bytes() as f64 / 1e6;
+        assert_eq!(
+            StoragePolicy::Auto
+                .choose(&spot, roomy, 1.0, Some(vram_mb * 0.5))
+                .unwrap()
+                .0,
+            Storage::Compressed
+        );
+        // SOLVER_COMPRESS=0 still forces F32 without a card.
+        assert_eq!(
+            StoragePolicy::Fixed(Storage::F32)
+                .choose(&spot, roomy, 1.0, None)
+                .unwrap()
+                .0,
+            Storage::F32
+        );
+
         // Below comp_mb: even Auto rejects.
         assert_eq!(
             StoragePolicy::Auto
-                .choose(&spot, comp_mb * 0.5, 1.0)
+                .choose(&spot, comp_mb * 0.5, 1.0, CARD)
                 .unwrap_err()
                 .0,
             Storage::Compressed

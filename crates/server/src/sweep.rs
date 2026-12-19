@@ -706,7 +706,7 @@ mod tests {
                     "Ks9h5d3c2s",
                     size,
                     false,
-                    StoragePolicy::Auto,
+                    StoragePolicy::Fixed(Storage::Compressed),
                     1e6,
                     None,
                     carry,

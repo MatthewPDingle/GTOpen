@@ -4,9 +4,8 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.55.2 - 2026-12-20
 
-- Reports, size comparisons, and My Hands now keep each flop solve in full precision whenever the computer has enough free memory, falling back to the smaller 16-bit form only when memory is tight.
-- This removes the 16-bit rounding step when reading results back from a graphics card, which makes reports against a player model both faster and more accurate (avoiding rounding drift of up to ~0.2 bb between the baseline solve and the locked profile).
-- Setting `SOLVER_COMPRESS=1` still forces the smaller 16-bit form, and `SOLVER_COMPRESS=0` forces full precision. This arrives the next time GTOpen is restarted (it rebuilds itself).
+- Reports, size comparisons and My Hands keep each flop's solve in full precision when it runs on a graphics card and the computer has the memory for it. Reports against a player model, with or without the trust dial, are then faster and their numbers no longer drift (by up to 0.2 bb in a 5.5 bb pot in our tests). When memory is short, or the flop is solved on the processor, they keep the smaller form as before, so nothing gets slower.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.55.1 - 2026-12-19
 

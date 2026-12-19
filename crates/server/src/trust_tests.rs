@@ -300,7 +300,7 @@ fn board_solve_reports_what_the_dial_bought() {
         Some(&villain),
         400,
         0.05,
-        StoragePolicy::Auto,
+        StoragePolicy::Fixed(Storage::F32),
         4000.0,
         None,
         false,

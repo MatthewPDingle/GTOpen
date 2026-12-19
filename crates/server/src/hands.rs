@@ -810,7 +810,7 @@ fn run_job(
     let node_cap = node_budget(cap_mb, &cfg, policy.budget_storage());
     let built = Spot::new_with_limit(cfg, Some(node_cap)).map_err(JobErr::Failed)?;
     let (storage, _arena_mb) = policy
-        .choose(&built, cap_mb, 1.0)
+        .choose(&built, cap_mb, 1.0, batch_card_mb())
         .map_err(|(_, arena_mb)| {
             JobErr::Failed(format!(
                 "the tree is too large ({arena_mb:.0} MB of solver data, cap {cap_mb:.0} MB)"
