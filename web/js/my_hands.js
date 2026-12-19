@@ -1067,18 +1067,38 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const at = replayAt(r, frames);
     const f = frames[at];
     // a session read in before the ending was kept: say at the last step how to get it
-    // (the note is in that step's words seen or unseen, so it moves nothing)
-    const more = !r.hand.end
+    const more = !r.hand.end && at === frames.length - 1
       ? `<div class="dim sm-note">How this hand ended is not stored yet. Drop your hand history file on My Hands again and it is added. Nothing is checked again.</div>` : '';
-    // Every step's words lie in the one cell, all but this step's unseen, so the
-    // cell is as tall as the longest of them and the arrows under it stay
-    // where they are while the hand is stepped through. The same for the WHY
-    // blocks under the table, in a cell of their own.
-    const steps = frames.map(x => replayPanel(r, x));
-    const cell = (cls, part) => `<div class="${cls}s">` + steps.map((p, k) =>
-      `<div class="${cls}${k === at ? '' : ' unseen" aria-hidden="true'}">${p[part]}${part === 'say' && k === frames.length - 1 ? more : ''}</div>`).join('') + `</div>`;
+    // Only this step's words and blocks are there: the arrows are over them,
+    // under the table, so nothing has to keep room for the longer steps, and
+    // the table of streets comes right under what the step shows.
+    const p = replayPanel(r, f);
     return `<div class="mh-replay" data-at="${at}" data-frames="${frames.length}">` +
-      `<div class="top"><div class="mh-left">${tableHtml(r, f)}${replayStrip(r, frames, at)}</div>${cell('mh-say', 'say')}${steps.some(p => p.under) ? cell('mh-under', 'under') : ''}</div></div>`;
+      `<div class="top"><div class="mh-left">${tableHtml(r, f)}${replayStrip(r, frames, at)}</div>` +
+      `<div class="mh-say">${p.say}${more}</div>${p.under ? `<div class="mh-under">${p.under}</div>` : ''}</div></div>`;
+  }
+
+  // Draws the open hand again in its place. A step with less on it makes the
+  // page shorter; when the page was scrolled down further than it is now
+  // long, the browser would slide everything down and the arrows would move
+  // under the pointer. So the page keeps that much empty room at its very
+  // end (never inside the hand), and gives it back as soon as it can.
+  const room = { px: 0, id: null };
+  function setRoom(px) {
+    room.px = Math.max(0, px);
+    els.main.style.marginBottom = room.px >= 1 ? `${Math.round(room.px)}px` : '';
+  }
+  function drawOpen(r, cell) {
+    const top = () => cell.querySelector('.mh-strip')?.getBoundingClientRect().top;
+    const before = top();
+    cell.innerHTML = openInner(r);
+    const moved = top() - before, page = document.scrollingElement;
+    if (!Number.isFinite(moved) || !page) return;
+    if (moved > 0.5) {
+      room.id = S.open;
+      setRoom(room.px + moved);
+      page.scrollTop += moved;
+    } else if (room.px) setRoom(room.px - Math.max(0, page.scrollHeight - page.clientHeight - page.scrollTop));
   }
 
   // Step the open hand's replay without drawing the whole list again.
@@ -1088,7 +1108,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     if (!r || !cell || !Number.isInteger(to) || to < 0) return;
     S.step = Math.min(to, replayFrames(r.hand).length - 1);
     const focus = document.activeElement?.closest?.('.mh-strip') ? document.activeElement.dataset.to : null;
-    cell.innerHTML = openInner(r);
+    drawOpen(r, cell);
     if (focus != null) (cell.querySelector(`.mh-strip .dot.on`) || cell.querySelector('.mh-strip .btn:not([disabled])'))?.focus();
   }
 
@@ -1100,8 +1120,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const r = S.rows.find(x => x.hand.id === S.open);
     const cell = els.main.querySelector('.mh-openrow > td');
     if (!r || !cell) return;
-    cell.innerHTML = openInner(r);
-    cell.querySelector(`${kind === 'odds' ? '.mh-say' : '.mh-under'}:not(.unseen) [data-act="fold"][data-v="${kind}"]`)?.focus();
+    drawOpen(r, cell);
+    cell.querySelector(`${kind === 'odds' ? '.mh-say' : '.mh-under'} [data-act="fold"][data-v="${kind}"]`)?.focus();
   }
 
   function openHtml(r) { return `<tr class="mh-openrow"><td colspan="9">${openInner(r)}</td></tr>`; }
@@ -1442,6 +1462,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   }
 
   function renderList() {
+    if (room.px && room.id !== S.open) setRoom(0);
     const box = els.main.querySelector('#mh-listbox');
     if (box) box.innerHTML = S.view === 'leaks' ? leaksHtml() : S.view === 'stats' ? statsHtml() : S.view === 'chart' ? chartHtml() : S.view === 'time' ? timeHtml() : listHtml();
     const sum = els.main.querySelector('#mh-fsum');

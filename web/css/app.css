@@ -2482,13 +2482,10 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-seat.took .bx b { color: var(--ink); }
 .mh-chip { position: absolute; transform: translate(-50%, -50%); font: 600 11.5px var(--font-data); color: #f1e3a8; background: rgba(0, 0, 0, .5); border: 1px solid #7a6a2c; border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
 .mh-dealer { position: absolute; transform: translate(-50%, -50%); width: 16px; height: 16px; border-radius: 50%; background: #e6e6e6; color: #111; font: 700 9.5px/16px var(--font-disp); text-align: center; }
-/* every step's words share one cell, so the cell keeps the height of the
-   longest and the arrows under it do not move from step to step; the WHY
-   blocks under the table and the words do the same in a cell of their own */
-.mh-says, .mh-unders { display: grid; min-width: 0; align-items: start; }
-.mh-says > .mh-say, .mh-unders > .mh-under { grid-area: 1 / 1; min-width: 0; }
-.mh-unders { grid-column: 1 / -1; }
-.mh-say.unseen, .mh-under.unseen { visibility: hidden; pointer-events: none; }
+/* this step's words beside the table and its WHY blocks under it; no room is
+   kept for longer steps (the arrows are over them, under the table) */
+.mh-say, .mh-under { min-width: 0; }
+.mh-under { grid-column: 1 / -1; }
 .mh-say { display: flex; flex-direction: column; gap: 6px; padding: 14px 0 0; min-width: 0; }
 .mh-say .k { font: 700 9.5px var(--font-disp); letter-spacing: .16em; color: var(--ink-dim); }
 .mh-say .wv { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 12px; }
