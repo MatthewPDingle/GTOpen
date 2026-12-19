@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.55.2 - 2026-12-20
+
+- Reports, size comparisons, and My Hands now keep each flop solve in full precision whenever the computer has enough free memory, falling back to the smaller 16-bit form only when memory is tight.
+- This removes the 16-bit rounding step when reading results back from a graphics card, which makes reports against a player model both faster and more accurate (avoiding rounding drift of up to ~0.2 bb between the baseline solve and the locked profile).
+- Setting `SOLVER_COMPRESS=1` still forces the smaller 16-bit form, and `SOLVER_COMPRESS=0` forces full precision. This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.55.1 - 2026-12-19
 
 - Reports are a little faster on a graphics card. Between flops GTOpen now keeps its link to the card and its working memory instead of setting both up again, reads back only what the report shows, and keeps the solve on the card while the hero adapts to a player model. On our test desktop (RTX 5090) a report over eight flops took 51 seconds instead of 55, the same report against a player model 154 seconds instead of 162, and with the trust dial at 50% 150 seconds instead of 181.

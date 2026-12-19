@@ -805,16 +805,17 @@ fn run_job(
     gpu_only: bool,
     share: &share::ShareState,
 ) -> Result<serde_json::Value, JobErr> {
-    let storage = Storage::Compressed;
+    let policy = batch_storage_policy();
     let cfg = job.spot.to_spot_config().map_err(JobErr::Failed)?;
-    let node_cap = node_budget(cap_mb, &cfg, storage);
+    let node_cap = node_budget(cap_mb, &cfg, policy.budget_storage());
     let built = Spot::new_with_limit(cfg, Some(node_cap)).map_err(JobErr::Failed)?;
-    let arena_mb = built.arena_bytes_for(storage) as f64 / 1e6;
-    if arena_mb > cap_mb {
-        return Err(JobErr::Failed(format!(
-            "the tree is too large ({arena_mb:.0} MB of solver data, cap {cap_mb:.0} MB)"
-        )));
-    }
+    let (storage, _arena_mb) = policy
+        .choose(&built, cap_mb, 1.0)
+        .map_err(|(_, arena_mb)| {
+            JobErr::Failed(format!(
+                "the tree is too large ({arena_mb:.0} MB of solver data, cap {cap_mb:.0} MB)"
+            ))
+        })?;
     let need_mb = built.vram_estimate_bytes() as f64 / 1e6;
     let mut solver = Solver::with_storage(Arc::new(built), storage);
     let t0 = std::time::Instant::now();

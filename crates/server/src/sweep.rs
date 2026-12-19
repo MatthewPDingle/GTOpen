@@ -335,7 +335,7 @@ fn solve_size(
     board: &str,
     size: f64,
     refined: bool,
-    storage: Storage,
+    storage: StoragePolicy,
     cap_mb: f64,
     lines_dir: Option<&std::path::Path>,
     carry: &mut Carry,
@@ -490,7 +490,7 @@ fn run(
     };
     // claim the files up front (empty partials), like report_run
     let _ = write_all(&rows, &boards, variants, false);
-    let storage = Storage::Compressed;
+    let storage = batch_storage_policy();
     let cap_mb = mem_cap_mb();
     let mut carry = Carry::default();
     let stop = &app.report_stop;
@@ -706,7 +706,7 @@ mod tests {
                     "Ks9h5d3c2s",
                     size,
                     false,
-                    Storage::Compressed,
+                    StoragePolicy::Auto,
                     1e6,
                     None,
                     carry,
@@ -835,7 +835,7 @@ mod tests {
                 board,
                 size,
                 false,
-                Storage::F32,
+                StoragePolicy::Fixed(Storage::F32),
                 1e6,
                 None,
                 &mut Carry::default(),
