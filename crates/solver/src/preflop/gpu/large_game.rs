@@ -1314,8 +1314,8 @@ impl PreflopGpu {
                     .arg(&blocks)
                     .arg(&mut rank)
                     .launch(LaunchConfig {
-                        grid_dim: (blocks.div_ceil(256), 1, 1),
-                        block_dim: (256, 1, 1),
+                        grid_dim: (blocks.div_ceil(4), 1, 1),
+                        block_dim: (128, 1, 1),
                         shared_mem_bytes: 0,
                     })
                     .map_err(e)?;
@@ -1375,6 +1375,7 @@ impl PreflopGpu {
             .d_eq_slots
             .slice(chunk.eq.slots_at..chunk.eq.slots_at + chunk.eq.nblocks);
         let stride = (chunk.eq.union * nc) as u64;
+        let term_flags = self.use_multiway | if self.removal.is_some() { 2 } else { 0 };
         unsafe {
             self.stream
                 .launch_builder(&self.f_terminal)
@@ -1402,7 +1403,7 @@ impl PreflopGpu {
                 .arg(&self.d_eq_cache)
                 .arg(&self.use_eq_cache)
                 .arg(&stride)
-                .arg(&self.use_multiway)
+                .arg(&term_flags)
                 .arg(&self.d_val_slot)
                 .arg(&mut self.d_val)
                 .launch(Self::cfg(tn as u32))

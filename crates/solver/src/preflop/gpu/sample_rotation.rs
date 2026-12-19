@@ -6,23 +6,25 @@
 //! reads all 1,024. A window is whole batches of the original order, so each
 //! deal is used equally often and the estimate of the full mean is unbiased.
 //!
-//! The kernels and the launch sequence are untouched: the sample tables on
-//! the device are overwritten with a rotated copy before a seat's pass and
-//! restored after the round, so every address a captured graph holds stays
-//! valid. The window is a function of the seed, the round and the seat, so a
-//! solve gives the same digits whether it runs in one go or is stopped and
-//! picked up by a new engine. They are not the digits of a full-sample solve.
-use super::{
-    super::multiway::{CoupledDeck, SAMPLES},
-    *,
-};
+//! The kernels and the launch sequence are untouched: an immutable copy of the
+//! original 1,024-sample tables stays resident on the device (~3.5 MB VRAM),
+//! and before a seat's pass only the active `samples` window (e.g. 64 deals,
+//! ~217 KB) is copied asynchronously device-to-device on the same stream into
+//! the front of the live tables, so every address a captured graph holds stays
+//! valid with zero PCIe traffic and zero host-device sync barriers. Checks and
+//! `set_rotating(false)` restore those front `samples` slots to window 0
+//! device-to-device; the remaining `1024 - samples` entries are never touched.
+//! The window is a function of the seed, the round and the seat, so a solve
+//! gives the same digits whether it runs in one go or is stopped and picked up
+//! by a new engine. They are not the digits of a full-sample solve.
+use super::{super::multiway::SAMPLES, *};
 
-struct Tables {
-    order: Vec<u32>,
-    lower: Vec<u32>,
-    upper: Vec<u32>,
-    /// The static CDF layout's prefix, hand and offset tables for this order.
-    packed: Option<(Vec<u32>, Vec<u32>, Vec<u32>)>,
+struct OrigPacked {
+    prefix: CudaSlice<u32>,
+    hand: CudaSlice<u32>,
+    /// Packed per-window prefix offsets: window `w` occupies
+    /// `[w * (samples + 1) .. (w + 1) * (samples + 1)]`.
+    window_offsets: CudaSlice<u32>,
 }
 
 /// What the app learns on where the rotation applies (measured 2026-12-17 on
@@ -43,40 +45,92 @@ pub const ROTATE_ABOVE_GAP: f64 = 0.01;
 
 pub(super) struct Rotation {
     samples: u32,
+    batch: usize,
+    windows: usize,
     seed: u64,
-    /// One entry per window start (entry i starts at sample i * batch).
-    tables: Vec<Tables>,
-    /// The entry on the device now; 0 is the original order.
+    /// Immutable device backup of window 0 (the original 1,024-sample order).
+    orig_order: CudaSlice<u32>,
+    orig_lower: CudaSlice<u32>,
+    orig_upper: CudaSlice<u32>,
+    /// Immutable device backup for the static CDF layout, when active.
+    orig_packed: Option<OrigPacked>,
+    /// The window currently occupying slots `0..samples` on the device; 0 is
+    /// the original order.
     current: usize,
     /// Off: learning passes use every sample until it is switched on again.
     on: bool,
 }
 
+fn window_index(seed: u64, windows: usize, round: u32, seat: i32) -> usize {
+    let mut z = seed
+        .wrapping_add(((round as u64) << 8 | (seat as u64 & 0xff)).wrapping_mul(0x9e3779b97f4a7c15))
+        .wrapping_add(0x9e3779b97f4a7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+    ((z ^ (z >> 31)) % windows as u64) as usize
+}
+
 impl Rotation {
     /// The window of seat `seat`'s update in round `round` (SplitMix64 of the three).
     fn window(&self, round: u32, seat: i32) -> usize {
-        let mut z = self
-            .seed
-            .wrapping_add(
-                ((round as u64) << 8 | (seat as u64 & 0xff)).wrapping_mul(0x9e3779b97f4a7c15),
-            )
-            .wrapping_add(0x9e3779b97f4a7c15);
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
-        ((z ^ (z >> 31)) % self.tables.len() as u64) as usize
+        window_index(self.seed, self.windows, round, seat)
     }
 }
 
-fn rotated(d: &CoupledDeck, shift: usize) -> CoupledDeck {
-    let turn = |v: &[u32]| {
-        let split = shift * NUM_CLASSES;
-        v[split..].iter().chain(&v[..split]).copied().collect()
-    };
-    CoupledDeck {
-        order: turn(&d.order),
-        lower: turn(&d.lower),
-        upper: turn(&d.upper),
+/// Build the per-window packed CDF offsets (`windows * (samples + 1)` u32s)
+/// from window 0's `orig_offsets` (`SAMPLES + 1` entries), returning the
+/// offsets buffer and the widest batch across all windows.
+fn build_window_offsets(orig_offsets: &[u32], batch: usize, samples: usize) -> (Vec<u32>, u32) {
+    debug_assert_eq!(orig_offsets.len(), SAMPLES + 1);
+    let windows = SAMPLES / batch;
+    let mut out = Vec::with_capacity(windows * (samples + 1));
+    let mut max_batch = 0u32;
+    for w in 0..windows {
+        let shift = w * batch;
+        let base = out.len();
+        let mut acc = 0u32;
+        out.push(0);
+        for i in 0..samples {
+            let s = (shift + i) % SAMPLES;
+            acc += orig_offsets[s + 1] - orig_offsets[s];
+            out.push(acc);
+        }
+        for b in (0..samples).step_by(batch) {
+            max_batch = max_batch.max(out[base + b + batch] - out[base + b]);
+        }
     }
+    (out, max_batch)
+}
+
+fn dup_dtod(stream: &Arc<CudaStream>, src: &CudaSlice<u32>) -> Result<CudaSlice<u32>, String> {
+    let mut dst = stream.alloc_zeros::<u32>(src.len()).map_err(e)?;
+    stream.memcpy_dtod(src, &mut dst).map_err(e)?;
+    Ok(dst)
+}
+
+/// Copy `samples` rows of `row_len` u32s starting at row `shift` (wrapping
+/// around `SAMPLES`) from `src` into the front of `dst` on `stream`.
+fn copy_window_dtod(
+    stream: &Arc<CudaStream>,
+    src: &CudaSlice<u32>,
+    dst: &mut CudaSlice<u32>,
+    shift: usize,
+    samples: usize,
+    row_len: usize,
+) -> Result<(), String> {
+    let first = (SAMPLES - shift).min(samples);
+    let n1 = first * row_len;
+    let s1 = shift * row_len;
+    stream
+        .memcpy_dtod(&src.slice(s1..s1 + n1), &mut dst.slice_mut(0..n1))
+        .map_err(e)?;
+    if first < samples {
+        let n2 = (samples - first) * row_len;
+        stream
+            .memcpy_dtod(&src.slice(0..n2), &mut dst.slice_mut(n1..n1 + n2))
+            .map_err(e)?;
+    }
+    Ok(())
 }
 
 impl PreflopGpu {
@@ -119,32 +173,35 @@ impl PreflopGpu {
             ));
         }
         let deck = s.multiway.as_ref().ok_or("sample tables missing")?;
-        let stride = self.static_cdf.as_ref().map(|k| k.stride);
-        let mut tables = Vec::with_capacity(SAMPLES / batch);
-        for start in (0..SAMPLES).step_by(batch) {
-            let d = rotated(deck, start);
-            let packed = match stride {
-                Some(stride) => {
-                    let (prefix, hand, offsets, needed) = static_cdf::host_tables(&d, batch);
-                    // Windows are whole original batches, so no row can outgrow its slot.
-                    if needed > stride {
-                        return Err("sample rotation: a rotated batch outgrows the CDF rows".into());
-                    }
-                    Some((prefix, hand, offsets))
+        let orig_order = dup_dtod(&self.stream, &self.d_mw_order)?;
+        let orig_lower = dup_dtod(&self.stream, &self.d_mw_lower)?;
+        let orig_upper = dup_dtod(&self.stream, &self.d_mw_upper)?;
+        let orig_packed = match self.static_cdf.as_ref() {
+            Some(k) => {
+                let (_, _, orig_offsets, _) = static_cdf::host_tables(deck, batch);
+                let (window_offsets, needed) =
+                    build_window_offsets(&orig_offsets, batch, samples_usize);
+                // Windows are whole original batches, so no row can outgrow its slot.
+                if needed > k.stride {
+                    return Err("sample rotation: a rotated batch outgrows the CDF rows".into());
                 }
-                None => None,
-            };
-            tables.push(Tables {
-                order: d.order,
-                lower: d.lower,
-                upper: d.upper,
-                packed,
-            });
-        }
+                Some(OrigPacked {
+                    prefix: dup_dtod(&self.stream, &k.prefix)?,
+                    hand: dup_dtod(&self.stream, &k.hand)?,
+                    window_offsets: self.stream.clone_htod(&window_offsets).map_err(e)?,
+                })
+            }
+            None => None,
+        };
         self.rotation = Some(Rotation {
             samples,
+            batch,
+            windows: SAMPLES / batch,
             seed,
-            tables,
+            orig_order,
+            orig_lower,
+            orig_upper,
+            orig_packed,
             current: 0,
             on: true,
         });
@@ -160,7 +217,6 @@ impl PreflopGpu {
             return Ok(());
         }
         self.rotate_samples(None)?;
-        self.stream.synchronize().map_err(e)?;
         if let Some(r) = self.rotation.as_mut() {
             r.on = on;
         }
@@ -188,8 +244,10 @@ impl PreflopGpu {
             .map_or(SAMPLES as u32, |r| r.samples)
     }
 
-    /// Before a seat's learning pass (`Some((round, seat))`): its window.
-    /// Otherwise: all samples in their original order, as every check expects.
+    /// Before a seat's learning pass (`Some((round, seat))`): copy its active
+    /// `samples` window into slots `0..samples` device-to-device on `self.stream`.
+    /// Otherwise (`None`): restore slots `0..samples` to window 0 so checks and
+    /// non-rotated passes see all 1,024 samples in their original order.
     pub(super) fn rotate_samples(&mut self, learning: Option<(u32, i32)>) -> Result<(), String> {
         let Some(r) = self.rotation.as_mut() else {
             return Ok(());
@@ -204,25 +262,58 @@ impl PreflopGpu {
         if index == r.current {
             return Ok(());
         }
-        let t = &r.tables[index];
-        self.stream
-            .memcpy_htod(&t.order, &mut self.d_mw_order)
-            .map_err(e)?;
-        self.stream
-            .memcpy_htod(&t.lower, &mut self.d_mw_lower)
-            .map_err(e)?;
-        self.stream
-            .memcpy_htod(&t.upper, &mut self.d_mw_upper)
-            .map_err(e)?;
-        if let (Some(k), Some((prefix, hand, offsets))) = (self.static_cdf.as_mut(), &t.packed) {
-            self.stream.memcpy_htod(prefix, &mut k.prefix).map_err(e)?;
-            self.stream.memcpy_htod(hand, &mut k.hand).map_err(e)?;
+        let shift = index * r.batch;
+        let samples = r.samples as usize;
+        copy_window_dtod(
+            &self.stream,
+            &r.orig_order,
+            &mut self.d_mw_order,
+            shift,
+            samples,
+            NUM_CLASSES,
+        )?;
+        copy_window_dtod(
+            &self.stream,
+            &r.orig_lower,
+            &mut self.d_mw_lower,
+            shift,
+            samples,
+            NUM_CLASSES,
+        )?;
+        copy_window_dtod(
+            &self.stream,
+            &r.orig_upper,
+            &mut self.d_mw_upper,
+            shift,
+            samples,
+            NUM_CLASSES,
+        )?;
+        if let (Some(k), Some(orig)) = (self.static_cdf.as_mut(), r.orig_packed.as_ref()) {
+            copy_window_dtod(
+                &self.stream,
+                &orig.prefix,
+                &mut k.prefix,
+                shift,
+                samples,
+                NUM_CLASSES + 1,
+            )?;
+            copy_window_dtod(
+                &self.stream,
+                &orig.hand,
+                &mut k.hand,
+                shift,
+                samples,
+                NUM_CLASSES,
+            )?;
+            let stride = samples + 1;
+            let off_start = index * stride;
             self.stream
-                .memcpy_htod(offsets, &mut k.offsets)
+                .memcpy_dtod(
+                    &orig.window_offsets.slice(off_start..off_start + stride),
+                    &mut k.offsets.slice_mut(0..stride),
+                )
                 .map_err(e)?;
         }
-        // The host tables outlive the copy, but a pass must not start on a half-written table.
-        self.stream.synchronize().map_err(e)?;
         r.current = index;
         Ok(())
     }
@@ -230,7 +321,20 @@ impl PreflopGpu {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::multiway::CoupledDeck;
     use super::*;
+
+    fn rotated(d: &CoupledDeck, shift: usize) -> CoupledDeck {
+        let turn = |v: &[u32]| {
+            let split = shift * NUM_CLASSES;
+            v[split..].iter().chain(&v[..split]).copied().collect()
+        };
+        CoupledDeck {
+            order: turn(&d.order),
+            lower: turn(&d.lower),
+            upper: turn(&d.upper),
+        }
+    }
 
     #[test]
     fn a_rotated_deck_is_the_same_samples_in_turned_order() {
@@ -256,14 +360,23 @@ mod tests {
     #[test]
     fn whole_batch_windows_fit_the_original_cdf_rows() {
         let d = CoupledDeck::shared();
-        let (_, _, _, stride) = static_cdf::host_tables(&d, 32);
-        for start in (0..SAMPLES).step_by(32) {
-            let (prefix, hand, offsets, needed) = static_cdf::host_tables(&rotated(&d, start), 32);
-            assert!(needed <= stride);
+        let (_, _, orig_offsets, stride) = static_cdf::host_tables(&d, 32);
+        let (window_offsets, needed) = build_window_offsets(&orig_offsets, 32, 64);
+        assert!(needed <= stride);
+        for (w, start) in (0..SAMPLES).step_by(32).enumerate() {
+            let (prefix, hand, offsets, rot_needed) =
+                static_cdf::host_tables(&rotated(&d, start), 32);
+            assert!(rot_needed <= stride);
             assert_eq!(prefix.len(), SAMPLES * (NUM_CLASSES + 1));
             assert_eq!(hand.len(), SAMPLES * NUM_CLASSES);
             assert_eq!(offsets.len(), SAMPLES + 1);
+            // Device-side per-window offsets must match full rotated host tables
+            // on the active 0..65 prefix (including the wrap-around window 992).
+            let got = &window_offsets[w * 65..(w + 1) * 65];
+            assert_eq!(got, &offsets[..65], "window {w} (shift {start})");
         }
+        // Restoring window 0 over 0..65 leaves the original table identical.
+        assert_eq!(&window_offsets[..65], &orig_offsets[..65]);
     }
 
     fn four_seats() -> PreflopSolver {
@@ -453,34 +566,21 @@ mod tests {
 
     #[test]
     fn every_window_start_is_drawn() {
-        let r = Rotation {
-            samples: 64,
-            seed: 1,
-            tables: (0..32)
-                .map(|_| Tables {
-                    order: vec![],
-                    lower: vec![],
-                    upper: vec![],
-                    packed: None,
-                })
-                .collect(),
-            current: 0,
-            on: true,
-        };
+        let win = |round: u32, seat: i32| window_index(1, 32, round, seat);
         let mut seen = [0u32; 32];
         for round in 0..534 {
             for seat in 0..6 {
-                seen[r.window(round, seat)] += 1;
+                seen[win(round, seat)] += 1;
             }
         }
         assert!(seen.iter().all(|&n| n > 50 && n < 150), "{seen:?}");
         // a seat must not be tied to a few windows, nor a round to one
         for seat in 0..6 {
             let mut own = [false; 32];
-            (0..534).for_each(|round| own[r.window(round, seat)] = true);
+            (0..534).for_each(|round| own[win(round, seat)] = true);
             assert!(own.iter().all(|&x| x));
         }
-        assert!((0..6).any(|seat| r.window(9, seat) != r.window(9, 0)));
-        assert_eq!(r.window(40, 3), r.window(40, 3));
+        assert!((0..6).any(|seat| win(9, seat) != win(9, 0)));
+        assert_eq!(win(40, 3), win(40, 3));
     }
 }

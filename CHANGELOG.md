@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.55.1 - 2026-12-19
+
+- Preflop Lab solves on a graphics card are faster: rotating sample windows now stay on the card instead of copying from system memory every seat, Leafnet checkpoints no longer download the solve twice in a row, and card-removal (blockers) runs faster with less redundant work.
+- Trust-the-read sweeps now keep the solver's warm-start clock instead of resetting it to zero between trust levels, reaching the same accuracy in fewer rounds, and trust readouts no longer measure exploitability twice.
+- Postflop reports, villain-profile reports, and size comparisons spend less time on setup and reading results back from the graphics card: the card's staging memory and compiled kernels are reused across boards, ordinary reports skip downloading unused regret tables, villain adaptation stays on the card without re-uploading, and suit-symmetry expansion runs in parallel.
+- The results and accuracy targets are unchanged. These speed-ups arrive the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.55.0 - 2026-12-19
 
 - My Hands: the list of hands has a new column, RESULT, BB: what you won or lost in each hand, in big blinds (what you took from the pot less what you put in). Click the heading to sort by it, biggest loss first; click again for the biggest win first.

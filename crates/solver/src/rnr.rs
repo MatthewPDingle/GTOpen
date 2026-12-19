@@ -116,8 +116,10 @@ impl Solver {
     }
 
     /// Warm restart: keep the regrets, clear the average strategy and start
-    /// the discount schedule again at iteration 0. Locked nodes keep their
-    /// (pre-lock) average in the main arenas: nothing learns there, and
+    /// the discount schedule at `WARM_CLOCK` (or the current iteration if
+    /// fewer rounds have run). Starting at 0 would crush the carried regrets
+    /// under DCFR's early-round discounting; see `warm.rs`. Locked nodes keep
+    /// their (pre-lock) average in the main arenas: nothing learns there, and
     /// re-applying a profile rakes from it. A GPU solve picks this up in
     /// `GpuSolver::update_locks`.
     pub fn restart_averages(&mut self) {
@@ -139,7 +141,7 @@ impl Solver {
             let off = self.spot.tree.nodes[idx as usize].data_offset;
             unsafe { self.strat[p].write_f32(idx, off, v.len(), &v) };
         }
-        self.iteration = 0;
+        self.iteration = self.iteration.min(crate::warm::WARM_CLOCK);
         self.average_epoch = self.average_epoch.wrapping_add(1);
     }
 
@@ -631,7 +633,12 @@ impl Solver {
     pub fn trust_readout(&self) -> Result<TrustReadout, String> {
         let r = self.readout_trust()?;
         let c = self.rnr_root_cfvs(&r, true);
-        self.readout_from(&r, &c, self.exploitability())
+        let exploit = if self.rnr_active().is_some() {
+            self.rnr_exploitability_from(&r, &c)
+        } else {
+            self.exploitability()
+        };
+        self.readout_from(&r, &c, exploit)
     }
 }
 

@@ -2694,6 +2694,7 @@ impl PreflopGpu {
                 })
                 .map_err(e)?;
         }
+        self.removal_rank_mass()?;
         #[cfg(feature = "preflop-research")]
         self.interface_prepare()?;
         let which = if mode == 0 {
@@ -2758,6 +2759,7 @@ impl PreflopGpu {
         #[cfg(test)]
         self.phase_mark("ordinary_terminals", p)?;
         let tcount = self.nterms as i32;
+        let term_flags = self.use_multiway | if self.removal.is_some() { 2 } else { 0 };
         unsafe {
             self.stream
                 .launch_builder(&self.f_terminal)
@@ -2785,7 +2787,7 @@ impl PreflopGpu {
                 .arg(&self.d_eq_cache)
                 .arg(&self.use_eq_cache)
                 .arg(&self.eq_cache_stride)
-                .arg(&self.use_multiway)
+                .arg(&term_flags)
                 .arg(&self.d_val_slot)
                 .arg(&mut self.d_val)
                 .launch(Self::cfg(self.nterms))
@@ -3239,8 +3241,6 @@ impl PreflopGpu {
                 self.sweep(p, 0)?;
             }
         }
-        // Every check, download and refresh reads all samples in their original order.
-        self.rotate_samples(None)?;
         if stopped() {
             self.stream.synchronize().map_err(e)?;
             return Ok(false);
@@ -3321,6 +3321,8 @@ impl PreflopGpu {
         if self.rnr.is_some() {
             return self.rnr_gaps_and_evs();
         }
+        // Checks always evaluate all 1,024 samples in window 0 order.
+        self.rotate_samples(None)?;
         #[cfg(feature = "preflop-research")]
         self.research_tables(false)?;
         // The first check warms lazy-loaded kernels. Subsequent checks replay
@@ -3451,9 +3453,43 @@ impl PreflopGpu {
             .map_err(e)?;
         self.stream.synchronize().map_err(e)?;
         self.rnr_sync_to_cpu(s)?;
-        // SAFETY: &mut PreflopSolver â†’ no concurrent traversal
+        // SAFETY: &mut PreflopSolver → no concurrent traversal
         unsafe {
             s.regrets.slice_mut().copy_from_slice(regs);
+            s.strat_sum.slice_mut().copy_from_slice(strat);
+        }
+        Ok(())
+    }
+
+    /// Copy only the strategy-sum arena back to CPU (half the PCIe and copy
+    /// traffic of `sync_to_cpu`). Suitable when only average strategies are
+    /// read (e.g., Leafnet refresh between full checkpoints) and the GPU
+    /// remains the source of truth for regrets.
+    pub fn sync_strat_only_to_cpu(&self, s: &mut PreflopSolver) -> Result<(), String> {
+        if self.arena_len == 0 {
+            return Ok(());
+        }
+        let mut snapshot = self.h_snapshot.lock().map_err(e)?;
+        if snapshot.is_none() {
+            *snapshot = PinnedBuf::new(&self._ctx, self.arena_len * 2).ok();
+        }
+        let Some(buf) = snapshot.as_mut() else {
+            let strat = self
+                .stream
+                .clone_dtoh(&self.d_strat.slice(0..self.arena_len))
+                .map_err(e)?;
+            unsafe {
+                s.strat_sum.slice_mut().copy_from_slice(&strat);
+            }
+            return Ok(());
+        };
+        let strat = &mut buf.as_mut_slice()[..self.arena_len];
+        self.stream
+            .memcpy_dtoh(&self.d_strat.slice(0..self.arena_len), strat)
+            .map_err(e)?;
+        self.stream.synchronize().map_err(e)?;
+        // SAFETY: &mut PreflopSolver → no concurrent traversal
+        unsafe {
             s.strat_sum.slice_mut().copy_from_slice(strat);
         }
         Ok(())
