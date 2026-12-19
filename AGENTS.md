@@ -779,7 +779,13 @@ hand. That line is ALWAYS one line (Pan, the same day: "Fit that all into
 a single line"): `.mh-left` is a size container, and a column under 780 px
 (his own is about 715 to 760) closes the gaps and shows the short street
 names (PRE, END; `STRIP_NAME`'s `.c` and `.s` parts), one under 640 px the
-first letters; after that the dots shrink (never wrap it). Both parts
+first letters; after that the dots shrink (never wrap it). The table is
+300 px tall (Pan, the same day: "make the table less vertically tall so
+that the navigation line ... doesn't extend below the Odds box"): table
+plus arrows end at 341 px, ODDS when facing a bet at 344; 300 is the least
+that holds two seats with cards and badges, the board, the pot line and
+two rows of chips (`ry: 32.3` and `chipSpot` in `tableHtml` go with that
+height, change them together). Both parts
 keep every step's copy in one grid cell, so the arrows stay where they are
 (`.mh-says`, `.mh-unders`; a page script counts only `:not(.unseen)`). A
 block is `blockHtml`: a band (`.bh`, a button) with the name on a lit tag
