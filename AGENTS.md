@@ -764,8 +764,13 @@ headers blend in a bit too much", then "I wonder if the odds and why
 sections would be better as collapsible sections"): `replayPanel` returns a
 step in two parts. `say` goes beside the table (the action with its verdict
 on the same line, the solve's mix, ODDS, the notes); `under` goes under the
-table across the whole width (`.mh-unders`): the WHY blocks side by side,
-as many as fit at 520 px each (`.mh-whys`, an auto-fit grid). Both parts
+table across the whole width (`.mh-unders`): the WHY blocks two side by
+side (`.mh-whys`). The top and the WHY blocks use ONE grid template
+(`--mh-cols` on `.mh-replay`: two columns of one width, one column under
+954 px of room), so the table stands over the first WHY block and the
+words and ODDS over the second, edge on edge (Pan, the same day: "align
+the top sections ... with the why boxes below"); keep the two on that one
+template, and the table no wider than its column. Both parts
 keep every step's copy in one grid cell, so the arrows stay where they are
 (`.mh-says`, `.mh-unders`; a page script counts only `:not(.unseen)`). A
 block is `blockHtml`: a band (`.bh`, a button) with the name on a lit tag
