@@ -1042,6 +1042,12 @@ impl PagedArenas {
         (self.paged[0] + self.paged[1]) as u64 * 8
     }
 
+    /// Of `host_bytes`, the strategy sums (what stays pinned after the
+    /// solve).
+    pub fn strategy_host_bytes(&self) -> u64 {
+        (self.paged[0] + self.paged[1]) as u64 * 4
+    }
+
     /// PCIe bytes per CFR iteration (host to device, device to host): a
     /// traverser-p sweep uploads a paged group's regrets of both players
     /// and the traverser's strategy sums, and downloads the traverser's

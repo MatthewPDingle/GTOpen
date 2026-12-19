@@ -17,10 +17,18 @@
 //! and joins them back at its end, so a sweep is self-contained (and can be
 //! captured into a CUDA graph like any other sweep: memcpy nodes from the
 //! pinned images, event dependencies across the three streams).
+//!
+//! Lifetime: the device arenas' frees are not ordered against the copy
+//! streams (the solver runs with cudarc's event tracking off), so nothing
+//! that a copy may still read or write is released before [`Pager::drain`]
+//! has waited for all three streams: `GpuSolver`'s `Drop` drains first, a
+//! sweep that stopped on an error (forked, never joined) is drained before
+//! the next one starts, and the post-solve readouts drain before they touch
+//! an image.
 
 use super::{e, plan::PageLayout, PinnedBuf};
 use cudarc::driver::{sys, CudaContext, CudaEvent, CudaStream};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 /// What a paged sweep moves.
@@ -122,6 +130,8 @@ struct Timer {
 
 pub(super) struct Pager {
     ctx: Arc<CudaContext>,
+    /// The solver's compute stream (drained with the copy streams).
+    cs: Arc<CudaStream>,
     h2d: Arc<CudaStream>,
     d2h: Arc<CudaStream>,
     pub(super) layout: PageLayout,
@@ -137,19 +147,20 @@ pub(super) struct Pager {
     ev_dl: [CudaEvent; 2],
     ev_join: [CudaEvent; 2],
     timer: RefCell<Option<Timer>>,
+    /// A sweep forked the copy streams (`begin`) and has not joined them
+    /// (`end`) yet: set while a sweep is issued, left set when it stopped
+    /// on an error.
+    open: Cell<bool>,
 }
 
 // The pinned images and events are owned and only used under &mut / the
 // solver's single-threaded stream discipline (like the rest of GpuSolver).
 unsafe impl Send for Pager {}
 
-fn host_slice(buf: &PinnedBuf, start: usize, len: usize) -> &[f32] {
-    &buf.as_slice()[start..start + len]
-}
-
 impl Pager {
     pub(super) fn new(
         ctx: &Arc<CudaContext>,
+        cs: &Arc<CudaStream>,
         layout: PageLayout,
         sweeps: usize,
     ) -> Result<Pager, String> {
@@ -173,6 +184,7 @@ impl Pager {
         let ev = || ctx.new_event(None).map_err(e);
         Ok(Pager {
             ctx: ctx.clone(),
+            cs: cs.clone(),
             h2d: ctx.new_stream().map_err(e)?,
             d2h: ctx.new_stream().map_err(e)?,
             layout,
@@ -185,6 +197,7 @@ impl Pager {
             ev_dl: [ev()?, ev()?],
             ev_join: [ev()?, ev()?],
             timer: RefCell::new(None),
+            open: Cell::new(false),
         })
     }
 
@@ -214,18 +227,21 @@ impl Pager {
             if g.len[p] == 0 {
                 continue;
             }
-            let src = host_slice(
-                self.host[which][p].as_ref().unwrap(),
-                g.host_start[p],
-                g.len[p],
-            );
+            // like downloads, a pointer into the image's own allocation:
+            // no slice of an image the copy engine may be writing elsewhere
+            let src = self.host[which][p]
+                .as_ref()
+                .unwrap()
+                .read_ptr(g.host_start[p], g.len[p]);
             unsafe {
-                cudarc::driver::result::memcpy_htod_async(
+                sys::cuMemcpyHtoDAsync_v2(
                     self.device_ptr(which, p, g.window),
-                    src,
+                    src.cast(),
+                    g.len[p] * 4,
                     self.h2d.cu_stream(),
                 )
             }
+            .result()
             .map_err(e)?;
             bytes += g.len[p] as u64 * 4;
         }
@@ -238,6 +254,8 @@ impl Pager {
     /// Start of a sweep: fork the copy streams off the compute stream and
     /// upload the first two paged groups (one per window).
     pub(super) fn begin(&self, cs: &CudaStream, kind: PageKind) -> Result<(), String> {
+        self.settle()?; // entry points settle first; this covers direct callers
+        self.open.set(true);
         self.ev_fork.record(cs).map_err(e)?;
         self.h2d.wait(&self.ev_fork).map_err(e)?;
         self.d2h.wait(&self.ev_fork).map_err(e)?;
@@ -287,22 +305,23 @@ impl Pager {
                 if g.len[p] == 0 {
                     continue;
                 }
-                let buf = self.host[which][p].as_ref().unwrap();
-                // the copy engine writes the pinned image; nothing on the
-                // host reads it until the solver synchronizes
-                let dst = unsafe {
-                    std::slice::from_raw_parts_mut(
-                        buf.as_slice().as_ptr().add(g.host_start[p]) as *mut f32,
-                        g.len[p],
-                    )
-                };
+                // the destination comes from the pinned image's own
+                // allocation (`PinnedBuf::write_ptr`), not from a slice of
+                // it: the copy engine is its only writer while the solve
+                // runs, and the host reads the image only after `drain`
+                let dst = self.host[which][p]
+                    .as_ref()
+                    .unwrap()
+                    .write_ptr(g.host_start[p], g.len[p]);
                 unsafe {
-                    cudarc::driver::result::memcpy_dtoh_async(
-                        dst,
+                    sys::cuMemcpyDtoHAsync_v2(
+                        dst.cast(),
                         self.device_ptr(which, p, w),
+                        g.len[p] * 4,
                         self.d2h.cu_stream(),
                     )
                 }
+                .result()
                 .map_err(e)?;
                 bytes += g.len[p] as u64 * 4;
             }
@@ -337,12 +356,47 @@ impl Pager {
         if let (Some(t), Some(start)) = (t.as_mut(), start) {
             t.stall.push((start, self.timing_event(cs)?));
         }
+        self.open.set(false);
         Ok(())
     }
 
     pub(super) fn synchronize(&self) -> Result<(), String> {
         self.h2d.synchronize().map_err(e)?;
         self.d2h.synchronize().map_err(e)
+    }
+
+    /// Before new paged work (an eager sweep, a graph launch or capture):
+    /// if the last sweep stopped on an error with copies in flight, wait
+    /// for them, so no copy of it overlaps the next sweep's.
+    pub(super) fn settle(&self) -> Result<(), String> {
+        if self.open.get() {
+            self.drain()?;
+        }
+        Ok(())
+    }
+
+    /// A sweep forked the copy streams and did not join them (tests).
+    #[cfg(test)]
+    pub(super) fn sweep_open(&self) -> bool {
+        self.open.get()
+    }
+
+    /// Wait for everything queued on the compute stream and both copy
+    /// streams: afterwards no copy reads or writes a pinned image or a
+    /// device window, so either can be read or released. Waits on all three
+    /// even when one reports an error (the first error is returned).
+    pub(super) fn drain(&self) -> Result<(), String> {
+        let _ = self.ctx.bind_to_thread();
+        let r = [
+            self.cs.synchronize(),
+            self.h2d.synchronize(),
+            self.d2h.synchronize(),
+        ];
+        self.open.set(false);
+        r.into_iter()
+            .collect::<Result<Vec<()>, _>>()
+            .map(drop)
+            .map_err(e)
     }
 
     /// Start timing (the next sweeps until `stop_timer`).
@@ -383,32 +437,38 @@ impl Pager {
 
     /// The paged strategy-sum image of player p, kept alive with the
     /// context (moved into the compact host store by `finish_compact`).
-    pub(super) fn take_strategy(&mut self, p: usize) -> PinnedArena {
-        PinnedArena {
+    pub(super) fn take_strategy(&mut self, p: usize) -> Result<PinnedArena, String> {
+        self.drain()?;
+        Ok(PinnedArena {
             buf: self.host[1][p].take(),
             len: self.layout.arenas.paged[p],
             ctx: self.ctx.clone(),
-        }
+        })
     }
 
     /// Free the paged regret images (not needed after the solve).
-    pub(super) fn drop_regrets(&mut self) {
-        let _ = self.ctx.bind_to_thread();
+    pub(super) fn drop_regrets(&mut self) -> Result<(), String> {
+        self.drain()?;
         self.host[0] = [None, None];
+        Ok(())
     }
 
-    /// The paged host image of (which, player), for tests and readouts.
-    pub(super) fn image(&self, which: usize, p: usize) -> &[f32] {
+    /// The paged host image of (which, player), for tests and readouts
+    /// (drained first).
+    pub(super) fn image(&self, which: usize, p: usize) -> Result<&[f32], String> {
+        self.drain()?;
         let len = self.layout.arenas.paged[p];
-        self.host[which][p]
+        Ok(self.host[which][p]
             .as_ref()
-            .map_or(&[], |b| &b.as_slice()[..len])
+            .map_or(&[], |b| &b.as_slice()[..len]))
     }
 }
 
 impl Drop for Pager {
     fn drop(&mut self) {
-        let _ = self.ctx.bind_to_thread();
+        // no copy may still touch an image when its page-locked memory is
+        // freed (the field drops after this)
+        let _ = self.drain();
     }
 }
 

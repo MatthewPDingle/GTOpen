@@ -50,6 +50,13 @@
 //!                            single-spot solve with SOLVER_GPU=1: resume,
 //!                            --save and the batch, realization and datagen
 //!                            modes need host arenas and refuse it.
+//!   SOLVER_GPU_HOST_BUDGET_MB=N  page-locked host memory host paging may
+//!                            allocate, in MB (default: 80% of the available
+//!                            RAM when the solve starts; no limit where it
+//!                            cannot be read). Checked before allocating;
+//!                            a solve that needs more is refused with the
+//!                            MB it needs. The strategy-sum half stays
+//!                            pinned until the solver exits.
 //!                            An invalid or out-of-range value of any of
 //!                            these variables, or a refused combination, is
 //!                            an error (exit 2).
@@ -889,17 +896,23 @@ fn parse_max_cards(v: &str) -> Result<Option<usize>, String> {
 /// byte count fits in a u64.
 #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
 fn parse_budget_mb(v: &str) -> Result<u64, String> {
+    parse_mb("SOLVER_GPU_BUDGET_MB", v)
+}
+
+/// A positive whole number of MB in variable `var`, in bytes.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+fn parse_mb(var: &str, v: &str) -> Result<u64, String> {
     let mb = match v.parse::<u64>() {
         Ok(mb) if mb > 0 => mb,
         _ => {
             return Err(format!(
-                "SOLVER_GPU_BUDGET_MB={v:?} is not a positive integer number of MB"
+                "{var}={v:?} is not a positive integer number of MB"
             ))
         }
     };
     mb.checked_mul(1_000_000).ok_or_else(|| {
         format!(
-            "SOLVER_GPU_BUDGET_MB={v:?} is out of range (at most {} MB)",
+            "{var}={v:?} is out of range (at most {} MB)",
             u64::MAX / 1_000_000
         )
     })
@@ -924,6 +937,7 @@ fn grouped_gpu_options(default_budget: u64) -> Result<Option<solver::gpu::HuGpuO
         full_arenas: None,
         max_cards_per_group,
         host_paging: None,
+        host_budget_bytes: None,
     }))
 }
 
@@ -952,7 +966,18 @@ fn host_paged_gpu_options(
             HostPaging::Auto => None,
             HostPaging::All => Some(true),
         },
+        host_budget_bytes: match std::env::var("SOLVER_GPU_HOST_BUDGET_MB") {
+            Ok(b) => Some(parse_mb("SOLVER_GPU_HOST_BUDGET_MB", &b)?),
+            Err(_) => default_host_budget_bytes(),
+        },
     })
+}
+
+/// 80% of the available RAM (the server's arena cap uses the same share);
+/// None where it cannot be read.
+#[cfg(feature = "gpu")]
+fn default_host_budget_bytes() -> Option<u64> {
+    solver::sysmem::avail_mem_mb().map(|mb| (mb * 0.8 * 1e6) as u64)
 }
 
 /// Construction for a solver without host arenas (SOLVER_GPU_HOST_PAGING).
@@ -979,6 +1004,15 @@ fn build_host_paged(solver: &Solver, mode: HostPaging) -> Result<solver::gpu::Gp
         mb(est.bytes.cfv),
         mb(est.bytes.tables),
     );
+    if let Some(p) = &est.paging {
+        println!(
+            "host paging: {:.0} MB page-locked ({:.0} MB stays pinned for the strategy after the solve), host budget {}",
+            mb(p.host_pinned_bytes),
+            mb(p.host_pinned_after_solve_bytes),
+            o.host_budget_bytes
+                .map_or("unlimited".to_string(), |b| format!("{:.0} MB", mb(b))),
+        );
+    }
     let gpu = solver::gpu::GpuSolver::with_options(solver, &o)?;
     println!("gpu: {}", gpu.describe());
     Ok(gpu)
@@ -1182,6 +1216,18 @@ mod tests {
         ] {
             let err = parse_budget_mb(bad).unwrap_err();
             assert!(err.contains("not a positive integer"), "{bad:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn host_budget_parses_mb_and_names_its_variable() {
+        assert_eq!(
+            parse_mb("SOLVER_GPU_HOST_BUDGET_MB", "24000"),
+            Ok(24_000_000_000)
+        );
+        for bad in ["", "0", "-1", "1.5", "lots"] {
+            let err = parse_mb("SOLVER_GPU_HOST_BUDGET_MB", bad).unwrap_err();
+            assert!(err.starts_with("SOLVER_GPU_HOST_BUDGET_MB="), "{err}");
         }
     }
 

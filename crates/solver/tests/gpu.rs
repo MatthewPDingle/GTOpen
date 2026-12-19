@@ -339,6 +339,7 @@ fn gpu_pair_and_trips_swaps_equivalence() {
             full_arenas: Some(false),
             max_cards_per_group: Some(k),
             host_paging: None,
+            host_budget_bytes: None,
         };
         let mut gpu_resident = GpuSolver::with_options(&host_iso, &layout(0)).unwrap();
         let mut gpu_groups = GpuSolver::with_options(&host_iso, &layout(5)).unwrap();
