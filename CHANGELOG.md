@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.55.2 - 2026-12-20
+
+- Preflop Lab: solves with learned flop values (Leafnet) on a graphics card now refresh the learned flop values directly on the card instead of copying the solve back to the processor and running the net there every 50 rounds.
+- Results and accuracy targets stay the same; games with tight graphics-card memory, very large trees, or research leaf rules fall back to refreshing on the processor as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.55.1 - 2026-12-19
 
 - Reports are a little faster on a graphics card. Between flops GTOpen now keeps its link to the card and its working memory instead of setting both up again, reads back only what the report shows, and keeps the solve on the card while the hero adapts to a player model. On our test desktop (RTX 5090) a report over eight flops took 51 seconds instead of 55, the same report against a player model 154 seconds instead of 162, and with the trust dial at 50% 150 seconds instead of 181.

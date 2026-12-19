@@ -63,6 +63,7 @@ mod history_units;
 mod icm_tests;
 #[cfg(test)]
 mod leaf_tests;
+mod leafnet;
 #[cfg(feature = "preflop-research")]
 mod learned;
 #[cfg(feature = "preflop-research")]
@@ -225,6 +226,7 @@ pub struct PreflopGpu {
     d_leaf_corr: CudaSlice<f32>,
     leaf_nterms: u32,
     leaf_version: u32,
+    leaf_gpu: Option<leafnet::LeafNetGpu>,
     // 3-way table (three_way_table_v1): single-pot 3-live terminals and the
     // 169^3 share x compatibility / compatibility arrays.
     d_tw_terms: CudaSlice<u32>,
@@ -2117,6 +2119,29 @@ impl PreflopGpu {
                 println!("preflop gpu: optimized capacity extension; no safely fitting reference grouping");
             }
         }
+        let leaf_gpu_mb = if large.is_none() && rnr_gpu.is_none() {
+            leafnet::LeafNetGpu::bytes(s) as f64 / 1e6
+        } else {
+            0.0
+        };
+        let leaf_gpu = if leaf_gpu_mb > 0.0 && need + leaf_gpu_mb <= budget_mb as f64 {
+            match leafnet::LeafNetGpu::new(&ctx, &stream, s, arch) {
+                Ok(lg) => {
+                    if lg.is_some() {
+                        need += leaf_gpu_mb;
+                    }
+                    lg
+                }
+                Err(err) => {
+                    println!(
+                        "preflop gpu: on-device leafnet unavailable ({err}); refreshing on CPU"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
         println!(
             "preflop gpu: {n} nodes, {} levels, {} terminals ({ncalib} calibrated), \
              {n_forced} forced + {n_frozen} frozen nodes, ~{need:.0} MB VRAM",
@@ -2339,6 +2364,7 @@ impl PreflopGpu {
             d_leaf_corr: stream.clone_htod(&leaf_corr).map_err(e)?,
             leaf_nterms: leaf_terms.len() as u32,
             leaf_version: s.leaf_version(),
+            leaf_gpu,
             d_tw_terms: stream
                 .clone_htod(if tw_terms.is_empty() {
                     &[0u32][..]
@@ -3480,6 +3506,9 @@ impl PreflopGpu {
             .map_err(e)?;
         self.stream.synchronize().map_err(e)?;
         self.leaf_version = s.leaf_version();
+        if let Some(lg) = self.leaf_gpu.as_mut() {
+            lg.reset_on_host_upload();
+        }
         Ok(())
     }
 

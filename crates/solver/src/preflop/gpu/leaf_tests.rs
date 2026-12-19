@@ -175,3 +175,119 @@ fn learned_corrections_match_the_cpu_under_icm() {
         );
     }
 }
+
+/// On-device Leafnet refresh, measurement, and settle must agree with the CPU
+/// path across both v1 (686-input) and v4 (3-member 1,024-input near-zero)
+/// nets, with and without card removal, and with both replace and blended
+/// refresh weights.
+#[test]
+fn gpu_leaf_refresh_matches_cpu() {
+    use crate::preflop::leafnet::LeafNet;
+
+    for (net_name, card_removal, weight) in [
+        ("v1", false, 1.0f32),
+        ("v4", false, 1.0f32),
+        ("v4", true, 1.0f32),
+        ("v1", false, 0.3f32),
+    ] {
+        let net = Arc::new(LeafNet::load_named(Some(net_name)).expect("shipped net"));
+        let cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "stack": 30.0, "posts": [0.0, 0.5, 1.0],
+            "limp": true, "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 3,
+            "add_allin": true, "rake_pct": 5.0, "rake_cap": 2.0, "realization": "leafnet",
+            "card_removal": card_removal,
+        }))
+        .unwrap();
+        let mut s_gpu = PreflopSolver::new(cfg.clone(), table()).unwrap();
+        s_gpu.install_leaf_net(net.clone()).unwrap();
+        s_gpu.set_leaf_schedule(u32::MAX, Some(weight));
+        let mut s_cpu = PreflopSolver::new(cfg, table()).unwrap();
+        s_cpu.install_leaf_net(net).unwrap();
+        s_cpu.set_leaf_schedule(u32::MAX, Some(weight));
+
+        let mut g = PreflopGpu::new(&s_gpu, 4000).expect("test requires CUDA");
+        assert!(g.can_refresh_leaf_gpu(&s_gpu));
+
+        // First refresh (always replaces) after 15 rounds.
+        let mut it = 0u32;
+        for _ in 0..15 {
+            g.try_iterate_counter(&mut it, None).unwrap();
+        }
+        assert!(g.refresh_leaf_on_gpu(&mut s_gpu, it).unwrap());
+        g.sync_to_cpu(&mut s_cpu).unwrap();
+        s_cpu.iteration = it;
+        s_cpu.refresh_leaf_values().unwrap();
+        g.sync_to_cpu(&mut s_gpu).unwrap();
+        s_gpu.iteration = it;
+        g.sync_leaf_corr_to_cpu(&mut s_gpu).unwrap();
+
+        let gpu_corr = s_gpu.leaf_terminals().unwrap().2;
+        let cpu_corr = s_cpu.leaf_terminals().unwrap().2;
+        assert_eq!(gpu_corr.len(), cpu_corr.len());
+        let max_diff = gpu_corr
+            .iter()
+            .zip(cpu_corr)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_diff < 2e-4,
+            "net={net_name} removal={card_removal} w={weight} refresh 1: max_diff={max_diff}"
+        );
+
+        // Second refresh (exercises blending when weight < 1.0) after 10 more rounds.
+        for _ in 0..10 {
+            g.try_iterate_counter(&mut it, None).unwrap();
+        }
+        assert!(g.refresh_leaf_on_gpu(&mut s_gpu, it).unwrap());
+        g.sync_to_cpu(&mut s_cpu).unwrap();
+        s_cpu.iteration = it;
+        s_cpu.refresh_leaf_values().unwrap();
+        g.sync_to_cpu(&mut s_gpu).unwrap();
+        s_gpu.iteration = it;
+        g.sync_leaf_corr_to_cpu(&mut s_gpu).unwrap();
+
+        let gpu_corr2 = s_gpu.leaf_terminals().unwrap().2;
+        let cpu_corr2 = s_cpu.leaf_terminals().unwrap().2;
+        let max_diff2 = gpu_corr2
+            .iter()
+            .zip(cpu_corr2)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_diff2 < 2e-4,
+            "net={net_name} removal={card_removal} w={weight} refresh 2: max_diff={max_diff2}"
+        );
+
+        // Measurement begin/end + settle on GPU vs CPU.
+        for _ in 0..5 {
+            g.try_iterate_counter(&mut it, None).unwrap();
+        }
+        assert!(g.leaf_measure_begin_on_gpu(&mut s_gpu, it).unwrap());
+        let ge_gpu = g.gaps_and_evs().unwrap();
+        g.leaf_measure_end_on_gpu(&mut s_gpu).unwrap();
+        g.sync_to_cpu(&mut s_cpu).unwrap();
+        s_cpu.iteration = it;
+        s_cpu.leaf_measure_begin();
+        let ge_cpu = s_cpu.gaps_and_evs();
+        s_cpu.leaf_measure_end();
+        assert!(
+            close(&ge_cpu, &ge_gpu),
+            "net={net_name} removal={card_removal} w={weight} measure: cpu {ge_cpu:?} gpu {ge_gpu:?}"
+        );
+
+        assert!(g.leaf_settle_on_gpu(&mut s_gpu, it).unwrap());
+        s_cpu.leaf_settle(false);
+        let settled_diff = s_gpu
+            .leaf_terminals()
+            .unwrap()
+            .2
+            .iter()
+            .zip(s_cpu.leaf_terminals().unwrap().2)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            settled_diff < 2e-4,
+            "net={net_name} removal={card_removal} w={weight} settle: max_diff={settled_diff}"
+        );
+    }
+}
