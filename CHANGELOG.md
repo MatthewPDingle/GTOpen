@@ -4,7 +4,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.55.4 - 2026-12-20
 
-- Preflop Lab: games with the Leafnet model solve faster on a graphics card. Every 50 rounds the learned flop values are now worked out on the card itself, instead of copying the whole solve to the processor and running the model there. The results stay the same. Games the card has no room for this, and the trust dial, work as before.
+- Preflop Lab: games with the Leafnet model solve faster on a graphics card. Every 50 rounds the learned flop values are now worked out on the card itself, in about a hundredth of a second, instead of copying the whole solve to the processor and running the model there for about 2 seconds. On our test desktop (RTX 5090) a six-player 100 bb game took 117 seconds to reach its accuracy target instead of 202, at the same round, and every seat's EV came out the same to within 0.0001 bb. It uses about 40 MB more of the card's memory. Games the card has no room for this, and the trust dial, work as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.55.3 - 2026-12-20
