@@ -710,14 +710,14 @@ mod tests {
         let k = st.slot[node] as usize;
         assert_eq!(st.seats[k], [1, 2, 0], "SB first, the button last");
         let pot = s.nodes[node].pot;
-        for p in 0..3 {
+        for (p, was) in before.iter().enumerate() {
             let side = st.seats[k].iter().position(|&q| q as usize == p).unwrap();
             let mut after = vec![0f32; NUM_CLASSES];
             s.terminal_value(node, p, &reaches, &mut after);
             // root reaches: the other two seats' mass is 1 each
             for h in [0usize, 57, 168] {
                 let want = pot * bias[side * NUM_CLASSES + h] as f64;
-                let got = (after[h] - before[p][h]) as f64;
+                let got = (after[h] - was[h]) as f64;
                 assert!(
                     (got - want).abs() < 1e-4,
                     "seat {p} class {h}: {got} vs {want}"
