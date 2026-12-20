@@ -5,6 +5,7 @@
 //!
 //! These need a CUDA card:
 //! `cargo test --release --features gpu -p solver --lib leaf3_tests -- --test-threads=1`.
+//! One does not, and holds the others up: `the_test_nets_move_the_values`.
 use super::*;
 use crate::preflop::{
     equity::EquityTable,
@@ -61,11 +62,63 @@ fn game(n: usize, blockers: bool, exact: bool) -> PreflopSolver {
     s
 }
 
-fn close(a: &(Vec<f64>, Vec<f64>), b: &(Vec<f64>, Vec<f64>)) -> bool {
+/// The processor and the device agree to this on every gap and value (bb per hand).
+const TOL: f64 = 5e-3;
+/// What a net must move a gap or a value by for a comparison to mean
+/// something: a correction the device dropped or put on the wrong seat would
+/// be this far out, many times TOL.
+const SEEN: f64 = 10.0 * TOL;
+
+/// The two nets of the evaluation test, as pattern()'s (scale, tilt): inside
+/// the clamp of 100% of the pot, and large enough to be SEEN in every game of
+/// GAMES (`the_test_nets_move_the_values`, which needs no card).
+const FIRST: (f32, f32) = (0.3, 0.3);
+const SECOND: (f32, f32) = (-0.2, -0.35);
+
+/// (seats, blockers, exact 3-way table) of the evaluation test.
+const GAMES: [(usize, bool, bool); 4] = [
+    (3, false, false),
+    (3, true, true),
+    (4, false, true),
+    (4, true, false),
+];
+
+fn set_net(s: &mut PreflopSolver, (scale, tilt): (f32, f32)) {
+    s.leaf3.as_mut().unwrap().net = Arc::new(constant_net3(&pattern(scale, tilt)));
+}
+
+/// The largest difference over every seat's gap and value.
+fn largest(a: &(Vec<f64>, Vec<f64>), b: &(Vec<f64>, Vec<f64>)) -> f64 {
     a.0.iter()
         .chain(&a.1)
         .zip(b.0.iter().chain(&b.1))
-        .all(|(x, y)| (x - y).abs() < 5e-3)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f64::max)
+}
+
+fn close(a: &(Vec<f64>, Vec<f64>), b: &(Vec<f64>, Vec<f64>)) -> bool {
+    largest(a, b) < TOL
+}
+
+/// How far the net moves gaps and values at the strategies `s` holds.
+fn moved_by_the_net(s: &mut PreflopSolver) -> f64 {
+    let with = s.gaps_and_evs();
+    let saved = s.leaf3.take();
+    let plain = s.gaps_and_evs();
+    s.leaf3 = saved;
+    largest(&with, &plain)
+}
+
+/// The evaluation test's game after its first rounds, with the first net read.
+fn evaluation_start(n: usize, blockers: bool, exact: bool) -> (PreflopSolver, usize) {
+    let mut s = game(n, blockers, exact);
+    set_net(&mut s, FIRST);
+    for _ in 0..20 {
+        s.iterate();
+    }
+    s.refresh_leaf_values().unwrap();
+    let priced = s.refresh_leaf3_values().unwrap().priced;
+    (s, priced)
 }
 
 fn engine(s: &PreflopSolver, plan: &str) -> PreflopGpu {
@@ -83,24 +136,14 @@ fn engine(s: &PreflopSolver, plan: &str) -> PreflopGpu {
 
 #[test]
 fn three_player_corrections_match_the_cpu() {
-    for (n, blockers, exact) in [
-        (3usize, false, false),
-        (3, true, true),
-        (4, false, true),
-        (4, true, false),
-    ] {
+    for (n, blockers, exact) in GAMES {
         for plan in ["server", "normal", "large"] {
             if plan == "large" && exact {
                 continue; // large-game mode does not take the 3-way table
             }
             let at = format!("{n} seats, blockers {blockers}, 3-way table {exact}, {plan} plan");
-            let mut s = game(n, blockers, exact);
-            for _ in 0..20 {
-                s.iterate();
-            }
-            s.refresh_leaf_values().unwrap();
-            let stats = s.refresh_leaf3_values().unwrap();
-            assert!(stats.priced > 0, "{at}: no three-player flop is reached");
+            let (mut s, priced) = evaluation_start(n, blockers, exact);
+            assert!(priced > 0, "{at}: no three-player flop is reached");
             let mut g = engine(&s, plan);
             assert!(g.has_leaf3(), "{at}");
             assert_eq!(g.large_game().is_some(), plan == "large", "{at}");
@@ -110,17 +153,16 @@ fn three_player_corrections_match_the_cpu() {
                 "{at}, uploaded at build: cpu {cpu:?} gpu {gpu:?}"
             );
             // the corrections move the values (so the comparison means something)
-            let saved = s.leaf3.take();
-            let plain = s.gaps_and_evs();
-            s.leaf3 = saved;
-            assert!(!close(&cpu, &plain), "{at}: the correction changes nothing");
+            let moved = moved_by_the_net(&mut s);
+            assert!(moved > SEEN, "{at}: the net moves values by only {moved}");
 
             // learn on the device (captured sweeps), refresh on the host, re-upload
             for _ in 0..10 {
                 g.iterate(&mut s).unwrap();
             }
             g.sync_to_cpu(&mut s).unwrap();
-            s.leaf3.as_mut().unwrap().net = Arc::new(constant_net3(&pattern(-0.05, 0.02)));
+            let old = s.gaps_and_evs();
+            set_net(&mut s, SECOND);
             s.refresh_leaf3_values().unwrap();
             g.upload_leaf3_corr(&s).unwrap();
             let (cpu2, gpu2) = (s.gaps_and_evs(), g.gaps_and_evs().unwrap());
@@ -128,9 +170,10 @@ fn three_player_corrections_match_the_cpu() {
                 close(&cpu2, &gpu2),
                 "{at}, re-uploaded: cpu {cpu2:?} gpu {gpu2:?}"
             );
+            let moved = largest(&cpu2, &old);
             assert!(
-                !close(&cpu2, &cpu),
-                "{at}: the new corrections change nothing"
+                moved > SEEN,
+                "{at}: the new net moves values by only {moved}"
             );
             // and the device keeps agreeing after learning against the new values
             for _ in 0..3 {
@@ -143,6 +186,37 @@ fn three_player_corrections_match_the_cpu() {
                 "{at}, after learning: cpu {cpu3:?} gpu {gpu3:?}"
             );
         }
+    }
+}
+
+/// What the test above leans on, held without a card: in each of its games
+/// both nets move a gap or a value by far more than the tolerance it compares
+/// to. The rounds here are the processor's; the device's leave the same
+/// strategies (`learning_with_the_three_player_net_mirrors_the_cpu`).
+#[test]
+fn the_test_nets_move_the_values() {
+    for (n, blockers, exact) in GAMES {
+        let at = format!("{n} seats, blockers {blockers}, 3-way table {exact}");
+        let (mut s, priced) = evaluation_start(n, blockers, exact);
+        assert!(priced > 0, "{at}: no three-player flop is reached");
+        let first = moved_by_the_net(&mut s);
+        for _ in 0..10 {
+            s.iterate();
+        }
+        let old = s.gaps_and_evs();
+        set_net(&mut s, SECOND);
+        s.refresh_leaf3_values().unwrap();
+        let second = largest(&s.gaps_and_evs(), &old);
+        println!("{at}: {priced} flops priced, first net moves {first:.4}, second {second:.4}");
+        // twice what the card test asks, so a little drift on the device cannot fail it
+        assert!(
+            first > 2.0 * SEEN,
+            "{at}: the first net moves values by only {first}"
+        );
+        assert!(
+            second > 2.0 * SEEN,
+            "{at}: the second net moves values by only {second}"
+        );
     }
 }
 
