@@ -493,19 +493,27 @@ def fit_student(args, data, flops=0, members=None, tag=""):
         flat = [("check-down", np.zeros_like(sub["y"])),
                 ("fixed table", np.broadcast_to(table.reshape(1, NP, NC), sub["y"].shape)),
                 ("leaf net", forward(nets, sub["x"]).reshape(-1, NP, NC))]
-        report["solved"] = print_scores(sub, flat + [("teacher", teacher_values(t_members, sub))])
-        luck_path = os.path.join(args.out, "luck.npz")
-        if os.path.exists(luck_path):
-            # The same solved values with the flop's luck taken out (as the practice labels have it): the
-            # average over flops is the same, and what is left of the swing no longer hides the difference.
-            l_members, _ = load_members(luck_path)
-            kind = kinds_of(sub["x"])
-            luck = luck_values(l_members, sub["board"], sub["suits"], kind) - np.load(luck_path)["table"][kind]
-            report["solved, luck out"] = print_scores(
-                dict(sub, y=(sub["y"] - luck * sub["mask"]).astype(np.float32)), flat,
-                title="The same with the flop's luck taken out of the solved values")
+        report.update(solved_report(args.out, sub, flat, teacher_values(t_members, sub)))
     with open(os.path.join(args.out, f"score{tag}.json"), "w") as f:
         json.dump(report, f, indent=1)
+    return report
+
+
+def solved_report(out, d, flat, teacher=None):
+    """The errors of the flop-blind models `flat` ([(name, pred [n, 3, 169])], check-down first) and of the
+    teacher's values on the solved flops d; and when OUT holds the flop-luck model, those of `flat` again
+    with the flop's luck taken out of the solved values."""
+    report = {"solved": print_scores(d, flat + ([("teacher", teacher)] if teacher is not None else []))}
+    luck_path = os.path.join(out, "luck.npz")
+    if os.path.exists(luck_path):
+        # The same solved values with the flop's luck taken out (as the practice labels have it): the
+        # average over flops is the same, and what is left of the swing no longer hides the difference.
+        l_members, _ = load_members(luck_path)
+        kind = kinds_of(d["x"])
+        luck = luck_values(l_members, d["board"], d["suits"], kind) - np.load(luck_path)["table"][kind]
+        report["solved, luck out"] = print_scores(
+            dict(d, y=(d["y"] - luck * d["mask"]).astype(np.float32)), flat,
+            title="The same with the flop's luck taken out of the solved values")
     return report
 
 
@@ -538,10 +546,17 @@ def cmd_curve(args):
         json.dump(rows, f, indent=1)
 
 
+def net_name(path):
+    """A net file's short name for a table column: leaf_net_3p-all.bin is `net-all`."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return "net" + (stem[len("leaf_net_3p"):] if stem.startswith("leaf_net_3p") else "-" + stem)
+
+
 def cmd_score(args):
-    """Net files that exist, scored against the teacher's flop average on labelled sets: nothing is trained."""
-    for path in args.nets:
-        header, nets = leafnet_io.read_members(path)
+    """Net files that exist, scored against the teacher's flop average on labelled sets and, with
+    --solved, against solved flops (with the teacher beside them, when OUT holds it): nothing is trained."""
+    loaded = [(path,) + tuple(leafnet_io.read_members(path)) for path in args.nets]
+    for path, header, nets in loaded:
         print(f"\n{path} ({header.get('practice_flops', '?')} practice flops, {len(nets)} "
               f"member{'s' if len(nets) != 1 else ''})")
         for name in [n for n in args.val.split(",") if n]:
@@ -550,6 +565,21 @@ def cmd_score(args):
                 log(f"no {name}-*.npz in {args.out}")
                 continue
             print_flop_average(flop_average_scores(val, [("leaf net", lambda x_: forward(nets, x_))]), name)
+    if args.solved:
+        # Every flop in the folder counts: these are flops no model here was trained on (solved real
+        # ranges, `solve-cli datagen solve3`). Do not point this at the pool the teacher learned from.
+        d = load_solved(args.solved)
+        names = [net_name(path) for path, _, _ in loaded]
+        if len(set(names)) != len(names):
+            sys.exit("two net files have the same name: score them one at a time")
+        flat = [("check-down", np.zeros_like(d["y"]))]
+        flat += [(name, forward(nets, d["x"]).reshape(-1, NP, NC)) for name, (_, _, nets) in zip(names, loaded)]
+        t_path = os.path.join(args.out, "teacher.npz")
+        teacher = teacher_values(load_members(t_path)[0], d) if os.path.exists(t_path) else None
+        report = solved_report(args.out, d, flat, teacher)
+        if args.json:
+            with open(args.json, "w") as f:
+                json.dump(dict(report, folder=args.solved, nets=args.nets), f, indent=1)
 
 
 def write_net(path, members, extra=None):
@@ -686,6 +716,9 @@ def main():
     p = sub.add_parser("score")
     p.add_argument("--out", required=True, help="the working folder with the labelled sets")
     p.add_argument("--val", default="val", help="names (comma-separated) of the labelled sets to score on")
+    p.add_argument("--solved", default="", help="a folder of solved flops none of the models saw (real ranges "
+                   "solved with `solve-cli datagen solve3`): every flop in it is scored")
+    p.add_argument("--json", default="", help="with --solved: also write those scores to this file")
     p.add_argument("nets", nargs="+", help="leaf net files (leaf_net_3p*.bin)")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)

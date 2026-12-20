@@ -228,6 +228,11 @@ class RealPlan(unittest.TestCase):
 
 
 class NetFile(unittest.TestCase):
+    def test_a_net_file_has_a_short_name_for_a_table(self):
+        self.assertEqual(train.net_name("run/leaf_net_3p.bin"), "net")
+        self.assertEqual(train.net_name("run/leaf_net_3p-all.bin"), "net-all")
+        self.assertEqual(train.net_name("other.bin"), "net-other")
+
     def test_the_net_file_reads_back(self):
         r = np.random.default_rng(6)
         members = [random_net(r, [pool3.N_INPUTS, 16, pool3.N_OUTPUTS]) + (3,) for _ in range(2)]

@@ -78,7 +78,15 @@ little, `practice.py lines --jitter`), has the teacher price them, and trains on
 on the sets that run names (`train.py student --train labels,SET --tag=-NAME`). Every net is then scored
 on every test game in one table, `RUN/real/summary.txt`. A run that leaves a kind of game out is the test
 of that kind. What this cannot show is whether the teacher itself is right on real ranges: only solved
-real flops (`solve3`) do.
+real flops (`solve3`) do. Once those exist,
+
+```
+python tools/leafnet3/train.py score --out RUN --val real --solved LEAVES RUN/leaf_net_3p-*.bin
+```
+
+prints, on every solved flop in `LEAVES`, the error of check-down pricing, of each net and of the teacher
+(per hand and per seat's range, by pot type and seat), and again with the flop's luck taken out of the
+solved values. `LEAVES` must be flops no model was trained on: this command holds nothing out.
 
 ## In the Preflop Lab
 
