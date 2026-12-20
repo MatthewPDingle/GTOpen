@@ -13,7 +13,10 @@ solved  The solved flops under FOLDER again, with the token hands added, so hand
         get equities too.
 lines   Examples given as lines of inputs, for instance the three-player flop leaves of a solved Preflop
         Lab game (`solve-cli datagen leaves3 GAME.bin --out DIR` writes DIR/inputs3.jsonl): the ranges a
-        real preflop solution brings to the flop. --flops works as for draw.
+        real preflop solution brings to the flop. --flops works as for draw. With --jitter S every flop
+        gets its own copy of the example with the ranges moved at random (each weight times e^(s x a
+        standard normal), s up to S per range) and the pot and stack moved a little: practice flops
+        around the real ranges, for training, not for a set that is scored by its flop average.
 
 Writes DIR/<name>-<worker>.jsonl, one line per flop, the input of `train.py label`. About two seconds of
 one processor core a flop; each worker uses one core. A run that is started again carries on: lines a
@@ -22,6 +25,7 @@ worker's file already holds are not made twice.
 
 import argparse
 import json
+import math
 import os
 import random
 import subprocess
@@ -46,14 +50,27 @@ def random_flop(r):
     return "".join(cards)
 
 
-def lines_of(source, flops, seed):
+def jittered(rec, r, most):
+    """A copy of an example with its ranges moved at random, and its pot and stack a little."""
+    ranges = []
+    for seat in rec["range"]:
+        s = r.uniform(0.0, most)
+        w = [x * math.exp(s * r.gauss(0.0, 1.0)) if x > 0 else 0.0 for x in seat]
+        top = max(w)
+        ranges.append([round(x / top, 3) for x in w] if top > 0 else list(seat))
+    return dict(rec, range=ranges, pot_bb=round(rec["pot_bb"] * math.exp(r.uniform(-0.1, 0.1)), 2),
+                stack_bb=round(rec["stack_bb"] * math.exp(r.uniform(-0.2, 0.2)), 2))
+
+
+def lines_of(source, flops, seed, jitter=0.0):
     """The eq3 input lines of a stream of example lines: tokens added, and `flops` flops per example."""
     for line in source:
         if not line.strip():
             continue
-        rec = pool3.with_tokens(json.loads(line))
-        r = random.Random(f"{seed}:{rec.get('job')}:{rec.get('index')}")
+        raw = json.loads(line)
+        r = random.Random(f"{seed}:{raw.get('job')}:{raw.get('index')}")
         for k in range(flops):
+            rec = pool3.with_tokens(jittered(raw, r, jitter) if jitter > 0 else raw)
             if k:
                 rec = dict(rec, board=random_flop(r), flop=k)
             yield json.dumps(rec, separators=(",", ":")) + "\n"
@@ -78,7 +95,7 @@ def whole_lines(path):
     return count
 
 
-def worker(cli, env, source_cmd, source_lines, path, flops, seed, done):
+def worker(cli, env, source_cmd, source_lines, path, flops, seed, done, jitter=0.0):
     """Feed one stream of examples through eq3 into `path`, skipping the lines it already holds."""
     have = whole_lines(path)
     src = subprocess.Popen(source_cmd, stdout=subprocess.PIPE, env=env, text=True) if source_cmd else None
@@ -86,7 +103,7 @@ def worker(cli, env, source_cmd, source_lines, path, flops, seed, done):
     with open(path, "a", encoding="utf-8") as out:
         eq = subprocess.Popen([cli, "datagen", "eq3"], stdin=subprocess.PIPE, stdout=out, env=env, text=True)
         n = 0
-        for line in lines_of(source, flops, seed):
+        for line in lines_of(source, flops, seed, jitter):
             n += 1
             if n > have:
                 eq.stdin.write(line)
@@ -109,6 +126,8 @@ def main():
     ap.add_argument("--name", default="", help="file name stem (default: the command's name; practice for draw)")
     ap.add_argument("--max-vram", default="27", help="draw: the card cap the examples are drawn for")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--jitter", type=float, default=0.0,
+                    help="lines: move each flop's ranges at random by up to this much (0.5 is a fair amount)")
     args = ap.parse_args()
     if not os.path.exists(args.cli):
         sys.exit(f"{args.cli} is not there: build it (cargo build --release -p solver --bin solve-cli) or give --cli")
@@ -144,7 +163,7 @@ def main():
         for i in range(workers):
             path = os.path.join(args.out, f"{name}-{i}.jsonl")
             threads.append(threading.Thread(target=worker, args=(args.cli, env, None, lines[i::workers], path, flops,
-                                                                 args.seed, done)))
+                                                                 args.seed, done, args.jitter)))
     for t in threads:
         t.start()
     for t in threads:
