@@ -26,6 +26,9 @@ const USAGE: &str = "usage:
                          --reserve-gb leaves G GB of the card to other programs)
   solve-cli datagen sizes3 [--contributor LOGIN] [--jobs N] [--max-vram GB]
                         (the current three-player mix's first jobs for this card: pots, hands, estimated sizes)
+  solve-cli datagen draw3 [--contributor NAME] [--jobs N] [--per-job N] [--max-vram GB]
+                        (examples of the current three-player mix as lines of inputs, nothing solved)
+  solve-cli datagen eq3 < lines.jsonl       (each line's flop and three ranges with reach and showdown equity added)
   solve-cli datagen job JOB [--contributor LOGIN] [--out DIR] [--max-vram GB] [--per-job N] [--target PCT] [--max-iters N]
   solve-cli datagen sizes JOB [--per-job N]   (estimated GPU memory per example)
   solve-cli datagen inputs JOB [INDEX] [--per-job N] [--max-vram GB]
@@ -551,6 +554,8 @@ pub fn run(rest: &[String], env: &EnvOpts) {
         "solve" => solve_dir(&o, env),
         "run" => run_loop(&o, env),
         "sizes3" => three::sizes3(&o),
+        "draw3" => three::draw3(&o),
+        "eq3" => three::eq3(),
         "verify" => verify(&o, env),
         _ => {
             eprintln!("{USAGE}");

@@ -390,6 +390,88 @@ pub fn sizes3(o: &Opts) {
     }
 }
 
+/// Examples of the current three-player game mix without solving them, one
+/// per line as a job's own inputs: `--jobs N` jobs of `--per-job` examples
+/// from `--contributor`'s block (a name of its own, so the numbers never
+/// meet a pooled job's), drawn for the card cap `--max-vram` as a generator
+/// with that cap draws them. For training data that needs ranges and flops
+/// like the pool's but no solve (tools/leafnet3).
+pub fn draw3(o: &Opts) {
+    let cap = super::vram_cap3(o);
+    let mut sync = solver::datagen_mix::MixSync::open(&super::mix_dir(o));
+    let _ = sync.refresh_if_due();
+    let Some(id) = sync
+        .book
+        .open_ids()
+        .into_iter()
+        .find(|id| sync.book.mixes[id].players == 3)
+    else {
+        fail("no three-player game mix is published".into());
+    };
+    let login = o.contributor.clone().unwrap_or_else(|| "leafnet3".into());
+    let per_job = if o.per_job_set {
+        o.per_job
+    } else {
+        datagen3::DEFAULT_PER_JOB3
+    };
+    let stdout = std::io::stdout();
+    let mut out = std::io::BufWriter::new(stdout.lock());
+    for k in 0..o.jobs.unwrap_or(1) {
+        let job = datagen::mix_job(&login, id, k);
+        for index in 0..per_job {
+            let (ex, _) = sync
+                .book
+                .sized_inputs3(id, job, index, cap)
+                .unwrap_or_else(|e| fail(e));
+            writeln!(out, "{}", serde_json::to_string(&ex).unwrap())
+                .unwrap_or_else(|e| fail(e.to_string()));
+        }
+    }
+}
+
+/// For each line on stdin (a JSON object with a flop `board` and three
+/// 169-class ranges `range`, in flop action order), the same object with
+/// `reach` and `eq` added: each class's combo mass on that flop and its
+/// showdown equity against the other two ranges, exactly as a solved
+/// example stores them ([`datagen3::class_values`]), but with nothing
+/// solved. A line whose ranges cannot be dealt together on its flop comes
+/// back with an `error` instead. Runs on the CPU.
+pub fn eq3() {
+    use solver::multiway::{tree::MwTreeConfig, MwSpotConfig};
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut out = std::io::BufWriter::new(stdout.lock());
+    for line in stdin.lock().lines() {
+        let line = line.unwrap_or_else(|e| fail(e.to_string()));
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut v: serde_json::Value =
+            serde_json::from_str(&line).unwrap_or_else(|e| fail(format!("eq3: {e}")));
+        let board = v["board"].as_str().unwrap_or("").to_string();
+        let range: [Vec<f32>; NP] = serde_json::from_value(v["range"].clone())
+            .unwrap_or_else(|e| fail(format!("eq3: range: {e}")));
+        // a check-down tree: the equities need the hands and the runouts, not the betting
+        let config = MwSpotConfig {
+            board,
+            ranges: std::array::from_fn(|p| datagen::range_text(&range[p])),
+            tree: MwTreeConfig::uniform(100.0, 100.0, &[], &[]),
+            seats: None,
+        };
+        match MwSpot::new(config) {
+            Ok(spot) => {
+                let zero: [Vec<f32>; NP] = std::array::from_fn(|p| vec![0.0; spot.hands[p].len()]);
+                let values = datagen3::class_values(&spot, &zero);
+                v["reach"] = serde_json::json!(values.reach);
+                v["eq"] = serde_json::json!(values.eq);
+            }
+            Err(e) => v["error"] = serde_json::json!(e),
+        }
+        writeln!(out, "{v}").unwrap_or_else(|e| fail(e.to_string()));
+        out.flush().ok();
+    }
+}
+
 /// Check a three-player job file: the header and its game mix, every
 /// example's inputs and size drawn again from (mix, job, index, cap), the
 /// values for plausibility, and a re-solve of up to [`RECHECK_MOST`] of the

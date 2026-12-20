@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Make practice flops for the three-player leaf net: flops and ranges with their equities, nothing solved.
+
+    python tools/leafnet3/practice.py draw --jobs 2000 --out DIR [--workers 16] [--flops 1] [--name NAME]
+    python tools/leafnet3/practice.py solved FOLDER --out DIR [--workers 16]
+
+draw    Examples drawn like the pool's (`solve-cli datagen draw3`, ten a job), every hand a range does not
+        hold added at the token weight, and their equities (`solve-cli datagen eq3`). With --flops K each
+        example is repeated on K flops of its own (the first is the drawn one): a set that shows how much
+        a value moves from flop to flop for the same ranges.
+solved  The solved flops under FOLDER again, with the token hands added, so hands outside their ranges
+        get equities too.
+
+Writes DIR/<name>-<worker>.jsonl, one line per flop, the input of `train.py label`. About two seconds of
+one processor core a flop; each worker uses one core. A run that is started again carries on: lines a
+worker's file already holds are not made twice.
+"""
+
+import argparse
+import json
+import os
+import random
+import subprocess
+import sys
+import threading
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import pool3  # noqa: E402
+
+RANKS, SUITS = "23456789TJQKA", "cdhs"
+
+
+def default_cli():
+    exe = "solve-cli.exe" if os.name == "nt" else "solve-cli"
+    return os.path.join(ROOT, "target", "release", exe)
+
+
+def random_flop(r):
+    cards = r.sample([a + b for a in RANKS for b in SUITS], 3)
+    return "".join(cards)
+
+
+def lines_of(source, flops, seed):
+    """The eq3 input lines of a stream of example lines: tokens added, and `flops` flops per example."""
+    for line in source:
+        if not line.strip():
+            continue
+        rec = pool3.with_tokens(json.loads(line))
+        r = random.Random(f"{seed}:{rec.get('job')}:{rec.get('index')}")
+        for k in range(flops):
+            if k:
+                rec = dict(rec, board=random_flop(r), flop=k)
+            yield json.dumps(rec, separators=(",", ":")) + "\n"
+
+
+def worker(cli, env, source_cmd, source_lines, path, flops, seed, done):
+    """Feed one stream of examples through eq3 into `path`, skipping the lines it already holds."""
+    have = 0
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            have = sum(1 for _ in f)
+    src = subprocess.Popen(source_cmd, stdout=subprocess.PIPE, env=env, text=True) if source_cmd else None
+    source = src.stdout if src else source_lines
+    with open(path, "a", encoding="utf-8") as out:
+        eq = subprocess.Popen([cli, "datagen", "eq3"], stdin=subprocess.PIPE, stdout=out, env=env, text=True)
+        n = 0
+        for line in lines_of(source, flops, seed):
+            n += 1
+            if n > have:
+                eq.stdin.write(line)
+        eq.stdin.close()
+        eq.wait()
+    if src:
+        src.wait()
+    done.append((path, n, eq.returncode))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", choices=["draw", "solved"])
+    ap.add_argument("folder", nargs="?", help="solved: the folder with three-player job files")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--cli", default=default_cli(), help="solve-cli (default: this checkout's release build)")
+    ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    ap.add_argument("--jobs", type=int, default=100, help="draw: jobs of ten examples, over all workers")
+    ap.add_argument("--flops", type=int, default=1, help="draw: flops per example")
+    ap.add_argument("--name", default="", help="file name stem (default: practice, or solved)")
+    ap.add_argument("--max-vram", default="27", help="draw: the card cap the examples are drawn for")
+    ap.add_argument("--seed", type=int, default=0)
+    args = ap.parse_args()
+    if not os.path.exists(args.cli):
+        sys.exit(f"{args.cli} is not there: build it (cargo build --release -p solver --bin solve-cli) or give --cli")
+    os.makedirs(args.out, exist_ok=True)
+    env = dict(os.environ, RAYON_NUM_THREADS="1")
+    env.setdefault("GTOPEN_MIX_DIR", os.path.join(args.out, ".mix"))
+    name = args.name or ("practice" if args.command == "draw" else "solved")
+    threads, done = [], []
+    if args.command == "draw":
+        os.makedirs(env["GTOPEN_MIX_DIR"], exist_ok=True)
+        per = -(-args.jobs // args.workers)
+        for i in range(args.workers):
+            cmd = [args.cli, "datagen", "draw3", "--contributor", f"leafnet3-{name}-{i}", "--jobs", str(per),
+                   "--max-vram", args.max_vram]
+            path = os.path.join(args.out, f"{name}-{i}.jsonl")
+            threads.append(threading.Thread(target=worker, args=(args.cli, env, cmd, None, path, args.flops,
+                                                                 args.seed, done)))
+    else:
+        if not args.folder:
+            ap.error("solved needs the folder with the job files")
+        records = pool3.read_examples(pool3.job_files(args.folder))
+        if not records:
+            sys.exit(f"no solved three-player flops under {args.folder}")
+        keep = ("job", "index", "board", "pot_type", "pot_bb", "stack_bb", "rake_pct", "rake_cap_bb", "range")
+        lines = [json.dumps({k: r[k] for k in keep}) for r in records]
+        for i in range(args.workers):
+            path = os.path.join(args.out, f"{name}-{i}.jsonl")
+            threads.append(threading.Thread(target=worker, args=(args.cli, env, None, lines[i::args.workers], path, 1,
+                                                                 args.seed, done)))
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    bad = [d for d in done if d[2] != 0]
+    print(f"{sum(d[1] for d in done)} flops in {len(done)} files under {args.out}" + (f"; {len(bad)} workers failed" if bad else ""))
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()
