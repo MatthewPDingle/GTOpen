@@ -496,9 +496,19 @@ pub fn leaves3(o: &Opts) {
         samples,
     ));
     let s = PreflopSolver::load_game(game, eq).unwrap_or_else(|e| fail(format!("{game}: {e}")));
+    // Only a plain solve's ranges are the game's own (the rule of `share_situation`).
+    if s.has_overrides() || s.hero.is_some() {
+        fail(format!(
+            "{game}: not a plain solve (it has a player model, a hero or a lock)"
+        ));
+    }
+    if s.cfg.icm.is_some() {
+        fail(format!("{game}: the game pays tournament prizes"));
+    }
     let mut all = s.three_way_flop_leaves();
     let in_game = all.len();
     let total: f64 = all.iter().map(|l| l.reach * l.pot_bb).sum();
+    let reach_all: f64 = all.iter().map(|l| l.reach).sum();
     all.sort_by(|a, b| {
         (b.reach * b.pot_bb)
             .partial_cmp(&(a.reach * a.pot_bb))
@@ -577,6 +587,8 @@ pub fn leaves3(o: &Opts) {
     }
     let summary = serde_json::json!({
         "game": game, "realization": s.cfg.realization, "iteration": s.iteration, "positions": s.cfg.positions,
+        "stack": s.cfg.stack, "rake_pct": s.cfg.rake_pct, "rake_cap": s.cfg.rake_cap,
+        "three_player_flop_share": reach_all,
         "leaves_in_game": in_game, "exported": all.len(), "boards_per_leaf": o.boards,
         "chip_share_covered": covered / total.max(1e-12), "leaves": described,
     });
@@ -594,6 +606,15 @@ pub fn leaves3(o: &Opts) {
         .zip(&quota)
         .map(|(t, q)| format!("{q} {t}"))
         .collect();
+    println!(
+        "{} seats, {:.0} bb, rake {}% cap {} bb, {} rounds, a hand sees a three-player flop {:.3}% of the time",
+        s.cfg.positions.len(),
+        s.cfg.stack,
+        s.cfg.rake_pct,
+        s.cfg.rake_cap,
+        s.iteration,
+        100.0 * reach_all
+    );
     println!(
         "{} of the game's {in_game} three-player flop leaves ({}) x {} boards ({:.0}% of the chips that reach three-player flops) -> {}",
         all.len(),

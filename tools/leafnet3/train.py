@@ -439,9 +439,14 @@ def print_flop_average(rep, name="val"):
 def load_training(args):
     """The practice flops the leaf net trains on: (inputs, targets [n, 507], weights, job numbers), with the
     flop's luck taken out of the targets when DIR holds the flop-luck model."""
-    lab = load_labels(args.out, "labels")
-    if lab is None:
-        sys.exit(f"no labels-*.npz in {args.out}: run the label step first")
+    names = [n for n in getattr(args, "train", "labels").split(",") if n]
+    sets = [load_labels(args.out, n) for n in names]
+    if any(s is None for s in sets):
+        missing = [n for n, s in zip(names, sets) if s is None]
+        sys.exit(f"no {missing[0]}-*.npz in {args.out}: run the label step first")
+    for name, s in zip(names, sets):
+        log(f"training set `{name}`: {len(s['x'])} practice flops")
+    lab = {k: np.concatenate([s[k] for s in sets]) for k in LABEL_KEYS}
     n = len(lab["x"])
     if os.path.exists(os.path.join(args.out, "luck.npz")) and not args.keep_luck:
         t = without_luck(args.out, lab)
@@ -666,6 +671,9 @@ def main():
         p.add_argument("--solved", default="", help="solved flops to score the leaf net on")
         p.add_argument("--val", default="val", help="names (comma-separated) of the labelled several-flops-per-"
                                                     "example sets to score on, where DIR holds them (label --name val)")
+        p.add_argument("--train", default="labels",
+                       help="names (comma-separated) of the labelled sets to train on (label --name; default "
+                            "`labels`), for example labels,realtrain to add practice flops of real ranges")
         p.add_argument("--keep-luck", action="store_true",
                        help="train on the raw labels even when DIR holds the flop-luck model (to compare)")
         if name == "student":
