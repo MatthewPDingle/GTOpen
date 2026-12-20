@@ -13,10 +13,11 @@
 //! ([`super::leaf_model`]).
 //!
 //! Off unless the environment names a net file (`LEAF_NET_3P=path`), and
-//! then only under realization "leafnet", on the CPU engine, in a game
-//! without tournament payouts: research until it has been measured on
-//! solved flops of real ranges. A flop with a side pot, or with nobody's
-//! chips behind, keeps the check-down value.
+//! then only under realization "leafnet", in a game without tournament
+//! payouts: research until it has been measured on solved flops of real
+//! ranges. A flop with a side pot, or with nobody's chips behind, keeps the
+//! check-down value. The net runs on the host on either engine; the GPU
+//! engine holds its output on the card and adds it there (gpu/leaf3.rs).
 //!
 //! The file is the heads-up net's container (`tools/datagen/leafnet_io.py`)
 //! with 517 inputs and 507 outputs; `tools/leafnet3/pool3.py` defines the

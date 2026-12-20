@@ -32,6 +32,7 @@ mod cv_research;
 mod exact_reuse;
 mod icm;
 mod large_game;
+mod leaf3;
 mod narrow_offsets;
 mod removal;
 mod rnr;
@@ -61,6 +62,8 @@ mod frontier_research;
 mod history_units;
 #[cfg(test)]
 mod icm_tests;
+#[cfg(test)]
+mod leaf3_tests;
 #[cfg(test)]
 mod leaf_tests;
 mod leafnet;
@@ -273,6 +276,8 @@ pub struct PreflopGpu {
     icm: Option<icm::IcmGpu>,
     /// Blockers (card removal): the kernels around the terminal pass.
     removal: Option<removal::RemovalGpu>,
+    /// The three-player leaf net's corrections (research switch, leaf3.rs).
+    leaf3: Option<leaf3::Leaf3Gpu>,
     /// The trust dial's free types and mixtures (hero mode with a dial).
     rnr: Option<Box<rnr::GpuRnr>>,
     /// Large-game mode: the tree is worked through in parts (large_game.rs).
@@ -1092,6 +1097,7 @@ fn base_need_mb(s: &PreflopSolver, value_blocks: usize, reach_blocks: usize) -> 
         + ((eq_channels - 1) * NUM_CLASSES * NUM_CLASSES * 4) as f64 / 1e6
         + icm::IcmGpu::bytes(s) as f64 / 1e6
         + leaf_bytes as f64 / 1e6
+        + leaf3::Leaf3Gpu::bytes(s) as f64 / 1e6
         + removal::RemovalGpu::bytes(s, reach_blocks, eq_channels * NUM_CLASSES * NUM_CLASSES)
             as f64
             / 1e6
@@ -1168,8 +1174,9 @@ pub fn tree_need_mb(s: &PreflopSolver) -> f64 {
 
 /// `minimum_need_mb` for a game that is not built yet, from the counts of
 /// the size walk (`estimate_tree`): a fresh game, with no locked strategies
-/// or trust dial. It leaves out the ICM tables and the opt-in 3-way table,
-/// which the walk does not count.
+/// or trust dial. It leaves out the ICM tables, the opt-in 3-way table and
+/// the three-player net's corrections (research switch), which the walk does
+/// not count.
 pub fn minimum_need_of(cfg: &super::PreflopConfig, est: &super::TreeEstimate) -> f64 {
     let (nc, np) = (NUM_CLASSES as f64, cfg.positions.len() as f64);
     let (n, arena, g) = (est.nodes as f64, est.arena_len as f64, &est.gpu);
@@ -1552,11 +1559,9 @@ impl PreflopGpu {
         if large.is_some() && (cohorts || unrolled || _narrow) {
             return Err("large-game mode uses the normal plan's kernels".into());
         }
-        if s.leaf3.is_some() {
-            // research switch (leaf3.rs): the kernels do not know the three-player correction yet
-            return Err(
-                "the three-player leaf net (LEAF_NET_3P) runs on the CPU engine only".into(),
-            );
+        if s.leaf3.is_some() && s.icm.is_some() {
+            // leaf3.rs refuses this pair on install; a kernel must not find out
+            return Err("the three-player leaf net does not price tournament payouts".into());
         }
         // Blockers reprice terminals around the other kernels on every plan
         // (the shared-evaluation variants only change how multiway CDFs are
@@ -1991,6 +1996,7 @@ impl PreflopGpu {
             }
         }
         let removal_gpu = removal::RemovalGpu::new(&ctx, &stream, s, arch, reach_blocks, &eq)?;
+        let leaf3_gpu = leaf3::Leaf3Gpu::new(&ctx, &stream, s, arch)?;
         let cprob: Vec<f32> = (0..NUM_CLASSES).map(class_prob).collect();
 
         let arena_len = s.arena_len;
@@ -2425,6 +2431,7 @@ impl PreflopGpu {
             phase_trace: None,
             icm: icm_gpu,
             removal: removal_gpu,
+            leaf3: leaf3_gpu,
             rnr: rnr_gpu,
             large: None,
             _ctx: ctx,
@@ -2784,6 +2791,7 @@ impl PreflopGpu {
         #[cfg(feature = "preflop-research")]
         self.interface_terminals(p)?;
         self.multiway_terminals(p, gate)?;
+        self.leaf3_terminals(p)?;
         self.removal_scale(p)
     }
 

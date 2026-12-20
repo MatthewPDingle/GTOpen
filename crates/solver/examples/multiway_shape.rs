@@ -2,7 +2,7 @@
 //! priced with the three-player leaf net (tools/leafnet3) instead of a
 //! check-down.
 //!
-//!   multiway_shape GAME ROUNDS [NET.bin] [--out FILE.json] [--save STEM]
+//!   multiway_shape GAME ROUNDS [NET.bin] [--out FILE.json] [--save STEM] [--gpu MB]
 //!
 //! GAME is a Preflop Lab game, either its settings as JSON or a saved game
 //! (only the settings are used; the game is solved again). It is solved on
@@ -13,7 +13,10 @@
 //! hand sees a flop heads-up or three-way, and each seat's value.
 //! `--save STEM` keeps the solved games as STEM-plain.gtop and, with a net,
 //! STEM-net.gtop (for `solve-cli datagen leaves3`: the ranges each solve
-//! brings to its three-player flops).
+//! brings to its three-player flops). `--gpu MB` (a build with the `gpu`
+//! feature) solves on the graphics card within MB of its memory, the way the
+//! app does, with every sample deal in every round; the last check of values
+//! is on the CPU either way.
 use solver::preflop::{
     equity::EquityTable,
     leaf3::LeafNet3,
@@ -38,19 +41,28 @@ fn solve(
     rounds: u32,
     net: Option<&Arc<LeafNet3>>,
     save: Option<String>,
+    gpu_mb: Option<u64>,
 ) -> Solved {
     let mut s = PreflopSolver::new(cfg.clone(), eq.clone()).unwrap_or_else(|e| fail(e));
     if let Some(net) = net {
         s.install_leaf3_net(net.clone()).unwrap_or_else(|e| fail(e));
     }
     let started = Instant::now();
-    for i in 1..=rounds {
-        s.iterate();
-        if i % 100 == 0 {
+    let progress = |i: u32| {
+        if i.is_multiple_of(100) {
             eprintln!(
                 "  round {i} of {rounds}, {:.0} s",
                 started.elapsed().as_secs_f64()
             );
+        }
+    };
+    match gpu_mb {
+        Some(mb) => run_gpu(&mut s, rounds, mb, progress).unwrap_or_else(|e| fail(e)),
+        None => {
+            for i in 1..=rounds {
+                s.iterate();
+                progress(i);
+            }
         }
     }
     s.leaf_settle(false);
@@ -70,6 +82,63 @@ fn solve(
         seconds: started.elapsed().as_secs_f64(),
         correction,
     }
+}
+
+/// The rounds on the graphics card, as the server's solve loop runs them:
+/// the heads-up net is refreshed on the device when it can be and on the host
+/// when not, the three-player net always on the host from the device's
+/// averages. Leaves the host holding the device's last round.
+#[cfg(feature = "gpu")]
+fn run_gpu(
+    s: &mut PreflopSolver,
+    rounds: u32,
+    budget_mb: u64,
+    progress: impl Fn(u32),
+) -> Result<(), String> {
+    let (mut g, selection) = solver::preflop::gpu::PreflopGpu::new_throughput(s, budget_mb)?;
+    eprintln!("  on the graphics card ({})", selection.mode);
+    let mut round = s.iteration;
+    let mut synced = true;
+    for i in 1..=rounds {
+        if !g.try_iterate_counter(&mut round, None)? {
+            return Err("a round on the graphics card was cut short".into());
+        }
+        synced = false;
+        if s.leaf_refresh_due(round) && !g.refresh_leaf_on_gpu(s, round)? {
+            g.sync_to_cpu(s)?;
+            s.iteration = round;
+            synced = true;
+            s.refresh_leaf_values();
+            g.upload_leaf_corr(s)?;
+        }
+        if g.has_leaf3() && s.leaf3_refresh_due(round) {
+            if !synced {
+                g.sync_to_cpu(s)?;
+                g.sync_leaf_corr_to_cpu(s)?;
+                s.iteration = round;
+                synced = true;
+            }
+            s.refresh_leaf3_values();
+            g.upload_leaf3_corr(s)?;
+        }
+        progress(i);
+    }
+    if !synced {
+        g.sync_to_cpu(s)?;
+        g.sync_leaf_corr_to_cpu(s)?;
+        s.iteration = round;
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "gpu"))]
+fn run_gpu(
+    _s: &mut PreflopSolver,
+    _rounds: u32,
+    _budget_mb: u64,
+    _progress: impl Fn(u32),
+) -> Result<(), String> {
+    Err("--gpu needs a build with the gpu feature (cargo run --features gpu ...)".into())
 }
 
 fn fail(message: String) -> ! {
@@ -95,8 +164,20 @@ fn main() {
         args.remove(i);
         stem
     });
+    let gpu_mb = args.iter().position(|a| a == "--gpu").map(|i| {
+        let mb = args
+            .get(i + 1)
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&mb| mb > 0)
+            .unwrap_or_else(|| fail("--gpu needs the card memory to use, in MB".into()));
+        args.drain(i..i + 2);
+        mb
+    });
     if args.len() < 2 || args.len() > 3 {
-        fail("usage: multiway_shape GAME ROUNDS [NET.bin] [--out FILE.json] [--save STEM]".into());
+        fail(
+            "usage: multiway_shape GAME ROUNDS [NET.bin] [--out FILE.json] [--save STEM] [--gpu MB]"
+                .into(),
+        );
     }
     if std::env::var("LEAF_NET_3P").is_ok_and(|v| !v.trim().is_empty()) {
         fail("unset LEAF_NET_3P first: the net to compare is named on the command line".into());
@@ -131,6 +212,7 @@ fn main() {
         rounds,
         None,
         save.as_ref().map(|s| format!("{s}-plain.gtop")),
+        gpu_mb,
     );
     let with = net.as_ref().map(|net| {
         eprintln!("solving with the net");
@@ -140,6 +222,7 @@ fn main() {
             rounds,
             Some(net),
             save.as_ref().map(|s| format!("{s}-net.gtop")),
+            gpu_mb,
         )
     });
 
@@ -238,7 +321,7 @@ fn main() {
                                "correction": s.correction.map(|c| serde_json::json!({"mean": c.0, "max": c.1, "priced": c.2}))})
         };
         let report = serde_json::json!({
-            "game": cfg, "rounds": rounds, "net": args.get(2),
+            "game": cfg, "rounds": rounds, "net": args.get(2), "gpu_mb": gpu_mb,
             "check_down": side(&plain), "with_net": with.as_ref().map(side),
         });
         std::fs::write(&file, serde_json::to_vec_pretty(&report).unwrap())

@@ -52,6 +52,7 @@ pub(super) struct Chunk {
     pub terms: (u32, u32),
     pub hu: (u32, u32),
     pub leaf: (u32, u32),
+    pub leaf3: (u32, u32),
     pub mw_terms: (u32, u32),
     /// Reach blocks this part writes, from `Plan::chunk_base`.
     pub blocks: u32,
@@ -69,6 +70,8 @@ pub(super) struct Lists {
     pub hu: Vec<u32>,
     /// Learned flop terminals.
     pub leaf: Vec<u32>,
+    /// Flops three players see, when the three-player net prices them.
+    pub leaf3: Vec<u32>,
     /// Coupled multiway terminals.
     pub mw: Vec<u32>,
 }
@@ -86,7 +89,8 @@ impl Lists {
         let leaf = s
             .leaf_terminals()
             .map_or(Vec::new(), |(nodes, _, _)| nodes.to_vec());
-        if leaf.windows(2).any(|w| w[0] >= w[1]) {
+        let leaf3 = super::leaf3::Leaf3Gpu::nodes(s);
+        if leaf.windows(2).any(|w| w[0] >= w[1]) || leaf3.windows(2).any(|w| w[0] >= w[1]) {
             return Err("learned terminals are not in tree order".into());
         }
         Ok(Self {
@@ -95,6 +99,7 @@ impl Lists {
                 nd.kind == KIND_POT_SHARE && nd.live.count_ones() == 2 && nd.side_pots.is_empty()
             }),
             leaf,
+            leaf3,
             mw: pick(&|nd| coupled_terminal(s, nd)),
         })
     }
@@ -281,6 +286,7 @@ impl Plan {
                 terms: range_in(&lists.terms, lo, hi),
                 hu: range_in(&lists.hu, lo, hi),
                 leaf: range_in(&lists.leaf, lo, hi),
+                leaf3: range_in(&lists.leaf3, lo, hi),
                 mw_terms: range_in(&lists.mw, lo, hi),
                 frontier: (frontier_at as u32, (gb - ga) as u32),
                 ..Default::default()
@@ -534,6 +540,7 @@ impl Plan {
         if !lists.leaf.is_empty() {
             words += lists.leaf.len() * (1 + 2 + 2 * nc);
         }
+        words += lists.leaf3.len() * (1 + 3 + 3 * nc);
         if !lists.mw.is_empty() {
             words += 3 * super::super::multiway::SAMPLES * nc; // order, lower, upper
             words += self.mw_slots.len()
@@ -1362,7 +1369,8 @@ impl PreflopGpu {
     }
 
     /// `terminals_masked` for one part's terminals, in the same order:
-    /// plain, blockers' heads-up, learned flop, multiway, blockers' rescale.
+    /// plain, blockers' heads-up, learned flop, multiway, the three-player
+    /// net, blockers' rescale.
     fn lg_terminals(&mut self, chunk: &Chunk, p: i32, gate: i32) -> Result<(), String> {
         let nc = NUM_CLASSES;
         let (t0, tn) = (chunk.terms.0 as usize, chunk.terms.1 as usize);
@@ -1475,6 +1483,7 @@ impl PreflopGpu {
             }
         }
         self.lg_multiway(chunk, p, gate)?;
+        self.leaf3_terminals_in(p, chunk.leaf3.0 as usize, chunk.leaf3.1 as usize)?;
         if let Some(r) = &self.removal {
             let terms = self.d_terms.slice(t0..t0 + tn);
             unsafe {

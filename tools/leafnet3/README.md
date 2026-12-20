@@ -84,11 +84,16 @@ real flops (`solve3`) do.
 
 Off by default. With `LEAF_NET_3P=RUN/leaf_net_3p.bin` in the environment, a game under "GTOpen's solver
 (Leafnet model)" adds the net's value to the check-down value of every flop three players see with chips
-behind and one pot (`crates/solver/src/preflop/leaf3.rs`). CPU solves only for now.
+behind and one pot (`crates/solver/src/preflop/leaf3.rs`). The net itself always runs on the host, every
+50 rounds; a GPU solve adds its output on the card with one kernel (`preflop/gpu/leaf3.rs`, every plan,
+large-game mode included). The GPU side has only been compiled so far: its tests need a card
+(`cargo test --release --features gpu -p solver --lib leaf3_tests -- --test-threads=1`, and the same with
+`three_player_net` for large-game mode).
 
     cargo run --release -p solver --example multiway_shape -- GAME 600 RUN/leaf_net_3p.bin
 
 solves a game with and without the net and prints, side by side, how often each seat folds, calls and
 raises by kind of spot (cold calls, overcalls, squeezes), and how often a hand sees a flop three-way.
+With `--features gpu` and `--gpu MB` at the end it solves on the graphics card within MB of its memory.
 
     python -m pytest tools/leafnet3/test_leafnet3.py

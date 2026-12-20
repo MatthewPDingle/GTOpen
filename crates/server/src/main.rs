@@ -2550,6 +2550,44 @@ async fn pf_solve(
                                     }
                                     Ok(_) => {}
                                 }
+                                // The three-player net (research switch): its
+                                // corrections are worked out on the host from the
+                                // device's averages, on the same schedule.
+                                if completed
+                                    && failed.is_none()
+                                    && g.has_leaf3()
+                                    && s.leaf3_refresh_due(gpu_iteration)
+                                {
+                                    let synced = if gpu_synced_iter == Some(gpu_iteration) {
+                                        Ok(())
+                                    } else {
+                                        pf_publish_gpu_snapshot(
+                                            &mut s,
+                                            &status,
+                                            gpu_iteration,
+                                            |s| {
+                                                g.sync_to_cpu(s)?;
+                                                g.sync_leaf_corr_to_cpu(s)
+                                            },
+                                        )
+                                    };
+                                    match synced {
+                                        Ok(()) => {
+                                            gpu_synced_iter = Some(gpu_iteration);
+                                            s.refresh_leaf3_values();
+                                            if let Err(err) = g.upload_leaf3_corr(&s) {
+                                                failed = Some(format!(
+                                                    "three-player correction upload failed: {err}"
+                                                ));
+                                            }
+                                        }
+                                        Err(err) => {
+                                            failed = Some(format!(
+                                                "three-player correction sync failed: {err}"
+                                            ))
+                                        }
+                                    }
+                                }
                             }
                             None => {
                                 completed = s.try_iterate();
