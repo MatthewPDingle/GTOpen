@@ -534,8 +534,11 @@ pub fn leaves3(o: &Opts) {
     let r2 = |x: f64| (x * 100.0).round() / 100.0;
     let mut inputs = String::new();
     let mut described = Vec::new();
+    // estimated card memory of every example's solve, GB (f64::INFINITY: the tree cannot be built)
+    let mut sizes: Vec<f64> = Vec::new();
     for (rank, leaf) in all.iter().enumerate() {
         let job = datagen3::LEAF3_JOB_BASE + rank as u64;
+        let mut largest = 0f64;
         for index in 0..o.boards {
             let mut rng = datagen::Rng::new(
                 o.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ job.wrapping_mul(31) ^ index as u64,
@@ -553,6 +556,14 @@ pub fn leaves3(o: &Opts) {
                 attempt: 0,
                 pot_scale: 1.0,
             };
+            let bytes = datagen3::estimated_vram_bytes3(&ex);
+            let gb = if bytes == u64::MAX {
+                f64::INFINITY
+            } else {
+                bytes as f64 / 1e9
+            };
+            sizes.push(gb);
+            largest = largest.max(gb);
             inputs.push_str(&serde_json::to_string(&ex).unwrap());
             inputs.push('\n');
         }
@@ -560,6 +571,8 @@ pub fn leaves3(o: &Opts) {
             "job": job, "path": leaf.path, "positions": leaf.positions, "pot_bb": leaf.pot_bb,
             "stack_bb": leaf.stack_bb, "raises": leaf.raises, "reach": leaf.reach,
             "chip_share": leaf.reach * leaf.pot_bb / total.max(1e-12),
+            // the largest of its boards; null when a tree cannot be built
+            "est_gb": largest.is_finite().then(|| r2(largest)),
         }));
     }
     let summary = serde_json::json!({
@@ -589,6 +602,23 @@ pub fn leaves3(o: &Opts) {
         100.0 * covered / total.max(1e-12),
         o.out.join("inputs3.jsonl").display()
     );
+    // How much of this a card can solve: `solve3` leaves out what does not fit.
+    let mut sorted = sizes.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    if let (Some(&least), Some(&most)) = (sorted.first(), sorted.last()) {
+        let fits = |cap: f64| sizes.iter().filter(|&&g| g <= cap).count();
+        println!(
+            "estimated card memory per example: {:.1} to {:.1} GB, half under {:.1} GB; {} of {} fit 8 GB, {} fit 16 GB, {} fit 24 GB, {} fit 32 GB",
+            least,
+            most,
+            sorted[sorted.len() / 2],
+            fits(8.0),
+            sizes.len(),
+            fits(16.0),
+            fits(24.0),
+            fits(32.0)
+        );
+    }
 }
 
 /// `datagen solve3 DIR [--max-vram GB] [--reserve-gb G]`: solve every
