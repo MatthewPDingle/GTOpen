@@ -61,7 +61,9 @@ solve-cli datagen solve3 LEAVES
 
 `leaves3` writes a solved Preflop Lab game's three-player flops as examples, `practice.py lines` gives
 each of them practice flops (no solve), and `solve3` solves the exported flops themselves on the GPU
-into `LEAVES/job3-leaves.jsonl`, a job file like the pool's. `student` and `curve` take `--val val,real`.
+into `LEAVES/job3-leaves.jsonl`, a job file like the pool's. `student`, `curve` and `score` take
+`--val val,real`. On a Windows machine that also serves the GTOpen app, `solve3-yield.ps1 -Dir LEAVES -Cli
+path\to\solve-cli.exe` runs `solve3` and steps aside while the app is in use.
 
 ## In the Preflop Lab
 
