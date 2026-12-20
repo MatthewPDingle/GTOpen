@@ -3,9 +3,11 @@
 
     python tools/leafnet3/train.py teacher --solved FOLDER --out DIR
     python tools/leafnet3/train.py label   --out DIR PRACTICE.jsonl ...
+    python tools/leafnet3/train.py luck    --out DIR
     python tools/leafnet3/train.py student --out DIR [--solved FOLDER]
+    python tools/leafnet3/train.py curve   --out DIR [--solved FOLDER]
 
-Three steps, each reading what the one before left in DIR. Needs numpy only; everything runs on the CPU.
+Four steps, each reading what the ones before left in DIR. Needs numpy only; everything runs on the CPU.
 
 teacher  Fits the flop-aware teacher (teacher.py) on the solved three-player flops under FOLDER: job3-<n>.jsonl
          as the generator writes them (datagen_out/<name>/) or the dataset's three/<login>/job-<n>.jsonl.gz.
@@ -13,15 +15,28 @@ teacher  Fits the flop-aware teacher (teacher.py) on the solved three-player flo
          on, unless --all is given (for the net that ships).
 label    The teacher's value for every hand of every practice flop: lines of `solve-cli datagen eq3`, which
          adds the equities to flops and ranges without solving them (pool3.py says how to make the lines).
+luck     Fits the flop-luck model on the labels: what a hand's value does on a flop going by the hand, the
+         seat, the pot type and the flop alone, nothing about the ranges. That is most of the swing of a
+         label from flop to flop (the hand hit or missed), and because it needs no ranges its average over
+         every flop is a table worked out exactly. The leaf net then trains on label - luck(flop) + table:
+         the same average over flops, several times less noise. Without this step it trains on the labels.
 student  Fits the leaf net, which has no flop, on the labelled practice flops, and writes
-         DIR/leaf_net_3p.bin. With --solved it is scored on the test flops.
+         DIR/leaf_net_3p.bin. With --solved it is scored on the test flops; with a labelled set of
+         examples that have several flops each (practice.py --flops K, label --name val) it is scored
+         against the teacher's value averaged over flops, which is what the net is meant to learn.
+curve    The student step on growing parts of the practice flops, one net each: does more data help?
 
 How it scores. Preflop Lab has no board at a flop leaf, so the leaf net predicts the value averaged over
-flops and is scored against single solved flops, as is the check-down pricing it corrects. The flop-to-flop
-spread adds the same noise to both scores, so the gap between them is the signal. Two errors, both as a
-share of the pot: per hand (classes weighted by their combo mass) and per range (each seat's range value).
-The teacher's own score is printed beside them: it sees the flop, so it shows how much of the error is
-flop-to-flop spread that no leaf net can remove.
+flops. Two measures, both as a share of the pot, per hand (classes weighted by their combo mass) and per
+range (each seat's range value):
+  - against the teacher's flop average, on examples with several flops each that no step trained on. The
+    flops of an example are split into two halves, and a squared error is the mean of
+    (prediction - half A) x (prediction - half B): the halves' noise is independent, so this is an unbiased
+    estimate of the squared distance to the true flop average.
+  - against single solved flops the teacher never saw (a fifth of the jobs, by a hash of the job number),
+    as is the check-down pricing the net corrects, once as solved and once with the flop's luck taken out.
+    The flop-to-flop swing adds the same noise to every column, so the gaps between columns are the signal;
+    the teacher's own score beside them (it sees the flop) shows how much of an error is that swing.
 """
 
 import argparse
@@ -140,9 +155,9 @@ def train_members(x, y, w, groups, sizes, cfg, seed=0):
     return members
 
 
-def save_members(path, members, extra):
-    arrays = {"extra": json.dumps(extra), "count": len(members)}
-    for i, (weights, biases, mu, sd, _) in enumerate(members):
+def save_members(path, members, extra, **more):
+    arrays = dict(more, extra=json.dumps(extra), count=len(members))
+    for i, (weights, biases, mu, sd) in enumerate(m[:4] for m in members):
         arrays[f"m{i}_mu"], arrays[f"m{i}_sd"], arrays[f"m{i}_layers"] = mu, sd, len(weights)
         for j, (W, b) in enumerate(zip(weights, biases)):
             arrays[f"m{i}_W{j}"], arrays[f"m{i}_b{j}"] = W, b
@@ -185,7 +200,7 @@ def teacher_values(members, d, batch=512):
     out = np.zeros((n, NP, NC), np.float32)
     for i in range(0, n, batch):
         s = slice(i, i + batch)
-        f = teacher_mod.features(d["eq"][s], d["mass"][s], d["meta"][s])
+        f = teacher_mod.features(d["eq"][s], d["mass"][s], d["meta"][s], d["board"][s], d["suits"][s])
         out[s] = forward(members, f.reshape(-1, teacher_mod.N_FEATURES)).reshape(f.shape[:3])
     return np.where(np.isfinite(d["eq"]), out, 0.0).astype(np.float32)
 
@@ -209,7 +224,7 @@ def cmd_teacher(args):
     test = is_test(d["job"]) & (not args.all)
     rows = np.flatnonzero(~test)
     log(f"{len(d['x'])} solved flops, {int(test.sum())} of them held out as test flops")
-    f = teacher_mod.features(d["eq"][rows], d["mass"][rows], d["meta"][rows])
+    f = teacher_mod.features(d["eq"][rows], d["mass"][rows], d["meta"][rows], d["board"][rows], d["suits"][rows])
     pick = d["mask"][rows] > 0
     x, y, w = f[pick], d["y"][rows][pick][:, None], d["weight"][rows][pick][:, None]
     groups = np.broadcast_to(d["job"][rows][:, None, None], pick.shape)[pick]
@@ -228,53 +243,287 @@ def cmd_teacher(args):
 
 # ----------------------------------------------------------------- label ----
 
+LABEL_KEYS = ("x", "t", "has", "live", "board", "suits", "job", "index")
+
+
+def label_file(job):
+    """One practice file -> DIR/<name>-<file stem>.npz: the teacher's value for every hand of its flops."""
+    out, name, path = job
+    members, _ = load_members(os.path.join(out, "teacher.npz"))
+    parts = {k: [] for k in LABEL_KEYS}
+    for records in pool3.read_practice([path], chunk=2000):
+        d = pool3.arrays(records)
+        parts["x"].append(d["x"])
+        parts["t"].append(teacher_values(members, d).astype(np.float16))
+        parts["has"].append(np.isfinite(d["eq"]))
+        parts["live"].append(d["live"].astype(np.float16))
+        parts["board"].append(d["board"])
+        parts["suits"].append(d["suits"])
+        parts["job"].append(d["job"])
+        parts["index"].append(d["index"])
+    if not parts["x"]:
+        return 0
+    stem = os.path.basename(path).split(".")[0]
+    np.savez(os.path.join(out, f"{name}-{stem}.npz"), **{k: np.concatenate(v) for k, v in parts.items()})
+    return sum(len(v) for v in parts["x"])
+
+
 def cmd_label(args):
-    members, _ = load_members(os.path.join(args.out, "teacher.npz"))
-    records = pool3.read_practice(args.files)
-    if not records:
+    jobs = [(args.out, args.name, f) for f in args.files]
+    if args.workers > 1 and len(jobs) > 1:
+        import multiprocessing
+        with multiprocessing.Pool(min(args.workers, len(jobs))) as pool:
+            counts = pool.map(label_file, jobs)
+    else:
+        counts = [label_file(j) for j in jobs]
+    if not sum(counts):
         sys.exit("no practice flops in the files given")
-    d = pool3.arrays(records)
-    t = teacher_values(members, d)
-    np.savez(os.path.join(args.out, args.name + ".npz"), x=d["x"], t=t.astype(np.float16),
-             has=np.isfinite(d["eq"]), held=d["held"] > 0, job=d["job"])
-    log(f"{len(records)} practice flops labelled -> {os.path.join(args.out, args.name + '.npz')}")
+    log(f"{sum(counts)} practice flops labelled -> {os.path.join(args.out, args.name)}-*.npz")
+
+
+def load_labels(out, name):
+    """The labelled flops DIR/<name>-*.npz as one set of arrays, or None when there are none."""
+    files = sorted(f for f in os.listdir(out) if f.startswith(name + "-") and f.endswith(".npz"))
+    if not files:
+        return None
+    parts = [np.load(os.path.join(out, f)) for f in files]
+    return {k: np.concatenate([p[k] for p in parts]) for k in LABEL_KEYS}
+
+
+# ------------------------------------------------------------------ luck ----
+
+def kinds_of(x):
+    """The pot type (an index into POT_TYPES) of leaf inputs x [n, 517]."""
+    return x[:, NP * NC + 6:NP * NC + 10].argmax(axis=1)
+
+
+def label_weights(lab):
+    """[n, 3, 169]: how much each labelled hand counts: the share of its combos the flop leaves."""
+    return lab["has"].astype(np.float32) * lab["live"].astype(np.float32)[:, None, :]
+
+
+def luck_values(members, board, suits, kind, batch=2000):
+    """The flop-luck model's value for every class of every seat on the flops given: [n, 3, 169]."""
+    n = len(board)
+    out = np.zeros((n, NP, NC), np.float32)
+    for i in range(0, n, batch):
+        s = slice(i, i + batch)
+        f = teacher_mod.luck_features(board[s], suits[s], kind[s])
+        out[s] = forward(members, f.reshape(-1, teacher_mod.N_LUCK)).reshape(f.shape[:3])
+    return out
+
+
+def luck_table(members):
+    """[pot types, 3, 169]: the flop-luck model's value averaged over every flop there is, each flop
+    counted by the share of the class's combos it leaves."""
+    ranks, suit_ids = pool3.all_flops()
+    live = pool3.live_share(ranks, suit_ids).astype(np.float64)
+    suits = np.asarray([len(set(row)) for row in suit_ids.tolist()], np.int8)
+    table = np.zeros((len(POT_TYPES), NP, NC), np.float32)
+    for k in range(len(POT_TYPES)):
+        u = luck_values(members, ranks, suits, np.full(len(ranks), k))
+        table[k] = (u * live[:, None, :]).sum(axis=0) / live.sum(axis=0)[None, :]
+    return table
+
+
+def without_luck(out, lab):
+    """The labels of practice flops with the flop's luck taken out: t - luck(flop) + luck averaged over
+    every flop. The average over flops is unchanged; the swing from flop to flop is several times smaller."""
+    path = os.path.join(out, "luck.npz")
+    members, _ = load_members(path)
+    table = np.load(path)["table"]
+    kind = kinds_of(lab["x"])
+    t = lab["t"].astype(np.float32)
+    return t - luck_values(members, lab["board"], lab["suits"], kind) + table[kind]
+
+
+def swing(t, w):
+    """How far labels t [n, 3, 169] are from their seat-and-class mean, weights w: the root mean square."""
+    mean = (w * t).sum(axis=0) / np.maximum(w.sum(axis=0), 1e-12)
+    return float(np.sqrt((w * (t - mean) ** 2).sum() / max(float(w.sum()), 1e-12)))
+
+
+def cmd_luck(args):
+    lab = load_labels(args.out, "labels")
+    if lab is None:
+        sys.exit(f"no labels-*.npz in {args.out}: run the label step first")
+    pick = np.sort(np.random.default_rng(54321).permutation(len(lab["x"]))[:args.flops])
+    sub = {k: v[pick] for k, v in lab.items()}
+    del lab
+    f = teacher_mod.luck_features(sub["board"], sub["suits"], kinds_of(sub["x"]))
+    w = label_weights(sub)
+    keep = w.reshape(-1) > 0
+    x = f.reshape(-1, teacher_mod.N_LUCK)[keep]
+    y = sub["t"].astype(np.float32).reshape(-1, 1)[keep]
+    groups = np.broadcast_to(sub["job"][:, None, None], w.shape).reshape(-1)[keep]
+    log(f"flop luck: {len(pick)} practice flops, {len(x)} hands")
+    cfg = {"lr": args.lr, "weight_decay": args.weight_decay, "batch": args.batch, "epochs": args.epochs,
+           "patience": args.patience, "members": args.members}
+    members = train_members(x, y, w.reshape(-1, 1)[keep], groups, [args.hidden] * args.layers, cfg, seed=args.seed)
+    del x, y, f
+    table = luck_table(members)
+    save_members(os.path.join(args.out, "luck.npz"), members,
+                 {"flops": int(len(pick)), "config": cfg, "features": teacher_mod.LUCK_FEATURES}, table=table)
+    before, after = swing(sub["t"].astype(np.float32), w), swing(without_luck(args.out, sub), w)
+    log(f"a hand's value swings {100 * before:.1f}% of the pot around its average; with the flop's luck taken "
+        f"out {100 * after:.1f}% (noise down {before ** 2 / max(after ** 2, 1e-12):.1f} times)")
 
 
 # --------------------------------------------------------------- student ----
 
-def cmd_student(args):
-    parts = [np.load(os.path.join(args.out, f)) for f in sorted(os.listdir(args.out))
-             if f.startswith("labels") and f.endswith(".npz")]
-    if not parts:
-        sys.exit(f"no labels*.npz in {args.out}: run the label step first")
-    x = np.concatenate([p["x"] for p in parts])
-    t = np.concatenate([p["t"] for p in parts]).astype(np.float32).reshape(len(x), -1)
-    w = np.concatenate([p["has"] for p in parts]).astype(np.float32).reshape(len(x), -1)
-    job = np.concatenate([p["job"] for p in parts])
-    if args.flops and args.flops < len(x):
-        x, t, w, job = x[:args.flops], t[:args.flops], w[:args.flops], job[:args.flops]
+def flop_average_scores(v, models):
+    """How far `models` ([(name, function of inputs [g, 517] -> values [g, 507])]) are from the teacher's
+    value averaged over flops, on a set where every example has several flops (practice.py --flops K).
+
+    The average over K flops is itself noisy, so the flops of an example are split into two halves with
+    means A and B, and a model's squared error is taken as the mean of (model - A) x (model - B): the
+    halves' noise is independent, so this is an unbiased estimate of the squared distance to the true
+    flop average however few flops there are. Returns {name: {group: error as a share of the pot}}."""
+    key = v["job"] * 1000 + v["index"]
+    groups, first, inv = np.unique(key, return_index=True, return_inverse=True)
+    g, n = len(groups), len(key)
+    order = np.argsort(inv, kind="stable")
+    rank = np.empty(n, np.int64)
+    starts = np.searchsorted(inv[order], np.arange(g))
+    rank[order] = np.arange(n) - starts[inv[order]]
+    t = v["t"].astype(np.float32).reshape(n, -1)
+    has = label_weights(v).reshape(n, -1)
+    mean = []
+    for half in (0, 1):
+        rows = np.flatnonzero(rank % 2 == half)
+        tot, cnt = np.zeros((g, t.shape[1]), np.float64), np.zeros((g, t.shape[1]), np.float64)
+        np.add.at(tot, inv[rows], t[rows] * has[rows])
+        np.add.at(cnt, inv[rows], has[rows])
+        mean.append((tot / np.maximum(cnt, 1e-9), cnt > 0))
+    (a, ok_a), (b, ok_b) = mean
+    ok = (ok_a & ok_b).astype(np.float64)
+    x = v["x"][first]
+    rng = x[:, :NP * NC].reshape(g, NP, NC)
+    inside = (rng * pool3.COMBOS).reshape(g, -1) * ok          # a held class counts by its combos
+    outside = (rng == 0).reshape(g, -1) * ok                    # hands the range does not hold, each the same
+    kind = x[:, NP * NC + 6:NP * NC + 10].argmax(axis=1)
+    spread = np.sqrt(max(float((inside * (a - b) ** 2).sum() / max(inside.sum(), 1e-12)), 0.0) / 2.0)
+    out = {}
+    root = lambda num, den: float(np.sqrt(max(num, 0.0) / max(den, 1e-12)))
+    for name, fn in [("check-down", lambda x_: np.zeros((len(x_), NP * NC), np.float32))] + list(models):
+        s = fn(x).astype(np.float64)
+        cross = (s - a) * (s - b)
+        w3 = inside.reshape(g, NP, NC)
+        seat_total = np.maximum(w3.sum(axis=2), 1e-12)
+        ra, rb, rs = [(w3 * m.reshape(g, NP, NC)).sum(axis=2) / seat_total for m in (a, b, s)]
+        seats = w3.sum(axis=2) > 0
+        rep = {"in range": root((inside * cross).sum(), inside.sum()),
+               "outside": root((outside * cross).sum(), outside.sum()),
+               "range value": root(((rs - ra) * (rs - rb) * seats).sum(), seats.sum())}
+        for k, pot_type in enumerate(POT_TYPES):
+            rows = kind == k
+            if rows.any():
+                rep[pot_type] = root((inside[rows] * cross[rows]).sum(), inside[rows].sum())
+        out[name] = rep
+    out["examples"], out["flops"], out["flop to flop"] = int(g), int(n), float(spread * np.sqrt(n / g / 2.0))
+    return out
+
+
+def print_flop_average(rep):
+    names = [k for k in rep if isinstance(rep[k], dict)]
+    print(f"\nDistance to the teacher's flop-averaged value on {rep['examples']} examples the net never saw "
+          f"({rep['flops']} flops), as a share of the pot:")
+    print("  " + " " * 12 + "".join(f"{n:>14}" for n in names))
+    for key in rep[names[0]]:
+        print(f"  {key:12}" + "".join(f"{100 * rep[n][key]:>14.2f}" for n in names))
+    print(f"  (one flop alone is about {100 * rep['flop to flop']:.1f} from its example's average, per hand in range)")
+
+
+def load_training(args):
+    """The practice flops the leaf net trains on: (inputs, targets [n, 507], weights, job numbers), with the
+    flop's luck taken out of the targets when DIR holds the flop-luck model."""
+    lab = load_labels(args.out, "labels")
+    if lab is None:
+        sys.exit(f"no labels-*.npz in {args.out}: run the label step first")
+    n = len(lab["x"])
+    if os.path.exists(os.path.join(args.out, "luck.npz")) and not args.keep_luck:
+        t = without_luck(args.out, lab)
+    else:
+        log("training on the raw labels: the flop's luck is left in")
+        t = lab["t"].astype(np.float32)
+    return lab["x"], t.reshape(n, -1), label_weights(lab).reshape(n, -1), lab["job"]
+
+
+def fit_student(args, data, flops=0, members=None, tag=""):
+    """Fit the leaf net on the practice flops `data` (load_training; the first `flops` of a fixed shuffle,
+    or all), write DIR/leaf_net_3p<tag>.bin and DIR/score<tag>.json, and return the scores."""
+    order = np.random.default_rng(12345).permutation(len(data[0]))
+    if flops and flops < len(order):
+        order = order[:flops]
+    order = np.sort(order)
+    x, t, w, job = [a[order] for a in data]
     log(f"leaf net: {len(x)} practice flops")
     cfg = {"lr": args.lr, "weight_decay": args.weight_decay, "batch": args.batch, "epochs": args.epochs,
-           "patience": args.patience, "members": args.members}
-    members = train_members(x, t, w, job, [args.hidden] * args.layers, cfg, seed=args.seed)
-    path = os.path.join(args.out, "leaf_net_3p.bin")
-    _, t_extra = load_members(os.path.join(args.out, "teacher.npz"))
-    write_net(path, members, {"practice_flops": int(len(x)), "solved_flops": t_extra.get("flops"), "config": cfg,
-                              "trained": datetime.date.today().isoformat()})
+           "patience": args.patience, "members": members or args.members}
+    nets = train_members(x, t, w, job, [args.hidden] * args.layers, cfg, seed=args.seed)
+    t_members, t_extra = load_members(os.path.join(args.out, "teacher.npz"))
+    path = os.path.join(args.out, f"leaf_net_3p{tag}.bin")
+    write_net(path, nets, {"practice_flops": int(len(x)), "solved_flops": t_extra.get("flops"), "config": cfg,
+                           "trained": datetime.date.today().isoformat()})
     log(f"wrote {path}")
+    report = {"practice_flops": int(len(x))}
+    table = (w * t).sum(axis=0) / np.maximum(w.sum(axis=0), 1e-9)  # the mean value per seat and class
+    val = load_labels(args.out, args.val) if args.val else None
+    if val is not None:
+        report["flop average"] = flop_average_scores(val, [
+            ("fixed table", lambda x_: np.broadcast_to(table, (len(x_), len(table)))),
+            ("leaf net", lambda x_: forward(nets, x_))])
+        print_flop_average(report["flop average"])
     if args.solved:
         d = load_solved(args.solved)
-        t_members, extra = load_members(os.path.join(args.out, "teacher.npz"))
-        keep = np.flatnonzero(is_test(d["job"])) if extra.get("held_out") else np.arange(len(d["x"]))
-        if not extra.get("held_out"):
+        keep = np.flatnonzero(is_test(d["job"])) if t_extra.get("held_out") else np.arange(len(d["x"]))
+        if not t_extra.get("held_out"):
             log("the teacher was trained on every solved flop: the scores below are not held-out scores")
         sub = {k: v[keep] for k, v in d.items()}
-        report = print_scores(sub, [("check-down", np.zeros_like(sub["y"])),
-                                    ("leaf net", forward(members, sub["x"]).reshape(-1, NP, NC)),
-                                    ("teacher", teacher_values(t_members, sub))])
-        report["practice_flops"] = int(len(x))
-        with open(os.path.join(args.out, "score.json"), "w") as f:
-            json.dump(report, f, indent=1)
+        flat = [("check-down", np.zeros_like(sub["y"])),
+                ("fixed table", np.broadcast_to(table.reshape(1, NP, NC), sub["y"].shape)),
+                ("leaf net", forward(nets, sub["x"]).reshape(-1, NP, NC))]
+        report["solved"] = print_scores(sub, flat + [("teacher", teacher_values(t_members, sub))])
+        luck_path = os.path.join(args.out, "luck.npz")
+        if os.path.exists(luck_path):
+            # The same solved values with the flop's luck taken out (as the practice labels have it): the
+            # average over flops is the same, and what is left of the swing no longer hides the difference.
+            l_members, _ = load_members(luck_path)
+            kind = kinds_of(sub["x"])
+            luck = luck_values(l_members, sub["board"], sub["suits"], kind) - np.load(luck_path)["table"][kind]
+            report["solved, luck out"] = print_scores(
+                dict(sub, y=(sub["y"] - luck * sub["mask"]).astype(np.float32)), flat,
+                title="The same with the flop's luck taken out of the solved values")
+    with open(os.path.join(args.out, f"score{tag}.json"), "w") as f:
+        json.dump(report, f, indent=1)
+    return report
+
+
+def cmd_student(args):
+    fit_student(args, load_training(args), flops=args.flops)
+
+
+def cmd_curve(args):
+    """The same net fitted on growing parts of the practice flops: does more data still help?"""
+    rows, data = [], load_training(args)
+    for size in [int(v) for v in args.sizes.split(",")]:
+        rep = fit_student(args, data, flops=size, members=1, tag=f"-{size}")
+        rows.append(rep)
+        if rep["practice_flops"] < size:
+            break
+    print("\nLearning curve (errors as a share of the pot):")
+    print(f"  {'practice flops':>14}  {'flop average: in range':>24}{'outside':>10}{'range value':>13}"
+          f"  {'solved test flops, luck out: per hand':>39}{'per range':>11}")
+    nan = float("nan")
+    for rep in rows:
+        fa = rep.get("flop average", {}).get("leaf net", {})
+        sv = rep.get("solved, luck out", rep.get("solved", {})).get("errors", {}).get("leaf net", {}).get("all", (nan, nan))
+        num = lambda v: f"{100 * v:.2f}" if v == v else "-"
+        print(f"  {rep['practice_flops']:>14}  {num(fa.get('in range', nan)):>24}"
+              f"{num(fa.get('outside', nan)):>10}{num(fa.get('range value', nan)):>13}"
+              f"  {num(sv[0]):>39}{num(sv[1]):>11}")
+    with open(os.path.join(args.out, "curve.json"), "w") as f:
+        json.dump(rows, f, indent=1)
 
 
 def write_net(path, members, extra=None):
@@ -339,13 +588,13 @@ def interval(sums_a, sums_b, reps=2000, seed=0):
     return q(hand), q(rng_)
 
 
-def print_scores(d, models):
+def print_scores(d, models, title="Error as a share of the pot"):
     """Print and return the errors of `models` ([(name, pred [n, 3, 169])]) on the solved flops d."""
     pct = lambda v: f"{100 * v:.2f}"
     sums = {name: per_job(d, pred) for name, pred in models}
     rep = {name: summary(s) for name, s in sums.items()}
     names = [name for name, _ in models]
-    print(f"\nError as a share of the pot on {len(d['x'])} solved flops (per hand / per range):")
+    print(f"\n{title} on {len(d['x'])} solved flops (per hand / per range):")
     print("  " + " " * 10 + "".join(f"{n:>18}" for n in names))
     for key in rep[names[0]]:
         print(f"  {key:10}" + "".join(f"{pct(rep[n][key][0]):>9} / {pct(rep[n][key][1]):>6}" for n in names))
@@ -382,15 +631,30 @@ def main():
     p.add_argument("--all", action="store_true", help="train on every solved flop (no test flops)")
     p = sub.add_parser("label")
     p.add_argument("--out", required=True)
-    p.add_argument("--name", default="labels", help="the labels file's name in DIR (labels*.npz are all used)")
-    p.add_argument("files", nargs="+", help="practice flops: output files of `solve-cli datagen eq3`")
-    p = sub.add_parser("student")
-    common(p, hidden=512, layers=2, batch=256, weight_decay=1e-4, epochs=200, patience=16, members=3)
-    p.add_argument("--solved", default="", help="solved flops to score the leaf net on")
-    p.add_argument("--flops", type=int, default=0, help="use only the first N practice flops (a learning curve)")
+    p.add_argument("--name", default="labels",
+                   help="the label files' name in DIR: `labels` (default) is what the leaf net trains on, any other "
+                        "name is a set to score on with --val")
+    p.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    p.add_argument("files", nargs="+", help="practice flops: output files of practice.py (`solve-cli datagen eq3`)")
+    p = sub.add_parser("luck")
+    common(p, hidden=96, layers=2, batch=4096, weight_decay=1e-5, epochs=15, patience=4, members=1)
+    p.add_argument("--flops", type=int, default=20000, help="practice flops to fit the flop-luck model on")
+    for name in ("student", "curve"):
+        p = sub.add_parser(name)
+        common(p, hidden=512, layers=2, batch=512, weight_decay=1e-4, epochs=200, patience=16, members=3)
+        p.add_argument("--solved", default="", help="solved flops to score the leaf net on")
+        p.add_argument("--val", default="val", help="name of the labelled several-flops-per-example set to score "
+                                                    "on, if DIR holds one (label --name val)")
+        p.add_argument("--keep-luck", action="store_true",
+                       help="train on the raw labels even when DIR holds the flop-luck model (to compare)")
+        if name == "student":
+            p.add_argument("--flops", type=int, default=0, help="use only N of the practice flops")
+        else:
+            p.add_argument("--sizes", default="12500,25000,50000,100000,200000,400000",
+                           help="practice flops per point, one net each")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    {"teacher": cmd_teacher, "label": cmd_label, "student": cmd_student}[args.command](args)
+    {"teacher": cmd_teacher, "label": cmd_label, "luck": cmd_luck, "student": cmd_student, "curve": cmd_curve}[args.command](args)
 
 
 if __name__ == "__main__":

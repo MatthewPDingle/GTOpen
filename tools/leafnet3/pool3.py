@@ -40,6 +40,7 @@ import leafnet_io  # noqa: E402
 
 NC = 169
 NP = 3
+RANKS = "23456789TJQKA"
 N_INPUTS = NP * NC + 10
 N_OUTPUTS = NP * NC
 FORMAT3 = "gtopen-flop-values-3p"
@@ -123,19 +124,32 @@ def with_tokens(record):
     return out
 
 
-def read_practice(paths):
-    """Every practice flop of the files (lines of `solve-cli datagen eq3`); lines with an error are left out."""
-    records = []
-    for p in paths:
-        opener = gzip.open if p.endswith(".gz") else open
-        with opener(p, "rt", encoding="utf-8") as f:
-            for line in f:
-                if not line.strip():
-                    continue
-                rec = json.loads(line)
-                if "eq" in rec and "error" not in rec:
-                    records.append(rec)
-    return records
+def read_practice(paths, chunk=0):
+    """Every practice flop of the files (lines of `solve-cli datagen eq3`); lines with an error are left out.
+    With `chunk`, yields lists of at most that many records instead of returning one list (a practice file
+    can hold more flops than fit in memory as records)."""
+    def chunks(size):
+        records = []
+        for p in paths:
+            opener = gzip.open if p.endswith(".gz") else open
+            with opener(p, "rt", encoding="utf-8") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except ValueError:
+                        continue  # the last line of a file that is still being written
+                    if "eq" in rec and "error" not in rec:
+                        records.append(rec)
+                        if len(records) == size:
+                            yield records
+                            records = []
+        if records:
+            yield records
+    if chunk:
+        return chunks(chunk)
+    return [r for part in chunks(1 << 62) for r in part]
 
 
 def arrays(records):
@@ -148,7 +162,10 @@ def arrays(records):
       y       [n, 3, 169]   target (0 where there is none)
       mask    [n, 3, 169]   1 where y is a solved target (all 0 for practice flops)
       meta    [n, 10]       the ten leaf inputs
-      job     [n] int64, pot_type [n] str
+      board   [n, 3] int8   the flop's ranks (0 = deuce .. 12 = ace), highest first
+      suits   [n] int8      how many suits the flop has (1 to 3)
+      live    [n, 169]      the share of each class's combos the flop leaves (live_share)
+      job     [n] int64, index [n] int64 (the example's number in its job), pot_type [n] str
     """
     n = len(records)
     rng = np.asarray([r["range"] for r in records], np.float32).reshape(n, NP, NC)
@@ -170,11 +187,58 @@ def arrays(records):
                                                 float(r["rake_cap_bb"]), r["pot_type"]) for r in records],
                       np.float32).reshape(n, 10)
     x = np.concatenate([scaled_ranges(rng).reshape(n, -1), meta], axis=1).astype(np.float32)
+    board = np.asarray([sorted((RANKS.index(c) for c in r["board"][0:6:2]), reverse=True) for r in records],
+                       np.int8).reshape(n, 3)
+    suits = np.asarray([len(set(r["board"][1:6:2])) for r in records], np.int8)
+    live = live_share(*cards_of([r["board"] for r in records]))
     return {
         "x": x, "eq": eq.astype(np.float32), "held": held, "mass": mass, "weight": weight, "y": y, "mask": mask,
-        "meta": meta, "job": np.asarray([int(r.get("job", 0)) for r in records], np.int64),
+        "meta": meta, "board": board, "suits": suits, "live": live, "job": np.asarray([int(r.get("job", 0)) for r in records], np.int64),
+        "index": np.asarray([int(r.get("index", 0)) for r in records], np.int64),
         "pot_type": np.asarray([r["pot_type"] for r in records]),
     }
+
+
+# Combos of each class before any card is dealt: 6 for a pair, 4 suited, 12 offsuit.
+COMBOS = np.asarray([6.0 if a == b else 4.0 if s else 12.0 for a, b, s in map(leafnet_io.class_parts, range(NC))],
+                    np.float32)
+
+
+_CLASS = np.asarray([leafnet_io.class_parts(i) for i in range(NC)], np.int64)  # high, low, suited
+
+
+def cards_of(boards):
+    """Flops as text ("KcQd3c") -> (ranks [n, 3], suits [n, 3]) as numbers, in the text's order."""
+    ranks = np.asarray([[RANKS.index(b[i]) for i in (0, 2, 4)] for b in boards], np.int64).reshape(-1, 3)
+    suits = np.asarray([["cdhs".index(b[i]) for i in (1, 3, 5)] for b in boards], np.int64).reshape(-1, 3)
+    return ranks, suits
+
+
+def live_share(ranks, suits):
+    """[n, 169]: the share of each class's combos that hold no card of the flop (ranks, suits: [n, 3])."""
+    n = len(ranks)
+    free = np.ones((n, 13, 4), np.float32)
+    for k in range(3):
+        free[np.arange(n), ranks[:, k], suits[:, k]] = 0.0
+    count = free.sum(axis=2)                                   # cards of each rank left
+    same = np.einsum("nas,nbs->nab", free, free)               # suits in which both ranks are left
+    hi, lo, suited = _CLASS[:, 0], _CLASS[:, 1], _CLASS[:, 2].astype(bool)
+    pair = count[:, hi] * (count[:, hi] - 1) / 2
+    both = same[:, hi, lo]
+    combos = np.where(hi == lo, pair, np.where(suited, both, count[:, hi] * count[:, lo] - both))
+    return (combos / COMBOS).astype(np.float32)
+
+
+def all_flops():
+    """Every flop there is: (ranks [22100, 3] highest first, suits [22100, 3] in the same order)."""
+    cards = [(r, s) for r in range(13) for s in range(4)]
+    out = []
+    for i in range(52):
+        for j in range(i + 1, 52):
+            for k in range(j + 1, 52):
+                out.append(sorted((cards[i], cards[j], cards[k]), reverse=True))
+    arr = np.asarray(out, np.int64)
+    return arr[:, :, 0], arr[:, :, 1]
 
 
 def fold_of(job, folds):

@@ -55,12 +55,28 @@ def lines_of(source, flops, seed):
             yield json.dumps(rec, separators=(",", ":")) + "\n"
 
 
+def whole_lines(path):
+    """How many whole lines `path` holds. A last line without its end (the run was stopped while writing
+    it) is cut off, so the run that carries on writes it again."""
+    if not os.path.exists(path):
+        return 0
+    count, end = 0, 0
+    with open(path, "rb+") as f:
+        while True:
+            block = f.read(1 << 24)
+            if not block:
+                break
+            count += block.count(b"\n")
+            last = block.rfind(b"\n")
+            if last >= 0:
+                end = f.tell() - len(block) + last + 1
+        f.truncate(end)
+    return count
+
+
 def worker(cli, env, source_cmd, source_lines, path, flops, seed, done):
     """Feed one stream of examples through eq3 into `path`, skipping the lines it already holds."""
-    have = 0
-    if os.path.exists(path):
-        with open(path, "rb") as f:
-            have = sum(1 for _ in f)
+    have = whole_lines(path)
     src = subprocess.Popen(source_cmd, stdout=subprocess.PIPE, env=env, text=True) if source_cmd else None
     source = src.stdout if src else source_lines
     with open(path, "a", encoding="utf-8") as out:
