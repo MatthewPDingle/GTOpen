@@ -20,6 +20,7 @@ pub use icm::{FieldGroup, IcmConfig, IcmSummary};
 pub mod contextual;
 pub mod dataset;
 pub mod evidence;
+pub mod leaf3;
 pub mod leaf_fix;
 mod leaf_model;
 pub mod leaf_total;
@@ -31,6 +32,7 @@ mod continuation;
 mod pairwise;
 pub mod removal;
 pub mod rnr;
+pub mod shape;
 pub use continuation::{ContinuationEstimate, ContinuationPlayerValue};
 mod compare;
 #[cfg(feature = "preflop-research")]
@@ -1028,6 +1030,8 @@ pub struct PreflopSolver {
     pub(crate) trust_epoch: u32,
     /// The learned flop correction under realization "leafnet".
     pub(crate) leaf: Option<Box<leaf_model::LeafState>>,
+    /// The three-player leaf net's state (leaf3.rs); None unless LEAF_NET_3P names a net.
+    pub(crate) leaf3: Option<Box<leaf3::Leaf3State>>,
     /// Pairwise balanced-model shares, filled on first use (see balanced_tables).
     balanced_cache: std::sync::OnceLock<Arc<BalancedTables>>,
 }
@@ -1251,6 +1255,7 @@ impl PreflopSolver {
             pf_free: None,
             trust_epoch: 0,
             leaf: None,
+            leaf3: None,
             balanced_cache: Default::default(),
         };
         let init = root_state(&s.cfg, n);
@@ -1262,6 +1267,7 @@ impl PreflopSolver {
         }
         if s.cfg.realization == "leafnet" {
             s.install_leaf_model()?;
+            s.install_leaf3_from_env()?;
         }
         s.regrets = Arena::new(s.arena_len);
         s.strat_sum = Arena::new(s.arena_len);
@@ -2522,8 +2528,11 @@ impl PreflopSolver {
                 }
                 if let (Some(model), true) = (&self.multiway, nd.live.count_ones() >= 3) {
                     let equities = self.multiway_shares(model, &dists);
+                    // a flop three players see: the three-player net's correction, when it is on
+                    let corr = self.leaf3_correction(node, p);
                     for h in 0..NUM_CLASSES {
-                        out[h] = (prob * (pot_eff * equities[h] - inv_p)) as f32;
+                        let learned = corr.map_or(0.0, |c| nd.pot * c[h] as f64);
+                        out[h] = (prob * (pot_eff * equities[h] + learned - inv_p)) as f32;
                     }
                     return;
                 }
@@ -2881,6 +2890,9 @@ impl PreflopSolver {
         let done = self.try_iterate_inner();
         if done && self.leaf_refresh_due(self.iteration) {
             self.refresh_leaf_values();
+        }
+        if done && self.leaf3_refresh_due(self.iteration) {
+            self.refresh_leaf3_values();
         }
         done
     }

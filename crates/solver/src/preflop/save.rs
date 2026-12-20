@@ -385,6 +385,7 @@ impl PreflopSolver {
         // game shows the EVs and the gap the solve reported.
         if s.iteration > 0 {
             s.refresh_leaf_values();
+            s.refresh_leaf3_values();
         }
         Ok(s)
     }

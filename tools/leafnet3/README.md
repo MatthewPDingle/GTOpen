@@ -48,4 +48,30 @@ parts of the practice flops, to show whether more of them would still help; `stu
 
 The scores, and how they are measured, are described at the top of `train.py`.
 
+## Real ranges
+
+The pool's ranges are random. To score a net on the ranges a game really reaches:
+
+```
+solve-cli datagen leaves3 GAME.bin --out LEAVES --leaves 50 --boards 3
+python tools/leafnet3/practice.py lines LEAVES/inputs3.jsonl --flops 16 --name real --out RUN/real
+python tools/leafnet3/train.py label --out RUN --name real RUN/real/real-*.jsonl
+solve-cli datagen solve3 LEAVES
+```
+
+`leaves3` writes a solved Preflop Lab game's three-player flops as examples, `practice.py lines` gives
+each of them practice flops (no solve), and `solve3` solves the exported flops themselves on the GPU
+into `LEAVES/job3-leaves.jsonl`, a job file like the pool's. `student` and `curve` take `--val val,real`.
+
+## In the Preflop Lab
+
+Off by default. With `LEAF_NET_3P=RUN/leaf_net_3p.bin` in the environment, a game under "GTOpen's solver
+(Leafnet model)" adds the net's value to the check-down value of every flop three players see with chips
+behind and one pot (`crates/solver/src/preflop/leaf3.rs`). CPU solves only for now.
+
+    cargo run --release -p solver --example multiway_shape -- GAME 600 RUN/leaf_net_3p.bin
+
+solves a game with and without the net and prints, side by side, how often each seat folds, calls and
+raises by kind of spot (cold calls, overcalls, squeezes), and how often a hand sees a flop three-way.
+
     python -m pytest tools/leafnet3/test_leafnet3.py

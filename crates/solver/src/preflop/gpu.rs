@@ -1552,6 +1552,12 @@ impl PreflopGpu {
         if large.is_some() && (cohorts || unrolled || _narrow) {
             return Err("large-game mode uses the normal plan's kernels".into());
         }
+        if s.leaf3.is_some() {
+            // research switch (leaf3.rs): the kernels do not know the three-player correction yet
+            return Err(
+                "the three-player leaf net (LEAF_NET_3P) runs on the CPU engine only".into(),
+            );
+        }
         // Blockers reprice terminals around the other kernels on every plan
         // (the shared-evaluation variants only change how multiway CDFs are
         // built and read). The legacy pairwise product shares the heads-up

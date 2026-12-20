@@ -103,7 +103,7 @@ pub(crate) struct LeafFixAt {
 }
 
 /// Iterations between refreshes (env PREFLOP_LEAF_REFRESH, default 50).
-fn refresh_interval() -> u32 {
+pub(super) fn refresh_interval() -> u32 {
     std::env::var("PREFLOP_LEAF_REFRESH")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -544,6 +544,7 @@ impl PreflopSolver {
                 st.version += 1;
             }
         }
+        self.leaf3_settle(force);
     }
 
     /// Best-response gaps and EVs measured as a solve reports them (see
