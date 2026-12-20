@@ -510,7 +510,7 @@ def fit_student(args, data, flops=0, members=None, tag=""):
 
 
 def cmd_student(args):
-    fit_student(args, load_training(args), flops=args.flops)
+    fit_student(args, load_training(args), flops=args.flops, tag=args.tag)
 
 
 def cmd_curve(args):
@@ -678,6 +678,8 @@ def main():
                        help="train on the raw labels even when DIR holds the flop-luck model (to compare)")
         if name == "student":
             p.add_argument("--flops", type=int, default=0, help="use only N of the practice flops")
+            p.add_argument("--tag", default="", help="added to the names of the net and score files "
+                                                     "(leaf_net_3p<tag>.bin), to keep several nets in DIR")
         else:
             p.add_argument("--sizes", default="12500,25000,50000,100000,200000,400000",
                            help="practice flops per point, one net each")

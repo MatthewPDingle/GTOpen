@@ -5,6 +5,7 @@
 """
 
 import itertools
+import json
 import os
 import sys
 import tempfile
@@ -18,6 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "datagen"))
 import leafnet_io  # noqa: E402
 import pool3       # noqa: E402
 import practice    # noqa: E402
+import real        # noqa: E402
 import teacher     # noqa: E402
 import train       # noqa: E402
 from pool3 import NC, NP  # noqa: E402
@@ -189,6 +191,40 @@ class Scores(unittest.TestCase):
         self.assertAlmostEqual(rep["net"]["in range"], 0.02, delta=0.005)
         self.assertAlmostEqual(rep["net"]["outside"], 0.02, delta=0.005)
         self.assertAlmostEqual(rep["flop to flop"], 0.25, delta=0.01)
+
+
+class RealPlan(unittest.TestCase):
+    def plan(self, tmp, **change):
+        plan = {"train": {"live": ["a.gtop", "b.gtop"], "online": ["c.gtop"]}, "test": {"tlive": "d.gtop"},
+                "runs": [{"tag": "-nolive", "train": ["labels", "online"]}, {"tag": "-all", "train": ["live", "online"]}]}
+        plan.update(change)
+        path = os.path.join(tmp, "plan.json")
+        with open(path, "w") as f:
+            json.dump(plan, f)
+        return path
+
+    def test_a_plan_names_every_game_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = real.read_plan(self.plan(tmp, leaves=40))
+        self.assertEqual((plan["leaves"], plan["flops"], plan["test_flops"]), (40, 4, 16))
+        games = real.games_of(plan)
+        self.assertEqual([g[0] for g in games], ["live_000", "live_001", "online_000", "tlive"])
+        self.assertEqual([g[3] for g in games], [False, False, False, True])
+        # leaf job numbers repeat from game to game, so each game draws its own flops
+        self.assertEqual(len({real.seed_of(g[0]) for g in games}), len(games))
+
+    def test_a_plan_that_cannot_work_is_refused(self):
+        bad = [{"train": {"my-set": ["a.gtop"]}},                              # the name would split a file name
+               {"train": {"labels": ["a.gtop"]}},                              # the pool-like set's name
+               {"test": {"live": "d.gtop"}},                                   # one name, two sets
+               {"runs": [{"tag": "all", "train": ["labels"]}]},                # a tag starts with -
+               {"runs": [{"tag": "-a", "train": ["labels"]}, {"tag": "-a", "train": ["live"]}]},
+               {"runs": [{"tag": "-a", "train": ["nowhere"]}]},
+               {"runs": [{"tag": "-a", "train": []}]}]
+        with tempfile.TemporaryDirectory() as tmp:
+            for change in bad:
+                with self.assertRaises(SystemExit, msg=str(change)):
+                    real.read_plan(self.plan(tmp, **change))
 
 
 class NetFile(unittest.TestCase):

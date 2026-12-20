@@ -65,6 +65,21 @@ into `LEAVES/job3-leaves.jsonl`, a job file like the pool's. `student`, `curve` 
 `--val val,real`. On a Windows machine that also serves the GTOpen app, `solve3-yield.ps1 -Dir LEAVES -Cli
 path\to\solve-cli.exe` runs `solve3` and steps aside while the app is in use.
 
+To train on such ranges as well, and see what that does on games the net never saw, `real.py` runs the
+whole way round for a list of solved games (`real.py --help` has the plan's layout):
+
+```
+python tools/leafnet3/real.py PLAN.json --out RUN
+```
+
+For every game of the plan's training sets it takes the three-player flop leaves that carry the most
+chips, makes practice flops around their ranges (each flop with its own copy of the ranges moved a
+little, `practice.py lines --jitter`), has the teacher price them, and trains one net per run of the plan
+on the sets that run names (`train.py student --train labels,SET --tag=-NAME`). Every net is then scored
+on every test game in one table, `RUN/real/summary.txt`. A run that leaves a kind of game out is the test
+of that kind. What this cannot show is whether the teacher itself is right on real ranges: only solved
+real flops (`solve3`) do.
+
 ## In the Preflop Lab
 
 Off by default. With `LEAF_NET_3P=RUN/leaf_net_3p.bin` in the environment, a game under "GTOpen's solver
