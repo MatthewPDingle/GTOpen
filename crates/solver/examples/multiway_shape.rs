@@ -31,8 +31,9 @@ struct Solved {
     evs: Vec<f64>,
     seconds: f64,
     /// Reach-weighted mean and largest size of the net's correction, as a
-    /// share of the pot (with the net only).
-    correction: Option<(f64, f64, usize)>,
+    /// share of the pot, the flops priced, and the reach-weighted share of
+    /// hands whose correction was cut at the limit (with the net only).
+    correction: Option<(f64, f64, usize, f64)>,
 }
 
 fn solve(
@@ -68,7 +69,7 @@ fn solve(
     s.leaf_settle(false);
     let correction = s
         .refresh_leaf3_values()
-        .map(|r| (r.mean_abs, r.max_abs, r.priced));
+        .map(|r| (r.mean_abs, r.max_abs, r.priced, r.cut));
     let (gaps, evs) = s.gaps_and_evs();
     if let Some(file) = save {
         s.save_game(&file)
@@ -307,18 +308,22 @@ fn main() {
             w.gaps.iter().sum::<f64>(),
             w.seconds
         );
-        if let Some((mean, max, priced)) = w.correction {
+        if let Some((mean, max, priced, cut)) = w.correction {
             println!(
                 "the net moves a hand's value at a three-way flop by {:.1}% of the pot on average, {:.1}% at most ({priced} flops priced)",
                 100.0 * mean,
                 100.0 * max
+            );
+            println!(
+                "cut at the limit of 100% of the pot: {:.3}% of the hands at those flops, by how often they get there",
+                100.0 * cut
             );
         }
     }
     if let Some(file) = out {
         let side = |s: &Solved| {
             serde_json::json!({"shape": s.shape, "gaps": s.gaps, "evs": s.evs, "seconds": s.seconds,
-                               "correction": s.correction.map(|c| serde_json::json!({"mean": c.0, "max": c.1, "priced": c.2}))})
+                               "correction": s.correction.map(|c| serde_json::json!({"mean": c.0, "max": c.1, "priced": c.2, "cut": c.3}))})
         };
         let report = serde_json::json!({
             "game": cfg, "rounds": rounds, "net": args.get(2), "gpu_mb": gpu_mb,

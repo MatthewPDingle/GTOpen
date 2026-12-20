@@ -293,6 +293,10 @@ pub struct Leaf3Refresh {
     /// Reach-weighted mean |correction| and largest |correction|, fraction of the pot.
     pub mean_abs: f64,
     pub max_abs: f64,
+    /// Reach-weighted share of hands whose correction the net put past
+    /// MAX_CORRECTION, so it was cut there. `max_abs` alone says little: one
+    /// class a seat hardly ever holds at one flop hardly ever reached sets it.
+    pub cut: f64,
 }
 
 impl PreflopSolver {
@@ -421,21 +425,21 @@ impl PreflopSolver {
         self.leaf3_walk(0, &mut reaches, &st, &mut at);
         let per = SEATS * NUM_CLASSES;
         let mut corr = vec![0f32; st.nodes.len() * per];
-        // (priced, sum of joint reach, joint-weighted sum |c|, max |c|)
+        // (priced, sum of joint reach, joint-weighted sum |c|, max |c|, joint-weighted share cut)
         let sums = corr
             .par_chunks_mut(per)
             .zip(at.into_par_iter())
             .enumerate()
             .map(|(k, (out, trio))| {
                 let Some(trio) = trio else {
-                    return (0usize, 0f64, 0f64, 0f64);
+                    return (0usize, 0f64, 0f64, 0f64, 0f64);
                 };
                 let mass: Vec<f32> = trio.iter().map(|r| r.iter().sum::<f32>()).collect();
                 if mass
                     .iter()
                     .any(|m| m.partial_cmp(&1e-12) != Some(Ordering::Greater))
                 {
-                    return (0, 0.0, 0.0, 0.0);
+                    return (0, 0.0, 0.0, 0.0, 0.0);
                 }
                 let nd = &self.nodes[st.nodes[k] as usize];
                 let range: Vec<Vec<f32>> = trio
@@ -456,23 +460,27 @@ impl PreflopSolver {
                 );
                 let y = st.net.correction(&x);
                 let joint: f64 = mass.iter().map(|&m| m as f64).product();
-                let (mut abs, mut max) = (0f64, 0f64);
+                let (mut abs, mut max, mut cut) = (0f64, 0f64, 0f64);
                 for side in 0..SEATS {
                     for h in 0..NUM_CLASSES {
-                        let c = y[side * NUM_CLASSES + h].clamp(-MAX_CORRECTION, MAX_CORRECTION);
+                        let raw = y[side * NUM_CLASSES + h];
+                        let c = raw.clamp(-MAX_CORRECTION, MAX_CORRECTION);
                         out[side * NUM_CLASSES + h] = c;
                         let w = (trio[side][h] / mass[side]) as f64;
                         abs += w * c.abs() as f64 / SEATS as f64;
+                        if raw.abs() > MAX_CORRECTION {
+                            cut += w / SEATS as f64;
+                        }
                         if w > 0.0 {
                             max = max.max(c.abs() as f64);
                         }
                     }
                 }
-                (1, joint, joint * abs, max)
+                (1, joint, joint * abs, max, joint * cut)
             })
             .reduce(
-                || (0, 0.0, 0.0, 0.0),
-                |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2, a.3.max(b.3)),
+                || (0, 0.0, 0.0, 0.0, 0.0),
+                |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2, a.3.max(b.3), a.4 + b.4),
             );
         st.corr = corr;
         st.refreshes += 1;
@@ -482,6 +490,7 @@ impl PreflopSolver {
             terminals: st.nodes.len(),
             mean_abs: if sums.1 > 0.0 { sums.2 / sums.1 } else { 0.0 },
             max_abs: sums.3,
+            cut: if sums.1 > 0.0 { sums.4 / sums.1 } else { 0.0 },
         };
         self.leaf3 = Some(st);
         Some(stats)
@@ -707,6 +716,7 @@ mod tests {
         let stats = s.refresh_leaf3_values().unwrap();
         assert!(stats.priced > 0 && stats.priced <= stats.terminals);
         assert!(stats.mean_abs > 0.0 && stats.max_abs < 0.05);
+        assert_eq!(stats.cut, 0.0, "nothing is near the limit");
         let st = s.leaf3.as_ref().unwrap();
         let k = st.slot[node] as usize;
         assert_eq!(st.seats[k], [1, 2, 0], "SB first, the button last");
@@ -725,6 +735,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A net that asks for more than the whole pot is cut there, and the
+    /// summary says for how much of the weight: here one seat of three.
+    #[test]
+    fn corrections_past_the_limit_are_cut_and_counted() {
+        let mut s = game();
+        for _ in 0..10 {
+            s.iterate();
+        }
+        let mut bias = vec![0.02f32; OUTPUTS3];
+        bias[NUM_CLASSES..2 * NUM_CLASSES].fill(-1.5);
+        s.install_leaf3_net(Arc::new(constant_net3(&bias))).unwrap();
+        let stats = s.refresh_leaf3_values().unwrap();
+        assert!(stats.priced > 0);
+        assert!((stats.max_abs - MAX_CORRECTION as f64).abs() < 1e-9);
+        assert!((stats.cut - 1.0 / 3.0).abs() < 1e-6, "{}", stats.cut);
+        let st = s.leaf3.as_ref().unwrap();
+        assert!(st.corr.iter().all(|c| c.abs() <= MAX_CORRECTION));
     }
 
     #[test]
