@@ -509,10 +509,12 @@ def cmd_student(args):
 def cmd_curve(args):
     """The same net fitted on growing parts of the practice flops: does more data still help?"""
     rows, data = [], load_training(args)
+    have = len(data[0])
     for size in [int(v) for v in args.sizes.split(",")]:
-        rep = fit_student(args, data, flops=size, members=1, tag=f"-{size}")
+        # a size past what there is means all of it, named by what it holds
+        rep = fit_student(args, data, flops=size, members=1, tag=f"-{min(size, have)}")
         rows.append(rep)
-        if rep["practice_flops"] < size:
+        if have <= size:
             break
     print("\nLearning curve (errors as a share of the pot):")
     print(f"  {'practice flops':>14}  {'flop average: in range':>24}{'outside':>10}{'range value':>13}"
