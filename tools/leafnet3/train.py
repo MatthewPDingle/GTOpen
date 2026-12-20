@@ -6,6 +6,7 @@
     python tools/leafnet3/train.py luck    --out DIR
     python tools/leafnet3/train.py student --out DIR [--solved FOLDER]
     python tools/leafnet3/train.py curve   --out DIR [--solved FOLDER]
+    python tools/leafnet3/train.py score   --out DIR [--val NAMES] NET.bin ...
 
 Four steps, each reading what the ones before left in DIR. Needs numpy only; everything runs on the CPU.
 
@@ -25,6 +26,7 @@ student  Fits the leaf net, which has no flop, on the labelled practice flops, a
          examples that have several flops each (practice.py --flops K, label --name val) it is scored
          against the teacher's value averaged over flops, which is what the net is meant to learn.
 curve    The student step on growing parts of the practice flops, one net each: does more data help?
+score    Net files that exist against the teacher's flop average on labelled sets (--val), nothing trained.
 
 How it scores. Preflop Lab has no board at a flop leaf, so the leaf net predicts the value averaged over
 flops. Two measures, both as a share of the pot, per hand (classes weighted by their combo mass) and per
@@ -531,6 +533,20 @@ def cmd_curve(args):
         json.dump(rows, f, indent=1)
 
 
+def cmd_score(args):
+    """Net files that exist, scored against the teacher's flop average on labelled sets: nothing is trained."""
+    for path in args.nets:
+        header, nets = leafnet_io.read_members(path)
+        print(f"\n{path} ({header.get('practice_flops', '?')} practice flops, {len(nets)} "
+              f"member{'s' if len(nets) != 1 else ''})")
+        for name in [n for n in args.val.split(",") if n]:
+            val = load_labels(args.out, name)
+            if val is None:
+                log(f"no {name}-*.npz in {args.out}")
+                continue
+            print_flop_average(flop_average_scores(val, [("leaf net", lambda x_: forward(nets, x_))]), name)
+
+
 def write_net(path, members, extra=None):
     """The net file: the heads-up container (leafnet_io), marked as a three-player net."""
     sizes = [leafnet_io.layer_sizes(m[0]) for m in members]
@@ -657,9 +673,14 @@ def main():
         else:
             p.add_argument("--sizes", default="12500,25000,50000,100000,200000,400000",
                            help="practice flops per point, one net each")
+    p = sub.add_parser("score")
+    p.add_argument("--out", required=True, help="the working folder with the labelled sets")
+    p.add_argument("--val", default="val", help="names (comma-separated) of the labelled sets to score on")
+    p.add_argument("nets", nargs="+", help="leaf net files (leaf_net_3p*.bin)")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    {"teacher": cmd_teacher, "label": cmd_label, "luck": cmd_luck, "student": cmd_student, "curve": cmd_curve}[args.command](args)
+    {"teacher": cmd_teacher, "label": cmd_label, "luck": cmd_luck, "student": cmd_student, "curve": cmd_curve,
+     "score": cmd_score}[args.command](args)
 
 
 if __name__ == "__main__":
