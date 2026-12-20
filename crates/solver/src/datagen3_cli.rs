@@ -544,7 +544,9 @@ pub fn leaves3(o: &Opts) {
     let r2 = |x: f64| (x * 100.0).round() / 100.0;
     let mut inputs = String::new();
     let mut described = Vec::new();
-    // estimated card memory of every example's solve, GB (f64::INFINITY: the tree cannot be built)
+    // estimated card memory of every example's solve, GB (f64::INFINITY: the tree cannot be built).
+    // Building a tree to count it takes a moment, so a big export (practice flops, not solves) goes without.
+    let sized = all.len() * o.boards as usize <= 1000;
     let mut sizes: Vec<f64> = Vec::new();
     for (rank, leaf) in all.iter().enumerate() {
         let job = datagen3::LEAF3_JOB_BASE + rank as u64;
@@ -566,14 +568,16 @@ pub fn leaves3(o: &Opts) {
                 attempt: 0,
                 pot_scale: 1.0,
             };
-            let bytes = datagen3::estimated_vram_bytes3(&ex);
-            let gb = if bytes == u64::MAX {
-                f64::INFINITY
-            } else {
-                bytes as f64 / 1e9
-            };
-            sizes.push(gb);
-            largest = largest.max(gb);
+            if sized {
+                let bytes = datagen3::estimated_vram_bytes3(&ex);
+                let gb = if bytes == u64::MAX {
+                    f64::INFINITY
+                } else {
+                    bytes as f64 / 1e9
+                };
+                sizes.push(gb);
+                largest = largest.max(gb);
+            }
             inputs.push_str(&serde_json::to_string(&ex).unwrap());
             inputs.push('\n');
         }
@@ -582,7 +586,7 @@ pub fn leaves3(o: &Opts) {
             "stack_bb": leaf.stack_bb, "raises": leaf.raises, "reach": leaf.reach,
             "chip_share": leaf.reach * leaf.pot_bb / total.max(1e-12),
             // the largest of its boards; null when a tree cannot be built
-            "est_gb": largest.is_finite().then(|| r2(largest)),
+            "est_gb": (sized && largest.is_finite()).then(|| r2(largest)),
         }));
     }
     let summary = serde_json::json!({
