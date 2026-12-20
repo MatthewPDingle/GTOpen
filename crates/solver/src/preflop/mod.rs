@@ -26,7 +26,7 @@ pub mod leaf_total;
 pub mod leafnet;
 pub mod leafnet_catalog;
 pub mod reference;
-pub use leaf_model::{FlopLeaf, LeafRefresh, LeafTerminalSums};
+pub use leaf_model::{FlopLeaf, FlopLeaf3, LeafRefresh, LeafTerminalSums};
 mod continuation;
 mod pairwise;
 pub mod removal;

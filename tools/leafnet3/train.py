@@ -424,10 +424,10 @@ def flop_average_scores(v, models):
     return out
 
 
-def print_flop_average(rep):
+def print_flop_average(rep, name="val"):
     names = [k for k in rep if isinstance(rep[k], dict)]
-    print(f"\nDistance to the teacher's flop-averaged value on {rep['examples']} examples the net never saw "
-          f"({rep['flops']} flops), as a share of the pot:")
+    print(f"\nDistance to the teacher's flop-averaged value on the {rep['examples']} examples of `{name}`, which "
+          f"the net never saw ({rep['flops']} flops), as a share of the pot:")
     print("  " + " " * 12 + "".join(f"{n:>14}" for n in names))
     for key in rep[names[0]]:
         print(f"  {key:12}" + "".join(f"{100 * rep[n][key]:>14.2f}" for n in names))
@@ -468,12 +468,15 @@ def fit_student(args, data, flops=0, members=None, tag=""):
     log(f"wrote {path}")
     report = {"practice_flops": int(len(x))}
     table = (w * t).sum(axis=0) / np.maximum(w.sum(axis=0), 1e-9)  # the mean value per seat and class
-    val = load_labels(args.out, args.val) if args.val else None
-    if val is not None:
-        report["flop average"] = flop_average_scores(val, [
+    for k, name in enumerate(n for n in args.val.split(",") if n):
+        val = load_labels(args.out, name)
+        if val is None:
+            continue
+        key = "flop average" if k == 0 else f"flop average ({name})"
+        report[key] = flop_average_scores(val, [
             ("fixed table", lambda x_: np.broadcast_to(table, (len(x_), len(table)))),
             ("leaf net", lambda x_: forward(nets, x_))])
-        print_flop_average(report["flop average"])
+        print_flop_average(report[key], name)
     if args.solved:
         d = load_solved(args.solved)
         keep = np.flatnonzero(is_test(d["job"])) if t_extra.get("held_out") else np.arange(len(d["x"]))
@@ -643,8 +646,8 @@ def main():
         p = sub.add_parser(name)
         common(p, hidden=512, layers=2, batch=512, weight_decay=1e-4, epochs=200, patience=16, members=3)
         p.add_argument("--solved", default="", help="solved flops to score the leaf net on")
-        p.add_argument("--val", default="val", help="name of the labelled several-flops-per-example set to score "
-                                                    "on, if DIR holds one (label --name val)")
+        p.add_argument("--val", default="val", help="names (comma-separated) of the labelled several-flops-per-"
+                                                    "example sets to score on, where DIR holds them (label --name val)")
         p.add_argument("--keep-luck", action="store_true",
                        help="train on the raw labels even when DIR holds the flop-luck model (to compare)")
         if name == "student":

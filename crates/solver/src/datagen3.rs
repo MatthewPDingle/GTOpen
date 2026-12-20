@@ -37,6 +37,9 @@ pub const PLAYERS3_GENERATOR: u32 = 7;
 /// Default examples per three-player job: these solves take minutes each,
 /// and a job only goes up when it is complete.
 pub const DEFAULT_PER_JOB3: u32 = 10;
+/// First job number `datagen leaves3` gives a game's three-player leaves
+/// (the leaf's rank is added): apart from the pool's and the heads-up leaves'.
+pub const LEAF3_JOB_BASE: u64 = 910_000_000_000;
 
 /// Everything that determines one example's solve.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

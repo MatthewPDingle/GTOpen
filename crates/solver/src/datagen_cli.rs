@@ -29,6 +29,10 @@ const USAGE: &str = "usage:
   solve-cli datagen draw3 [--contributor NAME] [--jobs N] [--per-job N] [--max-vram GB]
                         (examples of the current three-player mix as lines of inputs, nothing solved)
   solve-cli datagen eq3 < lines.jsonl       (each line's flop and three ranges with reach and showdown equity added)
+  solve-cli datagen leaves3 GAME.bin --out DIR [--leaves N] [--boards M] [--seed S]
+                        (a solved preflop game's three-player flop leaves as three-player examples)
+  solve-cli datagen solve3 DIR [--max-vram GB] [--reserve-gb G] [--target PCT] [--max-iters N] [--max-minutes M]
+                        (solve DIR/inputs3.jsonl into DIR/job3-leaves.jsonl; carries on where it stopped)
   solve-cli datagen job JOB [--contributor LOGIN] [--out DIR] [--max-vram GB] [--per-job N] [--target PCT] [--max-iters N]
   solve-cli datagen sizes JOB [--per-job N]   (estimated GPU memory per example)
   solve-cli datagen inputs JOB [INDEX] [--per-job N] [--max-vram GB]
@@ -556,6 +560,8 @@ pub fn run(rest: &[String], env: &EnvOpts) {
         "sizes3" => three::sizes3(&o),
         "draw3" => three::draw3(&o),
         "eq3" => three::eq3(),
+        "leaves3" => three::leaves3(&o),
+        "solve3" => three::solve3(&o),
         "verify" => verify(&o, env),
         _ => {
             eprintln!("{USAGE}");
