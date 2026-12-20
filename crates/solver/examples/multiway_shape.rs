@@ -2,7 +2,7 @@
 //! priced with the three-player leaf net (tools/leafnet3) instead of a
 //! check-down.
 //!
-//!   multiway_shape GAME ROUNDS [NET.bin] [--out FILE.json]
+//!   multiway_shape GAME ROUNDS [NET.bin] [--out FILE.json] [--save STEM]
 //!
 //! GAME is a Preflop Lab game, either its settings as JSON or a saved game
 //! (only the settings are used; the game is solved again). It is solved on
@@ -11,6 +11,9 @@
 //! and raises by kind of spot (cold calls, overcalls and squeezes are the
 //! rows "facing an open" and "facing an open and a caller"), how often a
 //! hand sees a flop heads-up or three-way, and each seat's value.
+//! `--save STEM` keeps the solved games as STEM-plain.gtop and, with a net,
+//! STEM-net.gtop (for `solve-cli datagen leaves3`: the ranges each solve
+//! brings to its three-player flops).
 use solver::preflop::{
     equity::EquityTable,
     leaf3::LeafNet3,
@@ -34,6 +37,7 @@ fn solve(
     eq: &Arc<EquityTable>,
     rounds: u32,
     net: Option<&Arc<LeafNet3>>,
+    save: Option<String>,
 ) -> Solved {
     let mut s = PreflopSolver::new(cfg.clone(), eq.clone()).unwrap_or_else(|e| fail(e));
     if let Some(net) = net {
@@ -54,6 +58,11 @@ fn solve(
         .refresh_leaf3_values()
         .map(|r| (r.mean_abs, r.max_abs, r.priced));
     let (gaps, evs) = s.gaps_and_evs();
+    if let Some(file) = save {
+        s.save_game(&file)
+            .unwrap_or_else(|e| fail(format!("{file}: {e}")));
+        eprintln!("  saved {file}");
+    }
     Solved {
         shape: s.shape(),
         gaps,
@@ -78,8 +87,16 @@ fn main() {
         args.remove(i);
         file
     });
+    let save = args.iter().position(|a| a == "--save").map(|i| {
+        if i + 1 >= args.len() {
+            fail("--save needs a file name stem".into());
+        }
+        let stem = args.remove(i + 1);
+        args.remove(i);
+        stem
+    });
     if args.len() < 2 || args.len() > 3 {
-        fail("usage: multiway_shape GAME ROUNDS [NET.bin] [--out FILE.json]".into());
+        fail("usage: multiway_shape GAME ROUNDS [NET.bin] [--out FILE.json] [--save STEM]".into());
     }
     if std::env::var("LEAF_NET_3P").is_ok_and(|v| !v.trim().is_empty()) {
         fail("unset LEAF_NET_3P first: the net to compare is named on the command line".into());
@@ -108,10 +125,22 @@ fn main() {
         .get(2)
         .map(|p| Arc::new(LeafNet3::load(p).unwrap_or_else(|e| fail(format!("{p}: {e}")))));
     eprintln!("solving without the net");
-    let plain = solve(&cfg, &eq, rounds, None);
+    let plain = solve(
+        &cfg,
+        &eq,
+        rounds,
+        None,
+        save.as_ref().map(|s| format!("{s}-plain.gtop")),
+    );
     let with = net.as_ref().map(|net| {
         eprintln!("solving with the net");
-        solve(&cfg, &eq, rounds, Some(net))
+        solve(
+            &cfg,
+            &eq,
+            rounds,
+            Some(net),
+            save.as_ref().map(|s| format!("{s}-net.gtop")),
+        )
     });
 
     let pct = |x: f64| format!("{:5.1}", 100.0 * x);
