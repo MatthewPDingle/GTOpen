@@ -587,6 +587,102 @@ impl PreflopSolver {
         self.leaf.as_ref().map_or(0, |st| st.version)
     }
 
+    /// True when the standard on-device Leafnet refresh path covers this game's
+    /// settings (no research pin/blocking rules and no external correction file).
+    #[cfg(feature = "gpu")]
+    pub(crate) fn leaf_can_run_on_gpu(&self) -> bool {
+        self.leaf.as_ref().is_some_and(|st| {
+            !st.nodes.is_empty() && st.books == LeafBooks::default() && st.fix.is_none()
+        })
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn leaf_net_arc(&self) -> Option<&Arc<LeafNet>> {
+        self.leaf.as_ref().map(|st| &st.net)
+    }
+
+    /// `(replace, weight)` for the next scheduled refresh, matching
+    /// `refresh_leaf_values`.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn leaf_refresh_params(&self) -> Option<(bool, f32)> {
+        let st = self.leaf.as_ref()?;
+        let first = st.refreshes == 0 && st.corr.is_empty();
+        let w = st.weight.unwrap_or(2.0 / (st.refreshes as f32 + 2.0));
+        let replace = first || w >= 1.0;
+        Some((replace, w))
+    }
+
+    /// Record metadata for a scheduled refresh computed directly on the GPU
+    /// (without downloading `d_leaf_corr` until the next host snapshot).
+    #[cfg(feature = "gpu")]
+    pub(crate) fn leaf_record_gpu_refresh(&mut self, iteration: u32) {
+        if let Some(st) = self.leaf.as_mut() {
+            st.aside = None;
+            st.refreshes += 1;
+            st.version += 1;
+            st.fresh_at = Some(iteration);
+        }
+    }
+
+    /// Populate host `LeafState` corrections downloaded from the GPU.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn leaf_apply_gpu_snapshot(
+        &mut self,
+        corr: Vec<f32>,
+        latest_matches_corr: bool,
+        fresh_at: Option<u32>,
+    ) {
+        if let Some(st) = self.leaf.as_mut() {
+            st.aside = None;
+            if latest_matches_corr {
+                st.latest = corr.clone();
+                st.fresh_at = fresh_at;
+            } else {
+                // Host doesn't hold the unblended latest table; clear fresh_at
+                // so a CPU fallback recomputes it if needed.
+                st.fresh_at = None;
+            }
+            st.corr = corr;
+        }
+    }
+
+    /// Static per-leaf metadata for GPU feature construction:
+    /// `(meta_10_per_leaf, room_per_leaf, rake_scale_per_leaf)`.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn leaf_static_metadata(&self) -> Option<(Vec<f32>, Vec<f32>, Vec<f32>)> {
+        let st = self.leaf.as_ref()?;
+        let n = st.nodes.len();
+        let mut meta = Vec::with_capacity(n * 10);
+        let mut room = Vec::with_capacity(n);
+        let mut rake_scale = Vec::with_capacity(n);
+        let rake_frac = self.cfg.rake_pct / 100.0;
+        let raked = if rake_frac > 0.0 { 1.0f32 } else { 0.0f32 };
+        for (k, &node) in st.nodes.iter().enumerate() {
+            let nd = &self.nodes[node as usize];
+            let seats = st.seats[k];
+            let stack = seats
+                .iter()
+                .map(|&q| self.cfg.left(q as usize, nd.invested[q as usize]))
+                .fold(f64::MAX, f64::min);
+            let pot = nd.pot;
+            let pot_type = pot_type_for_raises(nd.raises);
+            meta.extend_from_slice(&[
+                pot.ln() as f32,
+                stack.ln() as f32,
+                (stack / pot).ln() as f32,
+                (10.0 * rake_frac) as f32,
+                (self.cfg.rake_cap / pot) as f32,
+                raked,
+            ]);
+            for t in 0..super::leafnet::POT_TYPES.len() {
+                meta.push(if t == pot_type { 1.0 } else { 0.0 });
+            }
+            room.push((stack / pot) as f32);
+            rake_scale.push(((pot - self.rake_of(pot)) / pot) as f32);
+        }
+        Some((meta, room, rake_scale))
+    }
+
     /// A scheduled refresh: run the net on the current average strategies
     /// and blend its output into the corrections the solve prices with.
     pub fn refresh_leaf_values(&mut self) -> Option<LeafRefresh> {

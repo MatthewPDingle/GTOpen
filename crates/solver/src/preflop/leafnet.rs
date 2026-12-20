@@ -42,9 +42,9 @@ const MAGIC: &[u8; 8] = b"GTOLEAF1";
 pub const POT_TYPES: [&str; 4] = ["limped", "srp", "3bet", "4bet"];
 const META: usize = 10;
 /// Inputs of the first layout, which is also what [`LeafNet::features`] returns.
-const INPUTS: usize = 4 * NUM_CLASSES + META;
+pub(crate) const INPUTS: usize = 4 * NUM_CLASSES + META;
 /// Inputs of the "near zero" layout: the first layout, then one more per class and player.
-const INPUTS_NEAR_ZERO: usize = INPUTS + 2 * NUM_CLASSES;
+pub(crate) const INPUTS_NEAR_ZERO: usize = INPUTS + 2 * NUM_CLASSES;
 /// Scale of the "near zero" inputs, `exp(-weight / NEAR_ZERO_TAU)`, on range
 /// weights whose largest is 1. The same constant as `leafnet_io.NEAR_ZERO_TAU`.
 pub const NEAR_ZERO_TAU: f32 = 0.02;
@@ -55,6 +55,23 @@ struct Layer {
     /// Row-major, input-major: `w[i * cols + j]` links input i to output j.
     w: Vec<f32>,
     b: Vec<f32>,
+}
+
+/// Read-only view of one tidied MLP layer (for GPU upload).
+#[cfg(feature = "gpu")]
+pub(crate) struct LayerRef<'a> {
+    pub rows: usize,
+    pub cols: usize,
+    pub w: &'a [f32],
+    pub b: &'a [f32],
+}
+
+/// Read-only view of one ensemble member (for GPU upload).
+#[cfg(feature = "gpu")]
+pub(crate) struct MemberRef<'a> {
+    pub mu: &'a [f32],
+    pub sd: &'a [f32],
+    pub layers: Vec<LayerRef<'a>>,
 }
 
 /// One net: input normalization and a Linear/ReLU stack.
@@ -202,6 +219,28 @@ impl LeafNet {
     /// How many nets the file holds (1 unless it is an ensemble).
     pub fn members(&self) -> usize {
         self.members.len()
+    }
+
+    /// Read-only views of the tidied members and their layers (for GPU inference).
+    #[cfg(feature = "gpu")]
+    pub(crate) fn member_refs(&self) -> Vec<MemberRef<'_>> {
+        self.members
+            .iter()
+            .map(|m| MemberRef {
+                mu: &m.mu,
+                sd: &m.sd,
+                layers: m
+                    .layers
+                    .iter()
+                    .map(|l| LayerRef {
+                        rows: l.rows,
+                        cols: l.cols,
+                        w: &l.w,
+                        b: &l.b,
+                    })
+                    .collect(),
+            })
+            .collect()
     }
 
     /// Each member's layer sizes as it runs, inputs first: the file's sizes

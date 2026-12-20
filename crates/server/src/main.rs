@@ -2454,12 +2454,13 @@ async fn pf_solve(
                 };
                 if stopping && !check_at_stop {
                     #[cfg(feature = "gpu")]
-                    if let Some(g) = gpu.as_ref() {
+                    if let Some(g) = gpu.as_mut() {
+                        let mut s = lock_unpoisoned(&solver);
                         if gpu_synced_iter != Some(gpu_iteration) {
-                            let mut s = lock_unpoisoned(&solver);
                             if let Err(err) =
                                 pf_publish_gpu_snapshot(&mut s, &status, gpu_iteration, |s| {
-                                    g.sync_to_cpu(s)
+                                    g.sync_to_cpu(s)?;
+                                    g.sync_leaf_corr_to_cpu(s)
                                 })
                             {
                                 // final download failed: browse/save keep serving
@@ -2478,7 +2479,10 @@ async fn pf_solve(
                                 s.iteration = st.published_iteration;
                             } else {
                                 status.lock().unwrap().published_iteration = s.iteration;
+                                let _ = g.leaf_settle_on_gpu(&mut s, gpu_iteration);
                             }
+                        } else {
+                            let _ = g.leaf_settle_on_gpu(&mut s, gpu_iteration);
                         }
                     }
                     let mut s = lock_unpoisoned(&solver);
@@ -2510,26 +2514,37 @@ async fn pf_solve(
                                     Err(err) => failed = Some(err),
                                     // learned realization: refresh the flop
                                     // corrections from the device's averages
+                                    // (directly on GPU when supported, else CPU fallback)
                                     Ok(true) if s.leaf_refresh_due(gpu_iteration) => {
-                                        match pf_publish_gpu_snapshot(
-                                            &mut s,
-                                            &status,
-                                            gpu_iteration,
-                                            |s| g.sync_to_cpu(s),
-                                        ) {
-                                            Ok(()) => {
-                                                gpu_synced_iter = Some(gpu_iteration);
-                                                s.refresh_leaf_values();
-                                                if let Err(err) = g.upload_leaf_corr(&s) {
-                                                    failed = Some(format!(
-                                                        "learned correction upload failed: {err}"
-                                                    ));
+                                        match g.refresh_leaf_on_gpu(&mut s, gpu_iteration) {
+                                            Ok(true) => {}
+                                            Ok(false) => {
+                                                match pf_publish_gpu_snapshot(
+                                                    &mut s,
+                                                    &status,
+                                                    gpu_iteration,
+                                                    |s| g.sync_to_cpu(s),
+                                                ) {
+                                                    Ok(()) => {
+                                                        gpu_synced_iter = Some(gpu_iteration);
+                                                        s.refresh_leaf_values();
+                                                        if let Err(err) = g.upload_leaf_corr(&s) {
+                                                            failed = Some(format!(
+                                                                "learned correction upload failed: {err}"
+                                                            ));
+                                                        }
+                                                    }
+                                                    Err(err) => {
+                                                        failed = Some(format!(
+                                                            "learned correction sync failed: {err}"
+                                                        ))
+                                                    }
                                                 }
                                             }
                                             Err(err) => {
                                                 failed = Some(format!(
-                                                    "learned correction sync failed: {err}"
-                                                ))
+                                                    "GPU learned refresh failed: {err}"
+                                                ));
                                             }
                                         }
                                     }
@@ -2542,10 +2557,14 @@ async fn pf_solve(
                         }
                         if let Some(err) = failed {
                             println!("preflop gpu failed mid-solve ({err}); continuing on CPU");
-                            if let Some(g) = gpu.take() {
+                            if let Some(mut g) = gpu.take() {
                                 if let Err(e2) =
                                     pf_publish_gpu_snapshot(&mut s, &status, gpu_iteration, |s| {
-                                        g.sync_to_cpu(s)
+                                        g.sync_to_cpu(s)?;
+                                        if g.sync_leaf_corr_to_cpu(s).is_err() {
+                                            s.leaf_mark_moved();
+                                        }
+                                        Ok(())
                                     })
                                 {
                                     println!(
@@ -2574,6 +2593,10 @@ async fn pf_solve(
                         // longer belongs to them.
                         if !completed {
                             s.leaf_mark_moved();
+                            #[cfg(feature = "gpu")]
+                            if let Some(g) = gpu.as_mut() {
+                                g.leaf_mark_moved();
+                            }
                         }
                         drop(s);
                         continue;
@@ -2592,13 +2615,14 @@ async fn pf_solve(
                         // Real learned preview: no extra CFR or accuracy pass. A GPU
                         // download stages BOTH arenas transactionally for coherent reads.
                         #[cfg(feature = "gpu")]
-                        let published = if let Some(g) = gpu.as_ref() {
+                        let published = if let Some(g) = gpu.as_mut() {
                             if gpu_synced_iter == Some(gpu_iteration) {
                                 true
                             } else if pf_preview_due(done, req.early_preview) {
                                 status.lock().unwrap().phase = "publishing".into();
                                 match pf_publish_gpu_snapshot(&mut s, &status, gpu_iteration, |s| {
-                                    g.sync_to_cpu(s)
+                                    g.sync_to_cpu(s)?;
+                                    g.sync_leaf_corr_to_cpu(s)
                                 }) {
                                     Ok(()) => {
                                         gpu_synced_iter = Some(gpu_iteration);
@@ -2660,32 +2684,54 @@ async fn pf_solve(
                             // Learned realization: measure against the net's output
                             // at this snapshot's strategies (the gap a reload of it
                             // reports), not the blend the solve iterates on.
+                            let mut gpu_leaf_measured = false;
                             let leaf_ready = if s.leaf_terminals().is_some() {
-                                let synced = if s.leaf_values_stale_at(gpu_iteration)
-                                    && gpu_synced_iter != Some(gpu_iteration)
-                                {
-                                    pf_publish_gpu_snapshot(&mut s, &status, gpu_iteration, |s| {
-                                        g.sync_to_cpu(s)
-                                    })
-                                    .map(|()| {
-                                        gpu_synced_iter = Some(gpu_iteration);
-                                    })
-                                    .map_err(|err| format!("learned correction sync failed: {err}"))
-                                } else {
-                                    Ok(())
-                                };
-                                synced.and_then(|()| {
-                                    s.leaf_measure_begin();
-                                    g.upload_leaf_corr(&s).map_err(|err| {
-                                        format!("learned correction upload failed: {err}")
-                                    })
-                                })
+                                match g.leaf_measure_begin_on_gpu(&mut s, gpu_iteration) {
+                                    Ok(true) => {
+                                        gpu_leaf_measured = true;
+                                        Ok(())
+                                    }
+                                    Ok(false) => {
+                                        let synced =
+                                            if s.leaf_values_stale_at(gpu_iteration)
+                                                && gpu_synced_iter != Some(gpu_iteration)
+                                            {
+                                                pf_publish_gpu_snapshot(
+                                                    &mut s,
+                                                    &status,
+                                                    gpu_iteration,
+                                                    |s| g.sync_to_cpu(s),
+                                                )
+                                                .map(|()| {
+                                                    gpu_synced_iter = Some(gpu_iteration);
+                                                })
+                                                .map_err(|err| {
+                                                    format!("learned correction sync failed: {err}")
+                                                })
+                                            } else {
+                                                Ok(())
+                                            };
+                                        synced.and_then(|()| {
+                                            s.leaf_measure_begin();
+                                            g.upload_leaf_corr(&s).map_err(|err| {
+                                                format!("learned correction upload failed: {err}")
+                                            })
+                                        })
+                                    }
+                                    Err(err) => {
+                                        Err(format!("GPU learned measurement failed: {err}"))
+                                    }
+                                }
                             } else {
                                 Ok(())
                             };
                             match leaf_ready {
                                 Err(err) => {
-                                    s.leaf_measure_end();
+                                    if gpu_leaf_measured {
+                                        let _ = g.leaf_measure_end_on_gpu(&mut s);
+                                    } else {
+                                        s.leaf_measure_end();
+                                    }
                                     gpu_err = Some(err);
                                 }
                                 Ok(()) => {
@@ -2695,23 +2741,39 @@ async fn pf_solve(
                                     let measured = g.gaps_and_evs();
                                     s = lock_unpoisoned(&solver);
                                     // back to the corrections the solve iterates on
-                                    s.leaf_measure_end();
-                                    let restored = g.upload_leaf_corr(&s).map_err(|err| {
-                                        format!("learned correction upload failed: {err}")
-                                    });
+                                    let restored = if gpu_leaf_measured {
+                                        g.leaf_measure_end_on_gpu(&mut s).map_err(|err| {
+                                            format!("GPU learned restore failed: {err}")
+                                        })
+                                    } else {
+                                        s.leaf_measure_end();
+                                        g.upload_leaf_corr(&s).map_err(|err| {
+                                            format!("learned correction upload failed: {err}")
+                                        })
+                                    };
                                     match measured.and_then(|ge| restored.map(|()| ge)) {
                                         Ok(ge) => {
                                             // keep browse/export in sync with the device
                                             // (skip if already synced at this iteration by a
                                             // Leafnet refresh or measurement sync above)
                                             if gpu_synced_iter == Some(gpu_iteration) {
-                                                ge_gpu = Some(ge);
+                                                match g.sync_leaf_corr_to_cpu(&mut s) {
+                                                    Ok(()) => ge_gpu = Some(ge),
+                                                    Err(err) => {
+                                                        gpu_err = Some(format!(
+                                                            "checkpoint leaf sync failed: {err}"
+                                                        ))
+                                                    }
+                                                }
                                             } else {
                                                 match pf_publish_gpu_snapshot(
                                                     &mut s,
                                                     &status,
                                                     gpu_iteration,
-                                                    |s| g.sync_to_cpu(s),
+                                                    |s| {
+                                                        g.sync_to_cpu(s)?;
+                                                        g.sync_leaf_corr_to_cpu(s)
+                                                    },
                                                 ) {
                                                     Ok(()) => {
                                                         gpu_synced_iter = Some(gpu_iteration);
@@ -2732,10 +2794,14 @@ async fn pf_solve(
                         }
                         if let Some(err) = gpu_err {
                             println!("preflop gpu checkpoint failed ({err}); on CPU");
-                            if let Some(g) = gpu.take() {
+                            if let Some(mut g) = gpu.take() {
                                 if let Err(e2) =
                                     pf_publish_gpu_snapshot(&mut s, &status, gpu_iteration, |s| {
-                                        g.sync_to_cpu(s)
+                                        g.sync_to_cpu(s)?;
+                                        if g.sync_leaf_corr_to_cpu(s).is_err() {
+                                            s.leaf_mark_moved();
+                                        }
+                                        Ok(())
                                     })
                                 {
                                     println!(
@@ -2833,6 +2899,10 @@ async fn pf_solve(
                         drop(st);
                         // learned realization: the finished game is priced as it
                         // was just measured, and as a reload will price it
+                        #[cfg(feature = "gpu")]
+                        if let Some(g) = gpu.as_mut() {
+                            let _ = g.leaf_settle_on_gpu(&mut s, gpu_iteration);
+                        }
                         s.leaf_settle(false);
                         pf_finish_preflop(&mut s, &status, reason, end, None);
                         return;
