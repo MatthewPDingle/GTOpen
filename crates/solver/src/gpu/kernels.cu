@@ -189,9 +189,11 @@ extern "C" __global__ void up_fold(
     }
 }
 
-// Up sweep, showdown terminals: sorted-order sweep with card-removal
-// corrections, one block per terminal. Strength boundaries are precomputed
-// per river; shared memory holds reach values and an inclusive reach prefix.
+// Up sweep, showdown terminals: O(m_o + m_p) sorted-order sweep with
+// per-card prefix sums for O(1) card-removal corrections, one block per
+// terminal. Rank and per-card boundaries are precomputed per river; shared
+// memory holds opponent reaches, the overall reach prefix, and in-place
+// per-card reach prefix sums (reusing the card-position buffer as float bits).
 extern "C" __global__ void up_show(
     const u32* __restrict__ nodes, int start, int count,
     const float* __restrict__ node_twin, const float* __restrict__ node_tlose,
@@ -201,7 +203,7 @@ extern "C" __global__ void up_show(
     const float* __restrict__ reach_o_buf,
     const u32* __restrict__ p_off, const u32* __restrict__ p_cnt,
     const u32* __restrict__ p_idx,
-    const u32* __restrict__ p_lower, const u32* __restrict__ p_upper,
+    const u32* __restrict__ p_rank_bounds, const u32* __restrict__ p_card_bounds,
     const u32* __restrict__ o_off, const u32* __restrict__ o_cnt,
     const u32* __restrict__ o_idx,
     const u32* __restrict__ o_card_off, const u32* __restrict__ o_card_pos,
@@ -220,13 +222,20 @@ extern "C" __global__ void up_show(
     float* ro_sh = (float*)shraw; // nh_o entries, original hand order
     float* reach_sh = (float*)(shraw + sizeof(float) * nh_o);
     float* prefix = (float*)(shraw + sizeof(float) * (nh_o + m_o));
-    u32* card_pos_sh = (u32*)(prefix + m_o); // 2*m_o immutable position indices
+    // Reused in-place: first holds 2*m_o opponent position indices, then each
+    // card c overwrites its own disjoint slice with float bits of its inclusive
+    // prefix sum over reach_sh[pos].
+    u32* card_sh = (u32*)(prefix + m_o);
+    __shared__ u32 card_rel[53];
+    __shared__ float card_tot[52];
     u32 card_base = o_card_off[(u64)slot * 53];
     const float* ro_g = reach_o_buf + (u64)rsrc_o[n] * nh_o;
 
     for (int j = threadIdx.x; j < nh_o; j += blockDim.x) ro_sh[j] = ro_g[j];
     for (int j = threadIdx.x; j < 2 * m_o; j += blockDim.x)
-        card_pos_sh[j] = o_card_pos[card_base + j];
+        card_sh[j] = o_card_pos[card_base + j];
+    if (threadIdx.x < 53)
+        card_rel[threadIdx.x] = o_card_off[(u64)slot * 53 + threadIdx.x] - card_base;
     __syncthreads();
     const float* ro = ro_sh;
     for (int k = threadIdx.x; k < m_o; k += blockDim.x) {
@@ -236,8 +245,8 @@ extern "C" __global__ void up_show(
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
         cfv[(u64)cfv_slot[n] * nh_max + i] = 0.f;
     __syncthreads();
-    // Blocked inclusive scan: per-thread chunk scan, thread-0 scans chunk
-    // totals, then chunk offsets are added back.
+    // Blocked inclusive scan of reach_sh into prefix, overlapped with the 52
+    // per-card inclusive prefix scans (warps 1-2 run while warp 0 scans chunk_sum).
     __shared__ float chunk_sum[257];
     {
         int chunk = (m_o + blockDim.x - 1) / blockDim.x;
@@ -250,9 +259,57 @@ extern "C" __global__ void up_show(
         }
         chunk_sum[threadIdx.x + 1] = acc;
         __syncthreads();
-        if (threadIdx.x == 0) {
-            chunk_sum[0] = 0.f;
-            for (int t = 1; t <= (int)blockDim.x; t++) chunk_sum[t] += chunk_sum[t - 1];
+        if (blockDim.x == 128) {
+            if (threadIdx.x < 32) {
+                int lane = (int)threadIdx.x;
+                int base4 = lane * 4 + 1;
+                float v0 = chunk_sum[base4];
+                float v1 = v0 + chunk_sum[base4 + 1];
+                float v2 = v1 + chunk_sum[base4 + 2];
+                float v3 = v2 + chunk_sum[base4 + 3];
+                float w = v3;
+                #pragma unroll
+                for (int off = 1; off < 32; off <<= 1) {
+                    float other = __shfl_up_sync(0xffffffffu, w, off);
+                    if (lane >= off) w += other;
+                }
+                float prev = __shfl_up_sync(0xffffffffu, w, 1);
+                if (lane == 0) {
+                    prev = 0.f;
+                    chunk_sum[0] = 0.f;
+                }
+                chunk_sum[base4]     = prev + v0;
+                chunk_sum[base4 + 1] = prev + v1;
+                chunk_sum[base4 + 2] = prev + v2;
+                chunk_sum[base4 + 3] = prev + v3;
+            } else if (threadIdx.x < 84) {
+                int c = (int)threadIdx.x - 32;
+                u32 c0 = card_rel[c];
+                u32 c1 = card_rel[c + 1];
+                float cacc = 0.f;
+                for (u32 t = c0; t < c1; t++) {
+                    u32 pos = card_sh[t];
+                    cacc += reach_sh[pos];
+                    card_sh[t] = __float_as_uint(cacc);
+                }
+                card_tot[c] = cacc;
+            }
+        } else {
+            if (threadIdx.x == 0) {
+                chunk_sum[0] = 0.f;
+                for (int t = 1; t <= (int)blockDim.x; t++) chunk_sum[t] += chunk_sum[t - 1];
+            }
+            for (int c = (int)threadIdx.x; c < 52; c += (int)blockDim.x) {
+                u32 c0 = card_rel[c];
+                u32 c1 = card_rel[c + 1];
+                float cacc = 0.f;
+                for (u32 t = c0; t < c1; t++) {
+                    u32 pos = card_sh[t];
+                    cacc += reach_sh[pos];
+                    card_sh[t] = __float_as_uint(cacc);
+                }
+                card_tot[c] = cacc;
+            }
         }
         __syncthreads();
         float base = chunk_sum[threadIdx.x];
@@ -266,22 +323,26 @@ extern "C" __global__ void up_show(
     u32 pb = p_off[slot];
     for (int k = threadIdx.x; k < m_p; k += blockDim.x) {
         u32 i = p_idx[pb + k];
-        u32 lb = p_lower[pb + k], ub = p_upper[pb + k];
+        u32 rb = p_rank_bounds[pb + k];
+        u32 lb = rb & 0xffffu, ub = rb >> 16;
         float lower = lb > 0 ? prefix[lb - 1] : 0.f;
         float higher = total - (ub > 0 ? prefix[ub - 1] : 0.f);
-        float tot_c = 0.f, lower_c = 0.f, higher_c = 0.f;
-        u32 cc[2] = { pc1[i], pc2[i] };
-        for (int x = 0; x < 2; x++) {
-            u32 c0 = o_card_off[(u64)slot * 53 + cc[x]];
-            u32 c1 = o_card_off[(u64)slot * 53 + cc[x] + 1];
-            for (u32 t = c0; t < c1; t++) {
-                u32 pos = card_pos_sh[t - card_base];
-                float r = reach_sh[pos];
-                tot_c += r;
-                if (pos < lb) lower_c += r;
-                else if (pos >= ub) higher_c += r;
-            }
-        }
+        u32 cb = p_card_bounds[pb + k];
+        u32 l1 = cb & 0xffu;
+        u32 u1 = (cb >> 8) & 0xffu;
+        u32 l2 = (cb >> 16) & 0xffu;
+        u32 u2 = cb >> 24;
+        u32 c1 = pc1[i], c2 = pc2[i];
+        u32 o1 = card_rel[c1], o2 = card_rel[c2];
+        float tot1 = card_tot[c1];
+        float low1 = l1 > 0 ? __uint_as_float(card_sh[o1 + l1 - 1]) : 0.f;
+        float high1 = tot1 - (u1 > 0 ? __uint_as_float(card_sh[o1 + u1 - 1]) : 0.f);
+        float tot2 = card_tot[c2];
+        float low2 = l2 > 0 ? __uint_as_float(card_sh[o2 + l2 - 1]) : 0.f;
+        float high2 = tot2 - (u2 > 0 ? __uint_as_float(card_sh[o2 + u2 - 1]) : 0.f);
+        float tot_c = tot1 + tot2;
+        float lower_c = low1 + low2;
+        float higher_c = high1 + high2;
         u32 sc = same_p[i];
         float same_r = sc != SENTINEL ? ro[sc] : 0.f;
         float valid = total - tot_c + same_r;

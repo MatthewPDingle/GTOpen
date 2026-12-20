@@ -2,9 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.55.3 - 2026-12-20
+## 1.55.4 - 2026-12-20
 
 - Preflop Lab: games with the Leafnet model solve faster on a graphics card. Every 50 rounds the learned flop values are now worked out on the card itself, instead of copying the whole solve to the processor and running the model there. The results stay the same. Games the card has no room for this, and the trust dial, work as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.55.3 - 2026-12-20
+
+- Postflop solves on a graphics card work out showdowns faster. On our test desktop (RTX 5090) the showdown step took 0.62 thousandths of a second a round instead of 1.00, a report over eight flops took 50 seconds instead of 61, and a trust sweep 54 seconds instead of 63. The answers are the same, apart from rounding in the last digits, and it uses no extra card memory.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.55.2 - 2026-12-20

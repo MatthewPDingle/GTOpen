@@ -526,8 +526,8 @@ pub struct GpuSolver {
     d_riv_off: [CudaSlice<u32>; 2],
     d_riv_cnt: [CudaSlice<u32>; 2],
     d_riv_idx: [CudaSlice<u32>; 2],
-    d_riv_lower: [CudaSlice<u32>; 2],
-    d_riv_upper: [CudaSlice<u32>; 2],
+    d_riv_rank_bounds: [CudaSlice<u32>; 2],
+    d_riv_card_bounds: [CudaSlice<u32>; 2],
     d_riv_card_off: [CudaSlice<u32>; 2],
     d_riv_card_pos: [CudaSlice<u32>; 2],
     // device: locks (rebuilt via update_locks)
@@ -982,8 +982,14 @@ impl GpuSolver {
                 up32(&plan.riv_sorted_idx[0])?,
                 up32(&plan.riv_sorted_idx[1])?,
             ],
-            d_riv_lower: [up32(&plan.riv_lower[0])?, up32(&plan.riv_lower[1])?],
-            d_riv_upper: [up32(&plan.riv_upper[0])?, up32(&plan.riv_upper[1])?],
+            d_riv_rank_bounds: [
+                up32(&plan.riv_rank_bounds[0])?,
+                up32(&plan.riv_rank_bounds[1])?,
+            ],
+            d_riv_card_bounds: [
+                up32(&plan.riv_card_bounds[0])?,
+                up32(&plan.riv_card_bounds[1])?,
+            ],
             d_riv_card_off: [up32(&plan.riv_card_off[0])?, up32(&plan.riv_card_off[1])?],
             d_riv_card_pos: [up32(&plan.riv_card_pos[0])?, up32(&plan.riv_card_pos[1])?],
             d_lock_off: stream.clone_htod(&lock_off).map_err(e)?,
@@ -1538,8 +1544,8 @@ impl GpuSolver {
                         .arg(&self.d_riv_off[p])
                         .arg(&self.d_riv_cnt[p])
                         .arg(&self.d_riv_idx[p])
-                        .arg(&self.d_riv_lower[p])
-                        .arg(&self.d_riv_upper[p])
+                        .arg(&self.d_riv_rank_bounds[p])
+                        .arg(&self.d_riv_card_bounds[p])
                         .arg(&self.d_riv_off[1 - p])
                         .arg(&self.d_riv_cnt[1 - p])
                         .arg(&self.d_riv_idx[1 - p])
@@ -2215,8 +2221,8 @@ impl GpuSolver {
             + pair(&self.d_riv_off)
             + pair(&self.d_riv_cnt)
             + pair(&self.d_riv_idx)
-            + pair(&self.d_riv_lower)
-            + pair(&self.d_riv_upper)
+            + pair(&self.d_riv_rank_bounds)
+            + pair(&self.d_riv_card_bounds)
             + pair(&self.d_riv_card_off)
             + pair(&self.d_riv_card_pos);
         HuGpuBytes {
