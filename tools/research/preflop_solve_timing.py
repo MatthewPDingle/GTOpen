@@ -9,8 +9,9 @@ compare two such runs.
 Start the server for the "before" side with GTOPEN_FULL_SAMPLES=1 to learn on
 every multiway sample, and with SOLVER_GPU_MEM_MB=<MB> to give a solve less
 of the card than it has (a game that no longer fits is then solved in
-large-game mode). `--save PREFIX` keeps every solved game as PREFIX-<game> for
-`cargo run --release -p solver --example preflop_compare`. Standard library only.
+large-game mode). `--save PREFIX` keeps every solved game as PREFIX-<game>, and
+`--reference ROUNDS` a longer solve of it, both for `cargo run --release -p
+solver --example preflop_compare`. Standard library only.
 """
 
 import argparse
@@ -105,9 +106,9 @@ def call(url, path, body=None):
         sys.exit(f"{path}: {err.code} {err.read().decode()[:400]}")
 
 
-def solve(args, name):
-    built = call(args.url, "/api/preflop/spot", GAMES[name])
-    body = {"iterations": args.iterations, "check_every": 50, "target_gap": args.target}
+def go(args, name, iterations, target):
+    """One press of Solve on the game the server holds, followed to its end."""
+    body = {"iterations": iterations, "check_every": args.check_every, "target_gap": target}
     start = time.monotonic()
     call(args.url, "/api/preflop/solve", body)
     checks, seen, asked = [], None, False
@@ -124,14 +125,22 @@ def solve(args, name):
             asked = True
             call(args.url, "/api/preflop/stop", {})
         time.sleep(0.1)
-    row = {
-        "nodes": built.get("nodes"), "engine": st["gpu_note"], "gpu": st["gpu"], "reason": st["stop_reason"],
-        "error": st["error"], "rounds": st["iteration"], "seconds": round(elapsed, 2),
-        "gap": st["gap_total"], "gaps": st["gaps"], "evs": st["evs"], "checks": checks,
+    return {
+        "engine": st["gpu_note"], "gpu": st["gpu"], "reason": st["stop_reason"], "error": st["error"],
+        "rounds": st["iteration"], "seconds": round(elapsed, 2), "gap": st["gap_total"],
+        "gaps": st["gaps"], "evs": st["evs"], "checks": checks,
     }
+
+
+def solve(args, name):
+    built = call(args.url, "/api/preflop/spot", GAMES[name])
+    row = go(args, name, args.iterations, args.target)
+    row["nodes"] = built.get("nodes")
     if args.save:
-        row["saved"] = f"{args.save}-{name}"
-        call(args.url, "/api/preflop/save", {"name": row["saved"]})
+        call(args.url, "/api/preflop/save", {"name": f"{args.save}-{name}"})
+    if args.reference:
+        row["reference"] = go(args, name + ", on to the reference", args.reference, args.target / 5)
+        call(args.url, "/api/preflop/save", {"name": f"{args.save}-{name}-reference"})
     return row
 
 
@@ -187,12 +196,17 @@ def main():
     r.add_argument("--iterations", type=int, default=3000)
     r.add_argument("--target", type=float, default=0.005)
     r.add_argument("--max-seconds", type=float, default=0, help="stop a solve after this long (0: never)")
+    r.add_argument("--check-every", type=int, default=50, help="rounds between accuracy checks (50, as the page asks)")
     r.add_argument("--save", default="", help="save each solved game under this prefix")
+    r.add_argument("--reference", type=int, default=0, metavar="ROUNDS",
+                   help="then solve on for up to this many rounds to a fifth of the target, saved as PREFIX-GAME-reference")
     r.add_argument("--out", required=True)
     c = sub.add_parser("compare")
     c.add_argument("before")
     c.add_argument("after")
     args = p.parse_args()
+    if args.what == "run" and args.reference and not args.save:
+        p.error("--reference needs --save")
     run(args) if args.what == "run" else compare(args)
 
 
