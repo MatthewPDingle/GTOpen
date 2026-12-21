@@ -667,7 +667,9 @@ mod tests {
                 .map(|a| a.copy.clone())
         };
         let copy = kept().expect("the copy is kept");
-        assert!(copy.iteration > before.0);
+        // it went on from the session's answer (counted as a few rounds, see
+        // `restart_after_locks`) and solved further
+        assert!(copy.iteration > solver::warm::WARM_CLOCK);
         let mut other = request(&solver, path.clone());
         other.groups[0] = 1;
         let again = why_split(State(state.clone()), Json(other)).await.unwrap();

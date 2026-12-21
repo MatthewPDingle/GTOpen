@@ -19,7 +19,7 @@ use super::*;
 
 /// Warm starts are on unless SOLVER_WARM=0 (a test switch, to time a size
 /// comparison both ways; not a setting).
-fn warm_enabled() -> bool {
+pub(crate) fn warm_enabled() -> bool {
     std::env::var("SOLVER_WARM").as_deref() != Ok("0")
 }
 

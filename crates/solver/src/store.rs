@@ -7,6 +7,7 @@
 //! memory, and because CFR on large trees is memory-bandwidth-bound it also
 //! speeds up iteration.
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// A flat buffer that allows unsafe disjoint mutable access from multiple
@@ -116,6 +117,16 @@ impl Store {
         Store::U16 {
             q: ArenaBuf::new(len as usize),
             scale: ArenaBuf::new(num_nodes),
+        }
+    }
+
+    /// Multiply every entry by `k`.
+    pub fn scale_by(&mut self, k: f32) {
+        match self {
+            Store::F32(b) => b.as_mut_slice().par_iter_mut().for_each(|x| *x *= k),
+            Store::I16 { scale, .. } | Store::U16 { scale, .. } => {
+                scale.as_mut_slice().iter_mut().for_each(|x| *x *= k)
+            }
         }
     }
 

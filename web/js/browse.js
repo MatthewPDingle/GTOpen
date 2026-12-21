@@ -54,6 +54,13 @@ export function shortAction(label) {
   return String(label || '').replace(/\s*\(\d+(\.\d+)?%\)\s*$/, '');
 }
 
+/** Solves of the spot that have ended, from the server's status. The one that
+ *  runs is left out: it takes in a lock set now. (A server from before
+ *  `solves` never restarts its iteration count, so that count tells too.) */
+export function solvesEnded(st) {
+  return st.solves == null ? st.iteration : st.solves - (st.state === 'running' ? 1 : 0);
+}
+
 /** Where a lock sits, from the actions that lead to it: "first decision",
  *  "after Check", "after … › Call › 7h › Check". */
 export function lockWhere(line) {
@@ -171,7 +178,7 @@ export class Browser {
       }
     } catch { /* storage off */ }
     this.pendingLockEdits = 0;  // lock/fit edits since the last finished solve
-    this._pendingBase = null;   // solve iteration those edits were made against
+    this._pendingBase = null;   // solves ended when those edits were made (solvesEnded)
     this._pendingGen = 0;
     this.panelBusy = false;     // pointer/focus inside the filters/blockers panel
     this.loadingNode = false;   // a /api/node fetch is in flight (not "no spot")
@@ -496,7 +503,7 @@ export class Browser {
     if (this._pendingBase == null) {
       const gen = ++this._pendingGen;
       api.status().then(st => {
-        if (gen === this._pendingGen && this._pendingBase == null) this._pendingBase = st.iteration;
+        if (gen === this._pendingGen && this._pendingBase == null) this._pendingBase = solvesEnded(st);
       }).catch(() => { /* no baseline: the note is still true */ });
     }
     this.onLockEdit?.(); // app.js resyncs the server's trust readout
@@ -744,7 +751,7 @@ export class Browser {
     if (!this.pendingLockEdits || this._pendingBase == null) return;
     const base = this._pendingBase;
     api.status().then(st => {
-      if (st.state === 'running' || st.iteration <= base) return;
+      if (st.state === 'running' || solvesEnded(st) <= base) return;
       this.pendingLockEdits = 0;
       this._pendingBase = null;
       this.renderLocksBar();

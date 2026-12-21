@@ -1,0 +1,430 @@
+//! Manual benchmark of solves that go on from an earlier answer (`warm.rs`):
+//! after a lock, after a player model, after an edit of the spot, and a tree
+//! with many sizes started from a small one. Every case is solved the old way
+//! and the new way to the same measured accuracy; with a reference both
+//! answers are also compared, hand by hand, with one long solve.
+//!   cargo test --release -p solver --test resolve_bench -- --ignored --nocapture
+//! (`--features gpu` to run on the card). Env: RESOLVE_BENCH=locks,model,edits,rich
+//! (default all), RESOLVE_BOARDS (comma separated), RESOLVE_TARGET (% pot,
+//! default 0.3), RESOLVE_EVERY (rounds between checks, default 10),
+//! RESOLVE_REFERENCE (% pot of the long solve; none by default),
+//! RESOLVE_CPU=1 (stay on the processor in a gpu build).
+
+use std::{sync::Arc, time::Instant};
+
+use solver::{
+    query::{HandEdit, LockMode, PathStep, PostflopStats},
+    tree::{parse_sizes, StreetSizing},
+    warm::WARM_CLOCK,
+    Algorithm, Solver, Spot, SpotConfig, Storage,
+};
+
+const MAX_ROUNDS: u32 = 4000;
+
+fn env(name: &str, default: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| default.to_string())
+}
+
+fn number(name: &str, default: &str) -> f64 {
+    env(name, default).parse().unwrap()
+}
+
+fn boards() -> Vec<String> {
+    let default = if cfg!(feature = "gpu") {
+        "Ks7h2d,9h8h6d"
+    } else {
+        "Ks7h2d5c,9h8h6d2c"
+    };
+    env("RESOLVE_BOARDS", default)
+        .split(',')
+        .map(String::from)
+        .collect()
+}
+
+/// `bench_spot.json` on `board` with the sizes of `menu` for both players:
+/// "bets/raises" of the flop, the turn and the river, separated by "|".
+fn config(board: &str, menu: &str) -> SpotConfig {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bench_spot.json");
+    let mut cfg: SpotConfig =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    cfg.board = board.into();
+    let street = |text: &str| {
+        let (bet, raise) = text.split_once('/').unwrap();
+        StreetSizing {
+            bet: parse_sizes(bet).unwrap(),
+            raise: parse_sizes(raise).unwrap(),
+            donk: vec![],
+        }
+    };
+    let streets: Vec<StreetSizing> = menu.split('|').map(street).collect();
+    let streets: [StreetSizing; 3] = streets.try_into().unwrap();
+    cfg.tree.effective_stack = 600.0;
+    cfg.tree.max_raises = 3;
+    cfg.tree.allin_threshold = 0.67;
+    cfg.tree.oop = streets.clone();
+    cfg.tree.ip = streets;
+    cfg
+}
+
+const MENU: &str = "33 75/60|75/60|75/60";
+
+fn solver(cfg: SpotConfig) -> Solver {
+    Solver::with_storage(Arc::new(Spot::new(cfg).unwrap()), Storage::Compressed)
+}
+
+struct Run {
+    rounds: u32,
+    seconds: f64,
+    pct: f64,
+}
+
+/// Solve on to `target` % pot, on the card when there is one.
+fn run(s: &mut Solver, target: f64) -> Run {
+    run_every(s, target, number("RESOLVE_EVERY", "10") as u32)
+}
+
+/// The same, measured every so many rounds.
+fn run_every(s: &mut Solver, target: f64, every: u32) -> Run {
+    let pot = s.spot.tree.config.starting_pot;
+    let t = Instant::now();
+    let mut out = Run {
+        rounds: 0,
+        seconds: 0.0,
+        pct: f64::INFINITY,
+    };
+    let mut step = |rounds: &mut dyn FnMut(u32) -> f64| {
+        while out.pct > target && out.rounds < MAX_ROUNDS {
+            out.pct = rounds(every) / pot * 100.0;
+            out.rounds += every;
+        }
+    };
+    #[cfg(feature = "gpu")]
+    if env("RESOLVE_CPU", "0") != "1" {
+        let mut gpu = solver::gpu::GpuSolver::new(s).unwrap();
+        step(&mut |n| {
+            for _ in 0..n {
+                gpu.iterate().unwrap();
+            }
+            gpu.exploitability(s).unwrap()
+        });
+        gpu.sync_to_cpu(s).unwrap();
+        s.accept_locks();
+        s.ensure_symmetric();
+        out.seconds = t.elapsed().as_secs_f64();
+        return out;
+    }
+    step(&mut |n| {
+        for _ in 0..n {
+            s.iterate();
+        }
+        s.exploitability()
+    });
+    s.ensure_symmetric();
+    out.seconds = t.elapsed().as_secs_f64();
+    out
+}
+
+/// Every decision of the first street, by its actions.
+fn first_street(s: &Solver) -> Vec<Vec<PathStep>> {
+    let street = s.node_view(&[]).unwrap().street;
+    let (mut found, mut todo) = (vec![], vec![vec![]]);
+    while let Some(path) = todo.pop() {
+        let Ok(view) = s.node_view(&path) else {
+            continue;
+        };
+        if view.player.is_none() || view.street != street {
+            continue;
+        }
+        for index in 0..view.actions.len() {
+            let mut next = path.clone();
+            next.push(PathStep::Action { index });
+            todo.push(next);
+        }
+        found.push(path);
+    }
+    found
+}
+
+/// How far `s` is from the long solve `truth` on the first street: the mean
+/// EV difference per hand (% pot) and the mean share of a hand's play that is
+/// on another action (%), both over the hands that get there.
+fn distance(s: &Solver, truth: &Solver) -> (f64, f64) {
+    let pot = s.spot.tree.config.starting_pot;
+    let (mut ev, mut ev_mass, mut play, mut play_mass) = (0f64, 0f64, 0f64, 0f64);
+    for path in first_street(truth) {
+        let (a, b) = (s.node_view(&path).unwrap(), truth.node_view(&path).unwrap());
+        for p in 0..2 {
+            for (x, y) in a.players[p].hands.iter().zip(&b.players[p].hands) {
+                let w = (y.reach * y.valid) as f64;
+                if let (Some(u), Some(v)) = (x.ev, y.ev) {
+                    ev += w * (u - v).abs() as f64;
+                    ev_mass += w;
+                }
+                if let (Some(u), Some(v)) = (&x.strategy, &y.strategy) {
+                    let moved: f32 = u.iter().zip(v).map(|(u, v)| (u - v).abs()).sum();
+                    play += w * moved as f64 / 2.0;
+                    play_mass += w;
+                }
+            }
+        }
+    }
+    (ev / ev_mass / pot * 100.0, play / play_mass * 100.0)
+}
+
+/// Solve one case the old way and the new way and print what each took.
+/// Returns the (old, new) rounds and seconds.
+fn compare(name: &str, mut old: Solver, mut new: Solver, spent: f64) -> [f64; 4] {
+    let target = number("RESOLVE_TARGET", "0.3");
+    let truth = std::env::var("RESOLVE_REFERENCE").ok().map(|pct| {
+        // from nothing and by another algorithm, so that it owes nothing to
+        // the start or the path of either side
+        let mut s = Solver::with_storage(old.spot.clone(), Storage::F32);
+        s.algo = Algorithm::CfrPlus;
+        s.locks = old.locks.clone();
+        let long = run(&mut s, pct.parse().unwrap());
+        assert!(long.rounds < MAX_ROUNDS, "the long solve stopped early");
+        s
+    });
+    let a = run(&mut old, target);
+    let b = run(&mut new, target);
+    let mut line = format!(
+        "  {name:30} old {:4} rounds {:6.1} s ({:.3}%) | new {:4} rounds {:6.1} s ({:.3}%)",
+        a.rounds,
+        a.seconds,
+        a.pct,
+        b.rounds,
+        b.seconds + spent,
+        b.pct
+    );
+    if let Some(truth) = truth {
+        let ((e0, s0), (e1, s1)) = (distance(&old, &truth), distance(&new, &truth));
+        // what an ordinary solve of this game leaves at the same target
+        let mut cold = Solver::with_storage(old.spot.clone(), Storage::Compressed);
+        cold.locks = old.locks.clone();
+        let c = run(&mut cold, target);
+        let (e2, s2) = distance(&cold, &truth);
+        line += &format!(
+            " | off the long solve: EV {e0:.3} / {e1:.3}% pot, play {s0:.1} / {s1:.1}% (from nothing {} rounds, {e2:.3}, {s2:.1})",
+            c.rounds
+        );
+    }
+    println!("{line}");
+    let seconds = b.seconds + spent;
+    [a.rounds as f64, b.rounds as f64, a.seconds, seconds]
+}
+
+fn total(what: &str, rows: &[[f64; 4]]) {
+    let sum = |i: usize| rows.iter().map(|r| r[i]).sum::<f64>();
+    println!(
+        "{what}: old {:.0} rounds {:.1} s, new {:.0} rounds {:.1} s",
+        sum(0),
+        sum(2),
+        sum(1),
+        sum(3)
+    );
+}
+
+fn action(index: usize) -> PathStep {
+    PathStep::Action { index }
+}
+
+/// Lock the decision at `path`: the first action gets what the bets leave.
+fn lock_bets(s: &mut Solver, path: &[PathStep], bets: f32) {
+    let n = s.node_view(path).unwrap().actions.len();
+    let mut freqs = vec![bets / (n - 1) as f32; n];
+    freqs[0] = 1.0 - bets;
+    s.lock_node(path, LockMode::Range { freqs }, "lock".into())
+        .unwrap();
+}
+
+fn player_model(s: &mut Solver, villain: usize, fold: f32) {
+    let stats = PostflopStats {
+        contextual_betting: None,
+        cbet: [75.0, 60.0, 50.0],
+        fold_to_bet: [fold; 3],
+        raise_bet: 3.0,
+        donk: 10.0,
+        bet_size: "min".into(),
+        lead: None,
+        stab: None,
+        bet_pct: None,
+    };
+    s.lock_profile(villain, &stats, Some(1)).unwrap();
+}
+
+/// A name and a change of a solved spot's locks.
+type LockChange = (&'static str, fn(&mut Solver));
+
+/// Every change on every board: go on as before, or restart.
+fn locked(cases: &[LockChange], what: &str) {
+    let mut rows = vec![];
+    for board in boards() {
+        let mut base = solver(config(&board, MENU));
+        let first = run(&mut base, number("RESOLVE_TARGET", "0.3"));
+        println!(
+            "{board}: {} nodes, from nothing {} rounds {:.1} s",
+            base.spot.tree.nodes.len(),
+            first.rounds,
+            first.seconds
+        );
+        for (name, change) in cases {
+            let mut old = base.fork().unwrap();
+            change(&mut old);
+            let mut new = old.fork().unwrap();
+            old.accept_locks();
+            new.restart_after_locks(new.iteration);
+            rows.push(compare(name, old, new, 0.0));
+        }
+    }
+    total(what, &rows);
+}
+
+#[test]
+#[ignore]
+fn resolve_bench() {
+    let which = env("RESOLVE_BENCH", "locks,model,edits,rich");
+    for part in which.split(',') {
+        match part {
+            "locks" => locked(
+                &[
+                    ("IP never bets", |s| lock_bets(s, &[action(0)], 0.0)),
+                    ("IP bets 90%", |s| lock_bets(s, &[action(0)], 0.9)),
+                    ("OOP leads 40%", |s| lock_bets(s, &[], 0.4)),
+                    ("OOP folds 70% to a bet", |s| {
+                        let path = [action(0), action(1)];
+                        let mut freqs = vec![0.0; s.node_view(&path).unwrap().actions.len()];
+                        (freqs[0], freqs[1]) = (0.7, 0.3);
+                        s.lock_node(&path, LockMode::Range { freqs }, "lock".into())
+                            .unwrap();
+                    }),
+                    ("IP QcQs always checks", |s| {
+                        let mut freqs = vec![0.0; s.node_view(&[action(0)]).unwrap().actions.len()];
+                        freqs[0] = 1.0;
+                        let combo = "QsQc".to_string();
+                        let edits = vec![HandEdit { combo, freqs }];
+                        s.lock_node(&[action(0)], LockMode::Hands { edits }, "lock".into())
+                            .unwrap();
+                    }),
+                ],
+                "LOCKS",
+            ),
+            "model" => locked(
+                &[
+                    ("model on IP, folds 60%", |s| player_model(s, 1, 60.0)),
+                    ("model on OOP, folds 60%", |s| player_model(s, 0, 60.0)),
+                    ("model on IP, folds 30%", |s| player_model(s, 1, 30.0)),
+                    ("model on OOP, folds 30%", |s| player_model(s, 0, 30.0)),
+                ],
+                "PLAYER MODELS",
+            ),
+            "edits" => edits(),
+            "rich" => rich(),
+            other => panic!("no such part: {other}"),
+        }
+    }
+}
+
+type Edit = (&'static str, fn(&mut SpotConfig));
+
+fn edits() {
+    fn sizes(c: &mut SpotConfig, menu: &str) {
+        let other = config(&c.board, menu).tree;
+        (c.tree.oop, c.tree.ip) = (other.oop, other.ip);
+    }
+    let cases: [Edit; 12] = [
+        ("a turn size more", |c| sizes(c, "33 75/60|33 75/60|75/60")),
+        ("a flop size more", |c| sizes(c, "33 75 125/60|75/60|75/60")),
+        ("a flop size less", |c| sizes(c, "33/60|75/60|75/60")),
+        ("other bets", |c| sizes(c, "50 100/60|66/60|66/60")),
+        ("other raises", |c| sizes(c, "33 75/100|75/100|75/100")),
+        ("OOP a bit tighter", |c| {
+            c.range_oop = c.range_oop.replace(",AJo-A8o,KTo-K9o", ",AJo-ATo,KTo");
+        }),
+        ("OOP a bit wider", |c| {
+            c.range_oop.push_str(",TT-66,AQo,KJo")
+        }),
+        ("IP without its best hands", |c| {
+            c.range_ip = c.range_ip.replace("22+,", "22-99,");
+        }),
+        ("stack 600 to 500", |c| c.tree.effective_stack = 500.0),
+        ("stack 600 to 300", |c| c.tree.effective_stack = 300.0),
+        ("stack 600 to 1200", |c| c.tree.effective_stack = 1200.0),
+        ("rake 5%", |c| {
+            (c.tree.rake_pct, c.tree.rake_cap) = (0.05, 20.0)
+        }),
+    ];
+    let mut rows = vec![];
+    for board in boards() {
+        let mut base = solver(config(&board, MENU));
+        let first = run(&mut base, number("RESOLVE_TARGET", "0.3"));
+        println!(
+            "{board}: {} nodes, from nothing {} rounds {:.1} s",
+            base.spot.tree.nodes.len(),
+            first.rounds,
+            first.seconds
+        );
+        for (name, change) in &cases {
+            let mut cfg = config(&board, MENU);
+            change(&mut cfg);
+            let old = solver(cfg);
+            let near = base.is_near(&old.spot);
+            let mut new = Solver::with_storage(old.spot.clone(), Storage::Compressed);
+            let t = Instant::now();
+            new.warm_start(&base.warm_source(), WARM_CLOCK).unwrap();
+            let name = format!("{name}{}", if near { "" } else { " (too far)" });
+            let row = compare(&name, old, new, t.elapsed().as_secs_f64());
+            if near {
+                rows.push(row);
+            }
+        }
+    }
+    total("EDITS", &rows);
+}
+
+/// A tree with many sizes: from nothing, or from a few rounds of the same
+/// spot with one size a street. RESOLVE_RICH and RESOLVE_LEAN are menus
+/// separated by ";", RESOLVE_LEAN_ROUNDS and RESOLVE_LEAN_CLOCK lists.
+fn rich() {
+    let list = |name: &str, default: &str| -> Vec<u32> {
+        let text = env(name, default);
+        text.split(',').map(|x| x.parse().unwrap()).collect()
+    };
+    let menus = env(
+        "RESOLVE_RICH",
+        "33 75 125/50 100|33 75 125/50 100|33 75 125/50 100;33 75/60|33 75/60|33 75/60",
+    );
+    let lean = env("RESOLVE_LEAN", "75/75|75/75|75/75");
+    let target = number("RESOLVE_TARGET", "0.3");
+    for board in boards() {
+        for menu in menus.split(';') {
+            let spot = solver(config(&board, menu)).spot;
+            let mut cold = Solver::with_storage(spot.clone(), Storage::Compressed);
+            let a = run(&mut cold, target);
+            println!(
+                "{board} {menu}: {} nodes, from nothing {} rounds {:.1} s",
+                spot.tree.nodes.len(),
+                a.rounds,
+                a.seconds
+            );
+            for &rounds in &list("RESOLVE_LEAN_ROUNDS", "30,60") {
+                for &clock in &list("RESOLVE_LEAN_CLOCK", "10,20") {
+                    let t = Instant::now();
+                    let mut small = solver(config(&board, &lean));
+                    let nodes = small.spot.tree.nodes.len();
+                    // one measurement, after the last round
+                    let first = run_every(&mut small, f64::MAX, rounds);
+                    let mut new = Solver::with_storage(spot.clone(), Storage::Compressed);
+                    new.warm_start(&small.into_warm_source(), clock).unwrap();
+                    let spent = t.elapsed().as_secs_f64();
+                    let b = run(&mut new, target);
+                    println!(
+                        "  {rounds} rounds of {nodes} nodes ({:.2}%, {spent:.1} s), clock {clock}: {} rounds, {:.1} s in all",
+                        first.pct,
+                        b.rounds,
+                        spent + b.seconds
+                    );
+                }
+            }
+        }
+    }
+}

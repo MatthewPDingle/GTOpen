@@ -715,24 +715,27 @@ extern "C" __global__ void rnr_mix(
         free_reach[k] = trust * read[k] + rest * free_reach[k];
 }
 
-// A new trust level restarts the average strategy (Solver::restart_averages)
-// except at locked nodes (lock_off >= 0): nothing learns there, and they keep
-// the pre-lock average a re-applied profile rakes from.
+// A restart of the average strategy (Solver::restart). With keep = 0 (a new
+// trust level) it starts from nothing, except at locked nodes (lock_off >= 0):
+// nothing learns there, and they keep the pre-lock average a re-applied
+// profile rakes from. With keep > 0 (the locks changed) every sum is scaled
+// by it, which changes no average and lets later rounds outweigh it sooner.
 extern "C" __global__ void restart_strat(
     const u32* __restrict__ nodes, int count, int p,
     const int* __restrict__ node_player,
     const int* __restrict__ node_na,
     const u64* __restrict__ node_data_off,
     const long long* __restrict__ lock_off,
-    float* strat, int nh)
+    float* strat, int nh, float keep)
 {
     for (int k = blockIdx.x; k < count; k += gridDim.x) {
         const u32 n = nodes[k];
-        if (node_player[n] != p || lock_off[n] >= 0) continue;
+        if (node_player[n] != p || (keep == 0.f && lock_off[n] >= 0)) continue;
         const u64 off = node_data_off[n];
         if (off == ~0ull) continue;
         const long long len = (long long)node_na[n] * nh;
-        for (long long i = threadIdx.x; i < len; i += blockDim.x) strat[off + i] = 0.f;
+        for (long long i = threadIdx.x; i < len; i += blockDim.x)
+            strat[off + i] = keep > 0.f ? strat[off + i] * keep : 0.f;
     }
 }
 

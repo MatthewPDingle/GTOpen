@@ -52,6 +52,8 @@ mod preflop_stop_tests;
 #[cfg(test)]
 mod preflop_trust_tests;
 #[cfg(test)]
+mod resolve_tests;
+#[cfg(test)]
 mod save_resume_tests;
 #[cfg(test)]
 mod stop_tests;
@@ -526,6 +528,10 @@ struct StatusInfo {
     #[serde(default)]
     gpu_note: String,
     iteration: u32,
+    /// Solves started on this spot. (`iteration` does not say whether a solve
+    /// ran since a lock was set: the count restarts with it.)
+    #[serde(default)]
+    solves: u32,
     exploit_chips: f64,
     exploit_pct: f64,
     elapsed_secs: f64,
@@ -1084,17 +1090,28 @@ async fn build_spot(
     // The new spot is valid and fits: NOW stop any running solve and drop
     // the old session, freeing its arena before the new one is allocated.
     let st = state.clone();
-    tokio::task::spawn_blocking(move || {
-        stop_current(&st, true);
+    let old = tokio::task::spawn_blocking(move || {
+        let old = stop_current(&st, true);
         // One postflop spot at a time: a loaded 3-way spot goes too.
         multiway_api::drop_session();
+        old
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?;
 
-    let solver = tokio::task::spawn_blocking(move || Solver::with_storage(Arc::new(spot), storage))
-        .await
-        .map_err(|e| bad_request(e.to_string()))?;
+    let room_mb = cap_mb - arena_mb - tree_mb;
+    let solver = tokio::task::spawn_blocking(move || {
+        let last = old.and_then(|old| last_answer(old, &spot, room_mb));
+        let mut solver = Solver::with_storage(Arc::new(spot), storage);
+        if let Some(last) = last {
+            if let Err(e) = solver.carry_regrets(&last) {
+                println!("the new spot starts from nothing: {e}");
+            }
+        }
+        solver
+    })
+    .await
+    .map_err(|e| bad_request(e.to_string()))?;
 
     let session = Session {
         solver: Arc::new(Mutex::new(solver)),
@@ -1113,6 +1130,26 @@ async fn build_spot(
         .await
         .map_err(|e| bad_request(e.to_string()))?;
     Ok(Json(info))
+}
+
+/// What the replaced session learned, when the new spot is an edit of its
+/// spot: the new solve starts from there and needs fewer rounds. `None` when
+/// the two have too little in common, when the old solve does not fit in
+/// memory (`room_mb`) beside the new one, or when somebody still reads it.
+fn last_answer(old: Session, spot: &Spot, room_mb: f64) -> Option<solver::warm::WarmSource> {
+    if !sweep::warm_enabled() {
+        return None;
+    }
+    let mut last = Arc::try_unwrap(old.solver).ok()?.into_inner().ok()?;
+    let held_mb = (last.regret_bytes() + last.spot.tree_bytes()) as f64 / 1e6;
+    if held_mb > room_mb || !last.is_near(spot) {
+        return None;
+    }
+    if last.spot.suit_perms != spot.suit_perms {
+        // the new ranges are alike by suit in other ways than the old ones
+        last.ensure_symmetric();
+    }
+    Some(last.into_warm_source())
 }
 
 #[derive(Deserialize)]
@@ -1208,6 +1245,8 @@ async fn start_solve(
             solver = lock_unpoisoned(&session.solver);
         }
         solver.algo = algo;
+        // an edited spot starts from the last answer (see `last_answer`)
+        solver.begin_carried();
     }
 
     // the dial and the sweep plan, set before the worker reads its base
@@ -1262,6 +1301,7 @@ async fn start_solve(
     {
         let mut status = state.status.lock().unwrap();
         status.state = "running".to_string();
+        status.solves += 1;
         status.gpu = false;
         status.gpu_note = String::new();
         status.error = String::new();
@@ -1490,6 +1530,21 @@ fn record_last_measurement(
     });
 }
 
+/// A solve is about to go on after its locks changed (`Solver::locks_moved`):
+/// restart it from its last answer, unless that still meets the target as it
+/// stands (`pct`, % pot) and there is next to nothing to relearn. True when it
+/// restarted. A running least-exploitable fit always changes the game, which
+/// the measurement does not see.
+fn restart_for_locks(s: &mut Solver, pct: f64, target: f64) -> bool {
+    if pct <= target && !s.has_fits() {
+        s.accept_locks();
+        return false;
+    }
+    let epoch = s.average_epoch;
+    s.restart_after_locks(s.iteration);
+    s.average_epoch != epoch
+}
+
 /// CPU solve loop. `base` is the solver's cumulative iteration at the start
 /// of THIS run: termination compares (iteration - base) against the request's
 /// max_iterations (per-run semantics, like report_solve), while the status
@@ -1504,8 +1559,15 @@ fn cpu_solve_loop(
     let start = std::time::Instant::now();
     let mut level_start = std::time::Instant::now();
     let (pot, mut seen_epoch) = {
-        let s = lock_unpoisoned(solver);
-        (s.spot.tree.config.starting_pot, s.average_epoch)
+        let mut s = lock_unpoisoned(solver);
+        let pot = s.spot.tree.config.starting_pot;
+        if s.iteration > solver::warm::WARM_CLOCK && s.locks_moved() {
+            let pct = s.exploitability() / pot * 100.0;
+            if restart_for_locks(&mut s, pct, req.target_exploit_pct) {
+                base = s.iteration;
+            }
+        }
+        (pot, s.average_epoch)
     };
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -1529,12 +1591,17 @@ fn cpu_solve_loop(
         }
         let (it, epoch) = {
             let mut s = lock_unpoisoned(solver);
+            if s.locks_moved() {
+                // a lock set or removed while the solve runs
+                let rounds = s.iteration;
+                s.restart_after_locks(rounds);
+            }
             s.iterate();
             (s.iteration, s.average_epoch)
         };
         if epoch != seen_epoch || it <= base {
-            // the dial moved mid-solve (POST /api/trust): the new level
-            // restarted the averages, so its budget and chart start again
+            // the dial (POST /api/trust) or a lock moved mid-solve and
+            // restarted the averages: the budget and chart start again
             seen_epoch = epoch;
             base = it - 1;
             level_start = std::time::Instant::now();
@@ -1618,17 +1685,31 @@ fn gpu_solve_loop(
     base: u32,
 ) -> Result<(), String> {
     use solver::gpu::GpuSolver;
-    let (mut gpu, pot) = {
+    let (mut gpu, pot, base) = {
         let mut s = lock_unpoisoned(&solver);
         // fits restart their node's average before the arenas are uploaded
         s.prepare_fits();
-        let cap_mb = gpu_budget().0;
+        let budget = gpu_budget().0 * 1_000_000;
         // the normal layout whenever it fits; a tree too big for it is swept
         // a part at a time rather than sent to the CPU (GpuSolver::new_auto)
-        (
-            GpuSolver::new_auto(&s, cap_mb * 1_000_000)?,
-            s.spot.tree.config.starting_pot,
-        )
+        let mut gpu = GpuSolver::new_auto(&s, budget)?;
+        let pot = s.spot.tree.config.starting_pot;
+        let mut base = base;
+        if s.iteration > solver::warm::WARM_CLOCK && s.locks_moved() {
+            let pct = gpu.exploitability(&s)? / pot * 100.0;
+            if restart_for_locks(&mut s, pct, req.target_exploit_pct) {
+                base = s.iteration;
+                if gpu.groups().is_empty() {
+                    gpu.update_locks(&s)?;
+                } else {
+                    // solved a part at a time (the last lock was removed):
+                    // the restarted averages are uploaded again
+                    drop(gpu);
+                    gpu = GpuSolver::new_auto(&s, budget)?;
+                }
+            }
+        }
+        (gpu, pot, base)
     };
     if !gpu.groups().is_empty() {
         println!(
@@ -1699,12 +1780,19 @@ fn gpu_solve_inner(
             // added mid-solve restarts its node's average on both sides
             gpu.download_fits(&mut s)?;
             let fresh = s.prepare_fits();
+            if s.locks_moved() {
+                if gpu.groups().is_empty() {
+                    // counted on the card: the copy here is of the last sync
+                    s.restart_after_locks(gpu.iteration);
+                }
+                s.accept_locks();
+            }
             let prev_epoch = gpu.average_epoch();
             gpu.update_locks(&s)?;
             gpu.update_fits(&s, &fresh)?;
             if gpu.average_epoch() != prev_epoch || gpu.iteration < base {
-                // a new trust level (POST /api/trust) restarted the averages:
-                // its budget and chart start again
+                // a new trust level (POST /api/trust) or a lock restarted the
+                // averages: the budget and chart start again
                 base = gpu.iteration;
                 level_start = std::time::Instant::now();
                 app.status.lock().unwrap().history.clear();
@@ -1801,9 +1889,11 @@ fn gpu_solve_inner(
 
 async fn stop_solve(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let st = state.clone();
-    tokio::task::spawn_blocking(move || stop_current(&st, false))
-        .await
-        .ok();
+    tokio::task::spawn_blocking(move || {
+        stop_current(&st, false);
+    })
+    .await
+    .ok();
     Json(serde_json::json!({"ok": true}))
 }
 
@@ -1828,7 +1918,9 @@ fn install_session(state: &Arc<AppState>, session: Session, status: StatusInfo) 
     state.why.forget_aside();
 }
 
-fn stop_current(state: &Arc<AppState>, drop_session: bool) {
+/// Stop the running solve and wait for its end. With `drop_session` the
+/// session goes too: it is returned, to be dropped or learned from.
+fn stop_current(state: &Arc<AppState>, drop_session: bool) -> Option<Session> {
     let mut guard = state.session.lock().unwrap();
     if let Some(session) = guard.as_mut() {
         if drop_session {
@@ -1839,14 +1931,16 @@ fn stop_current(state: &Arc<AppState>, drop_session: bool) {
             let _ = handle.join();
         }
         if drop_session {
-            *guard = None;
+            let old = guard.take();
             let mut status = state.status.lock().unwrap();
             *status = StatusInfo {
                 state: "idle".to_string(),
                 ..Default::default()
             };
+            return old;
         }
     }
+    None
 }
 
 async fn get_status(State(state): State<Arc<AppState>>) -> Json<StatusInfo> {
@@ -4075,6 +4169,12 @@ fn solve_board(
                 });
                 if v.trust.is_some() {
                     solver.set_trust(v.trust).map_err(BoardErr::Failed)?;
+                }
+                if solver.locks_moved() {
+                    // the hero answers the locked villain from the solve of
+                    // the spot, whose averages are of another game (the dial
+                    // restarted them already when it moved)
+                    solver.restart_after_locks(iters);
                 }
                 let final_need_regrets = need_final_regrets(v.trust.is_some());
                 #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]

@@ -630,3 +630,79 @@ fn gpu_warm_start_is_a_head_start() {
         assert!(n_warm < n_cold, "warm {n_warm} rounds, cold {n_cold}");
     }
 }
+
+/// Locks that change under a running device solve (warm.rs,
+/// `restart_after_locks`): the device's averages keep saying what they said,
+/// count as `WARM_CLOCK` rounds from there on, and the new answer comes in
+/// fewer rounds than by outweighing the old one.
+#[test]
+fn gpu_lock_change_restarts_the_averages_in_place() {
+    use solver::{warm::WARM_CLOCK, LockMode, PathStep, Storage};
+    let spot = Arc::new(
+        Spot::new(SpotConfig {
+            board: "Kh9d5c2h".to_string(),
+            range_oop: "AA,KK,99,55,AK,KQ,KJs,QJs,JTs,T9s,T8s,76s,A5s,A4s,65s".to_string(),
+            range_ip: "AK,KQ,KJ,KTs,QQ,JJ,TT,A9s,98s,55,22,QJs,JTs,87s,A5s".to_string(),
+            tree: TreeConfig {
+                starting_pot: 100.0,
+                effective_stack: 600.0,
+                oop: [sizing("", ""), sizing("75", "60"), sizing("75", "60")],
+                ip: [sizing("", ""), sizing("50", "60"), sizing("75", "60")],
+                ..Default::default()
+            },
+        })
+        .unwrap(),
+    );
+    let target = 0.15;
+    let rounds_to = |gpu: &mut GpuSolver, host: &Solver| {
+        let base = gpu.iteration;
+        while gpu.exploitability(host).unwrap() > target && gpu.iteration - base < 3000 {
+            for _ in 0..10 {
+                gpu.iterate().unwrap();
+            }
+        }
+        gpu.iteration - base
+    };
+    let play = |s: &mut Solver| {
+        s.ensure_symmetric();
+        s.node_view(&[]).unwrap().players[0]
+            .hands
+            .iter()
+            .flat_map(|h| h.strategy.clone().unwrap())
+            .collect::<Vec<f32>>()
+    };
+    let path = [PathStep::Action { index: 0 }];
+    let never_bets = LockMode::Range {
+        freqs: vec![1.0, 0.0],
+    };
+    let mut rounds = vec![];
+    for restart in [false, true] {
+        let mut host = Solver::with_storage(spot.clone(), Storage::Compressed);
+        let mut gpu = GpuSolver::new(&host).unwrap();
+        for _ in 0..200 {
+            gpu.iterate().unwrap();
+        }
+        gpu.sync_to_cpu(&mut host).unwrap();
+        let before = play(&mut host);
+        host.lock_node(&path, never_bets.clone(), "x".into())
+            .unwrap();
+        assert!(host.locks_moved());
+        if restart {
+            host.restart_after_locks(gpu.iteration);
+        }
+        gpu.update_locks(&host).unwrap();
+        assert_eq!(gpu.iteration, if restart { WARM_CLOCK } else { 200 });
+        gpu.sync_to_cpu(&mut host).unwrap();
+        for (a, b) in before.iter().zip(&play(&mut host)) {
+            assert!((a - b).abs() < 1e-4, "{a} vs {b}");
+        }
+        rounds.push(rounds_to(&mut gpu, &host));
+        // the device and the host measure the same game
+        gpu.sync_to_cpu(&mut host).unwrap();
+        host.ensure_symmetric();
+        let (x, y) = (gpu.exploitability(&host).unwrap(), host.exploitability());
+        assert!((x - y).abs() < 0.02, "device {x}, host {y}");
+    }
+    println!("went on {} rounds, restarted {}", rounds[0], rounds[1]);
+    assert!(rounds[1] * 2 <= rounds[0], "{rounds:?}");
+}
