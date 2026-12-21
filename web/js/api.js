@@ -150,6 +150,13 @@ export const api = {
   handsRun: (name, jobs, opts = {}) => req('POST', '/api/hands/run', { name, jobs, ...opts }),
   handsStatus: () => req('GET', '/api/hands/status'),
   handsStop: () => req('POST', '/api/hands/stop'),
+  // Practice: hands dealt from the open solves, and the rounds played
+  practiceRounds: () => req('GET', '/api/practice'),
+  practiceKeep: round => req('POST', '/api/practice', { round }),
+  practiceDeal: body => req('POST', '/api/practice/deal', body),
+  practiceAct: body => req('POST', '/api/practice/act', body),
+  practiceWhy: body => req('POST', '/api/practice/why', body),
+  practicePreflop: body => req('POST', '/api/practice/preflop', body),
   share: () => req('GET', '/api/share'),
   shareSet: body => req('POST', '/api/share', body),
   shareSent: () => req('GET', '/api/share/sent'),

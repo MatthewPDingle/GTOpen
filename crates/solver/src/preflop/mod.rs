@@ -19,6 +19,7 @@ pub mod three_way;
 pub use icm::{FieldGroup, IcmConfig, IcmSummary};
 pub mod contextual;
 pub mod dataset;
+pub mod deal;
 pub mod evidence;
 pub mod leaf3;
 pub mod leaf_fix;
