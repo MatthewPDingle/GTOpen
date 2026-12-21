@@ -132,6 +132,18 @@ game). Config shape (see `PreflopConfig` in
   it faces as a note in brackets ("2.75x", or "3x + callers" when
   `caller_extra` added the callers' money); `web/js/preflop_actions.js`,
   `node tools/test_preflop_actions.mjs`.
+- Built-in scenarios for poker sites (`web/js/preflop_sites.js`,
+  `node tools/test_preflop_sites.mjs`): one scenario per stake for CoinPoker,
+  GGPoker, PokerStars, WPT Global, iPoker and Winamax, made from one row per
+  stake (`SITES`: blinds, rake percent, and the cap in the site's money as
+  its own rake page lists it for five or more players; the scenario's cap is
+  that in bb). The comment over each site says where its numbers come from
+  and what is a choice of ours (the raise sizes everywhere; WPT Global's 100
+  bb and no limps). A scenario with a `site` is listed under that site's name in the
+  Scenario box (`renderScenarios`), the others under "built-in". Sites change
+  their rake: when one does, change its rows and say so in the change log.
+  A table's own rules (an ante, a forced straddle) are best read off a
+  screenshot of the lobby or table, not an old hand history.
 - Rake type (the form's "Rake type", `web/js/preflop_rake.js`,
   `node tools/test_preflop_rake.mjs`): No Flop, No Drop is the default
   (`no_flop_no_drop: true`); Full is `no_flop_no_drop: false` and rakes every
