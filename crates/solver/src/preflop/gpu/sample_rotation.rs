@@ -3,8 +3,13 @@
 //! Pots with three or more players are priced on 1,024 fixed sample deals.
 //! With a rotation set, a learning pass prices them on `samples` of those
 //! deals, a different window for every seat's update, and every check still
-//! reads all 1,024. A window is whole batches of the original order, so each
-//! deal is used equally often and the estimate of the full mean is unbiased.
+//! reads all 1,024. A window is a run of the original order, so each deal is
+//! used equally often and the estimate of the full mean is unbiased.
+//!
+//! It works the same in every plan: the kernels take the sample count and
+//! read the sample tables from the front, whether they price the whole tree at
+//! once, a part at a time (large_game.rs), pots with side pots or tournament
+//! payouts (whose coefficients come from the ranges, not from the samples).
 //!
 //! The kernels and the launch sequence are untouched: an immutable copy of the
 //! original 1,024-sample tables stays resident on the device (~3.5 MB VRAM),
@@ -43,10 +48,13 @@ pub const LEARN_SEED: u64 = 90211;
 /// jump at the first refresh of the flop values, and it then rotates again.
 pub const ROTATE_ABOVE_GAP: f64 = 0.01;
 
+/// Windows start at every `WINDOW_STEP`th sample, whatever the batch: a solve
+/// rotates over the same deals in every plan.
+const WINDOW_STEP: usize = 32;
+const WINDOWS: usize = SAMPLES / WINDOW_STEP;
+
 pub(super) struct Rotation {
     samples: u32,
-    batch: usize,
-    windows: usize,
     seed: u64,
     /// Immutable device backup of window 0 (the original 1,024-sample order).
     orig_order: CudaSlice<u32>,
@@ -73,7 +81,7 @@ fn window_index(seed: u64, windows: usize, round: u32, seat: i32) -> usize {
 impl Rotation {
     /// The window of seat `seat`'s update in round `round` (SplitMix64 of the three).
     fn window(&self, round: u32, seat: i32) -> usize {
-        window_index(self.seed, self.windows, round, seat)
+        window_index(self.seed, WINDOWS, round, seat)
     }
 }
 
@@ -82,11 +90,10 @@ impl Rotation {
 /// offsets buffer and the widest batch across all windows.
 fn build_window_offsets(orig_offsets: &[u32], batch: usize, samples: usize) -> (Vec<u32>, u32) {
     debug_assert_eq!(orig_offsets.len(), SAMPLES + 1);
-    let windows = SAMPLES / batch;
-    let mut out = Vec::with_capacity(windows * (samples + 1));
+    let mut out = Vec::with_capacity(WINDOWS * (samples + 1));
     let mut max_batch = 0u32;
-    for w in 0..windows {
-        let shift = w * batch;
+    for w in 0..WINDOWS {
+        let shift = w * WINDOW_STEP;
         let base = out.len();
         let mut acc = 0u32;
         out.push(0);
@@ -143,16 +150,11 @@ impl PreflopGpu {
         seed: u64,
     ) -> Result<(), String> {
         let batch = self.mw_batch as usize;
-        if self.use_multiway == 0 || self.mw_nterms == 0 {
+        if self.use_multiway == 0 || self.mw_nterms + self.sp_ncoupled == 0 {
             return Err("this game has no sampled multi-player pots".into());
         }
-        if self.large.is_some() || self.icm.is_some() || self.rnr.is_some() {
-            return Err(
-                "sample rotation runs on the normal plan without ICM or the trust dial".into(),
-            );
-        }
-        if self.sp_nterms > 0 || self.sp_ncoupled > 0 {
-            return Err("sample rotation does not cover side pots yet".into());
+        if self.rnr.is_some() {
+            return Err("sample rotation does not cover the trust dial".into());
         }
         if self.warmed || self.learning_graphs.iter().any(|g| g.is_some()) {
             return Err("set sample rotation before the first round".into());
@@ -163,13 +165,19 @@ impl PreflopGpu {
         }
         let samples_usize = samples as usize;
         if batch == 0
-            || SAMPLES % batch != 0
-            || samples_usize % batch != 0
             || samples_usize == 0
             || samples_usize >= SAMPLES
+            || samples_usize % WINDOW_STEP != 0
         {
             return Err(format!(
-                "sample rotation needs whole batches: {samples} samples, batch {batch}"
+                "sample rotation takes whole steps of {WINDOW_STEP} samples, not {samples}"
+            ));
+        }
+        // The packed CDF rows are sized for the original batches, so there a
+        // window must be made of those.
+        if self.static_cdf.is_some() && WINDOW_STEP % batch != 0 {
+            return Err(format!(
+                "sample rotation needs whole batches in the packed plan, not batches of {batch}"
             ));
         }
         let deck = s.multiway.as_ref().ok_or("sample tables missing")?;
@@ -195,8 +203,6 @@ impl PreflopGpu {
         };
         self.rotation = Some(Rotation {
             samples,
-            batch,
-            windows: SAMPLES / batch,
             seed,
             orig_order,
             orig_lower,
@@ -249,12 +255,22 @@ impl PreflopGpu {
     /// Otherwise (`None`): restore slots `0..samples` to window 0 so checks and
     /// non-rotated passes see all 1,024 samples in their original order.
     pub(super) fn rotate_samples(&mut self, learning: Option<(u32, i32)>) -> Result<(), String> {
+        let Some(r) = self.rotation.as_ref() else {
+            return Ok(());
+        };
+        let window = learning
+            .filter(|_| r.on)
+            .map(|(round, seat)| r.window(round, seat));
+        self.put_window(window)
+    }
+
+    /// Price multi-player pots on window `Some(w)`, or on every sample (`None`).
+    fn put_window(&mut self, window: Option<usize>) -> Result<(), String> {
         let Some(r) = self.rotation.as_mut() else {
             return Ok(());
         };
-        let learning = learning.filter(|_| r.on);
-        let index = learning.map_or(0, |(round, seat)| r.window(round, seat));
-        self.mw_samples = if learning.is_some() {
+        let index = window.unwrap_or(0);
+        self.mw_samples = if window.is_some() {
             r.samples
         } else {
             SAMPLES as u32
@@ -262,7 +278,7 @@ impl PreflopGpu {
         if index == r.current {
             return Ok(());
         }
-        let shift = index * r.batch;
+        let shift = index * WINDOW_STEP;
         let samples = r.samples as usize;
         copy_window_dtod(
             &self.stream,
@@ -417,11 +433,159 @@ mod tests {
         PreflopSolver::new(cfg, eq).unwrap()
     }
 
+    /// Games the rotation runs on beside `four_seats`: side pots (with
+    /// blockers), and tournament payouts with and without them.
+    fn other_games() -> Vec<(&'static str, PreflopSolver)> {
+        let eq = Arc::new(crate::preflop::equity::EquityTable::build(300));
+        let mut side = side_pot_tests::configs().remove(1);
+        side.card_removal = true;
+        let icm = icm_tests::configs();
+        [
+            ("side pots", side),
+            ("payouts, side pots", icm[1].clone()),
+            ("payouts, equal stacks", icm[2].clone()),
+        ]
+        .into_iter()
+        .map(|(name, cfg)| (name, PreflopSolver::new(cfg, eq.clone()).unwrap()))
+        .collect()
+    }
+
+    /// The four-seat game once more, worked through in parts.
+    fn rotating_in_parts(s: &PreflopSolver) -> PreflopGpu {
+        let mut g = PreflopGpu::new_large_pinned(s, 2000, Some(8), None).unwrap();
+        g.learn_on_samples(s, LEARN_SAMPLES, LEARN_SEED).unwrap();
+        g
+    }
+
     fn rotating(s: &PreflopSolver) -> PreflopGpu {
         let (mut g, _) = PreflopGpu::new_throughput(s, 2000).unwrap();
         g.learn_on_samples(s, 64, LEARN_SEED).unwrap();
         assert_eq!(g.learning_samples(), 64);
         g
+    }
+
+    /// Needs a card. The mean over every window is the value on every sample,
+    /// for each kind of pot the samples price: no kind is left out of a
+    /// window, and none is counted over the wrong number of samples.
+    #[test]
+    fn the_windows_together_are_every_sample() {
+        let games = other_games().into_iter().chain([("one pot", four_seats())]);
+        for (name, mut s) in games {
+            let mut g = rotating(&s);
+            assert_eq!(name.contains("side pots"), g.sp_ncoupled > 0, "{name}");
+            assert_eq!(name.contains("payouts"), g.icm.is_some(), "{name}");
+            for _ in 0..3 {
+                g.iterate(&mut s).unwrap();
+            }
+            g.put_window(None).unwrap();
+            g.down(1, -1).unwrap();
+            let largest = s.nodes.iter().map(|nd| nd.pot).fold(0.0, f64::max) as f32;
+            for p in 0..s.n as i32 {
+                let priced = |g: &mut PreflopGpu, window: Option<usize>| {
+                    g.put_window(window).unwrap();
+                    g.terminals(p).unwrap();
+                    g.stream.clone_dtoh(&g.d_val).unwrap()
+                };
+                let every = priced(&mut g, None);
+                let mut mean = vec![0f64; every.len()];
+                let mut moved = 0f32;
+                for w in 0..WINDOWS {
+                    for ((sum, v), full) in mean.iter_mut().zip(priced(&mut g, Some(w))).zip(&every)
+                    {
+                        *sum += v as f64 / WINDOWS as f64;
+                        moved = moved.max((v - full).abs());
+                    }
+                }
+                assert!(moved > 0.01, "{name}, seat {p}: a window changed nothing");
+                for (i, (m, full)) in mean.iter().zip(&every).enumerate() {
+                    assert!(
+                        (m - *full as f64).abs() < 2e-6 * (1.0 + largest as f64),
+                        "{name}, seat {p}, value {i}: windows {m}, every sample {full}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Needs a card. Side pots and tournament payouts: a rotated solve reads
+    /// every sample in its checks, agrees with the processor, comes out the
+    /// same in one go or in parts, and gets as close as a full-sample one.
+    #[test]
+    fn side_pots_and_payouts_solve_on_a_rotating_share() {
+        let gap = |ge: &(Vec<f64>, Vec<f64>)| ge.0.iter().sum::<f64>();
+        for (name, start) in other_games() {
+            let fresh = || PreflopSolver::new(start.cfg.clone(), start.eq.clone()).unwrap();
+            let mut s = fresh();
+            let mut g = rotating(&s);
+            for _ in 0..40 {
+                g.iterate(&mut s).unwrap();
+            }
+            let rotated = g.gaps_and_evs().unwrap();
+            g.sync_to_cpu(&mut s).unwrap();
+            drop(g);
+            let (mut again, _) = PreflopGpu::new_throughput(&s, 2000).unwrap();
+            assert_eq!(again.gaps_and_evs().unwrap(), rotated, "{name}");
+            drop(again);
+            let cpu = s.gaps_and_evs();
+            for (a, b) in rotated
+                .0
+                .iter()
+                .chain(&rotated.1)
+                .zip(cpu.0.iter().chain(&cpu.1))
+            {
+                assert!((a - b).abs() < 1e-3, "{name}: card {a}, processor {b}");
+            }
+
+            let mut parts = fresh();
+            for rounds in [15, 25] {
+                let mut g = rotating(&parts);
+                for _ in 0..rounds {
+                    g.iterate(&mut parts).unwrap();
+                }
+                g.sync_to_cpu(&mut parts).unwrap();
+            }
+            assert!(parts.arena_snapshot() == s.arena_snapshot(), "{name}");
+
+            let mut full = fresh();
+            let (mut g, _) = PreflopGpu::new_throughput(&full, 2000).unwrap();
+            for _ in 0..40 {
+                g.iterate(&mut full).unwrap();
+            }
+            let every = gap(&g.gaps_and_evs().unwrap());
+            println!(
+                "{name}: gap after 40 rounds {:.5} rotating, {every:.5} on every sample",
+                gap(&rotated)
+            );
+            assert!(gap(&rotated) < 1.5 * every + 0.02, "{name}");
+        }
+    }
+
+    /// Needs a card. In parts, too, a check reads every sample and the rounds
+    /// give the same solve as one that ran through.
+    #[test]
+    fn a_game_in_parts_rotates_and_checks_on_every_sample() {
+        let mut s = four_seats();
+        let mut g = rotating_in_parts(&s);
+        assert!(g.large_game().is_some());
+        for _ in 0..7 {
+            g.iterate(&mut s).unwrap();
+        }
+        let rotated = g.gaps_and_evs().unwrap();
+        g.sync_to_cpu(&mut s).unwrap();
+        drop(g);
+        let mut fresh = PreflopGpu::new_large_pinned(&s, 2000, Some(8), None).unwrap();
+        assert_eq!(fresh.learning_samples(), SAMPLES as u32);
+        assert_eq!(fresh.gaps_and_evs().unwrap(), rotated);
+        drop(fresh);
+        let mut parts = four_seats();
+        for rounds in [3, 4] {
+            let mut g = rotating_in_parts(&parts);
+            for _ in 0..rounds {
+                g.iterate(&mut parts).unwrap();
+            }
+            g.sync_to_cpu(&mut parts).unwrap();
+        }
+        assert!(parts.arena_snapshot() == s.arena_snapshot());
     }
 
     /// Needs a card. A check after rotated rounds reads every sample in the
