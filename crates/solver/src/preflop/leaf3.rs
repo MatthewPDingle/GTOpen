@@ -1,0 +1,998 @@
+//! The learned value of a flop that three players see (the "three-player
+//! leaf net", tools/leafnet3).
+//!
+//! A flop three players see is priced as a check-down: each class's
+//! showdown share of the pot against the other two ranges
+//! ([`super::three_way`]). Solved three-player flops show what that leaves
+//! out: the first seat to act loses about 4% of the pot against a
+//! check-down and the last gains 1.5%, and single hands are off by much
+//! more. The net predicts that difference per class and seat, as a fraction
+//! of the pot, from the three ranges in flop action order and the pot's
+//! numbers; the solve adds `pot x correction` to the check-down value, the
+//! way the heads-up leaf net's correction is added to the balanced value
+//! ([`super::leaf_model`]).
+//!
+//! On for a game that names a shipped net (`PreflopConfig::leaf_net_3p`,
+//! [`SHIPPED_NETS_3P`]) or, for research, when the environment names a net
+//! file (`LEAF_NET_3P=path`); only under realization "leafnet", in a game
+//! without tournament payouts. A game that names none keeps the check-down,
+//! as every game built before the net shipped does. A flop with a side pot,
+//! or with nobody's chips behind, keeps the check-down value. The net runs
+//! on the host on either engine; the GPU engine holds its output on the card
+//! and adds it there (gpu/leaf3.rs).
+//!
+//! The file is the heads-up net's container (`tools/datagen/leafnet_io.py`)
+//! with 517 inputs and 507 outputs; `tools/leafnet3/pool3.py` defines the
+//! layout, and [`LeafNet3::features`] builds the same numbers.
+use std::{cmp::Ordering, path::Path, sync::Arc};
+
+use rayon::prelude::*;
+
+use super::{
+    equity::{class_prob, NUM_CLASSES},
+    leafnet::pot_type_for_raises,
+    PreflopSolver, KIND_ACTION, KIND_POT_SHARE,
+};
+
+const MAGIC: &[u8; 8] = b"GTOLEAF1";
+const META: usize = 10;
+const SEATS: usize = 3;
+/// The net's inputs: three ranges, then the ten numbers of the pot.
+pub const INPUTS3: usize = SEATS * NUM_CLASSES + META;
+/// The net's outputs: a correction per class for the first seat to act on
+/// the flop, then the second, then the last.
+pub const OUTPUTS3: usize = SEATS * NUM_CLASSES;
+const NO_SLOT: u32 = u32::MAX;
+/// A correction is kept within this share of the pot either way. Solved
+/// flops, averaged over flops, stay far inside it; a net asked about
+/// ranges unlike any it was trained on should not be able to do worse.
+const MAX_CORRECTION: f32 = 1.0;
+
+/// A three-player net that ships in cache/.
+pub struct ShippedNet3 {
+    pub name: &'static str,
+    pub file: &'static str,
+    pub desc: &'static str,
+}
+
+/// The shipped three-player nets, newest first.
+///
+/// v1 (2026-12-21) is the mean of three 2x512 nets that do not see the flop.
+/// A flop-aware teacher model, fitted on the pool's 2,579 solved
+/// three-player flops, gave a value to 129,194 practice flops: random ranges
+/// as the pool has them and the three-way ranges of solved Preflop Lab
+/// games. The nets learned that value averaged over flops (tools/leafnet3,
+/// `real.py` run "all"; byte for byte).
+pub const SHIPPED_NETS_3P: [ShippedNet3; 1] = [ShippedNet3 {
+    name: "v1",
+    file: "leaf_net_3p_v1.bin",
+    desc: "shipped with GTOpen: mean of three nets, trained on solved three-player flops of the pool and on the three-way ranges of solved preflop games",
+}];
+
+/// The shipped three-player net of that name (`PreflopConfig::leaf_net_3p`).
+pub fn shipped3(name: &str) -> Result<&'static ShippedNet3, String> {
+    SHIPPED_NETS_3P
+        .iter()
+        .find(|n| n.name == name)
+        .ok_or_else(|| {
+            let names: Vec<&str> = SHIPPED_NETS_3P.iter().map(|n| n.name).collect();
+            format!(
+                "three-player leaf net \"{name}\" is not a shipped net ({})",
+                names.join(", ")
+            )
+        })
+}
+
+struct Dense {
+    rows: usize,
+    cols: usize,
+    /// Input-major: `w[i * cols + j]` links input i to output j.
+    w: Vec<f32>,
+    b: Vec<f32>,
+}
+
+struct Member {
+    mu: Vec<f32>,
+    sd: Vec<f32>,
+    layers: Vec<Dense>,
+}
+
+/// A loaded three-player leaf net (one net, or the mean of several).
+pub struct LeafNet3 {
+    pub header: serde_json::Value,
+    members: Vec<Member>,
+}
+
+impl LeafNet3 {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() < 12 || &bytes[..8] != MAGIC {
+            return Err("not a GTOpen leaf net file".into());
+        }
+        let hlen = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+        let body = 12 + hlen;
+        if bytes.len() < body {
+            return Err("leaf net header is truncated".into());
+        }
+        let header: serde_json::Value = serde_json::from_slice(&bytes[12..body])
+            .map_err(|e| format!("leaf net header: {e}"))?;
+        if header["players"].as_u64() != Some(SEATS as u64) {
+            return Err("not a three-player leaf net (its header has no \"players\": 3)".into());
+        }
+        let sizes_of = |v: &serde_json::Value| -> Result<Vec<usize>, String> {
+            let sizes: Vec<usize> = v
+                .as_array()
+                .ok_or("leaf net header has no sizes")?
+                .iter()
+                .map(|v| v.as_u64().map(|x| x as usize))
+                .collect::<Option<_>>()
+                .ok_or("leaf net sizes must be integers")?;
+            if sizes.len() < 2
+                || sizes[0] != INPUTS3
+                || *sizes.last().unwrap() != OUTPUTS3
+                || sizes.contains(&0)
+            {
+                return Err(format!(
+                    "leaf net sizes {sizes:?} do not match the three-player layout ({INPUTS3} inputs, {OUTPUTS3} outputs)"
+                ));
+            }
+            Ok(sizes)
+        };
+        let all_sizes: Vec<Vec<usize>> = match header.get("ensemble") {
+            None => vec![sizes_of(&header["sizes"])?],
+            Some(list) => {
+                let list = list
+                    .as_array()
+                    .filter(|l| !l.is_empty())
+                    .ok_or("leaf net ensemble must list its members' sizes")?;
+                list.iter().map(sizes_of).collect::<Result<_, _>>()?
+            }
+        };
+        let data = &bytes[body..];
+        if !data.len().is_multiple_of(4) {
+            return Err("leaf net data is not whole f32 values".into());
+        }
+        let mut values = data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c));
+        let mut take = |n: usize| -> Result<Vec<f32>, String> {
+            let v: Vec<f32> = values.by_ref().take(n).collect();
+            if v.len() != n {
+                return Err("leaf net data is truncated".into());
+            }
+            if v.iter().any(|x| !x.is_finite()) {
+                return Err("leaf net has invalid numbers".into());
+            }
+            // A weight below the smallest normal f32 does nothing to a sum
+            // and is slow to multiply (leafnet.rs, "dead weight").
+            Ok(v.into_iter()
+                .map(|x| if x.abs() < f32::MIN_POSITIVE { 0.0 } else { x })
+                .collect())
+        };
+        let mut members = Vec::new();
+        for sizes in &all_sizes {
+            let mu = take(sizes[0])?;
+            let sd = take(sizes[0])?;
+            if sd.contains(&0.0) {
+                return Err("leaf net has invalid numbers".into());
+            }
+            let mut layers = Vec::new();
+            for win in sizes.windows(2) {
+                let w = take(win[0] * win[1])?;
+                let b = take(win[1])?;
+                layers.push(Dense {
+                    rows: win[0],
+                    cols: win[1],
+                    w,
+                    b,
+                });
+            }
+            members.push(Member { mu, sd, layers });
+        }
+        if values.next().is_some() {
+            return Err("leaf net data has unexpected trailing values".into());
+        }
+        Ok(LeafNet3 { header, members })
+    }
+
+    pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
+        let p = path.as_ref();
+        let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        Self::from_bytes(&bytes).map_err(|e| format!("{}: {e}", p.display()))
+    }
+
+    /// A shipped net by its name, from cache/ (the server runs from the repo
+    /// root, tests from crates/solver).
+    pub fn load_shipped(name: &str) -> Result<Arc<Self>, String> {
+        let file = shipped3(name)?.file;
+        Self::load(format!("cache/{file}"))
+            .or_else(|_| Self::load(format!("../../cache/{file}")))
+            .map(Arc::new)
+            .map_err(|e| format!("three-player leaf net {name}: {e}"))
+    }
+
+    /// The input vector, exactly as `tools/leafnet3/pool3.py` builds it:
+    /// each range (per-class frequencies on any scale, seats in flop action
+    /// order) scaled so its largest weight is 1 and rounded to three
+    /// decimals, as the pool's ranges are; then ln pot, ln stack,
+    /// ln(stack / pot), 10 x rake fraction, rake cap / pot, raked (0/1) and
+    /// the pot type one-hot (`leafnet::POT_TYPES`).
+    pub fn features(
+        range: [&[f32]; SEATS],
+        pot_bb: f64,
+        stack_bb: f64,
+        rake_frac: f64,
+        rake_cap_bb: f64,
+        pot_type: usize,
+    ) -> Vec<f32> {
+        let mut x = Vec::with_capacity(INPUTS3);
+        for r in range {
+            let max = r.iter().cloned().fold(0f32, f32::max);
+            let scale = if max > 0.0 { 1.0 / max } else { 0.0 };
+            x.extend(r.iter().map(|w| (w * scale * 1000.0).round() / 1000.0));
+        }
+        let meta = [
+            pot_bb.ln(),
+            stack_bb.ln(),
+            (stack_bb / pot_bb).ln(),
+            10.0 * rake_frac,
+            rake_cap_bb / pot_bb,
+            if rake_frac > 0.0 { 1.0 } else { 0.0 },
+        ];
+        x.extend(meta.iter().map(|&v| v as f32));
+        for t in 0..super::leafnet::POT_TYPES.len() {
+            x.push(if t == pot_type { 1.0 } else { 0.0 });
+        }
+        x
+    }
+
+    /// The net's output for one input vector: per class what the hand is
+    /// worth above its check-down share, as a fraction of the pot, for the
+    /// first seat to act, then the second, then the last.
+    pub fn correction(&self, x: &[f32]) -> Vec<f32> {
+        assert_eq!(x.len(), INPUTS3);
+        let mut sum = vec![0f32; OUTPUTS3];
+        for m in &self.members {
+            let mut h: Vec<f32> = x
+                .iter()
+                .zip(&m.mu)
+                .zip(&m.sd)
+                .map(|((v, mu), sd)| (v - mu) / sd)
+                .collect();
+            for (k, layer) in m.layers.iter().enumerate() {
+                let mut out = layer.b.clone();
+                for (i, &xi) in h.iter().enumerate().take(layer.rows) {
+                    if xi == 0.0 {
+                        continue;
+                    }
+                    let row = &layer.w[i * layer.cols..(i + 1) * layer.cols];
+                    for (o, w) in out.iter_mut().zip(row) {
+                        *o += xi * w;
+                    }
+                }
+                if k + 1 < m.layers.len() {
+                    out.iter_mut().for_each(|o| *o = o.max(0.0));
+                }
+                h = out;
+            }
+            for (s, v) in sum.iter_mut().zip(&h) {
+                *s += v;
+            }
+        }
+        let inv = 1.0 / self.members.len() as f32;
+        sum.iter_mut().for_each(|s| *s *= inv);
+        sum
+    }
+}
+
+/// A net whose output ignores its input: `bias[k]` for output k. For tests
+/// of the solver's use of the net.
+#[cfg(test)]
+pub(crate) fn constant_net3(bias: &[f32]) -> LeafNet3 {
+    assert_eq!(bias.len(), OUTPUTS3);
+    LeafNet3 {
+        header: serde_json::json!({"players": 3, "sizes": [INPUTS3, 1, OUTPUTS3]}),
+        members: vec![Member {
+            mu: vec![0.0; INPUTS3],
+            sd: vec![1.0; INPUTS3],
+            layers: vec![
+                Dense {
+                    rows: INPUTS3,
+                    cols: 1,
+                    w: vec![0.0; INPUTS3],
+                    b: vec![0.0],
+                },
+                Dense {
+                    rows: 1,
+                    cols: OUTPUTS3,
+                    w: vec![0.0; OUTPUTS3],
+                    b: bias.to_vec(),
+                },
+            ],
+        }],
+    }
+}
+
+pub(crate) struct Leaf3State {
+    pub(crate) net: Arc<LeafNet3>,
+    /// Per node: index of its learned terminal, or NO_SLOT.
+    pub(crate) slot: Vec<u32>,
+    /// Per learned terminal: its node and its seats in flop action order.
+    pub(crate) nodes: Vec<u32>,
+    pub(crate) seats: Vec<[u8; SEATS]>,
+    /// Corrections, terminal-major: [terminal][seat in flop order][169].
+    /// Empty until the first refresh (pricing is then a plain check-down).
+    pub(crate) corr: Vec<f32>,
+    pub(crate) refreshes: u32,
+    /// Iterations between refreshes (the heads-up net's schedule).
+    pub(crate) interval: u32,
+    /// The iteration whose average strategies `corr` was computed for.
+    pub(crate) fresh_at: Option<u32>,
+}
+
+/// Summary of one refresh, for logs and tests.
+#[derive(Debug, Clone, Default)]
+pub struct Leaf3Refresh {
+    /// Learned terminals that all three players reach with positive mass.
+    pub priced: usize,
+    pub terminals: usize,
+    /// Reach-weighted mean |correction| and largest |correction|, fraction of the pot.
+    pub mean_abs: f64,
+    pub max_abs: f64,
+    /// Reach-weighted share of hands whose correction the net put past
+    /// MAX_CORRECTION, so it was cut there. `max_abs` alone says little: one
+    /// class a seat hardly ever holds at one flop hardly ever reached sets it.
+    pub cut: f64,
+}
+
+impl PreflopSolver {
+    /// The game's own three-player net (`leaf_net_3p`), else the research
+    /// switch's (called from `new` under realization "leafnet").
+    pub(super) fn install_leaf3(&mut self) -> Result<(), String> {
+        match self.cfg.leaf_net_3p.clone() {
+            Some(name) => {
+                let net = LeafNet3::load_shipped(&name)?;
+                self.install_leaf3_net(net)
+            }
+            None => self.install_leaf3_from_env(),
+        }
+    }
+
+    /// `LEAF_NET_3P=path`: price three-player flops with that net.
+    fn install_leaf3_from_env(&mut self) -> Result<(), String> {
+        match std::env::var("LEAF_NET_3P") {
+            Ok(p) if !p.trim().is_empty() => {
+                let net = LeafNet3::load(p.trim()).map_err(|e| format!("LEAF_NET_3P: {e}"))?;
+                self.install_leaf3_net(Arc::new(net))?;
+                let note = format!(
+                    "three-player flops priced with the three-player leaf net {}",
+                    p.trim()
+                );
+                eprintln!("{note}");
+                if !self.realization_note.is_empty() {
+                    self.realization_note.push_str("; ");
+                }
+                self.realization_note.push_str(&note);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Use a specific three-player net (tests; research).
+    pub fn install_leaf3_net(&mut self, net: Arc<LeafNet3>) -> Result<(), String> {
+        if self.cfg.realization != "leafnet" {
+            return Err(
+                "the three-player leaf net is only used under realization \"leafnet\"".into(),
+            );
+        }
+        if self.multiway.is_none() {
+            return Err(
+                "the three-player leaf net needs this game's multiway equity model (an old save has none)"
+                    .into(),
+            );
+        }
+        if self.icm.is_some() {
+            return Err("the three-player leaf net does not price tournament payouts".into());
+        }
+        let order = self.postflop_order();
+        let mut slot = vec![NO_SLOT; self.nodes.len()];
+        let (mut nodes, mut seats) = (Vec::new(), Vec::new());
+        for (i, nd) in self.nodes.iter().enumerate() {
+            if nd.kind != KIND_POT_SHARE
+                || nd.live.count_ones() != SEATS as u32
+                || !nd.side_pots.is_empty()
+            {
+                continue;
+            }
+            let live: Vec<usize> = order
+                .iter()
+                .cloned()
+                .filter(|&q| nd.live & (1 << q) != 0)
+                .collect();
+            let left = live
+                .iter()
+                .map(|&q| self.cfg.left(q, nd.invested[q]))
+                .fold(f64::MAX, f64::min);
+            if (left / nd.pot).partial_cmp(&1e-9) != Some(Ordering::Greater) {
+                continue; // all in: no postflop play to learn
+            }
+            slot[i] = nodes.len() as u32;
+            nodes.push(i as u32);
+            seats.push([live[0] as u8, live[1] as u8, live[2] as u8]);
+        }
+        self.leaf3 = Some(Box::new(Leaf3State {
+            net,
+            slot,
+            nodes,
+            seats,
+            corr: Vec::new(),
+            refreshes: 0,
+            interval: super::leaf_model::refresh_interval(),
+            fresh_at: None,
+        }));
+        Ok(())
+    }
+
+    /// The learned correction of class values at a three-player flop
+    /// terminal for seat `p`, as a fraction of the pot (None: a plain
+    /// check-down).
+    #[inline]
+    pub(super) fn leaf3_correction(&self, node: usize, p: usize) -> Option<&[f32]> {
+        let st = self.leaf3.as_ref()?;
+        let k = *st.slot.get(node)?;
+        if k == NO_SLOT || st.corr.is_empty() {
+            return None;
+        }
+        let side = st.seats[k as usize].iter().position(|&q| q as usize == p)?;
+        let at = (k as usize * SEATS + side) * NUM_CLASSES;
+        Some(&st.corr[at..at + NUM_CLASSES])
+    }
+
+    /// How many three-player flop terminals the net prices (None without it).
+    pub fn leaf3_terminals(&self) -> Option<usize> {
+        self.leaf3.as_ref().map(|st| st.nodes.len())
+    }
+
+    pub fn leaf3_refresh_due(&self, iteration: u32) -> bool {
+        self.leaf3
+            .as_ref()
+            .is_some_and(|st| iteration > 0 && iteration.is_multiple_of(st.interval))
+    }
+
+    /// Bring the three-player corrections to the current average strategies
+    /// if they were computed for an earlier iteration (when a solve ends).
+    pub fn leaf3_settle(&mut self, force: bool) {
+        let stale = self
+            .leaf3
+            .as_ref()
+            .is_some_and(|st| force || (self.iteration > 0 && st.fresh_at != Some(self.iteration)));
+        if stale {
+            self.refresh_leaf3_values();
+        }
+    }
+
+    /// Run the net on the current average strategies and price the
+    /// three-player flop terminals with its output from here on.
+    pub fn refresh_leaf3_values(&mut self) -> Option<Leaf3Refresh> {
+        let st = self.leaf3.as_ref()?;
+        // reaches of the three seats at every learned terminal, under the average strategies
+        let mut at: Vec<Option<[Vec<f32>; SEATS]>> = vec![None; st.nodes.len()];
+        let mut reaches: Vec<Vec<f32>> = self.root_reaches();
+        self.leaf3_walk(0, &mut reaches, st, &mut at);
+        let per = SEATS * NUM_CLASSES;
+        let mut flat = vec![0f32; st.nodes.len() * per];
+        for (out, trio) in flat.chunks_mut(per).zip(&at) {
+            if let Some(trio) = trio {
+                for (side, r) in trio.iter().enumerate() {
+                    out[side * NUM_CLASSES..(side + 1) * NUM_CLASSES].copy_from_slice(r);
+                }
+            }
+        }
+        self.refresh_leaf3_from(&flat, self.iteration)
+    }
+
+    /// The learned terminals' reaches the net reads, laid out as the
+    /// corrections are: [terminal][seat in flop order][169], each class
+    /// weighted by how often it is dealt (`class_prob`) times the seat's
+    /// average-strategy probability of the line. The GPU engine gathers them
+    /// on the card (`PreflopGpu::refresh_leaf3_on_gpu`).
+    pub fn leaf3_reach_len(&self) -> Option<usize> {
+        self.leaf3
+            .as_ref()
+            .map(|st| st.nodes.len() * SEATS * NUM_CLASSES)
+    }
+
+    /// Run the net on given reaches (`leaf3_reach_len`) and price the
+    /// three-player flop terminals with its output from here on, as the
+    /// corrections for the average strategies of `iteration`.
+    pub fn refresh_leaf3_from(&mut self, reach: &[f32], iteration: u32) -> Option<Leaf3Refresh> {
+        let mut st = self.leaf3.take()?;
+        let per = SEATS * NUM_CLASSES;
+        assert_eq!(reach.len(), st.nodes.len() * per, "three-player reaches");
+        let mut corr = vec![0f32; st.nodes.len() * per];
+        // (priced, sum of joint reach, joint-weighted sum |c|, max |c|, joint-weighted share cut)
+        let sums = corr
+            .par_chunks_mut(per)
+            .zip(reach.par_chunks(per))
+            .enumerate()
+            .map(|(k, (out, trio))| {
+                let trio: [&[f32]; SEATS] =
+                    std::array::from_fn(|side| &trio[side * NUM_CLASSES..(side + 1) * NUM_CLASSES]);
+                let mass: Vec<f32> = trio.iter().map(|r| r.iter().sum::<f32>()).collect();
+                if mass
+                    .iter()
+                    .any(|m| m.partial_cmp(&1e-12) != Some(Ordering::Greater))
+                {
+                    return (0, 0.0, 0.0, 0.0, 0.0);
+                }
+                let nd = &self.nodes[st.nodes[k] as usize];
+                let range: Vec<Vec<f32>> = trio
+                    .iter()
+                    .map(|r| (0..NUM_CLASSES).map(|h| r[h] / class_prob(h)).collect())
+                    .collect();
+                let stack = st.seats[k]
+                    .iter()
+                    .map(|&q| self.cfg.left(q as usize, nd.invested[q as usize]))
+                    .fold(f64::MAX, f64::min);
+                let x = LeafNet3::features(
+                    [&range[0], &range[1], &range[2]],
+                    nd.pot,
+                    stack,
+                    self.cfg.rake_pct / 100.0,
+                    self.cfg.rake_cap,
+                    pot_type_for_raises(nd.raises),
+                );
+                let y = st.net.correction(&x);
+                let joint: f64 = mass.iter().map(|&m| m as f64).product();
+                let (mut abs, mut max, mut cut) = (0f64, 0f64, 0f64);
+                for side in 0..SEATS {
+                    for h in 0..NUM_CLASSES {
+                        let raw = y[side * NUM_CLASSES + h];
+                        let c = raw.clamp(-MAX_CORRECTION, MAX_CORRECTION);
+                        out[side * NUM_CLASSES + h] = c;
+                        let w = (trio[side][h] / mass[side]) as f64;
+                        abs += w * c.abs() as f64 / SEATS as f64;
+                        if raw.abs() > MAX_CORRECTION {
+                            cut += w / SEATS as f64;
+                        }
+                        if w > 0.0 {
+                            max = max.max(c.abs() as f64);
+                        }
+                    }
+                }
+                (1, joint, joint * abs, max, joint * cut)
+            })
+            .reduce(
+                || (0, 0.0, 0.0, 0.0, 0.0),
+                |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2, a.3.max(b.3), a.4 + b.4),
+            );
+        st.corr = corr;
+        st.refreshes += 1;
+        st.fresh_at = Some(iteration);
+        let stats = Leaf3Refresh {
+            priced: sums.0,
+            terminals: st.nodes.len(),
+            mean_abs: if sums.1 > 0.0 { sums.2 / sums.1 } else { 0.0 },
+            max_abs: sums.3,
+            cut: if sums.1 > 0.0 { sums.4 / sums.1 } else { 0.0 },
+        };
+        self.leaf3 = Some(st);
+        Some(stats)
+    }
+
+    fn leaf3_walk(
+        &self,
+        node: usize,
+        reaches: &mut [Vec<f32>],
+        st: &Leaf3State,
+        at: &mut [Option<[Vec<f32>; SEATS]>],
+    ) {
+        let nd = &self.nodes[node];
+        if nd.kind != KIND_ACTION {
+            let k = st.slot[node];
+            if k != NO_SLOT {
+                at[k as usize] = Some(st.seats[k as usize].map(|q| reaches[q as usize].clone()));
+            }
+            return;
+        }
+        let actor = nd.actor as usize;
+        if reaches[actor].iter().all(|&v| v <= 0.0) {
+            return; // nothing below is reached
+        }
+        let sigma = self.average_strategy(node);
+        let saved = reaches[actor].clone();
+        for a in 0..nd.actions.len() {
+            for h in 0..NUM_CLASSES {
+                reaches[actor][h] = saved[h] * sigma[a * NUM_CLASSES + h];
+            }
+            self.leaf3_walk(self.child(node, a), reaches, st, at);
+        }
+        reaches[actor] = saved;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::preflop::{equity::EquityTable, PreflopConfig};
+
+    /// Built in memory: a test must not touch the repository's cached table.
+    fn table() -> Arc<EquityTable> {
+        static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
+        T.get_or_init(|| Arc::new(EquityTable::build(300))).clone()
+    }
+
+    fn game() -> PreflopSolver {
+        let cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "stack": 40.0, "posts": [0.0, 0.5, 1.0], "limp": true,
+            "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 3, "add_allin": true,
+            "rake_pct": 5.0, "rake_cap": 2.0, "realization": "leafnet",
+        }))
+        .unwrap();
+        PreflopSolver::new(cfg, table()).unwrap()
+    }
+
+    fn file(sizes: &[usize], members: usize, fill: impl Fn(usize) -> f32) -> Vec<u8> {
+        let header = if members > 1 {
+            serde_json::json!({"format": "gtopen-leaf-net-3p", "players": 3, "sizes": sizes,
+                               "ensemble": vec![sizes; members]})
+        } else {
+            serde_json::json!({"format": "gtopen-leaf-net-3p", "players": 3, "sizes": sizes})
+        };
+        let blob = serde_json::to_vec(&header).unwrap();
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend((blob.len() as u32).to_le_bytes());
+        bytes.extend(&blob);
+        let mut k = 0usize;
+        let mut push = |v: f32| {
+            bytes.extend(v.to_le_bytes());
+        };
+        for _ in 0..members {
+            for _ in 0..sizes[0] {
+                push(0.0); // mu
+            }
+            for _ in 0..sizes[0] {
+                push(1.0); // sd
+            }
+            for win in sizes.windows(2) {
+                for _ in 0..win[0] * win[1] + win[1] {
+                    push(fill(k));
+                    k += 1;
+                }
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn a_net_file_loads_and_computes_what_its_weights_say() {
+        // one hidden unit that adds up the inputs; every output reads it with weight 2 and bias 0.5
+        let sizes = [INPUTS3, 1, OUTPUTS3];
+        let fill = |k: usize| {
+            if k < INPUTS3 {
+                1.0 // first layer weights
+            } else if k == INPUTS3 {
+                0.0 // its bias
+            } else if k < INPUTS3 + 1 + OUTPUTS3 {
+                2.0
+            } else {
+                0.5
+            }
+        };
+        let net = LeafNet3::from_bytes(&file(&sizes, 1, fill)).unwrap();
+        let mut x = vec![0f32; INPUTS3];
+        x[3] = 0.25;
+        x[400] = 0.5;
+        let y = net.correction(&x);
+        assert_eq!(y.len(), OUTPUTS3);
+        assert!(y.iter().all(|v| (v - 2.0).abs() < 1e-6), "0.75 x 2 + 0.5");
+        x[3] = -5.0; // the hidden unit goes below zero and is cut off
+        assert!(net.correction(&x).iter().all(|v| (v - 0.5).abs() < 1e-6));
+        // two members: the mean (the second member's weights follow the first's)
+        let both = LeafNet3::from_bytes(&file(&sizes, 2, |k| {
+            let per = INPUTS3 + 1 + 2 * OUTPUTS3;
+            if k < per {
+                fill(k)
+            } else if k - per < INPUTS3 + 1 + OUTPUTS3 {
+                0.0
+            } else {
+                1.5
+            }
+        }))
+        .unwrap();
+        x[3] = 0.25;
+        assert!(both.correction(&x).iter().all(|v| (v - 1.75).abs() < 1e-6));
+    }
+
+    #[test]
+    fn rejects_files_that_are_not_three_player_nets() {
+        assert!(LeafNet3::from_bytes(b"nonsense").is_err());
+        let good = file(&[INPUTS3, 2, OUTPUTS3], 1, |_| 0.1);
+        assert!(LeafNet3::from_bytes(&good).is_ok());
+        assert!(LeafNet3::from_bytes(&good[..good.len() - 4]).is_err());
+        let mut longer = good.clone();
+        longer.extend(0f32.to_le_bytes());
+        assert!(LeafNet3::from_bytes(&longer).is_err());
+        // the heads-up layout, and a heads-up file
+        assert!(LeafNet3::from_bytes(&file(&[686, 2, 338], 1, |_| 0.1)).is_err());
+        let two = std::fs::read("../../cache/leaf_net_v1.bin").unwrap();
+        assert!(LeafNet3::from_bytes(&two).is_err());
+        // and the heads-up loader does not take a three-player file
+        assert!(super::super::leafnet::LeafNet::from_bytes(&good).is_err());
+    }
+
+    #[test]
+    fn inputs_are_laid_out_as_the_training_tool_lays_them_out() {
+        let mut a = vec![0f32; NUM_CLASSES];
+        a[0] = 0.5;
+        a[7] = 0.25;
+        a[9] = 0.0002; // rounds to nothing, as a pooled range has three decimals
+        let b = vec![2.0f32; NUM_CLASSES];
+        let c = vec![0f32; NUM_CLASSES];
+        let x = LeafNet3::features([&a, &b, &c], 7.5, 97.5, 0.05, 3.0, 1);
+        assert_eq!(x.len(), INPUTS3);
+        assert_eq!((x[0], x[7], x[9], x[1]), (1.0, 0.5, 0.0, 0.0));
+        assert!(x[NUM_CLASSES..2 * NUM_CLASSES].iter().all(|&v| v == 1.0));
+        assert!(x[2 * NUM_CLASSES..3 * NUM_CLASSES]
+            .iter()
+            .all(|&v| v == 0.0));
+        let m = &x[3 * NUM_CLASSES..];
+        let want = [
+            7.5f64.ln(),
+            97.5f64.ln(),
+            (97.5f64 / 7.5).ln(),
+            0.5,
+            0.4,
+            1.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+        ];
+        for (got, want) in m.iter().zip(want) {
+            assert!((*got as f64 - want).abs() < 1e-6, "{m:?}");
+        }
+    }
+
+    #[test]
+    fn a_zero_net_prices_a_plain_check_down() {
+        let mut plain = game();
+        let mut with = game();
+        with.install_leaf3_net(Arc::new(constant_net3(&[0.0; OUTPUTS3])))
+            .unwrap();
+        assert!(with.leaf3_terminals().unwrap() > 0);
+        for _ in 0..60 {
+            plain.iterate();
+            with.iterate();
+        }
+        assert_eq!(with.leaf3.as_ref().unwrap().refreshes, 1);
+        let (ga, ea) = plain.gaps_and_evs();
+        let (gb, eb) = with.gaps_and_evs();
+        assert_eq!((ga, ea), (gb, eb));
+    }
+
+    #[test]
+    fn corrections_land_on_the_right_seat_and_class() {
+        let mut s = game();
+        // seat sides in flop action order: SB (1), BB (2), BTN (0)
+        let mut bias = vec![0f32; OUTPUTS3];
+        for side in 0..SEATS {
+            for h in 0..NUM_CLASSES {
+                bias[side * NUM_CLASSES + h] = 0.01 * (side as f32 + 1.0) + 0.0001 * h as f32;
+            }
+        }
+        for _ in 0..10 {
+            s.iterate();
+        }
+        // a three-player flop terminal everybody reaches
+        let node = (0..s.nodes.len())
+            .find(|&i| {
+                let nd = &s.nodes[i];
+                nd.kind == KIND_POT_SHARE && nd.live.count_ones() == 3 && nd.side_pots.is_empty()
+            })
+            .unwrap();
+        let reaches = s.root_reaches();
+        let mut before = vec![vec![0f32; NUM_CLASSES]; 3];
+        for (p, out) in before.iter_mut().enumerate() {
+            s.terminal_value(node, p, &reaches, out);
+        }
+        s.install_leaf3_net(Arc::new(constant_net3(&bias))).unwrap();
+        let stats = s.refresh_leaf3_values().unwrap();
+        assert!(stats.priced > 0 && stats.priced <= stats.terminals);
+        assert!(stats.mean_abs > 0.0 && stats.max_abs < 0.05);
+        assert_eq!(stats.cut, 0.0, "nothing is near the limit");
+        let st = s.leaf3.as_ref().unwrap();
+        let k = st.slot[node] as usize;
+        assert_eq!(st.seats[k], [1, 2, 0], "SB first, the button last");
+        let pot = s.nodes[node].pot;
+        for (p, was) in before.iter().enumerate() {
+            let side = st.seats[k].iter().position(|&q| q as usize == p).unwrap();
+            let mut after = vec![0f32; NUM_CLASSES];
+            s.terminal_value(node, p, &reaches, &mut after);
+            // root reaches: the other two seats' mass is 1 each
+            for h in [0usize, 57, 168] {
+                let want = pot * bias[side * NUM_CLASSES + h] as f64;
+                let got = (after[h] - was[h]) as f64;
+                assert!(
+                    (got - want).abs() < 1e-4,
+                    "seat {p} class {h}: {got} vs {want}"
+                );
+            }
+        }
+    }
+
+    /// A net that asks for more than the whole pot is cut there, and the
+    /// summary says for how much of the weight: here one seat of three.
+    #[test]
+    fn corrections_past_the_limit_are_cut_and_counted() {
+        let mut s = game();
+        for _ in 0..10 {
+            s.iterate();
+        }
+        let mut bias = vec![0.02f32; OUTPUTS3];
+        bias[NUM_CLASSES..2 * NUM_CLASSES].fill(-1.5);
+        s.install_leaf3_net(Arc::new(constant_net3(&bias))).unwrap();
+        let stats = s.refresh_leaf3_values().unwrap();
+        assert!(stats.priced > 0);
+        assert!((stats.max_abs - MAX_CORRECTION as f64).abs() < 1e-9);
+        assert!((stats.cut - 1.0 / 3.0).abs() < 1e-6, "{}", stats.cut);
+        let st = s.leaf3.as_ref().unwrap();
+        assert!(st.corr.iter().all(|c| c.abs() <= MAX_CORRECTION));
+    }
+
+    #[test]
+    fn the_net_needs_the_learned_realization_and_no_payouts() {
+        let cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "stack": 40.0, "posts": [0.0, 0.5, 1.0],
+            "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 3, "realization": "balanced",
+        }))
+        .unwrap();
+        let mut s = PreflopSolver::new(cfg, table()).unwrap();
+        assert!(s
+            .install_leaf3_net(Arc::new(constant_net3(&[0.0; OUTPUTS3])))
+            .is_err());
+        assert!(s.leaf3_terminals().is_none() && s.refresh_leaf3_values().is_none());
+    }
+
+    /// The test game with settings added on top.
+    fn settings(extra: serde_json::Value) -> PreflopConfig {
+        let mut v = serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "stack": 40.0, "posts": [0.0, 0.5, 1.0], "limp": true,
+            "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 3, "add_allin": true,
+            "rake_pct": 5.0, "rake_cap": 2.0, "realization": "leafnet",
+        });
+        for (k, x) in extra.as_object().unwrap() {
+            v[k.as_str()] = x.clone();
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn a_game_that_names_the_net_is_priced_with_it() {
+        let named = settings(serde_json::json!({"leaf_net_3p": "v1"}));
+        let mut with = PreflopSolver::new(named.clone(), table()).unwrap();
+        let terminals = with.leaf3_terminals().unwrap();
+        assert!(terminals > 0);
+        // the size walk counts the same flops before the game is built
+        let est = crate::preflop::estimate_tree(&named).unwrap();
+        assert_eq!(est.gpu.leaf3_terminals as usize, terminals);
+        // a game that names none is the check-down it always was
+        let mut plain = game();
+        assert!(plain.leaf3_terminals().is_none());
+        assert!(!serde_json::to_string(&plain.cfg)
+            .unwrap()
+            .contains("leaf_net_3p"));
+        for _ in 0..60 {
+            plain.iterate();
+            with.iterate();
+        }
+        let stats = with.refresh_leaf3_values().unwrap();
+        assert!(stats.priced > 0 && stats.mean_abs > 0.0);
+        assert_ne!(plain.gaps_and_evs(), with.gaps_and_evs());
+        // the net's value is added to the multiway model's check-down, so the old model cannot carry it
+        let mut fresh = PreflopSolver::new(named, table()).unwrap();
+        assert!(fresh.set_multiway_equity_model("legacy_product").is_err());
+        assert!(fresh.leaf3_terminals().is_some());
+    }
+
+    #[test]
+    fn a_game_cannot_name_a_net_it_cannot_use() {
+        let refused = |extra: serde_json::Value, word: &str| {
+            let e = PreflopSolver::new(settings(extra.clone()), table())
+                .err()
+                .unwrap_or_else(|| panic!("{extra} was built"));
+            assert!(e.contains(word), "{extra}: {e}");
+            // and the size walk, which the page asks before a build, says the same
+            assert!(crate::preflop::estimate_tree(&settings(extra)).is_err());
+        };
+        refused(
+            serde_json::json!({"leaf_net_3p": "v9"}),
+            "not a shipped net",
+        );
+        refused(
+            serde_json::json!({"leaf_net_3p": "../../cache/leaf_net_v1.bin"}),
+            "not a shipped net",
+        );
+        refused(
+            serde_json::json!({"leaf_net_3p": "v1", "realization": "balanced"}),
+            "leafnet",
+        );
+        refused(
+            serde_json::json!({"leaf_net_3p": "v1", "rake_pct": 0.0, "rake_cap": 0.0,
+                "icm": {"payouts": [50.0, 30.0, 20.0], "field": [40.0], "stack_off": 0.0}}),
+            "tournament payouts",
+        );
+    }
+
+    #[test]
+    fn saves_of_a_game_with_the_net_use_v12_and_round_trip() {
+        use crate::preflop::save::{MAGIC_LEAF3, MAGIC_RAKE3BET};
+        let path =
+            std::env::temp_dir().join(format!("gtopen-leaf3-save-{}.gtop", std::process::id()));
+        let path = path.to_str().unwrap();
+        let rewrite = |change: &dyn Fn(&mut serde_json::Value)| {
+            let bytes = std::fs::read(path).unwrap();
+            let end = 12 + bytes[12..].iter().position(|&b| b == b'\n').unwrap();
+            let mut header: serde_json::Value = serde_json::from_slice(&bytes[12..end]).unwrap();
+            change(&mut header);
+            let mut out = bytes[..12].to_vec();
+            out.extend(serde_json::to_vec(&header).unwrap());
+            out.extend_from_slice(&bytes[end..]);
+            std::fs::write(path, out).unwrap();
+        };
+        let mut s = PreflopSolver::new(settings(serde_json::json!({"leaf_net_3p": "v1"})), table())
+            .unwrap();
+        for _ in 0..60 {
+            s.iterate();
+        }
+        s.leaf_settle(false);
+        s.leaf3_settle(false);
+        s.save_game(path).unwrap();
+        assert_eq!(&std::fs::read(path).unwrap()[..12], MAGIC_LEAF3);
+        let loaded = PreflopSolver::load_game(path, table()).unwrap();
+        assert_eq!(loaded.cfg.leaf_net_3p.as_deref(), Some("v1"));
+        assert_eq!(loaded.arena_snapshot(), s.arena_snapshot());
+        // priced as it was solved: the loaded game shows the values the solve ended with
+        assert_eq!(loaded.gaps_and_evs(), s.gaps_and_evs());
+        // a v12 file whose header lost the net must not continue as a check-down game
+        rewrite(&|h| {
+            h["config"].as_object_mut().unwrap().remove("leaf_net_3p");
+        });
+        let e = PreflopSolver::load_game(path, table()).err().unwrap();
+        assert!(e.contains("v12"), "{e}");
+        // an older file claiming a net must not be read as one
+        let mut old = game();
+        for _ in 0..3 {
+            old.iterate();
+        }
+        old.save_game(path).unwrap();
+        assert_ne!(&std::fs::read(path).unwrap()[..12], MAGIC_LEAF3);
+        rewrite(&|h| h["config"]["leaf_net_3p"] = "v1".into());
+        let e = PreflopSolver::load_game(path, table()).err().unwrap();
+        assert!(e.contains("v12"), "{e}");
+        // v12 carries the earlier features, each present or not: the 3-bet rake rule (v11) here
+        let both = settings(serde_json::json!({"leaf_net_3p": "v1", "rake_threebet": true}));
+        let mut s = PreflopSolver::new(both, table()).unwrap();
+        for _ in 0..3 {
+            s.iterate();
+        }
+        s.save_game(path).unwrap();
+        assert_eq!(&std::fs::read(path).unwrap()[..12], MAGIC_LEAF3);
+        let loaded = PreflopSolver::load_game(path, table()).unwrap();
+        assert!(loaded.cfg.rake_threebet && loaded.cfg.leaf_net_3p.is_some());
+        assert_eq!(loaded.arena_snapshot(), s.arena_snapshot());
+        // and a game with that rule alone still saves as v11
+        let mut s = PreflopSolver::new(
+            settings(serde_json::json!({"rake_threebet": true})),
+            table(),
+        )
+        .unwrap();
+        s.iterate();
+        s.save_game(path).unwrap();
+        assert_eq!(&std::fs::read(path).unwrap()[..12], MAGIC_RAKE3BET);
+        assert!(PreflopSolver::load_game(path, table()).is_ok());
+        std::fs::remove_file(path).unwrap();
+    }
+}

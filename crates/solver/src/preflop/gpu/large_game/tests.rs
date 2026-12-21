@@ -6,7 +6,12 @@
 use std::collections::HashSet;
 
 use super::*;
-use crate::preflop::{equity::EquityTable, leafnet::constant_net, PreflopConfig};
+use crate::preflop::{
+    equity::EquityTable,
+    leaf3::{constant_net3, OUTPUTS3},
+    leafnet::constant_net,
+    PreflopConfig,
+};
 
 fn table() -> Arc<EquityTable> {
     static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
@@ -207,6 +212,12 @@ impl<'a> Steps for Model<'a> {
         }) {
             return Err("learned list is not this part's".into());
         }
+        let threes: HashSet<u32> = self.lists.leaf3.iter().copied().collect();
+        if !kind_ok(slice(&self.lists.leaf3, chunk.leaf3), &|i| {
+            threes.contains(&(i as u32))
+        }) {
+            return Err("three-player learned list is not this part's".into());
+        }
         if chunk.mw.union > plan.mw_union_max
             || chunk.mw.capacity > plan.mw_capacity_max
             || chunk.mw_terms.1 as usize > plan.mw_terms_max
@@ -354,10 +365,40 @@ fn fixtures() -> Vec<(&'static str, PreflopSolver)> {
     ]
 }
 
+/// Games whose three-player flops a net put in by hand prices (as the
+/// research switch does, leaf3.rs). Apart from `fixtures`: their settings
+/// name no net, so the size walk's estimate leaves these tables out.
+fn net3_fixtures() -> Vec<(&'static str, PreflopSolver)> {
+    let with_net = |mut s: PreflopSolver| {
+        let pattern: Vec<f32> = (0..OUTPUTS3)
+            .map(|k| 0.04 * (((k * 5) % 13) as f32 - 6.0) / 6.0)
+            .collect();
+        s.install_leaf3_net(Arc::new(constant_net3(&pattern)))
+            .unwrap();
+        assert!(s.leaf3_terminals().unwrap() > 0);
+        s
+    };
+    vec![
+        (
+            "3 seats three-player net",
+            with_net(game(3, "leafnet", &[2.5], 3, true)),
+        ),
+        (
+            "4 seats three-player net",
+            with_net(game(4, "leafnet", &[2.5, 4.0], 3, false)),
+        ),
+    ]
+}
+
 #[test]
 fn every_read_finds_what_the_normal_plan_holds_there() {
-    for (name, s) in fixtures() {
+    for (name, s) in fixtures().into_iter().chain(net3_fixtures()) {
         let lists = Lists::build(&s).unwrap();
+        assert_eq!(
+            lists.leaf3.len(),
+            s.leaf3_terminals().unwrap_or(0),
+            "{name}"
+        );
         let np = s.n;
         let actions = s.nodes.iter().filter(|nd| nd.kind == KIND_ACTION).count();
         for parts in LADDER {
@@ -383,9 +424,12 @@ fn every_read_finds_what_the_normal_plan_holds_there() {
                 .map(|x| x.1 as usize)
                 .sum();
             assert_eq!(spans, actions, "{at}");
-            let mut next = [0u32; 4];
+            let mut next = [0u32; 5];
             for c in &plan.chunks {
-                for (k, range) in [c.terms, c.hu, c.leaf, c.mw_terms].into_iter().enumerate() {
+                for (k, range) in [c.terms, c.hu, c.leaf, c.mw_terms, c.leaf3]
+                    .into_iter()
+                    .enumerate()
+                {
                     assert_eq!(range.0, next[k], "{at}: terminal ranges follow on");
                     next[k] += range.1;
                 }
@@ -400,7 +444,8 @@ fn every_read_finds_what_the_normal_plan_holds_there() {
                     lists.terms.len(),
                     lists.hu.len(),
                     lists.leaf.len(),
-                    lists.mw.len()
+                    lists.mw.len(),
+                    lists.leaf3.len()
                 ],
                 "{at}"
             );
@@ -549,9 +594,24 @@ fn the_cut_shrinks_what_the_card_holds_and_budgets_decide_the_rest() {
     assert!(choose(&s, &lists, (large - 2.0).max(0.0) as u64).is_err());
 }
 
+/// Games that name the shipped three-player net, as a new game from the form does.
+fn named_net3_fixtures() -> Vec<(&'static str, PreflopSolver)> {
+    let named = |n: usize, opens: &[f64]| {
+        let mut cfg = game(n, "leafnet", opens, 3, true).cfg;
+        cfg.leaf_net_3p = Some("v1".into());
+        let s = PreflopSolver::new(cfg, table()).unwrap();
+        assert!(s.leaf3_terminals().unwrap() > 0);
+        s
+    };
+    vec![
+        ("3 seats, net named", named(3, &[2.5])),
+        ("5 seats two opens, net named", named(5, &[2.5, 4.0])),
+    ]
+}
+
 #[test]
 fn the_size_walk_estimate_is_close_and_never_under() {
-    for (name, s) in fixtures() {
+    for (name, s) in fixtures().into_iter().chain(named_net3_fixtures()) {
         let est = crate::preflop::estimate_tree(&s.cfg).unwrap();
         let (before, built) = (large_need_of(&s.cfg, &est), large_need_mb(&s));
         assert!(
@@ -642,6 +702,10 @@ mod on_the_card {
         if learned {
             s.refresh_leaf_values().unwrap();
         }
+        let learned3 = s.leaf3_terminals().is_some();
+        if learned3 {
+            s.refresh_leaf3_values().unwrap();
+        }
         let mut normal = PreflopGpu::new(&s, 4000).expect("test requires CUDA");
         assert!(normal.large_game().is_none());
         let pinned = normal.layout();
@@ -705,6 +769,15 @@ mod on_the_card {
                     g.upload_leaf_corr(&s).unwrap();
                 }
             }
+            if learned3 && round == 3 {
+                // and the three-player net's, a round later
+                normal.sync_to_cpu(&mut s).unwrap();
+                s.refresh_leaf3_values().unwrap();
+                normal.upload_leaf3_corr(&s).unwrap();
+                for g in large.iter_mut() {
+                    g.upload_leaf3_corr(&s).unwrap();
+                }
+            }
         }
         // an interrupted pass leaves the same state behind, and the download matches
         let stop = AtomicBool::new(true);
@@ -741,6 +814,13 @@ mod on_the_card {
     #[test]
     fn large_game_mode_matches_the_normal_plan_bit_for_bit() {
         for (name, s) in fixtures() {
+            step_for_step(name, s, |_| {});
+        }
+    }
+
+    #[test]
+    fn large_game_mode_matches_with_the_three_player_net() {
+        for (name, s) in net3_fixtures() {
             step_for_step(name, s, |_| {});
         }
     }

@@ -1,23 +1,35 @@
-// How a Preflop Lab game values flops, and which leaf net it uses. There is
+// How a Preflop Lab game values flops, and which leaf nets it uses. There is
 // no switch and no picker: a new game uses learned flop values with the
-// shipped default net, with or without tournament payouts. A loaded game keeps what it was solved with, so a re-solve of an old
-// save prices it as before. (Through the API a game can still ask for the
-// simple estimate alone, `realization: "balanced"`, or name another net in
-// `leaf_net`, e.g. one from the leaf-net harness.)
+// shipped default net, with or without tournament payouts, and prices flops
+// three players see with the three-player net (`leaf_net_3p`), except with
+// tournament payouts. A loaded game keeps what it was solved with, so a
+// re-solve of an old save prices it as before. (Through the API a game can
+// still ask for the simple estimate alone, `realization: "balanced"`, or
+// name another net in `leaf_net`, e.g. one from the leaf-net harness.)
 
 /** The first shipped net: what a game that names no net was solved with. */
 export const FIRST_NET = 'v1';
 /** The net a new game uses. */
 export const DEFAULT_NET = 'v4';
 
+/** The three-player net a new game uses (cache/leaf_net_3p_v1.bin). */
+export const DEFAULT_NET_3P = 'v1';
+/** The first server level that knows `leaf_net_3p`: an older program would
+ *  ignore it and build the game with three-player flops checked down. */
+export const NET_3P_LEVEL = 29;
+
 /** The value model of a game built from the form: learned flop values. */
 export const NEW_GAME_MODEL = 'leafnet';
 /** The tooltip of the tag that says how a built or loaded game values flops:
- *  `model` is its value model, `icm` whether it has tournament payouts. */
-export function valueTip(model, icm) {
+ *  `model` is its value model, `icm` whether it has tournament payouts,
+ *  `three` whether the three-player net prices its three-player flops. */
+export function valueTip(model, icm, three = false) {
   if (model === 'leafnet') {
     return 'Each hand is valued by how it plays after the flop, using the leaf net: a neural net trained on many thousands of real flop solves. ' +
-      'It covers flops with two players. Bigger pots and all-in pots use a simpler estimate. Close decisions are the least reliable.' +
+      (three
+        ? 'It covers flops with two players, and a second net trained on solved three-player flops covers flops with three. Flops with four or more players and all-in pots use a simpler estimate. '
+        : 'It covers flops with two players. Bigger pots and all-in pots use a simpler estimate. ') +
+      'Close decisions are the least reliable.' +
       (icm ? ' The net learned from flops played for chips. GTOpen turns its answer into prize money, counting the risk to the stacks still behind.' : '');
   }
   return 'This game was solved with a simpler estimate, not the leaf net. RE-SOLVE continues it as it is. BUILD GAME starts a game with learned flop values.';
@@ -30,13 +42,31 @@ export const netConfig = (on, id) => (on && id && id !== FIRST_NET ? { leaf_net:
 export const netOf = cfg =>
   (cfg?.realization === 'leafnet' ? (cfg.leaf_net || FIRST_NET) : DEFAULT_NET);
 
-/** Tracks the net of the game on the form. */
+/** Engine field for the three-player net: none without learned values or
+ *  with tournament payouts, which it does not price. */
+export const net3Config = (on, id, icm) => (on && id && !icm ? { leaf_net_3p: id } : {});
+/** The three-player net for a game: a game with learned values keeps its own
+ *  (none for every game from before it shipped), anything else gets the
+ *  default, as a new game would. */
+export const net3Of = cfg =>
+  (cfg?.realization === 'leafnet' ? (cfg.leaf_net_3p || null) : DEFAULT_NET_3P);
+
+/** Tracks the nets of the game on the form. */
 export function createLeafNet() {
   let net = DEFAULT_NET;
+  let net3 = DEFAULT_NET_3P;
+  let known3 = false; // whether the running server knows `leaf_net_3p`
   return {
-    // fields for the engine config; `on` is whether this game uses learned values
-    config: on => netConfig(on, net),
-    // a loaded game keeps its net; no game (a fresh scenario) goes back to the default
-    load(cfg) { net = netOf(cfg); },
+    // fields for the engine config; `on` is whether this game uses learned
+    // values, `icm` whether it has tournament payouts
+    config: (on, icm = false) => ({ ...netConfig(on, net), ...(known3 ? net3Config(on, net3, icm) : {}) }),
+    // a loaded game keeps its nets; no game (a fresh scenario) goes back to the defaults
+    load(cfg) {
+      net = netOf(cfg);
+      net3 = net3Of(cfg);
+      if (cfg?.leaf_net_3p) known3 = true; // its server built it
+    },
+    // what the running server can do (GET /api/version; null: no reply)
+    server(info) { known3 = (info?.server_level ?? 0) >= NET_3P_LEVEL; },
   };
 }

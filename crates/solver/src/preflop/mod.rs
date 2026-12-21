@@ -20,17 +20,19 @@ pub use icm::{FieldGroup, IcmConfig, IcmSummary};
 pub mod contextual;
 pub mod dataset;
 pub mod evidence;
+pub mod leaf3;
 pub mod leaf_fix;
 mod leaf_model;
 pub mod leaf_total;
 pub mod leafnet;
 pub mod leafnet_catalog;
 pub mod reference;
-pub use leaf_model::{FlopLeaf, LeafRefresh, LeafTerminalSums};
+pub use leaf_model::{FlopLeaf, FlopLeaf3, LeafRefresh, LeafTerminalSums};
 mod continuation;
 mod pairwise;
 pub mod removal;
 pub mod rnr;
+pub mod shape;
 pub use continuation::{ContinuationEstimate, ContinuationPlayerValue};
 mod compare;
 #[cfg(feature = "preflop-research")]
@@ -177,6 +179,13 @@ pub struct PreflopConfig {
     /// priced by the net it was solved with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaf_net: Option<String>,
+    /// The three-player leaf net that prices a flop three players see
+    /// (leaf3.rs), by its shipped name ("v1"): None is none, the check-down
+    /// of every game built before that net shipped. Only under realization
+    /// "leafnet" and without tournament payouts. Kept in saves, so a loaded
+    /// game is priced as it was solved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf_net_3p: Option<String>,
     /// Seats that may never raise: their action menus keep fold/limp/call/check
     /// but drop every raise and jam (prop-player / calling-station constraint
     /// studies). Other seats' menus are unaffected.
@@ -1028,6 +1037,9 @@ pub struct PreflopSolver {
     pub(crate) trust_epoch: u32,
     /// The learned flop correction under realization "leafnet".
     pub(crate) leaf: Option<Box<leaf_model::LeafState>>,
+    /// The three-player leaf net's state (leaf3.rs); None unless the game
+    /// names a net (`leaf_net_3p`) or the research switch LEAF_NET_3P does.
+    pub(crate) leaf3: Option<Box<leaf3::Leaf3State>>,
     /// Pairwise balanced-model shares, filled on first use (see balanced_tables).
     balanced_cache: std::sync::OnceLock<Arc<BalancedTables>>,
 }
@@ -1251,6 +1263,7 @@ impl PreflopSolver {
             pf_free: None,
             trust_epoch: 0,
             leaf: None,
+            leaf3: None,
             balanced_cache: Default::default(),
         };
         let init = root_state(&s.cfg, n);
@@ -1262,6 +1275,7 @@ impl PreflopSolver {
         }
         if s.cfg.realization == "leafnet" {
             s.install_leaf_model()?;
+            s.install_leaf3()?;
         }
         s.regrets = Arena::new(s.arena_len);
         s.strat_sum = Arena::new(s.arena_len);
@@ -1290,6 +1304,16 @@ impl PreflopSolver {
         }
         if self.iteration != 0 {
             return Err("rebuild the game before changing its multiway equity model".into());
+        }
+        if model == "legacy_product" {
+            // the net's correction is added to the multiway model's check-down
+            if self.cfg.leaf_net_3p.is_some() {
+                return Err(
+                    "a game with the three-player leaf net cannot use the legacy multiway model"
+                        .into(),
+                );
+            }
+            self.leaf3 = None;
         }
         self.multiway = if model == "legacy_product" {
             None
@@ -2522,8 +2546,11 @@ impl PreflopSolver {
                 }
                 if let (Some(model), true) = (&self.multiway, nd.live.count_ones() >= 3) {
                     let equities = self.multiway_shares(model, &dists);
+                    // a flop three players see: the three-player net's correction, when it is on
+                    let corr = self.leaf3_correction(node, p);
                     for h in 0..NUM_CLASSES {
-                        out[h] = (prob * (pot_eff * equities[h] - inv_p)) as f32;
+                        let learned = corr.map_or(0.0, |c| nd.pot * c[h] as f64);
+                        out[h] = (prob * (pot_eff * equities[h] + learned - inv_p)) as f32;
                     }
                     return;
                 }
@@ -2881,6 +2908,9 @@ impl PreflopSolver {
         let done = self.try_iterate_inner();
         if done && self.leaf_refresh_due(self.iteration) {
             self.refresh_leaf_values();
+        }
+        if done && self.leaf3_refresh_due(self.iteration) {
+            self.refresh_leaf3_values();
         }
         done
     }
@@ -4149,6 +4179,19 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
     if cfg.card_removal && cfg.icm.is_some() {
         return Err("blockers (card_removal) do not support ICM games yet".into());
     }
+    if let Some(name) = cfg.leaf_net_3p.as_deref() {
+        leaf3::shipped3(name)?;
+        if cfg.realization != "leafnet" {
+            return Err(
+                "the three-player leaf net (leaf_net_3p) needs realization \"leafnet\"".into(),
+            );
+        }
+        if cfg.icm.is_some() {
+            return Err(
+                "the three-player leaf net (leaf_net_3p) does not price tournament payouts".into(),
+            );
+        }
+    }
     if cfg.utg_straddle && cfg.straddle.is_some() {
         return Err("set `utg_straddle` or `straddle`, not both".into());
     }
@@ -4717,6 +4760,9 @@ pub struct GpuCounts {
     /// behind (the ones learned flop values price).
     pub heads_up_terminals: u64,
     pub leaf_terminals: u64,
+    /// Three-player flop terminals with one pot and chips behind (the ones
+    /// the three-player leaf net prices, when the game names one).
+    pub leaf3_terminals: u64,
     /// Terminals with side pots, their pots in total, and how many of the
     /// terminals are multiway.
     pub side_pot_terminals: u64,
@@ -4850,6 +4896,18 @@ impl CountWalk<'_> {
         }
         if multiway {
             gpu.multiway_terminals += 1;
+            if live.count_ones() == 3 && pots == 0 {
+                let invested = settled
+                    .as_ref()
+                    .map_or(&st.invested, |(invested, _)| invested);
+                let left = (0..n)
+                    .filter(|&q| live & (1 << q) != 0)
+                    .map(|q| cfg.left(q, invested[q]))
+                    .fold(f64::MAX, f64::min);
+                if left / pot_of(cfg, invested) > 1e-9 {
+                    gpu.leaf3_terminals += 1;
+                }
+            }
             for p in (0..n).filter(|&p| live & (1 << p) != 0) {
                 for q in (0..n).filter(|&q| q != p && live & (1 << q) != 0) {
                     let (word, bit) = (sources[q] as usize / 64, sources[q] % 64);

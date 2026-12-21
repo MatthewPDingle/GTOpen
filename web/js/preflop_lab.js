@@ -147,6 +147,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const icmControls = createIcmControls(els, positionsFor, () => { syncSplash(); estSoon(); });
   syncSplash();
   const leafNets = createLeafNet();
+  // a new game prices three-player flops with the three-player net only on a server that knows it
+  api.version().then(info => leafNets.server(info)).catch(() => leafNets.server(null));
   // hero mode's trust dial, fed by every status poll
   const trustDial = els.trust ? initPreflopTrust(els.trust, { toast, positions: () => S.positions || [] }) : null;
   // Range source: this game's solve, or the pre-solved GTO charts walked
@@ -445,6 +447,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     three_way_table_v1: 'Three-player pots are valued with all three hands dealt from one deck. Pots with four or more players use a rougher estimate.',
     legacy_product: 'This saved game keeps the older estimate for pots with three or more players. BUILD GAME starts a game with the current one.',
   };
+  const THREE_NET_LABEL = '3 players \u00b7 learned, 4+ \u00b7 estimate';
+  const THREE_NET_TIP = 'Flops three players see are valued by a second leaf net, trained on solved three-player flops. ' +
+    'Pots with four or more players, and three-player pots with a side pot or everyone all in, are valued by an estimate of each hand\u2019s share at showdown, after rake.';
   function renderModelStrip() {
     const visible = S.built && !canon.on;
     modelStrip.classList.toggle('hidden', !visible);
@@ -459,13 +464,17 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       : builtCfg.icm
         ? statusChip('no blockers', 'Games with tournament payouts are solved without blockers for now.')
         : statusChip('no blockers', 'This game was saved before blockers were added. RE-SOLVE continues it as it is; BUILD GAME starts a game with blockers.');
+    // flops three players see, priced by the three-player net
+    const three = value === 'leafnet' && !!builtCfg.leaf_net_3p;
     modelStrip.replaceChildren(
       statusChip(legacy ? 'older flop values' : VALUE_LABEL[value],
         legacy
           ? 'This saved game keeps the flop values it was solved with. RE-SOLVE continues it; BUILD GAME starts a game with the current ones.'
-          : valueTip(value, !!builtCfg.icm)),
-      ...(S.multiwayModel ? [statusChip(MULTIWAY_LABEL[S.multiwayModel] || S.multiwayModel,
-        MULTIWAY_TIP[S.multiwayModel] || '')] : []),
+          : valueTip(value, !!builtCfg.icm, three)),
+      ...(S.multiwayModel ? [three && S.multiwayModel === 'coupled_deck_v1'
+        ? statusChip(THREE_NET_LABEL, THREE_NET_TIP)
+        : statusChip(MULTIWAY_LABEL[S.multiwayModel] || S.multiwayModel,
+          MULTIWAY_TIP[S.multiwayModel] || '')] : []),
       blockers,
     );
   }
@@ -855,7 +864,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // the value model and, for learned flop values, its net
   function model() {
     return {
-      realization: NEW_GAME_MODEL, ...leafNets.config(true),
+      realization: NEW_GAME_MODEL, ...leafNets.config(true, !!icmControls.config().icm),
       ...blockersConfig(!!icmControls.config().icm),
     };
   }
@@ -914,6 +923,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         !confirm('The current game has not been saved — building a new game discards its solve. Continue?')) {
       return false;
     }
+    // the server may have been restarted on a newer build since the page opened
+    try { leafNets.server(await api.version()); } catch { /* no reply: an older server */ }
     let cfg;
     try { cfg = config(); } catch (e) { toast(e.message, true); return false; }
     // A GTOpen program from before these settings would ignore them and

@@ -390,6 +390,395 @@ pub fn sizes3(o: &Opts) {
     }
 }
 
+/// Examples of the current three-player game mix without solving them, one
+/// per line as a job's own inputs: `--jobs N` jobs of `--per-job` examples
+/// from `--contributor`'s block (a name of its own, so the numbers never
+/// meet a pooled job's), drawn for the card cap `--max-vram` as a generator
+/// with that cap draws them. For training data that needs ranges and flops
+/// like the pool's but no solve (tools/leafnet3).
+pub fn draw3(o: &Opts) {
+    let cap = super::vram_cap3(o);
+    let mut sync = solver::datagen_mix::MixSync::open(&super::mix_dir(o));
+    let _ = sync.refresh_if_due();
+    let Some(id) = sync
+        .book
+        .open_ids()
+        .into_iter()
+        .find(|id| sync.book.mixes[id].players == 3)
+    else {
+        fail("no three-player game mix is published".into());
+    };
+    let login = o.contributor.clone().unwrap_or_else(|| "leafnet3".into());
+    let per_job = if o.per_job_set {
+        o.per_job
+    } else {
+        datagen3::DEFAULT_PER_JOB3
+    };
+    let stdout = std::io::stdout();
+    let mut out = std::io::BufWriter::new(stdout.lock());
+    for k in 0..o.jobs.unwrap_or(1) {
+        let job = datagen::mix_job(&login, id, k);
+        for index in 0..per_job {
+            let (ex, _) = sync
+                .book
+                .sized_inputs3(id, job, index, cap)
+                .unwrap_or_else(|e| fail(e));
+            writeln!(out, "{}", serde_json::to_string(&ex).unwrap())
+                .unwrap_or_else(|e| fail(e.to_string()));
+        }
+    }
+}
+
+/// For each line on stdin (a JSON object with a flop `board` and three
+/// 169-class ranges `range`, in flop action order), the same object with
+/// `reach` and `eq` added: each class's combo mass on that flop and its
+/// showdown equity against the other two ranges, exactly as a solved
+/// example stores them ([`datagen3::class_values`]), but with nothing
+/// solved. A line whose ranges cannot be dealt together on its flop comes
+/// back with an `error` instead. Runs on the CPU.
+pub fn eq3() {
+    use solver::multiway::{tree::MwTreeConfig, MwSpotConfig};
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut out = std::io::BufWriter::new(stdout.lock());
+    for line in stdin.lock().lines() {
+        let line = line.unwrap_or_else(|e| fail(e.to_string()));
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut v: serde_json::Value =
+            serde_json::from_str(&line).unwrap_or_else(|e| fail(format!("eq3: {e}")));
+        let board = v["board"].as_str().unwrap_or("").to_string();
+        let range: [Vec<f32>; NP] = serde_json::from_value(v["range"].clone())
+            .unwrap_or_else(|e| fail(format!("eq3: range: {e}")));
+        // a check-down tree: the equities need the hands and the runouts, not the betting
+        let config = MwSpotConfig {
+            board,
+            ranges: std::array::from_fn(|p| datagen::range_text(&range[p])),
+            tree: MwTreeConfig::uniform(100.0, 100.0, &[], &[]),
+            seats: None,
+        };
+        match MwSpot::new(config) {
+            Ok(spot) => {
+                let zero: [Vec<f32>; NP] = std::array::from_fn(|p| vec![0.0; spot.hands[p].len()]);
+                let values = datagen3::class_values(&spot, &zero);
+                v["reach"] = serde_json::json!(values.reach);
+                v["eq"] = serde_json::json!(values.eq);
+            }
+            Err(e) => v["error"] = serde_json::json!(e),
+        }
+        writeln!(out, "{v}").unwrap_or_else(|e| fail(e.to_string()));
+        out.flush().ok();
+    }
+}
+
+/// `datagen leaves3 GAME.bin --out DIR [--leaves N] [--boards M] [--seed S]`:
+/// a solved preflop game's three-player flop leaves as three-player
+/// examples, each on `--boards` random flops, so exact solves can score the
+/// three-player leaf net on ranges a real preflop solution produces
+/// (`datagen solve3`), and so the net can practise on such ranges without a
+/// solve (tools/leafnet3/practice.py). The leaves are split evenly over the
+/// pot types, taking the ones that carry the most chips within each type,
+/// as `datagen leaves` does for heads-up flops. Writes DIR/inputs3.jsonl
+/// and DIR/leaves3.json.
+pub fn leaves3(o: &Opts) {
+    use solver::preflop::{equity::EquityTable, leafnet::POT_TYPES, PreflopSolver};
+    let game = o
+        .positional
+        .first()
+        .unwrap_or_else(|| fail(super::USAGE.into()));
+    let samples = std::env::var("PREFLOP_EQ_SAMPLES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20_000);
+    let eq = Arc::new(EquityTable::load_or_build(
+        "cache/preflop_eq169.bin",
+        samples,
+    ));
+    let s = PreflopSolver::load_game(game, eq).unwrap_or_else(|e| fail(format!("{game}: {e}")));
+    // Only a plain solve's ranges are the game's own (the rule of `share_situation`).
+    if s.has_overrides() || s.hero.is_some() {
+        fail(format!(
+            "{game}: not a plain solve (it has a player model, a hero or a lock)"
+        ));
+    }
+    if s.cfg.icm.is_some() {
+        fail(format!("{game}: the game pays tournament prizes"));
+    }
+    let mut all = s.three_way_flop_leaves();
+    let in_game = all.len();
+    let total: f64 = all.iter().map(|l| l.reach * l.pot_bb).sum();
+    let reach_all: f64 = all.iter().map(|l| l.reach).sum();
+    all.sort_by(|a, b| {
+        (b.reach * b.pot_bb)
+            .partial_cmp(&(a.reach * a.pot_bb))
+            .unwrap()
+    });
+    // even split over pot types; a type with fewer leaves passes its share on
+    let mut by_type: Vec<Vec<_>> = vec![Vec::new(); POT_TYPES.len()];
+    for leaf in all {
+        by_type[leaf.raises.min(3) as usize].push(leaf);
+    }
+    let mut quota = vec![0usize; POT_TYPES.len()];
+    let mut left = o.leaves;
+    while left > 0 && (0..POT_TYPES.len()).any(|t| quota[t] < by_type[t].len()) {
+        for t in 0..POT_TYPES.len() {
+            if left > 0 && quota[t] < by_type[t].len() {
+                quota[t] += 1;
+                left -= 1;
+            }
+        }
+    }
+    let mut all: Vec<_> = by_type
+        .into_iter()
+        .zip(&quota)
+        .flat_map(|(v, &q)| v.into_iter().take(q))
+        .collect();
+    all.sort_by(|a, b| {
+        (b.reach * b.pot_bb)
+            .partial_cmp(&(a.reach * a.pot_bb))
+            .unwrap()
+    });
+    let covered: f64 = all.iter().map(|l| l.reach * l.pot_bb).sum();
+    std::fs::create_dir_all(&o.out).unwrap_or_else(|e| fail(format!("{}: {e}", o.out.display())));
+    let r2 = |x: f64| (x * 100.0).round() / 100.0;
+    let mut inputs = String::new();
+    let mut described = Vec::new();
+    // estimated card memory of every example's solve, GB (f64::INFINITY: the tree cannot be built).
+    // Building a tree to count it takes a moment, so a big export (practice flops, not solves) goes without.
+    let sized = all.len() * o.boards as usize <= 1000;
+    let mut sizes: Vec<f64> = Vec::new();
+    for (rank, leaf) in all.iter().enumerate() {
+        let job = datagen3::LEAF3_JOB_BASE + rank as u64;
+        let mut largest = 0f64;
+        for index in 0..o.boards {
+            let mut rng = datagen::Rng::new(
+                o.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ job.wrapping_mul(31) ^ index as u64,
+            );
+            let ex = Inputs3 {
+                job,
+                index,
+                board: datagen::random_flop(&mut rng),
+                pot_type: POT_TYPES[leaf.raises.min(3) as usize].to_string(),
+                pot_bb: r2(leaf.pot_bb),
+                stack_bb: r2(leaf.stack_bb),
+                rake_pct: s.cfg.rake_pct / 100.0,
+                rake_cap_bb: s.cfg.rake_cap,
+                range: std::array::from_fn(|p| datagen::export_range(&leaf.range[p], o.tokens)),
+                attempt: 0,
+                pot_scale: 1.0,
+            };
+            if sized {
+                let bytes = datagen3::estimated_vram_bytes3(&ex);
+                let gb = if bytes == u64::MAX {
+                    f64::INFINITY
+                } else {
+                    bytes as f64 / 1e9
+                };
+                sizes.push(gb);
+                largest = largest.max(gb);
+            }
+            inputs.push_str(&serde_json::to_string(&ex).unwrap());
+            inputs.push('\n');
+        }
+        described.push(serde_json::json!({
+            "job": job, "path": leaf.path, "positions": leaf.positions, "pot_bb": leaf.pot_bb,
+            "stack_bb": leaf.stack_bb, "raises": leaf.raises, "reach": leaf.reach,
+            "chip_share": leaf.reach * leaf.pot_bb / total.max(1e-12),
+            // the largest of its boards; null when a tree cannot be built
+            "est_gb": (sized && largest.is_finite()).then(|| r2(largest)),
+        }));
+    }
+    let summary = serde_json::json!({
+        "game": game, "realization": s.cfg.realization, "iteration": s.iteration, "positions": s.cfg.positions,
+        "stack": s.cfg.stack, "rake_pct": s.cfg.rake_pct, "rake_cap": s.cfg.rake_cap,
+        "three_player_flop_share": reach_all,
+        "leaves_in_game": in_game, "exported": all.len(), "boards_per_leaf": o.boards,
+        "chip_share_covered": covered / total.max(1e-12), "leaves": described,
+    });
+    let write = |name: &str, text: String| {
+        let p = o.out.join(name);
+        std::fs::write(&p, text).unwrap_or_else(|e| fail(format!("{}: {e}", p.display())));
+    };
+    write("inputs3.jsonl", inputs);
+    write(
+        "leaves3.json",
+        serde_json::to_string_pretty(&summary).unwrap(),
+    );
+    let per_type: Vec<String> = POT_TYPES
+        .iter()
+        .zip(&quota)
+        .map(|(t, q)| format!("{q} {t}"))
+        .collect();
+    println!(
+        "{} seats, {:.0} bb, rake {}% cap {} bb, {} rounds, a hand sees a three-player flop {:.3}% of the time",
+        s.cfg.positions.len(),
+        s.cfg.stack,
+        s.cfg.rake_pct,
+        s.cfg.rake_cap,
+        s.iteration,
+        100.0 * reach_all
+    );
+    println!(
+        "{} of the game's {in_game} three-player flop leaves ({}) x {} boards ({:.0}% of the chips that reach three-player flops) -> {}",
+        all.len(),
+        per_type.join(", "),
+        o.boards,
+        100.0 * covered / total.max(1e-12),
+        o.out.join("inputs3.jsonl").display()
+    );
+    // How much of this a card can solve: `solve3` leaves out what does not fit.
+    let mut sorted = sizes.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    if let (Some(&least), Some(&most)) = (sorted.first(), sorted.last()) {
+        let fits = |cap: f64| sizes.iter().filter(|&&g| g <= cap).count();
+        println!(
+            "estimated card memory per example: {:.1} to {:.1} GB, half under {:.1} GB; {} of {} fit 8 GB, {} fit 16 GB, {} fit 24 GB, {} fit 32 GB",
+            least,
+            most,
+            sorted[sorted.len() / 2],
+            fits(8.0),
+            sizes.len(),
+            fits(16.0),
+            fits(24.0),
+            fits(32.0)
+        );
+    }
+}
+
+/// `datagen solve3 DIR [--max-vram GB] [--reserve-gb G]`: solve every
+/// example of DIR/inputs3.jsonl with the pool's three-player menu into
+/// DIR/job3-leaves.jsonl, a file laid out like a pooled three-player job
+/// (so the same tools read it). Examples already in the file are skipped,
+/// so a run that was stopped carries on. An example whose tree does not fit
+/// the card (`--max-vram`), or that could not be solved on a second try, is
+/// written as a `skipped` line and the run goes on.
+pub fn solve3(o: &Opts) {
+    let dir = PathBuf::from(
+        o.positional
+            .first()
+            .unwrap_or_else(|| fail(super::USAGE.into())),
+    );
+    let source = dir.join("inputs3.jsonl");
+    let text = std::fs::read_to_string(&source)
+        .unwrap_or_else(|e| fail(format!("{}: {e}", source.display())));
+    let out = dir.join("job3-leaves.jsonl");
+    let cap = super::vram_cap3(o);
+    let mut done = std::collections::HashSet::new();
+    let old = std::fs::read_to_string(&out).unwrap_or_default();
+    for line in old.lines() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+            if v["type"] == "example" || v["type"] == "skipped" {
+                done.insert((
+                    v["job"].as_u64().unwrap_or(0),
+                    v["index"].as_u64().unwrap_or(0),
+                ));
+            }
+        }
+    }
+    let all: Vec<Inputs3> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| fail(format!("inputs3.jsonl: {e}"))))
+        .collect();
+    let todo: Vec<&Inputs3> = all
+        .iter()
+        .filter(|ex| !done.contains(&(ex.job, ex.index as u64)))
+        .collect();
+    println!(
+        "{} to solve ({} already in {})",
+        todo.len(),
+        done.len(),
+        out.display()
+    );
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&out)
+        .unwrap_or_else(|e| fail(format!("{}: {e}", out.display())));
+    if old.is_empty() {
+        let engine = if use_gpu() { "gpu" } else { "cpu" };
+        let mut h = JobHeader::new(
+            datagen3::LEAF3_JOB_BASE,
+            "leaves3",
+            all.len() as u32,
+            o.target,
+            o.max_iters,
+            engine,
+            cap,
+            None,
+        );
+        h.format = datagen3::FORMAT3.into();
+        h.format_version = datagen3::FORMAT3_VERSION;
+        h.menu = datagen3::MENU3.into();
+        writeln!(f, "{}", serde_json::to_string(&h).unwrap())
+            .unwrap_or_else(|e| fail(e.to_string()));
+    }
+    let t0 = std::time::Instant::now();
+    for (n, ex) in todo.iter().enumerate() {
+        let tree_bytes = datagen3::estimated_vram_bytes3(ex);
+        let fits = cap.is_none_or(|c| tree_bytes as f64 <= c * 1e9);
+        let mut result = if fits {
+            solve_example3(ex, tree_bytes, o)
+        } else {
+            Err("the tree does not fit this card".to_string())
+        };
+        if fits && result.is_err() && use_gpu() {
+            // something else may have had the card's memory for a moment: one more try
+            eprintln!(
+                "  leaf {} board {}  could not be solved ({}); trying once more in a minute",
+                ex.job - datagen3::LEAF3_JOB_BASE,
+                ex.index,
+                result.as_ref().unwrap_err()
+            );
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            result = solve_example3(ex, tree_bytes, o);
+        }
+        let head = format!(
+            "  {}/{}  leaf {} board {} {:8} {:6} pot {:6.2}bb stack {:6.1}bb  {:4.1} GB",
+            n + 1,
+            todo.len(),
+            ex.job - datagen3::LEAF3_JOB_BASE,
+            ex.index,
+            ex.board,
+            ex.pot_type,
+            ex.pot_bb,
+            ex.stack_bb,
+            tree_bytes as f64 / 1e9
+        );
+        let line = match result {
+            Ok(rec) => {
+                println!(
+                    "{head}  iter {:4}  exploit {:5.2}%  [{:.1} min, {}; {:.0} min in all]",
+                    rec.iterations,
+                    rec.exploit_pct_pot,
+                    rec.seconds / 60.0,
+                    rec.ended,
+                    t0.elapsed().as_secs_f64() / 60.0
+                );
+                serde_json::to_string(&rec).unwrap()
+            }
+            Err(reason) => {
+                println!("{head}  left out: {reason}");
+                let reason: String = reason
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(200)
+                    .collect();
+                serde_json::to_string(&Skipped3 {
+                    kind: "skipped".into(),
+                    job: ex.job,
+                    index: ex.index,
+                    reason,
+                })
+                .unwrap()
+            }
+        };
+        writeln!(f, "{line}").unwrap_or_else(|e| fail(e.to_string()));
+        f.sync_all().ok();
+    }
+}
+
 /// Check a three-player job file: the header and its game mix, every
 /// example's inputs and size drawn again from (mix, job, index, cap), the
 /// values for plausibility, and a re-solve of up to [`RECHECK_MOST`] of the
