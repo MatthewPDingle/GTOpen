@@ -1,7 +1,7 @@
 // My Hands, WHY for one of the user's decisions (web/js/hand_why.js): the
 // rows and words made from what the hands worker keeps on a decision.
 import assert from 'node:assert/strict';
-import { PARTS, WHYS_SHOWN, decisionWhy, decisionWhys, whyNote, lacksWhy } from '../web/js/hand_why.js';
+import { PARTS, WHYS_SHOWN, decisionWhy, decisionWhys, whyNote, lacksWhy, namesOld } from '../web/js/hand_why.js';
 
 const CHECK_BET = [{ kind: 'check', label: 'Check', amount: 0 }, { kind: 'bet', label: 'Bet 26.40 (100%)', amount: 26.4 }];
 // queens on 9s 5d 4d Ac after betting the flop: a real split from a test
@@ -15,7 +15,7 @@ const who = [
 const turn = (chosen, why = { base: 0, target: 1, river: false, gain: -2.325, parts, who }) => ({
   street: 1, board: ['9s', '5d', '4d', 'Ac'], pot: 26.4, actions: CHECK_BET, freqs: [0.8, 0.2], mine: [1, 0], chosen, evs: [11.83, 9.51], why,
 });
-assert.equal(PARTS.length, 8);
+assert.equal(PARTS.length, 9);
 
 // ----- the user's own bet, a mistake -----
 {
@@ -94,6 +94,46 @@ const facing = (chosen, evs = [0, -0.6, -0.3], freqs = [0.7, 0.2, 0.1], mine = [
   assert.equal(raise.best, undefined);
   assert.equal(raise.head, 'Raise 9.00 compared with your call');
   assert.equal(raise.rows[0].label, 'Bluff');
+}
+{
+  // ace king facing a flop bet (the hand from the 21 Dec 2026 report): the
+  // other ace kings are the same hand, which splits the pot. Checked before
+  // the server told them apart they were "better ace high" it was "behind".
+  const d = facing(1, [0, 2.16, 1.09], [0.3, 0.6, 0.1], [0, 1, 0]);
+  Object.assign(d, { street: 0, board: ['5h', '4d', 'Js'] });
+  const oldCall = { base: 0, target: 1, river: false, closes: true, gain: 2.17, parts: [7.91, 0, 0, 0.4, 0, -6.14, 0, 0],
+    who: [[[18, 5.2], [20, 2.71]], [], [], [[18, 0.4]], [], [[9, -4], [8, -2.14]], [], []] };
+  const oldRaise = { base: 1, target: 2, river: false, closes: false, gain: -1.07, parts: [0, 7.02, 1.82, 0, 0, 0, 0, -9.65],
+    who: [[], [[19, 4], [20, 3.02]], [[18, 1.2], [13, 0.62]], [], [], [], [], [[9, -6], [8, -3.65]]] };
+  d.whys = [oldCall, oldRaise];
+  const before = decisionWhys(d, ['As', 'Kh']);
+  assert.equal(before[0].rows[1].text, 'behind better ace high now, wins often enough later');
+  assert.equal(before[1].rows[1].text, 'folds out better ace high and underpairs');
+  assert.equal(namesOld(d, ['As', 'Kh']), true, 'the WHY button under the hand checks it again');
+  // the same decision from a server that tells the same hand apart
+  const same = 255;
+  d.whys = [
+    { ...oldCall, parts: [7.91, 0, 0, 0, 0, -6.14, 0, 0, 0.4], who: [...oldCall.who.slice(0, 3), [], ...oldCall.who.slice(4), [[same, 0.4]]] },
+    { ...oldRaise, parts: [...oldRaise.parts, 0], who: [[], oldRaise.who[1], [[same, 1.2], [13, 0.62]], [], [], [], [], oldRaise.who[7], []] },
+  ];
+  const [call, raise] = decisionWhys(d, ['As', 'Kh']);
+  assert.deepEqual(call.rows.map(r => [r.label, r.text]), [
+    ['Ahead', 'beats weaker ace high and air'],
+    ['Chops', 'splits the pot with the same hand'],
+    ['Loses', 'loses to top pair and overpairs'],
+  ]);
+  assert.ok(Math.abs(call.net - 2.17) < 1e-9 && Math.abs(call.gains - 8.31) < 1e-9, 'the split pot counts as a gain');
+  assert.equal(call.type, 'Bluff-catcher');
+  assert.equal(raise.rows[1].text, 'folds out the same hand and underpairs');
+  assert.equal(namesOld(d, ['As', 'Kh']), false);
+  // an older check that names no hand of the user's own kind as better needs no second look
+  d.whys = [{ ...oldCall, who: [oldCall.who[0], [], [], [[9, 0.4]], [], oldCall.who[5], [], []] }];
+  assert.equal(namesOld(d, ['As', 'Kh']), false);
+  // "loses to better top pair" can be true: no reason to check again
+  d.whys = [{ ...oldCall, parts: [7.91, 0, 0, 0, 0, -6.14, 0, 0], who: [oldCall.who[0], [], [], [], [], [[18, -6.14]], [], []] }];
+  assert.equal(namesOld(d, ['As', 'Kh']), false);
+  assert.equal(namesOld({ street: 0, actions: FCR, why: { none: 'fold' } }, ['As', 'Kh']), false);
+  assert.equal(namesOld(null, ['As', 'Kh']), false);
 }
 {
   // the user folded, as the solve does: nothing is "best", the call is explained

@@ -12,17 +12,19 @@ import { texOf } from './textures.js';
 import { GROUPS, GAINS, COSTS, sharesOf, mainOf, storyOf, QUIET, PLAYED } from './why.js';
 import { FLOP_KINDS, MIN_FLOPS, MIN_SHARE } from './report_short.js';
 
-/** The server's part order (PARTS in reasons.rs). */
-export const PART_ORDER = ['value', 'denial', 'bluff', 'draw', 'lost', 'pays', 'bloat', 'raised'];
+/** The server's part order (PARTS in reasons.rs). The last, a call's split
+ *  pot, is 0 in a bet's reasons; a report saved before it has eight. */
+export const PART_ORDER = ['value', 'denial', 'bluff', 'draw', 'lost', 'pays', 'bloat', 'raised', 'split'];
+const NP = PART_ORDER.length;
 /** A kind of hand under this share of the range gets no line. */
 export const MIN_HAND_SHARE = 0.01;
 
-const blank = () => ({ reach: 0, betting: 0, all: new Array(8).fill(0), bet: new Array(8).fill(0), who: PART_ORDER.map(() => new Map()) });
+const blank = () => ({ reach: 0, betting: 0, all: new Array(NP).fill(0), bet: new Array(NP).fill(0), who: PART_ORDER.map(() => new Map()) });
 
 function add(acc, g, weight) {
   acc.reach += weight * g.reach;
   acc.betting += weight * g.betting;
-  for (let n = 0; n < 8; n++) {
+  for (let n = 0; n < NP; n++) {
     acc.all[n] += weight * (g.all[n] || 0);
     acc.bet[n] += weight * (g.bet[n] || 0);
     for (const [o, x] of g.who?.[n] || []) acc.who[n].set(o, (acc.who[n].get(o) || 0) + weight * x);
