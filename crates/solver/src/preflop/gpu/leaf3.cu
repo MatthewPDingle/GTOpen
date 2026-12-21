@@ -32,3 +32,23 @@ extern "C" __global__ void pf_leaf3_terminal(
     float* out = val + (size_t)val_slot[nd] * NC;
     for (int h = threadIdx.x; h < NC; h += blockDim.x) out[h] += g * c[h];
 }
+
+// The reaches the net reads, gathered after an average-strategy down pass
+// (mode 1): out[terminal][seat in flop action order][169] = that seat's
+// reach block at the terminal. The host runs the net on them
+// (refresh_leaf3_from), so a refresh downloads these few numbers instead of
+// both arenas.
+extern "C" __global__ void pf_leaf3_gather(
+    const u32* __restrict__ terms, u32 count, int np,
+    const int* __restrict__ seats, const u32* __restrict__ reach_src,
+    const float* __restrict__ reach, float* out)
+{
+    if (blockIdx.x >= count) return;
+    u32 nd = terms[blockIdx.x];
+    const int* trio = seats + (size_t)blockIdx.x * 3;
+    for (int side = 0; side < 3; side++) {
+        const float* r = reach + (size_t)reach_src[(size_t)nd * np + trio[side]] * NC;
+        float* o = out + ((size_t)blockIdx.x * 3 + side) * NC;
+        for (int h = threadIdx.x; h < NC; h += blockDim.x) o[h] = r[h];
+    }
+}

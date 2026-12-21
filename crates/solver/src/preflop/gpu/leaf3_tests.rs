@@ -6,6 +6,8 @@
 //! These need a CUDA card:
 //! `cargo test --release --features gpu -p solver --lib leaf3_tests -- --test-threads=1`.
 //! One does not, and holds the others up: `the_test_nets_move_the_values`.
+//! A refresh on the card is held to the host's in
+//! `a_refresh_on_the_card_matches_the_host_refresh`.
 use super::*;
 use crate::preflop::{
     equity::EquityTable,
@@ -280,4 +282,59 @@ fn a_game_without_the_net_has_no_three_player_tables() {
     g.upload_leaf3_corr(&s).unwrap();
     let (cpu, gpu) = (s.gaps_and_evs(), g.gaps_and_evs().unwrap());
     assert!(close(&cpu, &gpu), "cpu {cpu:?} gpu {gpu:?}");
+}
+
+/// A refresh on the card (reaches gathered there, the net on the host) gives
+/// the host's refresh at the same average strategies, with the shipped net,
+/// whose output follows the ranges; the plans that cannot gather say so and
+/// leave the host to refresh after a download.
+#[test]
+fn a_refresh_on_the_card_matches_the_host_refresh() {
+    let shipped = crate::preflop::leaf3::LeafNet3::load_shipped("v1").unwrap();
+    for (n, blockers, plan) in [
+        (3, false, "normal"),
+        (3, true, "server"),
+        (4, true, "normal"),
+        (4, false, "large"),
+    ] {
+        let at = format!("{n} seats, blockers {blockers}, {plan} plan");
+        let mut s = game(n, blockers, false);
+        s.leaf3.as_mut().unwrap().net = shipped.clone();
+        for _ in 0..20 {
+            s.iterate();
+        }
+        s.refresh_leaf3_values().unwrap();
+        let mut g = engine(&s, plan);
+        for _ in 0..30 {
+            g.iterate(&mut s).unwrap(); // moves the host's count, not its arenas
+        }
+        let round = s.iteration;
+        if plan == "large" {
+            assert!(!g.refresh_leaf3_on_gpu(&mut s, round).unwrap(), "{at}");
+            continue;
+        }
+        assert!(g.refresh_leaf3_on_gpu(&mut s, round).unwrap(), "{at}");
+        let st = s.leaf3.as_ref().unwrap();
+        assert_eq!(st.fresh_at, Some(round), "{at}");
+        let on_card = st.corr.clone();
+        // the device holds what the host computed
+        let evaluated = g.gaps_and_evs().unwrap();
+        // the host's way: download the solve, walk it, run the net
+        g.sync_to_cpu(&mut s).unwrap();
+        s.refresh_leaf3_values().unwrap();
+        let on_host = &s.leaf3.as_ref().unwrap().corr;
+        let worst = on_card
+            .iter()
+            .zip(on_host)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
+        assert!(worst < 1e-4, "{at}: corrections differ by {worst}");
+        let spread = on_host.iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!(spread > 0.01, "{at}: the net says nothing ({spread})");
+        let host = s.gaps_and_evs();
+        assert!(
+            close(&host, &evaluated),
+            "{at}: cpu {host:?} gpu {evaluated:?}"
+        );
+    }
 }

@@ -175,7 +175,14 @@ game). Config shape (see `PreflopConfig` in
 - `realization`: new UI scenarios use "leafnet" with `leaf_net: "v4"`
   ("learned flop values", on by default since 2026-11): the balanced model
   plus a net's correction at heads-up flop leaves, trained on exact flop
-  solves. Unticked, and always with ICM payouts, they use "balanced"
+  solves. Since 1.56.0 a new game without tournament payouts also names
+  `leaf_net_3p: "v1"`, the three-player leaf net (`preflop/leaf3.rs`,
+  `tools/leafnet3`), which corrects the check-down value of flops three
+  players see; such a game saves as `GTOPREFLOPC` (v12). The page sends it
+  only to a server of level 29 or more (`createLeafNet` in
+  `web/js/preflop_leafnet.js`, `node tools/test_preflop_leafnet.mjs`), and a
+  loaded game keeps what it names, so older saves stay check-down games.
+  Four or more players on a flop are still a check-down. Unticked, and always with ICM payouts, they use "balanced"
   (relative class priors, pot-conserving HU shares, explicit configured
   rake, charged once on the pot at the flop). Neither is a newly trained
   rake-free model. "calibrated" retains embedded training rake;

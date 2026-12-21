@@ -12,12 +12,14 @@
 //! way the heads-up leaf net's correction is added to the balanced value
 //! ([`super::leaf_model`]).
 //!
-//! Off unless the environment names a net file (`LEAF_NET_3P=path`), and
-//! then only under realization "leafnet", in a game without tournament
-//! payouts: research until it has been measured on solved flops of real
-//! ranges. A flop with a side pot, or with nobody's chips behind, keeps the
-//! check-down value. The net runs on the host on either engine; the GPU
-//! engine holds its output on the card and adds it there (gpu/leaf3.rs).
+//! On for a game that names a shipped net (`PreflopConfig::leaf_net_3p`,
+//! [`SHIPPED_NETS_3P`]) or, for research, when the environment names a net
+//! file (`LEAF_NET_3P=path`); only under realization "leafnet", in a game
+//! without tournament payouts. A game that names none keeps the check-down,
+//! as every game built before the net shipped does. A flop with a side pot,
+//! or with nobody's chips behind, keeps the check-down value. The net runs
+//! on the host on either engine; the GPU engine holds its output on the card
+//! and adds it there (gpu/leaf3.rs).
 //!
 //! The file is the heads-up net's container (`tools/datagen/leafnet_io.py`)
 //! with 517 inputs and 507 outputs; `tools/leafnet3/pool3.py` defines the
@@ -45,6 +47,41 @@ const NO_SLOT: u32 = u32::MAX;
 /// flops, averaged over flops, stay far inside it; a net asked about
 /// ranges unlike any it was trained on should not be able to do worse.
 const MAX_CORRECTION: f32 = 1.0;
+
+/// A three-player net that ships in cache/.
+pub struct ShippedNet3 {
+    pub name: &'static str,
+    pub file: &'static str,
+    pub desc: &'static str,
+}
+
+/// The shipped three-player nets, newest first.
+///
+/// v1 (2026-12-21) is the mean of three 2x512 nets that do not see the flop.
+/// A flop-aware teacher model, fitted on the pool's 2,579 solved
+/// three-player flops, gave a value to 129,194 practice flops: random ranges
+/// as the pool has them and the three-way ranges of solved Preflop Lab
+/// games. The nets learned that value averaged over flops (tools/leafnet3,
+/// `real.py` run "all"; byte for byte).
+pub const SHIPPED_NETS_3P: [ShippedNet3; 1] = [ShippedNet3 {
+    name: "v1",
+    file: "leaf_net_3p_v1.bin",
+    desc: "shipped with GTOpen: mean of three nets, trained on solved three-player flops of the pool and on the three-way ranges of solved preflop games",
+}];
+
+/// The shipped three-player net of that name (`PreflopConfig::leaf_net_3p`).
+pub fn shipped3(name: &str) -> Result<&'static ShippedNet3, String> {
+    SHIPPED_NETS_3P
+        .iter()
+        .find(|n| n.name == name)
+        .ok_or_else(|| {
+            let names: Vec<&str> = SHIPPED_NETS_3P.iter().map(|n| n.name).collect();
+            format!(
+                "three-player leaf net \"{name}\" is not a shipped net ({})",
+                names.join(", ")
+            )
+        })
+}
 
 struct Dense {
     rows: usize,
@@ -163,6 +200,16 @@ impl LeafNet3 {
         let p = path.as_ref();
         let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
         Self::from_bytes(&bytes).map_err(|e| format!("{}: {e}", p.display()))
+    }
+
+    /// A shipped net by its name, from cache/ (the server runs from the repo
+    /// root, tests from crates/solver).
+    pub fn load_shipped(name: &str) -> Result<Arc<Self>, String> {
+        let file = shipped3(name)?.file;
+        Self::load(format!("cache/{file}"))
+            .or_else(|_| Self::load(format!("../../cache/{file}")))
+            .map(Arc::new)
+            .map_err(|e| format!("three-player leaf net {name}: {e}"))
     }
 
     /// The input vector, exactly as `tools/leafnet3/pool3.py` builds it:
@@ -300,9 +347,20 @@ pub struct Leaf3Refresh {
 }
 
 impl PreflopSolver {
-    /// `LEAF_NET_3P=path`: price three-player flops with that net (called
-    /// from `new` under realization "leafnet").
-    pub(super) fn install_leaf3_from_env(&mut self) -> Result<(), String> {
+    /// The game's own three-player net (`leaf_net_3p`), else the research
+    /// switch's (called from `new` under realization "leafnet").
+    pub(super) fn install_leaf3(&mut self) -> Result<(), String> {
+        match self.cfg.leaf_net_3p.clone() {
+            Some(name) => {
+                let net = LeafNet3::load_shipped(&name)?;
+                self.install_leaf3_net(net)
+            }
+            None => self.install_leaf3_from_env(),
+        }
+    }
+
+    /// `LEAF_NET_3P=path`: price three-player flops with that net.
+    fn install_leaf3_from_env(&mut self) -> Result<(), String> {
         match std::env::var("LEAF_NET_3P") {
             Ok(p) if !p.trim().is_empty() => {
                 let net = LeafNet3::load(p.trim()).map_err(|e| format!("LEAF_NET_3P: {e}"))?;
@@ -418,22 +476,50 @@ impl PreflopSolver {
     /// Run the net on the current average strategies and price the
     /// three-player flop terminals with its output from here on.
     pub fn refresh_leaf3_values(&mut self) -> Option<Leaf3Refresh> {
-        let mut st = self.leaf3.take()?;
+        let st = self.leaf3.as_ref()?;
         // reaches of the three seats at every learned terminal, under the average strategies
         let mut at: Vec<Option<[Vec<f32>; SEATS]>> = vec![None; st.nodes.len()];
         let mut reaches: Vec<Vec<f32>> = self.root_reaches();
-        self.leaf3_walk(0, &mut reaches, &st, &mut at);
+        self.leaf3_walk(0, &mut reaches, st, &mut at);
         let per = SEATS * NUM_CLASSES;
+        let mut flat = vec![0f32; st.nodes.len() * per];
+        for (out, trio) in flat.chunks_mut(per).zip(&at) {
+            if let Some(trio) = trio {
+                for (side, r) in trio.iter().enumerate() {
+                    out[side * NUM_CLASSES..(side + 1) * NUM_CLASSES].copy_from_slice(r);
+                }
+            }
+        }
+        self.refresh_leaf3_from(&flat, self.iteration)
+    }
+
+    /// The learned terminals' reaches the net reads, laid out as the
+    /// corrections are: [terminal][seat in flop order][169], each class
+    /// weighted by how often it is dealt (`class_prob`) times the seat's
+    /// average-strategy probability of the line. The GPU engine gathers them
+    /// on the card (`PreflopGpu::refresh_leaf3_on_gpu`).
+    pub fn leaf3_reach_len(&self) -> Option<usize> {
+        self.leaf3
+            .as_ref()
+            .map(|st| st.nodes.len() * SEATS * NUM_CLASSES)
+    }
+
+    /// Run the net on given reaches (`leaf3_reach_len`) and price the
+    /// three-player flop terminals with its output from here on, as the
+    /// corrections for the average strategies of `iteration`.
+    pub fn refresh_leaf3_from(&mut self, reach: &[f32], iteration: u32) -> Option<Leaf3Refresh> {
+        let mut st = self.leaf3.take()?;
+        let per = SEATS * NUM_CLASSES;
+        assert_eq!(reach.len(), st.nodes.len() * per, "three-player reaches");
         let mut corr = vec![0f32; st.nodes.len() * per];
         // (priced, sum of joint reach, joint-weighted sum |c|, max |c|, joint-weighted share cut)
         let sums = corr
             .par_chunks_mut(per)
-            .zip(at.into_par_iter())
+            .zip(reach.par_chunks(per))
             .enumerate()
             .map(|(k, (out, trio))| {
-                let Some(trio) = trio else {
-                    return (0usize, 0f64, 0f64, 0f64, 0f64);
-                };
+                let trio: [&[f32]; SEATS] =
+                    std::array::from_fn(|side| &trio[side * NUM_CLASSES..(side + 1) * NUM_CLASSES]);
                 let mass: Vec<f32> = trio.iter().map(|r| r.iter().sum::<f32>()).collect();
                 if mass
                     .iter()
@@ -484,7 +570,7 @@ impl PreflopSolver {
             );
         st.corr = corr;
         st.refreshes += 1;
-        st.fresh_at = Some(self.iteration);
+        st.fresh_at = Some(iteration);
         let stats = Leaf3Refresh {
             priced: sums.0,
             terminals: st.nodes.len(),
@@ -768,5 +854,145 @@ mod tests {
             .install_leaf3_net(Arc::new(constant_net3(&[0.0; OUTPUTS3])))
             .is_err());
         assert!(s.leaf3_terminals().is_none() && s.refresh_leaf3_values().is_none());
+    }
+
+    /// The test game with settings added on top.
+    fn settings(extra: serde_json::Value) -> PreflopConfig {
+        let mut v = serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "stack": 40.0, "posts": [0.0, 0.5, 1.0], "limp": true,
+            "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 3, "add_allin": true,
+            "rake_pct": 5.0, "rake_cap": 2.0, "realization": "leafnet",
+        });
+        for (k, x) in extra.as_object().unwrap() {
+            v[k.as_str()] = x.clone();
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn a_game_that_names_the_net_is_priced_with_it() {
+        let named = settings(serde_json::json!({"leaf_net_3p": "v1"}));
+        let mut with = PreflopSolver::new(named.clone(), table()).unwrap();
+        let terminals = with.leaf3_terminals().unwrap();
+        assert!(terminals > 0);
+        // the size walk counts the same flops before the game is built
+        let est = crate::preflop::estimate_tree(&named).unwrap();
+        assert_eq!(est.gpu.leaf3_terminals as usize, terminals);
+        // a game that names none is the check-down it always was
+        let mut plain = game();
+        assert!(plain.leaf3_terminals().is_none());
+        assert!(!serde_json::to_string(&plain.cfg)
+            .unwrap()
+            .contains("leaf_net_3p"));
+        for _ in 0..60 {
+            plain.iterate();
+            with.iterate();
+        }
+        let stats = with.refresh_leaf3_values().unwrap();
+        assert!(stats.priced > 0 && stats.mean_abs > 0.0);
+        assert_ne!(plain.gaps_and_evs(), with.gaps_and_evs());
+        // the net's value is added to the multiway model's check-down, so the old model cannot carry it
+        let mut fresh = PreflopSolver::new(named, table()).unwrap();
+        assert!(fresh.set_multiway_equity_model("legacy_product").is_err());
+        assert!(fresh.leaf3_terminals().is_some());
+    }
+
+    #[test]
+    fn a_game_cannot_name_a_net_it_cannot_use() {
+        let refused = |extra: serde_json::Value, word: &str| {
+            let e = PreflopSolver::new(settings(extra.clone()), table())
+                .err()
+                .unwrap_or_else(|| panic!("{extra} was built"));
+            assert!(e.contains(word), "{extra}: {e}");
+            // and the size walk, which the page asks before a build, says the same
+            assert!(crate::preflop::estimate_tree(&settings(extra)).is_err());
+        };
+        refused(
+            serde_json::json!({"leaf_net_3p": "v9"}),
+            "not a shipped net",
+        );
+        refused(
+            serde_json::json!({"leaf_net_3p": "../../cache/leaf_net_v1.bin"}),
+            "not a shipped net",
+        );
+        refused(
+            serde_json::json!({"leaf_net_3p": "v1", "realization": "balanced"}),
+            "leafnet",
+        );
+        refused(
+            serde_json::json!({"leaf_net_3p": "v1", "rake_pct": 0.0, "rake_cap": 0.0,
+                "icm": {"payouts": [50.0, 30.0, 20.0], "field": [40.0], "stack_off": 0.0}}),
+            "tournament payouts",
+        );
+    }
+
+    #[test]
+    fn saves_of_a_game_with_the_net_use_v12_and_round_trip() {
+        use crate::preflop::save::{MAGIC_LEAF3, MAGIC_RAKE3BET};
+        let path =
+            std::env::temp_dir().join(format!("gtopen-leaf3-save-{}.gtop", std::process::id()));
+        let path = path.to_str().unwrap();
+        let rewrite = |change: &dyn Fn(&mut serde_json::Value)| {
+            let bytes = std::fs::read(path).unwrap();
+            let end = 12 + bytes[12..].iter().position(|&b| b == b'\n').unwrap();
+            let mut header: serde_json::Value = serde_json::from_slice(&bytes[12..end]).unwrap();
+            change(&mut header);
+            let mut out = bytes[..12].to_vec();
+            out.extend(serde_json::to_vec(&header).unwrap());
+            out.extend_from_slice(&bytes[end..]);
+            std::fs::write(path, out).unwrap();
+        };
+        let mut s = PreflopSolver::new(settings(serde_json::json!({"leaf_net_3p": "v1"})), table())
+            .unwrap();
+        for _ in 0..60 {
+            s.iterate();
+        }
+        s.leaf_settle(false);
+        s.leaf3_settle(false);
+        s.save_game(path).unwrap();
+        assert_eq!(&std::fs::read(path).unwrap()[..12], MAGIC_LEAF3);
+        let loaded = PreflopSolver::load_game(path, table()).unwrap();
+        assert_eq!(loaded.cfg.leaf_net_3p.as_deref(), Some("v1"));
+        assert_eq!(loaded.arena_snapshot(), s.arena_snapshot());
+        // priced as it was solved: the loaded game shows the values the solve ended with
+        assert_eq!(loaded.gaps_and_evs(), s.gaps_and_evs());
+        // a v12 file whose header lost the net must not continue as a check-down game
+        rewrite(&|h| {
+            h["config"].as_object_mut().unwrap().remove("leaf_net_3p");
+        });
+        let e = PreflopSolver::load_game(path, table()).err().unwrap();
+        assert!(e.contains("v12"), "{e}");
+        // an older file claiming a net must not be read as one
+        let mut old = game();
+        for _ in 0..3 {
+            old.iterate();
+        }
+        old.save_game(path).unwrap();
+        assert_ne!(&std::fs::read(path).unwrap()[..12], MAGIC_LEAF3);
+        rewrite(&|h| h["config"]["leaf_net_3p"] = "v1".into());
+        let e = PreflopSolver::load_game(path, table()).err().unwrap();
+        assert!(e.contains("v12"), "{e}");
+        // v12 carries the earlier features, each present or not: the 3-bet rake rule (v11) here
+        let both = settings(serde_json::json!({"leaf_net_3p": "v1", "rake_threebet": true}));
+        let mut s = PreflopSolver::new(both, table()).unwrap();
+        for _ in 0..3 {
+            s.iterate();
+        }
+        s.save_game(path).unwrap();
+        assert_eq!(&std::fs::read(path).unwrap()[..12], MAGIC_LEAF3);
+        let loaded = PreflopSolver::load_game(path, table()).unwrap();
+        assert!(loaded.cfg.rake_threebet && loaded.cfg.leaf_net_3p.is_some());
+        assert_eq!(loaded.arena_snapshot(), s.arena_snapshot());
+        // and a game with that rule alone still saves as v11
+        let mut s = PreflopSolver::new(
+            settings(serde_json::json!({"rake_threebet": true})),
+            table(),
+        )
+        .unwrap();
+        s.iterate();
+        s.save_game(path).unwrap();
+        assert_eq!(&std::fs::read(path).unwrap()[..12], MAGIC_RAKE3BET);
+        assert!(PreflopSolver::load_game(path, table()).is_ok());
+        std::fs::remove_file(path).unwrap();
     }
 }

@@ -23,6 +23,16 @@ fn games() -> Vec<serde_json::Value> {
         serde_json::json!({"positions": six, "stack": 100.0, "posts": [0, 0, 0, 0, 0.5, 1],
             "limp": true, "open_raises": [2.5, 4.0], "raise_mults": [3.0], "max_raises": 2, "add_allin": true,
             "rake_pct": 5.0, "rake_cap": 3.0, "realization": "leafnet", "leaf_net": "v3", "card_removal": true}),
+        // the three-player leaf net, as a new game from the form: its corrections are on the card too
+        serde_json::json!({"positions": six, "stack": 100.0, "posts": [0, 0, 0, 0, 0.5, 1],
+            "limp": true, "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 3, "add_allin": false,
+            "rake_pct": 5.0, "rake_cap": 3.0, "realization": "leafnet", "leaf_net": "v4", "leaf_net_3p": "v1",
+            "card_removal": true}),
+        // and with unequal stacks: a flop three players see with a side pot keeps the check-down
+        serde_json::json!({"positions": ["CO", "BTN", "SB", "BB"], "stack": 100.0, "stacks": [100, 40, 25, 60],
+            "posts": [0, 0, 0.5, 1], "limp": true, "open_raises": [2.5], "raise_mults": [3.0],
+            "max_raises": 3, "add_allin": true, "rake_pct": 5.0, "rake_cap": 3.0,
+            "realization": "leafnet", "leaf_net": "v4", "leaf_net_3p": "v1", "card_removal": true}),
         // heads-up: no multiway pots at all
         serde_json::json!({"positions": ["SB", "BB"], "stack": 100.0, "posts": [0.5, 1],
             "limp": true, "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 4, "add_allin": true,
@@ -59,6 +69,20 @@ fn the_estimate_before_a_build_matches_the_built_game() {
         assert_eq!(policy_need_mb(&s), 4.0 / 1e6);
         // a GPU solve holds both big tables and more
         assert!(built > s.arena_mb(), "{game}");
+        // the three-player net's flops are counted before the build exactly as the built game has them
+        assert_eq!(
+            s.leaf3_terminals(),
+            game.get("leaf_net_3p")
+                .map(|_| est.gpu.leaf3_terminals as usize),
+            "{game}"
+        );
+        if game.get("leaf_net_3p").is_some() {
+            let mut plain = game.clone();
+            plain.as_object_mut().unwrap().remove("leaf_net_3p");
+            let plain: PreflopConfig = serde_json::from_value(plain).unwrap();
+            let without = minimum_need_of(&plain, &est);
+            assert!(est.gpu.leaf3_terminals > 0 && before > without, "{game}");
+        }
     }
 }
 
@@ -66,8 +90,9 @@ fn the_estimate_before_a_build_matches_the_built_game() {
 fn a_locked_node_adds_to_the_need() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
     let eq = Arc::new(EquityTable::load_or_build(path, 20000));
-    let cfg: PreflopConfig = serde_json::from_value(games().remove(2)).unwrap();
+    let cfg: PreflopConfig = serde_json::from_value(games().remove(4)).unwrap();
     let mut s = PreflopSolver::new(cfg, eq).unwrap();
+    assert_eq!(s.n, 2, "the heads-up game");
     let (tree, fresh) = (tree_need_mb(&s), policy_need_mb(&s));
     // lock the first decision as solved: its strategy is stored on the card
     s.iterate();

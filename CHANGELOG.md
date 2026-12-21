@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.56.0 - 2026-12-21
+
+- Preflop Lab: flops three players see are now valued by a second learned net, trained on solved three-player flops, instead of as if everyone checked to showdown. Checking down gave every hand its full share of the pot, so calls into three-way pots looked too good: in a button, small blind and big blind game the big blind called an open and a call 67% of the time, and now 22%. Against exact solves of real three-way flops the old values were off by 10 to 16% of the pot for a hand, the net by about 5%.
+- New games use it by themselves, except games with tournament payouts. Saved games keep the values they were solved with, so RE-SOLVE continues them as before. Flops four or more players see are still valued as a check-down.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). A game saved with the new values cannot be opened by an older GTOpen.
+
 ## 1.55.4 - 2026-12-20
 
 - Preflop Lab: games with the Leafnet model solve faster on a graphics card. Every 50 rounds the learned flop values are now worked out on the card itself, in about a hundredth of a second, instead of copying the whole solve to the processor and running the model there for about 2 seconds. On our test desktop (RTX 5090) a six-player 100 bb game took 117 seconds to reach its accuracy target instead of 202, at the same round, and every seat's EV came out the same to within 0.0001 bb. It uses about 40 MB more of the card's memory. Games the card has no room for this, and the trust dial, work as before.

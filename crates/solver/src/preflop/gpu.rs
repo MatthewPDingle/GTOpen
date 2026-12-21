@@ -1174,9 +1174,9 @@ pub fn tree_need_mb(s: &PreflopSolver) -> f64 {
 
 /// `minimum_need_mb` for a game that is not built yet, from the counts of
 /// the size walk (`estimate_tree`): a fresh game, with no locked strategies
-/// or trust dial. It leaves out the ICM tables, the opt-in 3-way table and
-/// the three-player net's corrections (research switch), which the walk does
-/// not count.
+/// or trust dial. It leaves out the ICM tables and the opt-in 3-way table,
+/// which the walk does not count, and the three-player net's corrections
+/// when only the research switch LEAF_NET_3P turns them on.
 pub fn minimum_need_of(cfg: &super::PreflopConfig, est: &super::TreeEstimate) -> f64 {
     let (nc, np) = (NUM_CLASSES as f64, cfg.positions.len() as f64);
     let (n, arena, g) = (est.nodes as f64, est.arena_len as f64, &est.gpu);
@@ -1198,6 +1198,10 @@ pub fn minimum_need_of(cfg: &super::PreflopConfig, est: &super::TreeEstimate) ->
     bytes += (eq_channels - 1.0) * nc * nc * 4.0;
     if cfg.realization == "leafnet" {
         bytes += g.leaf_terminals as f64 * (2.0 * nc * 4.0 + 12.0);
+        if cfg.leaf_net_3p.is_some() {
+            // Leaf3Gpu::bytes: the node, its three seats and their corrections
+            bytes += g.leaf3_terminals as f64 * leaf3::Leaf3Gpu::BYTES_PER_TERMINAL as f64;
+        }
     }
     if cfg.card_removal {
         bytes += reach_blocks * 13.0 * 4.0

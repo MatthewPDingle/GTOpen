@@ -365,9 +365,9 @@ fn fixtures() -> Vec<(&'static str, PreflopSolver)> {
     ]
 }
 
-/// Games whose three-player flops the three-player net prices (research
-/// switch, leaf3.rs). Apart from `fixtures`: the size walk does not know the
-/// switch, so its estimate leaves these tables out.
+/// Games whose three-player flops a net put in by hand prices (as the
+/// research switch does, leaf3.rs). Apart from `fixtures`: their settings
+/// name no net, so the size walk's estimate leaves these tables out.
 fn net3_fixtures() -> Vec<(&'static str, PreflopSolver)> {
     let with_net = |mut s: PreflopSolver| {
         let pattern: Vec<f32> = (0..OUTPUTS3)
@@ -594,9 +594,24 @@ fn the_cut_shrinks_what_the_card_holds_and_budgets_decide_the_rest() {
     assert!(choose(&s, &lists, (large - 2.0).max(0.0) as u64).is_err());
 }
 
+/// Games that name the shipped three-player net, as a new game from the form does.
+fn named_net3_fixtures() -> Vec<(&'static str, PreflopSolver)> {
+    let named = |n: usize, opens: &[f64]| {
+        let mut cfg = game(n, "leafnet", opens, 3, true).cfg;
+        cfg.leaf_net_3p = Some("v1".into());
+        let s = PreflopSolver::new(cfg, table()).unwrap();
+        assert!(s.leaf3_terminals().unwrap() > 0);
+        s
+    };
+    vec![
+        ("3 seats, net named", named(3, &[2.5])),
+        ("5 seats two opens, net named", named(5, &[2.5, 4.0])),
+    ]
+}
+
 #[test]
 fn the_size_walk_estimate_is_close_and_never_under() {
-    for (name, s) in fixtures() {
+    for (name, s) in fixtures().into_iter().chain(named_net3_fixtures()) {
         let est = crate::preflop::estimate_tree(&s.cfg).unwrap();
         let (before, built) = (large_need_of(&s.cfg, &est), large_need_mb(&s));
         assert!(

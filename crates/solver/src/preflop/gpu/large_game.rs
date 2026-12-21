@@ -540,7 +540,7 @@ impl Plan {
         if !lists.leaf.is_empty() {
             words += lists.leaf.len() * (1 + 2 + 2 * nc);
         }
-        words += lists.leaf3.len() * (1 + 3 + 3 * nc);
+        words += lists.leaf3.len() * (1 + 3 + 2 * 3 * nc); // nodes, seats, corrections, reaches
         if !lists.mw.is_empty() {
             words += 3 * super::super::multiway::SAMPLES * nc; // order, lower, upper
             words += self.mw_slots.len()
@@ -761,6 +761,9 @@ pub fn large_need_of(cfg: &super::super::PreflopConfig, est: &super::super::Tree
     }
     if cfg.realization == "leafnet" {
         words += g.leaf_terminals as f64 * (3.0 + 2.0 * nc);
+        if cfg.leaf_net_3p.is_some() {
+            words += g.leaf3_terminals as f64 * (4.0 + 2.0 * 3.0 * nc);
+        }
     }
     if g.multiway_terminals > 0 {
         let (union, seats) = (

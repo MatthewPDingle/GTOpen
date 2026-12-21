@@ -7,7 +7,9 @@
 //! GAME is a Preflop Lab game, either its settings as JSON or a saved game
 //! (only the settings are used; the game is solved again). It is solved on
 //! the CPU for ROUNDS rounds without the net and, when a net is named,
-//! again with it. Printed side by side: how often each seat folds, calls
+//! again with it. NET is a net file or a shipped net's name ("v1"); without
+//! it the game's own net is used, if its settings name one (`leaf_net_3p`).
+//! Printed side by side: how often each seat folds, calls
 //! and raises by kind of spot (cold calls, overcalls and squeezes are the
 //! rows "facing an open" and "facing an open and a caller"), how often a
 //! hand sees a flop heads-up or three-way, and each seat's value.
@@ -19,7 +21,7 @@
 //! is on the CPU either way.
 use solver::preflop::{
     equity::EquityTable,
-    leaf3::LeafNet3,
+    leaf3::{shipped3, LeafNet3},
     shape::{Shape, SPOTS},
     PreflopConfig, PreflopSolver,
 };
@@ -87,8 +89,9 @@ fn solve(
 
 /// The rounds on the graphics card, as the server's solve loop runs them:
 /// the heads-up net is refreshed on the device when it can be and on the host
-/// when not, the three-player net always on the host from the device's
-/// averages. Leaves the host holding the device's last round.
+/// when not, the three-player net on the host from reaches gathered on the
+/// card, or from a download of the solve where the plan cannot gather them.
+/// Leaves the host holding the device's last round.
 #[cfg(feature = "gpu")]
 fn run_gpu(
     s: &mut PreflopSolver,
@@ -112,7 +115,7 @@ fn run_gpu(
             s.refresh_leaf_values();
             g.upload_leaf_corr(s)?;
         }
-        if g.has_leaf3() && s.leaf3_refresh_due(round) {
+        if g.has_leaf3() && s.leaf3_refresh_due(round) && !g.refresh_leaf3_on_gpu(s, round)? {
             if !synced {
                 g.sync_to_cpu(s)?;
                 g.sync_leaf_corr_to_cpu(s)?;
@@ -195,7 +198,7 @@ fn main() {
         samples,
     ));
     let bytes = std::fs::read(&args[0]).unwrap_or_else(|e| fail(format!("{}: {e}", args[0])));
-    let cfg: PreflopConfig = match serde_json::from_slice(&bytes) {
+    let mut cfg: PreflopConfig = match serde_json::from_slice(&bytes) {
         Ok(cfg) => cfg,
         Err(_) => {
             PreflopSolver::load_game(&args[0], eq.clone())
@@ -203,9 +206,23 @@ fn main() {
                 .cfg
         }
     };
-    let net = args
-        .get(2)
-        .map(|p| Arc::new(LeafNet3::load(p).unwrap_or_else(|e| fail(format!("{p}: {e}")))));
+    // the first solve is always the check-down, whatever the game names
+    let own = cfg.leaf_net_3p.take();
+    // a shipped net goes into the settings, so the game is built and saved as the app would
+    let (file, name) = match args.get(2) {
+        Some(p) if shipped3(p).is_ok() => (None, Some(p.clone())),
+        Some(p) => (
+            Some(Arc::new(
+                LeafNet3::load(p).unwrap_or_else(|e| fail(format!("{p}: {e}"))),
+            )),
+            None,
+        ),
+        None => (None, own),
+    };
+    let with_cfg = PreflopConfig {
+        leaf_net_3p: name.clone(),
+        ..cfg.clone()
+    };
     eprintln!("solving without the net");
     let plain = solve(
         &cfg,
@@ -215,13 +232,13 @@ fn main() {
         save.as_ref().map(|s| format!("{s}-plain.gtop")),
         gpu_mb,
     );
-    let with = net.as_ref().map(|net| {
+    let with = (file.is_some() || name.is_some()).then(|| {
         eprintln!("solving with the net");
         solve(
-            &cfg,
+            &with_cfg,
             &eq,
             rounds,
-            Some(net),
+            file.as_ref(),
             save.as_ref().map(|s| format!("{s}-net.gtop")),
             gpu_mb,
         )
@@ -326,7 +343,7 @@ fn main() {
                                "correction": s.correction.map(|c| serde_json::json!({"mean": c.0, "max": c.1, "priced": c.2, "cut": c.3}))})
         };
         let report = serde_json::json!({
-            "game": cfg, "rounds": rounds, "net": args.get(2), "gpu_mb": gpu_mb,
+            "game": cfg, "rounds": rounds, "net": args.get(2).or(name.as_ref()), "gpu_mb": gpu_mb,
             "check_down": side(&plain), "with_net": with.as_ref().map(side),
         });
         std::fs::write(&file, serde_json::to_vec_pretty(&report).unwrap())
