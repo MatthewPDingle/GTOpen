@@ -88,6 +88,13 @@ prints, on every solved flop in `LEAVES`, the error of check-down pricing, of ea
 (per hand and per seat's range, by pot type and seat), and again with the flop's luck taken out of the
 solved values. `LEAVES` must be flops no model was trained on: this command holds nothing out.
 
+Against single flops a flop-blind net looks little better than a check-down, because one flop is far from
+the average flop and the net cannot see it. The preflop solver only uses a leaf's value averaged over
+flops, so the last table is the one to read: the distance to the solved value averaged over a spot's
+flops (`leaves3 --boards 3` or more gives a spot several). It splits a spot's flops into two halves and
+multiplies the halves' mean errors, which is an unbiased estimate of the squared error of the average
+however few flops there are; its 95% ranges resample whole spots and are wide with a few dozen spots.
+
 ## In the Preflop Lab
 
 Off by default. With `LEAF_NET_3P=RUN/leaf_net_3p.bin` in the environment, a game under "GTOpen's solver

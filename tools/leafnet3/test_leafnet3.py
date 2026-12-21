@@ -193,6 +193,45 @@ class Scores(unittest.TestCase):
         self.assertAlmostEqual(rep["flop to flop"], 0.25, delta=0.01)
 
 
+    def test_distance_to_the_solved_flop_average_is_unbiased(self):
+        # 400 spots with 3 solved flops each (one spot more with a single flop, which is left out): the
+        # solved correction is a spot's own mean plus a large swing from flop to flop. A flop-blind model
+        # 0.03 from the mean must read 0.03, the check-down (which predicts 0) the size of the mean, and a
+        # model that follows every flop but is off by 0.03 in the mean must read 0.03 too.
+        r = np.random.default_rng(11)
+        g, k = 400, 3
+        rng = ((r.random((g, NP, NC)) < 0.3) * r.random((g, NP, NC))).astype(np.float32)
+        meta = np.zeros((g, 10), np.float32)
+        meta[np.arange(g), 6 + r.integers(1, 4, g)] = 1
+        x = np.concatenate([rng.reshape(g, -1), meta], axis=1)
+        truth = 0.12 * r.standard_normal((g, NP, NC))
+        off = 0.03 * r.standard_normal((g, NP, NC))
+        swing = 0.25 * r.standard_normal((g * k, NP, NC))
+        rep_ = lambda a: np.repeat(a, k, axis=0)
+        held = rep_(rng > 0)
+        d = {"x": rep_(x), "y": ((rep_(truth) + swing) * held).astype(np.float32), "mask": held.astype(np.float32),
+             "live": np.ones((g * k, NC), np.float32), "job": np.repeat(np.arange(g), k)}
+        flat = rep_(truth + off)
+        aware = rep_(truth + off) + swing + 0.1 * r.standard_normal((g * k, NP, NC))
+        one = {key: a[:1].copy() for key, a in d.items()}
+        one["job"] = np.array([g + 7])
+        d = {key: np.concatenate([a, one[key]]) for key, a in d.items()}
+        order = r.permutation(g * k + 1)
+        d = {key: a[order] for key, a in d.items()}
+        pad = lambda a: np.concatenate([a, a[:1]])[order]
+        rep = train.solved_flop_average(d, [("check-down", np.zeros_like(d["y"])), ("net", pad(flat)),
+                                            ("teacher", pad(aware))], reps=200)
+        self.assertEqual((rep["spots"], rep["flops"]), (g, g * k))
+        self.assertAlmostEqual(rep["check-down"]["in range"], 0.12, delta=0.01)
+        self.assertAlmostEqual(rep["net"]["in range"], 0.03, delta=0.01)
+        self.assertAlmostEqual(rep["teacher"]["in range"], 0.03, delta=0.01)
+        self.assertNotIn("limped", rep["net"])
+        lo, hi = rep["95%"]["check-down"]["in range"]
+        self.assertTrue(lo < 0.12 < hi)
+        lo, hi = rep["minus check-down 95%"]["net"]["in range"]
+        self.assertTrue(lo < -0.09 + 0.02 and hi < 0)
+
+
 class RealPlan(unittest.TestCase):
     def plan(self, tmp, **change):
         plan = {"train": {"live": ["a.gtop", "b.gtop"], "online": ["c.gtop"]}, "test": {"tlive": "d.gtop"},

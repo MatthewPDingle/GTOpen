@@ -499,6 +499,94 @@ def fit_student(args, data, flops=0, members=None, tag=""):
     return report
 
 
+def solved_flop_average(d, models, reps=2000, seed=0):
+    """How far `models` ([(name, pred [n, 3, 169])], check-down first) are from the SOLVED value averaged
+    over flops, on solved flops where a spot (a job: one leaf's ranges, pot and stack) has several flops
+    (`leaves3 --boards K`). The preflop solver only ever uses a flop leaf's value averaged over flops, and
+    a flop-blind net cannot follow one flop, so against single flops its error is mostly the flop itself.
+
+    With r = pred - solved on a flop, a spot's flops are split into two halves and the product of the
+    halves' mean r is taken: the halves' flops are independent, so this is an unbiased estimate of the
+    squared error of the flop average however few flops there are (it is noisy, and can come out below
+    zero, which prints as 0). Spots with one solved flop are left out. Only hands in range are solved.
+
+    Returns {name: {group: error}, "spots", "flops", "95%": {name: {"in range": [lo, hi], "range value":
+    [lo, hi]}}, "minus <first> 95%": {name: {...}}}: the intervals resample whole spots."""
+    jobs, first, inv = np.unique(d["job"], return_index=True, return_inverse=True)
+    g, n = len(jobs), len(inv)
+    order = np.argsort(inv, kind="stable")
+    rank = np.empty(n, np.int64)
+    starts = np.searchsorted(inv[order], np.arange(g))
+    rank[order] = np.arange(n) - starts[inv[order]]
+    w = (d["mask"] * d["live"][:, None, :]).reshape(n, -1).astype(np.float64)
+    y = d["y"].reshape(n, -1).astype(np.float64)
+    count = [np.zeros((g, w.shape[1])) for _ in (0, 1)]
+    for half in (0, 1):
+        rows = np.flatnonzero(rank % 2 == half)
+        np.add.at(count[half], inv[rows], w[rows])
+    ok = ((count[0] > 0) & (count[1] > 0)).astype(np.float64)
+    x = d["x"][first]
+    inside = (x[:, :NP * NC].reshape(g, -1) * np.tile(pool3.COMBOS, NP)) * ok
+    w3 = inside.reshape(g, NP, NC)
+    seat_total = np.maximum(w3.sum(axis=2), 1e-12)
+    seats = (w3.sum(axis=2) > 0).astype(np.float64)
+    kind = kinds_of(x)
+    used = inside.sum(axis=1) > 0
+    root = lambda num, den: float(np.sqrt(max(num, 0.0) / max(den, 1e-12)))
+    sums, out = {}, {}
+    for name, pred in models:
+        r = pred.reshape(n, -1).astype(np.float64) - y
+        mean = []
+        for half in (0, 1):
+            rows = np.flatnonzero(rank % 2 == half)
+            tot = np.zeros((g, w.shape[1]))
+            np.add.at(tot, inv[rows], r[rows] * w[rows])
+            mean.append(tot / np.maximum(count[half], 1e-12))
+        cross = mean[0] * mean[1]
+        ra, rb = [(w3 * m.reshape(g, NP, NC)).sum(axis=2) / seat_total for m in mean]
+        # per spot: [sum w x squared error, sum w, sum of squared range error, seats]
+        per = np.stack([(inside * cross).sum(axis=1), inside.sum(axis=1), (ra * rb * seats).sum(axis=1),
+                        seats.sum(axis=1)], axis=1)
+        sums[name] = per
+        rep = {"in range": root(per[:, 0].sum(), per[:, 1].sum()),
+               "range value": root(per[:, 2].sum(), per[:, 3].sum())}
+        for k, pot_type in enumerate(POT_TYPES):
+            rows = (kind == k) & used
+            if rows.any():
+                rep[pot_type] = root(per[rows, 0].sum(), per[rows, 1].sum())
+        out[name] = rep
+    names = [name for name, _ in models]
+    r_ = np.random.default_rng(seed)
+    draws = [r_.integers(0, g, g) for _ in range(reps)]
+    both = lambda per, idx: (root(per[idx, 0].sum(), per[idx, 1].sum()), root(per[idx, 2].sum(), per[idx, 3].sum()))
+    q = lambda v: [float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))]
+    boot = {name: np.array([both(sums[name], idx) for idx in draws]) for name in names}
+    out["95%"] = {name: {"in range": q(boot[name][:, 0]), "range value": q(boot[name][:, 1])} for name in names}
+    out[f"minus {names[0]} 95%"] = {
+        name: {"in range": q(boot[name][:, 0] - boot[names[0]][:, 0]),
+               "range value": q(boot[name][:, 1] - boot[names[0]][:, 1])} for name in names[1:]}
+    out["spots"], out["flops"] = int(used.sum()), int(np.isin(inv, np.flatnonzero(used)).sum())
+    return out
+
+
+def print_solved_flop_average(rep):
+    names = [k for k in rep if isinstance(rep[k], dict) and "in range" in rep[k]]
+    pct = lambda v: f"{100 * v:.2f}"
+    print(f"\nDistance to the SOLVED value averaged over a spot's flops, on the {rep['spots']} spots with two or "
+          f"more solved flops ({rep['flops']} flops), as a share of the pot:")
+    print("  " + " " * 12 + "".join(f"{n:>16}" for n in names))
+    for key in rep[names[0]]:
+        print(f"  {key:12}" + "".join(f"{pct(rep[n][key]) if key in rep[n] else '-':>16}" for n in names))
+    for key in ("in range", "range value"):
+        print(f"  {key}, 95%: " + "; ".join(
+            f"{n} {pct(rep['95%'][n][key][0])} to {pct(rep['95%'][n][key][1])}" for n in names))
+    less = rep[f"minus {names[0]} 95%"]
+    for n in names[1:]:
+        print(f"  {n} minus {names[0]}, 95%: in range {pct(less[n]['in range'][0])} to "
+              f"{pct(less[n]['in range'][1])}, range value {pct(less[n]['range value'][0])} to "
+              f"{pct(less[n]['range value'][1])}")
+
+
 def solved_report(out, d, flat, teacher=None):
     """The errors of the flop-blind models `flat` ([(name, pred [n, 3, 169])], check-down first) and of the
     teacher's values on the solved flops d; and when OUT holds the flop-luck model, those of `flat` again
@@ -514,6 +602,13 @@ def solved_report(out, d, flat, teacher=None):
         report["solved, luck out"] = print_scores(
             dict(d, y=(d["y"] - luck * d["mask"]).astype(np.float32)), flat,
             title="The same with the flop's luck taken out of the solved values")
+    # What the preflop solver uses is a leaf's value averaged over flops: where the folder has several
+    # solved flops per spot (real ranges, `leaves3 --boards K`), measure the models against that.
+    models = flat + ([("teacher", teacher)] if teacher is not None else [])
+    average = solved_flop_average(d, models)
+    if average["spots"] >= 2:
+        print_solved_flop_average(average)
+        report["solved flop average"] = average
     return report
 
 
