@@ -11,6 +11,8 @@
 //    `end: true`: the pot paid out, the shown cards, what the user made.
 //  - `endWords(hand, frame)`: that last frame in words, for the panel.
 //  - `handNet(hand)`: what the hand did to the user's stack, for the list.
+//  - `uncalled(frames, i)`: the part of a bet in a frame that nobody has the
+//    chips to call.
 //  - `seatSpots(n, hero)`: where each seat sits round the table, the user at
 //    the bottom, the others clockwise from there.
 //  - `stepWords(hand, frame)`: the frame in a few words ("BTN raises to 2.5").
@@ -98,6 +100,25 @@ export function replayFrames(hand) {
     });
   }
   return frames;
+}
+
+/**
+ * The part of a bet in frame `i` that nobody can call: `{ back, who }`, the
+ * chips and the seat they are in front of (`back` 0 and `who` -1 when every
+ * chip can be called). A seat that shoves more than any other player still in
+ * has gets the rest back whatever happens, so those chips are not in the pot
+ * anyone plays for. A player who folds in this very frame still counts as in:
+ * the frame shows the bet as it stood when they made up their mind.
+ */
+export function uncalled(frames, i) {
+  const f = frames[i];
+  if (!f || f.end) return { back: 0, who: -1 };
+  const was = frames[i - 1]?.live || f.live;
+  const top = Math.max(...f.put), who = f.put.indexOf(top);
+  // what every other seat has in, or could still put in
+  const reach = f.put.map((x, j) => (j === who ? 0 : was[j] ? x + f.stacks[j] : x));
+  const back = r4(top - Math.max(...reach));
+  return back > 0.005 && f.put.length > 1 ? { back, who } : { back: 0, who: -1 };
 }
 
 // one answer per ending: a list of many thousand hands is drawn again and

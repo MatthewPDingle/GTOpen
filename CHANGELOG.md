@@ -8,6 +8,11 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Hands checked before this version get a WHICH HANDS button under the opened hand. It solves that one flop again and adds the hands to its WHY lines.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
+## 1.56.3 - 2026-12-21
+
+- My Hands: when a player shoves for more than you have left, the opened hand now shows one pot and one price everywhere. With 69.3 bb behind against a raise to 94.1, the line over the solve said "pot 160 bb · 80.9 bb to call" while ODDS worked with 149 and 69.3. ODDS was right: you can only call 69.3, and the 11.6 bb above your stack go back to the raiser whatever you do. The line now reads "pot 149 bb · 69.3 bb to call · 11.6 bb of CO's raise goes back", the table's pot says the same, and ODDS names the raise as it was made: "CO raises to 94.1 (82.5 effective)".
+- Nothing needs checking again: open the hand and the amounts are right.
+
 ## 1.56.2 - 2026-12-21
 
 - WHY: on the river, the Bluff line no longer counts a better hand's raise as a fold. A hand that bets, is raised by a better hand and folds can still do better than after a check, because the bet it loses is smaller than the bet it would have called after checking. That gain was listed under Bluff as "folds out" those hands, so a top pair that bet half pot could read "folds out straights, sets and better top pair" when the straights and sets had raised it. It now sits in the Block line, which on the river reads "loses less to ... than after a check", and Bluff keeps only hands that really fold, to the bet or to a raise back. The total of a hand does not change. This is the same in Browse, in reports and in My Hands.
