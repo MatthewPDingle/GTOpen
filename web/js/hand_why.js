@@ -9,7 +9,8 @@
 //   d.why  = split            the bet (or raise) against the check (or call),
 //                             all that was kept before `whys` was
 // with split = { base, target, river, closes, gain, parts: [8, in PARTS'
-// order], who: [per part, [[group, amount], ...]] }, or d.why = { none:
+// order], who: [per part, [[group, amount], ...]], from: [per part, the
+// hands it comes from, see hand_who.js] }, or d.why = { none:
 // 'fold' | 'range' | 'quiet' | 'plain' } when there is nothing solved to
 // compare (see `whyNote`). This file turns that into the rows and words the
 // page shows. Pure: `node tools/test_hand_why.mjs`.
@@ -18,6 +19,7 @@ import { GAINS, COSTS, PLAYED, popRows, netOf, verbsOf, betType, typeLabel, stor
 import { classify } from './classify.js';
 import { cardFromString } from './cards.js';
 import { bestAction, counted, mixOf } from './hand_check.js';
+import { whoOf } from './hand_who.js';
 
 /** The parts as the server lists them (`PARTS` in reasons.rs). */
 export const PARTS = ['value', 'denial', 'bluff', 'draw', 'lost', 'pays', 'bloat', 'raised'];
@@ -46,7 +48,10 @@ const sized = a => a?.kind === 'bet' || a?.kind === 'raise';
  *   head    what is compared with what, for the heading
  *   type    the kind of bet or call ("Value bet"), when it earns its keep
  *   kind    the same as betType() gives it ({ main, second }), earning or not
- *   rows    popRows(): a part, its amount in bb, a bar width and the words
+ *   rows    popRows(): a part, its amount in bb, a bar width and the words;
+ *           `from`: the other player's hands the row is about (whoOf() in
+ *           hand_who.js), null for a hand checked before they were kept
+ *   closes  the split is of a call against a fold
  *   net     the explained action minus the other, in bb
  *   foot    how the gains and costs net out, in a sentence
  */
@@ -60,7 +65,8 @@ export function decisionWhy(d, cards, w = d?.why) {
   const board = (d.board || []).map(cardFromString);
   const own = cards?.length === 2 ? storyGroup(classify(board, cardFromString(cards[0]), cardFromString(cards[1]))) : null;
   const river = !!w.river, closes = !!w.closes;
-  const rows = popRows({ parts, who }, { own, base: verbs.base, river, closes });
+  const rows = popRows({ parts, who }, { own, base: verbs.base, river, closes })
+    .map(r => ({ ...r, from: whoOf(d, w, PARTS.indexOf(r.part), r.part, { own, closes }) }));
   const { gains, costs, net } = netOf(parts);
   const mine = d.chosen === w.target;
   // close beside what is at stake, and never more than a quarter of a big blind
@@ -77,7 +83,7 @@ export function decisionWhy(d, cards, w = d?.why) {
     : same ? `${cap(verbs.doing)} and ${verbs.basing} earn this hand about the same here.`
     : net > 0 ? `The gains are bigger than the costs: ${verbs.doing} earns this hand more.`
     : `The costs are bigger than the gains: ${verbs.basing} earns this hand more.`;
-  return { mine, other: mine ? w.base : w.target, verbs, name, against, head, type, kind, rows, gains, costs, net, same, foot };
+  return { mine, other: mine ? w.base : w.target, verbs, name, against, head, type, kind, rows, gains, costs, net, same, foot, closes };
 }
 
 /**

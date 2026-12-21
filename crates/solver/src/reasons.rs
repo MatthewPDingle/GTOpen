@@ -183,6 +183,13 @@ fn part_of(reply: Reply, gains: bool, ahead: bool, river: bool) -> usize {
 /// a walk take 1.8 times the work of 32, 64 the same as 32).
 const TOGETHER: usize = 32;
 
+/// The caller's label for each opponent hand, and how many labels there are.
+#[derive(Clone, Copy)]
+struct Labels<'a> {
+    groups: &'a [u16],
+    ng: usize,
+}
+
 /// One hand's sums over the pieces (`ReasonsAcc`'s rows for it).
 struct HandRow {
     base: f64,
@@ -298,6 +305,25 @@ pub struct ReasonsHand {
     pub parts: Option<[f32; NP]>,
     /// Per part, the caller's opponent groups that make it up: (group, amount).
     pub who: Vec<Vec<(u16, f32)>>,
+}
+
+/// One holding of the opponent's in one hand's split (`Solver::reasons_one`):
+/// where the hand's gains and costs come from, holding by holding.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Against {
+    /// The holding's index in the opponent's hand list.
+    pub hand: u32,
+    /// How much of the opponent's range this holding is, as the range meets
+    /// the hand (holdings that share a card with it are no part of it): the
+    /// shares of one hand's list add up to 1.
+    pub share: f32,
+    /// The hand is ahead of the holding's piece on raw equity.
+    pub ahead: bool,
+    /// One entry per reply of the holding's that moved the split: the part
+    /// it went to (index into `PARTS`), what it adds to that part (the
+    /// entries of a part over all holdings add up to the part), and how
+    /// often the holding gives the reply.
+    pub replies: Vec<(u8, f32, f32)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -795,9 +821,70 @@ impl Solver {
             .map(|(n, &i)| {
                 let row = n * nh_o..(n + 1) * nh_o;
                 let replies: Vec<&[f64]> = replies.iter().map(|v| &v[row.clone()]).collect();
-                self.reasons_hand(plan, i as usize, &base[row.clone()], &replies, groups, ng)
+                self.reasons_hand(
+                    plan,
+                    i as usize,
+                    &base[row.clone()],
+                    &replies,
+                    Labels { groups, ng },
+                    None,
+                )
             })
             .collect()
+    }
+
+    /// One hand's whole split in one go, with where it comes from holding by
+    /// holding: the same numbers `reasons_step` and `reasons_finish` give
+    /// the hand, from the same single walk, and beside them one `Against`
+    /// per holding of the opponent's that can be out there with the hand.
+    /// For a reader that wants to show WHICH hands call a bet, not only
+    /// which kinds of hand.
+    pub fn reasons_one(
+        &self,
+        plan: &ReasonsPlan,
+        hand: usize,
+        groups: &[u16],
+    ) -> Result<(ReasonsHand, Vec<Against>), String> {
+        let acc = self.reasons_acc(plan, groups)?;
+        if hand >= plan.len() {
+            return Err(format!("no hand {hand}: the range has {}", plan.len()));
+        }
+        let ng = acc.ng;
+        let spot = &*self.spot;
+        let p = plan.player;
+        let nh_o = spot.hands[1 - p].len();
+        let policy = self.reply_policy(plan);
+        let hands = [hand as u32];
+        let base = self.traverse_reply_against(
+            plan.base_child,
+            p,
+            &hands,
+            &plan.reach_o,
+            plan.dealt,
+            policy,
+        );
+        let mut rk = vec![0f32; nh_o];
+        let replies: Vec<Vec<f64>> = (0..plan.reply_children.len())
+            .map(|k| {
+                let sigma = &plan.sigma_o[k * nh_o..(k + 1) * nh_o];
+                for ((x, &r), &sig) in rk.iter_mut().zip(&plan.reach_o).zip(sigma) {
+                    *x = r * sig;
+                }
+                self.traverse_reply_against(
+                    plan.reply_children[k],
+                    p,
+                    &hands,
+                    &rk,
+                    plan.dealt,
+                    policy,
+                )
+            })
+            .collect();
+        let replies: Vec<&[f64]> = replies.iter().map(|v| &v[..]).collect();
+        let mut against = Vec::new();
+        let labels = Labels { groups, ng };
+        let row = self.reasons_hand(plan, hand, &base, &replies, labels, Some(&mut against));
+        Ok((self.hand_view(plan, hand, &row, ng), against))
     }
 
     /// One hand's sums over the pieces, from what it earns against each
@@ -808,13 +895,15 @@ impl Solver {
         i: usize,
         base: &[f64],
         replies: &[&[f64]],
-        groups: &[u16],
-        ng: usize,
+        labels: Labels,
+        mut detail: Option<&mut Vec<Against>>,
     ) -> HandRow {
+        let Labels { groups, ng } = labels;
         let spot = &*self.spot;
         let p = plan.player;
         let nh_o = spot.hands[1 - p].len();
         let meets = crate::best_response::showdowns_against(spot, p, i, plan.dealt);
+        let all = plan.valid[i];
         let mut row = HandRow {
             base: 0.0,
             target: 0.0,
@@ -841,19 +930,79 @@ impl Solver {
             let sum = |v: &[f64]| -> f64 { members.iter().map(|&j| v[j as usize]).sum() };
             let b = sum(base);
             row.base += b;
+            // the piece's holdings one by one, for a caller that asked
+            let from = detail.as_ref().map(|d| d.len());
+            if let Some(detail) = detail.as_deref_mut() {
+                for &j in members {
+                    if meets[j as usize][2] > 0 {
+                        detail.push(Against {
+                            hand: j,
+                            share: (plan.reach_o[j as usize] as f64 / all) as f32,
+                            ahead,
+                            replies: Vec::new(),
+                        });
+                    }
+                }
+            }
             for (k, after) in replies.iter().enumerate() {
                 let v = sum(after);
                 row.target += v;
-                let g = v - plan.sigma_o[k * nh_o + j0] as f64 * b;
+                let sigma = plan.sigma_o[k * nh_o + j0] as f64;
+                let g = v - sigma * b;
                 if g == 0.0 {
                     continue;
                 }
                 let part = part_of(plan.reply_kind[k], g > 0.0, ahead, plan.river);
                 row.parts[part] += g;
                 row.who[part * ng + group] += g;
+                if let (Some(detail), Some(from)) = (detail.as_deref_mut(), from) {
+                    // The piece's amount goes to its holdings by how much of
+                    // the range each is. A piece is the unit of the split:
+                    // with shared card branches only the twins' sum is the
+                    // hand's value against them, not each twin's number.
+                    let held: f64 = detail[from..].iter().map(|a| a.share as f64).sum();
+                    for a in &mut detail[from..] {
+                        let own = g / all * a.share as f64 / held;
+                        a.replies.push((part as u8, own as f32, sigma as f32));
+                    }
+                }
             }
         }
         row
+    }
+
+    /// One hand's finished sums as the view shows them, in EV units.
+    fn hand_view(&self, plan: &ReasonsPlan, i: usize, row: &HandRow, ng: usize) -> ReasonsHand {
+        let spot = &*self.spot;
+        let p = plan.player;
+        let nh = spot.hands[p].len();
+        let h = &spot.hands[p][i];
+        let v = plan.valid[i];
+        let live = v > 1e-9;
+        let mut parts = [0f32; NP];
+        let mut who: Vec<Vec<(u16, f32)>> = vec![Vec::new(); NP];
+        if live {
+            for part in 0..NP {
+                parts[part] = (row.parts[part] / v) as f32;
+                who[part] = row.who[part * ng..(part + 1) * ng]
+                    .iter()
+                    .enumerate()
+                    .map(|(g, &x)| (g as u16, (x / v) as f32))
+                    .filter(|&(_, x)| x.abs() >= 5e-4)
+                    .collect();
+            }
+        }
+        ReasonsHand {
+            combo: combo_to_string(h.c1, h.c2),
+            c1: h.c1,
+            c2: h.c2,
+            reach: plan.reach_p[i],
+            freq: plan.sigma_p[plan.target * nh + i],
+            base_freq: plan.sigma_p[plan.base * nh + i],
+            gain: live.then(|| ((row.target - row.base) / v) as f32),
+            parts: live.then_some(parts),
+            who,
+        }
     }
 
     /// Per-hand results from the finished sums, in EV units: the gain is the
@@ -865,34 +1014,15 @@ impl Solver {
         let nh = spot.hands[p].len();
         let hands = (0..nh)
             .map(|i| {
-                let h = &spot.hands[p][i];
-                let v = plan.valid[i];
-                let live = v > 1e-9;
-                let mut parts = [0f32; NP];
-                let mut who: Vec<Vec<(u16, f32)>> = vec![Vec::new(); NP];
-                if live {
-                    for part in 0..NP {
-                        parts[part] = (acc.parts[i * NP + part] / v) as f32;
-                        let row = &acc.who[(i * NP + part) * acc.ng..(i * NP + part + 1) * acc.ng];
-                        who[part] = row
-                            .iter()
-                            .enumerate()
-                            .map(|(g, &x)| (g as u16, (x / v) as f32))
-                            .filter(|&(_, x)| x.abs() >= 5e-4)
-                            .collect();
-                    }
-                }
-                ReasonsHand {
-                    combo: combo_to_string(h.c1, h.c2),
-                    c1: h.c1,
-                    c2: h.c2,
-                    reach: plan.reach_p[i],
-                    freq: plan.sigma_p[plan.target * nh + i],
-                    base_freq: plan.sigma_p[plan.base * nh + i],
-                    gain: live.then(|| ((acc.cfv_target[i] - acc.cfv_base[i]) / v) as f32),
-                    parts: live.then_some(parts),
-                    who,
-                }
+                let mut parts = [0f64; NP];
+                parts.copy_from_slice(&acc.parts[i * NP..(i + 1) * NP]);
+                let row = HandRow {
+                    base: acc.cfv_base[i],
+                    target: acc.cfv_target[i],
+                    parts,
+                    who: acc.who[i * NP * acc.ng..(i + 1) * NP * acc.ng].to_vec(),
+                };
+                self.hand_view(plan, i, &row, acc.ng)
             })
             .collect();
         ReasonsView {

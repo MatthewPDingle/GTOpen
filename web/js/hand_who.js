@@ -1,0 +1,229 @@
+// My Hands: which of the other player's hands a line of WHY means.
+//
+// A line of WHY in the opened hand names kinds of hand ("called by second
+// pair, third pair and weaker top pair"). The hands worker also keeps, for
+// every part of a split, the hands it comes from (`from_of` and `opp_of` in
+// crates/server/src/hands.rs), as flat lists of whole numbers:
+//   d.opp = { kinds: [kind, ahead, behind, ...], cells: [cell, share, ...] }
+//     what the other player holds at the decision, as the user's cards meet
+//     it: per kind of hand the share of the range the user is ahead of and
+//     the share they are behind, and the share of each chart cell
+//   w.from = [ per part: [] | [[kind, amount, share, ...], [cell, share, ...]] ]
+//     per kind of hand what it adds to the part and how much of the range is
+//     hands of that kind giving the reply the part is about (a hand that
+//     calls 60% of the time counts 60% of itself in "called by"), and the
+//     same share per chart cell
+// with kind = 8 * made + draw (classify.js's MADE_ORDER and DRAW_ORDER), cell
+// a place in the 13 x 13 chart (whoCell), amounts in thousandths of a bb and
+// shares in hundredths of a percent of the other player's range.
+//
+// This file turns that into what the tip of a line shows: the kinds of hand
+// with how much each brings, how much of the range they are and how many of
+// them give the reply, the kinds with a draw apart from those without, and
+// the chart. Pure: `node tools/test_hand_who.mjs`.
+
+import { GROUPS, SAME_KIND, storyGroup, sortOf } from './why.js';
+import { MADE_ORDER, DRAW_ORDER } from './classify.js';
+import { RANKS } from './cards.js';
+
+/** The server level whose check keeps the hands each part comes from. */
+export const WHO_LEVEL = 30;
+
+/** Which of the other player's hands can be in a part: the ones the user's
+ *  cards are ahead of, the ones they are behind, or either. */
+const SIDE = {
+  value: 'ahead', denial: 'ahead', bloat: 'ahead',
+  bluff: 'behind', draw: 'behind', pays: 'behind',
+  lost: 'both', raised: 'both',
+};
+/** The reply a part is about. */
+const REPLY = {
+  value: 'calls', draw: 'calls', pays: 'calls', bloat: 'calls',
+  denial: 'folds', bluff: 'folds', lost: 'folds', raised: 'raises',
+};
+
+/** What a kind of hand has beside what it is, in the order the tip lists
+ *  them: [key, words]. A made hand's draw; for a hand with nothing, a
+ *  backdoor flush draw or not. */
+const EXTRAS = [
+  ['combo', 'with a combo draw'],
+  ['fd', 'with a flush draw'],
+  ['oesd', 'with an open-ender'],
+  ['gutshot', 'with a gutshot'],
+  ['bd', 'with a backdoor flush draw'],
+  ['none', 'no draw'],
+];
+const EXTRA_OF = { combo: 'combo', nut_fd: 'fd', fd: 'fd', oesd: 'oesd', gutshot: 'gutshot', bdfd2: 'bd', bdfd1: 'bd', no_draw: 'none' };
+
+/** At most this many kinds of hand get a row; the rest go in one last row. */
+export const WHO_ROWS = 6;
+/** A kind under this share of the line's amount goes in the last row. */
+const SMALL = 0.03;
+/** A draw (or no draw) under this share of the range is not worth a row. */
+const THIN = 0.0003;
+
+const pairs = (flat, n) => {
+  const out = [];
+  for (let i = 0; i + n <= (flat?.length || 0); i += n) out.push(flat.slice(i, i + n));
+  return out;
+};
+
+/** A kind's number as its story group (an index into why.js GROUPS) and
+ *  what it has beside (a key of EXTRAS; null for a draw, which is its own
+ *  kind of hand). */
+function readKind(kind) {
+  const cat = { made: MADE_ORDER[kind >> 3], draw: DRAW_ORDER[kind & 7] };
+  const story = storyGroup(cat);
+  return { story, extra: sortOf(story) === 'draw' ? null : EXTRA_OF[cat.draw] ?? 'none' };
+}
+
+/** A chart cell's number for the cell in row `i`, column `j` of the chart
+ *  as it is drawn (aces first, suited hands above the pairs): `chart_cell`
+ *  in hands.rs. */
+export const whoCell = (i, j) => 13 * (12 - i) + (12 - j);
+/** 'AKs', 'T9o', 'QQ' for that cell. */
+export function cellLabel(i, j) {
+  const a = RANKS[12 - i], b = RANKS[12 - j];
+  return i === j ? a + b : i < j ? `${a}${b}s` : `${b}${a}o`;
+}
+/** How many combos a cell is: 6 for a pair, 4 suited, 12 offsuit. */
+const cellCombos = (i, j) => (i === j ? 6 : i < j ? 4 : 12);
+
+/** A decision after the flop whose WHY was kept without the hands behind
+ *  its lines (checked before WHO_LEVEL): the hand's flop has to be solved
+ *  again to get them. */
+export function lacksWho(d) {
+  const whys = (d?.whys || []).filter(w => Array.isArray(w?.parts));
+  return whys.length > 0 && !whys.some(w => Array.isArray(w.from));
+}
+
+/**
+ * The hands behind one line of a split. `d`: the decision, `w`: the split,
+ * `k`: the part's index in the split's lists, `part`: its name. `own`: the
+ * story group of the user's own hand (names "weaker top pair"); `closes`:
+ * the split is of a call against a fold, which has no reply to count.
+ * Null when the check did not keep them.
+ *   share   how much of the other player's range is in the line (0 to 1)
+ *   reply   'calls' | 'folds' | 'raises': what `often` counts, null for a
+ *           call against a fold
+ *   rows    the kinds of hand, the one that brings most first:
+ *           { name, amount (bb), share (of the range), often (how many of
+ *           the hands of that kind give the reply, 0 to 1 or null),
+ *           subs: the same per draw the kind can have, when it has several }
+ *   rest    the kinds too small for a row, as one: { amount, share } or null
+ *   cells   169 of { held, part, tall }: how much of the range the cell is,
+ *           how much of the range is the cell in this line, and the cell's
+ *           weight in the range beside the fullest cell's (0 to 1)
+ */
+export function whoOf(d, w, k, part, { own = null, closes = false } = {}) {
+  const f = w?.from?.[k];
+  if (!Array.isArray(f) || f.length < 2 || !d?.opp) return null;
+  const side = SIDE[part] || 'both';
+  const kinds = new Map();
+  const kindOf = story => {
+    if (!kinds.has(story)) kinds.set(story, { story, held: 0, amount: 0, share: 0, extras: new Map() });
+    return kinds.get(story);
+  };
+  const extraOf = (row, extra) => {
+    if (!row.extras.has(extra)) row.extras.set(extra, { held: 0, amount: 0, share: 0 });
+    return row.extras.get(extra);
+  };
+  for (const [kind, ahead, behind] of pairs(d.opp.kinds, 3)) {
+    const held = (side === 'ahead' ? ahead : side === 'behind' ? behind : ahead + behind) / 1e4;
+    const { story, extra } = readKind(kind);
+    const row = kindOf(story);
+    row.held += held;
+    if (extra) extraOf(row, extra).held += held;
+  }
+  let share = 0, total = 0;
+  for (const [kind, amount, sh] of pairs(f[0], 3)) {
+    const { story, extra } = readKind(kind);
+    const row = kindOf(story);
+    row.amount += amount / 1e3;
+    row.share += sh / 1e4;
+    if (extra) { const e = extraOf(row, extra); e.amount += amount / 1e3; e.share += sh / 1e4; }
+    share += sh / 1e4;
+    total += Math.abs(amount / 1e3);
+  }
+  const often = x => (closes || !(x.held > 0) ? null : Math.max(0, Math.min(1, x.share / x.held)));
+  const all = [...kinds.values()].filter(r => Math.abs(r.amount) >= 0.0005 || r.share >= 0.00005)
+    .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount) || b.share - a.share);
+  const shown = all.filter((r, n) => n < WHO_ROWS && (n === 0 || Math.abs(r.amount) >= SMALL * total));
+  const others = all.filter(r => !shown.includes(r));
+  const rows = shown.map(r => {
+    const title = GROUPS[r.story]?.[1] || 'Other hands';
+    const sideWord = r.story === own ? SAME_KIND[part] : null;
+    const extras = EXTRAS.filter(([key]) => (r.extras.get(key)?.held || 0) >= Math.max(THIN, 0.05 * r.held));
+    return {
+      name: sideWord ? `${sideWord[0].toUpperCase()}${sideWord.slice(1)} ${GROUPS[r.story][2]}` : title,
+      amount: r.amount, share: r.share, often: often(r),
+      subs: extras.length < 2 ? [] : extras.map(([key, words]) => {
+        const e = r.extras.get(key);
+        return { name: words, amount: e.amount, share: e.share, often: often(e) };
+      }),
+    };
+  });
+  const rest = others.length
+    ? { amount: others.reduce((s, r) => s + r.amount, 0), share: others.reduce((s, r) => s + r.share, 0), kinds: others.length }
+    : null;
+  // the chart: each cell's weight in the range, and how much of it is in the line
+  const held = new Map(pairs(d.opp.cells, 2).map(([c, s]) => [c, s / 1e4]));
+  const inPart = new Map(pairs(f[1], 2).map(([c, s]) => [c, s / 1e4]));
+  const cells = [];
+  let fullest = 0;
+  for (let i = 0; i < 13; i++) {
+    for (let j = 0; j < 13; j++) {
+      const c = whoCell(i, j), h = held.get(c) || 0;
+      const dense = h / cellCombos(i, j);
+      fullest = Math.max(fullest, dense);
+      cells.push({ label: cellLabel(i, j), held: h, part: Math.min(h, inPart.get(c) || 0), tall: dense });
+    }
+  }
+  for (const c of cells) c.tall = fullest > 0 ? c.tall / fullest : 0;
+  return { share, reply: closes ? null : REPLY[part] || null, rows, rest, cells };
+}
+
+/** What a line's hands are, in a sentence part: "what BB calls with that
+ *  you are ahead of". `who`: the other player's seat name; `base`: what the
+ *  action is compared with ('check', 'call', ...); `closes`: a call against
+ *  a fold, where the other player is the one who bet. */
+export function whoAbout(part, { who = 'the other player', base = 'check', closes = false } = {}) {
+  if (closes) {
+    switch (part) {
+      case 'value': return `what ${who} bets that you are ahead of`;
+      case 'draw': return `what ${who} bets that is ahead of you now, and that you catch up with often enough`;
+      case 'pays': return `what ${who} bets that is ahead of you`;
+      case 'bloat': return `what ${who} bets that you are ahead of now and lose to later`;
+      default: return `what ${who} bets`;
+    }
+  }
+  switch (part) {
+    case 'value': return `what ${who} calls with that you are ahead of`;
+    case 'denial': return `what ${who} folds that you are ahead of`;
+    case 'bluff': return `what ${who} folds that is ahead of you`;
+    case 'draw': return `what ${who} calls with that is ahead of you, where you still do better than after a ${base}`;
+    case 'lost': return `what ${who} folds that would have paid you more after a ${base}`;
+    case 'pays': return `what ${who} calls with that is ahead of you`;
+    case 'bloat': return `what ${who} calls with that you are ahead of, where the bigger pot costs you later`;
+    case 'raised': return `what ${who} raises with`;
+    default: return `what ${who} holds`;
+  }
+}
+
+/** A share of the range as a percent: "21%", "3.4%", "0.2%", "<0.1%". */
+export function sharePct(x) {
+  const p = x * 100;
+  if (!(p >= 0.05)) return p > 0 ? '<0.1%' : '0%';
+  return `${p >= 9.95 ? p.toFixed(0) : p.toFixed(1)}%`;
+}
+/** How many of a kind give the reply: "93%", "all", "none". */
+export function oftenPct(x) {
+  if (x == null) return '';
+  return x >= 0.995 ? 'all' : x < 0.005 ? 'none' : `${Math.round(x * 100)}%`;
+}
+/** An amount in bb with its sign: "+0.52", "−0.10", and "0.00" for one
+ *  that rounds to nothing. */
+export function bbSigned(x) {
+  const t = Math.abs(x).toFixed(2);
+  return t === '0.00' ? t : `${x > 0 ? '+' : '−'}${t}`;
+}

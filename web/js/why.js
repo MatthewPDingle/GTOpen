@@ -268,7 +268,7 @@ export function typeLabel(type, verbs) {
 
 /** Whether the hands named in a part are better or weaker than the hero's
  *  own, for when they are the same kind ("top pair called by weaker top pair"). */
-const SAME_KIND = {
+export const SAME_KIND = {
   value: 'weaker', denial: 'weaker', lost: 'weaker', bloat: 'weaker',
   bluff: 'better', pays: 'better', draw: 'better',
 };

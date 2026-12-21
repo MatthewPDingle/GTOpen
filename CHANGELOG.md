@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.57.0 - 2026-12-21
+
+- My Hands: point at a line of WHY in an opened hand, or tap it, to see which of the other player's hands the line means. A small chart shows their range with the hands of that line lit. Beside it is each kind of hand with what it brings, how much of their range it is, and how many of that kind call, fold or raise. Hands with a draw are listed apart from those without, so "called by third pair" now says whether that is every third pair or only the ones with a flush draw or a gutshot.
+- Hands checked before this version get a WHICH HANDS button under the opened hand. It solves that one flop again and adds the hands to its WHY lines.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.56.0 - 2026-12-21
 
 - Preflop Lab: flops three players see are now valued by a second learned net, trained on solved three-player flops, instead of as if everyone checked to showdown. Checking down gave every hand its full share of the pot, so calls into three-way pots looked too good: in a button, small blind and big blind game the big blind called an open and a call 67% of the time, and now 22%. Against exact solves of real three-way flops the old values were off by 10 to 16% of the pot for a hand, the net by about 5%.

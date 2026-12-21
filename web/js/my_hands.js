@@ -30,6 +30,7 @@ import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, 
 import { textOn } from './cell_text.js';
 import { decisionWhys, whyNote, lacksWhy } from './hand_why.js';
 import { oddsOf, oddsNote, lacksOdds } from './hand_odds.js';
+import { WHO_LEVEL, lacksWho, whoAbout, sharePct, oftenPct, bbSigned } from './hand_who.js';
 import { WHY_COLORS, WHY_COST } from './why.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
 import {
@@ -958,7 +959,9 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<span class="a${x[5] ? ' me' : ''}"><i class="rep-tip-swatch" style="background:${x[4]}"></i>${esc(x[0])}</span>` +
       `<span class="mh-bar"><i style="width:${(x[6] * 100).toFixed(1)}%;background:${x[4]}"></i></span><span class="n">${x[1]}</span><span class="n${x[5] && cls !== 'ok' ? ' ' + cls : ''}">${x[3]}</span>`).join('');
     const odds = oddsOf(h, f.mine, d);
-    const whys = decisionWhys(d, h.cards).map(whyBlock).join('');
+    // the other player still in the hand: the WHY lines' hands are theirs
+    const other = h.seats.findIndex((seat, i) => i !== h.hero && f.live[i]);
+    const whys = decisionWhys(d, h.cards).map(w => whyBlock(w, h.seats[other]?.pos || 'the other player')).join('');
     return {
       say: head(`<span class="v ${cls}">${verdict}</span>`) +
         `<div class="dim sm-note">pot ${num(e.potNow)} bb${e.facing > 0 ? ` · ${num(e.facing)} bb to call` : ''}</div>` +
@@ -1003,14 +1006,51 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       (shut ? '' : body) + `</div>`;
   }
 
+  const signed = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(2)}`;
+
+  // The tip of one WHY line: which of the other player's hands the line
+  // means (whoOf in hand_who.js). A small chart of their range with the
+  // hands of the line lit, and beside it the kinds of hand, the ones with a
+  // draw apart from those without: what each brings, how much of the range
+  // it is, and how many of that kind give the reply the line is about.
+  // `who`: the other player's seat name.
+  function whoTip(w, r, who) {
+    const m = r.from;
+    if (!m) {
+      // a hand checked before the hands of a line were kept
+      return S.level >= WHO_LEVEL
+        ? 'data-tip="Which hands this line means was not kept when this hand was checked. Press WHICH HANDS under the hand to work it out." data-tip-click' : '';
+    }
+    const color = r.amount > 0 ? WHY_COLORS[r.part] : '#8a8a8a';
+    const about = whoAbout(r.part, { who, base: w.verbs.base, closes: w.closes });
+    const share = `${sharePct(m.share)} of ${who}’s range here`;
+    const cols = m.reply ? 4 : 3;
+    const line = (x, name, sub) => [name, bbSigned(x.amount), sharePct(x.share), ...(m.reply ? [oftenPct(x.often)] : [])]
+      .map(v => `<span${sub ? ' class="sub"' : ''}>${esc(v)}</span>`).join('');
+    const lines = m.rows.map(x => line(x, x.name, false) + x.subs.map(y => line(y, y.name, true)).join('')).join('') +
+      (m.rest ? line({ ...m.rest, often: null }, m.rest.kinds === 1 ? 'One more kind of hand' : `${m.rest.kinds} more kinds of hand`, false) : '');
+    const head = ['', r.amount > 0 ? 'GAIN, BB' : 'COST, BB', `OF ${who.toUpperCase()}’S RANGE`, ...(m.reply ? [m.reply.toUpperCase()] : [])].map(t => `<b>${esc(t)}</b>`).join('');
+    const chart = m.cells.map(c => (c.held > 0
+      ? `<i style="--h:${Math.round(14 + 86 * c.tall)};--w:${Math.round(100 * c.part / c.held)}">${c.label}</i>`
+      : `<i class="no">${c.label}</i>`)).join('');
+    const html = `<div class="rep-tip-heading"><b><i class="rep-tip-swatch" style="background:${color}"></i>${esc(r.label)} ${signed(r.amount)} bb</b>` +
+      `<span class="dim">${esc(about)} · ${esc(share)}</span></div>` +
+      `<div class="mh-who" style="--c:${color}"><div class="g">${chart}</div>` +
+      `<div><div class="k c${cols}">${head}${lines}</div>` +
+      `<div class="dim key"><span><i class="in"></i>in ${esc(who)}’s range (taller: more of it)</span><span><i class="on"></i>in this line (wider: more of that hand)</span></div></div></div>`;
+    const text = [`${r.label} ${signed(r.amount)} bb: ${about}, ${share}`,
+      ...m.rows.flatMap(x => [x, ...x.subs.map(y => ({ ...y, name: `  ${y.name}` }))])
+        .map(x => `${x.name}: ${bbSigned(x.amount)} bb, ${sharePct(x.share)} of the range${m.reply && x.often != null ? `, ${oftenPct(x.often)} of them ${m.reply.replace(/s$/, '')}` : ''}`)].join('\n');
+    return `data-tip="${esc(text)}" data-tip-html="${esc(html)}" data-tip-click`;
+  }
+
   // One comparison: what the louder of two actions gains and costs the user's
   // own cards, compared with the other.
-  function whyBlock(w) {
-    const signed = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(2)}`;
+  function whyBlock(w, who) {
     const rows = w.rows.map(r =>
-      `<span class="l">${esc(r.label)}</span><span class="n${r.amount > 0 ? '' : ' cost'}">${signed(r.amount)}</span>` +
+      `<span class="wr" ${whoTip(w, r, who)}><span class="l">${esc(r.label)}</span><span class="n${r.amount > 0 ? '' : ' cost'}">${signed(r.amount)}</span>` +
       `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${r.amount > 0 ? WHY_COLORS[r.part] : WHY_COST}"></i></span>` +
-      `<span class="t">${esc(r.text)}</span>`).join('');
+      `<span class="t">${esc(r.text)}</span></span>`).join('');
     const tip = `What the ${w.verbs.act} gains and what it costs with your cards, in bb, against everything the other player holds here. The parts add up to the ${w.verbs.act}’s value less the ${w.verbs.base}’s. The same split as WHY in Browse.`;
     const net = `${w.verbs.act} − ${w.verbs.base}`;
     return blockHtml('why', 'WHY', tip, esc(w.head), w.type || '', rows ? [[net, signed(w.net)]] : [],
@@ -1163,8 +1203,15 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   function whyButton(r, post) {
     const why = S.level >= WHY_LEVEL && post.some(e => lacksWhy(e.d));
     const odds = S.level >= ODDS_LEVEL && post.some(e => lacksOdds(e.d));
-    if (!r.job || !(why || odds)) return '';
+    const who = S.level >= WHO_LEVEL && post.some(e => lacksWho(e.d));
+    if (!r.job || !(why || odds || who)) return '';
     const mine = S.run?.one === r.hand.id;
+    if (!why && !odds) {
+      return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. This can be worked out when that ends."' : ''}>` +
+        `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
+        `data-tip="This hand was checked before GTOpen kept which hands each line of WHY means. This solves its flop again, which takes as long as one flop of a check. After that, pointing at a WHY line shows a chart of the other player’s hands it is about, with how much of their range they are.">` +
+        `${mine ? 'WORKING IT OUT…' : 'WHICH HANDS'}</button></span>`;
+    }
     if (!why) {
       return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. This hand’s odds can be worked out when that ends."' : ''}>` +
         `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
