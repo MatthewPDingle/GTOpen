@@ -100,6 +100,8 @@ fn bench_suit_isomorphism() {
     let (mut before, mut after) = (0.0, 0.0);
     for (name, config) in spots() {
         let spot = Arc::new(MwSpot::new(config).unwrap());
+        // One GPU job at a time on this machine (generators, other tests).
+        let _turn = solver::gpu_turn::take();
         println!("{name}: {} suit swaps", spot.suit_perms.len() - 1);
         let mut run = |no_iso: bool| match measure(&spot, no_iso, rounds) {
             Ok(m) => {
