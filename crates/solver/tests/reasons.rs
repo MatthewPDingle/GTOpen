@@ -279,6 +279,102 @@ fn a_river_bet_into_a_player_still_to_act_can_be_a_block() {
     assert!(total(name("bluff")) > 1e-3);
 }
 
+/// A hand that bets the river, is raised by a better hand and folds has
+/// folded nobody out. It can still gain on the check (its bet cost less than
+/// the bet it would have called after checking), and that is a block's
+/// cheaper price, not a bluff. The user, 2026-12-21, of top pair that bet half
+/// pot and read "Bluff: folds out straights, sets and better top pair": "I
+/// don't believe for a second".
+#[test]
+fn folding_to_a_better_hands_river_raise_is_a_block_and_no_bluff() {
+    // one raise a street: a raise cannot be raised back, so a bluff here
+    // only ever wins when the other hand FOLDS to the bet
+    let spot = Spot::new(SpotConfig {
+        board: "Ks8s4d2c".to_string(),
+        range_oop: "QQ-66,AQs-A9s,KQs,KJs,QJs,JTs,T9s,98s,AQo,KQo".to_string(),
+        range_ip: "AA-TT,AKs-ATs,KQs,KJs,QJs,JTs,76s,AKo,AQo".to_string(),
+        tree: TreeConfig {
+            starting_pot: 20.0,
+            effective_stack: 90.0,
+            oop: [sizing("", ""), sizing("66", "60"), sizing("33", "60")],
+            ip: [sizing("", ""), sizing("50", "60"), sizing("75", "60")],
+            max_raises: 1,
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    let mut s = Solver::new(Arc::new(spot));
+    for _ in 0..80 {
+        s.iterate();
+    }
+    s.ensure_symmetric();
+    // check, check on the turn; river 3h; OOP bets a third or checks
+    let path = [act(0), act(0), PathStep::Card { card: "3h".into() }];
+    let mut bet = path.to_vec();
+    bet.push(act(1));
+    let reply = s.node_view(&bet).unwrap();
+    assert_eq!(reply.player, Some(1));
+    let fold = reply.actions.iter().position(|a| a.kind == "fold").unwrap();
+    let raise = reply
+        .actions
+        .iter()
+        .position(|a| a.kind == "raise")
+        .unwrap();
+    // two kinds of hand for `who`: 1 hardly ever folds to the bet (what
+    // is left of the first rounds, in a short solve), 0 folds more
+    let never: Vec<u16> = reply.players[1]
+        .hands
+        .iter()
+        .map(|h| u16::from(h.strategy.as_ref().is_some_and(|st| st[fold] < 2e-3)))
+        .collect();
+    // some of them raise, or there is nothing to tell apart
+    assert!(reply.players[1].hands.iter().zip(&never).any(|(h, &n)| {
+        n == 1 && h.reach > 0.01 && h.strategy.as_ref().is_some_and(|st| st[raise] > 0.5)
+    }));
+    let view = s.bet_reasons(&path, None, Some(1), &never).unwrap();
+    assert!(view.river && view.player == 0);
+    let name = |n: &str| PARTS.iter().position(|&p| p == n).unwrap();
+    let from_never = |h: &solver::reasons::ReasonsHand, part: usize| -> f32 {
+        h.who[part]
+            .iter()
+            .filter(|&&(g, _)| g == 1)
+            .map(|&(_, x)| x)
+            .sum()
+    };
+    let mut blocks = 0.0;
+    for h in &view.hands {
+        // a hand that hardly ever folds was not folded out (counted as
+        // folds, the raises of these hands came to 0.7 bb for T9s)
+        let bluff = from_never(h, name("bluff"));
+        assert!(
+            bluff < 0.01,
+            "{}: bluff {bluff} from hands that hardly ever fold",
+            h.combo
+        );
+        blocks += from_never(h, name("draw")) * h.reach;
+    }
+    // what the bet saves against them is there, under its own name
+    assert!(blocks > 0.01, "{blocks}");
+    check_against_the_plain_way(&s, &path);
+}
+
+#[test]
+fn the_gain_from_a_better_hands_river_raise_is_shared_out_whole() {
+    use solver::reasons::raised_behind;
+    // bets, is raised, folds: nothing on top of folding, all of it a block
+    assert_eq!(raised_behind(0.4, 0.0), (0.0, 0.4));
+    // raises back and folds the better hand out, having lost on the fold
+    // line: all of it a bluff
+    assert_eq!(raised_behind(0.4, 0.9), (0.4, 0.0));
+    // some of each
+    let (bluff, draw) = raised_behind(0.5, 0.2);
+    assert!((bluff - 0.2).abs() < 1e-12 && (draw - 0.3).abs() < 1e-12);
+    // does worse than folding to the raise (a call that loses): no bluff
+    assert_eq!(raised_behind(0.4, -0.3), (0.0, 0.4));
+    // the noise of two walks that should agree is no bluff
+    assert_eq!(raised_behind(0.4, 1e-13), (0.0, 0.4));
+}
+
 #[test]
 fn it_says_plainly_what_it_cannot_explain() {
     let s = solve("Ks8s4d2c", 5);
@@ -848,6 +944,20 @@ fn split_piece_by_piece(
                 rk[j] = reach_o[j] * sigma_o[k * nh_o + j];
             }
             let after = s.traverse_reply(reply_children[k], p, &rk, walk.dealt, &policy);
+            // on the river, after a raise: what folding to it brings
+            let after_node = &spot.tree.nodes[reply_children[k] as usize];
+            let raised = matches!(replies[k], Action::Bet(_) | Action::Raise(_));
+            let folded = (node.street == 2 && raised && !view.closes)
+                .then(|| {
+                    let first = after_node.actions_start as usize;
+                    let n = after_node.num_children as usize;
+                    spot.tree.actions[first..first + n]
+                        .iter()
+                        .position(|a| *a == Action::Fold)
+                        .map(|a| spot.tree.children[after_node.children_start as usize + a])
+                })
+                .flatten()
+                .map(|fold| s.traverse_reply(fold, p, &rk, walk.dealt, &policy));
             for i in 0..nh {
                 if eq[i].is_nan() {
                     continue;
@@ -885,8 +995,20 @@ fn split_piece_by_piece(
                     (_, true) => name(if node.street == 2 { "bluff" } else { "draw" }),
                     (_, false) => name("raised"),
                 };
-                parts[i][part] += g;
-                who[i][part][if level { ng } else { groups[j0] as usize }] += g;
+                // raised on the river by a better hand, and still gains: only
+                // what it earns on top of folding to the raise is bluff
+                let split = match &folded {
+                    Some(f) if raised && g > 0.0 && !ahead => {
+                        let (bluff, draw) =
+                            solver::reasons::raised_behind(g, after[i] as f64 - f[i] as f64);
+                        vec![(name("bluff"), bluff), (name("draw"), draw)]
+                    }
+                    _ => vec![(part, g)],
+                };
+                for (part, x) in split {
+                    parts[i][part] += x;
+                    who[i][part][if level { ng } else { groups[j0] as usize }] += x;
+                }
             }
         }
     }

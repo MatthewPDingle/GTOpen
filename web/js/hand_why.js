@@ -136,6 +136,30 @@ export function lacksWhy(d) {
   return hasChoice(d) && !Array.isArray(d.whys);
 }
 
+/** The rules a kept split was made by (`v` on it, `SPLIT_RULES` in hands.rs;
+ *  none before 2). Since 2 a better hand's RAISE on the river that the hand
+ *  still gains from is a block where the hand folds to it; before, it was
+ *  counted as bluff, and a bet that folded to a straight's raise read "folds
+ *  out straights" (the user, 2026-12-21: "I don't believe for a second"). */
+export const BLUFF_RULES = 2;
+
+/** A river decision that shows a Bluff line made under the older rules: it
+ *  may count raises as folds, and only solving the hand's flop again can
+ *  tell (the kept split does not say who raised). `cards`: the user's two. */
+export function staleBluff(d, cards) {
+  if (!hasChoice(d)) return false;
+  const old = w => !!w && !!w.river && !w.closes && Array.isArray(w.parts) && !(w.v >= BLUFF_RULES);
+  const shows = w => !!decisionWhy(d, cards, w)?.rows.some(r => r.part === 'bluff' && r.amount > 0);
+  return (Array.isArray(d.whys) ? d.whys : [d.why]).some(w => old(w) && shows(w));
+}
+
+/** The sentence under such a decision. `canFix`: the running server splits
+ *  by the new rules, so the WHY button under the hand puts it right. */
+export function bluffNote(d, cards, canFix = true) {
+  return canFix && staleBluff(d, cards) && !lacksWhy(d)
+    ? 'The Bluff line here was worked out before GTOpen 1.56.2 and may count a better hand’s raise as a fold. Press WHY under the hand to work it out again.' : '';
+}
+
 /** A sentence for a decision after the flop about the WHY it does not have,
  *  or '' when nothing needs saying. `canWhy`: the running server keeps WHY
  *  for every choice, so the WHY button under the hand can get it for a hand

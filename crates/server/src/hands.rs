@@ -397,14 +397,22 @@ struct Decision<'a> {
     want: (u8, u8),
 }
 
+/// The rules a split kept with a hand was made by (`v` on it; none before 2).
+/// 2: on the river a better hand's RAISE that the hand still gains from is a
+/// block where the hand folds to it, and a bluff only for what it earns on top
+/// of folding (`solver::reasons::raised_behind`); before, all of it was bluff.
+/// The page offers hands kept under older rules their WHY again
+/// (`staleBluff` in hand_why.js).
+const SPLIT_RULES: u32 = 2;
+
 /// The splits worked out at one decision, by `(base, target)`: `why_of` and
 /// `whys_of` ask for some of the same ones.
 type Splits = Vec<((usize, usize), Result<serde_json::Value, &'static str>)>;
 
 /// What `target` earns the user's own cards more than `base` at their
 /// decision, split as Browse's WHY splits it (`solver::reasons`), read while
-/// the hand's solve is still here: `{base, target, river, closes, gain,
-/// parts, who}`. One hand against the other player's whole range is a small
+/// the hand's solve is still here: `{v, base, target, river, closes, gain,
+/// parts, who}` (`v`: `SPLIT_RULES`). One hand against the other player's whole range is a small
 /// part of what the flop's solve took. `Err` says why there is nothing:
 /// "plain" (the two cannot be compared, or the cards are not in the range),
 /// "range" (the range hardly ever takes `base`, so the line after it is not
@@ -455,6 +463,7 @@ fn split_of(
         let hand = &split.hands[mine];
         match (&hand.parts, hand.gain) {
             (Some(parts), Some(gain)) => Ok(serde_json::json!({
+                "v": SPLIT_RULES,
                 "base": split.base,
                 "target": split.target,
                 "river": split.river,

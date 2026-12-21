@@ -23,6 +23,9 @@
 //! | call         | ahead: value, behind: draw    | behind: pays, ahead: bloat     |
 //! | raise        | ahead: value, behind: draw    | raised                         |
 //!
+//! (On the river a raise by a better hand that still gains is draw, bluff or
+//! some of each: see below.)
+//!
 //! "Draw" is every gain from a better hand that stays in: the hand is called
 //! and is still better off than after the base action. Before the river that
 //! is a bigger pot for when it gets there, or a cheaper way to the next card
@@ -30,8 +33,16 @@
 //! "draw", a made hand's "block"). On the river no card is left to draw to,
 //! so a call from a better hand that still gains is only the cheaper price,
 //! a block bet: the better hand calls less than a check would have had to
-//! call. A hand that is RAISED on the river while behind and still gains
-//! does so by raising back and folding out the better hand: that is bluff.
+//! call. A hand that is RAISED on the river while behind and still gains can
+//! do so in two ways, told apart by what FOLDING to the raise would bring it
+//! against that holding (`ReasonsPlan::reply_folds`). What folding to the
+//! raise still gains over the base action is the cheaper price again: the
+//! hand bets, is raised, gives up, and has lost its bet where after a check
+//! it would have called a bigger one. That is "draw" (a block), and nobody
+//! folded. Only what the hand earns ON TOP of folding can come from raising
+//! back and folding the better hand out: that is bluff. (Until 1.56.2 all of
+//! it was called bluff, and a top pair that bet and folded to a straight's
+//! raise read "folds out straights".)
 //!
 //! What the hand does AFTER the action matters as much as the action. A hand
 //! that never checks has no solved play after a check worth the name (the
@@ -192,7 +203,9 @@ fn is_level(win: f64, tie: f64, valid: f64) -> bool {
 /// The part a gain or a cost belongs to: by the reply, by its sign and by who
 /// is ahead on raw equity (the tables in the module notes). `level`: the two
 /// hands split most pots; `closes`: a call against a fold, whose one
-/// stand-in reply is a call.
+/// stand-in reply is a call. A river raise by a better hand that the hand
+/// still gains from is BLUFF here; `raised_behind` takes out of it what is no
+/// bluff.
 fn part_of(
     reply: Reply,
     gains: bool,
@@ -230,6 +243,23 @@ fn part_of(
     }
 }
 
+/// A gain `g` from a better hand that RAISES on the river, as (bluff, draw).
+/// `rest` is what the hand earns against that holding on top of folding to
+/// the raise: only that can come from folding the better hand out later.
+/// What is left is what folding to the raise gains over the base action,
+/// the cheaper price of a block. Where one of the two is a loss the other
+/// takes the whole (net) gain, so the two always add up to `g`.
+pub fn raised_behind(g: f64, rest: f64) -> (f64, f64) {
+    let bluff = rest.clamp(0.0, g.max(0.0));
+    // rounding of two walks that should give the same number
+    let bluff = if bluff < 1e-9 * g.abs().max(1.0) {
+        0.0
+    } else {
+        bluff
+    };
+    (bluff, g - bluff)
+}
+
 /// Most hands of the acting player that go down the tree in one walk. The
 /// opponent's side of a node is worked out once for all of them, so more is
 /// cheaper per hand, up to about this many (measured on a wide flop: 4 hands
@@ -259,6 +289,9 @@ pub struct ReasonsPlan {
     base_child: u32,
     reply_children: Vec<u32>,
     reply_kind: Vec<Reply>,
+    /// Per reply: on the river, after a raise, the node where the acting
+    /// player has folded to it (`raised_behind` needs what that brings).
+    reply_folds: Vec<Option<u32>>,
     /// Opponent's average strategy at the target's child (replies x hands).
     sigma_o: Vec<f32>,
     reach_o: Vec<f32>,
@@ -668,6 +701,26 @@ impl Solver {
                 self.average_strategy(target_child, tnode),
             )
         };
+        // on the river: where the acting player has folded to a raise
+        let reply_folds: Vec<Option<u32>> = reply_children
+            .iter()
+            .zip(&reply_kind)
+            .map(|(&c, &kind)| {
+                let after = &spot.tree.nodes[c as usize];
+                if node.street != 2
+                    || kind != Reply::Raise
+                    || after.kind != KIND_ACTION
+                    || after.player as usize != p
+                {
+                    return None;
+                }
+                let (first, n) = (after.actions_start as usize, after.num_children as usize);
+                spot.tree.actions[first..first + n]
+                    .iter()
+                    .position(|a| *a == Action::Fold)
+                    .map(|a| spot.tree.children[after.children_start as usize + a])
+            })
+            .collect();
         let reach_o = walk.reach[o].clone();
 
         // The best reply after each action, where the range plays the action
@@ -731,6 +784,7 @@ impl Solver {
             base_child: child(base),
             reply_children,
             reply_kind,
+            reply_folds,
             sigma_o,
             valid: self.valid_opp_sum(p, &reach_o),
             reach_o,
@@ -851,44 +905,48 @@ impl Solver {
             policy,
         );
         let mut rk = vec![0f32; nh_o];
-        let replies: Vec<Vec<f64>> = (0..nr)
+        // after each reply, and (a river raise) after folding to it
+        let (replies, folded): (Vec<Vec<f64>>, Vec<Option<Vec<f64>>>) = (0..nr)
             .map(|k| {
                 let sigma = &plan.sigma_o[k * nh_o..(k + 1) * nh_o];
                 for ((x, &r), &sig) in rk.iter_mut().zip(&plan.reach_o).zip(sigma) {
                     *x = r * sig;
                 }
-                self.traverse_reply_against(
-                    plan.reply_children[k],
-                    p,
-                    hands,
-                    &rk,
-                    plan.dealt,
-                    policy,
-                )
+                let walk = |root: u32| {
+                    self.traverse_reply_against(root, p, hands, &rk, plan.dealt, policy)
+                };
+                (walk(plan.reply_children[k]), plan.reply_folds[k].map(walk))
             })
-            .collect();
+            .unzip();
         hands
             .iter()
             .enumerate()
             .map(|(n, &i)| {
                 let row = n * nh_o..(n + 1) * nh_o;
                 let replies: Vec<&[f64]> = replies.iter().map(|v| &v[row.clone()]).collect();
-                self.reasons_hand(plan, i as usize, &base[row.clone()], &replies, groups, ng)
+                let folded: Vec<Option<&[f64]>> = folded
+                    .iter()
+                    .map(|v| v.as_ref().map(|v| &v[row.clone()]))
+                    .collect();
+                let after = (&replies[..], &folded[..]);
+                self.reasons_hand(plan, i as usize, &base[row.clone()], after, groups, ng)
             })
             .collect()
     }
 
     /// One hand's sums over the pieces, from what it earns against each
-    /// opponent hand after the base action and after each reply.
+    /// opponent hand after the base action and after each reply (`after.0`),
+    /// and after folding to a river raise (`after.1`, where there is one).
     fn reasons_hand(
         &self,
         plan: &ReasonsPlan,
         i: usize,
         base: &[f64],
-        replies: &[&[f64]],
+        after: (&[&[f64]], &[Option<&[f64]>]),
         groups: &[u16],
         ng: usize,
     ) -> HandRow {
+        let (replies, folded) = after;
         let spot = &*self.spot;
         let p = plan.player;
         let nh_o = spot.hands[1 - p].len();
@@ -936,8 +994,21 @@ impl Solver {
                     plan.river,
                     plan.closes,
                 );
-                row.parts[part] += g;
-                row.who[part * ng + group] += g;
+                let mut add = |part: usize, x: f64| {
+                    if x != 0.0 {
+                        row.parts[part] += x;
+                        row.who[part * ng + group] += x;
+                    }
+                };
+                match folded[k] {
+                    // raised on the river by a better hand, and still gains
+                    Some(giving_up) if part == BLUFF && plan.reply_kind[k] == Reply::Raise => {
+                        let (bluff, draw) = raised_behind(g, v - sum(giving_up));
+                        add(BLUFF, bluff);
+                        add(DRAW, draw);
+                    }
+                    _ => add(part, g),
+                }
             }
         }
         row

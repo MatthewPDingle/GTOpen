@@ -176,7 +176,9 @@ assert.equal(partLabel('draw'), 'Draw / block', 'hands of both sorts together');
 assert.equal(partLabel('denial', { own: G('fd') }), 'Equity denial');
 assert.equal(partText('draw', ['top pair'], { own: G('fd') }), 'called by top pair, with a bigger pot for when it hits');
 assert.equal(partText('draw', ['top pair'], { own: G('second_pair') }), 'called by top pair, and still loses less than after a check');
-assert.equal(partText('draw', ['sets'], { own: G('fd'), river: true, base: 'call' }), 'called by sets, and still loses less than after a call');
+// on the river the better hand may have raised and the hand folded: no "called by"
+assert.equal(partText('draw', ['sets'], { own: G('fd'), river: true, base: 'call' }), 'loses less to sets than after a call');
+assert.equal(partText('draw', ['two pair', 'straights'], { own: G('top_pair'), river: true }), 'loses less to two pair and straights than after a check');
 assert.equal(partText('draw', ['top pair']), 'called by top pair, and still does better than after a check');
 
 // ----- the kind of bet a hand makes -----
