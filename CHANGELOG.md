@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.56.1 - 2026-12-21
+
+- WHY: on the river, the Bluff line no longer counts a better hand's raise as a fold. A hand that bets, is raised by a better hand and folds can still do better than after a check, because the bet it loses is smaller than the bet it would have called after checking. That gain was listed under Bluff as "folds out" those hands, so a top pair that bet half pot could read "folds out straights, sets and better top pair" when the straights and sets had raised it. It now sits in the Block line, which on the river reads "loses less to ... than after a check", and Bluff keeps only hands that really fold, to the bet or to a raise back. The total of a hand does not change. This is the same in Browse, in reports and in My Hands.
+- My Hands: a hand checked before this version that shows a Bluff line on the river gets a WHY button under it. It solves that hand's flop again and works WHY out again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.56.0 - 2026-12-21
 
 - Preflop Lab: flops three players see are now valued by a second learned net, trained on solved three-player flops, instead of as if everyone checked to showdown. Checking down gave every hand its full share of the pot, so calls into three-way pots looked too good: in a button, small blind and big blind game the big blind called an open and a call 67% of the time, and now 22%. Against exact solves of real three-way flops the old values were off by 10 to 16% of the pot for a hand, the net by about 5%.

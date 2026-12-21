@@ -315,6 +315,8 @@ export function partText(part, names, { base = 'check', river = false, own = nul
       const label = partLabel(part, { river, sort });
       // against a fold nothing is lost by not playing: the hand comes out ahead
       if (base === 'fold' && label !== 'Draw' && label !== 'Improves') return `called by ${w}, and still comes out ahead`;
+      // on the river the better hand may have raised, and the hand folded
+      if (label === 'Block' && river) return `loses less to ${w} than after a ${base}`;
       if (label === 'Block') return `called by ${w}, and still loses less than after a ${base}`;
       if (label === 'Draw') return `called by ${w}, with a bigger pot for when it hits`;
       if (label === 'Improves') return `called by ${w}, with a bigger pot for when it improves`;
