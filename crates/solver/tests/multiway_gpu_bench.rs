@@ -40,8 +40,12 @@ struct Measured {
 }
 
 fn measure(spot: &Arc<MwSpot>, no_isomorphism: bool, rounds: u32) -> Result<Measured, String> {
+    // The generator's share of the card: a plan that fills it further may
+    // spill into system memory, and the larger tree would look slower still.
+    let (free, total) = solver::gpu::vram_info_mb().ok_or("no graphics card answers")?;
     let opts = MwGpuOptions {
         no_isomorphism,
+        budget_bytes: Some(datagen3::plan_budget(free, total, 0.0)),
         ..Default::default()
     };
     let mut g = MwGpuSolver::with_options(spot.clone(), Algorithm::Dcfr, &opts)?;

@@ -2641,8 +2641,9 @@ mod tests {
         );
     }
 
-    /// Every regret of two f32 solvers agrees to rounding.
-    fn assert_regrets_match(x: &MwSolver, y: &MwSolver, label: &str) {
+    /// Every regret of two f32 solvers agrees to rounding: 1e-4 of the
+    /// decision's largest regret, or of `floor` where that is larger.
+    fn assert_regrets_match(x: &MwSolver, y: &MwSolver, floor: f32, label: &str) {
         for p in 0..NP {
             let (Store::F32(u), Store::F32(v)) = (&x.regrets[p], &y.regrets[p]) else {
                 unreachable!()
@@ -2653,7 +2654,7 @@ mod tests {
                 let from = n.data_offset as usize;
                 let r = from..from + n.num_children as usize * nh;
                 let (u, v) = (&u.as_slice()[r.clone()], &v.as_slice()[r]);
-                let scale = u.iter().fold(1e-3f32, |m, x| m.max(x.abs()));
+                let scale = u.iter().fold(floor, |m, x| m.max(x.abs()));
                 for (s, t) in u.iter().zip(v) {
                     assert!(
                         (s - t).abs() <= 1e-4 * scale,
@@ -2676,7 +2677,7 @@ mod tests {
     ];
 
     /// Suit isomorphism is only a shortcut: the first iteration's regrets
-    /// equal the full tree's on every branch once the twins are filled in,
+    /// equal the full tree's, on the branches swept and on the twins,
     /// and the accuracy the device reports is the one a sweep of every
     /// branch finds, for every storage and grouping.
     #[test]
@@ -2691,6 +2692,17 @@ mod tests {
             };
             let mut a = MwGpuSolver::with_options(sp.clone(), Algorithm::Dcfr, &full).unwrap();
             a.iterate().unwrap();
+            // The full tree with every twin branch replaced by a copy of the
+            // one that stands for it: what the merged sweep must reproduce.
+            let every = a.to_cpu().unwrap();
+            let mut copied = a.to_cpu().unwrap();
+            copied.use_isomorphism = true;
+            copied.mark_sym_dirty();
+            copied.ensure_symmetric();
+            // The full tree itself treats twins alike only to rounding: the
+            // two branches add the same numbers in another order, and at
+            // decisions hardly ever reached little else is left of a regret.
+            assert_regrets_match(&every, &copied, 1e-2, board);
             for group in [None, Some(4)] {
                 let o = opts(Storage::F32, group);
                 let mut b = MwGpuSolver::with_options(sp.clone(), Algorithm::Dcfr, &o).unwrap();
@@ -2698,7 +2710,7 @@ mod tests {
                 b.iterate().unwrap();
                 let mut y = b.to_cpu().unwrap();
                 y.ensure_symmetric();
-                assert_regrets_match(&a.to_cpu().unwrap(), &y, board);
+                assert_regrets_match(&copied, &y, 1e-3, board);
             }
             for _ in 1..40 {
                 a.iterate().unwrap();
@@ -2799,7 +2811,7 @@ mod tests {
         assert!(a.num_groups() == 1 && b.num_groups() > 1);
         a.iterate().unwrap();
         b.iterate().unwrap();
-        assert_regrets_match(&a.to_cpu().unwrap(), &b.to_cpu().unwrap(), "groups");
+        assert_regrets_match(&a.to_cpu().unwrap(), &b.to_cpu().unwrap(), 1e-3, "groups");
         for _ in 1..150 {
             a.iterate().unwrap();
             b.iterate().unwrap();
