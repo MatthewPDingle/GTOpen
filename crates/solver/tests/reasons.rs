@@ -1203,3 +1203,95 @@ fn one_walk_for_a_few_hands_is_the_walk_per_piece_turned_round() {
         }
     }
 }
+
+/// `reasons_one` for every hand at `path`: the hand's own numbers are the
+/// ones the steps give it, and its holdings add back up to them.
+fn check_one_hand_at_a_time(
+    s: &Solver,
+    path: &[PathStep],
+    base: Option<usize>,
+    target: Option<usize>,
+) -> usize {
+    let node = s.node_view(path).unwrap();
+    let p = node.player.unwrap() as usize;
+    let groups = groups(s, 1 - p);
+    let view = s.bet_reasons(path, base, target, &groups).unwrap();
+    let plan = s.reasons_plan(path, base, target).unwrap();
+    let opp = &s.spot.hands[1 - p];
+    let mut seen = 0;
+    for (i, h) in view.hands.iter().enumerate() {
+        let (one, against) = s.reasons_one(&plan, i, &groups).unwrap();
+        assert_eq!(one.combo, h.combo);
+        assert_eq!(one.gain, h.gain, "{}", h.combo);
+        assert_eq!(one.parts, h.parts, "{}", h.combo);
+        assert_eq!(one.who, h.who, "{}", h.combo);
+        let Some(parts) = h.parts else {
+            assert!(against.is_empty(), "{}", h.combo);
+            continue;
+        };
+        seen += 1;
+        // the holdings are the opponent's range as it meets the hand
+        let all: f64 = against.iter().map(|a| a.share as f64).sum();
+        assert!((all - 1.0).abs() < 1e-3, "{}: shares {all}", h.combo);
+        let mut sums = [0f64; PARTS.len()];
+        let mut hands = std::collections::HashSet::new();
+        for a in &against {
+            assert!(hands.insert(a.hand), "{}: a holding twice", h.combo);
+            let o = &opp[a.hand as usize];
+            assert!(
+                ![o.c1, o.c2].contains(&h.c1) && ![o.c1, o.c2].contains(&h.c2),
+                "{}: a holding that shares a card",
+                h.combo
+            );
+            assert!(a.share > 0.0);
+            for r in &a.replies {
+                let (part, amount, often) = (r.part, r.amount, r.often);
+                sums[part as usize] += amount as f64;
+                assert!((0.0..=1.0 + 1e-6).contains(&often));
+                // a gain while ahead is never a bluff, a cost while behind never bloat
+                let name = PARTS[part as usize];
+                match name {
+                    // (the same hand's call is told apart by being level)
+                    "split" => assert!(a.level, "{} {name}", h.combo),
+                    "bloat" | "pays" if a.level => {}
+                    "value" | "denial" | "bloat" => assert!(a.ahead, "{} {name}", h.combo),
+                    "pays" => assert!(!a.ahead, "{} {name}", h.combo),
+                    "bluff" | "draw" if !view.river => assert!(!a.ahead, "{} {name}", h.combo),
+                    _ => {}
+                }
+            }
+        }
+        for k in 0..PARTS.len() {
+            assert!(
+                (sums[k] - parts[k] as f64).abs() < 2e-3,
+                "{} {}: holdings {} vs {}",
+                h.combo,
+                PARTS[k],
+                sums[k],
+                parts[k]
+            );
+        }
+    }
+    seen
+}
+
+#[test]
+fn one_hand_at_a_time_gives_the_same_split_and_says_which_holdings_it_comes_from() {
+    // a turn with no suit symmetry: a bet against a check, a raise against a
+    // call, a call against a fold (no reply to split by)
+    let s = solve("Ks8s4d2c", 60);
+    assert!(check_one_hand_at_a_time(&s, &[act(0)], None, None) > 20);
+    assert!(check_one_hand_at_a_time(&s, &[act(0), act(1)], None, None) > 20);
+    assert!(check_one_hand_at_a_time(&s, &[act(0), act(1)], Some(0), Some(1)) > 20);
+    // a river
+    let river = [act(0), act(0), PathStep::Card { card: "3h".into() }];
+    assert!(check_one_hand_at_a_time(&s, &river, None, None) > 20);
+    // two suits that can be swapped: a piece is several holdings
+    let s = solve("Ks8s4s2d", 60);
+    assert!(s.spot.suit_perms.len() > 1);
+    assert!(check_one_hand_at_a_time(&s, &[act(0)], None, None) > 20);
+    // a hand the range does not have
+    let plan = s.reasons_plan(&[act(0)], None, None).unwrap();
+    let groups = groups(&s, 1 - plan.player);
+    assert!(s.reasons_one(&plan, plan.len(), &groups).is_err());
+}

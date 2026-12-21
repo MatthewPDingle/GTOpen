@@ -284,7 +284,7 @@ export function typeLabel(type, verbs) {
  *  own, for when they are the same kind ("top pair called by weaker top pair").
  *  Hands level with the hero's are neither: the server lists them apart
  *  (SAME_HAND) and they are named "the same hand". */
-const SAME_KIND = {
+export const SAME_KIND = {
   value: 'weaker', denial: 'weaker', lost: 'weaker', bloat: 'weaker',
   bluff: 'better', pays: 'better', draw: 'better',
 };

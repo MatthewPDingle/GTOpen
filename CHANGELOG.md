@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.57.0 - 2026-12-21
+
+- My Hands: point at a line of WHY in an opened hand, or tap it, to see which of the other player's hands the line means. A small chart shows their range with the hands of that line lit. Beside it is each kind of hand with what it brings, how much of their range it is, and how many of that kind call, fold or raise. Hands with a draw are listed apart from those without, so "called by third pair" now says whether that is every third pair or only the ones with a flush draw or a gutshot.
+- Hands checked before this version get a WHICH HANDS button under the opened hand. It solves that one flop again and adds the hands to its WHY lines.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.56.3 - 2026-12-21
 
 - My Hands: when a player shoves for more than you have left, the opened hand now shows one pot and one price everywhere. With 69.3 bb behind against a raise to 94.1, the line over the solve said "pot 160 bb · 80.9 bb to call" while ODDS worked with 149 and 69.3. ODDS was right: you can only call 69.3, and the 11.6 bb above your stack go back to the raiser whatever you do. The line now reads "pot 149 bb · 69.3 bb to call · 11.6 bb of CO's raise goes back", the table's pot says the same, and ODDS names the raise as it was made: "CO raises to 94.1 (82.5 effective)".

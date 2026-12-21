@@ -788,6 +788,52 @@ when the hand has its WHY already) runs the one job again as WHY's does.
 Colours: the bars are grey-blue on purpose; green, yellow and red mean a
 decision against the solve in this panel. Not before the flop (no equity is
 kept there) and two players only.
+WHICH HANDS A WHY LINE MEANS (Pan, 2026-12-21, of "Value: called by second
+pair, third pair and weaker top pair": "I'd like a more detailed breakdown
+of which of those are calling me. Any second pair? Just third pairs with a
+flush draw or backdoors? ... tooltips showing a mini hand grid with which
+hands are being referenced, and what percentage of their range it makes
+up"; server level 32, `WHO_LEVEL`; `web/js/hand_who.js`, pure, `node
+tools/test_hand_who.mjs`; `whoTip` in `my_hands.js`). The worker gets a
+hand's split with `Solver::reasons_one`: the same single walk as
+`reasons_step` for one hand, the same numbers, and beside them one `Against`
+per holding of the other player (its share of the range as the user's cards
+meet it, whether the user is ahead of it, and per reply the part it went to,
+the amount and how often the holding gives the reply). A PIECE (a holding
+with its suit twins) stays the unit of the split: with shared card branches
+only the twins' sum is the hand's value against them, so a piece's amount is
+shared among its holdings by weight, never read per twin (the test
+`one_hand_at_a_time...` in `tests/reasons.rs` fails on a suit-symmetric
+board otherwise). `hands.rs` keeps that compactly, as flat lists of whole
+numbers, because a session holds thousands of decisions and the page reads
+the whole results file: `opp` on the decision (`opp_of`: per kind of hand,
+`8 * made + draw` of `report::classify`, the share of the range the user is
+ahead of and behind; per chart cell, `chart_cell`, its share) and `from` on
+each split of `whys` (`from_of`: per part, per kind an amount in thousandths
+of a bb and the share of the range that is hands of that kind GIVING THE
+REPLY, and that share per chart cell). Shares are hundredths of a percent.
+A holding level with the user's cards is the kind `SAME_HAND` ("The same
+hand" in the tip), on no side. A RAISE can feed a line named for a call (a
+weaker hand's raise is value): it counts like a call and the line then
+reads "call or raise" (`raises` in `from`); in a line about folds (the
+river bluff of raising back) its amount counts and its share does not.
+`why` (the one comparison older pages read) does not carry `from` a second
+time. The page: a WHY line is one tip target (`.wr`, `display: contents`,
+so `tooltip.js` takes its children's boxes; `data-tip-click` opens it on a
+tap), and its tip shows a 13 x 13 chart of the other player's range (a
+block as tall as the hand's weight in the range, its left part in the
+line's colour as wide as the share of that hand in the line) and a table:
+the kinds of hand that bring most (`WHO_ROWS`, the small ones as one last
+row), each with its amount, its share of the range and how many of that
+kind give the reply, counted against the hands of that kind on the line's
+side of the user's hand (weaker top pair against the top pair the user
+beats). A kind that comes with and without a draw gets a row for each
+(`EXTRAS`: flush draw, open-ender, gutshot, backdoor flush draw on the
+flop, no draw), which is what answers "only the third pairs with a flush
+draw?". A call against a fold has no reply to count, so that column is
+left out. A hand checked before level 32 has no `from` (`lacksWho`): its
+lines say so in their tip and a WHICH HANDS button under the hand runs the
+one job again, as WHY's and ODDS's do. Browse's WHY does not have this yet.
 THE OPENED HAND'S LAYOUT (Pan, 2026-12-19, of ODDS and WHY in one long
 column beside the table: "it seems suboptimally arranged. The Odds & Why
 headers blend in a bit too much", then "I wonder if the odds and why

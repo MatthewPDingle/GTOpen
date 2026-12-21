@@ -2544,6 +2544,32 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-why .sep { grid-column: 1 / -1; height: 1px; margin: 3px 0; background: var(--line2); }
 .mh-why .l.net { color: var(--ink-dim); }
 .mh-why .t.net { grid-column: 3 / 5; color: var(--ink); }
+/* a WHY line is one tip target: its four cells stay cells of the block's grid */
+.mh-why .wr { display: contents; }
+.mh-why .wr[data-tip] > * { cursor: help; }
+.mh-why .wr[data-tip]:hover .t { color: var(--ink); }
+/* the tip of a WHY line: the other player's range as a small chart with the
+   hands of the line lit, and the kinds of hand beside it */
+#tip:has(.mh-who) { max-width: min(790px, calc(100vw - 16px)); white-space: normal; }
+#tip .mh-who { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 16px; }
+#tip .mh-who .g { flex: none; display: grid; grid-template-columns: repeat(13, 21px); grid-auto-rows: 17px; gap: 1px; }
+#tip .mh-who .g i { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #1b1d1b; color: #f2f2f2; font: 500 8px var(--font-data); font-style: normal; letter-spacing: -.02em; }
+#tip .mh-who .g i.no { color: #5c5c5c; }
+/* in the range: a block as tall as the hand's weight there; in the line: that
+   block's left part, as wide as the share of the hand that is in the line */
+#tip .mh-who .g i::before, #tip .mh-who .g i::after { content: ''; position: absolute; z-index: -1; left: 0; bottom: 0; height: calc(var(--h, 0) * 1%); }
+#tip .mh-who .g i::before { width: 100%; background: #4a4f4b; }
+#tip .mh-who .g i::after { width: calc(var(--w, 0) * 1%); background: var(--c); }
+#tip .mh-who .k { display: grid; grid-template-columns: auto auto auto auto; column-gap: 14px; row-gap: 2px; align-items: baseline; }
+#tip .mh-who .k.c3 { grid-template-columns: auto auto auto; }
+#tip .mh-who .k > b { font: 700 9px var(--font-disp); letter-spacing: .12em; color: var(--ink-dim); text-align: right; white-space: nowrap; padding-bottom: 2px; }
+#tip .mh-who .k > span { white-space: nowrap; text-align: right; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+#tip .mh-who .k.c4 > span:nth-child(4n + 1), #tip .mh-who .k.c3 > span:nth-child(3n + 1) { text-align: left; font-family: inherit; font-weight: 600; }
+#tip .mh-who .k > span.sub { font-size: 11px; line-height: 1.35; color: #b4b4b4; }
+#tip .mh-who .k.c4 > span.sub:nth-child(4n + 1), #tip .mh-who .k.c3 > span.sub:nth-child(3n + 1) { padding-left: 12px; font-weight: 400; }
+#tip .mh-who .key { display: grid; gap: 1px; margin-top: 9px; font-size: 10.5px; line-height: 1.4; }
+#tip .mh-who .key i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 1px; background: #4a4f4b; }
+#tip .mh-who .key i.on { background: var(--c); }
 /* WHY: the comparisons two side by side under the table, on its two columns */
 .mh-whys { display: grid; grid-template-columns: var(--mh-cols); gap: 10px 14px; align-items: start; padding: 12px 0 6px; }
 /* ODDS: the width of its column, so its edges are the WHY block's under it */

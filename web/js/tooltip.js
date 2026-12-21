@@ -128,8 +128,21 @@ function show(t) {
   position(t);
 }
 
-function position(t) {
+/** Where a tip's target is on screen. A target that has no box of its own
+ *  (display: contents, a row whose cells sit in someone else's grid) is
+ *  where its children are. */
+function targetRect(t) {
   const r = t.getBoundingClientRect();
+  if (r.width || r.height || !t.children.length) return r;
+  const rs = [...t.children].map(c => c.getBoundingClientRect()).filter(c => c.width || c.height);
+  if (!rs.length) return r;
+  const left = Math.min(...rs.map(c => c.left)), top = Math.min(...rs.map(c => c.top));
+  const right = Math.max(...rs.map(c => c.right)), bottom = Math.max(...rs.map(c => c.bottom));
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
+}
+
+function position(t) {
+  const r = targetRect(t);
   const tw = tipEl.offsetWidth;
   const th = tipEl.offsetHeight;
   const follow = pointer && t.hasAttribute('data-tip-follow-pointer');

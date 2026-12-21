@@ -397,6 +397,167 @@ struct Decision<'a> {
     want: (u8, u8),
 }
 
+/// One split as the results keep it, or why there is none (`split_of`).
+type Split = Result<serde_json::Value, &'static str>;
+
+/// What is worked out once at one decision: the splits by `(base, target)`
+/// (`why_of` and `whys_of` ask for some of the same ones), and what the
+/// other player holds there (`opp_of`), which every split shares.
+#[derive(Default)]
+struct Splits {
+    known: Vec<((usize, usize), Split)>,
+    opp: Option<serde_json::Value>,
+}
+
+/// A hand's place in a 13 x 13 chart, as one number: a pair `13 * r + r`, a
+/// suited hand `13 * high + low`, an offsuit hand `13 * low + high` (ranks
+/// from 0 for a two to 12 for an ace). `whoCell` in web/js/hand_who.js reads it.
+fn chart_cell(c1: u8, c2: u8) -> u16 {
+    let (a, b) = (
+        solver::cards::rank(c1) as u16,
+        solver::cards::rank(c2) as u16,
+    );
+    let (hi, lo) = (a.max(b), a.min(b));
+    if solver::cards::suit(c1) == solver::cards::suit(c2) {
+        13 * hi + lo
+    } else {
+        13 * lo + hi
+    }
+}
+
+/// A kind of hand as one number: `8 * made + draw` of `report::classify`
+/// (`MADE` and `DRAW` there, the page's classify.js lists in the same order).
+/// A holding LEVEL with the user's cards (the same hand in other suits) is
+/// no better or weaker hand of its kind: it is `SAME_HAND`, as in WHY's
+/// words.
+fn kind_of(board: &[u8], c1: u8, c2: u8, level: bool) -> u16 {
+    if level {
+        return solver::reasons::SAME_HAND;
+    }
+    let (made, draw) = solver::report::classify(board, c1, c2);
+    8 * made as u16 + draw as u16
+}
+
+/// A share of the other player's range in hundredths of a percent, and an
+/// amount in thousandths of a big blind: whole numbers, so the many small
+/// entries of `from` and `opp` stay short in the results file.
+fn share_bp(x: f64) -> i64 {
+    (x * 1e4).round() as i64
+}
+fn milli_bb(x: f64) -> i64 {
+    (x * 1e3).round() as i64
+}
+
+/// What the other player holds at a decision, as the user's two cards meet
+/// it: `{kinds: [kind, ahead, behind, ...], cells: [cell, share, ...]}`,
+/// flat lists of whole numbers. A kind (`kind_of`) with the share of the
+/// range that is that kind and that the user's cards are ahead of on raw
+/// equity, and the share they are behind (the same hand, `SAME_HAND`, is
+/// neither: all of it comes first); a chart cell (`chart_cell`) with the
+/// share of the range it is. Shares in hundredths of a percent.
+fn opp_of(
+    solver: &Solver,
+    who: usize,
+    board: &[u8],
+    against: &[solver::reasons::Against],
+) -> serde_json::Value {
+    let hands = &solver.spot.hands[1 - who];
+    let mut kinds: BTreeMap<u16, [f64; 2]> = BTreeMap::new();
+    let mut cells: BTreeMap<u16, f64> = BTreeMap::new();
+    for a in against {
+        let h = &hands[a.hand as usize];
+        // the same hand is neither side's: all of it in the first place
+        let side = usize::from(!a.ahead && !a.level);
+        kinds
+            .entry(kind_of(board, h.c1, h.c2, a.level))
+            .or_default()[side] += a.share as f64;
+        *cells.entry(chart_cell(h.c1, h.c2)).or_default() += a.share as f64;
+    }
+    let kinds: Vec<i64> = kinds
+        .iter()
+        .flat_map(|(&k, s)| [k as i64, share_bp(s[0]), share_bp(s[1])])
+        .collect();
+    let cells: Vec<i64> = cells
+        .iter()
+        .filter(|(_, &s)| share_bp(s) > 0)
+        .flat_map(|(&c, &s)| [c as i64, share_bp(s)])
+        .collect();
+    serde_json::json!({ "kinds": kinds, "cells": cells })
+}
+
+/// Which of the other player's hands each part of a split comes from: one
+/// entry per part (`PARTS`' order), `[]` for a part that is nothing, else
+/// `[[kind, amount, share, ...], [cell, share, ...], raises]`, flat lists of
+/// whole numbers. Per kind of hand (`kind_of`) what it adds to the part, in
+/// thousandths of a big blind, and how much of the range is hands of that
+/// kind giving the reply the part is about (a holding that calls a bet 60%
+/// of the time counts 60% of itself in "called by"), in hundredths of a
+/// percent; the same share per chart cell (`chart_cell`), for a small chart
+/// of the hands a line of WHY means.
+///
+/// A RAISE can feed a part named for another reply. In a part about calls
+/// (a weaker hand's raise is value, a better hand's can be draw) the raise
+/// counts like a call, and `raises` says how much of the part's share is
+/// raises, so the page can say "call or raise". In a part about folds (on
+/// the river, the bluff of raising back) the amount counts and the share
+/// does not: how many of those hands fold to the raise back is not known
+/// here.
+fn from_of(
+    solver: &Solver,
+    who: usize,
+    board: &[u8],
+    against: &[solver::reasons::Against],
+) -> serde_json::Value {
+    let hands = &solver.spot.hands[1 - who];
+    let np = solver::reasons::PARTS.len();
+    let folds: Vec<bool> = solver::reasons::PARTS
+        .iter()
+        .map(|p| matches!(*p, "bluff" | "denial" | "lost"))
+        .collect();
+    let mut kinds: Vec<BTreeMap<u16, [f64; 2]>> = vec![BTreeMap::new(); np];
+    let mut cells: Vec<BTreeMap<u16, f64>> = vec![BTreeMap::new(); np];
+    let mut raises = vec![0f64; np];
+    for a in against {
+        let h = &hands[a.hand as usize];
+        let (kind, cell) = (kind_of(board, h.c1, h.c2, a.level), chart_cell(h.c1, h.c2));
+        for r in &a.replies {
+            let part = r.part as usize;
+            let other = r.raise && solver::reasons::PARTS[part] != "raised";
+            let does = if other && folds[part] {
+                0.0
+            } else {
+                a.share as f64 * r.often as f64
+            };
+            if other {
+                raises[part] += does;
+            }
+            let k = kinds[part].entry(kind).or_default();
+            k[0] += r.amount as f64;
+            k[1] += does;
+            *cells[part].entry(cell).or_default() += does;
+        }
+    }
+    let parts: Vec<serde_json::Value> = (0..np)
+        .map(|part| {
+            let k: Vec<i64> = kinds[part]
+                .iter()
+                .filter(|(_, v)| milli_bb(v[0]) != 0 || share_bp(v[1]) > 0)
+                .flat_map(|(&k, v)| [k as i64, milli_bb(v[0]), share_bp(v[1])])
+                .collect();
+            if k.is_empty() {
+                return serde_json::json!([]);
+            }
+            let c: Vec<i64> = cells[part]
+                .iter()
+                .filter(|(_, &s)| share_bp(s) > 0)
+                .flat_map(|(&c, &s)| [c as i64, share_bp(s)])
+                .collect();
+            serde_json::json!([k, c, share_bp(raises[part])])
+        })
+        .collect();
+    serde_json::Value::Array(parts)
+}
+
 /// The rules a split kept with a hand was made by (`v` on it; none before 2).
 /// 2: on the river a better hand's RAISE that the hand still gains from is a
 /// block where the hand folds to it, and a bluff only for what it earns on top
@@ -405,14 +566,11 @@ struct Decision<'a> {
 /// (`staleBluff` in hand_why.js).
 const SPLIT_RULES: u32 = 2;
 
-/// The splits worked out at one decision, by `(base, target)`: `why_of` and
-/// `whys_of` ask for some of the same ones.
-type Splits = Vec<((usize, usize), Result<serde_json::Value, &'static str>)>;
-
 /// What `target` earns the user's own cards more than `base` at their
 /// decision, split as Browse's WHY splits it (`solver::reasons`), read while
 /// the hand's solve is still here: `{v, base, target, river, closes, gain,
-/// parts, who}` (`v`: `SPLIT_RULES`). One hand against the other player's whole range is a small
+/// parts, who, from}` (`v`: `SPLIT_RULES`; `from`: which hands each part
+/// comes from, `from_of`). One hand against the other player's whole range is a small
 /// part of what the flop's solve took. `Err` says why there is nothing:
 /// "plain" (the two cannot be compared, or the cards are not in the range),
 /// "range" (the range hardly ever takes `base`, so the line after it is not
@@ -434,9 +592,10 @@ fn split_of(
         .reasons_plan(path, base, target)
         .map_err(|_| "plain")?;
     let key = (plan.base, plan.target);
-    if let Some((_, known)) = seen.iter().find(|(k, _)| *k == key) {
+    if let Some((_, known)) = seen.known.iter().find(|(k, _)| *k == key) {
         return known.clone();
     }
+    let mut opp = None;
     let split = (|| {
         if !plan.base_solved {
             return Err("range");
@@ -457,25 +616,33 @@ fn split_of(
                 solver::reasons::story_group(made, draw)
             })
             .collect();
-        let mut acc = solver.reasons_acc(&plan, &groups).map_err(|_| "plain")?;
-        solver.reasons_step(&plan, mine..mine + 1, &groups, &mut acc);
-        let split = solver.reasons_finish(&plan, &acc);
-        let hand = &split.hands[mine];
+        // one walk gives the hand's split and the holdings it comes from
+        let (hand, against) = solver
+            .reasons_one(&plan, mine, &groups)
+            .map_err(|_| "plain")?;
         match (&hand.parts, hand.gain) {
-            (Some(parts), Some(gain)) => Ok(serde_json::json!({
-                "v": SPLIT_RULES,
-                "base": split.base,
-                "target": split.target,
-                "river": split.river,
-                "closes": split.closes,
-                "gain": gain,
-                "parts": parts,
-                "who": hand.who,
-            })),
+            (Some(parts), Some(gain)) => {
+                opp = Some(opp_of(solver, who, &board, &against));
+                Ok(serde_json::json!({
+                    "v": SPLIT_RULES,
+                    "base": plan.base,
+                    "target": plan.target,
+                    "river": plan.river,
+                    "closes": plan.closes,
+                    "gain": gain,
+                    "parts": parts,
+                    "who": hand.who,
+                    "from": from_of(solver, who, &board, &against),
+                }))
+            }
             _ => Err("plain"),
         }
     })();
-    seen.push((key, split.clone()));
+    // what the other player holds here is the same for every split
+    if seen.opp.is_none() {
+        seen.opp = opp;
+    }
+    seen.known.push((key, split.clone()));
     split
 }
 
@@ -496,7 +663,17 @@ fn why_of(at: &Decision, chosen: usize, seen: &mut Splits) -> serde_json::Value 
         return serde_json::json!({ "none": "fold" });
     }
     let target = matches!(kind, "bet" | "raise").then_some(chosen);
-    split_of(at, None, target, seen).unwrap_or_else(|why| serde_json::json!({ "none": why }))
+    match split_of(at, None, target, seen) {
+        Ok(mut split) => {
+            // `whys` holds this split too, with the hands it comes from:
+            // once is enough in the results file
+            if let Some(split) = split.as_object_mut() {
+                split.remove("from");
+            }
+            split
+        }
+        Err(why) => serde_json::json!({ "none": why }),
+    }
 }
 
 /// The user's own action against EVERY other choice at the decision, one
@@ -667,9 +844,11 @@ fn walk_hand(
             who,
             want,
         };
-        let mut seen = Splits::new();
+        let mut seen = Splits::default();
         let why = why_of(&at, chosen, &mut seen);
         let whys = whys_of(&at, chosen, &mut seen);
+        // what the other player holds here, for the hands behind a line of WHY
+        let opp = seen.opp.take().unwrap_or(serde_json::Value::Null);
         let folds = folds_of(solver, &path, &view, &freqs, chosen, want);
         out.decisions.push(serde_json::json!({
             "street": view.street,
@@ -687,6 +866,8 @@ fn walk_hand(
             "why": why,
             // the user's action against every other choice here
             "whys": whys,
+            // the other player's range here by kind of hand and chart cell
+            "opp": opp,
             // the user's equity with these cards, for the pot odds
             "eq": eq,
             // per action: how often the other player folds to that bet
@@ -1467,6 +1648,37 @@ mod tests {
     /// chips, a line the solve plays must cost next to nothing, and a
     /// decision keeps what Browse needs to open it.
     #[test]
+    fn a_chart_cell_and_a_kind_are_one_number_each() {
+        let c = |s: &str| solver::cards::parse_cards(s).unwrap();
+        let cell = |s: &str| {
+            let h = c(s);
+            chart_cell(h[0], h[1])
+        };
+        // pairs on the diagonal, suited hands high card first, offsuit low first
+        assert_eq!(cell("2c2d"), 0);
+        assert_eq!(cell("AsAh"), 13 * 12 + 12);
+        assert_eq!(cell("AsKs"), 13 * 12 + 11);
+        assert_eq!(cell("KsAs"), 13 * 12 + 11);
+        assert_eq!(cell("AsKh"), 13 * 11 + 12);
+        assert_eq!(cell("7d2c"), 5);
+        let board = c("8s7dJh2h");
+        let kind = |s: &str| {
+            let h = c(s);
+            let k = kind_of(&board, h[0], h[1], false) as usize;
+            (solver::report::MADE[k / 8], solver::report::DRAW[k % 8])
+        };
+        // the same hand in other suits is a kind of its own
+        let h = c("JdTs");
+        assert_eq!(
+            kind_of(&board, h[0], h[1], true),
+            solver::reasons::SAME_HAND
+        );
+        assert_eq!(kind("JsTc"), ("top_pair", "gutshot"));
+        assert_eq!(kind("8h3h"), ("second_pair", "fd"));
+        assert_eq!(kind("7c6c"), ("third_pair", "no_draw"));
+    }
+
+    #[test]
     fn a_hand_is_solved_and_walked() {
         let stop = AtomicBool::new(false);
         // first to act with a set of kings: check, call the flop bet, check
@@ -1585,7 +1797,69 @@ mod tests {
                     d["actions"][target]["kind"] == "call",
                     "only a call ends the betting: {d}"
                 );
+                // which hands each part comes from: per kind of hand an
+                // amount (thousandths of a bb) that adds up to the part, and
+                // a share of the other player's range no bigger than the
+                // kind is there; the chart cells hold the same shares
+                let opp = &d["opp"];
+                let flat = |v: &serde_json::Value| -> Vec<i64> {
+                    v.as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|x| x.as_i64().unwrap())
+                        .collect()
+                };
+                let (held, cells) = (flat(&opp["kinds"]), flat(&opp["cells"]));
+                let all: i64 = held.chunks(3).map(|k| k[1] + k[2]).sum();
+                assert!(
+                    (all - 10_000).abs() <= 30,
+                    "the kinds are the whole range: {d}"
+                );
+                let all: i64 = cells.chunks(2).map(|c| c[1]).sum();
+                assert!(
+                    (all - 10_000).abs() <= 60,
+                    "the cells are the whole range: {d}"
+                );
+                let from = w["from"].as_array().unwrap();
+                assert_eq!(from.len(), solver::reasons::PARTS.len());
+                for (k, f) in from.iter().enumerate() {
+                    let part = w["parts"][k].as_f64().unwrap();
+                    if f.as_array().unwrap().is_empty() {
+                        assert!(
+                            part.abs() < 0.002,
+                            "{} has no hands: {d}",
+                            solver::reasons::PARTS[k]
+                        );
+                        continue;
+                    }
+                    let (kinds, chart) = (flat(&f[0]), flat(&f[1]));
+                    let sum: i64 = kinds.chunks(3).map(|x| x[1]).sum();
+                    assert!(
+                        (sum as f64 / 1e3 - part).abs() < 0.02,
+                        "{sum} vs {part}: {d}"
+                    );
+                    for x in kinds.chunks(3) {
+                        let of = held.chunks(3).find(|h| h[0] == x[0]).unwrap();
+                        assert!(x[2] <= of[1] + of[2] + 2, "more than the kind holds: {d}");
+                    }
+                    let (a, b): (i64, i64) = (
+                        kinds.chunks(3).map(|x| x[2]).sum(),
+                        chart.chunks(2).map(|x| x[1]).sum(),
+                    );
+                    assert!((a - b).abs() <= 60, "kinds {a} vs cells {b}: {d}");
+                    // the raises among them are some of them
+                    let raises = f[2].as_i64().unwrap();
+                    assert!((0..=a + 2).contains(&raises), "{raises} of {a}: {d}");
+                    for x in chart.chunks(2) {
+                        assert!((0..169).contains(&x[0]));
+                        let of = cells.chunks(2).find(|c| c[0] == x[0]).unwrap();
+                        assert!(x[1] <= of[1] + 2, "more than the cell holds: {d}");
+                    }
+                }
             }
+            // the bet against the check is in `whys` with its hands: `why`
+            // does not carry them a second time
+            assert!(why.get("from").is_none(), "{d}");
         }
         assert!(seen_why > 0, "no decision of this hand got a WHY: {out}");
         assert_eq!(decisions[0]["street"], 0);
