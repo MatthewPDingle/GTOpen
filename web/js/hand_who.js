@@ -8,11 +8,13 @@
 //     what the other player holds at the decision, as the user's cards meet
 //     it: per kind of hand the share of the range the user is ahead of and
 //     the share they are behind, and the share of each chart cell
-//   w.from = [ per part: [] | [[kind, amount, share, ...], [cell, share, ...]] ]
+//   w.from = [ per part: [] | [[kind, amount, share, ...], [cell, share, ...], raises] ]
 //     per kind of hand what it adds to the part and how much of the range is
 //     hands of that kind giving the reply the part is about (a hand that
 //     calls 60% of the time counts 60% of itself in "called by"), and the
-//     same share per chart cell
+//     same share per chart cell; `raises`: how much of a call line's share
+//     is hands that RAISE (a weaker hand's raise is value too), so the line
+//     says "call or raise"
 // with kind = 8 * made + draw (classify.js's MADE_ORDER and DRAW_ORDER), or
 // SAME_HAND for the hands level with the user's (the same hand in other
 // suits: neither ahead nor behind, all of its share comes first), cell
@@ -61,6 +63,8 @@ const EXTRA_OF = { combo: 'combo', nut_fd: 'fd', fd: 'fd', oesd: 'oesd', gutshot
 export const WHO_ROWS = 6;
 /** A kind under this share of the line's amount goes in the last row. */
 const SMALL = 0.03;
+/** A call line says "call or raise" when this much of its hands raise. */
+const RAISES = 0.02;
 /** A draw (or no draw) under this share of the range is not worth a row. */
 const THIN = 0.0003;
 
@@ -107,8 +111,8 @@ export function lacksWho(d) {
  * the split is of a call against a fold, which has no reply to count.
  * Null when the check did not keep them.
  *   share   how much of the other player's range is in the line (0 to 1)
- *   reply   'calls' | 'folds' | 'raises': what `often` counts, null for a
- *           call against a fold
+ *   reply   'calls' | 'folds' | 'raises' | 'calls or raises': what `often`
+ *           counts, null for a call against a fold
  *   rows    the kinds of hand, the one that brings most first:
  *           { name, amount (bb), share (of the range), often (how many of
  *           the hands of that kind give the reply, 0 to 1 or null),
@@ -184,14 +188,19 @@ export function whoOf(d, w, k, part, { own = null, closes = false } = {}) {
     }
   }
   for (const c of cells) c.tall = fullest > 0 ? c.tall / fullest : 0;
-  return { share, reply: closes ? null : REPLY[part] || null, rows, rest, cells };
+  // a line about calls that raises feed too says so
+  const reply = closes ? null : REPLY[part] || null;
+  const raised = reply === 'calls' && (f[2] || 0) / 1e4 >= Math.max(0.0005, RAISES * share);
+  return { share, reply: raised ? 'calls or raises' : reply, rows, rest, cells };
 }
 
 /** What a line's hands are, in a sentence part: "what BB calls with that
  *  you are ahead of". `who`: the other player's seat name; `base`: what the
  *  action is compared with ('check', 'call', ...); `closes`: a call against
- *  a fold, where the other player is the one who bet. */
-export function whoAbout(part, { who = 'the other player', base = 'check', closes = false } = {}) {
+ *  a fold, where the other player is the one who bet; `reply`: the line's
+ *  reply as whoOf gives it ('calls or raises' where raises feed it too). */
+export function whoAbout(part, { who = 'the other player', base = 'check', closes = false, reply = null } = {}) {
+  const calls = reply === 'calls or raises' ? reply : 'calls';
   if (closes) {
     switch (part) {
       case 'value': return `what ${who} bets that you are ahead of`;
@@ -203,10 +212,10 @@ export function whoAbout(part, { who = 'the other player', base = 'check', close
     }
   }
   switch (part) {
-    case 'value': return `what ${who} calls with that you are ahead of`;
+    case 'value': return `what ${who} ${calls} with that you are ahead of`;
     case 'denial': return `what ${who} folds that you are ahead of`;
     case 'bluff': return `what ${who} folds that is ahead of you`;
-    case 'draw': return `what ${who} calls with that is ahead of you, where you still do better than after a ${base}`;
+    case 'draw': return `what ${who} ${calls} with that is ahead of you, where you still do better than after a ${base}`;
     case 'lost': return `what ${who} folds that would have paid you more after a ${base}`;
     case 'pays': return `what ${who} calls with that is ahead of you`;
     case 'bloat': return `what ${who} calls with that you are ahead of, where the bigger pot costs you later`;
@@ -232,3 +241,6 @@ export function bbSigned(x) {
   const t = Math.abs(x).toFixed(2);
   return t === '0.00' ? t : `${x > 0 ? '+' : '−'}${t}`;
 }
+
+/** A reply as the verb after "of them": 'calls or raises' is "call or raise". */
+export const replyVerb = reply => String(reply || '').split(' ').map(w => w.replace(/s$/, '')).join(' ');

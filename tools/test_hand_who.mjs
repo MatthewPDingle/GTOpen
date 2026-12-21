@@ -2,7 +2,7 @@
 // of hand, the draws apart, the shares and the chart, made from what the
 // hands worker keeps on a decision.
 import assert from 'node:assert/strict';
-import { whoOf, whoAbout, whoCell, cellLabel, lacksWho, sharePct, oftenPct, bbSigned, WHO_ROWS } from '../web/js/hand_who.js';
+import { whoOf, whoAbout, whoCell, cellLabel, lacksWho, sharePct, oftenPct, bbSigned, replyVerb, WHO_ROWS } from '../web/js/hand_who.js';
 import { decisionWhy, PARTS } from '../web/js/hand_why.js';
 import { MADE_ORDER, DRAW_ORDER } from '../web/js/classify.js';
 import { GROUPS, SAME_HAND } from '../web/js/why.js';
@@ -179,6 +179,25 @@ const own = GROUPS.findIndex(g => g[0] === 'top_pair');
   const same = pays.rows.find(r => r.name === 'The same hand');
   near(same.often, 1);
   assert.equal(whoAbout('split', { who: 'BTN', closes: true }), 'what BTN bets that you split the pot with');
+}
+
+// ----- a call line that raises feed too -----
+{
+  // a set bets: top pair calls, combo draws raise, and both are value
+  const d3 = { opp: { kinds: [kind('top_pair'), 3000, 0, kind('no_made', 'combo'), 500, 0], cells: [] } };
+  const from3 = PARTS.map(() => []);
+  from3[PARTS.indexOf('value')] = [[kind('top_pair'), 900, 2400, kind('no_made', 'combo'), 400, 500], [], 500];
+  const v = whoOf(d3, { from: from3 }, PARTS.indexOf('value'), 'value');
+  assert.equal(v.reply, 'calls or raises');
+  assert.equal(replyVerb(v.reply), 'call or raise');
+  assert.equal(whoAbout('value', { who: 'BB', reply: v.reply }), 'what BB calls or raises with that you are ahead of');
+  assert.equal(replyVerb('folds'), 'fold');
+  // hardly any raises: the line stays about calls
+  from3[PARTS.indexOf('value')][2] = 20;
+  assert.equal(whoOf(d3, { from: from3 }, PARTS.indexOf('value'), 'value').reply, 'calls');
+  // a fold line never counts them
+  from3[PARTS.indexOf('bluff')] = [[kind('top_pair'), 300, 600], [], 0];
+  assert.equal(whoOf(d3, { from: from3 }, PARTS.indexOf('bluff'), 'bluff').reply, 'folds');
 }
 
 // ----- the words -----

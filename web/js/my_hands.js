@@ -28,9 +28,9 @@ import { SUIT_GLYPH } from './cards.js';
 import { RARE_STEP } from './preflop_reach.js';
 import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, chartWords } from './hand_leaks.js';
 import { textOn } from './cell_text.js';
-import { decisionWhys, whyNote, lacksWhy, namesOld } from './hand_why.js';
+import { decisionWhys, whyNote, lacksWhy, namesOld, staleBluff, bluffNote } from './hand_why.js';
 import { oddsOf, oddsNote, lacksOdds } from './hand_odds.js';
-import { WHO_LEVEL, lacksWho, whoAbout, sharePct, oftenPct, bbSigned } from './hand_who.js';
+import { WHO_LEVEL, lacksWho, whoAbout, sharePct, oftenPct, bbSigned, replyVerb } from './hand_who.js';
 import { WHY_COLORS, WHY_COST } from './why.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
 import {
@@ -236,6 +236,9 @@ export const ODDS_LEVEL = 28;
 /** The server level whose WHY tells the same hand apart from better and
  *  weaker hands of its kind (AK against AK splits the pot). */
 export const SAME_LEVEL = 30;
+/** The server level whose WHY no longer counts a better hand's river raise
+ *  as a fold in the Bluff line (`staleBluff` in hand_why.js). */
+export const BLUFF_LEVEL = 31;
 
 /** Seconds a running check still needs, or null while nothing says. With
  *  the flops sized up (`work`, the share of the work done) the clock goes by
@@ -970,7 +973,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         `<div class="dim sm-note">pot ${num(e.potNow)} bb${e.facing > 0 ? ` · ${num(e.facing)} bb to call` : ''}</div>` +
         `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
         decisionNotes(d).map(note).join('') + (odds ? oddsBlock(odds, h) : '') +
-        note(oddsNote(d, odds, { canAdd: S.level >= ODDS_LEVEL, whyToo: lacksWhy(d) && S.level >= WHY_LEVEL })) + note(whyNote(d, S.level >= WHY_LEVEL)),
+        note(oddsNote(d, odds, { canAdd: S.level >= ODDS_LEVEL, whyToo: lacksWhy(d) && S.level >= WHY_LEVEL })) + note(whyNote(d, S.level >= WHY_LEVEL)) +
+        note(bluffNote(d, h.cards, S.level >= BLUFF_LEVEL)),
       under: whys ? `<div class="mh-whys">${whys}</div>` : '',
     };
   }
@@ -1025,7 +1029,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         ? 'data-tip="Which hands this line means was not kept when this hand was checked. Press WHICH HANDS under the hand to work it out." data-tip-click' : '';
     }
     const color = r.amount > 0 ? WHY_COLORS[r.part] : '#8a8a8a';
-    const about = whoAbout(r.part, { who, base: w.verbs.base, closes: w.closes });
+    const about = whoAbout(r.part, { who, base: w.verbs.base, closes: w.closes, reply: m.reply });
     const share = `${sharePct(m.share)} of ${who}’s range here`;
     const cols = m.reply ? 4 : 3;
     const line = (x, name, sub) => [name, bbSigned(x.amount), sharePct(x.share), ...(m.reply ? [oftenPct(x.often)] : [])]
@@ -1043,7 +1047,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<div class="dim key"><span><i class="in"></i>in ${esc(who)}’s range (taller: more of it)</span><span><i class="on"></i>in this line (wider: more of that hand)</span></div></div></div>`;
     const text = [`${r.label} ${signed(r.amount)} bb: ${about}, ${share}`,
       ...m.rows.flatMap(x => [x, ...x.subs.map(y => ({ ...y, name: `  ${y.name}` }))])
-        .map(x => `${x.name}: ${bbSigned(x.amount)} bb, ${sharePct(x.share)} of the range${m.reply && x.often != null ? `, ${oftenPct(x.often)} of them ${m.reply.replace(/s$/, '')}` : ''}`)].join('\n');
+        .map(x => `${x.name}: ${bbSigned(x.amount)} bb, ${sharePct(x.share)} of the range${m.reply && x.often != null ? `, ${oftenPct(x.often)} of them ${replyVerb(m.reply)}` : ''}`)].join('\n');
     return `data-tip="${esc(text)}" data-tip-html="${esc(html)}" data-tip-click`;
   }
 
@@ -1208,13 +1212,17 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const odds = S.level >= ODDS_LEVEL && post.some(e => lacksOdds(e.d));
     // its WHY calls the same hand a better one: checking it again puts that right
     const words = !why && S.level >= SAME_LEVEL && post.some(e => namesOld(e.d, r.hand.cards));
+    // a river Bluff line from before a raise was told from a fold: the same
+    const stale = !why && S.level >= BLUFF_LEVEL && post.some(e => staleBluff(e.d, r.hand.cards));
     const who = S.level >= WHO_LEVEL && post.some(e => lacksWho(e.d));
-    if (!r.job || !(why || odds || words || who)) return '';
+    if (!r.job || !(why || odds || words || stale || who)) return '';
     const mine = S.run?.one === r.hand.id;
-    if (words) {
+    if (words || stale) {
+      const tip = stale
+        ? 'This hand was checked before GTOpen 1.56.2, which could count a better hand’s raise on the river as a fold in the Bluff line. This solves its flop again, which takes as long as one flop of a check, and works WHY out again.'
+        : 'This hand was checked before WHY told the same hand apart from better hands of its kind, so a line here can call the same hand better than yours (A K is not behind another A K, they split the pot). This solves its flop again, which takes as long as one flop of a check, and puts the words right.';
       return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. WHY for this hand can be worked out again when that ends."' : ''}>` +
-        `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
-        `data-tip="This hand was checked before WHY told the same hand apart from better hands of its kind, so a line here can call the same hand better than yours (A K is not behind another A K, they split the pot). This solves its flop again, which takes as long as one flop of a check, and puts the words right.">` +
+        `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} data-tip="${tip}">` +
         `${mine ? 'WORKING OUT WHY…' : 'WHY'}</button></span>`;
     }
     if (!why && !odds) {

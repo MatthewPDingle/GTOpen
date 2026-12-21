@@ -493,7 +493,15 @@ that is drawing, "Improves" for a hand with neither a pair nor a draw (ace
 high that can pair up; the user, 2026-12-18: "is this draw WHY considering
 draws to two-pair or what?") and "Block" for a made hand and on the river (`partLabel`;
 on the river a call by a better hand that still gains is counted there, not
-as bluff); every hand that bets gets a KIND OF BET on top of the money split
+as bluff, and so is a RAISE by a better hand as far as FOLDING to it still
+gains on the check: the bet cost less than the bet the hand would have called
+after checking. Only what the hand earns on top of folding to the raise, by
+raising back and folding the better hand out, is bluff (`raised_behind`,
+`ReasonsPlan::reply_folds`; until 1.56.2 all of it was bluff, and the user's
+top pair that bet half pot read "folds out straights, sets and better top
+pair", 2026-12-21: "I don't believe for a second". Its words on the river are
+"loses less to ... than after a check", since "called by" would be wrong for
+a raise); every hand that bets gets a KIND OF BET on top of the money split
 (`betType`, `typeLabel`: value bet, equity denial, bluff, semi-bluff, block
 bet); a range that hardly ever checks gets one "Range bet" line on top of the
 WHY tab (`rangeBet`), since a range bet describes the range and not a hand;
@@ -734,7 +742,12 @@ hand checked before level 27 has no `whys` (`lacksWhy`; before 26 no `why`
 either): the page shows the one comparison it has, and a WHY button under
 the hand (`whyButton`, `whyOne`) runs that one job again through
 `/api/hands/run`, without its Lab export so SHARE SOLVES is not offered the
-flop twice, and the new result takes the old one's place. Browse's WHY still
+flop twice, and the new result takes the old one's place. A kept split says
+which rules made it (`v`, `SPLIT_RULES` in `hands.rs`; none before 2, level
+31): a river split from before a raise was told from a fold that shows a
+Bluff line gets the same WHY button and a sentence under the decision
+(`staleBluff`, `bluffNote`, `BLUFF_LEVEL`), since the kept numbers do not say
+who raised. Browse's WHY still
 explains bets and raises only; WHY for every action there is scoped, not
 built.
 ODDS IN THE OPENED HAND (Pan, 2026-12-18: "see my pot odds when facing a
@@ -799,6 +812,11 @@ ahead of and behind; per chart cell, `chart_cell`, its share) and `from` on
 each split of `whys` (`from_of`: per part, per kind an amount in thousandths
 of a bb and the share of the range that is hands of that kind GIVING THE
 REPLY, and that share per chart cell). Shares are hundredths of a percent.
+A holding level with the user's cards is the kind `SAME_HAND` ("The same
+hand" in the tip), on no side. A RAISE can feed a line named for a call (a
+weaker hand's raise is value): it counts like a call and the line then
+reads "call or raise" (`raises` in `from`); in a line about folds (the
+river bluff of raising back) its amount counts and its share does not.
 `why` (the one comparison older pages read) does not carry `from` a second
 time. The page: a WHY line is one tip target (`.wr`, `display: contents`,
 so `tooltip.js` takes its children's boxes; `data-tip-click` opens it on a
