@@ -484,6 +484,38 @@ extern "C" __global__ void mw_up_chance(
     }
 }
 
+// The same under suit isomorphism: ch[c] is the branch of the card's twin
+// where its own is not swept, and cp[c] the suit permutation taking the card
+// onto that twin (0 = its own branch). Hand i's value below card c is that of
+// the permuted hand below the twin; hp holds player p's hands under every
+// permutation, nh_p entries each.
+extern "C" __global__ void mw_up_chance_iso(
+    const u32* __restrict__ nodes, int start, int count,
+    const u32* __restrict__ node_cs, const u32* __restrict__ children,
+    const unsigned char* __restrict__ child_perm, const u32* __restrict__ hp,
+    const float* __restrict__ node_cdiv, const u64* __restrict__ mp_,
+    const u32* __restrict__ cs, float* cfv, int nh_p, int nh_max)
+{
+    int b = blockIdx.x;
+    if (b >= count) return;
+    u32 n = nodes[start + b];
+    const u32* ch = children + node_cs[n];
+    const unsigned char* cp = child_perm + node_cs[n];
+    float inv = node_cdiv[n];
+    for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
+        u64 hm = mp_[i];
+        float v = 0.f;
+        for (int c = 0; c < 52; c++) {
+            u32 cn = ch[c];
+            if (cn == SENT || (hm >> c) & 1ull) continue;
+            u32 k = cp[c];
+            u32 j = k == 0 ? (u32)i : hp[(u64)k * nh_p + i];
+            v += cfv[(u64)cs[cn] * nh_max + j];
+        }
+        cfv[(u64)cs[n] * nh_max + i] = v * inv;
+    }
+}
+
 // Up sweep, action nodes. mode 0: CFR (traverser combines children with the
 // current sigma and updates regrets / strategy sums); mode 1: best response
 // (max over children); mode 2: average strategy. Opponent nodes sum.

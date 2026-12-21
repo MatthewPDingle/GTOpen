@@ -444,16 +444,7 @@ impl MwSolver {
         if self.use_isomorphism && spot.suit_perms.len() > 1 {
             let valid = spot.perms_fixing(dealt.as_slice());
             for &c in &cards {
-                let (mut rep, mut k_rep) = (c, 0);
-                for &k in &valid {
-                    let pc = crate::cards::permute_card(c, &spot.suit_perms[k]);
-                    if pc < rep {
-                        rep = pc;
-                        k_rep = k;
-                    }
-                }
-                rep_of[c as usize] = rep;
-                perm_of[c as usize] = k_rep;
+                (rep_of[c as usize], perm_of[c as usize]) = spot.card_rep(c, &valid);
             }
         } else {
             for &c in &cards {
@@ -716,8 +707,8 @@ impl MwSolver {
         self.sym_dirty = true;
     }
 
-    fn symmetrize(&mut self, node_idx: u32, dealt: Dealt) {
-        let spot = self.spot.clone();
+    fn symmetrize(&self, node_idx: u32, dealt: Dealt) {
+        let spot = &*self.spot;
         let node = &spot.tree.nodes[node_idx as usize];
         match node.kind {
             KIND_ACTION => {
@@ -727,76 +718,94 @@ impl MwSolver {
             }
             KIND_CHANCE => {
                 let valid = spot.perms_fixing(dealt.as_slice());
-                let mut orbit = Vec::new();
+                let child = |c: u8| spot.tree.children[node.children_start as usize + c as usize];
+                let (mut reps, mut copies) = (Vec::new(), Vec::new());
                 for c in 0..52u8 {
-                    if spot.tree.children[node.children_start as usize + c as usize] == SENTINEL
-                        || dealt.contains(c)
-                    {
+                    if child(c) == SENTINEL || dealt.contains(c) {
                         continue;
                     }
-                    let (mut rep, mut k_rep) = (c, 0);
-                    for &k in &valid {
-                        let pc = crate::cards::permute_card(c, &spot.suit_perms[k]);
-                        if pc < rep {
-                            rep = pc;
-                            k_rep = k;
-                        }
-                    }
-                    orbit.push((c, rep, k_rep));
-                }
-                for &(c, rep, _) in &orbit {
+                    let (rep, k) = spot.card_rep(c, &valid);
                     if c == rep {
-                        self.symmetrize(
-                            spot.tree.children[node.children_start as usize + c as usize],
-                            dealt.push(c),
-                        );
+                        reps.push(c);
+                    } else {
+                        copies.push((c, rep, k));
                     }
                 }
-                for &(c, rep, k) in &orbit {
-                    if c != rep {
-                        let src = spot.tree.children[node.children_start as usize + rep as usize];
-                        let dst = spot.tree.children[node.children_start as usize + c as usize];
-                        self.copy_branch(src, dst, k);
-                    }
-                }
+                // First finish the representatives' own subtrees, then copy
+                // them onto their twins. Branches below different cards share
+                // no node and no arena range, so either step runs in parallel.
+                reps.par_iter()
+                    .for_each(|&c| self.symmetrize(child(c), dealt.push(c)));
+                copies
+                    .par_iter()
+                    .for_each(|&(c, rep, k)| self.copy_branch(child(rep), child(c), k));
             }
             _ => {}
         }
     }
 
-    fn copy_branch(&mut self, src_idx: u32, dst_idx: u32, k: usize) {
-        let spot = self.spot.clone();
+    /// Permutes one node's block in its own storage: permuting hands keeps
+    /// the node's scale, so compressed blocks move without re-encoding.
+    ///
+    /// # Safety
+    /// Source and destination are different nodes, and no other thread
+    /// touches either (see `ArenaBuf`).
+    unsafe fn permute_store(
+        store: &Store,
+        (src_idx, src_off): (u32, u64),
+        (dst_idx, dst_off): (u32, u64),
+        n: usize,
+        tbl: &[u16],
+    ) {
+        fn permute<T: Copy>(src: &[T], dst: &mut [T], tbl: &[u16]) {
+            let nh = tbl.len();
+            for (s, d) in src.chunks_exact(nh).zip(dst.chunks_exact_mut(nh)) {
+                for (x, &j) in d.iter_mut().zip(tbl) {
+                    *x = s[j as usize];
+                }
+            }
+        }
+        match store {
+            Store::F32(b) => permute(b.slice(src_off, n), b.slice(dst_off, n), tbl),
+            Store::I16 { q, scale } => {
+                permute(q.slice(src_off, n), q.slice(dst_off, n), tbl);
+                scale.write_at(dst_idx as usize, scale.read_at(src_idx as usize));
+            }
+            Store::U16 { q, scale } => {
+                permute(q.slice(src_off, n), q.slice(dst_off, n), tbl);
+                scale.write_at(dst_idx as usize, scale.read_at(src_idx as usize));
+            }
+        }
+    }
+
+    fn copy_branch(&self, src_idx: u32, dst_idx: u32, k: usize) {
+        let spot = &*self.spot;
         let src = &spot.tree.nodes[src_idx as usize];
         let dst = &spot.tree.nodes[dst_idx as usize];
         match src.kind {
             KIND_ACTION => {
                 let p = src.player as usize;
-                let nh = spot.hands[p].len();
                 let na = src.num_children as usize;
-                let n = na * nh;
                 let tbl = &spot.hand_perm[p][k];
-                let mut sr = Buf::zeroed(n);
-                let mut ss = Buf::zeroed(n);
+                let nh = tbl.len();
+                let n = na * nh;
+                let (from, to) = ((src_idx, src.data_offset), (dst_idx, dst.data_offset));
                 unsafe {
-                    self.regrets[p].read_f32(src_idx, src.data_offset, n, &mut sr);
-                    self.strat[p].read_f32(src_idx, src.data_offset, n, &mut ss);
-                }
-                let lock = self.locks.get(&src_idx);
-                let mut dr = Buf::zeroed(n);
-                let mut ds = Buf::zeroed(n);
-                for a in 0..na {
-                    for i in 0..nh {
-                        let j = tbl[i] as usize;
-                        dr[a * nh + i] = sr[a * nh + j];
-                        ds[a * nh + i] = match lock {
-                            Some(l) => l[a * nh + j],
-                            None => ss[a * nh + j],
-                        };
+                    Self::permute_store(&self.regrets[p], from, to, n, tbl);
+                    match self.locks.get(&src_idx) {
+                        // A locked source holds no sums of its own: write
+                        // the lock, so the twin's average reads the same.
+                        Some(l) => {
+                            let mut ds = Buf::for_overwrite(n);
+                            for a in 0..na {
+                                for i in 0..nh {
+                                    ds[a * nh + i] = l[a * nh + tbl[i] as usize];
+                                }
+                            }
+                            self.strat[p].write_f32(dst_idx, dst.data_offset, n, &ds);
+                        }
+                        None => Self::permute_store(&self.strat[p], from, to, n, tbl),
                     }
-                }
-                unsafe {
-                    self.regrets[p].write_f32(dst_idx, dst.data_offset, n, &dr);
-                    self.strat[p].write_f32(dst_idx, dst.data_offset, n, &ds);
                 }
                 for a in 0..na {
                     self.copy_branch(spot.tree.child(src, a), spot.tree.child(dst, a), k);
