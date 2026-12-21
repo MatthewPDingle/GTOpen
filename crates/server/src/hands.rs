@@ -2144,4 +2144,63 @@ mod tests {
         turn.spot.board = "Ks7d2c5h".into();
         assert!(check_job(&turn).is_err());
     }
+
+    /// Three hands one after the other and overlapped (pipeline.rs): the
+    /// same results, a hand that cannot be solved among them.
+    #[test]
+    fn overlapped_hands_get_the_same_results() {
+        let steps = serde_json::json!([
+            {"kind": "action", "who": 0, "action": "check"},
+            {"kind": "action", "who": 1, "action": "bet", "to": 4.5},
+            {"kind": "action", "who": 0, "action": "call"},
+        ]);
+        let mut jobs: Vec<HandJob> = ["KhKd", "AhKh", "QhJh"]
+            .iter()
+            .map(|combo| job(steps.clone(), 0, combo))
+            .collect();
+        for (job, board) in jobs.iter_mut().zip(["Ks7d2c", "Ts9s4d", "8h8c3h"]) {
+            job.spot.board = board.into();
+            job.spot.effective_stack = 9.0;
+            job.spot.max_raises = 1;
+        }
+        jobs[1].spot.range_oop = "not a range".into();
+        let stop = AtomicBool::new(false);
+        let share = share::ShareState::default();
+        let mut all = Vec::new();
+        for overlap in [false, true] {
+            let (room, card) = (pipeline::Room::default(), pipeline::Card::new());
+            let check = Check {
+                stop: &stop,
+                max_iterations: 60,
+                target: 0.5,
+                cap_mb: 4000.0,
+                gpu_only: false,
+                share: &share,
+                batch: overlap.then_some((&room, &card)),
+            };
+            let mut heard = Vec::new();
+            pipeline::run(
+                jobs.len(),
+                overlap,
+                |i| set_up_job(&check, &jobs[i]),
+                |_, flop| card.alone(|| solve_job(&check, flop)),
+                |i, flop| read_job(&check, &jobs[i], flop),
+                |i, out| {
+                    heard.push(match out {
+                        Ok(mut v) => {
+                            v.as_object_mut().unwrap().remove("seconds");
+                            format!("{i}: {v}")
+                        }
+                        Err(JobErr::Failed(e)) => format!("{i} failed: {e}"),
+                        Err(_) => panic!("hand {i}"),
+                    });
+                    true
+                },
+            );
+            all.push(heard);
+        }
+        assert_eq!(all[0].len(), 3);
+        assert!(all[0][1].starts_with("1 failed"), "{}", all[0][1]);
+        assert!(all[0] == all[1], "the results differ");
+    }
 }
