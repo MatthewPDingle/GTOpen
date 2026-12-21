@@ -8,19 +8,20 @@
 //                             explained by the call it is compared with
 //   d.why  = split            the bet (or raise) against the check (or call),
 //                             all that was kept before `whys` was
-// with split = { base, target, river, closes, gain, parts: [8, in PARTS'
-// order], who: [per part, [[group, amount], ...]] }, or d.why = { none:
+// with split = { base, target, river, closes, gain, parts: [in PARTS' order;
+// eight in a check from before a call's split pot was a part], who: [per
+// part, [[group, amount], ...]] }, or d.why = { none:
 // 'fold' | 'range' | 'quiet' | 'plain' } when there is nothing solved to
 // compare (see `whyNote`). This file turns that into the rows and words the
 // page shows. Pure: `node tools/test_hand_why.mjs`.
 
-import { GAINS, COSTS, PLAYED, popRows, netOf, verbsOf, betType, typeLabel, storyGroup } from './why.js';
+import { GROUPS, PLAYED, popRows, netOf, verbsOf, betType, typeLabel, storyGroup } from './why.js';
 import { classify } from './classify.js';
 import { cardFromString } from './cards.js';
 import { bestAction, counted, mixOf } from './hand_check.js';
 
 /** The parts as the server lists them (`PARTS` in reasons.rs). */
-export const PARTS = ['value', 'denial', 'bluff', 'draw', 'lost', 'pays', 'bloat', 'raised'];
+export const PARTS = ['value', 'denial', 'bluff', 'draw', 'lost', 'pays', 'bloat', 'raised', 'split'];
 
 /** A difference under this many bb says nothing (the check's `NOISE_BB`). */
 const SAME_BB = 0.05;
@@ -54,7 +55,6 @@ export function decisionWhy(d, cards, w = d?.why) {
   if (!w || !Array.isArray(w.parts) || !d.actions?.[w.target] || !d.actions?.[w.base]) return null;
   const parts = {}, who = {};
   PARTS.forEach((n, k) => { parts[n] = w.parts[k] || 0; who[n] = w.who?.[k] || []; });
-  for (const n of [...GAINS, ...COSTS]) { parts[n] ??= 0; who[n] ??= []; }
   const target = d.actions[w.target], base = d.actions[w.base];
   const verbs = verbsOf(target, base);
   const board = (d.board || []).map(cardFromString);
@@ -77,7 +77,25 @@ export function decisionWhy(d, cards, w = d?.why) {
     : same ? `${cap(verbs.doing)} and ${verbs.basing} earn this hand about the same here.`
     : net > 0 ? `The gains are bigger than the costs: ${verbs.doing} earns this hand more.`
     : `The costs are bigger than the gains: ${verbs.basing} earns this hand more.`;
-  return { mine, other: mine ? w.base : w.target, verbs, name, against, head, type, kind, rows, gains, costs, net, same, foot };
+  // kept before the same hand was told apart (see `namesOld`)
+  const old = w.parts.length < PARTS.length;
+  return { mine, other: mine ? w.base : w.target, verbs, name, against, head, type, kind, rows, gains, costs, net, same, foot, own, old };
+}
+
+/** A decision whose WHY was kept before the check told the same hand apart
+ *  from better hands of its kind (eight parts, no SAME_HAND in `who`), and
+ *  that says of the user's own kind of hand what is most often true of the
+ *  same hand only: that it is "behind better ace high" and catches up, or
+ *  folds out "better ace high", where AK meets another AK. Checking the
+ *  hand's flop again puts the words right (the WHY button under the hand). */
+export function namesOld(d, cards) {
+  if (!d) return false;
+  const splits = Array.isArray(d.whys) ? d.whys : [d.why];
+  return splits.some(w => {
+    const why = decisionWhy(d, cards, w);
+    const kind = GROUPS[why?.own]?.[2];
+    return !!kind && why.old && why.rows.some(r => (r.part === 'draw' || r.part === 'bluff') && r.text.includes(`better ${kind}`));
+  });
 }
 
 /**
