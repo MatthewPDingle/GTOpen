@@ -2455,6 +2455,7 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-table .mid .bd .mh-cd { font-size: 17px; padding: 3px 6px; margin: 0 2px; background: #101010; }
 .mh-table .mid .pot { font: 700 9.5px var(--font-disp); letter-spacing: .14em; color: #9db3a4; white-space: nowrap; }
 .mh-table .mid .pot b { font: 600 13px var(--font-data); letter-spacing: 0; color: var(--ink); }
+.mh-table .mid .pot .gb { font: 500 11px var(--font-data); letter-spacing: 0; cursor: help; }
 .mh-seat { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 2px; width: 78px; }
 .mh-seat .bx { display: flex; flex-direction: column; align-items: center; width: 100%; padding: 3px 0 4px; background: #161616; border: 1px solid var(--line2); border-radius: 5px; line-height: 1.25; }
 .mh-seat .bx b { font: 700 10px var(--font-disp); letter-spacing: .12em; color: var(--ink-dim); }

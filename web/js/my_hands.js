@@ -22,8 +22,8 @@ import {
   walkPreflop, flopJob, handScore, sessionSummary, counted, bestAction, mixOf, inTheMix,
   gameNotes, STREET_NAME, bbText, NOISE_BB, RANKS, browseMenus,
 } from './hand_check.js';
-import { preWords, timeline, num } from './hand_words.js';
-import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine, endWords, handNet, netText } from './hand_replay.js';
+import { preWords, timeline, num, sideWords } from './hand_words.js';
+import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine, endWords, handNet, netText, uncalled } from './hand_replay.js';
 import { SUIT_GLYPH } from './cards.js';
 import { RARE_STEP } from './preflop_reach.js';
 import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, chartWords } from './hand_leaks.js';
@@ -382,7 +382,8 @@ function decisionTip(hand, e) {
   const d = e.d;
   const where = `${STREET_NAME[d.street]}${e.facing > 0 ? `, ${num(e.facing)} bb to call` : ''}`;
   const rows = decisionRows(d);
-  const notes = decisionNotes(d);
+  const side = sideWords(hand, e);
+  const notes = [...(side ? [side.tip] : []), ...decisionNotes(d)];
   const text = [`${where} · pot ${num(e.potNow)} bb`, ...rows.map(r => `${r[0]}: your hand ${r[1]}, all hands ${r[2]}, gives up ${r[3]}`), ...notes].join('\n');
   const html = `<div class="rep-tip-heading"><b>${cards(hand.cards)} ${esc(where)}</b><span class="dim">pot ${num(e.potNow)} bb · how often the solve takes each action, and what it gives up with your hand</span></div>` +
     `<div class="mh-tip"><span></span><b>YOUR HAND</b><b>ALL HANDS</b><b>GIVES UP</b>` +
@@ -911,7 +912,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   // The table: seats round the felt, the user at the bottom. It is 300 px
   // tall (app.css) so the arrows under it end about level with ODDS beside
   // it; `ry` and the chips' places are worked out for that height.
-  function tableHtml(r, f) {
+  function tableHtml(r, f, gone = { back: 0, who: -1 }) {
     const h = r.hand;
     const spots = seatSpots(h.n, h.hero, { rx: 42, ry: 32.3 });
     const btn = buttonSeat(h.n);
@@ -936,9 +937,13 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         (chip ? `<span class="mh-chip" style="left:${chip.x.toFixed(1)}%;top:${chip.y.toFixed(1)}%">${num(f.put[i])}</span>` : '') +
         (dealer ? `<span class="mh-dealer" style="left:${dealer.x.toFixed(1)}%;top:${dealer.y.toFixed(1)}%" data-tip="The button">D</span>` : '');
     }).join('');
-    const total = f.pot + f.put.reduce((a, b) => a + b, 0);
+    // the pot the players play for: a shove for more than anyone can call
+    // has the rest going back, and the line says so
+    const total = f.pot + f.put.reduce((a, b) => a + b, 0) - gone.back;
+    const whose = gone.who === h.hero ? 'You have' : `${h.seats[gone.who]?.pos || 'This player'} has`;
+    const back = gone.back > 0 ? ` <span class="gb" data-tip="${esc(`${whose} ${num(f.put[gone.who])} bb in, ${num(gone.back)} bb more than anyone can call. That part goes back whatever happens, so it is not in the pot.`)}">· ${num(gone.back)} goes back</span>` : '';
     return `<div class="mh-table"><div class="felt"></div>` +
-      `<div class="mid"><span class="bd">${f.board.length ? cards(f.board) : ''}</span><span class="pot">POT <b>${num(total)}</b> bb</span></div>${seats}</div>`;
+      `<div class="mid"><span class="bd">${f.board.length ? cards(f.board) : ''}</span><span class="pot">POT <b>${num(total)}</b> bb${back}</span></div>${seats}</div>`;
   }
 
   // A step in two parts. `say` goes beside the table: the step in words and,
@@ -967,13 +972,21 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const whys = decisionWhys(d, h.cards).map(whyBlock).join('');
     return {
       say: head(`<span class="v ${cls}">${verdict}</span>`) +
-        `<div class="dim sm-note">pot ${num(e.potNow)} bb${e.facing > 0 ? ` · ${num(e.facing)} bb to call` : ''}</div>` +
+        `<div class="dim sm-note">pot ${num(e.potNow)} bb${e.facing > 0 ? ` · ${num(e.facing)} bb to call` : ''}${sideHtml(h, e)}</div>` +
         `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
         decisionNotes(d).map(note).join('') + (odds ? oddsBlock(odds, h) : '') +
         note(oddsNote(d, odds, { canAdd: S.level >= ODDS_LEVEL, whyToo: lacksWhy(d) && S.level >= WHY_LEVEL })) + note(whyNote(d, S.level >= WHY_LEVEL)) +
         note(bluffNote(d, h.cards, S.level >= BLUFF_LEVEL)),
       under: whys ? `<div class="mh-whys">${whys}</div>` : '',
     };
+  }
+
+  // A bet the user had too few chips to call in full: the pot and the call
+  // beside this are counted as far as they could call it, and a few words say
+  // where the rest went (the sentence behind them on a "?").
+  function sideHtml(h, e) {
+    const w = sideWords(h, e);
+    return w ? ` · ${esc(w.text)} <button type="button" class="info-dot" aria-label="Why the pot and the call are smaller than the bet" data-tip="${esc(w.tip)}">?</button>` : '';
   }
 
   // The sums of a decision, one row each: the name, the number, a bar with
@@ -1088,7 +1101,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     // the table of streets comes right under what the step shows.
     const p = replayPanel(r, f);
     return `<div class="mh-replay" data-at="${at}" data-frames="${frames.length}">` +
-      `<div class="top"><div class="mh-left">${tableHtml(r, f)}${replayStrip(r, frames, at)}</div>` +
+      `<div class="top"><div class="mh-left">${tableHtml(r, f, uncalled(frames, at))}${replayStrip(r, frames, at)}</div>` +
       `<div class="mh-say">${p.say}${more}</div>${p.under ? `<div class="mh-under">${p.under}</div>` : ''}</div></div>`;
   }
 

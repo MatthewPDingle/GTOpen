@@ -213,5 +213,39 @@ const turn = (extra = {}) => ({
   assert.match(oddsOf(hand(line), 2, d()).rows[0].text, /BB folds 52% · less with a draw$/);
 }
 
+// ----- a raise for more than the user has: every amount is the part they can call -----
+{
+  // The hijack (100 bb) 4-bets to 24, the cutoff (120 bb) calls: 49.5 in the
+  // pot. They bet 12, the cutoff shoves 96; they have 64 left, so 76 of it
+  // counts and 20 goes back.
+  const h = hand({
+    hero: 1, cards: ['Qc', 'Qd'], board: ['8s', '2h', 'Ah'],
+    seats: POS.map((pos, i) => ({ pos, stack: [100, 100, 120, 100, 100, 100][i] })),
+    pre: [{ p: 0, a: 'fold' }, { p: 1, a: 'raise', to: 2.5 }, { p: 2, a: 'raise', to: 8 }, { p: 3, a: 'fold' }, { p: 4, a: 'fold' }, { p: 5, a: 'fold' }, { p: 1, a: 'raise', to: 24 }, { p: 2, a: 'call', to: 24 }],
+    flop: [{ p: 1, a: 'bet', to: 12 }, { p: 2, a: 'raise', to: 96, allin: true }, { p: 1, a: 'fold' }], turn: [],
+  });
+  const k = timeline(h).length - 1, m = moneyAt(h, k);
+  near(m.call, 64); near(m.pot, 137.5); near(m.bet, 76); near(m.before, 61.5); near(m.to, 76); near(m.over, 20);
+  // the line over ODDS and ODDS itself show the same pot and the same call
+  const e = timeline(h)[k];
+  near(e.potNow, m.pot); near(e.facing, m.call); near(e.side, m.over);
+  const d = { street: 0, board: h.board, pot: 137.5, actions: [{ kind: 'fold', label: 'Fold', amount: 0 }, { kind: 'call', label: 'Call', amount: 76 }], freqs: [0.5, 0.5], mine: [0.77, 0.23], chosen: 0, evs: [0, -0.6], loss: 0, eq: 0.33, folds: [null, null], why: { none: 'fold' }, whys: [] };
+  const o = oddsOf(h, k, d);
+  // the raise is named as it was made, with what counts of it
+  assert.equal(o.head, 'CO raises to 96 (76 effective)');
+  assert.equal(o.rows[0].text, '64 to call ÷ (138 pot + 64 call)');
+  assert.equal(o.rows[0].value, pct(64 / 201.5));
+  assert.match(o.rows.find(r => r.key === 'mdf').text, /^61\.5 pot ÷ \(61\.5 \+ 76 raise\)/);
+  // a stack that covers the raise: nothing is left out, and the head says nothing more
+  const deep = hand({ ...h, seats: h.seats.map((x, i) => ({ ...x, stack: i === 1 ? 150 : x.stack })) });
+  near(moneyAt(deep, k).over, 0); near(moneyAt(deep, k).call, 84); near(moneyAt(deep, k).pot, 157.5);
+  assert.equal(oddsOf(deep, k, d).head, 'CO raises to 96');
+  // a first bet for more than they have
+  const lead = hand({ ...h, hero: 2, seats: h.seats.map((x, i) => ({ ...x, stack: [100, 120, 100, 100, 100, 100][i] })), flop: [{ p: 1, a: 'bet', to: 96, allin: true }, { p: 2, a: 'fold' }] });
+  const kl = timeline(lead).length - 1;
+  assert.equal(oddsOf(lead, kl, d).head, 'HJ bets 96 into 49.5 (76 effective)');
+  near(moneyAt(lead, kl).pot, timeline(lead)[kl].potNow);
+}
+
 assert.equal(pct(0.2914), '29%');
 console.log('hand odds: ok');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readHistory } from '../web/js/hand_history.js';
 import { timeline } from '../web/js/hand_words.js';
-import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine, endWords, rankWords, handNet, netText } from '../web/js/hand_replay.js';
+import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine, endWords, rankWords, handNet, netText, uncalled } from '../web/js/hand_replay.js';
 
 const { hands } = readHistory(readFileSync(new URL('./fixtures/hands_sample.txt', import.meta.url), 'utf8'));
 const [river, turn, fold] = hands;
@@ -228,6 +228,40 @@ assert.equal(replayFrames(turn).at(-1).end, undefined);
   assert.equal(f[3].pot, 80);
   assert.deepEqual(f[3].stacks, [60, 0]);
   assert.equal(f.at(-1).board.length, 5);
+}
+
+// ----- the part of a bet that nobody can call -----
+{
+  // heads-up, 100 bb against 40: the shove's last 60 can never be called
+  const hand = {
+    n: 2, ante: 0, hero: 1, seats: [{ pos: 'SB', stack: 100 }, { pos: 'BB', stack: 40 }], posts: [0.5, 1],
+    pre: [{ p: 0, a: 'raise', to: 100, allin: true }, { p: 1, a: 'fold' }],
+    flop: [], turn: [], river: [], board: [], end: { won: { 0: 2 } },
+  };
+  const f = replayFrames(hand);
+  assert.deepEqual(uncalled(f, 0), { back: 0, who: -1 });    // the blinds
+  assert.deepEqual(uncalled(f, 1), { back: 60, who: 0 });    // the shove
+  // the fold's frame shows the bet as it stood when the user made up their mind
+  assert.deepEqual(uncalled(f, 2), { back: 60, who: 0 });
+  assert.deepEqual(uncalled(f, 3), { back: 0, who: -1 });    // the end has its own words
+  assert.deepEqual(uncalled(f, 9), { back: 0, who: -1 });
+  // the shorter stack shoves: every chip can be called
+  const short = { ...hand, hero: 0, pre: [{ p: 0, a: 'call', to: 1 }, { p: 1, a: 'raise', to: 40, allin: true }, { p: 0, a: 'fold' }] };
+  assert.ok(replayFrames(short).every((_, i, all) => uncalled(all, i).back === 0));
+  // three players: a third who covers the shove can still call all of it,
+  // and once they fold the rest is out of reach
+  const three = {
+    n: 3, ante: 0, hero: 2, seats: [{ pos: 'BTN', stack: 100 }, { pos: 'SB', stack: 150 }, { pos: 'BB', stack: 40 }], posts: [0, 0.5, 1],
+    pre: [{ p: 0, a: 'raise', to: 100, allin: true }, { p: 1, a: 'fold' }, { p: 2, a: 'fold' }], flop: [], turn: [], river: [], board: [],
+  };
+  const t = replayFrames(three);
+  assert.equal(uncalled(t, 1).back, 0);
+  assert.equal(uncalled(t, 2).back, 0);                       // the small blind's fold: they could have called
+  assert.deepEqual(uncalled(t, 3), { back: 60, who: 0 });     // the big blind's fold: 40 was all they had
+  // a call for less: the rest of the bet goes back
+  const called = { ...hand, pre: [{ p: 0, a: 'raise', to: 100, allin: true }, { p: 1, a: 'call', to: 40, allin: true }], board: ['Ah', 'Kd', '2c', '7s', '7d'], end: null };
+  assert.deepEqual(uncalled(replayFrames(called), 2), { back: 60, who: 0 });
+  assert.equal(uncalled(replayFrames(called), 3).back, 0);    // the flop: nothing in front of anyone
 }
 
 // ----- the seats round the table: the user at the bottom, the next to act on the left -----
