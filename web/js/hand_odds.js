@@ -55,8 +55,12 @@ const signed = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)
  *   raise    that bet was a raise, `to` what it raised to
  *   did      the chips the user's own bet or raise put in at this decision
  *            (0 for a fold, check or call)
+ *   over     the part of that bet the user has too few chips to call; it
+ *            is in none of the amounts above (`to` + `over` is what the
+ *            other player really raised to)
  * A bet bigger than the user can call counts as far as they can call it: the
- * rest goes back whatever they do.
+ * rest goes back whatever they do (or, with a third player in who can call
+ * it, is played for without the user).
  */
 export function moneyAt(hand, k) {
   const frames = replayFrames(hand);
@@ -65,6 +69,7 @@ export function moneyAt(hand, k) {
   const f = frames[at - 1], me = hand.hero;
   const mine = f.put[me];
   const top = Math.max(...f.put);
+  const cap = mine + f.stacks[me];
   const call = Math.min(top - mine, f.stacks[me]);
   const over = top - mine - call;
   // the bet faced: the last bet or raise of the street by someone else
@@ -76,14 +81,14 @@ export function moneyAt(hand, k) {
       break;
     }
   }
-  const pot = f.pot + f.put.reduce((a, b) => a + b, 0) - over;
+  const pot = f.pot + f.put.reduce((a, b) => a + Math.min(b, cap), 0);
   // the other players still in, and what the deepest of them can call
   const others = f.live.map((on, i) => (on && i !== me ? f.put[i] + f.stacks[i] : -1));
   const room = Math.max(0, Math.min(f.stacks[me], Math.max(...others) - mine));
   const other = who >= 0 ? who : f.live.findIndex((on, i) => on && i !== me);
   const own = frames[at].step;
   const did = own && (own.a === 'bet' || own.a === 'raise') ? frames[at].added : 0;
-  return { pot, call, bet, before: pot - bet, mine, room, who, other, raise, to, did };
+  return { pot, call, bet, before: pot - bet, mine, room, who, other, raise, to, did, over: who >= 0 && over > 0.005 ? over : 0 };
 }
 
 /** A decision after the flop that the worker priced. */
@@ -235,7 +240,9 @@ export function oddsOf(hand, k, d) {
   let head = '';
   const c = callOdds(d, m);
   if (c) {
-    head = m.raise ? `${they} raises to ${num(m.to)}` : `${they} bets ${num(m.bet)} into ${num(m.before)}`;
+    // a bet for more than the user has is told as it was made, with the part that counts
+    const counts = m.over > 0 ? ` (${num(m.raise ? m.to : m.bet)} effective)` : '';
+    head = (m.raise ? `${they} raises to ${num(m.to + m.over)}` : `${they} bets ${num(m.bet + m.over)} into ${num(m.before)}`) + counts;
     rows.push({ key: 'odds', label: 'Pot odds', value: pct(c.odds), fill: c.odds, mark: null, over: null, tip: TIPS.odds,
       text: `${num(c.call)} to call ÷ (${num(c.pot)} pot + ${num(c.call)} call)` });
     if (c.eq != null) {

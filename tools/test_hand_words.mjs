@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readHistory } from '../web/js/hand_history.js';
-import { preWords, timeline, num } from '../web/js/hand_words.js';
+import { preWords, timeline, num, sideWords } from '../web/js/hand_words.js';
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
 const { hands } = readHistory(readFileSync(new URL('./fixtures/hands_sample.txt', import.meta.url), 'utf8'));
@@ -64,6 +64,61 @@ assert.equal(preWords(byId('9005')), 'Opened, everyone folded');
 }
 // a hand the user folded before the flop has one entry and no board
 assert.equal(timeline(byId('9003')).length, 1);
+
+// ----- a bet for more than the user has counts as far as they can call it -----
+{
+  // The hijack (100 bb) 4-bets to 24 and is called by the cutoff (120 bb):
+  // 49.5 in the pot. They bet 12 and the cutoff shoves 96. With 64 left they
+  // can match 76 of it, so 20 goes back to the cutoff whatever they do.
+  const POS = ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'];
+  const h = {
+    id: '1', n: 6, hero: 1, ante: 0, posts: [0, 0, 0, 0, 0.5, 1], cards: ['Qc', 'Qd'], board: ['8s', '2h', 'Ah'],
+    seats: POS.map((pos, i) => ({ pos, stack: [100, 100, 120, 100, 100, 100][i] })),
+    pre: [{ p: 0, a: 'fold' }, { p: 1, a: 'raise', to: 2.5 }, { p: 2, a: 'raise', to: 8 }, { p: 3, a: 'fold' }, { p: 4, a: 'fold' }, { p: 5, a: 'fold' }, { p: 1, a: 'raise', to: 24 }, { p: 2, a: 'call', to: 24 }],
+    flop: [{ p: 1, a: 'bet', to: 12 }, { p: 2, a: 'raise', to: 96, allin: true }, { p: 1, a: 'fold' }], turn: [], river: [],
+  };
+  const t = timeline(h);
+  const e = t.at(-1);
+  assert.equal(e.before, 'you bet 12, CO raises to 96 (all-in)');   // told as it was played
+  near(e.facing, 64);                 // all they have left, not 84
+  near(e.potNow, 49.5 + 12 + 76);     // 137.5, not 157.5
+  near(e.side, 20); assert.equal(e.sideOf, 2); assert.equal(e.back, true);
+  assert.deepEqual(sideWords(h, e), {
+    text: "20 bb of CO's raise goes back",
+    tip: 'CO raised to 96 bb, 20 bb more than you can match with all your chips. Nobody can call that part: it goes back to CO whatever you do, so the pot and the call here are counted without it.',
+  });
+  // every other decision of the hand is as before, and says nothing
+  assert.deepEqual(t.slice(0, -1).map(x => [x.side, sideWords(h, x)]), [[0, null], [0, null], [0, null]]);
+  near(t[2].potNow, 49.5); near(t[1].facing, 5.5);
+  // a first bet for more than they have
+  const lead = { ...h, hero: 2, seats: h.seats.map((x, i) => ({ ...x, stack: [100, 120, 100, 100, 100, 100][i] })), flop: [{ p: 1, a: 'bet', to: 96, allin: true }, { p: 2, a: 'call', to: 76, allin: true }] };
+  const l = timeline(lead).at(-1);
+  near(l.facing, 76); near(l.potNow, 49.5 + 76); assert.equal(l.text, 'Call 76, all-in');
+  assert.equal(sideWords(lead, l).text, "20 bb of HJ's bet goes back");
+  assert.match(sideWords(lead, l).tip, /^HJ bet 96 bb, 20 bb more than you can match/);
+  // called all-in, the hand goes on: the next street starts with the matched chips only
+  // (a stack that covers the bet has nothing left out)
+  const deep = { ...h, seats: h.seats.map((x, i) => ({ ...x, stack: i === 1 ? 150 : x.stack })) };
+  const d = timeline(deep).at(-1);
+  near(d.facing, 84); near(d.potNow, 157.5); assert.equal(d.side, 0);
+
+  // Three players: the short stack (21 bb) opens, the button 3-bets, the small
+  // blind calls and the big blind makes it 26. The 5 bb over their stack are
+  // played for by the others, so they do not go back.
+  const three = {
+    id: '2', n: 6, hero: 1, ante: 0, posts: [0, 0, 0, 0, 0.5, 1], cards: ['8d', '7d'], board: [],
+    seats: POS.map((pos, i) => ({ pos, stack: [100, 21, 100, 100, 80, 190][i] })),
+    pre: [{ p: 0, a: 'fold' }, { p: 1, a: 'raise', to: 2.5 }, { p: 2, a: 'fold' }, { p: 3, a: 'raise', to: 6.5 }, { p: 4, a: 'call', to: 6.5 }, { p: 5, a: 'raise', to: 26 }, { p: 1, a: 'fold' }],
+    flop: [], turn: [], river: [],
+  };
+  const s3 = timeline(three).at(-1);
+  near(s3.facing, 18.5); near(s3.potNow, 21 + 6.5 + 6.5 + 2.5); near(s3.side, 5);
+  assert.equal(s3.back, false);
+  assert.equal(sideWords(three, s3).text, '5 bb is in a side pot');
+  // with the others out of the way the same 5 bb would go back
+  const alone = { ...three, pre: [{ p: 0, a: 'fold' }, { p: 1, a: 'raise', to: 2.5 }, { p: 2, a: 'fold' }, { p: 3, a: 'fold' }, { p: 4, a: 'fold' }, { p: 5, a: 'raise', to: 26 }, { p: 1, a: 'fold' }] };
+  assert.equal(sideWords(alone, timeline(alone).at(-1)).text, "5 bb of BB's raise goes back");
+}
 
 // ----- the page's rows: each decision the check priced sits on the user's action it is about -----
 {
