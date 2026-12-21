@@ -414,11 +414,17 @@ Browse's WHY view (why a hand bets; `crates/solver/src/reasons.rs`,
 hand's value is linear in the other player's reach, so `POST /api/why {path,
 base?, target?, groups}` values every hand against each piece of that range (a
 combo with its suit twins) after the check and after each reply to the bet,
-and returns per hand the bet-minus-check EV split into eight `parts` (gains
+and returns per hand the bet-minus-check EV split into `parts` (gains
 value / denial / bluff / draw; costs lost / pays / bloat / raised, by the
-reply, its sign and who is ahead on raw equity) plus `who`: which of the
+reply, its sign and who is ahead on raw equity; a ninth, `split`, is only
+a call's against a fold) plus `who`: which of the
 caller's `groups` (one label per hand of the other player, in `/api/node`
-order; the page sends its own hand types) each part comes from. The parts sum
+order; the page sends its own hand types) each part comes from. The other
+player's hands that are LEVEL with the hand (they split the pot on most
+run-outs and neither is a 5-point favourite: AK against AK) are listed
+apart, as group 255 (`SAME_HAND`), whatever the caller's label, and the
+page names them "the same hand": raw equity alone put them "behind", and
+AK was told it was behind "better ace high" (Matt, 21 Dec 2026). The parts sum
 to the EV gap exactly (`cargo test --release -p solver --test reasons`). After
 each of the two actions the hand plays its BEST REPLY to the other player's
 solved strategy, worked out once against the whole range and held fixed
@@ -491,7 +497,7 @@ as bluff, and so is a RAISE by a better hand as far as FOLDING to it still
 gains on the check: the bet cost less than the bet the hand would have called
 after checking. Only what the hand earns on top of folding to the raise, by
 raising back and folding the better hand out, is bluff (`raised_behind`,
-`ReasonsPlan::reply_folds`; until 1.56.1 all of it was bluff, and the user's
+`ReasonsPlan::reply_folds`; until 1.56.2 all of it was bluff, and the user's
 top pair that bet half pot read "folds out straights, sets and better top
 pair", 2026-12-21: "I don't believe for a second". Its words on the river are
 "loses less to ... than after a check", since "called by" would be wrong for
@@ -719,9 +725,13 @@ compares any two actions as long as the one explained is the LOUDER (fold,
 then check or call, then bets and raises by size; `reasons_plan`), so a fold
 is explained by the call it is compared with. A call ends the betting, so
 the other player has no reply to it: it gets one stand-in reply that every
-hand takes (`closes`), and its split has four parts, read with their own
-words (`CALL_LABELS` in `why.js`: Ahead, Catches up, Loses, Loses later;
-kinds of call in `callType`). A fold is always "solved" (nothing follows it);
+hand takes (`closes`), and its split has five parts, read with their own
+words (`CALL_LABELS` in `why.js`: Ahead, Catches up, Loses, Loses later,
+and Chops for the pot it splits with the same hand, the `split` part;
+kinds of call in `callType`). A hand checked before server level 30
+(`SAME_LEVEL`) has eight parts and no same-hand group; where its words call
+the user's own kind of hand "better" in a catch-up or a bluff line
+(`namesOld`), the WHY button under the hand checks it again. A fold is always "solved" (nothing follows it);
 a choice the range hardly makes has no solved line and is left out, and the
 hidden solve is still not run here. The page (`decisionWhys`) shows at most
 three blocks: where the user's action lost chips the solve's best action
@@ -734,7 +744,7 @@ the hand (`whyButton`, `whyOne`) runs that one job again through
 `/api/hands/run`, without its Lab export so SHARE SOLVES is not offered the
 flop twice, and the new result takes the old one's place. A kept split says
 which rules made it (`v`, `SPLIT_RULES` in `hands.rs`; none before 2, level
-30): a river split from before a raise was told from a fold that shows a
+31): a river split from before a raise was told from a fold that shows a
 Bluff line gets the same WHY button and a sentence under the decision
 (`staleBluff`, `bluffNote`, `BLUFF_LEVEL`), since the kept numbers do not say
 who raised. Browse's WHY still

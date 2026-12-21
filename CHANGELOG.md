@@ -2,10 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.56.1 - 2026-12-21
+## 1.56.2 - 2026-12-21
 
 - WHY: on the river, the Bluff line no longer counts a better hand's raise as a fold. A hand that bets, is raised by a better hand and folds can still do better than after a check, because the bet it loses is smaller than the bet it would have called after checking. That gain was listed under Bluff as "folds out" those hands, so a top pair that bet half pot could read "folds out straights, sets and better top pair" when the straights and sets had raised it. It now sits in the Block line, which on the river reads "loses less to ... than after a check", and Bluff keeps only hands that really fold, to the bet or to a raise back. The total of a hand does not change. This is the same in Browse, in reports and in My Hands.
 - My Hands: a hand checked before this version that shows a Bluff line on the river gets a WHY button under it. It solves that hand's flop again and works WHY out again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.56.1 - 2026-12-21
+
+- WHY no longer calls the same hand a better one. With A K on a jack-high flop, a call's WHY said "Catches up: behind better ace high now, wins often enough later", and a raise's said it "folds out better ace high". There is no better ace high than A K: those were the other player's A K, which splits the pot. WHY now names them "the same hand", in Browse, in reports and in My Hands, and a call compared with a fold has its own line for them: "Chops: splits the pot with the same hand".
+- My Hands: a hand checked before this keeps its old words. Where they may be wrong, a WHY button under the opened hand solves its flop again and puts them right.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.56.0 - 2026-12-21
