@@ -3751,6 +3751,8 @@ fn report_launch(
             // every core, so the flops go one after the other.
             let (room, card) = (pipeline::Room::default(), pipeline::Card::new());
             let overlap = card.budget_mb().is_some();
+            #[cfg(feature = "gpu")]
+            let _keep = overlap.then(solver::gpu::KeepStaging::new);
             let job = BoardJob {
                 stop: &app.report_stop,
                 spot: &req.spot,
@@ -3974,6 +3976,7 @@ struct BoardReady<'a> {
     arena_mb: f64,
     /// Where the round count begins (a warm start's is not 0).
     clock: u32,
+    card: CardStart,
     seconds: f64,
     _room: Option<pipeline::Claim<'a>>,
 }
@@ -4062,10 +4065,9 @@ fn board_set_up<'a>(
             ))
         })?;
     // all this board will hold until it has been read, its working copies too
-    let room = job.batch.map(|(room, _)| {
-        let tree_mb = built.tree_bytes() as f64 / 1e6;
-        room.claim(arena_mb * factor + tree_mb, cap_mb)
-    });
+    let room = job
+        .batch
+        .map(|(room, _)| room.claim(arena_mb * factor + batch_tree_mb(&built), cap_mb));
     let t0 = std::time::Instant::now();
     let mut solver = Solver::with_storage(Arc::new(built), storage);
     // a size comparison starts from a neighbouring size's solve of this
@@ -4074,10 +4076,12 @@ fn board_set_up<'a>(
         Some(c) => c.start(&mut solver, arena_mb, cap_mb),
         None => 0,
     };
+    let card = CardStart::of(&solver, card_mb.is_some());
     Ok(BoardReady {
         solver,
         arena_mb,
         clock,
+        card,
         seconds: t0.elapsed().as_secs_f64(),
         _room: room,
     })
@@ -4094,6 +4098,7 @@ fn board_play<'a>(
         mut solver,
         arena_mb,
         clock,
+        card,
         seconds,
         _room,
     } = ready;
@@ -4114,7 +4119,7 @@ fn board_play<'a>(
             #[cfg(feature = "gpu")]
             {
                 if gpu_enabled() {
-                    match solver::gpu::GpuSolver::new(&solver) {
+                    match card.go(&solver) {
                         Ok(mut gpu) => {
                             let base = solver.iteration;
                             match gpu_run_loop(
@@ -4262,6 +4267,7 @@ fn board_play<'a>(
                                 target,
                                 stop,
                                 final_need_regrets,
+                                CardStart::default(),
                             );
                             p2
                         }
@@ -4291,8 +4297,14 @@ fn board_play<'a>(
         // Ordinary reports only read average strategies (`strat`), never
         // `regrets`, unless warm-starting a sweep or running WHY aside copies.
         let need_regrets = carry.is_some() || need_final_regrets(false);
-        let (iters, pct, engine) =
-            report_solve_with_sync(&mut solver, max_iterations, target, stop, need_regrets);
+        let (iters, pct, engine) = report_solve_with_sync(
+            &mut solver,
+            max_iterations,
+            target,
+            stop,
+            need_regrets,
+            card,
+        );
         if pct < 0.0 {
             // STOP arrived mid-solve (the -1 sentinel): the board is
             // unconverged — discard it instead of recording a garbage row
@@ -4699,6 +4711,7 @@ fn report_solve_with_sync(
     target: f64,
     stop: &AtomicBool,
     sync_regrets: bool,
+    card: CardStart,
 ) -> (u32, f64, &'static str) {
     report_solve_inner(
         solver,
@@ -4707,7 +4720,43 @@ fn report_solve_with_sync(
         stop,
         &|_, _| {},
         sync_regrets,
+        card,
     )
+}
+
+/// What the graphics card's start of a solve needs from the processor, when
+/// it was worked out ahead ([`CardStart::of`]); empty, the start does it all.
+#[derive(Default)]
+struct CardStart {
+    #[cfg(feature = "gpu")]
+    ready: Option<solver::gpu::GpuReady>,
+}
+
+impl CardStart {
+    /// `usable`: there is a card to start on.
+    #[cfg_attr(not(feature = "gpu"), allow(unused_variables))]
+    fn of(solver: &Solver, usable: bool) -> CardStart {
+        CardStart {
+            #[cfg(feature = "gpu")]
+            ready: usable
+                .then(|| solver::gpu::GpuReady::of_new(solver))
+                .flatten(),
+        }
+    }
+
+    #[cfg(feature = "gpu")]
+    fn go(self, solver: &Solver) -> Result<solver::gpu::GpuSolver, String> {
+        match self.ready {
+            Some(ready) => solver::gpu::GpuSolver::from_ready(solver, ready),
+            None => solver::gpu::GpuSolver::new(solver),
+        }
+    }
+}
+
+/// Memory (MB) a batch's solve holds beside its arenas: the tree, and about
+/// as much again for the lists the card walks it by.
+fn batch_tree_mb(spot: &Spot) -> f64 {
+    2.0 * spot.tree_bytes() as f64 / 1e6
 }
 
 /// How a solve on the graphics card went.
@@ -4786,8 +4835,9 @@ fn gpu_solve(
     target: f64,
     stop: &AtomicBool,
     seen: &dyn Fn(u32, f64),
+    card: CardStart,
 ) -> GpuRun {
-    gpu_solve_with_sync(solver, max_iterations, target, stop, seen, true)
+    gpu_solve_with_sync(solver, max_iterations, target, stop, seen, true, card)
 }
 
 #[cfg(feature = "gpu")]
@@ -4798,6 +4848,7 @@ fn gpu_solve_with_sync(
     stop: &AtomicBool,
     seen: &dyn Fn(u32, f64),
     sync_regrets: bool,
+    card: CardStart,
 ) -> GpuRun {
     if !gpu_enabled() {
         return GpuRun::Failed("the graphics card is switched off (SOLVER_GPU=0)".into());
@@ -4805,7 +4856,7 @@ fn gpu_solve_with_sync(
     let base = solver.iteration;
     // Both fresh and profile-adaptation solves can run on the GPU. New
     // devices upload the current arenas and locks, preserving the baseline.
-    let mut gpu = match solver::gpu::GpuSolver::new(solver) {
+    let mut gpu = match card.go(solver) {
         Ok(gpu) => gpu,
         Err(e) => return GpuRun::Failed(format!("it does not fit the card: {e}")),
     };
@@ -4831,6 +4882,7 @@ fn gpu_solve(
     _target: f64,
     _stop: &AtomicBool,
     _seen: &dyn Fn(u32, f64),
+    _card: CardStart,
 ) -> GpuRun {
     GpuRun::Failed("this GTOpen was built without the graphics card engine".into())
 }
@@ -4856,7 +4908,8 @@ fn report_solve_watch(
     stop: &AtomicBool,
     seen: &dyn Fn(u32, f64),
 ) -> (u32, f64, &'static str) {
-    report_solve_inner(solver, max_iterations, target, stop, seen, true)
+    let card = CardStart::default();
+    report_solve_inner(solver, max_iterations, target, stop, seen, true, card)
 }
 
 fn report_solve_inner(
@@ -4866,12 +4919,21 @@ fn report_solve_inner(
     stop: &AtomicBool,
     seen: &dyn Fn(u32, f64),
     sync_regrets: bool,
+    card: CardStart,
 ) -> (u32, f64, &'static str) {
     #[cfg(not(feature = "gpu"))]
-    let _ = sync_regrets;
+    let _ = (sync_regrets, card);
     #[cfg(feature = "gpu")]
     if gpu_enabled() {
-        match gpu_solve_with_sync(solver, max_iterations, target, stop, seen, sync_regrets) {
+        match gpu_solve_with_sync(
+            solver,
+            max_iterations,
+            target,
+            stop,
+            seen,
+            sync_regrets,
+            card,
+        ) {
             GpuRun::Done(iterations, pct) => return (iterations, pct, "gpu"),
             GpuRun::Stopped(iterations) => return (iterations, -1.0, "gpu"),
             // LOUD fallback: a report silently crawling on CPU because the

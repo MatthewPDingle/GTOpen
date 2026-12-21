@@ -1011,6 +1011,7 @@ struct Flop<'a> {
     solver: Solver,
     /// The graphics card estimate of the solve, MB.
     need_mb: f64,
+    card: CardStart,
     seconds: f64,
     solved: Option<(u32, f64, &'static str)>,
     _room: Option<pipeline::Claim<'a>>,
@@ -1040,10 +1041,13 @@ fn set_up_job<'a>(check: &Check<'a>, job: &HandJob) -> Result<Flop<'a>, JobErr> 
     let need_mb = built.vram_estimate_bytes() as f64 / 1e6;
     let room = check
         .batch
-        .map(|(room, _)| room.claim(arena_mb + built.tree_bytes() as f64 / 1e6, cap_mb));
+        .map(|(room, _)| room.claim(arena_mb + batch_tree_mb(&built), cap_mb));
+    let solver = Solver::with_storage(Arc::new(built), storage);
+    let card = CardStart::of(&solver, card_mb.is_some());
     Ok(Flop {
-        solver: Solver::with_storage(Arc::new(built), storage),
+        solver,
         need_mb,
+        card,
         seconds: 0.0,
         solved: None,
         _room: room,
@@ -1053,16 +1057,17 @@ fn set_up_job<'a>(check: &Check<'a>, job: &HandJob) -> Result<Flop<'a>, JobErr> 
 /// Second step: the solve.
 fn solve_job<'a>(check: &Check<'a>, mut flop: Flop<'a>) -> Result<Flop<'a>, JobErr> {
     let (stop, solver) = (check.stop, &mut flop.solver);
+    let card = std::mem::take(&mut flop.card);
     let (max_iterations, target) = (check.max_iterations, check.target);
     let t0 = std::time::Instant::now();
     let (iterations, pct, engine) = if check.gpu_only {
-        match gpu_solve(solver, max_iterations, target, stop, &|_, _| {}) {
+        match gpu_solve(solver, max_iterations, target, stop, &|_, _| {}, card) {
             GpuRun::Done(iterations, pct) => (iterations, pct, "gpu"),
             GpuRun::Stopped(_) => return Err(JobErr::Stopped),
             GpuRun::Failed(why) => return Err(card_verdict(flop.need_mb, card_mb(), &why)),
         }
     } else {
-        report_solve(solver, max_iterations, target, stop)
+        report_solve_with_sync(solver, max_iterations, target, stop, true, card)
     };
     if pct < 0.0 {
         return Err(JobErr::Stopped);
@@ -1287,6 +1292,8 @@ pub(crate) async fn run(
             // every core, so the hands go one after the other.
             let (room, card) = (pipeline::Room::default(), pipeline::Card::new());
             let overlap = card.budget_mb().is_some();
+            #[cfg(feature = "gpu")]
+            let _keep = overlap.then(solver::gpu::KeepStaging::new);
             let check = Check {
                 stop: &app.hands.stop,
                 max_iterations: req.max_iterations,

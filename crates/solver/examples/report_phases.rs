@@ -3,8 +3,11 @@
 //! the accuracy checks, the read-back and the read-out for the report. Then
 //! the same spot on the processor, for spots small enough to compare.
 //!
-//! cargo run --release -p solver --features gpu --example report_phases -- [--cpu] [--spots a,b] [--repeat n]
-//! cargo run --release -p solver --features gpu --example report_phases -- --batch srp-rainbow,3bp-lean [--flops 8] [--lanes 0,1,2] [--repeat n]
+//! cargo run --release -p solver --features gpu --example report_phases -- [--cpu] [--spots a,b] [--repeat n] [--ahead]
+//! cargo run --release -p solver --features gpu --example report_phases -- --batch srp-rainbow,3bp-lean [--flops 8] [--lanes 0,1,2] [--repeat n] [--ahead]
+//!
+//! `--ahead`: the card's start is worked out before the card is free, as a
+//! batch in the app does (`GpuReady`, `KeepStaging`).
 //!
 //! Each line is one solve, in milliseconds. The solve loop is the server's
 //! (`gpu_run_loop`: an accuracy check every 20 rounds).
@@ -68,7 +71,8 @@ impl Clock {
     }
 }
 
-fn run(name: &str, on_card: bool, storage: Storage) {
+#[cfg_attr(not(feature = "gpu"), allow(unused_variables))]
+fn run(name: &str, on_card: bool, storage: Storage, ahead: bool) {
     let mut c = Clock(Vec::new(), Instant::now());
     let built = Arc::new(Spot::new(spot(name)).expect("spot"));
     c.mark("tree");
@@ -85,13 +89,14 @@ fn run(name: &str, on_card: bool, storage: Storage) {
         return;
         #[cfg(feature = "gpu")]
         {
-            // built again inside `GpuSolver::new`: its share of `start`
-            drop(solver::gpu::plan::GpuPlan::build(
-                &s.spot,
-                s.use_isomorphism,
-            ));
-            c.mark("(plan)");
-            let mut g = match solver::gpu::GpuSolver::new(&s) {
+            // what a batch works out while the card is still busy
+            let ready = ahead.then(|| solver::gpu::GpuReady::of_new(&s).expect("new"));
+            c.mark("(ahead)");
+            let start = match ready {
+                Some(ready) => solver::gpu::GpuSolver::from_ready(&s, ready),
+                None => solver::gpu::GpuSolver::new(&s),
+            };
+            let mut g = match start {
                 Ok(g) => g,
                 Err(e) => return println!("{name}: not on the card: {e}"),
             };
@@ -146,7 +151,7 @@ fn run(name: &str, on_card: bool, storage: Storage) {
     let mb = s.arena_bytes() as f64 / 1e6;
     drop(s);
     c.mark("free");
-    let total: f64 = c.0.iter().filter(|x| x.0 != "(plan)").map(|x| x.1).sum();
+    let total: f64 = c.0.iter().map(|x| x.1).sum();
     let parts: Vec<String> = c.0.iter().map(|(k, v)| format!("{k} {v:.1}")).collect();
     println!(
         "{name:12} {} {storage:?} nodes {nodes} card {need:.0} MB arenas {mb:.0} MB rounds {rounds} {pct:.4}% total {total:.0} | {}",
@@ -168,24 +173,34 @@ const FLOPS: [&str; 16] = [
 /// Prints the wall time and a digest of every flop's report lines: the same
 /// digests mean the same answers to the last digit.
 #[cfg(feature = "gpu")]
-fn batch(kind: &str, n: usize, lanes: usize) {
+fn batch(kind: &str, n: usize, lanes: usize, ahead: bool) {
     use std::hash::{Hash, Hasher};
     use std::sync::{mpsc::sync_channel, Mutex};
-    let set_up = |i: usize| -> Solver {
+    type Ready = (Solver, Option<solver::gpu::GpuReady>);
+    let _keep = ahead.then(solver::gpu::KeepStaging::new);
+    let set_up = |i: usize| -> Ready {
         let mut cfg = spot(kind);
         cfg.board = FLOPS[i].into();
-        Solver::with_storage(Arc::new(Spot::new(cfg).expect("spot")), Storage::F32)
+        let s = Solver::with_storage(Arc::new(Spot::new(cfg).expect("spot")), Storage::F32);
+        let ready = ahead.then(|| solver::gpu::GpuReady::of_new(&s).expect("new"));
+        (s, ready)
     };
-    let on_card = |s: &mut Solver| {
+    let on_card = |(mut s, ready): Ready| -> Solver {
         let pot = s.spot.tree.config.starting_pot;
-        let mut g = solver::gpu::GpuSolver::new(s).expect("card");
+        let mut g = match ready {
+            Some(ready) => solver::gpu::GpuSolver::from_ready(&s, ready),
+            None => solver::gpu::GpuSolver::new(&s),
+        }
+        .expect("card");
         for round in 1..=ROUNDS {
             g.iterate().expect("round");
-            if round % 20 == 0 && g.exploitability(s).expect("check") / pot * 100.0 <= TARGET {
+            if round % 20 == 0 && g.exploitability(&s).expect("check") / pot * 100.0 <= TARGET {
                 break;
             }
         }
-        g.sync_strategy(s).expect("read back");
+        g.sync_strategy(&mut s).expect("read back");
+        drop(g);
+        s
     };
     let read_out = |mut s: Solver| -> u64 {
         s.ensure_symmetric();
@@ -198,13 +213,11 @@ fn batch(kind: &str, n: usize, lanes: usize) {
     let mut out = vec![0u64; n];
     if lanes == 0 {
         for (i, digest) in out.iter_mut().enumerate() {
-            let mut s = set_up(i);
-            on_card(&mut s);
-            *digest = read_out(s);
+            *digest = read_out(on_card(set_up(i)));
         }
     } else {
         std::thread::scope(|scope| {
-            let (to_card, ready) = sync_channel::<(usize, Solver)>(1);
+            let (to_card, ready) = sync_channel::<(usize, Ready)>(1);
             let (to_read, solved) = sync_channel::<(usize, Solver)>(1);
             let ready = Arc::new(Mutex::new(ready));
             scope.spawn(move || {
@@ -216,9 +229,8 @@ fn batch(kind: &str, n: usize, lanes: usize) {
                 let (ready, to_read, on_card) = (ready.clone(), to_read.clone(), &on_card);
                 scope.spawn(move || loop {
                     let next = ready.lock().expect("lane").recv();
-                    let Ok((i, mut s)) = next else { return };
-                    on_card(&mut s);
-                    to_read.send((i, s)).expect("reader");
+                    let Ok((i, ready)) = next else { return };
+                    to_read.send((i, on_card(ready))).expect("reader");
                 });
             }
             drop(to_read);
@@ -230,12 +242,13 @@ fn batch(kind: &str, n: usize, lanes: usize) {
     let wall = t0.elapsed().as_secs_f64();
     let all: Vec<String> = out.iter().map(|d| format!("{d:016x}")).collect();
     println!(
-        "batch {kind} {n} flops, {} : {wall:.2} s, {:.3} s a flop | {}",
+        "batch {kind} {n} flops, {}{} : {wall:.2} s, {:.3} s a flop | {}",
         if lanes == 0 {
             "one after the other".into()
         } else {
             format!("overlapped, {lanes} on the card")
         },
+        if ahead { ", starts made ahead" } else { "" },
         wall / n as f64,
         all.join(" ")
     );
@@ -252,32 +265,35 @@ fn main() {
     let repeat: usize = value("--repeat").map_or(1, |v| v.parse().expect("repeat"));
     let cpu = args.iter().any(|a| a == "--cpu");
     let card = cfg!(feature = "gpu") && !args.iter().any(|a| a == "--no-card");
+    let ahead = args.iter().any(|a| a == "--ahead");
     #[cfg(feature = "gpu")]
     if let Some(kinds) = value("--batch") {
         let _turn = solver::gpu_turn::take();
         let n = value("--flops").map_or(8, |v| v.parse().expect("flops"));
         let lanes = value("--lanes").unwrap_or("0,1,2".into());
         // the kernels are compiled once a process: not a flop's time
-        batch("4bp-lean", 1, 0);
+        batch("4bp-lean", 1, 0, ahead);
         for kind in kinds.split(',') {
             for _ in 0..repeat {
                 for l in lanes.split(',') {
-                    batch(kind, n, l.parse().expect("lanes"));
+                    batch(kind, n, l.parse().expect("lanes"), ahead);
                 }
             }
         }
         return;
     }
     let turn = card.then(solver::gpu_turn::take);
+    #[cfg(feature = "gpu")]
+    let _keep = (card && ahead).then(solver::gpu::KeepStaging::new);
     for name in names.split(',') {
         for _ in 0..repeat {
             if card {
-                run(name, true, Storage::F32);
+                run(name, true, Storage::F32, ahead);
             }
         }
         if cpu {
-            run(name, false, Storage::F32);
-            run(name, false, Storage::Compressed);
+            run(name, false, Storage::F32, false);
+            run(name, false, Storage::Compressed, false);
         }
     }
     drop(turn);
