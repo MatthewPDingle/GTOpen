@@ -754,7 +754,8 @@ points to Browse) or "quiet" (the range hardly ever bets and the user did
 not). The user's own hardly played action was solved on already, so it always
 has its WHY. The page part is `web/js/hand_why.js` (pure, `node
 tools/test_hand_why.mjs`; rows and words come from `why.js`, so they read as
-Browse's popup does) and `whyHtml` in `my_hands.js`, under the solve's mix in
+Browse's popup does) and `whyBlock` in `hand_panel.js` (the answer panel of
+one decision, a page part of its own), under the solve's mix in
 the replay panel. EVERY CHOICE (Pan, 2026-12-18, of a call the solve folds:
 "it's comparing a raise to my call, but folding is the best action... I'd
 also like to see why folding is best"; server level 27, `WHY_LEVEL`): the
@@ -794,7 +795,7 @@ bet, how much equity I have, and what's my EQR. Seeing MDF would be helpful
 too. Show the equations intuitively. When it recommends making a bluff, I
 want to see how often that bluff needs to work"; server level 28,
 `ODDS_LEVEL`; `web/js/hand_odds.js`, pure, `node tools/test_hand_odds.mjs`;
-`oddsBlock` in `my_hands.js`, on top of the WHY blocks): one block of rows at
+`oddsBlock` in `hand_panel.js`, on top of the WHY blocks): one block of rows at
 a decision after the flop, each a name with a tooltip, the number, a bar with
 a line at the number it is read against, and the sum written out in the
 hand's own amounts. The amounts come from the played hand (`moneyAt`, off
@@ -833,7 +834,7 @@ of which of those are calling me. Any second pair? Just third pairs with a
 flush draw or backdoors? ... tooltips showing a mini hand grid with which
 hands are being referenced, and what percentage of their range it makes
 up"; server level 32, `WHO_LEVEL`; `web/js/hand_who.js`, pure, `node
-tools/test_hand_who.mjs`; `whoTip` in `my_hands.js`). The worker gets a
+tools/test_hand_who.mjs`; `whoTip` in `hand_panel.js`). The worker gets a
 hand's split with `Solver::reasons_one`: the same single walk as
 `reasons_step` for one hand, the same numbers, and beside them one `Against`
 per holding of the other player (its share of the range as the user's cards

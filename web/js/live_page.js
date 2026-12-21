@@ -36,7 +36,8 @@ const today = () => { const d = new Date(), p = x => String(x).padStart(2, '0');
  * `root` is the section the page draws in. `save(entry)` keeps a finished
  * hand: `{ hand, session, title, live, check, replaces }`, and answers
  * `{ session, title }`, where the next hand goes. `sessions()` lists the
- * typed sessions `[{ name, title }]`, newest first; `status(hand)` says what a
+ * typed sessions `[{ name, title, last, live }]`, newest first, with the time
+ * of the last hand and the table it was played at; `status(hand)` says what a
  * check would run against, `{ ok, text, html }`; `close()` leaves the page.
  */
 export function initLivePage({ root, save, sessions, status, dayText, close }) {
@@ -233,11 +234,11 @@ export function initLivePage({ root, save, sessions, status, dayText, close }) {
   // Cards: the whole deck to click on a wide page; on a phone a rank, then its suit.
   function cardDock(title, hint, extra = '') {
     const no = blocked(), on = new Set(S.pick);
-    const head = `<div class="lh-q"><b>${title}</b><span>${hint}</span>${extra}</div>`;
     if (phone.matches) {
       const left = r => [...SUITS].filter(x => !no.has(r + x) && !on.has(r + x)).length;
       const slots = wants(), chosen = S.pick.map(c => btn('card', cardHtml(c), 'lh-slot', `data-v="${c}" aria-label="Take back ${c}"`)).join('') + `<span class="lh-slot">${EMPTY_CARD}</span>`.repeat(Math.max(0, slots - S.pick.length));
-      return head + `<div class="lh-slots">${chosen}</div>` +
+      // what is picked so far sits beside the question, so the suits stay above the buttons
+      return `<div class="lh-q"><b>${title}</b>${extra}<span class="lh-slots">${chosen}</span></div>` +
         `<div class="lh-ranks">${[...RANKS].map(r => btn('rank', r, S.rank === r ? 'on' : '', `data-v="${r}" ${left(r) ? '' : 'disabled'} aria-pressed="${S.rank === r}"`)).join('')}${btn('unpick', '⌫', 'lh-back', `aria-label="Take back the last card" ${S.pick.length || S.rank ? '' : 'disabled'}`)}</div>` +
         `<div class="lh-suits">${[...SUITS].map(x => btn('suit', `${S.rank || ''}${SUIT_GLYPH[x]}`, `suit-${x}`, `data-v="${x}" aria-label="${SUIT_NAME[x]}" ${S.rank && !no.has(S.rank + x) && !on.has(S.rank + x) ? '' : 'disabled'}`)).join('')}</div>`;
     }
@@ -245,13 +246,14 @@ export function initLivePage({ root, save, sessions, status, dayText, close }) {
       const c = r + x;
       return `<button type="button" class="pick${on.has(c) ? ` on cbg-${x}` : no.has(c) ? ' used' : ''}" data-l="card" data-v="${c}" ${no.has(c) ? 'disabled' : ''} aria-label="${r} of ${SUIT_NAME[x]}">${r}<span class="suit-${x}">${SUIT_GLYPH[x]}</span></button>`;
     }).join('')).join('');
-    return head + `<div class="deck-picker">${deck}</div>`;
+    return `<div class="lh-q"><b>${title}</b><span>${hint}</span>${extra}</div><div class="deck-picker">${deck}</div>`;
   }
 
   function endDock(s) {
     if (s.over === 'fold') {
       const i = contenders(s)[0];
-      return `<div class="lh-q"><b>${i === S.d.hero ? 'You win' : `${esc(who(i))} wins`} ${withUnit(s.pot)}</b><span>everyone else folded</span></div>`;
+      return `<div class="lh-q"><b>${i === S.d.hero ? 'You win' : `${esc(who(i))} wins`} ${withUnit(s.pot)}</b><span>everyone else folded</span></div>` +
+        (ready(S.d, s) ? '' : `<div class="lh-hint">You had no decision in this hand, so there is nothing to check.</div><div class="lh-row">${btn('next', 'ON TO THE NEXT HAND', 'btn sm')}</div>`);
     }
     const list = contenders(s), others = list.filter(i => i !== S.d.hero);
     return `<div class="lh-q"><b>Who won the pot?</b><span>pick both for a split pot</span></div><div class="lh-row main">` +
@@ -268,14 +270,14 @@ export function initLivePage({ root, save, sessions, status, dayText, close }) {
 
   function dock(s, g) {
     const back = S.edit != null ? btn('cancel', phone.matches ? 'KEEP IT' : 'KEEP IT AS IT WAS', 'btn xs') : '';
-    const keys = phone.matches ? '' : ', or type it: ';
+    const keys = ', or type it: ';
     if (g === 'stack') return stackDock();
     if (g === 'seat') return `<div class="lh-q"><b>Where did you sit?</b><span>${phone.matches ? 'tap' : 'click'} your seat on the table</span></div>`;
-    if (g === 'cards') return cardDock('Your cards', phone.matches ? 'a rank, then its suit' : `click them${keys}ahjh`);
-    if (g === 'shown') return cardDock(`${esc(who(S.ask.seat))} showed`, phone.matches ? 'a rank, then its suit' : `click them${keys}qsqc`, btn('noshow', 'DID NOT SHOW', 'btn xs'));
+    if (g === 'cards') return cardDock('Your cards', `click them${keys}ahjh`);
+    if (g === 'shown') return cardDock(`${esc(who(S.ask.seat))} showed`, `click them${keys}qsqc`, btn('noshow', 'DID NOT SHOW', 'btn xs'));
     if (g === 'board') {
       const [title, n] = CARD_ASK[s.need] || ['The board', 1];
-      return cardDock(title, phone.matches ? 'a rank, then its suit' : `click ${n === 1 ? 'it' : 'them'}${keys}${n === 1 ? '5d' : 'jc7h2s'}`, back);
+      return cardDock(title, `click ${n === 1 ? 'it' : 'them'}${keys}${n === 1 ? '5d' : 'jc7h2s'}`, back);
     }
     if (g === 'end') return endDock(s);
     return (back ? `<div class="lh-q edit"><span>Changing what ${esc(who(s.turn) === 'You' ? 'you' : who(s.turn))} did.${phone.matches ? '' : ' What came after stays if it still fits.'}</span>${back}</div>` : '') + actDock(s);
@@ -403,6 +405,7 @@ export function initLivePage({ root, save, sessions, status, dayText, close }) {
       case 'showed': reset(); S.ask = { k: 'shown', seat: +v }; return draw();
       case 'noshow': { const { [S.ask.seat]: gone, ...shown } = S.d.shown; return change({ ...S.d, shown }); }
       case 'undo': case 'unpick': return undo();
+      case 'next': return change(nextDraft(S.d));
       case 'save': return void finish(false);
       default:
     }
@@ -493,9 +496,15 @@ export function initLivePage({ root, save, sessions, status, dayText, close }) {
       S.replaces = null;
       S.d = d || newDraft(last?.game || FIRST_GAME);
       S.session = here;
+      // nothing typed in this browser yet: the table another one was typing at tonight
+      const other = was ? null : list.find(x => x.live && Date.now() - new Date(String(x.last).replace(' ', 'T')).getTime() < SAME_NIGHT);
+      if (other) {
+        S.session = other.name; S.at = Date.now(); S.unit = other.live.unit === 'bb' ? 'bb' : '$';
+        S.d = newDraft(other.live.game);
+      }
       S.title = !here && was?.title && !was.session ? was.title : titleFor(S.d.game);
       // yesterday's table is not today's, but a night can go past midnight
-      S.at = +was?.at || 0;
+      S.at = other ? S.at : +was?.at || 0;
       if (here && !S.d.events.length && Date.now() - S.at > SAME_NIGHT) { S.session = null; S.title = titleFor(S.d.game); }
     }
     S.on = true;
