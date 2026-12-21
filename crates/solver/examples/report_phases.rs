@@ -4,6 +4,7 @@
 //! the same spot on the processor, for spots small enough to compare.
 //!
 //! cargo run --release -p solver --features gpu --example report_phases -- [--cpu] [--spots a,b] [--repeat n]
+//! cargo run --release -p solver --features gpu --example report_phases -- --batch srp-rainbow,3bp-lean [--flops 8] [--lanes 0,1,2] [--repeat n]
 //!
 //! Each line is one solve, in milliseconds. The solve loop is the server's
 //! (`gpu_run_loop`: an accuracy check every 20 rounds).
@@ -154,6 +155,92 @@ fn run(name: &str, on_card: bool, storage: Storage) {
     );
 }
 
+/// Flops for a batch: every suit pattern, paired boards among them.
+#[cfg(feature = "gpu")]
+const FLOPS: [&str; 16] = [
+    "Ks7h2d", "AsQd4c", "9h8h6d", "7c7dAh", "Td9d4s", "5s4s3s", "QcJc2h", "8s5d2c", "KhKd5s",
+    "Jh7h3h", "Ac8d3s", "6s6d2h", "QhTs9d", "Ad5d2c", "Kc9s4h", "Th8c7c",
+];
+
+/// The first `n` flops of `kind` solved like a report does, one after the
+/// other (`lanes` 0) or with the steps overlapped: one thread sets up the
+/// next flop, `lanes` threads solve on the card, one thread reads out.
+/// Prints the wall time and a digest of every flop's report lines: the same
+/// digests mean the same answers to the last digit.
+#[cfg(feature = "gpu")]
+fn batch(kind: &str, n: usize, lanes: usize) {
+    use std::hash::{Hash, Hasher};
+    use std::sync::{mpsc::sync_channel, Mutex};
+    let set_up = |i: usize| -> Solver {
+        let mut cfg = spot(kind);
+        cfg.board = FLOPS[i].into();
+        Solver::with_storage(Arc::new(Spot::new(cfg).expect("spot")), Storage::F32)
+    };
+    let on_card = |s: &mut Solver| {
+        let pot = s.spot.tree.config.starting_pot;
+        let mut g = solver::gpu::GpuSolver::new(s).expect("card");
+        for round in 1..=ROUNDS {
+            g.iterate().expect("round");
+            if round % 20 == 0 && g.exploitability(s).expect("check") / pot * 100.0 <= TARGET {
+                break;
+            }
+        }
+        g.sync_strategy(s).expect("read back");
+    };
+    let read_out = |mut s: Solver| -> u64 {
+        s.ensure_symmetric();
+        let text = serde_json::to_string(&s.report_lines()).expect("lines");
+        let mut h = std::hash::DefaultHasher::new();
+        text.hash(&mut h);
+        h.finish()
+    };
+    let t0 = Instant::now();
+    let mut out = vec![0u64; n];
+    if lanes == 0 {
+        for (i, digest) in out.iter_mut().enumerate() {
+            let mut s = set_up(i);
+            on_card(&mut s);
+            *digest = read_out(s);
+        }
+    } else {
+        std::thread::scope(|scope| {
+            let (to_card, ready) = sync_channel::<(usize, Solver)>(1);
+            let (to_read, solved) = sync_channel::<(usize, Solver)>(1);
+            let ready = Arc::new(Mutex::new(ready));
+            scope.spawn(move || {
+                for i in 0..n {
+                    to_card.send((i, set_up(i))).expect("lane");
+                }
+            });
+            for _ in 0..lanes {
+                let (ready, to_read, on_card) = (ready.clone(), to_read.clone(), &on_card);
+                scope.spawn(move || loop {
+                    let next = ready.lock().expect("lane").recv();
+                    let Ok((i, mut s)) = next else { return };
+                    on_card(&mut s);
+                    to_read.send((i, s)).expect("reader");
+                });
+            }
+            drop(to_read);
+            for (i, s) in solved {
+                out[i] = read_out(s);
+            }
+        });
+    }
+    let wall = t0.elapsed().as_secs_f64();
+    let all: Vec<String> = out.iter().map(|d| format!("{d:016x}")).collect();
+    println!(
+        "batch {kind} {n} flops, {} : {wall:.2} s, {:.3} s a flop | {}",
+        if lanes == 0 {
+            "one after the other".into()
+        } else {
+            format!("overlapped, {lanes} on the card")
+        },
+        wall / n as f64,
+        all.join(" ")
+    );
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let value = |k: &str| {
@@ -165,6 +252,22 @@ fn main() {
     let repeat: usize = value("--repeat").map_or(1, |v| v.parse().expect("repeat"));
     let cpu = args.iter().any(|a| a == "--cpu");
     let card = cfg!(feature = "gpu") && !args.iter().any(|a| a == "--no-card");
+    #[cfg(feature = "gpu")]
+    if let Some(kinds) = value("--batch") {
+        let _turn = solver::gpu_turn::take();
+        let n = value("--flops").map_or(8, |v| v.parse().expect("flops"));
+        let lanes = value("--lanes").unwrap_or("0,1,2".into());
+        // the kernels are compiled once a process: not a flop's time
+        batch("4bp-lean", 1, 0);
+        for kind in kinds.split(',') {
+            for _ in 0..repeat {
+                for l in lanes.split(',') {
+                    batch(kind, n, l.parse().expect("lanes"));
+                }
+            }
+        }
+        return;
+    }
     let turn = card.then(solver::gpu_turn::take);
     for name in names.split(',') {
         for _ in 0..repeat {
