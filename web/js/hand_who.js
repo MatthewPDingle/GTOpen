@@ -13,7 +13,9 @@
 //     hands of that kind giving the reply the part is about (a hand that
 //     calls 60% of the time counts 60% of itself in "called by"), and the
 //     same share per chart cell
-// with kind = 8 * made + draw (classify.js's MADE_ORDER and DRAW_ORDER), cell
+// with kind = 8 * made + draw (classify.js's MADE_ORDER and DRAW_ORDER), or
+// SAME_HAND for the hands level with the user's (the same hand in other
+// suits: neither ahead nor behind, all of its share comes first), cell
 // a place in the 13 x 13 chart (whoCell), amounts in thousandths of a bb and
 // shares in hundredths of a percent of the other player's range.
 //
@@ -22,24 +24,24 @@
 // them give the reply, the kinds with a draw apart from those without, and
 // the chart. Pure: `node tools/test_hand_who.mjs`.
 
-import { GROUPS, SAME_KIND, storyGroup, sortOf } from './why.js';
+import { GROUPS, SAME_KIND, SAME_HAND, storyGroup, sortOf } from './why.js';
 import { MADE_ORDER, DRAW_ORDER } from './classify.js';
 import { RANKS } from './cards.js';
 
 /** The server level whose check keeps the hands each part comes from. */
-export const WHO_LEVEL = 30;
+export const WHO_LEVEL = 32;
 
 /** Which of the other player's hands can be in a part: the ones the user's
  *  cards are ahead of, the ones they are behind, or either. */
 const SIDE = {
   value: 'ahead', denial: 'ahead', bloat: 'ahead',
   bluff: 'behind', draw: 'behind', pays: 'behind',
-  lost: 'both', raised: 'both',
+  lost: 'both', raised: 'both', split: 'both',
 };
 /** The reply a part is about. */
 const REPLY = {
   value: 'calls', draw: 'calls', pays: 'calls', bloat: 'calls',
-  denial: 'folds', bluff: 'folds', lost: 'folds', raised: 'raises',
+  denial: 'folds', bluff: 'folds', lost: 'folds', raised: 'raises', split: 'calls',
 };
 
 /** What a kind of hand has beside what it is, in the order the tip lists
@@ -72,6 +74,7 @@ const pairs = (flat, n) => {
  *  what it has beside (a key of EXTRAS; null for a draw, which is its own
  *  kind of hand). */
 function readKind(kind) {
+  if (kind === SAME_HAND) return { story: SAME_HAND, extra: null };
   const cat = { made: MADE_ORDER[kind >> 3], draw: DRAW_ORDER[kind & 7] };
   const story = storyGroup(cat);
   return { story, extra: sortOf(story) === 'draw' ? null : EXTRA_OF[cat.draw] ?? 'none' };
@@ -129,8 +132,9 @@ export function whoOf(d, w, k, part, { own = null, closes = false } = {}) {
     return row.extras.get(extra);
   };
   for (const [kind, ahead, behind] of pairs(d.opp.kinds, 3)) {
-    const held = (side === 'ahead' ? ahead : side === 'behind' ? behind : ahead + behind) / 1e4;
     const { story, extra } = readKind(kind);
+    // the same hand is on no side: it counts whole in every line
+    const held = (story === SAME_HAND || side === 'both' ? ahead + behind : side === 'ahead' ? ahead : behind) / 1e4;
     const row = kindOf(story);
     row.held += held;
     if (extra) extraOf(row, extra).held += held;
@@ -151,8 +155,8 @@ export function whoOf(d, w, k, part, { own = null, closes = false } = {}) {
   const shown = all.filter((r, n) => n < WHO_ROWS && (n === 0 || Math.abs(r.amount) >= SMALL * total));
   const others = all.filter(r => !shown.includes(r));
   const rows = shown.map(r => {
-    const title = GROUPS[r.story]?.[1] || 'Other hands';
-    const sideWord = r.story === own ? SAME_KIND[part] : null;
+    const title = r.story === SAME_HAND ? 'The same hand' : GROUPS[r.story]?.[1] || 'Other hands';
+    const sideWord = r.story !== SAME_HAND && r.story === own ? SAME_KIND[part] : null;
     const extras = EXTRAS.filter(([key]) => (r.extras.get(key)?.held || 0) >= Math.max(THIN, 0.05 * r.held));
     return {
       name: sideWord ? `${sideWord[0].toUpperCase()}${sideWord.slice(1)} ${GROUPS[r.story][2]}` : title,
@@ -194,6 +198,7 @@ export function whoAbout(part, { who = 'the other player', base = 'check', close
       case 'draw': return `what ${who} bets that is ahead of you now, and that you catch up with often enough`;
       case 'pays': return `what ${who} bets that is ahead of you`;
       case 'bloat': return `what ${who} bets that you are ahead of now and lose to later`;
+      case 'split': return `what ${who} bets that you split the pot with`;
       default: return `what ${who} bets`;
     }
   }

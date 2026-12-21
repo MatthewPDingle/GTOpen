@@ -7,7 +7,7 @@ import { GROUPS } from '../web/js/why.js';
 // the part order and the kinds of hand are the server's
 const rust = fs.readFileSync(new URL('../crates/solver/src/reasons.rs', import.meta.url), 'utf8');
 const names = body => body.match(/"(\w+)"/g).map(s => s.slice(1, -1));
-assert.deepEqual(PART_ORDER, names(/pub const PARTS: \[&str; 8\] = \[([^\]]*)\]/.exec(rust)[1]));
+assert.deepEqual(PART_ORDER, names(/pub const PARTS: \[&str; 9\] = \[([^\]]*)\]/.exec(rust)[1]));
 assert.deepEqual(GROUPS.map(g => g[0]), names(/pub const STORY: \[&str; 21\] = \[([^\]]*)\]/.exec(rust)[1]));
 
 const G = key => GROUPS.findIndex(g => g[0] === key);
@@ -66,6 +66,14 @@ assert.deepEqual(pool.flops.map(f => f.key).filter(k => k === 'acehigh' || k ===
 const ace = pool.flops.find(f => f.key === 'acehigh');
 assert.equal(ace.n, 3);
 assert.ok(ace.shares.value > ace.shares.bluff);
+// a bet's reasons name the hands level with the bettor's as the same hand (group 255)
+{
+  const g = group('ace_high', 10, 1, { bluff: 1 });
+  g.who[P('bluff')] = [[255, 6], [G('underpair'), 4]];
+  const pooled = poolWhy([{ board: 'Js5h4d', weight: 1, strat: { actions: ['Check', 'Bet 5'], kinds: ['check', 'bet'] }, why: { target: 1, base: 0, groups: [g] } }]);
+  assert.equal(pooled.hands[0].gains[0].text, 'folds out the same hand and underpairs');
+}
+
 // the whole range everywhere
 assert.ok(Math.abs(Object.values(pool.all.shares).reduce((s, x) => s + x, 0) - 1) < 1e-9);
 

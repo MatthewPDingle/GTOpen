@@ -411,7 +411,7 @@ struct Splits {
 
 /// A hand's place in a 13 x 13 chart, as one number: a pair `13 * r + r`, a
 /// suited hand `13 * high + low`, an offsuit hand `13 * low + high` (ranks
-/// from 0 for a two to 12 for an ace). `whoCell` in web/js/why_who.js reads it.
+/// from 0 for a two to 12 for an ace). `whoCell` in web/js/hand_who.js reads it.
 fn chart_cell(c1: u8, c2: u8) -> u16 {
     let (a, b) = (
         solver::cards::rank(c1) as u16,
@@ -427,7 +427,13 @@ fn chart_cell(c1: u8, c2: u8) -> u16 {
 
 /// A kind of hand as one number: `8 * made + draw` of `report::classify`
 /// (`MADE` and `DRAW` there, the page's classify.js lists in the same order).
-fn kind_of(board: &[u8], c1: u8, c2: u8) -> u16 {
+/// A holding LEVEL with the user's cards (the same hand in other suits) is
+/// no better or weaker hand of its kind: it is `SAME_HAND`, as in WHY's
+/// words.
+fn kind_of(board: &[u8], c1: u8, c2: u8, level: bool) -> u16 {
+    if level {
+        return solver::reasons::SAME_HAND;
+    }
     let (made, draw) = solver::report::classify(board, c1, c2);
     8 * made as u16 + draw as u16
 }
@@ -446,8 +452,9 @@ fn milli_bb(x: f64) -> i64 {
 /// it: `{kinds: [kind, ahead, behind, ...], cells: [cell, share, ...]}`,
 /// flat lists of whole numbers. A kind (`kind_of`) with the share of the
 /// range that is that kind and that the user's cards are ahead of on raw
-/// equity, and the share they are behind; a chart cell (`chart_cell`) with
-/// the share of the range it is. Shares in hundredths of a percent.
+/// equity, and the share they are behind (the same hand, `SAME_HAND`, is
+/// neither: all of it comes first); a chart cell (`chart_cell`) with the
+/// share of the range it is. Shares in hundredths of a percent.
 fn opp_of(
     solver: &Solver,
     who: usize,
@@ -459,8 +466,11 @@ fn opp_of(
     let mut cells: BTreeMap<u16, f64> = BTreeMap::new();
     for a in against {
         let h = &hands[a.hand as usize];
-        kinds.entry(kind_of(board, h.c1, h.c2)).or_default()[usize::from(!a.ahead)] +=
-            a.share as f64;
+        // the same hand is neither side's: all of it in the first place
+        let side = usize::from(!a.ahead && !a.level);
+        kinds
+            .entry(kind_of(board, h.c1, h.c2, a.level))
+            .or_default()[side] += a.share as f64;
         *cells.entry(chart_cell(h.c1, h.c2)).or_default() += a.share as f64;
     }
     let kinds: Vec<i64> = kinds
@@ -496,7 +506,7 @@ fn from_of(
     let mut cells: Vec<BTreeMap<u16, f64>> = vec![BTreeMap::new(); np];
     for a in against {
         let h = &hands[a.hand as usize];
-        let (kind, cell) = (kind_of(board, h.c1, h.c2), chart_cell(h.c1, h.c2));
+        let (kind, cell) = (kind_of(board, h.c1, h.c2, a.level), chart_cell(h.c1, h.c2));
         for &(part, amount, often) in &a.replies {
             let part = part as usize;
             let does = a.share as f64 * often as f64;
@@ -1624,9 +1634,15 @@ mod tests {
         let board = c("8s7dJh2h");
         let kind = |s: &str| {
             let h = c(s);
-            let k = kind_of(&board, h[0], h[1]) as usize;
+            let k = kind_of(&board, h[0], h[1], false) as usize;
             (solver::report::MADE[k / 8], solver::report::DRAW[k % 8])
         };
+        // the same hand in other suits is a kind of its own
+        let h = c("JdTs");
+        assert_eq!(
+            kind_of(&board, h[0], h[1], true),
+            solver::reasons::SAME_HAND
+        );
         assert_eq!(kind("JsTc"), ("top_pair", "gutshot"));
         assert_eq!(kind("8h3h"), ("second_pair", "fd"));
         assert_eq!(kind("7c6c"), ("third_pair", "no_draw"));

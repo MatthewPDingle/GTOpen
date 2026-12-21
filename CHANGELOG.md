@@ -8,6 +8,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Hands checked before this version get a WHICH HANDS button under the opened hand. It solves that one flop again and adds the hands to its WHY lines.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
+## 1.56.1 - 2026-12-21
+
+- WHY no longer calls the same hand a better one. With A K on a jack-high flop, a call's WHY said "Catches up: behind better ace high now, wins often enough later", and a raise's said it "folds out better ace high". There is no better ace high than A K: those were the other player's A K, which splits the pot. WHY now names them "the same hand", in Browse, in reports and in My Hands, and a call compared with a fold has its own line for them: "Chops: splits the pot with the same hand".
+- My Hands: a hand checked before this keeps its old words. Where they may be wrong, a WHY button under the opened hand solves its flop again and puts them right.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.56.0 - 2026-12-21
 
 - Preflop Lab: flops three players see are now valued by a second learned net, trained on solved three-player flops, instead of as if everyone checked to showdown. Checking down gave every hand its full share of the pot, so calls into three-way pots looked too good: in a button, small blind and big blind game the big blind called an open and a call 67% of the time, and now 22%. Against exact solves of real three-way flops the old values were off by 10 to 16% of the pot for a hand, the net by about 5%.

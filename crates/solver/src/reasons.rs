@@ -15,7 +15,7 @@
 //! single combo.
 //!
 //! For every (hand, piece, reply) the gain over the base action falls into one
-//! of eight parts by the reply and its sign, and by who is ahead on raw equity:
+//! of these parts by the reply and its sign, and by who is ahead on raw equity:
 //!
 //! | reply        | gains                         | costs                          |
 //! |--------------|-------------------------------|--------------------------------|
@@ -85,10 +85,23 @@
 //! |---------------|---------------------------------|----------------------------|
 //! | ahead         | value: beats a hand that bet    | bloat: loses to it later   |
 //! | behind        | draw: catches up often enough   | pays: loses to a better one |
+//! | level         | split: shares the pot with it   | pays                       |
 //!
 //! (`ReasonsView::closes` says the split is of this kind, and a reader names
-//! the parts for a call: "ahead", "catches up", "loses later", "loses".) A
-//! fold has no line after it, so it is never the unsolved one of the two.
+//! the parts for a call: "ahead", "catches up", "loses later", "loses",
+//! "chops".) A fold has no line after it, so it is never the unsolved one of
+//! the two.
+//!
+//! LEVEL: a piece the hand splits the pot with on most run-outs, neither
+//! side a favourite (`LEVEL_EDGE`): the same hand in other suits (AK against
+//! AK), or two hands that both play the board. Raw equity puts such a piece
+//! "behind" (it is not over a half) or "ahead" on the strength of a backdoor
+//! flush, and a reader would then be told that AK is "behind better ace
+//! high". So a level piece is counted under its own group, `SAME_HAND`, in
+//! `who`, whatever kind of hand the caller says it is, and a call's gain
+//! against it is the ninth part, `split`. In a bet's split it keeps the part
+//! its reply and sign give it, except that a call that costs is `bloat`, not
+//! `pays`: nothing better called.
 //!
 //! The work is offered in steps (`reasons_plan` / `reasons_step` /
 //! `reasons_finish`; a step is some of the player's hands) so a server can
@@ -108,8 +121,8 @@ use crate::{
 };
 
 /// Part names, in the order every `parts` array uses.
-pub const PARTS: [&str; 8] = [
-    "value", "denial", "bluff", "draw", "lost", "pays", "bloat", "raised",
+pub const PARTS: [&str; 9] = [
+    "value", "denial", "bluff", "draw", "lost", "pays", "bloat", "raised", "split",
 ];
 const VALUE: usize = 0;
 const DENIAL: usize = 1;
@@ -119,11 +132,23 @@ const LOST: usize = 4;
 const PAYS: usize = 5;
 const BLOAT: usize = 6;
 const RAISED: usize = 7;
+const SPLIT: usize = 8;
 const NP: usize = PARTS.len();
 
 /// Share of the acting player's range that must take an action for the line
 /// after it to count as solved (see the module notes).
 pub const PLAYED: f32 = 0.05;
+
+/// The group, in a hand's `who`, of the opponent's hands that are LEVEL with
+/// it (see the module notes): no kind of hand, so past every caller's own
+/// groups, which must stay below it.
+pub const SAME_HAND: u16 = 255;
+
+/// A piece is level with a hand when the two split the pot on more than half
+/// of the run-outs and the hand's raw equity is within this of a half (AK
+/// against AK with a backdoor flush draw is 2 to 4 points off; the same hand
+/// with a made flush draw is a freeroll, 15 or more off, and not level).
+pub const LEVEL_EDGE: f64 = 0.05;
 
 /// How often every hand takes a hardly played action in the private copy
 /// that learns its line, when it is the only such action: as often as all
@@ -155,9 +180,37 @@ enum Reply {
     Raise,
 }
 
+/// Whether a hand is LEVEL with a piece of the opponent's range (see the
+/// module notes). `win`, `tie` and `valid`: the run-outs the hand wins, ties
+/// and can be in against the piece, weighted by the piece's reach (`valid`
+/// above 0).
+fn is_level(win: f64, tie: f64, valid: f64) -> bool {
+    let equity = (win + 0.5 * tie) / valid;
+    tie > 0.5 * valid && (equity - 0.5).abs() < LEVEL_EDGE
+}
+
 /// The part a gain or a cost belongs to: by the reply, by its sign and by who
-/// is ahead on raw equity (the table in the module notes).
-fn part_of(reply: Reply, gains: bool, ahead: bool, river: bool) -> usize {
+/// is ahead on raw equity (the tables in the module notes). `level`: the two
+/// hands split most pots; `closes`: a call against a fold, whose one
+/// stand-in reply is a call.
+fn part_of(
+    reply: Reply,
+    gains: bool,
+    ahead: bool,
+    level: bool,
+    river: bool,
+    closes: bool,
+) -> usize {
+    if level && reply == Reply::Call {
+        match (closes, gains) {
+            (true, true) => return SPLIT,
+            (true, false) => return PAYS,
+            // a bet the same hand calls and that costs: nothing better
+            // called, the bigger pot is what costs
+            (false, false) => return BLOAT,
+            (false, true) => {}
+        }
+    }
     match (reply, gains, ahead) {
         (Reply::Fold, true, true) => DENIAL,
         (Reply::Fold, true, false) => BLUFF,
@@ -281,6 +334,8 @@ impl ReasonsPlan {
 
 /// Running sums over the pieces done so far.
 pub struct ReasonsAcc {
+    /// The caller's groups and, last, the hands level with the hand
+    /// (`SAME_HAND` in the result).
     ng: usize,
     parts: Vec<f64>,
     who: Vec<f64>,
@@ -303,7 +358,8 @@ pub struct ReasonsHand {
     pub gain: Option<f32>,
     /// The gain split into `PARTS`; sums to `gain`.
     pub parts: Option<[f32; NP]>,
-    /// Per part, the caller's opponent groups that make it up: (group, amount).
+    /// Per part, the caller's opponent groups that make it up: (group,
+    /// amount). The hands level with this one are group `SAME_HAND`.
     pub who: Vec<Vec<(u16, f32)>>,
 }
 
@@ -319,6 +375,10 @@ pub struct Against {
     pub share: f32,
     /// The hand is ahead of the holding's piece on raw equity.
     pub ahead: bool,
+    /// The hand is LEVEL with the holding's piece (the same hand in other
+    /// suits, see the module notes): `SAME_HAND` in `who`, no better or
+    /// weaker hand of its kind.
+    pub level: bool,
     /// One entry per reply of the holding's that moved the split: the part
     /// it went to (index into `PARTS`), what it adds to that part (the
     /// entries of a part over all holdings add up to the part), and how
@@ -435,13 +495,27 @@ pub struct WhyGroup {
     pub reach: f32,
     /// Σ reach × how often the hand takes the explained action.
     pub betting: f32,
-    /// Σ reach × part, per `PARTS`: the split whatever the hand does.
+    /// Σ reach × part, per `PARTS`: the split whatever the hand does. (A
+    /// report saved before `split` was a part has eight; the ninth is 0.)
+    #[serde(deserialize_with = "padded_parts")]
     pub all: [f32; NP],
     /// Σ reach × frequency × part: the split of the hands that do bet.
+    #[serde(deserialize_with = "padded_parts")]
     pub bet: [f32; NP],
     /// Per part of `bet`, the other player's kinds of hand it comes from:
-    /// (`STORY` index, amount).
+    /// (`STORY` index, amount), with `SAME_HAND` for the hands level with
+    /// the bettor's.
     pub who: Vec<Vec<(u8, f32)>>,
+}
+
+/// A parts array as saved, with 0 for the parts a shorter one does not have.
+fn padded_parts<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f32; NP], D::Error> {
+    let saved = Vec::<f32>::deserialize(d)?;
+    let mut parts = [0f32; NP];
+    for (part, x) in parts.iter_mut().zip(saved) {
+        *part = x;
+    }
+    Ok(parts)
 }
 
 /// A decision's WHY by kind of hand (a report keeps one per flop).
@@ -467,7 +541,8 @@ pub fn why_summary(view: &ReasonsView, own: &[u16]) -> WhySummary {
     let mut betting = vec![0f64; ng];
     let mut all = vec![[0f64; NP]; ng];
     let mut bet = vec![[0f64; NP]; ng];
-    let mut who = vec![vec![vec![0f64; ng]; NP]; ng];
+    // the other player's kinds and, last, the hands level with the bettor's
+    let mut who = vec![vec![vec![0f64; ng + 1]; NP]; ng];
     for (i, h) in view.hands.iter().enumerate() {
         let (Some(parts), true) = (&h.parts, h.reach > 1e-9) else {
             continue;
@@ -480,7 +555,12 @@ pub fn why_summary(view: &ReasonsView, own: &[u16]) -> WhySummary {
             all[g][n] += r * parts[n] as f64;
             bet[g][n] += r * f * parts[n] as f64;
             for &(o, x) in &h.who[n] {
-                who[g][n][(o as usize).min(ng - 1)] += r * f * x as f64;
+                let o = if o == SAME_HAND {
+                    ng
+                } else {
+                    (o as usize).min(ng - 1)
+                };
+                who[g][n][o] += r * f * x as f64;
             }
         }
     }
@@ -498,7 +578,7 @@ pub fn why_summary(view: &ReasonsView, own: &[u16]) -> WhySummary {
                 .map(|row| {
                     row.iter()
                         .enumerate()
-                        .map(|(o, &x)| (o as u8, r4(x)))
+                        .map(|(o, &x)| (if o == ng { SAME_HAND as u8 } else { o as u8 }, r4(x)))
                         .filter(|&(_, x)| x.abs() >= 1e-3)
                         .collect()
                 })
@@ -723,9 +803,11 @@ impl Solver {
             ));
         }
         let ng = groups.iter().copied().max().map_or(1, |g| g as usize + 1);
-        if ng > 256 {
-            return Err("too many opponent groups (256 at most)".to_string());
+        if ng > SAME_HAND as usize {
+            return Err(format!("too many opponent groups ({SAME_HAND} at most)"));
         }
+        // one more than the caller's: the hands level with the hand
+        let ng = ng + 1;
         Ok(ReasonsAcc {
             ng,
             parts: vec![0.0; nh * NP],
@@ -925,8 +1007,10 @@ impl Solver {
                 continue;
             }
             let ahead = ((win + 0.5 * tie) / valid) as f32 > 0.5;
+            let level = is_level(win, tie, valid);
             let j0 = members[0] as usize;
-            let group = groups[j0] as usize;
+            // a level piece is no better or weaker hand of its kind
+            let group = if level { ng - 1 } else { groups[j0] as usize };
             let sum = |v: &[f64]| -> f64 { members.iter().map(|&j| v[j as usize]).sum() };
             let b = sum(base);
             row.base += b;
@@ -939,6 +1023,7 @@ impl Solver {
                             hand: j,
                             share: (plan.reach_o[j as usize] as f64 / all) as f32,
                             ahead,
+                            level,
                             replies: Vec::new(),
                         });
                     }
@@ -952,7 +1037,14 @@ impl Solver {
                 if g == 0.0 {
                     continue;
                 }
-                let part = part_of(plan.reply_kind[k], g > 0.0, ahead, plan.river);
+                let part = part_of(
+                    plan.reply_kind[k],
+                    g > 0.0,
+                    ahead,
+                    level,
+                    plan.river,
+                    plan.closes,
+                );
                 row.parts[part] += g;
                 row.who[part * ng + group] += g;
                 if let (Some(detail), Some(from)) = (detail.as_deref_mut(), from) {
@@ -987,7 +1079,10 @@ impl Solver {
                 who[part] = row.who[part * ng..(part + 1) * ng]
                     .iter()
                     .enumerate()
-                    .map(|(g, &x)| (g as u16, (x / v) as f32))
+                    .map(|(g, &x)| {
+                        let g = if g + 1 == ng { SAME_HAND } else { g as u16 };
+                        (g, (x / v) as f32)
+                    })
                     .filter(|&(_, x)| x.abs() >= 5e-4)
                     .collect();
             }

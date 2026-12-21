@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { GAINS, COSTS, GROUPS, WHY_COLORS, storyGroup, classLabel, readWhy, combine, sharesOf, mainOf,
   whoNames, listOf, partText, storyOf, handTypeRows, rangeStory, cellStory, popRows, popFoot, verbsOf,
   netOf, comboStories, rareLines, sideNote, howRarely, PLAYED, PART_LABELS, partLabel, sortOf, sortOfGroups, betType, typeLabel,
-  rangeBet, rangeBetText, RANGE_BET, partCombos, comboSubset, subsetWords, comboKinds }
+  rangeBet, rangeBetText, RANGE_BET, partCombos, comboSubset, subsetWords, comboKinds, SPLIT, SAME_HAND }
   from '../web/js/why.js';
 import { classify } from '../web/js/classify.js';
 import { cardFromString } from '../web/js/cards.js';
@@ -16,7 +16,7 @@ const G = key => GROUPS.findIndex(g => g[0] === key);
 const cards = s => s.match(/../g).map(cardFromString);
 
 // ----- every reason has a colour; red is never beside orange -----
-assert.deepEqual(Object.keys(WHY_COLORS).sort(), [...GAINS].sort());
+assert.deepEqual(Object.keys(WHY_COLORS).sort(), [...GAINS, SPLIT].sort());
 assert.ok(Math.abs(GAINS.indexOf('value') - GAINS.indexOf('denial')) > 1);
 
 // ----- kinds of hand: the made hand, or the draw when there is nothing else -----
@@ -108,6 +108,11 @@ const reply = hands => ({ player: 1, base: 0, target: 1, actions: ['Check', 'Bet
   assert.deepEqual(whoNames(b, 'pays', { own: G('ace_high') }), ['better ace high']);
   assert.deepEqual(whoNames(b, 'raised', { own: G('ace_high') }), ['ace high'], 'a raise can come from either side');
   assert.deepEqual(whoNames({ value: new Map([[G('no_made'), 1]]) }, 'value'), ['air']);
+  // hands level with the hero's (AK against AK) are the same hand, never a
+  // better or a weaker hand of its kind, whatever kind that is
+  const same = { bluff: new Map([[SAME_HAND, 1.2], [G('underpair'), 0.6]]), value: new Map([[SAME_HAND, 0.3]]) };
+  assert.deepEqual(whoNames(same, 'bluff', { own: G('ace_high') }), ['the same hand', 'underpairs']);
+  assert.deepEqual(whoNames(same, 'value', { own: G('ace_high') }), ['the same hand']);
   assert.deepEqual(whoNames({ value: new Map() }, 'value'), []);
   assert.equal(listOf(['a']), 'a');
   assert.equal(listOf(['a', 'b']), 'a and b');
@@ -122,6 +127,33 @@ assert.equal(partText('lost', ['air']), 'folds out air, which pay more after a c
 assert.equal(partText('lost', ['air'], { base: 'call' }), 'folds out air, which pay more after a call');
 assert.equal(partText('pays', ['sets']), 'called by better: sets');
 assert.equal(partText('bloat', ['gutshots']), 'called by gutshots, and the bigger pot costs it later');
+// the same hand: it splits a call's pot, and the words stay grammatical
+assert.equal(partText('split', ['the same hand'], { closes: true, base: 'fold' }), 'splits the pot with the same hand');
+assert.equal(partLabel('split', { closes: true }), 'Chops');
+assert.equal(partText('bluff', ['the same hand', 'underpairs']), 'folds out the same hand and underpairs');
+assert.equal(partText('lost', ['the same hand']), 'folds out the same hand, which pays more after a check');
+assert.equal(partText('lost', ['the same hand', 'air']), 'folds out the same hand and air, which pay more after a check');
+assert.equal(partText('bloat', ['the same hand']), 'called by the same hand, and the bigger pot costs it later');
+assert.equal(partText('bloat', ['the same hand'], { river: true }), 'called by the same hand: the split pot pays more rake');
+{
+  // a call against a fold: the split pot is a gain of its own, in the sums and the rows
+  const parts = { value: 7.9, denial: 0, bluff: 0, draw: 0, lost: 0, pays: -6.1, bloat: 0, raised: 0, split: 0.4 };
+  const who = { value: [[G('ace_high'), 5], [G('no_made'), 2.9]], pays: [[G('top_pair'), -4], [G('overpair'), -2.1]], split: [[SAME_HAND, 0.4]] };
+  for (const n of Object.keys(parts)) who[n] ??= [];
+  const net = netOf(parts);
+  near(net.gains, 8.3); near(net.net, 2.2);
+  const rows = popRows({ parts, who }, { own: G('ace_high'), base: 'fold', closes: true });
+  assert.deepEqual(rows.map(r => [r.label, r.text]), [
+    ['Ahead', 'beats weaker ace high and air'],
+    ['Chops', 'splits the pot with the same hand'],
+    ['Loses', 'loses to top pair and overpairs'],
+  ]);
+  assert.ok(WHY_COLORS[rows[1].part], 'its bar has a colour');
+  // a split without the part (a bet's reasons, a report, an older check) reads as before
+  const { split, ...eight } = parts;
+  assert.deepEqual(popRows({ parts: eight, who }, { own: G('ace_high'), base: 'fold', closes: true }).map(r => r.label), ['Ahead', 'Loses']);
+  near(netOf(eight).net, 1.8);
+}
 // a better hand calls and the bet still does better: named by the hand that bets
 assert.equal(PART_LABELS.denial, 'Equity denial');
 assert.equal(sortOf(G('top_pair')), 'made');

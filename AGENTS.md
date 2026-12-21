@@ -414,11 +414,17 @@ Browse's WHY view (why a hand bets; `crates/solver/src/reasons.rs`,
 hand's value is linear in the other player's reach, so `POST /api/why {path,
 base?, target?, groups}` values every hand against each piece of that range (a
 combo with its suit twins) after the check and after each reply to the bet,
-and returns per hand the bet-minus-check EV split into eight `parts` (gains
+and returns per hand the bet-minus-check EV split into `parts` (gains
 value / denial / bluff / draw; costs lost / pays / bloat / raised, by the
-reply, its sign and who is ahead on raw equity) plus `who`: which of the
+reply, its sign and who is ahead on raw equity; a ninth, `split`, is only
+a call's against a fold) plus `who`: which of the
 caller's `groups` (one label per hand of the other player, in `/api/node`
-order; the page sends its own hand types) each part comes from. The parts sum
+order; the page sends its own hand types) each part comes from. The other
+player's hands that are LEVEL with the hand (they split the pot on most
+run-outs and neither is a 5-point favourite: AK against AK) are listed
+apart, as group 255 (`SAME_HAND`), whatever the caller's label, and the
+page names them "the same hand": raw equity alone put them "behind", and
+AK was told it was behind "better ace high" (Matt, 21 Dec 2026). The parts sum
 to the EV gap exactly (`cargo test --release -p solver --test reasons`). After
 each of the two actions the hand plays its BEST REPLY to the other player's
 solved strategy, worked out once against the whole range and held fixed
@@ -711,9 +717,13 @@ compares any two actions as long as the one explained is the LOUDER (fold,
 then check or call, then bets and raises by size; `reasons_plan`), so a fold
 is explained by the call it is compared with. A call ends the betting, so
 the other player has no reply to it: it gets one stand-in reply that every
-hand takes (`closes`), and its split has four parts, read with their own
-words (`CALL_LABELS` in `why.js`: Ahead, Catches up, Loses, Loses later;
-kinds of call in `callType`). A fold is always "solved" (nothing follows it);
+hand takes (`closes`), and its split has five parts, read with their own
+words (`CALL_LABELS` in `why.js`: Ahead, Catches up, Loses, Loses later,
+and Chops for the pot it splits with the same hand, the `split` part;
+kinds of call in `callType`). A hand checked before server level 30
+(`SAME_LEVEL`) has eight parts and no same-hand group; where its words call
+the user's own kind of hand "better" in a catch-up or a bluff line
+(`namesOld`), the WHY button under the hand checks it again. A fold is always "solved" (nothing follows it);
 a choice the range hardly makes has no solved line and is left out, and the
 hidden solve is still not run here. The page (`decisionWhys`) shows at most
 three blocks: where the user's action lost chips the solve's best action
@@ -770,7 +780,7 @@ pair, third pair and weaker top pair": "I'd like a more detailed breakdown
 of which of those are calling me. Any second pair? Just third pairs with a
 flush draw or backdoors? ... tooltips showing a mini hand grid with which
 hands are being referenced, and what percentage of their range it makes
-up"; server level 30, `WHO_LEVEL`; `web/js/hand_who.js`, pure, `node
+up"; server level 32, `WHO_LEVEL`; `web/js/hand_who.js`, pure, `node
 tools/test_hand_who.mjs`; `whoTip` in `my_hands.js`). The worker gets a
 hand's split with `Solver::reasons_one`: the same single walk as
 `reasons_step` for one hand, the same numbers, and beside them one `Against`
@@ -803,7 +813,7 @@ beats). A kind that comes with and without a draw gets a row for each
 (`EXTRAS`: flush draw, open-ender, gutshot, backdoor flush draw on the
 flop, no draw), which is what answers "only the third pairs with a flush
 draw?". A call against a fold has no reply to count, so that column is
-left out. A hand checked before level 30 has no `from` (`lacksWho`): its
+left out. A hand checked before level 32 has no `from` (`lacksWho`): its
 lines say so in their tip and a WHICH HANDS button under the hand runs the
 one job again, as WHY's and ODDS's do. Browse's WHY does not have this yet.
 THE OPENED HAND'S LAYOUT (Pan, 2026-12-19, of ODDS and WHY in one long

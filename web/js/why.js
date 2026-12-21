@@ -14,8 +14,15 @@ import { rank, suit, RANKS, SUITS, SUIT_GLYPH } from './cards.js';
 export const GAINS = ['value', 'bluff', 'denial', 'draw'];
 /** What a bet can cost. */
 export const COSTS = ['lost', 'pays', 'bloat', 'raised'];
+/** What a call gains against the same hand, compared with a fold: its share
+ *  of a split pot. Only a call's split has it, so Browse's bars and key of a
+ *  bet's reasons (GAINS) do without. */
+export const SPLIT = 'split';
+/** Every gain there is, and every part: what the sums and rows go over. */
+const ALL_GAINS = [...GAINS, SPLIT];
+const ALL_PARTS = [...ALL_GAINS, ...COSTS];
 
-export const WHY_COLORS = { value: '#c24345', bluff: '#7a5cc9', denial: '#b8691f', draw: '#1e96a6' };
+export const WHY_COLORS = { value: '#c24345', bluff: '#7a5cc9', denial: '#b8691f', draw: '#1e96a6', split: '#8a8f3a' };
 /** The part of a hand that does not bet, and a bet whose reasons are not in yet. */
 export const WHY_REST = '#262d27';
 export const WHY_PENDING = '#555555';
@@ -27,7 +34,7 @@ export const WHY_COST = '#5a5a5a';
  *  added up. */
 export const PART_LABELS = {
   value: 'Value', bluff: 'Bluff', denial: 'Equity denial', draw: 'Draw / block',
-  lost: 'Loses action', pays: 'Pays off', bloat: 'Bigger pot', raised: 'Gets raised',
+  lost: 'Loses action', pays: 'Pays off', bloat: 'Bigger pot', raised: 'Gets raised', split: 'Chops',
 };
 /** The key under the grid. */
 export const GAIN_NOTES = {
@@ -64,6 +71,12 @@ export const GROUPS = [
   ['no_made', 'No made hand', 'air'],
 ];
 const GROUP_INDEX = new Map(GROUPS.map((g, i) => [g[0], i]));
+/** The group, in a part's `who`, of the other player's hands that are level
+ *  with the hand: the same hand in other suits (AK against AK), which splits
+ *  the pot and is no better or weaker hand of its kind (SAME_HAND in
+ *  crates/solver/src/reasons.rs). */
+export const SAME_HAND = 255;
+const SAME_NAME = 'the same hand';
 const NOTHING = new Set(['ace_high', 'king_high', 'no_made']);
 const REAL_DRAW = { combo: 'combo', nut_fd: 'fd', fd: 'fd', oesd: 'oesd', gutshot: 'gutshot' };
 const DRAWS = new Set(Object.values(REAL_DRAW));
@@ -87,10 +100,11 @@ export function sortOfGroups(groups) {
 }
 
 /** The parts of a call compared with a fold (`closes`: the call ends the
- *  betting, so the other player has no reply to name). The four that can
+ *  betting, so the other player has no reply to name). The five that can
  *  happen: ahead and it gains, behind now and it still gains, behind and it
- *  loses, ahead now and it still loses. */
-export const CALL_LABELS = { value: 'Ahead', draw: 'Catches up', pays: 'Loses', bloat: 'Loses later' };
+ *  loses, ahead now and it still loses, and level with the same hand, whose
+ *  pot it shares. */
+export const CALL_LABELS = { value: 'Ahead', draw: 'Catches up', pays: 'Loses', bloat: 'Loses later', split: 'Chops' };
 
 /** A part's name for a hand of group `own`. A better hand calls and the bet
  *  still does better than a check: for a made hand that is a block bet's
@@ -141,7 +155,7 @@ export function readWhy(reply) {
         out.parts[n] = h.parts[k] || 0;
         out.who[n] = h.who?.[k] || [];
       });
-      for (const n of [...GAINS, ...COSTS]) { out.parts[n] ??= 0; out.who[n] ??= []; }
+      for (const n of ALL_PARTS) { out.parts[n] ??= 0; out.who[n] ??= []; }
     }
     return out;
   });
@@ -177,13 +191,13 @@ export function combine(hands) {
   const { live, reach, bet, weight } = weighing(hands);
   const total = live.reduce((s, h) => s + weight(h), 0);
   const parts = {}, who = {};
-  for (const n of [...GAINS, ...COSTS]) { parts[n] = 0; who[n] = new Map(); }
+  for (const n of ALL_PARTS) { parts[n] = 0; who[n] = new Map(); }
   if (total > 0) {
     for (const h of live) {
       const w = weight(h) / total;
-      for (const n of [...GAINS, ...COSTS]) {
-        parts[n] += w * h.parts[n];
-        for (const [g, x] of h.who[n]) who[n].set(g, (who[n].get(g) || 0) + w * x);
+      for (const n of ALL_PARTS) {
+        parts[n] += w * (h.parts[n] || 0);
+        for (const [g, x] of h.who[n] || []) who[n].set(g, (who[n].get(g) || 0) + w * x);
       }
     }
   }
@@ -223,7 +237,7 @@ const SECOND = 0.3;
  *    block      a made hand that better hands call, for less than a check
  *               would cost it */
 export function betType(parts, { river = false, own = null, sort = sortOf(own), closes = false } = {}) {
-  const pos = GAINS.reduce((s, n) => s + Math.max(0, parts[n]), 0);
+  const pos = ALL_GAINS.reduce((s, n) => s + Math.max(0, parts[n] || 0), 0);
   if (!(pos > 1e-9)) return null;
   if (closes) return { main: callType(parts, pos, { river, sort }), second: null };
   const typeOf = n => {
@@ -267,7 +281,9 @@ export function typeLabel(type, verbs) {
 }
 
 /** Whether the hands named in a part are better or weaker than the hero's
- *  own, for when they are the same kind ("top pair called by weaker top pair"). */
+ *  own, for when they are the same kind ("top pair called by weaker top pair").
+ *  Hands level with the hero's are neither: the server lists them apart
+ *  (SAME_HAND) and they are named "the same hand". */
 export const SAME_KIND = {
   value: 'weaker', denial: 'weaker', lost: 'weaker', bloat: 'weaker',
   bluff: 'better', pays: 'better', draw: 'better',
@@ -282,6 +298,7 @@ export function whoNames(who, part, { n = 2, own = null } = {}) {
   const total = rows.reduce((s, [, x]) => s + Math.abs(x), 0);
   const top = rows.slice(0, n).filter(([, x], k) => k === 0 || Math.abs(x) / total >= 0.15);
   return top.map(([g]) => {
+    if (g === SAME_HAND) return SAME_NAME;
     const name = GROUPS[g]?.[2] || 'other hands';
     const side = g === own ? SAME_KIND[part] : null;
     return side ? `${side} ${name}` : name;
@@ -304,6 +321,7 @@ export function partText(part, names, { base = 'check', river = false, own = nul
       case 'draw': return `behind ${w} now, wins often enough later`;
       case 'pays': return `loses to ${w}`;
       case 'bloat': return `ahead of ${w} now, loses to them later`;
+      case 'split': return `splits the pot with ${w}`;
       default:
     }
   }
@@ -320,9 +338,12 @@ export function partText(part, names, { base = 'check', river = false, own = nul
       if (label === 'Improves') return `called by ${w}, with a bigger pot for when it improves`;
       return `called by ${w}, and still does better than after a ${base}`;
     }
-    case 'lost': return `folds out ${w}, which pay more after a ${base}`;
+    case 'lost': return `folds out ${w}, which ${w === SAME_NAME ? 'pays' : 'pay'} more after a ${base}`;
     case 'pays': return `called by better: ${w}`;
-    case 'bloat': return `called by ${w}, and the bigger pot costs it later`;
+    case 'bloat':
+      // on the river the same hand's call splits the pot: only the rake grows
+      if (river && w === SAME_NAME) return `called by ${w}: the split pot pays more rake`;
+      return `called by ${w}, and the bigger pot costs it later`;
     case 'raised': return `raised by ${w}`;
     default: return '';
   }
@@ -397,7 +418,7 @@ export function cellStory(hands) {
  *  made of; a row that is true of only some of them then says which (`only`,
  *  see partCombos). */
 export function popRows(agg, opts = {}) {
-  const all = [...GAINS, ...COSTS];
+  const all = ALL_PARTS.filter(n => agg.parts[n]);
   const max = Math.max(...all.map(n => Math.abs(agg.parts[n])), 0);
   if (!(max > 1e-6)) return [];
   return all.filter(n => Math.abs(agg.parts[n]) >= Math.max(0.005, 0.04 * max))
@@ -567,9 +588,9 @@ export function sideNote(rare, base, who, verbs) {
 /** A split in three numbers: everything the bet gains, everything it costs
  *  (negative), and what is left, which is the bet's EV minus the check's. */
 export function netOf(parts) {
-  const gains = GAINS.reduce((s, n) => s + Math.max(0, parts[n] || 0), 0);
+  const gains = ALL_GAINS.reduce((s, n) => s + Math.max(0, parts[n] || 0), 0);
   const costs = COSTS.reduce((s, n) => s + Math.min(0, parts[n] || 0), 0);
-  const net = [...GAINS, ...COSTS].reduce((s, n) => s + (parts[n] || 0), 0);
+  const net = ALL_PARTS.reduce((s, n) => s + (parts[n] || 0), 0);
   return { gains, costs, net };
 }
 
@@ -637,8 +658,8 @@ export const MIXES = 0.03;
  *  `verbs.other`: the other player's name. A hand that does both earns the
  *  same either way; how often it bets is what balance decides. */
 export function popFoot(agg, hand, verbs) {
-  const gain = GAINS.reduce((s, n) => s + Math.max(0, agg.parts[n]), 0);
-  const net = [...GAINS, ...COSTS].reduce((s, n) => s + agg.parts[n], 0);
+  const gain = ALL_GAINS.reduce((s, n) => s + Math.max(0, agg.parts[n] || 0), 0);
+  const net = ALL_PARTS.reduce((s, n) => s + (agg.parts[n] || 0), 0);
   if (Math.abs(net) <= Math.max(0.01, 0.06 * gain)) {
     return agg.bet > MIXES && agg.bet < 1 - MIXES
       ? `${verbs.doing[0].toUpperCase()}${verbs.doing.slice(1)} and ${verbs.basing} earn ${hand} the same, so it does both. ` +

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { whoOf, whoAbout, whoCell, cellLabel, lacksWho, sharePct, oftenPct, bbSigned, WHO_ROWS } from '../web/js/hand_who.js';
 import { decisionWhy, PARTS } from '../web/js/hand_why.js';
 import { MADE_ORDER, DRAW_ORDER } from '../web/js/classify.js';
-import { GROUPS } from '../web/js/why.js';
+import { GROUPS, SAME_HAND } from '../web/js/why.js';
 
 const kind = (made, draw = 'no_draw') => 8 * MADE_ORDER.indexOf(made) + DRAW_ORDER.indexOf(draw);
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
@@ -156,6 +156,29 @@ const own = GROUPS.findIndex(g => g[0] === 'top_pair');
   // without the hands the rows still show
   const old = decisionWhy({ ...dd, opp: undefined }, ['Js', 'Tc'], { ...split, from: undefined });
   assert.equal(old.rows[0].from, null);
+}
+
+// ----- the same hand in other suits -----
+{
+  // A♠K♦ calls a bet: the other player's AK is level with it, a kind of its
+  // own (no better or weaker ace high), and the call's Chops line is all it
+  const ak = GROUPS.findIndex(g => g[0] === 'ace_high');
+  const d2 = { opp: { kinds: [kind('ace_high'), 1500, 2500, SAME_HAND, 800, 0, kind('top_pair'), 0, 5200], cells: [whoCell(1, 0), 600, whoCell(0, 1), 200] } };
+  const from2 = PARTS.map(() => []);
+  from2[PARTS.indexOf('split')] = [[SAME_HAND, 120, 800], [whoCell(1, 0), 600, whoCell(0, 1), 200]];
+  from2[PARTS.indexOf('pays')] = [[kind('top_pair'), -900, 5200, SAME_HAND, -30, 800], []];
+  const m = whoOf(d2, { from: from2 }, PARTS.indexOf('split'), 'split', { own: ak, closes: true });
+  assert.equal(m.rows.length, 1);
+  assert.equal(m.rows[0].name, 'The same hand');
+  assert.deepEqual(m.rows[0].subs, []);
+  near(m.rows[0].amount, 0.12);
+  near(m.share, 0.08);
+  assert.equal(m.reply, null);
+  // in a line about hands that are ahead it still counts whole
+  const pays = whoOf(d2, { from: from2 }, PARTS.indexOf('pays'), 'pays', { own: ak });
+  const same = pays.rows.find(r => r.name === 'The same hand');
+  near(same.often, 1);
+  assert.equal(whoAbout('split', { who: 'BTN', closes: true }), 'what BTN bets that you split the pot with');
 }
 
 // ----- the words -----
