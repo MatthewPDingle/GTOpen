@@ -163,6 +163,23 @@ class TestColabWorker(unittest.TestCase):
                 {"finished_total": 2, "uploaded_total": 1, "pending_upload": 1, "partial": 1},
             )
 
+    def test_slots_keep_their_jobs_apart(self):
+        # upload.py sends every unmarked job of its folder, so no two slots may share one.
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "datagen"))
+        import upload
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for slot in (0, 1):
+                udir = cw.slot_out_dir(root, slot) / "tester"
+                udir.mkdir(parents=True)
+                (udir / f"job3-{slot}.jsonl").write_text("{}\n", encoding="utf-8")
+            for slot in (0, 1):
+                found = upload.finished_jobs(str(cw.slot_out_dir(root, slot)), "tester")
+                self.assertEqual([os.path.basename(p) for p in found], [f"job3-{slot}.jsonl"])
+            (cw.slot_out_dir(root, 1) / "tester" / "job3-1.jsonl.uploaded").write_text("pr\n", encoding="utf-8")
+            self.assertIn("2 finished (1 uploaded, 1 pending upload", fs.format_report(root, "tester"))
+
     def test_build_cuda_env_and_command(self):
         env = cw.build_cuda_env(
             base_env={"LD_LIBRARY_PATH": "/existing/lib"},

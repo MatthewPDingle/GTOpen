@@ -551,6 +551,18 @@ def compute_start_k(
     return k
 
 
+def slot_out_dir(drive_root: Path, worker_slot: int) -> Path:
+    """Where one worker slot keeps its jobs: `<drive_root>/datagen_out/slot-<n>`.
+
+    Each slot has a folder of its own because upload.py sends every finished
+    job of its folder that has no `.uploaded` mark, and Drive can take minutes
+    to show one runtime the marks another has written. With a shared folder two
+    runtimes could send the same job; the validator closes the second pull
+    request whole, and the new jobs in it, marked as uploaded, never go up again.
+    """
+    return drive_root / "datagen_out" / f"slot-{worker_slot}"
+
+
 def stop_file_present(drive_root: Path, worker_slot: int) -> Optional[Path]:
     for candidate in (
         drive_root / "STOP",
@@ -771,7 +783,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     mix_mode = normalize_mix_mode(args.mix)
     repo_dir = Path(args.repo_dir).resolve()
     drive_root = Path(args.drive_root).resolve()
-    out_dir = drive_root / "datagen_out"
+    out_dir = slot_out_dir(drive_root, args.worker_slot)
     cache_dir = drive_root / "bin"
     log_path = drive_root / "logs" / f"slot-{args.worker_slot}.log"
     status_path = drive_root / "status" / f"slot-{args.worker_slot}.json"

@@ -40,11 +40,11 @@ Every contributor login has a block of `2^24` (**16,777,216**) job numbers per m
   - Slot 0: `1,000,000`, `1,000,008`, `1,000,016`, ...
   - Slot 1: `1,000,001`, `1,000,009`, `1,000,017`, ...
   - ...
-- Before launching `solve-cli`, `colab_worker.py` scans both **Google Drive** (`<DRIVE_ROOT>/datagen_out/<login>/`) and the **Hugging Face dataset** (`GTOpen/gtopen-leaf-values`) so it automatically skips any already-uploaded jobs while resuming any interrupted 3-player `.part` job from its last completed example.
+- Before launching `solve-cli`, `colab_worker.py` scans both **Google Drive** (`<DRIVE_ROOT>/datagen_out/slot-<n>/<login>/`) and the **Hugging Face dataset** (`GTOpen/gtopen-leaf-values`) so it automatically skips any already-uploaded jobs while resuming any interrupted 3-player `.part` job from its last completed example.
 - Every uploaded job stays inside your real GitHub login's block, passes `tools/datagen/validate.py` unchanged, and is credited to your login.
 
 ### Running multiple Colab runtimes at once
-Open a second Colab tab (for example, an **A100** running `MIX_MODE = "auto"` on `WORKER_SLOT = 0`, and an **L4** running `MIX_MODE = "mix3"` on `WORKER_SLOT = 1`). Both share the same `DRIVE_ROOT` safely—binary caches, logs, status files, and job slots stay cleanly separated.
+Open a second Colab tab (for example, an **A100** running `MIX_MODE = "auto"` on `WORKER_SLOT = 0`, and an **L4** running `MIX_MODE = "mix3"` on `WORKER_SLOT = 1`). Both can share the same `DRIVE_ROOT`: each slot keeps its jobs in its own folder (`datagen_out/slot-<n>`) and uploads only those. Never run two tabs on the same `WORKER_SLOT`.
 
 ### Drive-cached portable binary
 The first run compiles `solve-cli --features gpu` with `RUSTFLAGS="-C target-cpu=x86-64-v3"` (AVX2/FMA/BMI2, avoiding `SIGILL` across varying Colab Xeon/EPYC hosts) and caches it in `<DRIVE_ROOT>/bin/solve-cli-<git_sha>-gpu-x86-64-v3`. Subsequent 24-hour sessions load the cached binary in seconds and rebuild automatically only when a new commit is pulled.

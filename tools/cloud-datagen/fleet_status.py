@@ -96,8 +96,10 @@ def format_report(
         )
 
     if contributor:
-        out_dir = drive_root / "datagen_out"
-        stats = count_local_job_stats(out_dir, contributor)
+        stats = {"finished_total": 0, "uploaded_total": 0, "pending_upload": 0, "partial": 0}
+        for out_dir in sorted((drive_root / "datagen_out").glob("slot-*")):
+            for key, n in count_local_job_stats(out_dir, contributor).items():
+                stats[key] += n
         lines.append(
             f"Drive outputs ({contributor}): {stats['finished_total']} finished "
             f"({stats['uploaded_total']} uploaded, {stats['pending_upload']} pending upload, "
