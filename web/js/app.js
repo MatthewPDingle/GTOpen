@@ -63,6 +63,9 @@ function showTab(name) {
   tabShown = true;
   try { sessionStorage.setItem(TAB_STORE, name); } catch { /* storage off */ }
   tabs.forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  // a phone has the tabs on one line that slides: keep the open one in view
+  const strip = $('tabs'), on = strip.querySelector('.tab.active');
+  if (on && strip.scrollWidth > strip.clientWidth) strip.scrollLeft = on.offsetLeft - strip.offsetLeft - 40;
   document.querySelectorAll('.view').forEach(v =>
     v.classList.toggle('active', v.id === `view-${name}`));
   $('spot-strip').classList.toggle('hidden', !STRIP_TABS.has(name));
@@ -1806,6 +1809,7 @@ const myHands = initMyHands({
   els: {
     drop: $('mh-drop'), file: $('mh-file'), addNote: $('mh-add-note'),
     sessions: $('mh-sessions'), count: $('mh-count'), main: $('mh-main'),
+    live: $('mh-live'), liveOpen: $('mh-live-open'),
   },
   toast,
   // a hand's flop, solved again in Browse at one of its decisions

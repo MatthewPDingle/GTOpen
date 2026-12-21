@@ -16,6 +16,7 @@
 // user's own the action is priced (roughly: `rough`) and the rest is left.
 
 import { RARE_STEP, UNSOLVED_LINE } from './preflop_reach.js';
+import { straddleSeats } from './preflop_straddle.js';
 
 export const RANKS = '23456789TJQKA';
 /** Under this many bb a loss is noise of the solve, not a mistake. */
@@ -65,7 +66,21 @@ export function gameFit(hand, game) {
   if (small >= 0 && theirs >= 0 && Math.abs(small - theirs) > FAR_BB) {
     return { ok: false, why: `the small blind was ${bb(small)}, the game’s is ${bb(theirs)}` };
   }
-  return { ok: true, offset: seats - hand.n };
+  // a straddle changes who acts first and what a raise costs: only a game
+  // with the same one can answer for the hand
+  const offset = seats - hand.n;
+  const posted = straddleSeats(game), mine = hand.straddle;
+  if (mine || posted.length) {
+    const who = i => game.positions[i] || 'another seat';
+    if (!mine) return { ok: false, why: `the game has a straddle (${posted.map(who).join(', ')}), the hand had none` };
+    if (!posted.length) return { ok: false, why: `a straddle (${hand.seats[mine.seat].pos}), the game has none` };
+    if (posted.length > 1 || posted[0] !== mine.seat + offset || game.straddle?.utg_first) {
+      return { ok: false, why: `${hand.seats[mine.seat].pos} straddled, the game’s straddle is another one` };
+    }
+    const to = game.posts?.[posted[0]];
+    if (Math.abs(mine.to - to) > FAR_BB) return { ok: false, why: `the straddle was ${bb(mine.to)}, the game’s is ${bb(to)}` };
+  }
+  return { ok: true, offset };
 }
 
 /** Notes on how far the hand's table is from the game it is checked in. */
