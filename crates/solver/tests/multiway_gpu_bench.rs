@@ -103,7 +103,7 @@ fn bench_suit_isomorphism() {
         // One GPU job at a time on this machine (generators, other tests).
         let _turn = solver::gpu_turn::take();
         println!("{name}: {} suit swaps", spot.suit_perms.len() - 1);
-        let mut run = |no_iso: bool| match measure(&spot, no_iso, rounds) {
+        let run = |no_iso: bool| match measure(&spot, no_iso, rounds) {
             Ok(m) => {
                 println!(
                     "  {:8.1} ms a round, {:.3}% of pot, {}",
