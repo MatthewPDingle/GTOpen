@@ -565,6 +565,24 @@ report (`"other"`, rough; always for a sweep). The paces are taken when the
 library is listed. The New report form shows the spot it runs, the estimate,
 and ADD TO QUEUE while a report runs.
 
+A batch's steps overlap (`crates/server/src/pipeline.rs`; reports and MY
+HANDS): a flop is set up (`board_set_up`, `set_up_job`), solved (`board_play`,
+`solve_job`) and read out (`board_read`, `read_job`), and with a usable card
+the next flop is set up and the last one read out while the card solves. Only
+when things run changes, never an answer: `Room` holds a flop back until it
+fits the memory cap one flop was judged against (it is not stored smaller
+instead), and `Card` lets one of the batch's solves on the card at a time and
+measures the card's budget while none is on it, so anything a read-out solves
+on the card must go through `Card::alone`. The set-up also works out the
+card's start (`GpuReady`: the plan, and arenas the card zeroes itself; only
+for a solver nothing has touched), and `KeepStaging` keeps the pinned buffer
+for the batch. Without a card the flops go one after the other. A row's
+`seconds` is the time spent on the flop, `wall_seconds` its share of the
+report's clock, which the estimate goes by. `tools/research/batch_timing.py`
+times two servers on the same reports and hands and says whether every answer
+is the same; `crates/solver/examples/report_phases.rs` times the steps of a
+flop on the card.
+
 Turn cards in reports (`TURN_KINDS` / `turn_kinds` in
 `crates/solver/src/report.rs`, `web/js/report_turns.js`,
 `node tools/test_report_turns.mjs`): at a flop board's first turn decision and
