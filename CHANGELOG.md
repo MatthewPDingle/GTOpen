@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.58.0 - 2026-12-21
+
+- Preflop Lab: built-in scenarios for the tables of five more poker sites, the biggest by cash players besides CoinPoker: GGPoker, PokerStars, WPT Global, iPoker and Winamax. There is one per stake, NL2 to NL1000 where the site runs it, each with the site's own rake and cap as its rake page lists them this month. The raise sizes and limps are the ones the CoinPoker scenarios use.
+- GGPoker has CoinPoker's rake and caps and rakes a 3-bet pot that ends before the flop, but its six-seat tables have no ante. PokerStars, iPoker and Winamax take no rake before the flop. PokerStars is the ordinary tables; Zoom charges a little less at NL2 to NL10.
+- WPT Global is its usual table, not a six-seat one: eight seats, a 2 bb straddle from the first seat and an ante of one small blind from everyone, 4% rake. Its scenarios are 100 bb deep like the others, which is a choice: the site lets you sit with 100 to 1,000 bb, and limps are off, because eight seats with limps make a game of about 5 GB. Tick "allow limps" if your computer has the room.
+- The Scenario list now shows each site's tables under the site's name.
+
 ## 1.57.0 - 2026-12-21
 
 - My Hands: point at a line of WHY in an opened hand, or tap it, to see which of the other player's hands the line means. A small chart shows their range with the hands of that line lit. Beside it is each kind of hand with what it brings, how much of their range it is, and how many of that kind call, fold or raise. Hands with a draw are listed apart from those without, so "called by third pair" now says whether that is every third pair or only the ones with a flush draw or a gutshot.

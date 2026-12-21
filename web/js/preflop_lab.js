@@ -30,6 +30,7 @@ import { BRUSH_ACTIONS, DRAW_ORDER, pureBrush, setShare, brushParts, handBrush, 
   wheelActions, nudgeHand, rememberMix, mixBrush, sameMix } from './preflop_brush.js';
 import { RAKE_TYPE_TIPS, effectiveRakeType, rakeTypeConfig, rakeTypeOf, scenarioRakeType, sameRakeType, usesThreeBetRake } from './preflop_rake.js';
 import { estimateView } from './preflop_memory.js';
+import { SITE_SCENARIOS } from './preflop_sites.js';
 import { adaptiveFrom } from './model_defaults.js';
 import { statusChips as chipsFor, isStopping, runningLabel, endedLabel } from './preflop_status.js';
 
@@ -74,23 +75,6 @@ const CHIP_STYLE = 'display:inline-block;padding:1px 6px;border:1px solid var(--
 // built-in scenarios use it; a scenario saved without these keys has them off.
 const REAL_SIZES = { limperExtra: '1', callerMoney: true, multOop: '4' };
 
-// CoinPoker's six-max cash tables, NL2 to NL500: 5% rake at every stake, and
-// the cap (in bb, with five or more players dealt in) changes. A pot that
-// ends before the flop is raked only after a 3-bet, which is the rule the
-// form calls GG Network. Caps as listed after the October 2026 increase.
-// Each row: stake, small blind and big blind in dollars, rake cap in bb, ante
-// in bb. NL25 and up are ante tables: every seat pays 0.24 bb ($0.06 at
-// $0.10/$0.25, seen at the table in December 2026; it was $0.04 in the spring.
-// NL50 and up are taken to follow the same share and are not confirmed).
-// The sizes, the 33% jam rule and the limps are one set chosen for all eight.
-const COINPOKER_ANTE = 0.24;
-const COINPOKER_TABLES = [
-  ['NL2', 0.01, 0.02, 10, 0], ['NL5', 0.02, 0.05, 10, 0], ['NL10', 0.05, 0.1, 10, 0],
-  ['NL25', 0.1, 0.25, 8, COINPOKER_ANTE], ['NL50', 0.25, 0.5, 8, COINPOKER_ANTE],
-  ['NL100', 0.5, 1, 5, COINPOKER_ANTE], ['NL200', 1, 2, 3, COINPOKER_ANTE],
-  ['NL500', 2, 5, 1.6, COINPOKER_ANTE],
-];
-
 const PRESETS = [
   {
     name: 'HU 10bb push/fold',
@@ -127,13 +111,8 @@ const PRESETS = [
     ...REAL_SIZES,
     limp: true, allin: false, ante: 0, rakePct: 5, rakeCap: 2.2,
   },
-  ...COINPOKER_TABLES.map(([stake, smallBlind, bigBlind, rakeCap, ante]) => ({
-    name: `CoinPoker ${stake} 6-max 100bb: 5%, ${rakeCap} cap rake`,
-    smallBlind, bigBlind,
-    players: 6, stack: 100, opens: '2', mult: '3', maxRaises: 4, jamPct: 33,
-    callerMoney: true, multOop: '3.5', laterMult: '3', laterOop: '3.5',
-    limp: true, allin: true, ante, rakePct: 5, rakeCap, rakeType: 'gg',
-  })),
+  // one per stake of each big online site, with the site's own rake
+  ...SITE_SCENARIOS,
 ];
 
 export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
@@ -712,7 +691,11 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       els.preset.appendChild(g);
     };
     group('my scenarios', mine);
-    group('built-in', builtin);
+    group('built-in', builtin.filter(s => !s.site));
+    // a poker site's tables under the site's name, sites in the built-ins' order
+    for (const site of new Set(builtin.map(s => s.site).filter(Boolean))) {
+      group(site, builtin.filter(s => s.site === site));
+    }
     const idx = SCENARIOS.findIndex(s => s.name === cur);
     els.preset.value = idx >= 0 ? idx : 0;
     const sel = SCENARIOS[+els.preset.value];
