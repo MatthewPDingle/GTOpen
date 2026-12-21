@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.59.0 - 2026-12-22
+
+- My Hands: type in a hand you played at a real table. ENTER A LIVE HAND, beside the place for a hand history file, opens a table you click. Pick your seat and your two cards, then say what each player did: fold, check, call, one of the usual sizes, or any amount. Click a seat further round and everyone before it folds. The flop, turn and river come from a deck you click or from the keyboard. Amounts are in dollars or in big blinds.
+- Change anything later: click a step in THE HAND SO FAR to change it (what came after stays if it still fits), a stack to correct it, or UNDO to take back the last click. Blinds, seats, an ante and a straddle from UTG or the button are set once per session, and the button moves on by itself for the next hand.
+- CHECK THIS HAND checks it against the game open in the Preflop Lab, like the hands of a file, and opens it with the replay, ODDS and WHY. SAVE, NEXT HAND keeps it for later: CHECK THE NEW HANDS then checks only the ones you added. A hand you typed in can be changed or deleted from its replay.
+- My Hands on a phone: the live hand is a full screen with an upright table and big buttons at the bottom, so a hand can go in between two deals. The list of hands and the replay now fit a phone's width too, and the tabs at the top stay on one line.
+- A hand with a straddle is checked only against a Preflop Lab game with the same straddle. Before, the straddle was not looked at.
+
 ## 1.58.0 - 2026-12-21
 
 - Preflop Lab: built-in scenarios for the tables of five more poker sites, the biggest by cash players besides CoinPoker: GGPoker, PokerStars, WPT Global, iPoker and Winamax. There is one per stake, NL2 to NL1000 where the site runs it, each with the site's own rake and cap as its rake page lists them this month. The raise sizes and limps are the ones the CoinPoker scenarios use.

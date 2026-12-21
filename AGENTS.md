@@ -708,7 +708,34 @@ it is for, and beside it how many of them were left out as too big (Pan,
 2026-12-11: "It's unclear to me how many of My Hands I can Check The Rest
 for"). Pan's overnight check once crawled on the processor for hours
 after a driver crash; that is what GPU only is for. Not built yet:
-typing in a live hand, three players on the flop.
+three players on the flop.
+LIVE HANDS, typed in (Matt, 2026-12-22, from pictures: "Looks good, just
+polish the look & professionalism of the phone view. Implement all of it.";
+rules `web/js/live_hand.js`, page `web/js/live_page.js`, table
+`web/js/hand_table.js`; `node tools/test_live_hand.mjs`,
+`test_hand_table.mjs`). A DRAFT is the game, the user's seat and cards, odd
+stacks and a list of events in CHIPS (never bb); `play(draft, upto)` runs
+them and says whose move it is or which card is wanted, and everything else
+is built on it. A changed step keeps what came after it as far as it still
+fits (`refit`); a call carries no amount, so it follows a changed raise.
+`toHand` makes the same hand object the file reader makes, plus `typed: true`
+and `straddle: {seat, to}`, so check, replay, leaks and charts need nothing
+of their own; `draftOf` is the way back for CHANGE THIS HAND. One place takes
+every answer (the dock under the table; `stage()` says what is asked). The
+draft lives in the browser's storage until it is saved. A typed session's
+document has `title` (what people read; `name` is the file's, plain letters
+only) and `live` (the table it was played at), and its summary `typed`. A
+changed hand gets a NEW id in the old one's place, so nothing kept for the
+old hand is read for it. `check('new')` checks only the hands without a
+`pre` and keeps the others' results, unless the Lab has another game open
+now: then it checks everything. `gameFit` compares straddles: a hand with
+one needs a game with the same one, and the other way round.
+THE PHONE (`PHONE`, 760 px, the same line in app.css): the live hand is the
+whole screen (`.lh` fixed), an upright table (`tableHtml` shape 'tall', the
+replay uses it there too), and the answers as a sheet at the bottom; fields
+are 16 px or the phone zooms in on them; a folded seat goes quiet by its ink
+and not by fading, or the felt's edge shows through it. The tabs are one line
+that slides. An unfolded folding phone gets the desktop page (viewport.js).
 WHY IN THE OPENED HAND (Pan, 2026-12-17: "show the WHY for each of my
 decisions in the hand review"; server level 26, `WHY_LEVEL`): while a hand's
 flop is solved the worker also splits, for the user's own two cards, what the
@@ -872,8 +899,8 @@ first letters; after that the dots shrink (never wrap it). The table is
 that the navigation line ... doesn't extend below the Odds box"): table
 plus arrows end at 341 px, ODDS when facing a bet at 344; 300 is the least
 that holds two seats with cards and badges, the board, the pot line and
-two rows of chips (`ry: 32.3` and `chipSpot` in `tableHtml` go with that
-height, change them together). Only the step on screen is drawn
+two rows of chips (`ry: 32.3` and `chip` of the 'wide' shape in
+`hand_table.js` go with that height, change them together). Only the step on screen is drawn
 (`.mh-say`, `.mh-under`); no room is kept for longer steps, so the table of
 streets comes right under what the step shows (Pan, the same day: "move
 the hand history section at the bottom up ... No need to leave blank space
