@@ -404,4 +404,16 @@ fn another_algorithm_starts_from_nothing() {
     new.begin_carried();
     assert_eq!(new.iteration, 0);
     assert!(regrets(&new, 0).iter().flatten().all(|&r| r == 0.0));
+    // and plays as if it had never held any (16-bit arenas hold them in two parts)
+    let play = |carry: bool| {
+        let mut s = Solver::with_storage(new.spot.clone(), Storage::Compressed);
+        if carry {
+            s.carry_regrets(&from).unwrap();
+        }
+        s.algo = solver::Algorithm::CfrPlus;
+        s.begin_carried();
+        s.iterate();
+        regrets(&s, 0)
+    };
+    assert_eq!(play(true), play(false));
 }

@@ -1235,6 +1235,39 @@ then `compare`), not a setting. Tests: `tests/warm.rs`, the `Carry` tests in
 `sweep.rs`, `tests/gpu.rs::gpu_warm_start_is_a_head_start`; manual bench
 `tests/warm_bench.rs`.
 
+Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
+
+- AFTER A LOCK. `Solver::locks_moved` is set by every change of the locks (and
+  by a fit) and cleared by the next round; saves keep it. The solve loops then
+  call `restart_after_locks`: the averages are scaled so that the old answer
+  counts as `WARM_CLOCK` (20) rounds and the clock goes back to 20
+  (`Solver::restart` in `rnr.rs`, `Kept`; the card does the same in
+  `GpuSolver::update_locks`). Going on with every old round, as before 1.60,
+  took two to three times the rounds, often more than a solve from nothing. A
+  solve that still meets its target with the lock goes on as it was (a restart
+  would cost it rounds). Scaling the regrets down is worse. So the iteration
+  count RESTARTS with a re-solve: use `solves` in `/api/status`, not
+  `iteration`, to tell whether a solve ran since (`solvesEnded` in
+  `web/js/browse.js`).
+- AGAINST A PLAYER MODEL (`read_villain`) only the hero learns. His regrets
+  start from nothing at clock 0 and the averages keep a thousandth, so a line
+  nobody plays still shows how it was played. 115 rounds in place of 2,820 on
+  eight turn cases, and nearer to a long solve than a start from his
+  equilibrium regrets. `solve_board` (reports) and WHY's private copy
+  (`play_sometimes`) restart through the same call.
+- AFTER AN EDIT of the spot. `build_spot` hands the regrets of the session it
+  replaces to the new solver (`last_answer`) when `Solver::is_near` says so:
+  same board, two thirds of both ranges in common, stack-to-pot ratio within
+  2x, DCFR, no locks, no prizes, and room in memory for both. `carry_regrets`
+  leaves the new solver at iteration 0 ("ready"); `begin_carried` in
+  `start_solve` puts the clock at 20. Hands are matched by their cards (new
+  ones start cold), regrets scale with the pot, and when the number of sizes
+  differs each new size starts from the nearest old one, sharing its positive
+  regret. Very different ranges are WORSE than a cold start, hence the gate.
+- Tests: `tests/restart.rs`, `tests/warm.rs`, `resolve_tests.rs` in the server,
+  `tests/gpu.rs::gpu_lock_change_restarts_the_averages_in_place`. Manual bench,
+  old against new with a long solve as the judge: `tests/resolve_bench.rs`.
+
 Browse's "find best size" box (`initBrowseBestSize` in `web/js/best_size.js`)
 shows a thin progress bar while its one-board sweep runs. `/api/reports/status`
 only says which solve is running (`step`: "size 50% (3/5)", then "refine 62%

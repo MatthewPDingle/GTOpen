@@ -145,7 +145,7 @@ impl Solver {
             self.clear_unlocked_averages();
         }
         if let Some(p) = kept.forgot {
-            self.regrets[p].scale_by(0.0);
+            self.regrets[p].clear();
         }
         self.iteration = clock;
         self.average_epoch = self.average_epoch.wrapping_add(1);
@@ -175,17 +175,7 @@ impl Solver {
     fn clear_averages(&mut self) {
         let free = self.free_arenas.as_deref_mut().map(|f| &mut f.strat);
         for store in self.strat.iter_mut().chain(free) {
-            match store {
-                crate::store::Store::F32(b) => b.as_mut_slice().fill(0.0),
-                crate::store::Store::U16 { q, scale } => {
-                    q.as_mut_slice().fill(0);
-                    scale.as_mut_slice().fill(0.0);
-                }
-                crate::store::Store::I16 { q, scale } => {
-                    q.as_mut_slice().fill(0);
-                    scale.as_mut_slice().fill(0.0);
-                }
-            }
+            store.clear();
         }
     }
 

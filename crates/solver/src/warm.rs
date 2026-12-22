@@ -338,9 +338,8 @@ fn walked_entries(spot: &Spot, shared: bool) -> u64 {
 }
 
 impl Solver {
-    /// Multiply every regret by `k`. The strategy the regrets stand for does
-    /// not change (unless `k` is 0, which forgets them); how fast new rounds
-    /// can move it does.
+    /// Multiply every regret by `k` (> 0). The strategy the regrets stand for
+    /// does not change; how fast new rounds can move it does.
     pub fn scale_regrets(&mut self, k: f32) {
         for store in self.regrets.iter_mut() {
             store.scale_by(k);
@@ -500,7 +499,7 @@ impl Solver {
             self.begin_at(WARM_CLOCK);
         } else {
             self.carried = false;
-            self.scale_regrets(0.0);
+            self.regrets.iter_mut().for_each(Store::clear);
         }
     }
 

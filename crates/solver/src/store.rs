@@ -120,7 +120,23 @@ impl Store {
         }
     }
 
-    /// Multiply every entry by `k`.
+    /// Set every entry to 0. (Not `scale_by(0.0)`: the solver reads a
+    /// decision's play off the 16-bit steps alone, so those must go too.)
+    pub fn clear(&mut self) {
+        match self {
+            Store::F32(b) => b.as_mut_slice().fill(0.0),
+            Store::I16 { q, scale } => {
+                q.as_mut_slice().fill(0);
+                scale.as_mut_slice().fill(0.0);
+            }
+            Store::U16 { q, scale } => {
+                q.as_mut_slice().fill(0);
+                scale.as_mut_slice().fill(0.0);
+            }
+        }
+    }
+
+    /// Multiply every entry by `k` (> 0).
     pub fn scale_by(&mut self, k: f32) {
         match self {
             Store::F32(b) => b.as_mut_slice().par_iter_mut().for_each(|x| *x *= k),

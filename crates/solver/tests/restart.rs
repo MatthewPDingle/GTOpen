@@ -113,7 +113,7 @@ fn a_player_model_is_answered_in_fewer_rounds() {
     // only one player learns, and he starts from nothing
     assert_eq!(s.iteration, 0);
     let regrets = |s: &Solver, p: usize| match &s.regrets[p] {
-        solver::store::Store::I16 { scale, .. } => scale.as_slice().iter().any(|&x| x != 0.0),
+        solver::store::Store::I16 { q, .. } => q.as_slice().iter().any(|&x| x != 0),
         _ => unreachable!("the arenas are compressed"),
     };
     assert!(!regrets(&s, 0) && regrets(&s, 1));
