@@ -39,9 +39,7 @@ fn engine(s: &PreflopSolver, layout: &str, budget: u64) -> Result<(PreflopGpu, S
             let packed = if picked.static_cdf { "+packed" } else { "" };
             Ok((g, format!("{}{packed}", picked.mode)))
         }
-        None if layout == "large" => {
-            Ok((PreflopGpu::new_large(s, budget)?, "large_game".into()))
-        }
+        None if layout == "large" => Ok((PreflopGpu::new_large(s, budget)?, "large_game".into())),
         Some(("large", parts)) => {
             let parts = parts.parse().map_err(|_| format!("bad layout {layout}"))?;
             let g = PreflopGpu::new_large_pinned(s, budget, Some(parts), None)?;
@@ -53,10 +51,7 @@ fn engine(s: &PreflopSolver, layout: &str, budget: u64) -> Result<(PreflopGpu, S
 
 /// One layout on a built game, as one JSON line.
 fn time_layout(s: &mut PreflopSolver, layout: &str) -> Result<serde_json::Value, String> {
-    let (rounds, full_rounds) = (
-        number("LAYOUT_ROUNDS", 60),
-        number("LAYOUT_FULL_ROUNDS", 8),
-    );
+    let (rounds, full_rounds) = (number("LAYOUT_ROUNDS", 60), number("LAYOUT_FULL_ROUNDS", 8));
     s.iteration = 0;
     let _turn = solver::gpu_turn::take();
     let (free, _) = solver::gpu::vram_info_mb().ok_or("no CUDA card")?;
