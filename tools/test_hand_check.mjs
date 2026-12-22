@@ -266,6 +266,15 @@ const [river, turn, fold, limped, tourney] = hands;
   assert.equal(gameFit(river, { ...six, ante: 1 }).why, 'played with no ante, the game has 1 bb');
   assert.equal(gameFit({ ...river, posts: [0, 0, 0, 0, 0.4, 1] }, six).ok, true);
   assert.equal(gameFit({ ...river, posts: [0, 0, 0, 0, 1, 1] }, six).why, 'the small blind was 1 bb, the game’s is 0.5 bb');
+  // a big blind ante is everybody's money in the pot: each player's share of it
+  // is what the hand's ante is held against, however many sat at the table
+  const bba = { ...six, bb_ante: 1 };
+  assert.equal(gameFit({ ...river, ante: 0.1667 }, bba).ok, true);
+  assert.deepEqual(gameNotes({ ...river, ante: 0.1667 }, { ...bba, stack: 100 }), []);
+  assert.equal(gameFit({ ...river, n: 2, posts: [0.5, 1], ante: 0.5 }, bba).ok, true);
+  assert.equal(gameFit({ ...river, n: 2, posts: [0.5, 1] }, bba).why, 'played with no ante, the game has a big blind ante of 1 bb');
+  assert.equal(gameFit({ ...river, ante: 1 }, bba).why, 'played with an ante of 1 bb from each player, the game has a big blind ante of 1 bb');
+  assert.deepEqual(gameNotes(river, { ...bba, stack: 100 }), ['played without an ante, the game has a big blind ante of 1 bb']);
   // heads-up, the small blind is the first seat
   assert.equal(gameFit({ ...river, n: 2, posts: [0.5, 1] }, six).ok, true);
 }
