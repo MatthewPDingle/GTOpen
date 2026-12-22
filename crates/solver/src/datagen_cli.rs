@@ -580,14 +580,7 @@ pub fn run(rest: &[String], env: &EnvOpts) {
 /// "residual" (net output) for checking against the numpy net.
 fn baseline(net: Option<solver::preflop::leafnet::LeafNet>) {
     use solver::preflop::{equity::EquityTable, PreflopConfig, PreflopSolver};
-    let samples = std::env::var("PREFLOP_EQ_SAMPLES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(20_000);
-    let eq = Arc::new(EquityTable::load_or_build(
-        "cache/preflop_eq169.bin",
-        samples,
-    ));
+    let eq = Arc::new(EquityTable::standard());
     let models = ["static", "balanced", "calibrated", "raw"];
     let mut solvers: Vec<PreflopSolver> = models
         .iter()
@@ -716,14 +709,7 @@ fn fail(msg: String) -> ! {
 fn leaves(o: &Opts) {
     use solver::preflop::{equity::EquityTable, leafnet::POT_TYPES, PreflopSolver};
     let game = o.positional.first().unwrap_or_else(|| fail(USAGE.into()));
-    let samples = std::env::var("PREFLOP_EQ_SAMPLES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(20_000);
-    let eq = Arc::new(EquityTable::load_or_build(
-        "cache/preflop_eq169.bin",
-        samples,
-    ));
+    let eq = Arc::new(EquityTable::standard());
     let s = PreflopSolver::load_game(game, eq).unwrap_or_else(|e| fail(format!("{game}: {e}")));
     let mut all = s.hu_flop_leaves();
     let total: f64 = all.iter().map(|l| l.reach * l.pot_bb).sum();

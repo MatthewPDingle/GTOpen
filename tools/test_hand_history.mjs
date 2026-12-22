@@ -1,7 +1,7 @@
 // My Hands, the reader (web/js/hand_history.js): a site's text to plain hands.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { amount, readCard, splitHands, readHand, readHistory, stakesLabel, gameOf, usualBb } from '../web/js/hand_history.js';
+import { amount, readCard, splitHands, readHand, readHistory, stakesLabel, sessionLabel, gameOf, usualBb } from '../web/js/hand_history.js';
 
 assert.equal(amount('$1,250.50'), 1250.5);
 assert.equal(amount('₮0.25'), 0.25);
@@ -67,9 +67,51 @@ assert.equal(limped.pre.filter(s => s.a === 'call').length, 4);
 assert.equal(limped.pre.at(-1).a, 'check');
 assert.equal(limped.flop.length, 7);
 
-// ----- hand 5: a tournament hand is listed but not checked -----
-assert.equal(tourney.odd, 'a tournament hand');
+// ----- hand 5: a tournament hand reads like any other, and says it is one -----
+assert.equal(tourney.odd, null);
+assert.equal(tourney.tour, '77');
+assert.equal(river.tour, undefined);
 assert.equal(tourney.n, 3);
+
+// ----- a file of tournament hands -----
+{
+  const file = readFileSync(new URL('./fixtures/hands_tournament.txt', import.meta.url), 'utf8');
+  const read = readHistory(file);
+  assert.equal(read.skipped, 0);
+  const [full, gg, ko, hunters] = read.hands;
+  // a player who sits out is dealt in, posts and folds: six players, not five
+  assert.equal(full.odd, null);
+  assert.equal(full.tour, '345');
+  assert.equal(full.n, 6);
+  assert.equal(full.bb, 100);
+  assert.equal(full.ante, 0.12);
+  assert.deepEqual(full.seats.map(s => s.stack), [20.12, 25.12, 19.12, 21.12, 8.12, 22.62]);
+  assert.equal(full.seats[full.hero].pos, 'BTN');
+  assert.equal(full.river.at(-1).a, 'call');
+  // the other way of writing a level: "Level12(1,250/2,500)"
+  assert.equal(gg.odd, null);
+  assert.equal(gg.bb, 2500);
+  assert.equal(gg.ante, 0.12);
+  assert.equal(gg.seats[gg.hero].stack, 12.12);
+  // knockouts are listed and not checked, by the seat lines or by the name
+  for (const h of [ko, hunters]) {
+    assert.match(h.odd, /knockout/);
+    assert.equal(h.n, 3);
+    assert.equal(h.cards.length, 2);
+  }
+  const seatsOnly = readHistory(file.replace('$4.60+$4.60+$0.80', '$9.20+$0.80')).hands[2];
+  assert.match(seatsOnly.odd, /knockout/);
+  const buyInOnly = readHistory(file.replace(/, \$[\d.]+ bounty/g, '')).hands[2];
+  assert.match(buyInOnly.odd, /knockout/);
+  // in a cash game a player who sits out is not in the hand
+  const cash = readHistory(file.replace(/Tournament #345, \S+ USD /, '').replace('Level IV (50/100)', '(50/100)')).hands[0];
+  assert.equal(cash.tour, undefined);
+  assert.equal(cash.n, 5);
+  // what a session of them is called
+  assert.equal(sessionLabel(read.hands), 'Tournaments');
+  assert.equal(sessionLabel([full]), 'Tournament');
+  assert.equal(sessionLabel([river, turn, full]), 'NL100');
+}
 
 // ----- things a hand cannot be checked with -----
 const lines = splitHands(text)[0];
