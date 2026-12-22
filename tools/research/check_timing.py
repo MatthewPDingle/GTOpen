@@ -4,6 +4,7 @@ few rounds, then play ways of timing the checks on the recordings.
 
     python tools/research/check_timing.py record --out DIR [--games six,ks7h2d]
     python tools/research/check_timing.py show DIR
+    python tools/research/check_timing.py gaps DIR
 
 `record` runs `crates/solver/examples/check_trace.rs`, one process per game
 (it takes the card's turn for each solve). A check does not change a solve,
@@ -51,7 +52,7 @@ RUNS = {
     "final_table": ("preflop", PREFLOP["final_table"], 10, 2500, 0.0045, {}),
     "eight_plain": ("preflop", PREFLOP["eight_plain"], 10, 2500, 0.0045, {}),
     # costs only: a card too small for the game in one piece
-    "eight_parts": ("preflop", PREFLOP["eight_plain"], 25, 50, 0.0, {"TRACE_BUDGET_MB": "3000"}),
+    "eight_parts": ("preflop", PREFLOP["eight_plain"], 25, 50, 0.0, {"TRACE_BUDGET_MB": "700"}),
 }
 for name, cfg in SPOTS.items():
     RUNS[name] = ("postflop", cfg, 1, 800, 0.1, {})
@@ -104,6 +105,21 @@ def show(args):
         line(args.folder, os.path.basename(path)[: -len(".jsonl")])
 
 
+def gaps(args):
+    """The gaps alone, short enough to paste; each line ends with its sum."""
+    for path in sorted(glob.glob(os.path.join(args.folder, "*.jsonl"))):
+        name = os.path.basename(path)[: -len(".jsonl")]
+        ev = read(args.folder, name)
+        checks = [e for e in ev if e["event"] == "check"]
+        scale = 1000 if "preflop" in str(ev[0].get("kind")) else 100
+        leaf = mean(e.get("leaf_seconds", 0.0) for e in checks[1:])
+        print(f"## {name}: every {checks[0]['round']}, gaps x {scale}, leaf part of a check {1000 * leaf:.0f} ms")
+        xs = [round(e["gap"] * scale, 2 if e["gap"] * scale < 10 else 1) for e in checks]
+        for i in range(0, len(xs), 25):
+            row = xs[i : i + 25]
+            print(" ".join(f"{x:g}" for x in row), f"= {sum(row):.2f}")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="what", required=True)
@@ -113,8 +129,10 @@ def main():
     r.add_argument("--target", default="", help="cargo's target folder")
     s = sub.add_parser("show")
     s.add_argument("folder")
+    g = sub.add_parser("gaps")
+    g.add_argument("folder")
     args = p.parse_args()
-    record(args) if args.what == "record" else show(args)
+    {"record": record, "show": show, "gaps": gaps}[args.what](args)
 
 
 if __name__ == "__main__":
