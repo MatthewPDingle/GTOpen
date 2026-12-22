@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.65.2 - 2026-12-23
+
+- My Hands: in a game with tournament payouts, a tournament hand is now checked only when the prizes weigh about the same at both tables. 1.65.0 compared the stacks you could win or lose and nothing else, so 10 bb beside stacks of 100 and 12 was checked in a game with 10, 56 and 56. The same 10 bb is at stake, but your all-in has to win 69% of the time at one table and 54% at the other, and right folds were called mistakes.
+- The hand's grey tag says so: "with these stacks an all-in against SB has to win 69% of the time, in the game 54%". Give the seats in the Preflop Lab stacks closer to the hand's and check again to see it.
+- This matters near the money and at a final table. Far from it, and in a game without payouts, the same hands are checked as before.
+- If you checked tournament hands in a game with payouts on 1.65.0 or 1.65.1, check them again.
+
 ## 1.65.1 - 2026-12-23
 
 - Preflop Lab: all-in equities are now exact. GTOpen looked up how often one hand beats another in a table made from 20,000 random deals per matchup, which was a quarter of a point off on average and 1.2 points at worst: 33 against A2o read 67.6% and is 68.8%. The new table counts every possible board.

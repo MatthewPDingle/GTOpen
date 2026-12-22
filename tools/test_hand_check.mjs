@@ -347,10 +347,39 @@ const [river, turn, fold, limped, tourney] = hands;
   assert.deepEqual(gameFit(gg, { ...six, stack: 12 }), { ok: true, offset: 2 });
   assert.equal(gameFit(full, { ...six, rake_pct: 0.05 }).why, 'a tournament hand, the game takes rake');
   assert.match(gameFit(ko, { ...six, stack: 75 }).why, /knockout/);
+  // the note on another depth is a cash hand's: here every seat was compared
+  assert.deepEqual(gameNotes(full, { stack: 60, ante: 0.12, payouts: true }), []);
   // checked for chips when the game has no payouts
   assert.deepEqual(gameNotes(full, { stack: 20, ante: 0.12, payouts: true }), []);
   assert.match(gameNotes(full, { stack: 20, ante: 0.12, payouts: false })[0], /checked for chips/);
   assert.deepEqual(gameNotes(full, { stack: 20, ante: 0.12 }), []);   // checked before the page kept it
+
+  // with payouts every stack at the table counts: 10 / 100 / 12 bb hold the
+  // same chips as 10 / 56 / 56 and play for the same 10 bb, but for other prizes
+  const three = { positions: ['BTN', 'SB', 'BB'], posts: [0, 0.5, 1], ante: 0, stack: 56, stacks: [10, 56, 56], rake_pct: 0 };
+  const top2 = { ...three, icm: { payouts: [100, 60, 0] } };
+  const short = (stacks, pre = []) => ({
+    tour: '1', n: 3, hero: 0, ante: 0, posts: [0, 0.5, 1], seats: stacks.map((stack, i) => ({ pos: three.positions[i], stack })),
+    pre: [{ p: 0, a: 'raise', to: 10, allin: true }, ...pre],
+  });
+  const why = 'with these stacks an all-in against SB has to win 69% of the time, in the game 54%';
+  assert.deepEqual(gameFit(short([10, 100, 12]), top2), { ok: false, why });
+  assert.equal(gameFit(short([10, 100, 12], [{ p: 1, a: 'call', to: 10 }]), top2).why, why);
+  assert.equal(gameFit(short([10, 100, 12]), three).ok, true);            // for chips it is the same hand
+  assert.equal(gameFit(short([10, 56, 56]), top2).ok, true);
+  assert.equal(gameFit(short([11, 60, 51]), top2).ok, true);
+  // far from the money the same stacks ask for the same
+  const early = { ...three, icm: { payouts: [...Array(60).keys()].map(k => 100 / (k + 1)), field_groups: [{ stack: 40, count: 400 }] } };
+  assert.equal(gameFit(short([10, 100, 12]), early).ok, true);
+  // one odd stack behind among five does not decide; in the pot it does
+  const seats5 = { ...six, ante: 0, icm: { payouts: [20, 20, 20, 20, 20] } };   // six left, five seats to win
+  const table = (stacks, pre) => ({ tour: '1', n: 6, hero: 0, ante: 0, posts: six.posts, seats: stacks.map((stack, i) => ({ pos: six.positions[i], stack })), pre });
+  const open = { p: 0, a: 'raise', to: 2.2 };
+  assert.equal(gameFit(table([20, 20, 20, 16, 20, 20], [open]), seats5).ok, true);
+  assert.equal(gameFit(table([20, 20, 20, 16, 20, 20], [open, { p: 3, a: 'raise', to: 16, allin: true }]), seats5).why,
+    'with these stacks an all-in against BTN has to win 77% of the time, in the game 83%');
+  // seats the hand did not have keep the game's stack
+  assert.equal(gameFit({ ...short([20, 20, 20]), pre: [open] }, seats5).ok, true);
 
   // the flop's prizes are worked out from the hand's own stacks
   const icm = { payouts: [50, 30, 20], behind: [17.8, 17.8], others: [20, 20, 20, 19.5, 33], field_groups: [{ stack: 25, count: 40 }] };
