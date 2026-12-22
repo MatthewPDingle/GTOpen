@@ -23,7 +23,7 @@ import { api } from './api.js';
 import { readHistory, sessionLabel, usualBb } from './hand_history.js';
 import {
   walkPreflop, flopJob, handScore, sessionSummary, counted,
-  gameNotes, gameFit, STREET_NAME, bbText, NOISE_BB, browseMenus,
+  gameNotes, gameFit, STREET_NAME, bbText, NOISE_BB, browseMenus, browseCell,
 } from './hand_check.js';
 import { preWords, timeline, num } from './hand_words.js';
 import { replayFrames, stepWords, frameOfMine, handNet, netText, uncalled } from './hand_replay.js';
@@ -340,7 +340,7 @@ function gameInfo(game) {
   const ante = (+cfg.ante || 0) + (+cfg.bb_ante || 0);
   const models = (game.seats || []).some(s => s.profile || s.frozen);
   return {
-    seats, positions: cfg.positions || [], stack: cfg.stack, ante, iteration: game.iteration, models, payouts: !!cfg.icm,
+    seats, positions: cfg.positions || [], stack: cfg.stack, ante: +cfg.ante || 0, bb_ante: +cfg.bb_ante || 0, iteration: game.iteration, models, payouts: !!cfg.icm,
     text: `${seats} seats, ${num(cfg.stack)} bb${ante ? `, ante ${num(ante)}` : ''}${cfg.icm ? ', tournament payouts' : ''}`,
   };
 }
@@ -433,7 +433,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       const game = await api.pfSession();
       if (game.state === 'running') { S.game = null; S.gameWhy = 'The Preflop Lab is solving. Hands can be checked when it has stopped.'; }
       else if (!(game.iteration > 0)) { S.game = null; S.gameWhy = 'The game in the Preflop Lab is not solved yet. Solve it there, then check the hands.'; }
-      else { S.game = gameInfo(game); S.gameWhy = ''; }
+      else { S.game = { ...gameInfo(game), config: game.config }; S.gameWhy = ''; }
     } catch (e) {
       S.game = null;
       S.gameWhy = e?.status === 400 ? 'No game is open in the Preflop Lab. Open or solve the game you play there, then check the hands.' : plain(e);
@@ -573,7 +573,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       const warn = text => ({ ok: false, text, html: `<span class="warn">${esc(text)}</span>` });
       if (S.run) return warn('Other hands are being checked. Save this one and check it when that has ended.');
       if (!S.game) return S.gameWhy ? warn(S.gameWhy) : { ok: false, text: 'Looking at the game in the Preflop Lab…', html: 'Looking at the game in the Preflop Lab…' };
-      const fit = hand ? gameFit(hand, S.game) : { ok: true };
+      const fit = hand ? gameFit(hand, S.game.config) : { ok: true };
       if (!fit.ok) return warn(`The Preflop Lab game does not fit this hand: ${fit.why}. Save the hand, open a game that fits there and check it then.`);
       return { ok: true, text: '', html: `Checks against the Preflop Lab game: <b>${esc(S.game.text)}</b>` };
     },

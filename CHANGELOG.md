@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.64.2 - 2026-12-23
+
+- My Hands: a hand you typed in can now be checked against a Preflop Lab game with a big blind ante, the usual ante in live tournaments. CHECK THIS HAND stayed grey and said the antes did not match. Type each player's share in the Ante box: $1,000 at 8 seats is $125.
+- The same button also refused a hand with a straddle when the game had that very straddle. It works now. A small blind far from the game's is told before you check, not after.
+- If a hand's ante is not the game's, the note under the opened hand now says when the game's is paid by the big blind alone.
+
 ## 1.64.1 - 2026-12-22
 
 - Solves on a graphics card finish 5 to 29% sooner, with the same answers. A solve stops now and then to check how accurate it is, and to copy the unfinished strategies over so you can browse them. It did both more often than was useful. It now works out from its last checks when the target can be reached and leaves out the checks before that, and it copies less often when a copy is slow.

@@ -174,7 +174,7 @@ export function initLivePage({ root, save, sessions, status, dayText, close }) {
       (g.seats > 3 ? field('Straddle', `<select data-g="straddle">${[['', 'none'], ['utg', 'UTG'], ['btn', 'Button']].map(([v, t]) => `<option value="${v}" ${v === g.straddle ? 'selected' : ''}>${t}</option>`).join('')}</select>` +
         (g.straddle ? `<em>$</em>${input('straddleTo', g.straddleTo, 'num', 'Straddle amount')}` : ''), 'A button straddle has the small blind act first. A hand with a straddle is checked only against a Preflop Lab game with the same one.') : '') +
       field('Usual stack', `${pre}${input('stack', bbs(g.stack), 'num', 'Usual stack')}${post}`, 'What a player has unless you say otherwise. Click a stack on the table to change that seat alone.') +
-      (S.more || g.ante ? field('Ante', `<em>$</em>${input('ante', g.ante || 0, 'num', 'Ante, from each player')}`, 'What every player puts in before the deal.') : btn('more', '+ ante', 'lh-more')) +
+      (S.more || g.ante ? field('Ante', `<em>$</em>${input('ante', g.ante || 0, 'num', 'Ante, from each player')}`, 'What every player puts in before the deal. For a big blind ante, type each player’s share: $1,000 at 8 seats is $125.') : btn('more', '+ ante', 'lh-more')) +
       `<span class="seg lh-unit" role="group" aria-label="Amounts in dollars or big blinds">${btn('unit', '$', S.unit === '$' ? 'active' : '', `data-v="$" aria-pressed="${S.unit === '$'}"`)}${btn('unit', 'BB', S.unit === 'bb' ? 'active' : '', `data-v="bb" aria-pressed="${S.unit === 'bb'}"`)}</span>`;
   }
 
