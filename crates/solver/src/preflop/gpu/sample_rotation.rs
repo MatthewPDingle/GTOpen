@@ -53,6 +53,12 @@ pub const ROTATE_ABOVE_GAP: f64 = crate::check_plan::SWITCH_GAP;
 const WINDOW_STEP: usize = 32;
 const WINDOWS: usize = SAMPLES / WINDOW_STEP;
 
+/// Whether windows are made of whole batches of `batch` samples, which the
+/// packed CDF rows need.
+pub(super) fn whole_batches(batch: usize) -> bool {
+    batch != 0 && WINDOW_STEP % batch == 0
+}
+
 pub(super) struct Rotation {
     samples: u32,
     seed: u64,
@@ -175,7 +181,7 @@ impl PreflopGpu {
         }
         // The packed CDF rows are sized for the original batches, so there a
         // window must be made of those.
-        if self.static_cdf.is_some() && WINDOW_STEP % batch != 0 {
+        if self.static_cdf.is_some() && !whole_batches(batch) {
             return Err(format!(
                 "sample rotation needs whole batches in the packed plan, not batches of {batch}"
             ));

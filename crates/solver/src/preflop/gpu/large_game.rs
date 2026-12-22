@@ -7,7 +7,9 @@
 //! keep their own blocks; every part reuses one shared range of reach and
 //! value blocks. The kernels are the normal plan's, unchanged: they read
 //! blocks through `reach_src` and `val_slot`, so only those two tables, the
-//! launch order and the per-part terminal lists differ. Each node sees the
+//! launch order and the per-part terminal lists differ. Pots with three or
+//! more players are priced by the packed-table kernels of the usual plans,
+//! which build equal reaches once (static_cdf.rs, exact_reuse.rs). Each node sees the
 //! same inputs in the same order, so a solve matches the normal plan bit for
 //! bit when both use the same sample batch and equity-cache choice.
 //!
@@ -74,6 +76,9 @@ pub(super) struct Lists {
     pub leaf3: Vec<u32>,
     /// Coupled multiway terminals.
     pub mw: Vec<u32>,
+    /// Floats of one packed CDF row by samples per batch (static_cdf.rs);
+    /// zeros without multiway terminals.
+    pub mw_rows: [u32; 33],
 }
 
 impl Lists {
@@ -93,6 +98,11 @@ impl Lists {
         if leaf.windows(2).any(|w| w[0] >= w[1]) || leaf3.windows(2).any(|w| w[0] >= w[1]) {
             return Err("learned terminals are not in tree order".into());
         }
+        let mw = pick(&|nd| coupled_terminal(s, nd));
+        let mw_rows = match s.multiway.as_ref() {
+            Some(deck) if !mw.is_empty() => static_cdf::row_strides(deck),
+            _ => [0; 33],
+        };
         Ok(Self {
             terms: pick(&|nd| nd.kind != KIND_ACTION),
             hu: pick(&|nd| {
@@ -100,7 +110,8 @@ impl Lists {
             }),
             leaf,
             leaf3,
-            mw: pick(&|nd| coupled_terminal(s, nd)),
+            mw,
+            mw_rows,
         })
     }
 }
@@ -146,6 +157,8 @@ pub(super) struct Fit {
     /// (false: there was no room, and a refresh downloads the solve and runs
     /// on the host).
     pub nets: bool,
+    /// Floats of the packed multiway CDFs, the largest part's.
+    pub cdf_len: usize,
     pub need_bytes: usize,
     /// Kernel launches per traverser sweep, the cost of cutting finer.
     pub launches: usize,
@@ -554,11 +567,19 @@ impl Plan {
             words += lists.mw.len(); // terminal list
             words += self.mw_union_max + self.mw_terms_max; // active flags, terminal probabilities
             words += self.mw_capacity_max * nc; // normalized reaches
+            words += static_cdf::TABLE_WORDS; // packed row tables
+            words += self.mw_capacity_max + share_table_len(self.mw_capacity_max);
+            // equal reaches
         }
         words
             .checked_mul(4)
             .and_then(|b| b.checked_add(SLACK_BYTES))
             .ok_or_else(|| "large-game allocation size overflow".to_string())
+    }
+
+    /// The multiway CDFs a sample at a time, the least they can take.
+    pub(super) fn least_cdf_bytes(&self, lists: &Lists) -> usize {
+        self.mw_capacity_max * lists.mw_rows[1] as usize * 4
     }
 
     /// What this plan can take in `budget_bytes`: the learned nets first
@@ -580,7 +601,10 @@ impl Plan {
             1
         };
         let fixed = self.fixed_bytes(s, lists)?;
-        let one_sample = self.mw_capacity_max * (nc + 1) * 4;
+        let cdf_len = |batch: usize| self.mw_capacity_max * lists.mw_rows[batch] as usize;
+        // the kernels index the CDFs with 32 bits
+        let indexed = |batch: usize| cdf_len(batch) <= u32::MAX as usize;
+        let one_sample = self.least_cdf_bytes(lists);
         let eq_cache_bytes = self.eq_union_max * nc * eq_channels * 4;
         let net_bytes = leafnet::LeafNetGpu::bytes(s) + leaf3::Leaf3Gpu::net_bytes(s);
         let samples = super::super::multiway::SAMPLES;
@@ -589,7 +613,7 @@ impl Plan {
                 let batch = if one_sample == 0 {
                     0
                 } else {
-                    batch.clamp(1, 32.min(samples))
+                    batch.clamp(1, 32)
                 };
                 (batch, eq_cache && self.eq_union_max > 0)
             }
@@ -601,17 +625,21 @@ impl Plan {
                 if one_sample + net_bytes <= left {
                     left -= net_bytes;
                 }
+                // a rotating share is made of whole batches (sample_rotation.rs)
                 let batch = if one_sample == 0 {
                     0
                 } else {
-                    (left / one_sample).min(32).min(samples)
+                    BATCHES
+                        .into_iter()
+                        .find(|&b| indexed(b) && cdf_len(b) * 4 <= left)
+                        .unwrap_or(1)
                 };
-                let eq_cache = self.eq_union_max > 0 && batch * one_sample + eq_cache_bytes <= left;
+                let eq_cache = self.eq_union_max > 0 && cdf_len(batch) * 4 + eq_cache_bytes <= left;
                 (batch, eq_cache)
             }
         };
-        let mut need_bytes = fixed + batch * one_sample + if eq_cache { eq_cache_bytes } else { 0 };
-        if need_bytes > budget_bytes {
+        let mut need_bytes = fixed + cdf_len(batch) * 4 + if eq_cache { eq_cache_bytes } else { 0 };
+        if need_bytes > budget_bytes || !indexed(batch) {
             return Ok(None);
         }
         let nets = need_bytes + net_bytes <= budget_bytes;
@@ -630,10 +658,19 @@ impl Plan {
             batch,
             eq_cache,
             nets,
+            cdf_len: cdf_len(batch),
             need_bytes,
             launches,
         }))
     }
+}
+
+/// Samples per multiway batch a plan may pick, largest first.
+const BATCHES: [usize; 6] = [32, 16, 8, 4, 2, 1];
+
+/// Entries of the hash table that finds equal reaches among `capacity` slots.
+fn share_table_len(capacity: usize) -> usize {
+    (2 * capacity).next_power_of_two()
 }
 
 /// The coarsest cut `choose` picks by itself. Measured on a 32 GB card
@@ -678,8 +715,7 @@ pub(super) fn choose(
             }
         }
         let plan = Plan::build(s, lists, parts)?;
-        least =
-            least.min(plan.fixed_bytes(s, lists)? + plan.mw_capacity_max * (NUM_CLASSES + 1) * 4);
+        least = least.min(plan.fixed_bytes(s, lists)? + plan.least_cdf_bytes(lists));
         let Some(fit) = plan.fit(s, lists, budget, None)? else {
             continue;
         };
@@ -727,7 +763,7 @@ pub fn large_tree_need_mb(s: &PreflopSolver) -> f64 {
         let Ok(fixed) = plan.tree_bytes(s, &lists) else {
             continue;
         };
-        least = least.min((fixed + plan.mw_capacity_max * (NUM_CLASSES + 1) * 4) as f64 / 1e6);
+        least = least.min((fixed + plan.least_cdf_bytes(&lists)) as f64 / 1e6);
     }
     least
 }
@@ -792,6 +828,7 @@ pub fn large_need_of(cfg: &super::super::PreflopConfig, est: &super::super::Tree
         words += 1.01 * n + union + (union + seats) + union * np; // slots, blocks, work, compact maps
         words += g.multiway_terminals as f64 + 2.0 * part; // terminal list, flags and probabilities
         words += part * nc + part * (nc + 1.0); // normalized reaches, one sample of CDFs
+        words += static_cdf::TABLE_WORDS as f64 + 5.0 * part; // packed row tables, equal reaches
     }
     (words * 4.0 + 4.0 + SLACK_BYTES as f64) / 1e6
 }
@@ -861,7 +898,7 @@ pub fn large_plan_report(s: &PreflopSolver, budget_mb: u64) -> serde_json::Value
             "table_words": [plan.eq_slots.len(), plan.eq_blocks.len(), plan.eq_work.len(),
                 plan.mw_slots.len(), plan.mw_blocks.len(), plan.mw_work.len(), plan.mw_compact.len()],
             "chunk_base": plan.chunk_base, "mw_terms_max": plan.mw_terms_max, "fixed_mb": fixed as f64 / 1e6,
-            "least_mb": (fixed + plan.mw_capacity_max * (NUM_CLASSES + 1) * 4) as f64 / 1e6,
+            "least_mb": (fixed + plan.least_cdf_bytes(&lists)) as f64 / 1e6,
             "fit": fit.map(|f| serde_json::json!({"batch": f.batch, "eq_cache": f.eq_cache, "nets": f.nets, "need_mb": f.need_bytes as f64 / 1e6, "launches": f.launches})),
         }));
     }
@@ -1122,6 +1159,58 @@ pub(super) struct Device {
     d_stash: CudaSlice<f32>,
 }
 
+/// The kernels that build the CDF of equal opponent reaches once (exact_reuse.rs),
+/// on the packed tables (static_cdf.rs), with room for the largest part.
+pub(super) struct Sharing {
+    classify: CudaFunction,
+    writer: CudaFunction,
+    terminal: CudaFunction,
+    d_table: CudaSlice<u32>,
+    d_aliases: CudaSlice<u32>,
+}
+
+impl PreflopGpu {
+    /// Put the packed CDF tables and their kernels beside a large-game engine
+    /// (the constructor sized its CDF buffer for them). They do the normal
+    /// kernels' arithmetic in the same order, so values keep every bit.
+    pub(super) fn pack_large(&mut self, s: &PreflopSolver) -> Result<(), String> {
+        if self.use_multiway == 0 {
+            return Ok(());
+        }
+        let deck = s.multiway.as_ref().ok_or("sample tables missing")?;
+        let (prefix, hand, offsets, stride) = static_cdf::host_tables(deck, self.mw_batch as usize);
+        let capacity = self.d_mw_normalized.len() / NUM_CLASSES;
+        if self.d_mw_cdf.len() != capacity * stride as usize {
+            return Err("large-game mode: the CDF buffer does not hold the packed rows".into());
+        }
+        let module = self
+            ._ctx
+            .load_module(static_cdf::ordinary::compiled(&self._ctx)?)
+            .map_err(e)?;
+        let func = |name: &str| module.load_function(name).map_err(e);
+        self.large_sharing = Some(Sharing {
+            classify: func("pf_exact_reuse_classify")?,
+            writer: func("pf_static_cdf")?,
+            terminal: func("pf_static_terminal")?,
+            d_table: self
+                .stream
+                .alloc_zeros(share_table_len(capacity))
+                .map_err(e)?,
+            d_aliases: self.stream.alloc_zeros(capacity).map_err(e)?,
+        });
+        self.static_cdf = Some(static_cdf::Packed {
+            prefix: self.stream.clone_htod(&prefix).map_err(e)?,
+            hand: self.stream.clone_htod(&hand).map_err(e)?,
+            offsets: self.stream.clone_htod(&offsets).map_err(e)?,
+            writer: func("pf_ordinary_static_cdf")?,
+            terminal: func("pf_ordinary_static_terminal")?,
+            stride,
+            original_bytes: capacity * self.mw_batch as usize * (NUM_CLASSES + 1) * 4,
+        });
+        Ok(())
+    }
+}
+
 impl Device {
     pub(super) fn new(gpu: &PreflopGpu, selected: Selected) -> Result<Self, String> {
         let roots = (selected.plan.frontier.1 as usize).max(1);
@@ -1190,6 +1279,7 @@ impl PreflopGpu {
             false,
             false,
             None,
+            false,
             false,
             Some(Selected { plan, fit, lists }),
         )
@@ -1675,10 +1765,51 @@ impl PreflopGpu {
                     shared_mem_bytes: 0,
                 })
                 .map_err(e)?;
+            let k = self.static_cdf.as_ref().ok_or("packed tables missing")?;
+            let sharing = self.large_sharing.as_mut().ok_or("packed tables missing")?;
+            // Equal reaches share one CDF where a slot is its place in the
+            // seat's work list, which only the compact map gives.
+            if t.compact {
+                let table_len = share_table_len(work_count as usize) as u32;
+                let mask = table_len - 1;
+                self.stream
+                    .launch_builder(&self.f_multiway_clear_active)
+                    .arg(&mut sharing.d_table)
+                    .arg(&table_len)
+                    .launch(LaunchConfig {
+                        grid_dim: (table_len.div_ceil(256), 1, 1),
+                        block_dim: (256, 1, 1),
+                        shared_mem_bytes: 0,
+                    })
+                    .map_err(e)?;
+                self.stream
+                    .launch_builder(&sharing.classify)
+                    .arg(&work)
+                    .arg(&work_start)
+                    .arg(&blocks)
+                    .arg(&self.d_reach_mass)
+                    .arg(&self.d_mw_active)
+                    .arg(&gate)
+                    .arg(&self.d_mw_normalized)
+                    .arg(&mut sharing.d_table)
+                    .arg(&mask)
+                    .arg(&mut sharing.d_aliases)
+                    .launch(LaunchConfig {
+                        grid_dim: (work_count, 1, 1),
+                        block_dim: (32, 1, 1),
+                        shared_mem_bytes: 0,
+                    })
+                    .map_err(e)?;
+            }
+            let (writer, terminal) = if t.compact {
+                (&sharing.writer, &sharing.terminal)
+            } else {
+                (&k.writer, &k.terminal)
+            };
             for sample_start in (0..samples).step_by(self.mw_batch as usize) {
                 let sample_count = self.mw_batch.min(samples - sample_start);
-                self.stream
-                    .launch_builder(&self.f_multiway_cdf)
+                let mut launch = self.stream.launch_builder(writer);
+                launch
                     .arg(&work)
                     .arg(&work_start)
                     .arg(&blocks)
@@ -1691,15 +1822,23 @@ impl PreflopGpu {
                     .arg(&mut self.d_mw_cdf)
                     .arg(&sample_start)
                     .arg(&sample_count)
-                    .arg(&self.mw_batch)
+                    .arg(&self.mw_batch);
+                if t.compact {
+                    launch.arg(&sharing.d_aliases);
+                }
+                launch
+                    .arg(&k.stride)
+                    .arg(&k.prefix)
+                    .arg(&k.offsets)
                     .launch(LaunchConfig {
-                        grid_dim: (work_count, sample_count.div_ceil(4), 1),
+                        // one block per slot takes the whole batch
+                        grid_dim: (work_count, 1, 1),
                         block_dim: (128, 1, 1),
                         shared_mem_bytes: 0,
                     })
                     .map_err(e)?;
-                self.stream
-                    .launch_builder(&self.f_multiway_terminal)
+                let mut launch = self.stream.launch_builder(terminal);
+                launch
                     .arg(&terms)
                     .arg(&p)
                     .arg(&self.np)
@@ -1713,14 +1852,21 @@ impl PreflopGpu {
                     .arg(&slot_count)
                     .arg(&compact)
                     .arg(&self.d_mw_cdf)
-                    .arg(&self.d_mw_lower)
+                    .arg(&k.hand)
                     .arg(&self.d_mw_upper)
                     .arg(&sample_start)
                     .arg(&sample_count)
                     .arg(&self.mw_batch)
                     .arg(&samples)
                     .arg(&self.d_val_slot)
-                    .arg(&mut self.d_val)
+                    .arg(&mut self.d_val);
+                if t.compact {
+                    launch.arg(&sharing.d_aliases);
+                }
+                launch
+                    .arg(&k.stride)
+                    .arg(&k.offsets)
+                    .arg(&0i32)
                     .launch(LaunchConfig {
                         block_dim: (192, 1, 1),
                         ..Self::cfg(mn)

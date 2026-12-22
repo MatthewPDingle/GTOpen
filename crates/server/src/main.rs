@@ -407,7 +407,8 @@ fn pf_engine_plan(
 
 /// `gpu_need_mb` is what the normal GPU solve needs and `gpu_large_mb` what
 /// its large-game mode needs (infinite when the mode does not cover the
-/// game). The normal solve is used whenever it fits, as the solve does.
+/// game). A game that fits in one piece is shown as that; when it only just
+/// fits, the solve may still take it in parts, which is faster then.
 fn pf_engine_plan_on(
     card: PfCard,
     arena_mb: f64,

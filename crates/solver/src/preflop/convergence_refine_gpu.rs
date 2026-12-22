@@ -296,6 +296,7 @@ impl PreflopSolver {
             pf_free: None,
             trust_epoch: 0,
             leaf: None,
+            leaf3: None,
             balanced_cache: Default::default(),
         };
         let learning: std::collections::HashSet<usize> = plan["learning_node_indices"]

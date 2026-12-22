@@ -46,13 +46,34 @@ impl Maps {
             out.offsets
                 .push(out.offsets.last().unwrap() + boundaries.len() as u32);
         }
-        out.stride = (0..1024)
-            .map(|s| out.offsets[(s + batch).min(1024)] - out.offsets[s])
-            .max()
-            .unwrap();
+        out.stride = row_stride(&out.offsets, batch);
         out
     }
 }
+
+/// Floats a slot's packed row needs for any `batch` consecutive samples.
+fn row_stride(offsets: &[u32], batch: usize) -> u32 {
+    (0..1024)
+        .map(|s| offsets[(s + batch).min(1024)] - offsets[s])
+        .max()
+        .unwrap()
+}
+
+/// `row_stride` for batches of 1 to 32 samples (index 0 is unused), to size
+/// a plan before any table is built.
+pub(super) fn row_strides(d: &CoupledDeck) -> [u32; 33] {
+    let offsets = Maps::with_batch(d, 32).offsets;
+    std::array::from_fn(|batch| {
+        if batch == 0 {
+            0
+        } else {
+            row_stride(&offsets, batch)
+        }
+    })
+}
+
+/// Words of the packed layout's sample tables: prefixes, hands and offsets.
+pub(super) const TABLE_WORDS: usize = 1024 * 170 + 1024 * 169 + 1025;
 
 /// The packed layout's host tables for a sample order: prefix rows, hand
 /// rows, cumulative offsets, and the widest batch (the row stride it needs).

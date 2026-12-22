@@ -614,7 +614,7 @@ fn the_cut_shrinks_what_the_card_holds_and_budgets_decide_the_rest() {
         assert!(fixed < last, "{parts} parts: {fixed} vs {last}");
         last = fixed;
         // too little: no fit; enough for one sample: batch 1 and no cache; plenty: all of it
-        let one = plan.mw_capacity_max * (NUM_CLASSES + 1) * 4;
+        let one = plan.least_cdf_bytes(&lists);
         assert_eq!(plan.fit(&s, &lists, fixed + one - 1, None).unwrap(), None);
         let least = plan.fit(&s, &lists, fixed + one, None).unwrap().unwrap();
         assert_eq!(
@@ -637,7 +637,7 @@ fn the_cut_shrinks_what_the_card_holds_and_budgets_decide_the_rest() {
     for (name, s) in named_net3_fixtures() {
         let lists = Lists::build(&s).unwrap();
         let plan = Plan::build(&s, &lists, 8).unwrap();
-        let one = plan.mw_capacity_max * (NUM_CLASSES + 1) * 4;
+        let one = plan.least_cdf_bytes(&lists);
         let least = plan.fixed_bytes(&s, &lists).unwrap() + one;
         let nets = leafnet::LeafNetGpu::bytes(&s) + leaf3::Leaf3Gpu::net_bytes(&s);
         assert!(nets > 0, "{name}");
@@ -1113,6 +1113,48 @@ mod on_the_card {
             );
             assert!(bits(&normal) == bits(&large), "round {round}");
             assert_eq!(format!("{want:?}"), format!("{got:?}"), "round {round}");
+        }
+    }
+
+    #[test]
+    fn a_small_game_that_only_just_fits_keeps_whole_packed_batches() {
+        let s = game(6, "static", &[2.5, 4.0], 3, true);
+        // the budgets that leave the normal plan batches the sample rotation
+        // cannot use: more than it needs, less than full batches take
+        let least = minimum_need_mb(&s).ceil() as u64;
+        let (budget, batch) = (least..4000)
+            .step_by(4)
+            .find_map(|budget| {
+                let batch = PreflopGpu::new(&s, budget).ok()?.layout().0;
+                (batch > 8 && !batch.is_power_of_two()).then_some((budget, batch))
+            })
+            .expect("a budget that squeezes the batches");
+        let (mut was, selection) = PreflopGpu::new_in_one_piece(&s, budget).unwrap();
+        assert_eq!(selection.mode, "normal_gpu");
+        assert_eq!(was.layout().0, batch);
+        let ctx = CudaContext::new(0).unwrap();
+        let before = used_bytes(&ctx);
+        let (mut g, selection) = PreflopGpu::new_throughput(&s, budget).unwrap();
+        println!("{budget} MB: batches of {batch}, now {selection:?}");
+        assert_eq!(selection.mode, "normal_gpu");
+        assert_eq!(g.layout().0, 1 << batch.ilog2());
+        assert!((used_bytes(&ctx) - before) as f64 / 1e6 <= budget as f64);
+        // the same solve, to the rounding of their batches
+        let (mut a, mut b) = (0, 0);
+        for round in 0..5 {
+            was.try_iterate_counter(&mut a, None).unwrap();
+            g.try_iterate_counter(&mut b, None).unwrap();
+            let (want, got) = (was.gaps_and_evs().unwrap(), g.gaps_and_evs().unwrap());
+            assert!(
+                close(&want, &got, 2e-4),
+                "round {round}: {want:?} vs {got:?}"
+            );
+        }
+        drop((was, g));
+        // and either way the solve can learn on a rotating share
+        for plan in [PreflopGpu::new_in_one_piece, PreflopGpu::new_throughput] {
+            let (mut g, _) = plan(&s, budget).unwrap();
+            g.learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED).unwrap();
         }
     }
 

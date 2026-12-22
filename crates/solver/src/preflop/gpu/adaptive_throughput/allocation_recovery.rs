@@ -116,6 +116,7 @@ fn actual_partial_allocation_failure_recovers_without_leaking_or_changing_math()
     let normal_bytes = memory(&ctx)["used"].as_u64().unwrap() - before["used"].as_u64().unwrap();
     assert!(normal_bytes > 0);
     let layout = (normal.mw_batch, normal.use_eq_cache, normal.use_mw_compact);
+    let normal_cdf = 4 * normal.d_mw_cdf.len() as u64;
     let expected = rounds(&mut normal, &mut baseline);
     drop(normal);
     assert_eq!(memory(&ctx)["used"], before["used"]);
@@ -126,7 +127,7 @@ fn actual_partial_allocation_failure_recovers_without_leaking_or_changing_math()
         EVENTS.with(|x| x.borrow_mut().clear());
         ARMED.with(|x| x.set(true));
         let (mut g, report) =
-            PreflopGpu::adaptive_with_offsets(&s, 2000, Ok(2_000_000_000), narrow).unwrap();
+            PreflopGpu::adaptive_with_offsets(&s, 2000, Ok(2_000_000_000), narrow, false).unwrap();
         assert!(
             !report.narrow_offsets,
             "fallback must report ordinary wide kernels"
@@ -144,9 +145,16 @@ fn actual_partial_allocation_failure_recovers_without_leaking_or_changing_math()
         assert_eq!(s.iteration, age);
         assert_eq!(s.arena_snapshot(), pristine);
         let fallback_memory = memory(&ctx);
+        // the narrow fallback packs its CDFs: smaller rows, and their tables
+        let packed = if report.static_cdf {
+            4 * (g.d_mw_cdf.len() + static_cdf::TABLE_WORDS) as u64
+        } else {
+            normal_cdf
+        };
+        assert_eq!(report.static_cdf, narrow);
         assert_eq!(
             fallback_memory["used"].as_u64().unwrap(),
-            before["used"].as_u64().unwrap() + normal_bytes,
+            before["used"].as_u64().unwrap() + normal_bytes - normal_cdf + packed,
             "only ordinary-engine buffers may remain after the failed optimized attempt"
         );
         assert_eq!((g.mw_batch, g.use_eq_cache, g.use_mw_compact), layout);

@@ -244,3 +244,7 @@ required-features = ["gpu"]
 [[example]]
 name = "large_game_bench"
 required-features = ["gpu"]
+
+[[example]]
+name = "preflop_layouts"
+required-features = ["gpu"]
