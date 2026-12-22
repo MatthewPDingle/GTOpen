@@ -70,7 +70,7 @@ fn choose<T>(
 impl PreflopGpu {
     /// The fastest plan this card has room for: shared evaluation of the
     /// whole tree, else the normal plan, else the tree in parts (large-game
-    /// mode). A normal plan that memory has squeezed gives way to the parts.
+    /// mode). A normal plan gives way to the parts where those are faster.
     pub fn new_throughput(
         s: &PreflopSolver,
         budget_mb: u64,
@@ -152,10 +152,10 @@ impl PreflopGpu {
             }
             Err(large) => large,
         };
-        // no parts after all: a squeezed plan in one piece still beats the CPU
+        // no parts after all: a slower plan in one piece still beats the CPU
         if parts {
-            if let Ok(squeezed) = Self::adaptive_with_offsets(s, budget_mb, free, true, false) {
-                return Ok(squeezed);
+            if let Ok(whole) = Self::adaptive_with_offsets(s, budget_mb, free, true, false) {
+                return Ok(whole);
             }
         }
         Err(format!("{whole}; large-game mode: {large}"))
@@ -170,13 +170,13 @@ impl PreflopGpu {
     }
 
     /// The whole tree at once: shared evaluation, else the normal plan (with
-    /// `unsqueezed`, only one that memory has not slowed down).
+    /// `or_parts`, only where large-game mode is not faster).
     fn adaptive_with_offsets(
         s: &PreflopSolver,
         budget_mb: u64,
         free: Result<usize, String>,
         narrow: bool,
-        unsqueezed: bool,
+        or_parts: bool,
     ) -> Result<(Self, ThroughputSelection), String> {
         let mut static_error = None;
         let (mut g, mut report) = choose(
@@ -210,8 +210,8 @@ impl PreflopGpu {
                 }
             },
             || {
-                if unsqueezed {
-                    Self::new_unsqueezed(s, budget_mb)
+                if or_parts {
+                    Self::new_if_faster_than_parts(s, budget_mb)
                 } else {
                     Self::new(s, budget_mb)
                 }
@@ -249,19 +249,20 @@ impl PreflopGpu {
 }
 
 #[cfg(test)]
-mod squeezed_tests {
-    use super::super::squeezed;
+mod choice_tests {
+    use super::super::{slower_than_parts, PARTS_FROM_NODES};
 
     #[test]
-    fn a_plan_is_squeezed_when_it_cannot_rotate_or_cache() {
-        for batch in [1, 2, 4, 8, 16, 32] {
-            assert_eq!(squeezed(batch, false), None, "batches of {batch}");
-            assert!(squeezed(batch, true).unwrap().contains("cache"));
-        }
-        for batch in [3, 7, 22, 31] {
-            let why = squeezed(batch, false).unwrap();
+    fn a_normal_plan_gives_way_when_memory_cuts_it_or_the_game_is_big() {
+        assert_eq!(slower_than_parts(700_000, 32, false), None);
+        for batch in [1, 2, 7, 16, 22] {
+            let why = slower_than_parts(700_000, batch, false).unwrap();
             assert!(why.contains(&format!("{batch}-sample")), "{why}");
         }
+        let why = slower_than_parts(700_000, 32, true).unwrap();
+        assert!(why.contains("cache"), "{why}");
+        assert_eq!(slower_than_parts(PARTS_FROM_NODES - 1, 32, false), None);
+        assert!(slower_than_parts(PARTS_FROM_NODES, 32, false).is_some());
     }
 }
 

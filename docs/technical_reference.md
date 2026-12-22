@@ -332,10 +332,11 @@ The coupled-deck seven-seat validation game (1,003,570 nodes, 200 bb, RTX
 3090) used approximately **13.1 GB VRAM**. A 500-iteration continuation
 averaged **4.68 seconds per iteration** (39 minutes in iteration work, plus
 accuracy checks and saves). This is substantially more computation than the
-legacy product model. GPU scratch batches shrink to fit memory; when they
-would shrink to a size that cannot learn on a rotating share of the samples,
-or leave no room for the heads-up equity cache, the game is solved in parts
-instead (large-game mode), which has room for both. CPU uses the
+legacy product model. GPU scratch batches shrink to fit memory, which slows
+the solve; where they would have to, or where the heads-up equity cache has no
+room, the game is solved in parts instead (large-game mode), which has room
+for both. So is a game of 2 million nodes or more that is too big for the
+shared evaluation plan. The answer is the same. CPU uses the
 same model but large multiway trees are much slower. See the
 [validation evidence](../research/multiway-equity-audit/README.md).
 

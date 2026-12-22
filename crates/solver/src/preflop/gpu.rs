@@ -1443,17 +1443,29 @@ fn multiway_terminal_key_stats(s: &PreflopSolver, sources: &[u32], terms: &[u32]
     );
 }
 
-/// What a normal plan of this multiway batch gives up when the game only just
-/// fits the card, or None when it gives up nothing that matters: learning on
-/// a rotating share of the samples needs batches that divide its steps
-/// (sample_rotation.rs), and rounds on every sample take many times longer.
-fn squeezed(mw_batch: usize, hu_cache_left_out: bool) -> Option<String> {
-    if !sample_rotation::whole_batches(mw_batch) {
-        return Some(format!(
+/// From this many nodes on, large-game mode is the faster plan even where the
+/// normal one has room for full batches and its cache (an RTX 5090 with
+/// 2,003,000 nodes: 0.22 s a round against 0.23, 1.4 s against 1.7 on every
+/// sample). Smaller games lose more to the extra launches than they gain.
+const PARTS_FROM_NODES: usize = 2_000_000;
+
+/// Why large-game mode should take a game of `nodes` nodes over a normal plan
+/// with these choices, or None when the normal plan is the faster one. A plan
+/// that memory has cut to smaller multiway batches lost in every game timed
+/// (700,000 to 5.8M nodes, batches of 2 to 23): 1.2 to 2.8 times slower, 2 to 5.6
+/// on every sample.
+fn slower_than_parts(nodes: usize, mw_batch: usize, hu_cache_left_out: bool) -> Option<String> {
+    if mw_batch < 32 {
+        Some(format!(
             "in one piece there is only room for {mw_batch}-sample multiway batches"
-        ));
+        ))
+    } else if hu_cache_left_out {
+        Some("in one piece there is no room for the heads-up cache".into())
+    } else if nodes >= PARTS_FROM_NODES {
+        Some(format!("{nodes} nodes solve faster in parts"))
+    } else {
+        None
     }
-    hu_cache_left_out.then(|| "in one piece there is no room for the heads-up cache".into())
 }
 
 impl PreflopGpu {
@@ -1564,9 +1576,9 @@ impl PreflopGpu {
         )
     }
 
-    /// `new`, but only when the game fits without giving up speed (see
-    /// `squeezed`), so that the caller can try large-game mode first.
-    fn new_unsqueezed(s: &PreflopSolver, budget_mb: u64) -> Result<Self, String> {
+    /// `new`, but declined where large-game mode is faster
+    /// (`slower_than_parts`).
+    fn new_if_faster_than_parts(s: &PreflopSolver, budget_mb: u64) -> Result<Self, String> {
         Self::construct(
             s, budget_mb, true, false, false, false, None, false, true, None,
         )
@@ -1574,8 +1586,9 @@ impl PreflopGpu {
 
     /// `large` = None builds the normal plan exactly as before. Some swaps
     /// in large-game mode's block tables and scratch sizes (large_game.rs);
-    /// the kernels and every other table are the same. `unsqueezed` declines
-    /// a normal plan that memory has made slow, before it allocates anything.
+    /// the kernels and every other table are the same. `or_parts`
+    /// declines a normal plan that large-game mode beats, before anything of
+    /// it is on the card.
     fn construct(
         s: &PreflopSolver,
         budget_mb: u64,
@@ -1585,7 +1598,7 @@ impl PreflopGpu {
         unrolled: bool,
         _cohort_limit_mb: Option<u64>,
         _narrow: bool,
-        unsqueezed: bool,
+        or_parts: bool,
         mut large: Option<large_game::Selected>,
     ) -> Result<Self, String> {
         if large.is_some() && (cohorts || unrolled || _narrow) {
@@ -1990,9 +2003,9 @@ impl PreflopGpu {
                 .as_ref()
                 .map_or(eq_cache_fits, |r| r.use_eq_cache),
         };
-        if unsqueezed && large.is_none() && use_multiway {
+        if or_parts && large.is_none() && use_multiway {
             let cache_left_out = !eq_plan.blocks.is_empty() && !use_eq_cache;
-            if let Some(why) = squeezed(mw_batch, cache_left_out) {
+            if let Some(why) = slower_than_parts(n, mw_batch, cache_left_out) {
                 return Err(format!("{why} (~{need:.0} MB VRAM, budget {budget_mb} MB)"));
             }
         }
