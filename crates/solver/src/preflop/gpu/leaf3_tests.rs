@@ -284,10 +284,11 @@ fn a_game_without_the_net_has_no_three_player_tables() {
     assert!(close(&cpu, &gpu), "cpu {cpu:?} gpu {gpu:?}");
 }
 
-/// A refresh on the card (reaches gathered there, the net on the host) gives
-/// the host's refresh at the same average strategies, with the shipped net,
-/// whose output follows the ranges; the plans that cannot gather say so and
-/// leave the host to refresh after a download.
+/// A refresh on the card gives the host's refresh at the same average
+/// strategies, on every plan, with the shipped net, whose output follows the
+/// ranges; and a settled solve is left with the net's word on its last
+/// strategies on both sides. An engine without the net says so and leaves the
+/// host to refresh after a download.
 #[test]
 fn a_refresh_on_the_card_matches_the_host_refresh() {
     let shipped = crate::preflop::leaf3::LeafNet3::load_shipped("v1").unwrap();
@@ -309,25 +310,30 @@ fn a_refresh_on_the_card_matches_the_host_refresh() {
             g.iterate(&mut s).unwrap(); // moves the host's count, not its arenas
         }
         let round = s.iteration;
-        if plan == "large" {
-            assert!(!g.refresh_leaf3_on_gpu(&mut s, round).unwrap(), "{at}");
-            continue;
-        }
+        assert_eq!(g.large_game().is_some(), plan == "large", "{at}");
+        assert!(g.can_refresh_leaf3_gpu(&s), "{at}");
+        let before = s.leaf3.as_ref().unwrap().corr.clone();
         assert!(g.refresh_leaf3_on_gpu(&mut s, round).unwrap(), "{at}");
+        // the host's copy is one refresh behind until a snapshot is published
+        assert!(s.leaf3.as_ref().unwrap().corr == before, "{at}");
+        g.upload_leaf3_corr(&s).unwrap(); // and does not overwrite the card's
+        g.sync_leaf_corr_to_cpu(&mut s).unwrap();
         let st = s.leaf3.as_ref().unwrap();
         assert_eq!(st.fresh_at, Some(round), "{at}");
         let on_card = st.corr.clone();
-        // the device holds what the host computed
         let evaluated = g.gaps_and_evs().unwrap();
         // the host's way: download the solve, walk it, run the net
+        let differ = |a: &[f32], b: &[f32]| -> f32 {
+            a.iter()
+                .zip(b)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0f32, f32::max)
+        };
         g.sync_to_cpu(&mut s).unwrap();
         s.refresh_leaf3_values().unwrap();
         let on_host = &s.leaf3.as_ref().unwrap().corr;
-        let worst = on_card
-            .iter()
-            .zip(on_host)
-            .map(|(a, b)| (a - b).abs())
-            .fold(0f32, f32::max);
+        let worst = differ(&on_card, on_host);
+        println!("{at}: corrections differ by {worst:e}");
         assert!(worst < 1e-4, "{at}: corrections differ by {worst}");
         let spread = on_host.iter().fold(0f32, |m, v| m.max(v.abs()));
         assert!(spread > 0.01, "{at}: the net says nothing ({spread})");
@@ -336,5 +342,24 @@ fn a_refresh_on_the_card_matches_the_host_refresh() {
             close(&host, &evaluated),
             "{at}: cpu {host:?} gpu {evaluated:?}"
         );
+        // ended off the schedule: settled on the card, nothing left for the host
+        g.upload_leaf3_corr(&s).unwrap();
+        for _ in 0..3 {
+            g.iterate(&mut s).unwrap();
+        }
+        g.sync_to_cpu(&mut s).unwrap();
+        g.leaf_settle_on_gpu(&mut s, round + 3).unwrap();
+        let st = s.leaf3.as_ref().unwrap();
+        assert_eq!(st.fresh_at, Some(round + 3), "{at}");
+        let (settled, refreshes) = (st.corr.clone(), st.refreshes);
+        assert!(differ(&settled, &on_card) > 0.0, "{at}: nothing moved");
+        s.leaf3_settle(false);
+        assert_eq!(s.leaf3.as_ref().unwrap().refreshes, refreshes, "{at}");
+        s.leaf3_settle(true);
+        let worst = differ(&settled, &s.leaf3.as_ref().unwrap().corr);
+        assert!(worst < 1e-4, "{at}: settled corrections differ by {worst}");
+        // no net on the card: the host refreshes
+        g.leaf3.as_mut().unwrap().drop_net();
+        assert!(!g.refresh_leaf3_on_gpu(&mut s, round + 3).unwrap(), "{at}");
     }
 }
