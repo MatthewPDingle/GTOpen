@@ -5,21 +5,31 @@ few rounds, then play ways of timing the checks on the recordings.
     python tools/research/check_timing.py record --out DIR [--games six,ks7h2d]
     python tools/research/check_timing.py show DIR
     python tools/research/check_timing.py gaps DIR
+    python tools/research/check_timing.py app --before OLD-SERVER --after NEW-SERVER --out FILE
 
 `record` runs `crates/solver/examples/check_trace.rs`, one process per game
 (it takes the card's turn for each solve). A check does not change a solve,
-so one recording answers for every timing. Standard library only.
+so one recording answers for every timing (`check_trace replay` plays them).
+`app` times whole solves on two builds of the server, one after the other, as
+the page asks for them, and says whether they ended with the same strategies.
+Standard library only.
 """
 
 import argparse
+import contextlib
 import glob
+import hashlib
 import json
 import os
 import subprocess
 import sys
+import tempfile
+import time
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from preflop_solve_timing import CASH, GAMES, game  # noqa: E402
+from preflop_solve_timing import CASH, GAMES, call, game  # noqa: E402
+from report_trust_timing import RANGE_IP, RANGE_OOP, STREETS  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -120,6 +130,122 @@ def gaps(args):
             print(" ".join(f"{x:g}" for x in row), f"= {sum(row):.2f}")
 
 
+def heads_up(board, pot=60, stack=970, target=0.3):
+    return ("", {"board": board, "range_oop": RANGE_OOP, "range_ip": RANGE_IP, "starting_pot": pot,
+                 "effective_stack": stack, "allin_threshold": 67, "max_raises": 3, "oop": STREETS,
+                 "ip": STREETS}, target)
+
+
+THREE = ("/mw", {"board": "Ks9s4c", "ranges": [RANGE_OOP, RANGE_IP, RANGE_IP], "starting_pot": 90,
+                 "stacks": [970, 970, 970], "sizes": [{"bet": "50", "raise": "60"}] * 3,
+                 "allin_threshold": 67, "max_raises": 2}, 0.5)
+APP = {
+    "ks7h2d": heads_up("Ks7h2d"),
+    "9h8h6d": heads_up("9h8h6d"),
+    "ks7h2d to 0.1%": heads_up("Ks7h2d", target=0.1),
+    "threebet_ks7h2d": heads_up("Ks7h2d", 200, 900),
+    "turn": heads_up("Ks7h2d5c"),
+    "three_players": THREE,
+    **{name: ("/preflop", PREFLOP[name], 0.005) for name in ("six", "short_stacks", "final_table", "eight_plain")},
+}
+
+
+@contextlib.contextmanager
+def card_turn():
+    """The card's shared turn (`gpu_turn.rs`), for as long as the solve runs."""
+    folder = os.environ.get("ProgramData") if os.name == "nt" else tempfile.gettempdir()
+    with open(os.path.join(folder, "gtopen-gpu-0.lock"), "a+b") as f:
+        f.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            while True:
+                try:
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.1)
+        else:
+            import fcntl
+
+            fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def solve_in_app(url, name, old):
+    """One press of SOLVE on a fresh spot: seconds, rounds, checks, the end."""
+    kind, spot, target = APP[name]
+    call(url, f"/api{kind}/spot", spot)
+    if kind == "/preflop":
+        body = {"iterations": 3000, "target_gap": target, "early_preview": True}
+        every = 50
+    else:
+        body = {"max_iterations": 1000, "target_exploit_pct": target}
+        every = 10
+    if old:
+        body["check_every"] = every
+    with card_turn():
+        start = time.monotonic()
+        call(url, f"/api{kind}/solve", body)
+        checks = set()
+        while True:
+            st = call(url, f"/api{kind}/status")
+            checks.add(st.get("accuracy_iteration"))
+            if st["state"] != "running":
+                break
+            time.sleep(0.05)
+        seconds = time.monotonic() - start
+    if st.get("error"):
+        sys.exit(f"{name}: {st['error']}")
+    root = call(url, f"/api{kind}/node", {"path": []})
+    preflop = kind == "/preflop"
+    return {
+        "seconds": round(seconds, 2), "rounds": st["iteration"], "gpu": st["gpu"],
+        "gap": st["gap_total"] if preflop else st["exploit_pct"],
+        "checks": len(checks - {None}) if preflop else len(st["history"]),
+        "evs": st.get("evs"),
+        "end": hashlib.sha256(json.dumps(root, sort_keys=True).encode()).hexdigest()[:12],
+    }
+
+
+def app(args):
+    sides = {"before": (args.before, 3796), "after": (args.after, 3797)}
+    out, servers = {}, []
+    try:
+        for name, (exe, port) in sides.items():
+            log = open(f"{args.out}.{name}.log", "w")
+            servers.append(subprocess.Popen(
+                [exe], cwd=ROOT, stdout=log, stderr=log, env={**os.environ, "PORT": str(port), "GTOPEN_HOST": "127.0.0.1"}))
+            for _ in range(600):
+                try:
+                    urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=5).read()
+                    break
+                except OSError:
+                    time.sleep(0.2)
+        for name in args.games.split(",") if args.games else APP:
+            rows = {side: [] for side in sides}
+            for _ in range(args.repeat):
+                for side, (_, port) in sides.items():
+                    rows[side].append(solve_in_app(f"http://127.0.0.1:{port}", name, side == "before"))
+            out[name] = rows
+            with open(args.out, "w") as f:
+                json.dump(out, f, indent=1)
+            a, b = (min(rows[side], key=lambda r: r["seconds"]) for side in sides)
+            print(f"{name}: {a['seconds']} s, {a['checks']} checks, round {a['rounds']}, gap {a['gap']:.5f} / "
+                  f"{b['seconds']} s, {b['checks']} checks, round {b['rounds']}, gap {b['gap']:.5f}; "
+                  f"{100 * (1 - b['seconds'] / a['seconds']):.0f}% less time, "
+                  f"{'the same strategies' if a['end'] == b['end'] else 'other strategies'}, card {a['gpu']}/{b['gpu']}",
+                  flush=True)
+    finally:
+        for server in servers:
+            server.terminate()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="what", required=True)
@@ -131,8 +257,14 @@ def main():
     s.add_argument("folder")
     g = sub.add_parser("gaps")
     g.add_argument("folder")
+    a = sub.add_parser("app")
+    a.add_argument("--before", required=True, help="the server program without the change")
+    a.add_argument("--after", required=True, help="the server program with it")
+    a.add_argument("--games", default="")
+    a.add_argument("--repeat", type=int, default=2, help="solves on each side; the fastest counts")
+    a.add_argument("--out", required=True)
     args = p.parse_args()
-    {"record": record, "show": show, "gaps": gaps}[args.what](args)
+    {"record": record, "show": show, "gaps": gaps, "app": app}[args.what](args)
 
 
 if __name__ == "__main__":

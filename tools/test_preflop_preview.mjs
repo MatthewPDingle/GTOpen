@@ -21,7 +21,7 @@ assert.doesNotMatch(solveCompletionLabel({state:'done'}),/Target gap reached/);
 assert.match(solveCompletionLabel({state:'stopped',stop_reason:'stopped'}),/^Stopped before the target gap/);
 assert.equal(solveCompletionLabel({state:'stopped',stop_reason:''}),'Stopped · current strategy retained');
 // Same seam the Lab uses: unsupported servers never receive an unknown field.
-const base = Object.freeze({iterations:2000,check_every:50,target_gap:0.005});
+const base = Object.freeze({iterations:2000,target_gap:0.005});
 for (const caps of [undefined,null,{}, {early_preview_v1:false}, {early_preview_v1:1}, {early_preview_v1:'true'}]) {
   assert.equal(supportsEarlyPreview(caps),false);
   assert.deepEqual(earlyPreviewRequest(base,true,supportsEarlyPreview(caps)),base);

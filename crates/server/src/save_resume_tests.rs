@@ -75,7 +75,7 @@ async fn loaded_pcfr_cap_child() {
         let req = SolveRequest {
             max_iterations: 1,
             target_exploit_pct: 0.0,
-            check_every: 1,
+            check_every: Some(1),
             algorithm,
             trust: Some(-1.0),
             sweep: None,
@@ -106,7 +106,7 @@ async fn loaded_pcfr_cap_child() {
     let req = SolveRequest {
         max_iterations: 1,
         target_exploit_pct: 0.0,
-        check_every: 1,
+        check_every: Some(1),
         algorithm: Some("dcfr".into()),
         trust: Some(-1.0),
         sweep: None,

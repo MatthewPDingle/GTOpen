@@ -6,7 +6,7 @@
 //!
 //! cargo run --release --features gpu -p solver --example check_trace -- preflop config.json out.jsonl [every] [max rounds] [stop gap]
 //! cargo run --release --features gpu -p solver --example check_trace -- postflop spot.json out.jsonl [every] [max rounds] [stop %]
-//! cargo run --release -p solver --example check_trace -- replay cost first grid target[,target] recording.jsonl [recording.jsonl ...]
+//! cargo run --release -p solver --example check_trace -- replay every first target[,target] recording.jsonl [recording.jsonl ...]
 //! Env: TRACE_BOARD (postflop: another board), TRACE_CPU=1 (stay on the processor),
 //!      TRACE_BUDGET_MB (preflop: a smaller card, for large-game mode),
 //!      TRACE_SWITCH_EVERY (preflop: rounds between looks at the sample share, default 50).
@@ -249,20 +249,18 @@ fn preflop(args: &[String]) {
     }
 }
 
-/// Play the fixed spacings and a `CheckPlan` on recordings: seconds until a
-/// check meets each target, against a solve that knows the round.
+/// Play a plain spacing and a `CheckPlan` on it on recordings: the round a
+/// solve ends at, its checks, and its time next to the plain spacing's.
 fn replay(args: &[String]) {
     use solver::check_plan::CheckPlan;
-    let cost: f64 = number(args, 2, 1.0);
-    let first: u32 = number(args, 3, 10);
-    let grid: u32 = number(args, 4, 1);
-    let targets: Vec<f64> = args[5].split(',').map(|t| t.parse().unwrap()).collect();
-    let switch: f64 = env("REPLAY_MARK")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(f64::MAX);
-    let mut sums: Vec<(String, f64, f64, f64, usize)> = Vec::new();
-    for file in &args[6..] {
-        let (mut rounds, mut gaps, mut checks) = (vec![0.0f64], Vec::new(), Vec::new());
+    let every: u32 = number(args, 2, 10);
+    let first: u32 = number(args, 3, 2);
+    let targets: Vec<f64> = args[4].split(',').map(|t| t.parse().unwrap()).collect();
+    let mark = env("REPLAY_MARK").and_then(|v| v.parse::<f64>().ok());
+    let (mut time, mut same, mut solves) = (0.0, 0, 0);
+    for file in &args[5..] {
+        let (mut rounds, mut gaps) = (vec![0.0f64], std::collections::BTreeMap::new());
+        let (mut checks, mut kind) = (0.0, String::new());
         for l in std::fs::read_to_string(file).expect("recording").lines() {
             // a recording cut short ends in half a line
             let Ok(v) = serde_json::from_str::<serde_json::Value>(l) else {
@@ -270,81 +268,56 @@ fn replay(args: &[String]) {
             };
             let seconds = v["seconds"].as_f64().unwrap_or(0.0);
             match v["event"].as_str().unwrap() {
+                "game" => kind = v["kind"].as_str().unwrap_or("").to_string(),
                 "round" => rounds.push(
                     rounds.last().unwrap() + seconds + v["refresh_seconds"].as_f64().unwrap_or(0.0),
                 ),
                 "check" => {
-                    gaps.push((
+                    gaps.insert(
                         v["round"].as_u64().unwrap() as u32,
                         v["gap"].as_f64().unwrap(),
-                    ));
-                    checks.push(seconds);
+                    );
+                    checks += seconds;
                 }
                 _ => {}
             }
         }
-        let check = |round: u32| gaps.iter().position(|g| g.0 == round);
-        let name = std::path::Path::new(file)
-            .file_stem()
-            .unwrap()
-            .to_string_lossy()
-            .to_string();
+        let check = checks / gaps.len() as f64;
+        let name = std::path::Path::new(file).file_stem().unwrap();
         for &target in &targets {
-            let Some(met) = gaps.iter().find(|g| g.1 <= target) else {
+            // the round it ends at, its checks, its seconds
+            let play = |mut plan: CheckPlan| {
+                let mut n = 0;
+                for round in 1..rounds.len() as u32 {
+                    if plan.due(round) {
+                        let gap = *gaps.get(&round)?;
+                        n += 1;
+                        if gap <= target {
+                            return Some((round, n, rounds[round as usize] + n as f64 * check));
+                        }
+                        plan.measured(round, gap);
+                    }
+                }
+                None
+            };
+            let marks = [mark.unwrap_or(target).max(target), target];
+            let plan = CheckPlan::new(0, &marks, every, first);
+            let (Some(a), Some(b)) = (play(plan.clone().every(0, Some(every))), play(plan)) else {
                 continue;
             };
-            let ideal = rounds[met.0 as usize] + checks[check(met.0).unwrap()];
-            let marks: Vec<f64> = [switch, target]
-                .into_iter()
-                .filter(|&m| m < f64::MAX && m >= target)
-                .collect();
-            let mut row = format!("{name:24} {target:6} meets it at {:5}", met.0);
-            for (label, every) in [
-                ("every 10", Some(10)),
-                ("every 20", Some(20)),
-                ("every 50", Some(50)),
-                ("plan", None),
-            ] {
-                let mut plan = CheckPlan::new(0, &marks, cost, first, grid).every(every);
-                let (mut spent, mut n, mut end) = (0.0, 0, None);
-                for round in 1..rounds.len() as u32 {
-                    if !plan.due(round) {
-                        continue;
-                    }
-                    let Some(i) = check(round) else {
-                        panic!("no check recorded at round {round}")
-                    };
-                    spent += checks[i];
-                    n += 1;
-                    if gaps[i].1 <= target {
-                        end = Some((round, gaps[i].1));
-                        break;
-                    }
-                    plan.measured(round, gaps[i].1);
-                }
-                let Some((round, gap)) = end else {
-                    row += &format!(" | {label}: beyond the recording");
-                    continue;
-                };
-                let all = rounds[round as usize] + spent;
-                row += &format!(" | {label}: {round} {n:2}x {:.3}", all / ideal);
-                match sums.iter_mut().find(|s| s.0 == label) {
-                    Some(s) => {
-                        s.1 += all / ideal;
-                        s.2 += gap / target;
-                        s.3 += n as f64;
-                        s.4 += 1;
-                    }
-                    None => sums.push((label.into(), all / ideal, gap / target, n as f64, 1)),
-                }
-            }
-            println!("{row}");
+            println!(
+                "{:26} {kind:9} {target:6}: every {every}: round {:4}, {:2} checks | plan: round {:4}, {:2} checks, time {:.3}",
+                name.to_string_lossy(), a.0, a.1, b.0, b.1, b.2 / a.2
+            );
+            time += b.2 / a.2;
+            same += (a.0 == b.0) as u32;
+            solves += 1;
         }
     }
-    for (label, time, gap, checks, n) in sums {
-        let n = n as f64;
-        println!("{label:9} time over the ideal {:.3}, end gap / target {:.2}, checks {:.1} ({n} solves)", time / n, gap / n, checks / n);
-    }
+    println!(
+        "{solves} solves: the plan takes {:.3} of the time, {same} end at the same round",
+        time / solves as f64
+    );
 }
 
 fn main() {

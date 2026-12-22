@@ -1170,7 +1170,6 @@ async function startSolve() {
     await api.solve({
       max_iterations: +$('run-iters').value,
       target_exploit_pct: +$('run-target').value,
-      check_every: +$('run-check').value,
       // read by a three-player solve only (the Advanced opener)
       engine: $('run-engine').value,
       algorithm: $('run-algo').value,
@@ -1565,7 +1564,6 @@ const trustDial = initTrust($('trust-panel'), {
     await api.solve({
       max_iterations: +$('run-iters').value,
       target_exploit_pct: +$('run-target').value,
-      check_every: +$('run-check').value,
       sweep: [],
     });
     state.solved = false;

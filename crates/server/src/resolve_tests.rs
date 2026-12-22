@@ -42,7 +42,7 @@ async fn solve(state: &Arc<AppState>, target: f64) -> (StatusInfo, u32) {
     let req = SolveRequest {
         max_iterations: 5000,
         target_exploit_pct: target,
-        check_every: 10,
+        check_every: Some(10),
         algorithm: None,
         trust: None,
         sweep: None,

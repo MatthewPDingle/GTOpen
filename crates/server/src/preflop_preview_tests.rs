@@ -200,17 +200,18 @@ fn detached_running_session_reads_snapshot_but_rejects_policy_mutations() {
 fn early_preview_is_opt_in_and_skips_uniform_first_pass() {
     let old: PfSolveRequest = serde_json::from_str("{}").unwrap();
     assert!(!old.early_preview);
-    assert_eq!(old.check_every, 50);
+    assert_eq!(old.check_every, None, "the solve times its own checks");
     let explicit: PfSolveRequest = serde_json::from_str(r#"{"early_preview":true}"#).unwrap();
     assert!(explicit.early_preview);
-    assert!(!pf_preview_due(0, true));
-    assert!(!pf_preview_due(1, true));
-    assert!(pf_preview_due(2, true));
-    assert!(!pf_preview_due(3, true));
-    assert!(pf_preview_due(10, true));
-    assert!(pf_preview_due(20, true));
+    // just copied: the next one waits; waited long enough: due from round 3 on
+    let (fresh, waited) = (CopyPace::new(), CopyPace::waited());
+    assert!(!pf_preview_due(0, true, &waited));
+    assert!(!pf_preview_due(1, true, &waited));
+    assert!(pf_preview_due(2, true, &fresh));
+    assert!(!pf_preview_due(3, true, &fresh));
+    assert!(pf_preview_due(3, true, &waited));
     for i in 0..101 {
-        assert!(!pf_preview_due(i, false));
+        assert!(!pf_preview_due(i, false, &waited));
     }
     assert!(serde_json::from_str::<PfSolveRequest>(r#"{"early_preview_v1":true}"#).is_err());
     assert!(serde_json::from_str::<PfSolveRequest>(r#"{"early_preview":2}"#).is_err());
