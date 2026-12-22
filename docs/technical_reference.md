@@ -431,7 +431,9 @@ writes `saves/batch_<board>.gto` per board.
 When other programs hold the card memory a board needs, `batch` and
 `realization` wait for it and say so on stderr. A board that is too big for the
 card even when it is free is solved on the CPU, and `SOLVER_GPU=0` solves every
-board there.
+board there. On Windows this rarely comes into play: the driver reports most of
+the memory as free while other programs hold it, so a board usually starts at
+once and shares the card, more slowly if the other program is busy.
 
 **Datagen mode** (`solve-cli datagen run|job|inputs|spot|verify|block`)
 produces the pooled value-net training data: seeded random heads-up flop
