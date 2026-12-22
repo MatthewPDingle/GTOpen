@@ -166,6 +166,16 @@ impl Store {
         }
     }
 
+    /// Whether every entry is the +0.0 a new arena holds. Reads all of it.
+    pub fn is_blank(&self) -> bool {
+        let zeros = |b: &ArenaBuf<f32>| b.as_slice().iter().all(|v| v.to_bits() == 0);
+        match self {
+            Store::F32(b) => zeros(b),
+            Store::I16 { q, scale } => q.as_slice().iter().all(|v| *v == 0) && zeros(scale),
+            Store::U16 { q, scale } => q.as_slice().iter().all(|v| *v == 0) && zeros(scale),
+        }
+    }
+
     pub fn bytes(&self) -> u64 {
         match self {
             Store::F32(b) => b.len() as u64 * 4,

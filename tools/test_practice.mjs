@@ -1,0 +1,168 @@
+// What practice deals and how it grades (web/js/practice_deck.js):
+// node tools/test_practice.mjs
+import assert from 'node:assert/strict';
+import {
+  leadTo, answered, graded, gradeOf, worstOf, buttonsOf, question, storyOf, plainOdds, solveHand, preflopHand, endingOf,
+  leakRound, mixRound, roundSum, roundRecord, spotWords, didThen, stepOf,
+} from '../web/js/practice_deck.js';
+import { leaksOf } from '../web/js/hand_leaks.js';
+import { replayFrames } from '../web/js/hand_replay.js';
+import { timeline } from '../web/js/hand_words.js';
+import { decisionNotes, decisionRows } from '../web/js/hand_panel.js';
+
+const near = (a, b, what) => assert.ok(Math.abs(a - b) < 1e-6, `${what || ''} ${a} is not ${b}`);
+const POS = ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'], CO = 2, BB = 5;
+// made up: the cutoff opens, the big blind 3-bets and bets twice
+const JJ = {
+  id: '1', date: '2026-12-18 19:20:00', n: 6, hero: CO, cards: ['Jh', 'Jd'], bb: 0.1, ante: 0, posts: [0, 0, 0, 0, 0.5, 1],
+  seats: POS.map((pos, i) => ({ pos, stack: i === CO ? 100 : 105 })), board: ['Ks', '8s', '4d', 'Td', '7h'],
+  pre: [{ p: 0, a: 'fold' }, { p: 1, a: 'fold' }, { p: CO, a: 'raise', to: 2.5 }, { p: 3, a: 'fold' }, { p: 4, a: 'fold' }, { p: BB, a: 'raise', to: 9 }, { p: CO, a: 'call', to: 9 }],
+  flop: [{ p: BB, a: 'bet', to: 6.1 }, { p: CO, a: 'call', to: 6.1 }],
+  turn: [{ p: BB, a: 'bet', to: 20.3 }, { p: CO, a: 'call', to: 20.3 }], river: [{ p: BB, a: 'check' }, { p: CO, a: 'check' }], end: { won: {} },
+};
+const TURN = {
+  street: 1, board: ['Ks', '8s', '4d', 'Td'], pot: 51, chosen: 1, loss: 1.5, held: 1,
+  actions: [{ kind: 'fold', label: 'Fold', amount: 0 }, { kind: 'call', label: 'Call', amount: 20.3 }, { kind: 'raise', label: 'Raise 55.9', amount: 55.9 }],
+  freqs: [0.5, 0.47, 0.03], mine: [1, 0, 0], evs: [0, -1.5, -6.5], why: { parts: [] },
+  whys: [{ base: 0, target: 1 }, { base: 1, target: 2 }],
+};
+
+// ------------------------------------------- a played hand, asked again --
+const lead = leadTo(JJ, 3);
+assert.deepEqual(lead.board, ['Ks', '8s', '4d', 'Td'], 'no card of a later street is given away');
+assert.equal(lead.turn.length, 1);
+assert.equal(lead.river.length, 0);
+assert.equal(lead.end, null);
+assert.equal(leadTo(JJ, 0).board.length, 0);
+assert.equal(leadTo(JJ, 9), null);
+assert.equal(question(lead), 'BB bets 20.3. Your move.');
+assert.equal(question(leadTo(JJ, 0)), 'Folded to you. Your move.');
+assert.equal(question(leadTo(JJ, 1)), 'BB raises to 9. Your move.');
+assert.deepEqual(storyOf(lead).map(x => [x.street, x.pot, x.now]), [['pre', null, false], [0, 18.5, false], [1, 30.7, true]]);
+assert.deepEqual(buttonsOf(lead, TURN).map(b => [b.word, b.amount, b.key]), [['FOLD', '', 'F'], ['CALL', '20.3', 'C'], ['RAISE TO', '55.9', 'R']]);
+assert.match(plainOdds(lead, TURN)[0], /^Pot odds 28%/);
+assert.match(plainOdds(lead, TURN)[1], /^MDF 60%/);
+
+// the answer is the hand's last step, so the replay's table draws it
+let hand = answered(lead, TURN, 1);
+assert.deepEqual(hand.turn.at(-1), { p: CO, a: 'call', to: 20.3 });
+near(replayFrames(hand).at(-1).stacks[CO], 100 - 9 - 6.1 - 20.3);
+assert.equal(timeline(hand).at(-1).text, 'Call 20.3');
+assert.equal(spotWords(hand), '3-bet pot, BB bets 20.3 into 30.7');
+hand = answered(lead, TURN, 2);
+assert.deepEqual(hand.turn.at(-1), { p: CO, a: 'raise', to: 55.9 });
+// a raise of more than the stack is the stack
+assert.deepEqual(answered(lead, { ...TURN, actions: [{ kind: 'raise', amount: 500 }] }, 0).turn.at(-1), { p: CO, a: 'raise', to: 84.9, allin: true });
+assert.equal(lead.turn.length, 1, 'the question itself is left alone');
+assert.equal(didThen(stepOf(JJ, 3)), 'called');
+assert.equal(didThen(stepOf(JJ, 0)), 'raised to 2.5');
+
+// ---------------------------------------------------------------- grading --
+let g = graded(TURN, 1);
+assert.equal(g.loss, 1.5); assert.equal(gradeOf(g), 'bg'); assert.equal(g.off, false);
+assert.equal(g.whys.length, 2, 'the action taken at the table keeps every comparison');
+g = graded(TURN, 0);
+assert.equal(g.loss, 0); assert.equal(gradeOf(g), 'ok');
+assert.equal(g.whys.length, 1); assert.equal(g.why, undefined);
+// the range takes it 3% of the time: nothing behind it is solved, no price
+g = graded(TURN, 2);
+assert.equal(g.off, true); assert.equal(g.loss, null); assert.equal(gradeOf(g), 'sm');
+// unless it was what the user did (the check solved it aside), ends the hand, or is in the mix of these cards
+assert.equal(graded({ ...TURN, chosen: 2 }, 2).off, false);
+assert.equal(graded({ ...TURN, ends: [true, false, true] }, 2).off, false);
+assert.equal(graded({ ...TURN, mine: [0.5, 0, 0.5] }, 2).off, false);
+assert.equal(graded({ ...TURN, freqs: [0.02, 0.9, 0.08] }, 0).off, false, 'a fold always has its price');
+assert.equal(worstOf(['ok', 'bg', 'sm']), 'bg'); assert.equal(worstOf([]), '');
+// a small mistake
+assert.equal(gradeOf(graded({ ...TURN, evs: [0, -0.4, -6] }, 1)), 'sm');
+
+// what the panel says of them
+assert.match(decisionNotes(graded(TURN, 2)).join(' '), /has no price/);
+assert.equal(decisionRows(graded(TURN, 2))[0][3], '—');
+const MIXED = { ...TURN, mine: [0, 0.6, 0.4], freqs: [0.4, 0.4, 0.2], evs: [-2, 1, 1] };
+assert.match(decisionNotes(graded(MIXED, 1)).join(' '), /none of them is a mistake/);
+assert.equal(decisionNotes(graded(MIXED, 0)).join(' '), '', 'not under an action the solve never takes');
+
+// ------------------------------------------------- a hand from the solve --
+const deal = { hero: 1, cards: ['KsQs', 'AhJh'], positions: ['BB', 'BTN'], stack: 97.5, start: 5.5 };
+const act = (street, player, chosen, ...actions) => ({ kind: 'action', street, player, chosen, actions: actions.map(([kind, amount]) => ({ kind, amount })) });
+const steps = [
+  act(0, 0, 0, ['check', 0]), act(0, 1, 1, ['check', 0], ['bet', 1.82]), act(0, 0, 1, ['fold', 0], ['call', 1.82]),
+  { kind: 'card', card: '2c' },
+  act(1, 0, 1, ['check', 0], ['bet', 6]), act(1, 1, 2, ['fold', 0], ['call', 6], ['raise', 95.68]), act(1, 0, 1, ['fold', 0], ['call', 95.68]),
+];
+hand = solveHand(deal, steps.slice(0, 5), ['Qs', 'Th', '6h', '2c']);
+assert.equal(hand.hero, 0); assert.equal(hand.button, 0);
+assert.deepEqual(hand.seats.map(s => s.pos), ['BTN', 'BB']);
+let f = replayFrames(hand).at(-1);
+near(f.pot + f.put[0] + f.put[1], 5.5 + 3.64 + 6); near(f.stacks[0], 97.5 - 1.82); near(f.stacks[1], 97.5 - 1.82 - 6);
+assert.equal(question(hand), 'BB bets 6. Your move.');
+assert.equal(storyOf(hand)[0].street, 0, 'nothing is said about before the flop');
+// all-in and called: the end of the hand
+const lastLead = hand, whole = solveHand(deal, steps, ['Qs', 'Th', '6h', '2c', '3d']);
+const mine = answered(lastLead, { street: 1, actions: [{ kind: 'raise', amount: 95.68 }] }, 0);
+assert.equal(mine.turn.at(-1).allin, true);
+let end = endingOf(whole, deal, mine, { rake: 3, end: { kind: 'showdown', winner: 0, ranks: ['Pair', 'High Card'] } });
+assert.equal(end.text, 'BB calls (all-in). BB wins 198 bb. BB had');
+assert.deepEqual(end.cards, ['Ks', 'Qs']); assert.equal(end.rank, 'pair');
+f = replayFrames(end.hand).at(-1);
+assert.equal(f.end, true); near(f.won[1], 197.5); assert.deepEqual(f.shown[1], ['Ks', 'Qs']);
+end = endingOf(lastLead, deal, lastLead, { end: { kind: 'fold', who: 0, winner: 1 } });
+assert.match(end.text, /^BB folds and you win 9\.1 bb/);
+assert.equal(endingOf(lastLead, deal, lastLead, { end: { kind: 'off' } }).hand, null);
+// the user first to act, a spot with no names
+hand = solveHand({ ...deal, hero: 0, positions: null }, [], ['Qs', 'Th', '6h']);
+assert.equal(hand.hero, 1); assert.equal(hand.button, -1); assert.deepEqual(hand.cards, ['Ks', 'Qs']);
+assert.equal(question(hand), 'Your move.');
+assert.deepEqual(buttonsOf(hand, { street: 0, actions: [{ kind: 'check' }, { kind: 'bet', amount: 1.815 }, { kind: 'bet', amount: 4.125 }, { kind: 'bet', amount: 97.5 }] }).map(b => [b.word, b.tag, b.key]),
+  [['CHECK', '', 'C'], ['BET', '33%', '1'], ['BET', '75%', '2'], ['ALL-IN', '', 'A']]);
+
+// ------------------------------------------------------- before the flop --
+const pf = {
+  seat: 2, cards: 'AsKd', config: { positions: ['BTN', 'SB', 'BB'], stack: 100, posts: [0, 0.4, 1], ante: 0, bb_ante: 0.6 },
+  history: [
+    { kind: 'action', actor_pos: 'BTN', chosen: 1, actions: [{ kind: 'fold' }, { kind: 'raise', to: 2.5 }] },
+    { kind: 'action', actor_pos: 'SB', chosen: 0, actions: [{ kind: 'fold' }, { kind: 'jam', to: 100 }] },
+  ],
+  decision: { street: 'pre', actions: [{ kind: 'fold' }, { kind: 'call' }, { kind: 'raise', to: 9 }, { kind: 'jam', to: 100 }] },
+};
+hand = preflopHand(pf);
+f = replayFrames(hand).at(-1);
+near(f.pot + f.put.reduce((a, b) => a + b), 0.6 + 2.5 + 0.4 + 1); near(f.stacks[2], 99);
+assert.deepEqual(f.live, [true, false, true]);
+assert.equal(question(hand), 'BTN raises to 2.5. Your move.');
+assert.deepEqual(buttonsOf(hand, pf.decision).map(b => [b.word, b.amount, b.key]), [['FOLD', '', 'F'], ['CALL', '1.5', 'C'], ['RAISE TO', '9', 'R'], ['ALL-IN', '100', 'A']]);
+assert.equal(spotWords(answered(hand, pf.decision, 1)), 'BTN raises to 2.5');
+
+// -------------------------------------------------------------- a round --
+const rows = Array.from({ length: 30 }, (_, i) => {
+  const h = { ...JJ, id: String(i) }, entries = timeline(h);
+  entries[3].d = i % 3 ? { ...TURN } : { ...TURN, chosen: 0, loss: 0 };
+  return { session: 's', hand: h, entries, any: true };
+});
+const { leaks } = leaksOf(rows);
+assert.equal(leaks.length, 1);
+let picks = leakRound(rows, leaks[0], { n: 20 });
+assert.equal(picks.length, 20);
+assert.equal(new Set(picks.map(x => x.id)).size, 20, 'no hand twice in a round');
+assert.equal(picks.filter(x => x.f.loss > 0).length, 12, 'more mistakes than right ones');
+// what was dealt before waits until the others are used up
+const seen = new Set(picks.map(x => x.id));
+picks = leakRound(rows, leaks[0], { n: 10, seen });
+assert.equal(picks.filter(x => seen.has(x.id)).length, 0);
+assert.equal(mixRound(rows, leaks, { n: 20 }).length, 20);
+// a decision with one action, or one an old check gave no values, is not asked
+assert.equal(leakRound(rows.map(r => ({ ...r, entries: r.entries.map(e => (e.d ? { ...e, d: { ...e.d, evs: null } } : e)) })), leaks[0]).length, 0);
+
+const miss = answered(lead, TURN, 1), right = answered(lead, TURN, 0);
+const item = (i, h) => { const gr = graded(TURN, i); return { grade: gradeOf(gr), was: 1.5, answers: [{ g: gr, hand: h, k: 3 }] }; };
+const sum = roundSum([item(1, miss), item(1, miss), item(1, miss), item(0, right), { grade: '', was: 1.5, answers: [] }]);
+assert.deepEqual([sum.done, sum.right, sum.small, sum.big], [4, 1, 0, 3]);
+near(sum.lost, 4.5); near(sum.was, 6);
+assert.equal(sum.misses.length, 3);
+assert.match(sum.pattern, /^All 3 of your misses were calls/);
+const rec = roundRecord({ id: 'a', at: 'x', kind: 'leak', title: 'T' }, sum);
+assert.deepEqual([rec.hands, rec.right, rec.lost, rec.was], [4, 1, 4.5, 6]);
+assert.equal(roundRecord({ id: 'a' }, roundSum([])).was, null);
+
+console.log('practice: ok');

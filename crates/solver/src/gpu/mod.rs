@@ -594,6 +594,52 @@ struct FreeDev {
     strat: CudaSlice<f32>,
 }
 
+/// The host's part of [`GpuSolver::new`], worked out before the card is
+/// free: a batch of solves prepares the next one while the card is busy.
+/// Only for a solver as [`Solver::with_storage`] made it: its arenas hold
+/// nothing yet, so the device's are zeroed there instead of being sent.
+pub struct GpuReady {
+    plan: GpuPlan,
+}
+
+impl GpuReady {
+    /// `None` for a solver that is not new (iterated, warm started, loaded,
+    /// locked): [`GpuSolver::new`] takes those.
+    pub fn of_new(solver: &Solver) -> Option<GpuReady> {
+        if !Self::is_new(solver) {
+            return None;
+        }
+        Some(GpuReady {
+            plan: GpuPlan::build_with(
+                &solver.spot,
+                solver.use_isomorphism,
+                &PlanOptions {
+                    terminal_scratch: false,
+                },
+            ),
+        })
+    }
+
+    fn is_new(solver: &Solver) -> bool {
+        let plain = solver.iteration == 0
+            && solver.average_epoch == 0
+            && solver.preds.is_none()
+            && solver.free_arenas.is_none()
+            && solver.locks.is_empty()
+            && !solver.has_fits();
+        debug_assert!(
+            !plain
+                || solver
+                    .regrets
+                    .iter()
+                    .chain(&solver.strat)
+                    .all(Store::is_blank),
+            "a solver at iteration 0 holds a solve"
+        );
+        plain
+    }
+}
+
 fn checks_with_setup<S, V: Send, F: FnOnce() -> Result<S, String>, C: Fn() -> V + Sync>(
     eligible: bool,
     setup: F,
@@ -691,13 +737,29 @@ impl GpuSolver {
             full_arenas: None,
             max_cards_per_group: Some(0),
         };
-        Self::construct(solver, &o, true)
+        Self::construct(solver, &o, true, None)
+    }
+
+    /// [`GpuSolver::new`] with the host's part already done. The device ends
+    /// up exactly as `new` leaves it.
+    pub fn from_ready(solver: &Solver, ready: GpuReady) -> Result<GpuSolver, String> {
+        // touched since it was made ready: start over from what it holds now
+        if !GpuReady::is_new(solver) {
+            return Self::new(solver);
+        }
+        let o = HuGpuOptions {
+            budget_bytes: Some(u64::MAX),
+            terminal_scratch: Some(false),
+            full_arenas: None,
+            max_cards_per_group: Some(0),
+        };
+        Self::construct(solver, &o, true, Some(ready))
     }
 
     /// Build with explicit layout options (see [`HuGpuOptions`]); the budget
     /// check counts every device buffer including the tables.
     pub fn with_options(solver: &Solver, o: &HuGpuOptions) -> Result<GpuSolver, String> {
-        Self::construct(solver, o, false)
+        Self::construct(solver, o, false, None)
     }
 
     /// The app's constructor, with nothing to configure: the normal layout
@@ -731,6 +793,7 @@ impl GpuSolver {
         solver: &Solver,
         o: &HuGpuOptions,
         legacy_budget: bool,
+        ready: Option<GpuReady>,
     ) -> Result<GpuSolver, String> {
         if solver.algo == Algorithm::PcfrPlus {
             return Err("GPU solver supports dcfr/cfr+ only".into());
@@ -742,11 +805,16 @@ impl GpuSolver {
             .budget_bytes
             .unwrap_or_else(|| vram_info_mb().map_or(u64::MAX, |(free, _)| free * 1_000_000));
 
-        let mut plan = GpuPlan::build_with(
-            &solver.spot,
-            solver.use_isomorphism,
-            &PlanOptions { terminal_scratch },
-        );
+        // nothing in the arenas yet: the device's are zeroed, not sent
+        let blank = ready.is_some();
+        let mut plan = match ready {
+            Some(ready) => ready.plan,
+            None => GpuPlan::build_with(
+                &solver.spot,
+                solver.use_isomorphism,
+                &PlanOptions { terminal_scratch },
+            ),
+        };
         let f32_store = solver.storage == crate::store::Storage::F32;
         let blocker = if !solver.locks.is_empty() {
             Some("node locks")
@@ -803,7 +871,7 @@ impl GpuSolver {
                 Store::F32(_) => 0,
             })
             .sum();
-        let overlap = q_bytes >= 64 * 1024 * 1024;
+        let overlap = !blank && q_bytes >= 64 * 1024 * 1024;
         // Only immutable store scans leave this caller. Context, compilation,
         // allocation and every CUDA API stay here; joining precedes all uploads.
         let ((mut h_staging, mut arena_layout), zero_checks) = checks_with_setup(
@@ -818,7 +886,7 @@ impl GpuSolver {
 
                 Ok((h_staging, arena_layout))
             },
-            || overlap.then(|| stores.map(ZeroCheck::new)),
+            || (blank || overlap).then(|| stores.map(|s| ZeroCheck::known(s, blank))),
         )?;
         let func = |name: &str| module.load_function(name).map_err(e);
 
@@ -2517,6 +2585,41 @@ fn shared_context_and_module() -> Result<(Arc<CudaContext>, Arc<CudaModule>), St
 /// tree's staging buffer pinned indefinitely.
 const STAGING_POOL_MAX_FLOATS: usize = 64 * 1024 * 1024;
 static STAGING_POOL: std::sync::Mutex<Option<PinnedBuf>> = std::sync::Mutex::new(None);
+/// Batches that keep the staging buffer whatever its size ([`KeepStaging`]).
+static STAGING_KEEPERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// While one of these lives, the pinned staging buffer goes from solve to
+/// solve whatever its size: a report's flops need several hundred MB each,
+/// and pinning and freeing that much takes the card's time on every flop.
+/// The last one dropped gives back a buffer over the usual cap.
+pub struct KeepStaging(());
+
+impl KeepStaging {
+    #[allow(clippy::new_without_default)] // it does something: not a value to default to
+    pub fn new() -> KeepStaging {
+        STAGING_KEEPERS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        KeepStaging(())
+    }
+}
+
+impl Drop for KeepStaging {
+    fn drop(&mut self) {
+        if STAGING_KEEPERS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) > 1 {
+            return;
+        }
+        let big = STAGING_POOL
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take_if(|b| b.len > STAGING_POOL_MAX_FLOATS));
+        // its `pooled` is false: this frees it
+        drop(big);
+    }
+}
+
+/// Whether a staging buffer of `len` floats goes back to the pool.
+fn staging_pooled(len: usize) -> bool {
+    len <= STAGING_POOL_MAX_FLOATS || STAGING_KEEPERS.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
 
 /// Cached (not write-combined) page-locked host memory: fast DMA in both
 /// directions and normal-speed CPU reads for the encode step.
@@ -2541,7 +2644,7 @@ impl PinnedBuf {
     pub(crate) fn acquire(ctx: &Arc<CudaContext>, min_len: usize) -> Result<PinnedBuf, String> {
         ctx.bind_to_thread().map_err(e)?;
         let need = min_len.max(1);
-        let pooled = need <= STAGING_POOL_MAX_FLOATS;
+        let pooled = staging_pooled(need);
         if pooled {
             let cached = STAGING_POOL.lock().ok().and_then(|mut slot| slot.take());
             if let Some(mut buf) = cached {
@@ -2582,7 +2685,7 @@ impl Drop for PinnedBuf {
         if self.ptr.is_null() {
             return;
         }
-        if self.pooled && self.len <= STAGING_POOL_MAX_FLOATS {
+        if self.pooled && staging_pooled(self.len) {
             if let Ok(mut slot) = STAGING_POOL.lock() {
                 let keep = slot.as_ref().is_none_or(|b| self.len >= b.len);
                 if keep {

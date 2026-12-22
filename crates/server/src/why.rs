@@ -706,7 +706,7 @@ mod tests {
             let mut s = lock_unpoisoned(&solver);
             s.ensure_symmetric();
             let (iteration, locks) = (s.iteration, s.locks.clone());
-            let out = crate::board_why(&s, path, 60, 0.3, &stop);
+            let out = crate::board_why(&s, path, 60, 0.3, &stop, None);
             // the board's own solve is left as it was
             assert_eq!((s.iteration, &s.locks), (iteration, &locks));
             out

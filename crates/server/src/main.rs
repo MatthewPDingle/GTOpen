@@ -28,6 +28,8 @@ type ApiError = (StatusCode, String);
 
 mod hands;
 mod multiway_api;
+mod pipeline;
+mod practice;
 mod rangelab;
 mod report_queue;
 mod share;
@@ -3839,49 +3841,74 @@ fn report_launch(
             let storage = batch_storage_policy();
             let cap_mb = mem_cap_mb();
             let mut solved_flops: Vec<String> = Vec::new();
-            for (i, (board, weight)) in flops.iter().enumerate() {
-                if app.report_stop.load(Ordering::Relaxed) {
-                    stopped = true;
-                    break;
-                }
-                {
-                    let mut r = app.report.lock().unwrap();
-                    r.done = i;
-                    r.board = board.clone();
-                    r.seconds = t0.elapsed().as_secs_f64();
-                }
-                let b = match solve_board(
-                    &app.report_stop,
-                    &req.spot,
-                    board,
-                    req.villain.as_ref(),
-                    req.max_iterations,
-                    req.target,
-                    storage,
-                    cap_mb,
-                    Some(&lines_dir),
-                    req.why,
-                    Some(&app.share),
-                    None,
-                ) {
-                    Ok(b) => b,
-                    Err(BoardErr::Stopped) => {
-                        stopped = true;
-                        break;
+            // While the card solves one flop, the next is set up and the last
+            // is read out (pipeline.rs). Without a card the solve itself uses
+            // every core, so the flops go one after the other.
+            let (room, card) = (pipeline::Room::default(), pipeline::Card::new());
+            let overlap = card.budget_mb().is_some();
+            #[cfg(feature = "gpu")]
+            let _keep = overlap.then(solver::gpu::KeepStaging::new);
+            let job = BoardJob {
+                stop: &app.report_stop,
+                spot: &req.spot,
+                villain: req.villain.as_ref(),
+                max_iterations: req.max_iterations,
+                target: req.target,
+                storage,
+                cap_mb,
+                lines_dir: Some(&lines_dir),
+                why: req.why,
+                share: Some(&app.share),
+                batch: overlap.then_some((&room, &card)),
+            };
+            let mut since = std::time::Instant::now();
+            pipeline::run(
+                flops.len(),
+                overlap,
+                |i| board_set_up(&job, &flops[i].0, None),
+                |i, ready| {
+                    {
+                        let mut r = app.report.lock().unwrap();
+                        r.board = flops[i].0.clone();
+                        r.seconds = t0.elapsed().as_secs_f64();
                     }
-                    Err(BoardErr::Failed(e)) => {
-                        err = e;
-                        break;
+                    card.alone(|| board_play(&job, ready, None))
+                },
+                |i, played| board_read(&job, &flops[i].0, played, None),
+                |i, solved| {
+                    let (board, weight) = &flops[i];
+                    let b = match solved {
+                        Ok(b) => b,
+                        Err(e) => {
+                            match e {
+                                BoardErr::Stopped => stopped = true,
+                                BoardErr::Failed(e) => err = e,
+                            }
+                            // the flop after this one may be on the card
+                            app.report_stop.store(true, Ordering::Relaxed);
+                            return false;
+                        }
+                    };
+                    // the flop's share of the report's time: less than the
+                    // time spent on it, which its neighbours overlap
+                    let mut row = b.row(board, *weight);
+                    row["wall_seconds"] = serde_json::json!(since.elapsed().as_secs_f64());
+                    since = std::time::Instant::now();
+                    rows.push(row);
+                    solved_flops.push(board.clone());
+                    {
+                        let mut r = app.report.lock().unwrap();
+                        r.done = rows.len();
+                        r.seconds = t0.elapsed().as_secs_f64();
                     }
-                };
-                rows.push(b.row(board, *weight));
-                solved_flops.push(board.clone());
-                // a report that was open in the tab must not serve stale boards
-                app.report_cache.lock().unwrap().clear();
-                if rows.len().is_multiple_of(8) {
-                    let _ = write_report(&path, &req, &rows, false);
-                }
-            }
+                    // a report that was open in the tab must not serve stale boards
+                    app.report_cache.lock().unwrap().clear();
+                    if rows.len().is_multiple_of(8) {
+                        let _ = write_report(&path, &req, &rows, false);
+                    }
+                    true
+                },
+            );
             // SHARE SOLVES may give the flops this report solved to the pool
             share::offer(&app.share, &req.spot, &solved_flops, "report");
             let done = rows.len();
@@ -4020,11 +4047,52 @@ impl BoardSolve {
     }
 }
 
+/// What the boards of a report have in common.
+struct BoardJob<'a> {
+    stop: &'a AtomicBool,
+    spot: &'a SpotRequest,
+    villain: Option<&'a ReportVillain>,
+    max_iterations: u32,
+    target: f64,
+    storage: StoragePolicy,
+    cap_mb: f64,
+    lines_dir: Option<&'a std::path::Path>,
+    why: bool,
+    share: Option<&'a share::ShareState>,
+    /// The other boards of an overlapped report (see pipeline.rs): their
+    /// memory and the card they share. `None`: one board at a time.
+    batch: Option<(&'a pipeline::Room, &'a pipeline::Card)>,
+}
+
+/// A board ready to be solved.
+struct BoardReady<'a> {
+    // before `_room`: the memory is free before the claim on it is
+    solver: Solver,
+    arena_mb: f64,
+    /// Where the round count begins (a warm start's is not 0).
+    clock: u32,
+    card: CardStart,
+    seconds: f64,
+    _room: Option<pipeline::Claim<'a>>,
+}
+
+/// A solved board, still to be read.
+struct BoardPlayed<'a> {
+    solver: Solver,
+    iterations: u32,
+    exploit_pct: f64,
+    adapt_exploit_pct: Option<f64>,
+    engine: &'static str,
+    villain_lock: serde_json::Value,
+    seconds: f64,
+    _room: Option<pipeline::Claim<'a>>,
+}
+
 /// Build, solve and summarize one board of a report: the spot config with
 /// `board` substituted, solved to `target` % pot (then, with a villain, his
 /// profile locked and the hero re-adapted), with the root stats and, when
 /// `lines_dir` is given, the per-node line summaries written beside the
-/// report.
+/// report. A size sweep's way in; a report overlaps the three steps.
 #[allow(clippy::too_many_arguments)]
 fn solve_board(
     stop: &AtomicBool,
@@ -4040,36 +4108,101 @@ fn solve_board(
     share: Option<&share::ShareState>,
     mut carry: Option<&mut sweep::Carry>,
 ) -> Result<BoardSolve, BoardErr> {
-    let mut sr = spot.clone();
+    let job = BoardJob {
+        stop,
+        spot,
+        villain,
+        max_iterations,
+        target,
+        storage,
+        cap_mb,
+        lines_dir,
+        why,
+        share,
+        batch: None,
+    };
+    let ready = board_set_up(&job, board, carry.as_deref_mut())?;
+    let played = board_play(&job, ready, carry.as_deref_mut())?;
+    board_read(&job, board, played, carry)
+}
+
+/// The first step of `solve_board`: the tree, and the arenas it is solved
+/// in. Nothing here uses the card.
+fn board_set_up<'a>(
+    job: &BoardJob<'a>,
+    board: &str,
+    carry: Option<&mut sweep::Carry>,
+) -> Result<BoardReady<'a>, BoardErr> {
+    if job.stop.load(Ordering::Relaxed) {
+        return Err(BoardErr::Stopped);
+    }
+    let cap_mb = job.cap_mb;
+    let mut sr = job.spot.clone();
     sr.board = board.to_string();
     let cfg = sr.to_spot_config().map_err(BoardErr::Failed)?;
     // STRICT build (this is a new tree, not a saved one), under the
     // node budget derived from the memory cap.
-    let node_cap = node_budget(cap_mb, &cfg, storage.budget_storage());
+    let node_cap = node_budget(cap_mb, &cfg, job.storage.budget_storage());
     let built = Spot::new_with_limit(cfg, Some(node_cap))
         .map_err(|e| BoardErr::Failed(format!("{board}: {e}")))?;
-    let has_why = lines_dir.is_some() && why;
-    let factor = report_f32_factor(villain, has_why, carry.is_some());
-    let (storage, arena_mb) = storage
-        .choose(&built, cap_mb, factor, batch_card_mb())
+    let has_why = job.lines_dir.is_some() && job.why;
+    let factor = report_f32_factor(job.villain, has_why, carry.is_some());
+    let card_mb = job
+        .batch
+        .map_or_else(batch_card_mb, |(_, card)| card.budget_mb());
+    let (storage, arena_mb) = job
+        .storage
+        .choose(&built, cap_mb, factor, card_mb)
         .map_err(|(_, arena_mb)| {
             BoardErr::Failed(format!(
                 "{board}: tree too large ({arena_mb:.0} MB of solver data, \
                  cap {cap_mb:.0} MB); reduce bet sizes or set SOLVER_MEM_MB to override"
             ))
         })?;
+    // all this board will hold until it has been read, its working copies too
+    let room = job
+        .batch
+        .map(|(room, _)| room.claim(arena_mb * factor + batch_tree_mb(&built), cap_mb));
+    let t0 = std::time::Instant::now();
     let mut solver = Solver::with_storage(Arc::new(built), storage);
-    let bt0 = std::time::Instant::now();
     // a size comparison starts from a neighbouring size's solve of this
     // board when it has one; `clock` is where the round count then begins
-    let clock = match carry.as_deref_mut() {
+    let clock = match carry {
         Some(c) => c.start(&mut solver, arena_mb, cap_mb),
         None => 0,
     };
+    let card = CardStart::of(&solver, card_mb.is_some());
+    Ok(BoardReady {
+        solver,
+        arena_mb,
+        clock,
+        card,
+        seconds: t0.elapsed().as_secs_f64(),
+        _room: room,
+    })
+}
+
+/// The second step of `solve_board`: the solve, on the card when there is
+/// one, with a villain's profile locked and answered.
+fn board_play<'a>(
+    job: &BoardJob<'a>,
+    ready: BoardReady<'a>,
+    mut carry: Option<&mut sweep::Carry>,
+) -> Result<BoardPlayed<'a>, BoardErr> {
+    let BoardReady {
+        mut solver,
+        arena_mb,
+        clock,
+        card,
+        seconds,
+        _room,
+    } = ready;
+    let (stop, max_iterations, target) = (job.stop, job.max_iterations, job.target);
+    let t0 = std::time::Instant::now();
     let mut lock_summary = serde_json::Value::Null;
     let mut adapt_pct = None;
-    let need_final_regrets = |has_trust: bool| lines_dir.is_some() && why && !has_trust;
-    let (iters, pct, engine) = if let Some(v) = villain {
+    let need_final_regrets = |has_trust: bool| job.lines_dir.is_some() && job.why && !has_trust;
+    let (iters, pct, engine) = if let Some(v) = job.villain {
         // Keep the GpuSolver alive across baseline -> profile lock -> adaptation
         // so we skip rebuilding GpuPlan, reallocating VRAM, and re-uploading
         // gigabytes of arenas — and compute trust_readout directly on the GPU.
@@ -4081,7 +4214,7 @@ fn solve_board(
             #[cfg(feature = "gpu")]
             {
                 if gpu_enabled() {
-                    match solver::gpu::GpuSolver::new(&solver) {
+                    match card.go(&solver) {
                         Ok(mut gpu) => {
                             let base = solver.iteration;
                             match gpu_run_loop(
@@ -4159,7 +4292,7 @@ fn solve_board(
         if let Some(c) = carry.as_deref_mut() {
             // the next size starts from the solve of the spot, not from the
             // hero's answer to the locked villain: keep a copy before the lock
-            c.leave_copy(&solver, arena_mb, cap_mb);
+            c.leave_copy(&solver, arena_mb, job.cap_mb);
         }
         match solver.lock_profile_context(v.player, &v.stats, v.aggressor, v.pot_type) {
             Ok(sm) => {
@@ -4235,6 +4368,7 @@ fn solve_board(
                                 target,
                                 stop,
                                 final_need_regrets,
+                                CardStart::default(),
                             );
                             p2
                         }
@@ -4254,7 +4388,8 @@ fn solve_board(
             }
             Err(e) => {
                 return Err(BoardErr::Failed(format!(
-                    "villain lock failed on {board}: {e}"
+                    "villain lock failed on {}: {e}",
+                    solver.spot.config.board
                 )))
             }
         }
@@ -4263,8 +4398,14 @@ fn solve_board(
         // Ordinary reports only read average strategies (`strat`), never
         // `regrets`, unless warm-starting a sweep or running WHY aside copies.
         let need_regrets = carry.is_some() || need_final_regrets(false);
-        let (iters, pct, engine) =
-            report_solve_with_sync(&mut solver, max_iterations, target, stop, need_regrets);
+        let (iters, pct, engine) = report_solve_with_sync(
+            &mut solver,
+            max_iterations,
+            target,
+            stop,
+            need_regrets,
+            card,
+        );
         if pct < 0.0 {
             // STOP arrived mid-solve (the -1 sentinel): the board is
             // unconverged — discard it instead of recording a garbage row
@@ -4272,12 +4413,44 @@ fn solve_board(
         }
         (iters - clock, pct, engine)
     };
+    Ok(BoardPlayed {
+        solver,
+        iterations: iters,
+        exploit_pct: pct,
+        adapt_exploit_pct: adapt_pct,
+        engine,
+        villain_lock: lock_summary,
+        seconds: seconds + t0.elapsed().as_secs_f64(),
+        _room,
+    })
+}
+
+/// The last step of `solve_board`: what the report keeps of the solve.
+fn board_read(
+    job: &BoardJob,
+    board: &str,
+    played: BoardPlayed,
+    carry: Option<&mut sweep::Carry>,
+) -> Result<BoardSolve, BoardErr> {
+    let BoardPlayed {
+        mut solver,
+        iterations: iters,
+        exploit_pct: pct,
+        adapt_exploit_pct,
+        engine,
+        villain_lock,
+        seconds,
+        _room,
+    } = played;
+    let (stop, max_iterations, target) = (job.stop, job.max_iterations, job.target);
+    let villain = job.villain;
+    let t0 = std::time::Instant::now();
     solver.ensure_symmetric();
     let view = solver.node_view(&[]).map_err(BoardErr::Failed)?;
-    let pot = spot.starting_pot;
+    let pot = job.spot.starting_pot;
     // SHARE SOLVES may give this flop's solve, as it is, to the pool (never
     // one against a villain: that is his play, not the solve of the spot)
-    if let (Some(share), None) = (share, villain) {
+    if let (Some(share), None) = (job.share, villain) {
         share::offer_solved(
             share,
             share::Finished {
@@ -4285,7 +4458,7 @@ fn solve_board(
                 view: Some(&view),
                 iterations: iters,
                 exploit_pct: pct,
-                seconds: bt0.elapsed().as_secs_f64(),
+                seconds: seconds + t0.elapsed().as_secs_f64(),
                 source: "report",
                 lab: None,
             },
@@ -4303,7 +4476,7 @@ fn solve_board(
         }
     }
     let (mut lines_secs, mut n_lines, mut why_secs) = (0.0, 0, 0.0);
-    if let Some(dir) = lines_dir {
+    if let Some(dir) = job.lines_dir {
         // every recorded node of this board, for any-node aggregation
         // (a few MB per board; the solve itself is never kept)
         let lt0 = std::time::Instant::now();
@@ -4311,7 +4484,7 @@ fn solve_board(
         lines_secs = lt0.elapsed().as_secs_f64();
         n_lines = lines.len();
         // the dial's blend of two villains is not one fixed strategy to explain
-        if why && villain.is_none_or(|v| v.trust.is_none()) {
+        if job.why && villain.is_none_or(|v| v.trust.is_none()) {
             let wt0 = std::time::Instant::now();
             // each player's first bet: the root, and the reply to a root check
             let mut spots = vec![(String::new(), Vec::new())];
@@ -4322,7 +4495,8 @@ fn solve_board(
                 ));
             }
             for (key, path) in spots {
-                match board_why(&solver, &path, max_iterations, target, stop) {
+                let card = job.batch.map(|(_, card)| card);
+                match board_why(&solver, &path, max_iterations, target, stop, card) {
                     Err(BoardErr::Stopped) => return Err(BoardErr::Stopped),
                     // no bet to explain here (a check-only node): nothing to keep
                     Err(BoardErr::Failed(_)) => {}
@@ -4340,7 +4514,7 @@ fn solve_board(
         std::fs::write(dir.join(format!("{board}.json")), text)
             .map_err(|e| BoardErr::Failed(format!("{board}: writing line summaries: {e}")))?;
     }
-    let seconds = bt0.elapsed().as_secs_f64();
+    let seconds = seconds + t0.elapsed().as_secs_f64();
     if let (Some(c), None) = (carry, villain) {
         // everything has been read from this solve: its regrets go to the
         // next size of the board
@@ -4349,7 +4523,7 @@ fn solve_board(
     Ok(BoardSolve {
         iterations: iters,
         exploit_pct: pct,
-        adapt_exploit_pct: adapt_pct,
+        adapt_exploit_pct,
         engine,
         seconds,
         lines_seconds: lines_secs,
@@ -4358,7 +4532,7 @@ fn solve_board(
         players,
         root: root_strat,
         vs_check,
-        villain_lock: lock_summary,
+        villain_lock,
     })
 }
 
@@ -4395,6 +4569,7 @@ fn board_why(
     max_iterations: u32,
     target: f64,
     stop: &AtomicBool,
+    card: Option<&pipeline::Card>,
 ) -> Result<solver::reasons::WhySummary, BoardErr> {
     let shown = solver
         .reasons_plan(path, None, None)
@@ -4405,7 +4580,12 @@ fn board_why(
             Ok(mut copy) => {
                 copy.play_sometimes(path, &[shown.base])
                     .map_err(BoardErr::Failed)?;
-                let (_, pct, _) = report_solve(&mut copy, max_iterations, target, stop);
+                // another board may be on the card: this one takes its turn
+                let mut solve_on = || report_solve(&mut copy, max_iterations, target, stop);
+                let (_, pct, _) = match card {
+                    Some(card) => card.alone(solve_on),
+                    None => solve_on(),
+                };
                 if pct < 0.0 {
                     return Err(BoardErr::Stopped);
                 }
@@ -4632,6 +4812,7 @@ fn report_solve_with_sync(
     target: f64,
     stop: &AtomicBool,
     sync_regrets: bool,
+    card: CardStart,
 ) -> (u32, f64, &'static str) {
     report_solve_inner(
         solver,
@@ -4640,7 +4821,43 @@ fn report_solve_with_sync(
         stop,
         &|_, _| {},
         sync_regrets,
+        card,
     )
+}
+
+/// What the graphics card's start of a solve needs from the processor, when
+/// it was worked out ahead ([`CardStart::of`]); empty, the start does it all.
+#[derive(Default)]
+struct CardStart {
+    #[cfg(feature = "gpu")]
+    ready: Option<solver::gpu::GpuReady>,
+}
+
+impl CardStart {
+    /// `usable`: there is a card to start on.
+    #[cfg_attr(not(feature = "gpu"), allow(unused_variables))]
+    fn of(solver: &Solver, usable: bool) -> CardStart {
+        CardStart {
+            #[cfg(feature = "gpu")]
+            ready: usable
+                .then(|| solver::gpu::GpuReady::of_new(solver))
+                .flatten(),
+        }
+    }
+
+    #[cfg(feature = "gpu")]
+    fn go(self, solver: &Solver) -> Result<solver::gpu::GpuSolver, String> {
+        match self.ready {
+            Some(ready) => solver::gpu::GpuSolver::from_ready(solver, ready),
+            None => solver::gpu::GpuSolver::new(solver),
+        }
+    }
+}
+
+/// Memory (MB) a batch's solve holds beside its arenas: the tree, and about
+/// as much again for the lists the card walks it by.
+fn batch_tree_mb(spot: &Spot) -> f64 {
+    2.0 * spot.tree_bytes() as f64 / 1e6
 }
 
 /// How a solve on the graphics card went.
@@ -4719,8 +4936,9 @@ fn gpu_solve(
     target: f64,
     stop: &AtomicBool,
     seen: &dyn Fn(u32, f64),
+    card: CardStart,
 ) -> GpuRun {
-    gpu_solve_with_sync(solver, max_iterations, target, stop, seen, true)
+    gpu_solve_with_sync(solver, max_iterations, target, stop, seen, true, card)
 }
 
 #[cfg(feature = "gpu")]
@@ -4731,6 +4949,7 @@ fn gpu_solve_with_sync(
     stop: &AtomicBool,
     seen: &dyn Fn(u32, f64),
     sync_regrets: bool,
+    card: CardStart,
 ) -> GpuRun {
     if !gpu_enabled() {
         return GpuRun::Failed("the graphics card is switched off (SOLVER_GPU=0)".into());
@@ -4738,7 +4957,7 @@ fn gpu_solve_with_sync(
     let base = solver.iteration;
     // Both fresh and profile-adaptation solves can run on the GPU. New
     // devices upload the current arenas and locks, preserving the baseline.
-    let mut gpu = match solver::gpu::GpuSolver::new(solver) {
+    let mut gpu = match card.go(solver) {
         Ok(gpu) => gpu,
         Err(e) => return GpuRun::Failed(format!("it does not fit the card: {e}")),
     };
@@ -4764,6 +4983,7 @@ fn gpu_solve(
     _target: f64,
     _stop: &AtomicBool,
     _seen: &dyn Fn(u32, f64),
+    _card: CardStart,
 ) -> GpuRun {
     GpuRun::Failed("this GTOpen was built without the graphics card engine".into())
 }
@@ -4789,7 +5009,8 @@ fn report_solve_watch(
     stop: &AtomicBool,
     seen: &dyn Fn(u32, f64),
 ) -> (u32, f64, &'static str) {
-    report_solve_inner(solver, max_iterations, target, stop, seen, true)
+    let card = CardStart::default();
+    report_solve_inner(solver, max_iterations, target, stop, seen, true, card)
 }
 
 fn report_solve_inner(
@@ -4799,12 +5020,21 @@ fn report_solve_inner(
     stop: &AtomicBool,
     seen: &dyn Fn(u32, f64),
     sync_regrets: bool,
+    card: CardStart,
 ) -> (u32, f64, &'static str) {
     #[cfg(not(feature = "gpu"))]
-    let _ = sync_regrets;
+    let _ = (sync_regrets, card);
     #[cfg(feature = "gpu")]
     if gpu_enabled() {
-        match gpu_solve_with_sync(solver, max_iterations, target, stop, seen, sync_regrets) {
+        match gpu_solve_with_sync(
+            solver,
+            max_iterations,
+            target,
+            stop,
+            seen,
+            sync_regrets,
+            card,
+        ) {
             GpuRun::Done(iterations, pct) => return (iterations, pct, "gpu"),
             GpuRun::Stopped(iterations) => return (iterations, -1.0, "gpu"),
             // LOUD fallback: a report silently crawling on CPU because the
@@ -6581,6 +6811,14 @@ async fn main() {
         .route("/api/preflop/node", post(pf_node))
         .route("/api/preflop/action-evs", post(pf_action_evs))
         .route("/api/preflop/export", post(pf_export))
+        .route(
+            "/api/practice",
+            get(practice::rounds).post(practice::keep_round),
+        )
+        .route("/api/practice/deal", post(practice::deal))
+        .route("/api/practice/act", post(practice::act))
+        .route("/api/practice/why", post(practice::why))
+        .route("/api/practice/preflop", post(practice::preflop))
         .route("/api/hands", get(hands::list))
         .route("/api/hands/get", post(hands::get))
         // A session of a few thousand hands, each flop with its two ranges,

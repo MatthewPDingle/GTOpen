@@ -23,7 +23,7 @@ import { api } from './api.js';
 import { readHistory, stakesLabel, usualBb } from './hand_history.js';
 import {
   walkPreflop, flopJob, handScore, sessionSummary, counted,
-  gameNotes, gameFit, STREET_NAME, bbText, NOISE_BB, RANKS, browseMenus,
+  gameNotes, gameFit, STREET_NAME, bbText, NOISE_BB, browseMenus,
 } from './hand_check.js';
 import { preWords, timeline, num } from './hand_words.js';
 import { replayFrames, stepWords, frameOfMine, handNet, netText, uncalled } from './hand_replay.js';
@@ -1668,16 +1668,12 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const at = r.worst && r.worst.street !== 'pre' ? r.worst : post[post.length - 1];
     if (!at) return;
     const job = unpackJob(r.job, S.doc.ranges || []);
-    const [a, b] = r.hand.cards.map(c => [RANKS.indexOf(c[0]), c[1]]);
-    const hi = 12 - Math.max(a[0], b[0]), lo = 12 - Math.min(a[0], b[0]);
-    // Browse's grid: pairs on the diagonal, suited above it, offsuit below
-    const cell = hi === lo ? [hi, hi] : a[1] === b[1] ? [hi, lo] : [lo, hi];
     // Bet sizing gets the hand's real sizes with common ones beside them, as
     // wide as the machine has room for; the tree is then another one than the
     // check's, so the decision is found again by the hand's own steps
     openHand({
       spot: job.spot, board: job.spot.board, menus: browseMenus(r.hand),
-      steps: job.steps.slice(0, (at.d.path || []).length), player: job.hero, cell,
+      steps: job.steps.slice(0, (at.d.path || []).length), player: job.hero, cell: browseCell(r.hand.cards),
     });
   }
 
@@ -1819,9 +1815,24 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     refreshGame();
   }
 
+  /** Show a session's hand at one of the user's decisions (from Practice):
+   *  the list holds only that hand until its chip is cleared. */
+  async function openAt(name, id, k) {
+    await show();
+    if (S.name !== name) await select(name);
+    const r = S.rows.find(x => x.hand.id === id);
+    if (!r) return;
+    S.filter = emptyFilter(); S.pop = null; S.view = 'hands'; S.all = false;
+    S.leak = { label: 'From Practice', text: preWords(r.hand), ids: new Set([id]), at: { [id]: k } };
+    S.open = id; S.step = frameOfMine(replayFrames(r.hand), k);
+    render(); renderViews(); renderFilters(); renderList();
+    els.main.querySelector('.mh-openrow')?.scrollIntoView({ block: 'nearest' });
+  }
+
   watch(true);
   return {
     show,
+    openAt,
     /** A running check in a few words for the top bar ('' when none runs). */
     busy: () => busyText(S.run),
   };

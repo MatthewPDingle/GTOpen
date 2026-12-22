@@ -11,7 +11,7 @@
 // crates/server/src/version.rs); when that is below what this page needs,
 // the header asks for a restart. Raise both together whenever the page
 // starts to need something new from the server.
-export const NEEDS_SERVER_LEVEL = 33;
+export const NEEDS_SERVER_LEVEL = 34;
 
 export const RESTART_LABEL = '\u26a0 restart GTOpen';
 export const RESTART_TIP = 'This page is newer than the GTOpen program that is running, so some things will be missing or wrong. ' +
@@ -58,7 +58,16 @@ export async function initVersion(link, fetchInfo, notice = null) {
     if (stale) notice.dataset.tip = RESTART_TIP;
     notice.classList.toggle('hidden', !stale);
   }
-  link.textContent = versionLabel(info);
+  const label = versionLabel(info), at = label.indexOf(' · ');
+  link.textContent = label;
+  if (at > 0 && link.ownerDocument) {
+    // the date in a part of its own: it goes when the bar runs out of room (app.css)
+    const when = link.ownerDocument.createElement('span');
+    when.className = 'when';
+    when.textContent = label.slice(at);
+    link.textContent = label.slice(0, at);
+    link.append(when);
+  }
   link.dataset.tip = versionTip(info);
   if (/^https:\/\//.test(info?.changelog_url || '')) link.href = info.changelog_url;
 }

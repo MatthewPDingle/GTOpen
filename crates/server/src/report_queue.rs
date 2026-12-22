@@ -96,7 +96,11 @@ impl Pace {
             return None;
         }
         // (whole seconds, WHY seconds) of each timed flop; flops only: a turn
-        // or river board solves in a fraction of the time
+        // or river board solves in a fraction of the time. Whole seconds are
+        // the flop's share of the report's time where the row has it: a flop
+        // is set up and read out while its neighbours are solved, so the
+        // seconds spent on each add up to more than the report took.
+        let mut had_why = false;
         let times: Vec<(f64, f64)> = report
             .get("flops")?
             .as_array()?
@@ -107,13 +111,24 @@ impl Pace {
                     .is_some_and(is_flop)
             })
             .filter_map(|row| {
-                let all = row.get("seconds").and_then(|s| s.as_f64())?;
+                let spent = row.get("seconds").and_then(|s| s.as_f64())?;
                 let why = row
                     .get("why_seconds")
                     .and_then(|s| s.as_f64())
                     .unwrap_or(0.0);
-                (all.is_finite() && all > 0.0 && why.is_finite())
-                    .then_some((all, why.clamp(0.0, all)))
+                had_why |= why > 0.0;
+                let why = why.clamp(0.0, spent.max(0.0));
+                let all = row
+                    .get("wall_seconds")
+                    .and_then(|s| s.as_f64())
+                    .unwrap_or(spent);
+                // without WHY this flop would have taken what the rest did
+                let why = if why > 0.0 {
+                    (all - (spent - why)).max(0.0)
+                } else {
+                    0.0
+                };
+                (all.is_finite() && all > 0.0 && why.is_finite()).then_some((all, why))
             })
             .collect();
         if times.is_empty() {
@@ -132,7 +147,7 @@ impl Pace {
             created: report.get("created").and_then(|c| c.as_i64()).unwrap_or(0),
             key,
             secs_per_flop: times.iter().map(|t| t.0 - t.1).sum::<f64>() / n,
-            why_per_flop: (why > 0.0).then_some(why),
+            why_per_flop: had_why.then_some(why),
             villain: report.get("villain").is_some_and(|v| !v.is_null()),
         })
     }
@@ -408,6 +423,16 @@ mod tests {
         let e = estimate_for(std::slice::from_ref(&pace), &wants, 10).unwrap();
         assert_eq!((e.seconds, e.why_unknown), (400.0, false));
         assert_eq!(estimate_for(&[pace], &req, 10).unwrap().seconds, 250.0);
+        // overlapped flops: 25 s were spent on the first (10 of them WHY) and
+        // it made the report 18 s longer, of which 3 would not have been there
+        // without WHY; the WHY of the second was all in its neighbours' shade
+        let mut overlapped = file(&req, 5, &[25.0, 25.0], false);
+        for (i, (why, wall)) in [(10.0, 18.0), (4.0, 20.0)].into_iter().enumerate() {
+            overlapped["flops"][i]["why_seconds"] = serde_json::json!(why);
+            overlapped["flops"][i]["wall_seconds"] = serde_json::json!(wall);
+        }
+        let pace = Pace::of(&overlapped).unwrap();
+        assert_eq!((pace.secs_per_flop, pace.why_per_flop), (17.5, Some(1.5)));
         // asked for, and no report of this spot has timed it: said, not guessed
         let plain = Pace::of(&file(&req, 5, &[10.0], false)).unwrap();
         let e = estimate_for(&[plain], &wants, 10).unwrap();

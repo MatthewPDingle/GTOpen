@@ -565,6 +565,24 @@ report (`"other"`, rough; always for a sweep). The paces are taken when the
 library is listed. The New report form shows the spot it runs, the estimate,
 and ADD TO QUEUE while a report runs.
 
+A batch's steps overlap (`crates/server/src/pipeline.rs`; reports and MY
+HANDS): a flop is set up (`board_set_up`, `set_up_job`), solved (`board_play`,
+`solve_job`) and read out (`board_read`, `read_job`), and with a usable card
+the next flop is set up and the last one read out while the card solves. Only
+when things run changes, never an answer: `Room` holds a flop back until it
+fits the memory cap one flop was judged against (it is not stored smaller
+instead), and `Card` lets one of the batch's solves on the card at a time and
+measures the card's budget while none is on it, so anything a read-out solves
+on the card must go through `Card::alone`. The set-up also works out the
+card's start (`GpuReady`: the plan, and arenas the card zeroes itself; only
+for a solver nothing has touched), and `KeepStaging` keeps the pinned buffer
+for the batch. Without a card the flops go one after the other. A row's
+`seconds` is the time spent on the flop, `wall_seconds` its share of the
+report's clock, which the estimate goes by. `tools/research/batch_timing.py`
+times two servers on the same reports and hands and says whether every answer
+is the same; `crates/solver/examples/report_phases.rs` times the steps of a
+flop on the card.
+
 Turn cards in reports (`TURN_KINDS` / `turn_kinds` in
 `crates/solver/src/report.rs`, `web/js/report_turns.js`,
 `node tools/test_report_turns.mjs`): at a flop board's first turn decision and
@@ -736,6 +754,26 @@ replay uses it there too), and the answers as a sheet at the bottom; fields
 are 16 px or the phone zooms in on them; a folded seat goes quiet by its ink
 and not by fading, or the felt's edge shows through it. The tabs are one line
 that slides. An unfolded folding phone gets the desktop page (viewport.js).
+PRACTICE, the fifth tab (Matt, 2026-12-22, from the same pictures; page
+`web/js/practice.js`, rules `web/js/practice_deck.js`, `node
+tools/test_practice.mjs`; server `practice.rs`, server level 33,
+`PRACTICE_LEVEL`). Whatever a hand comes from, it is a My Hands hand cut off
+at a decision (`leadTo`, `solveHand`, `preflopHand`) plus that decision as the
+check keeps one, so the table, ODDS and WHY are the replay's own
+(`hand_table.js`, `hand_panel.js`). A hand of the open solve has two seats and
+the spot's pot as antes; `hand.button` names the button's seat there. The
+leaks need no server work and no newer server. The solver part is
+`solver/src/deal.rs` (deals two hands that can be held together by their
+weights, plays the other seat and the board to the user's next decision) and
+`preflop/deal.rs`. Rules that matter: both only follow actions the range
+takes at least `PLAYED` (5%); a user's answer under that is `off` in
+`graded` (no price, a small miss, the hand ends) unless it ends the betting
+(`ends`), is in the mix of those cards, or is what the check solved on
+aside. The solve is only read, and a hand carries the name of the solve it
+was dealt from: `/act` and `/why` refuse it once another spot is open. `/act`
+and `/why` are asked while the user reads, so CONTINUE is ready. The first
+answer counts, TRY IT AGAIN does not. Rounds are kept in
+`saves/practice.json` (the last 200), saved after every answer.
 WHY IN THE OPENED HAND (Pan, 2026-12-17: "show the WHY for each of my
 decisions in the hand review"; server level 26, `WHY_LEVEL`): while a hand's
 flop is solved the worker also splits, for the user's own two cards, what the
@@ -1242,7 +1280,7 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   call `restart_after_locks`: the averages are scaled so that the old answer
   counts as `WARM_CLOCK` (20) rounds and the clock goes back to 20
   (`Solver::restart` in `rnr.rs`, `Kept`; the card does the same in
-  `GpuSolver::update_locks`). Going on with every old round, as before 1.60,
+  `GpuSolver::update_locks`). Going on with every old round, as before 1.61,
   took two to three times the rounds, often more than a solve from nothing. A
   solve that still meets its target with the lock goes on as it was (a restart
   would cost it rounds). Scaling the regrets down is worse. So the iteration

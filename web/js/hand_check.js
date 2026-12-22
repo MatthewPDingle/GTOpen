@@ -37,6 +37,14 @@ export function classIndex(cards) {
   return a[1] === b[1] ? hi * 13 + lo : lo * 13 + hi;
 }
 
+/** Where a hand is in Browse's grid, [row, column]: pairs on the diagonal,
+ *  suited hands above it, offsuit ones below. */
+export function browseCell(cards) {
+  const [a, b] = cards.map(c => [RANKS.indexOf(c[0]), c[1]]);
+  const hi = 12 - Math.max(a[0], b[0]), lo = 12 - Math.min(a[0], b[0]);
+  return hi === lo ? [hi, hi] : a[1] === b[1] ? [hi, lo] : [lo, hi];
+}
+
 /** "AQo", "T9s", "77". */
 export function className(cards) {
   const [a, b] = [...cards].sort((x, y) => RANKS.indexOf(y[0]) - RANKS.indexOf(x[0]));
