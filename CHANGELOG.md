@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.63.0 - 2026-12-22
+
+- Preflop Lab: games too big for the graphics card in one piece solve faster. Every 50 rounds a solve works out its flop values again with the learned nets, and in these games that was still done on the processor while the graphics card waited. It now runs on the graphics card, one part of the game at a time.
+- Other games get a little of this too: the values of flops three players see are now worked out on the graphics card as well.
+- The answers are the same as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.62.0 - 2026-12-22
 
 - Solving again after you lock a decision takes about half the time. The solve now goes on from the answer you had without letting that old answer slow it down. Measured on an RTX 5090, 15 locks on three flops: 71 seconds before, 34 now, and none of them slower.
