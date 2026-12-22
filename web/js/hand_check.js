@@ -29,6 +29,21 @@ export const ADDED_WEIGHT = 0.05;
  *  another game: it is not checked. A smaller gap is a note on the row. */
 export const FAR_BB = 0.25;
 
+// A game's ante as it falls on each player of a hand: a hand keeps one ante
+// for everybody, so a big blind ante (`bb_ante`) counts as each player's share.
+const anteFor = (game, n) => (+game.ante || 0) + (n > 0 ? (+game.bb_ante || 0) / n : 0);
+const r2 = x => Math.round(x * 100) / 100;
+// The two antes in words, `[the hand's, the game's]` (null for none). Who pays
+// is said only where the game's is the big blind's.
+function anteWords(hand, game) {
+  const each = +game.ante || 0, one = +game.bb_ante || 0;
+  const words = [each ? `an ante of ${r2(each)} bb` : '', `a big blind ante of ${r2(one)} bb`].filter(Boolean).join(' and ');
+  return [
+    hand.ante > 0 ? `an ante of ${r2(hand.ante)} bb${one ? ' from each player' : ''}` : null,
+    one ? words : each ? `${r2(each)} bb` : null,
+  ];
+}
+
 /** The 169-class index of two cards, in the solver's order. */
 export function classIndex(cards) {
   const [a, b] = cards.map(c => [RANKS.indexOf(c[0]), c[1]]);
@@ -57,7 +72,9 @@ export function className(cards) {
 /**
  * Can this hand be walked down this Preflop Lab game? `{ ok, offset }` or
  * `{ ok: false, why }`. A hand with fewer players than the game has seats is
- * played from the later seats, the earlier ones having folded.
+ * played from the later seats, the earlier ones having folded. `game` is the
+ * game's own config, never a summary of it: the blinds, who pays the ante and
+ * a straddle are all compared.
  */
 export function gameFit(hand, game) {
   const seats = game?.positions?.length || 0;
@@ -66,9 +83,9 @@ export function gameFit(hand, game) {
   if (hand.n > seats) return { ok: false, why: `${hand.n} players, the game has ${seats} seats` };
   // another game altogether: an ante or a small blind far from the game's
   const bb = x => `${Math.round(x * 100) / 100} bb`;
-  const ante = +game.ante || 0;
-  if (Math.abs(hand.ante - ante) > FAR_BB) {
-    return { ok: false, why: `played with ${hand.ante ? `an ante of ${bb(hand.ante)}` : 'no ante'}, the game has ${ante ? bb(ante) : 'none'}` };
+  if (Math.abs(hand.ante - anteFor(game, hand.n)) > FAR_BB) {
+    const [mine, theirs] = anteWords(hand, game);
+    return { ok: false, why: `played with ${mine || 'no ante'}, the game has ${theirs || 'none'}` };
   }
   const small = hand.posts?.[hand.n - 2], theirs = game.posts?.[seats - 2];
   if (small >= 0 && theirs >= 0 && Math.abs(small - theirs) > FAR_BB) {
@@ -95,9 +112,9 @@ export function gameFit(hand, game) {
 export function gameNotes(hand, game) {
   const notes = [];
   if (!game) return notes;
-  const ante = +game.ante || 0;
-  if (Math.abs(ante - hand.ante) > 0.02) {
-    notes.push(hand.ante > 0 ? `played with an ante of ${hand.ante} bb, the game has ${ante || 'none'}` : `played without an ante, the game has ${ante} bb`);
+  if (Math.abs(anteFor(game, hand.n) - hand.ante) > 0.02) {
+    const [mine, theirs] = anteWords(hand, game);
+    notes.push(`played ${mine ? `with ${mine}` : 'without an ante'}, the game has ${theirs || 'none'}`);
   }
   const stack = +game.stack || 0;
   const mine = hand.seats[hand.hero]?.stack;

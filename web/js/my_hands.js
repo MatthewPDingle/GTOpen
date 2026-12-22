@@ -340,7 +340,7 @@ function gameInfo(game) {
   const ante = (+cfg.ante || 0) + (+cfg.bb_ante || 0);
   const models = (game.seats || []).some(s => s.profile || s.frozen);
   return {
-    seats, positions: cfg.positions || [], stack: cfg.stack, ante, iteration: game.iteration, models,
+    seats, positions: cfg.positions || [], stack: cfg.stack, ante: +cfg.ante || 0, bb_ante: +cfg.bb_ante || 0, iteration: game.iteration, models,
     text: `${seats} seats, ${num(cfg.stack)} bb${ante ? `, ante ${num(ante)}` : ''}`,
   };
 }
@@ -433,7 +433,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       const game = await api.pfSession();
       if (game.state === 'running') { S.game = null; S.gameWhy = 'The Preflop Lab is solving. Hands can be checked when it has stopped.'; }
       else if (!(game.iteration > 0)) { S.game = null; S.gameWhy = 'The game in the Preflop Lab is not solved yet. Solve it there, then check the hands.'; }
-      else { S.game = gameInfo(game); S.gameWhy = ''; }
+      else { S.game = { ...gameInfo(game), config: game.config }; S.gameWhy = ''; }
     } catch (e) {
       S.game = null;
       S.gameWhy = e?.status === 400 ? 'No game is open in the Preflop Lab. Open or solve the game you play there, then check the hands.' : plain(e);
@@ -572,7 +572,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       const warn = text => ({ ok: false, text, html: `<span class="warn">${esc(text)}</span>` });
       if (S.run) return warn('Other hands are being checked. Save this one and check it when that has ended.');
       if (!S.game) return S.gameWhy ? warn(S.gameWhy) : { ok: false, text: 'Looking at the game in the Preflop Lab…', html: 'Looking at the game in the Preflop Lab…' };
-      const fit = hand ? gameFit(hand, S.game) : { ok: true };
+      const fit = hand ? gameFit(hand, S.game.config) : { ok: true };
       if (!fit.ok) return warn(`The Preflop Lab game does not fit this hand: ${fit.why}. Save the hand, open a game that fits there and check it then.`);
       return { ok: true, text: '', html: `Checks against the Preflop Lab game: <b>${esc(S.game.text)}</b>` };
     },
@@ -1042,7 +1042,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     }).join('');
     const post = r.flop?.ok ? r.entries.filter(e => e.d && e.street !== 'pre') : [];
     const at = post.length ? (r.worst && r.worst.street !== 'pre' ? r.worst : post[post.length - 1]) : null;
-    const notes = [r.why, ...gameNotes(h, S.doc.game ? { ante: S.doc.game.ante, stack: S.doc.game.stack } : null).map(n => `This hand was ${n}.`)].filter(Boolean);
+    const notes = [r.why, ...gameNotes(h, S.doc.game || null).map(n => `This hand was ${n}.`)].filter(Boolean);
     return `<div class="mh-open">${h.cards.length === 2 ? replayHtml(r) : ''}` +
       `<div class="hd"><span>STREET</span><span>WHAT HAPPENED</span><span>YOU</span><span>THE SOLVE WITH YOUR HAND</span><span class="r">LOST, BB</span></div>` +
       (lines || `<div class="st"><span class="n"></span><span class="a dim">You had no decision in this hand.</span></div>`) +
