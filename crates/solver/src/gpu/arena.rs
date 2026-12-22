@@ -349,9 +349,6 @@ impl ArenaLayout {
         Ok(device)
     }
 
-    /// Upload an explicit store of player `p`'s layout (the free villain's
-    /// arenas). Inactive blocks are left out: the main upload's snapshots
-    /// restore them on download.
     fn upload_small(
         small: &SmallLayout,
         stream: &Arc<CudaStream>,
@@ -367,6 +364,9 @@ impl ArenaLayout {
         Ok(device)
     }
 
+    /// Upload an explicit store of player `p`'s layout (the free villain's
+    /// arenas). Inactive blocks are left out: the main upload's snapshots
+    /// restore them on download.
     pub(super) fn upload_store(
         &self,
         stream: &Arc<CudaStream>,

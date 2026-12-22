@@ -3436,7 +3436,13 @@ mod tests {
                     let mut cpu = g.to_cpu().unwrap();
                     let before = g.exploitability().unwrap();
                     let mut back = MwGpuSolver::from_solver_with(&cpu, &o).unwrap();
-                    assert_eq!(before, back.exploitability().unwrap(), "{label} again");
+                    // the kernels add up in any order: not to the last bit
+                    let after = back.exploitability().unwrap();
+                    let tol = 1e-5 * sp.tree.config.starting_pot;
+                    for p in 0..NP {
+                        assert!((before.0[p] - after.0[p]).abs() < tol, "{label} again");
+                        assert!((before.1[p] - after.1[p]).abs() < tol, "{label} again");
+                    }
                     cpu.ensure_symmetric();
                     back.iterate().unwrap();
                     assert_eval_matches(&mut back, &format!("{label} taken up again"));

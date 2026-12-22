@@ -25,6 +25,10 @@ use crate::{
 /// How a solve in small numbers keeps the river's action nodes. Flop and turn
 /// nodes are always i16 regrets and u16 strategy sums (the host's compressed
 /// store as it is), reaches always u16.
+///
+/// To about 0.3% of the pot all of them take the rounds f32 takes. Below
+/// that, i8 regrets are too coarse to damp some spots' swings: on Td9d6h
+/// most runs needed up to 1.7 times the rounds to 0.1% and 0.05%, i16 none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RiverMode {
     /// i16 regrets, u16 strategy sums, as on the flop and turn.
