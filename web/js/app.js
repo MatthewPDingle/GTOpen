@@ -1713,6 +1713,8 @@ async function applySpot(spot, board, { ranges = true } = {}) {
   $('cfg-rakecap').value = spot.rake_cap;
   $('cfg-allinthr').value = allinThresholdPercent(spot.allin_threshold);
   $('cfg-addallin').checked = spot.add_allin;
+  // its payouts, or none: the last spot's must not stay in the form either
+  postflopIcm.set(spot.icm || null);
   state.board = board.match(/.{2}/g) || [];
   renderBoardInput(); renderDeckPicker();
   for (const who of ['oop', 'ip']) {
