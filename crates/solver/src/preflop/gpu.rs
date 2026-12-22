@@ -34,6 +34,7 @@ mod icm;
 mod large_game;
 mod leaf3;
 mod narrow_offsets;
+mod net;
 mod removal;
 mod rnr;
 mod terminal_unroll;
@@ -223,7 +224,8 @@ pub struct PreflopGpu {
     sp_nterms: u32,
     sp_ncoupled: u32,
     // Learned flop terminals (realization "leafnet"): node, (oop, ip) seats
-    // and the per-class corrections the host refreshes (see leaf_model.rs).
+    // and the per-class corrections (see leaf_model.rs), which the net on
+    // the card refreshes (leaf_gpu), or the host where there is none.
     d_leaf_terms: CudaSlice<u32>,
     d_leaf_seats: CudaSlice<i32>,
     d_leaf_corr: CudaSlice<f32>,
@@ -276,7 +278,7 @@ pub struct PreflopGpu {
     icm: Option<icm::IcmGpu>,
     /// Blockers (card removal): the kernels around the terminal pass.
     removal: Option<removal::RemovalGpu>,
-    /// The three-player leaf net's corrections (research switch, leaf3.rs).
+    /// The three-player leaf net and its corrections (leaf3.rs).
     leaf3: Option<leaf3::Leaf3Gpu>,
     /// The trust dial's free types and mixtures (hero mode with a dial).
     rnr: Option<Box<rnr::GpuRnr>>,
@@ -1880,6 +1882,14 @@ impl PreflopGpu {
         let mut mw_reference = None;
         let mut mw_reference_source = "not_applicable";
         let mut mw_literal_reference = None;
+        // The three-player net on the card, which a refresh runs there. (The
+        // trust dial's refreshes run on the host; large-game mode's plan has
+        // room for the nets counted in.)
+        let mut net3_mb = if large.is_none() && s.rnr_active().is_none() {
+            leaf3::Leaf3Gpu::net_bytes(s) as f64 / 1e6
+        } else {
+            0.0
+        };
         // Scratch the multiway kernels write per CDF slot and per terminal.
         let mut mw_active_len = 0usize;
         let mut mw_prob_len = mw_ordinary.len().max(1);
@@ -1900,18 +1910,26 @@ impl PreflopGpu {
             let reference_fixed = mw_plan.metadata_bytes()
                 + mw_terms.len() * 4
                 + 3 * super::multiway::SAMPLES * NUM_CLASSES * 4;
-            let selected = deployed_compatible_multiway_plan(
-                budget_mb,
-                need,
-                literal_reference_base_mb,
-                reference_fixed,
-                fixed,
-                mw_plan.blocks.len(),
-                compact.capacity,
-                eq_plan.bytes() * eq_channels,
-                !eq_plan.blocks.is_empty(),
-                force_minimal,
-            )?;
+            let plan_in = |budget_mb: u64| {
+                deployed_compatible_multiway_plan(
+                    budget_mb,
+                    need,
+                    literal_reference_base_mb,
+                    reference_fixed,
+                    fixed,
+                    mw_plan.blocks.len(),
+                    compact.capacity,
+                    eq_plan.bytes() * eq_channels,
+                    !eq_plan.blocks.is_empty(),
+                    force_minimal,
+                )
+            };
+            // Leave room for the three-player net where the game still fits.
+            let mut selected = plan_in(budget_mb.saturating_sub(net3_mb.ceil() as u64))?;
+            if selected.is_none() && net3_mb > 0.0 {
+                net3_mb = 0.0;
+                selected = plan_in(budget_mb)?;
+            }
             let Some(selected) = selected else {
                 let one_particle = compact.capacity * (NUM_CLASSES + 1) * 4;
                 return Err(format!("coupled multiway model needs at least ~{:.0} MB VRAM (budget {budget_mb} MB); solving the same model on CPU",
@@ -1939,7 +1957,7 @@ impl PreflopGpu {
             mw_active_len = mw_plan.blocks.len();
         }
         let eq_cache_fits = !eq_plan.blocks.is_empty()
-            && need + (eq_plan.bytes() * eq_channels) as f64 / 1e6 <= budget_mb as f64;
+            && need + net3_mb + (eq_plan.bytes() * eq_channels) as f64 / 1e6 <= budget_mb as f64;
         let use_eq_cache = match large.as_ref() {
             Some(l) => l.fit.eq_cache,
             None => mw_reference
@@ -2000,7 +2018,7 @@ impl PreflopGpu {
             }
         }
         let removal_gpu = removal::RemovalGpu::new(&ctx, &stream, s, arch, reach_blocks, &eq)?;
-        let leaf3_gpu = leaf3::Leaf3Gpu::new(&ctx, &stream, s, arch)?;
+        let mut leaf3_gpu = leaf3::Leaf3Gpu::new(&ctx, &stream, s, arch)?;
         let cprob: Vec<f32> = (0..NUM_CLASSES).map(class_prob).collect();
 
         let arena_len = s.arena_len;
@@ -2135,26 +2153,35 @@ impl PreflopGpu {
                 println!("preflop gpu: optimized capacity extension; no safely fitting reference grouping");
             }
         }
-        let leaf_gpu_mb = if large.is_none() && rnr_gpu.is_none() {
-            leafnet::LeafNetGpu::bytes(s) as f64 / 1e6
-        } else {
-            0.0
-        };
-        let leaf_gpu = if leaf_gpu_mb > 0.0 && need + leaf_gpu_mb <= budget_mb as f64 {
-            match leafnet::LeafNetGpu::new(&ctx, &stream, s, arch) {
-                Ok(lg) => {
-                    if lg.is_some() {
-                        need += leaf_gpu_mb;
-                    }
-                    lg
+        // The learned nets themselves, where there is room: a refresh then
+        // runs on the card instead of on the host after a download.
+        // Large-game mode's figure decided this and holds them already.
+        let nets_planned = large.as_ref().map(|l| l.fit.nets);
+        let mut room_for = |mb: f64| match nets_planned {
+            Some(planned) => planned,
+            None => {
+                let fits = rnr_gpu.is_none() && need + mb <= budget_mb as f64;
+                if fits {
+                    need += mb;
                 }
-                Err(err) => {
+                fits
+            }
+        };
+        if let Some(l) = leaf3_gpu.as_mut() {
+            if room_for(leaf3::Leaf3Gpu::net_bytes(s) as f64 / 1e6) {
+                if let Err(err) = l.add_net(&ctx, &stream, s, arch) {
                     println!(
-                        "preflop gpu: on-device leafnet unavailable ({err}); refreshing on CPU"
+                        "preflop gpu: on-device three-player net unavailable ({err}); refreshing on CPU"
                     );
-                    None
                 }
             }
+        }
+        let leaf_gpu_mb = leafnet::LeafNetGpu::bytes(s) as f64 / 1e6;
+        let leaf_gpu = if leaf_gpu_mb > 0.0 && room_for(leaf_gpu_mb) {
+            leafnet::LeafNetGpu::new(&ctx, &stream, s, arch).unwrap_or_else(|err| {
+                println!("preflop gpu: on-device leafnet unavailable ({err}); refreshing on CPU");
+                None
+            })
         } else {
             None
         };

@@ -17,9 +17,9 @@
 //! file (`LEAF_NET_3P=path`); only under realization "leafnet", in a game
 //! without tournament payouts. A game that names none keeps the check-down,
 //! as every game built before the net shipped does. A flop with a side pot,
-//! or with nobody's chips behind, keeps the check-down value. The net runs
-//! on the host on either engine; the GPU engine holds its output on the card
-//! and adds it there (gpu/leaf3.rs).
+//! or with nobody's chips behind, keeps the check-down value. The GPU engine
+//! runs the net on the card and adds its output there (gpu/leaf3.rs); the
+//! code here is its reference, and the way of a solve on the processor.
 //!
 //! The file is the heads-up net's container (`tools/datagen/leafnet_io.py`)
 //! with 517 inputs and 507 outputs; `tools/leafnet3/pool3.py` defines the
@@ -35,7 +35,8 @@ use super::{
 };
 
 const MAGIC: &[u8; 8] = b"GTOLEAF1";
-const META: usize = 10;
+/// The numbers of the pot among the net's inputs.
+pub(crate) const META: usize = 10;
 const SEATS: usize = 3;
 /// The net's inputs: three ranges, then the ten numbers of the pot.
 pub const INPUTS3: usize = SEATS * NUM_CLASSES + META;
@@ -46,7 +47,7 @@ const NO_SLOT: u32 = u32::MAX;
 /// A correction is kept within this share of the pot either way. Solved
 /// flops, averaged over flops, stay far inside it; a net asked about
 /// ranges unlike any it was trained on should not be able to do worse.
-const MAX_CORRECTION: f32 = 1.0;
+pub(crate) const MAX_CORRECTION: f32 = 1.0;
 
 /// A three-player net that ships in cache/.
 pub struct ShippedNet3 {
@@ -103,7 +104,57 @@ pub struct LeafNet3 {
     members: Vec<Member>,
 }
 
+/// The inputs after the ranges: ln pot, ln stack, ln(stack / pot), 10 x rake
+/// fraction, rake cap / pot, raked (0/1), the pot type one-hot
+/// (`leafnet::POT_TYPES`).
+fn pot_inputs(
+    pot_bb: f64,
+    stack_bb: f64,
+    rake_frac: f64,
+    rake_cap_bb: f64,
+    pot_type: usize,
+) -> [f32; META] {
+    let mut x = [0f32; META];
+    let numbers = [
+        pot_bb.ln(),
+        stack_bb.ln(),
+        (stack_bb / pot_bb).ln(),
+        10.0 * rake_frac,
+        rake_cap_bb / pot_bb,
+        if rake_frac > 0.0 { 1.0 } else { 0.0 },
+    ];
+    for (x, v) in x.iter_mut().zip(numbers) {
+        *x = v as f32;
+    }
+    if let Some(x) = x.get_mut(numbers.len() + pot_type) {
+        *x = 1.0;
+    }
+    x
+}
+
 impl LeafNet3 {
+    /// The members' weights as slices, for the GPU engine.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn member_refs(&self) -> Vec<super::leafnet::MemberRef<'_>> {
+        self.members
+            .iter()
+            .map(|m| super::leafnet::MemberRef {
+                mu: &m.mu,
+                sd: &m.sd,
+                layers: m
+                    .layers
+                    .iter()
+                    .map(|l| super::leafnet::LayerRef {
+                        rows: l.rows,
+                        cols: l.cols,
+                        w: &l.w,
+                        b: &l.b,
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() < 12 || &bytes[..8] != MAGIC {
             return Err("not a GTOpen leaf net file".into());
@@ -215,9 +266,8 @@ impl LeafNet3 {
     /// The input vector, exactly as `tools/leafnet3/pool3.py` builds it:
     /// each range (per-class frequencies on any scale, seats in flop action
     /// order) scaled so its largest weight is 1 and rounded to three
-    /// decimals, as the pool's ranges are; then ln pot, ln stack,
-    /// ln(stack / pot), 10 x rake fraction, rake cap / pot, raked (0/1) and
-    /// the pot type one-hot (`leafnet::POT_TYPES`).
+    /// decimals, as the pool's ranges are; then the pot's numbers
+    /// (`pot_inputs`).
     pub fn features(
         range: [&[f32]; SEATS],
         pot_bb: f64,
@@ -232,18 +282,13 @@ impl LeafNet3 {
             let scale = if max > 0.0 { 1.0 / max } else { 0.0 };
             x.extend(r.iter().map(|w| (w * scale * 1000.0).round() / 1000.0));
         }
-        let meta = [
-            pot_bb.ln(),
-            stack_bb.ln(),
-            (stack_bb / pot_bb).ln(),
-            10.0 * rake_frac,
-            rake_cap_bb / pot_bb,
-            if rake_frac > 0.0 { 1.0 } else { 0.0 },
-        ];
-        x.extend(meta.iter().map(|&v| v as f32));
-        for t in 0..super::leafnet::POT_TYPES.len() {
-            x.push(if t == pot_type { 1.0 } else { 0.0 });
-        }
+        x.extend(pot_inputs(
+            pot_bb,
+            stack_bb,
+            rake_frac,
+            rake_cap_bb,
+            pot_type,
+        ));
         x
     }
 
@@ -490,24 +535,54 @@ impl PreflopSolver {
                 }
             }
         }
-        self.refresh_leaf3_from(&flat, self.iteration)
+        self.refresh_leaf3_from(&flat)
     }
 
-    /// The learned terminals' reaches the net reads, laid out as the
-    /// corrections are: [terminal][seat in flop order][169], each class
-    /// weighted by how often it is dealt (`class_prob`) times the seat's
-    /// average-strategy probability of the line. The GPU engine gathers them
-    /// on the card (`PreflopGpu::refresh_leaf3_on_gpu`).
-    pub fn leaf3_reach_len(&self) -> Option<usize> {
-        self.leaf3
-            .as_ref()
-            .map(|st| st.nodes.len() * SEATS * NUM_CLASSES)
+    /// The stack behind at a learned terminal: the shortest of its three seats'.
+    fn leaf3_stack(&self, node: usize, seats: &[u8; SEATS]) -> f64 {
+        let nd = &self.nodes[node];
+        seats
+            .iter()
+            .map(|&q| self.cfg.left(q as usize, nd.invested[q as usize]))
+            .fold(f64::MAX, f64::min)
     }
 
-    /// Run the net on given reaches (`leaf3_reach_len`) and price the
-    /// three-player flop terminals with its output from here on, as the
-    /// corrections for the average strategies of `iteration`.
-    pub fn refresh_leaf3_from(&mut self, reach: &[f32], iteration: u32) -> Option<Leaf3Refresh> {
+    /// The pot's numbers among the net's inputs, per learned terminal: they
+    /// do not change while a game solves, so the GPU engine uploads them once.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn leaf3_pot_inputs(&self) -> Option<Vec<f32>> {
+        let st = self.leaf3.as_ref()?;
+        let mut out = Vec::with_capacity(st.nodes.len() * META);
+        for (&node, seats) in st.nodes.iter().zip(&st.seats) {
+            let nd = &self.nodes[node as usize];
+            out.extend(pot_inputs(
+                nd.pot,
+                self.leaf3_stack(node as usize, seats),
+                self.cfg.rake_pct / 100.0,
+                self.cfg.rake_cap,
+                pot_type_for_raises(nd.raises),
+            ));
+        }
+        Some(out)
+    }
+
+    /// Take the corrections the GPU engine worked out for the average
+    /// strategies of `fresh_at` (None: they have moved since).
+    #[cfg(feature = "gpu")]
+    pub(crate) fn leaf3_apply_gpu_snapshot(&mut self, corr: Vec<f32>, fresh_at: Option<u32>) {
+        if let Some(st) = self.leaf3.as_mut() {
+            st.corr = corr;
+            st.refreshes += 1;
+            st.fresh_at = fresh_at;
+        }
+    }
+
+    /// Run the net on the learned terminals' reaches under the average
+    /// strategies and price the terminals with its output from here on.
+    /// `reach` is laid out as the corrections are: [terminal][seat in flop
+    /// order][169], each class weighted by how often it is dealt
+    /// (`class_prob`) times the seat's probability of the line.
+    fn refresh_leaf3_from(&mut self, reach: &[f32]) -> Option<Leaf3Refresh> {
         let mut st = self.leaf3.take()?;
         let per = SEATS * NUM_CLASSES;
         assert_eq!(reach.len(), st.nodes.len() * per, "three-player reaches");
@@ -532,14 +607,10 @@ impl PreflopSolver {
                     .iter()
                     .map(|r| (0..NUM_CLASSES).map(|h| r[h] / class_prob(h)).collect())
                     .collect();
-                let stack = st.seats[k]
-                    .iter()
-                    .map(|&q| self.cfg.left(q as usize, nd.invested[q as usize]))
-                    .fold(f64::MAX, f64::min);
                 let x = LeafNet3::features(
                     [&range[0], &range[1], &range[2]],
                     nd.pot,
-                    stack,
+                    self.leaf3_stack(st.nodes[k] as usize, &st.seats[k]),
                     self.cfg.rake_pct / 100.0,
                     self.cfg.rake_cap,
                     pot_type_for_raises(nd.raises),
@@ -570,7 +641,7 @@ impl PreflopSolver {
             );
         st.corr = corr;
         st.refreshes += 1;
-        st.fresh_at = Some(iteration);
+        st.fresh_at = Some(self.iteration);
         let stats = Leaf3Refresh {
             priced: sums.0,
             terminals: st.nodes.len(),
@@ -721,6 +792,32 @@ mod tests {
         assert!(LeafNet3::from_bytes(&two).is_err());
         // and the heads-up loader does not take a three-player file
         assert!(super::super::leafnet::LeafNet::from_bytes(&good).is_err());
+    }
+
+    /// What the GPU engine uploads once is what a refresh here would build.
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn the_pots_numbers_for_the_card_are_those_of_a_refresh() {
+        let mut s = game();
+        s.install_leaf3_net(Arc::new(constant_net3(&vec![0.0; OUTPUTS3])))
+            .unwrap();
+        let numbers = s.leaf3_pot_inputs().unwrap();
+        let st = s.leaf3.as_ref().unwrap();
+        assert_eq!(numbers.len(), st.nodes.len() * META);
+        let range = vec![1f32; NUM_CLASSES];
+        for ((&node, seats), got) in st.nodes.iter().zip(&st.seats).zip(numbers.chunks(META)) {
+            let nd = &s.nodes[node as usize];
+            let left = seats.map(|q| s.cfg.left(q as usize, nd.invested[q as usize]));
+            let x = LeafNet3::features(
+                [&range, &range, &range],
+                nd.pot,
+                left.into_iter().fold(f64::MAX, f64::min),
+                0.05,
+                2.0,
+                pot_type_for_raises(nd.raises),
+            );
+            assert_eq!(got, &x[SEATS * NUM_CLASSES..], "node {node}");
+        }
     }
 
     #[test]

@@ -13,7 +13,7 @@
 //!
 //! The first half of this file is the host-side plan (no CUDA); the order
 //! of work and the launches follow it.
-use super::*;
+use super::{leafnet::Refresh, *};
 
 /// How finely the tree may be cut: a part holds at most 1/k of the nodes.
 pub(super) const LADDER: [usize; 12] = [2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96];
@@ -142,6 +142,10 @@ pub(super) struct Fit {
     /// Samples per multiway CDF batch (0 without multiway terminals).
     pub batch: usize,
     pub eq_cache: bool,
+    /// The learned nets are on the card too, so their refreshes run there
+    /// (false: there was no room, and a refresh downloads the solve and runs
+    /// on the host).
+    pub nets: bool,
     pub need_bytes: usize,
     /// Kernel launches per traverser sweep, the cost of cutting finer.
     pub launches: usize,
@@ -503,8 +507,8 @@ impl Plan {
         Ok(())
     }
 
-    /// Device bytes of everything but the multiway CDF scratch and the
-    /// optional heads-up equity cache.
+    /// Device bytes of everything but the multiway CDF scratch, the optional
+    /// heads-up equity cache and the learned nets.
     pub(super) fn fixed_bytes(&self, s: &PreflopSolver, lists: &Lists) -> Result<usize, String> {
         let forced = forced_storage_bytes(forced_policy_elements(s)?)?;
         self.tree_bytes(s, lists)?
@@ -540,7 +544,7 @@ impl Plan {
         if !lists.leaf.is_empty() {
             words += lists.leaf.len() * (1 + 2 + 2 * nc);
         }
-        words += lists.leaf3.len() * (1 + 3 + 2 * 3 * nc); // nodes, seats, corrections, reaches
+        words += lists.leaf3.len() * (1 + 3 + 3 * nc); // nodes, seats, corrections
         if !lists.mw.is_empty() {
             words += 3 * super::super::multiway::SAMPLES * nc; // order, lower, upper
             words += self.mw_slots.len()
@@ -557,9 +561,11 @@ impl Plan {
             .ok_or_else(|| "large-game allocation size overflow".to_string())
     }
 
-    /// The batch and cache this plan can take in `budget_bytes`, or None
-    /// when even its least does not fit. `forced` pins the batch and the
-    /// cache choice (tests compare against a normal plan with the same).
+    /// What this plan can take in `budget_bytes`: the learned nets first
+    /// (a refresh on the host costs more than a smaller batch does), then the
+    /// batch, then the cache. None when even its least does not fit. `forced`
+    /// pins the batch and the cache choice (tests compare against a normal
+    /// plan with the same).
     pub(super) fn fit(
         &self,
         s: &PreflopSolver,
@@ -576,6 +582,7 @@ impl Plan {
         let fixed = self.fixed_bytes(s, lists)?;
         let one_sample = self.mw_capacity_max * (nc + 1) * 4;
         let eq_cache_bytes = self.eq_union_max * nc * eq_channels * 4;
+        let net_bytes = leafnet::LeafNetGpu::bytes(s) + leaf3::Leaf3Gpu::net_bytes(s);
         let samples = super::super::multiway::SAMPLES;
         let (batch, eq_cache) = match forced {
             Some((batch, eq_cache)) => {
@@ -590,19 +597,26 @@ impl Plan {
                 if fixed + one_sample > budget_bytes {
                     return Ok(None);
                 }
+                let mut left = budget_bytes - fixed;
+                if one_sample + net_bytes <= left {
+                    left -= net_bytes;
+                }
                 let batch = if one_sample == 0 {
                     0
                 } else {
-                    ((budget_bytes - fixed) / one_sample).min(32).min(samples)
+                    (left / one_sample).min(32).min(samples)
                 };
-                let eq_cache = self.eq_union_max > 0
-                    && fixed + batch * one_sample + eq_cache_bytes <= budget_bytes;
+                let eq_cache = self.eq_union_max > 0 && batch * one_sample + eq_cache_bytes <= left;
                 (batch, eq_cache)
             }
         };
-        let need_bytes = fixed + batch * one_sample + if eq_cache { eq_cache_bytes } else { 0 };
+        let mut need_bytes = fixed + batch * one_sample + if eq_cache { eq_cache_bytes } else { 0 };
         if need_bytes > budget_bytes {
             return Ok(None);
+        }
+        let nets = need_bytes + net_bytes <= budget_bytes;
+        if nets {
+            need_bytes += net_bytes;
         }
         // per traverser sweep: every level down and up, a dozen terminal
         // kernels per part, two per multiway batch
@@ -615,6 +629,7 @@ impl Plan {
         Ok(Some(Fit {
             batch,
             eq_cache,
+            nets,
             need_bytes,
             launches,
         }))
@@ -632,9 +647,10 @@ const FIRST_CHOICE: usize = 16;
 const ROOMY: f64 = 0.9;
 
 /// The cut for `budget_mb`: from `FIRST_CHOICE` towards finer cuts, the
-/// first that affords full 32-sample multiway batches and the heads-up
-/// equity cache within `ROOMY` of the budget; failing that, the one with
-/// the largest batches (then the cache, then the least memory).
+/// first that affords full 32-sample multiway batches, the heads-up equity
+/// cache and the learned nets within `ROOMY` of the budget; failing that, the
+/// one with the nets, then the largest batches (then the cache, then the
+/// least memory).
 /// `PREFLOP_GPU_LARGE_PARTS` pins the cut for experiments.
 pub(super) fn choose(
     s: &PreflopSolver,
@@ -667,9 +683,11 @@ pub(super) fn choose(
         let Some(fit) = plan.fit(s, lists, budget, None)? else {
             continue;
         };
-        let full = (fit.batch == 0 || fit.batch >= 32) && (fit.eq_cache || plan.eq_union_max == 0);
+        let full = (fit.batch == 0 || fit.batch >= 32)
+            && (fit.eq_cache || plan.eq_union_max == 0)
+            && fit.nets;
         let done = full && fit.need_bytes <= roomy;
-        let rank = |f: &Fit| (f.batch, f.eq_cache, std::cmp::Reverse(f.need_bytes));
+        let rank = |f: &Fit| (f.nets, f.batch, f.eq_cache, std::cmp::Reverse(f.need_bytes));
         if done || best.as_ref().map_or(true, |(_, b)| rank(&fit) > rank(b)) {
             best = Some((plan, fit));
         }
@@ -762,7 +780,7 @@ pub fn large_need_of(cfg: &super::super::PreflopConfig, est: &super::super::Tree
     if cfg.realization == "leafnet" {
         words += g.leaf_terminals as f64 * (3.0 + 2.0 * nc);
         if cfg.leaf_net_3p.is_some() {
-            words += g.leaf3_terminals as f64 * (4.0 + 2.0 * 3.0 * nc);
+            words += g.leaf3_terminals as f64 * (4.0 + 3.0 * nc);
         }
     }
     if g.multiway_terminals > 0 {
@@ -844,7 +862,7 @@ pub fn large_plan_report(s: &PreflopSolver, budget_mb: u64) -> serde_json::Value
                 plan.mw_slots.len(), plan.mw_blocks.len(), plan.mw_work.len(), plan.mw_compact.len()],
             "chunk_base": plan.chunk_base, "mw_terms_max": plan.mw_terms_max, "fixed_mb": fixed as f64 / 1e6,
             "least_mb": (fixed + plan.mw_capacity_max * (NUM_CLASSES + 1) * 4) as f64 / 1e6,
-            "fit": fit.map(|f| serde_json::json!({"batch": f.batch, "eq_cache": f.eq_cache, "need_mb": f.need_bytes as f64 / 1e6, "launches": f.launches})),
+            "fit": fit.map(|f| serde_json::json!({"batch": f.batch, "eq_cache": f.eq_cache, "nets": f.nets, "need_mb": f.need_bytes as f64 / 1e6, "launches": f.launches})),
         }));
     }
     serde_json::json!({ "supported": true, "nodes": s.nodes.len(), "budget_mb": budget_mb,
@@ -863,6 +881,9 @@ pub(super) trait Steps {
     fn mass(&mut self, first: usize, count: usize) -> Result<(), String>;
     fn eq_cache(&mut self, chunk: &Chunk, which: usize) -> Result<(), String>;
     fn terminals(&mut self, chunk: &Chunk, p: i32, gate: i32) -> Result<(), String>;
+    /// Run a learned net at the part's flops, on the average strategies'
+    /// reaches, totals and equity cache.
+    fn leaves(&mut self, chunk: &Chunk) -> Result<(), String>;
     /// One level of decisions: each reads its children's values.
     fn up(&mut self, start: u32, count: u32, p: i32, mode: i32) -> Result<(), String>;
     /// Keep the values of a part's roots for evaluation pass `seat_pass`.
@@ -948,10 +969,35 @@ pub(super) fn run_evaluation<S: Steps>(
     Ok(())
 }
 
+/// The average strategies' reaches part by part, for a refresh of a learned
+/// net: `down(1, -1)` of the normal plan, with the net run at each part's
+/// flops before the next part takes its blocks.
+pub(super) fn run_average<S: Steps>(plan: &Plan, steps: &mut S, np: usize) -> Result<(), String> {
+    steps.init_root()?;
+    for &(start, count) in &plan.top_spans {
+        steps.down(start, count, 1)?;
+    }
+    steps.mass(0, plan.chunk_base)?;
+    for chunk in &plan.chunks {
+        if chunk.leaf.1 == 0 && chunk.leaf3.1 == 0 {
+            continue;
+        }
+        for &(start, count) in &chunk.spans {
+            steps.down(start, count, 1)?;
+        }
+        steps.mass(plan.chunk_base, chunk.blocks as usize)?;
+        steps.eq_cache(chunk, np)?;
+        steps.leaves(chunk)?;
+    }
+    Ok(())
+}
+
 struct OnDevice<'a> {
     gpu: &'a mut PreflopGpu,
     /// The evaluation's kept roots; a learning pass has none.
     stash: Option<&'a mut CudaSlice<f32>>,
+    /// The net `leaves` runs; only a refresh has one.
+    refresh: Option<Refresh>,
 }
 
 impl Steps for OnDevice<'_> {
@@ -969,6 +1015,22 @@ impl Steps for OnDevice<'_> {
     }
     fn terminals(&mut self, chunk: &Chunk, p: i32, gate: i32) -> Result<(), String> {
         self.gpu.lg_terminals(chunk, p, gate)
+    }
+    fn leaves(&mut self, chunk: &Chunk) -> Result<(), String> {
+        let (leaf, leaf3) = (chunk.leaf, chunk.leaf3);
+        match self.refresh {
+            Some(Refresh::HeadsUp { replace, weight }) => self.gpu.eval_leaf_net(
+                leaf.0 as usize,
+                leaf.1 as usize,
+                Some(&chunk.eq),
+                replace,
+                weight,
+            ),
+            Some(Refresh::ThreePlayers) => {
+                self.gpu.eval_leaf3_net(leaf3.0 as usize, leaf3.1 as usize)
+            }
+            None => Err("no net to refresh in this pass".into()),
+        }
     }
     fn up(&mut self, start: u32, count: u32, p: i32, mode: i32) -> Result<(), String> {
         self.gpu.lg_up(start, count, p, mode)
@@ -1082,6 +1144,8 @@ pub struct LargeGameInfo {
     pub chunks: usize,
     pub multiway_batch: usize,
     pub hu_equity_cache: bool,
+    /// Refreshes of the learned nets run on the card.
+    pub nets_on_card: bool,
     pub need_mb: f64,
 }
 
@@ -1114,9 +1178,9 @@ impl PreflopGpu {
             None => choose(s, &lists, budget_mb)?,
         };
         println!(
-            "preflop gpu: large-game mode, tree in {} parts (largest {} of {} nodes), {}-sample multiway batches, HU cache {}, ~{:.0} MB VRAM",
+            "preflop gpu: large-game mode, tree in {} parts (largest {} of {} nodes), {}-sample multiway batches, HU cache {}, learned nets on the {}, ~{:.0} MB VRAM",
             plan.chunks.len(), plan.chunks.iter().map(|c| c.nodes).max().unwrap_or(0), s.nodes.len(),
-            fit.batch, fit.eq_cache, fit.need_bytes as f64 / 1e6
+            fit.batch, fit.eq_cache, if fit.nets { "card" } else { "host" }, fit.need_bytes as f64 / 1e6
         );
         Self::construct(
             s,
@@ -1156,6 +1220,7 @@ impl PreflopGpu {
             chunks: l.plan.chunks.len(),
             multiway_batch: l.fit.batch,
             hu_equity_cache: l.fit.eq_cache,
+            nets_on_card: l.fit.nets,
             need_mb: l.fit.need_bytes as f64 / 1e6,
         })
     }
@@ -1179,11 +1244,32 @@ impl PreflopGpu {
             &mut OnDevice {
                 gpu: self,
                 stash: None,
+                refresh: None,
             },
             np,
             p,
             mode,
         )
+    }
+
+    /// `refresh_learned_flops` in parts.
+    pub(super) fn large_refresh(&mut self, refresh: Refresh) -> Result<(), String> {
+        let large = self
+            .large
+            .take()
+            .ok_or_else(|| "large-game state missing".to_string())?;
+        let np = self.np as usize;
+        let result = run_average(
+            &large.plan,
+            &mut OnDevice {
+                gpu: self,
+                stash: None,
+                refresh: Some(refresh),
+            },
+            np,
+        );
+        self.large = Some(large);
+        result
     }
 
     /// `queue_evaluation` in parts. Reaches of the average strategy are
@@ -1211,6 +1297,7 @@ impl PreflopGpu {
             &mut OnDevice {
                 gpu: self,
                 stash: Some(d_stash),
+                refresh: None,
             },
             np,
             &best,

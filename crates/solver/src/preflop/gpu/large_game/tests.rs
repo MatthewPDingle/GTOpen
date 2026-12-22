@@ -68,6 +68,8 @@ struct Model<'a> {
     downs: Vec<u32>,
     ups: Vec<u32>,
     priced: Vec<u32>,
+    /// Learned flops a net ran on.
+    nets: Vec<u32>,
 }
 
 impl<'a> Model<'a> {
@@ -88,6 +90,7 @@ impl<'a> Model<'a> {
             downs: vec![0; n],
             ups: vec![0; n],
             priced: vec![0; n],
+            nets: vec![0; n],
         }
     }
     fn stamp(&self, p: i32, mode: i32) -> u32 {
@@ -111,6 +114,37 @@ impl<'a> Model<'a> {
         self.downs.fill(0);
         self.ups.fill(0);
         self.priced.fill(0);
+        self.nets.fill(0);
+    }
+    /// Seat `q`'s reach at the node and its total are this pass's.
+    fn range_ok(&self, node: usize, q: usize, what: &str) -> Result<(), String> {
+        self.reach_ok(node, q, what)?;
+        let block = self.lean(node, q);
+        if self.mass[block] != self.reach[block] {
+            return Err(format!("{what} {node}: seat {q}'s total is stale"));
+        }
+        Ok(())
+    }
+    /// The part's equity cache holds the shares against seat `q`'s range at
+    /// the node, filled for every seat.
+    fn shares_ok(&self, chunk: &Chunk, node: usize, q: usize) -> Result<(), String> {
+        if self.eq_filled != Some((chunk.frontier.0, self.s.n)) {
+            return Err(format!(
+                "leaf {node}: equity cache filled for {:?}",
+                self.eq_filled
+            ));
+        }
+        let (t, block) = (&chunk.eq, self.lean(node, q));
+        if block >= t.nblocks {
+            return Err(format!("leaf {node}: block {block} has no slot"));
+        }
+        let slot = self.plan.eq_slots[t.slots_at + block];
+        if slot as usize >= t.union
+            || self.plan.eq_blocks[t.blocks_at + slot as usize] as usize != block
+        {
+            return Err(format!("leaf {node}: block {block} has no slot"));
+        }
+        Ok(())
     }
 }
 
@@ -229,11 +263,7 @@ impl<'a> Steps for Model<'a> {
             let nd = nd as usize;
             let node = &s.nodes[nd];
             for q in 0..np {
-                self.reach_ok(nd, q, "terminal")?;
-                let block = self.lean(nd, q);
-                if self.mass[block] != self.reach[block] {
-                    return Err(format!("terminal {nd}: seat {q}'s total is stale"));
-                }
+                self.range_ok(nd, q, "terminal")?;
             }
             if node.kind == KIND_POT_SHARE && (node.live >> pu) & 1 != 0 {
                 let multiway = coupled_terminal(s, node);
@@ -284,6 +314,28 @@ impl<'a> Steps for Model<'a> {
             }
             self.val[plan.val_slot[nd] as usize] = (nd as u32, self.stamp(p, TERMINAL));
             self.priced[nd] += 1;
+        }
+        Ok(())
+    }
+
+    fn leaves(&mut self, chunk: &Chunk) -> Result<(), String> {
+        for (list, range) in [
+            (&self.lists.leaf, chunk.leaf),
+            (&self.lists.leaf3, chunk.leaf3),
+        ] {
+            for &nd in &list[range.0 as usize..(range.0 + range.1) as usize] {
+                let nd = nd as usize;
+                let live: Vec<usize> = (0..self.s.n)
+                    .filter(|&q| (self.s.nodes[nd].live >> q) & 1 != 0)
+                    .collect();
+                for &q in &live {
+                    self.range_ok(nd, q, "leaf")?;
+                    if live.len() == 2 {
+                        self.shares_ok(chunk, nd, q)?;
+                    }
+                }
+                self.nets[nd] += 1;
+            }
         }
         Ok(())
     }
@@ -495,6 +547,17 @@ fn every_read_finds_what_the_normal_plan_holds_there() {
                         "{at}: node {i} in evaluation"
                     );
                 }
+                // a refresh of the learned nets: every learned flop once, on this
+                // pass's average reaches, and nothing priced
+                model.clear_counts();
+                run_average(&plan, &mut model, np)
+                    .unwrap_or_else(|err| panic!("{at}, refresh, round {round}: {err}"));
+                let mut learned = vec![0u32; s.nodes.len()];
+                for &nd in lists.leaf.iter().chain(&lists.leaf3) {
+                    learned[nd as usize] += 1;
+                }
+                assert_eq!(model.nets, learned, "{at}: learned flops");
+                assert!(model.ups.iter().chain(&model.priced).all(|&n| n == 0));
             }
         }
     }
@@ -568,6 +631,30 @@ fn the_cut_shrinks_what_the_card_holds_and_budgets_decide_the_rest() {
             .unwrap();
         assert_eq!((pinned.batch, pinned.eq_cache), (7, false));
         assert_eq!(plan.fit(&s, &lists, fixed, Some((32, true))).unwrap(), None);
+    }
+    // with learned nets, their room comes before a larger batch; without room
+    // for them the least still fits, and refreshes run on the host
+    for (name, s) in named_net3_fixtures() {
+        let lists = Lists::build(&s).unwrap();
+        let plan = Plan::build(&s, &lists, 8).unwrap();
+        let one = plan.mw_capacity_max * (NUM_CLASSES + 1) * 4;
+        let least = plan.fixed_bytes(&s, &lists).unwrap() + one;
+        let nets = leafnet::LeafNetGpu::bytes(&s) + leaf3::Leaf3Gpu::net_bytes(&s);
+        assert!(nets > 0, "{name}");
+        let tight = plan.fit(&s, &lists, least, None).unwrap().unwrap();
+        assert_eq!((tight.nets, tight.need_bytes), (false, least), "{name}");
+        let next = plan.fit(&s, &lists, least + nets, None).unwrap().unwrap();
+        assert_eq!(
+            (next.nets, next.batch, next.eq_cache, next.need_bytes),
+            (true, 1, false, least + nets),
+            "{name}"
+        );
+        let (_, full) = choose(&s, &lists, 100_000).unwrap();
+        assert_eq!(
+            (full.nets, full.batch, full.eq_cache),
+            (true, 32, true),
+            "{name}"
+        );
     }
     let large = large_need_mb(&s);
     assert!(large.is_finite());
@@ -849,6 +936,123 @@ mod on_the_card {
     fn large_game_mode_matches_with_the_three_player_net() {
         for (name, s) in net3_fixtures() {
             step_for_step(name, s, |_| {});
+        }
+    }
+
+    fn corrections(g: &PreflopGpu) -> (Vec<u32>, Vec<u32>) {
+        let read = |d: &CudaSlice<f32>| -> Vec<u32> {
+            let v = g.stream.clone_dtoh(d).unwrap();
+            v.iter().map(|x| x.to_bits()).collect()
+        };
+        (
+            read(&g.d_leaf_corr),
+            read(g.leaf3.as_ref().unwrap().corrections()),
+        )
+    }
+
+    /// The shipped nets, refreshed on the card part by part: the corrections
+    /// are the normal plan's to the last bit, on the schedule, in a
+    /// measurement away from it, which puts the solve's own back, and when
+    /// the solve ends.
+    #[test]
+    fn a_refresh_of_the_learned_nets_matches_the_normal_plan_bit_for_bit() {
+        for (name, mut s) in named_net3_fixtures() {
+            for _ in 0..12 {
+                s.iterate();
+            }
+            for weight in [1.0f32, 0.3] {
+                s.set_leaf_schedule(u32::MAX, Some(weight));
+                let mut normal = PreflopGpu::new(&s, 4000).expect("test requires CUDA");
+                let pinned = normal.layout();
+                let mut large: Vec<PreflopGpu> = [2usize, 16, 96]
+                    .iter()
+                    .map(|&parts| {
+                        PreflopGpu::new_large_pinned(&s, 4000, Some(parts), Some(pinned)).unwrap()
+                    })
+                    .collect();
+                let start = s.iteration;
+                let mut clocks = [start; 4];
+                let mut last = corrections(&normal);
+                for round in 0..5 {
+                    let mut want = None;
+                    let engines = [&mut normal].into_iter().chain(large.iter_mut());
+                    for (k, g) in engines.enumerate() {
+                        let at = format!("{name}, weight {weight}, engine {k}, round {round}");
+                        g.try_iterate_counter(&mut clocks[k], None).unwrap();
+                        let it = clocks[k];
+                        assert!(g.can_refresh_leaf_gpu(&s) && g.can_refresh_leaf3_gpu(&s));
+                        let mut seen = Vec::new();
+                        if round % 2 == 0 {
+                            assert!(g.refresh_leaf_on_gpu(&mut s, it).unwrap(), "{at}");
+                            assert!(g.refresh_leaf3_on_gpu(&mut s, it).unwrap(), "{at}");
+                            seen.push(corrections(g));
+                        }
+                        let own = corrections(g);
+                        assert!(g.leaf_measure_begin_on_gpu(&mut s, it).unwrap(), "{at}");
+                        seen.push(corrections(g));
+                        let measured = format!("{:?}", g.gaps_and_evs().unwrap());
+                        g.leaf_measure_end_on_gpu(&mut s).unwrap();
+                        assert!(corrections(g) == own, "{at}: a measurement left its mark");
+                        match &want {
+                            None => want = Some((seen, measured, bits(g))),
+                            Some(want) => {
+                                assert!(seen == want.0, "{at}: corrections differ");
+                                assert_eq!(measured, want.1, "{at}");
+                                assert!(bits(g) == want.2, "{at}: the solve differs");
+                            }
+                        }
+                    }
+                    let now = corrections(&normal);
+                    if round % 2 == 0 {
+                        assert!(now.0 != last.0 && now.1 != last.1, "{name}: nothing moved");
+                    }
+                    last = now;
+                }
+                // the solve ends: both nets at its last strategies, here and on the host
+                let mut want = None;
+                for g in [&mut normal].into_iter().chain(large.iter_mut()) {
+                    g.sync_to_cpu(&mut s).unwrap();
+                    s.iteration = clocks[0];
+                    assert!(g.leaf_settle_on_gpu(&mut s, clocks[0]).unwrap());
+                    let got = corrections(g);
+                    let host: Vec<u32> = s
+                        .leaf_terminals()
+                        .unwrap()
+                        .2
+                        .iter()
+                        .map(|x| x.to_bits())
+                        .collect();
+                    assert!(host == got.0, "{name}: the host's copy");
+                    assert!(
+                        *want.get_or_insert_with(|| got.clone()) == got,
+                        "{name}: settled"
+                    );
+                }
+                s.iteration = start;
+            }
+        }
+    }
+
+    /// With the nets on the card the mode still allocates what it planned.
+    #[test]
+    fn the_nets_are_counted_in_what_the_mode_plans() {
+        for (name, s) in named_net3_fixtures() {
+            let ctx = CudaContext::new(0).expect("test requires CUDA");
+            let before = used_bytes(&ctx);
+            let mut g = PreflopGpu::new_large(&s, 4000).unwrap();
+            let info = g.large_game().unwrap();
+            assert!(info.nets_on_card, "{name}");
+            let mut it = s.iteration;
+            for _ in 0..2 {
+                g.try_iterate_counter(&mut it, None).unwrap();
+            }
+            let used = (used_bytes(&ctx) - before) as f64 / 1e6;
+            println!("{name}: {info:?}, {used:.1} MB allocated");
+            assert!(
+                used <= info.need_mb && used >= info.need_mb - 72.0,
+                "{name}: allocated {used} MB, planned {} MB",
+                info.need_mb
+            );
         }
     }
 

@@ -9,14 +9,19 @@ compare two such runs.
 Start the server for the "before" side with GTOPEN_FULL_SAMPLES=1 to learn on
 every multiway sample, and with SOLVER_GPU_MEM_MB=<MB> to give a solve less
 of the card than it has (a game that no longer fits is then solved in
-large-game mode). `--save PREFIX` keeps every solved game as PREFIX-<game>, and
+large-game mode). `--turn` waits for the machine's shared turn on the card
+(crates/solver/src/gpu_turn.rs) and holds it only while a solve runs.
+`--save PREFIX` keeps every solved game as PREFIX-<game>, and
 `--reference ROUNDS` a longer solve of it, both for `cargo run --release -p
 solver --example preflop_compare`. Standard library only.
 """
 
 import argparse
+import contextlib
 import json
+import os
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -106,7 +111,39 @@ def call(url, path, body=None):
         sys.exit(f"{path}: {err.code} {err.read().decode()[:400]}")
 
 
+@contextlib.contextmanager
+def card_turn():
+    """This process's turn on the first card, on the lock file of gpu_turn.rs."""
+    folder = os.environ.get("ProgramData") if os.name == "nt" else None
+    with open(os.path.join(folder or tempfile.gettempdir(), "gtopen-gpu-0.lock"), "ab") as f:
+        if os.name == "nt":
+            import msvcrt
+
+            f.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.2)
+        else:
+            import fcntl
+
+            fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def go(args, name, iterations, target):
+    with card_turn() if args.turn else contextlib.nullcontext():
+        return follow(args, name, iterations, target)
+
+
+def follow(args, name, iterations, target):
     """One press of Solve on the game the server holds, followed to its end."""
     body = {"iterations": iterations, "check_every": args.check_every, "target_gap": target}
     start = time.monotonic()
@@ -197,6 +234,7 @@ def main():
     r.add_argument("--target", type=float, default=0.005)
     r.add_argument("--max-seconds", type=float, default=0, help="stop a solve after this long (0: never)")
     r.add_argument("--check-every", type=int, default=50, help="rounds between accuracy checks (50, as the page asks)")
+    r.add_argument("--turn", action="store_true", help="hold the machine's shared turn on the card while a solve runs")
     r.add_argument("--save", default="", help="save each solved game under this prefix")
     r.add_argument("--reference", type=int, default=0, metavar="ROUNDS",
                    help="then solve on for up to this many rounds to a fifth of the target, saved as PREFIX-GAME-reference")
