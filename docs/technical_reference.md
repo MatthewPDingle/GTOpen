@@ -428,6 +428,11 @@ Batch duration depends on each board, ranges, bet menu, target, and any
 CPU fallback; the current single-board measurements above are not a full-set ETA. `SOLVER_BATCH_SAVE=1` also
 writes `saves/batch_<board>.gto` per board.
 
+When other programs hold the card memory a board needs, `batch` and
+`realization` wait for it and say so on stderr. A board that is too big for the
+card even when it is free is solved on the CPU, and `SOLVER_GPU=0` solves every
+board there.
+
 **Datagen mode** (`solve-cli datagen run|job|inputs|spot|verify|block`)
 produces the pooled value-net training data: seeded random heads-up flop
 spots on the lean `lean-v2` menu, sized to the GPU (`--max-vram`), solved to

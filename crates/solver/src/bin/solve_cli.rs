@@ -23,6 +23,8 @@
 //!                            build; forces f32 storage)
 //!   GTOPEN_GPU_TURN=0        let GPU solves of several solve-cli processes overlap
 //!                            (default: they take turns on a card, see gpu_turn.rs)
+//!   (batch and realization wait while OTHER programs hold the card memory a
+//!    spot needs; SOLVER_GPU=0 solves on the CPU instead)
 //!   SOLVER_GPU_MAX_CARDS_PER_GROUP=k|auto  opt-in turn-grouped GPU layout for
 //!                            trees whose resident layout does not fit: sweep
 //!                            the subtrees below the first chance layer in
@@ -36,7 +38,10 @@
 //!                            An invalid or out-of-range value of either
 //!                            variable is an error (exit 2).
 
-use std::sync::{atomic::AtomicBool, Arc};
+use std::{
+    sync::{atomic::AtomicBool, Arc},
+    time::Duration,
+};
 
 use solver::{Algorithm, RunOptions, Solver, Spot, SpotConfig, Storage};
 
@@ -555,7 +560,8 @@ fn run_batch(rest: &[String], env: &EnvOpts) {
         let mut solver = Solver::with_storage(Arc::new(spot), env.storage_for(use_gpu));
         solver.algo = env.algo;
         solver.use_isomorphism = env.iso;
-        let (iters, pct) = solve_quiet(&mut solver, max_iterations, target, use_gpu);
+        let (iters, pct) =
+            solve_quiet(&mut solver, max_iterations, target, use_gpu, WhenFull::Wait);
         let secs = t0.elapsed().as_secs_f64();
 
         // range-average root EVs per player (pot-share convention), weighted
@@ -695,7 +701,8 @@ fn run_realization(rest: &[String], env: &EnvOpts) {
         let mut solver = Solver::with_storage(Arc::new(spot), env.storage_for(use_gpu));
         solver.algo = env.algo;
         solver.use_isomorphism = env.iso;
-        let (iters, pct) = solve_quiet(&mut solver, max_iterations, target, use_gpu);
+        let (iters, pct) =
+            solve_quiet(&mut solver, max_iterations, target, use_gpu, WhenFull::Wait);
         let secs = t0.elapsed().as_secs_f64();
         solver.ensure_symmetric();
         let obs = solver
@@ -728,29 +735,51 @@ fn run_realization(rest: &[String], env: &EnvOpts) {
     );
 }
 
+/// What a quiet GPU solve does when other programs hold the card's memory.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WhenFull {
+    /// Wait for it, if the spot fits the card once it is free.
+    Wait,
+    /// Solve on the CPU.
+    UseCpu,
+}
+
 /// Solve to target/max without per-check prints; returns (iterations, exploit%).
-fn solve_quiet(solver: &mut Solver, max_iterations: u32, target: f64, use_gpu: bool) -> (u32, f64) {
+fn solve_quiet(
+    solver: &mut Solver,
+    max_iterations: u32,
+    target: f64,
+    use_gpu: bool,
+    when_full: WhenFull,
+) -> (u32, f64) {
     #[cfg(feature = "gpu")]
     let pot = solver.spot.tree.config.starting_pot;
     #[cfg(feature = "gpu")]
     if use_gpu {
-        // spots too big for VRAM fall back to the CPU engine, like the server
-        // One solve-cli at a time on a card (a generator and a validator
-        // share one): the free memory read below is only true while no
-        // other solve is about to allocate. Held until `gpu` is dropped.
-        let turn = solver::gpu_turn::take();
-        let budget = gpu_budget_bytes();
-        let built = match grouped_gpu_options_or_exit(budget) {
-            Some(o) => build_grouped(solver, &o),
-            None => solver::gpu::GpuSolver::new_with_budget(solver, budget),
-        };
-        let mut gpu = match built {
-            Ok(g) => g,
-            Err(err) => {
-                eprintln!("  gpu unavailable ({err}) — solving on CPU");
-                drop(turn);
-                return solve_quiet(solver, max_iterations, target, false);
+        // spots too big for the card fall back to the CPU engine, like the server
+        // `_turn` comes first so that `gpu` is dropped before the turn ends.
+        let (_turn, mut gpu) = loop {
+            // One solve-cli at a time on a card (a generator and a validator
+            // share one): the free memory read below is only true while no
+            // other solve is about to allocate. Held until `gpu` is dropped.
+            let turn = solver::gpu_turn::take();
+            let budget = gpu_budget_bytes();
+            let grouped = grouped_gpu_options_or_exit(budget);
+            let built = match &grouped {
+                Some(o) => build_grouped(solver, o),
+                None => solver::gpu::GpuSolver::new_with_budget(solver, budget),
+            };
+            let err = match built {
+                Ok(gpu) => break (turn, gpu),
+                Err(err) => err,
+            };
+            // no turn while waiting: a smaller solve may fit what is free
+            drop(turn);
+            if when_full == WhenFull::Wait && waited_for_card(solver, grouped.as_ref(), budget) {
+                continue;
             }
+            eprintln!("  gpu unavailable ({err}) — solving on CPU");
+            return solve_quiet(solver, max_iterations, target, false, when_full);
         };
         loop {
             gpu.iterate().expect("gpu iterate failed");
@@ -767,7 +796,7 @@ fn solve_quiet(solver: &mut Solver, max_iterations: u32, target: f64, use_gpu: b
             }
         }
     }
-    let _ = use_gpu;
+    let _ = (use_gpu, when_full);
     let opts = RunOptions {
         max_iterations,
         target_exploit_pct: target,
@@ -790,8 +819,104 @@ fn run_gpu(_solver: &mut Solver, _opts: &RunOptions) {
 #[cfg(feature = "gpu")]
 fn gpu_budget_bytes() -> u64 {
     match solver::gpu::vram_info_mb() {
-        Some((free, total)) => free.saturating_sub(1024).min(total * 88 / 100) * 1_000_000,
+        Some((free, total)) => budget_bytes(free, total),
         None => u64::MAX,
+    }
+}
+
+/// The budget on a card with `free` of its `total` MB free.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+fn budget_bytes(free: u64, total: u64) -> u64 {
+    free.saturating_sub(1024).min(total * 88 / 100) * 1_000_000
+}
+
+/// Card memory (MB) that a desktop and this process's own CUDA context take. It
+/// does not come free, so a spot that needs it is not worth waiting for.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+const DESKTOP_MB: u64 = 1536;
+
+/// After a GPU solve was refused under `budget`: wait until the card has room
+/// for it. True when it has (try again); false when waiting would not help,
+/// because the spot is too big for the card or something else went wrong.
+#[cfg(feature = "gpu")]
+fn waited_for_card(
+    solver: &Solver,
+    grouped: Option<&solver::gpu::HuGpuOptions>,
+    budget: u64,
+) -> bool {
+    // the card never runs pcfr+
+    if solver.algo == Algorithm::PcfrPlus {
+        return false;
+    }
+    // a budget set by hand stays what it is, whatever comes free
+    if grouped.is_some() && std::env::var("SOLVER_GPU_BUDGET_MB").is_ok() {
+        return false;
+    }
+    let (spot, iso) = (&solver.spot, solver.use_isomorphism);
+    let resident = || solver::gpu::estimate_resident_bytes(spot, iso);
+    let need = match grouped {
+        None => resident(),
+        Some(o) => {
+            // no budget admits it, so this is the smallest layout `o` allows
+            let o = solver::gpu::HuGpuOptions {
+                budget_bytes: Some(0),
+                terminal_scratch: Some(true),
+                ..o.clone()
+            };
+            let least = solver::gpu::estimate_hu_layout(spot, iso, &o).bytes.total();
+            match o.max_cards_per_group {
+                None => least.min(resident()),
+                Some(_) => least,
+            }
+        }
+    };
+    wait_for_room(
+        need,
+        budget,
+        solver::gpu::vram_info_mb,
+        std::thread::sleep,
+        |line| eprintln!("  {line}"),
+    )
+}
+
+/// [`waited_for_card`] for a solve of `need` bytes, with the card's (free,
+/// total) MB, the pause and the output passed in.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+fn wait_for_room(
+    need: u64,
+    refused_budget: u64,
+    card: impl Fn() -> Option<(u64, u64)>,
+    mut pause: impl FnMut(Duration),
+    mut say: impl FnMut(&str),
+) -> bool {
+    const LOOK_EVERY: Duration = Duration::from_secs(5);
+    const SAY_EVERY: Duration = Duration::from_secs(600);
+    // The budget may have admitted the solve and another program taken the
+    // memory just before it was allocated: then the card is full now.
+    let mut full = need > refused_budget;
+    let mut since_said = SAY_EVERY;
+    loop {
+        let Some((free, total)) = card() else {
+            return false;
+        };
+        if need > budget_bytes(total.saturating_sub(DESKTOP_MB), total) {
+            return false;
+        }
+        if need <= budget_bytes(free, total) {
+            return full;
+        }
+        full = true;
+        if since_said >= SAY_EVERY {
+            since_said = Duration::ZERO;
+            say(&format!(
+                "waiting for the graphics card: other programs are using its memory \
+                 (this spot needs {:.1} GB free, {:.1} GB is). SOLVER_GPU=0 solves on the CPU instead",
+                need as f64 / 1e9 + 1.024,
+                free as f64 / 1e3,
+            ));
+        }
+        pause(LOOK_EVERY);
+        since_said += LOOK_EVERY;
     }
 }
 
@@ -1034,6 +1159,69 @@ mod tests {
             let err = parse_budget_mb(bad).unwrap_err();
             assert!(err.contains("not a positive integer"), "{bad:?}: {err}");
         }
+    }
+
+    /// A 24 GB card that reports `free` (MB) one reading after the other,
+    /// the last one for good. Returns the answer, the seconds waited and the
+    /// lines said.
+    fn wait_on(need_mb: u64, refused_mb: u64, free: &[u64]) -> (bool, u64, Vec<String>) {
+        let looks = std::cell::Cell::new(0);
+        let (mut slept, mut said) = (Duration::ZERO, Vec::new());
+        let went = wait_for_room(
+            need_mb * 1_000_000,
+            refused_mb * 1_000_000,
+            || {
+                let i = looks.replace(looks.get() + 1);
+                assert!(i < 10_000, "waits forever");
+                Some((free[i.min(free.len() - 1)], 25_000))
+            },
+            |d| slept += d,
+            |line| said.push(line.to_string()),
+        );
+        (went, slept.as_secs(), said)
+    }
+
+    #[test]
+    fn a_full_card_is_waited_for() {
+        // the memory comes free at the fourth look
+        let (went, slept, said) = wait_on(2_914, 2_474, &[3_498, 3_498, 3_000, 24_000]);
+        assert!(went);
+        assert_eq!(slept, 15);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("needs 3.9 GB free, 3.5 GB is"), "{said:?}");
+
+        // came free between the refusal and the first look
+        assert_eq!(wait_on(2_914, 2_474, &[24_000]), (true, 0, vec![]));
+
+        // admitted, but another program took the memory before the solve did
+        let (went, slept, _) = wait_on(2_914, 20_000, &[1_000, 24_000]);
+        assert!(went);
+        assert_eq!(slept, 5);
+
+        // a long wait says so again, not at every look
+        let mut free = vec![1_000; 250];
+        free.push(24_000);
+        let (went, slept, said) = wait_on(2_914, 0, &free);
+        assert!(went);
+        assert_eq!((slept, said.len()), (1_250, 3));
+    }
+
+    #[test]
+    fn waiting_stops_where_it_would_not_help() {
+        // more than the card can give, now or empty: 88% of 25,000 MB
+        assert_eq!(wait_on(22_001, 2_000, &[3_000]), (false, 0, vec![]));
+        // room enough: the refusal had another cause (no compiler library, ...)
+        assert_eq!(wait_on(2_914, 20_000, &[24_000]), (false, 0, vec![]));
+        // no card to ask
+        assert!(!wait_for_room(1, 0, || None, |_| (), |_| ()));
+        // a small card: what the desktop holds never comes free
+        let small = |need_mb: u64| {
+            let looks = std::cell::Cell::new(0);
+            let card = || Some((if looks.replace(1) == 0 { 2_000 } else { 7_100 }, 8_000));
+            wait_for_room(need_mb * 1_000_000, 976_000_000, card, |_| (), |_| ())
+        };
+        assert!(small(5_400));
+        assert!(!small(5_500));
     }
 
     #[test]
