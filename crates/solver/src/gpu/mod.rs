@@ -26,6 +26,7 @@ use cudarc::driver::{
     sys, CudaContext, CudaFunction, CudaGraph, CudaModule, CudaSlice, CudaStream, DevicePtr,
     LaunchConfig, PushKernelArg,
 };
+pub use plan::HuRiverMode;
 use plan::{GpuPlan, HuLayout, LevelSpan, PlanOptions, SweepSpans};
 use rayon::prelude::*;
 
@@ -91,6 +92,55 @@ pub struct HuGpuOptions {
     /// groups keep terminal cfvs in the scratch and refuse locks, fits and
     /// "trust the read".
     pub max_cards_per_group: Option<usize>,
+    /// Keep compressed `i16`/`u16` arenas quantized directly in VRAM (halves
+    /// arena VRAM and global memory bandwidth). Requires `Storage::Compressed`.
+    /// `None`: false (preserves existing f32 GPU behavior).
+    pub quantized_arenas: Option<bool>,
+    /// Store river action nodes (`street >= 2`) in sqrt-companded `i8` regrets
+    /// + `u8` strategy sums (~50% less river VRAM). Requires `quantized_arenas`.
+    pub river_compact: Option<bool>,
+    /// Explicit river arena encoding (overrides `river_compact` when `Some`).
+    pub river_mode: Option<HuRiverMode>,
+    /// Store `d_reach` (and `d_reach_read`) as sqrt-companded `u16`
+    /// (`reach = (q / 65535)^2`), halving reach VRAM and reach bandwidth.
+    /// Requires `quantized_arenas`.
+    pub compact_reach: Option<bool>,
+}
+
+/// Parse a HU river precision mode from CLI/API/env string:
+/// `"exact"`, `"i8_u16"` / `"balanced"`, or `"compact"` / `"compact_sqrt"` / `"sqrt_u8"`.
+pub fn parse_hu_river_mode(s: &str) -> Result<HuRiverMode, String> {
+    let t = s.trim();
+    if t.eq_ignore_ascii_case("exact") || t.eq_ignore_ascii_case("exact16") {
+        Ok(HuRiverMode::Exact16)
+    } else if t.eq_ignore_ascii_case("i8_u16")
+        || t.eq_ignore_ascii_case("balanced")
+        || t.eq_ignore_ascii_case("i8_reg_u16_strat")
+    {
+        Ok(HuRiverMode::I8RegretU16Strat)
+    } else if t.eq_ignore_ascii_case("compact")
+        || t.eq_ignore_ascii_case("compact_sqrt")
+        || t.eq_ignore_ascii_case("sqrt_u8")
+    {
+        Ok(HuRiverMode::CompactU8Sqrt)
+    } else {
+        Err(format!(
+            "unknown river_mode {s:?} (expected exact, i8_u16/balanced, or compact)"
+        ))
+    }
+}
+
+fn resolve_river_mode(o: &HuGpuOptions, root_street: u8) -> HuRiverMode {
+    if !o.quantized_arenas.unwrap_or(false) || root_street >= 2 {
+        return HuRiverMode::Exact16;
+    }
+    if let Some(m) = o.river_mode {
+        m
+    } else if o.river_compact.unwrap_or(false) {
+        HuRiverMode::CompactU8Sqrt
+    } else {
+        HuRiverMode::Exact16
+    }
 }
 
 /// What [`estimate_hu_layout`] predicts [`GpuSolver::with_options`] does.
@@ -152,7 +202,17 @@ pub fn estimate_hu_layout(
     let terminal_scratch = o
         .terminal_scratch
         .unwrap_or(!spot.tree.config.general_sum());
-    let plan = GpuPlan::build_with(spot, use_iso, &PlanOptions { terminal_scratch });
+    let river_mode = resolve_river_mode(o, spot.tree.root_street);
+    let river_compact = river_mode.is_compact();
+    let plan = GpuPlan::build_with(
+        spot,
+        use_iso,
+        &PlanOptions {
+            terminal_scratch,
+            river_compact,
+            river_mode,
+        },
+    );
     let blocker = (o.terminal_scratch == Some(false)).then_some("terminal cfvs forced resident");
     let budget = o.budget_bytes.unwrap_or(u64::MAX);
     match choose_layout(spot, &plan, o, budget, true, false, None, blocker, 0) {
@@ -184,6 +244,10 @@ fn low_memory_options(
         terminal_scratch: Some(true),
         full_arenas: None,
         max_cards_per_group,
+        quantized_arenas: None,
+        river_compact: None,
+        river_mode: None,
+        compact_reach: None,
     }
 }
 
@@ -195,6 +259,36 @@ pub fn estimate_low_memory_bytes(spot: &crate::game::Spot, use_iso: bool) -> u64
     estimate_hu_layout(spot, use_iso, &low_memory_options(None, Some(1)))
         .bytes
         .total()
+}
+
+/// Resident VRAM (bytes, including 512 MiB headroom) for a compressed
+/// quantized (`i16`/`u16`) GPU solve with terminal scratch.
+pub fn estimate_quantized_resident_bytes(spot: &crate::game::Spot, use_iso: bool) -> u64 {
+    estimate_hu_layout(
+        spot,
+        use_iso,
+        &HuGpuOptions {
+            quantized_arenas: Some(true),
+            ..low_memory_options(None, Some(0))
+        },
+    )
+    .bytes
+    .total()
+}
+
+/// Least VRAM (bytes, including 512 MiB headroom) for a compressed quantized
+/// GPU solve (one first-layer card per group).
+pub fn estimate_quantized_low_memory_bytes(spot: &crate::game::Spot, use_iso: bool) -> u64 {
+    estimate_hu_layout(
+        spot,
+        use_iso,
+        &HuGpuOptions {
+            quantized_arenas: Some(true),
+            ..low_memory_options(None, Some(1))
+        },
+    )
+    .bytes
+    .total()
 }
 
 /// The device layout of a resident `plan`: arenas full or compact, and
@@ -247,8 +341,37 @@ fn choose_layout(
     let check_tables = if legacy { 0 } else { tables };
     let staging = plan.staging_bytes();
     let ds = spot.tree.data_size;
+    let quantized = o.quantized_arenas.unwrap_or(false);
+    let compact_reach = quantized && o.compact_reach.unwrap_or(false);
+    let reach_elem_bytes = if compact_reach { 2u64 } else { 4u64 };
+    if quantized && o.full_arenas == Some(true) {
+        return Err(nofit(
+            "quantized GPU arenas require compact layout".into(),
+            HuGpuBytes::default(),
+            Vec::new(),
+        ));
+    }
+    let player_compact_bytes = |p: usize| -> u64 {
+        if !quantized {
+            return plan.arena_elements[p] as u64 * 8;
+        }
+        let scales = plan.num_nodes as u64 * 8;
+        let ft = plan.arena_elements[p].max(1) as u64 * 4;
+        if plan.river_mode.is_compact() {
+            let rv_elems = plan.rv_elements[p].max(1) as u64;
+            let rv_r = rv_elems;
+            let rv_s = if plan.river_mode.uses_u16_strat() {
+                rv_elems * 2
+            } else {
+                rv_elems
+            };
+            ft + rv_r + rv_s + scales
+        } else {
+            ft + scales + 2
+        }
+    };
     let full_bytes = (ds[0] + ds[1]) * 8;
-    let compact_bytes = (plan.arena_elements[0] + plan.arena_elements[1]) as u64 * 8;
+    let compact_bytes = player_compact_bytes(0) + player_compact_bytes(1);
     if o.full_arenas == Some(true) && !f32_store {
         return Err(nofit(
             "full action arenas need f32 host storage".into(),
@@ -260,28 +383,30 @@ fn choose_layout(
     // fits, avoiding inactive host snapshots on warm full-precision solves.
     // Compressed stores benefit from packing and parallel readback anyway;
     // a tight F32 budget can use the same exact compact representation.
-    let full = o
-        .full_arenas
-        .unwrap_or(f32_store && staging + full_bytes + check_tables + HEADROOM <= budget);
+    let full = o.full_arenas.unwrap_or(
+        !quantized && f32_store && staging + full_bytes + check_tables + HEADROOM <= budget,
+    );
     // "trust the read" keeps a second copy of the villain's reach
     // and the free villain's own regret and strategy arenas
     let read = rnr_villain.map_or(0, |v| {
-        let elements = if full {
-            ds[v]
+        let arena = if full {
+            ds[v] * 8
         } else {
-            plan.arena_elements[v] as u64
+            player_compact_bytes(v)
         };
-        (plan.reach_blocks[v] * plan.nh[v]) as u64 * 4 + elements * 8
+        (plan.reach_blocks[v] * plan.nh[v]) as u64 * reach_elem_bytes + arena
     });
     let resident = HuGpuBytes {
         arenas: if full { full_bytes } else { compact_bytes },
-        reach: (plan.reach_blocks[0] * plan.nh[0] + plan.reach_blocks[1] * plan.nh[1]) as u64 * 4,
+        reach: (plan.reach_blocks[0] * plan.nh[0] + plan.reach_blocks[1] * plan.nh[1]) as u64
+            * reach_elem_bytes,
         cfv: (plan.cfv_blocks * plan.nh_max) as u64 * 4,
         tables,
         read,
         headroom: HEADROOM,
     };
-    let resident_need = staging + resident.arenas + read + check_tables + HEADROOM;
+    let resident_need =
+        resident.reach + resident.cfv + resident.arenas + read + check_tables + HEADROOM;
     let resident_choice = || {
         if resident_need <= budget {
             Ok(LayoutChoice {
@@ -321,7 +446,12 @@ fn choose_layout(
         compact_bytes
     };
     let grouped = |g: &[Vec<u8>]| {
-        let (reach, cfv) = layout.grouped_staging(g);
+        let (reach_f32, cfv) = layout.grouped_staging(g);
+        let reach = if compact_reach {
+            reach_f32 / 2
+        } else {
+            reach_f32
+        };
         HuGpuBytes {
             arenas,
             reach,
@@ -426,12 +556,196 @@ fn dptr<T>(s: &CudaSlice<T>, stream: &CudaStream) -> u64 {
     s.device_ptr(stream).0
 }
 
+pub(super) enum DevRegrets {
+    F32(CudaSlice<f32>),
+    I16 {
+        q: CudaSlice<i16>,
+        q_rv: CudaSlice<i8>,
+        scale: CudaSlice<f32>,
+    },
+}
+
+impl DevRegrets {
+    #[allow(dead_code)]
+    fn len(&self) -> usize {
+        match self {
+            Self::F32(s) => s.len(),
+            Self::I16 { q, .. } => q.len(),
+        }
+    }
+    fn num_bytes(&self) -> usize {
+        match self {
+            Self::F32(s) => s.num_bytes(),
+            Self::I16 { q, q_rv, scale } => q.num_bytes() + q_rv.num_bytes() + scale.num_bytes(),
+        }
+    }
+    fn ptr(&self, st: &CudaStream) -> u64 {
+        match self {
+            Self::F32(s) => dptr(s, st),
+            Self::I16 { q, .. } => dptr(q, st),
+        }
+    }
+    fn rv_ptr(&self, st: &CudaStream) -> u64 {
+        match self {
+            Self::F32(_) => 0,
+            Self::I16 { q_rv, .. } => dptr(q_rv, st),
+        }
+    }
+    fn scale_ptr(&self, st: &CudaStream) -> u64 {
+        match self {
+            Self::F32(_) => 0,
+            Self::I16 { scale, .. } => dptr(scale, st),
+        }
+    }
+    #[allow(dead_code)]
+    pub(super) fn as_f32(&self) -> &CudaSlice<f32> {
+        match self {
+            Self::F32(s) => s,
+            Self::I16 { .. } => panic!("expected f32 device regret arena"),
+        }
+    }
+    #[allow(dead_code)]
+    pub(super) fn as_f32_mut(&mut self) -> &mut CudaSlice<f32> {
+        match self {
+            Self::F32(s) => s,
+            Self::I16 { .. } => panic!("expected f32 device regret arena"),
+        }
+    }
+}
+
+pub(super) enum DevRiverStrat {
+    U8(CudaSlice<u8>),
+    U16(CudaSlice<u16>),
+}
+
+impl DevRiverStrat {
+    fn num_bytes(&self) -> usize {
+        match self {
+            Self::U8(s) => s.num_bytes(),
+            Self::U16(s) => s.num_bytes(),
+        }
+    }
+    fn ptr(&self, st: &CudaStream) -> u64 {
+        match self {
+            Self::U8(s) => dptr(s, st),
+            Self::U16(s) => dptr(s, st),
+        }
+    }
+}
+
+pub(super) enum DevStrat {
+    F32(CudaSlice<f32>),
+    U16 {
+        q: CudaSlice<u16>,
+        q_rv: DevRiverStrat,
+        scale: CudaSlice<f32>,
+    },
+}
+
+impl DevStrat {
+    #[allow(dead_code)]
+    fn len(&self) -> usize {
+        match self {
+            Self::F32(s) => s.len(),
+            Self::U16 { q, .. } => q.len(),
+        }
+    }
+    fn num_bytes(&self) -> usize {
+        match self {
+            Self::F32(s) => s.num_bytes(),
+            Self::U16 { q, q_rv, scale } => q.num_bytes() + q_rv.num_bytes() + scale.num_bytes(),
+        }
+    }
+    fn ptr(&self, st: &CudaStream) -> u64 {
+        match self {
+            Self::F32(s) => dptr(s, st),
+            Self::U16 { q, .. } => dptr(q, st),
+        }
+    }
+    fn rv_ptr(&self, st: &CudaStream) -> u64 {
+        match self {
+            Self::F32(_) => 0,
+            Self::U16 { q_rv, .. } => q_rv.ptr(st),
+        }
+    }
+    fn scale_ptr(&self, st: &CudaStream) -> u64 {
+        match self {
+            Self::F32(_) => 0,
+            Self::U16 { scale, .. } => dptr(scale, st),
+        }
+    }
+    #[allow(dead_code)]
+    pub(super) fn as_f32(&self) -> &CudaSlice<f32> {
+        match self {
+            Self::F32(s) => s,
+            Self::U16 { .. } => panic!("expected f32 device strategy arena"),
+        }
+    }
+    #[allow(dead_code)]
+    pub(super) fn as_f32_mut(&mut self) -> &mut CudaSlice<f32> {
+        match self {
+            Self::F32(s) => s,
+            Self::U16 { .. } => panic!("expected f32 device strategy arena"),
+        }
+    }
+}
+
+pub(super) enum DevReach {
+    F32(CudaSlice<f32>),
+    U16(CudaSlice<u16>),
+}
+
+impl DevReach {
+    #[allow(dead_code)]
+    fn len(&self) -> usize {
+        match self {
+            Self::F32(s) => s.len(),
+            Self::U16(s) => s.len(),
+        }
+    }
+    fn num_bytes(&self) -> usize {
+        match self {
+            Self::F32(s) => s.num_bytes(),
+            Self::U16(s) => s.num_bytes(),
+        }
+    }
+    fn ptr(&self, st: &CudaStream) -> u64 {
+        match self {
+            Self::F32(s) => dptr(s, st),
+            Self::U16(s) => dptr(s, st),
+        }
+    }
+    #[allow(dead_code)]
+    pub(super) fn as_f32(&self) -> &CudaSlice<f32> {
+        match self {
+            Self::F32(s) => s,
+            Self::U16(_) => panic!("expected f32 device reach buffer"),
+        }
+    }
+    #[allow(dead_code)]
+    pub(super) fn as_f32_mut(&mut self) -> &mut CudaSlice<f32> {
+        match self {
+            Self::F32(s) => s,
+            Self::U16(_) => panic!("expected f32 device reach buffer"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DownArenaKind {
+    F32,
+    I16,
+    U16,
+}
+
 /// Buffers of a down sweep: the arenas whose sigma is played (regrets, or
 /// strategy sums for evaluation), lock offsets, both reaches, and the hand
 /// counts (0 = leave that player's reach untouched).
 #[derive(Clone, Copy)]
 struct DownArgs {
     arenas: [u64; 2],
+    arenas_rv: [u64; 2],
+    kind: DownArenaKind,
     locks: u64,
     reach: [u64; 2],
     nh: [i32; 2],
@@ -449,10 +763,30 @@ struct UpArgs {
     /// Traverser's regrets (update, fits; unused in evaluation) and strategy
     /// (update target; the average played in evaluation mode 1).
     regrets: u64,
+    regrets_rv: u64,
+    rscale: u64,
     strat: u64,
+    strat_rv: u64,
+    sscale: u64,
+    quantized: bool,
     locks: u64,
     own_reach: u64,
     opp_reach: u64,
+}
+
+struct QuantizedKernels {
+    _module: Arc<CudaModule>,
+    down_action_i16: CudaFunction,
+    down_action_u16: CudaFunction,
+    up_action_q: CudaFunction,
+    up_action_eval_u16: CudaFunction,
+    fit_apply_i16: CudaFunction,
+    restart_strat_u16: CudaFunction,
+    copy_root_u16: CudaFunction,
+    down_chance_u16: CudaFunction,
+    up_fold_u16: CudaFunction,
+    up_show_u16: CudaFunction,
+    rnr_mix_u16: CudaFunction,
 }
 
 pub struct GpuSolver {
@@ -471,6 +805,7 @@ pub struct GpuSolver {
     f_fit_dual: CudaFunction,
     f_rnr_mix: CudaFunction,
     f_restart_strat: CudaFunction,
+    q_kernels: Option<QuantizedKernels>,
 
     // plan metadata kept host-side
     /// Levels of the first sweep (the whole tree unless grouped).
@@ -495,6 +830,7 @@ pub struct GpuSolver {
     // device: per-node
     d_node_player: CudaSlice<i32>,
     d_node_na: CudaSlice<i32>,
+    d_node_street: CudaSlice<u8>,
     d_node_data_off: CudaSlice<u64>,
     d_node_children_start: CudaSlice<u32>,
     d_node_twin: CudaSlice<f32>,
@@ -540,7 +876,7 @@ pub struct GpuSolver {
     rnr: Option<crate::rnr::Trust>,
     /// The read villain's reach (same slot layout as his `d_reach`),
     /// allocated while the dial is active or a readout needs it.
-    d_reach_read: Option<CudaSlice<f32>>,
+    d_reach_read: Option<DevReach>,
     /// The free villain's own regret and strategy arenas while the dial is
     /// on (`Solver`'s `FreeArenas`; same layout as his main arenas).
     d_free: Option<FreeDev>,
@@ -559,15 +895,20 @@ pub struct GpuSolver {
     d_fit_node: CudaSlice<u32>,
     d_fit_order: CudaSlice<u32>,
     // device: solver state + staging
-    d_regrets: [CudaSlice<f32>; 2],
-    d_strat: [CudaSlice<f32>; 2],
-    d_reach: [CudaSlice<f32>; 2],
+    d_regrets: [DevRegrets; 2],
+    d_strat: [DevStrat; 2],
+    d_reach: [DevReach; 2],
     d_cfv_slot: CudaSlice<u32>,
     d_cfv: CudaSlice<f32>,
     d_eval_roots: CudaSlice<f32>,
     eval_graphs: [Option<CudaGraph>; 2],
     eval_warmed: [bool; 2],
     d_disc: CudaSlice<f32>,
+    d_iter: CudaSlice<u32>,
+    quantized: bool,
+    compact_reach: bool,
+    river_compact: bool,
+    river_mode: HuRiverMode,
     /// Captured iteration sweeps (`sweep_list` order); rebuilt if locks change.
     graphs: Option<Vec<CudaGraph>>,
     /// Cached+page-locked host staging for fast arena transfers.
@@ -590,8 +931,8 @@ pub struct GpuSolver {
 /// The free villain's device arenas ("trust the read").
 struct FreeDev {
     villain: usize,
-    regrets: CudaSlice<f32>,
-    strat: CudaSlice<f32>,
+    regrets: DevRegrets,
+    strat: DevStrat,
 }
 
 /// The host's part of [`GpuSolver::new`], worked out before the card is
@@ -615,6 +956,7 @@ impl GpuReady {
                 solver.use_isomorphism,
                 &PlanOptions {
                     terminal_scratch: false,
+                    ..Default::default()
                 },
             ),
         })
@@ -736,6 +1078,10 @@ impl GpuSolver {
             terminal_scratch: Some(false),
             full_arenas: None,
             max_cards_per_group: Some(0),
+            quantized_arenas: Some(false),
+            river_compact: Some(false),
+            river_mode: None,
+            compact_reach: None,
         };
         Self::construct(solver, &o, true, None)
     }
@@ -752,6 +1098,10 @@ impl GpuSolver {
             terminal_scratch: Some(false),
             full_arenas: None,
             max_cards_per_group: Some(0),
+            quantized_arenas: Some(false),
+            river_compact: Some(false),
+            river_mode: None,
+            compact_reach: None,
         };
         Self::construct(solver, &o, true, Some(ready))
     }
@@ -763,24 +1113,69 @@ impl GpuSolver {
     }
 
     /// The app's constructor, with nothing to configure: the normal layout
-    /// whenever it fits `budget_bytes` (exactly [`GpuSolver::new_with_budget`],
-    /// so a solve that fits is built, and runs, as it always has). Only when
-    /// that is refused does it try the low-memory layouts of
-    /// [`GpuSolver::with_options`]: terminal cfvs in the scratch, then the
-    /// fewest first-layer card groups that fit (each group costs time, so
-    /// never more than needed). Solves with node locks, least-exploitable
-    /// fits or "trust the read" have no low-memory layout: for them the
-    /// error is the normal layout's. When nothing fits, the error names what
-    /// the smallest layout needs.
+    /// whenever it fits `budget_bytes`, falling back to quantized (`i16`/`u16`),
+    /// terminal scratch, and turn groups on `Storage::Compressed` when needed.
     pub fn new_auto(solver: &Solver, budget_bytes: u64) -> Result<GpuSolver, String> {
+        let rm = crate::multiway::gpu::river_mode_from_env();
+        let hu_rm = match rm {
+            crate::multiway::gpu::RiverMode::Exact => None,
+            crate::multiway::gpu::RiverMode::I8RegretU16Strat => Some(HuRiverMode::I8RegretU16Strat),
+            crate::multiway::gpu::RiverMode::CompactSqrt => Some(HuRiverMode::CompactU8Sqrt),
+        };
+        let cr = crate::multiway::gpu::compact_reach_from_env_opt();
+        Self::new_auto_with_tuning(solver, budget_bytes, hu_rm, cr)
+    }
+
+    /// Automatic GPU constructor supporting explicit river precision and `u16`
+    /// sqrt-companded reach on `Storage::Compressed`.
+    ///
+    /// When `river_mode` and `compact_reach` are both `None`, preserves the
+    /// upstream `f32` fallback order (resident `f32` -> low-memory grouped
+    /// `f32`, bit-identical arithmetic). When explicit quantized/compact tuning
+    /// is requested, prefers quantized arenas (`i16`/`u16` or `i8` river) and
+    /// `u16` reach, falling back to turn groups if resident does not fit.
+    pub fn new_auto_with_tuning(
+        solver: &Solver,
+        budget_bytes: u64,
+        river_mode: Option<HuRiverMode>,
+        compact_reach: Option<bool>,
+    ) -> Result<GpuSolver, String> {
+        let has_tuning = river_mode.is_some() || compact_reach == Some(true);
+        let no_blockers =
+            solver.locks.is_empty() && !solver.has_fits() && solver.rnr_active().is_none();
+        if has_tuning && solver.storage == crate::store::Storage::Compressed {
+            let eff_rm = river_mode.unwrap_or(HuRiverMode::Exact16);
+            let eff_cr = compact_reach.unwrap_or(eff_rm.is_compact());
+            let q_res = HuGpuOptions {
+                quantized_arenas: Some(true),
+                river_compact: Some(eff_rm.is_compact()),
+                river_mode: Some(eff_rm),
+                compact_reach: Some(eff_cr),
+                max_cards_per_group: Some(0),
+                ..low_memory_options(Some(budget_bytes), None)
+            };
+            if let Ok(gpu) = Self::with_options(solver, &q_res) {
+                return Ok(gpu);
+            }
+            if no_blockers {
+                let q_grp = HuGpuOptions {
+                    max_cards_per_group: None,
+                    ..q_res
+                };
+                if let Ok(gpu) = Self::with_options(solver, &q_grp) {
+                    return Ok(gpu);
+                }
+            }
+        }
         let normal = match Self::new_with_budget(solver, budget_bytes) {
             Ok(gpu) => return Ok(gpu),
             Err(err) => err,
         };
-        if !solver.locks.is_empty() || solver.has_fits() || solver.rnr_active().is_some() {
+        if !no_blockers {
             return Err(normal);
         }
-        Self::with_options(solver, &low_memory_options(Some(budget_bytes), None)).map_err(|low| {
+        let opts = low_memory_options(Some(budget_bytes), None);
+        Self::with_options(solver, &opts).map_err(|low| {
             // too big even one card at a time: name that need, the one that decided it
             match low.strip_suffix(ONE_CARD_PER_GROUP) {
                 Some(need) => format!("{need} even a part at a time"),
@@ -805,6 +1200,14 @@ impl GpuSolver {
             .budget_bytes
             .unwrap_or_else(|| vram_info_mb().map_or(u64::MAX, |(free, _)| free * 1_000_000));
 
+        let quantized = o.quantized_arenas.unwrap_or(false);
+        let compact_reach = quantized && o.compact_reach.unwrap_or(false);
+        let river_mode = resolve_river_mode(o, solver.spot.tree.root_street);
+        let river_compact = river_mode.is_compact();
+        if quantized && solver.storage != crate::store::Storage::Compressed {
+            return Err("quantized GPU arenas require Storage::Compressed".into());
+        }
+
         // nothing in the arenas yet: the device's are zeroed, not sent
         let blank = ready.is_some();
         let mut plan = match ready {
@@ -812,7 +1215,11 @@ impl GpuSolver {
             None => GpuPlan::build_with(
                 &solver.spot,
                 solver.use_isomorphism,
-                &PlanOptions { terminal_scratch },
+                &PlanOptions {
+                    terminal_scratch,
+                    river_compact,
+                    river_mode,
+                },
             ),
         };
         let f32_store = solver.storage == crate::store::Storage::F32;
@@ -874,78 +1281,179 @@ impl GpuSolver {
         let overlap = !blank && q_bytes >= 64 * 1024 * 1024;
         // Only immutable store scans leave this caller. Context, compilation,
         // allocation and every CUDA API stay here; joining precedes all uploads.
-        let ((mut h_staging, mut arena_layout), zero_checks) = checks_with_setup(
+        let ((q_kernels, mut h_staging, mut arena_layout), zero_checks) = checks_with_setup(
             overlap,
             || {
+                let q_kernels = if quantized {
+                    let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
+                    let arch: &'static str =
+                        Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
+                    static PTX_Q: std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>> =
+                        std::sync::OnceLock::new();
+                    let ptx_q = PTX_Q
+                        .get_or_init(|| {
+                            cudarc::nvrtc::compile_ptx_with_opts(
+                                include_str!("kernels_q.cu"),
+                                cudarc::nvrtc::CompileOptions {
+                                    arch: Some(arch),
+                                    ..Default::default()
+                                },
+                            )
+                            .map_err(e)
+                        })
+                        .clone()?;
+                    let q_mod = ctx.load_module(ptx_q).map_err(e)?;
+                    let qf = |name: &str| q_mod.load_function(name).map_err(e);
+                    Some(QuantizedKernels {
+                        down_action_i16: qf("down_action_i16")?,
+                        down_action_u16: qf("down_action_u16")?,
+                        up_action_q: qf("up_action_q")?,
+                        up_action_eval_u16: qf("up_action_eval_u16")?,
+                        fit_apply_i16: qf("fit_apply_i16")?,
+                        restart_strat_u16: qf("restart_strat_u16")?,
+                        copy_root_u16: qf("copy_root_u16")?,
+                        down_chance_u16: qf("down_chance_u16")?,
+                        up_fold_u16: qf("up_fold_u16")?,
+                        up_show_u16: qf("up_show_u16")?,
+                        rnr_mix_u16: qf("rnr_mix_u16")?,
+                        _module: q_mod,
+                    })
+                } else {
+                    None
+                };
                 let data_len = plan.arena_elements;
-                let h_staging = PinnedBuf::acquire(&ctx, data_len[0].max(data_len[1]))?;
+                let staging_len = if quantized {
+                    1
+                } else {
+                    data_len[0].max(data_len[1])
+                };
+                let h_staging = PinnedBuf::acquire(&ctx, staging_len)?;
                 let arena_layout = [
                     ArenaLayout::new(solver, &plan, 0),
                     ArenaLayout::new(solver, &plan, 1),
                 ];
 
-                Ok((h_staging, arena_layout))
+                Ok((q_kernels, h_staging, arena_layout))
             },
             || (blank || overlap).then(|| stores.map(|s| ZeroCheck::known(s, blank))),
         )?;
         let func = |name: &str| module.load_function(name).map_err(e);
 
+        let up8 = |v: &Vec<u8>| stream.clone_htod(v).map_err(e);
         let up32 = |v: &Vec<u32>| stream.clone_htod(v).map_err(e);
         let upi32 = |v: &Vec<i32>| stream.clone_htod(v).map_err(e);
         let up64 = |v: &Vec<u64>| stream.clone_htod(v).map_err(e);
         let upf = |v: &Vec<f32>| stream.clone_htod(v).map_err(e);
 
-        let data_len = plan.arena_elements;
-        let d_regrets = [
-            arena_layout[0].upload_prechecked(
+        let d_regrets = if quantized {
+            let (q0, rv0, s0) = arena_layout[0].upload_i16_compact(
                 &stream,
                 solver,
-                0,
-                0,
-                h_staging.as_mut_slice(),
-                zero_checks.as_ref().map(|checks| &checks[0]),
-            )?,
-            arena_layout[1].upload_prechecked(
+                &solver.regrets[0],
+                zero_checks.as_ref().map(|c| &c[0]),
+            )?;
+            let (q1, rv1, s1) = arena_layout[1].upload_i16_compact(
                 &stream,
                 solver,
-                1,
-                0,
-                h_staging.as_mut_slice(),
-                zero_checks.as_ref().map(|checks| &checks[1]),
-            )?,
-        ];
-        let d_strat = [
-            arena_layout[0].upload_prechecked(
+                &solver.regrets[1],
+                zero_checks.as_ref().map(|c| &c[1]),
+            )?;
+            [
+                DevRegrets::I16 {
+                    q: q0,
+                    q_rv: rv0,
+                    scale: s0,
+                },
+                DevRegrets::I16 {
+                    q: q1,
+                    q_rv: rv1,
+                    scale: s1,
+                },
+            ]
+        } else {
+            [
+                DevRegrets::F32(arena_layout[0].upload_prechecked(
+                    &stream,
+                    solver,
+                    0,
+                    0,
+                    h_staging.as_mut_slice(),
+                    zero_checks.as_ref().map(|checks| &checks[0]),
+                )?),
+                DevRegrets::F32(arena_layout[1].upload_prechecked(
+                    &stream,
+                    solver,
+                    1,
+                    0,
+                    h_staging.as_mut_slice(),
+                    zero_checks.as_ref().map(|checks| &checks[1]),
+                )?),
+            ]
+        };
+        let d_strat = if quantized {
+            let (q0, rv0, s0) = arena_layout[0].upload_u16_compact(
                 &stream,
                 solver,
-                0,
-                1,
-                h_staging.as_mut_slice(),
-                zero_checks.as_ref().map(|checks| &checks[2]),
-            )?,
-            arena_layout[1].upload_prechecked(
+                &solver.strat[0],
+                zero_checks.as_ref().map(|c| &c[2]),
+            )?;
+            let (q1, rv1, s1) = arena_layout[1].upload_u16_compact(
                 &stream,
                 solver,
-                1,
-                1,
-                h_staging.as_mut_slice(),
-                zero_checks.as_ref().map(|checks| &checks[3]),
-            )?,
-        ];
+                &solver.strat[1],
+                zero_checks.as_ref().map(|c| &c[3]),
+            )?;
+            [
+                DevStrat::U16 {
+                    q: q0,
+                    q_rv: rv0,
+                    scale: s0,
+                },
+                DevStrat::U16 {
+                    q: q1,
+                    q_rv: rv1,
+                    scale: s1,
+                },
+            ]
+        } else {
+            [
+                DevStrat::F32(arena_layout[0].upload_prechecked(
+                    &stream,
+                    solver,
+                    0,
+                    1,
+                    h_staging.as_mut_slice(),
+                    zero_checks.as_ref().map(|checks| &checks[2]),
+                )?),
+                DevStrat::F32(arena_layout[1].upload_prechecked(
+                    &stream,
+                    solver,
+                    1,
+                    1,
+                    h_staging.as_mut_slice(),
+                    zero_checks.as_ref().map(|checks| &checks[3]),
+                )?),
+            ]
+        };
         let (lock_off, lock_off_free, lock_sigma) = build_lock_tables(solver);
         let rnr = solver.rnr_active();
+        let alloc_reach = |len: usize| -> Result<DevReach, String> {
+            if compact_reach {
+                Ok(DevReach::U16(stream.alloc_zeros::<u16>(len).map_err(e)?))
+            } else {
+                Ok(DevReach::F32(stream.alloc_zeros::<f32>(len).map_err(e)?))
+            }
+        };
         let d_reach_read = match rnr {
-            Some(r) => Some(
-                stream
-                    .alloc_zeros::<f32>(plan.reach_blocks[r.villain] * plan.nh[r.villain])
-                    .map_err(e)?,
-            ),
+            Some(r) => Some(alloc_reach(
+                plan.reach_blocks[r.villain] * plan.nh[r.villain],
+            )?),
             None => None,
         };
 
         let n = plan.num_nodes;
         let nh = plan.nh;
-        let staging = plan.staging_bytes() + (data_len[0] + data_len[1]) as u64 * 8;
+        let staging = choice.bytes.reach + choice.bytes.cfv + choice.bytes.arenas;
         println!(
             "gpu: {} nodes, {} levels, staging+arenas {:.1} MB",
             n,
@@ -980,6 +1488,7 @@ impl GpuSolver {
             f_fit_dual: func("fit_dual")?,
             f_rnr_mix: func("rnr_mix")?,
             f_restart_strat: func("restart_strat")?,
+            q_kernels,
             h_node_data_off: plan.node_data_off.clone(),
             h_node_level: {
                 // fits need single-sweep levels (with_options refuses them on grouped plans)
@@ -1017,6 +1526,7 @@ impl GpuSolver {
             d_show_nodes: up32(&plan.show_nodes)?,
             d_node_player: upi32(&plan.node_player)?,
             d_node_na: upi32(&plan.node_na)?,
+            d_node_street: up8(&plan.node_street)?,
             d_node_data_off: up64(&plan.node_data_off)?,
             d_node_children_start: up32(&plan.node_children_start)?,
             d_node_twin: upf(&plan.node_twin)?,
@@ -1071,18 +1581,19 @@ impl GpuSolver {
             d_strat,
             arena_layout,
             d_reach: [
-                stream
-                    .alloc_zeros::<f32>(plan.reach_blocks[0] * nh[0])
-                    .map_err(e)?,
-                stream
-                    .alloc_zeros::<f32>(plan.reach_blocks[1] * nh[1])
-                    .map_err(e)?,
+                alloc_reach(plan.reach_blocks[0] * nh[0])?,
+                alloc_reach(plan.reach_blocks[1] * nh[1])?,
             ],
             d_cfv_slot: up32(&plan.cfv_slot)?,
             d_cfv: stream
                 .alloc_zeros::<f32>(plan.cfv_blocks * plan.nh_max)
                 .map_err(e)?,
             d_disc: stream.alloc_zeros::<f32>(3).map_err(e)?,
+            d_iter: stream.alloc_zeros::<u32>(1).map_err(e)?,
+            quantized,
+            compact_reach,
+            river_compact,
+            river_mode,
             d_eval_roots: stream.alloc_zeros::<f32>(4 * plan.nh_max).map_err(e)?,
             eval_graphs: [None, None],
             eval_warmed: [false; 2],
@@ -1102,20 +1613,48 @@ impl GpuSolver {
         match (gpu.rnr, solver.free_arenas.as_deref()) {
             (Some(r), Some(f)) if f.villain == r.villain => {
                 let v = r.villain;
-                let regrets = gpu.arena_layout[v].upload_store(
-                    &gpu.stream,
-                    solver,
-                    v,
-                    &f.regrets,
-                    gpu.h_staging.as_mut_slice(),
-                )?;
-                let strat = gpu.arena_layout[v].upload_store(
-                    &gpu.stream,
-                    solver,
-                    v,
-                    &f.strat,
-                    gpu.h_staging.as_mut_slice(),
-                )?;
+                let (regrets, strat) = if quantized {
+                    let (rq, r_rv, rs) = gpu.arena_layout[v].upload_i16_compact(
+                        &gpu.stream,
+                        solver,
+                        &f.regrets,
+                        None,
+                    )?;
+                    let (sq, s_rv, ss) = gpu.arena_layout[v].upload_u16_compact(
+                        &gpu.stream,
+                        solver,
+                        &f.strat,
+                        None,
+                    )?;
+                    (
+                        DevRegrets::I16 {
+                            q: rq,
+                            q_rv: r_rv,
+                            scale: rs,
+                        },
+                        DevStrat::U16 {
+                            q: sq,
+                            q_rv: s_rv,
+                            scale: ss,
+                        },
+                    )
+                } else {
+                    let regrets = DevRegrets::F32(gpu.arena_layout[v].upload_store(
+                        &gpu.stream,
+                        solver,
+                        v,
+                        &f.regrets,
+                        gpu.h_staging.as_mut_slice(),
+                    )?);
+                    let strat = DevStrat::F32(gpu.arena_layout[v].upload_store(
+                        &gpu.stream,
+                        solver,
+                        v,
+                        &f.strat,
+                        gpu.h_staging.as_mut_slice(),
+                    )?);
+                    (regrets, strat)
+                };
                 gpu.d_free = Some(FreeDev {
                     villain: v,
                     regrets,
@@ -1147,6 +1686,11 @@ impl GpuSolver {
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
+        if self.quantized {
+            self.stream
+                .memcpy_htod(&[self.iteration], &mut self.d_iter)
+                .map_err(e)?;
+        }
         let _ = &disc;
         let sweeps = self.sweep_list();
         if self.graphs.is_none() && self.iteration > 1 {
@@ -1211,6 +1755,11 @@ impl GpuSolver {
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
+        if self.quantized {
+            self.stream
+                .memcpy_htod(&[self.iteration], &mut self.d_iter)
+                .map_err(e)?;
+        }
         let mut prof = Profile::default();
         for (p, reuse, free_pass) in self.sweep_list() {
             self.paired_sweep(p, Some(&mut prof), reuse, free_pass)?;
@@ -1342,13 +1891,23 @@ impl GpuSolver {
         };
         let free_dev = self.d_free.as_ref().filter(|_| free);
         let strat = |q: usize| match free_dev {
-            Some(f) if f.villain == q => dptr(&f.strat, st),
-            _ => dptr(&self.d_strat[q], st),
+            Some(f) if f.villain == q => f.strat.ptr(st),
+            _ => self.d_strat[q].ptr(st),
+        };
+        let strat_rv = |q: usize| match free_dev {
+            Some(f) if f.villain == q => f.strat.rv_ptr(st),
+            _ => self.d_strat[q].rv_ptr(st),
         };
         DownArgs {
             arenas: [strat(0), strat(1)],
+            arenas_rv: [strat_rv(0), strat_rv(1)],
+            kind: if self.quantized {
+                DownArenaKind::U16
+            } else {
+                DownArenaKind::F32
+            },
             locks: dptr(locks, st),
-            reach: [dptr(&self.d_reach[0], st), dptr(&self.d_reach[1], st)],
+            reach: [self.d_reach[0].ptr(st), self.d_reach[1].ptr(st)],
             nh: self.nh,
         }
     }
@@ -1411,10 +1970,15 @@ impl GpuSolver {
             eval: Some(mode),
             terminals,
             regrets: 0,
-            strat: dptr(own_strat, st),
+            regrets_rv: 0,
+            rscale: 0,
+            strat: own_strat.ptr(st),
+            strat_rv: own_strat.rv_ptr(st),
+            sscale: own_strat.scale_ptr(st),
+            quantized: self.quantized,
             locks: dptr(locks, st),
-            own_reach: dptr(&self.d_reach[p], st),
-            opp_reach: dptr(opp_reach, st),
+            own_reach: self.d_reach[p].ptr(st),
+            opp_reach: opp_reach.ptr(st),
         };
         let down = self.eval_down_args(false);
         for s in 1..self.sweeps.len() {
@@ -1434,9 +1998,14 @@ impl GpuSolver {
         prof: &mut Option<&mut Profile>,
     ) -> Result<(), String> {
         let t0 = profq(prof);
+        let f_copy = if self.compact_reach {
+            &self.q_kernels.as_ref().unwrap().copy_root_u16
+        } else {
+            &self.f_copy_root
+        };
         unsafe {
             self.stream
-                .launch_builder(&self.f_copy_root)
+                .launch_builder(f_copy)
                 .arg(&self.d_weights[0])
                 .arg(&self.d_weights[1])
                 .arg(&reach[0])
@@ -1463,9 +2032,14 @@ impl GpuSolver {
         let start = sp.start as i32;
         let count = sp.count as i32;
         let t0 = profq(prof);
+        let f_dc = if self.compact_reach {
+            &self.q_kernels.as_ref().unwrap().down_chance_u16
+        } else {
+            &self.f_down_chance
+        };
         unsafe {
             self.stream
-                .launch_builder(&self.f_down_chance)
+                .launch_builder(f_dc)
                 .arg(&self.d_chance_parents)
                 .arg(&self.d_chance_children)
                 .arg(&self.d_chance_cards)
@@ -1495,35 +2069,76 @@ impl GpuSolver {
     ) -> Result<(), String> {
         let sw = &self.sweeps[s];
         self.down_edges(sw.entry, a, prof)?;
+        let rm = self.river_mode.kernel_code();
+        let ru16: i32 = if self.compact_reach { 1 } else { 0 };
         for ls in &sw.levels {
             let sp = ls.action;
             if sp.count > 0 {
                 let start = sp.start as i32;
                 let count = sp.count as i32;
                 let t0 = profq(prof);
-                unsafe {
-                    self.stream
-                        .launch_builder(&self.f_down_action)
-                        .arg(&self.d_action_nodes)
-                        .arg(&start)
-                        .arg(&count)
-                        .arg(&self.d_node_player)
-                        .arg(&self.d_node_na)
-                        .arg(&self.d_node_data_off)
-                        .arg(&self.d_node_children_start)
-                        .arg(&self.d_children)
-                        .arg(&self.d_rsrc[0])
-                        .arg(&self.d_rsrc[1])
-                        .arg(&a.arenas[0])
-                        .arg(&a.arenas[1])
-                        .arg(&a.locks)
-                        .arg(&self.d_lock_sigma)
-                        .arg(&a.reach[0])
-                        .arg(&a.reach[1])
-                        .arg(&a.nh[0])
-                        .arg(&a.nh[1])
-                        .launch(Self::cfg(sp.count, 0))
-                        .map_err(e)?;
+                match a.kind {
+                    DownArenaKind::F32 => unsafe {
+                        self.stream
+                            .launch_builder(&self.f_down_action)
+                            .arg(&self.d_action_nodes)
+                            .arg(&start)
+                            .arg(&count)
+                            .arg(&self.d_node_player)
+                            .arg(&self.d_node_na)
+                            .arg(&self.d_node_data_off)
+                            .arg(&self.d_node_children_start)
+                            .arg(&self.d_children)
+                            .arg(&self.d_rsrc[0])
+                            .arg(&self.d_rsrc[1])
+                            .arg(&a.arenas[0])
+                            .arg(&a.arenas[1])
+                            .arg(&a.locks)
+                            .arg(&self.d_lock_sigma)
+                            .arg(&a.reach[0])
+                            .arg(&a.reach[1])
+                            .arg(&a.nh[0])
+                            .arg(&a.nh[1])
+                            .launch(Self::cfg(sp.count, 0))
+                            .map_err(e)?;
+                    },
+                    DownArenaKind::I16 | DownArenaKind::U16 => {
+                        let qk = self.q_kernels.as_ref().unwrap();
+                        let f_da = if a.kind == DownArenaKind::I16 {
+                            &qk.down_action_i16
+                        } else {
+                            &qk.down_action_u16
+                        };
+                        unsafe {
+                            self.stream
+                                .launch_builder(f_da)
+                                .arg(&self.d_action_nodes)
+                                .arg(&start)
+                                .arg(&count)
+                                .arg(&self.d_node_player)
+                                .arg(&self.d_node_na)
+                                .arg(&self.d_node_street)
+                                .arg(&rm)
+                                .arg(&self.d_node_data_off)
+                                .arg(&self.d_node_children_start)
+                                .arg(&self.d_children)
+                                .arg(&self.d_rsrc[0])
+                                .arg(&self.d_rsrc[1])
+                                .arg(&a.arenas[0])
+                                .arg(&a.arenas[1])
+                                .arg(&a.arenas_rv[0])
+                                .arg(&a.arenas_rv[1])
+                                .arg(&a.locks)
+                                .arg(&self.d_lock_sigma)
+                                .arg(&a.reach[0])
+                                .arg(&a.reach[1])
+                                .arg(&ru16)
+                                .arg(&a.nh[0])
+                                .arg(&a.nh[1])
+                                .launch(Self::cfg(sp.count, 0))
+                                .map_err(e)?;
+                        }
+                    }
                 }
                 prof_acc(&self.stream, prof, 1, t0)?;
             }
@@ -1555,6 +2170,8 @@ impl GpuSolver {
         let nh_max = self.nh_max;
         let pi = p as i32;
         let show_shared = (self.riv_max_cnt[1 - p] * 16 + nh_o as usize * 4) as u32;
+        let rm = self.river_mode.kernel_code();
+        let ru16: i32 = if self.compact_reach { 1 } else { 0 };
         // fits exist only on single-sweep plans (with_options refuses them otherwise)
         let fits = a.eval.is_none() && self.sweeps.len() == 1;
         for (l, ls) in self.sweeps[s].levels.iter().enumerate().rev() {
@@ -1563,9 +2180,14 @@ impl GpuSolver {
                 let start = sp.start as i32;
                 let count = sp.count as i32;
                 let t0 = profq(prof);
+                let f_uf = if self.compact_reach {
+                    &self.q_kernels.as_ref().unwrap().up_fold_u16
+                } else {
+                    &self.f_up_fold
+                };
                 unsafe {
                     self.stream
-                        .launch_builder(&self.f_up_fold)
+                        .launch_builder(f_uf)
                         .arg(&self.d_fold_nodes)
                         .arg(&start)
                         .arg(&count)
@@ -1597,9 +2219,14 @@ impl GpuSolver {
                 let start = sp.start as i32;
                 let count = sp.count as i32;
                 let t0 = profq(prof);
+                let f_us = if self.compact_reach {
+                    &self.q_kernels.as_ref().unwrap().up_show_u16
+                } else {
+                    &self.f_up_show
+                };
                 unsafe {
                     self.stream
-                        .launch_builder(&self.f_up_show)
+                        .launch_builder(f_us)
                         .arg(&self.d_show_nodes)
                         .arg(&start)
                         .arg(&count)
@@ -1668,27 +2295,57 @@ impl GpuSolver {
                 let start = fsp.start as i32;
                 let count = fsp.count as i32;
                 let fit = dptr(&self.d_fit, st);
-                unsafe {
-                    self.stream
-                        .launch_builder(&self.f_fit_apply)
-                        .arg(&self.d_fit_order)
-                        .arg(&start)
-                        .arg(&count)
-                        .arg(&self.d_fit_node)
-                        .arg(&fit)
-                        .arg(&self.d_node_na)
-                        .arg(&self.d_node_data_off)
-                        .arg(&self.d_node_children_start)
-                        .arg(&self.d_children)
-                        .arg(&a.regrets)
-                        .arg(&self.d_rsrc[p])
-                        .arg(&a.own_reach)
-                        .arg(&self.d_cfv_slot)
-                        .arg(&cfv)
-                        .arg(&nh_p)
-                        .arg(&nh_max)
-                        .launch(Self::cfg(fsp.count, 0))
-                        .map_err(e)?;
+                if a.quantized {
+                    let qk = self.q_kernels.as_ref().unwrap();
+                    unsafe {
+                        self.stream
+                            .launch_builder(&qk.fit_apply_i16)
+                            .arg(&self.d_fit_order)
+                            .arg(&start)
+                            .arg(&count)
+                            .arg(&self.d_fit_node)
+                            .arg(&fit)
+                            .arg(&self.d_node_na)
+                            .arg(&self.d_node_street)
+                            .arg(&rm)
+                            .arg(&self.d_node_data_off)
+                            .arg(&self.d_node_children_start)
+                            .arg(&self.d_children)
+                            .arg(&a.regrets)
+                            .arg(&a.regrets_rv)
+                            .arg(&self.d_rsrc[p])
+                            .arg(&a.own_reach)
+                            .arg(&ru16)
+                            .arg(&self.d_cfv_slot)
+                            .arg(&cfv)
+                            .arg(&nh_p)
+                            .arg(&nh_max)
+                            .launch(Self::cfg(fsp.count, 0))
+                            .map_err(e)?;
+                    }
+                } else {
+                    unsafe {
+                        self.stream
+                            .launch_builder(&self.f_fit_apply)
+                            .arg(&self.d_fit_order)
+                            .arg(&start)
+                            .arg(&count)
+                            .arg(&self.d_fit_node)
+                            .arg(&fit)
+                            .arg(&self.d_node_na)
+                            .arg(&self.d_node_data_off)
+                            .arg(&self.d_node_children_start)
+                            .arg(&self.d_children)
+                            .arg(&a.regrets)
+                            .arg(&self.d_rsrc[p])
+                            .arg(&a.own_reach)
+                            .arg(&self.d_cfv_slot)
+                            .arg(&cfv)
+                            .arg(&nh_p)
+                            .arg(&nh_max)
+                            .launch(Self::cfg(fsp.count, 0))
+                            .map_err(e)?;
+                    }
                 }
             }
             let sp = ls.action;
@@ -1697,55 +2354,127 @@ impl GpuSolver {
                 let count = sp.count as i32;
                 let t0 = profq(prof);
                 match a.eval {
-                    None => unsafe {
-                        self.stream
-                            .launch_builder(&self.f_up_action)
-                            .arg(&self.d_action_nodes)
-                            .arg(&start)
-                            .arg(&count)
-                            .arg(&pi)
-                            .arg(&self.d_node_player)
-                            .arg(&self.d_node_na)
-                            .arg(&self.d_node_data_off)
-                            .arg(&self.d_node_children_start)
-                            .arg(&self.d_children)
-                            .arg(&a.regrets)
-                            .arg(&a.strat)
-                            .arg(&self.d_rsrc[p])
-                            .arg(&a.own_reach)
-                            .arg(&a.locks)
-                            .arg(&self.d_lock_sigma)
-                            .arg(&self.d_cfv_slot)
-                            .arg(&cfv)
-                            .arg(&self.d_disc)
-                            .arg(&nh_p)
-                            .arg(&nh_max)
-                            .launch(Self::cfg(sp.count, 0))
-                            .map_err(e)?;
-                    },
-                    Some(mode) => unsafe {
-                        self.stream
-                            .launch_builder(&self.f_up_action_eval)
-                            .arg(&self.d_action_nodes)
-                            .arg(&start)
-                            .arg(&count)
-                            .arg(&pi)
-                            .arg(&mode)
-                            .arg(&self.d_node_player)
-                            .arg(&self.d_node_na)
-                            .arg(&self.d_node_data_off)
-                            .arg(&self.d_node_children_start)
-                            .arg(&self.d_children)
-                            .arg(&a.strat)
-                            .arg(&a.locks)
-                            .arg(&self.d_lock_sigma)
-                            .arg(&self.d_cfv_slot)
-                            .arg(&cfv)
-                            .arg(&nh_p)
-                            .arg(&nh_max)
-                            .launch(Self::cfg(sp.count, 0))
-                            .map_err(e)?;
-                    },
+                    None => {
+                        if a.quantized {
+                            let qk = self.q_kernels.as_ref().unwrap();
+                            unsafe {
+                                self.stream
+                                    .launch_builder(&qk.up_action_q)
+                                    .arg(&self.d_action_nodes)
+                                    .arg(&start)
+                                    .arg(&count)
+                                    .arg(&pi)
+                                    .arg(&self.d_node_player)
+                                    .arg(&self.d_node_na)
+                                    .arg(&self.d_node_street)
+                                    .arg(&rm)
+                                    .arg(&self.d_node_data_off)
+                                    .arg(&self.d_node_children_start)
+                                    .arg(&self.d_children)
+                                    .arg(&a.regrets)
+                                    .arg(&a.rscale)
+                                    .arg(&a.strat)
+                                    .arg(&a.sscale)
+                                    .arg(&a.regrets_rv)
+                                    .arg(&a.strat_rv)
+                                    .arg(&self.d_rsrc[p])
+                                    .arg(&a.own_reach)
+                                    .arg(&ru16)
+                                    .arg(&a.locks)
+                                    .arg(&self.d_lock_sigma)
+                                    .arg(&self.d_cfv_slot)
+                                    .arg(&cfv)
+                                    .arg(&self.d_disc)
+                                    .arg(&self.d_iter)
+                                    .arg(&nh_p)
+                                    .arg(&nh_max)
+                                    .launch(Self::cfg(sp.count, 0))
+                                    .map_err(e)?;
+                            }
+                        } else {
+                            unsafe {
+                                self.stream
+                                    .launch_builder(&self.f_up_action)
+                                    .arg(&self.d_action_nodes)
+                                    .arg(&start)
+                                    .arg(&count)
+                                    .arg(&pi)
+                                    .arg(&self.d_node_player)
+                                    .arg(&self.d_node_na)
+                                    .arg(&self.d_node_data_off)
+                                    .arg(&self.d_node_children_start)
+                                    .arg(&self.d_children)
+                                    .arg(&a.regrets)
+                                    .arg(&a.strat)
+                                    .arg(&self.d_rsrc[p])
+                                    .arg(&a.own_reach)
+                                    .arg(&a.locks)
+                                    .arg(&self.d_lock_sigma)
+                                    .arg(&self.d_cfv_slot)
+                                    .arg(&cfv)
+                                    .arg(&self.d_disc)
+                                    .arg(&nh_p)
+                                    .arg(&nh_max)
+                                    .launch(Self::cfg(sp.count, 0))
+                                    .map_err(e)?;
+                            }
+                        }
+                    }
+                    Some(mode) => {
+                        if a.quantized {
+                            let qk = self.q_kernels.as_ref().unwrap();
+                            unsafe {
+                                self.stream
+                                    .launch_builder(&qk.up_action_eval_u16)
+                                    .arg(&self.d_action_nodes)
+                                    .arg(&start)
+                                    .arg(&count)
+                                    .arg(&pi)
+                                    .arg(&mode)
+                                    .arg(&self.d_node_player)
+                                    .arg(&self.d_node_na)
+                                    .arg(&self.d_node_street)
+                                    .arg(&rm)
+                                    .arg(&self.d_node_data_off)
+                                    .arg(&self.d_node_children_start)
+                                    .arg(&self.d_children)
+                                    .arg(&a.strat)
+                                    .arg(&a.strat_rv)
+                                    .arg(&a.locks)
+                                    .arg(&self.d_lock_sigma)
+                                    .arg(&self.d_cfv_slot)
+                                    .arg(&cfv)
+                                    .arg(&nh_p)
+                                    .arg(&nh_max)
+                                    .launch(Self::cfg(sp.count, 0))
+                                    .map_err(e)?;
+                            }
+                        } else {
+                            unsafe {
+                                self.stream
+                                    .launch_builder(&self.f_up_action_eval)
+                                    .arg(&self.d_action_nodes)
+                                    .arg(&start)
+                                    .arg(&count)
+                                    .arg(&pi)
+                                    .arg(&mode)
+                                    .arg(&self.d_node_player)
+                                    .arg(&self.d_node_na)
+                                    .arg(&self.d_node_data_off)
+                                    .arg(&self.d_node_children_start)
+                                    .arg(&self.d_children)
+                                    .arg(&a.strat)
+                                    .arg(&a.locks)
+                                    .arg(&self.d_lock_sigma)
+                                    .arg(&self.d_cfv_slot)
+                                    .arg(&cfv)
+                                    .arg(&nh_p)
+                                    .arg(&nh_max)
+                                    .launch(Self::cfg(sp.count, 0))
+                                    .map_err(e)?;
+                            }
+                        }
+                    }
                 }
                 prof_acc(st, prof, 6, t0)?;
             }
@@ -1761,25 +2490,38 @@ impl GpuSolver {
         let st = &self.stream;
         let mut nh = [0i32; 2];
         nh[villain] = self.nh[villain];
-        let read = dptr(
-            self.d_reach_read
-                .as_ref()
-                .ok_or("trust the read: reach buffer missing")?,
-            st,
-        );
+        let read = self
+            .d_reach_read
+            .as_ref()
+            .ok_or("trust the read: reach buffer missing")?
+            .ptr(st);
         // the hero's buffer is passed with zero hands: never touched
         let reach = if villain == 0 {
-            [read, dptr(&self.d_reach[1], st)]
+            [read, self.d_reach[1].ptr(st)]
         } else {
-            [dptr(&self.d_reach[0], st), read]
+            [self.d_reach[0].ptr(st), read]
         };
-        let arenas = if use_strat {
-            &self.d_strat
+        let (arenas, arenas_rv) = if use_strat {
+            (
+                [self.d_strat[0].ptr(st), self.d_strat[1].ptr(st)],
+                [self.d_strat[0].rv_ptr(st), self.d_strat[1].rv_ptr(st)],
+            )
         } else {
-            &self.d_regrets
+            (
+                [self.d_regrets[0].ptr(st), self.d_regrets[1].ptr(st)],
+                [self.d_regrets[0].rv_ptr(st), self.d_regrets[1].rv_ptr(st)],
+            )
         };
         let a = DownArgs {
-            arenas: [dptr(&arenas[0], st), dptr(&arenas[1], st)],
+            arenas,
+            arenas_rv,
+            kind: if !self.quantized {
+                DownArenaKind::F32
+            } else if use_strat {
+                DownArenaKind::U16
+            } else {
+                DownArenaKind::I16
+            },
             locks: dptr(&self.d_lock_off, st),
             reach,
             nh,
@@ -1801,11 +2543,18 @@ impl GpuSolver {
             .ok_or("trust the read: reach buffer missing")?;
         let n = read.len() as i64;
         let blocks = (n as u64).div_ceil(BLOCK as u64).clamp(1, 65_535) as u32;
+        let free_ptr = self.d_reach[r.villain].ptr(&self.stream);
+        let read_ptr = read.ptr(&self.stream);
+        let f_mix = if self.compact_reach {
+            &self.q_kernels.as_ref().unwrap().rnr_mix_u16
+        } else {
+            &self.f_rnr_mix
+        };
         unsafe {
             self.stream
-                .launch_builder(&self.f_rnr_mix)
-                .arg(&mut self.d_reach[r.villain])
-                .arg(read)
+                .launch_builder(f_mix)
+                .arg(&free_ptr)
+                .arg(&read_ptr)
                 .arg(&r.trust)
                 .arg(&n)
                 .launch(Self::cfg(blocks, 0))
@@ -1880,6 +2629,7 @@ impl GpuSolver {
 
     // Standalone/continuation calls may follow changed roots or a workspace
     // swap, so even p=1 must refresh both players' reaches.
+    #[allow(dead_code)]
     fn sweep(&mut self, p: usize, prof: Option<&mut Profile>) -> Result<(), String> {
         self.paired_sweep(p, prof, false, false)
     }
@@ -1921,7 +2671,7 @@ impl GpuSolver {
         }
 
         let st = &self.stream;
-        let reach = [dptr(&self.d_reach[0], st), dptr(&self.d_reach[1], st)];
+        let reach = [self.d_reach[0].ptr(st), self.d_reach[1].ptr(st)];
         let root = {
             let locks = if free_view {
                 &self.d_lock_off_free
@@ -1930,11 +2680,21 @@ impl GpuSolver {
             };
             let free_dev = self.d_free.as_ref().filter(|_| free_view);
             let regrets = |q: usize| match free_dev {
-                Some(f) if f.villain == q => dptr(&f.regrets, st),
-                _ => dptr(&self.d_regrets[q], st),
+                Some(f) if f.villain == q => f.regrets.ptr(st),
+                _ => self.d_regrets[q].ptr(st),
+            };
+            let regrets_rv = |q: usize| match free_dev {
+                Some(f) if f.villain == q => f.regrets.rv_ptr(st),
+                _ => self.d_regrets[q].rv_ptr(st),
             };
             DownArgs {
                 arenas: [regrets(0), regrets(1)],
+                arenas_rv: [regrets_rv(0), regrets_rv(1)],
+                kind: if self.quantized {
+                    DownArenaKind::I16
+                } else {
+                    DownArenaKind::F32
+                },
                 locks: dptr(locks, st),
                 reach,
                 nh: down_nh,
@@ -1974,15 +2734,20 @@ impl GpuSolver {
         // the traverser's own reach (the read villain's is d_reach_read) and
         // the opponent's (for the hero: the mixture, in d_reach[villain])
         let own_reach = match (&self.d_reach_read, read_pass) {
-            (Some(read), true) => dptr(read, st),
+            (Some(read), true) => read.ptr(st),
             _ => reach[p],
         };
         let up = UpArgs {
             p,
             eval: None,
             terminals: true,
-            regrets: dptr(up_regrets, st),
-            strat: dptr(up_strat, st),
+            regrets: up_regrets.ptr(st),
+            regrets_rv: up_regrets.rv_ptr(st),
+            rscale: up_regrets.scale_ptr(st),
+            strat: up_strat.ptr(st),
+            strat_rv: up_strat.rv_ptr(st),
+            sscale: up_strat.scale_ptr(st),
+            quantized: self.quantized,
             locks: dptr(up_locks, st),
             own_reach,
             opp_reach: reach[1 - p],
@@ -2089,8 +2854,32 @@ impl GpuSolver {
                 continue;
             }
             let len = node.num_children as usize * self.nh[p] as usize;
-            let mut view = self.d_strat[p].slice_mut(off as usize..off as usize + len);
-            self.stream.memset_zeros(&mut view).map_err(e)?;
+            match &mut self.d_strat[p] {
+                DevStrat::F32(s) => {
+                    let mut view = s.slice_mut(off as usize..off as usize + len);
+                    self.stream.memset_zeros(&mut view).map_err(e)?;
+                }
+                DevStrat::U16 { q, q_rv, scale } => {
+                    let mut sv = scale.slice_mut(idx as usize..idx as usize + 1);
+                    self.stream.memset_zeros(&mut sv).map_err(e)?;
+                    if self.river_compact && node.street >= 2 {
+                        let off_rv = off as usize;
+                        match q_rv {
+                            DevRiverStrat::U8(buf) => {
+                                let mut rvv = buf.slice_mut(off_rv..off_rv + len);
+                                self.stream.memset_zeros(&mut rvv).map_err(e)?;
+                            }
+                            DevRiverStrat::U16(buf) => {
+                                let mut rvv = buf.slice_mut(off_rv..off_rv + len);
+                                self.stream.memset_zeros(&mut rvv).map_err(e)?;
+                            }
+                        }
+                    } else {
+                        let mut qv = q.slice_mut(off as usize..off as usize + len);
+                        self.stream.memset_zeros(&mut qv).map_err(e)?;
+                    }
+                }
+            }
         }
         // captured graphs hold pointers to the old fit buffers
         self.graphs = None;
@@ -2128,17 +2917,105 @@ impl GpuSolver {
                 continue;
             }
             let len = node.num_children as usize * self.nh[p] as usize;
-            let r = self
-                .stream
-                .clone_dtoh(&self.d_regrets[p].slice(off as usize..off as usize + len))
-                .map_err(e)?;
-            let st = self
-                .stream
-                .clone_dtoh(&self.d_strat[p].slice(off as usize..off as usize + len))
-                .map_err(e)?;
-            unsafe {
-                solver.regrets[p].write_f32(idx, node.data_offset, len, &r);
-                solver.strat[p].write_f32(idx, node.data_offset, len, &st);
+            match (&self.d_regrets[p], &self.d_strat[p]) {
+                (DevRegrets::F32(dr), DevStrat::F32(ds)) => {
+                    let r = self
+                        .stream
+                        .clone_dtoh(&dr.slice(off as usize..off as usize + len))
+                        .map_err(e)?;
+                    let st = self
+                        .stream
+                        .clone_dtoh(&ds.slice(off as usize..off as usize + len))
+                        .map_err(e)?;
+                    unsafe {
+                        solver.regrets[p].write_f32(idx, node.data_offset, len, &r);
+                        solver.strat[p].write_f32(idx, node.data_offset, len, &st);
+                    }
+                }
+                (
+                    DevRegrets::I16 {
+                        q: rq,
+                        q_rv: r_rv,
+                        scale: rs,
+                    },
+                    DevStrat::U16 {
+                        q: sq,
+                        q_rv: s_rv,
+                        scale: ss,
+                    },
+                ) => {
+                    let mut r_f = vec![0f32; len];
+                    let mut s_f = vec![0f32; len];
+                    if self.river_compact && node.street >= 2 {
+                        let r_q = self
+                            .stream
+                            .clone_dtoh(&r_rv.slice(off as usize..off as usize + len))
+                            .map_err(e)?;
+                        let r_s = self
+                            .stream
+                            .clone_dtoh(&rs.slice(idx as usize..idx as usize + 1))
+                            .map_err(e)?[0];
+                        if r_s > 0.0 && r_s.is_finite() {
+                            for (dst, &q8) in r_f.iter_mut().zip(r_q.iter()) {
+                                let t = q8 as f32 * (1.0 / 127.0);
+                                *dst = t * t.abs() * r_s;
+                            }
+                        }
+                        match s_rv {
+                            DevRiverStrat::U16(buf) => {
+                                let s_q = self
+                                    .stream
+                                    .clone_dtoh(&buf.slice(off as usize..off as usize + len))
+                                    .map_err(e)?;
+                                let s_s = self
+                                    .stream
+                                    .clone_dtoh(&ss.slice(idx as usize..idx as usize + 1))
+                                    .map_err(e)?[0];
+                                crate::store::decode_u16(&s_q, s_s, &mut s_f);
+                            }
+                            DevRiverStrat::U8(buf) => {
+                                let s_q = self
+                                    .stream
+                                    .clone_dtoh(&buf.slice(off as usize..off as usize + len))
+                                    .map_err(e)?;
+                                let s_s = self
+                                    .stream
+                                    .clone_dtoh(&ss.slice(idx as usize..idx as usize + 1))
+                                    .map_err(e)?[0];
+                                if s_s > 0.0 && s_s.is_finite() {
+                                    for (dst, &q8) in s_f.iter_mut().zip(s_q.iter()) {
+                                        let t = q8 as f32 * (1.0 / 255.0);
+                                        *dst = t * t * s_s;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        let r_q = self
+                            .stream
+                            .clone_dtoh(&rq.slice(off as usize..off as usize + len))
+                            .map_err(e)?;
+                        let r_s = self
+                            .stream
+                            .clone_dtoh(&rs.slice(idx as usize..idx as usize + 1))
+                            .map_err(e)?;
+                        let s_q = self
+                            .stream
+                            .clone_dtoh(&sq.slice(off as usize..off as usize + len))
+                            .map_err(e)?;
+                        let s_s = self
+                            .stream
+                            .clone_dtoh(&ss.slice(idx as usize..idx as usize + 1))
+                            .map_err(e)?;
+                        crate::store::decode_i16(&r_q, r_s[0], &mut r_f);
+                        crate::store::decode_u16(&s_q, s_s[0], &mut s_f);
+                    }
+                    unsafe {
+                        solver.regrets[p].write_f32(idx, node.data_offset, len, &r_f);
+                        solver.strat[p].write_f32(idx, node.data_offset, len, &s_f);
+                    }
+                }
+                _ => unreachable!(),
             }
         }
         Ok(())
@@ -2149,20 +3026,66 @@ impl GpuSolver {
     pub fn sync_to_cpu(&mut self, solver: &mut Solver) -> Result<(), String> {
         self.stream.synchronize().map_err(e)?;
         for p in 0..2 {
-            let len = self.d_regrets[p].len();
-            self.stream
-                .memcpy_dtoh(
-                    &self.d_regrets[p],
-                    &mut self.h_staging.as_mut_slice()[..len],
-                )
-                .map_err(e)?;
-            self.stream.synchronize().map_err(e)?;
-            self.arena_layout[p].write(solver, p, 0, &self.h_staging.as_slice()[..len]);
-            self.stream
-                .memcpy_dtoh(&self.d_strat[p], &mut self.h_staging.as_mut_slice()[..len])
-                .map_err(e)?;
-            self.stream.synchronize().map_err(e)?;
-            self.arena_layout[p].write(solver, p, 1, &self.h_staging.as_slice()[..len]);
+            match &self.d_regrets[p] {
+                DevRegrets::F32(dr) => {
+                    let len = dr.len();
+                    self.stream
+                        .memcpy_dtoh(dr, &mut self.h_staging.as_mut_slice()[..len])
+                        .map_err(e)?;
+                    self.stream.synchronize().map_err(e)?;
+                    self.arena_layout[p].write(solver, p, 0, &self.h_staging.as_slice()[..len]);
+                }
+                DevRegrets::I16 { q, q_rv, scale } => {
+                    let qh = self.stream.clone_dtoh(q).map_err(e)?;
+                    let rvh = if self.river_compact {
+                        self.stream.clone_dtoh(q_rv).map_err(e)?
+                    } else {
+                        Vec::new()
+                    };
+                    let sh = self.stream.clone_dtoh(scale).map_err(e)?;
+                    self.arena_layout[p].write_i16_compact(
+                        &solver.regrets[p],
+                        &qh,
+                        &rvh,
+                        &sh,
+                        self.nh[p] as usize,
+                    );
+                }
+            }
+            match &self.d_strat[p] {
+                DevStrat::F32(ds) => {
+                    let len = ds.len();
+                    self.stream
+                        .memcpy_dtoh(ds, &mut self.h_staging.as_mut_slice()[..len])
+                        .map_err(e)?;
+                    self.stream.synchronize().map_err(e)?;
+                    self.arena_layout[p].write(solver, p, 1, &self.h_staging.as_slice()[..len]);
+                }
+                DevStrat::U16 { q, q_rv, scale } => {
+                    let qh = self.stream.clone_dtoh(q).map_err(e)?;
+                    let (rv_u8, rv_u16) = if self.river_compact {
+                        match q_rv {
+                            DevRiverStrat::U8(b) => {
+                                (self.stream.clone_dtoh(b).map_err(e)?, Vec::new())
+                            }
+                            DevRiverStrat::U16(b) => {
+                                (Vec::new(), self.stream.clone_dtoh(b).map_err(e)?)
+                            }
+                        }
+                    } else {
+                        (Vec::new(), Vec::new())
+                    };
+                    let sh = self.stream.clone_dtoh(scale).map_err(e)?;
+                    self.arena_layout[p].write_u16_compact(
+                        &solver.strat[p],
+                        &qh,
+                        &rv_u8,
+                        &rv_u16,
+                        &sh,
+                        self.nh[p] as usize,
+                    );
+                }
+            }
         }
         self.sync_free_to_cpu(solver, true)?;
         solver.iteration = self.iteration;
@@ -2179,12 +3102,40 @@ impl GpuSolver {
     pub fn sync_strategy(&mut self, solver: &mut Solver) -> Result<(), String> {
         self.stream.synchronize().map_err(e)?;
         for p in 0..2 {
-            let len = self.d_strat[p].len();
-            self.stream
-                .memcpy_dtoh(&self.d_strat[p], &mut self.h_staging.as_mut_slice()[..len])
-                .map_err(e)?;
-            self.stream.synchronize().map_err(e)?;
-            self.arena_layout[p].write(solver, p, 1, &self.h_staging.as_slice()[..len]);
+            match &self.d_strat[p] {
+                DevStrat::F32(ds) => {
+                    let len = ds.len();
+                    self.stream
+                        .memcpy_dtoh(ds, &mut self.h_staging.as_mut_slice()[..len])
+                        .map_err(e)?;
+                    self.stream.synchronize().map_err(e)?;
+                    self.arena_layout[p].write(solver, p, 1, &self.h_staging.as_slice()[..len]);
+                }
+                DevStrat::U16 { q, q_rv, scale } => {
+                    let qh = self.stream.clone_dtoh(q).map_err(e)?;
+                    let (rv_u8, rv_u16) = if self.river_compact {
+                        match q_rv {
+                            DevRiverStrat::U8(b) => {
+                                (self.stream.clone_dtoh(b).map_err(e)?, Vec::new())
+                            }
+                            DevRiverStrat::U16(b) => {
+                                (Vec::new(), self.stream.clone_dtoh(b).map_err(e)?)
+                            }
+                        }
+                    } else {
+                        (Vec::new(), Vec::new())
+                    };
+                    let sh = self.stream.clone_dtoh(scale).map_err(e)?;
+                    self.arena_layout[p].write_u16_compact(
+                        &solver.strat[p],
+                        &qh,
+                        &rv_u8,
+                        &rv_u16,
+                        &sh,
+                        self.nh[p] as usize,
+                    );
+                }
+            }
         }
         self.sync_free_to_cpu(solver, false)?;
         solver.iteration = self.iteration;
@@ -2200,15 +3151,32 @@ impl GpuSolver {
     pub fn sync_regrets(&mut self, solver: &mut Solver) -> Result<(), String> {
         self.stream.synchronize().map_err(e)?;
         for p in 0..2 {
-            let len = self.d_regrets[p].len();
-            self.stream
-                .memcpy_dtoh(
-                    &self.d_regrets[p],
-                    &mut self.h_staging.as_mut_slice()[..len],
-                )
-                .map_err(e)?;
-            self.stream.synchronize().map_err(e)?;
-            self.arena_layout[p].write(solver, p, 0, &self.h_staging.as_slice()[..len]);
+            match &self.d_regrets[p] {
+                DevRegrets::F32(dr) => {
+                    let len = dr.len();
+                    self.stream
+                        .memcpy_dtoh(dr, &mut self.h_staging.as_mut_slice()[..len])
+                        .map_err(e)?;
+                    self.stream.synchronize().map_err(e)?;
+                    self.arena_layout[p].write(solver, p, 0, &self.h_staging.as_slice()[..len]);
+                }
+                DevRegrets::I16 { q, q_rv, scale } => {
+                    let qh = self.stream.clone_dtoh(q).map_err(e)?;
+                    let rvh = if self.river_compact {
+                        self.stream.clone_dtoh(q_rv).map_err(e)?
+                    } else {
+                        Vec::new()
+                    };
+                    let sh = self.stream.clone_dtoh(scale).map_err(e)?;
+                    self.arena_layout[p].write_i16_compact(
+                        &solver.regrets[p],
+                        &qh,
+                        &rvh,
+                        &sh,
+                        self.nh[p] as usize,
+                    );
+                }
+            }
         }
         if self.d_free.is_some() {
             self.sync_free_to_cpu(solver, true)?;
@@ -2255,6 +3223,7 @@ impl GpuSolver {
             + self.d_show_nodes.num_bytes()
             + self.d_node_player.num_bytes()
             + self.d_node_na.num_bytes()
+            + self.d_node_street.num_bytes()
             + self.d_node_data_off.num_bytes()
             + self.d_node_children_start.num_bytes()
             + self.d_node_twin.num_bytes()
@@ -2276,6 +3245,7 @@ impl GpuSolver {
             + self.d_fit_node.num_bytes()
             + self.d_fit_order.num_bytes()
             + self.d_disc.num_bytes()
+            + self.d_iter.num_bytes()
             + self.d_eval_roots.num_bytes())
             + pair(&self.d_hand_perm)
             + pair(&self.d_rsrc)
@@ -2315,8 +3285,15 @@ impl GpuSolver {
                 self.max_group_cards()
             ),
         };
+        let river_str = match self.river_mode {
+            HuRiverMode::Exact16 => "",
+            HuRiverMode::I8RegretU16Strat => ", i8/u16 river",
+            HuRiverMode::CompactU8Sqrt => ", i8/u8 sqrt river",
+        };
+        let reach_str = if self.compact_reach { ", u16 reach" } else { "" };
         format!(
-            "f32 {} arenas, terminal cfv {}{groups}, {:.2} GB on device",
+            "{} {} arenas{river_str}{reach_str}, terminal cfv {}{groups}, {:.2} GB on device",
+            if self.quantized { "i16/u16" } else { "f32" },
             if self.full_arenas { "full" } else { "compact" },
             if self.terminal_scratch {
                 "in scratch"
@@ -2349,20 +3326,56 @@ impl GpuSolver {
         match self.rnr {
             Some(r) if self.d_free.as_ref().is_none_or(|f| f.villain != r.villain) => {
                 let v = r.villain;
-                let mut regrets = self
-                    .stream
-                    .alloc_zeros::<f32>(self.d_regrets[v].len())
-                    .map_err(e)?;
-                let mut strat = self
-                    .stream
-                    .alloc_zeros::<f32>(self.d_strat[v].len())
-                    .map_err(e)?;
-                self.stream
-                    .memcpy_dtod(&self.d_regrets[v], &mut regrets)
-                    .map_err(e)?;
-                self.stream
-                    .memcpy_dtod(&self.d_strat[v], &mut strat)
-                    .map_err(e)?;
+                let regrets = match &self.d_regrets[v] {
+                    DevRegrets::F32(src) => {
+                        let mut dst = self.stream.alloc_zeros::<f32>(src.len()).map_err(e)?;
+                        self.stream.memcpy_dtod(src, &mut dst).map_err(e)?;
+                        DevRegrets::F32(dst)
+                    }
+                    DevRegrets::I16 { q, q_rv, scale } => {
+                        let mut dq = self.stream.alloc_zeros::<i16>(q.len()).map_err(e)?;
+                        let mut drv = self.stream.alloc_zeros::<i8>(q_rv.len()).map_err(e)?;
+                        let mut ds = self.stream.alloc_zeros::<f32>(scale.len()).map_err(e)?;
+                        self.stream.memcpy_dtod(q, &mut dq).map_err(e)?;
+                        self.stream.memcpy_dtod(q_rv, &mut drv).map_err(e)?;
+                        self.stream.memcpy_dtod(scale, &mut ds).map_err(e)?;
+                        DevRegrets::I16 {
+                            q: dq,
+                            q_rv: drv,
+                            scale: ds,
+                        }
+                    }
+                };
+                let strat = match &self.d_strat[v] {
+                    DevStrat::F32(src) => {
+                        let mut dst = self.stream.alloc_zeros::<f32>(src.len()).map_err(e)?;
+                        self.stream.memcpy_dtod(src, &mut dst).map_err(e)?;
+                        DevStrat::F32(dst)
+                    }
+                    DevStrat::U16 { q, q_rv, scale } => {
+                        let mut dq = self.stream.alloc_zeros::<u16>(q.len()).map_err(e)?;
+                        let drv = match q_rv {
+                            DevRiverStrat::U8(b) => {
+                                let mut dst = self.stream.alloc_zeros::<u8>(b.len()).map_err(e)?;
+                                self.stream.memcpy_dtod(b, &mut dst).map_err(e)?;
+                                DevRiverStrat::U8(dst)
+                            }
+                            DevRiverStrat::U16(b) => {
+                                let mut dst = self.stream.alloc_zeros::<u16>(b.len()).map_err(e)?;
+                                self.stream.memcpy_dtod(b, &mut dst).map_err(e)?;
+                                DevRiverStrat::U16(dst)
+                            }
+                        };
+                        let mut ds = self.stream.alloc_zeros::<f32>(scale.len()).map_err(e)?;
+                        self.stream.memcpy_dtod(q, &mut dq).map_err(e)?;
+                        self.stream.memcpy_dtod(scale, &mut ds).map_err(e)?;
+                        DevStrat::U16 {
+                            q: dq,
+                            q_rv: drv,
+                            scale: ds,
+                        }
+                    }
+                };
                 self.d_free = Some(FreeDev {
                     villain: v,
                     regrets,
@@ -2382,22 +3395,75 @@ impl GpuSolver {
             return Ok(());
         };
         let v = f.villain;
-        for (which, dev, store) in [(0, &f.regrets, &host.regrets), (1, &f.strat, &host.strat)] {
-            if which == 0 && !regrets_too {
-                continue;
+        if regrets_too {
+            match &f.regrets {
+                DevRegrets::F32(dev) => {
+                    let len = dev.len();
+                    self.stream
+                        .memcpy_dtoh(dev, &mut self.h_staging.as_mut_slice()[..len])
+                        .map_err(e)?;
+                    self.stream.synchronize().map_err(e)?;
+                    self.arena_layout[v].write_store(
+                        solver,
+                        v,
+                        0,
+                        &host.regrets,
+                        &self.h_staging.as_slice()[..len],
+                    );
+                }
+                DevRegrets::I16 { q, q_rv, scale } => {
+                    let qh = self.stream.clone_dtoh(q).map_err(e)?;
+                    let rvh = if self.river_compact {
+                        self.stream.clone_dtoh(q_rv).map_err(e)?
+                    } else {
+                        Vec::new()
+                    };
+                    let sh = self.stream.clone_dtoh(scale).map_err(e)?;
+                    self.arena_layout[v].write_i16_compact(
+                        &host.regrets,
+                        &qh,
+                        &rvh,
+                        &sh,
+                        self.nh[v] as usize,
+                    );
+                }
             }
-            let len = dev.len();
-            self.stream
-                .memcpy_dtoh(dev, &mut self.h_staging.as_mut_slice()[..len])
-                .map_err(e)?;
-            self.stream.synchronize().map_err(e)?;
-            self.arena_layout[v].write_store(
-                solver,
-                v,
-                which,
-                store,
-                &self.h_staging.as_slice()[..len],
-            );
+        }
+        match &f.strat {
+            DevStrat::F32(dev) => {
+                let len = dev.len();
+                self.stream
+                    .memcpy_dtoh(dev, &mut self.h_staging.as_mut_slice()[..len])
+                    .map_err(e)?;
+                self.stream.synchronize().map_err(e)?;
+                self.arena_layout[v].write_store(
+                    solver,
+                    v,
+                    1,
+                    &host.strat,
+                    &self.h_staging.as_slice()[..len],
+                );
+            }
+            DevStrat::U16 { q, q_rv, scale } => {
+                let qh = self.stream.clone_dtoh(q).map_err(e)?;
+                let (rv_u8, rv_u16) = if self.river_compact {
+                    match q_rv {
+                        DevRiverStrat::U8(b) => (self.stream.clone_dtoh(b).map_err(e)?, Vec::new()),
+                        DevRiverStrat::U16(b) => (Vec::new(), self.stream.clone_dtoh(b).map_err(e)?),
+                    }
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                let sh = self.stream.clone_dtoh(scale).map_err(e)?;
+                self.arena_layout[v].write_u16_compact(
+                    &host.strat,
+                    &qh,
+                    &rv_u8,
+                    &rv_u16,
+                    &sh,
+                    self.nh[v] as usize,
+                );
+            }
         }
         Ok(())
     }
@@ -2421,7 +3487,11 @@ impl GpuSolver {
                     ));
                 }
             }
-            self.d_reach_read = Some(self.stream.alloc_zeros::<f32>(len).map_err(e)?);
+            self.d_reach_read = Some(if self.compact_reach {
+                DevReach::U16(self.stream.alloc_zeros::<u16>(len).map_err(e)?)
+            } else {
+                DevReach::F32(self.stream.alloc_zeros::<f32>(len).map_err(e)?)
+            });
         }
         Ok(())
     }
@@ -2494,32 +3564,71 @@ impl GpuSolver {
             let missed = solver.average_epoch != self.average_epoch.wrapping_add(1);
             let keep = if missed { 0.0 } else { solver.kept.averages };
             if let Some(p) = solver.kept.forgot {
-                self.stream
-                    .memset_zeros(&mut self.d_regrets[p])
-                    .map_err(e)?;
+                match &mut self.d_regrets[p] {
+                    DevRegrets::F32(s) => self.stream.memset_zeros(s).map_err(e)?,
+                    DevRegrets::I16 { q, q_rv, scale } => {
+                        self.stream.memset_zeros(q).map_err(e)?;
+                        self.stream.memset_zeros(q_rv).map_err(e)?;
+                        self.stream.memset_zeros(scale).map_err(e)?;
+                    }
+                }
             }
             let count = self.d_action_nodes.len() as i32;
             for p in 0..2 {
                 let (pi, nh) = (p as i32, self.nh[p]);
-                unsafe {
-                    self.stream
-                        .launch_builder(&self.f_restart_strat)
-                        .arg(&self.d_action_nodes)
-                        .arg(&count)
-                        .arg(&pi)
-                        .arg(&self.d_node_player)
-                        .arg(&self.d_node_na)
-                        .arg(&self.d_node_data_off)
-                        .arg(&self.d_lock_off)
-                        .arg(&mut self.d_strat[p])
-                        .arg(&nh)
-                        .arg(&keep)
-                        .launch(Self::cfg((count.max(1) as u32).min(65_535), 0))
-                        .map_err(e)?;
+                match &mut self.d_strat[p] {
+                    DevStrat::F32(s) => unsafe {
+                        self.stream
+                            .launch_builder(&self.f_restart_strat)
+                            .arg(&self.d_action_nodes)
+                            .arg(&count)
+                            .arg(&pi)
+                            .arg(&self.d_node_player)
+                            .arg(&self.d_node_na)
+                            .arg(&self.d_node_data_off)
+                            .arg(&self.d_lock_off)
+                            .arg(s)
+                            .arg(&nh)
+                            .arg(&keep)
+                            .launch(Self::cfg((count.max(1) as u32).min(65_535), 0))
+                            .map_err(e)?;
+                    },
+                    DevStrat::U16 { q, q_rv, scale } => unsafe {
+                        let rm = self.river_mode.kernel_code();
+                        let rv_ptr = q_rv.ptr(&self.stream);
+                        self.stream
+                            .launch_builder(&self.q_kernels.as_ref().unwrap().restart_strat_u16)
+                            .arg(&self.d_action_nodes)
+                            .arg(&count)
+                            .arg(&pi)
+                            .arg(&self.d_node_player)
+                            .arg(&self.d_node_na)
+                            .arg(&self.d_node_street)
+                            .arg(&rm)
+                            .arg(&self.d_node_data_off)
+                            .arg(&self.d_lock_off)
+                            .arg(q)
+                            .arg(&rv_ptr)
+                            .arg(scale)
+                            .arg(&nh)
+                            .arg(&keep)
+                            .launch(Self::cfg((count.max(1) as u32).min(65_535), 0))
+                            .map_err(e)?;
+                    },
                 }
             }
             if let Some(f) = self.d_free.as_mut() {
-                self.stream.memset_zeros(&mut f.strat).map_err(e)?;
+                match &mut f.strat {
+                    DevStrat::F32(s) => self.stream.memset_zeros(s).map_err(e)?,
+                    DevStrat::U16 { q, q_rv, scale } => {
+                        self.stream.memset_zeros(q).map_err(e)?;
+                        match q_rv {
+                            DevRiverStrat::U8(b) => self.stream.memset_zeros(b).map_err(e)?,
+                            DevRiverStrat::U16(b) => self.stream.memset_zeros(b).map_err(e)?,
+                        }
+                        self.stream.memset_zeros(scale).map_err(e)?;
+                    }
+                }
             }
             self.iteration = solver.iteration;
             self.average_epoch = solver.average_epoch;
@@ -2891,9 +4000,21 @@ mod tests {
         assert_eq!(candidate.iteration, reference.iteration, "{stage}");
         for p in 0..2 {
             for (name, a, b) in [
-                ("regrets", &candidate.d_regrets[p], &reference.d_regrets[p]),
-                ("strategy", &candidate.d_strat[p], &reference.d_strat[p]),
-                ("reach", &candidate.d_reach[p], &reference.d_reach[p]),
+                (
+                    "regrets",
+                    candidate.d_regrets[p].as_f32(),
+                    reference.d_regrets[p].as_f32(),
+                ),
+                (
+                    "strategy",
+                    candidate.d_strat[p].as_f32(),
+                    reference.d_strat[p].as_f32(),
+                ),
+                (
+                    "reach",
+                    candidate.d_reach[p].as_f32(),
+                    reference.d_reach[p].as_f32(),
+                ),
             ] {
                 assert_device_bits(
                     &device_bits(candidate, a),
@@ -2918,7 +4039,9 @@ mod tests {
     // Test-only copy of the original full-down dispatch. This deliberately
     // does not call paired_sweep or share its hand-count override.
     fn legacy_down(gpu: &mut GpuSolver) {
-        let [reach0, reach1] = &mut gpu.d_reach;
+        let [r0, r1] = &mut gpu.d_reach;
+        let reach0 = r0.as_f32_mut();
+        let reach1 = r1.as_f32_mut();
         let nh0 = gpu.nh[0];
         let nh1 = gpu.nh[1];
         unsafe {
@@ -2951,8 +4074,8 @@ mod tests {
                         .arg(&gpu.d_children)
                         .arg(&gpu.d_rsrc[0])
                         .arg(&gpu.d_rsrc[1])
-                        .arg(&gpu.d_regrets[0])
-                        .arg(&gpu.d_regrets[1])
+                        .arg(gpu.d_regrets[0].as_f32())
+                        .arg(gpu.d_regrets[1].as_f32())
                         .arg(&gpu.d_lock_off)
                         .arg(&gpu.d_lock_sigma)
                         .arg(&mut *reach0)
@@ -3024,7 +4147,7 @@ mod tests {
                             &format!("{case}/iteration{step}"),
                         );
                     }
-                    assert!(device_bits(&candidate, &candidate.d_strat[1])
+                    assert!(device_bits(&candidate, candidate.d_strat[1].as_f32())
                         .iter()
                         .any(|&b| b != 0));
                     // Evaluation overwrites reaches with average-strategy values.
@@ -3109,14 +4232,14 @@ mod tests {
             // Independent original down, then p0's full sweep/up, then the old
             // p1 down: all three complete reach1 images must match bit for bit.
             legacy_down(&mut gpu);
-            let before_up0 = device_bits(&gpu, &gpu.d_reach[1]);
+            let before_up0 = device_bits(&gpu, gpu.d_reach[1].as_f32());
             gpu.sweep(0, None).unwrap();
-            let after_up0 = device_bits(&gpu, &gpu.d_reach[1]);
+            let after_up0 = device_bits(&gpu, gpu.d_reach[1].as_f32());
             assert_device_bits(&before_up0, &after_up0, "p0 up preserves reach1");
             legacy_down(&mut gpu);
             assert_device_bits(
                 &after_up0,
-                &device_bits(&gpu, &gpu.d_reach[1]),
+                &device_bits(&gpu, gpu.d_reach[1].as_f32()),
                 "legacy p1 down repeats reach1 exactly",
             );
 
@@ -3142,15 +4265,15 @@ mod tests {
                 for p in 0..2 {
                     let values = vec![poison; gpu.d_reach[p].len()];
                     gpu.stream
-                        .memcpy_htod(&values, &mut gpu.d_reach[p])
+                        .memcpy_htod(&values, gpu.d_reach[p].as_f32_mut())
                         .unwrap();
                 }
             };
             poison_reaches(&mut gpu);
             legacy_down(&mut gpu);
             let expected = [
-                device_bits(&gpu, &gpu.d_reach[0]),
-                device_bits(&gpu, &gpu.d_reach[1]),
+                device_bits(&gpu, gpu.d_reach[0].as_f32()),
+                device_bits(&gpu, gpu.d_reach[1].as_f32()),
             ];
             for p in 0..2 {
                 assert!(expected[p].iter().any(|&b| b != poison.to_bits()));
@@ -3161,7 +4284,7 @@ mod tests {
             for p in 0..2 {
                 assert_device_bits(
                     &expected[p],
-                    &device_bits(&gpu, &gpu.d_reach[p]),
+                    &device_bits(&gpu, gpu.d_reach[p].as_f32()),
                     &format!("standalone p1 refreshes player{p}"),
                 );
             }
@@ -3404,6 +4527,7 @@ mod tests {
             terminal_scratch: None,
             full_arenas: Some(false),
             max_cards_per_group: Some(0),
+            ..Default::default()
         }
     }
 
@@ -3588,6 +4712,7 @@ mod tests {
             terminal_scratch: Some(ts),
             full_arenas: Some(full),
             max_cards_per_group: None,
+            ..Default::default()
         };
         for (board, iso) in [("KsQs2dJd", true), ("KsQs2d", true), ("Qs7h2d", false)] {
             for full in [false, true] {
@@ -3612,13 +4737,13 @@ mod tests {
                 assert_same_exploitability(&mut resident, &mut scratch, &s, 30, &label);
                 for p in 0..2 {
                     assert_device_bits(
-                        &device_bits(&resident, &resident.d_regrets[p]),
-                        &device_bits(&scratch, &scratch.d_regrets[p]),
+                        &device_bits(&resident, resident.d_regrets[p].as_f32()),
+                        &device_bits(&scratch, scratch.d_regrets[p].as_f32()),
                         &format!("{label} regrets {p}"),
                     );
                     assert_device_bits(
-                        &device_bits(&resident, &resident.d_strat[p]),
-                        &device_bits(&scratch, &scratch.d_strat[p]),
+                        &device_bits(&resident, resident.d_strat[p].as_f32()),
+                        &device_bits(&scratch, scratch.d_strat[p].as_f32()),
                         &format!("{label} strat {p}"),
                     );
                 }
@@ -3655,6 +4780,7 @@ mod tests {
                         terminal_scratch,
                         full_arenas,
                         max_cards_per_group: None,
+                        ..Default::default()
                     };
                     let gpu = GpuSolver::with_options(&s, &o).expect("test requires CUDA");
                     let est = estimate_hu_bytes(&s.spot, s.use_isomorphism, &o);
@@ -3693,6 +4819,7 @@ mod tests {
             terminal_scratch: Some(true),
             full_arenas: Some(false),
             max_cards_per_group: k,
+            ..Default::default()
         }
     }
 
@@ -3723,13 +4850,13 @@ mod tests {
     fn assert_same_arenas(a: &GpuSolver, b: &GpuSolver, label: &str) {
         for p in 0..2 {
             assert_device_bits(
-                &device_bits(a, &a.d_regrets[p]),
-                &device_bits(b, &b.d_regrets[p]),
+                &device_bits(a, a.d_regrets[p].as_f32()),
+                &device_bits(b, b.d_regrets[p].as_f32()),
                 &format!("{label} regrets {p}"),
             );
             assert_device_bits(
-                &device_bits(a, &a.d_strat[p]),
-                &device_bits(b, &b.d_strat[p]),
+                &device_bits(a, a.d_strat[p].as_f32()),
+                &device_bits(b, b.d_strat[p].as_f32()),
                 &format!("{label} strat {p}"),
             );
         }
@@ -3843,8 +4970,8 @@ mod tests {
         (0..2)
             .flat_map(|p| {
                 [
-                    device_digest(gpu, &gpu.d_regrets[p]),
-                    device_digest(gpu, &gpu.d_strat[p]),
+                    device_digest(gpu, gpu.d_regrets[p].as_f32()),
+                    device_digest(gpu, gpu.d_strat[p].as_f32()),
                 ]
             })
             .collect()
@@ -4173,5 +5300,89 @@ mod tests {
         }
 
         assert_eq!(lifecycle, 12);
+    }
+
+    #[test]
+    fn gpu_quantized_river_and_u16_reach_converge() {
+        let mut base = scratch_solver("KsQs2d", 0.0);
+        let spot = base.spot.clone();
+        let pot = spot.tree.config.starting_pot;
+
+        // Baseline: exact 16-bit quantized arenas + f32 reach.
+        let exact_opts = HuGpuOptions {
+            quantized_arenas: Some(true),
+            river_mode: Some(HuRiverMode::Exact16),
+            compact_reach: Some(false),
+            ..Default::default()
+        };
+        let mut s_exact = Solver::with_storage(spot.clone(), crate::Storage::Compressed);
+        let est_exact = estimate_hu_bytes(&spot, s_exact.use_isomorphism, &exact_opts);
+        let mut g_exact = GpuSolver::with_options(&s_exact, &exact_opts).unwrap();
+        assert_eq!(g_exact.device_bytes(), est_exact);
+        for _ in 0..80 {
+            g_exact.iterate().unwrap();
+        }
+        let exact_pct = g_exact.exploitability(&s_exact).unwrap() / pot * 100.0;
+        g_exact.sync_to_cpu(&mut s_exact).unwrap();
+        let exact_cpu_pct = s_exact.exploitability() / pot * 100.0;
+        assert!(
+            (exact_pct - exact_cpu_pct).abs() < 0.05,
+            "exact gpu {exact_pct:.3}% vs cpu {exact_cpu_pct:.3}%"
+        );
+
+        // Compare Balanced (i8/u16) and Compact (i8/u8 sqrt) + u16 sqrt reach.
+        for (label, rm, cr) in [
+            ("i8_u16+u16reach", HuRiverMode::I8RegretU16Strat, true),
+            ("compact+u16reach", HuRiverMode::CompactU8Sqrt, true),
+        ] {
+            let o = HuGpuOptions {
+                quantized_arenas: Some(true),
+                river_mode: Some(rm),
+                compact_reach: Some(cr),
+                ..Default::default()
+            };
+            let mut s = Solver::with_storage(spot.clone(), crate::Storage::Compressed);
+            let est = estimate_hu_bytes(&spot, s.use_isomorphism, &o);
+            let mut g = GpuSolver::with_options(&s, &o).unwrap();
+            assert_eq!(g.device_bytes(), est, "{label}: device_bytes vs estimate");
+            assert!(
+                g.device_bytes().arenas < g_exact.device_bytes().arenas,
+                "{label}: arenas did not shrink"
+            );
+            assert!(
+                g.device_bytes().reach < g_exact.device_bytes().reach,
+                "{label}: reach did not shrink"
+            );
+            for _ in 0..80 {
+                g.iterate().unwrap();
+            }
+            let pct = g.exploitability(&s).unwrap() / pot * 100.0;
+            g.sync_to_cpu(&mut s).unwrap();
+            let cpu_pct = s.exploitability() / pot * 100.0;
+            assert!(
+                (pct - cpu_pct).abs() < 0.05,
+                "{label}: gpu {pct:.3}% vs cpu {cpu_pct:.3}%"
+            );
+            assert!(
+                (pct - exact_pct).abs() < 0.5,
+                "{label}: {pct:.3}% diverged from exact {exact_pct:.3}%"
+            );
+        }
+
+        // Also ensure F32 resident + u16 reach works end-to-end.
+        let f32_u16 = HuGpuOptions {
+            compact_reach: Some(true),
+            ..Default::default()
+        };
+        let est_f32 = estimate_hu_bytes(&spot, base.use_isomorphism, &f32_u16);
+        let mut g_f32 = GpuSolver::with_options(&base, &f32_u16).unwrap();
+        assert_eq!(g_f32.device_bytes(), est_f32);
+        for _ in 0..40 {
+            g_f32.iterate().unwrap();
+        }
+        let pct_f32 = g_f32.exploitability(&base).unwrap() / pot * 100.0;
+        g_f32.sync_to_cpu(&mut base).unwrap();
+        let cpu_f32 = base.exploitability() / pot * 100.0;
+        assert!((pct_f32 - cpu_f32).abs() < 0.05);
     }
 }

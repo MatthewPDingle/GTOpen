@@ -4,7 +4,11 @@ use std::sync::Arc;
 use cudarc::driver::{CudaSlice, CudaStream};
 use rayon::prelude::*;
 
-use super::{e, plan::GpuPlan, write_arena};
+use super::{
+    e,
+    plan::{GpuPlan, HuRiverMode},
+    write_arena, DevRiverStrat,
+};
 use crate::{cfr::Solver, store::Store, tree::KIND_ACTION};
 
 struct ActiveBlock {
@@ -54,7 +58,11 @@ impl Blocks {
 pub(super) struct ArenaLayout {
     compact: bool,
     len: usize,
+    nh: usize,
+    river_mode: HuRiverMode,
+    rv_len: usize,
     active: Vec<ActiveBlock>,
+    rv_active: Vec<ActiveBlock>,
     copies: Vec<CopySpan>,
     inactive: Vec<InactiveBlock>,
     initial: [Vec<f32>; 2],
@@ -107,7 +115,12 @@ impl<'a> ZeroCheck<'a> {
 impl ArenaLayout {
     pub(super) fn new(solver: &Solver, plan: &GpuPlan, p: usize) -> Self {
         let len = plan.arena_elements[p];
-        let compact = len != solver.spot.tree.data_size[p] as usize
+        let nh = solver.spot.hands[p].len();
+        let river_mode = plan.river_mode;
+        let river_compact = river_mode.is_compact();
+        let rv_len = plan.rv_elements[p];
+        let compact = river_compact
+            || len != solver.spot.tree.data_size[p] as usize
             || solver.spot.tree.nodes.iter().enumerate().any(|(i, n)| {
                 n.kind == KIND_ACTION
                     && n.player as usize == p
@@ -116,14 +129,17 @@ impl ArenaLayout {
         let mut layout = Self {
             compact,
             len,
+            nh,
+            river_mode,
+            rv_len,
             active: Vec::new(),
+            rv_active: Vec::new(),
             copies: Vec::new(),
             inactive: Vec::new(),
             initial: [Vec::new(), Vec::new()],
             zeros: Vec::new(),
         };
         if compact {
-            let nh = solver.spot.hands[p].len();
             let mut max_inactive = 0;
             for (i, node) in solver.spot.tree.nodes.iter().enumerate() {
                 if node.kind != KIND_ACTION || node.player as usize != p {
@@ -138,6 +154,13 @@ impl ArenaLayout {
                         host: node.data_offset,
                         len: count,
                         initial: [usize::MAX; 2],
+                    });
+                } else if river_compact && node.street >= 2 {
+                    layout.rv_active.push(ActiveBlock {
+                        node: i as u32,
+                        host: node.data_offset,
+                        device: off as usize,
+                        len: count,
                     });
                 } else {
                     layout.active.push(ActiveBlock {
@@ -186,6 +209,7 @@ impl ArenaLayout {
                 .all(|block| block.initial[which] == usize::MAX)
     }
 
+    #[allow(dead_code)]
     pub(super) fn upload(
         &mut self,
         stream: &Arc<CudaStream>,
@@ -388,6 +412,290 @@ impl ArenaLayout {
         self.write_store(solver, p, which, store, data);
     }
 
+    /// Direct upload of compressed i16 regrets + per-node scales (no f32 decode).
+    pub(super) fn upload_i16_compact(
+        &self,
+        stream: &Arc<CudaStream>,
+        solver: &Solver,
+        store: &Store,
+        check: Option<&ZeroCheck<'_>>,
+    ) -> Result<(CudaSlice<i16>, CudaSlice<i8>, CudaSlice<f32>), String> {
+        let num_nodes = solver.spot.tree.nodes.len();
+        let rv_alloc = if self.river_mode.is_compact() {
+            self.rv_len.max(1)
+        } else {
+            1
+        };
+        if check.is_some_and(|c| c.positive_for(store) == Some(true)) {
+            let dq = stream.alloc_zeros::<i16>(self.len.max(1)).map_err(e)?;
+            let drv = stream.alloc_zeros::<i8>(rv_alloc).map_err(e)?;
+            let ds = stream.alloc_zeros::<f32>(num_nodes).map_err(e)?;
+            stream.synchronize().map_err(e)?;
+            return Ok((dq, drv, ds));
+        }
+        let Store::I16 { q, scale } = store else {
+            return Err("quantized GPU regret arena requires Storage::Compressed".into());
+        };
+        let dq = if !self.compact {
+            stream.clone_htod(q.as_slice()).map_err(e)?
+        } else {
+            let mut packed = vec![0i16; self.len.max(1)];
+            for span in &self.copies {
+                let host = span.host as usize;
+                packed[span.device..span.device + span.len]
+                    .copy_from_slice(&q.as_slice()[host..host + span.len]);
+            }
+            stream.clone_htod(&packed).map_err(e)?
+        };
+        let drv = if self.river_mode.is_compact() && !self.rv_active.is_empty() {
+            let mut rv_buf = vec![0i8; rv_alloc];
+            let nh = self.nh;
+            let sc_slice = scale.as_slice();
+            let mut fbuf = Vec::new();
+            for block in &self.rv_active {
+                let ni = block.node as usize;
+                let max_v = sc_slice[ni];
+                if !(max_v > 0.0) || !max_v.is_finite() {
+                    continue;
+                }
+                let na = solver.spot.tree.nodes[ni].num_children as usize;
+                fbuf.resize(block.len, 0.0);
+                unsafe {
+                    store.read_f32(block.node, block.host, block.len, &mut fbuf);
+                }
+                for a in 0..na {
+                    for i in 0..nh {
+                        let v = fbuf[a * nh + i];
+                        if v != 0.0 && v.is_finite() {
+                            let ratio = (v.abs() / max_v).min(1.0);
+                            let q8 = (ratio.sqrt() * 127.0).round().clamp(0.0, 127.0) as i8;
+                            rv_buf[block.device + a * nh + i] = if v > 0.0 { q8 } else { -q8 };
+                        }
+                    }
+                }
+            }
+            stream.clone_htod(&rv_buf).map_err(e)?
+        } else {
+            stream.alloc_zeros::<i8>(rv_alloc).map_err(e)?
+        };
+        let ds = stream.clone_htod(scale.as_slice()).map_err(e)?;
+        stream.synchronize().map_err(e)?;
+        Ok((dq, drv, ds))
+    }
+
+    /// Direct upload of compressed u16 strategy sums + per-node scales (no f32 decode).
+    pub(super) fn upload_u16_compact(
+        &self,
+        stream: &Arc<CudaStream>,
+        solver: &Solver,
+        store: &Store,
+        check: Option<&ZeroCheck<'_>>,
+    ) -> Result<(CudaSlice<u16>, DevRiverStrat, CudaSlice<f32>), String> {
+        let num_nodes = solver.spot.tree.nodes.len();
+        let rv_alloc = if self.river_mode.is_compact() {
+            self.rv_len.max(1)
+        } else {
+            1
+        };
+        if check.is_some_and(|c| c.positive_for(store) == Some(true)) {
+            let dq = stream.alloc_zeros::<u16>(self.len.max(1)).map_err(e)?;
+            let drv = if self.river_mode.uses_u16_strat() {
+                DevRiverStrat::U16(stream.alloc_zeros::<u16>(rv_alloc).map_err(e)?)
+            } else {
+                DevRiverStrat::U8(stream.alloc_zeros::<u8>(rv_alloc).map_err(e)?)
+            };
+            let ds = stream.alloc_zeros::<f32>(num_nodes).map_err(e)?;
+            stream.synchronize().map_err(e)?;
+            return Ok((dq, drv, ds));
+        }
+        let Store::U16 { q, scale } = store else {
+            return Err("quantized GPU strategy arena requires Storage::Compressed".into());
+        };
+        let dq = if !self.compact {
+            stream.clone_htod(q.as_slice()).map_err(e)?
+        } else {
+            let mut packed = vec![0u16; self.len.max(1)];
+            for span in &self.copies {
+                let host = span.host as usize;
+                packed[span.device..span.device + span.len]
+                    .copy_from_slice(&q.as_slice()[host..host + span.len]);
+            }
+            stream.clone_htod(&packed).map_err(e)?
+        };
+        let drv = if !self.river_mode.is_compact() || self.rv_active.is_empty() {
+            if self.river_mode.uses_u16_strat() {
+                DevRiverStrat::U16(stream.alloc_zeros::<u16>(rv_alloc).map_err(e)?)
+            } else {
+                DevRiverStrat::U8(stream.alloc_zeros::<u8>(rv_alloc).map_err(e)?)
+            }
+        } else if self.river_mode.uses_u16_strat() {
+            let mut rv_buf = vec![0u16; rv_alloc];
+            let q_slice = q.as_slice();
+            for block in &self.rv_active {
+                let host = block.host as usize;
+                rv_buf[block.device..block.device + block.len]
+                    .copy_from_slice(&q_slice[host..host + block.len]);
+            }
+            DevRiverStrat::U16(stream.clone_htod(&rv_buf).map_err(e)?)
+        } else {
+            let mut rv_buf = vec![0u8; rv_alloc];
+            let nh = self.nh;
+            let sc_slice = scale.as_slice();
+            let mut fbuf = Vec::new();
+            for block in &self.rv_active {
+                let ni = block.node as usize;
+                let max_v = sc_slice[ni];
+                if !(max_v > 0.0) || !max_v.is_finite() {
+                    continue;
+                }
+                let na = solver.spot.tree.nodes[ni].num_children as usize;
+                fbuf.resize(block.len, 0.0);
+                unsafe {
+                    store.read_f32(block.node, block.host, block.len, &mut fbuf);
+                }
+                for a in 0..na {
+                    for i in 0..nh {
+                        let v = fbuf[a * nh + i];
+                        if v > 0.0 && v.is_finite() {
+                            let ratio = (v / max_v).min(1.0);
+                            let q8 = (ratio.sqrt() * 255.0).round().clamp(0.0, 255.0) as u8;
+                            rv_buf[block.device + a * nh + i] = q8;
+                        }
+                    }
+                }
+            }
+            DevRiverStrat::U8(stream.clone_htod(&rv_buf).map_err(e)?)
+        };
+        let ds = stream.clone_htod(scale.as_slice()).map_err(e)?;
+        stream.synchronize().map_err(e)?;
+        Ok((dq, drv, ds))
+    }
+
+    pub(super) fn write_i16_compact(
+        &self,
+        store: &Store,
+        data: &[i16],
+        rv_data: &[i8],
+        scales: &[f32],
+        nh: usize,
+    ) {
+        let Store::I16 { q, scale } = store else {
+            unreachable!("expected Store::I16");
+        };
+        if !self.compact {
+            unsafe { q.slice(0, data.len()) }.copy_from_slice(data);
+            unsafe { scale.slice(0, scales.len()) }.copy_from_slice(scales);
+            return;
+        }
+        self.copies.par_iter().for_each(|span| {
+            unsafe { q.slice(span.host, span.len) }
+                .copy_from_slice(&data[span.device..span.device + span.len]);
+        });
+        self.active.par_iter().for_each(|block| unsafe {
+            scale.write_at(block.node as usize, scales[block.node as usize]);
+        });
+        if self.river_mode.is_compact() && !self.rv_active.is_empty() {
+            self.rv_active.par_iter().for_each(|block| {
+                let max_v = scales[block.node as usize];
+                let na = block.len / nh;
+                let mut fbuf = vec![0.0f32; block.len];
+                if max_v > 0.0 && max_v.is_finite() {
+                    for a in 0..na {
+                        for i in 0..nh {
+                            let q8 = rv_data[block.device + a * nh + i];
+                            let t = q8 as f32 * (1.0 / 127.0);
+                            fbuf[a * nh + i] = t * t.abs() * max_v;
+                        }
+                    }
+                }
+                unsafe {
+                    store.write_f32(block.node, block.host, block.len, &fbuf);
+                }
+            });
+        }
+        self.inactive.par_iter().for_each(|block| unsafe {
+            let start = block.initial[0];
+            if start == usize::MAX {
+                q.slice(block.host, block.len).fill(0);
+                scale.write_at(block.node as usize, 0.0);
+            } else {
+                store.write_f32(
+                    block.node,
+                    block.host,
+                    block.len,
+                    &self.initial[0][start..start + block.len],
+                );
+            }
+        });
+    }
+
+    pub(super) fn write_u16_compact(
+        &self,
+        store: &Store,
+        data: &[u16],
+        rv_u8: &[u8],
+        rv_u16: &[u16],
+        scales: &[f32],
+        nh: usize,
+    ) {
+        let Store::U16 { q, scale } = store else {
+            unreachable!("expected Store::U16");
+        };
+        if !self.compact {
+            unsafe { q.slice(0, data.len()) }.copy_from_slice(data);
+            unsafe { scale.slice(0, scales.len()) }.copy_from_slice(scales);
+            return;
+        }
+        self.copies.par_iter().for_each(|span| {
+            unsafe { q.slice(span.host, span.len) }
+                .copy_from_slice(&data[span.device..span.device + span.len]);
+        });
+        self.active.par_iter().for_each(|block| unsafe {
+            scale.write_at(block.node as usize, scales[block.node as usize]);
+        });
+        if self.river_mode.is_compact() && !self.rv_active.is_empty() {
+            if self.river_mode.uses_u16_strat() {
+                self.rv_active.par_iter().for_each(|block| unsafe {
+                    q.slice(block.host, block.len)
+                        .copy_from_slice(&rv_u16[block.device..block.device + block.len]);
+                    scale.write_at(block.node as usize, scales[block.node as usize]);
+                });
+            } else {
+                self.rv_active.par_iter().for_each(|block| {
+                    let max_v = scales[block.node as usize];
+                    let na = block.len / nh;
+                    let mut fbuf = vec![0.0f32; block.len];
+                    if max_v > 0.0 && max_v.is_finite() {
+                        for a in 0..na {
+                            for i in 0..nh {
+                                let q8 = rv_u8[block.device + a * nh + i];
+                                let t = q8 as f32 * (1.0 / 255.0);
+                                fbuf[a * nh + i] = t * t * max_v;
+                            }
+                        }
+                    }
+                    unsafe {
+                        store.write_f32(block.node, block.host, block.len, &fbuf);
+                    }
+                });
+            }
+        }
+        self.inactive.par_iter().for_each(|block| unsafe {
+            let start = block.initial[1];
+            if start == usize::MAX {
+                q.slice(block.host, block.len).fill(0);
+                scale.write_at(block.node as usize, 0.0);
+            } else {
+                store.write_f32(
+                    block.node,
+                    block.host,
+                    block.len,
+                    &self.initial[1][start..start + block.len],
+                );
+            }
+        });
+    }
+
     /// `write` into an explicit store of player `p`'s layout (the free
     /// villain's arenas under "trust the read"). Inactive blocks restore the
     /// same snapshots: a device arena never changes them.
@@ -450,7 +758,11 @@ mod tests {
         ArenaLayout {
             compact,
             len: 4,
+            nh: 2,
+            river_mode: HuRiverMode::Exact16,
+            rv_len: 0,
             active: Vec::new(),
+            rv_active: Vec::new(),
             copies: Vec::new(),
             inactive: if compact {
                 vec![InactiveBlock {

@@ -1159,7 +1159,7 @@ fn last_answer(old: Session, spot: &Spot, room_mb: f64) -> Option<solver::warm::
     Some(last.into_warm_source())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct SolveRequest {
     #[serde(default = "default_max_iterations")]
@@ -1181,6 +1181,27 @@ struct SolveRequest {
     /// the target apply to each level. Needs a villain profile lock.
     #[serde(default)]
     sweep: Option<Vec<f32>>,
+    /// GPU river arena precision: "exact" | "i8_u16" | "compact".
+    #[serde(default)]
+    river_mode: Option<String>,
+    /// Store GPU reach buffers as sqrt-companded u16 (-50% reach VRAM).
+    #[serde(default)]
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    compact_reach: Option<bool>,
+}
+
+fn validate_river_mode(mode: Option<&str>) -> Result<(), String> {
+    let Some(s) = mode else {
+        return Ok(());
+    };
+    match s.trim().to_ascii_lowercase().as_str() {
+        "exact" | "exact16" | "16" | "i8_u16" | "balanced" | "compact" | "compact_sqrt" | "8" => {
+            Ok(())
+        }
+        other => Err(format!(
+            "unknown river_mode {other:?} (expected exact, i8_u16, or compact)"
+        )),
+    }
 }
 
 fn default_max_iterations() -> u32 {
@@ -1205,6 +1226,8 @@ async fn start_solve(
             return Err((StatusCode::CONFLICT, "already running".to_string()));
         }
     }
+
+    validate_river_mode(req.river_mode.as_deref()).map_err(bad_request)?;
 
     {
         let mut solver = lock_unpoisoned(&session.solver);
@@ -1272,6 +1295,8 @@ async fn start_solve(
         }
     };
     let first_trust = sweep_levels.as_ref().map(|l| l[0]).or(req.trust);
+    validate_river_mode(req.river_mode.as_deref()).map_err(bad_request)?;
+
     {
         let mut solver = lock_unpoisoned(&session.solver);
         if sweep_levels.is_some() && solver.read_villain().is_none() {
@@ -1694,14 +1719,20 @@ fn gpu_solve_loop(
     base: u32,
 ) -> Result<(), String> {
     use solver::gpu::GpuSolver;
+    let req_river_mode = match req.river_mode.as_deref() {
+        Some(s) => Some(solver::gpu::parse_hu_river_mode(s)?),
+        None => None,
+    };
+    let req_compact_reach = req.compact_reach;
     let (mut gpu, pot, base) = {
         let mut s = lock_unpoisoned(&solver);
         // fits restart their node's average before the arenas are uploaded
         s.prepare_fits();
         let budget = gpu_budget().0 * 1_000_000;
         // the normal layout whenever it fits; a tree too big for it is swept
-        // a part at a time rather than sent to the CPU (GpuSolver::new_auto)
-        let mut gpu = GpuSolver::new_auto(&s, budget)?;
+        // a part at a time rather than sent to the CPU (GpuSolver::new_auto_with_tuning)
+        let mut gpu =
+            GpuSolver::new_auto_with_tuning(&s, budget, req_river_mode, req_compact_reach)?;
         let pot = s.spot.tree.config.starting_pot;
         let mut base = base;
         if s.iteration > solver::warm::WARM_CLOCK && s.locks_moved() {
@@ -1714,7 +1745,12 @@ fn gpu_solve_loop(
                     // solved a part at a time (the last lock was removed):
                     // the restarted averages are uploaded again
                     drop(gpu);
-                    gpu = GpuSolver::new_auto(&s, budget)?;
+                    gpu = GpuSolver::new_auto_with_tuning(
+                        &s,
+                        budget,
+                        req_river_mode,
+                        req_compact_reach,
+                    )?;
                 }
             }
         }
