@@ -2677,17 +2677,25 @@ async fn pf_solve(
                                     }
                                     Ok(_) => {}
                                 }
-                                // The three-player net: on the same schedule, its
-                                // corrections are worked out on the host from reaches
-                                // gathered on the card, or from a download of the
-                                // solve where the plan cannot gather them.
+                                // The three-player net, on the same schedule: on the
+                                // card, or on the host from a download of the solve
+                                // where the card has no room for it.
                                 if completed
                                     && failed.is_none()
                                     && g.has_leaf3()
                                     && s.leaf3_refresh_due(gpu_iteration)
                                 {
                                     match g.refresh_leaf3_on_gpu(&mut s, gpu_iteration) {
-                                        // gathered on the card: the host's arenas stay as they were
+                                        Ok(true) if gpu_synced_iter == Some(gpu_iteration) => {
+                                            // the host has this round's strategies already
+                                            // (the refresh above downloaded them): give it
+                                            // the corrections that belong to them
+                                            if let Err(err) = g.sync_leaf_corr_to_cpu(&mut s) {
+                                                failed = Some(format!(
+                                                    "three-player correction download failed: {err}"
+                                                ));
+                                            }
+                                        }
                                         Ok(true) => {}
                                         Ok(false) => {
                                             let synced = if gpu_synced_iter == Some(gpu_iteration) {

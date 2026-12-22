@@ -2,6 +2,21 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.63.1 - 2026-12-22
+
+- Solves on a graphics card finish 5 to 29% sooner, with the same answers. A solve stops now and then to check how accurate it is, and to copy the unfinished strategies over so you can browse them. It did both more often than was useful. It now works out from its last checks when the target can be reached and leaves out the checks before that, and it copies less often when a copy is slow.
+- Measured on an RTX 5090, before and after. Flops against one opponent: 6.5 to 5.5 seconds, 4.7 to 3.9, and a 3-bet pot 2.0 to 1.4; to a target of 0.1%, 11.4 to 8.5. A three-player flop: 485 to 441. Preflop Lab games: six players 208 to 195, two short stacks 11.1 to 10.5, a final table 58 to 51, eight players 153 to 144. A turn spot takes a tenth of a second, as it did.
+- The accuracy targets have not changed. All ten solves stopped at the same round as before, nine of them with exactly the same strategies. The tenth is the three-player flop, which on a graphics card never came out the same twice to the last digit, before this change either.
+- The convergence chart has fewer points, because there are fewer checks. The Solve panel's "check every" box is gone: GTOpen decides this by itself.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.63.0 - 2026-12-22
+
+- Preflop Lab: games too big for the graphics card in one piece solve faster. Every 50 rounds a solve works out its flop values again with the learned nets, and in these games that was still done on the processor while the graphics card waited. It now runs on the graphics card, one part of the game at a time. In the biggest game we tried, 8 players at 150 bb with limps and two open sizes (11.5 million decisions, RTX 5090), that step went from 42 seconds to under 1, and the first 150 rounds of the solve from 466 seconds to 355.
+- Games that fit the card in one piece get some of this too, because the values of flops three players see are now worked out there as well: an 8-player 150 bb game went from 161 to 142 seconds to the usual target.
+- The answers are as good as before. The last digits can differ from an older version's because the graphics card rounds a little differently; no seat's EV moved by more than 0.0003 bb in a finished solve.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.62.0 - 2026-12-22
 
 - Solving again after you lock a decision takes about half the time. The solve now goes on from the answer you had without letting that old answer slow it down. Measured on an RTX 5090, 15 locks on three flops: 71 seconds before, 34 now, and none of them slower.

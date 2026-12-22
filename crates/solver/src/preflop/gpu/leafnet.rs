@@ -1,51 +1,46 @@
-//! On-device Leafnet refresh (leafnet.cu): runs `pf_leaf_features`,
-//! `pf_leaf_normalize`, tiled SGEMM `pf_leaf_linear`, and `pf_leaf_finalize`
-//! directly from `d_reach` / `d_reach_mass` / `d_eq_cache` into `d_leaf_corr`,
-//! avoiding full-arena PCIe downloads (`sync_to_cpu`), CPU `leaf_walk`, and
-//! CPU MLP inference during GPU Preflop Lab solves.
-use super::{super::leafnet::INPUTS, *};
+//! The heads-up Leafnet refresh on the card (leafnet.cu, net.cu): features
+//! from `d_reach` / `d_reach_mass` / `d_eq_cache`, the net, and its output
+//! into `d_leaf_corr`, so a refresh neither downloads the solve nor runs the
+//! net on the host. The normal plan prices every learned flop after one
+//! average-strategy down pass; large-game mode, whose reaches come and go
+//! with the parts of the tree, prices each part's while that part is in
+//! place (`Refresh`, large_game.rs).
+use super::{
+    super::leafnet::{LeafNet, INPUTS},
+    net::NetGpu,
+    *,
+};
 
 const FEAT_DIM: usize = INPUTS;
 const OUT_DIM: usize = 2 * NUM_CLASSES;
-/// Maximum leaves processed per GPU scratch chunk (bounds scratch VRAM to
-/// ~20-25 MB even on massive 8-9 max trees with tens of thousands of leaves).
-const CHUNK_MAX: usize = 2048;
 
-struct GpuLayer {
-    rows: usize,
-    cols: usize,
-    d_w: CudaSlice<f32>,
-    d_b: CudaSlice<f32>,
-}
-
-struct GpuMember {
-    in_dim: usize,
-    d_mu: CudaSlice<f32>,
-    d_sd: CudaSlice<f32>,
-    layers: Vec<GpuLayer>,
+/// Which net a pass over the average strategies runs at the learned flops.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Refresh {
+    /// The heads-up net: its output replaces the corrections, or is blended
+    /// into them with `weight`.
+    HeadsUp { replace: bool, weight: f32 },
+    /// The three-player net (leaf3.rs).
+    ThreePlayers,
 }
 
 pub(super) struct LeafNetGpu {
     f_features: CudaFunction,
-    f_normalize: CudaFunction,
-    f_linear: CudaFunction,
     f_finalize: CudaFunction,
-    net_ptr: usize,
-    members: Vec<GpuMember>,
-    chunk_cap: usize,
+    /// The net the weights on the card came from.
+    source: Arc<LeafNet>,
+    net: NetGpu,
     // Per-leaf static metadata (leaf_nterms entries).
     d_meta: CudaSlice<f32>,
     d_room: CudaSlice<f32>,
     d_rake_scale: CudaSlice<f32>,
-    // Chunked scratch buffers (sized for chunk_cap leaves).
-    d_active: CudaSlice<u32>,
-    d_feat: CudaSlice<f32>,
+    /// The blockers' shift of one chunk (one float without blockers).
     d_shift: CudaSlice<f32>,
-    d_buf_a: CudaSlice<f32>,
-    d_buf_b: CudaSlice<f32>,
-    d_out: CudaSlice<f32>,
-    // Lazily allocated backup of `d_leaf_corr` while measuring a blended solve.
-    d_aside: Option<CudaSlice<f32>>,
+    /// The corrections the solve iterates on, kept in host memory while a
+    /// measurement prices with the net's newest output: only a check away
+    /// from the refresh schedule needs them kept, and on a big game they are
+    /// a gigabyte the card's plan has no room for.
+    aside: Option<Vec<f32>>,
     // Sync / measurement state between device `d_leaf_corr` and host `s.leaf`.
     corr_host_dirty: bool,
     latest_matches_corr: bool,
@@ -56,39 +51,27 @@ pub(super) struct LeafNetGpu {
 }
 
 impl LeafNetGpu {
-    /// Device bytes needed for weights, static leaf metadata, and chunk scratch.
+    fn shift_len(s: &PreflopSolver, chunk: usize) -> usize {
+        if s.cfg.card_removal {
+            chunk * OUT_DIM
+        } else {
+            1
+        }
+    }
+
+    /// Device bytes of the weights, the leaves' static numbers and one
+    /// chunk's scratch (0 when the host has to refresh this game).
     pub(super) fn bytes(s: &PreflopSolver) -> usize {
         if !s.leaf_can_run_on_gpu() {
             return 0;
         }
-        let Some((nodes, _, _)) = s.leaf_terminals() else {
-            return 0;
-        };
-        let Some(net) = s.leaf_net_arc() else {
+        let (Some((nodes, _, _)), Some(net)) = (s.leaf_terminals(), s.leaf_net_arc()) else {
             return 0;
         };
         let n = nodes.len();
-        let chunk = n.clamp(1, CHUNK_MAX);
-        let refs = net.member_refs();
-        let mut weight_floats = 0usize;
-        let mut max_width = OUT_DIM;
-        for m in &refs {
-            weight_floats += m.mu.len() + m.sd.len();
-            max_width = max_width.max(m.mu.len());
-            for l in &m.layers {
-                weight_floats += l.w.len() + l.b.len();
-                max_width = max_width.max(l.rows).max(l.cols);
-            }
-        }
-        let meta_floats = n * 12; // 10 meta + room + rake_scale
-        let shift_floats = if s.cfg.card_removal {
-            chunk * OUT_DIM
-        } else {
-            1
-        };
-        let scratch_floats =
-            chunk + chunk * FEAT_DIM + shift_floats + 2 * chunk * max_width + chunk * OUT_DIM;
-        (weight_floats + meta_floats + scratch_floats) * 4
+        let meta = n * 12; // 10 inputs + room + rake_scale
+        let shift = Self::shift_len(s, NetGpu::chunk_of(n));
+        NetGpu::bytes(&net.member_refs(), FEAT_DIM, OUT_DIM, n) + (meta + shift) * 4
     }
 
     pub(super) fn new(
@@ -103,7 +86,7 @@ impl LeafNetGpu {
         let Some((nodes, _, _)) = s.leaf_terminals() else {
             return Ok(None);
         };
-        let Some(net) = s.leaf_net_arc() else {
+        let Some(source) = s.leaf_net_arc() else {
             return Ok(None);
         };
         let Some((meta, room, rake_scale)) = s.leaf_static_metadata() else {
@@ -128,58 +111,26 @@ impl LeafNetGpu {
             })
             .clone()?;
         let module = ctx.load_module(ptx).map_err(e)?;
-
-        let refs = net.member_refs();
-        let mut max_width = OUT_DIM;
-        let mut members = Vec::with_capacity(refs.len());
-        for m in refs {
-            max_width = max_width.max(m.mu.len());
-            let mut layers = Vec::with_capacity(m.layers.len());
-            for l in m.layers {
-                max_width = max_width.max(l.rows).max(l.cols);
-                layers.push(GpuLayer {
-                    rows: l.rows,
-                    cols: l.cols,
-                    d_w: stream.clone_htod(l.w).map_err(e)?,
-                    d_b: stream.clone_htod(l.b).map_err(e)?,
-                });
-            }
-            members.push(GpuMember {
-                in_dim: m.mu.len(),
-                d_mu: stream.clone_htod(m.mu).map_err(e)?,
-                d_sd: stream.clone_htod(m.sd).map_err(e)?,
-                layers,
-            });
-        }
-
-        let chunk_cap = n.clamp(1, CHUNK_MAX);
-        let shift_len = if s.cfg.card_removal {
-            chunk_cap * OUT_DIM
-        } else {
-            1
-        };
+        let net = NetGpu::new(
+            ctx,
+            stream,
+            &source.member_refs(),
+            FEAT_DIM,
+            OUT_DIM,
+            n,
+            arch,
+        )?;
+        let shift_len = Self::shift_len(s, net.chunk);
         Ok(Some(Self {
             f_features: module.load_function("pf_leaf_features").map_err(e)?,
-            f_normalize: module.load_function("pf_leaf_normalize").map_err(e)?,
-            f_linear: module.load_function("pf_leaf_linear").map_err(e)?,
             f_finalize: module.load_function("pf_leaf_finalize").map_err(e)?,
-            net_ptr: Arc::as_ptr(net) as usize,
-            members,
-            chunk_cap,
+            source: source.clone(),
+            net,
             d_meta: stream.clone_htod(&meta).map_err(e)?,
             d_room: stream.clone_htod(&room).map_err(e)?,
             d_rake_scale: stream.clone_htod(&rake_scale).map_err(e)?,
-            d_active: stream.alloc_zeros::<u32>(chunk_cap).map_err(e)?,
-            d_feat: stream.alloc_zeros::<f32>(chunk_cap * FEAT_DIM).map_err(e)?,
             d_shift: stream.alloc_zeros::<f32>(shift_len).map_err(e)?,
-            d_buf_a: stream
-                .alloc_zeros::<f32>(chunk_cap * max_width)
-                .map_err(e)?,
-            d_buf_b: stream
-                .alloc_zeros::<f32>(chunk_cap * max_width)
-                .map_err(e)?,
-            d_out: stream.alloc_zeros::<f32>(chunk_cap * OUT_DIM).map_err(e)?,
-            d_aside: None,
+            aside: None,
             corr_host_dirty: false,
             latest_matches_corr: false,
             fresh_at: None,
@@ -191,7 +142,7 @@ impl LeafNetGpu {
 
     fn matches_net(&self, s: &PreflopSolver) -> bool {
         s.leaf_net_arc()
-            .is_some_and(|arc| Arc::as_ptr(arc) as usize == self.net_ptr)
+            .is_some_and(|arc| Arc::ptr_eq(arc, &self.source))
     }
 
     pub(super) fn reset_on_host_upload(&mut self) {
@@ -199,6 +150,7 @@ impl LeafNetGpu {
         self.latest_matches_corr = false;
         self.fresh_at = None;
         self.measuring = false;
+        self.aside = None;
     }
 }
 
@@ -206,18 +158,46 @@ impl PreflopGpu {
     /// True when Leafnet refreshes and measurements can run directly on the
     /// device without downloading arenas to the CPU.
     pub fn can_refresh_leaf_gpu(&self, s: &PreflopSolver) -> bool {
-        self.large.is_none()
-            && self.rnr.is_none()
+        self.rnr.is_none()
             && self.leaf_nterms > 0
             && s.leaf_can_run_on_gpu()
             && self.leaf_gpu.as_ref().is_some_and(|lg| lg.matches_net(s))
     }
 
-    /// Run Leafnet inference directly from the current device `d_reach` /
-    /// `d_reach_mass` / `d_eq_cache` into `self.d_leaf_corr`.
-    /// Caller must have just run `self.down(1, -1)`.
-    fn eval_leaf_net_into_corr(&mut self, replace: bool, weight: f32) -> Result<(), String> {
-        let total = self.leaf_nterms as usize;
+    /// Run a net on the average strategies the card holds, at every learned
+    /// flop it prices. Returns when the card is done.
+    pub(super) fn refresh_learned_flops(&mut self, refresh: Refresh) -> Result<(), String> {
+        if self.large.is_some() {
+            self.large_refresh(refresh)?;
+        } else {
+            // Fills d_reach, d_reach_mass, the rank masses and d_eq_cache.
+            self.down(1, -1)?;
+            match refresh {
+                Refresh::HeadsUp { replace, weight } => {
+                    let all = self.leaf_nterms as usize;
+                    self.eval_leaf_net(0, all, None, replace, weight)?;
+                }
+                Refresh::ThreePlayers => {
+                    let all = self.leaf3.as_ref().map_or(0, |l| l.terminals());
+                    self.eval_leaf3_net(0, all)?;
+                }
+            }
+        }
+        self.stream.synchronize().map_err(e)
+    }
+
+    /// The heads-up net's output for the learned leaves `first..first +
+    /// total` into `d_leaf_corr`, from the reaches, totals and equity cache
+    /// of an average-strategy down pass. `part`: the slot tables the cache
+    /// was filled by, where the tree is worked through in parts.
+    pub(super) fn eval_leaf_net(
+        &mut self,
+        first: usize,
+        total: usize,
+        part: Option<&large_game::Tables>,
+        replace: bool,
+        weight: f32,
+    ) -> Result<(), String> {
         if total == 0 {
             return Ok(());
         }
@@ -226,20 +206,26 @@ impl PreflopGpu {
             Some(r) => (&r.d_eq_w, &r.d_rank_mass),
             None => (&self.d_eq, &self.d_reach_mass),
         };
+        let (eq_slots, eq_stride) = match part {
+            Some(t) => (
+                self.d_eq_slots.slice(t.slots_at..t.slots_at + t.nblocks),
+                (t.union * NUM_CLASSES) as u64,
+            ),
+            None => (
+                self.d_eq_slots.slice(0..self.d_eq_slots.len()),
+                self.eq_cache_stride,
+            ),
+        };
         let lg = self
             .leaf_gpu
             .as_mut()
             .ok_or_else(|| "GPU Leafnet not initialized".to_string())?;
-        let chunk_cap = lg.chunk_cap;
-        let n_members = lg.members.len() as i32;
+        let members = lg.net.members();
         let rep_flag = i32::from(replace);
 
-        let mut start = 0usize;
-        while start < total {
-            let count = (total - start).min(chunk_cap);
+        for start in (first..first + total).step_by(lg.net.chunk) {
+            let count = (first + total - start).min(lg.net.chunk);
             let count_u32 = count as u32;
-            let count_i32 = count as i32;
-
             let terms = self.d_leaf_terms.slice(start..start + count);
             let seats = self.d_leaf_seats.slice(2 * start..2 * (start + count));
             let meta = lg.d_meta.slice(10 * start..10 * (start + count));
@@ -248,7 +234,11 @@ impl PreflopGpu {
             let mut corr_slice = self
                 .d_leaf_corr
                 .slice_mut(start * OUT_DIM..(start + count) * OUT_DIM);
-
+            let per_leaf = || LaunchConfig {
+                grid_dim: (count_u32, 1, 1),
+                block_dim: (192, 1, 1),
+                shared_mem_bytes: 0,
+            };
             unsafe {
                 self.stream
                     .launch_builder(&lg.f_features)
@@ -264,124 +254,37 @@ impl PreflopGpu {
                     .arg(&self.d_reach_src)
                     .arg(&self.d_reach)
                     .arg(&self.d_reach_mass)
-                    .arg(&self.d_eq_slots)
+                    .arg(&eq_slots)
                     .arg(&self.d_eq_cache)
                     .arg(&self.use_eq_cache)
-                    .arg(&self.eq_cache_stride)
+                    .arg(&eq_stride)
                     .arg(&use_removal)
                     .arg(eq_w)
                     .arg(rank_mass)
-                    .arg(&mut lg.d_active)
-                    .arg(&mut lg.d_feat)
+                    .arg(&mut lg.net.d_active)
+                    .arg(&mut lg.net.d_feat)
                     .arg(&mut lg.d_shift)
-                    .launch(LaunchConfig {
-                        grid_dim: (count_u32, 1, 1),
-                        block_dim: (192, 1, 1),
-                        shared_mem_bytes: 0,
-                    })
+                    .launch(per_leaf())
                     .map_err(e)?;
-
-                for (mi, member) in lg.members.iter().enumerate() {
-                    let in_dim = member.in_dim as i32;
-                    self.stream
-                        .launch_builder(&lg.f_normalize)
-                        .arg(&lg.d_active)
-                        .arg(&lg.d_feat)
-                        .arg(&member.d_mu)
-                        .arg(&member.d_sd)
-                        .arg(&count_u32)
-                        .arg(&in_dim)
-                        .arg(&mut lg.d_buf_a)
-                        .launch(LaunchConfig {
-                            grid_dim: (count_u32, 1, 1),
-                            block_dim: (256, 1, 1),
-                            shared_mem_bytes: 0,
-                        })
-                        .map_err(e)?;
-
-                    let mut src_is_a = true;
-                    let n_layers = member.layers.len();
-                    for (li, layer) in member.layers.iter().enumerate() {
-                        let is_last = li + 1 == n_layers;
-                        let k = layer.rows as i32;
-                        let n = layer.cols as i32;
-                        let relu = i32::from(!is_last);
-                        let accumulate = i32::from(is_last && mi > 0);
-                        let cfg = LaunchConfig {
-                            grid_dim: ((layer.cols as u32).div_ceil(64), count_u32.div_ceil(64), 1),
-                            block_dim: (16, 16, 1),
-                            shared_mem_bytes: 0,
-                        };
-                        if is_last {
-                            let src = if src_is_a { &lg.d_buf_a } else { &lg.d_buf_b };
-                            self.stream
-                                .launch_builder(&lg.f_linear)
-                                .arg(src)
-                                .arg(&layer.d_w)
-                                .arg(&layer.d_b)
-                                .arg(&mut lg.d_out)
-                                .arg(&count_i32)
-                                .arg(&k)
-                                .arg(&n)
-                                .arg(&relu)
-                                .arg(&accumulate)
-                                .launch(cfg)
-                                .map_err(e)?;
-                        } else if src_is_a {
-                            self.stream
-                                .launch_builder(&lg.f_linear)
-                                .arg(&lg.d_buf_a)
-                                .arg(&layer.d_w)
-                                .arg(&layer.d_b)
-                                .arg(&mut lg.d_buf_b)
-                                .arg(&count_i32)
-                                .arg(&k)
-                                .arg(&n)
-                                .arg(&relu)
-                                .arg(&accumulate)
-                                .launch(cfg)
-                                .map_err(e)?;
-                        } else {
-                            self.stream
-                                .launch_builder(&lg.f_linear)
-                                .arg(&lg.d_buf_b)
-                                .arg(&layer.d_w)
-                                .arg(&layer.d_b)
-                                .arg(&mut lg.d_buf_a)
-                                .arg(&count_i32)
-                                .arg(&k)
-                                .arg(&n)
-                                .arg(&relu)
-                                .arg(&accumulate)
-                                .launch(cfg)
-                                .map_err(e)?;
-                        }
-                        src_is_a = !src_is_a;
-                    }
-                }
-
+            }
+            lg.net.run(&self.stream, count)?;
+            unsafe {
                 self.stream
                     .launch_builder(&lg.f_finalize)
-                    .arg(&lg.d_active)
-                    .arg(&lg.d_feat)
-                    .arg(&lg.d_out)
+                    .arg(&lg.net.d_active)
+                    .arg(&lg.net.d_feat)
+                    .arg(&lg.net.d_out)
                     .arg(&lg.d_shift)
                     .arg(&room)
                     .arg(&count_u32)
-                    .arg(&n_members)
+                    .arg(&members)
                     .arg(&use_removal)
                     .arg(&rep_flag)
                     .arg(&weight)
                     .arg(&mut corr_slice)
-                    .launch(LaunchConfig {
-                        grid_dim: (count_u32, 1, 1),
-                        block_dim: (192, 1, 1),
-                        shared_mem_bytes: 0,
-                    })
+                    .launch(per_leaf())
                     .map_err(e)?;
             }
-
-            start += count;
         }
         Ok(())
     }
@@ -402,10 +305,7 @@ impl PreflopGpu {
         let Some((replace, weight)) = s.leaf_refresh_params() else {
             return Ok(false);
         };
-        // Average-strategy down pass fills d_reach, d_reach_mass, rank_mass,
-        // and d_eq_cache on the device.
-        self.down(1, -1)?;
-        self.eval_leaf_net_into_corr(replace, weight)?;
+        self.refresh_learned_flops(Refresh::HeadsUp { replace, weight })?;
         s.leaf_record_gpu_refresh(iteration);
         self.leaf_version = s.leaf_version();
         if let Some(lg) = self.leaf_gpu.as_mut() {
@@ -430,30 +330,23 @@ impl PreflopGpu {
         if !self.can_refresh_leaf_gpu(s) {
             return Ok(false);
         }
-        let already_fresh = self.leaf_gpu.as_ref().is_some_and(|lg| {
-            !lg.measuring && lg.latest_matches_corr && lg.fresh_at == Some(iteration)
-        });
-        if already_fresh {
+        let Some(lg) = self.leaf_gpu.as_mut() else {
+            return Ok(false);
+        };
+        if !lg.measuring && lg.latest_matches_corr && lg.fresh_at == Some(iteration) {
             return Ok(true);
         }
-        // Save the solve's active (possibly blended) corrections on device.
-        let corr_len = self.d_leaf_corr.len();
-        if let Some(lg) = self.leaf_gpu.as_mut() {
-            if !lg.measuring {
-                if lg.d_aside.is_none() {
-                    lg.d_aside = Some(self.stream.alloc_zeros::<f32>(corr_len).map_err(e)?);
-                }
-                let aside = lg.d_aside.as_mut().unwrap();
-                self.stream
-                    .memcpy_dtod(&self.d_leaf_corr, aside)
-                    .map_err(e)?;
-                lg.saved_latest_matches_corr = lg.latest_matches_corr;
-                lg.saved_fresh_at = lg.fresh_at;
-                lg.measuring = true;
-            }
+        // Keep the solve's active (possibly blended) corrections.
+        if !lg.measuring {
+            lg.aside = Some(self.stream.clone_dtoh(&self.d_leaf_corr).map_err(e)?);
+            lg.saved_latest_matches_corr = lg.latest_matches_corr;
+            lg.saved_fresh_at = lg.fresh_at;
+            lg.measuring = true;
         }
-        self.down(1, -1)?;
-        self.eval_leaf_net_into_corr(true, 1.0)?;
+        self.refresh_learned_flops(Refresh::HeadsUp {
+            replace: true,
+            weight: 1.0,
+        })?;
         if let Some(lg) = self.leaf_gpu.as_mut() {
             lg.latest_matches_corr = true;
             lg.fresh_at = Some(iteration);
@@ -469,11 +362,13 @@ impl PreflopGpu {
         if !lg.measuring {
             return Ok(());
         }
-        if let Some(aside) = lg.d_aside.as_ref() {
+        if let Some(aside) = lg.aside.as_ref() {
             self.stream
-                .memcpy_dtod(aside, &mut self.d_leaf_corr)
+                .memcpy_htod(aside, &mut self.d_leaf_corr)
                 .map_err(e)?;
+            self.stream.synchronize().map_err(e)?;
         }
+        lg.aside = None;
         lg.latest_matches_corr = lg.saved_latest_matches_corr;
         lg.fresh_at = lg.saved_fresh_at;
         lg.measuring = false;
@@ -486,11 +381,14 @@ impl PreflopGpu {
         if let Some(lg) = self.leaf_gpu.as_mut() {
             lg.fresh_at = None;
         }
+        self.leaf3_mark_moved();
     }
 
-    /// Copy the device's current `d_leaf_corr` into the host `PreflopSolver`
-    /// when a snapshot is published (checkpoint, preview, stop, or fallback).
+    /// Copy the device's current corrections, both nets', into the host
+    /// `PreflopSolver` when a snapshot is published (checkpoint, preview,
+    /// stop, or fallback).
     pub fn sync_leaf_corr_to_cpu(&mut self, s: &mut PreflopSolver) -> Result<(), String> {
+        self.sync_leaf3_corr_to_cpu(s)?;
         let Some(lg) = self.leaf_gpu.as_mut() else {
             return Ok(());
         };
@@ -505,13 +403,15 @@ impl PreflopGpu {
 
     /// Settle the solve on the GPU when finishing or stopping: leaves both
     /// `d_leaf_corr` and the host `PreflopSolver` priced with the exact
-    /// unblended Leafnet output at `iteration`, so `s.leaf_settle(false)` is a
-    /// no-op.
+    /// unblended Leafnet output at `iteration`, and the three-player
+    /// corrections with that net's, so `s.leaf_settle(false)` is a no-op.
+    /// False when the heads-up net has to be settled on the host.
     pub fn leaf_settle_on_gpu(
         &mut self,
         s: &mut PreflopSolver,
         iteration: u32,
     ) -> Result<bool, String> {
+        self.leaf3_settle_on_gpu(s, iteration)?;
         if !self.can_refresh_leaf_gpu(s) {
             return Ok(false);
         }
@@ -521,8 +421,10 @@ impl PreflopGpu {
             .as_ref()
             .is_some_and(|lg| !lg.latest_matches_corr || lg.fresh_at != Some(iteration));
         if need_eval {
-            self.down(1, -1)?;
-            self.eval_leaf_net_into_corr(true, 1.0)?;
+            self.refresh_learned_flops(Refresh::HeadsUp {
+                replace: true,
+                weight: 1.0,
+            })?;
             if let Some(lg) = self.leaf_gpu.as_mut() {
                 lg.latest_matches_corr = true;
                 lg.fresh_at = Some(iteration);
@@ -543,7 +445,7 @@ mod tests {
         PreflopConfig,
     };
 
-    /// Exact host mirror of `pf_leaf_normalize`, tiled 64x64x16 `pf_leaf_linear`
+    /// Exact host mirror of `pf_net_normalize`, tiled 64x64x16 `pf_net_linear`
     /// and `pf_leaf_finalize` (verifies kernel tiling, bounds checks, near-zero
     /// expansion, and ensemble averaging without requiring a local GPU).
     #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
@@ -566,7 +468,7 @@ mod tests {
         for (mi, member) in refs.iter().enumerate() {
             let in_dim = member.mu.len();
             let mut cur = vec![0.0f32; count * in_dim];
-            // pf_leaf_normalize
+            // pf_net_normalize
             for i in 0..count {
                 if active[i] == 0 {
                     continue;
@@ -583,7 +485,7 @@ mod tests {
                     dst[j] = (v - member.mu[j]) / member.sd[j];
                 }
             }
-            // pf_leaf_linear (tiled 64x64x16)
+            // pf_net_linear (tiled 64x64x16)
             for (li, layer) in member.layers.iter().enumerate() {
                 let is_last = li + 1 == member.layers.len();
                 let relu = !is_last;

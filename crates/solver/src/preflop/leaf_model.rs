@@ -477,10 +477,13 @@ impl PreflopSolver {
     /// The average strategies moved without the iteration count moving (a
     /// stopped solve's last pass ends part-way, some seats swept): the net's
     /// output for this iteration no longer belongs to them, so the next
-    /// measurement or settle runs the net again. Does nothing without a
-    /// learned model.
+    /// measurement or settle runs the net again, and a settle the
+    /// three-player net too. Does nothing without a learned model.
     pub fn leaf_mark_moved(&mut self) {
         if let Some(st) = self.leaf.as_mut() {
+            st.fresh_at = None;
+        }
+        if let Some(st) = self.leaf3.as_mut() {
             st.fresh_at = None;
         }
     }

@@ -88,10 +88,8 @@ fn solve(
 }
 
 /// The rounds on the graphics card, as the server's solve loop runs them:
-/// the heads-up net is refreshed on the device when it can be and on the host
-/// when not, the three-player net on the host from reaches gathered on the
-/// card, or from a download of the solve where the plan cannot gather them.
-/// Leaves the host holding the device's last round.
+/// each learned net is refreshed on the device when it can be, and on the host
+/// from a download of the solve when not. Leaves the host holding the device's last round.
 #[cfg(feature = "gpu")]
 fn run_gpu(
     s: &mut PreflopSolver,
