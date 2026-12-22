@@ -125,6 +125,9 @@ pub struct MwStatus {
     pub gpu_used_mb: f64,
     /// Why a solve that could have used the GPU is on the CPU.
     pub gpu_note: String,
+    /// Optional active GPU solve stage label (e.g. "stage 1/2", "stage 2/2").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gpu_stage: String,
     pub error: String,
     pub history: Vec<MwHistoryPoint>,
     pub tree: Option<MwTreeInfo>,
@@ -398,7 +401,7 @@ async fn build(
     Ok(Json(info))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct SolveRequest {
     #[serde(default = "default_iters")]
@@ -414,6 +417,22 @@ struct SolveRequest {
     engine: Option<String>,
     #[serde(default)]
     algorithm: Option<String>,
+    /// Run a two-stage coarse-to-fine GPU warm-start on fresh flop/turn spots.
+    #[serde(default)]
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    two_stage: Option<bool>,
+    /// Stage-1 coarse iterations before regret-only handoff to Stage 2 (default 100).
+    #[serde(default)]
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    coarse_iters: Option<u32>,
+    /// Optional flop-to-turn EMD cluster cap (`Some(0)` disables turn clustering).
+    #[serde(default)]
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    turn_clusters: Option<usize>,
+    /// Optional turn-to-river EMD cluster cap (`Some(0)` disables river clustering).
+    #[serde(default)]
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    river_clusters: Option<usize>,
 }
 fn default_iters() -> u32 {
     1000
@@ -451,6 +470,7 @@ async fn solve(Json(req): Json<SolveRequest>) -> Result<Json<serde_json::Value>,
         st.state = "running".into();
         st.error.clear();
         st.gpu_note.clear();
+        st.gpu_stage.clear();
         st.gpu = false;
         st.gpu_used_mb = 0.0;
         st.history.clear();
@@ -465,6 +485,7 @@ async fn solve(Json(req): Json<SolveRequest>) -> Result<Json<serde_json::Value>,
             run(solver, stop, discard, status, req, engine)
         }));
         let mut st = lock_unpoisoned(&st2);
+        st.gpu_stage.clear();
         match r {
             Ok(Ok(final_state)) => st.state = final_state.into(),
             Ok(Err(e)) => {
@@ -519,10 +540,86 @@ fn run(
 ) -> Result<&'static str, String> {
     #[cfg(feature = "gpu")]
     if engine != "cpu" {
-        let gpu = {
+        let start = Instant::now();
+        let (base, root_street, can_two_stage) = {
+            let s = lock_unpoisoned(&solver);
+            let can = s.iteration == 0
+                && s.spot.tree.root_street < 2
+                && s.locks.is_empty()
+                && req.max_iterations > 1;
+            (s.iteration, s.spot.tree.root_street, can)
+        };
+        let use_two_stage = req.two_stage.unwrap_or(false) && can_two_stage;
+        let gpu = if use_two_stage {
+            let coarse_iters = req
+                .coarse_iters
+                .filter(|&n| n > 0)
+                .unwrap_or(solver::multiway::gpu::DEFAULT_WARM_START_COARSE_ITERS)
+                .min(req.max_iterations.saturating_sub(1))
+                .max(1);
+            let stage1_tc = match req.turn_clusters {
+                Some(0) => None,
+                Some(k) => Some(k),
+                None => (root_street == 0)
+                    .then_some(solver::multiway::gpu::DEFAULT_WARM_START_TURN_CLUSTERS),
+            };
+            let stage1_rc = match req.river_clusters {
+                Some(0) => None,
+                Some(k) => Some(k),
+                None => Some(solver::multiway::gpu::DEFAULT_WARM_START_RIVER_CLUSTERS),
+            };
+            let c_opts = solver::multiway::gpu::MwGpuOptions {
+                turn_clusters: stage1_tc,
+                river_clusters: stage1_rc,
+                ..Default::default()
+            };
+            let g1_res = {
+                let mut s = lock_unpoisoned(&solver);
+                s.ensure_symmetric();
+                solver::multiway::gpu::MwGpuSolver::from_solver_with(&s, &c_opts)
+            };
+            match g1_res {
+                Ok(mut g1) => {
+                    {
+                        let mut st = lock_unpoisoned(&status);
+                        st.gpu = true;
+                        st.gpu_used_mb = g1.device_bytes() as f64 / 1e6;
+                        st.gpu_stage = "stage 1/2".into();
+                    }
+                    for _ in 0..coarse_iters {
+                        if stop.load(Ordering::Relaxed) {
+                            if !discard.load(Ordering::Relaxed) {
+                                let pr = g1.progress(start.elapsed().as_secs_f64())?;
+                                record(&status, &pr, base, true);
+                                *lock_unpoisoned(&solver) = g1.to_cpu()?;
+                            }
+                            return Ok("stopped");
+                        }
+                        g1.iterate()?;
+                        g1.synchronize()?;
+                        let mut st = lock_unpoisoned(&status);
+                        st.iteration = g1.iteration;
+                        st.elapsed_secs = start.elapsed().as_secs_f64();
+                    }
+                    let warm = g1.to_cpu_regrets()?;
+                    drop(g1);
+                    let g2_res = solver::multiway::gpu::MwGpuSolver::from_solver(&warm);
+                    if g2_res.is_ok() {
+                        lock_unpoisoned(&status).gpu_stage = "stage 2/2".into();
+                    }
+                    g2_res
+                }
+                Err(err) => Err(err),
+            }
+        } else {
+            let gpu_opts = solver::multiway::gpu::MwGpuOptions {
+                turn_clusters: req.turn_clusters.filter(|&k| k > 0),
+                river_clusters: req.river_clusters.filter(|&k| k > 0),
+                ..Default::default()
+            };
             let mut s = lock_unpoisoned(&solver);
             s.ensure_symmetric();
-            solver::multiway::gpu::MwGpuSolver::from_solver(&s)
+            solver::multiway::gpu::MwGpuSolver::from_solver_with(&s, &gpu_opts)
         };
         match gpu {
             Ok(mut g) => {
@@ -531,8 +628,6 @@ fn run(
                     st.gpu = true;
                     st.gpu_used_mb = g.device_bytes() as f64 / 1e6;
                 }
-                let base = g.iteration;
-                let start = Instant::now();
                 // Keeps the browsable copy fresh.
                 let mut copies = solver::check_plan::CopyPace::new();
                 let mut synced = true;

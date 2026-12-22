@@ -620,7 +620,10 @@ function memSummary(info) {
 // has actually started this session; until then the estimate line carries the plan.
 function computeText(st) {
   if (!st.tree) return '';
-  if (st.gpu) return st.state === 'running' ? '⚡ computing on GPU' : '⚡ solved on GPU';
+  if (st.gpu) {
+    const stage = st.gpu_stage ? ` (${st.gpu_stage})` : '';
+    return st.state === 'running' ? `⚡ computing on GPU${stage}` : '⚡ solved on GPU';
+  }
   if (st.gpu_note) return `△ ${st.gpu_note}`;
   if (st.state === 'running') return st.tree.gpu_available ? 'starting GPU…' : 'computing on CPU';
   return ''; // built/loaded, not solved: the estimate line already covers it
@@ -883,7 +886,7 @@ function renderStrip() {
 
 function engineToken(st) {
   if (!st?.tree) return '';
-  if (st.gpu) return 'GPU · ';
+  if (st.gpu) return st.gpu_stage ? `GPU ${st.gpu_stage} · ` : 'GPU · ';
   if (st.state === 'running' || st.gpu_note) return 'CPU · ';
   return '';
 }
@@ -1166,6 +1169,16 @@ async function startSolve() {
   if (!state.built || !cur || spotFingerprint(cur) !== state.builtFingerprint) {
     if (!await buildTree()) return;
   }
+  const optNonNegInt = id => {
+    const raw = $(id)?.value?.trim();
+    if (!raw) return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : undefined;
+  };
+  const twoStage = $('run-two-stage')?.checked;
+  const coarseIters = twoStage ? optNonNegInt('run-coarse-iters') : undefined;
+  const turnClusters = optNonNegInt('run-turn-clusters');
+  const riverClusters = optNonNegInt('run-river-clusters');
   try {
     await api.solve({
       max_iterations: +$('run-iters').value,
@@ -1173,6 +1186,10 @@ async function startSolve() {
       // read by a three-player solve only (the Advanced opener)
       engine: $('run-engine').value,
       algorithm: $('run-algo').value,
+      ...(typeof twoStage === 'boolean' ? { two_stage: twoStage } : {}),
+      ...(coarseIters ? { coarse_iters: coarseIters } : {}),
+      ...(turnClusters !== undefined ? { turn_clusters: turnClusters } : {}),
+      ...(riverClusters !== undefined ? { river_clusters: riverClusters } : {}),
     });
     clearError();
     solveErrorShown = '';
@@ -1187,6 +1204,11 @@ async function startSolve() {
   }
 }
 $('btn-solve').addEventListener('click', startSolve);
+if ($('run-two-stage') && $('run-coarse-iters')) {
+  const syncCoarseInput = () => { $('run-coarse-iters').disabled = !$('run-two-stage').checked; };
+  $('run-two-stage').addEventListener('change', syncCoarseInput);
+  syncCoarseInput();
+}
 
 $('btn-stop').addEventListener('click', async () => {
   if (state.stopping) return;

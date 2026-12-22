@@ -21,6 +21,10 @@
 //!    batch/realization/datagen)
 //!   SOLVER_GPU=1             solve on the GPU (requires `--features gpu`
 //!                            build; forces f32 storage)
+//!   SOLVER_TURN_CLUSTERS=N   potential-aware turn EMD clusters (or `--turn-clusters`)
+//!   SOLVER_RIVER_CLUSTERS=N  river EMD clusters (or `--river-clusters`)
+//!   SOLVER_TWO_STAGE=1       two-stage coarse-to-fine warm start (or `--two-stage`)
+//!   SOLVER_COARSE_ITERS=N    Stage-1 coarse iterations (default 100, or `--coarse-iters`)
 //!   GTOPEN_GPU_TURN=0        let GPU solves of several solve-cli processes overlap
 //!                            (default: they take turns on a card, see gpu_turn.rs)
 //!   SOLVER_GPU_MAX_CARDS_PER_GROUP=k|auto  opt-in turn-grouped GPU layout for
@@ -104,6 +108,65 @@ impl EnvOpts {
         } else {
             self.storage
         }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+struct CliGpuOpts {
+    turn_clusters: Option<usize>,
+    river_clusters: Option<usize>,
+    two_stage: bool,
+    coarse_iters: Option<u32>,
+}
+
+impl CliGpuOpts {
+    fn merged_with_env(&self) -> Result<Self, String> {
+        let mut out = self.clone();
+        if out.turn_clusters.is_none() {
+            if let Ok(v) = std::env::var("SOLVER_TURN_CLUSTERS") {
+                if !v.trim().is_empty() {
+                    out.turn_clusters = Some(v.trim().parse::<usize>().map_err(|_| {
+                        format!("SOLVER_TURN_CLUSTERS={v:?} is not a non-negative integer")
+                    })?);
+                }
+            }
+        }
+        if out.river_clusters.is_none() {
+            if let Ok(v) = std::env::var("SOLVER_RIVER_CLUSTERS") {
+                if !v.trim().is_empty() {
+                    out.river_clusters = Some(v.trim().parse::<usize>().map_err(|_| {
+                        format!("SOLVER_RIVER_CLUSTERS={v:?} is not a non-negative integer")
+                    })?);
+                }
+            }
+        }
+        if !out.two_stage {
+            if let Ok(v) = std::env::var("SOLVER_TWO_STAGE") {
+                let t = v.trim();
+                if t == "1" || t.eq_ignore_ascii_case("true") {
+                    out.two_stage = true;
+                }
+            }
+        }
+        if out.coarse_iters.is_none() {
+            if let Ok(v) = std::env::var("SOLVER_COARSE_ITERS") {
+                if !v.trim().is_empty() {
+                    let n = v.trim().parse::<u32>().map_err(|_| {
+                        format!("SOLVER_COARSE_ITERS={v:?} is not a positive integer")
+                    })?;
+                    if n == 0 {
+                        return Err("SOLVER_COARSE_ITERS must be at least 1".into());
+                    }
+                    out.coarse_iters = Some(n);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    #[cfg(test)]
+    fn has_clusters(&self) -> bool {
+        self.turn_clusters.is_some() || self.river_clusters.is_some()
     }
 }
 
@@ -196,6 +259,13 @@ fn main() {
     let use_gpu = std::env::var("SOLVER_GPU")
         .map(|v| v == "1")
         .unwrap_or(false);
+    let cli_gpu = match opts.gpu.merged_with_env() {
+        Ok(g) => g,
+        Err(err) => {
+            eprintln!("error: {err}");
+            std::process::exit(2);
+        }
+    };
     let storage = env.storage_for(use_gpu);
 
     // A save rebuilds its spot from the header config; a JSON config builds
@@ -268,7 +338,7 @@ fn main() {
     };
 
     if use_gpu {
-        run_gpu(&mut solver, &run_opts);
+        run_gpu(&mut solver, &run_opts, &cli_gpu);
     } else {
         let stop = AtomicBool::new(false);
         let final_progress = solver.run(&run_opts, &stop, |p| {
@@ -304,12 +374,18 @@ fn main() {
 }
 
 const USAGE: &str = "\
-usage: solve-cli <config.json> [max_iterations] [target_exploit_pct] [--save PATH]
-       solve-cli resume <save.gto> [iteration_delta] [target_exploit_pct] [--save PATH]
+usage: solve-cli <config.json> [max_iterations] [target_exploit_pct] [--save PATH] [GPU options]
+       solve-cli resume <save.gto> [iteration_delta] [target_exploit_pct] [--save PATH] [GPU options]
        solve-cli batch <config.json> <boards-file|b1,b2,..> [max_iterations] [target]
        solve-cli realization <config.json> <boards-file|b1,b2,..> [max_iterations] [target] [out.jsonl]
        solve-cli datagen <run|job|inputs|verify|mixes|block> ...   (value-net training data)
        solve-cli flops <n|all>   (canonical flop classes; n = deterministic weighted subset)
+
+GPU options (with SOLVER_GPU=1):
+  --two-stage                           coarse EMD Stage 1 -> unclustered Stage 2 warm start
+  --coarse-iters N                      Stage-1 iterations (default 100)
+  --turn-clusters N                     flop-to-turn EMD cluster cap (0 disables)
+  --river-clusters N                    turn-to-river EMD cluster cap (0 disables)
 
 defaults: max_iterations 300 for a fresh solve and batch, 1000 for realization;
 resume iteration_delta 300, added to the save's iteration; target_exploit_pct 0.3.
@@ -336,6 +412,7 @@ struct Opts {
     iterations: u32,
     target_exploit_pct: f64,
     save: Option<String>,
+    gpu: CliGpuOpts,
 }
 
 /// Parse `[--] [resume] <path> [iters] [target] [--save PATH]`. Errors are
@@ -343,6 +420,7 @@ struct Opts {
 fn parse(rest: &[String]) -> Result<Opts, String> {
     let mut positional: Vec<&str> = Vec::new();
     let mut save: Option<String> = None;
+    let mut gpu = CliGpuOpts::default();
     // `--` ends option parsing, so a positional path may start with `--`.
     let mut options_done = false;
     let mut i = 0;
@@ -357,6 +435,26 @@ fn parse(rest: &[String]) -> Result<Opts, String> {
                     let value = need(rest, i, a)?;
                     set_save(&mut save, value)?;
                     i += 1; // skip the value too
+                }
+                "--two-stage" => gpu.two_stage = true,
+                "--coarse-iters" => {
+                    let value = need(rest, i, a)?;
+                    let n = count(value, "--coarse-iters")?;
+                    if n == 0 {
+                        return Err("--coarse-iters must be at least 1".into());
+                    }
+                    gpu.coarse_iters = Some(n);
+                    i += 1;
+                }
+                "--turn-clusters" => {
+                    let value = need(rest, i, a)?;
+                    gpu.turn_clusters = Some(num(value, "--turn-clusters")?);
+                    i += 1;
+                }
+                "--river-clusters" => {
+                    let value = need(rest, i, a)?;
+                    gpu.river_clusters = Some(num(value, "--river-clusters")?);
+                    i += 1;
                 }
                 _ if a.starts_with("--") => return Err(format!("unknown option {a}\n{USAGE}")),
                 _ => positional.push(a),
@@ -419,6 +517,7 @@ fn parse(rest: &[String]) -> Result<Opts, String> {
         iterations,
         target_exploit_pct,
         save,
+        gpu,
     })
 }
 
@@ -779,7 +878,7 @@ fn solve_quiet(solver: &mut Solver, max_iterations: u32, target: f64, use_gpu: b
 }
 
 #[cfg(not(feature = "gpu"))]
-fn run_gpu(_solver: &mut Solver, _opts: &RunOptions) {
+fn run_gpu(_solver: &mut Solver, _opts: &RunOptions, _cli_gpu: &CliGpuOpts) {
     eprintln!("SOLVER_GPU=1 requires a build with `--features gpu`");
     std::process::exit(1);
 }
@@ -847,6 +946,7 @@ fn grouped_gpu_options(default_budget: u64) -> Result<Option<solver::gpu::HuGpuO
         terminal_scratch: None,
         full_arenas: None,
         max_cards_per_group,
+        ..Default::default()
     }))
 }
 
@@ -904,13 +1004,86 @@ fn build_grouped(
 }
 
 #[cfg(feature = "gpu")]
-fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
+fn run_gpu(solver: &mut Solver, opts: &RunOptions, cli_gpu: &CliGpuOpts) {
     let pot = solver.spot.tree.config.starting_pot;
+    let budget = gpu_budget_bytes();
+    let root_street = solver.spot.tree.root_street;
+    let two_stage = cli_gpu.two_stage
+        && solver.iteration == 0
+        && root_street < 2
+        && opts.max_iterations > 1;
+    let start = std::time::Instant::now();
+    let mut gpu_secs = 0f64;
+    let start_iteration = solver.iteration;
+
+    if two_stage {
+        let coarse_iters = cli_gpu
+            .coarse_iters
+            .unwrap_or(solver::gpu::DEFAULT_WARM_START_COARSE_ITERS)
+            .min(opts.max_iterations.saturating_sub(1))
+            .max(1);
+        let stage1_tc = match cli_gpu.turn_clusters {
+            Some(0) => None,
+            Some(k) => Some(k),
+            None => (root_street == 0).then_some(solver::gpu::DEFAULT_WARM_START_TURN_CLUSTERS),
+        };
+        let stage1_rc = match cli_gpu.river_clusters {
+            Some(0) => None,
+            Some(k) => Some(k),
+            None => Some(solver::gpu::DEFAULT_WARM_START_RIVER_CLUSTERS),
+        };
+        let mut gpu_c = match solver::gpu::GpuSolver::new_auto_with_clusters(
+            solver, budget, stage1_tc, stage1_rc,
+        ) {
+            Ok(g) => g,
+            Err(err) => {
+                eprintln!("cannot start GPU stage 1: {err}");
+                std::process::exit(1);
+            }
+        };
+        println!(
+            "gpu stage 1/2 (warm-start): {coarse_iters} iters, turn_clusters={stage1_tc:?}, river_clusters={stage1_rc:?} ({})",
+            gpu_c.describe()
+        );
+        for _ in 0..coarse_iters {
+            let t = std::time::Instant::now();
+            gpu_c.iterate().expect("gpu stage-1 iterate failed");
+            gpu_c.synchronize().expect("gpu stage-1 sync failed");
+            gpu_secs += t.elapsed().as_secs_f64();
+        }
+        gpu_c.sync_regrets(solver).expect("gpu stage-1 sync_regrets failed");
+        solver.iteration = gpu_c.iteration;
+        drop(gpu_c);
+        println!(
+            "gpu stage 1/2 done at iter {} [{:.1}s]; starting stage 2/2 unclustered refinement",
+            solver.iteration,
+            start.elapsed().as_secs_f64()
+        );
+    }
+
     // A save can record an algorithm the GPU engine cannot run (pcfr+) or a
     // tree the device cannot hold; report that instead of panicking through
     // `expect`.
-    let built = match grouped_gpu_options_or_exit(gpu_budget_bytes()) {
-        Some(o) => build_grouped(solver, &o),
+    let tc_s2 = if two_stage {
+        None
+    } else {
+        cli_gpu.turn_clusters.filter(|&k| k > 0)
+    };
+    let rc_s2 = if two_stage {
+        None
+    } else {
+        cli_gpu.river_clusters.filter(|&k| k > 0)
+    };
+    let built = match grouped_gpu_options_or_exit(budget) {
+        Some(mut o) => {
+            o.turn_clusters = tc_s2;
+            o.river_clusters = rc_s2;
+            build_grouped(solver, &o)
+        }
+        None if tc_s2.is_some() || rc_s2.is_some() => {
+            solver::gpu::GpuSolver::new_auto_with_clusters(solver, budget, tc_s2, rc_s2)
+        }
+        None if two_stage => solver::gpu::GpuSolver::new_auto(solver, budget),
         None => solver::gpu::GpuSolver::new(solver),
     };
     let mut gpu = match built {
@@ -920,7 +1093,6 @@ fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
             std::process::exit(1);
         }
     };
-    let start_iteration = gpu.iteration;
 
     if std::env::var("SOLVER_GPU_PROFILE")
         .map(|v| v == "1")
@@ -958,8 +1130,6 @@ fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
         gpu.sync_to_cpu(solver).expect("gpu sync failed");
         return;
     }
-    let start = std::time::Instant::now();
-    let mut gpu_secs = 0f64;
     loop {
         let t = std::time::Instant::now();
         gpu.iterate().expect("gpu iterate failed");
@@ -1247,5 +1417,30 @@ mod tests {
         assert!(err.contains("target_exploit_pct"), "{err}");
         let err = parse_args(&["resume", "base.gto", "many"]).unwrap_err();
         assert!(err.contains("iteration delta"), "{err}");
+    }
+
+    #[test]
+    fn gpu_flags_parse_clustering_and_two_stage() {
+        let o = parse_args(&[
+            "spot.json",
+            "400",
+            "--two-stage",
+            "--coarse-iters",
+            "80",
+            "--turn-clusters",
+            "20",
+            "--river-clusters",
+            "16",
+        ])
+        .unwrap();
+        assert_eq!(o.iterations, 400);
+        assert!(o.gpu.two_stage);
+        assert_eq!(o.gpu.coarse_iters, Some(80));
+        assert_eq!(o.gpu.turn_clusters, Some(20));
+        assert_eq!(o.gpu.river_clusters, Some(16));
+        assert!(o.gpu.has_clusters());
+
+        let err = parse_args(&["spot.json", "--coarse-iters", "0"]).unwrap_err();
+        assert!(err.contains("at least 1"), "{err}");
     }
 }

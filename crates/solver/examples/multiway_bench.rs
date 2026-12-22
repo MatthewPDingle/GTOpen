@@ -7,7 +7,8 @@
 //!      (re-check the GPU result's exploitability on the CPU),
 //!      SOLVER_GPU_STORAGE=f32|i16 and SOLVER_GPU_GROUP=<cards per group>
 //!      (override the GPU memory plan), SOLVER_GPU_MEM_GB (device budget),
-//!      SOLVER_PROFILE=1 (per-kernel times, without CUDA graphs).
+//!      SOLVER_TURN_CLUSTERS=N, SOLVER_RIVER_CLUSTERS=N, SOLVER_TWO_STAGE=1,
+//!      SOLVER_COARSE_ITERS=N, SOLVER_PROFILE=1 (per-kernel times, without CUDA graphs).
 
 use std::{sync::Arc, time::Instant};
 
@@ -55,6 +56,17 @@ fn main() {
             full as f64 / 1e9,
             min as f64 / 1e9
         );
+        let parse_opt_usize = |k: &str| {
+            std::env::var(k)
+                .ok()
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .filter(|&v| v > 0)
+        };
+        let two_stage = matches!(
+            std::env::var("SOLVER_TWO_STAGE").as_deref(),
+            Ok("1") | Ok("true")
+        ) && spot.tree.root_street < 2
+            && iters > 1;
         let opts = solver::multiway::gpu::MwGpuOptions {
             storage: match std::env::var("SOLVER_GPU_STORAGE").as_deref() {
                 Ok("f32") => Some(Storage::F32),
@@ -65,10 +77,60 @@ fn main() {
             max_cards_per_group: std::env::var("SOLVER_GPU_GROUP")
                 .ok()
                 .and_then(|s| s.parse().ok()),
+            turn_clusters: if two_stage {
+                None
+            } else {
+                parse_opt_usize("SOLVER_TURN_CLUSTERS")
+            },
+            river_clusters: if two_stage {
+                None
+            } else {
+                parse_opt_usize("SOLVER_RIVER_CLUSTERS")
+            },
+            ..Default::default()
         };
         let ti = Instant::now();
-        let mut gpu = solver::multiway::gpu::MwGpuSolver::with_options(spot.clone(), algo, &opts)
-            .expect("gpu init");
+        let mut gpu = if two_stage {
+            let coarse_iters = std::env::var("SOLVER_COARSE_ITERS")
+                .ok()
+                .and_then(|s| s.parse::<u32>().ok())
+                .filter(|&n| n > 0)
+                .unwrap_or(solver::multiway::gpu::DEFAULT_WARM_START_COARSE_ITERS)
+                .min(iters.saturating_sub(1))
+                .max(1);
+            let mut c_opts = solver::multiway::gpu::MwGpuOptions::two_stage_coarse(
+                spot.tree.root_street,
+                None,
+            );
+            if let Some(tc) = parse_opt_usize("SOLVER_TURN_CLUSTERS") {
+                c_opts.turn_clusters = Some(tc);
+            }
+            if let Some(rc) = parse_opt_usize("SOLVER_RIVER_CLUSTERS") {
+                c_opts.river_clusters = Some(rc);
+            }
+            let mut g1 = solver::multiway::gpu::MwGpuSolver::with_options(
+                spot.clone(),
+                algo,
+                &c_opts,
+            )
+            .expect("gpu stage-1 init");
+            println!(
+                "gpu stage 1/2: {} ({coarse_iters} iters, init {:.1}s)",
+                g1.describe(),
+                ti.elapsed().as_secs_f64()
+            );
+            for _ in 0..coarse_iters {
+                g1.iterate().expect("gpu stage-1 iterate");
+            }
+            g1.synchronize().expect("gpu stage-1 sync");
+            let warm = g1.to_cpu_regrets().expect("gpu stage-1 to_cpu_regrets");
+            drop(g1);
+            solver::multiway::gpu::MwGpuSolver::from_solver_with(&warm, &opts)
+                .expect("gpu stage-2 init")
+        } else {
+            solver::multiway::gpu::MwGpuSolver::with_options(spot.clone(), algo, &opts)
+                .expect("gpu init")
+        };
         println!(
             "gpu: {} (init {:.1}s)",
             gpu.describe(),

@@ -534,6 +534,9 @@ struct StatusInfo {
     /// explain it (empty when on GPU or solving on CPU by choice).
     #[serde(default)]
     gpu_note: String,
+    /// Optional active GPU solve stage label (e.g. "stage 1/2", "stage 2/2").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    gpu_stage: String,
     iteration: u32,
     /// Solves started on this spot. (`iteration` does not say whether a solve
     /// ran since a lock was set: the count restarts with it.)
@@ -1159,7 +1162,7 @@ fn last_answer(old: Session, spot: &Spot, room_mb: f64) -> Option<solver::warm::
     Some(last.into_warm_source())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct SolveRequest {
     #[serde(default = "default_max_iterations")]
@@ -1181,6 +1184,22 @@ struct SolveRequest {
     /// the target apply to each level. Needs a villain profile lock.
     #[serde(default)]
     sweep: Option<Vec<f32>>,
+    /// Run a two-stage coarse-to-fine GPU warm-start on fresh flop/turn spots.
+    #[serde(default)]
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    two_stage: Option<bool>,
+    /// Stage-1 coarse iterations before regret-only handoff to Stage 2 (default 100).
+    #[serde(default)]
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    coarse_iters: Option<u32>,
+    /// Optional flop-to-turn EMD cluster cap (`Some(0)` disables turn clustering).
+    #[serde(default)]
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    turn_clusters: Option<usize>,
+    /// Optional turn-to-river EMD cluster cap (`Some(0)` disables river clustering).
+    #[serde(default)]
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    river_clusters: Option<usize>,
 }
 
 fn default_max_iterations() -> u32 {
@@ -1310,6 +1329,7 @@ async fn start_solve(
         status.solves += 1;
         status.gpu = false;
         status.gpu_note = String::new();
+        status.gpu_stage = String::new();
         status.error = String::new();
         status.history.clear();
         status.fit_note = String::new();
@@ -1354,6 +1374,7 @@ async fn start_solve(
                         );
                         let mut st = app.status.lock().unwrap();
                         st.gpu = false;
+                        st.gpu_stage.clear();
                         st.gpu_note = format!("GPU unavailable: {err} — running on CPU");
                         // don't leave the counter/chart ahead of the state we
                         // actually resume from
@@ -1373,6 +1394,7 @@ async fn start_solve(
             solver.clear_poison();
             let mut st = lock_unpoisoned(&app.status);
             st.state = "stopped".to_string();
+            st.gpu_stage.clear();
             st.error = format!("solve crashed: {msg}");
             if let Some(sw) = st.trust_sweep.as_mut() {
                 sw.running = false;
@@ -1593,6 +1615,7 @@ fn cpu_solve_loop(
                 record_last_measurement(&mut st, it, e, pot, start.elapsed().as_secs_f64());
             }
             end_fits_status(&mut st, note);
+            st.gpu_stage.clear();
             st.state = "stopped".to_string();
             break;
         }
@@ -1694,31 +1717,119 @@ fn gpu_solve_loop(
     base: u32,
 ) -> Result<(), String> {
     use solver::gpu::GpuSolver;
-    let (mut gpu, pot, base) = {
+    let total_start = std::time::Instant::now();
+    let budget = gpu_budget().0 * 1_000_000;
+    let (pot, root_street, can_two_stage) = {
         let mut s = lock_unpoisoned(&solver);
         // fits restart their node's average before the arenas are uploaded
         s.prepare_fits();
-        let budget = gpu_budget().0 * 1_000_000;
-        // the normal layout whenever it fits; a tree too big for it is swept
-        // a part at a time rather than sent to the CPU (GpuSolver::new_auto)
-        let mut gpu = GpuSolver::new_auto(&s, budget)?;
-        let pot = s.spot.tree.config.starting_pot;
-        let mut base = base;
+        let can = s.iteration == 0
+            && s.spot.tree.root_street < 2
+            && s.locks.is_empty()
+            && !s.has_fits()
+            && s.rnr_active().is_none()
+            && req.sweep.is_none()
+            && req.max_iterations > 1;
+        (s.spot.tree.config.starting_pot, s.spot.tree.root_street, can)
+    };
+    let use_two_stage = req.two_stage.unwrap_or(false) && can_two_stage;
+    let mut base = base;
+    let mut gpu = if use_two_stage {
+        let coarse_iters = req
+            .coarse_iters
+            .filter(|&n| n > 0)
+            .unwrap_or(solver::gpu::DEFAULT_WARM_START_COARSE_ITERS)
+            .min(req.max_iterations.saturating_sub(1))
+            .max(1);
+        let stage1_tc = match req.turn_clusters {
+            Some(0) => None,
+            Some(k) => Some(k),
+            None => (root_street == 0).then_some(solver::gpu::DEFAULT_WARM_START_TURN_CLUSTERS),
+        };
+        let stage1_rc = match req.river_clusters {
+            Some(0) => None,
+            Some(k) => Some(k),
+            None => Some(solver::gpu::DEFAULT_WARM_START_RIVER_CLUSTERS),
+        };
+        let mut gpu_c = {
+            let s = lock_unpoisoned(&solver);
+            GpuSolver::new_auto_with_clusters(&s, budget, stage1_tc, stage1_rc)?
+        };
+        {
+            let mut st = app.status.lock().unwrap();
+            st.gpu = true;
+            st.gpu_note = String::new();
+            st.gpu_stage = "stage 1/2".to_string();
+        }
+        println!(
+            "solving on GPU (stage 1/2 warm-start: {coarse_iters} iters, turn_clusters={stage1_tc:?}, river_clusters={stage1_rc:?})"
+        );
+        for _ in 0..coarse_iters {
+            if stop.load(Ordering::Relaxed) {
+                let mut s = lock_unpoisoned(&solver);
+                let last = if measure_at_stop(app, gpu_c.iteration) {
+                    Some((gpu_c.iteration, gpu_c.exploitability(&s)?))
+                } else {
+                    None
+                };
+                gpu_c.sync_to_cpu(&mut s)?;
+                s.ensure_symmetric();
+                drop(s);
+                let mut st = app.status.lock().unwrap();
+                if let Some((it, e)) = last {
+                    record_last_measurement(&mut st, it, e, pot, total_start.elapsed().as_secs_f64());
+                }
+                st.gpu_stage.clear();
+                st.state = "stopped".to_string();
+                return Ok(());
+            }
+            gpu_c.iterate()?;
+            let mut st = app.status.lock().unwrap();
+            st.iteration = gpu_c.iteration;
+            st.elapsed_secs = total_start.elapsed().as_secs_f64();
+        }
+        {
+            let mut s = lock_unpoisoned(&solver);
+            gpu_c.sync_regrets(&mut s)?;
+            s.iteration = gpu_c.iteration;
+        }
+        drop(gpu_c);
+        let gpu_f = {
+            let s = lock_unpoisoned(&solver);
+            GpuSolver::new_auto(&s, budget)?
+        };
+        {
+            let mut st = app.status.lock().unwrap();
+            st.gpu_stage = "stage 2/2".to_string();
+        }
+        println!("solving on GPU (stage 2/2 unclustered refinement)");
+        gpu_f
+    } else {
+        let tc = req.turn_clusters.filter(|&k| k > 0);
+        let rc = req.river_clusters.filter(|&k| k > 0);
+        let mut s = lock_unpoisoned(&solver);
+        let mut g = GpuSolver::new_auto_with_clusters(&s, budget, tc, rc)?;
         if s.iteration > solver::warm::WARM_CLOCK && s.locks_moved() {
-            let pct = gpu.exploitability(&s)? / pot * 100.0;
+            let pct = g.exploitability(&s)? / pot * 100.0;
             if restart_for_locks(&mut s, pct, req.target_exploit_pct) {
                 base = s.iteration;
-                if gpu.groups().is_empty() {
-                    gpu.update_locks(&s)?;
+                if g.groups().is_empty() {
+                    g.update_locks(&s)?;
                 } else {
-                    // solved a part at a time (the last lock was removed):
-                    // the restarted averages are uploaded again
-                    drop(gpu);
-                    gpu = GpuSolver::new_auto(&s, budget)?;
+                    drop(g);
+                    g = GpuSolver::new_auto_with_clusters(&s, budget, tc, rc)?;
                 }
             }
         }
-        (gpu, pot, base)
+        drop(s);
+        {
+            let mut st = app.status.lock().unwrap();
+            st.gpu = true;
+            st.gpu_note = String::new();
+            st.gpu_stage.clear();
+        }
+        println!("solving on GPU");
+        g
     };
     if !gpu.groups().is_empty() {
         println!(
@@ -1726,12 +1837,6 @@ fn gpu_solve_loop(
             gpu.groups().len()
         );
     }
-    {
-        let mut st = app.status.lock().unwrap();
-        st.gpu = true;
-        st.gpu_note = String::new();
-    }
-    println!("solving on GPU");
     let result = gpu_solve_inner(&mut gpu, solver, stop, lock_gen, app, req, base, pot);
     if result.is_err() {
         // best-effort final sync — see the fallback guarantee above
@@ -1779,6 +1884,7 @@ fn gpu_solve_inner(
                 record_last_measurement(&mut st, it, e, pot, start.elapsed().as_secs_f64());
             }
             end_fits_status(&mut st, note);
+            st.gpu_stage.clear();
             st.state = "stopped".to_string();
             return Ok(());
         }
@@ -1880,6 +1986,7 @@ fn gpu_solve_inner(
             st.fits = fits;
             end_fits_status(&mut st, note);
             if finished {
+                st.gpu_stage.clear();
                 st.state = "done".to_string();
                 return Ok(());
             }

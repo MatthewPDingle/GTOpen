@@ -58,6 +58,14 @@ fn payload_bytes(solver: &Solver) -> u64 {
 /// one lock-sigma word, one fit stride and its two index words.
 const PAYLOAD_PLACEHOLDER: u64 = (1 + FIT_STRIDE as u64 + 2) * 4;
 
+/// Default Stage-1 turn cluster cap for HU two-stage coarse-to-fine solves
+/// (`root_street == 0`). Empirically optimal VRAM/wall-clock sweet spot on HU flops.
+pub const DEFAULT_WARM_START_TURN_CLUSTERS: usize = 20;
+/// Default Stage-1 river cluster cap for HU two-stage coarse-to-fine solves.
+pub const DEFAULT_WARM_START_RIVER_CLUSTERS: usize = 16;
+/// Default Stage-1 coarse iteration count before regret-only handoff to Stage 2.
+pub const DEFAULT_WARM_START_COARSE_ITERS: u32 = 100;
+
 /// Layout choices for [`GpuSolver::with_options`] and [`estimate_hu_bytes`].
 /// `None` fields take the defaults described on each.
 #[derive(Clone, Debug, Default)]
@@ -91,6 +99,47 @@ pub struct HuGpuOptions {
     /// groups keep terminal cfvs in the scratch and refuse locks, fits and
     /// "trust the read".
     pub max_cards_per_group: Option<usize>,
+    /// Optional potential-aware turn card clustering cap at flop-to-turn chance
+    /// nodes (`street == 1` on a flop root): groups surviving suit-iso orbit reps
+    /// into at most `N` EMD medoid clusters while keeping all 49 cards in `cc_card`.
+    pub turn_clusters: Option<usize>,
+    /// Optional board-aware river card clustering cap at turn-to-river chance
+    /// nodes (`street == 2`): groups surviving suit-iso orbit reps into at most
+    /// `N` EMD medoid clusters while keeping all 44 cards in `cc_card` for blockers.
+    pub river_clusters: Option<usize>,
+}
+
+impl HuGpuOptions {
+    /// Recommended Stage-1 coarse options for a two-stage warm-start solve
+    /// (20 turn / 16 river EMD clusters). After [`DEFAULT_WARM_START_COARSE_ITERS`]
+    /// iterations, call `GpuSolver::sync_regrets(&mut solver)` and
+    /// `solver.iteration = gpu.iteration`, then construct Stage 2 with
+    /// [`HuGpuOptions::two_stage_fine`]. Stage 2 automatically decouples the
+    /// quadratic strategy clock (`burn_in = 0, gamma = 2`).
+    pub fn two_stage_coarse(root_street: u8, budget_bytes: Option<u64>) -> Self {
+        Self {
+            budget_bytes,
+            terminal_scratch: Some(true),
+            full_arenas: Some(false),
+            max_cards_per_group: None,
+            turn_clusters: (root_street == 0).then_some(DEFAULT_WARM_START_TURN_CLUSTERS),
+            river_clusters: (root_street < 2).then_some(DEFAULT_WARM_START_RIVER_CLUSTERS),
+        }
+    }
+
+    /// Recommended Stage-2 unclustered refinement options. When built from a
+    /// regret-only warm-started `Solver`, `GpuSolver` automatically enables the
+    /// decoupled quadratic strategy clock.
+    pub fn two_stage_fine(budget_bytes: Option<u64>) -> Self {
+        Self {
+            budget_bytes,
+            terminal_scratch: Some(true),
+            full_arenas: Some(false),
+            max_cards_per_group: None,
+            turn_clusters: None,
+            river_clusters: None,
+        }
+    }
 }
 
 /// What [`estimate_hu_layout`] predicts [`GpuSolver::with_options`] does.
@@ -152,7 +201,15 @@ pub fn estimate_hu_layout(
     let terminal_scratch = o
         .terminal_scratch
         .unwrap_or(!spot.tree.config.general_sum());
-    let plan = GpuPlan::build_with(spot, use_iso, &PlanOptions { terminal_scratch });
+    let plan = GpuPlan::build_with(
+        spot,
+        use_iso,
+        &PlanOptions {
+            terminal_scratch,
+            turn_clusters: o.turn_clusters,
+            river_clusters: o.river_clusters,
+        },
+    );
     let blocker = (o.terminal_scratch == Some(false)).then_some("terminal cfvs forced resident");
     let budget = o.budget_bytes.unwrap_or(u64::MAX);
     match choose_layout(spot, &plan, o, budget, true, false, None, blocker, 0) {
@@ -184,6 +241,7 @@ fn low_memory_options(
         terminal_scratch: Some(true),
         full_arenas: None,
         max_cards_per_group,
+        ..Default::default()
     }
 }
 
@@ -582,6 +640,17 @@ pub struct GpuSolver {
     /// `update_locks`, `update_fits` and `ensure_reach_read`; None for `new` /
     /// `new_with_budget` (upstream: the budget is checked at construction only).
     budget: Option<u64>,
+    /// Non-representative turn subtrees folded by `turn_clusters`.
+    turn_cluster_copies: Vec<plan::RiverClusterCopy>,
+    /// Non-representative river subtrees folded by `river_clusters`.
+    river_cluster_copies: Vec<plan::RiverClusterCopy>,
+    /// Optional decoupled strategy-averaging clock for regret-only warm-started
+    /// Stage-2 refinement: `Some(k)` weights strategy updates by `(k/(k+1))^gamma`.
+    strat_iter: Option<u32>,
+    /// Remaining Stage-2 burn-in iterations passing `d_strat = 0.0`.
+    strat_burn_in: u32,
+    /// Exponent `gamma` for the decoupled strategy-averaging clock (default 2).
+    strat_gamma: i32,
 
     pub iteration: u32,
     pub algo: Algorithm,
@@ -615,6 +684,7 @@ impl GpuReady {
                 solver.use_isomorphism,
                 &PlanOptions {
                     terminal_scratch: false,
+                    ..Default::default()
                 },
             ),
         })
@@ -736,6 +806,7 @@ impl GpuSolver {
             terminal_scratch: Some(false),
             full_arenas: None,
             max_cards_per_group: Some(0),
+            ..Default::default()
         };
         Self::construct(solver, &o, true, None)
     }
@@ -752,6 +823,7 @@ impl GpuSolver {
             terminal_scratch: Some(false),
             full_arenas: None,
             max_cards_per_group: Some(0),
+            ..Default::default()
         };
         Self::construct(solver, &o, true, Some(ready))
     }
@@ -773,11 +845,46 @@ impl GpuSolver {
     /// error is the normal layout's. When nothing fits, the error names what
     /// the smallest layout needs.
     pub fn new_auto(solver: &Solver, budget_bytes: u64) -> Result<GpuSolver, String> {
+        Self::new_auto_with_clusters(solver, budget_bytes, None, None)
+    }
+
+    /// Automatic GPU constructor supporting optional EMD turn/river clustering.
+    /// When both cluster caps are `None`, preserves the exact upstream `new_auto`
+    /// layout selection.
+    pub fn new_auto_with_clusters(
+        solver: &Solver,
+        budget_bytes: u64,
+        turn_clusters: Option<usize>,
+        river_clusters: Option<usize>,
+    ) -> Result<GpuSolver, String> {
+        let has_clusters = turn_clusters.is_some() || river_clusters.is_some();
+        let no_blockers =
+            solver.locks.is_empty() && !solver.has_fits() && solver.rnr_active().is_none();
+        if has_clusters {
+            let c_res = HuGpuOptions {
+                budget_bytes: Some(budget_bytes),
+                terminal_scratch: Some(true),
+                full_arenas: Some(false),
+                max_cards_per_group: Some(0),
+                turn_clusters,
+                river_clusters,
+            };
+            if let Ok(gpu) = Self::with_options(solver, &c_res) {
+                return Ok(gpu);
+            }
+            if no_blockers {
+                let c_grp = HuGpuOptions {
+                    max_cards_per_group: None,
+                    ..c_res
+                };
+                return Self::with_options(solver, &c_grp);
+            }
+        }
         let normal = match Self::new_with_budget(solver, budget_bytes) {
             Ok(gpu) => return Ok(gpu),
             Err(err) => err,
         };
-        if !solver.locks.is_empty() || solver.has_fits() || solver.rnr_active().is_some() {
+        if !no_blockers {
             return Err(normal);
         }
         Self::with_options(solver, &low_memory_options(Some(budget_bytes), None)).map_err(|low| {
@@ -812,7 +919,11 @@ impl GpuSolver {
             None => GpuPlan::build_with(
                 &solver.spot,
                 solver.use_isomorphism,
-                &PlanOptions { terminal_scratch },
+                &PlanOptions {
+                    terminal_scratch,
+                    turn_clusters: o.turn_clusters,
+                    river_clusters: o.river_clusters,
+                },
             ),
         };
         let f32_store = solver.storage == crate::store::Storage::F32;
@@ -1091,6 +1202,12 @@ impl GpuSolver {
             terminal_scratch,
             full_arenas,
             budget: None, // set below, once the initial uploads are done
+            turn_cluster_copies: plan.turn_cluster_copies,
+            river_cluster_copies: plan.river_cluster_copies,
+            strat_iter: (solver.iteration > 0 && solver.strat.iter().all(Store::is_blank))
+                .then_some(0),
+            strat_burn_in: 0,
+            strat_gamma: 2,
             iteration: solver.iteration,
             algo: solver.algo,
             _ctx: ctx,
@@ -1141,9 +1258,39 @@ impl GpuSolver {
         }
     }
 
+    /// Decouple the strategy-averaging clock from the regret clock for
+    /// warm-started Stage-2 refinement: the first `burn_in` iterations pass
+    /// `d_strat = 0.0` (wiping transient strategy mass), then strategy averaging
+    /// weights iterations by `(k / (k + 1))^gamma` starting from `k = 1`.
+    pub fn set_warm_start_strategy_schedule(&mut self, burn_in: u32, gamma: i32) {
+        self.strat_burn_in = burn_in;
+        self.strat_iter = Some(0);
+        self.strat_gamma = gamma.max(1);
+    }
+
+    /// Re-couple the strategy-averaging clock to `self.iteration` (disabling
+    /// the automatic decoupled warm-start schedule).
+    pub fn clear_warm_start_strategy_schedule(&mut self) {
+        self.strat_iter = None;
+        self.strat_burn_in = 0;
+    }
+
+    fn next_discounts(&mut self) -> Discounts {
+        let mut disc = Discounts::for_iteration(self.algo, self.iteration);
+        if self.strat_burn_in > 0 {
+            self.strat_burn_in -= 1;
+            disc.strat = 0.0;
+        } else if let Some(ts) = &mut self.strat_iter {
+            *ts += 1;
+            let k = *ts as f64;
+            disc.strat = (k / (k + 1.0)).powi(self.strat_gamma) as f32;
+        }
+        disc
+    }
+
     pub fn iterate(&mut self) -> Result<(), String> {
         self.iteration += 1;
-        let disc = Discounts::for_iteration(self.algo, self.iteration);
+        let disc = self.next_discounts();
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
@@ -1207,7 +1354,7 @@ impl GpuSolver {
     /// proportions show where the time goes.
     pub fn iterate_profiled(&mut self) -> Result<Profile, String> {
         self.iteration += 1;
-        let disc = Discounts::for_iteration(self.algo, self.iteration);
+        let disc = self.next_discounts();
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
@@ -2165,6 +2312,37 @@ impl GpuSolver {
             self.arena_layout[p].write(solver, p, 1, &self.h_staging.as_slice()[..len]);
         }
         self.sync_free_to_cpu(solver, true)?;
+        if !self.river_cluster_copies.is_empty() || !self.turn_cluster_copies.is_empty() {
+            let rcopies: Vec<_> = self
+                .river_cluster_copies
+                .iter()
+                .map(|c| {
+                    (
+                        c.src_child,
+                        c.dst_child,
+                        c.perm_k,
+                        c.src_dealt,
+                        c.dst_dealt,
+                        c.exact_iso,
+                    )
+                })
+                .collect();
+            let tcopies: Vec<_> = self
+                .turn_cluster_copies
+                .iter()
+                .map(|c| {
+                    (
+                        c.src_child,
+                        c.dst_child,
+                        c.perm_k,
+                        c.src_dealt,
+                        c.dst_dealt,
+                        c.exact_iso,
+                    )
+                })
+                .collect();
+            solver.expand_clusters_equity_remapped(&rcopies, &tcopies, true, true);
+        }
         solver.iteration = self.iteration;
         if self.iso_active {
             // only representative branches hold fresh data; queries/saves
@@ -2187,6 +2365,37 @@ impl GpuSolver {
             self.arena_layout[p].write(solver, p, 1, &self.h_staging.as_slice()[..len]);
         }
         self.sync_free_to_cpu(solver, false)?;
+        if !self.river_cluster_copies.is_empty() || !self.turn_cluster_copies.is_empty() {
+            let rcopies: Vec<_> = self
+                .river_cluster_copies
+                .iter()
+                .map(|c| {
+                    (
+                        c.src_child,
+                        c.dst_child,
+                        c.perm_k,
+                        c.src_dealt,
+                        c.dst_dealt,
+                        c.exact_iso,
+                    )
+                })
+                .collect();
+            let tcopies: Vec<_> = self
+                .turn_cluster_copies
+                .iter()
+                .map(|c| {
+                    (
+                        c.src_child,
+                        c.dst_child,
+                        c.perm_k,
+                        c.src_dealt,
+                        c.dst_dealt,
+                        c.exact_iso,
+                    )
+                })
+                .collect();
+            solver.expand_clusters_equity_remapped(&rcopies, &tcopies, false, true);
+        }
         solver.iteration = self.iteration;
         if self.iso_active {
             solver.mark_sym_dirty();
@@ -2217,6 +2426,37 @@ impl GpuSolver {
             // if set_trust ran before GPU adaptation fell back to CPU.
             solver.free_arenas = None;
             solver.sync_free_arenas(Some(r));
+        }
+        if !self.river_cluster_copies.is_empty() || !self.turn_cluster_copies.is_empty() {
+            let rcopies: Vec<_> = self
+                .river_cluster_copies
+                .iter()
+                .map(|c| {
+                    (
+                        c.src_child,
+                        c.dst_child,
+                        c.perm_k,
+                        c.src_dealt,
+                        c.dst_dealt,
+                        c.exact_iso,
+                    )
+                })
+                .collect();
+            let tcopies: Vec<_> = self
+                .turn_cluster_copies
+                .iter()
+                .map(|c| {
+                    (
+                        c.src_child,
+                        c.dst_child,
+                        c.perm_k,
+                        c.src_dealt,
+                        c.dst_dealt,
+                        c.exact_iso,
+                    )
+                })
+                .collect();
+            solver.expand_clusters_equity_remapped(&rcopies, &tcopies, true, false);
         }
         if self.iso_active {
             solver.mark_sym_dirty();
@@ -3404,6 +3644,7 @@ mod tests {
             terminal_scratch: None,
             full_arenas: Some(false),
             max_cards_per_group: Some(0),
+            ..Default::default()
         }
     }
 
@@ -3588,6 +3829,7 @@ mod tests {
             terminal_scratch: Some(ts),
             full_arenas: Some(full),
             max_cards_per_group: None,
+            ..Default::default()
         };
         for (board, iso) in [("KsQs2dJd", true), ("KsQs2d", true), ("Qs7h2d", false)] {
             for full in [false, true] {
@@ -3655,6 +3897,7 @@ mod tests {
                         terminal_scratch,
                         full_arenas,
                         max_cards_per_group: None,
+                        ..Default::default()
                     };
                     let gpu = GpuSolver::with_options(&s, &o).expect("test requires CUDA");
                     let est = estimate_hu_bytes(&s.spot, s.use_isomorphism, &o);
@@ -3693,6 +3936,7 @@ mod tests {
             terminal_scratch: Some(true),
             full_arenas: Some(false),
             max_cards_per_group: k,
+            ..Default::default()
         }
     }
 
@@ -4173,5 +4417,54 @@ mod tests {
         }
 
         assert_eq!(lifecycle, 12);
+    }
+
+    #[test]
+    fn gpu_emd_clustering_and_two_stage_converge() {
+        let mut s = scratch_solver("KsQs2d", 0.0);
+        let pot = s.spot.tree.config.starting_pot;
+
+        // Stage 1: coarse EMD turn+river clustering significantly reduces VRAM.
+        let coarse_opts = HuGpuOptions::two_stage_coarse(s.spot.tree.root_street, None);
+        let fine_opts = HuGpuOptions::two_stage_fine(None);
+        let est_coarse = estimate_hu_bytes(&s.spot, s.use_isomorphism, &coarse_opts);
+        let est_fine = estimate_hu_bytes(&s.spot, s.use_isomorphism, &fine_opts);
+        assert!(
+            est_coarse.arenas < est_fine.arenas / 2,
+            "expected >2x arena reduction from EMD clustering ({} vs {})",
+            est_coarse.arenas,
+            est_fine.arenas
+        );
+
+        let mut g1 = GpuSolver::with_options(&s, &coarse_opts).expect("test requires CUDA");
+        assert!(!g1.turn_cluster_copies.is_empty());
+        assert!(!g1.river_cluster_copies.is_empty());
+        for _ in 0..40 {
+            g1.iterate().unwrap();
+        }
+        // Regret-only handoff expands clustered turn/river branches by equity remapping.
+        g1.sync_regrets(&mut s).unwrap();
+        s.iteration = g1.iteration;
+        drop(g1);
+
+        // Stage 2: unclustered refinement auto-decouples the quadratic strategy clock.
+        let mut g2 = GpuSolver::with_options(&s, &fine_opts).unwrap();
+        assert_eq!(
+            g2.strat_iter,
+            Some(0),
+            "regret-only warm start must auto-decouple strategy clock"
+        );
+        for _ in 0..60 {
+            g2.iterate().unwrap();
+        }
+        let e = g2.exploitability(&s).unwrap() / pot * 100.0;
+        g2.sync_to_cpu(&mut s).unwrap();
+        let cpu_e = s.exploitability() / pot * 100.0;
+        println!("HU two-stage 40+60: gpu {e:.3}% pot, cpu {cpu_e:.3}% pot");
+        assert!(
+            (e - cpu_e).abs() < 0.05,
+            "gpu {e:.3}% vs cpu {cpu_e:.3}%"
+        );
+        assert!(e < 1.5, "two-stage did not converge: {e:.3}% pot");
     }
 }

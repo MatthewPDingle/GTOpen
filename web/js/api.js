@@ -94,6 +94,7 @@ function mwStatus(st) {
     elapsed_secs: st.elapsed || 0,
     gpu: st.engine === 'gpu',
     gpu_note: '',
+    gpu_stage: st.gpu_stage || '',
     history: (st.history || []).map(h => Array.isArray(h) ? { iteration: h[0], exploit_pct: h[1] } : h),
     tree: st.tree ? { arena_mb: st.tree.arena_mb_compressed, vram_mb: st.tree.gpu_mb, ...st.tree } : st.tree,
   };
