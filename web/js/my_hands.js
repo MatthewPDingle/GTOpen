@@ -20,7 +20,7 @@
 // the user's own cards added), since many hands reach the flop by one line.
 
 import { api } from './api.js';
-import { readHistory, stakesLabel, usualBb } from './hand_history.js';
+import { readHistory, sessionLabel, usualBb } from './hand_history.js';
 import {
   walkPreflop, flopJob, handScore, sessionSummary, counted,
   gameNotes, gameFit, STREET_NAME, bbText, NOISE_BB, browseMenus,
@@ -340,8 +340,8 @@ function gameInfo(game) {
   const ante = (+cfg.ante || 0) + (+cfg.bb_ante || 0);
   const models = (game.seats || []).some(s => s.profile || s.frozen);
   return {
-    seats, positions: cfg.positions || [], stack: cfg.stack, ante, iteration: game.iteration, models,
-    text: `${seats} seats, ${num(cfg.stack)} bb${ante ? `, ante ${num(ante)}` : ''}`,
+    seats, positions: cfg.positions || [], stack: cfg.stack, ante, iteration: game.iteration, models, payouts: !!cfg.icm,
+    text: `${seats} seats, ${num(cfg.stack)} bb${ante ? `, ante ${num(ante)}` : ''}${cfg.icm ? ', tournament payouts' : ''}`,
   };
 }
 
@@ -482,12 +482,13 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       if (ended.includes(S.name)) render();
       const again = ends && !hands.length ? `Nothing new in that file. ${ends}` : [repeatsText(repeats, names, !hands.length), ends].filter(Boolean).join(' ');
       if (!hands.length) throw say(again);
-      // named by the stakes most of the hands were played at, and their days
-      const bb = usualBb(hands);
+      // named by the stakes most of the hands were played at (or as a
+      // tournament), and their days
+      const bb = usualBb(hands), label = sessionLabel(hands) || 'Hands';
       const day = daysText(hands.map(h => h.date)) || dayText(new Date().toISOString());
-      let name = cleanName(`${stakesLabel(bb) || 'Hands'} ${day}`);
+      let name = cleanName(`${label} ${day}`);
       const taken = new Set(S.sessions.map(s => s.name));
-      for (let k = 2; taken.has(name); k++) name = cleanName(`${stakesLabel(bb) || 'Hands'} ${day} ${k}`);
+      for (let k = 2; taken.has(name); k++) name = cleanName(`${label} ${day} ${k}`);
       const doc = { v: 1, name, file: list.map(f => f.name).join(', ').slice(0, 200), added: new Date().toISOString(), bb, hands };
       doc.summary = summaryOf(doc, []);
       await api.handsSave(name, doc, true);
@@ -694,7 +695,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
             let job;
             try {
               const exp = w.end.two ? await exportAt(w.path) : null;
-              job = flopJob(hand, exp, { held: w.end.held, offset: cfg.positions.length - hand.n });
+              job = flopJob(hand, exp, { held: w.end.held, offset: cfg.positions.length - hand.n, game: cfg });
             } catch { job = { skip: 'this flop cannot be built from the game' }; }
             if (job.skip) skips[hand.id] = job.skip;
             else {
@@ -1042,7 +1043,9 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     }).join('');
     const post = r.flop?.ok ? r.entries.filter(e => e.d && e.street !== 'pre') : [];
     const at = post.length ? (r.worst && r.worst.street !== 'pre' ? r.worst : post[post.length - 1]) : null;
-    const notes = [r.why, ...gameNotes(h, S.doc.game ? { ante: S.doc.game.ante, stack: S.doc.game.stack } : null).map(n => `This hand was ${n}.`)].filter(Boolean);
+    // how far the table is from the game matters only to a hand that was checked
+    const table = r.score?.tag === 'not checked' ? [] : gameNotes(h, S.doc.game).map(n => (n.startsWith('played') ? `this hand was ${n}` : n));
+    const notes = [r.why, ...table].filter(Boolean).map(n => `${n[0].toUpperCase()}${n.slice(1)}${/[.!?]$/.test(n) ? '' : '.'}`);
     return `<div class="mh-open">${h.cards.length === 2 ? replayHtml(r) : ''}` +
       `<div class="hd"><span>STREET</span><span>WHAT HAPPENED</span><span>YOU</span><span>THE SOLVE WITH YOUR HAND</span><span class="r">LOST, BB</span></div>` +
       (lines || `<div class="st"><span class="n"></span><span class="a dim">You had no decision in this hand.</span></div>`) +
@@ -1638,7 +1641,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       if (sum.partly) meta.push(`<span data-tip="A hand is checked in part when the play leaves what the solve covers: three or more players on the flop, or a play the solve never makes. The grey tag in its row says which.">${sum.partly} in part</span>`);
       const fresh = doc.hands.filter(h => !doc.pre[h.id]).length;
       if (fresh) meta.push(`${fresh} not checked yet`);
-      if (sum.unchecked) meta.push(`<span data-tip="Hands that do not fit the game: more players than it has seats, a straddle, a tournament hand. The grey tag in the row says which.">${sum.unchecked} not checked</span>`);
+      if (sum.unchecked) meta.push(`<span data-tip="Hands that do not fit the game: more players than it has seats, a straddle, a tournament hand with other stacks. The grey tag in the row says which.">${sum.unchecked} not checked</span>`);
     }
     const tiles = sum ? `<div class="mh-tiles">` + [['pre', 'Lost before the flop'], [0, 'Lost on the flop'], [1, 'Lost on the turn'], [2, 'Lost on the river']]
       .map(([k, label]) => `<div><small>${label}</small><b>${bbText(sum.streets[k])}<em>bb</em></b></div>`).join('') + `</div>` : '';

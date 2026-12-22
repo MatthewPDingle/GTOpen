@@ -16,8 +16,11 @@
 // An action is { p, a, to?, allin? }: p the seat's index, a one of fold /
 // check / call / bet / raise, `to` what the seat has put in on that street
 // once the action is made. `odd` says in a few words why a hand cannot be
-// checked (a tournament, a straddle, a dead blind); such a hand is still
+// checked (a straddle, a dead blind, a knockout); such a hand is still
 // listed. Hands of another game (Omaha, a bomb pot) are counted and left out.
+// A tournament hand has `tour`, the tournament's number as the file has it
+// ('' when it has none): whether it can be checked depends on its stacks and
+// the game (`gameFit` in hand_check.js).
 // `end` is how the hand ended, when the file says: `{ won: { seat: bb },
 // shown: { seat: ['Qs','Qc'] }, rank: { seat: 'Three Of A Kind' }, out:
 // { seat: bb }, runs: [{ board, won, rank }] }`. `won` is what a seat took
@@ -33,6 +36,10 @@
 import { positionsFor } from './seat_names.js';
 
 const HEADER = /^(?:[A-Za-z]+ )*?(?:Hand|Game) #([A-Za-z0-9-]+)\s*:/;
+const TOURNAMENT = /Tournament|Tourney|Sit ?& ?Go|Spin/i;
+// A tournament with bounties: the site's word for it, or a buy-in in three
+// parts ("$4.60+$4.60+$0.80": prize pool, bounty, fee).
+const KNOCKOUT = /Bount(?:y|ies)|Knock-?out|\bP?KO\b|(?:\D{0,2}\d[\d.,]*\+){2}\D{0,2}\d/i;
 const STREETS = { 'HOLE CARDS': 'pre', FLOP: 'flop', TURN: 'turn', RIVER: 'river' };
 
 /** The game a hand's first line names: 'holdem' (no-limit), 'bomb' (a bomb pot) or 'other'. */
@@ -93,7 +100,8 @@ export function readHand(lines) {
   const odd = why => { if (!hand.odd) hand.odd = why; return hand; };
   const date = head.match(/(\d{4})[/-](\d{2})[/-](\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2})?))?/);
   if (date) hand.date = `${date[1]}-${date[2]}-${date[3]}${date[4] ? ' ' + date[4] : ''}`;
-  if (/Tournament|Tourney|Sit ?& ?Go|Spin/i.test(head)) odd('a tournament hand');
+  const tour = TOURNAMENT.test(head);
+  if (tour) hand.tour = (head.match(/(?:Tournament|Tourney) #(\w+)/i) || [])[1] || '';
   const game = gameOf(head);
   if (game !== 'holdem') odd(game === 'bomb' ? 'a bomb pot' : 'not no-limit hold’em');
 
@@ -102,10 +110,18 @@ export function readHand(lines) {
   if (deal < 0) return odd('no cards were dealt');
   const button = +(lines.slice(0, deal).map(l => l.match(/Seat #(\d+) is the button/)).find(Boolean) || [])[1];
   const seated = [];
+  let bounty = tour && KNOCKOUT.test(head);
+  // a tournament deals in a player who is sitting out: they post and fold
+  const plays = name => lines.some(l => l.startsWith(name + ': ') && /^(?:posts|folds|checks|calls|bets|raises)\b/.test(l.slice(name.length + 2)));
   for (const line of lines.slice(1, deal)) {
-    const m = line.match(/^Seat (\d+): (.+) \((\S+) in chips\)(.*)$/);
-    if (m && !/sitting out|out of hand/i.test(m[4])) seated.push({ seat: +m[1], name: m[2], chips: amount(m[3]) });
+    // "(1500 in chips)", in a knockout "(1500 in chips, $2.50 bounty)"
+    const m = line.match(/^Seat (\d+): (.+) \((\S+) in chips(,[^)]*)?\)(.*)$/);
+    if (!m) continue;
+    if (/bounty/i.test(m[4] || '')) bounty = true;
+    if (/out of hand/i.test(m[5]) || (/sitting out/i.test(m[5]) && !(tour && plays(m[2])))) continue;
+    seated.push({ seat: +m[1], name: m[2], chips: amount(m[3]) });
   }
+  if (bounty) odd('a knockout tournament, and GTOpen does not count bounties');
   if (seated.length < 2) return odd('fewer than two players');
   if (seated.length > 9) return odd('more than nine players');
   if (new Set(seated.map(s => s.name)).size !== seated.length) return odd('two players share a name');
@@ -344,6 +360,14 @@ export function usualBb(hands) {
   const count = new Map();
   for (const h of hands) if (h.bb > 0) count.set(h.bb, (count.get(h.bb) || 0) + 1);
   return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] || 0;
+}
+
+/** What a session of these hands is called, before its days: the stakes most
+ *  of them were played at, or "Tournament" when most are tournament hands. */
+export function sessionLabel(hands) {
+  const tours = hands.filter(h => h.tour != null);
+  if (tours.length * 2 <= hands.length) return stakesLabel(usualBb(hands.filter(h => h.tour == null)));
+  return new Set(tours.map(h => h.tour)).size > 1 ? 'Tournaments' : 'Tournament';
 }
 
 /** "NL100" for $0.50/$1, from the big blind a file's hands were played at. */

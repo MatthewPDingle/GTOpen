@@ -304,14 +304,71 @@ const [river, turn, fold, limped, tourney] = hands;
   assert.equal(row.lost, 1);
 }
 
-// ----- a tournament hand is listed, not checked -----
+// ----- a tournament hand is checked when its stacks are near the game's -----
 {
   const game = fakeGame();
+  // 30 bb in a 100 bb game: listed, with the reason
   const pre = await walkPreflop(tourney, game.config, game.io);
-  assert.deepEqual(pre.cut, { street: 'pre', who: 'game', why: 'a tournament hand' });
+  assert.deepEqual(pre.cut, { street: 'pre', who: 'game', why: 'you had 30 bb, the game has 100 bb' });
   const row = handScore(tourney, pre, null, null);
   assert.equal(row.tag, 'not checked');
   assert.equal(row.lost, 0);
+  // the same hand at a cash table is checked with a note, as ever
+  const { tour, ...cash } = tourney;
+  assert.equal(gameFit(cash, game.config).ok, true);
+
+  const file = readFileSync(new URL('./fixtures/hands_tournament.txt', import.meta.url), 'utf8');
+  const [full, gg, ko] = readHistory(file).hands;
+  const six = { positions: ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'], posts: [0, 0, 0, 0, 0.5, 1], ante: 0.12, stack: 20, rake_pct: 0 };
+  assert.deepEqual(gameFit(full, six), { ok: true, offset: 0 });
+  // a quarter off is the limit, either way (21 bb after the ante)
+  assert.equal(gameFit(full, { ...six, stack: 17 }).ok, true);
+  assert.equal(gameFit(full, { ...six, stack: 28 }).ok, true);
+  assert.equal(gameFit(full, { ...six, stack: 16 }).why, 'you had 21 bb, the game has 16 bb');
+  assert.equal(gameFit(full, { ...six, stack: 40 }).why, 'you had 21 bb, the game has 40 bb');
+  // the small blind's 8 bb do not count: they folded. In the pot they do
+  const jam = { ...full, pre: full.pre.map(s => (s.p === 4 ? { p: 4, a: 'raise', to: 8, allin: true } : s)) };
+  assert.equal(gameFit(jam, six).why, 'SB had 8 bb, the game has 20 bb');
+  assert.equal(gameFit(jam, { ...six, stacks: [20, 20, 20, 20, 8, 20] }).ok, true);
+  // a big stack plays for no more than the biggest other one has
+  const big = { ...full, seats: full.seats.map((s, i) => (i === full.hero ? { ...s, stack: 90 } : s)) };
+  assert.equal(gameFit(big, six).ok, true);
+  assert.equal(gameFit(big, { ...six, stack: 60 }).why, 'the others had at most 25 bb, the game has 60 bb');
+  // four players in the six-seat game; a cash game with rake; a knockout
+  assert.deepEqual(gameFit(gg, { ...six, stack: 12 }), { ok: true, offset: 2 });
+  assert.equal(gameFit(full, { ...six, rake_pct: 0.05 }).why, 'a tournament hand, the game takes rake');
+  assert.match(gameFit(ko, { ...six, stack: 75 }).why, /knockout/);
+  // checked for chips when the game has no payouts
+  assert.deepEqual(gameNotes(full, { stack: 20, ante: 0.12, payouts: true }), []);
+  assert.match(gameNotes(full, { stack: 20, ante: 0.12, payouts: false })[0], /checked for chips/);
+  assert.deepEqual(gameNotes(full, { stack: 20, ante: 0.12 }), []);   // checked before the page kept it
+
+  // the flop's prizes are worked out from the hand's own stacks
+  const icm = { payouts: [50, 30, 20], behind: [17.8, 17.8], others: [20, 20, 20, 19.5, 33], field_groups: [{ stack: 25, count: 40 }] };
+  const exp = { range_oop: 'AA', range_ip: 'KK', rake_pct: 0, rake_cap: 0, icm };
+  const config = { ...six, icm: { payouts: icm.payouts, field: [33], field_groups: icm.field_groups } };
+  const spot = flopJob(full, exp, { game: config }).spot;
+  assert.equal(spot.effective_stack, 18.8);
+  assert.deepEqual(spot.icm.behind, [20.3, 18.8]);
+  assert.deepEqual(spot.icm.others, [20, 25, 19, 7.5, 33]);
+  assert.deepEqual(spot.icm.payouts, icm.payouts);
+  assert.deepEqual(spot.icm.field_groups, icm.field_groups);
+  assert.deepEqual(icm.behind, [17.8, 17.8]);                         // the export is left as it was
+  // neither stack may be under the one the flop is played with
+  assert.ok(Math.min(...spot.icm.behind) >= spot.effective_stack);
+  // also when they do not come out even, and as Setup's boxes write them
+  const odd = flopJob({ ...full, seats: full.seats.map(s => ({ ...s, stack: s.stack + 0.0123 })) }, exp, { game: config }).spot;
+  assert.equal(odd.effective_stack, 18.8123);
+  assert.deepEqual(odd.icm.behind, [20.313, 18.813]);
+  assert.deepEqual(odd.icm.others, [20.012, 25.012, 19.012, 7.512, 33]);
+  for (const x of odd.icm.behind) assert.ok(+x.toFixed(3) >= odd.effective_stack);
+  // seats the hand did not have keep the game's stack
+  const five = { ...full, n: 5, hero: full.hero - 1, seats: full.seats.slice(1), posts: full.posts.slice(1) };
+  for (const st of ['pre', 'flop', 'turn', 'river']) five[st] = full[st].filter(s => s.p > 0).map(s => ({ ...s, p: s.p - 1 }));
+  assert.deepEqual(flopJob(five, exp, { offset: 1, game: config }).spot.icm.others, [20, 25, 19, 7.5, 33]);
+  // a game without payouts sends none
+  const { icm: none, ...chips } = exp;
+  assert.equal('icm' in flopJob(full, chips, { game: six }).spot, false);
 }
 
 // ----- an older server prices nothing: the frequencies still show -----
@@ -359,7 +416,7 @@ const dec = (street, kinds, chosen, evs, freqs) => ({
     handScore(turn, { decisions: [fine], cut: null }, { ok: true, decisions: [dec(2, ['fold', 'call'], 0, [0, 3.4])], cut: null }, null),
     handScore(fold, { decisions: [dec('pre', ['fold', 'raise'], 0, [0, 0.3])], cut: null }, null, null),
     handScore(limped, { decisions: [fine], cut: null }, null, '5 players saw the flop'),
-    handScore(tourney, { decisions: [], cut: { street: 'pre', who: 'game', why: 'a tournament hand' } }, null, null),
+    handScore(tourney, { decisions: [], cut: { street: 'pre', who: 'game', why: 'you had 30 bb, the game has 100 bb' } }, null, null),
   ];
   const sum = sessionSummary(rows);
   assert.equal(sum.hands, 5);
