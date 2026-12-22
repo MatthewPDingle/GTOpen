@@ -13,8 +13,10 @@
 
 use std::{sync::Arc, time::Instant};
 
+use rayon::prelude::*;
 use solver::{
-    query::{HandEdit, LockMode, PathStep, PostflopStats},
+    gpu_turn::GpuTurn,
+    query::{HandEdit, LockMode, NodeView, PathStep, PostflopStats},
     tree::{parse_sizes, StreetSizing},
     warm::WARM_CLOCK,
     Algorithm, Solver, Spot, SpotConfig, Storage,
@@ -130,35 +132,73 @@ fn run_every(s: &mut Solver, target: f64, every: u32) -> Run {
     out
 }
 
-/// Every decision of the first street, by its actions.
-fn first_street(s: &Solver) -> Vec<Vec<PathStep>> {
+/// This process's turn on the card (`gpu_turn.rs`). Held while a board is
+/// solved, with the comparisons beside it on other threads, so that whoever
+/// waits for the card never waits for the processor. A caller that holds the
+/// turn itself sets GTOPEN_GPU_TURN=0.
+fn turn() -> Option<GpuTurn> {
+    let card = cfg!(feature = "gpu") && env("RESOLVE_CPU", "0") != "1";
+    card.then(solver::gpu_turn::take)
+}
+
+/// One way to solve a case, solved.
+struct Side {
+    solver: Solver,
+    run: Run,
+}
+
+fn solve(mut solver: Solver) -> Side {
+    let run = run(&mut solver, number("RESOLVE_TARGET", "0.3"));
+    Side { solver, run }
+}
+
+impl Side {
+    /// The solve every case of a board goes on from.
+    fn print(&self, board: &str) {
+        println!(
+            "{board}: {} nodes, from nothing {} rounds {:.1} s",
+            self.solver.spot.tree.nodes.len(),
+            self.run.rounds,
+            self.run.seconds
+        );
+    }
+}
+
+/// Every decision of the first street, by its actions, as `s` plays it.
+fn first_street(s: &Solver) -> Vec<(Vec<PathStep>, NodeView)> {
     let street = s.node_view(&[]).unwrap().street;
     let (mut found, mut todo) = (vec![], vec![vec![]]);
-    while let Some(path) = todo.pop() {
-        let Ok(view) = s.node_view(&path) else {
-            continue;
-        };
-        if view.player.is_none() || view.street != street {
-            continue;
+    while !todo.is_empty() {
+        let views: Vec<_> = todo
+            .into_par_iter()
+            .map(|path| (s.node_view(&path), path))
+            .collect();
+        todo = vec![];
+        for (view, path) in views {
+            let Ok(view) = view else { continue };
+            if view.player.is_none() || view.street != street {
+                continue;
+            }
+            for index in 0..view.actions.len() {
+                todo.push([&path[..], &[action(index)]].concat());
+            }
+            found.push((path, view));
         }
-        for index in 0..view.actions.len() {
-            let mut next = path.clone();
-            next.push(PathStep::Action { index });
-            todo.push(next);
-        }
-        found.push(path);
     }
     found
 }
 
-/// How far `s` is from the long solve `truth` on the first street: the mean
-/// EV difference per hand (% pot) and the mean share of a hand's play that is
-/// on another action (%), both over the hands that get there.
-fn distance(s: &Solver, truth: &Solver) -> (f64, f64) {
+/// How far `s` is from the long solve on the first street: the mean EV
+/// difference per hand (% pot) and the mean share of a hand's play that is on
+/// another action (%), both over the hands that get there.
+fn distance(s: &Solver, truth: &[(Vec<PathStep>, NodeView)]) -> (f64, f64) {
     let pot = s.spot.tree.config.starting_pot;
     let (mut ev, mut ev_mass, mut play, mut play_mass) = (0f64, 0f64, 0f64, 0f64);
-    for path in first_street(truth) {
-        let (a, b) = (s.node_view(&path).unwrap(), truth.node_view(&path).unwrap());
+    let views: Vec<NodeView> = truth
+        .par_iter()
+        .map(|(path, _)| s.node_view(path).unwrap())
+        .collect();
+    for (a, (_, b)) in views.iter().zip(truth) {
         for p in 0..2 {
             for (x, y) in a.players[p].hands.iter().zip(&b.players[p].hands) {
                 let w = (y.reach * y.valid) as f64;
@@ -190,45 +230,65 @@ fn long_solve(case: &Solver) -> Option<Solver> {
     Some(s)
 }
 
-/// Solve one case the old way and the new way and print what each took and
-/// how far each is from `truth`. Returns the (old, new) rounds and seconds.
-fn compare(
-    name: &str,
-    mut old: Solver,
-    mut new: Solver,
-    spent: f64,
-    truth: Option<&Solver>,
-) -> [f64; 4] {
-    let target = number("RESOLVE_TARGET", "0.3");
-    let a = run(&mut old, target);
-    let b = run(&mut new, target);
-    let mut line = format!(
-        "  {name:38} old {:4} rounds {:6.1} s ({:.3}%) | new {:4} rounds {:6.1} s ({:.3}%)",
-        a.rounds,
-        a.seconds,
-        a.pct,
-        b.rounds,
-        b.seconds + spent,
-        b.pct
-    );
-    if let Some(truth) = truth {
-        let ((e0, s0), (e1, s1)) = (distance(&old, truth), distance(&new, truth));
-        // what an ordinary solve of this game leaves at the same target
-        let mut cold = Solver::with_storage(old.spot.clone(), Storage::Compressed);
-        cold.locks = old.locks.clone();
-        let c = run(&mut cold, target);
-        let (e2, s2) = distance(&cold, truth);
-        line += &format!(
-            " | off the long solve: EV {e0:.3} / {e1:.3}% pot, play {s0:.1} / {s1:.1}% (from nothing {} rounds, {e2:.3}, {s2:.1})",
-            c.rounds
-        );
-    }
-    println!("{line}");
-    let seconds = b.seconds + spent;
-    [a.rounds as f64, b.rounds as f64, a.seconds, seconds]
+/// (old, new) rounds and seconds of a case.
+type Row = [f64; 4];
+
+/// A case solved the old way and in one or more new ways.
+struct Case {
+    old: Side,
+    /// Name, seconds before the first round, and the solve.
+    new: Vec<(String, f64, Side)>,
+    /// With locks: what an ordinary solve of this game leaves at the same
+    /// target (without them the old way is that solve).
+    cold: Option<Side>,
+    truth: Option<Solver>,
 }
 
-fn total(what: &str, rows: &[[f64; 4]]) {
+impl Case {
+    /// What each side took and how far each is from the long solve: a line
+    /// and a row for each new way.
+    fn compare(self) -> Vec<(String, Row)> {
+        let truth = self.truth.as_ref().map(first_street);
+        let off = |side: &Side| truth.as_ref().map(|t| distance(&side.solver, t));
+        let (old, cold) = (off(&self.old), self.cold.as_ref().map(|c| (c, off(c))));
+        let a = &self.old.run;
+        let row = |(name, spent, side): &(String, f64, Side)| {
+            let b = &side.run;
+            let seconds = b.seconds + spent;
+            let mut line = format!(
+                "  {name:38} old {:4} rounds {:6.1} s ({:.3}%) | new {:4} rounds {seconds:6.1} s ({:.3}%)",
+                a.rounds, a.seconds, a.pct, b.rounds, b.pct
+            );
+            if let (Some((e0, s0)), Some((e1, s1))) = (old, off(side)) {
+                line += &format!(
+                    " | off the long solve: EV {e0:.3} / {e1:.3}% pot, play {s0:.1} / {s1:.1}%"
+                );
+            }
+            if let Some((c, Some((e, s)))) = &cold {
+                line += &format!(" (from nothing {} rounds, {e:.3}, {s:.1})", c.run.rounds);
+            }
+            (line, [a.rounds as f64, b.rounds as f64, a.seconds, seconds])
+        };
+        self.new.iter().map(row).collect()
+    }
+}
+
+/// A comparison running beside the card.
+type Beside<'scope> = Option<std::thread::ScopedJoinHandle<'scope, Vec<(String, Row)>>>;
+
+/// Wait for it, print its lines and return its rows.
+fn finish(beside: &mut Beside) -> Vec<Row> {
+    let Some(case) = beside.take() else {
+        return vec![];
+    };
+    let print = |(line, row)| {
+        println!("{line}");
+        row
+    };
+    case.join().unwrap().into_iter().map(print).collect()
+}
+
+fn total(what: &str, rows: &[Row]) {
     let sum = |i: usize| rows.iter().map(|r| r[i]).sum::<f64>();
     println!(
         "{what}: old {:.0} rounds {:.1} s, new {:.0} rounds {:.1} s",
@@ -276,25 +336,39 @@ fn locked(cases: &[LockChange], what: &str) {
     // the same for both sides, so not in their times
     let mut setting = 0.0;
     for board in boards() {
-        let mut base = solver(config(&board, MENU));
-        let first = run(&mut base, number("RESOLVE_TARGET", "0.3"));
-        println!(
-            "{board}: {} nodes, from nothing {} rounds {:.1} s",
-            base.spot.tree.nodes.len(),
-            first.rounds,
-            first.seconds
-        );
-        for (name, change) in cases {
-            let mut old = base.fork().unwrap();
-            let t = Instant::now();
-            change(&mut old);
-            setting += t.elapsed().as_secs_f64();
-            let mut new = old.fork().unwrap();
-            old.accept_locks();
-            new.restart_after_locks(new.iteration);
-            let truth = long_solve(&old);
-            rows.push(compare(name, old, new, 0.0, truth.as_ref()));
-        }
+        let base = solver(config(&board, MENU));
+        std::thread::scope(|scope| {
+            let turn = turn();
+            let base = solve(base);
+            base.print(&board);
+            let mut beside = None;
+            for (name, change) in cases {
+                let mut old = base.solver.fork().unwrap();
+                let t = Instant::now();
+                change(&mut old);
+                setting += t.elapsed().as_secs_f64();
+                let mut new = old.fork().unwrap();
+                old.accept_locks();
+                new.restart_after_locks(new.iteration);
+                let truth = long_solve(&old);
+                let cold = truth.is_some().then(|| {
+                    let mut cold = Solver::with_storage(old.spot.clone(), Storage::Compressed);
+                    cold.locks = old.locks.clone();
+                    solve(cold)
+                });
+                let case = Case {
+                    old: solve(old),
+                    new: vec![(name.to_string(), 0.0, solve(new))],
+                    cold,
+                    truth,
+                };
+                // two cases in memory at most
+                rows.extend(finish(&mut beside));
+                beside = Some(scope.spawn(|| case.compare()));
+            }
+            drop(turn);
+            rows.extend(finish(&mut beside));
+        });
     }
     total(what, &rows);
     println!("  setting the {} locks took {setting:.1} s", rows.len());
@@ -374,41 +448,55 @@ fn edits() {
             (c.tree.rake_pct, c.tree.rake_cap) = (0.05, 20.0)
         }),
     ];
-    let mut rows: Vec<(u32, Vec<[f64; 4]>)> = list("RESOLVE_CLOCK", &WARM_CLOCK.to_string())
-        .into_iter()
-        .map(|clock| (clock, vec![]))
-        .collect();
+    let clocks = list("RESOLVE_CLOCK", &WARM_CLOCK.to_string());
+    let mut rows: Vec<Vec<Row>> = vec![vec![]; clocks.len()];
     for board in boards() {
-        let mut base = solver(config(&board, MENU));
-        let first = run(&mut base, number("RESOLVE_TARGET", "0.3"));
-        println!(
-            "{board}: {} nodes, from nothing {} rounds {:.1} s",
-            base.spot.tree.nodes.len(),
-            first.rounds,
-            first.seconds
-        );
-        for (name, change) in &cases {
+        let base = solver(config(&board, MENU));
+        let build = |(name, change): &Edit| {
             let mut cfg = config(&board, MENU);
             change(&mut cfg);
-            let spot = Arc::new(Spot::new(cfg).unwrap());
-            let start = || Solver::with_storage(spot.clone(), Storage::Compressed);
-            let near = base.is_near(&spot);
-            let truth = long_solve(&start());
-            for (clock, rows) in &mut rows {
-                let mut new = start();
-                let t = Instant::now();
-                new.warm_start(&base.warm_source(), *clock).unwrap();
-                let far = if near { "" } else { " (too far)" };
-                let spent = t.elapsed().as_secs_f64();
-                let name = format!("{name}, clock {clock}{far}");
-                let row = compare(&name, start(), new, spent, truth.as_ref());
-                if near {
-                    rows.push(row);
-                }
+            (*name, Arc::new(Spot::new(cfg).unwrap()))
+        };
+        let spots: Vec<(&str, Arc<Spot>)> = cases.par_iter().map(build).collect();
+        // one row per clock
+        let mut keep = |case: Vec<Row>| {
+            for (row, rows) in case.into_iter().zip(&mut rows) {
+                rows.push(row);
             }
-        }
+        };
+        std::thread::scope(|scope| {
+            let turn = turn();
+            let base = solve(base);
+            base.print(&board);
+            let mut beside = None;
+            for (name, spot) in spots {
+                if !base.solver.is_near(&spot) {
+                    println!("  {name}: too far, starts from nothing");
+                    continue;
+                }
+                let start = || Solver::with_storage(spot.clone(), Storage::Compressed);
+                let warm = |clock: &u32| {
+                    let mut new = start();
+                    let t = Instant::now();
+                    new.warm_start(&base.solver.warm_source(), *clock).unwrap();
+                    let spent = t.elapsed().as_secs_f64();
+                    (format!("{name}, clock {clock}"), spent, solve(new))
+                };
+                let case = Case {
+                    old: solve(start()),
+                    new: clocks.iter().map(warm).collect(),
+                    cold: None,
+                    truth: long_solve(&start()),
+                };
+                // two cases in memory at most
+                keep(finish(&mut beside));
+                beside = Some(scope.spawn(|| case.compare()));
+            }
+            drop(turn);
+            keep(finish(&mut beside));
+        });
     }
-    for (clock, rows) in &rows {
+    for (clock, rows) in clocks.iter().zip(&rows) {
         total(&format!("EDITS, clock {clock}"), rows);
     }
 }
@@ -426,6 +514,7 @@ fn rich() {
     for board in boards() {
         for menu in menus.split(';') {
             let spot = solver(config(&board, menu)).spot;
+            let _turn = turn();
             let mut cold = Solver::with_storage(spot.clone(), Storage::Compressed);
             let a = run(&mut cold, target);
             println!(
