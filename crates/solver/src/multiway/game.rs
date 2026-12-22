@@ -70,7 +70,8 @@ pub struct MwSpot {
     /// combo index of each unordered card pair: pair_combo[a*52+b].
     pub pair_combo: Vec<u16>,
     pub river: MwRiverTable,
-    /// Suit permutations fixing the board pointwise and all three ranges.
+    /// Suit permutations that map the board onto itself as a set (so a pair
+    /// or trips on the board may swap its own suits) and fix all three ranges.
     pub suit_perms: Vec<[u8; 4]>,
     pub hand_perm: [Vec<Vec<u16>>; NP],
     /// Tournament payoff tables when the spot pays ICM.
@@ -223,6 +224,21 @@ impl MwSpot {
             .collect()
     }
 
+    /// The card standing for `c` among its suit twins, and the index of the
+    /// suit permutation that maps `c` onto it. `valid` are the permutations
+    /// that fix the cards dealt so far (`perms_fixing`).
+    pub fn card_rep(&self, c: u8, valid: &[usize]) -> (u8, usize) {
+        let (mut rep, mut k_rep) = (c, 0);
+        for &k in valid {
+            let pc = permute_card(c, &self.suit_perms[k]);
+            if pc < rep {
+                rep = pc;
+                k_rep = k;
+            }
+        }
+        (rep, k_rep)
+    }
+
     /// Total weight of mutually compatible hand triples at the root.
     pub fn root_triple_mass(&self) -> f64 {
         triple_mass(&self.hands)
@@ -372,7 +388,10 @@ fn suit_symmetries(
                     {
                         continue;
                     }
-                    if board.iter().any(|&c| permute_card(c, &pm) != c) {
+                    if board
+                        .iter()
+                        .any(|&c| !board.contains(&permute_card(c, &pm)))
+                    {
                         continue;
                     }
                     let mut tb: [Vec<u16>; NP] = Default::default();

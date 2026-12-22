@@ -1537,7 +1537,8 @@ impl PreflopGpu {
             self.d_mw_compact.slice(0..1)
         };
         let terms = self.d_mw_terms.slice(m0..m0 + mn as usize);
-        let samples = super::super::multiway::SAMPLES as u32;
+        // all 1,024, or a learning pass's rotating share (sample_rotation.rs)
+        let samples = self.mw_samples;
         unsafe {
             if gate != 0 {
                 self.stream

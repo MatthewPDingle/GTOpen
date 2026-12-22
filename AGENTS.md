@@ -1280,7 +1280,7 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   call `restart_after_locks`: the averages are scaled so that the old answer
   counts as `WARM_CLOCK` (20) rounds and the clock goes back to 20
   (`Solver::restart` in `rnr.rs`, `Kept`; the card does the same in
-  `GpuSolver::update_locks`). Going on with every old round, as before 1.61,
+  `GpuSolver::update_locks`). Going on with every old round, as before 1.62,
   took two to three times the rounds, often more than a solve from nothing. A
   solve that still meets its target with the lock goes on as it was (a restart
   would cost it rounds). Scaling the regrets down is worse. So the iteration

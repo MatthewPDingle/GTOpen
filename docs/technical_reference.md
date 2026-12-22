@@ -98,6 +98,10 @@ it is offered as all-in instead. With 76 behind on the flop and a threshold of
   flops, ~2.2x on monotone, no effect on rainbow. Exact (verified against the
   non-isomorphic solver). Read-only CFV traversals can skip zero-opponent-reach
   subtrees; learning traversals still update their own strategy averages there.
+  The three-player engine does the same on the processor and on the card
+  (`multiway/gpu.rs`): about 1.6 times fewer runouts on two-tone and paired
+  flops and 3.5 times fewer on one-suit flops, and the arenas on the card hold
+  only the branches that are swept.
 - **Trees**: per-street/per-player bet, raise and (OOP) donk sizes, all-in
   threshold conversion, raise caps, NL min-raise rules, rake (% + cap),
   flop/turn/river root. EVs use the pot-share convention (EV OOP + EV IP =

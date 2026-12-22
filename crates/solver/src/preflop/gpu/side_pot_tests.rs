@@ -10,7 +10,7 @@ fn table() -> Arc<EquityTable> {
     T.get_or_init(|| Arc::new(EquityTable::build(300))).clone()
 }
 
-fn configs() -> Vec<PreflopConfig> {
+pub(super) fn configs() -> Vec<PreflopConfig> {
     let three: PreflopConfig = serde_json::from_value(serde_json::json!({
         "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0],
         "stack": 40.0, "stacks": [40.0, 3.0, 40.0], "open_raises": [2.5],

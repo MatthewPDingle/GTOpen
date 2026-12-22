@@ -693,7 +693,17 @@ mod on_the_card {
     /// together. Every table must agree bit for bit after every step:
     /// eager launches first, then the captured graphs, an evaluation each
     /// round, and for learned flop values a refresh and re-upload midway.
-    fn step_for_step(name: &str, mut s: PreflopSolver, prepare: impl Fn(&mut PreflopSolver)) {
+    fn step_for_step(name: &str, s: PreflopSolver, prepare: impl Fn(&mut PreflopSolver)) {
+        steps_match(name, s, false, prepare);
+    }
+
+    /// `rotate`: every engine learns on the app's rotating share of the samples.
+    fn steps_match(
+        name: &str,
+        mut s: PreflopSolver,
+        rotate: bool,
+        prepare: impl Fn(&mut PreflopSolver),
+    ) {
         for _ in 0..12 {
             s.iterate();
         }
@@ -723,6 +733,12 @@ mod on_the_card {
                 assert_eq!(g.layout(), pinned, "{name}");
             }
             assert_eq!(bits(g).0, bits(&normal).0, "{name}: uploaded tables");
+        }
+        if rotate {
+            for g in large.iter_mut().chain([&mut normal]) {
+                g.learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED).unwrap();
+                assert_eq!(g.learning_samples(), LEARN_SAMPLES, "{name}");
+            }
         }
         let start = s.iteration;
         let mut clocks = vec![start; cuts.len()];
@@ -818,6 +834,17 @@ mod on_the_card {
         }
     }
 
+    /// A part prices its pots on the window the whole tree would: the parts of
+    /// one seat's pass share it, and a check reads every sample again.
+    #[test]
+    fn large_game_mode_matches_on_a_rotating_share_of_the_samples() {
+        for (name, s) in fixtures().into_iter().chain(net3_fixtures()) {
+            if s.n > 2 {
+                steps_match(name, s, true, |_| {});
+            }
+        }
+    }
+
     #[test]
     fn large_game_mode_matches_with_the_three_player_net() {
         for (name, s) in net3_fixtures() {
@@ -863,8 +890,17 @@ mod on_the_card {
         );
         let mut large = PreflopGpu::new_large_pinned(&s, 4000, Some(8), Some(pinned)).unwrap();
         assert_eq!(large.layout(), pinned);
+        // a rotating share needs no whole batches here
+        for g in [&mut normal, &mut large] {
+            g.learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED).unwrap();
+        }
         let (mut a, mut b) = (s.iteration, s.iteration);
-        for round in 0..4 {
+        for round in 0..6 {
+            if round == 3 {
+                // and every sample from here on, as the app does near the end
+                normal.set_rotating(false).unwrap();
+                large.set_rotating(false).unwrap();
+            }
             normal.try_iterate_counter(&mut a, None).unwrap();
             large.try_iterate_counter(&mut b, None).unwrap();
             let (want, got) = (
