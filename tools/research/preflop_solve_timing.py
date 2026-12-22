@@ -89,16 +89,16 @@ GAMES = {
     ),
     "final_table": game(
         8, stack=30.0, ante=0.125, open_raises=[2.0], max_raises=3, add_allin=True,
-        rake_pct=0.0, rake_cap=0.0, icm=payouts(8, 8, 30.0)
+        rake_pct=0.0, rake_cap=0.0, card_removal=True, icm=payouts(8, 8, 30.0)
     ),
     # stacks of a real final table: side pots and payouts together
     "final_table_stacks": game(
         6, stack=40.0, stacks=[40.0, 11.0, 28.0, 35.0, 18.0, 24.0], ante=0.125, open_raises=[2.0],
-        max_raises=3, add_allin=True, rake_pct=0.0, rake_cap=0.0, icm=payouts(6, 6, 26.0)
+        max_raises=3, add_allin=True, rake_pct=0.0, rake_cap=0.0, card_removal=True, icm=payouts(6, 6, 26.0)
     ),
     "bubble": game(
         8, stack=25.0, ante=0.125, open_raises=[2.0], max_raises=3, add_allin=True,
-        rake_pct=0.0, rake_cap=0.0, icm=payouts(152, 8, 25.0)
+        rake_pct=0.0, rake_cap=0.0, card_removal=True, icm=payouts(152, 8, 25.0)
     ),
 }
 
@@ -190,7 +190,10 @@ def follow(args, name, iterations, target):
 
 
 def solve(args, name):
-    built = call(args.url, "/api/preflop/spot", {**GAMES, **LADDER}[name])
+    config = {**GAMES, **LADDER}[name]
+    if args.no_blockers:
+        config = {k: v for k, v in config.items() if k != "card_removal"}
+    built = call(args.url, "/api/preflop/spot", config)
     row = go(args, name, args.iterations, args.target)
     row["nodes"] = built.get("nodes")
     if args.save:
@@ -262,6 +265,7 @@ def main():
     r.add_argument("--max-seconds", type=float, default=0, help="stop a solve after this long (0: never)")
     r.add_argument("--check-every", type=int, default=50, help="rounds between accuracy checks (50, as the page asks)")
     r.add_argument("--turn", action="store_true", help="hold the machine's shared turn on the card while a solve runs")
+    r.add_argument("--no-blockers", action="store_true", help="leave blockers out of every game")
     r.add_argument("--save", default="", help="save each solved game under this prefix")
     r.add_argument("--reference", type=int, default=0, metavar="ROUNDS",
                    help="then solve on for up to this many rounds to a fifth of the target, saved as PREFIX-GAME-reference")
