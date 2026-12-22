@@ -1173,6 +1173,8 @@ async function startSolve() {
       // read by a three-player solve only (the Advanced opener)
       engine: $('run-engine').value,
       algorithm: $('run-algo').value,
+      river_mode: $('run-river-mode').value,
+      compact_reach: $('run-compact-reach').checked,
     });
     clearError();
     solveErrorShown = '';

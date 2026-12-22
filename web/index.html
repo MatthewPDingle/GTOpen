@@ -189,11 +189,13 @@
               <label data-tip="Safety cap: the solve stops earlier when the accuracy target is hit.">max iterations <input type="number" id="run-iters" value="1000" min="10"></label>
               <label data-tip="Stop when a perfect counter-strategy could only gain this much, as % of the pot. 0.5% for quick looks, 0.2–0.3% for serious study.">target exploit % pot <input type="number" id="run-target" value="0.3" min="0.05" step="0.05"></label>
             </div>
-            <details class="solve-adv only-3" id="solve-adv">
+            <details class="solve-adv" id="solve-adv">
               <summary>Advanced</summary>
               <div class="field-grid">
-                <label data-tip="Auto uses the GPU when the spot fits its memory, and the CPU when it does not.">Solve on <select id="run-engine"><option value="auto">Auto</option><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label>
-                <label data-tip="The solving method. DCFR is the default and the one to keep unless you are comparing methods.">Algorithm <select id="run-algo"><option value="dcfr">DCFR</option><option value="cfr+">CFR+</option><option value="pcfr+">PCFR+</option></select></label>
+                <label class="only-3" data-tip="Auto uses the GPU when the spot fits its memory, and the CPU when it does not.">Solve on <select id="run-engine"><option value="auto">Auto</option><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label>
+                <label class="only-3" data-tip="The solving method. DCFR is the default and the one to keep unless you are comparing methods.">Algorithm <select id="run-algo"><option value="dcfr">DCFR</option><option value="cfr+">CFR+</option><option value="pcfr+">PCFR+</option></select></label>
+                <label data-tip="GPU river arena precision: Compact (i8/u8 sqrt) halves river VRAM (~0.06% floor); Balanced (i8/u16) saves 25% with exact-grade accuracy; Exact uses 16-bit.">River <select id="run-river-mode"><option value="compact" selected>Compact (i8/u8 sqrt)</option><option value="i8_u16">Balanced (i8/u16)</option><option value="exact">Exact (16-bit)</option></select></label>
+                <label class="check" data-tip="Store GPU reach buffers as u16 sqrt-companded (-50% reach VRAM, negligible accuracy impact)."><input type="checkbox" id="run-compact-reach" checked> u16 reach</label>
               </div>
             </details>
             <div class="build-row">

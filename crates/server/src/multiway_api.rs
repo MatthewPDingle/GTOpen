@@ -398,7 +398,7 @@ async fn build(
     Ok(Json(info))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct SolveRequest {
     #[serde(default = "default_iters")]
@@ -414,6 +414,13 @@ struct SolveRequest {
     engine: Option<String>,
     #[serde(default)]
     algorithm: Option<String>,
+    /// GPU river arena precision: "exact" | "i8_u16" | "compact".
+    #[serde(default)]
+    river_mode: Option<String>,
+    /// Store GPU reach buffers as sqrt-companded u16 (-50% reach VRAM).
+    #[serde(default)]
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    compact_reach: Option<bool>,
 }
 fn default_iters() -> u32 {
     1000
@@ -445,6 +452,7 @@ async fn solve(Json(req): Json<SolveRequest>) -> Result<Json<serde_json::Value>,
     if !matches!(engine.as_str(), "auto" | "gpu" | "cpu") {
         return Err(bad_request("engine must be auto, gpu or cpu"));
     }
+    crate::validate_river_mode(req.river_mode.as_deref()).map_err(bad_request)?;
     sess.stop.store(false, Ordering::Relaxed);
     {
         let mut st = lock_unpoisoned(&MW.status);
@@ -519,10 +527,18 @@ fn run(
 ) -> Result<&'static str, String> {
     #[cfg(feature = "gpu")]
     if engine != "cpu" {
+        let gpu_opts = solver::multiway::gpu::MwGpuOptions {
+            river_mode: match req.river_mode.as_deref() {
+                Some(s) => Some(solver::multiway::gpu::parse_river_mode(s)?),
+                None => None,
+            },
+            compact_reach: req.compact_reach,
+            ..Default::default()
+        };
         let gpu = {
             let mut s = lock_unpoisoned(&solver);
             s.ensure_symmetric();
-            solver::multiway::gpu::MwGpuSolver::from_solver(&s)
+            solver::multiway::gpu::MwGpuSolver::from_solver_with(&s, &gpu_opts)
         };
         match gpu {
             Ok(mut g) => {

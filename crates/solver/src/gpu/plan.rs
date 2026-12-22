@@ -22,6 +22,36 @@ use crate::{
     tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
 
+/// River action-node (`street >= 2`) arena encoding under quantized GPU arenas.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HuRiverMode {
+    /// Exact 16-bit (`i16` regrets + `u16` strategy sums) on all streets.
+    #[default]
+    Exact16,
+    /// Sqrt-companded `i8` regrets + sqrt-companded `u8` strategy sums.
+    CompactU8Sqrt,
+    /// Sqrt-companded `i8` regrets + node-scaled `u16` strategy sums.
+    I8RegretU16Strat,
+}
+
+impl HuRiverMode {
+    pub fn is_compact(self) -> bool {
+        self != Self::Exact16
+    }
+
+    pub fn uses_u16_strat(self) -> bool {
+        self == Self::I8RegretU16Strat
+    }
+
+    pub fn kernel_code(self) -> i32 {
+        match self {
+            Self::Exact16 => 0,
+            Self::CompactU8Sqrt => 1,
+            Self::I8RegretU16Strat => 2,
+        }
+    }
+}
+
 /// Plan layout options (see [`GpuPlan::build_with`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PlanOptions {
@@ -31,6 +61,22 @@ pub struct PlanOptions {
     /// reuses them (mode 1 after mode 0 under rake, "trust the read") must
     /// recompute them; `GpuSolver` does so whenever the plan has this set.
     pub terminal_scratch: bool,
+    /// Store river action nodes (`street >= 2`) in a separate compact arena.
+    pub river_compact: bool,
+    /// River arena encoding (overrides `river_compact` when not `Exact16`).
+    pub river_mode: HuRiverMode,
+}
+
+impl PlanOptions {
+    pub fn effective_river_mode(&self) -> HuRiverMode {
+        if self.river_mode != HuRiverMode::Exact16 {
+            self.river_mode
+        } else if self.river_compact {
+            HuRiverMode::CompactU8Sqrt
+        } else {
+            HuRiverMode::Exact16
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -97,9 +143,16 @@ pub struct GpuPlan {
     // Per-node arrays (length num_nodes).
     pub node_player: Vec<i32>,
     pub node_na: Vec<i32>,
+    pub node_street: Vec<u8>,
     /// Arena offsets; compact plans use u64::MAX for inactive action nodes.
+    /// When `river_compact` is true, flop/turn nodes (`street < 2`) index into
+    /// the i16/u16 arena (`arena_elements`), while river nodes (`street >= 2`)
+    /// index into the river-compact arena (`rv_elements`).
     pub node_data_off: Vec<u64>,
     pub arena_elements: [usize; 2],
+    pub rv_elements: [usize; 2],
+    pub river_compact: bool,
+    pub river_mode: HuRiverMode,
     pub node_children_start: Vec<u32>,
     pub node_twin: Vec<f32>,
     pub node_tlose: Vec<f32>,
@@ -441,10 +494,14 @@ impl GpuPlan {
         }
 
         // --- Per-node scalar arrays -----------------------------------------
+        let river_mode = opts.effective_river_mode();
+        let river_compact = river_mode.is_compact();
         let mut node_player = vec![0i32; n];
         let mut node_na = vec![0i32; n];
+        let mut node_street = vec![0u8; n];
         let mut node_data_off = vec![u64::MAX; n];
         let mut arena_elements = [0usize; 2];
+        let mut rv_elements = [0usize; 2];
         let mut node_children_start = vec![0u32; n];
         let mut node_twin = vec![0f32; n];
         let mut node_tlose = vec![0f32; n];
@@ -453,10 +510,17 @@ impl GpuPlan {
         for (ni, node) in spot.tree.nodes.iter().enumerate() {
             node_player[ni] = node.player as i32;
             node_na[ni] = node.num_children as i32;
+            node_street[ni] = node.street;
             if node.kind == KIND_ACTION && reached[ni] {
                 let p = node.player as usize;
-                node_data_off[ni] = arena_elements[p] as u64;
-                arena_elements[p] += node.num_children as usize * nh[p];
+                let count = node.num_children as usize * nh[p];
+                if river_compact && node.street >= 2 {
+                    node_data_off[ni] = rv_elements[p] as u64;
+                    rv_elements[p] += count;
+                } else {
+                    node_data_off[ni] = arena_elements[p] as u64;
+                    arena_elements[p] += count;
+                }
             }
             node_children_start[ni] = node.children_start;
             node_twin[ni] = node.t_win as f32;
@@ -476,10 +540,11 @@ impl GpuPlan {
         }
 
         // Packing adds host copy/restore work. Keep direct whole-arena DMA
-        // when unreachable blocks save less than 5% of action storage.
+        // when unreachable blocks save less than 5% of action storage (not when
+        // river nodes live in a separate compact arena).
         let full_elements = spot.tree.data_size[0] + spot.tree.data_size[1];
         let packed_elements = (arena_elements[0] + arena_elements[1]) as u64;
-        if full_elements - packed_elements < full_elements / 20 {
+        if !river_compact && full_elements - packed_elements < full_elements / 20 {
             arena_elements = [
                 spot.tree.data_size[0] as usize,
                 spot.tree.data_size[1] as usize,
@@ -560,8 +625,12 @@ impl GpuPlan {
             hand_perm_flat,
             node_player,
             node_na,
+            node_street,
             node_data_off,
             arena_elements,
+            rv_elements,
+            river_compact,
+            river_mode,
             node_children_start,
             node_twin,
             node_tlose,
@@ -856,9 +925,9 @@ impl GpuPlan {
     pub fn table_bytes(&self) -> u64 {
         let n = self.num_nodes as u64;
         let w = |len: usize| len as u64 * 4;
-        // player, na, data offset (8), children start, cdiv, river slot,
+        // player, na, street (1), data offset (8), children start, cdiv, river slot,
         // cc span (2), reach slot (2), cfv slot, lock offsets (2 × 8)
-        let per_node = n * (4 + 4 + 8 + 4 + 4 + 4 + 8 + 8 + 4 + 16)
+        let per_node = n * (4 + 4 + 1 + 8 + 4 + 4 + 4 + 8 + 8 + 4 + 16)
             + w(self.node_twin.len() + self.node_tlose.len() + self.node_ttie.len());
         let lists = w(self.action_nodes.len()
             + self.chance_parents.len()
@@ -886,8 +955,8 @@ impl GpuPlan {
                 + self.riv_card_off[p].len()
                 + self.riv_card_pos[p].len());
         }
-        // lock sigma placeholder, fit stride + 2 index words, discounts, eval roots
-        let scalars = w(1 + 48 + 2 + 3 + 4 * self.nh_max);
+        // lock sigma placeholder, fit stride + 2 index words, discounts, iter counter, eval roots
+        let scalars = w(1 + 48 + 2 + 3 + 1 + 4 * self.nh_max);
         per_node + lists + hands + river + scalars
     }
 }
@@ -1152,6 +1221,7 @@ mod tests {
                     iso,
                     &PlanOptions {
                         terminal_scratch: true,
+                        ..Default::default()
                     },
                 );
                 let layout = HuLayout::from_plan(&spot, &resident);
@@ -1175,6 +1245,7 @@ mod tests {
                         iso,
                         &PlanOptions {
                             terminal_scratch: true,
+                            ..Default::default()
                         },
                         &groups,
                     )
@@ -1341,7 +1412,8 @@ mod tests {
                     &spot,
                     iso,
                     &PlanOptions {
-                        terminal_scratch: true
+                        terminal_scratch: true,
+                        ..Default::default()
                     },
                     &bad
                 )
@@ -1396,7 +1468,14 @@ mod tests {
             for (iso, terminal_scratch) in
                 [(false, false), (true, false), (false, true), (true, true)]
             {
-                let plan = GpuPlan::build_with(&spot, iso, &PlanOptions { terminal_scratch });
+                let plan = GpuPlan::build_with(
+                    &spot,
+                    iso,
+                    &PlanOptions {
+                        terminal_scratch,
+                        ..Default::default()
+                    },
+                );
                 assert_eq!(plan.terminal_scratch, terminal_scratch);
                 assert_eq!(plan.cfv_slot[0], 0);
                 let mut used = vec![false; plan.cfv_blocks];
