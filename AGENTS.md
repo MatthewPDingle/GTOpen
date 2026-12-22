@@ -1273,6 +1273,30 @@ then `compare`), not a setting. Tests: `tests/warm.rs`, the `Carry` tests in
 `sweep.rs`, `tests/gpu.rs::gpu_warm_start_is_a_head_start`; manual bench
 `tests/warm_bench.rs`.
 
+When a solve checks its accuracy (`crates/solver/src/check_plan.rs`): a check
+changes nothing in the solve but costs as much as a few rounds, so
+`CheckPlan` leaves out those that cannot be the last one. Checks stay on the
+old grid (every 10 rounds after the flop, two or three players; every 50 in the
+Preflop Lab, where Leafnet refreshes). From the last checks it works out when
+the gap will reach the target (a straight line in log round / log gap), goes 85%
+of the way there, and never further than half the rounds done or four grid
+steps. So a solve ends at the round where a check at every grid point would end
+it. Preflop has a second mark, `SWITCH_GAP` (0.01 bb), where the card goes from
+rotating samples to all 1,024: missing that round would change the digits.
+Rounds and gaps are all it looks at, never the clock, so a solve ends at the
+same round on every machine; keep it that way. `check_every` in `/api/solve`,
+`/api/preflop/solve` and `/api/mw/solve` is a test switch: a number brings back
+fixed spacing. Reports, My Hands and size comparisons still check every 20
+rounds (the plan would save them 0.4%).
+
+`CopyPace` (same file) says when a running solve is copied off the card so that
+Browse can show it: at least a second apart and at most about 5% of the time.
+This one does go by the clock, because a copy changes nothing. On a 5090 a copy
+of a big flop costs as much as 17 rounds, more than all the checks. To
+judge a change: `examples/check_trace.rs` records a solve's gap at every grid
+point and replays a plan on it; `tools/research/check_timing.py app` runs
+two builds of the server on ten spots and compares rounds, times and strategies.
+
 Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
 
 - AFTER A LOCK. `Solver::locks_moved` is set by every change of the locks (and

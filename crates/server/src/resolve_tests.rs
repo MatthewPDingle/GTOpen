@@ -37,12 +37,16 @@ async fn build(state: &Arc<AppState>, req: SpotRequest) -> Arc<Mutex<Solver>> {
     guard.as_ref().unwrap().solver.clone()
 }
 
-/// Solve to `target` % pot; the status at the end and the rounds it took.
-async fn solve(state: &Arc<AppState>, target: f64) -> (StatusInfo, u32) {
+/// Solve to `target` % pot; the status at the end.
+async fn solve_checking(
+    state: &Arc<AppState>,
+    target: f64,
+    check_every: Option<u32>,
+) -> StatusInfo {
     let req = SolveRequest {
         max_iterations: 5000,
         target_exploit_pct: target,
-        check_every: Some(10),
+        check_every,
         algorithm: None,
         trust: None,
         sweep: None,
@@ -54,9 +58,37 @@ async fn solve(state: &Arc<AppState>, target: f64) -> (StatusInfo, u32) {
         if st.state != "running" {
             assert_eq!(st.state, "done", "{}", st.error);
             assert!(st.exploit_pct <= target);
-            // checks come every 10 rounds
-            let rounds = 10 * st.history.len() as u32;
-            return (st, rounds);
+            return st;
+        }
+    }
+}
+
+/// The status at the end of a solve to `target` and the rounds it took.
+async fn solve(state: &Arc<AppState>, target: f64) -> (StatusInfo, u32) {
+    let st = solve_checking(state, target, Some(10)).await;
+    // checks come every 10 rounds
+    let rounds = 10 * st.history.len() as u32;
+    (st, rounds)
+}
+
+/// Left alone, a solve looks at its accuracy less often than every 10 rounds
+/// and still ends at the same round with the same gap.
+#[tokio::test]
+async fn a_solve_ends_where_checks_every_10_rounds_would_end_it() {
+    for target in [1.0, 0.1] {
+        let mut ends = vec![];
+        for check_every in [Some(10), None] {
+            let state = Arc::new(AppState::default());
+            drop(build(&state, spot(IP, "50")).await);
+            ends.push(solve_checking(&state, target, check_every).await);
+        }
+        let (plain, own) = (&ends[0], &ends[1]);
+        assert_eq!(plain.iteration, own.iteration);
+        assert!((plain.exploit_pct - own.exploit_pct).abs() < 1e-3);
+        assert!(own.history.len() <= plain.history.len());
+        if target < 1.0 {
+            let (own, plain) = (own.history.len(), plain.history.len());
+            assert!(own * 3 < plain * 2, "{own} checks, {plain} before");
         }
     }
 }

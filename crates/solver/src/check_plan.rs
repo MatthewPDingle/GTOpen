@@ -11,8 +11,8 @@
 //!
 //! So a solve still ends only on a check that meets its target, and never at
 //! a round where the plain spacing would not have looked. On recorded solves
-//! (`tools/research/check_timing.py`) it ends at the very same round in all
-//! but a few of a hundred, with half to a third of the checks.
+//! (`tools/research/check_timing.py`) it ended at the very same round for
+//! every target tried, with half to a third of the checks.
 //!
 //! The plan reads nothing but rounds and gaps, never the clock: the same solve
 //! must stop at the same round on every machine and on every run.
@@ -70,18 +70,16 @@ impl CheckPlan {
         }
     }
 
-    /// Two or three players after the flop; `target` in % of the pot. Nothing
-    /// solved from scratch gets anywhere in the first few rounds.
+    /// Two or three players after the flop; `target` in % of the pot.
     pub fn postflop(base: u32, target: f64) -> CheckPlan {
-        let first = if base == 0 { 2 } else { 1 };
-        CheckPlan::new(base, &[target], POSTFLOP_EVERY, first)
+        CheckPlan::new(base, &[target], POSTFLOP_EVERY, 1)
     }
 
-    /// The Preflop Lab; `target` is the summed gap in bb. `net`: flops are
-    /// priced by Leafnet, whose first refresh comes with the first step and
-    /// moves everything; a gap measured there says little.
-    pub fn preflop(base: u32, target: f64, net: bool) -> CheckPlan {
-        let first = if base == 0 && net { 2 } else { 1 };
+    /// The Preflop Lab; `target` is the summed gap in bb. `slow`: every seat
+    /// still learns and Leafnet prices the flops. Its first refresh comes with
+    /// the first step and moves everything, so nothing can end there.
+    pub fn preflop(base: u32, target: f64, slow: bool) -> CheckPlan {
+        let first = if base == 0 && slow { 2 } else { 1 };
         CheckPlan::new(
             base,
             &[target.max(SWITCH_GAP), target],
@@ -239,14 +237,14 @@ mod tests {
     #[test]
     fn a_solve_ends_where_the_plain_spacing_ends_it_with_fewer_checks() {
         for power in [1.0, 1.3, 2.0, 3.0] {
-            for met in [57u32, 140, 333, 900, 2500] {
+            for met in [3u32, 10, 57, 140, 333, 900, 2500] {
                 let target = 0.3;
                 let gap = |n: u32| target * (met as f64 / n as f64).powf(power);
                 let seen = checks(CheckPlan::postflop(0, target), target, gap);
                 let plain = met.div_ceil(10) * 10;
                 assert_eq!(seen.last(), Some(&plain), "{met} {power}: {seen:?}");
                 assert!(seen.iter().all(|n| n % 10 == 0), "{seen:?}");
-                assert!(seen.len() as u32 <= 5 + plain / 30, "{met}: {seen:?}");
+                assert!(seen.len() as u32 <= 6 + plain / 30, "{met}: {seen:?}");
             }
         }
     }
@@ -286,7 +284,7 @@ mod tests {
         let seen = checks(CheckPlan::preflop(0, 0.005, true), 0.005, gap);
         assert_eq!(seen, [100, 150, 250, 400, 600, 700, 900, 950, 1000]);
         assert_eq!(gap(700).max(0.0095), gap(700), "just under the switch");
-        // without the net the first step already says something
+        // a game that may be done in a moment: from the first step on
         assert!(CheckPlan::preflop(0, 0.005, false).due(50));
         // gone on after STOP at an odd round: back on the refresh rounds
         let plan = CheckPlan::preflop(623, 0.005, true);
@@ -312,7 +310,7 @@ mod tests {
     #[test]
     fn a_restart_looks_again_soon() {
         let mut plan = CheckPlan::postflop(0, 0.3);
-        assert!(!plan.due(19) && plan.due(20));
+        assert!(!plan.due(9) && plan.due(10));
         plan.measured(400, 0.4);
         plan.restart(20);
         assert!(!plan.due(29) && plan.due(30));

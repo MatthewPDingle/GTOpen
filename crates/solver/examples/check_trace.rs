@@ -254,7 +254,7 @@ fn preflop(args: &[String]) {
 fn replay(args: &[String]) {
     use solver::check_plan::CheckPlan;
     let every: u32 = number(args, 2, 10);
-    let first: u32 = number(args, 3, 2);
+    let first: u32 = number(args, 3, 1);
     let targets: Vec<f64> = args[4].split(',').map(|t| t.parse().unwrap()).collect();
     let mark = env("REPLAY_MARK").and_then(|v| v.parse::<f64>().ok());
     let (mut time, mut same, mut solves) = (0.0, 0, 0);

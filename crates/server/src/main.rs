@@ -2555,8 +2555,8 @@ async fn pf_solve(
             // rounds Leafnet refreshes at, also when a stopped solve goes on.
             let (start_round, mut plan) = {
                 let s = lock_unpoisoned(&solver);
-                let net = s.leaf_terminals().is_some();
-                let plan = CheckPlan::preflop(s.iteration, req.target_gap, net)
+                let slow = s.leaf_terminals().is_some() && s.live_seats().iter().all(|l| *l);
+                let plan = CheckPlan::preflop(s.iteration, req.target_gap, slow)
                     .every(s.iteration, req.check_every);
                 (s.iteration, plan)
             };
