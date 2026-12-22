@@ -178,14 +178,14 @@ fn flops_path(doc: &std::path::Path) -> std::path::PathBuf {
     doc.with_extension("flops.json")
 }
 
-fn write_atomic(path: &std::path::Path, v: &serde_json::Value) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &std::path::Path, v: &serde_json::Value) -> Result<(), String> {
     let text = serde_json::to_string(v).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
-fn read_json(path: &std::path::Path) -> Option<serde_json::Value> {
+pub(crate) fn read_json(path: &std::path::Path) -> Option<serde_json::Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
@@ -349,7 +349,7 @@ fn pick_action(
 }
 
 /// How often the acting range takes each action (weighted by reach).
-fn range_freqs(view: &solver::query::NodeView) -> Vec<f64> {
+pub(crate) fn range_freqs(view: &solver::query::NodeView) -> Vec<f64> {
     let na = view.actions.len();
     let Some(actor) = view.player else {
         return vec![0.0; na];
@@ -368,7 +368,7 @@ fn range_freqs(view: &solver::query::NodeView) -> Vec<f64> {
         .collect()
 }
 
-fn same_combo(h: (u8, u8), want: (u8, u8)) -> bool {
+pub(crate) fn same_combo(h: (u8, u8), want: (u8, u8)) -> bool {
     (h.0 == want.0 && h.1 == want.1) || (h.0 == want.1 && h.1 == want.0)
 }
 
@@ -699,7 +699,7 @@ fn whys_of(at: &Decision, chosen: usize, seen: &mut Splits) -> Vec<serde_json::V
 /// and for one the range hardly makes that the user did not make either,
 /// since nobody was trained on the reply to it (the user's own was solved on
 /// before this).
-fn folds_of(
+pub(crate) fn folds_of(
     solver: &Solver,
     path: &[PathStep],
     view: &solver::query::NodeView,
@@ -726,6 +726,30 @@ fn folds_of(
             Some(shares[fold])
         })
         .collect()
+}
+
+/// WHY for an answer given in practice: what a checked hand keeps with its
+/// decision (`why`, `whys`, `opp`), read off the open solve. A choice the
+/// range hardly makes has no solved line to read, the user's own included.
+pub(crate) fn answer_whys(
+    solver: &Solver,
+    path: &[PathStep],
+    view: &solver::query::NodeView,
+    who: usize,
+    want: (u8, u8),
+    chosen: usize,
+) -> serde_json::Value {
+    let at = Decision {
+        solver,
+        path,
+        view,
+        who,
+        want,
+    };
+    let mut seen = Splits::default();
+    let why = why_of(&at, chosen, &mut seen);
+    let whys = whys_of(&at, chosen, &mut seen);
+    serde_json::json!({ "why": why, "whys": whys, "opp": seen.opp })
 }
 
 struct Walked {

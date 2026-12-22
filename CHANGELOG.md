@@ -2,6 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.60.0 - 2026-12-22
+
+- New tab, 5 · PRACTICE: you see the table and act, and the solve's answer comes after you do. It is the same answer an opened hand in My Hands shows: what the solve does with your cards, what each action gives up, ODDS and WHY.
+- Your leaks: hands you played are dealt again at one decision, up to 20 in a round. A round is one of your leaks or a mix of them all, and the hands that cost you are mixed with ones you got right. After each answer it says what you did when you played the hand. Your hands are already checked, so nothing has to be solved.
+- The solve you have open: whole hands from the flop, turn or river on. You play one seat and the solve plays the other, up to a fold or the showdown.
+- Before the flop: one decision a hand from the game open in the Preflop Lab. Pick your seat and the spot: first in, facing an open or facing a 3-bet.
+- CLOSE ONES leaves out the easy hands: you get cards whose two best plays are worth nearly the same.
+- At the end of a round: how many you played as the solve, what the misses cost next to what they cost when you played them for real, and each miss with its WHY. PRACTICE THESE AGAIN deals only those. Your last rounds are listed under LATELY.
+- On a phone each hand is a full screen with the buttons in reach of your thumb. At the desk the keys work too: F, C, R, A, the numbers for the bet sizes, and space for the next hand.
+- The six tab names at the top now stay on one line in a window down to about 1,500 pixels wide, also while a solve runs, and on a phone the top bar no longer makes the page slide sideways.
+- My Hands: the note that the solve mixes several actions, "so none of them is a mistake", no longer shows under an action that was a mistake.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.59.0 - 2026-12-22
 
 - My Hands: type in a hand you played at a real table. ENTER A LIVE HAND, beside the place for a hand history file, opens a table you click. Pick your seat and your two cards, then say what each player did: fold, check, call, one of the usual sizes, or any amount. Click a seat further round and everyone before it folds. The flop, turn and river come from a deck you click or from the keyboard. Amounts are in dollars or in big blinds.

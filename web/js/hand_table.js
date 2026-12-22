@@ -39,7 +39,8 @@ const SHAPES = {
     chip: p => (Math.abs(p.x - 50) < 8
       ? { x: 50, y: p.y < 50 ? p.y + 13 : p.y - 16.5 }
       : { x: p.x + (50 - p.x) * 0.44, y: p.y + (50 - p.y) * (Math.abs(p.y - 50) < 14 ? 0.05 : 0.3) + (Math.abs(p.y - 50) < 5 ? 11 : 0) }),
-    button: (p, me) => ({ x: p.x + (p.x > 51 ? -11.6 : 11.6), y: p.y + (me ? 3 : 5.5) }),
+    // beside the seat's box, and clear of its chips, which lie lower at the top seats
+    button: (p, me) => ({ x: p.x + (p.x > 51 ? -12.3 : 12.3), y: p.y + (me ? 3 : p.y <= 36 && Math.abs(p.x - 50) >= 8 ? 0 : 5.5) }),
   },
 };
 
@@ -60,7 +61,8 @@ export function tableHtml({
 }) {
   const place = SHAPES[shape] || SHAPES.wide;
   const spots = place.at(hand.n, hand.hero);
-  const btn = buttonSeat(hand.n);
+  // a hand of a two-player spot names the seat with the button itself (-1: neither)
+  const btn = hand.button ?? buttonSeat(hand.n);
   const seats = hand.seats.map((seat, i) => {
     const me = i === hand.hero, acted = f.step?.p === i && !!badge, now = i === turn;
     const cls = ['mh-seat', me ? 'me' : f.live[i] ? 'vs' : '', spots[i].y > 50 ? 'low' : '', f.live[i] ? '' : 'out',
