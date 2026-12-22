@@ -126,7 +126,7 @@ fn actual_partial_allocation_failure_recovers_without_leaking_or_changing_math()
         EVENTS.with(|x| x.borrow_mut().clear());
         ARMED.with(|x| x.set(true));
         let (mut g, report) =
-            PreflopGpu::adaptive_with_offsets(&s, 2000, Ok(2_000_000_000), narrow).unwrap();
+            PreflopGpu::adaptive_with_offsets(&s, 2000, Ok(2_000_000_000), narrow, false).unwrap();
         assert!(
             !report.narrow_offsets,
             "fallback must report ordinary wide kernels"

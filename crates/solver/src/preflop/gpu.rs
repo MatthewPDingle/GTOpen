@@ -1443,6 +1443,19 @@ fn multiway_terminal_key_stats(s: &PreflopSolver, sources: &[u32], terms: &[u32]
     );
 }
 
+/// What a normal plan of this multiway batch gives up when the game only just
+/// fits the card, or None when it gives up nothing that matters: learning on
+/// a rotating share of the samples needs batches that divide its steps
+/// (sample_rotation.rs), and rounds on every sample take many times longer.
+fn squeezed(mw_batch: usize, hu_cache_left_out: bool) -> Option<String> {
+    if !sample_rotation::whole_batches(mw_batch) {
+        return Some(format!(
+            "in one piece there is only room for {mw_batch}-sample multiway batches"
+        ));
+    }
+    hu_cache_left_out.then(|| "in one piece there is no room for the heads-up cache".into())
+}
+
 impl PreflopGpu {
     pub fn new(s: &PreflopSolver, budget_mb: u64) -> Result<Self, String> {
         Self::new_with_layout(s, budget_mb, true)
@@ -1546,13 +1559,23 @@ impl PreflopGpu {
             unrolled,
             _cohort_limit_mb,
             _narrow,
+            false,
             None,
+        )
+    }
+
+    /// `new`, but only when the game fits without giving up speed (see
+    /// `squeezed`), so that the caller can try large-game mode first.
+    fn new_unsqueezed(s: &PreflopSolver, budget_mb: u64) -> Result<Self, String> {
+        Self::construct(
+            s, budget_mb, true, false, false, false, None, false, true, None,
         )
     }
 
     /// `large` = None builds the normal plan exactly as before. Some swaps
     /// in large-game mode's block tables and scratch sizes (large_game.rs);
-    /// the kernels and every other table are the same.
+    /// the kernels and every other table are the same. `unsqueezed` declines
+    /// a normal plan that memory has made slow, before it allocates anything.
     fn construct(
         s: &PreflopSolver,
         budget_mb: u64,
@@ -1562,6 +1585,7 @@ impl PreflopGpu {
         unrolled: bool,
         _cohort_limit_mb: Option<u64>,
         _narrow: bool,
+        unsqueezed: bool,
         mut large: Option<large_game::Selected>,
     ) -> Result<Self, String> {
         if large.is_some() && (cohorts || unrolled || _narrow) {
@@ -1966,6 +1990,12 @@ impl PreflopGpu {
                 .as_ref()
                 .map_or(eq_cache_fits, |r| r.use_eq_cache),
         };
+        if unsqueezed && large.is_none() && use_multiway {
+            let cache_left_out = !eq_plan.blocks.is_empty() && !use_eq_cache;
+            if let Some(why) = squeezed(mw_batch, cache_left_out) {
+                return Err(format!("{why} (~{need:.0} MB VRAM, budget {budget_mb} MB)"));
+            }
+        }
         if large.is_none() {
             if use_eq_cache && !eq_cache_fits {
                 return Err(

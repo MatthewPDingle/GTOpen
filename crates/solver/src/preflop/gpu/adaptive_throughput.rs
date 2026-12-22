@@ -68,7 +68,9 @@ fn choose<T>(
 }
 
 impl PreflopGpu {
-    /// Prefer shared GPU evaluation when it fits; preserve the normal GPU plan otherwise.
+    /// The fastest plan this card has room for: shared evaluation of the
+    /// whole tree, else the normal plan, else the tree in parts (large-game
+    /// mode). A normal plan that memory has squeezed gives way to the parts.
     pub fn new_throughput(
         s: &PreflopSolver,
         budget_mb: u64,
@@ -105,30 +107,58 @@ impl PreflopGpu {
             Ok(ctx) => ctx.mem_get_info().map(|(free, _)| free).map_err(e),
             Err(error) => Err(e(error)),
         };
-        let result = Self::adaptive_with_offsets(s, budget_mb, free, true);
-        // A game the normal plan cannot hold: the same kernels, the tree
-        // worked through in parts (large_game.rs). Only reached when every
-        // plan above has refused, so a game that fits never comes here.
-        let result = match result {
-            Err(normal) if probe.is_ok() => match Self::new_large(s, budget_mb) {
-                Ok(g) => Ok((
+        let result = Self::in_one_piece_or_parts(s, budget_mb, free, probe.is_ok());
+        drop(probe);
+        result
+    }
+
+    /// The plans as they were chosen before large-game mode took over games
+    /// that only just fit: the tree in one piece whenever that fits at all
+    /// (benchmarks, to time one choice against the other).
+    pub fn new_in_one_piece(
+        s: &PreflopSolver,
+        budget_mb: u64,
+    ) -> Result<(Self, ThroughputSelection), String> {
+        let probe = CudaContext::new(0).map_err(e)?;
+        let free = probe.mem_get_info().map(|(free, _)| free).map_err(e);
+        Self::adaptive_with_offsets(s, budget_mb, free, true, false)
+    }
+
+    fn in_one_piece_or_parts(
+        s: &PreflopSolver,
+        budget_mb: u64,
+        free: Result<usize, String>,
+        card: bool,
+    ) -> Result<(Self, ThroughputSelection), String> {
+        let parts = card && large_game::supported(s).is_ok();
+        let whole = match Self::adaptive_with_offsets(s, budget_mb, free.clone(), true, parts) {
+            Err(whole) if card => whole,
+            other => return other,
+        };
+        let large = match Self::new_large(s, budget_mb) {
+            Ok(g) => {
+                return Ok((
                     g,
                     ThroughputSelection {
                         mode: "large_game",
                         configured_budget_mb: budget_mb,
                         cohort_limit_mb: None,
-                        fallback_reason: Some(normal),
+                        fallback_reason: Some(whole),
                         narrow_offsets: false,
                         static_cdf: false,
                         static_cdf_fallback_reason: None,
                     },
-                )),
-                Err(large) => Err(format!("{normal}; large-game mode: {large}")),
-            },
-            other => other,
+                ))
+            }
+            Err(large) => large,
         };
-        drop(probe);
-        result
+        // no parts after all: a squeezed plan in one piece still beats the CPU
+        if parts {
+            if let Ok(squeezed) = Self::adaptive_with_offsets(s, budget_mb, free, true, false) {
+                return Ok(squeezed);
+            }
+        }
+        Err(format!("{whole}; large-game mode: {large}"))
     }
 
     #[cfg(feature = "preflop-research")]
@@ -139,11 +169,14 @@ impl PreflopGpu {
         Self::new_throughput(s, budget_mb)
     }
 
+    /// The whole tree at once: shared evaluation, else the normal plan (with
+    /// `unsqueezed`, only one that memory has not slowed down).
     fn adaptive_with_offsets(
         s: &PreflopSolver,
         budget_mb: u64,
         free: Result<usize, String>,
         narrow: bool,
+        unsqueezed: bool,
     ) -> Result<(Self, ThroughputSelection), String> {
         let mut static_error = None;
         let (mut g, mut report) = choose(
@@ -176,9 +209,21 @@ impl PreflopGpu {
                     }
                 }
             },
-            || Self::new(s, budget_mb),
+            || {
+                if unsqueezed {
+                    Self::new_unsqueezed(s, budget_mb)
+                } else {
+                    Self::new(s, budget_mb)
+                }
+            },
         )?;
-        if narrow && report.mode == "normal_gpu" && static_cdf::ordinary::compatible(&g) {
+        // Packed rows cannot rotate the samples unless the batches divide the
+        // rotation's steps, and the rotation is worth more than the packing.
+        if narrow
+            && report.mode == "normal_gpu"
+            && sample_rotation::whole_batches(g.mw_batch as usize)
+            && static_cdf::ordinary::compatible(&g)
+        {
             g = match static_cdf::ordinary::promote(g, s, budget_mb) {
                 Ok(g) => g,
                 Err(error) => {
@@ -199,7 +244,24 @@ impl PreflopGpu {
         budget_mb: u64,
         free: Result<usize, String>,
     ) -> Result<(Self, ThroughputSelection), String> {
-        Self::adaptive_with_offsets(s, budget_mb, free, false)
+        Self::adaptive_with_offsets(s, budget_mb, free, false, false)
+    }
+}
+
+#[cfg(test)]
+mod squeezed_tests {
+    use super::super::squeezed;
+
+    #[test]
+    fn a_plan_is_squeezed_when_it_cannot_rotate_or_cache() {
+        for batch in [1, 2, 4, 8, 16, 32] {
+            assert_eq!(squeezed(batch, false), None, "batches of {batch}");
+            assert!(squeezed(batch, true).unwrap().contains("cache"));
+        }
+        for batch in [3, 7, 22, 31] {
+            let why = squeezed(batch, false).unwrap();
+            assert!(why.contains(&format!("{batch}-sample")), "{why}");
+        }
     }
 }
 
@@ -338,7 +400,8 @@ mod tests {
                         _ => Err("test probe failure".into()),
                     };
                     let (g, selection) =
-                        PreflopGpu::adaptive_with_offsets(&s, 2000, free, mode == 4).unwrap();
+                        PreflopGpu::adaptive_with_offsets(&s, 2000, free, mode == 4, false)
+                            .unwrap();
                     assert_eq!(
                         selection.mode,
                         if n == 4 && (mode == 1 || mode == 4) {
@@ -424,7 +487,8 @@ mod tests {
             let before = used();
             static_cdf::FAIL_STAGE.set(stage);
             let (mut g, report) =
-                PreflopGpu::adaptive_with_offsets(&s, 2000, Ok(2_000_000_000), true).unwrap();
+                PreflopGpu::adaptive_with_offsets(&s, 2000, Ok(2_000_000_000), true, false)
+                    .unwrap();
             assert_eq!(report.mode, "retained_cohorts");
             assert!(report.narrow_offsets);
             assert_eq!(report.static_cdf, stage == 0);
@@ -485,6 +549,7 @@ mod tests {
                 2000,
                 Err("forced ordinary selection".into()),
                 true,
+                false,
             )
             .unwrap();
             assert_eq!(report.mode, "normal_gpu");

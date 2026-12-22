@@ -3,7 +3,8 @@
 //! are faster on this card.
 //!
 //! cargo run --release --features gpu -p solver --example preflop_layouts -- a.json b.json ...
-//! Env: LAYOUTS=auto,large     what to time: auto (the usual plan), large, or large:PARTS
+//! Env: LAYOUTS=whole,large    what to time: auto (what the app picks), whole (the tree
+//!                             in one piece), large (in parts) or large:PARTS
 //!      LAYOUT_ROUNDS=60       learning rounds on a rotating share of the samples
 //!      LAYOUT_FULL_ROUNDS=8   learning rounds on every sample after those
 //!      LAYOUT_BUDGET_MB       graphics memory a plan may use (default: free less 1,024 MB)
@@ -34,10 +35,16 @@ fn median(times: &[f64]) -> f64 {
 
 fn engine(s: &PreflopSolver, layout: &str, budget: u64) -> Result<(PreflopGpu, String), String> {
     match layout.split_once(':') {
-        None if layout == "auto" => {
-            let (g, picked) = PreflopGpu::new_throughput(s, budget)?;
+        None if layout == "auto" || layout == "whole" => {
+            let (g, picked) = if layout == "auto" {
+                PreflopGpu::new_throughput(s, budget)?
+            } else {
+                PreflopGpu::new_in_one_piece(s, budget)?
+            };
             let packed = if picked.static_cdf { "+packed" } else { "" };
-            Ok((g, format!("{}{packed}", picked.mode)))
+            let why = picked.fallback_reason.map(|why| format!(" ({why})"));
+            let why = why.unwrap_or_default();
+            Ok((g, format!("{}{packed}{why}", picked.mode)))
         }
         None if layout == "large" => Ok((PreflopGpu::new_large(s, budget)?, "large_game".into())),
         Some(("large", parts)) => {
@@ -58,7 +65,8 @@ fn time_layout(s: &mut PreflopSolver, layout: &str) -> Result<serde_json::Value,
     let budget = number("LAYOUT_BUDGET_MB", free.saturating_sub(1024));
     let t = Instant::now();
     let (mut g, plan) = engine(s, layout, budget)?;
-    g.learn_on_samples(s, LEARN_SAMPLES, LEARN_SEED)?;
+    // the app learns on every sample where the plan declines to rotate them
+    let refused = g.learn_on_samples(s, LEARN_SAMPLES, LEARN_SEED).err();
     let ready = t.elapsed().as_secs_f64();
     let (after, _) = solver::gpu::vram_info_mb().unwrap_or((0, 0));
     let mut round = |g: &mut PreflopGpu| -> Result<f64, String> {
@@ -90,7 +98,7 @@ fn time_layout(s: &mut PreflopSolver, layout: &str) -> Result<serde_json::Value,
     Ok(serde_json::json!({
         "layout": layout, "plan": plan, "parts": g.large_game().map(|l| l.chunks),
         "batch": batch, "hu_cache": eq_cache, "budget_mb": budget,
-        "used_mb": free.saturating_sub(after), "ready_seconds": ready,
+        "no_rotation": refused, "used_mb": free.saturating_sub(after), "ready_seconds": ready,
         "share_round": median(&share[share.len() / 2..]), "share_seconds": share.iter().sum::<f64>(),
         "full_round": median(&full[full.len().min(2)..]), "check": checks[2], "checks": checks,
         // equal to the last digit when two layouts did the same arithmetic
@@ -106,7 +114,7 @@ fn main() {
         eprintln!("usage: preflop_layouts config.json ...");
         std::process::exit(2);
     }
-    let layouts = std::env::var("LAYOUTS").unwrap_or_else(|_| "auto,large".into());
+    let layouts = std::env::var("LAYOUTS").unwrap_or_else(|_| "whole,large".into());
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
     let data = std::fs::read(path).expect("equity table");
     let eq = Arc::new(EquityTable::load_or_build(
