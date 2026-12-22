@@ -752,6 +752,20 @@ game's own config, never `gameInfo`'s summary: that one has no `posts` and
 no straddle, and up to 1.64.1 CHECK THIS HAND refused every straddle hand
 and every game with a big blind ante. A hand has ONE ante, from each player;
 a game's `bb_ante` is compared as each player's share of it.
+TOURNAMENT HANDS (issue 216; made-up file tools/fixtures/hands_tournament.txt):
+the reader gives such a hand `tour` (the tournament's number), and
+`tourMisfit` in `gameFit` decides: the game takes no rake, and the stacks
+that could be won or lost are within `FAR_DEPTH` (a quarter) of the game's,
+the user's against the biggest other one and against every player who called
+or raised before the flop. A site's stacks are before the ante, the Lab's
+after it. A cash hand keeps its note instead: there the odd stack is the
+exception, in a tournament it is every level. Knockouts are `odd` (no bounty
+model), found by the seat lines, the name or a buy-in in three parts; so is
+an ante the big blind alone paid, which a hand has no place for yet. In a
+game with payouts `handIcm` gives the flop the hand's OWN stacks, for every
+hand and not only a tournament's: the export's are the game's, and the
+server refuses a flop played deeper than `behind`. How many players are left
+is in no file, so the stage is what the user chose in the Lab.
 THE PHONE (`PHONE`, 760 px, the same line in app.css): the live hand is the
 whole screen (`.lh` fixed), an upright table (`tableHtml` shape 'tall', the
 replay uses it there too), and the answers as a sheet at the bottom; fields
