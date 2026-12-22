@@ -34,6 +34,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -192,7 +193,7 @@ def ensure_nvrtc(logger) -> List[str]:
         return lib_dirs
     target = Path.home() / ".local" / "cuda-nvrtc"
     logger(f"libnvrtc.so.12 not found in standard CUDA dirs; installing nvidia-cuda-nvrtc-cu12 into {target}")
-    subprocess.run(
+    run_logged(
         [
             sys.executable,
             "-m",
@@ -203,7 +204,7 @@ def ensure_nvrtc(logger) -> List[str]:
             str(target),
             "nvidia-cuda-nvrtc-cu12",
         ],
-        check=True,
+        logger,
     )
     return find_cuda_lib_dirs([target / "nvidia" / "cuda_nvrtc" / "lib"])
 
@@ -263,17 +264,55 @@ def verify_binary(binary: Path, env: Dict[str, str]) -> bool:
         return False
 
 
-def ensure_rust_toolchain(logger, min_minor: int = 98) -> Dict[str, str]:
+def run_logged(
+    cmd,
+    logger,
+    *,
+    cwd: Optional[Path] = None,
+    env: Optional[Dict[str, str]] = None,
+    shell: bool = False,
+) -> int:
+    """Run a subprocess and stream combined stdout+stderr to both console and Drive log."""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd) if cwd is not None else None,
+        env=env,
+        shell=shell,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    assert proc.stdout is not None
+    for raw_line in proc.stdout:
+        text = raw_line.rstrip("\r\n")
+        if text:
+            logger(text)
+    rc = proc.wait()
+    if rc != 0:
+        raise subprocess.CalledProcessError(rc, cmd)
+    return rc
+
+
+def ensure_rust_toolchain(
+    logger,
+    min_minor: int = 98,
+    base_env: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
     """Ensure cargo/rustc are on PATH and at least 1.<min_minor>."""
-    env = dict(os.environ)
+    env = dict(base_env if base_env is not None else os.environ)
     cargo_bin = str(Path.home() / ".cargo" / "bin")
-    if cargo_bin not in env.get("PATH", "").split(":"):
-        env["PATH"] = f"{cargo_bin}:{env.get('PATH', '')}"
+    path_parts = [p for p in env.get("PATH", "").split(os.pathsep) if p]
+    if cargo_bin not in path_parts:
+        env["PATH"] = os.pathsep.join([cargo_bin, *path_parts])
 
     def rustc_version() -> Optional[Tuple[int, int]]:
+        rustc_exe = shutil.which("rustc", path=env.get("PATH", ""))
+        if not rustc_exe:
+            return None
         try:
             out = subprocess.run(
-                ["rustc", "--version"], capture_output=True, text=True, env=env, timeout=15
+                [rustc_exe, "--version"], capture_output=True, text=True, env=env, timeout=15
             )
             m = re.search(r"rustc\s+(\d+)\.(\d+)\.", out.stdout)
             if out.returncode == 0 and m:
@@ -285,17 +324,23 @@ def ensure_rust_toolchain(logger, min_minor: int = 98) -> Dict[str, str]:
     ver = rustc_version()
     if ver is None:
         logger("Installing Rust stable toolchain via rustup...")
-        subprocess.run(
+        run_logged(
             "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | "
             "sh -s -- -y --profile minimal --default-toolchain stable",
-            shell=True,
-            check=True,
+            logger,
             env=env,
+            shell=True,
         )
+        ver = rustc_version()
     elif ver[0] == 1 and ver[1] < min_minor:
         logger(f"Updating Rust toolchain ({ver[0]}.{ver[1]} -> stable)...")
-        subprocess.run(["rustup", "update", "stable"], check=True, env=env)
-        subprocess.run(["rustup", "default", "stable"], check=True, env=env)
+        run_logged(["rustup", "update", "stable"], logger, env=env)
+        run_logged(["rustup", "default", "stable"], logger, env=env)
+        ver = rustc_version()
+
+    if ver is None:
+        raise RuntimeError(f"rustc still not found on PATH after rustup install (PATH={env.get('PATH', '')})")
+    logger(f"Using rustc {ver[0]}.{ver[1]} (cargo in {shutil.which('cargo', path=env['PATH']) or cargo_bin})")
     return env
 
 
@@ -344,15 +389,16 @@ def ensure_binary(
         return local_bin
 
     # 3. Compile from source with portable target-cpu so cache works across Colab VMs.
-    build_env = ensure_rust_toolchain(logger)
-    build_env.update(cuda_env)
+    # Start from cuda_env so ~/.cargo/bin added by ensure_rust_toolchain is never overwritten.
+    build_env = ensure_rust_toolchain(logger, base_env=cuda_env)
     build_env["RUSTFLAGS"] = f"-C target-cpu={target_cpu}"
-    cmd = ["cargo", "build", "--release", "-p", "solver", "--bin", "solve-cli"]
+    cargo_exe = shutil.which("cargo", path=build_env.get("PATH", "")) or "cargo"
+    cmd = [cargo_exe, "build", "--release", "-p", "solver", "--bin", "solve-cli"]
     if has_gpu:
         cmd.extend(["--features", "gpu"])
     logger(f"Building solve-cli ({mode_tag}, target-cpu={target_cpu}, commit={sha})...")
     t0 = time.monotonic()
-    subprocess.run(cmd, cwd=str(repo_dir), env=build_env, check=True)
+    run_logged(cmd, logger, cwd=repo_dir, env=build_env)
     elapsed = time.monotonic() - t0
     logger(f"Build finished in {elapsed / 60.0:.1f} min")
 
@@ -803,6 +849,39 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             except OSError:
                 pass
 
+    try:
+        return _run_worker(args, login, mix_mode, repo_dir, drive_root, out_dir, cache_dir, status_path, logger)
+    except Exception as exc:
+        tb = traceback.format_exc()
+        for line in tb.splitlines():
+            logger(line)
+        try:
+            write_status_atomic(
+                status_path,
+                {
+                    "updated_utc": utc_now(),
+                    "state": "failed",
+                    "contributor": login,
+                    "worker_slot": args.worker_slot,
+                    "error": f"{type(exc).__name__}: {exc}",
+                },
+            )
+        except OSError:
+            pass
+        return 1
+
+
+def _run_worker(
+    args: argparse.Namespace,
+    login: str,
+    mix_mode: str,
+    repo_dir: Path,
+    drive_root: Path,
+    out_dir: Path,
+    cache_dir: Path,
+    status_path: Path,
+    logger,
+) -> int:
     gpu = detect_gpu()
     logger(
         f"Starting GTOpen cloud datagen for {login} | GPU: {gpu['name']} ({gpu['total_gb']} GB) | "

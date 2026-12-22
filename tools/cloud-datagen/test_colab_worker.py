@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
@@ -246,6 +247,59 @@ class TestColabWorker(unittest.TestCase):
             self.assertIn("running", report)
             self.assertIn("43.8", report)
             self.assertIn("opened pr/99", report)
+
+    def test_ensure_binary_keeps_cargo_path_with_cuda_env(self):
+        # Regression test for fresh Colab VMs where cuda_env["PATH"] does not contain ~/.cargo/bin.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo_dir = root / "repo"
+            cache_dir = root / "cache"
+            (repo_dir / "target" / "release").mkdir(parents=True)
+            local_bin = repo_dir / "target" / "release" / "solve-cli"
+            cargo_bin = str(Path.home() / ".cargo" / "bin")
+            cuda_env = {
+                "PATH": "/usr/local/bin:/usr/bin:/bin",
+                "LD_LIBRARY_PATH": "/usr/local/cuda/lib64:/usr/lib64-nvidia",
+            }
+            captured = {}
+
+            def fake_run_logged(cmd, logger, *, cwd=None, env=None, shell=False):
+                captured["cmd"] = cmd
+                captured["env"] = dict(env or {})
+                local_bin.write_text("#!/bin/sh\necho 0\n", encoding="utf-8")
+                return 0
+
+            def fake_verify(binary, env):
+                return binary.is_file()
+
+            with (
+                mock.patch.object(cw, "git_head_sha", return_value="abc123456789"),
+                mock.patch.object(cw, "verify_binary", side_effect=fake_verify),
+                mock.patch.object(cw, "run_logged", side_effect=fake_run_logged),
+                mock.patch.object(
+                    cw,
+                    "ensure_rust_toolchain",
+                    side_effect=lambda logger, min_minor=98, base_env=None: {
+                        **(base_env or {}),
+                        "PATH": os.pathsep.join([cargo_bin, (base_env or {}).get("PATH", "")]),
+                    },
+                ),
+            ):
+                built = cw.ensure_binary(
+                    repo_dir=repo_dir,
+                    cache_dir=cache_dir,
+                    has_gpu=True,
+                    cuda_env=cuda_env,
+                    target_cpu="x86-64-v3",
+                    logger=lambda _msg: None,
+                )
+
+            self.assertEqual(built, local_bin)
+            self.assertTrue(captured["env"]["PATH"].startswith(cargo_bin))
+            self.assertEqual(captured["env"]["LD_LIBRARY_PATH"], cuda_env["LD_LIBRARY_PATH"])
+            self.assertEqual(captured["env"]["RUSTFLAGS"], "-C target-cpu=x86-64-v3")
+            self.assertIn("--features", captured["cmd"])
+            self.assertIn("gpu", captured["cmd"])
 
     def test_colab_notebook_valid_json_and_python_syntax(self):
         nb_path = HERE / "GTOpen_Colab_Datagen.ipynb"
