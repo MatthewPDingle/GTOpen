@@ -2001,22 +2001,12 @@ async fn get_node(
 // Preflop solver (multiway, equity-model postflop)
 // ---------------------------------------------------------------------------
 
-/// The 169-class pairwise equity table: built once (Monte Carlo, rayon) and
-/// cached on disk; ~1 minute cold, instant afterwards.
+/// The 169-class pairwise equity table, exact: read from disk once.
 fn preflop_equity() -> Arc<solver::preflop::equity::EquityTable> {
     static T: std::sync::OnceLock<Arc<solver::preflop::equity::EquityTable>> =
         std::sync::OnceLock::new();
-    T.get_or_init(|| {
-        let samples = std::env::var("PREFLOP_EQ_SAMPLES")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(20_000);
-        Arc::new(solver::preflop::equity::EquityTable::load_or_build(
-            "cache/preflop_eq169.bin",
-            samples,
-        ))
-    })
-    .clone()
+    T.get_or_init(|| Arc::new(solver::preflop::equity::EquityTable::standard()))
+        .clone()
 }
 
 /// Stop a running preflop solve AND reap its worker thread before the
