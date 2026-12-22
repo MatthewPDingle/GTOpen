@@ -385,7 +385,8 @@ impl EquityTable {
                 let mut sum = vec![0u32; NUM_CLASSES * NUM_CLASSES];
                 for (board, namings) in boards {
                     let on_board = twice_won_on_board(board);
-                    for (row, won) in sum.chunks_exact_mut(NUM_CLASSES).zip(&on_board) {
+                    let rows = sum.as_chunks_mut::<NUM_CLASSES>().0;
+                    for (row, won) in rows.iter_mut().zip(&on_board) {
                         for (s, &w) in row.iter_mut().zip(won) {
                             *s += namings * w as u32;
                         }
