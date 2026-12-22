@@ -565,17 +565,19 @@ fn choose(
     };
     let mut kinds: Vec<(Storage, Option<RiverMode>)> =
         storages.into_iter().map(|s| (s, None)).collect();
-    let can_be_small = can_be_small(spot, algo);
     match opts.small {
         SmallNumbers::Never => {}
-        SmallNumbers::ToFit if !can_be_small => {}
         SmallNumbers::ToFit => {
-            kinds.extend(RiverMode::ALL.map(|river| (Storage::Compressed, Some(river))))
+            if can_be_small(spot, algo) {
+                kinds.extend(RiverMode::ALL.map(|river| (Storage::Compressed, Some(river))));
+            }
         }
-        SmallNumbers::Always(_) if !can_be_small => {
-            return Err("this spot cannot be solved in small numbers".into())
+        SmallNumbers::Always(river) => {
+            if !can_be_small(spot, algo) {
+                return Err("this spot cannot be solved in small numbers".into());
+            }
+            kinds = vec![(Storage::Compressed, Some(river))];
         }
-        SmallNumbers::Always(river) => kinds = vec![(Storage::Compressed, Some(river))],
     }
     let mut smallest: Option<GpuBytes> = None;
     for kind in kinds {
@@ -1032,13 +1034,17 @@ impl Plan {
 /// Device memory a spot needs: (fully resident with f32 arenas, smallest
 /// workable plan). The second decides whether the GPU can take it at all.
 pub fn estimate_device_bytes(spot: &MwSpot, algo: Algorithm) -> (u64, u64) {
-    let (full, min, _) = estimate_with_small(spot, algo);
+    let (full, min, _) = estimate(spot, algo, false);
     (full, min)
 }
 
 /// `estimate_device_bytes`, then the least memory a solve needs when it may
 /// use small numbers ([`SmallNumbers::ToFit`]).
 pub fn estimate_with_small(spot: &MwSpot, algo: Algorithm) -> (u64, u64, u64) {
+    estimate(spot, algo, true)
+}
+
+fn estimate(spot: &MwSpot, algo: Algorithm, with_small: bool) -> (u64, u64, u64) {
     let Ok(layout) = Layout::build(spot, true) else {
         return (0, 0, 0);
     };
@@ -1060,7 +1066,7 @@ pub fn estimate_with_small(spot: &MwSpot, algo: Algorithm) -> (u64, u64, u64) {
     };
     let min = plan_bytes(spot, &layout, &singles, (storage, None), algo, rivers).total() + HEADROOM;
     let min = min.min(full);
-    let small = if can_be_small(spot, algo) {
+    let small = if with_small && can_be_small(spot, algo) {
         let kind = (Storage::Compressed, Some(RiverMode::CompactU8Sqrt));
         plan_bytes(spot, &layout, &singles, kind, algo, rivers).total() + HEADROOM
     } else {
