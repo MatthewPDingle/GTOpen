@@ -178,14 +178,14 @@ fn flops_path(doc: &std::path::Path) -> std::path::PathBuf {
     doc.with_extension("flops.json")
 }
 
-fn write_atomic(path: &std::path::Path, v: &serde_json::Value) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &std::path::Path, v: &serde_json::Value) -> Result<(), String> {
     let text = serde_json::to_string(v).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
-fn read_json(path: &std::path::Path) -> Option<serde_json::Value> {
+pub(crate) fn read_json(path: &std::path::Path) -> Option<serde_json::Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
@@ -349,7 +349,7 @@ fn pick_action(
 }
 
 /// How often the acting range takes each action (weighted by reach).
-fn range_freqs(view: &solver::query::NodeView) -> Vec<f64> {
+pub(crate) fn range_freqs(view: &solver::query::NodeView) -> Vec<f64> {
     let na = view.actions.len();
     let Some(actor) = view.player else {
         return vec![0.0; na];
@@ -368,7 +368,7 @@ fn range_freqs(view: &solver::query::NodeView) -> Vec<f64> {
         .collect()
 }
 
-fn same_combo(h: (u8, u8), want: (u8, u8)) -> bool {
+pub(crate) fn same_combo(h: (u8, u8), want: (u8, u8)) -> bool {
     (h.0 == want.0 && h.1 == want.1) || (h.0 == want.1 && h.1 == want.0)
 }
 
@@ -699,7 +699,7 @@ fn whys_of(at: &Decision, chosen: usize, seen: &mut Splits) -> Vec<serde_json::V
 /// and for one the range hardly makes that the user did not make either,
 /// since nobody was trained on the reply to it (the user's own was solved on
 /// before this).
-fn folds_of(
+pub(crate) fn folds_of(
     solver: &Solver,
     path: &[PathStep],
     view: &solver::query::NodeView,
@@ -728,6 +728,30 @@ fn folds_of(
         .collect()
 }
 
+/// WHY for an answer given in practice: what a checked hand keeps with its
+/// decision (`why`, `whys`, `opp`), read off the open solve. A choice the
+/// range hardly makes has no solved line to read, the user's own included.
+pub(crate) fn answer_whys(
+    solver: &Solver,
+    path: &[PathStep],
+    view: &solver::query::NodeView,
+    who: usize,
+    want: (u8, u8),
+    chosen: usize,
+) -> serde_json::Value {
+    let at = Decision {
+        solver,
+        path,
+        view,
+        who,
+        want,
+    };
+    let mut seen = Splits::default();
+    let why = why_of(&at, chosen, &mut seen);
+    let whys = whys_of(&at, chosen, &mut seen);
+    serde_json::json!({ "why": why, "whys": whys, "opp": seen.opp })
+}
+
 struct Walked {
     decisions: Vec<serde_json::Value>,
     cut: serde_json::Value,
@@ -740,6 +764,7 @@ fn walk_hand(
     job: &HandJob,
     solved_to: f64,
     stop: &AtomicBool,
+    card: Option<&pipeline::Card>,
 ) -> Result<Option<Walked>, String> {
     let cards = solver::cards::parse_cards(&job.combo).map_err(|e| format!("your cards: {e}"))?;
     if cards.len() != 2 {
@@ -821,7 +846,12 @@ fn walk_hand(
                 .iteration
                 .saturating_mul(2)
                 .clamp(ASIDE_ROUNDS.0, ASIDE_ROUNDS.1);
-            let (its, pct, _) = report_solve(solver, rounds, target, stop);
+            // another hand's flop may be on the card: this one takes its turn
+            let mut solve_on = || report_solve(solver, rounds, target, stop);
+            let (its, pct, _) = match card {
+                Some(card) => card.alone(solve_on),
+                None => solve_on(),
+            };
             if pct < 0.0 {
                 return Ok(None);
             }
@@ -986,6 +1016,139 @@ fn solve_order(n: usize, sizes: Option<&[f64]>) -> Vec<usize> {
     order
 }
 
+/// What the hands of a check have in common.
+struct Check<'a> {
+    stop: &'a AtomicBool,
+    max_iterations: u32,
+    target: f64,
+    cap_mb: f64,
+    gpu_only: bool,
+    share: &'a share::ShareState,
+    /// The other hands of an overlapped check (see pipeline.rs): their
+    /// memory and the card they share. `None`: one hand at a time.
+    batch: Option<(&'a pipeline::Room, &'a pipeline::Card)>,
+}
+
+/// A hand's flop, ready to be solved or (`solved`) to be walked.
+struct Flop<'a> {
+    // before `_room`: the memory is free before the claim on it is
+    solver: Solver,
+    /// The graphics card estimate of the solve, MB.
+    need_mb: f64,
+    card: CardStart,
+    seconds: f64,
+    solved: Option<(u32, f64, &'static str)>,
+    _room: Option<pipeline::Claim<'a>>,
+}
+
+/// First step of a hand: its flop's tree and arenas.
+fn set_up_job<'a>(check: &Check<'a>, job: &HandJob) -> Result<Flop<'a>, JobErr> {
+    if check.stop.load(Ordering::Relaxed) {
+        return Err(JobErr::Stopped);
+    }
+    let cap_mb = check.cap_mb;
+    let policy = batch_storage_policy();
+    let cfg = job.spot.to_spot_config().map_err(JobErr::Failed)?;
+    let node_cap = node_budget(cap_mb, &cfg, policy.budget_storage());
+    let built = Spot::new_with_limit(cfg, Some(node_cap)).map_err(JobErr::Failed)?;
+    let card_mb = check
+        .batch
+        .map_or_else(batch_card_mb, |(_, card)| card.budget_mb());
+    let (storage, arena_mb) =
+        policy
+            .choose(&built, cap_mb, 1.0, card_mb)
+            .map_err(|(_, arena_mb)| {
+                JobErr::Failed(format!(
+                    "the tree is too large ({arena_mb:.0} MB of solver data, cap {cap_mb:.0} MB)"
+                ))
+            })?;
+    let need_mb = built.vram_estimate_bytes() as f64 / 1e6;
+    let room = check
+        .batch
+        .map(|(room, _)| room.claim(arena_mb + batch_tree_mb(&built), cap_mb));
+    let solver = Solver::with_storage(Arc::new(built), storage);
+    let card = CardStart::of(&solver, card_mb.is_some());
+    Ok(Flop {
+        solver,
+        need_mb,
+        card,
+        seconds: 0.0,
+        solved: None,
+        _room: room,
+    })
+}
+
+/// Second step: the solve.
+fn solve_job<'a>(check: &Check<'a>, mut flop: Flop<'a>) -> Result<Flop<'a>, JobErr> {
+    let (stop, solver) = (check.stop, &mut flop.solver);
+    let card = std::mem::take(&mut flop.card);
+    let (max_iterations, target) = (check.max_iterations, check.target);
+    let t0 = std::time::Instant::now();
+    let (iterations, pct, engine) = if check.gpu_only {
+        match gpu_solve(solver, max_iterations, target, stop, &|_, _| {}, card) {
+            GpuRun::Done(iterations, pct) => (iterations, pct, "gpu"),
+            GpuRun::Stopped(_) => return Err(JobErr::Stopped),
+            GpuRun::Failed(why) => return Err(card_verdict(flop.need_mb, card_mb(), &why)),
+        }
+    } else {
+        report_solve_with_sync(solver, max_iterations, target, stop, true, card)
+    };
+    if pct < 0.0 {
+        return Err(JobErr::Stopped);
+    }
+    flop.solved = Some((iterations, pct, engine));
+    flop.seconds = t0.elapsed().as_secs_f64();
+    Ok(flop)
+}
+
+/// Last step: the hand walked through its solved flop.
+fn read_job(check: &Check, job: &HandJob, flop: Flop) -> Result<serde_json::Value, JobErr> {
+    let Flop {
+        mut solver,
+        seconds,
+        solved,
+        _room,
+        ..
+    } = flop;
+    let (iterations, pct, engine) = solved.expect("solved before it is read");
+    let t0 = std::time::Instant::now();
+    solver.ensure_symmetric();
+    // SHARE SOLVES may give this flop's solve, as it is, to the pool: before
+    // the walk, which may solve an unsolved line of the hand on
+    if let Some(lab) = &job.lab {
+        share::offer_solved(
+            check.share,
+            share::Finished {
+                solver: &solver,
+                view: None,
+                iterations,
+                exploit_pct: pct,
+                seconds: seconds + t0.elapsed().as_secs_f64(),
+                source: "my-hands",
+                lab: Some(lab),
+            },
+        );
+    }
+    let card = check.batch.map(|(_, card)| card);
+    let Some(walked) =
+        walk_hand(&mut solver, job, pct, check.stop, card).map_err(JobErr::Failed)?
+    else {
+        return Err(JobErr::Stopped);
+    };
+    Ok(serde_json::json!({
+        "ok": true,
+        "iterations": iterations,
+        "exploit_pct": pct,
+        "engine": engine,
+        "seconds": seconds + t0.elapsed().as_secs_f64(),
+        "aside_rounds": walked.aside_rounds,
+        "decisions": walked.decisions,
+        "cut": walked.cut,
+    }))
+}
+
+/// One hand on its own, step after step.
+#[cfg(test)]
 fn run_job(
     stop: &AtomicBool,
     job: &HandJob,
@@ -995,62 +1158,16 @@ fn run_job(
     gpu_only: bool,
     share: &share::ShareState,
 ) -> Result<serde_json::Value, JobErr> {
-    let policy = batch_storage_policy();
-    let cfg = job.spot.to_spot_config().map_err(JobErr::Failed)?;
-    let node_cap = node_budget(cap_mb, &cfg, policy.budget_storage());
-    let built = Spot::new_with_limit(cfg, Some(node_cap)).map_err(JobErr::Failed)?;
-    let (storage, _arena_mb) = policy
-        .choose(&built, cap_mb, 1.0, batch_card_mb())
-        .map_err(|(_, arena_mb)| {
-            JobErr::Failed(format!(
-                "the tree is too large ({arena_mb:.0} MB of solver data, cap {cap_mb:.0} MB)"
-            ))
-        })?;
-    let need_mb = built.vram_estimate_bytes() as f64 / 1e6;
-    let mut solver = Solver::with_storage(Arc::new(built), storage);
-    let t0 = std::time::Instant::now();
-    let (iterations, pct, engine) = if gpu_only {
-        match gpu_solve(&mut solver, max_iterations, target, stop, &|_, _| {}) {
-            GpuRun::Done(iterations, pct) => (iterations, pct, "gpu"),
-            GpuRun::Stopped(_) => return Err(JobErr::Stopped),
-            GpuRun::Failed(why) => return Err(card_verdict(need_mb, card_mb(), &why)),
-        }
-    } else {
-        report_solve(&mut solver, max_iterations, target, stop)
+    let check = Check {
+        stop,
+        max_iterations,
+        target,
+        cap_mb,
+        gpu_only,
+        share,
+        batch: None,
     };
-    if pct < 0.0 {
-        return Err(JobErr::Stopped);
-    }
-    solver.ensure_symmetric();
-    // SHARE SOLVES may give this flop's solve, as it is, to the pool: before
-    // the walk, which may solve an unsolved line of the hand on
-    if let Some(lab) = &job.lab {
-        share::offer_solved(
-            share,
-            share::Finished {
-                solver: &solver,
-                view: None,
-                iterations,
-                exploit_pct: pct,
-                seconds: t0.elapsed().as_secs_f64(),
-                source: "my-hands",
-                lab: Some(lab),
-            },
-        );
-    }
-    let Some(walked) = walk_hand(&mut solver, job, pct, stop).map_err(JobErr::Failed)? else {
-        return Err(JobErr::Stopped);
-    };
-    Ok(serde_json::json!({
-        "ok": true,
-        "iterations": iterations,
-        "exploit_pct": pct,
-        "engine": engine,
-        "seconds": t0.elapsed().as_secs_f64(),
-        "aside_rounds": walked.aside_rounds,
-        "decisions": walked.decisions,
-        "cut": walked.cut,
-    }))
+    read_job(&check, job, solve_job(&check, set_up_job(&check, job)?)?)
 }
 
 // ------------------------------------------------------------ endpoints --
@@ -1194,59 +1311,74 @@ pub(crate) async fn run(
             let all: f64 = sizes.as_ref().map_or(0.0, |s| s.iter().sum());
             let (mut done, mut left, mut worked, mut fatal) = (0, 0, 0.0, None);
             let t1 = std::time::Instant::now();
-            for (i, &k) in solve_order(req.jobs.len(), sizes.as_deref())
-                .iter()
-                .enumerate()
-            {
-                let job = &req.jobs[k];
-                if app.hands.stop.load(Ordering::Relaxed) {
-                    break;
-                }
-                {
-                    let mut st = lock_unpoisoned(&app.hands.status);
-                    st.done = i;
-                    st.left = left;
-                    st.hand = job.id.clone();
-                    // the clock of the solving alone: the page works the pace out of it
-                    st.seconds = t1.elapsed().as_secs_f64();
-                    st.work = if all > 0.0 { worked / all } else { 0.0 };
-                }
-                let result = match run_job(
-                    &app.hands.stop,
-                    job,
-                    req.max_iterations,
-                    req.target,
-                    cap_mb,
-                    req.gpu_only,
-                    &app.share,
-                ) {
-                    Ok(r) => r,
-                    Err(JobErr::Stopped) => break,
-                    // one hand that cannot be solved does not end the run
-                    Err(JobErr::Failed(e)) => serde_json::json!({"ok": false, "error": e}),
-                    // kept, so the page can say why; CHECK THE REST tries it again
-                    Err(JobErr::Left(e)) => {
-                        left += 1;
-                        serde_json::json!({"ok": false, "left": "gpu", "error": e})
+            // While the card solves one flop, the next is set up and the last
+            // is read (pipeline.rs). Without a card the solve itself uses
+            // every core, so the hands go one after the other.
+            let (room, card) = (pipeline::Room::default(), pipeline::Card::new());
+            let overlap = card.budget_mb().is_some();
+            #[cfg(feature = "gpu")]
+            let _keep = overlap.then(solver::gpu::KeepStaging::new);
+            let check = Check {
+                stop: &app.hands.stop,
+                max_iterations: req.max_iterations,
+                target: req.target,
+                cap_mb,
+                gpu_only: req.gpu_only,
+                share: &app.share,
+                batch: overlap.then_some((&room, &card)),
+            };
+            let order = solve_order(req.jobs.len(), sizes.as_deref());
+            let job = |i: usize| &req.jobs[order[i]];
+            pipeline::run(
+                order.len(),
+                overlap,
+                |i| set_up_job(&check, job(i)),
+                |i, flop| {
+                    lock_unpoisoned(&app.hands.status).hand = job(i).id.clone();
+                    card.alone(|| solve_job(&check, flop))
+                },
+                |i, flop| read_job(&check, job(i), flop),
+                |i, checked| {
+                    let result = match checked {
+                        Ok(r) => r,
+                        Err(JobErr::Stopped) => return false,
+                        // one hand that cannot be solved does not end the run
+                        Err(JobErr::Failed(e)) => serde_json::json!({"ok": false, "error": e}),
+                        // kept, so the page can say why; CHECK THE REST tries it again
+                        Err(JobErr::Left(e)) => {
+                            left += 1;
+                            serde_json::json!({"ok": false, "left": "gpu", "error": e})
+                        }
+                        Err(JobErr::NoCard(e)) => {
+                            fatal = Some(e);
+                            // the hand after this one may be on the card
+                            app.hands.stop.store(true, Ordering::Relaxed);
+                            return false;
+                        }
+                    };
+                    // a hand whose flop was solved: with the option to also solve
+                    // on the pool's bet sizes, its Lab situation goes on the
+                    // worker's list, on a new random flop
+                    if let (Some(lab), true) = (&job(i).lab, result["ok"] == true) {
+                        share::offer_hand(&app.share, lab);
                     }
-                    Err(JobErr::NoCard(e)) => {
-                        fatal = Some(e);
-                        break;
+                    results.insert(job(i).id.clone(), result);
+                    done = i + 1;
+                    worked += sizes.as_ref().map_or(0.0, |s| s[order[i]]);
+                    {
+                        let mut st = lock_unpoisoned(&app.hands.status);
+                        st.done = done;
+                        st.left = left;
+                        // the clock of the solving alone: the page works the pace out of it
+                        st.seconds = t1.elapsed().as_secs_f64();
+                        st.work = if all > 0.0 { worked / all } else { 0.0 };
                     }
-                };
-                // a hand whose flop was solved: with the option to also solve
-                // on the pool's bet sizes, its Lab situation goes on the
-                // worker's list, on a new random flop
-                if let (Some(lab), true) = (&job.lab, result["ok"] == true) {
-                    share::offer_hand(&app.share, lab);
-                }
-                results.insert(job.id.clone(), result);
-                done = i + 1;
-                worked += sizes.as_ref().map_or(0.0, |s| s[k]);
-                if done % 4 == 0 {
-                    let _ = save(&results);
-                }
-            }
+                    if done % 4 == 0 {
+                        let _ = save(&results);
+                    }
+                    true
+                },
+            );
             lock_unpoisoned(&app.hands.status).left = left;
             save(&results).map(|_| (done, fatal))
         }));
@@ -2042,5 +2174,64 @@ mod tests {
         let mut turn = job(serde_json::json!([]), 0, "KhKd");
         turn.spot.board = "Ks7d2c5h".into();
         assert!(check_job(&turn).is_err());
+    }
+
+    /// Three hands one after the other and overlapped (pipeline.rs): the
+    /// same results, a hand that cannot be solved among them.
+    #[test]
+    fn overlapped_hands_get_the_same_results() {
+        let steps = serde_json::json!([
+            {"kind": "action", "who": 0, "action": "check"},
+            {"kind": "action", "who": 1, "action": "bet", "to": 4.5},
+            {"kind": "action", "who": 0, "action": "call"},
+        ]);
+        let mut jobs: Vec<HandJob> = ["KhKd", "AhKh", "QhJh"]
+            .iter()
+            .map(|combo| job(steps.clone(), 0, combo))
+            .collect();
+        for (job, board) in jobs.iter_mut().zip(["Ks7d2c", "Ts9s4d", "8h8c3h"]) {
+            job.spot.board = board.into();
+            job.spot.effective_stack = 9.0;
+            job.spot.max_raises = 1;
+        }
+        jobs[1].spot.range_oop = "not a range".into();
+        let stop = AtomicBool::new(false);
+        let share = share::ShareState::default();
+        let mut all = Vec::new();
+        for overlap in [false, true] {
+            let (room, card) = (pipeline::Room::default(), pipeline::Card::new());
+            let check = Check {
+                stop: &stop,
+                max_iterations: 60,
+                target: 0.5,
+                cap_mb: 4000.0,
+                gpu_only: false,
+                share: &share,
+                batch: overlap.then_some((&room, &card)),
+            };
+            let mut heard = Vec::new();
+            pipeline::run(
+                jobs.len(),
+                overlap,
+                |i| set_up_job(&check, &jobs[i]),
+                |_, flop| card.alone(|| solve_job(&check, flop)),
+                |i, flop| read_job(&check, &jobs[i], flop),
+                |i, out| {
+                    heard.push(match out {
+                        Ok(mut v) => {
+                            v.as_object_mut().unwrap().remove("seconds");
+                            format!("{i}: {v}")
+                        }
+                        Err(JobErr::Failed(e)) => format!("{i} failed: {e}"),
+                        Err(_) => panic!("hand {i}"),
+                    });
+                    true
+                },
+            );
+            all.push(heard);
+        }
+        assert_eq!(all[0].len(), 3);
+        assert!(all[0][1].starts_with("1 failed"), "{}", all[0][1]);
+        assert!(all[0] == all[1], "the results differ");
     }
 }
