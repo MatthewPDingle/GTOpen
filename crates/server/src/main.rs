@@ -2354,8 +2354,8 @@ async fn pf_solve(
                         Ok((mut g, selection)) => {
                             // Pots with three or more players: learn on a rotating
                             // share of the sample deals, check on all of them. The
-                            // engine says where that does not apply (ICM, the trust
-                            // dial, side pots, large-game mode) and stays as it was.
+                            // engine says where that does not apply (the trust
+                            // dial, no such pots) and stays as it was.
                             // A game already measured as close to solved starts on
                             // every sample, as the check below switches a running one.
                             // GTOPEN_FULL_SAMPLES=1 is for comparing against it.

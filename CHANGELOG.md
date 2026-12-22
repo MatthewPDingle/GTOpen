@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.61.0 - 2026-12-22
+
+- Preflop Lab: games with tournament payouts, games with unequal stacks and games too big for the graphics card in one piece now solve about twice as fast on a graphics card. They get the method other games have had since 1.45.0: while a solve is still rough, a learning round uses 64 of the 1,024 sample deals that price pots with three or more players, a different set every time. Once the accuracy check shows the solve is close, it goes back to all 1,024.
+- Measured on an RTX 5090, to the usual target: an 8-player final table went from 101 to 58 seconds, the bubble of a big tournament from 173 to 105, a six-player table with two short stacks from 26 to 12, and an 8-player 150 bb game solved in parts from about 740 to 377. To a gap of 0.01 bb they are 2.5 to 5.6 times faster.
+- The biggest game we tried, 8 players at 150 bb with limps and two open sizes (11.5 million decisions), did its first 100 rounds in 5 minutes instead of about 27.
+- The answers are as good as before: against much longer solves of the same games the new strategies are as close as the old ones, and no seat's EV moved by more than 0.0004 bb. Every accuracy check still uses all 1,024 deals. The numbers are no longer the same to the last digit as an older version's.
+- Solves with the trust dial work as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.60.2 - 2026-12-22
 
 - Three-player postflop solves on the graphics card are faster on every flop where suits can be swapped: two-tone, one-suit, paired and three of a kind. On K♠9♠4♣ nothing changes when hearts and diamonds swap, so a heart turn and a diamond turn are the same game, and GTOpen now solves only one of them. Two-player solves and three-player solves on the processor already did this.

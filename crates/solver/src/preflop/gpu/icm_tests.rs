@@ -19,7 +19,7 @@ fn icm(mut c: PreflopConfig, payouts: &[f64], field: &[f64]) -> PreflopConfig {
     c
 }
 
-fn configs() -> Vec<PreflopConfig> {
+pub(super) fn configs() -> Vec<PreflopConfig> {
     let short: PreflopConfig = serde_json::from_value(serde_json::json!({
         "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0],
         "stack": 25.0, "stacks": [25.0, 4.0, 18.0], "open_raises": [2.5], "ante": 0.125,
