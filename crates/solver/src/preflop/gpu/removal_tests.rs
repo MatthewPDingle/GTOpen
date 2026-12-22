@@ -35,6 +35,16 @@ fn game(n: usize, realization: &str, stacks: Option<Vec<f64>>) -> PreflopConfig 
     serde_json::from_value(v).unwrap()
 }
 
+/// `game` with tournament payouts (and so no rake).
+fn payouts(mut cfg: PreflopConfig) -> PreflopConfig {
+    (cfg.rake_pct, cfg.rake_cap) = (0.0, 0.0);
+    cfg.icm = serde_json::from_value(serde_json::json!({
+        "payouts": [40.0, 25.0, 15.0, 10.0, 6.0, 4.0], "field": [20.0, 35.0]
+    }))
+    .unwrap();
+    cfg
+}
+
 #[test]
 fn blockers_match_the_cpu() {
     let cases: Vec<(&str, PreflopConfig, bool)> = vec![
@@ -53,6 +63,21 @@ fn blockers_match_the_cpu() {
             "3 seats, exact 3-way table",
             game(3, "balanced", None),
             true,
+        ),
+        (
+            "heads-up, payouts",
+            payouts(game(2, "balanced", None)),
+            false,
+        ),
+        (
+            "3 seats learned, payouts",
+            payouts(game(3, "leafnet", None)),
+            false,
+        ),
+        (
+            "4 seats learned, side pots, payouts",
+            payouts(game(4, "leafnet", Some(vec![12.0, 30.0, 6.0, 20.0]))),
+            false,
         ),
     ];
     let mut shared_runs = 0;
@@ -78,7 +103,11 @@ fn blockers_match_the_cpu() {
         }
         // The shared plan runs 3+ seat games without side pots or the 3-way
         // table; it must agree with the normal plan at the same strategies.
-        let shared = s.n > 2 && !three_way && s.nodes.iter().all(|nd| nd.side_pots.is_empty());
+        // Games with payouts always take the normal plan.
+        let shared = s.n > 2
+            && !three_way
+            && s.icm.is_none()
+            && s.nodes.iter().all(|nd| nd.side_pots.is_empty());
         {
             let (mut fast, selection) =
                 PreflopGpu::new_throughput(&s, 8000).expect("test requires CUDA");
