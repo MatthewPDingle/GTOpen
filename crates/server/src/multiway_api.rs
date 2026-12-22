@@ -22,6 +22,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use solver::{
     cfr::Algorithm,
+    check_plan::CheckPlan,
     multiway::{
         query::{exploit_view, node_view, MwNodeView},
         tree::MwTreeConfig,
@@ -404,8 +405,10 @@ struct SolveRequest {
     max_iterations: u32,
     #[serde(default = "default_target")]
     target_exploit_pct: f64,
-    #[serde(default = "default_check")]
-    check_every: u32,
+    /// Measure the accuracy every so many rounds. Left out (the page does),
+    /// the solve works out by itself when to look (`CheckPlan`).
+    #[serde(default)]
+    check_every: Option<u32>,
     /// auto | gpu | cpu
     #[serde(default)]
     engine: Option<String>,
@@ -417,9 +420,6 @@ fn default_iters() -> u32 {
 }
 fn default_target() -> f64 {
     0.3
-}
-fn default_check() -> u32 {
-    10
 }
 
 /// True while a three-player solve runs.
@@ -517,7 +517,6 @@ fn run(
     req: SolveRequest,
     engine: String,
 ) -> Result<&'static str, String> {
-    let check = req.check_every.max(1);
     #[cfg(feature = "gpu")]
     if engine != "cpu" {
         let gpu = {
@@ -534,43 +533,30 @@ fn run(
                 }
                 let base = g.iteration;
                 let start = Instant::now();
-                let mut last_sync = Instant::now();
-                // A download costs about a second per 20 GB of arenas; keep
-                // it under ~10% of the solve time.
-                let mut sync_every = 3.0f64;
+                // Keeps the browsable copy fresh.
+                let mut copies = solver::check_plan::CopyPace::new();
                 let mut synced = true;
                 let mut done = false;
-                // An evaluation costs about two iterations; on big trees,
-                // space checks so they stay under ~20% of the solve time.
-                let mut eval_cost = 0.0f64;
-                let mut last_check = Instant::now();
+                let mut plan =
+                    CheckPlan::postflop(base, req.target_exploit_pct).every(base, req.check_every);
                 while g.iteration < base + req.max_iterations && !stop.load(Ordering::Relaxed) {
                     g.iterate()?;
                     g.synchronize()?;
                     synced = false;
                     let k = g.iteration - base;
-                    let due =
-                        k % check == 0 && last_check.elapsed().as_secs_f64() >= 4.0 * eval_cost;
-                    if due || k >= req.max_iterations {
-                        let te = Instant::now();
+                    if plan.due(g.iteration) || k >= req.max_iterations {
                         let pr = g.progress(start.elapsed().as_secs_f64())?;
-                        eval_cost = te.elapsed().as_secs_f64();
-                        last_check = Instant::now();
+                        plan.measured(g.iteration, pr.exploit_pct_pot);
                         record(&status, &pr, base, true);
                         done = pr.exploit_pct_pot <= req.target_exploit_pct;
-                        // Keep the browsable copy fresh without paying for a
-                        // download at every check.
-                        if done || last_sync.elapsed().as_secs_f64() > sync_every {
-                            let t = Instant::now();
-                            let s = g.to_cpu()?;
-                            *lock_unpoisoned(&solver) = s;
-                            sync_every = sync_every.max(10.0 * t.elapsed().as_secs_f64());
-                            last_sync = Instant::now();
-                            synced = true;
-                        }
-                        if done {
-                            break;
-                        }
+                    }
+                    if done || k >= req.max_iterations || copies.due() {
+                        let s = copies.copied(|| g.to_cpu())?;
+                        *lock_unpoisoned(&solver) = s;
+                        synced = true;
+                    }
+                    if done {
+                        break;
                     }
                 }
                 if !synced && !discard.load(Ordering::Relaxed) {
@@ -601,6 +587,7 @@ fn run(
     let start = Instant::now();
     let mut done = false;
     let mut checked = base;
+    let mut plan = CheckPlan::postflop(base, req.target_exploit_pct).every(base, req.check_every);
     loop {
         if stop.load(Ordering::Relaxed) {
             break;
@@ -612,9 +599,10 @@ fn run(
         }
         s.iterate();
         let k = s.iteration - base;
-        if k.is_multiple_of(check) || k >= req.max_iterations {
+        if plan.due(s.iteration) || k >= req.max_iterations {
             let pr = s.progress(start.elapsed().as_secs_f64());
             checked = s.iteration;
+            plan.measured(checked, pr.exploit_pct_pot);
             drop(s);
             record(&status, &pr, base, false);
             if pr.exploit_pct_pot <= req.target_exploit_pct {

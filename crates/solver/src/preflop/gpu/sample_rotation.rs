@@ -46,7 +46,7 @@ pub const LEARN_SEED: u64 = 90211;
 /// near 0.003. Above this level the rotating rounds were ahead in every test.
 /// The rule goes both ways: a Leafnet game can read low at its first check and
 /// jump at the first refresh of the flop values, and it then rotates again.
-pub const ROTATE_ABOVE_GAP: f64 = 0.01;
+pub const ROTATE_ABOVE_GAP: f64 = crate::check_plan::SWITCH_GAP;
 
 /// Windows start at every `WINDOW_STEP`th sample, whatever the batch: a solve
 /// rotates over the same deals in every plan.

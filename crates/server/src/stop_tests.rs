@@ -35,7 +35,7 @@ async fn solve_until(state: &Arc<AppState>, iterations: u32) {
     let req = SolveRequest {
         max_iterations: 100_000_000,
         target_exploit_pct: 0.0,
-        check_every: 100_000_000,
+        check_every: Some(100_000_000),
         algorithm: None,
         trust: None,
         sweep: None,

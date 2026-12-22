@@ -17,6 +17,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use solver::{
     cfr::{Algorithm, Solver},
+    check_plan::CheckPlan,
     game::{Spot, SpotConfig},
     query::PathStep,
     range::Range,
@@ -25,6 +26,9 @@ use solver::{
 };
 
 type ApiError = (StatusCode, String);
+
+#[cfg(any(feature = "gpu", test))]
+use solver::check_plan::CopyPace;
 
 mod hands;
 mod multiway_api;
@@ -1162,8 +1166,10 @@ struct SolveRequest {
     max_iterations: u32,
     #[serde(default = "default_target")]
     target_exploit_pct: f64,
-    #[serde(default = "default_check_every")]
-    check_every: u32,
+    /// Measure the accuracy every so many rounds. Left out (the page does),
+    /// the solve works out by itself when to look (`CheckPlan`).
+    #[serde(default)]
+    check_every: Option<u32>,
     /// "dcfr" (default), "cfr+" or "pcfr+".
     #[serde(default)]
     algorithm: Option<String>,
@@ -1182,9 +1188,6 @@ fn default_max_iterations() -> u32 {
 }
 fn default_target() -> f64 {
     0.3
-}
-fn default_check_every() -> u32 {
-    20
 }
 
 async fn start_solve(
@@ -1572,6 +1575,7 @@ fn cpu_solve_loop(
         }
         (pot, s.average_epoch)
     };
+    let mut plan = CheckPlan::postflop(base, req.target_exploit_pct).every(base, req.check_every);
     loop {
         if stop.load(Ordering::Relaxed) {
             let (note, last) = {
@@ -1607,12 +1611,12 @@ fn cpu_solve_loop(
             // restarted the averages: the budget and chart start again
             seen_epoch = epoch;
             base = it - 1;
+            plan.restart(base);
             level_start = std::time::Instant::now();
             app.status.lock().unwrap().history.clear();
         }
         let run_it = it.saturating_sub(base);
-        let check = run_it % req.check_every.max(1) == 0 || run_it >= req.max_iterations;
-        if check {
+        if plan.due(it) || run_it >= req.max_iterations {
             let (e, fits, fit_err) = {
                 let s = lock_unpoisoned(solver);
                 let fits = s.fits_view();
@@ -1620,6 +1624,7 @@ fn cpu_solve_loop(
                 (s.exploitability(), fits, err)
             };
             let pct = e / pot * 100.0;
+            plan.measured(it, pct);
             let mut st = app.status.lock().unwrap();
             st.iteration = it;
             st.exploit_chips = e;
@@ -1643,6 +1648,7 @@ fn cpu_solve_loop(
                     level_start.elapsed().as_secs_f64(),
                 ) {
                     base = s.iteration;
+                    plan.restart(base);
                     seen_epoch = s.average_epoch;
                     level_start = std::time::Instant::now();
                     continue;
@@ -1667,8 +1673,8 @@ fn cpu_solve_loop(
 }
 
 /// GPU-backed solve loop: iterations run in VRAM; the CPU solver is FULLY
-/// refreshed (regrets + strategy, sync_to_cpu) every 4th exploitability check
-/// and at stop/finish, so between syncs the CPU always holds a coherent
+/// refreshed (regrets + strategy, sync_to_cpu) now and then (`CopyPace`) and
+/// at stop/finish, so between syncs the CPU always holds a coherent
 /// (regret, strategy, iteration) triple from the same GPU checkpoint.
 ///
 /// Fallback guarantee: on any mid-solve GPU error this function attempts one
@@ -1750,7 +1756,8 @@ fn gpu_solve_inner(
     let start = std::time::Instant::now();
     let mut level_start = std::time::Instant::now();
     let mut seen_gen = lock_gen.load(Ordering::Relaxed);
-    let mut check_n = 0u32;
+    let mut plan = CheckPlan::postflop(base, req.target_exploit_pct).every(base, req.check_every);
+    let mut copies = CopyPace::new();
     loop {
         if stop.load(Ordering::Relaxed) {
             let mut s = lock_unpoisoned(&solver);
@@ -1797,6 +1804,7 @@ fn gpu_solve_inner(
                 // a new trust level (POST /api/trust) or a lock restarted the
                 // averages: the budget and chart start again
                 base = gpu.iteration;
+                plan.restart(base);
                 level_start = std::time::Instant::now();
                 app.status.lock().unwrap().history.clear();
             }
@@ -1806,16 +1814,15 @@ fn gpu_solve_inner(
         // per-run budget: cumulative counter, per-run termination (like the
         // CPU loop — RE-SOLVE must not exit after one iteration)
         let run_it = it.saturating_sub(base);
-        let check = run_it % req.check_every.max(1) == 0 || run_it >= req.max_iterations;
-        if check {
-            check_n += 1;
+        if plan.due(it) || run_it >= req.max_iterations {
             let mut advanced = false;
             let (e, finished, fits, note) = {
                 let mut s = lock_unpoisoned(&solver);
                 // best response runs on the GPU (~50ms); the full arena
-                // download is only paid at checkpoints and when it ends
+                // download is only paid now and then and when it ends
                 let e = gpu.exploitability(&s)?;
                 let pct = e / pot * 100.0;
+                plan.measured(it, pct);
                 // running fits: their lines' arenas and bounties are tiny,
                 // so the readout and stopping rule stay fresh every check
                 let fits = if s.has_fits() {
@@ -1843,6 +1850,7 @@ fn gpu_solve_inner(
                     ) {
                         gpu.update_locks(&s)?;
                         base = gpu.iteration;
+                        plan.restart(base);
                         level_start = std::time::Instant::now();
                         finished = false;
                         advanced = true;
@@ -1853,13 +1861,6 @@ fn gpu_solve_inner(
                     gpu.sync_to_cpu(&mut s)?;
                     note = finish_fits(&mut s);
                     s.ensure_symmetric();
-                } else if check_n % 4 == 0 {
-                    // FULL sync, not strategy-only: keeps mid-solve browsing
-                    // fresh without paying PCIe at every check, and leaves a
-                    // coherent regret+strategy checkpoint for the CPU
-                    // fallback (a strategy-only sync would strand the CPU on
-                    // fresh averages over stale regrets if the GPU dies)
-                    gpu.sync_to_cpu(&mut s)?;
                 }
                 (e, finished, fits, note)
             };
@@ -1883,12 +1884,30 @@ fn gpu_solve_inner(
                 return Ok(());
             }
         } else {
+            if run_it % QUEUED_ROUNDS == 0 {
+                gpu.synchronize()?;
+            }
+            if copies.due() {
+                // FULL sync, not strategy-only: keeps mid-solve browsing
+                // fresh, and leaves a coherent regret+strategy checkpoint
+                // for the CPU fallback (a strategy-only sync would strand
+                // the CPU on fresh averages over stale regrets if the GPU
+                // dies)
+                gpu.synchronize()?;
+                let mut s = lock_unpoisoned(&solver);
+                copies.copied(|| gpu.sync_to_cpu(&mut s))?;
+            }
             let mut st = app.status.lock().unwrap();
             st.iteration = it;
             st.elapsed_secs = start.elapsed().as_secs_f64();
         }
     }
 }
+
+/// Rounds the graphics card may have waiting between two accuracy checks: more
+/// would only make STOP slower to answer.
+#[cfg(feature = "gpu")]
+const QUEUED_ROUNDS: u32 = 10;
 
 async fn stop_solve(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let st = state.clone();
@@ -2176,12 +2195,14 @@ async fn pf_estimate(
 struct PfSolveRequest {
     #[serde(default = "pf_default_iterations")]
     iterations: u32,
-    #[serde(default = "pf_default_check")]
-    check_every: u32,
+    /// Measure the accuracy every so many rounds. Left out (the page does),
+    /// the solve works out by itself when to look (`CheckPlan`).
+    #[serde(default)]
+    check_every: Option<u32>,
     /// Stop when the summed best-response gap (bb) drops below this.
     #[serde(default = "pf_default_target")]
     target_gap: f64,
-    /// Versioned opt-in: publish real learned snapshots at iteration2, then every10.
+    /// Versioned opt-in: publish real learned snapshots from iteration 2 on.
     // only a GPU solve publishes previews; the field keeps the opt-in on the wire
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     #[serde(default)]
@@ -2190,18 +2211,16 @@ struct PfSolveRequest {
 fn pf_default_iterations() -> u32 {
     2000
 }
-fn pf_default_check() -> u32 {
-    50
-}
 fn pf_default_target() -> f64 {
     0.01
 }
 
+/// The first preview comes after two rounds, later ones when `copies` says so.
 /// Cadence is independent of the accuracy/convergence schedule and solver math.
 // only a GPU solve publishes previews; the tests pin the cadence
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
-fn pf_preview_due(done: u32, enabled: bool) -> bool {
-    enabled && (done == 2 || (done >= 10 && done.is_multiple_of(10)))
+#[cfg(any(feature = "gpu", test))]
+fn pf_preview_due(done: u32, enabled: bool, copies: &CopyPace) -> bool {
+    enabled && (done == 2 || (done > 2 && copies.due()))
 }
 
 /// Caller holds the solver mutex throughout the transactional download and
@@ -2417,7 +2436,6 @@ async fn pf_solve(
         // non-"running" state.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let max = req.iterations.max(1);
-            let check = req.check_every.max(1);
             let mut done = 0u32;
             // cooperative stop: the CPU traversal polls this at its fan-out
             // nodes and the GPU engine between per-player sweeps, so STOP lands
@@ -2530,6 +2548,19 @@ async fn pf_solve(
             // downloads when Leafnet refreshes, previews, and checkpoints coincide.
             #[cfg(feature = "gpu")]
             let mut gpu_synced_iter: Option<u32> = Some(gpu_iteration);
+            // Previews of a running solve are for the reader alone.
+            #[cfg(feature = "gpu")]
+            let mut copies = CopyPace::new();
+
+            // The solve's own round count plans the checks, so they fall on the
+            // rounds Leafnet refreshes at, also when a stopped solve goes on.
+            let (start_round, mut plan) = {
+                let s = lock_unpoisoned(&solver);
+                let slow = s.leaf_terminals().is_some() && s.live_seats().iter().all(|l| *l);
+                let plan = CheckPlan::preflop(s.iteration, req.target_gap, slow)
+                    .every(s.iteration, req.check_every);
+                (s.iteration, plan)
+            };
 
             loop {
                 pf_yield_to_waiters();
@@ -2757,8 +2788,7 @@ async fn pf_solve(
                         continue;
                     }
                     done += 1;
-                    let checkpoint = done.is_multiple_of(check) || done >= max;
-                    if !checkpoint {
+                    if !plan.due(start_round + done) && done < max {
                         #[cfg(feature = "gpu")]
                         let iteration = if gpu.is_some() {
                             gpu_iteration
@@ -2772,12 +2802,15 @@ async fn pf_solve(
                         #[cfg(feature = "gpu")]
                         let published = if let Some(g) = gpu.as_mut() {
                             if gpu_synced_iter == Some(gpu_iteration) {
+                                copies.fresh();
                                 true
-                            } else if pf_preview_due(done, req.early_preview) {
+                            } else if pf_preview_due(done, req.early_preview, &copies) {
                                 status.lock().unwrap().phase = "publishing".into();
-                                match pf_publish_gpu_snapshot(&mut s, &status, gpu_iteration, |s| {
-                                    g.sync_to_cpu(s)?;
-                                    g.sync_leaf_corr_to_cpu(s)
+                                match copies.copied(|| {
+                                    pf_publish_gpu_snapshot(&mut s, &status, gpu_iteration, |s| {
+                                        g.sync_to_cpu(s)?;
+                                        g.sync_leaf_corr_to_cpu(s)
+                                    })
                                 }) {
                                     Ok(()) => {
                                         gpu_synced_iter = Some(gpu_iteration);
@@ -3033,7 +3066,9 @@ async fn pf_solve(
                                 Err(err) => println!("preflop gpu: changing the sample share failed ({err})"),
                             }
                         }
+                        copies.fresh();
                     }
+                    plan.measured(start_round + done, total);
                     let mut st = status.lock().unwrap();
                     st.iteration = iteration;
                     st.phase = "iterating".into();

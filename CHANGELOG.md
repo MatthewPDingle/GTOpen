@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.64.1 - 2026-12-22
+
+- Solves on a graphics card finish 5 to 29% sooner, with the same answers. A solve stops now and then to check how accurate it is, and to copy the unfinished strategies over so you can browse them. It did both more often than was useful. It now works out from its last checks when the target can be reached and leaves out the checks before that, and it copies less often when a copy is slow.
+- Measured on an RTX 5090, before and after. Flops against one opponent: 6.5 to 5.5 seconds, 4.7 to 3.9, and a 3-bet pot 2.0 to 1.4; to a target of 0.1%, 11.4 to 8.5. A three-player flop: 485 to 441. Preflop Lab games: six players 208 to 195, two short stacks 11.1 to 10.5, a final table 58 to 51, eight players 153 to 144. A turn spot takes a tenth of a second, as it did.
+- The accuracy targets have not changed. All ten solves stopped at the same round as before, nine of them with exactly the same strategies. The tenth is the three-player flop, which on a graphics card never came out the same twice to the last digit, before this change either.
+- The convergence chart has fewer points, because there are fewer checks. The Solve panel's "check every" box is gone: GTOpen decides this by itself.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.64.0 - 2026-12-22
 
 - Preflop Lab: big games that only just fit your graphics card solve much faster. GTOpen solved such a game in one piece with barely enough room, and then it could not use the faster way of learning that other games have had since 1.45.0. It now solves the game a part at a time instead. An 8-player game with 2.9 million decisions did its first 300 rounds in 96 seconds on an RTX 5090, where it took 759. A 9-player game with 875,000 decisions, with the card held to the memory of an 8 GB one, did 400 rounds in 57 seconds instead of 476. The last stretch to a very exact answer gains less, 1.5 to 2 times.

@@ -1026,7 +1026,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         toast('Every seat is fixed and no HERO is set — nothing to solve; the grids show those profiles.', true);
       }
       progressSet(0, 'solving');
-      const request = { iterations: SOLVE_ITERS, check_every: 50, target_gap: 0.005 };
+      const request = { iterations: SOLVE_ITERS, target_gap: 0.005 };
       await api.pfSolve(earlyPreviewRequest(request, true, await previewCapability));
       S.gameSaved = false; // strategies are moving away from any on-disk copy
       renderSaveState();
