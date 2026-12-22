@@ -29,6 +29,7 @@ type ApiError = (StatusCode, String);
 mod hands;
 mod multiway_api;
 mod pipeline;
+mod practice;
 mod rangelab;
 mod report_queue;
 mod share;
@@ -6710,6 +6711,14 @@ async fn main() {
         .route("/api/preflop/node", post(pf_node))
         .route("/api/preflop/action-evs", post(pf_action_evs))
         .route("/api/preflop/export", post(pf_export))
+        .route(
+            "/api/practice",
+            get(practice::rounds).post(practice::keep_round),
+        )
+        .route("/api/practice/deal", post(practice::deal))
+        .route("/api/practice/act", post(practice::act))
+        .route("/api/practice/why", post(practice::why))
+        .route("/api/practice/preflop", post(practice::preflop))
         .route("/api/hands", get(hands::list))
         .route("/api/hands/get", post(hands::get))
         // A session of a few thousand hands, each flop with its two ranges,

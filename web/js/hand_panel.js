@@ -105,7 +105,7 @@ export function decisionRows(d) {
   const top = best >= 0 ? d.evs[best] : null;
   return d.actions.map((a, i) => i).reverse().map(i => {
     const a = d.actions[i];
-    const solved = i === d.chosen || d.freqs[i] >= played(d);
+    const solved = (i === d.chosen && !d.off) || d.freqs[i] >= played(d);
     const ev = d.evs?.[i];
     const gives = !solved || !Number.isFinite(ev) || top == null ? '—' : top - ev < NOISE_BB ? 'best' : inTheMix(d, i) ? '0.0 bb' : `${(top - ev).toFixed(1)} bb`;
     return [a.label + (i === d.chosen ? ' · you' : ''), mix ? pc(mix[i]) : '—', pc(d.freqs[i]), gives, colors[i], i === d.chosen, mix ? mix[i] || 0 : 0];
@@ -116,9 +116,10 @@ export function decisionRows(d) {
 export function decisionNotes(d) {
   const mix = mixOf(d);
   const notes = [];
-  if (d.actions.filter((_, i) => inTheMix(d, i)).length > 1) notes.push('The solve mixes these actions with your hand, so none of them is a mistake.');
+  if (inTheMix(d) && d.actions.filter((_, i) => inTheMix(d, i)).length > 1) notes.push('The solve mixes these actions with your hand, so none of them is a mistake.');
   if (d.actions.length === 1) notes.push('The solve had one play here: nobody leads into the player who bet last, as with the standard report sizes.');
   else if (!mix) notes.push('The solve does not get here with these cards, so it has no mix for them.');
+  if (d.off) notes.push('The solve hardly ever makes this play here, so nobody was trained on what comes after it and it has no price.');
   if (d.rough) notes.push('The solve never makes this play here, so what it costs is rough.');
   if (d.aside) notes.push('The solve hardly makes this play here. To price it, the flop was solved on with the play allowed.');
   if (!d.evs) notes.push('What each action is worth needs the newer GTOpen program: restart GTOpen.');
@@ -161,8 +162,9 @@ export function handPanel({ level, fold }) {
     const head = v => `<div class="k">${STREET_NAME[f.street].toUpperCase()}</div><div class="wv"><span class="w">${what}</span>${v || ''}</div>`;
     const note = n => (n ? `<div class="dim sm-note">${esc(n)}</div>` : '');
     const can = l => fix && level() >= l;
-    const d = e.d, cls = verdictOf(e), loss = counted(d);
-    const verdict = cls === 'ok' ? 'AS THE SOLVE' : `${cls === 'bg' ? 'MISTAKE' : 'SMALL MISTAKE'} · LOST ${d.rough ? '~' : ''}${bbText(loss)} bb`;
+    // `off`: an answer in practice the solve has no price for
+    const d = e.d, cls = d.off ? 'sm' : verdictOf(e), loss = counted(d);
+    const verdict = d.off ? 'THE SOLVE HARDLY DOES THIS' : cls === 'ok' ? 'AS THE SOLVE' : `${cls === 'bg' ? 'MISTAKE' : 'SMALL MISTAKE'} · LOST ${d.rough ? '~' : ''}${bbText(loss)} bb`;
     const rows = decisionRows(d).map(x =>
       `<span class="a${x[5] ? ' me' : ''}"><i class="rep-tip-swatch" style="background:${x[4]}"></i>${esc(x[0])}</span>` +
       `<span class="mh-bar"><i style="width:${(x[6] * 100).toFixed(1)}%;background:${x[4]}"></i></span><span class="n">${x[1]}</span><span class="n${x[5] && cls !== 'ok' ? ' ' + cls : ''}">${x[3]}</span>`).join('');

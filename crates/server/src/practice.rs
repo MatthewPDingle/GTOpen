@@ -1,0 +1,467 @@
+//! Practice: hands dealt from the solves that are open, played one decision
+//! at a time, and what came of the rounds.
+//!
+//! - `deal`: a hand from the postflop solve open in Browse, played by the
+//!   solve to the user's first decision. The reply carries that decision as
+//!   My Hands keeps one (`hands.rs`): the actions, how often the range and the
+//!   user's cards take each, what each is worth to the cards. The page grades
+//!   the answer with it at once.
+//! - `act`: the user's answer; the solve plays the other seat and the next
+//!   cards up to the user's next decision or the end of the hand.
+//! - `why`: the splits behind an answer, which take a moment: the page asks
+//!   for them while the grade is already on the screen.
+//! - `preflop`: one decision before the flop from the game open in the
+//!   Preflop Lab.
+//! - `rounds` / `keep_round`: the last rounds, one small file, so the desk and
+//!   the phone show the same list.
+//!
+//! The hand lives in the page: every request brings the steps so far. The
+//! solves are only read, never changed.
+
+use solver::{
+    cards::{cards_to_string, combo_to_string, parse_cards},
+    datagen::Rng,
+    deal::{Dealt, Stand},
+    evaluator::{category_name, evaluate7},
+    preflop::deal::PfSpot,
+    reasons::PLAYED,
+};
+
+use super::*;
+
+/// Rounds kept, newest last.
+const ROUNDS: usize = 200;
+
+type Cards = (u8, u8);
+
+/// A new random start for each deal: the clock, stirred by a counter so two
+/// deals of one moment differ.
+fn fresh_rng() -> Rng {
+    static DEALS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(1);
+    let n = DEALS.fetch_add(1, Ordering::Relaxed);
+    Rng::new(nanos ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+}
+
+fn two_cards(text: &str) -> Result<Cards, String> {
+    match parse_cards(text)?.as_slice() {
+        [a, b] if a != b => Ok((*a, *b)),
+        _ => Err(format!("{text} is not two cards")),
+    }
+}
+
+/// The open postflop solve, if it can be practiced against now.
+fn open_solve(state: &AppState) -> Result<Arc<Mutex<Solver>>, ApiError> {
+    if lock_unpoisoned(&state.status).state == "running" {
+        return Err((
+            StatusCode::CONFLICT,
+            "A solve is running. Practice can deal from it when it has stopped.".into(),
+        ));
+    }
+    Ok(session_solver(state)?.0)
+}
+
+/// Run `f` with the open solve locked, off the async threads. `f` also gets
+/// the name of this solve, which a deal hands to the page: a hand goes on only
+/// in the solve it was dealt from (`dealt_from`), since its steps mean
+/// something else in another one.
+async fn with_solve<T: Send + 'static>(
+    state: &AppState,
+    dealt_from: Option<String>,
+    f: impl FnOnce(&mut Solver, String) -> Result<T, String> + Send + 'static,
+) -> Result<T, ApiError> {
+    let solver = open_solve(state)?;
+    tokio::task::spawn_blocking(move || {
+        let mut s = lock_unpoisoned(&solver);
+        let name = format!(
+            "{:x}-{}",
+            Arc::as_ptr(&solver) as usize,
+            s.spot.tree.nodes.len()
+        );
+        if dealt_from.is_some_and(|d| d != name) {
+            return Err("Another spot was opened since this hand was dealt.".into());
+        }
+        if s.iteration == 0 {
+            return Err("The open spot is not solved yet.".into());
+        }
+        s.ensure_symmetric();
+        f(&mut s, name)
+    })
+    .await
+    .map_err(|e| bad_request(e.to_string()))?
+    .map_err(bad_request)
+}
+
+/// The decision at the end of `path` for these cards, with no action chosen
+/// yet, in the shape My Hands keeps its decisions in.
+fn decision(
+    s: &Solver,
+    path: &[PathStep],
+    view: &solver::query::NodeView,
+    evs: Vec<Option<f32>>,
+    who: usize,
+    want: Cards,
+) -> serde_json::Value {
+    let freqs = hands::range_freqs(view);
+    let held = view.players[who]
+        .hands
+        .iter()
+        .find(|h| hands::same_combo((h.c1, h.c2), want));
+    let folds = hands::folds_of(s, path, view, &freqs, usize::MAX, want);
+    // actions nobody acts behind: priced however seldom the range takes them
+    let mut line = path.to_vec();
+    let ends: Vec<bool> = (0..view.actions.len())
+        .map(|index| {
+            line.push(PathStep::Action { index });
+            let over = s.betting_over(&line).unwrap_or(false);
+            line.pop();
+            over
+        })
+        .collect();
+    serde_json::json!({
+        "street": view.street,
+        "board": view.board,
+        "pot": view.pot,
+        "actions": view.actions,
+        "freqs": freqs,
+        "mine": held.and_then(|h| h.strategy.clone()),
+        "held": held.map_or(0.0, |h| if h.weight > 0.0 { (h.reach / h.weight) as f64 } else { 0.0 }),
+        "evs": evs,
+        "eq": held.and_then(|h| h.eq),
+        "folds": folds,
+        "ends": ends,
+        "path": path,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DealRequest {
+    /// The user's seat: 0 first to act after the flop, 1 last; none: either.
+    #[serde(default)]
+    seat: Option<usize>,
+    /// The street of the user's first decision: 0 flop, 1 turn, 2 river.
+    #[serde(default)]
+    street: u8,
+    /// Only cards for which the two best actions are worth about the same.
+    #[serde(default)]
+    close: bool,
+}
+
+pub(crate) async fn deal(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<DealRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let out = with_solve(&state, None, move |s, name| {
+        if req.street > 2 || req.seat.is_some_and(|p| p > 1) {
+            return Err("no such seat or street".into());
+        }
+        let mut rng = fresh_rng();
+        let seat = req.seat.unwrap_or_else(|| rng.below(2) as usize);
+        // a spot that begins on the turn or river has no earlier street
+        let street = req.street.max(s.spot.tree.nodes[0].street);
+        let mut d = s.deal_hand(seat, street, &mut rng)?;
+        let view = s.node_view(&d.path)?;
+        let worth: Vec<_> = s
+            .exploit_view(&d.path, seat)?
+            .hands
+            .into_iter()
+            .map(|h| h.evs)
+            .collect();
+        if req.close {
+            let freqs = hands::range_freqs(&view);
+            s.deal_close(&mut d, &view, &worth, &freqs, &mut rng);
+        }
+        let evs = evs_of(&view, &worth, &d);
+        Ok(serde_json::json!({
+            "solve": name,
+            "hero": d.hero,
+            "cards": [combo_to_string(d.cards[0].0, d.cards[0].1), combo_to_string(d.cards[1].0, d.cards[1].1)],
+            "positions": s.positions,
+            "stack": s.spot.config.tree.effective_stack,
+            "start": s.spot.config.tree.starting_pot,
+            "path": d.path,
+            "history": view.history,
+            "decision": decision(s, &d.path, &view, evs, d.hero, d.cards[d.hero]),
+        }))
+    })
+    .await?;
+    Ok(Json(out))
+}
+
+/// The value of each action to the dealt cards.
+fn evs_of(
+    view: &solver::query::NodeView,
+    worth: &[Option<Vec<Option<f32>>>],
+    d: &Dealt,
+) -> Vec<Option<f32>> {
+    view.players[d.hero]
+        .hands
+        .iter()
+        .position(|h| hands::same_combo((h.c1, h.c2), d.cards[d.hero]))
+        .and_then(|i| worth.get(i).cloned().flatten())
+        .unwrap_or_default()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ActRequest {
+    /// The solve the hand was dealt from (`solve` in the deal).
+    solve: String,
+    path: Vec<PathStep>,
+    hero: usize,
+    /// Both players' cards, first to act first.
+    cards: [String; 2],
+    chosen: usize,
+}
+
+pub(crate) async fn act(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ActRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let out = with_solve(&state, Some(req.solve), move |s, _| {
+        let cards = [two_cards(&req.cards[0])?, two_cards(&req.cards[1])?];
+        if req.hero > 1 {
+            return Err("no such seat".into());
+        }
+        let (actions, shares) = s.action_shares(&req.path, &[])?;
+        if req.chosen >= actions.len() {
+            return Err("no such action".into());
+        }
+        let mut path = req.path;
+        path.push(PathStep::Action { index: req.chosen });
+        // nobody was trained on the line behind an action the range hardly
+        // takes: the hand ends with the answer
+        if shares[req.chosen] < PLAYED as f64 && !s.betting_over(&path)? {
+            return Ok(serde_json::json!({
+                "path": path, "history": s.path_history(&path)?, "end": {"kind": "off"},
+            }));
+        }
+        let stand = s.play_on(&mut path, cards, req.hero, 0, &mut fresh_rng())?;
+        if stand == Stand::Turn {
+            let view = s.node_view(&path)?;
+            let worth: Vec<_> = s
+                .exploit_view(&path, req.hero)?
+                .hands
+                .into_iter()
+                .map(|h| h.evs)
+                .collect();
+            let d = Dealt { cards, hero: req.hero, path };
+            let evs = evs_of(&view, &worth, &d);
+            return Ok(serde_json::json!({
+                "path": d.path,
+                "history": view.history,
+                "decision": decision(s, &d.path, &view, evs, d.hero, cards[d.hero]),
+            }));
+        }
+        let walk = s.walk_path(&path)?;
+        let node = &s.spot.tree.nodes[walk.node_idx as usize];
+        let mut board = s.spot.board.clone();
+        board.extend_from_slice(&walk.dealt.cards[..walk.dealt.len as usize]);
+        let end = match stand {
+            Stand::Fold(who) => serde_json::json!({"kind": "fold", "who": who, "winner": 1 - who}),
+            _ => {
+                let rank = |c: Cards| {
+                    let mut all = board.clone();
+                    all.extend([c.0, c.1]);
+                    evaluate7(&all)
+                };
+                let ranks = [rank(cards[0]), rank(cards[1])];
+                let winner = match ranks[0].cmp(&ranks[1]) {
+                    std::cmp::Ordering::Greater => Some(0),
+                    std::cmp::Ordering::Less => Some(1),
+                    std::cmp::Ordering::Equal => None,
+                };
+                serde_json::json!({
+                    "kind": "showdown", "winner": winner,
+                    "ranks": [category_name(ranks[0]), category_name(ranks[1])],
+                })
+            }
+        };
+        Ok(serde_json::json!({
+            "path": path,
+            "history": s.path_history(&path)?,
+            "board": board.iter().map(|&c| cards_to_string(&[c])).collect::<Vec<_>>(),
+            "put": node.put,
+            // what the house takes: the winner's gain is that much short of
+            // what the other player put in
+            "rake": if s.spot.icm.is_some() { 0.0 } else { (node.put[0].min(node.put[1]) - node.t_win).max(0.0) },
+            "end": end,
+        }))
+    })
+    .await?;
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WhyRequest {
+    solve: String,
+    path: Vec<PathStep>,
+    cards: String,
+    chosen: usize,
+}
+
+/// WHY for an answer: the chosen action against every other solved choice.
+pub(crate) async fn why(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<WhyRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let out = with_solve(&state, Some(req.solve), move |s, _| {
+        let want = two_cards(&req.cards)?;
+        let view = s.node_view(&req.path)?;
+        let who = view.player.ok_or("nobody acts there")? as usize;
+        if req.chosen >= view.actions.len() {
+            return Err("no such action".into());
+        }
+        Ok(hands::answer_whys(
+            s, &req.path, &view, who, want, req.chosen,
+        ))
+    })
+    .await?;
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PfRequest {
+    /// The user's seat in the game's order; none: any seat that is solved.
+    #[serde(default)]
+    seat: Option<usize>,
+    spot: PfSpot,
+    #[serde(default)]
+    close: bool,
+}
+
+pub(crate) async fn preflop(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<PfRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (solver, _, status) = pf_session(&state)?;
+    tokio::task::spawn_blocking(move || {
+        let s = pf_solver_lock(&solver);
+        if status.lock().unwrap().state == "running" {
+            return Err((
+                StatusCode::CONFLICT,
+                "The Preflop Lab is solving. Practice can deal from it when it has stopped.".into(),
+            ));
+        }
+        if s.iteration == 0 {
+            return Err(bad_request(
+                "The game in the Preflop Lab is not solved yet.",
+            ));
+        }
+        let d = s
+            .deal_decision(req.seat, req.spot, req.close, &mut fresh_rng())
+            .map_err(bad_request)?;
+        let view = s.node_view(&d.path).map_err(bad_request)?;
+        let class = solver::preflop::deal::class_of(d.cards);
+        let na = view.actions.len();
+        let row = |v: &[Option<f32>]| (0..na).map(|a| v[a * 169 + class]).collect::<Vec<_>>();
+        let mine = view
+            .strategy
+            .as_ref()
+            .map(|st| (0..na).map(|a| st[a * 169 + class]).collect::<Vec<_>>());
+        Ok(Json(serde_json::json!({
+            "seat": d.seat,
+            "cards": combo_to_string(d.cards.0, d.cards.1),
+            "config": s.cfg,
+            "history": view.history,
+            "decision": {
+                "street": "pre",
+                "pos": view.actor_pos,
+                "pot": view.pot,
+                "actions": view.actions.iter()
+                    .map(|a| serde_json::json!({"label": a.label, "kind": a.kind, "to": a.to}))
+                    .collect::<Vec<_>>(),
+                "freqs": view.actions.iter().map(|a| a.freq).collect::<Vec<_>>(),
+                "mine": mine,
+                "held": view.reach.as_ref().map_or(1.0, |r| r[class]),
+                "evs": row(&d.evs),
+                "path": d.path,
+            },
+        })))
+    })
+    .await
+    .map_err(|e| bad_request(e.to_string()))?
+}
+
+// ------------------------------------------------------------- the rounds --
+
+fn rounds_path() -> std::path::PathBuf {
+    std::path::PathBuf::from("saves/practice.json")
+}
+
+fn read_rounds(path: &std::path::Path) -> Vec<serde_json::Value> {
+    hands::read_json(path)
+        .and_then(|v| v["rounds"].as_array().cloned())
+        .unwrap_or_default()
+}
+
+/// `rounds` with this one added, the oldest dropped over `ROUNDS`. A round
+/// sent again (same `id`, played on or finished later) takes its old place.
+fn add_round(rounds: &mut Vec<serde_json::Value>, round: serde_json::Value) {
+    match rounds.iter_mut().find(|r| r["id"] == round["id"]) {
+        Some(old) => *old = round,
+        None => rounds.push(round),
+    }
+    let over = rounds.len().saturating_sub(ROUNDS);
+    rounds.drain(..over);
+}
+
+pub(crate) async fn rounds() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "rounds": read_rounds(&rounds_path()) }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RoundRequest {
+    round: serde_json::Value,
+}
+
+pub(crate) async fn keep_round(
+    Json(req): Json<RoundRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    static WRITING: Mutex<()> = Mutex::new(());
+    if !req.round["id"].is_string() {
+        return Err(bad_request("a round needs an id"));
+    }
+    let _one = lock_unpoisoned(&WRITING);
+    let path = rounds_path();
+    std::fs::create_dir_all("saves").map_err(|e| bad_request(e.to_string()))?;
+    let mut rounds = read_rounds(&path);
+    add_round(&mut rounds, req.round);
+    hands::write_atomic(&path, &serde_json::json!({ "rounds": rounds })).map_err(bad_request)?;
+    Ok(Json(serde_json::json!({ "rounds": rounds })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounds_keep_the_newest_and_replace_by_id() {
+        let mut rounds = Vec::new();
+        for i in 0..ROUNDS + 5 {
+            add_round(
+                &mut rounds,
+                serde_json::json!({"id": i.to_string(), "n": 1}),
+            );
+        }
+        assert_eq!(rounds.len(), ROUNDS);
+        assert_eq!(rounds[0]["id"], "5");
+        add_round(&mut rounds, serde_json::json!({"id": "7", "n": 2}));
+        assert_eq!(rounds.len(), ROUNDS);
+        assert_eq!(rounds[2]["n"], 2);
+    }
+
+    #[test]
+    fn cards_are_read_as_two() {
+        assert!(two_cards("AhKd").is_ok());
+        assert!(two_cards("AhAh").is_err());
+        assert!(two_cards("Ah").is_err());
+    }
+}

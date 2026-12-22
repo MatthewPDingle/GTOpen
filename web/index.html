@@ -21,6 +21,7 @@
       <button class="tab" data-tab="browse">2 · BROWSE POSTFLOP</button>
       <button class="tab" data-tab="reports">3 · POSTFLOP REPORTS</button>
       <button class="tab" data-tab="hands">4 · MY HANDS</button>
+      <button class="tab" data-tab="practice">5 · PRACTICE</button>
     </nav>
     <div id="hdr-right">
       <div id="solve-controls" class="hidden">
@@ -315,6 +316,13 @@
       <section class="panel mh-main" id="mh-main"></section>
       <section class="panel lh hidden" id="mh-live" aria-label="Enter a live hand"></section>
     </div>
+  </main>
+
+  <!-- ============================ PRACTICE ============================ -->
+  <!-- Hands dealt from the user's own leaks, the open solve or the Preflop Lab's
+       game; the answer after each move (web/js/practice.js). -->
+  <main id="view-practice" class="view">
+    <section class="panel pr" id="practice"></section>
   </main>
 
   <main id="view-reports" class="view">
