@@ -11,6 +11,15 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Solves with the trust dial work as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
+## 1.60.2 - 2026-12-22
+
+- Three-player postflop solves on the graphics card are faster on every flop where suits can be swapped: two-tone, one-suit, paired and three of a kind. On K♠9♠4♣ nothing changes when hearts and diamonds swap, so a heart turn and a diamond turn are the same game, and GTOpen now solves only one of them. Two-player solves and three-player solves on the processor already did this.
+- Measured on an RTX 5090: 1.5 to 1.7 times faster on most two-tone and paired flops, 3.3 times on three of a kind and 3.6 times on one-suit flops. A round of a big K♠9♠4♣ solve went from 1.27 to 0.75 seconds, and one of K♠9♠4♠ from 1.26 to 0.35. They also need less of the card's memory (27 GB became 17 and 8), so spots that were a tight fit have more room.
+- Flops with three different suits and no pair, about 3 in 10, take as long as before: no two suits are alike there.
+- The strategies are the same. Browse and saved solves still hold every turn and river card.
+- The pool's three-player solves gain too, once a contributor updates.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.60.1 - 2026-12-22
 
 - Reports and My Hands finish sooner when the graphics card solves them, with exactly the same answers. The card used to wait while the last flop was written down and the next one was made ready. Now those happen beside it: the next flop is set up and the last one is read while the card solves the one between. Making the card ready for a flop is also quicker.

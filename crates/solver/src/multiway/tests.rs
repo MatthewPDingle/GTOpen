@@ -296,25 +296,56 @@ fn river_solve_converges() {
 
 #[test]
 fn isomorphism_matches_full_traversal() {
-    // Monotone flop cards plus turn: the two off suits are symmetric.
     let r = "AA,KK,QQ,JJ,AKs,AKo,KQs,QJs";
-    let c = cfg("AhKhQh2h", [r, r, r], 20.0, [40.0; 3], "75", "a");
-    let (mut a, ea) = solve(c.clone(), 3, Storage::F32, true, Algorithm::Dcfr);
-    let (b, eb) = solve(c, 3, Storage::F32, false, Algorithm::Dcfr);
-    assert!(a.spot.suit_perms.len() > 1);
-    assert!((ea - eb).abs() < 1e-3 * (1.0 + eb.abs()), "{ea} vs {eb}");
-    // Regret matching is discontinuous near zero regrets, so float-order
-    // differences eventually grow; compare early iterations exactly. Root
-    // street nodes only: deeper nodes also hold (unused) values for hands
-    // blocked by the dealt cards.
-    a.ensure_symmetric();
-    for (i, n) in a.spot.tree.nodes.iter().enumerate() {
-        if n.kind == KIND_ACTION && n.street == a.spot.tree.root_street {
-            let x = a.average_strategy(i as u32);
-            let y = b.average_strategy(i as u32);
-            for (u, v) in x.iter().zip(&y) {
-                assert!((u - v).abs() < 1e-3, "node {i}: {u} vs {v}");
+    // One-suit flop cards plus turn: the three off suits are symmetric. Then
+    // boards whose own cards swap: a pair, two pairs, trips.
+    for (board, swaps) in [
+        ("AhKhQh2h", 6),
+        ("9c9dKhQs", 2),
+        ("9h9d8c8s", 4),
+        ("9h9d9cQs", 6),
+    ] {
+        let c = cfg(board, [r, r, r], 20.0, [40.0; 3], "75", "a");
+        let (mut a, ea) = solve(c.clone(), 3, Storage::F32, true, Algorithm::Dcfr);
+        let (b, eb) = solve(c.clone(), 3, Storage::F32, false, Algorithm::Dcfr);
+        assert_eq!(a.spot.suit_perms.len(), swaps, "{board}");
+        assert!(
+            (ea - eb).abs() < 1e-3 * (1.0 + eb.abs()),
+            "{board}: {ea} vs {eb}"
+        );
+        // Regret matching is discontinuous near zero regrets, so float-order
+        // differences eventually grow; compare early iterations exactly. Root
+        // street nodes only: deeper nodes also hold (unused) values for hands
+        // blocked by the dealt cards.
+        a.ensure_symmetric();
+        for (i, n) in a.spot.tree.nodes.iter().enumerate() {
+            if n.kind == KIND_ACTION && n.street == a.spot.tree.root_street {
+                let x = a.average_strategy(i as u32);
+                let y = b.average_strategy(i as u32);
+                for (u, v) in x.iter().zip(&y) {
+                    assert!((u - v).abs() < 1e-3, "{board} node {i}: {u} vs {v}");
+                }
             }
+        }
+        // The branches filled in from their twins are the ones the full
+        // traversal walked: its accuracy check reads every one of them.
+        let (_, gaps) = a.exploitability();
+        a.use_isomorphism = false;
+        let (_, all) = a.exploitability();
+        for p in 0..3 {
+            assert!((gaps[p] - all[p]).abs() < 1e-3, "{board}: {gaps:?} {all:?}");
+        }
+        // Compressed blocks move to their twins as they are.
+        let (mut q, _) = solve(c, 3, Storage::Compressed, true, Algorithm::Dcfr);
+        let before = q.exploitability().1;
+        q.ensure_symmetric();
+        q.use_isomorphism = false;
+        let after = q.exploitability().1;
+        for p in 0..3 {
+            assert!(
+                (before[p] - after[p]).abs() < 1e-3,
+                "{board}: {before:?} {after:?}"
+            );
         }
     }
 }
