@@ -13,35 +13,38 @@
 //   { v, name, file, added, bb, hands: [...], game, pre: { id: {decisions,
 //     cut, end} }, skips: { id: why }, jobs: { id: job }, ranges: [...],
 //     summary }
+// A session of hands typed in one by one (live_page.js) has `title`, the name
+// people read (the server keeps only plain letters in `name`), and `live`, the
+// table they were played at; its hands say `typed`.
 // A job's two ranges are kept once in `ranges` ('#3', or '#3+AsQd:0.05' with
 // the user's own cards added), since many hands reach the flop by one line.
 
 import { api } from './api.js';
 import { readHistory, stakesLabel, usualBb } from './hand_history.js';
 import {
-  walkPreflop, flopJob, handScore, sessionSummary, counted, bestAction, mixOf, inTheMix,
-  gameNotes, STREET_NAME, bbText, NOISE_BB, RANKS, browseMenus,
+  walkPreflop, flopJob, handScore, sessionSummary, counted,
+  gameNotes, gameFit, STREET_NAME, bbText, NOISE_BB, browseMenus,
 } from './hand_check.js';
-import { preWords, timeline, num, sideWords } from './hand_words.js';
-import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine, endWords, handNet, netText, uncalled } from './hand_replay.js';
-import { SUIT_GLYPH } from './cards.js';
-import { RARE_STEP } from './preflop_reach.js';
+import { preWords, timeline, num } from './hand_words.js';
+import { replayFrames, stepWords, frameOfMine, handNet, netText, uncalled } from './hand_replay.js';
+import { tableHtml, cardHtml as card, cardsHtml as cards } from './hand_table.js';
 import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, chartWords } from './hand_leaks.js';
 import { textOn } from './cell_text.js';
-import { decisionWhys, whyNote, lacksWhy, namesOld, staleBluff, bluffNote } from './hand_why.js';
-import { oddsOf, oddsNote, lacksOdds } from './hand_odds.js';
-import { WHO_LEVEL, lacksWho, whoAbout, sharePct, oftenPct, bbSigned, replyVerb } from './hand_who.js';
-import { WHY_COLORS, WHY_COST } from './why.js';
+import { lacksWhy, namesOld, staleBluff } from './hand_why.js';
+import { lacksOdds } from './hand_odds.js';
+import { WHO_LEVEL, lacksWho } from './hand_who.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
+import {
+  handPanel, verdictOf, lossClass, youHtml, solveWords, barHtml, decisionTip, WHY_LEVEL, ODDS_LEVEL, SAME_LEVEL, BLUFF_LEVEL,
+} from './hand_panel.js';
+import { initLivePage, PHONE } from './live_page.js';
 import {
   emptyFilter, keeps, anyOn, isOn, KINDS, kindText, toggle, toggleShape, SHAPES, gridClass, pickCounts, seatsOf, daysOf, dayBefore,
   POTS, PARTS, FLOPS, STREETS, LOSSES,
 } from './hand_filter.js';
 
-/** After the flop an action counts as solved from this share of the range
- *  (`PLAYED` in the solver). */
-const PLAYED = 0.05;
-const played = d => (d.street === 'pre' ? RARE_STEP : PLAYED);
+/** Said where a hand typed in has no ending. */
+const NO_END_TYPED = 'You did not say who won this hand. CHANGE THIS HAND adds it.';
 /** Said where a hand read in before 1.48 has no ending. */
 const NO_END = 'How this hand ended is not stored yet. Drop your hand history file on My Hands again and it is added. Nothing is checked again.';
 /** The RESULT column's heading tip. */
@@ -55,10 +58,7 @@ const LEAKS_SHOWN = 12;
 const GAP_SHOWN = 0.05, GAP_BIG = 0.12;
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const card = c => `<span class="mh-cd suit-${c[1]}">${c[0]}${SUIT_GLYPH[c[1]]}</span>`;
-const cards = list => list.map(card).join('');
 const pc = x => `${Math.round((x || 0) * 100)}%`;
-const lossClass = x => (x < NOISE_BB ? 'ok' : x < 1 ? 'sm' : 'bg');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** '2026-12-06 20:15' as '6 Dec 2026'. */
@@ -225,20 +225,6 @@ export function readFold(text) {
 }
 /** The server level that takes the order and GPU only with a run. */
 export const OPTS_LEVEL = 18;
-/** The server level whose check keeps WHY with each decision after the flop:
- *  the user's action against every other choice (26 kept the bet against the
- *  check only, and nothing for a fold). */
-export const WHY_LEVEL = 27;
-/** The server level whose check keeps, with each decision after the flop,
- *  the user's equity and how often the other player folds to each bet: what
- *  ODDS in the opened hand shows beside the pot odds. */
-export const ODDS_LEVEL = 28;
-/** The server level whose WHY tells the same hand apart from better and
- *  weaker hands of its kind (AK against AK splits the pot). */
-export const SAME_LEVEL = 30;
-/** The server level whose WHY no longer counts a better hand's river raise
- *  as a fold in the Bluff line (`staleBluff` in hand_why.js). */
-export const BLUFF_LEVEL = 31;
 
 /** Seconds a running check still needs, or null while nothing says. With
  *  the flops sized up (`work`, the share of the work done) the clock goes by
@@ -295,104 +281,6 @@ function unpackJob(job, ranges, withLab = false) {
   return out;
 }
 
-// ------------------------------------------------------------- colours --
-
-const REDS = ['#e8484c', '#c24345', '#a23a3c', '#7c3134'];
-/** One colour per action: fold blue, check / call green, bets and raises a
- *  ramp of reds by size, an all-in purple (as in the reports). */
-function actionColors(actions) {
-  let k = 0;
-  return actions.map(a => {
-    if (a.kind === 'fold') return '#4a78c8';
-    if (a.kind === 'check' || a.kind === 'call') return '#5ca75f';
-    if (a.kind === 'jam' || /all-?in/i.test(a.label || '')) return '#7d3ca3';
-    return REDS[Math.min(k++, REDS.length - 1)];
-  });
-}
-
-/** The user's own action as words in its action's colour: fold blue,
- *  check / call green, a bet or raise red, a bet or raise all-in purple. */
-function youHtml(e, cls = '') {
-  const act = e.allin && (e.a === 'bet' || e.a === 'raise') ? 'jam' : e.a;
-  return `<span class="${cls}${cls ? ' ' : ''}mh-act ${act}">${esc(e.text)}</span>`;
-}
-
-const DOES = { fold: 'folds', check: 'checks', call: 'calls', bet: 'bets', raise: 'raises', jam: 'goes all-in' };
-const WOULD = { fold: 'fold', check: 'check', call: 'call', bet: 'bet', raise: 'raise', jam: 'go all-in' };
-
-/** "calls 92%": what the solve does most with the user's cards. */
-function solveWords(d) {
-  const mix = mixOf(d);
-  if (!mix) {
-    const best = bestAction(d, played(d));
-    return best < 0 ? '' : `would ${WOULD[d.actions[best].kind] || 'play'}`;
-  }
-  const by = {};
-  d.actions.forEach((a, i) => { by[a.kind] = (by[a.kind] || 0) + (mix[i] || 0); });
-  const [kind, share] = Object.entries(by).sort((x, y) => y[1] - x[1])[0];
-  const never = (mix[d.chosen] || 0) < 0.005;
-  const did = d.actions[d.chosen].kind;
-  // "never calls" says more than "folds 62%" when the user did what the solve never does
-  if (never && did !== kind && share < 0.995) return `never ${DOES[did] || did}`;
-  return `${DOES[kind] || kind} ${pc(share)}`;
-}
-
-// The bar of the solve's mix, the biggest action on the left.
-function barHtml(d) {
-  const mix = mixOf(d);
-  if (!mix) return '<span class="mh-bar none"></span>';
-  const colors = actionColors(d.actions);
-  const parts = d.actions.map((_, i) => i).reverse()
-    .filter(i => mix[i] > 0.004)
-    .map(i => `<i style="width:${(mix[i] * 100).toFixed(1)}%;background:${colors[i]}"></i>`);
-  return `<span class="mh-bar">${parts.join('')}</span>`;
-}
-
-// One row per action of a decision, the biggest last in the tree first:
-// [label, your hand, all hands, gives up, colour, chosen, your hand's share].
-function decisionRows(d) {
-  const colors = actionColors(d.actions);
-  const mix = mixOf(d);
-  const best = bestAction(d, played(d));
-  const top = best >= 0 ? d.evs[best] : null;
-  return d.actions.map((a, i) => i).reverse().map(i => {
-    const a = d.actions[i];
-    const solved = i === d.chosen || d.freqs[i] >= played(d);
-    const ev = d.evs?.[i];
-    const gives = !solved || !Number.isFinite(ev) || top == null ? '—' : top - ev < NOISE_BB ? 'best' : inTheMix(d, i) ? '0.0 bb' : `${(top - ev).toFixed(1)} bb`;
-    return [a.label + (i === d.chosen ? ' · you' : ''), mix ? pc(mix[i]) : '—', pc(d.freqs[i]), gives, colors[i], i === d.chosen, mix ? mix[i] || 0 : 0];
-  });
-}
-
-// What has to be said about a decision's numbers, in sentences.
-function decisionNotes(d) {
-  const mix = mixOf(d);
-  const notes = [];
-  if (d.actions.filter((_, i) => inTheMix(d, i)).length > 1) notes.push('The solve mixes these actions with your hand, so none of them is a mistake.');
-  if (d.actions.length === 1) notes.push('The solve had one play here: nobody leads into the player who bet last, as with the standard report sizes.');
-  else if (!mix) notes.push('The solve does not get here with these cards, so it has no mix for them.');
-  if (d.rough) notes.push('The solve never makes this play here, so what it costs is rough.');
-  if (d.aside) notes.push('The solve hardly makes this play here. To price it, the flop was solved on with the play allowed.');
-  if (!d.evs) notes.push('What each action is worth needs the newer GTOpen program: restart GTOpen.');
-  return notes;
-}
-
-// The formatted tooltip of one decision: every action with how often the
-// solve takes it (the user's cards, all hands) and what it gives up.
-function decisionTip(hand, e) {
-  const d = e.d;
-  const where = `${STREET_NAME[d.street]}${e.facing > 0 ? `, ${num(e.facing)} bb to call` : ''}`;
-  const rows = decisionRows(d);
-  const side = sideWords(hand, e);
-  const notes = [...(side ? [side.tip] : []), ...decisionNotes(d)];
-  const text = [`${where} · pot ${num(e.potNow)} bb`, ...rows.map(r => `${r[0]}: your hand ${r[1]}, all hands ${r[2]}, gives up ${r[3]}`), ...notes].join('\n');
-  const html = `<div class="rep-tip-heading"><b>${cards(hand.cards)} ${esc(where)}</b><span class="dim">pot ${num(e.potNow)} bb · how often the solve takes each action, and what it gives up with your hand</span></div>` +
-    `<div class="mh-tip"><span></span><b>YOUR HAND</b><b>ALL HANDS</b><b>GIVES UP</b>` +
-    rows.map(r => `<span class="${r[5] ? 'me' : ''}"><i class="rep-tip-swatch" style="background:${r[4]}"></i>${esc(r[0])}</span><span>${r[1]}</span><span>${r[2]}</span><span>${r[3]}</span>`).join('') +
-    `</div>` + notes.map(n => `<div class="dim sr-tipnote">${esc(n)}</div>`).join('');
-  return `data-tip="${esc(text)}" data-tip-html="${esc(html)}" data-tip-follow-pointer`;
-}
-
 // --------------------------------------------------------------- rows --
 
 /** The tag of a hand whose flop was left out by GPU only. */
@@ -419,6 +307,8 @@ export function rowsOf(doc, results, running = false) {
     let worst = null;
     for (const e of entries) if (e.d && counted(e.d) > 0 && (!worst || counted(e.d) > counted(worst.d))) worst = e;
     let tag = score?.tag || null, why = score?.why || null;
+    // typed in after the session was checked
+    if (doc.pre && !pre) { tag = 'not checked yet'; why = 'This hand was typed in after the others were checked. CHECK THE NEW HANDS checks it.'; }
     if (score && job && !flop && !tag) {
       if (got?.left) {
         tag = TOO_BIG;
@@ -436,7 +326,7 @@ export function rowsOf(doc, results, running = false) {
 /** What the session list shows for a session, kept in its document. */
 export function summaryOf(doc, rows) {
   const first = doc.hands?.[0];
-  const base = { hands: doc.hands?.length || 0, date: first?.date || '', bb: doc.bb || 0 };
+  const base = { hands: doc.hands?.length || 0, date: first?.date || '', bb: doc.bb || 0, ...(doc.title ? { title: doc.title, typed: true, last: doc.hands?.at(-1)?.date || '', live: doc.live } : {}) };
   if (!doc.pre) return { ...base, checked: false };
   const sum = sessionSummary(rows.filter(r => r.score).map(r => r.score));
   const waiting = rows.filter(r => r.job && !r.flop).length;
@@ -489,6 +379,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     // the blocks of an opened hand the user folded to one line
     fold: readFold(store?.getItem(FOLD_KEY)),
   };
+  const panel = handPanel({ level: () => S.level, fold: S.fold });
   const keepFold = () => { try { store?.setItem(FOLD_KEY, JSON.stringify(S.fold)); } catch { /* kept for this visit only */ } };
   const keepOpts = () => { try { store?.setItem(OPTS_KEY, JSON.stringify(S.opts)); } catch { /* kept for this visit only */ } };
   // an older GTOpen program takes no order and no GPU only: the choice is not shown
@@ -496,6 +387,13 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   let stopAsked = false;
 
   // ---------------------------------------------------------- sessions --
+
+  // a phone gets the upright table (hand_table.js)
+  const phone = matchMedia(PHONE);
+  phone.addEventListener('change', () => { if (S.open != null) render(); });
+
+  /** What a session is called on the page. */
+  const titleOf = name => S.sessions.find(s => s.name === name)?.summary?.title || (S.doc?.name === name && S.doc.title) || name;
 
   async function loadSessions() {
     try {
@@ -595,12 +493,97 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       await api.handsSave(name, doc, true);
       S.addNote = [again, leftOutText(out)].filter(Boolean).join(' ');
       await loadSessions();
+      live.leave();
       await select(name);
     } catch (e) {
       S.addNote = plain(e);
       renderSide();
     }
   }
+
+  // ---------------------------------------------------- live hands --
+
+  // A hand typed in (live_page.js) goes into a session of its own kind: a
+  // new one, or the one the table's other hands are in. A changed hand takes
+  // the old one's place under a new id, so nothing the check kept of the old
+  // hand is read for the new one.
+  let lastTyped = null;
+  async function saveTyped({ hand, session, title, live, check: now, replaces }) {
+    let name = session, doc;
+    if (name) {
+      // the check writes the session back when it has walked its hands before the flop
+      if (S.run?.phase === 'pre' && S.run.name === name) throw say('This session is being checked. Try again in a moment.');
+      const was = S.name === name && S.doc ? S.doc : (await api.handsGet(name)).doc;
+      // a copy: a save that fails must leave nothing behind
+      doc = { ...was, hands: [...was.hands] };
+      for (const k of ['pre', 'skips', 'jobs']) if (was[k]) doc[k] = { ...was[k] };
+      const at = replaces ? doc.hands.findIndex(h => h.id === replaces) : -1;
+      if (at >= 0) { doc.hands[at] = hand; dropChecked(doc, replaces); } else doc.hands.push(hand);
+    } else {
+      const base = cleanName(title.replace(/\//g, '-')) || 'Live hands', taken = new Set(S.sessions.map(s => s.name));
+      name = base;
+      let k = 2;
+      for (; taken.has(name); k++) name = cleanName(`${base} ${k}`);
+      doc = { v: 1, name, title: k > 2 ? `${title} (${k - 1})` : title, file: '', added: new Date().toISOString(), bb: hand.bb, hands: [hand] };
+    }
+    doc.live = live;
+    doc.summary = summaryOf(doc, rowsOf(doc, S.name === name ? S.results : {}, false));
+    try { await api.handsSave(name, doc, !session); } catch (e) { throw say(plain(e)); }
+    await loadSessions();
+    lastTyped = name;
+    if (now || replaces || S.name === name) {
+      await select(name);
+      if (now || replaces) S.open = hand.id;
+      render();
+    }
+    if (now) void check('new');
+    return { session: name, title: doc.title || name };
+  }
+  function dropChecked(doc, id) { for (const k of ['pre', 'skips', 'jobs']) if (doc[k]) delete doc[k][id]; }
+  function changeTyped(id) {
+    const hand = S.doc?.hands.find(h => h.id === id);
+    if (hand?.typed && !S.run) openLive({ hand, session: S.name, live: S.doc.live });
+  }
+  async function deleteTyped(id) {
+    const doc = S.doc, i = doc?.hands.findIndex(h => h.id === id);
+    if (S.run || !(i >= 0) || !doc.hands[i].typed) return;
+    if (doc.hands.length === 1) return void remove(S.name);
+    if (!confirm('Delete this hand?\n\nThe hand and what was checked of it are removed from GTOpen.')) return;
+    doc.hands.splice(i, 1);
+    dropChecked(doc, id);
+    S.open = null; S.step = null;
+    rebuild();
+    doc.summary = summaryOf(doc, S.rows);
+    try { await api.handsSave(S.name, doc, false); } catch (e) { toast(plain(e), true); }
+    await loadSessions();
+    render();
+  }
+  function openLive(edit = null) {
+    els.main.classList.add('hidden');
+    live.open(edit);
+    refreshGame();
+  }
+  const live = initLivePage({
+    root: els.live, dayText,
+    save: saveTyped,
+    sessions: () => S.sessions.filter(s => s.summary?.typed).map(s => ({ name: s.name, title: titleOf(s.name), last: s.summary.last, live: s.summary.live })),
+    // what CHECK THIS HAND would run against, or why it cannot run now
+    status: hand => {
+      const warn = text => ({ ok: false, text, html: `<span class="warn">${esc(text)}</span>` });
+      if (S.run) return warn('Other hands are being checked. Save this one and check it when that has ended.');
+      if (!S.game) return S.gameWhy ? warn(S.gameWhy) : { ok: false, text: 'Looking at the game in the Preflop Lab…', html: 'Looking at the game in the Preflop Lab…' };
+      const fit = hand ? gameFit(hand, S.game) : { ok: true };
+      if (!fit.ok) return warn(`The Preflop Lab game does not fit this hand: ${fit.why}. Save the hand, open a game that fits there and check it then.`);
+      return { ok: true, text: '', html: `Checks against the Preflop Lab game: <b>${esc(S.game.text)}</b>` };
+    },
+    // back to the session the last hands went into
+    close: () => {
+      els.main.classList.remove('hidden');
+      const name = lastTyped;
+      lastTyped = null;
+      if (name && name !== S.name && !S.run) select(name); else render();
+    },
+  });
 
   /** Every session's document, oldest first: the only place a session's hand
    *  ids are, so each is read once per drop (the open one is at hand); one
@@ -616,7 +599,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   }
 
   async function remove(name) {
-    if (!confirm(`Delete “${name}”?\n\nThe hands and what was checked are removed from GTOpen. Your hand history file is not touched.`)) return;
+    if (!confirm(`Delete “${titleOf(name)}”?\n\nThe hands and what was checked are removed from GTOpen.${S.sessions.find(x => x.name === name)?.summary?.typed ? '' : ' Your hand history file is not touched.'}`)) return;
     try {
       await api.handsDelete(name);
       if (S.name === name) await select(null);
@@ -666,21 +649,30 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     return named;
   }
 
-  /** CHECK: every hand before the flop, then the flops ('all'), or only the
-   *  flops a stopped check left ('rest'). */
+  /** CHECK: every hand before the flop, then the flops ('all'), only the
+   *  flops a stopped check left ('rest'), or the hands typed in since the
+   *  last check ('new': the others keep theirs, unless the Preflop Lab has
+   *  another game open now, which checks every hand against that one). */
   async function check(mode) {
     if (S.run || !S.doc) return;
     const name = S.name, doc = S.doc;
     stopAsked = false;
     S.note = '';
-    S.run = { name, phase: 'pre', done: 0, total: doc.hands.length, own: true };
+    const fresh = doc.hands.filter(h => !doc.pre?.[h.id]);
+    S.run = { name, phase: 'pre', done: 0, total: (mode === 'new' ? fresh : doc.hands).length, own: true };
     render();
+    // with hands added to a checked session, the flops of those hands alone
+    let only = null;
     try {
-      if (mode === 'all') {
+      if (mode !== 'rest') {
         const game = await api.pfSession().catch(e => { throw e?.status === 400 ? say('No game is open in the Preflop Lab. Open or solve the game you play there first.') : e; });
         if (game.state === 'running') throw say('The Preflop Lab is solving. Check the hands when it has stopped.');
         if (!(game.iteration > 0)) throw say('The game in the Preflop Lab is not solved yet. Solve it there first.');
-        const cfg = game.config;
+        const cfg = game.config, info = gameInfo(game);
+        const adds = mode === 'new' && !!doc.pre && doc.game?.text === info.text && String(doc.game?.positions) === String(info.positions);
+        const hands = adds ? fresh : doc.hands;
+        if (adds) only = new Set(fresh.map(h => h.id));
+        S.run.total = hands.length;
         const memo = fn => { const kept = new Map(); return path => { const k = path.join(','); if (!kept.has(k)) kept.set(k, fn(path)); return kept.get(k); }; };
         let noEvs = false;
         const io = {
@@ -689,9 +681,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
           evs: memo(path => api.pfActionEvs(path).catch(e => { if (e?.status === 404 || e?.status === 405) { noEvs = true; return null; } throw e; })),
         };
         const exportAt = memo(path => api.pfExport(path));
-        const pre = {}, skips = {}, jobs = {}, ranges = [], where = new Map();
+        const old = k => (adds ? doc[k] : null);
+        const pre = { ...old('pre') }, skips = { ...old('skips') }, jobs = { ...old('jobs') };
+        const ranges = [...(old('ranges') || [])], where = new Map(ranges.map((text, i) => [text, i]));
         const keep = text => { if (!where.has(text)) { where.set(text, ranges.length); ranges.push(text); } return where.get(text); };
-        for (const [i, hand] of doc.hands.entries()) {
+        for (const [i, hand] of hands.entries()) {
           if (stopAsked) throw say('Stopped. Nothing was changed.');
           const w = await walkPreflop(hand, cfg, io);
           pre[hand.id] = { decisions: w.decisions, cut: w.cut, end: w.end };
@@ -718,14 +712,14 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
           S.run.done = i + 1;
           if (i % 5 === 4) renderRun();
         }
-        Object.assign(doc, { game: gameInfo(game), pre, skips, jobs, ranges, noEvs });
-        S.results = {};
+        Object.assign(doc, { game: info, pre, skips, jobs, ranges, noEvs });
+        if (!adds) S.results = {};
         rebuild();
         doc.summary = summaryOf(doc, S.rows);
-        await api.handsSave(name, doc, true);
+        await api.handsSave(name, doc, !adds);
       }
       // not solved yet, or left out as too big for the card the last time
-      const todo = Object.values(doc.jobs || {}).filter(j => !S.results[j.id] || S.results[j.id].left);
+      const todo = Object.values(doc.jobs || {}).filter(j => (!S.results[j.id] || S.results[j.id].left) && (!only || only.has(j.id)));
       if (!todo.length) { S.run = null; await finish(name); return; }
       // the server takes 5,000 flops a run; CHECK THE REST goes on with the others
       const now = todo.slice(0, 5000);
@@ -859,8 +853,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         : esc(!m.checked ? 'not checked yet'
           : `${num(m.per100)} bb per 100 lost${m.waiting ? ` · ${m.waiting} flop${m.waiting === 1 ? '' : 's'} to solve` : ''}`);
       return `<div class="mh-lib${s.name === S.name ? ' on' : ''}" data-name="${esc(s.name)}" role="button" tabindex="0">` +
-        `<b>${esc(s.name)}</b>${many(m.hands ?? 0)} hands<br>${line}` +
-        `<button type="button" class="mh-del" data-del="${esc(s.name)}" aria-label="Delete ${esc(s.name)}" data-tip="Delete this session.">✕</button></div>`;
+        `<b>${esc(titleOf(s.name))}</b>${many(m.hands ?? 0)} ${m.hands === 1 ? 'hand' : 'hands'}${m.typed ? ' typed in' : ''}<br>${line}` +
+        `<button type="button" class="mh-del" data-del="${esc(s.name)}" aria-label="Delete ${esc(titleOf(s.name))}" data-tip="Delete this session.">✕</button></div>`;
     }).join('') || `<div class="mh-none">No hands yet.</div>`;
   }
 
@@ -908,43 +902,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   function replayAt(r, frames) {
     return Number.isInteger(S.step) ? Math.max(0, Math.min(frames.length - 1, S.step)) : 0;
   }
-  const verdictOf = e => (!e?.d || !Number.isFinite(e.d.loss) ? '' : lossClass(counted(e.d)));
 
-  // The table: seats round the felt, the user at the bottom. It is 300 px
-  // tall (app.css) so the arrows under it end about level with ODDS beside
-  // it; `ry` and the chips' places are worked out for that height.
-  function tableHtml(r, f, gone = { back: 0, who: -1 }) {
-    const h = r.hand;
-    const spots = seatSpots(h.n, h.hero, { rx: 42, ry: 32.3 });
-    const btn = buttonSeat(h.n);
-    const e = f.mine >= 0 ? r.entries[f.mine] : null;
-    // a seat's chips: toward the middle, in the free row over the board or
-    // under the pot line (35% and 64.5% of the height); a seat beside the
-    // middle keeps them beside it
-    const chipSpot = p => ({ x: p.x + (50 - p.x) * 0.42, y: Math.abs(p.y - 50) <= 12 ? p.y + (50 - p.y) * 0.42 : p.y < 50 ? 35 : 64.5 });
-    const seats = h.seats.map((seat, i) => {
-      const me = i === h.hero, acted = f.step?.p === i;
-      const cls = ['mh-seat', me ? 'me' : f.live[i] ? 'vs' : '', spots[i].y > 50 ? 'low' : '', f.live[i] ? '' : 'out', acted ? 'act' : '', acted && me ? verdictOf(e) : ''].filter(Boolean).join(' ');
-      const shown = f.end && !me ? f.shown[i] : null;
-      const held = me ? cards(h.cards) : shown ? cards(shown) : f.live[i] ? '<i class="bk"></i><i class="bk"></i>' : '';
-      // the last step: who took the pot, and what a cash-out paid
-      const took = !f.end ? '' : f.won[i] > 0 ? `WINS ${num(f.won[i])}` : f.out[i] > 0 ? `CASHED OUT ${num(f.out[i])}` : '';
-      const chip = f.put[i] > 0 ? chipSpot(spots[i]) : null;
-      // the button sits beside the seat's box, on the side of the middle
-      const dealer = i === btn ? { x: spots[i].x + (spots[i].x < 49 ? 9.5 : -9.5), y: spots[i].y + (me ? 6 : 4) } : null;
-      return `<div class="${cls}${shown ? ' shown' : ''}${took ? ' took' : ''}" style="left:${spots[i].x}%;top:${spots[i].y}%">` +
-        (acted ? `<span class="bdg">${esc(stepBadge(f))}</span>` : took ? `<span class="bdg">${took}</span>` : '') +
-        `<span class="cds">${held}</span><span class="bx"><b>${esc(seat.pos)}</b><span>${num(f.stacks[i])}</span></span></div>` +
-        (chip ? `<span class="mh-chip" style="left:${chip.x.toFixed(1)}%;top:${chip.y.toFixed(1)}%">${num(f.put[i])}</span>` : '') +
-        (dealer ? `<span class="mh-dealer" style="left:${dealer.x.toFixed(1)}%;top:${dealer.y.toFixed(1)}%" data-tip="The button">D</span>` : '');
-    }).join('');
-    // the pot the players play for: a shove for more than anyone can call
-    // has the rest going back, and the line says so
-    const total = f.pot + f.put.reduce((a, b) => a + b, 0) - gone.back;
-    const whose = gone.who === h.hero ? 'You have' : `${h.seats[gone.who]?.pos || 'This player'} has`;
-    const back = gone.back > 0 ? ` <span class="gb" data-tip="${esc(`${whose} ${num(f.put[gone.who])} bb in, ${num(gone.back)} bb more than anyone can call. That part goes back whatever happens, so it is not in the pot.`)}">· ${num(gone.back)} goes back</span>` : '';
-    return `<div class="mh-table"><div class="felt"></div>` +
-      `<div class="mid"><span class="bd">${f.board.length ? cards(f.board) : ''}</span><span class="pot">POT <b>${num(total)}</b> bb${back}</span></div>${seats}</div>`;
+  // The table (hand_table.js). It is 300 px tall (app.css) so the arrows
+  // under it end about level with ODDS beside it.
+  function tableOf(r, f, gone) {
+    return tableHtml({ hand: r.hand, frame: f, gone, shape: phone.matches ? 'tall' : 'wide', verdict: f.mine >= 0 ? verdictOf(r.entries[f.mine]) : '' });
   }
 
   // A step in two parts. `say` goes beside the table: the step in words and,
@@ -956,7 +918,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   // their action lost chips the solve's best action comes first (decisionWhys).
   function replayPanel(r, f) {
     const h = r.hand;
-    if (f.end) return { say: endPanel(h, f), under: '' };
+    if (f.end) return { say: panel.end(h, f), under: '' };
     const e = f.mine >= 0 ? r.entries[f.mine] : null;
     const what = `${esc(stepWords(h, f))}${f.deal && f.board.length ? ` ${cards(f.board.slice(f.street === 0 ? 0 : -1))}` : ''}`;
     // the verdict sits on the line of the action it is about
@@ -964,135 +926,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const note = n => (n ? `<div class="dim sm-note">${esc(n)}</div>` : '');
     if (!e) return { say: head() + note(f.deal && f.street === 'pre' ? 'Step through the hand with the arrows. The bigger dots are your decisions: green as the solve, yellow a small loss, red a mistake.' : ''), under: '' };
     if (!e.d) return { say: head(`<span class="v none">NOT CHECKED</span>`) + note(r.why || 'The check has not reached this decision.'), under: '' };
-    const d = e.d, cls = verdictOf(e), loss = counted(d);
-    const verdict = cls === 'ok' ? 'AS THE SOLVE' : `${cls === 'bg' ? 'MISTAKE' : 'SMALL MISTAKE'} · LOST ${d.rough ? '~' : ''}${bbText(loss)} bb`;
-    const rows = decisionRows(d).map(x =>
-      `<span class="a${x[5] ? ' me' : ''}"><i class="rep-tip-swatch" style="background:${x[4]}"></i>${esc(x[0])}</span>` +
-      `<span class="mh-bar"><i style="width:${(x[6] * 100).toFixed(1)}%;background:${x[4]}"></i></span><span class="n">${x[1]}</span><span class="n${x[5] && cls !== 'ok' ? ' ' + cls : ''}">${x[3]}</span>`).join('');
-    const odds = oddsOf(h, f.mine, d);
-    // the other player still in the hand: the WHY lines' hands are theirs
-    const other = h.seats.findIndex((seat, i) => i !== h.hero && f.live[i]);
-    const whys = decisionWhys(d, h.cards).map(w => whyBlock(w, h.seats[other]?.pos || 'the other player')).join('');
-    return {
-      say: head(`<span class="v ${cls}">${verdict}</span>`) +
-        `<div class="dim sm-note">pot ${num(e.potNow)} bb${e.facing > 0 ? ` · ${num(e.facing)} bb to call` : ''}${sideHtml(h, e)}</div>` +
-        `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
-        decisionNotes(d).map(note).join('') + (odds ? oddsBlock(odds, h) : '') +
-        note(oddsNote(d, odds, { canAdd: S.level >= ODDS_LEVEL, whyToo: lacksWhy(d) && S.level >= WHY_LEVEL })) + note(whyNote(d, S.level >= WHY_LEVEL)) +
-        note(bluffNote(d, h.cards, S.level >= BLUFF_LEVEL)),
-      under: whys ? `<div class="mh-whys">${whys}</div>` : '',
-    };
-  }
-
-  // A bet the user had too few chips to call in full: the pot and the call
-  // beside this are counted as far as they could call it, and a few words say
-  // where the rest went (the sentence behind them on a "?").
-  function sideHtml(h, e) {
-    const w = sideWords(h, e);
-    return w ? ` · ${esc(w.text)} <button type="button" class="info-dot" aria-label="Why the pot and the call are smaller than the bet" data-tip="${esc(w.tip)}">?</button>` : '';
-  }
-
-  // The sums of a decision, one row each: the name, the number, a bar with
-  // a line at what the number is read against, and the sum written out.
-  function oddsBlock(o, h) {
-    // the user's cards in their suit colours, as everywhere on the page
-    const text = t => (o.held ? esc(t).split(esc(o.held)).join(cards(h.cards)) : esc(t));
-    const at = x => `${(Math.max(0, Math.min(1, x)) * 100).toFixed(1)}%`;
-    // three sums in one block: the call (closed by its net row), MDF, the
-    // bluffs. A line parts one from the next.
-    const part = r => (r.key === 'mdf' ? 'mdf' : r.key === 'bluff' ? 'bluff' : 'call');
-    const rows = o.rows.map((r, i) => {
-      const cls = r.key === 'net' ? ' net' : '';
-      const sep = i > 0 && part(r) !== part(o.rows[i - 1]) ? '<span class="sep"></span>' : '';
-      const bar = r.key === 'net' ? '' : `<span class="bar${r.over === true ? ' over' : ''}">${r.fill != null ? `<i style="width:${at(r.fill)}"></i>` : ''}${r.mark != null ? `<u style="left:${at(r.mark)}"></u>` : ''}</span>`;
-      return `${sep}<span class="l${cls}" data-tip="${esc(r.tip)}">${esc(r.label)}</span><span class="n${cls}">${esc(r.value)}</span>${bar}<span class="t${cls}">${text(r.text)}</span>`;
-    }).join('');
-    const tip = 'The sums behind this decision, with the hand’s own amounts: what a call costs against what your cards are worth, how much of your range has to continue, and how often a bluff has to get a fold. The line on a bar is the number the bar has to reach.';
-    return blockHtml('odds', 'ODDS', tip, esc(o.head), '', o.rows.map(r => [r.label, r.value]), `<div class="rows">${rows}</div>`);
-  }
-
-  // A block of the opened hand (ODDS, a WHY): a band with its name on a tag
-  // and what it is about, the rows under it. A click on the band folds the
-  // block to the band alone, which then carries the block's main numbers
-  // (`sums`: pairs of a name and a number); it stays folded from step to
-  // step and hand to hand until it is clicked again (S.fold).
-  function blockHtml(kind, name, tip, about, pill, sums, body) {
-    const shut = S.fold[kind];
-    const short = shut ? sums.map(([l, v]) => `<span class="s"><em>${esc(l)}</em> ${esc(v)}</span>`).join('') : '';
-    return `<div class="mh-why${kind === 'odds' ? ' mh-odds' : ''}${shut ? ' shut' : ''}">` +
-      `<button type="button" class="bh" data-act="fold" data-v="${kind}" aria-expanded="${!shut}">` +
-      `<span class="cv" data-tip="${shut ? `Show ${name} in full.` : `Fold ${name} to one line. It stays folded until you open it again.`}">${shut ? '▸' : '▾'}</span>` +
-      `<b data-tip="${esc(tip)}">${name}</b><span class="ab">${about}</span>${short ? `<span class="sum">${short}</span>` : ''}${pill ? `<i>${esc(pill)}</i>` : ''}</button>` +
-      (shut ? '' : body) + `</div>`;
-  }
-
-  const signed = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(2)}`;
-
-  // The tip of one WHY line: which of the other player's hands the line
-  // means (whoOf in hand_who.js). A small chart of their range with the
-  // hands of the line lit, and beside it the kinds of hand, the ones with a
-  // draw apart from those without: what each brings, how much of the range
-  // it is, and how many of that kind give the reply the line is about.
-  // `who`: the other player's seat name.
-  function whoTip(w, r, who) {
-    const m = r.from;
-    if (!m) {
-      // a hand checked before the hands of a line were kept
-      return S.level >= WHO_LEVEL
-        ? 'data-tip="Which hands this line means was not kept when this hand was checked. Press WHICH HANDS under the hand to work it out." data-tip-click' : '';
-    }
-    const color = r.amount > 0 ? WHY_COLORS[r.part] : '#8a8a8a';
-    const about = whoAbout(r.part, { who, base: w.verbs.base, closes: w.closes, reply: m.reply });
-    const share = `${sharePct(m.share)} of ${who}’s range here`;
-    const cols = m.reply ? 4 : 3;
-    const line = (x, name, sub) => [name, bbSigned(x.amount), sharePct(x.share), ...(m.reply ? [oftenPct(x.often)] : [])]
-      .map(v => `<span${sub ? ' class="sub"' : ''}>${esc(v)}</span>`).join('');
-    const lines = m.rows.map(x => line(x, x.name, false) + x.subs.map(y => line(y, y.name, true)).join('')).join('') +
-      (m.rest ? line({ ...m.rest, often: null }, m.rest.kinds === 1 ? 'One more kind of hand' : `${m.rest.kinds} more kinds of hand`, false) : '');
-    const head = ['', r.amount > 0 ? 'GAIN, BB' : 'COST, BB', `OF ${who.toUpperCase()}’S RANGE`, ...(m.reply ? [m.reply.toUpperCase()] : [])].map(t => `<b>${esc(t)}</b>`).join('');
-    const chart = m.cells.map(c => (c.held > 0
-      ? `<i style="--h:${Math.round(14 + 86 * c.tall)};--w:${Math.round(100 * c.part / c.held)}">${c.label}</i>`
-      : `<i class="no">${c.label}</i>`)).join('');
-    const html = `<div class="rep-tip-heading"><b><i class="rep-tip-swatch" style="background:${color}"></i>${esc(r.label)} ${signed(r.amount)} bb</b>` +
-      `<span class="dim">${esc(about)} · ${esc(share)}</span></div>` +
-      `<div class="mh-who" style="--c:${color}"><div class="g">${chart}</div>` +
-      `<div><div class="k c${cols}">${head}${lines}</div>` +
-      `<div class="dim key"><span><i class="in"></i>in ${esc(who)}’s range (taller: more of it)</span><span><i class="on"></i>in this line (wider: more of that hand)</span></div></div></div>`;
-    const text = [`${r.label} ${signed(r.amount)} bb: ${about}, ${share}`,
-      ...m.rows.flatMap(x => [x, ...x.subs.map(y => ({ ...y, name: `  ${y.name}` }))])
-        .map(x => `${x.name}: ${bbSigned(x.amount)} bb, ${sharePct(x.share)} of the range${m.reply && x.often != null ? `, ${oftenPct(x.often)} of them ${replyVerb(m.reply)}` : ''}`)].join('\n');
-    return `data-tip="${esc(text)}" data-tip-html="${esc(html)}" data-tip-click`;
-  }
-
-  // One comparison: what the louder of two actions gains and costs the user's
-  // own cards, compared with the other.
-  function whyBlock(w, who) {
-    const rows = w.rows.map(r =>
-      `<span class="wr" ${whoTip(w, r, who)}><span class="l">${esc(r.label)}</span><span class="n${r.amount > 0 ? '' : ' cost'}">${signed(r.amount)}</span>` +
-      `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${r.amount > 0 ? WHY_COLORS[r.part] : WHY_COST}"></i></span>` +
-      `<span class="t">${esc(r.text)}</span></span>`).join('');
-    const tip = `What the ${w.verbs.act} gains and what it costs with your cards, in bb, against everything the other player holds here. The parts add up to the ${w.verbs.act}’s value less the ${w.verbs.base}’s. The same split as WHY in Browse.`;
-    const net = `${w.verbs.act} − ${w.verbs.base}`;
-    return blockHtml('why', 'WHY', tip, esc(w.head), w.type || '', rows ? [[net, signed(w.net)]] : [],
-      rows ? `<div class="rows">${rows}<span class="sep"></span><span class="l net">${net}</span><span class="n net">${signed(w.net)}</span><span class="t net">${esc(w.foot)}</span></div>`
-        : `<div class="dim sm-note">${esc(w.foot)}</div>`);
-  }
-
-  // The last step: who took the pot, the cards that were shown, what the user made.
-  function endPanel(h, f) {
-    const w = endWords(h, f);
-    const rows = w.lines.map(x =>
-      `<span class="a${x.me ? ' me' : ''}">${esc(x.name)}</span><span>${x.cards ? cards(x.cards) : '<span class="dim">did not show</span>'}</span>` +
-      `<span class="dim">${esc(x.rank)}</span><span class="n">${x.won > 0 ? `wins ${num(x.won)}` : x.out > 0 ? `cashed out ${num(x.out)}` : ''}</span>`).join('');
-    const boards = w.boards.map((b, k) =>
-      `<span class="dim">Board ${k + 1}</span><span>${cards(b.board)}</span><span>${b.who ? `${esc(b.who)}${b.rank ? ` <span class="dim">${esc(b.rank)}</span>` : ''}` : ''}</span>`).join('');
-    const out = w.lines.some(x => x.out > 0);
-    return `<div class="k">${esc(w.head.toUpperCase())}</div><div class="wv"><span class="w">${esc(w.title)}</span>` +
-      (w.net ? `<span class="v none" data-tip="What this hand did to your stack: what you took from the pot less what you put in.">YOUR RESULT · ${esc(w.net.toUpperCase())}</span>` : '') + `</div>` +
-      (rows ? `<div class="ends">${rows}</div>` : '') +
-      (boards ? `<div class="ends runs">${boards}</div>` : '') +
-      `<div class="dim sm-note">pot ${num(f.pot)} bb${w.rake ? ` · ${num(w.rake)} bb of it went to rake and fees` : ''}` +
-      `${out ? ' · a cash-out is paid by the site, not from the pot' : ''}</div>`;
+    return panel.decision(h, f, e, { what });
   }
 
   // a street's name in the arrows line, in the parts a narrow column drops:
@@ -1135,13 +969,13 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const f = frames[at];
     // a session read in before the ending was kept: say at the last step how to get it
     const more = !r.hand.end && at === frames.length - 1
-      ? `<div class="dim sm-note">${NO_END}</div>` : '';
+      ? `<div class="dim sm-note">${r.hand.typed ? NO_END_TYPED : NO_END}</div>` : '';
     // Only this step's words and blocks are there: the arrows are over them,
     // under the table, so nothing has to keep room for the longer steps, and
     // the table of streets comes right under what the step shows.
     const p = replayPanel(r, f);
     return `<div class="mh-replay" data-at="${at}" data-frames="${frames.length}">` +
-      `<div class="top"><div class="mh-left">${tableHtml(r, f, uncalled(frames, at))}${replayStrip(r, frames, at)}</div>` +
+      `<div class="top"><div class="mh-left">${tableOf(r, f, uncalled(frames, at))}${replayStrip(r, frames, at)}</div>` +
       `<div class="mh-say">${p.say}${more}</div>${p.under ? `<div class="mh-under">${p.under}</div>` : ''}</div></div>`;
   }
 
@@ -1213,7 +1047,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       `<div class="hd"><span>STREET</span><span>WHAT HAPPENED</span><span>YOU</span><span>THE SOLVE WITH YOUR HAND</span><span class="r">LOST, BB</span></div>` +
       (lines || `<div class="st"><span class="n"></span><span class="a dim">You had no decision in this hand.</span></div>`) +
       `<div class="ft">${at ? `<button type="button" class="btn primary sm" data-act="browse" data-id="${esc(h.id)}" data-tip="Builds this hand’s flop in Setup, solves it again and opens Browse at your ${STREET_NAME[at.street].toLowerCase()} decision with your hand picked. Bet sizing gets the sizes the hand was played with and common sizes beside them, as many as your machine has room for. It replaces the spot that is open in Browse.">OPEN IN BROWSE</button>` : ''}` +
-      whyButton(r, post) + `<span>${notes.map(esc).join(' ')}</span></div></div>`;
+      whyButton(r, post) + (h.typed ? `<button type="button" class="btn sm" data-act="tedit" data-id="${esc(h.id)}" ${S.run ? 'disabled' : ''} data-tip="Opens the hand as you typed it in, to change any part of it. It is then checked again.">CHANGE THIS HAND</button>` +
+        `<button type="button" class="btn sm" data-act="tdel" data-id="${esc(h.id)}" ${S.run ? 'disabled' : ''} data-tip="Takes this hand out of the session.">DELETE</button>` : '') + `<span>${notes.map(esc).join(' ')}</span></div></div>`;
   }
 
   // A hand checked before the check kept WHY for every choice: a button that
@@ -1265,14 +1100,14 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     // what the hand did to their stack: plain ink, as in the replay (green
     // and red are for decisions against the solve)
     const net = r.net == null
-      ? `<span class="dim" data-tip="${esc(h.end ? 'The file does not say who took this pot.' : NO_END)}">—</span>`
+      ? `<span class="dim" data-tip="${esc(h.typed ? NO_END_TYPED : h.end ? 'The file does not say who took this pot.' : NO_END)}">—</span>`
       : Math.abs(r.net) < 0.05 ? '<span class="dim">0.0</span>' : netText(r.net);
     // where the hand sits in the file, and when it was played
-    const no = `Hand ${many(r.n + 1)} of ${many(S.rows.length)}, in the order of your file.${h.id ? ` The site’s number for it is ${h.id}.` : ''}`;
+    const no = `Hand ${many(r.n + 1)} of ${many(S.rows.length)}, in the order ${h.typed ? 'you typed them in' : 'of your file'}.${h.id && !h.typed ? ` The site’s number for it is ${h.id}.` : ''}`;
     const day = dayText(h.date);
     return `<tr class="mh-row${S.open === h.id ? ' sel' : ''}${r.any ? '' : ' off'}" data-id="${esc(h.id)}" tabindex="0">` +
       `<td class="no" data-tip="${esc(no)}">${many(r.n + 1)}</td>` +
-      `<td class="day" ${day ? `data-tip="${esc(`${whenText(h.date)}, as the file has it.`)}"` : ''}>${day ? esc(day) : '<span class="dim">—</span>'}</td>` +
+      `<td class="day" ${day ? `data-tip="${esc(h.typed ? `Typed in ${whenText(h.date)}.` : `${whenText(h.date)}, as the file has it.`)}"` : ''}>${day ? esc(day) : '<span class="dim">—</span>'}</td>` +
       `<td>${h.cards.length === 2 ? cards(h.cards) : '<span class="dim">—</span>'}</td><td class="seat">${esc(h.seats[h.hero]?.pos || '')}</td>` +
       `<td class="w">${esc(preWords(h))}.${board}${tag}</td><td class="net">${net}</td><td>${w ? STREET_NAME[w.street] : ''}</td><td>${you}</td>` +
       `<td>${w ? solveCell(r, w) : ''}</td><td class="lost">${lost}</td></tr>` + (S.open === h.id ? openHtml(r) : '');
@@ -1729,7 +1564,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       const why = other ? 'Another session is being checked. This one can be checked when it ends.' : S.gameWhy;
       const off = can ? '' : `disabled`;
       if (!doc.pre) {
-        left = `<span ${can ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn primary sm" data-act="check" ${off}>CHECK ${doc.hands.length} HANDS</button></span>`;
+        left = `<span ${can ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn primary sm" data-act="check" ${off}>CHECK ${doc.hands.length === 1 ? 'THIS HAND' : `${doc.hands.length} HANDS`}</button></span>`;
       } else {
         // how many hands the button is for, and how many of them were left out as too big before
         const big = S.rows.filter(r => r.job && !r.flop && r.tag === TOO_BIG).length;
@@ -1737,7 +1572,9 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         const restTip = `Solves the flop${waiting === 1 ? '' : 's'} of the ${hands(waiting)} whose flop is not solved yet. Everything checked so far is kept.`;
         const bigTip = `The flop${big === 1 ? '' : 's'} of ${big === waiting ? (big === 1 ? 'this hand' : 'these hands') : `${many(big)} of these hands`} did not fit the graphics card last time. ` +
           (S.opts.gpuOnly ? 'With GPU only ticked they are tried again, and left out again unless the card has more room now. Untick GPU only to solve them on the processor, which is slow.' : 'GPU only is not ticked, so this time they are solved on the processor, which is slow.');
-        left = (waiting ? `<span ${can || !other ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn primary sm" data-act="rest" ${other ? 'disabled' : ''} data-tip="${esc(restTip)}">CHECK THE REST · ${hands(waiting).toUpperCase()}</button></span>` +
+        const fresh = doc.hands.filter(h => !doc.pre[h.id]).length;
+        const newBtn = !fresh ? '' : `<span ${can ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn primary sm" data-act="new" ${off} data-tip="Checks the hands typed in since the last check. The others keep theirs, unless another game is open in the Preflop Lab now: then every hand is checked against that one.">CHECK THE ${fresh === 1 ? 'NEW HAND' : `${fresh} NEW HANDS`}</button></span>`;
+        left = newBtn + (waiting ? `<span ${can || !other ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn primary sm" data-act="rest" ${other ? 'disabled' : ''} data-tip="${esc(restTip)}">CHECK THE REST · ${hands(waiting).toUpperCase()}</button></span>` +
           (big ? `<span class="mh-big" data-tip="${esc(bigTip)}">${many(big)} too big for the GPU</span>` : '') : '') +
           `<span ${can ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn sm" data-act="check" ${off} data-tip="Checks every hand again, against the game that is open in the Preflop Lab now.">CHECK AGAIN</button></span>`;
       }
@@ -1757,7 +1594,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       : S.game === undefined ? 'Looking at the game in the Preflop Lab…' : `<span class="warn">${esc(S.gameWhy || '')}</span>`;
     // another session's check is running: say so here too, with the way to it
     const elsewhere = other
-      ? `<span class="mh-prog" role="status"><span class="mh-live"></span><span>“${esc(S.run.name)}” is being checked: ${esc(busyText(S.run).replace('checking hands · ', ''))}</span>` +
+      ? `<span class="mh-prog" role="status"><span class="mh-live"></span><span>“${esc(titleOf(S.run.name))}” is being checked: ${esc(busyText(S.run).replace('checking hands · ', ''))}</span>` +
         `<button type="button" class="btn sm" data-act="goto" data-tip="Opens the session that is being checked, where STOP is.">SHOW IT</button></span>`
       : '';
     return `${left}${elsewhere}<span class="mh-game">${gameLine} <button type="button" class="info-dot" aria-label="How the check works" data-tip="${esc(how)}">?</button></span>` +
@@ -1766,6 +1603,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   function renderRun() {
     const box = els.main.querySelector('#mh-run');
     if (box) box.innerHTML = runHtml();
+    live.redraw();
   }
 
   function shortHtml(sum, waiting) {
@@ -1790,7 +1628,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const scored = S.rows.filter(r => r.score);
     const sum = doc.pre ? sessionSummary(scored.map(r => r.score)) : null;
     const waiting = S.rows.filter(r => r.job && !r.flop).length;
-    const meta = [`${doc.hands.length} hands`];
+    const meta = [`${doc.hands.length} ${doc.hands.length === 1 ? 'hand' : 'hands'}`];
     if (sum) {
       // a hand whose flop is still to be solved is checked in part until it is
       const soon = S.rows.filter(r => r.job && !r.flop && r.score && !r.score.tag).length;
@@ -1798,12 +1636,14 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       sum.partly += soon;
       meta.push(`${sum.checked} checked in full`);
       if (sum.partly) meta.push(`<span data-tip="A hand is checked in part when the play leaves what the solve covers: three or more players on the flop, or a play the solve never makes. The grey tag in its row says which.">${sum.partly} in part</span>`);
+      const fresh = doc.hands.filter(h => !doc.pre[h.id]).length;
+      if (fresh) meta.push(`${fresh} not checked yet`);
       if (sum.unchecked) meta.push(`<span data-tip="Hands that do not fit the game: more players than it has seats, a straddle, a tournament hand. The grey tag in the row says which.">${sum.unchecked} not checked</span>`);
     }
     const tiles = sum ? `<div class="mh-tiles">` + [['pre', 'Lost before the flop'], [0, 'Lost on the flop'], [1, 'Lost on the turn'], [2, 'Lost on the river']]
       .map(([k, label]) => `<div><small>${label}</small><b>${bbText(sum.streets[k])}<em>bb</em></b></div>`).join('') + `</div>` : '';
     els.main.innerHTML =
-      `<h1>${esc(doc.name)}</h1>` +
+      `<h1>${esc(doc.title || doc.name)}</h1>` +
       `<div class="mh-meta">${meta.join(' · ')}</div>` +
       `<div class="mh-run" id="mh-run">${runHtml()}</div>` +
       (sum ? `<div class="mh-short"><div class="k">IN SHORT</div>${shortHtml(sum, waiting)}</div>${tiles}` : '') +
@@ -1828,16 +1668,12 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const at = r.worst && r.worst.street !== 'pre' ? r.worst : post[post.length - 1];
     if (!at) return;
     const job = unpackJob(r.job, S.doc.ranges || []);
-    const [a, b] = r.hand.cards.map(c => [RANKS.indexOf(c[0]), c[1]]);
-    const hi = 12 - Math.max(a[0], b[0]), lo = 12 - Math.min(a[0], b[0]);
-    // Browse's grid: pairs on the diagonal, suited above it, offsuit below
-    const cell = hi === lo ? [hi, hi] : a[1] === b[1] ? [hi, lo] : [lo, hi];
     // Bet sizing gets the hand's real sizes with common ones beside them, as
     // wide as the machine has room for; the tree is then another one than the
     // check's, so the decision is found again by the hand's own steps
     openHand({
       spot: job.spot, board: job.spot.board, menus: browseMenus(r.hand),
-      steps: job.steps.slice(0, (at.d.path || []).length), player: job.hero, cell,
+      steps: job.steps.slice(0, (at.d.path || []).length), player: job.hero, cell: browseCell(r.hand.cards),
     });
   }
 
@@ -1862,6 +1698,9 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const act = t.closest('[data-act]')?.dataset.act;
     if (act === 'check') return void check('all');
     if (act === 'rest') return void check('rest');
+    if (act === 'new') return void check('new');
+    if (act === 'tedit') return void changeTyped(t.closest('[data-act]').dataset.id);
+    if (act === 'tdel') return void deleteTyped(t.closest('[data-act]').dataset.id);
     if (act === 'stop') return void stop();
     if (act === 'all') { S.all = true; renderList(); return; }
     if (act === 'view') {
@@ -1932,13 +1771,18 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const del = e.target.closest('[data-del]');
     if (del) { e.stopPropagation(); remove(del.dataset.del); return; }
     const item = e.target.closest('.mh-lib');
-    if (item && item.dataset.name !== S.name) select(item.dataset.name);
+    if (!item) return;
+    live.leave();
+    if (item.dataset.name !== S.name) select(item.dataset.name);
   });
   els.sessions.addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
     const item = e.target.closest?.('.mh-lib');
-    if (item && e.target === item && item.dataset.name !== S.name) select(item.dataset.name);
+    if (!item || e.target !== item) return;
+    live.leave();
+    if (item.dataset.name !== S.name) select(item.dataset.name);
   });
+  els.liveOpen.addEventListener('click', () => { if (!live.isOpen()) openLive(); });
   els.file.addEventListener('change', () => { addFiles(els.file.files); els.file.value = ''; });
   for (const type of ['dragenter', 'dragover']) {
     els.drop.addEventListener(type, e => { e.preventDefault(); els.drop.classList.add('over'); });
@@ -1971,9 +1815,24 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     refreshGame();
   }
 
+  /** Show a session's hand at one of the user's decisions (from Practice):
+   *  the list holds only that hand until its chip is cleared. */
+  async function openAt(name, id, k) {
+    await show();
+    if (S.name !== name) await select(name);
+    const r = S.rows.find(x => x.hand.id === id);
+    if (!r) return;
+    S.filter = emptyFilter(); S.pop = null; S.view = 'hands'; S.all = false;
+    S.leak = { label: 'From Practice', text: preWords(r.hand), ids: new Set([id]), at: { [id]: k } };
+    S.open = id; S.step = frameOfMine(replayFrames(r.hand), k);
+    render(); renderViews(); renderFilters(); renderList();
+    els.main.querySelector('.mh-openrow')?.scrollIntoView({ block: 'nearest' });
+  }
+
   watch(true);
   return {
     show,
+    openAt,
     /** A running check in a few words for the top bar ('' when none runs). */
     busy: () => busyText(S.run),
   };

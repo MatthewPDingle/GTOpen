@@ -2,6 +2,34 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.60.1 - 2026-12-22
+
+- Reports and My Hands finish sooner when the graphics card solves them, with exactly the same answers. The card used to wait while the last flop was written down and the next one was made ready. Now those happen beside it: the next flop is set up and the last one is read while the card solves the one between. Making the card ready for a flop is also quicker.
+- Measured on an RTX 5090: a report over 8 flops went from 55 to 33 seconds, one with WHY over 4 flops from 48 to 32, and a check of 24 hands from 52 to 36. A report against a player model gains little (60 to 56 seconds), because nearly all of its time is the solve itself. Every number in them is the same to the last digit.
+- Without a graphics card nothing changes: the solve already uses the whole processor.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.60.0 - 2026-12-22
+
+- New tab, 5 · PRACTICE: you see the table and act, and the solve's answer comes after you do. It is the same answer an opened hand in My Hands shows: what the solve does with your cards, what each action gives up, ODDS and WHY.
+- Your leaks: hands you played are dealt again at one decision, up to 20 in a round. A round is one of your leaks or a mix of them all, and the hands that cost you are mixed with ones you got right. After each answer it says what you did when you played the hand. Your hands are already checked, so nothing has to be solved.
+- The solve you have open: whole hands from the flop, turn or river on. You play one seat and the solve plays the other, up to a fold or the showdown.
+- Before the flop: one decision a hand from the game open in the Preflop Lab. Pick your seat and the spot: first in, facing an open or facing a 3-bet.
+- CLOSE ONES leaves out the easy hands: you get cards whose two best plays are worth nearly the same.
+- At the end of a round: how many you played as the solve, what the misses cost next to what they cost when you played them for real, and each miss with its WHY. PRACTICE THESE AGAIN deals only those. Your last rounds are listed under LATELY.
+- On a phone each hand is a full screen with the buttons in reach of your thumb. At the desk the keys work too: F, C, R, A, the numbers for the bet sizes, and space for the next hand.
+- The six tab names at the top now stay on one line in a window down to about 1,500 pixels wide, also while a solve runs, and on a phone the top bar no longer makes the page slide sideways.
+- My Hands: the note that the solve mixes several actions, "so none of them is a mistake", no longer shows under an action that was a mistake.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.59.0 - 2026-12-22
+
+- My Hands: type in a hand you played at a real table. ENTER A LIVE HAND, beside the place for a hand history file, opens a table you click. Pick your seat and your two cards, then say what each player did: fold, check, call, one of the usual sizes, or any amount. Click a seat further round and everyone before it folds. The flop, turn and river come from a deck you click or from the keyboard. Amounts are in dollars or in big blinds.
+- Change anything later: click a step in THE HAND SO FAR to change it (what came after stays if it still fits), a stack to correct it, or UNDO to take back the last click. Blinds, seats, an ante and a straddle from UTG or the button are set once per session, and the button moves on by itself for the next hand.
+- CHECK THIS HAND checks it against the game open in the Preflop Lab, like the hands of a file, and opens it with the replay, ODDS and WHY. SAVE, NEXT HAND keeps it for later: CHECK THE NEW HANDS then checks only the ones you added. A hand you typed in can be changed or deleted from its replay.
+- My Hands on a phone: the live hand is a full screen with an upright table and big buttons at the bottom, so a hand can go in between two deals. The list of hands and the replay now fit a phone's width too, and the tabs at the top stay on one line.
+- A hand with a straddle is checked only against a Preflop Lab game with the same straddle. Before, the straddle was not looked at.
+
 ## 1.58.0 - 2026-12-21
 
 - Preflop Lab: built-in scenarios for the tables of five more poker sites, the biggest by cash players besides CoinPoker: GGPoker, PokerStars, WPT Global, iPoker and Winamax. There is one per stake, NL2 to NL1000 where the site runs it, each with the site's own rake and cap as its rake page lists them this month. The raise sizes and limps are the ones the CoinPoker scenarios use.

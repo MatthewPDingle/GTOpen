@@ -565,6 +565,24 @@ report (`"other"`, rough; always for a sweep). The paces are taken when the
 library is listed. The New report form shows the spot it runs, the estimate,
 and ADD TO QUEUE while a report runs.
 
+A batch's steps overlap (`crates/server/src/pipeline.rs`; reports and MY
+HANDS): a flop is set up (`board_set_up`, `set_up_job`), solved (`board_play`,
+`solve_job`) and read out (`board_read`, `read_job`), and with a usable card
+the next flop is set up and the last one read out while the card solves. Only
+when things run changes, never an answer: `Room` holds a flop back until it
+fits the memory cap one flop was judged against (it is not stored smaller
+instead), and `Card` lets one of the batch's solves on the card at a time and
+measures the card's budget while none is on it, so anything a read-out solves
+on the card must go through `Card::alone`. The set-up also works out the
+card's start (`GpuReady`: the plan, and arenas the card zeroes itself; only
+for a solver nothing has touched), and `KeepStaging` keeps the pinned buffer
+for the batch. Without a card the flops go one after the other. A row's
+`seconds` is the time spent on the flop, `wall_seconds` its share of the
+report's clock, which the estimate goes by. `tools/research/batch_timing.py`
+times two servers on the same reports and hands and says whether every answer
+is the same; `crates/solver/examples/report_phases.rs` times the steps of a
+flop on the card.
+
 Turn cards in reports (`TURN_KINDS` / `turn_kinds` in
 `crates/solver/src/report.rs`, `web/js/report_turns.js`,
 `node tools/test_report_turns.mjs`): at a flop board's first turn decision and
@@ -708,7 +726,54 @@ it is for, and beside it how many of them were left out as too big (Pan,
 2026-12-11: "It's unclear to me how many of My Hands I can Check The Rest
 for"). Pan's overnight check once crawled on the processor for hours
 after a driver crash; that is what GPU only is for. Not built yet:
-typing in a live hand, three players on the flop.
+three players on the flop.
+LIVE HANDS, typed in (Matt, 2026-12-22, from pictures: "Looks good, just
+polish the look & professionalism of the phone view. Implement all of it.";
+rules `web/js/live_hand.js`, page `web/js/live_page.js`, table
+`web/js/hand_table.js`; `node tools/test_live_hand.mjs`,
+`test_hand_table.mjs`). A DRAFT is the game, the user's seat and cards, odd
+stacks and a list of events in CHIPS (never bb); `play(draft, upto)` runs
+them and says whose move it is or which card is wanted, and everything else
+is built on it. A changed step keeps what came after it as far as it still
+fits (`refit`); a call carries no amount, so it follows a changed raise.
+`toHand` makes the same hand object the file reader makes, plus `typed: true`
+and `straddle: {seat, to}`, so check, replay, leaks and charts need nothing
+of their own; `draftOf` is the way back for CHANGE THIS HAND. One place takes
+every answer (the dock under the table; `stage()` says what is asked). The
+draft lives in the browser's storage until it is saved. A typed session's
+document has `title` (what people read; `name` is the file's, plain letters
+only) and `live` (the table it was played at), and its summary `typed`. A
+changed hand gets a NEW id in the old one's place, so nothing kept for the
+old hand is read for it. `check('new')` checks only the hands without a
+`pre` and keeps the others' results, unless the Lab has another game open
+now: then it checks everything. `gameFit` compares straddles: a hand with
+one needs a game with the same one, and the other way round.
+THE PHONE (`PHONE`, 760 px, the same line in app.css): the live hand is the
+whole screen (`.lh` fixed), an upright table (`tableHtml` shape 'tall', the
+replay uses it there too), and the answers as a sheet at the bottom; fields
+are 16 px or the phone zooms in on them; a folded seat goes quiet by its ink
+and not by fading, or the felt's edge shows through it. The tabs are one line
+that slides. An unfolded folding phone gets the desktop page (viewport.js).
+PRACTICE, the fifth tab (Matt, 2026-12-22, from the same pictures; page
+`web/js/practice.js`, rules `web/js/practice_deck.js`, `node
+tools/test_practice.mjs`; server `practice.rs`, server level 33,
+`PRACTICE_LEVEL`). Whatever a hand comes from, it is a My Hands hand cut off
+at a decision (`leadTo`, `solveHand`, `preflopHand`) plus that decision as the
+check keeps one, so the table, ODDS and WHY are the replay's own
+(`hand_table.js`, `hand_panel.js`). A hand of the open solve has two seats and
+the spot's pot as antes; `hand.button` names the button's seat there. The
+leaks need no server work and no newer server. The solver part is
+`solver/src/deal.rs` (deals two hands that can be held together by their
+weights, plays the other seat and the board to the user's next decision) and
+`preflop/deal.rs`. Rules that matter: both only follow actions the range
+takes at least `PLAYED` (5%); a user's answer under that is `off` in
+`graded` (no price, a small miss, the hand ends) unless it ends the betting
+(`ends`), is in the mix of those cards, or is what the check solved on
+aside. The solve is only read, and a hand carries the name of the solve it
+was dealt from: `/act` and `/why` refuse it once another spot is open. `/act`
+and `/why` are asked while the user reads, so CONTINUE is ready. The first
+answer counts, TRY IT AGAIN does not. Rounds are kept in
+`saves/practice.json` (the last 200), saved after every answer.
 WHY IN THE OPENED HAND (Pan, 2026-12-17: "show the WHY for each of my
 decisions in the hand review"; server level 26, `WHY_LEVEL`): while a hand's
 flop is solved the worker also splits, for the user's own two cards, what the
@@ -727,7 +792,8 @@ points to Browse) or "quiet" (the range hardly ever bets and the user did
 not). The user's own hardly played action was solved on already, so it always
 has its WHY. The page part is `web/js/hand_why.js` (pure, `node
 tools/test_hand_why.mjs`; rows and words come from `why.js`, so they read as
-Browse's popup does) and `whyHtml` in `my_hands.js`, under the solve's mix in
+Browse's popup does) and `whyBlock` in `hand_panel.js` (the answer panel of
+one decision, a page part of its own), under the solve's mix in
 the replay panel. EVERY CHOICE (Pan, 2026-12-18, of a call the solve folds:
 "it's comparing a raise to my call, but folding is the best action... I'd
 also like to see why folding is best"; server level 27, `WHY_LEVEL`): the
@@ -767,7 +833,7 @@ bet, how much equity I have, and what's my EQR. Seeing MDF would be helpful
 too. Show the equations intuitively. When it recommends making a bluff, I
 want to see how often that bluff needs to work"; server level 28,
 `ODDS_LEVEL`; `web/js/hand_odds.js`, pure, `node tools/test_hand_odds.mjs`;
-`oddsBlock` in `my_hands.js`, on top of the WHY blocks): one block of rows at
+`oddsBlock` in `hand_panel.js`, on top of the WHY blocks): one block of rows at
 a decision after the flop, each a name with a tooltip, the number, a bar with
 a line at the number it is read against, and the sum written out in the
 hand's own amounts. The amounts come from the played hand (`moneyAt`, off
@@ -806,7 +872,7 @@ of which of those are calling me. Any second pair? Just third pairs with a
 flush draw or backdoors? ... tooltips showing a mini hand grid with which
 hands are being referenced, and what percentage of their range it makes
 up"; server level 32, `WHO_LEVEL`; `web/js/hand_who.js`, pure, `node
-tools/test_hand_who.mjs`; `whoTip` in `my_hands.js`). The worker gets a
+tools/test_hand_who.mjs`; `whoTip` in `hand_panel.js`). The worker gets a
 hand's split with `Solver::reasons_one`: the same single walk as
 `reasons_step` for one hand, the same numbers, and beside them one `Against`
 per holding of the other player (its share of the range as the user's cards
@@ -872,8 +938,8 @@ first letters; after that the dots shrink (never wrap it). The table is
 that the navigation line ... doesn't extend below the Odds box"): table
 plus arrows end at 341 px, ODDS when facing a bet at 344; 300 is the least
 that holds two seats with cards and badges, the board, the pot line and
-two rows of chips (`ry: 32.3` and `chipSpot` in `tableHtml` go with that
-height, change them together). Only the step on screen is drawn
+two rows of chips (`ry: 32.3` and `chip` of the 'wide' shape in
+`hand_table.js` go with that height, change them together). Only the step on screen is drawn
 (`.mh-say`, `.mh-under`); no room is kept for longer steps, so the table of
 streets comes right under what the step shows (Pan, the same day: "move
 the hand history section at the bottom up ... No need to leave blank space

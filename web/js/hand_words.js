@@ -69,8 +69,8 @@ const MY_VERB = { fold: 'fold', check: 'check', call: 'call', bet: 'bet', raise:
 /** Under this many bb a difference of two amounts is rounding, not chips. */
 const EPS = 0.005;
 
-// The other players' actions (and the user's own earlier ones) as words.
-function told(steps, hand) {
+/** The other players' actions (and the user's own earlier ones) as words. */
+export function told(steps, hand) {
   const out = [];
   let folds = [];
   const flush = () => {

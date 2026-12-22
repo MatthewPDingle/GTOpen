@@ -10,7 +10,8 @@ import { exportPublicationLabel } from './preflop_preview.js';
 import { findLabExport, labBrowseContext } from './lab_context.js';
 import { initReports } from './reports.js';
 import { initMyHands } from './my_hands.js';
-import { browsePath, roomFor } from './hand_check.js';
+import { initPractice } from './practice.js';
+import { browsePath, browseCell, roomFor } from './hand_check.js';
 import { initBrowseBestSize } from './best_size.js';
 import { initTrust } from './trust.js';
 import { allinThresholdPercent, allinThresholdRequest } from './threshold.js';
@@ -61,8 +62,12 @@ try { tabBeforeRefresh = sessionStorage.getItem(TAB_STORE); } catch { /* storage
 let tabShown = false;
 function showTab(name) {
   tabShown = true;
+  const was = document.querySelector('.tab.active')?.dataset.tab;
   try { sessionStorage.setItem(TAB_STORE, name); } catch { /* storage off */ }
   tabs.forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  // a phone has the tabs on one line that slides: keep the open one in view
+  const strip = $('tabs'), on = strip.querySelector('.tab.active');
+  if (on && strip.scrollWidth > strip.clientWidth) strip.scrollLeft = on.offsetLeft - strip.offsetLeft - 40;
   document.querySelectorAll('.view').forEach(v =>
     v.classList.toggle('active', v.id === `view-${name}`));
   $('spot-strip').classList.toggle('hidden', !STRIP_TABS.has(name));
@@ -72,6 +77,8 @@ function showTab(name) {
   if (name === 'browse' && state.built) browser.refresh();
   if (name === 'setup') drawChart(chartHistory); // canvas can't size/draw while hidden
   if (name === 'hands') myHands.show();
+  if (name === 'practice') practice.show();
+  else if (was === 'practice') practice.hide();
   renderStrip();
 }
 tabs.forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
@@ -1806,6 +1813,7 @@ const myHands = initMyHands({
   els: {
     drop: $('mh-drop'), file: $('mh-file'), addNote: $('mh-add-note'),
     sessions: $('mh-sessions'), count: $('mh-count'), main: $('mh-main'),
+    live: $('mh-live'), liveOpen: $('mh-live-open'),
   },
   toast,
   // a hand's flop, solved again in Browse at one of its decisions
@@ -1815,6 +1823,19 @@ const myHands = initMyHands({
 });
 handsBusy = myHands.busy;
 $('status-pill').addEventListener('click', () => { if (handsBusy()) showTab('hands'); });
+// PRACTICE: hands dealt again from the user's leaks and the open solves
+const practice = initPractice({
+  el: $('practice'),
+  toast,
+  openInMyHands: (session, id, k) => { showTab('hands'); myHands.openAt(session, id, k); },
+  openLine: (path, player, hand) => {
+    browser.path = path;
+    browser.player = player;
+    browser.selectedCell = browseCell(hand);
+    showTab('browse');
+  },
+  goTab: showTab,
+});
 // Browse's TURN REPORT / RIVER REPORT button at the card picker
 browser.onStreetReport = path => { showTab('reports'); reports.buildStreetReport(path); };
 

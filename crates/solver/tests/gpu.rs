@@ -210,6 +210,102 @@ fn gpu_with_compressed_cpu_storage() {
     );
 }
 
+/// A start worked out ahead (`GpuReady`: the card's arenas zeroed there, not
+/// sent) and a transfer buffer kept from solve to solve leave every number
+/// of the solve as it was, in both stores, with and without folded suits.
+#[test]
+fn gpu_start_made_ahead_changes_nothing() {
+    let bits = |s: &Solver| -> Vec<u64> {
+        let mut out = Vec::new();
+        for store in s.regrets.iter().chain(&s.strat) {
+            match store {
+                solver::store::Store::F32(b) => {
+                    out.extend(b.as_slice().iter().map(|v| v.to_bits() as u64))
+                }
+                solver::store::Store::I16 { q, scale } => {
+                    out.extend(q.as_slice().iter().map(|v| *v as u16 as u64));
+                    out.extend(scale.as_slice().iter().map(|v| v.to_bits() as u64));
+                }
+                solver::store::Store::U16 { q, scale } => {
+                    out.extend(q.as_slice().iter().map(|v| *v as u64));
+                    out.extend(scale.as_slice().iter().map(|v| v.to_bits() as u64));
+                }
+            }
+        }
+        out
+    };
+    let config = |board: &str| SpotConfig {
+        board: board.to_string(),
+        range_oop: "QQ,JJ,TT,99,AKs,87s".to_string(),
+        range_ip: "AA,KK,AQs,JTs,T9s".to_string(),
+        tree: TreeConfig {
+            starting_pot: 60.0,
+            effective_stack: 200.0,
+            oop: [sizing("50", "60"), sizing("50", ""), sizing("50", "")],
+            ip: [sizing("50", "60"), sizing("50", ""), sizing("50", "")],
+            ..Default::default()
+        },
+    };
+    let _keep = solver::gpu::KeepStaging::new();
+    for storage in [solver::Storage::F32, solver::Storage::Compressed] {
+        for board in ["Th9h2c", "Kh8h3h"] {
+            let spot = Arc::new(Spot::new(config(board)).unwrap());
+            let mut both = Vec::new();
+            for ahead in [false, true] {
+                let mut host = Solver::with_storage(spot.clone(), storage);
+                let mut gpu = if ahead {
+                    let ready = solver::gpu::GpuReady::of_new(&host).expect("a new solver");
+                    GpuSolver::from_ready(&host, ready).unwrap()
+                } else {
+                    GpuSolver::new(&host).unwrap()
+                };
+                for _ in 0..40 {
+                    gpu.iterate().unwrap();
+                }
+                let e = gpu.exploitability(&host).unwrap();
+                gpu.sync_to_cpu(&mut host).unwrap();
+                both.push((e.to_bits(), bits(&host)));
+            }
+            assert!(both[0] == both[1], "{board} {storage:?}");
+        }
+    }
+}
+
+/// Only a solver nothing has touched may skip sending its arenas: one that
+/// has been iterated, locked, restarted or warm started holds something.
+#[test]
+fn gpu_start_is_made_ahead_only_for_a_new_solver() {
+    let spot = Arc::new(
+        Spot::new(SpotConfig {
+            board: "Th9h2c5d".to_string(),
+            range_oop: "QQ,JJ,TT,99,AKs,87s".to_string(),
+            range_ip: "AA,KK,AQs,JTs,T9s".to_string(),
+            tree: TreeConfig {
+                starting_pot: 60.0,
+                effective_stack: 100.0,
+                oop: [sizing("50", ""), sizing("50", ""), sizing("50", "")],
+                ip: [sizing("50", ""), sizing("50", ""), sizing("50", "")],
+                ..Default::default()
+            },
+        })
+        .unwrap(),
+    );
+    let ready = |s: &Solver| solver::gpu::GpuReady::of_new(s).is_some();
+    let mut s = Solver::new(spot.clone());
+    assert!(ready(&s));
+    for _ in 0..5 {
+        s.iterate();
+    }
+    assert!(!ready(&s));
+    let mut warm = Solver::new(spot.clone());
+    warm.warm_start(&s.warm_source(), solver::warm::WARM_CLOCK)
+        .unwrap();
+    assert!(!ready(&warm));
+    s.restart_averages();
+    assert_eq!(s.iteration, 0);
+    assert!(!ready(&s));
+}
+
 /// Suit isomorphism on the GPU: a two-tone board with symmetric ranges must
 /// (a) converge equivalently to the non-isomorphic GPU solver, (b) agree
 /// with GPU exploitability, and (c) produce exactly mirrored strategies on

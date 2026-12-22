@@ -163,6 +163,7 @@ Drop a hand history file on the tab, open the game you play in the Preflop Lab, 
 ![My Hands: a checked session of 1,200 hands, the ones that cost most on top, with the solve's play for one of them in the tip](docs/screenshots/my-hands.png)
 
 - **Worst first.** One line per hand: your cards, the spot, your costliest decision, what the solve does there with your exact cards, and the big blinds it cost. On top, in words: what you gave up per 100 hands and the one mistake that costs most.
+- **Live hands.** No file needed: ENTER A LIVE HAND opens a table you click. Seat, cards, each action, the board, in dollars or big blinds, with straddles and odd stacks, on the desktop or on a phone at the table. The hand is checked like any other.
 - **Leaks.** Your mistakes added up by habit, costliest first: "BB against a BTN open: you fold too often", with how often you do it, how often the solve does with the same cards, and what it cost. Group them by spot, street, line or what you held, and click one to see its hands.
 - **You vs the solve.** The numbers a tracker shows (VPIP, PFR, 3-bet, c-bet, fold to a river bet and more), each beside how often the solve does it with the same cards in the same spots, and what the gap cost you.
 - **Preflop chart.** For a seat and a spot, the chart of what you did beside the solve's with the same cards, the hands you keep getting wrong framed, and the differences added up in words with their cost.
@@ -181,6 +182,17 @@ Drop a hand history file on the tab, open the game you play in the Preflop Lab, 
 ![My Hands: aces played back at a river shove that cost 7.7 bb, with the solve's play for the cards and why the bet loses to a check](docs/screenshots/my-hands-replay.png)
 
 The reader takes the PokerStars-style text most sites and converters write, and CoinPoker's own export. Your hands stay on your computer and no player names are kept.
+
+### 5 · Practice
+
+The table is dealt, you act, and the solve's answer comes after you do: its mix with your cards, what each action gives up, ODDS and WHY, laid out as in the replay of My Hands.
+
+- **Your leaks.** Decisions from hands you played, dealt again as they were at the table. A round takes one leak or a mix of all of them, and mixes the mistakes with decisions you got right, so the spot alone does not give the answer away.
+- **The solve you have open.** Whole hands from the flop, turn or river on, against the other seat of the postflop solve. The solve acts at its own frequencies with its own cards, and each of your decisions is priced as it comes.
+- **Before the flop.** Single decisions from the game in the Preflop Lab, by seat and by spot.
+- **Close ones.** Deals only cards whose two best actions are nearly equal in EV.
+- **How it went.** The share played as the solve, the big blinds given up beside what the same hands cost at the table, and the misses, which can be dealt again on their own.
+- **What has no price.** An action the range takes less than 5% of the time after the flop has no trained line behind it. Choosing one counts as a miss with no cost shown, and the hand ends there.
 
 *Screenshots are from version 1.50 (December 2026). The hands in the My Hands pictures are made up.*
 
