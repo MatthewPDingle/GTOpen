@@ -1287,6 +1287,9 @@ impl Solver {
         for child in lines {
             self.forget_below(child, false);
         }
+        // and what the rest of the tree gathered is the answer to a range
+        // that hardly took them
+        self.restart_after_locks(self.iteration);
         self.mark_sym_dirty();
         Ok(())
     }

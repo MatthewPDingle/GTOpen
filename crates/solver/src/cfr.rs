@@ -111,9 +111,18 @@ pub struct Solver {
     /// The free villain's own arenas while the dial is on (`rnr.rs`); the
     /// main arenas stay the read villain's (today's locked solve).
     pub(crate) free_arenas: Option<Box<crate::rnr::FreeArenas>>,
-    /// Bumped by `restart_averages`, so a GPU solve holding its own arenas
-    /// can restart too (`GpuSolver::update_locks`).
+    /// Bumped by every restart (`restart_averages`, `restart_after_locks`), so
+    /// a GPU solve holding its own arenas can restart too
+    /// (`GpuSolver::update_locks`).
     pub average_epoch: u32,
+    /// What the latest restart left of the solve.
+    pub(crate) kept: crate::rnr::Kept,
+    /// A lock was set, changed or removed since the last solve step: what the
+    /// averages hold answers another game (`warm.rs`).
+    pub(crate) locks_moved: bool,
+    /// The regrets of this unsolved solver come from another solve
+    /// (`carry_regrets`); `begin_carried` starts the clock to match.
+    pub(crate) carried: bool,
     /// Exploit suit symmetries by traversing one chance branch per orbit.
     pub use_isomorphism: bool,
     /// Non-representative branches hold stale data until symmetrize() runs.
@@ -224,6 +233,9 @@ impl Solver {
             trust: None,
             free_arenas: None,
             average_epoch: 0,
+            kept: Default::default(),
+            locks_moved: false,
+            carried: false,
             use_isomorphism: true,
             sym_dirty: false,
             #[cfg(test)]
@@ -262,6 +274,9 @@ impl Solver {
             trust: None,
             free_arenas: None,
             average_epoch: self.average_epoch,
+            kept: self.kept,
+            locks_moved: self.locks_moved,
+            carried: self.carried,
             use_isomorphism: self.use_isomorphism,
             sym_dirty: self.sym_dirty,
             #[cfg(test)]
@@ -355,6 +370,7 @@ impl Solver {
             self.prepare_fits();
         }
         self.sym_dirty = true;
+        self.locks_moved = false;
         self.iteration += 1;
         let disc = Discounts::for_iteration(self.algo, self.iteration);
         let rnr = self.rnr_active();

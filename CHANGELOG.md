@@ -2,6 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.62.0 - 2026-12-22
+
+- Solving again after you lock a decision takes about half the time. The solve now goes on from the answer you had without letting that old answer slow it down. Measured on an RTX 5090, 15 locks on three flops: 71 seconds before, 34 now, and none of them slower.
+- Putting a player model on a solved spot and solving again takes under 3 seconds on a flop where it took about 29. The answer is also closer to the best one: the EVs are 4 to 11 times nearer to a very long solve.
+- Reports against a player model are more than twice as fast (8 flops: 106 seconds before, 44 now), and they are now right. Until now such a report stopped before your best answer to that player was found. On our 8 test flops it showed your EV 4 to 8% of the pot too low, and some bets too rarely (Ks7h2d: 66% where the full answer is 77%). Run saved reports against a player model again if you use them. Plain reports and reports with "Trust the read" below 100% were not affected.
+- Change a spot you have solved and BUILD it again: the new solve starts from the one before when the two are close, that is the same board, similar ranges and stacks, any bet sizes. That saved about a third of the time over 33 edits on three flops, and the answers were as close to a very long solve as those of a solve from nothing.
+- WHY for range bets works its check out in fewer rounds, for the same reason.
+- After solving again, the iteration count starts over instead of adding to the old one.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.61.0 - 2026-12-22
 
 - Preflop Lab: games with tournament payouts, games with unequal stacks and games too big for the graphics card in one piece now solve about twice as fast on a graphics card. They get the method other games have had since 1.45.0: while a solve is still rough, a learning round uses 64 of the 1,024 sample deals that price pots with three or more players, a different set every time. Once the accuracy check shows the solve is close, it goes back to all 1,024.

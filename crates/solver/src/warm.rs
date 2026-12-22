@@ -1,10 +1,11 @@
 //! Warm starts: begin a solve from what a neighbouring solve learned.
 //!
-//! Two solves of the same board and ranges whose trees differ only in a bet
-//! size (the size comparison of `size_sweep`) end close to each other: most
-//! hands want the same thing at most decisions. So the second solve need not
-//! start from nothing. It takes the first solve's regrets, decision by
-//! decision, and goes on from there.
+//! Two solves of the same board that differ only in a bet size (the size
+//! comparison of `size_sweep`), a small part of a range or the stack (a spot
+//! edited and solved again) end close to each other: most hands want the same
+//! thing at most decisions. So the second solve need not start from nothing.
+//! It takes the first solve's regrets, decision by decision and hand by hand,
+//! and goes on from there.
 //!
 //! Three things make that work:
 //!
@@ -20,6 +21,9 @@
 //!   the lines behind it disappear). Where the trees part, the new solve
 //!   starts cold.
 //!
+//! A solve whose locks changed (or that a player model joined) goes on in the
+//! same way, from its own last answer: see `restart_after_locks`.
+//!
 //! The solve that follows is an ordinary one and stops on the same measured
 //! accuracy, so a warm start changes how long a solve takes, never what
 //! accuracy its result has.
@@ -32,12 +36,25 @@ use crate::{
     cards::permute_card,
     cfr::{Algorithm, Solver},
     game::{Dealt, Spot},
+    rnr::Kept,
     store::Store,
-    tree::{Action, Node, Tree, KIND_ACTION, KIND_CHANCE, SENTINEL},
+    tree::{Action, Node, Tree, TreeConfig, KIND_ACTION, KIND_CHANCE, SENTINEL},
 };
 
 /// Where the discount clock of a warm-started solve begins.
 pub const WARM_CLOCK: u32 = 20;
+
+/// The least two ranges must have in common (`shared_weight`) for a solve of
+/// one to be a start for the other.
+const RANGE_REACH: f64 = 2.0 / 3.0;
+
+/// The stack-to-pot ratio of the next solve as a share of this one's. A much
+/// shallower tree is solved so fast that the head start costs what it saves.
+const DEPTH_REACH: std::ops::RangeInclusive<f64> = 2.0 / 3.0..=2.0;
+
+/// What a restart against a player model keeps of the averages: next to
+/// nothing, but a line nobody plays any more still shows how it was played.
+const MODEL_KEEP: f32 = 1e-3;
 
 /// What a finished solve leaves for the next one: its tree and its regrets.
 pub struct WarmSource {
@@ -71,13 +88,36 @@ pub struct WarmStats {
     pub share: f64,
 }
 
+/// Where one action of a new decision starts from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Link {
+    /// The old action (`NONE`: no counterpart).
+    old: u8,
+    /// How many new actions start from that old one.
+    sharing: u8,
+}
+
+impl Link {
+    const COLD: Link = Link {
+        old: NONE,
+        sharing: 0,
+    };
+
+    fn to(old: usize) -> Link {
+        Link {
+            old: old as u8,
+            sharing: 1,
+        }
+    }
+}
+
 /// One decision of the new tree and the old decision it starts from.
 struct Pair {
     old: u32,
     new: u32,
-    /// `map[new action] = old action` (`NONE`: no counterpart). `None` when
-    /// the two decisions have the same actions in the same order.
-    map: Option<Box<[u8]>>,
+    /// Where each new action starts from. `None` when the two decisions have
+    /// the same actions in the same order.
+    links: Option<Box<[Link]>>,
 }
 
 const NONE: u8 = u8::MAX;
@@ -90,16 +130,25 @@ fn is_all_in(tree: &Tree, node: &Node, i: usize) -> bool {
     put - tree.config.starting_pot / 2.0 >= tree.config.effective_stack - 1e-6
 }
 
+/// Size of bet or raise `i` of `node`, as a share of the pot it goes into.
+fn pot_share(tree: &Tree, node: &Node, i: usize) -> f64 {
+    let child = tree.children[node.children_start as usize + i];
+    let p = node.player as usize;
+    (tree.nodes[child as usize].put[p] - node.put[p]) / (node.put[0] + node.put[1])
+}
+
 /// Match the actions of two decisions of the same player: fold with fold,
-/// check with check, call with call, all-in with all-in, and the other bets
-/// or raises in order of size. Writes `map[new action] = old action`.
-fn match_actions(old: &Tree, a: &Node, new: &Tree, b: &Node, map: &mut Vec<u8>) {
+/// check with check, call with call, all-in with all-in. The other bets or
+/// raises go together in order of size when there are as many on both sides.
+/// When there are not, each new one starts from the old one nearest in size,
+/// and new ones that start from the same old one share its regret.
+fn match_actions(old: &Tree, a: &Node, new: &Tree, b: &Node, links: &mut Vec<Link>) {
     fn acts<'t>(t: &'t Tree, n: &Node) -> &'t [Action] {
         &t.actions[n.actions_start as usize..n.actions_start as usize + n.num_children as usize]
     }
     let (oa, na) = (acts(old, a), acts(new, b));
-    map.clear();
-    map.resize(na.len(), NONE);
+    links.clear();
+    links.resize(na.len(), Link::COLD);
     let passive = |x: &Action, y: &Action| {
         matches!(
             (x, y),
@@ -110,25 +159,39 @@ fn match_actions(old: &Tree, a: &Node, new: &Tree, b: &Node, map: &mut Vec<u8>) 
     };
     for (j, y) in na.iter().enumerate() {
         if let Some(i) = oa.iter().position(|x| passive(x, y)) {
-            map[j] = i as u8;
+            links[j] = Link::to(i);
         }
     }
     // bets and raises come in size order, so the last one is the biggest
-    let mut old_agg = (0..oa.len()).filter(|&i| oa[i].is_aggressive());
-    let mut new_agg = (0..na.len()).filter(|&j| na[j].is_aggressive());
-    let (old_last, new_last) = (old_agg.clone().next_back(), new_agg.clone().next_back());
-    let mut all_in = false;
-    if let (Some(i), Some(j)) = (old_last, new_last) {
+    let mut old_agg: Vec<usize> = (0..oa.len()).filter(|&i| oa[i].is_aggressive()).collect();
+    let mut new_agg: Vec<usize> = (0..na.len()).filter(|&j| na[j].is_aggressive()).collect();
+    if let (Some(&i), Some(&j)) = (old_agg.last(), new_agg.last()) {
         if is_all_in(old, a, i) && is_all_in(new, b, j) {
-            map[j] = i as u8;
-            all_in = true;
+            links[j] = Link::to(i);
+            old_agg.pop();
+            new_agg.pop();
         }
     }
-    while let (Some(i), Some(j)) = (old_agg.next(), new_agg.next()) {
-        if all_in && (Some(i) == old_last || Some(j) == new_last) {
-            break;
+    if old_agg.len() == new_agg.len() {
+        for (&i, &j) in old_agg.iter().zip(&new_agg) {
+            links[j] = Link::to(i);
         }
-        map[j] = i as u8;
+    } else if !old_agg.is_empty() {
+        for &j in &new_agg {
+            let far = |i: usize| (pot_share(old, a, i) / pot_share(new, b, j)).ln().abs();
+            let near = old_agg
+                .iter()
+                .copied()
+                .min_by(|&x, &y| far(x).total_cmp(&far(y)));
+            links[j] = Link::to(near.expect("a list with bets"));
+        }
+        for &j in &new_agg {
+            let sharing = new_agg
+                .iter()
+                .filter(|&&k| links[k].old == links[j].old)
+                .count();
+            links[j].sharing = sharing as u8;
+        }
     }
 }
 
@@ -139,7 +202,7 @@ fn match_actions(old: &Tree, a: &Node, new: &Tree, b: &Node, map: &mut Vec<u8>) 
 /// `ensure_symmetric` fills them from their twin.
 fn pair_nodes(old: &Tree, new: &Tree, shared: Option<&Spot>) -> Vec<Pair> {
     let mut pairs = Vec::new();
-    let mut map = Vec::new();
+    let mut links = Vec::new();
     let mut todo = vec![(0u32, 0u32, Dealt::default())];
     while let Some((o, n, dealt)) = todo.pop() {
         let (a, b) = (&old.nodes[o as usize], &new.nodes[n as usize]);
@@ -165,28 +228,68 @@ fn pair_nodes(old: &Tree, new: &Tree, shared: Option<&Spot>) -> Vec<Pair> {
                 }
             }
             KIND_ACTION if a.player == b.player => {
-                match_actions(old, a, new, b, &mut map);
-                for (j, &i) in map.iter().enumerate() {
-                    if i != NONE {
+                match_actions(old, a, new, b, &mut links);
+                for (j, link) in links.iter().enumerate() {
+                    if link.old != NONE {
                         todo.push((
-                            old.children[a.children_start as usize + i as usize],
+                            old.children[a.children_start as usize + link.old as usize],
                             new.children[b.children_start as usize + j],
                             dealt,
                         ));
                     }
                 }
                 let same = a.num_children == b.num_children
-                    && map.iter().enumerate().all(|(j, &i)| i as usize == j);
+                    && links.iter().enumerate().all(|(j, l)| *l == Link::to(j));
                 pairs.push(Pair {
                     old: o,
                     new: n,
-                    map: (!same).then(|| map.clone().into_boxed_slice()),
+                    links: (!same).then(|| links.clone().into_boxed_slice()),
                 });
             }
             _ => {}
         }
     }
     pairs
+}
+
+/// Where player `p`'s hands of the `new` spot are in the `old` one
+/// (`SENTINEL`: not there), or `None` when both hold the same hands.
+fn old_hands(old: &Spot, new: &Spot, p: usize) -> Option<Vec<u32>> {
+    let (from, to) = (&old.hands[p], &new.hands[p]);
+    let same = from.len() == to.len()
+        && from
+            .iter()
+            .zip(to)
+            .all(|(h, g)| (h.c1, h.c2) == (g.c1, g.c2));
+    if same {
+        return None;
+    }
+    let at: std::collections::HashMap<(u8, u8), u32> = (from.iter().enumerate())
+        .map(|(i, h)| ((h.c1, h.c2), i as u32))
+        .collect();
+    Some(
+        to.iter()
+            .map(|h| at.get(&(h.c1, h.c2)).copied().unwrap_or(SENTINEL))
+            .collect(),
+    )
+}
+
+/// How much of the wider of two ranges of player `p` both spots hold, 0 to 1
+/// (weights counted, so half of a hand is half in common).
+fn shared_weight(a: &Spot, b: &Spot, p: usize) -> f64 {
+    let sum = |s: &Spot| s.weights[p].iter().map(|&w| w as f64).sum::<f64>();
+    let map = old_hands(a, b, p);
+    let both: f64 = (b.weights[p].iter().enumerate())
+        .map(|(j, &w)| {
+            let i = map.as_ref().map_or(j as u32, |m| m[j]);
+            if i == SENTINEL {
+                0.0
+            } else {
+                w.min(a.weights[p][i as usize]) as f64
+            }
+        })
+        .sum();
+    both / sum(a).max(sum(b))
 }
 
 /// Whether a solve leaves `card` to its twin: a suit symmetry in `valid`
@@ -240,12 +343,63 @@ impl Solver {
     /// does not change; how fast new rounds can move it does.
     pub fn scale_regrets(&mut self, k: f32) {
         for store in self.regrets.iter_mut() {
-            match store {
-                Store::F32(b) => b.as_mut_slice().par_iter_mut().for_each(|x| *x *= k),
-                Store::I16 { scale, .. } => scale.as_mut_slice().iter_mut().for_each(|x| *x *= k),
-                Store::U16 { scale, .. } => scale.as_mut_slice().iter_mut().for_each(|x| *x *= k),
+            store.scale_by(k);
+        }
+    }
+
+    /// Multiply the sums behind every average strategy by `k` (> 0): the
+    /// averages stay as they are, later rounds outweigh them sooner.
+    pub fn scale_averages(&mut self, k: f32) {
+        let free = self.free_arenas.as_deref_mut().map(|f| &mut f.strat);
+        for store in self.strat.iter_mut().chain(free) {
+            store.scale_by(k);
+        }
+    }
+
+    /// Whether a lock was set, changed or removed since the last solve step
+    /// (or a fit was started, which ends in a lock).
+    pub fn locks_moved(&self) -> bool {
+        self.locks_moved
+    }
+
+    /// The change of the locks needs no restart: the solve goes on as it is.
+    pub fn accept_locks(&mut self) {
+        self.locks_moved = false;
+    }
+
+    /// Go on after the locks changed. What the solve learned is a good start
+    /// for the new game, but its averages answer the old one and by now hold
+    /// `rounds` rounds of it (this solve's own count, or that of the card
+    /// solving it), which the new answer would have to outweigh. So the old
+    /// answer counts as `WARM_CLOCK` rounds from here on, and the discount
+    /// clock goes back to there with it.
+    ///
+    /// With a player's whole game locked (a player model) only the other one
+    /// learns, and he learns his best answer sooner from nothing than from
+    /// regrets that speak for an equilibrium: his start again at 0.
+    ///
+    /// Does nothing to a solve so young that there is nothing to outweigh, or
+    /// to one that does not run DCFR.
+    pub fn restart_after_locks(&mut self, rounds: u32) {
+        if rounds > WARM_CLOCK && self.algo == Algorithm::Dcfr {
+            if self.rnr_active().is_some() {
+                // the trust dial's two villains restart as `set_trust` does it
+                self.restart_averages();
+            } else if let Some(villain) = self.read_villain() {
+                let kept = Kept {
+                    averages: MODEL_KEEP,
+                    forgot: Some(1 - villain),
+                };
+                self.restart(0, kept);
+            } else {
+                let kept = Kept {
+                    averages: WARM_CLOCK as f32 / rounds as f32,
+                    forgot: None,
+                };
+                self.restart(WARM_CLOCK, kept);
             }
         }
+        self.locks_moved = false;
     }
 
     /// Bytes of this solve's regret data: what a warm source of it holds.
@@ -275,8 +429,30 @@ impl Solver {
         }
     }
 
+    /// Whether this solve's answer is a better start for a solve of `next`
+    /// than nothing is: the same board, at least two thirds of both ranges in
+    /// common, a stack at most twice as deep and at least two thirds as deep.
+    /// Any bet sizes will do, but a very different range plays every hand
+    /// differently and has more to unlearn than to learn.
+    pub fn is_near(&self, next: &Spot) -> bool {
+        let (a, b) = (&self.spot.config.tree, &next.config.tree);
+        let depth = |t: &TreeConfig| t.effective_stack / t.starting_pot;
+        self.algo == Algorithm::Dcfr
+            && (self.iteration >= WARM_CLOCK || self.carried)
+            && self.locks.is_empty()
+            && !self.has_fits()
+            && self.trust().is_none()
+            && self.spot.board == next.board
+            && a.icm.is_none()
+            && b.icm.is_none()
+            && DEPTH_REACH.contains(&(depth(b) / depth(a)))
+            && (0..2).all(|p| shared_weight(&self.spot, next, p) >= RANGE_REACH)
+    }
+
     /// Whether this (new, unsolved) solver may start from `from`: the same
-    /// board and the same hands for both players, plain DCFR, nothing locked.
+    /// board and street, plain DCFR, nothing locked. The bet sizes, the stack
+    /// and the ranges may differ (a hand the old solve did not have starts
+    /// cold).
     pub fn can_warm_start(&self, from: &WarmSource) -> Result<(), String> {
         if self.iteration != 0 {
             return Err("the solve has already started".into());
@@ -290,14 +466,15 @@ impl Solver {
         if self.spot.board != from.spot.board {
             return Err("the two solves are of different boards".into());
         }
-        for p in 0..2 {
-            let (x, y) = (&self.spot.hands[p], &from.spot.hands[p]);
-            if x.len() != y.len() || x.iter().zip(y).any(|(h, g)| (h.c1, h.c2) != (g.c1, g.c2)) {
-                return Err("the two solves are of different ranges".into());
-            }
+        if from.sym_dirty && self.spot.suit_perms != from.spot.suit_perms {
+            return Err("the old solve holds only one card of each group alike by suit".into());
         }
         if self.spot.tree.root_street != from.spot.tree.root_street {
             return Err("the two solves start on different streets".into());
+        }
+        // the regrets are in the units of the payoffs
+        if self.spot.config.tree.icm.is_some() != from.spot.config.tree.icm.is_some() {
+            return Err("one solve pays prizes and the other chips".into());
         }
         Ok(())
     }
@@ -306,6 +483,34 @@ impl Solver {
     /// clock at `clock` (see the module notes; `WARM_CLOCK` is the tested
     /// value). The solver must be new: see `can_warm_start`.
     pub fn warm_start(&mut self, from: &WarmSource, clock: u32) -> Result<WarmStats, String> {
+        let stats = self.carry_regrets(from)?;
+        self.begin_at(clock);
+        Ok(stats)
+    }
+
+    /// The first round of an unsolved solver is about to run: one that holds
+    /// another solve's regrets starts its discount clock at `WARM_CLOCK`. Those
+    /// regrets are DCFR's, so another algorithm starts from nothing.
+    pub fn begin_carried(&mut self) {
+        if !self.carried || self.iteration != 0 {
+            return;
+        }
+        if self.algo == Algorithm::Dcfr {
+            self.begin_at(WARM_CLOCK);
+        } else {
+            self.carried = false;
+            self.regrets.iter_mut().for_each(Store::clear);
+        }
+    }
+
+    fn begin_at(&mut self, clock: u32) {
+        self.carried = false;
+        self.iteration = clock;
+    }
+
+    /// Copy the regrets `from` holds into this new solver, which stays
+    /// unsolved (its strategies are still empty) until `begin_carried`.
+    pub fn carry_regrets(&mut self, from: &WarmSource) -> Result<WarmStats, String> {
         self.can_warm_start(from)?;
         let (old, new) = (&from.spot.tree, &self.spot.tree);
         // a solve that shares branches between cards alike by suit walks one
@@ -315,21 +520,26 @@ impl Solver {
         let shared = self.use_isomorphism && self.spot.suit_perms.len() > 1;
         let pairs = pair_nodes(old, new, shared.then_some(&*self.spot));
         let nh = [self.spot.hands[0].len(), self.spot.hands[1].len()];
+        let old_nh = [from.spot.hands[0].len(), from.spot.hands[1].len()];
+        let moved = [0, 1].map(|p| old_hands(&from.spot, &self.spot, p));
+        // regrets are in chips: the same play in a pot twice the size has
+        // twice the regret
+        let unit = (new.config.starting_pot / old.config.starting_pot) as f32;
         let regrets = &self.regrets;
         let carried: u64 = pairs
             .par_iter()
             .map(|pair| {
                 let (a, b) = (&old.nodes[pair.old as usize], &new.nodes[pair.new as usize]);
                 let p = b.player as usize;
-                let h = nh[p];
+                let (h, old_h) = (nh[p], old_nh[p]);
                 let (src, dst) = (&from.regrets[p], &regrets[p]);
                 let n_new = b.num_children as usize * h;
                 // SAFETY: every new decision is in at most one pair (a tree
                 // walk reaches a node once) and node blocks never overlap, so
                 // no two threads write the same range; the source is read only.
                 unsafe {
-                    match &pair.map {
-                        None => match (src, dst) {
+                    if pair.links.is_none() && moved[p].is_none() && unit == 1.0 {
+                        match (src, dst) {
                             (Store::F32(s), Store::F32(d)) => d
                                 .slice(b.data_offset, n_new)
                                 .copy_from_slice(s.slice(a.data_offset, n_new)),
@@ -343,31 +553,48 @@ impl Solver {
                                 src.read_f32(pair.old, a.data_offset, n_new, &mut buf);
                                 dst.write_f32(pair.new, b.data_offset, n_new, &buf);
                             }
-                        },
-                        Some(map) => {
-                            let n_old = a.num_children as usize * h;
-                            let mut from_buf = vec![0f32; n_old];
-                            src.read_f32(pair.old, a.data_offset, n_old, &mut from_buf);
-                            let mut buf = vec![0f32; n_new];
-                            let mut kept = 0u64;
-                            for (j, &i) in map.iter().enumerate() {
-                                if i != NONE {
-                                    let i = i as usize;
-                                    buf[j * h..(j + 1) * h]
-                                        .copy_from_slice(&from_buf[i * h..(i + 1) * h]);
-                                    kept += h as u64;
+                        }
+                        return n_new as u64;
+                    }
+                    let mut from_buf = vec![0f32; a.num_children as usize * old_h];
+                    src.read_f32(pair.old, a.data_offset, from_buf.len(), &mut from_buf);
+                    let mut buf = vec![0f32; n_new];
+                    let mut kept = 0u64;
+                    for (j, row) in buf.chunks_exact_mut(h).enumerate() {
+                        let link = pair.links.as_ref().map_or(Link::to(j), |l| l[j]);
+                        if link.old == NONE {
+                            continue;
+                        }
+                        let old_row = &from_buf[link.old as usize * old_h..][..old_h];
+                        // new actions that start from one old action split
+                        // what speaks for it, so that together they are
+                        // played as often as it was
+                        let share = unit / link.sharing as f32;
+                        let put = |x: f32| x * if x > 0.0 { share } else { unit };
+                        match &moved[p] {
+                            None => {
+                                for (y, &x) in row.iter_mut().zip(old_row) {
+                                    *y = put(x);
+                                }
+                                kept += h as u64;
+                            }
+                            Some(map) => {
+                                for (y, &i) in row.iter_mut().zip(map) {
+                                    if i != SENTINEL {
+                                        *y = put(old_row[i as usize]);
+                                        kept += 1;
+                                    }
                                 }
                             }
-                            dst.write_f32(pair.new, b.data_offset, n_new, &buf);
-                            return kept;
                         }
                     }
+                    dst.write_f32(pair.new, b.data_offset, n_new, &buf);
+                    kept
                 }
-                n_new as u64
             })
             .sum();
         let total = walked_entries(&self.spot, shared).max(1);
-        self.iteration = clock;
+        self.carried = true;
         if shared || from.sym_dirty {
             self.mark_sym_dirty();
         }
@@ -414,8 +641,8 @@ mod tests {
         let pairs = pair_nodes(&a.tree, &b.tree, None);
         let root = pairs.iter().find(|p| p.new == 0).unwrap();
         assert_eq!(root.old, 0);
-        match &root.map {
-            Some(m) => m.to_vec(),
+        match &root.links {
+            Some(l) => l.iter().map(|l| l.old).collect(),
             None => (0..b.tree.nodes[0].num_children).collect(),
         }
     }
@@ -435,6 +662,10 @@ mod tests {
         assert_eq!(root_map("90", "30,a"), vec![0, NONE, 1]);
         // two sizes each, in order
         assert_eq!(root_map("30,60", "40,70"), vec![0, 1, 2]);
+        // more sizes than before, or fewer: each starts from the nearest
+        assert_eq!(root_map("50", "30,50,70"), vec![0, 1, 1, 1]);
+        assert_eq!(root_map("30,70", "25,35,75"), vec![0, 1, 1, 2]);
+        assert_eq!(root_map("20,50,80", "55"), vec![0, 2]);
     }
 
     #[test]

@@ -54,6 +54,10 @@ struct Header {
     // it always had.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     board_swaps: Option<bool>,
+    // Written (as `true`) only when the locks changed after the last solve
+    // step, so that the next solve of the loaded spot restarts for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    locks_moved: Option<bool>,
 }
 
 /// Validate saved lock entries against the tree a [`Spot`] built.
@@ -171,6 +175,7 @@ impl Solver {
             lock_labels,
             positions: self.positions.clone(),
             board_swaps: self.spot.symmetry_moves_board().then_some(true),
+            locks_moved: self.locks_moved().then_some(true),
         };
         let hjson = serde_json::to_string(&header).map_err(|e| e.to_string())?;
         w.write_all(hjson.as_bytes()).map_err(|e| e.to_string())?;
@@ -265,6 +270,7 @@ impl Solver {
         solver.locks = header.locks.into_iter().collect();
         solver.lock_labels = header.lock_labels.into_iter().collect();
         solver.positions = header.positions;
+        solver.locks_moved = header.locks_moved.unwrap_or(false);
         if !solver.locks.is_empty() {
             // sibling branches must re-materialize the locked sigmas
             solver.mark_sym_dirty();

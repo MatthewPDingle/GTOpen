@@ -2488,7 +2488,16 @@ impl GpuSolver {
         self.rnr = solver.rnr_active();
         self.sync_free()?;
         if solver.average_epoch != self.average_epoch {
-            // Solver::restart_averages (a new trust level): same warm restart
+            // `Solver::restart` (a new trust level, locks that changed): the
+            // same restart here. One this solve missed is followed by a later
+            // one: then no average is kept, which is right after any restart.
+            let missed = solver.average_epoch != self.average_epoch.wrapping_add(1);
+            let keep = if missed { 0.0 } else { solver.kept.averages };
+            if let Some(p) = solver.kept.forgot {
+                self.stream
+                    .memset_zeros(&mut self.d_regrets[p])
+                    .map_err(e)?;
+            }
             let count = self.d_action_nodes.len() as i32;
             for p in 0..2 {
                 let (pi, nh) = (p as i32, self.nh[p]);
@@ -2504,6 +2513,7 @@ impl GpuSolver {
                         .arg(&self.d_lock_off)
                         .arg(&mut self.d_strat[p])
                         .arg(&nh)
+                        .arg(&keep)
                         .launch(Self::cfg((count.max(1) as u32).min(65_535), 0))
                         .map_err(e)?;
                 }

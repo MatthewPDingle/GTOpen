@@ -491,6 +491,7 @@ impl Solver {
         let bounty: Vec<f64> = lam.iter().map(|&l| l * scale).collect();
         let idx = walk.node_idx;
         self.take_lock(idx);
+        self.locks_moved = true;
         self.fits.insert(
             idx,
             FitConstraint::new(canon, p, target, bounty, mass, pot, label),
@@ -638,6 +639,8 @@ impl Solver {
         let mut done = Vec::new();
         let mut items: Vec<(u32, FitConstraint)> = fits.into_iter().collect();
         items.sort_by_key(|(idx, _)| *idx);
+        // the lock a fit becomes is what the solve converged to: no change
+        let moved = self.locks_moved;
         for (idx, fit) in items {
             let walk = self.walk_path(&fit.path)?;
             let node = &self.spot.tree.nodes[walk.node_idx as usize];
@@ -649,6 +652,7 @@ impl Solver {
             self.put_lock(idx, s, fit.label.clone());
             done.push(fit.label);
         }
+        self.locks_moved = moved;
         if !done.is_empty() {
             self.mark_sym_dirty();
         }

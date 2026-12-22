@@ -238,10 +238,184 @@ fn refuses_what_is_not_a_neighbour() {
     let mut started = Solver::new(turn("Kh9d5c2h", "75", 600.0));
     started.iterate();
     assert!(started.warm_start(&from, WARM_CLOCK).is_err());
-    // other ranges
-    let mut cfg = turn("Kh9d5c2h", "75", 600.0).config.clone();
-    cfg.range_ip = "AK,KQ,QQ".to_string();
+    assert_eq!(other.iteration, 0, "a refused start leaves the solver new");
+    // one card of each group alike by suit is not enough for ranges that are
+    // not alike by suit
+    let mut half = Solver::new(turn("Kh9d5h2h", "50", 600.0));
+    half.iterate();
+    let half_from = half.warm_source();
+    let mut cfg = turn("Kh9d5h2h", "75", 600.0).config.clone();
+    cfg.range_ip = "AK,KQ,QsJs".to_string();
     let mut ranges = Solver::new(Arc::new(Spot::new(cfg).unwrap()));
-    assert!(ranges.warm_start(&from, WARM_CLOCK).is_err());
-    assert_eq!(ranges.iteration, 0, "a refused start leaves the solver new");
+    assert!(ranges.warm_start(&half_from, WARM_CLOCK).is_err());
+    half.ensure_symmetric();
+    assert!(ranges.warm_start(&half.warm_source(), WARM_CLOCK).is_ok());
+}
+
+/// The turn spot of `turn` with other ranges, pot, stack or IP turn bets.
+fn edited(change: impl FnOnce(&mut SpotConfig)) -> Arc<Spot> {
+    let mut cfg = turn("Kh9d5c2h", "50", 600.0).config.clone();
+    change(&mut cfg);
+    Arc::new(Spot::new(cfg).unwrap())
+}
+
+/// Regrets of player `p` at node `idx`, one row per action.
+fn regrets(s: &Solver, idx: usize) -> Vec<Vec<f32>> {
+    let node = &s.spot.tree.nodes[idx];
+    let p = node.player as usize;
+    let nh = s.spot.hands[p].len();
+    let mut all = vec![0f32; node.num_children as usize * nh];
+    unsafe { s.regrets[p].read_f32(idx as u32, node.data_offset, all.len(), &mut all) };
+    all.chunks(nh).map(<[f32]>::to_vec).collect()
+}
+
+#[test]
+fn an_edited_spot_is_a_head_start() {
+    let target = 0.15;
+    let mut old = Solver::with_storage(edited(|_| {}), Storage::Compressed);
+    rounds_to(&mut old, target);
+    let edits: [(&str, Arc<Spot>); 5] = [
+        (
+            "one more size",
+            edited(|c| c.tree.ip[1] = sizing("50,125", "60")),
+        ),
+        (
+            "a smaller range",
+            edited(|c| c.range_oop = c.range_oop.replace(",A4s,65s", "")),
+        ),
+        ("a wider range", edited(|c| c.range_ip.push_str(",JTo,A8s"))),
+        ("less behind", edited(|c| c.tree.effective_stack = 450.0)),
+        (
+            "the same spot in big blinds",
+            edited(|c| (c.tree.starting_pot, c.tree.effective_stack) = (10.0, 60.0)),
+        ),
+    ];
+    old.ensure_symmetric();
+    let near: Vec<bool> = edits.iter().map(|(_, spot)| old.is_near(spot)).collect();
+    assert_eq!(near, [true; 5]);
+    let from = old.into_warm_source();
+    let (mut cold_all, mut warm_all) = (0, 0);
+    for (name, spot) in edits {
+        let mut cold = Solver::with_storage(spot.clone(), Storage::Compressed);
+        let (cold_rounds, _) = rounds_to(&mut cold, target);
+        let mut warm = Solver::with_storage(spot, Storage::Compressed);
+        warm.carry_regrets(&from).unwrap();
+        assert_eq!(warm.iteration, 0, "unsolved until its first round");
+        warm.begin_carried();
+        assert_eq!(warm.iteration, WARM_CLOCK);
+        let (warm_rounds, x) = rounds_to(&mut warm, target);
+        println!("{name}: cold {cold_rounds}, warm {warm_rounds}");
+        assert!(x <= target);
+        assert!(warm_rounds <= cold_rounds, "{name}");
+        cold_all += cold_rounds;
+        warm_all += warm_rounds;
+    }
+    assert!(warm_all * 3 <= cold_all * 2, "{warm_all} vs {cold_all}");
+}
+
+#[test]
+fn other_games_are_not_near() {
+    let mut old = Solver::new(edited(|_| {}));
+    assert!(!old.is_near(&edited(|_| {})), "nothing learned yet");
+    for _ in 0..WARM_CLOCK {
+        old.iterate();
+    }
+    assert!(old.is_near(&edited(|_| {})));
+    assert!(old.is_near(&edited(|c| c.tree.ip[1] = sizing("33,75,150", "100"))));
+    // another board, other ranges, a stack four times as deep
+    assert!(!old.is_near(&turn("Td9d4s2c", "50", 600.0)));
+    assert!(!old.is_near(&edited(|c| c.range_ip = "QQ,JJ,TT,55,22".into())));
+    assert!(!old.is_near(&edited(|c| c.tree.effective_stack = 2400.0)));
+    assert!(old.is_near(&edited(|c| c.tree.effective_stack = 1200.0)));
+    assert!(!old.is_near(&edited(|c| c.tree.effective_stack = 300.0)));
+    // a lock is not part of the new spot
+    let path = [solver::PathStep::Action { index: 0 }];
+    let freqs = vec![1.0, 0.0];
+    old.lock_node(&path, solver::LockMode::Range { freqs }, "x".into())
+        .unwrap();
+    assert!(!old.is_near(&edited(|_| {})));
+}
+
+#[test]
+fn hands_are_matched_by_their_cards_and_regrets_by_the_pot() {
+    let mut old = Solver::new(edited(|_| {}));
+    for _ in 0..30 {
+        old.iterate();
+    }
+    // twice the chips, two classes of hands less and one more
+    let spot = edited(|c| {
+        c.range_oop = c.range_oop.replace("AA,KK", "QQ");
+        (c.tree.starting_pot, c.tree.effective_stack) = (200.0, 1200.0);
+    });
+    let mut new = Solver::new(spot.clone());
+    old.ensure_symmetric();
+    new.warm_start(&old.warm_source(), WARM_CLOCK).unwrap();
+    let (a, b) = (regrets(&old, 0), regrets(&new, 0));
+    let (mut same, mut fresh) = (0, 0);
+    for (j, h) in spot.hands[0].iter().enumerate() {
+        let i = old.spot.hands[0]
+            .iter()
+            .position(|g| (g.c1, g.c2) == (h.c1, h.c2));
+        for action in 0..a.len() {
+            match i {
+                Some(i) => assert_eq!(b[action][j], 2.0 * a[action][i]),
+                None => assert_eq!(b[action][j], 0.0),
+            }
+        }
+        same += i.is_some() as usize;
+        fresh += i.is_none() as usize;
+    }
+    assert!(same > 50 && fresh == 6, "{same} {fresh}");
+}
+
+#[test]
+fn new_sizes_share_what_spoke_for_the_old_one() {
+    let mut old = Solver::new(edited(|_| {}));
+    for _ in 0..30 {
+        old.iterate();
+    }
+    let mut new = Solver::new(edited(|c| c.tree.ip[1] = sizing("33,50,75", "60")));
+    new.warm_start(&old.warm_source(), WARM_CLOCK).unwrap();
+    // IP after a check
+    let at =
+        |s: &Solver| s.spot.tree.children[s.spot.tree.nodes[0].children_start as usize] as usize;
+    let (a, b) = (regrets(&old, at(&old)), regrets(&new, at(&new)));
+    assert_eq!((a.len(), b.len()), (2, 4));
+    assert_eq!(a[0], b[0], "the check");
+    let mut bets = 0;
+    for (h, &r) in a[1].iter().enumerate() {
+        for row in &b[1..] {
+            let want = if r > 0.0 { r / 3.0 } else { r };
+            assert!((row[h] - want).abs() <= want.abs() * 1e-6);
+        }
+        bets += (r > 0.0) as usize;
+    }
+    assert!(bets > 10);
+}
+
+#[test]
+fn another_algorithm_starts_from_nothing() {
+    let mut old = Solver::new(edited(|_| {}));
+    for _ in 0..30 {
+        old.iterate();
+    }
+    let from = old.into_warm_source();
+    let mut new = Solver::new(edited(|c| c.tree.effective_stack = 500.0));
+    new.carry_regrets(&from).unwrap();
+    new.algo = solver::Algorithm::CfrPlus;
+    new.begin_carried();
+    assert_eq!(new.iteration, 0);
+    assert!(regrets(&new, 0).iter().flatten().all(|&r| r == 0.0));
+    // and plays as if it had never held any (16-bit arenas hold them in two parts)
+    let play = |carry: bool| {
+        let mut s = Solver::with_storage(new.spot.clone(), Storage::Compressed);
+        if carry {
+            s.carry_regrets(&from).unwrap();
+        }
+        s.algo = solver::Algorithm::CfrPlus;
+        s.begin_carried();
+        s.iterate();
+        regrets(&s, 0)
+    };
+    assert_eq!(play(true), play(false));
 }

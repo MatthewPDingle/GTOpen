@@ -127,6 +127,7 @@ impl Solver {
         self.journal_lock(idx);
         // a hard lock replaces a running fit at the node
         self.fits.remove(&idx);
+        self.locks_moved |= self.locks.get(&idx) != Some(&sigma);
         self.locks.insert(idx, sigma);
         self.lock_labels.insert(idx, label);
     }
@@ -135,7 +136,9 @@ impl Solver {
     pub(crate) fn take_lock(&mut self, idx: u32) -> bool {
         self.journal_lock(idx);
         self.lock_labels.remove(&idx);
-        self.locks.remove(&idx).is_some()
+        let was_locked = self.locks.remove(&idx).is_some();
+        self.locks_moved |= was_locked;
+        was_locked
     }
 
     fn journal_lock(&mut self, idx: u32) {
@@ -176,6 +179,7 @@ impl Solver {
 
     /// Set a node's lock state directly, bypassing the journal.
     fn restore_lock(&mut self, idx: u32, v: LockValue) {
+        self.locks_moved = true;
         match v {
             Some((sigma, label)) => {
                 // a hard lock replaces a running fit at the node

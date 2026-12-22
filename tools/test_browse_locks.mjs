@@ -1,6 +1,6 @@
 // The words the Browse tab's list of locks is built from (web/js/browse.js).
 import assert from 'node:assert/strict';
-import { shortAction, lockWhere, lockMix, handList, plainLockError, freezeableAncestors } from '../web/js/browse.js';
+import { shortAction, lockWhere, lockMix, handList, plainLockError, freezeableAncestors, solvesEnded } from '../web/js/browse.js';
 
 assert.equal(shortAction('Bet 4.25 (50%)'), 'Bet 4.25');
 assert.equal(shortAction('All-in 26'), 'All-in 26');
@@ -12,6 +12,15 @@ assert.equal(lockWhere(['Check']), 'after Check');
 assert.equal(lockWhere(['Check', 'Bet 4.25 (50%)']), 'after Check › Bet 4.25');
 assert.equal(lockWhere(['Check', 'Bet 4.25 (50%)', 'Call', '7h', 'Check']), 'after … › Call › 7h › Check',
   'a long line keeps its last three steps');
+
+// has a solve run since a lock was set? The iteration count does not say: it starts again
+// with the solve, so the solves are counted, less the one still running (it takes the lock in)
+const locked = solvesEnded({ state: 'done', iteration: 150, solves: 1 });
+assert.ok(solvesEnded({ state: 'running', iteration: 40, solves: 2 }) <= locked);
+assert.ok(solvesEnded({ state: 'done', iteration: 90, solves: 2 }) > locked);
+const midway = solvesEnded({ state: 'running', iteration: 90, solves: 1 });
+assert.ok(solvesEnded({ state: 'done', iteration: 60, solves: 1 }) > midway);
+assert.ok(solvesEnded({ state: 'done', iteration: 170 }) > solvesEnded({ state: 'done', iteration: 150 }), 'an older server');
 
 // what a lock makes the range do: actions under 1% are left out
 assert.equal(lockMix(['Check', 'Bet 4.25 (50%)', 'All-in 26'], [1, 0, 0]), '100% Check');

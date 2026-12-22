@@ -89,6 +89,15 @@ pub struct TrustReadout {
     pub exploitability: f64,
 }
 
+/// What a restart leaves of a solve (`Solver::restart`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Kept {
+    /// Times the sums behind the averages (0: averages from nothing).
+    pub averages: f32,
+    /// The player whose regrets start from nothing too.
+    pub forgot: Option<usize>,
+}
+
 impl Solver {
     /// Set the "trust the read" dial: `Some(p)` with p in [0, 1], or `None`
     /// for today's behaviour (equivalent to 1). Takes effect from the next
@@ -121,8 +130,30 @@ impl Solver {
     /// re-applying a profile rakes from it. A GPU solve picks this up in
     /// `GpuSolver::update_locks`.
     pub fn restart_averages(&mut self) {
+        self.restart(0, Kept::default());
+    }
+
+    /// Go on from the current regrets with the discount clock at `clock` and
+    /// what `kept` says of the rest.
+    pub(crate) fn restart(&mut self, clock: u32, kept: Kept) {
         // the free villain restarts everywhere, his profile nodes included
         self.sync_free_arenas(self.rnr_active());
+        if kept.averages > 0.0 {
+            // a factor changes no average, those of locked nodes included
+            self.scale_averages(kept.averages);
+        } else {
+            self.clear_unlocked_averages();
+        }
+        if let Some(p) = kept.forgot {
+            self.regrets[p].clear();
+        }
+        self.iteration = clock;
+        self.average_epoch = self.average_epoch.wrapping_add(1);
+        self.kept = kept;
+        self.locks_moved = false;
+    }
+
+    fn clear_unlocked_averages(&mut self) {
         let kept: Vec<(u32, usize, Vec<f32>)> = self
             .locks
             .keys()
@@ -139,24 +170,12 @@ impl Solver {
             let off = self.spot.tree.nodes[idx as usize].data_offset;
             unsafe { self.strat[p].write_f32(idx, off, v.len(), &v) };
         }
-        self.iteration = 0;
-        self.average_epoch = self.average_epoch.wrapping_add(1);
     }
 
     fn clear_averages(&mut self) {
         let free = self.free_arenas.as_deref_mut().map(|f| &mut f.strat);
         for store in self.strat.iter_mut().chain(free) {
-            match store {
-                crate::store::Store::F32(b) => b.as_mut_slice().fill(0.0),
-                crate::store::Store::U16 { q, scale } => {
-                    q.as_mut_slice().fill(0);
-                    scale.as_mut_slice().fill(0.0);
-                }
-                crate::store::Store::I16 { q, scale } => {
-                    q.as_mut_slice().fill(0);
-                    scale.as_mut_slice().fill(0.0);
-                }
-            }
+            store.clear();
         }
     }
 

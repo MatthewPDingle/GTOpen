@@ -771,6 +771,8 @@ fn walk_hand(
         return Err("your cards must be two cards".into());
     }
     let want = (cards[0], cards[1]);
+    // twice what the flop took (counted now: a solve on starts its own count)
+    let aside_rounds = (solver.iteration.saturating_mul(2)).clamp(ASIDE_ROUNDS.0, ASIDE_ROUNDS.1);
     let mut path: Vec<PathStep> = Vec::new();
     let mut out = Walked {
         decisions: Vec::new(),
@@ -842,12 +844,8 @@ fn walk_hand(
             // and solve on, so its value is read off solved play
             solver.play_sometimes(&path, &[chosen])?;
             let target = (solved_to * 0.5).clamp(ASIDE_TARGET.0, ASIDE_TARGET.1);
-            let rounds = solver
-                .iteration
-                .saturating_mul(2)
-                .clamp(ASIDE_ROUNDS.0, ASIDE_ROUNDS.1);
             // another hand's flop may be on the card: this one takes its turn
-            let mut solve_on = || report_solve(solver, rounds, target, stop);
+            let mut solve_on = || report_solve(solver, aside_rounds, target, stop);
             let (its, pct, _) = match card {
                 Some(card) => card.alone(solve_on),
                 None => solve_on(),
