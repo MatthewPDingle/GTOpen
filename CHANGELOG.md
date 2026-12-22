@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.64.0 - 2026-12-22
+
+- Preflop Lab: big games that only just fit your graphics card solve much faster. GTOpen solved such a game in one piece with barely enough room, and then it could not use the faster way of learning that other games have had since 1.45.0. It now solves the game a part at a time instead. An 8-player game with 2.9 million decisions did its first 300 rounds in 96 seconds on an RTX 5090, where it took 759. A 9-player game with 875,000 decisions, with the card held to the memory of an 8 GB one, did 400 rounds in 57 seconds instead of 476. The last stretch to a very exact answer gains less, 1.5 to 2 times.
+- Games too big for the card in one piece are faster as well, because working a part at a time got quicker: the biggest game we tried (11.5 million decisions) does a round in 1.2 seconds instead of 1.75, with exactly the same answer.
+- Smaller games gain too when the card is nearly full.
+- GTOpen picks the fastest way by itself, from the size of the game and the free memory on your card. There is nothing to set. Games with plenty of room solve exactly as before.
+- The answers are as good as before. Where a game is now solved another way, the last digits can differ from an older version's.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.63.0 - 2026-12-22
 
 - Preflop Lab: games too big for the graphics card in one piece solve faster. Every 50 rounds a solve works out its flop values again with the learned nets, and in these games that was still done on the processor while the graphics card waited. It now runs on the graphics card, one part of the game at a time. In the biggest game we tried, 8 players at 150 bb with limps and two open sizes (11.5 million decisions, RTX 5090), that step went from 42 seconds to under 1, and the first 150 rounds of the solve from 466 seconds to 355.

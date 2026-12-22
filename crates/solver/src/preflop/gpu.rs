@@ -285,6 +285,8 @@ pub struct PreflopGpu {
     /// Large-game mode: the tree is worked through in parts (large_game.rs).
     /// None on the normal plan, whose launches never look at it.
     large: Option<Box<large_game::Device>>,
+    /// Its CDFs shared between equal reaches, on the packed tables.
+    large_sharing: Option<large_game::Sharing>,
 }
 
 // Terminal values remain live across BR/average passes. Action values are
@@ -1441,6 +1443,26 @@ fn multiway_terminal_key_stats(s: &PreflopSolver, sources: &[u32], terms: &[u32]
     );
 }
 
+/// Why large-game mode should take a game of `nodes` nodes over a normal plan
+/// with these choices, or None when the normal plan is the faster one. The
+/// parts cost extra launches, which small games feel most; a normal plan that
+/// memory has cut to smaller batches, or that has no room for the heads-up
+/// cache, loses more the bigger the game. From timings on an RTX 5090 of ten
+/// games of 205,000 to 5.8M nodes, with the whole card and with limits of
+/// 1,500 to 8,200 MB (examples/preflop_layouts.rs).
+fn slower_than_parts(nodes: usize, mw_batch: usize, hu_cache_left_out: bool) -> Option<String> {
+    let parts_from = match mw_batch {
+        32.. if !hu_cache_left_out => 2_000_000,
+        16.. => 800_000,
+        8.. => 400_000,
+        _ => 200_000,
+    };
+    (nodes >= parts_from).then(|| {
+        let cache = if hu_cache_left_out { "no" } else { "a" };
+        format!("in parts it is faster than in one piece with {mw_batch}-sample multiway batches and {cache} heads-up cache")
+    })
+}
+
 impl PreflopGpu {
     pub fn new(s: &PreflopSolver, budget_mb: u64) -> Result<Self, String> {
         Self::new_with_layout(s, budget_mb, true)
@@ -1544,13 +1566,24 @@ impl PreflopGpu {
             unrolled,
             _cohort_limit_mb,
             _narrow,
+            false,
             None,
+        )
+    }
+
+    /// `new` for a game that large-game mode covers: multiway batches of 32,
+    /// 16, 8, 4, 2 or 1 samples, and declined where the parts are faster
+    /// (`slower_than_parts`).
+    fn new_or_parts(s: &PreflopSolver, budget_mb: u64) -> Result<Self, String> {
+        Self::construct(
+            s, budget_mb, true, false, false, false, None, false, true, None,
         )
     }
 
     /// `large` = None builds the normal plan exactly as before. Some swaps
     /// in large-game mode's block tables and scratch sizes (large_game.rs);
-    /// the kernels and every other table are the same.
+    /// the kernels and every other table are the same. `or_parts`
+    /// is for `new_or_parts`; it declines before anything is on the card.
     fn construct(
         s: &PreflopSolver,
         budget_mb: u64,
@@ -1560,6 +1593,7 @@ impl PreflopGpu {
         unrolled: bool,
         _cohort_limit_mb: Option<u64>,
         _narrow: bool,
+        or_parts: bool,
         mut large: Option<large_game::Selected>,
     ) -> Result<Self, String> {
         if large.is_some() && (cohorts || unrolled || _narrow) {
@@ -1896,7 +1930,7 @@ impl PreflopGpu {
         if let Some(l) = large.as_ref() {
             mw_reference_source = "large_game";
             mw_batch = l.fit.batch;
-            mw_cache_len = (l.plan.mw_capacity_max * l.fit.batch * (NUM_CLASSES + 1)).max(1);
+            mw_cache_len = l.fit.cdf_len.max(1);
             use_mw_normalized = true;
             mw_normalized_len = (l.plan.mw_capacity_max * NUM_CLASSES).max(1);
             mw_active_len = l.plan.mw_union_max.max(1);
@@ -1949,6 +1983,15 @@ impl PreflopGpu {
             mw_cache_len = plan.cache_len;
             use_mw_normalized = plan.normalized_bytes != 0;
             mw_normalized_len = (plan.normalized_bytes / 4).max(1);
+            // Packed rows that can rotate the samples need batches that divide
+            // the rotation's steps, and both are worth more than a few samples
+            // a batch (16 packed beat 22 and 26 plain, 8 beat 11 to 14).
+            let whole = 1 << mw_batch.ilog2();
+            if or_parts && use_mw_normalized && use_mw_prepared && whole < mw_batch {
+                mw_cache_len = mw_cache_len / mw_batch * whole;
+                mw_batch = whole;
+                mw_reference = None; // the heads-up cache may fit now
+            }
             need += (fixed + plan.normalized_bytes + mw_cache_len * 4) as f64 / 1e6;
         } else {
             mw_plan = EquityCachePlan::disabled(np);
@@ -1964,6 +2007,12 @@ impl PreflopGpu {
                 .as_ref()
                 .map_or(eq_cache_fits, |r| r.use_eq_cache),
         };
+        if or_parts && large.is_none() && use_multiway {
+            let cache_left_out = !eq_plan.blocks.is_empty() && !use_eq_cache;
+            if let Some(why) = slower_than_parts(n, mw_batch, cache_left_out) {
+                return Err(format!("{why} (~{need:.0} MB VRAM, budget {budget_mb} MB)"));
+            }
+        }
         if large.is_none() {
             if use_eq_cache && !eq_cache_fits {
                 return Err(
@@ -2465,6 +2514,7 @@ impl PreflopGpu {
             leaf3: leaf3_gpu,
             rnr: rnr_gpu,
             large: None,
+            large_sharing: None,
             _ctx: ctx,
             stream,
         };
@@ -2472,6 +2522,7 @@ impl PreflopGpu {
             Some(selected) => {
                 let mut gpu = gpu;
                 gpu.large = Some(Box::new(large_game::Device::new(&gpu, selected)?));
+                gpu.pack_large(s)?;
                 gpu
             }
             None => gpu,
