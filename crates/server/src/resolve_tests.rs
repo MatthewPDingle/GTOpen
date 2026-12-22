@@ -47,7 +47,9 @@ async fn solve_checking(
         max_iterations: 5000,
         target_exploit_pct: target,
         check_every,
-        ..Default::default()
+        algorithm: None,
+        trust: None,
+        sweep: None,
     };
     let _ = start_solve(State(state.clone()), Json(req)).await.unwrap();
     loop {

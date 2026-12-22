@@ -1,3 +1,16 @@
+// Kernels of a solve in small numbers (gpu/small.rs), for spots that do not
+// fit the card in f32. Normal solves use kernels.cu alone.
+//
+//  - Flop and turn: i16 regrets and u16 strategy sums, fractions of a scale
+//    per node, as in store.rs, with its unbiased rounding (one threshold per
+//    node, so suit twins round alike).
+//  - River: the same (river_mode 0), or square-root scaled i8 regrets with
+//    u8 (1) or plain u16 (2) strategy sums, in arenas of their own.
+//  - Reaches: square-root scaled u16, reach = (q / 65535)^2 in [0, 1].
+//
+// copy_root, down_chance, up_fold, up_show and rnr_mix are the kernels of the
+// same name in kernels.cu with such reaches: keep them in step.
+
 typedef unsigned int u32;
 typedef unsigned long long u64;
 typedef signed char i8;
@@ -7,14 +20,6 @@ typedef unsigned short u16;
 #define FIT_STRIDE 48
 #define FIT_NA 8
 #define SENTINEL 0xFFFFFFFFu
-
-// ===========================================================================
-// Native 16-bit quantized arenas (i16 regrets, u16 cumulative strategy)
-// plus 3-tier sqrt-companded river arenas (Exact16, I8RegretU16Strat,
-// CompactU8Sqrt) and sqrt-companded u16 reach in [0, 1].
-// Mirrors store.rs (per-node f32 max-magnitude scaling + SplitMix64 unbiased
-// stochastic rounding with one shared threshold per node for suit symmetry).
-// ===========================================================================
 
 __device__ __forceinline__ float rounding_uniform(u64 seed)
 {
@@ -115,16 +120,14 @@ __device__ __forceinline__ float decode_reach_u16(unsigned short q)
     return t * t;
 }
 
-__device__ __forceinline__ float load_reach(const void* buf, u64 idx, int reach_u16)
+__device__ __forceinline__ float load_reach(const u16* buf, u64 idx)
 {
-    return reach_u16 ? decode_reach_u16(((const unsigned short*)buf)[idx])
-                     : ((const float*)buf)[idx];
+    return decode_reach_u16(buf[idx]);
 }
 
-__device__ __forceinline__ void store_reach(void* buf, u64 idx, float v, int reach_u16)
+__device__ __forceinline__ void store_reach(u16* buf, u64 idx, float v)
 {
-    if (reach_u16) ((unsigned short*)buf)[idx] = encode_reach_u16(v);
-    else ((float*)buf)[idx] = v;
+    buf[idx] = encode_reach_u16(v);
 }
 
 // Down sweep reading i16 regrets (or i8 sqrt river regrets; scale cancels).
@@ -142,7 +145,7 @@ __device__ __forceinline__ void down_action_i16_impl(
     const i8* __restrict__ regrets_rv0, const i8* __restrict__ regrets_rv1,
     const long long* __restrict__ lock_off,
     const float* __restrict__ lock_sigma,
-    void* reach0, void* reach1, int reach_u16,
+    u16* reach0, u16* reach1,
     int nh0, int nh1)
 {
     int b = blockIdx.x;
@@ -154,7 +157,7 @@ __device__ __forceinline__ void down_action_i16_impl(
     u64 doff = node_data_off[n];
     u32 cs = node_children_start[n];
     const short* regs = actor == 0 ? regrets0 : regrets1;
-    void* reach_a = actor == 0 ? reach0 : reach1;
+    u16* reach_a = actor == 0 ? reach0 : reach1;
     u32 src = actor == 0 ? rsrc0[n] : rsrc1[n];
     u64 parent_base = (u64)src * nh_a;
 
@@ -162,11 +165,11 @@ __device__ __forceinline__ void down_action_i16_impl(
     if (loff >= 0) {
         const float* sig = lock_sigma + loff;
         for (int i = threadIdx.x; i < nh_a; i += blockDim.x) {
-            float pr = load_reach(reach_a, parent_base + i, reach_u16);
+            float pr = load_reach(reach_a, parent_base + i);
             for (int a = 0; a < na; a++) {
                 u32 child = children[cs + a];
                 u64 dst = (u64)(actor == 0 ? rsrc0[child] : rsrc1[child]) * nh_a + i;
-                store_reach(reach_a, dst, pr * sig[a * nh_a + i], reach_u16);
+                store_reach(reach_a, dst, pr * sig[a * nh_a + i]);
             }
         }
         return;
@@ -180,7 +183,7 @@ __device__ __forceinline__ void down_action_i16_impl(
                 i8 q = rrv[doff + (u64)a * nh_a + i];
                 if (q > 0) sum += (int)q * (int)q;
             }
-            float pr = load_reach(reach_a, parent_base + i, reach_u16);
+            float pr = load_reach(reach_a, parent_base + i);
             float uni = pr / (float)na;
             float inv = sum > 0 ? (pr / (float)sum) : 0.f;
             for (int a = 0; a < na; a++) {
@@ -189,7 +192,7 @@ __device__ __forceinline__ void down_action_i16_impl(
                 int w = q > 0 ? ((int)q * (int)q) : 0;
                 float v = sum > 0 ? ((float)w * inv) : uni;
                 u64 dst = (u64)(actor == 0 ? rsrc0[child] : rsrc1[child]) * nh_a + i;
-                store_reach(reach_a, dst, v, reach_u16);
+                store_reach(reach_a, dst, v);
             }
         }
         return;
@@ -204,7 +207,7 @@ __device__ __forceinline__ void down_action_i16_impl(
             if (small) rc[a] = r;
             sum += r > 0 ? (int)r : 0;
         }
-        float pr = load_reach(reach_a, parent_base + i, reach_u16);
+        float pr = load_reach(reach_a, parent_base + i);
         float uni = pr / (float)na;
         float inv = sum > 0 ? (pr / (float)sum) : 0.f;
         for (int a = 0; a < na; a++) {
@@ -212,7 +215,7 @@ __device__ __forceinline__ void down_action_i16_impl(
             short r = small ? rc[a] : regs[doff + (u64)a * nh_a + i];
             float v = sum > 0 ? (r > 0 ? (float)r * inv : 0.f) : uni;
             u64 dst = (u64)(actor == 0 ? rsrc0[child] : rsrc1[child]) * nh_a + i;
-            store_reach(reach_a, dst, v, reach_u16);
+            store_reach(reach_a, dst, v);
         }
     }
 }
@@ -230,15 +233,15 @@ extern "C" __global__ void down_action_i16(
     const i8* __restrict__ regrets_rv0, const i8* __restrict__ regrets_rv1,
     const long long* __restrict__ lock_off,
     const float* __restrict__ lock_sigma,
-    void* reach0, void* reach1, int reach_u16,
+    u16* reach0, u16* reach1,
     int nh0, int nh1)
 {
     if (blockIdx.x >= (u32)count) return;
     const int na = node_na[nodes[start + blockIdx.x]];
-    if (na == 2) down_action_i16_impl<2>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1, reach_u16, nh0, nh1);
-    else if (na == 3) down_action_i16_impl<3>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1, reach_u16, nh0, nh1);
-    else if (na == 4) down_action_i16_impl<4>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1, reach_u16, nh0, nh1);
-    else down_action_i16_impl<0>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1, reach_u16, nh0, nh1);
+    if (na == 2) down_action_i16_impl<2>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
+    else if (na == 3) down_action_i16_impl<3>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
+    else if (na == 4) down_action_i16_impl<4>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
+    else down_action_i16_impl<0>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
 }
 
 // Down sweep reading u16 strategy sums (or u8 sqrt / u16 river strategy; scale cancels).
@@ -256,7 +259,7 @@ __device__ __forceinline__ void down_action_u16_impl(
     const u8* __restrict__ strat_rv0, const u8* __restrict__ strat_rv1,
     const long long* __restrict__ lock_off,
     const float* __restrict__ lock_sigma,
-    void* reach0, void* reach1, int reach_u16,
+    u16* reach0, u16* reach1,
     int nh0, int nh1)
 {
     int b = blockIdx.x;
@@ -268,7 +271,7 @@ __device__ __forceinline__ void down_action_u16_impl(
     u64 doff = node_data_off[n];
     u32 cs = node_children_start[n];
     const unsigned short* st = actor == 0 ? strat0 : strat1;
-    void* reach_a = actor == 0 ? reach0 : reach1;
+    u16* reach_a = actor == 0 ? reach0 : reach1;
     u32 src = actor == 0 ? rsrc0[n] : rsrc1[n];
     u64 parent_base = (u64)src * nh_a;
 
@@ -276,11 +279,11 @@ __device__ __forceinline__ void down_action_u16_impl(
     if (loff >= 0) {
         const float* sig = lock_sigma + loff;
         for (int i = threadIdx.x; i < nh_a; i += blockDim.x) {
-            float pr = load_reach(reach_a, parent_base + i, reach_u16);
+            float pr = load_reach(reach_a, parent_base + i);
             for (int a = 0; a < na; a++) {
                 u32 child = children[cs + a];
                 u64 dst = (u64)(actor == 0 ? rsrc0[child] : rsrc1[child]) * nh_a + i;
-                store_reach(reach_a, dst, pr * sig[a * nh_a + i], reach_u16);
+                store_reach(reach_a, dst, pr * sig[a * nh_a + i]);
             }
         }
         return;
@@ -292,7 +295,7 @@ __device__ __forceinline__ void down_action_u16_impl(
             for (int i = threadIdx.x; i < nh_a; i += blockDim.x) {
                 u32 sum = 0;
                 for (int a = 0; a < na; a++) sum += (u32)srv[doff + (u64)a * nh_a + i];
-                float pr = load_reach(reach_a, parent_base + i, reach_u16);
+                float pr = load_reach(reach_a, parent_base + i);
                 float uni = pr / (float)na;
                 float inv = sum > 0 ? (pr / (float)sum) : 0.f;
                 for (int a = 0; a < na; a++) {
@@ -300,7 +303,7 @@ __device__ __forceinline__ void down_action_u16_impl(
                     u32 s = (u32)srv[doff + (u64)a * nh_a + i];
                     float v = sum > 0 ? ((float)s * inv) : uni;
                     u64 dst = (u64)(actor == 0 ? rsrc0[child] : rsrc1[child]) * nh_a + i;
-                    store_reach(reach_a, dst, v, reach_u16);
+                    store_reach(reach_a, dst, v);
                 }
             }
             return;
@@ -312,7 +315,7 @@ __device__ __forceinline__ void down_action_u16_impl(
                 u32 s = (u32)srv[doff + (u64)a * nh_a + i];
                 sum += s * s;
             }
-            float pr = load_reach(reach_a, parent_base + i, reach_u16);
+            float pr = load_reach(reach_a, parent_base + i);
             float uni = pr / (float)na;
             float inv = sum > 0 ? (pr / (float)sum) : 0.f;
             for (int a = 0; a < na; a++) {
@@ -320,7 +323,7 @@ __device__ __forceinline__ void down_action_u16_impl(
                 u32 s = (u32)srv[doff + (u64)a * nh_a + i];
                 float v = sum > 0 ? ((float)(s * s) * inv) : uni;
                 u64 dst = (u64)(actor == 0 ? rsrc0[child] : rsrc1[child]) * nh_a + i;
-                store_reach(reach_a, dst, v, reach_u16);
+                store_reach(reach_a, dst, v);
             }
         }
         return;
@@ -335,7 +338,7 @@ __device__ __forceinline__ void down_action_u16_impl(
             if (small) sc[a] = s;
             sum += (u32)s;
         }
-        float pr = load_reach(reach_a, parent_base + i, reach_u16);
+        float pr = load_reach(reach_a, parent_base + i);
         float uni = pr / (float)na;
         float inv = sum > 0 ? (pr / (float)sum) : 0.f;
         for (int a = 0; a < na; a++) {
@@ -343,7 +346,7 @@ __device__ __forceinline__ void down_action_u16_impl(
             unsigned short s = small ? sc[a] : st[doff + (u64)a * nh_a + i];
             float v = sum > 0 ? ((float)s * inv) : uni;
             u64 dst = (u64)(actor == 0 ? rsrc0[child] : rsrc1[child]) * nh_a + i;
-            store_reach(reach_a, dst, v, reach_u16);
+            store_reach(reach_a, dst, v);
         }
     }
 }
@@ -361,15 +364,15 @@ extern "C" __global__ void down_action_u16(
     const u8* __restrict__ strat_rv0, const u8* __restrict__ strat_rv1,
     const long long* __restrict__ lock_off,
     const float* __restrict__ lock_sigma,
-    void* reach0, void* reach1, int reach_u16,
+    u16* reach0, u16* reach1,
     int nh0, int nh1)
 {
     if (blockIdx.x >= (u32)count) return;
     const int na = node_na[nodes[start + blockIdx.x]];
-    if (na == 2) down_action_u16_impl<2>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1, reach_u16, nh0, nh1);
-    else if (na == 3) down_action_u16_impl<3>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1, reach_u16, nh0, nh1);
-    else if (na == 4) down_action_u16_impl<4>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1, reach_u16, nh0, nh1);
-    else down_action_u16_impl<0>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1, reach_u16, nh0, nh1);
+    if (na == 2) down_action_u16_impl<2>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
+    else if (na == 3) down_action_u16_impl<3>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
+    else if (na == 4) down_action_u16_impl<4>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
+    else down_action_u16_impl<0>(nodes, start, count, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
 }
 
 // Up sweep, quantized action nodes (i16 regrets + u16 strategy + per-node f32 scales,
@@ -386,7 +389,7 @@ __device__ __forceinline__ void up_action_q_impl(
     unsigned short* strat_p, float* sscale_p,
     i8* regrets_rv_p, u8* strat_rv_p,
     const u32* __restrict__ rsrc_p,
-    const void* __restrict__ reach_p_buf, int reach_u16,
+    const u16* __restrict__ reach_p_buf,
     const long long* __restrict__ lock_off,
     const float* __restrict__ lock_sigma,
     const u32* __restrict__ cfv_slot, float* cfv,
@@ -447,7 +450,7 @@ __device__ __forceinline__ void up_action_q_impl(
                 if (qv > 0) sum += (int)qv * (int)qv;
             }
             float inv_sum = sum > 0 ? (1.f / (float)sum) : 0.f;
-            float reach = load_reach(reach_p_buf, rp_base + i, reach_u16);
+            float reach = load_reach(reach_p_buf, rp_base + i);
             float out = 0.f;
             for (int a = 0; a < na; a++) {
                 i8 qv = small ? qc[a] : regrets_rv_p[doff + (u64)a * nh_p + i];
@@ -495,7 +498,7 @@ __device__ __forceinline__ void up_action_q_impl(
                 if (qv > 0) sum += (int)qv * (int)qv;
             }
             float inv_sum = sum > 0 ? (1.f / (float)sum) : 0.f;
-            float reach = load_reach(reach_p_buf, rp_base + i, reach_u16);
+            float reach = load_reach(reach_p_buf, rp_base + i);
             float out = cfv[(u64)cfv_slot[n] * nh_max + i];
             for (int a = 0; a < na; a++) {
                 u64 idx = doff + (u64)a * nh_p + i;
@@ -532,7 +535,7 @@ __device__ __forceinline__ void up_action_q_impl(
                 if (qv > 0) sum += (int)qv * (int)qv;
             }
             float inv_sum = sum > 0 ? (1.f / (float)sum) : 0.f;
-            float reach = load_reach(reach_p_buf, rp_base + i, reach_u16);
+            float reach = load_reach(reach_p_buf, rp_base + i);
             float out = 0.f;
             for (int a = 0; a < na; a++) {
                 i8 qv = small ? qc[a] : regrets_rv_p[doff + (u64)a * nh_p + i];
@@ -581,7 +584,7 @@ __device__ __forceinline__ void up_action_q_impl(
                 if (qv > 0) sum += (int)qv * (int)qv;
             }
             float inv_sum = sum > 0 ? (1.f / (float)sum) : 0.f;
-            float reach = load_reach(reach_p_buf, rp_base + i, reach_u16);
+            float reach = load_reach(reach_p_buf, rp_base + i);
             float out = cfv[(u64)cfv_slot[n] * nh_max + i];
             for (int a = 0; a < na; a++) {
                 u64 idx = doff + (u64)a * nh_p + i;
@@ -618,7 +621,7 @@ __device__ __forceinline__ void up_action_q_impl(
             sum += qv > 0 ? (int)qv : 0;
         }
         float inv_sum = sum > 0 ? (1.f / (float)sum) : 0.f;
-        float reach = load_reach(reach_p_buf, rp_base + i, reach_u16);
+        float reach = load_reach(reach_p_buf, rp_base + i);
         float out = 0.f;
         for (int a = 0; a < na; a++) {
             short qv = small ? qc[a] : regrets_p[doff + (u64)a * nh_p + i];
@@ -676,7 +679,7 @@ __device__ __forceinline__ void up_action_q_impl(
             sum += qv > 0 ? (int)qv : 0;
         }
         float inv_sum = sum > 0 ? (1.f / (float)sum) : 0.f;
-        float reach = load_reach(reach_p_buf, rp_base + i, reach_u16);
+        float reach = load_reach(reach_p_buf, rp_base + i);
         float out = cfv[(u64)cfv_slot[n] * nh_max + i];
         for (int a = 0; a < na; a++) {
             u64 idx = doff + (u64)a * nh_p + i;
@@ -711,7 +714,7 @@ extern "C" __global__ void up_action_q(
     unsigned short* strat_p, float* sscale_p,
     i8* regrets_rv_p, u8* strat_rv_p,
     const u32* __restrict__ rsrc_p,
-    const void* __restrict__ reach_p_buf, int reach_u16,
+    const u16* __restrict__ reach_p_buf,
     const long long* __restrict__ lock_off,
     const float* __restrict__ lock_sigma,
     const u32* __restrict__ cfv_slot, float* cfv,
@@ -721,10 +724,10 @@ extern "C" __global__ void up_action_q(
 {
     if (blockIdx.x >= (u32)count) return;
     const int na = node_na[nodes[start + blockIdx.x]];
-    if (na == 2) up_action_q_impl<2>(nodes, start, count, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, reach_u16, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
-    else if (na == 3) up_action_q_impl<3>(nodes, start, count, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, reach_u16, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
-    else if (na == 4) up_action_q_impl<4>(nodes, start, count, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, reach_u16, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
-    else up_action_q_impl<0>(nodes, start, count, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, reach_u16, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
+    if (na == 2) up_action_q_impl<2>(nodes, start, count, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
+    else if (na == 3) up_action_q_impl<3>(nodes, start, count, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
+    else if (na == 4) up_action_q_impl<4>(nodes, start, count, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
+    else up_action_q_impl<0>(nodes, start, count, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
 }
 
 // Evaluation up sweep reading u16 strategy sums (or u8 sqrt / u16 river strategy).
@@ -842,7 +845,7 @@ extern "C" __global__ void fit_apply_i16(
     const u32* __restrict__ children,
     const short* __restrict__ regrets_p,
     const i8* __restrict__ regrets_rv_p,
-    const u32* __restrict__ rsrc_p, const void* __restrict__ reach_p_buf, int reach_u16,
+    const u32* __restrict__ rsrc_p, const u16* __restrict__ reach_p_buf,
     const u32* __restrict__ cfv_slot, float* cfv,
     int nh_p, int nh_max)
 {
@@ -870,7 +873,7 @@ extern "C" __global__ void fit_apply_i16(
                 i8 q = regrets_rv_p[doff + (u64)a * nh_p + i];
                 if (q > 0) sum += (int)q * (int)q;
             }
-            float r_i = load_reach(reach_p_buf, rp_base + i, reach_u16);
+            float r_i = load_reach(reach_p_buf, rp_base + i);
             rsum += r_i;
             float inv = sum > 0 ? (1.f / (float)sum) : 0.f;
             float uni = 1.f / (float)na;
@@ -888,7 +891,7 @@ extern "C" __global__ void fit_apply_i16(
                 short r = regrets_p[doff + (u64)a * nh_p + i];
                 sum += r > 0 ? (int)r : 0;
             }
-            float r_i = load_reach(reach_p_buf, rp_base + i, reach_u16);
+            float r_i = load_reach(reach_p_buf, rp_base + i);
             rsum += r_i;
             float inv = sum > 0 ? (1.f / (float)sum) : 0.f;
             float uni = 1.f / (float)na;
@@ -958,11 +961,10 @@ extern "C" __global__ void restart_strat_u16(
     }
 }
 
-// ===========================================================================
-// Sqrt-companded u16 reach kernels (reach = (q / 65535)^2 in [0, 1]).
-// ===========================================================================
+// ---------------------------------------------------------------------------
+// The kernels of kernels.cu that touch reaches, with u16 ones.
 
-extern "C" __global__ void copy_root_u16(
+extern "C" __global__ void copy_root(
     const float* __restrict__ w0, const float* __restrict__ w1,
     unsigned short* reach0, unsigned short* reach1, int nh0, int nh1)
 {
@@ -972,7 +974,7 @@ extern "C" __global__ void copy_root_u16(
     for (int k = i; k < nh1; k += stride) reach1[k] = encode_reach_u16(w1[k]);
 }
 
-extern "C" __global__ void down_chance_u16(
+extern "C" __global__ void down_chance(
     const u32* __restrict__ parents, const u32* __restrict__ childs,
     const u32* __restrict__ cards, int start, int count,
     const u32* __restrict__ rsrc0, const u32* __restrict__ rsrc1,
@@ -991,7 +993,7 @@ extern "C" __global__ void down_chance_u16(
         reach1[(u64)rsrc1[cn] * nh1 + j] = (mask1[j] & cm) ? 0u : pr1[j];
 }
 
-extern "C" __global__ void up_fold_u16(
+extern "C" __global__ void up_fold(
     const u32* __restrict__ nodes, int start, int count, int p,
     const int* __restrict__ node_player,
     const float* __restrict__ node_twin, const float* __restrict__ node_tlose,
@@ -1042,7 +1044,7 @@ extern "C" __global__ void up_fold_u16(
 }
 
 // O(m_o + m_p) showdown kernel for sqrt-companded u16 opponent reach.
-extern "C" __global__ void up_show_u16(
+extern "C" __global__ void up_show(
     const u32* __restrict__ nodes, int start, int count,
     const float* __restrict__ node_twin, const float* __restrict__ node_tlose,
     const float* __restrict__ node_ttie,
@@ -1195,7 +1197,7 @@ extern "C" __global__ void up_show_u16(
     }
 }
 
-extern "C" __global__ void rnr_mix_u16(
+extern "C" __global__ void rnr_mix(
     unsigned short* free_reach, const unsigned short* __restrict__ read, float trust, long long n)
 {
     float rest = 1.f - trust;

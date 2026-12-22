@@ -78,7 +78,7 @@ async fn loaded_pcfr_cap_child() {
             check_every: Some(1),
             algorithm,
             trust: Some(-1.0),
-            ..Default::default()
+            sweep: None,
         };
         let err = start_solve(State(state.clone()), Json(req))
             .await
@@ -109,7 +109,7 @@ async fn loaded_pcfr_cap_child() {
         check_every: Some(1),
         algorithm: Some("dcfr".into()),
         trust: Some(-1.0),
-        ..Default::default()
+        sweep: None,
     };
     let err = start_solve(State(state.clone()), Json(req))
         .await

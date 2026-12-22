@@ -20,10 +20,7 @@
 //!   (storage/threads apply to every mode; algo/iso apply to a fresh solve and
 //!    batch/realization/datagen)
 //!   SOLVER_GPU=1             solve on the GPU (requires `--features gpu`
-//!                            build; uses f32 storage unless quantized/compact
-//!                            GPU options are set)
-//!   SOLVER_RIVER_MODE=exact|i8_u16|compact  GPU river precision (or `--river-mode`)
-//!   SOLVER_COMPACT_REACH=0|1 u16 sqrt-companded GPU reach (or `--compact-reach`)
+//!                            build; forces f32 storage)
 //!   GTOPEN_GPU_TURN=0        let GPU solves of several solve-cli processes overlap
 //!                            (default: they take turns on a card, see gpu_turn.rs)
 //!   SOLVER_GPU_MAX_CARDS_PER_GROUP=k|auto  opt-in turn-grouped GPU layout for
@@ -100,48 +97,13 @@ impl EnvOpts {
         }
     }
 
-    /// The GPU engine defaults to f32 arenas unless quantized/compact GPU
-    /// options are requested (those use `Storage::Compressed`).
+    /// The GPU engine needs full-precision arenas; otherwise the env choice.
     fn storage_for(&self, use_gpu: bool) -> Storage {
         if use_gpu {
             Storage::F32
         } else {
             self.storage
         }
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-struct CliGpuOpts {
-    river_mode: Option<String>,
-    compact_reach: Option<bool>,
-}
-
-impl CliGpuOpts {
-    fn merged_with_env(&self) -> Result<Self, String> {
-        let mut out = self.clone();
-        if out.river_mode.is_none() {
-            if let Ok(v) = std::env::var("SOLVER_RIVER_MODE") {
-                if !v.trim().is_empty() {
-                    out.river_mode = Some(v);
-                }
-            }
-        }
-        if out.compact_reach.is_none() {
-            if let Ok(v) = std::env::var("SOLVER_COMPACT_REACH") {
-                let t = v.trim();
-                if t == "1" || t.eq_ignore_ascii_case("true") {
-                    out.compact_reach = Some(true);
-                } else if t == "0" || t.eq_ignore_ascii_case("false") {
-                    out.compact_reach = Some(false);
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    fn has_tuning(&self) -> bool {
-        self.river_mode.is_some() || self.compact_reach.is_some()
     }
 }
 
@@ -234,18 +196,7 @@ fn main() {
     let use_gpu = std::env::var("SOLVER_GPU")
         .map(|v| v == "1")
         .unwrap_or(false);
-    let cli_gpu = match opts.gpu.merged_with_env() {
-        Ok(g) => g,
-        Err(err) => {
-            eprintln!("error: {err}");
-            std::process::exit(2);
-        }
-    };
-    let storage = if use_gpu && cli_gpu.has_tuning() {
-        Storage::Compressed
-    } else {
-        env.storage_for(use_gpu)
-    };
+    let storage = env.storage_for(use_gpu);
 
     // A save rebuilds its spot from the header config; a JSON config builds
     // one. A fresh solve applies the env switches; resume keeps whatever the
@@ -317,7 +268,7 @@ fn main() {
     };
 
     if use_gpu {
-        run_gpu(&mut solver, &run_opts, &cli_gpu);
+        run_gpu(&mut solver, &run_opts);
     } else {
         let stop = AtomicBool::new(false);
         let final_progress = solver.run(&run_opts, &stop, |p| {
@@ -353,16 +304,12 @@ fn main() {
 }
 
 const USAGE: &str = "\
-usage: solve-cli <config.json> [max_iterations] [target_exploit_pct] [--save PATH] [GPU options]
-       solve-cli resume <save.gto> [iteration_delta] [target_exploit_pct] [--save PATH] [GPU options]
+usage: solve-cli <config.json> [max_iterations] [target_exploit_pct] [--save PATH]
+       solve-cli resume <save.gto> [iteration_delta] [target_exploit_pct] [--save PATH]
        solve-cli batch <config.json> <boards-file|b1,b2,..> [max_iterations] [target]
        solve-cli realization <config.json> <boards-file|b1,b2,..> [max_iterations] [target] [out.jsonl]
        solve-cli datagen <run|job|inputs|verify|mixes|block> ...   (value-net training data)
        solve-cli flops <n|all>   (canonical flop classes; n = deterministic weighted subset)
-
-GPU options (with SOLVER_GPU=1):
-  --river-mode <exact|i8_u16|compact>   river arena precision (default compact)
-  --compact-reach / --no-compact-reach  u16 sqrt-companded GPU reach (default on)
 
 defaults: max_iterations 300 for a fresh solve and batch, 1000 for realization;
 resume iteration_delta 300, added to the save's iteration; target_exploit_pct 0.3.
@@ -389,7 +336,6 @@ struct Opts {
     iterations: u32,
     target_exploit_pct: f64,
     save: Option<String>,
-    gpu: CliGpuOpts,
 }
 
 /// Parse `[--] [resume] <path> [iters] [target] [--save PATH]`. Errors are
@@ -397,7 +343,6 @@ struct Opts {
 fn parse(rest: &[String]) -> Result<Opts, String> {
     let mut positional: Vec<&str> = Vec::new();
     let mut save: Option<String> = None;
-    let mut gpu = CliGpuOpts::default();
     // `--` ends option parsing, so a positional path may start with `--`.
     let mut options_done = false;
     let mut i = 0;
@@ -413,13 +358,6 @@ fn parse(rest: &[String]) -> Result<Opts, String> {
                     set_save(&mut save, value)?;
                     i += 1; // skip the value too
                 }
-                "--river-mode" => {
-                    let value = need(rest, i, a)?;
-                    gpu.river_mode = Some(value.to_string());
-                    i += 1;
-                }
-                "--compact-reach" => gpu.compact_reach = Some(true),
-                "--no-compact-reach" => gpu.compact_reach = Some(false),
                 _ if a.starts_with("--") => return Err(format!("unknown option {a}\n{USAGE}")),
                 _ => positional.push(a),
             }
@@ -481,7 +419,6 @@ fn parse(rest: &[String]) -> Result<Opts, String> {
         iterations,
         target_exploit_pct,
         save,
-        gpu,
     })
 }
 
@@ -842,7 +779,7 @@ fn solve_quiet(solver: &mut Solver, max_iterations: u32, target: f64, use_gpu: b
 }
 
 #[cfg(not(feature = "gpu"))]
-fn run_gpu(_solver: &mut Solver, _opts: &RunOptions, _cli_gpu: &CliGpuOpts) {
+fn run_gpu(_solver: &mut Solver, _opts: &RunOptions) {
     eprintln!("SOLVER_GPU=1 requires a build with `--features gpu`");
     std::process::exit(1);
 }
@@ -910,7 +847,7 @@ fn grouped_gpu_options(default_budget: u64) -> Result<Option<solver::gpu::HuGpuO
         terminal_scratch: None,
         full_arenas: None,
         max_cards_per_group,
-        ..Default::default()
+        small: None,
     }))
 }
 
@@ -968,39 +905,13 @@ fn build_grouped(
 }
 
 #[cfg(feature = "gpu")]
-fn run_gpu(solver: &mut Solver, opts: &RunOptions, cli_gpu: &CliGpuOpts) {
+fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
     let pot = solver.spot.tree.config.starting_pot;
-    let river_mode = match cli_gpu.river_mode.as_deref() {
-        Some(s) => match solver::gpu::parse_hu_river_mode(s) {
-            Ok(rm) => Some(rm),
-            Err(err) => {
-                eprintln!("error: {err}");
-                std::process::exit(2);
-            }
-        },
-        None => None,
-    };
-    let budget = gpu_budget_bytes();
     // A save can record an algorithm the GPU engine cannot run (pcfr+) or a
     // tree the device cannot hold; report that instead of panicking through
     // `expect`.
-    let built = match grouped_gpu_options_or_exit(budget) {
-        Some(mut o) => {
-            if let Some(rm) = river_mode {
-                o.quantized_arenas = Some(true);
-                o.river_mode = Some(rm);
-            }
-            if let Some(cr) = cli_gpu.compact_reach {
-                o.compact_reach = Some(cr);
-            }
-            build_grouped(solver, &o)
-        }
-        None if cli_gpu.has_tuning() => solver::gpu::GpuSolver::new_auto_with_tuning(
-            solver,
-            budget,
-            river_mode,
-            cli_gpu.compact_reach,
-        ),
+    let built = match grouped_gpu_options_or_exit(gpu_budget_bytes()) {
+        Some(o) => build_grouped(solver, &o),
         None => solver::gpu::GpuSolver::new(solver),
     };
     let mut gpu = match built {
@@ -1337,28 +1248,5 @@ mod tests {
         assert!(err.contains("target_exploit_pct"), "{err}");
         let err = parse_args(&["resume", "base.gto", "many"]).unwrap_err();
         assert!(err.contains("iteration delta"), "{err}");
-    }
-
-    #[test]
-    fn gpu_flags_parse_river_mode_and_compact_reach() {
-        let o = parse_args(&[
-            "spot.json",
-            "200",
-            "--river-mode",
-            "i8_u16",
-            "--no-compact-reach",
-        ])
-        .unwrap();
-        assert_eq!(o.iterations, 200);
-        assert_eq!(o.gpu.river_mode.as_deref(), Some("i8_u16"));
-        assert_eq!(o.gpu.compact_reach, Some(false));
-        assert!(o.gpu.has_tuning());
-
-        let o2 = parse_args(&["spot.json", "--compact-reach"]).unwrap();
-        assert_eq!(o2.gpu.river_mode, None);
-        assert_eq!(o2.gpu.compact_reach, Some(true));
-
-        let err = parse_args(&["spot.json", "--river-mode"]).unwrap_err();
-        assert!(err.contains("--river-mode needs a value"), "{err}");
     }
 }

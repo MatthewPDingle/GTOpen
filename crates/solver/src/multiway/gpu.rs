@@ -20,6 +20,11 @@
 //! root, river cards for a turn root) can be swept in groups that share one
 //! scratch region for reaches and values. Only the root part's reaches and
 //! the group roots' values stay resident.
+//!
+//! Spots too large even for that: with [`SmallNumbers`] the reaches take 16
+//! bits instead of 32 and the river's numbers 8 or 16 (kernels.cu compiled
+//! with `SMALL_NUMBERS`). Only the app asks for it, and it runs only when
+//! nothing above fits.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -28,6 +33,8 @@ use cudarc::driver::{
     DeviceRepr, LaunchConfig, PushKernelArg, ValidAsZeroBits,
 };
 
+use rayon::prelude::*;
+
 use super::{
     game::MwSpot,
     solver::{Dealt, MwProgress, MwSolver},
@@ -35,6 +42,7 @@ use super::{
 };
 use crate::{
     cfr::{Algorithm, Discounts},
+    gpu::{small, RiverMode},
     store::{Storage, Store},
     tree::SENTINEL,
 };
@@ -45,6 +53,9 @@ const HEADROOM: u64 = 512 << 20;
 /// Most actions a node may have on compressed arenas (kernel register array).
 const MAX_ACTIONS_Q: usize = 16;
 
+/// kernels.cu for solves in small numbers.
+const SMALL_KERNELS: &str = concat!("#define SMALL_NUMBERS 1\n", include_str!("kernels.cu"));
+
 fn e(err: impl std::fmt::Debug) -> String {
     format!("cuda: {err:?}")
 }
@@ -52,9 +63,15 @@ fn e(err: impl std::fmt::Debug) -> String {
 /// Pushes every argument (bound to a local so it outlives the launch) and
 /// launches `$f` on `$stream`.
 macro_rules! launch {
-    ($stream:expr, $f:expr, $cfg:expr, [$($a:expr),* $(,)?]) => {{
+    ($stream:expr, $f:expr, $cfg:expr, [$($a:expr),* $(,)?]) => {
+        launch!($stream, $f, $cfg, [$($a),*], &[])
+    };
+    // `$more`: 64-bit arguments after those, for a solve in small numbers.
+    ($stream:expr, $f:expr, $cfg:expr, [$($a:expr),* $(,)?], $more:expr) => {{
         let mut b = $stream.launch_builder($f);
         $( let v = $a; b.arg(&v); )*
+        let more: &[u64] = $more;
+        for v in more { b.arg(v); }
         unsafe { b.launch($cfg) }.map(|_| ()).map_err(e)
     }};
 }
@@ -104,12 +121,6 @@ struct Layout {
     /// tree's own offsets with the branches left out squeezed out.
     data_offset: Vec<u64>,
     data_size: [u64; NP],
-    /// Split flop/turn (`street < 2`) and river (`street >= 2`) offsets/sizes
-    /// for compact river arena modes (`I8RegretU16Strat` / `CompactSqrt`).
-    ft_offset: Vec<u64>,
-    ft_size: [u64; NP],
-    rv_offset: Vec<u64>,
-    rv_size: [u64; NP],
 }
 
 /// Chance children under suit isomorphism, parallel to `MwTree::children`.
@@ -218,23 +229,11 @@ impl Layout {
         // The tree hands out arena offsets in node order.
         let mut data_offset = vec![0u64; nn];
         let mut data_size = [0u64; NP];
-        let mut ft_offset = vec![0u64; nn];
-        let mut ft_size = [0u64; NP];
-        let mut rv_offset = vec![0u64; nn];
-        let mut rv_size = [0u64; NP];
         for (n, node) in tree.nodes.iter().enumerate() {
             if node.kind == KIND_ACTION && level[n] != u32::MAX {
                 let p = node.player as usize;
-                let len = node.num_children as u64 * spot.hands[p].len() as u64;
                 data_offset[n] = data_size[p];
-                data_size[p] += len;
-                if node.street >= 2 {
-                    rv_offset[n] = rv_size[p];
-                    rv_size[p] += len;
-                } else {
-                    ft_offset[n] = ft_size[p];
-                    ft_size[p] += len;
-                }
+                data_size[p] += node.num_children as u64 * spot.hands[p].len() as u64;
             }
         }
         let mut root_width = Vec::new();
@@ -266,10 +265,6 @@ impl Layout {
             twins,
             data_offset,
             data_size,
-            ft_offset,
-            ft_size,
-            rv_offset,
-            rv_size,
         })
     }
 
@@ -304,15 +299,14 @@ impl Layout {
         runs
     }
 
-    /// Reach bytes and widest level of one group of first-layer cards.
-    fn group_bytes(&self, cards: &[u8], nh: &[usize; NP], reach_elem_bytes: usize) -> (u64, u32) {
+    /// Reach bytes (`entry` each) and widest level of one group of
+    /// first-layer cards.
+    fn group_bytes(&self, cards: &[u8], nh: &[usize; NP], entry: usize) -> (u64, u32) {
         let mut reach = 0u64;
         let mut width: Vec<u32> = Vec::new();
         for &c in cards {
             let s = &self.card_slots[c as usize];
-            reach += (0..NP)
-                .map(|k| (s[k] * nh[k] * reach_elem_bytes) as u64)
-                .sum::<u64>();
+            reach += (0..NP).map(|k| (s[k] * nh[k] * entry) as u64).sum::<u64>();
             let w = &self.card_width[c as usize];
             if width.len() < w.len() {
                 width.resize(w.len(), 0);
@@ -324,11 +318,68 @@ impl Layout {
         (reach, width.into_iter().max().unwrap_or(0))
     }
 
+    /// Where the players' numbers lie when a solve keeps the river's apart,
+    /// in arenas of their own (`RiverMode::is_compact`).
+    fn split_river(&self, spot: &MwSpot) -> SplitRiver {
+        let mut out = SplitRiver {
+            offset: vec![0; spot.tree.nodes.len()],
+            ..Default::default()
+        };
+        for (n, node) in spot.tree.nodes.iter().enumerate() {
+            if node.kind != KIND_ACTION || !self.swept(n) {
+                continue;
+            }
+            let (p, river) = (node.player as usize, node.street >= 2);
+            let len = node.num_children as usize * spot.hands[p].len();
+            let part = &mut out.parts[river as usize][p];
+            let (dev, host) = (part.len, node.data_offset as usize);
+            out.offset[n] = dev as u64 | if river { RIVER_BIT } else { 0 };
+            part.len += len;
+            match part.runs.last_mut() {
+                Some(r) if r.dev + r.len == dev && r.host + r.len == host => r.len += len,
+                _ => part.runs.push(Run { dev, host, len }),
+            }
+        }
+        out
+    }
+
     fn cards_present(&self) -> Vec<u8> {
         (0..52u8)
             .filter(|&c| self.card_slots[c as usize].iter().any(|&x| x > 0))
             .collect()
     }
+}
+
+/// Set in a node's arena offset when it lies in the river arenas
+/// (`RIVER_BIT` in kernels.cu).
+const RIVER_BIT: u64 = 1 << 63;
+
+/// One player's numbers in the arenas of the first streets or of the river.
+#[derive(Clone, Debug, Default)]
+struct ArenaPart {
+    len: usize,
+    runs: Vec<Run>,
+}
+
+#[derive(Default)]
+struct SplitRiver {
+    /// By node, with `RIVER_BIT`.
+    offset: Vec<u64>,
+    /// The first streets, the river.
+    parts: [[ArenaPart; NP]; 2],
+}
+
+/// When a solve may use small numbers ([`RiverMode`]): 16-bit reaches, and
+/// fewer bits for the river than `Storage::Compressed` has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SmallNumbers {
+    /// Never: a spot that does not fit otherwise is refused.
+    #[default]
+    Never,
+    /// Only for a spot that does not fit otherwise.
+    ToFit,
+    /// Always, in this mode (tests and tuning).
+    Always(RiverMode),
 }
 
 /// Memory of a plan, by part.
@@ -346,105 +397,35 @@ impl GpuBytes {
     }
 }
 
-/// River action-node (`street >= 2`) arena encoding under `Storage::Compressed`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RiverMode {
-    /// Exact 16-bit (`i16` regrets/preds + `u16` strategy sums) on all streets.
-    #[default]
-    Exact,
-    /// Sqrt-companded `i8` regrets/preds + node-scaled `u16` strategy sums on river.
-    I8RegretU16Strat,
-    /// Sqrt-companded `i8` regrets/preds + sqrt-companded `u8` strategy sums on river.
-    CompactSqrt,
-}
-
-impl RiverMode {
-    pub fn is_compact(self) -> bool {
-        self != Self::Exact
-    }
-    pub fn uses_u16_strat(self) -> bool {
-        self == Self::I8RegretU16Strat
-    }
-    pub fn kernel_code(self) -> i32 {
-        match self {
-            Self::Exact => 0,
-            Self::CompactSqrt => 1,
-            Self::I8RegretU16Strat => 2,
+/// Arena bytes of a solve in small numbers.
+fn small_arena_bytes(spot: &MwSpot, layout: &Layout, river: RiverMode) -> u64 {
+    let (mut early, mut last) = (0u64, 0u64);
+    for (n, node) in spot.tree.nodes.iter().enumerate() {
+        if node.kind == KIND_ACTION && layout.swept(n) {
+            let len = node.num_children as u64 * spot.hands[node.player as usize].len() as u64;
+            *(if node.street >= 2 {
+                &mut last
+            } else {
+                &mut early
+            }) += len;
         }
     }
-}
-
-/// Parse a 3-way river precision mode from CLI/API/env string:
-/// `"exact"`, `"i8_u16"` / `"balanced"`, or `"compact"` / `"compact_sqrt"` / `"sqrt_u8"`.
-pub fn parse_river_mode(s: &str) -> Result<RiverMode, String> {
-    let t = s.trim();
-    if t.eq_ignore_ascii_case("exact") || t.eq_ignore_ascii_case("exact16") {
-        Ok(RiverMode::Exact)
-    } else if t.eq_ignore_ascii_case("i8_u16")
-        || t.eq_ignore_ascii_case("balanced")
-        || t.eq_ignore_ascii_case("i8_reg_u16_strat")
-    {
-        Ok(RiverMode::I8RegretU16Strat)
-    } else if t.eq_ignore_ascii_case("compact")
-        || t.eq_ignore_ascii_case("compact_sqrt")
-        || t.eq_ignore_ascii_case("sqrt_u8")
-    {
-        Ok(RiverMode::CompactSqrt)
+    let river_bytes = if river.is_compact() {
+        river.river_bytes(0) + river.river_bytes(1)
     } else {
-        Err(format!(
-            "unknown river_mode {s:?} (expected exact, i8_u16/balanced, or compact)"
-        ))
-    }
+        4
+    };
+    early * 4 + last * river_bytes as u64 + spot.tree.nodes.len() as u64 * 4 * NP as u64 * 2
 }
 
-pub fn river_mode_from_env() -> RiverMode {
-    std::env::var("SOLVER_RIVER_MODE")
-        .ok()
-        .and_then(|v| parse_river_mode(&v).ok())
-        .unwrap_or(RiverMode::Exact)
-}
-
-pub fn compact_reach_from_env_opt() -> Option<bool> {
-    std::env::var("SOLVER_COMPACT_REACH").ok().and_then(|v| {
-        let t = v.trim();
-        if t == "1" || t.eq_ignore_ascii_case("true") {
-            Some(true)
-        } else if t == "0" || t.eq_ignore_ascii_case("false") {
-            Some(false)
-        } else {
-            None
-        }
-    })
-}
-
-pub fn compact_reach_from_env() -> bool {
-    compact_reach_from_env_opt().unwrap_or(false)
-}
-
-fn arena_bytes(
-    spot: &MwSpot,
-    layout: &Layout,
-    storage: Storage,
-    algo: Algorithm,
-    river_mode: RiverMode,
-) -> u64 {
+fn arena_bytes(spot: &MwSpot, layout: &Layout, storage: Storage, algo: Algorithm) -> u64 {
     let e: u64 = layout.data_size.iter().sum();
     let nn = spot.tree.nodes.len() as u64;
     let pcfr = algo == Algorithm::PcfrPlus;
     match storage {
         Storage::F32 => e * if pcfr { 12 } else { 8 },
         Storage::Compressed => {
-            let scales = nn * 4 * NP as u64 * if pcfr { 3 } else { 2 };
-            if river_mode.is_compact() {
-                let ft: u64 = layout.ft_size.iter().sum();
-                let rv: u64 = layout.rv_size.iter().sum();
-                let ft_b = ft * if pcfr { 6 } else { 4 };
-                let rv_reg = rv * if pcfr { 2 } else { 1 };
-                let rv_str = rv * if river_mode.uses_u16_strat() { 2 } else { 1 };
-                ft_b + rv_reg + rv_str + scales
-            } else {
-                e * if pcfr { 6 } else { 4 } + scales
-            }
+            e * if pcfr { 6 } else { 4 } + nn * 4 * NP as u64 * if pcfr { 3 } else { 2 }
         }
     }
 }
@@ -460,13 +441,22 @@ fn table_bytes(spot: &MwSpot, layout: &Layout, river_slots: usize) -> u64 {
         }
         None => 0,
     };
-    // per node: player, na, street (1), offset (8), children start, cdiv, class, river,
+    // per node: player, na, offset (8), children start, cdiv, class, river,
     // cfv slot, 3 reach slots, lock offset (8); level lists; chance edges.
-    nn * 73
+    nn * 72
         + spot.tree.children.len() as u64 * 4
         + river_slots as u64 * (2704 * 4 + 53 * 4 * NP as u64)
         + spot.hands.iter().map(|h| h.len() as u64 * 64).sum::<u64>()
         + twins
+}
+
+/// Bytes of one reach on the device.
+fn reach_entry(small: Option<RiverMode>) -> usize {
+    if small.is_some() {
+        2
+    } else {
+        4
+    }
 }
 
 /// Groups first-layer cards so each group's scratch fits `scratch` bytes.
@@ -475,12 +465,12 @@ fn group_cards(
     layout: &Layout,
     nh: &[usize; NP],
     scratch: u64,
-    reach_elem_bytes: usize,
+    entry: usize,
 ) -> Option<Vec<Vec<u8>>> {
     let nh_max = *nh.iter().max().unwrap() as u64;
     let root_width = layout.root_width.iter().copied().max().unwrap_or(0) as u64;
     let cost = |cards: &[u8]| {
-        let (reach, w) = layout.group_bytes(cards, nh, reach_elem_bytes);
+        let (reach, w) = layout.group_bytes(cards, nh, entry);
         reach + 2 * (w as u64).max(root_width) * nh_max * 4
     };
     let mut groups: Vec<Vec<u8>> = Vec::new();
@@ -505,20 +495,18 @@ fn group_cards(
     Some(groups)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// `small` replaces `storage`'s arenas and the f32 reaches by small numbers.
 fn plan_bytes(
     spot: &MwSpot,
     layout: &Layout,
     groups: &[Vec<u8>],
-    storage: Storage,
+    (storage, small): (Storage, Option<RiverMode>),
     algo: Algorithm,
     river_slots: usize,
-    river_mode: RiverMode,
-    compact_reach: bool,
 ) -> GpuBytes {
+    let entry = reach_entry(small);
     let nh: [usize; NP] = std::array::from_fn(|k| spot.hands[k].len());
     let nh_max = *nh.iter().max().unwrap() as u64;
-    let reach_elem = if compact_reach { 2usize } else { 4usize };
     let mut reach_slots = layout.root_slots;
     let mut width = layout.root_width.iter().copied().max().unwrap_or(0);
     let mut max_group = [0usize; NP];
@@ -532,15 +520,18 @@ fn plan_bytes(
         for k in 0..NP {
             max_group[k] = max_group[k].max(s[k]);
         }
-        width = width.max(layout.group_bytes(g, &nh, reach_elem).1);
+        width = width.max(layout.group_bytes(g, &nh, entry).1);
     }
     for k in 0..NP {
         reach_slots[k] += max_group[k];
     }
     GpuBytes {
-        arenas: arena_bytes(spot, layout, storage, algo, river_mode),
+        arenas: match small {
+            None => arena_bytes(spot, layout, storage, algo),
+            Some(river) => small_arena_bytes(spot, layout, river),
+        },
         reach: (0..NP)
-            .map(|k| (reach_slots[k] * nh[k] * reach_elem) as u64)
+            .map(|k| (reach_slots[k] * nh[k] * entry) as u64)
             .sum(),
         values: (2 * width as u64 + layout.num_roots as u64) * nh_max * 4,
         tables: table_bytes(spot, layout, river_slots),
@@ -548,9 +539,8 @@ fn plan_bytes(
 }
 
 /// How a spot runs within `budget` device bytes: storage, first-layer card
-/// groups and memory. Prefers f32 arenas unless compact river precision is
-/// requested, then as few groups as fit.
-#[allow(clippy::too_many_arguments)]
+/// groups and memory. Prefers f32 arenas, then as few groups as fit, and
+/// small numbers (when `opts` allows them) only after all of those.
 fn choose(
     spot: &MwSpot,
     layout: &Layout,
@@ -558,12 +548,9 @@ fn choose(
     budget: u64,
     opts: &MwGpuOptions,
     river_slots: usize,
-    river_mode: RiverMode,
-    compact_reach: bool,
-) -> Result<(Storage, Vec<Vec<u8>>, GpuBytes), String> {
+) -> Result<(Storage, Option<RiverMode>, Vec<Vec<u8>>, GpuBytes), String> {
     let nh: [usize; NP] = std::array::from_fn(|k| spot.hands[k].len());
     let nh_max = *nh.iter().max().unwrap() as u64;
-    let reach_elem = if compact_reach { 2usize } else { 4usize };
     let all = layout.cards_present();
     let max_na = max_actions(spot);
     let storages: Vec<Storage> = match opts.storage {
@@ -574,16 +561,25 @@ fn choose(
         }
         Some(s) => vec![s],
         None if max_na > MAX_ACTIONS_Q => vec![Storage::F32],
-        None if river_mode.is_compact() => vec![Storage::Compressed, Storage::F32],
         None => vec![Storage::F32, Storage::Compressed],
     };
+    let mut kinds: Vec<(Storage, Option<RiverMode>)> =
+        storages.into_iter().map(|s| (s, None)).collect();
+    let can_be_small = can_be_small(spot, algo);
+    match opts.small {
+        SmallNumbers::Never => {}
+        SmallNumbers::ToFit if !can_be_small => {}
+        SmallNumbers::ToFit => {
+            kinds.extend(RiverMode::ALL.map(|river| (Storage::Compressed, Some(river))))
+        }
+        SmallNumbers::Always(_) if !can_be_small => {
+            return Err("this spot cannot be solved in small numbers".into())
+        }
+        SmallNumbers::Always(river) => kinds = vec![(Storage::Compressed, Some(river))],
+    }
     let mut smallest: Option<GpuBytes> = None;
-    for &storage in &storages {
-        let rm = if storage == Storage::Compressed {
-            river_mode
-        } else {
-            RiverMode::Exact
-        };
+    for kind in kinds {
+        let entry = reach_entry(kind.1);
         let groups: Vec<Vec<u8>> = match opts.max_cards_per_group {
             Some(k) => all.chunks(k.max(1)).map(|c| c.to_vec()).collect(),
             None => {
@@ -592,16 +588,7 @@ fn choose(
                 } else {
                     vec![all.clone()]
                 };
-                let b = plan_bytes(
-                    spot,
-                    layout,
-                    &single,
-                    storage,
-                    algo,
-                    river_slots,
-                    rm,
-                    compact_reach,
-                );
+                let b = plan_bytes(spot, layout, &single, kind, algo, river_slots);
                 if b.total() <= budget {
                     single
                 } else {
@@ -611,26 +598,17 @@ fn choose(
                             .root_slots
                             .iter()
                             .zip(&nh)
-                            .map(|(&s, &h)| (s * h * reach_elem) as u64)
+                            .map(|(&s, &h)| (s * h * entry) as u64)
                             .sum::<u64>()
                         + layout.num_roots as u64 * nh_max * 4;
                     match budget
                         .checked_sub(resident)
-                        .and_then(|scratch| group_cards(layout, &nh, scratch, reach_elem))
+                        .and_then(|scratch| group_cards(layout, &nh, scratch, entry))
                     {
                         Some(g) => g,
                         None => {
                             let singles: Vec<Vec<u8>> = all.iter().map(|&c| vec![c]).collect();
-                            let b = plan_bytes(
-                                spot,
-                                layout,
-                                &singles,
-                                storage,
-                                algo,
-                                river_slots,
-                                rm,
-                                compact_reach,
-                            );
+                            let b = plan_bytes(spot, layout, &singles, kind, algo, river_slots);
                             if smallest.map_or(true, |x| b.total() < x.total()) {
                                 smallest = Some(b);
                             }
@@ -640,18 +618,9 @@ fn choose(
                 }
             }
         };
-        let b = plan_bytes(
-            spot,
-            layout,
-            &groups,
-            storage,
-            algo,
-            river_slots,
-            rm,
-            compact_reach,
-        );
+        let b = plan_bytes(spot, layout, &groups, kind, algo, river_slots);
         if b.total() <= budget {
-            return Ok((storage, groups, b));
+            return Ok((kind.0, kind.1, groups, b));
         }
         if smallest.map_or(true, |x| b.total() < x.total()) {
             smallest = Some(b);
@@ -667,6 +636,13 @@ fn choose(
         b.tables as f64 / 1e9,
         budget as f64 / 1e9
     ))
+}
+
+/// Small numbers hold no PCFR+ predictions, and reaches up to 1.
+fn can_be_small(spot: &MwSpot, algo: Algorithm) -> bool {
+    algo != Algorithm::PcfrPlus
+        && max_actions(spot) <= MAX_ACTIONS_Q
+        && spot.weights.iter().flatten().all(|&w| w <= 1.0)
 }
 
 fn max_actions(spot: &MwSpot) -> usize {
@@ -771,7 +747,6 @@ struct Plan {
     show: Vec<u32>,
     node_player: Vec<i32>,
     node_na: Vec<i32>,
-    node_street: Vec<u8>,
     node_off: Vec<u64>,
     node_cs: Vec<u32>,
     node_cdiv: Vec<f32>,
@@ -798,8 +773,6 @@ impl Plan {
         layout: &Layout,
         term: Terminals,
         groups: &[Vec<u8>],
-        storage: Storage,
-        river_mode: RiverMode,
     ) -> Result<Plan, String> {
         let tree = &spot.tree;
         let nn = tree.nodes.len();
@@ -969,29 +942,18 @@ impl Plan {
         }
         let [action, chance, fold, show] = lists;
 
-        let split_rv = storage == Storage::Compressed && river_mode.is_compact();
         let mut node_player = vec![-1i32; nn];
         let mut node_na = vec![0i32; nn];
-        let mut node_street = vec![0u8; nn];
         let mut node_off = vec![0u64; nn];
         let mut node_cs = vec![0u32; nn];
         let mut node_cdiv = vec![0f32; nn];
         for (n, node) in tree.nodes.iter().enumerate() {
             node_cs[n] = node.children_start;
-            node_street[n] = node.street;
             match node.kind {
                 KIND_ACTION => {
                     node_player[n] = node.player as i32;
                     node_na[n] = node.num_children as i32;
-                    node_off[n] = if split_rv {
-                        if node.street >= 2 {
-                            layout.rv_offset[n]
-                        } else {
-                            layout.ft_offset[n]
-                        }
-                    } else {
-                        layout.data_offset[n]
-                    };
+                    node_off[n] = layout.data_offset[n];
                 }
                 KIND_CHANCE => node_cdiv[n] = 1.0 / (44 - node.street as i32) as f32,
                 _ => {}
@@ -1045,7 +1007,6 @@ impl Plan {
             show,
             node_player,
             node_na,
-            node_street,
             node_off,
             node_cs,
             node_cdiv,
@@ -1071,8 +1032,15 @@ impl Plan {
 /// Device memory a spot needs: (fully resident with f32 arenas, smallest
 /// workable plan). The second decides whether the GPU can take it at all.
 pub fn estimate_device_bytes(spot: &MwSpot, algo: Algorithm) -> (u64, u64) {
+    let (full, min, _) = estimate_with_small(spot, algo);
+    (full, min)
+}
+
+/// `estimate_device_bytes`, then the least memory a solve needs when it may
+/// use small numbers ([`SmallNumbers::ToFit`]).
+pub fn estimate_with_small(spot: &MwSpot, algo: Algorithm) -> (u64, u64, u64) {
     let Ok(layout) = Layout::build(spot, true) else {
-        return (0, 0);
+        return (0, 0, 0);
     };
     let rivers = terminals(spot, &layout).river_keys.len();
     let all = layout.cards_present();
@@ -1081,18 +1049,8 @@ pub fn estimate_device_bytes(spot: &MwSpot, algo: Algorithm) -> (u64, u64) {
     } else {
         vec![all.clone()]
     };
-    let full = plan_bytes(
-        spot,
-        &layout,
-        &single,
-        Storage::F32,
-        algo,
-        rivers,
-        RiverMode::Exact,
-        false,
-    )
-    .total()
-        + HEADROOM;
+    let full =
+        plan_bytes(spot, &layout, &single, (Storage::F32, None), algo, rivers).total() + HEADROOM;
     let singles: Vec<Vec<u8>> = all.iter().map(|&c| vec![c]).collect();
     let max_na = max_actions(spot);
     let storage = if max_na > MAX_ACTIONS_Q {
@@ -1100,19 +1058,15 @@ pub fn estimate_device_bytes(spot: &MwSpot, algo: Algorithm) -> (u64, u64) {
     } else {
         Storage::Compressed
     };
-    let min = plan_bytes(
-        spot,
-        &layout,
-        &singles,
-        storage,
-        algo,
-        rivers,
-        river_mode_from_env(),
-        compact_reach_from_env(),
-    )
-    .total()
-        + HEADROOM;
-    (full, min.min(full))
+    let min = plan_bytes(spot, &layout, &singles, (storage, None), algo, rivers).total() + HEADROOM;
+    let min = min.min(full);
+    let small = if can_be_small(spot, algo) {
+        let kind = (Storage::Compressed, Some(RiverMode::CompactU8Sqrt));
+        plan_bytes(spot, &layout, &singles, kind, algo, rivers).total() + HEADROOM
+    } else {
+        min
+    };
+    (full, min, small.min(min))
 }
 
 /// Device bytes a solve may plan for. `SOLVER_GPU_MEM_GB` overrides it.
@@ -1146,40 +1100,8 @@ pub struct MwGpuOptions {
     pub max_cards_per_group: Option<usize>,
     /// Sweep every branch, equivalent suits included.
     pub no_isomorphism: bool,
-    /// River action-node (`street >= 2`) precision under `Storage::Compressed`.
-    /// `None` uses `SOLVER_RIVER_MODE` (default `Exact`).
-    pub river_mode: Option<RiverMode>,
-    /// Store `reach` buffers as sqrt-companded `u16` (`reach = (q / 65535)^2`),
-    /// halving reach VRAM. `None` uses `SOLVER_COMPACT_REACH` (default `false`).
-    pub compact_reach: Option<bool>,
-}
-
-enum DevRiverStrat {
-    U8(CudaSlice<u8>),
-    U16(CudaSlice<u16>),
-}
-
-impl DevRiverStrat {
-    fn ptr(&self, stream: &CudaStream) -> u64 {
-        match self {
-            Self::U8(s) => ptr(s, stream),
-            Self::U16(s) => ptr(s, stream),
-        }
-    }
-}
-
-enum DevReach {
-    F32(CudaSlice<f32>),
-    U16(CudaSlice<u16>),
-}
-
-impl DevReach {
-    fn ptr(&self, stream: &CudaStream) -> u64 {
-        match self {
-            Self::F32(s) => ptr(s, stream),
-            Self::U16(s) => ptr(s, stream),
-        }
-    }
+    /// Small numbers, for spots that do not fit otherwise.
+    pub small: SmallNumbers,
 }
 
 enum DevArenas {
@@ -1192,13 +1114,51 @@ enum DevArenas {
         reg: [CudaSlice<i16>; NP],
         str: [CudaSlice<u16>; NP],
         prd: Option<[CudaSlice<i16>; NP]>,
-        reg_rv: [CudaSlice<i8>; NP],
-        str_rv: [DevRiverStrat; NP],
-        prd_rv: Option<[CudaSlice<i8>; NP]>,
         rsc: [CudaSlice<f32>; NP],
         ssc: [CudaSlice<f32>; NP],
         psc: Option<[CudaSlice<f32>; NP]>,
     },
+}
+
+/// What a solve in small numbers has besides the normal buffers. Its reaches
+/// are packed in `Bufs::reach`, two to an f32.
+struct Small {
+    river: RiverMode,
+    /// The river's regrets and strategy sums (none when `river` keeps them in
+    /// 16 bits with the rest), in bytes.
+    arenas: Option<[[CudaSlice<u8>; NP]; 2]>,
+    split: SplitRiver,
+}
+
+impl Small {
+    /// The kernels' arguments for the river arenas of `players`.
+    fn args(&self, stream: &CudaStream, players: &[usize]) -> Vec<u64> {
+        let mut v = vec![self.river.kernel_code() as u64];
+        for which in 0..2 {
+            let arena = |&p: &usize| {
+                self.arenas
+                    .as_ref()
+                    .map_or(0, |a| ptr(&a[which][p], stream))
+            };
+            v.extend(players.iter().map(arena));
+        }
+        v
+    }
+
+    /// The river's part of a download.
+    fn download_river(&self, stream: &Arc<CudaStream>, s: &mut MwSolver) -> Result<(), String> {
+        let Some(arenas) = &self.arenas else {
+            return Ok(());
+        };
+        for p in 0..NP {
+            let runs = &self.split.parts[1][p].runs;
+            for (which, store) in [&mut s.regrets[p], &mut s.strat[p]].into_iter().enumerate() {
+                let host = small::numbers_of(store);
+                unpack_river(stream, self.river, &arenas[which][p], which, runs, host)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 struct Bufs {
@@ -1211,7 +1171,6 @@ struct Bufs {
     show: CudaSlice<u32>,
     node_player: CudaSlice<i32>,
     node_na: CudaSlice<i32>,
-    node_street: CudaSlice<u8>,
     node_off: CudaSlice<u64>,
     node_cs: CudaSlice<u32>,
     node_cdiv: CudaSlice<f32>,
@@ -1221,7 +1180,7 @@ struct Bufs {
     cfv_slot: CudaSlice<u32>,
     cfv: CudaSlice<f32>,
     reach_slot: [CudaSlice<u32>; NP],
-    reach: [DevReach; NP],
+    reach: [CudaSlice<f32>; NP],
     weights: [CudaSlice<f32>; NP],
     c1: [CudaSlice<u32>; NP],
     c2: [CudaSlice<u32>; NP],
@@ -1276,8 +1235,6 @@ pub struct MwGpuSolver {
     pub iteration: u32,
     pub algo: Algorithm,
     pub storage: Storage,
-    pub river_mode: RiverMode,
-    pub compact_reach: bool,
     _ctx: Arc<CudaContext>,
     stream: Arc<CudaStream>,
     _module: Arc<CudaModule>,
@@ -1305,10 +1262,8 @@ pub struct MwGpuSolver {
     twins: Option<DevTwins>,
     /// Where each player's arena lies in the full tree's.
     runs: [Vec<Run>; NP],
-    /// Layout node offsets for downloading compact river arenas under suit iso.
-    swept: Vec<bool>,
-    ft_offset: Vec<u64>,
-    rv_offset: Vec<u64>,
+    /// Solve in small numbers (None for every spot that fits without).
+    small: Option<Small>,
     bytes: GpuBytes,
     /// Reach buffers hold current-strategy reaches for every player.
     reach_current: bool,
@@ -1366,45 +1321,36 @@ impl MwGpuSolver {
                 device_budget(free as u64, total as u64)
             }
         };
-        let req_river_mode = opts.river_mode.unwrap_or_else(river_mode_from_env);
-        let compact_reach = opts.compact_reach.unwrap_or_else(compact_reach_from_env);
-        let (storage, groups, bytes) = choose(
-            &spot,
-            &layout,
-            algo,
-            budget,
-            opts,
-            term.river_keys.len(),
-            req_river_mode,
-            compact_reach,
-        )?;
-        let river_mode = if storage == Storage::Compressed {
-            req_river_mode
-        } else {
-            RiverMode::Exact
-        };
-        let plan = Plan::build(&spot, &layout, term, &groups, storage, river_mode)?;
-        let runs = layout.runs(&spot);
-        let swept: Vec<bool> = (0..spot.tree.nodes.len()).map(|n| layout.swept(n)).collect();
-        let ft_offset = layout.ft_offset.clone();
-        let rv_offset = layout.rv_offset.clone();
+        let mut opts = opts.clone();
+        if opts.small == SmallNumbers::ToFit && init.is_some_and(|s| s.storage == Storage::F32) {
+            opts.small = SmallNumbers::Never; // they start from 16-bit ones
+        }
+        let (storage, small, groups, bytes) =
+            choose(&spot, &layout, algo, budget, &opts, term.river_keys.len())?;
+        let mut plan = Plan::build(&spot, &layout, term, &groups)?;
+        let mut runs = layout.runs(&spot);
 
         let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
         let arch: &'static str = Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
         static PTX: std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>> =
             std::sync::OnceLock::new();
-        let ptx = PTX
-            .get_or_init(|| {
-                cudarc::nvrtc::compile_ptx_with_opts(
-                    include_str!("kernels.cu"),
-                    cudarc::nvrtc::CompileOptions {
-                        arch: Some(arch),
-                        ..Default::default()
-                    },
-                )
-                .map_err(e)
-            })
-            .clone()?;
+        static SMALL_PTX: std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>> =
+            std::sync::OnceLock::new();
+        let compile = |source: &str| {
+            cudarc::nvrtc::compile_ptx_with_opts(
+                source,
+                cudarc::nvrtc::CompileOptions {
+                    arch: Some(arch),
+                    ..Default::default()
+                },
+            )
+            .map_err(e)
+        };
+        let ptx = match small {
+            None => PTX.get_or_init(|| compile(include_str!("kernels.cu"))),
+            Some(_) => SMALL_PTX.get_or_init(|| compile(SMALL_KERNELS)),
+        }
+        .clone()?;
         let module = ctx.load_module(ptx).map_err(e)?;
         let func = |name: &str| module.load_function(name).map_err(e);
         let f_up_show = func("mw_up_show")?;
@@ -1459,7 +1405,6 @@ impl MwGpuSolver {
             None => None,
         };
 
-        let up8 = |v: &[u8]| upload(&stream, v, 1);
         let up32 = |v: &[u32]| upload(&stream, v, 1);
         let upi = |v: &[i32]| upload(&stream, v, 1);
         let up64 = |v: &[u64]| upload(&stream, v, 1);
@@ -1490,25 +1435,26 @@ impl MwGpuSolver {
                 .collect()
         });
 
-        let arenas = upload_arenas(
-            &stream,
-            &spot,
-            &layout,
-            &runs,
-            storage,
-            river_mode,
-            algo,
-            init,
-        )?;
-        let alloc_reach = |len: usize| -> Result<DevReach, String> {
-            if compact_reach {
-                Ok(DevReach::U16(
-                    stream.alloc_zeros::<u16>(len.max(1)).map_err(e)?,
-                ))
-            } else {
-                Ok(DevReach::F32(
-                    stream.alloc_zeros::<f32>(len.max(1)).map_err(e)?,
-                ))
+        let (arenas, small) = match small {
+            None => (
+                upload_arenas(&stream, &spot, &layout, &runs, storage, algo, init)?,
+                None,
+            ),
+            Some(river) => {
+                let (arenas, small) = upload_small(&stream, &spot, &layout, &runs, river, init)?;
+                if small.arenas.is_some() {
+                    // the 16-bit arenas hold only the first streets
+                    plan.node_off.clone_from(&small.split.offset);
+                    runs = std::array::from_fn(|p| small.split.parts[0][p].runs.clone());
+                }
+                (arenas, Some(small))
+            }
+        };
+        let reach_words = |p: usize| {
+            let entries = plan.reach_slots[p] * nh[p];
+            match small {
+                None => entries,
+                Some(_) => entries.div_ceil(2),
             }
         };
         let twins = match &layout.twins {
@@ -1536,7 +1482,6 @@ impl MwGpuSolver {
             show: up32(&plan.show)?,
             node_player: upi(&plan.node_player)?,
             node_na: upi(&plan.node_na)?,
-            node_street: up8(&plan.node_street)?,
             node_off: up64(&plan.node_off)?,
             node_cs: up32(&plan.node_cs)?,
             node_cdiv: upf(&plan.node_cdiv)?,
@@ -1553,9 +1498,9 @@ impl MwGpuSolver {
                 up32(&plan.reach_slot[2])?,
             ],
             reach: [
-                alloc_reach(plan.reach_slots[0] * nh[0])?,
-                alloc_reach(plan.reach_slots[1] * nh[1])?,
-                alloc_reach(plan.reach_slots[2] * nh[2])?,
+                stream.alloc_zeros::<f32>(reach_words(0)).map_err(e)?,
+                stream.alloc_zeros::<f32>(reach_words(1)).map_err(e)?,
+                stream.alloc_zeros::<f32>(reach_words(2)).map_err(e)?,
             ],
             weights: [
                 upf(&spot.weights[0])?,
@@ -1604,8 +1549,6 @@ impl MwGpuSolver {
             iteration: 0,
             algo,
             storage,
-            river_mode,
-            compact_reach,
             f_copy_root: func("mw_copy_root")?,
             f_down_action: func("mw_down_action")?,
             f_down_action_q: func("mw_down_action_q")?,
@@ -1630,9 +1573,7 @@ impl MwGpuSolver {
             use_iso,
             twins,
             runs,
-            swept,
-            ft_offset,
-            rv_offset,
+            small,
             bytes,
             reach_current: false,
             graphs: None,
@@ -1672,19 +1613,21 @@ impl MwGpuSolver {
     }
 
     pub fn describe(&self) -> String {
-        let s = match (self.storage, self.river_mode) {
-            (Storage::F32, _) => "f32",
-            (Storage::Compressed, RiverMode::Exact) => "16-bit",
-            (Storage::Compressed, RiverMode::I8RegretU16Strat) => "16-bit (i8/u16 river)",
-            (Storage::Compressed, RiverMode::CompactSqrt) => "16-bit (i8/u8 sqrt river)",
+        let s = match self.storage {
+            Storage::F32 => "f32",
+            Storage::Compressed => match self.small.as_ref().map(|s| s.river) {
+                None => "16-bit",
+                Some(RiverMode::Exact16) => "16-bit (reaches too)",
+                Some(RiverMode::I8RegretU16Strat) => "16-bit (river 8/16)",
+                Some(RiverMode::CompactU8Sqrt) => "16-bit (river 8)",
+            },
         };
-        let reach = if self.compact_reach { ", u16 reach" } else { "" };
         let groups = match self.num_groups() {
             0 | 1 => String::new(),
             g => format!(", {g} card groups"),
         };
         format!(
-            "CUDA, {s} arenas{reach}, {:.2} GB on the GPU{groups}",
+            "CUDA, {s} arenas, {:.2} GB on the GPU{groups}",
             self.device_bytes() as f64 / 1e9
         )
     }
@@ -1732,6 +1675,13 @@ impl MwGpuSolver {
         }
     }
 
+    /// The river arenas of `players` for the kernels of a solve in small
+    /// numbers (nothing otherwise).
+    fn small_args(&self, players: &[usize]) -> Vec<u64> {
+        let small = self.small.as_ref();
+        small.map_or_else(Vec::new, |s| s.args(&self.stream, players))
+    }
+
     fn p<T>(&self, s: &CudaSlice<T>) -> u64 {
         ptr(s, &self.stream)
     }
@@ -1739,7 +1689,6 @@ impl MwGpuSolver {
     fn copy_root(&self) -> Result<(), String> {
         let b = &self.bufs;
         let [nh0, nh1, nh2] = self.nh;
-        let ru16 = self.compact_reach as i32;
         self.timed("copy_root", || {
             launch!(
                 self.stream,
@@ -1749,10 +1698,9 @@ impl MwGpuSolver {
                     self.p(&b.weights[0]),
                     self.p(&b.weights[1]),
                     self.p(&b.weights[2]),
-                    b.reach[0].ptr(&self.stream),
-                    b.reach[1].ptr(&self.stream),
-                    b.reach[2].ptr(&self.stream),
-                    ru16,
+                    self.p(&b.reach[0]),
+                    self.p(&b.reach[1]),
+                    self.p(&b.reach[2]),
                     nh0,
                     nh1,
                     nh2,
@@ -1767,7 +1715,6 @@ impl MwGpuSolver {
         }
         let b = &self.bufs;
         let [nh0, nh1, nh2] = self.nh;
-        let ru16 = self.compact_reach as i32;
         self.timed("down_chance", || {
             launch!(
                 self.stream,
@@ -1786,10 +1733,9 @@ impl MwGpuSolver {
                     self.p(&b.mask[0]),
                     self.p(&b.mask[1]),
                     self.p(&b.mask[2]),
-                    b.reach[0].ptr(&self.stream),
-                    b.reach[1].ptr(&self.stream),
-                    b.reach[2].ptr(&self.stream),
-                    ru16,
+                    self.p(&b.reach[0]),
+                    self.p(&b.reach[1]),
+                    self.p(&b.reach[2]),
                     nh0,
                     nh1,
                     nh2,
@@ -1803,12 +1749,10 @@ impl MwGpuSolver {
     fn down(&self, s: usize, mode: i32, only: i32) -> Result<(), String> {
         let b = &self.bufs;
         let [nh0, nh1, nh2] = self.nh;
-        let ru16 = self.compact_reach as i32;
-        let rm = self.river_mode.kernel_code();
         let reach = [
-            b.reach[0].ptr(&self.stream),
-            b.reach[1].ptr(&self.stream),
-            b.reach[2].ptr(&self.stream),
+            self.p(&b.reach[0]),
+            self.p(&b.reach[1]),
+            self.p(&b.reach[2]),
         ];
         let null = 0u64;
         let sw = &self.sweeps[s];
@@ -1852,7 +1796,6 @@ impl MwGpuSolver {
                                     reach[0],
                                     reach[1],
                                     reach[2],
-                                    ru16,
                                     nh0,
                                     nh1,
                                     nh2,
@@ -1864,16 +1807,13 @@ impl MwGpuSolver {
                         reg,
                         str,
                         prd,
-                        reg_rv,
-                        str_rv,
-                        prd_rv,
                         rsc,
                         psc,
                         ..
                     } => {
                         let pr = |k: usize| prd.as_ref().map(|x| self.p(&x[k])).unwrap_or(null);
-                        let prr = |k: usize| prd_rv.as_ref().map(|x| self.p(&x[k])).unwrap_or(null);
                         let ps = |k: usize| psc.as_ref().map(|x| self.p(&x[k])).unwrap_or(null);
+                        let more = self.small_args(&[0, 1, 2]);
                         self.timed("down_action_q", || {
                             launch!(
                                 self.stream,
@@ -1889,8 +1829,6 @@ impl MwGpuSolver {
                                     self.p(&b.node_na),
                                     self.p(&b.node_off),
                                     self.p(&b.node_cs),
-                                    self.p(&b.node_street),
-                                    rm,
                                     self.p(&b.children),
                                     self.p(&b.reach_slot[0]),
                                     self.p(&b.reach_slot[1]),
@@ -1904,15 +1842,6 @@ impl MwGpuSolver {
                                     self.p(&str[0]),
                                     self.p(&str[1]),
                                     self.p(&str[2]),
-                                    self.p(&reg_rv[0]),
-                                    self.p(&reg_rv[1]),
-                                    self.p(&reg_rv[2]),
-                                    prr(0),
-                                    prr(1),
-                                    prr(2),
-                                    str_rv[0].ptr(&self.stream),
-                                    str_rv[1].ptr(&self.stream),
-                                    str_rv[2].ptr(&self.stream),
                                     self.p(&rsc[0]),
                                     self.p(&rsc[1]),
                                     self.p(&rsc[2]),
@@ -1922,11 +1851,11 @@ impl MwGpuSolver {
                                     reach[0],
                                     reach[1],
                                     reach[2],
-                                    ru16,
                                     nh0,
                                     nh1,
                                     nh2,
-                                ]
+                                ],
+                                &more
                             )
                         })?;
                     }
@@ -1952,8 +1881,6 @@ impl MwGpuSolver {
             .show_threads
             .unwrap_or(((nh_p as u32 + 31) / 32 * 32).clamp(64, 256));
         let null = 0u64;
-        let ru16 = self.compact_reach as i32;
-        let rm = self.river_mode.kernel_code();
         for ls in self.sweeps[s].levels.iter().rev() {
             let sp = ls.fold;
             if sp.count > 0 {
@@ -1973,8 +1900,8 @@ impl MwGpuSolver {
                             self.p(&b.coef),
                             self.p(&b.reach_slot[q]),
                             self.p(&b.reach_slot[r]),
-                            b.reach[q].ptr(&self.stream),
-                            b.reach[r].ptr(&self.stream),
+                            self.p(&b.reach[q]),
+                            self.p(&b.reach[r]),
                             self.p(&b.c1[p]),
                             self.p(&b.c2[p]),
                             self.p(&b.c1[q]),
@@ -1988,7 +1915,6 @@ impl MwGpuSolver {
                             nh_q,
                             nh_r,
                             nh_max,
-                            ru16,
                         ]
                     )
                 })?;
@@ -2017,8 +1943,8 @@ impl MwGpuSolver {
                             self.p(&b.node_river),
                             self.p(&b.reach_slot[q]),
                             self.p(&b.reach_slot[r]),
-                            b.reach[q].ptr(&self.stream),
-                            b.reach[r].ptr(&self.stream),
+                            self.p(&b.reach[q]),
+                            self.p(&b.reach[r]),
                             self.p(&b.srt_off[p]),
                             self.p(&b.srt_str[p]),
                             self.p(&b.srt_idx[p]),
@@ -2047,7 +1973,6 @@ impl MwGpuSolver {
                             nh_r,
                             nh_max,
                             self.show_lean as i32,
-                            ru16,
                         ]
                     )
                 })?;
@@ -2072,8 +1997,8 @@ impl MwGpuSolver {
                                 self.p(&b.node_river),
                                 self.p(&b.reach_slot[q]),
                                 self.p(&b.reach_slot[r]),
-                                b.reach[q].ptr(&self.stream),
-                                b.reach[r].ptr(&self.stream),
+                                self.p(&b.reach[q]),
+                                self.p(&b.reach[r]),
                                 self.p(&b.srt_off[p]),
                                 self.p(&b.srt_str[p]),
                                 self.p(&b.srt_idx[p]),
@@ -2099,7 +2024,6 @@ impl MwGpuSolver {
                                 nh_q,
                                 nh_r,
                                 nh_max,
-                                ru16,
                             ]
                         )
                     })?;
@@ -2175,13 +2099,12 @@ impl MwGpuSolver {
                                     self.p(&b.lock_sigma),
                                     self.p(&b.lock_off),
                                     self.p(&b.reach_slot[p]),
-                                    b.reach[p].ptr(&self.stream),
+                                    self.p(&b.reach[p]),
                                     self.p(&b.disc),
                                     self.p(&b.cfv_slot),
                                     self.p(&b.cfv),
                                     nh_p,
                                     nh_max,
-                                    ru16,
                                 ]
                             )
                         })?;
@@ -2190,16 +2113,13 @@ impl MwGpuSolver {
                         reg,
                         str,
                         prd,
-                        reg_rv,
-                        str_rv,
-                        prd_rv,
                         rsc,
                         ssc,
                         psc,
                     } => {
                         let prd = prd.as_ref().map(|x| self.p(&x[p])).unwrap_or(null);
-                        let prd_rv = prd_rv.as_ref().map(|x| self.p(&x[p])).unwrap_or(null);
                         let psc = psc.as_ref().map(|x| self.p(&x[p])).unwrap_or(null);
+                        let more = self.small_args(&[p]);
                         self.timed("up_action_q", || {
                             launch!(
                                 self.stream,
@@ -2215,8 +2135,6 @@ impl MwGpuSolver {
                                     self.p(&b.node_na),
                                     self.p(&b.node_off),
                                     self.p(&b.node_cs),
-                                    self.p(&b.node_street),
-                                    rm,
                                     self.p(&b.children),
                                     self.p(&reg[p]),
                                     prd,
@@ -2224,18 +2142,15 @@ impl MwGpuSolver {
                                     self.p(&rsc[p]),
                                     psc,
                                     self.p(&ssc[p]),
-                                    self.p(&reg_rv[p]),
-                                    prd_rv,
-                                    str_rv[p].ptr(&self.stream),
                                     self.p(&b.reach_slot[p]),
-                                    b.reach[p].ptr(&self.stream),
+                                    self.p(&b.reach[p]),
                                     self.p(&b.disc),
                                     self.p(&b.cfv_slot),
                                     self.p(&b.cfv),
                                     nh_p,
                                     nh_max,
-                                    ru16,
-                                ]
+                                ],
+                                &more
                             )
                         })?;
                     }
@@ -2444,161 +2359,37 @@ impl MwGpuSolver {
                 reg,
                 str,
                 prd,
-                reg_rv,
-                str_rv,
-                prd_rv,
                 rsc,
                 ssc,
                 psc,
             } => {
-                if !self.river_mode.is_compact() {
-                    let signed =
-                        |dev: &CudaSlice<i16>, sc: &CudaSlice<f32>, store: &mut Store, p: usize| {
-                            let Store::I16 { q, scale } = store else {
-                                unreachable!()
-                            };
-                            download(st, dev, &self.runs[p], q.as_mut_slice())?;
-                            st.memcpy_dtoh(&sc.slice(0..nn), scale.as_mut_slice())
-                                .map_err(e)
-                        };
-                    for p in 0..NP {
-                        signed(&reg[p], &rsc[p], &mut s.regrets[p], p)?;
-                        let Store::U16 { q, scale } = &mut s.strat[p] else {
+                let signed =
+                    |dev: &CudaSlice<i16>, sc: &CudaSlice<f32>, store: &mut Store, p: usize| {
+                        let Store::I16 { q, scale } = store else {
                             unreachable!()
                         };
-                        download(st, &str[p], &self.runs[p], q.as_mut_slice())?;
-                        st.memcpy_dtoh(&ssc[p].slice(0..nn), scale.as_mut_slice())
-                            .map_err(e)?;
-                    }
-                    if let (Some(pr), Some(ps)) = (prd, psc) {
-                        let mut host: [Store; NP] = std::array::from_fn(|p| Store::i16(ds[p], nn));
-                        for p in 0..NP {
-                            signed(&pr[p], &ps[p], &mut host[p], p)?;
-                        }
-                        preds = Some(host);
-                    }
-                } else {
-                    let download_signed = |ft_dev: &CudaSlice<i16>,
-                                           rv_dev: &CudaSlice<i8>,
-                                           sc_dev: &CudaSlice<f32>,
-                                           store: &mut Store,
-                                           p: usize|
-                     -> Result<(), String> {
-                        let ft_h = st.clone_dtoh(ft_dev).map_err(e)?;
-                        let rv_h = st.clone_dtoh(rv_dev).map_err(e)?;
-                        let sc_h = st.clone_dtoh(&sc_dev.slice(0..nn)).map_err(e)?;
-                        let nh = self.spot.hands[p].len();
-                        let mut fbuf = Vec::new();
-                        for (ni, node) in self.spot.tree.nodes.iter().enumerate() {
-                            if node.kind != KIND_ACTION
-                                || node.player as usize != p
-                                || !self.swept[ni]
-                            {
-                                continue;
-                            }
-                            let len = node.num_children as usize * nh;
-                            if node.street >= 2 {
-                                let d_off = self.rv_offset[ni] as usize;
-                                let max_v = sc_h[ni];
-                                fbuf.resize(len, 0.0);
-                                if max_v > 0.0 && max_v.is_finite() {
-                                    for (dst, &q8) in
-                                        fbuf.iter_mut().zip(rv_h[d_off..d_off + len].iter())
-                                    {
-                                        let t = q8 as f32 * (1.0 / 127.0);
-                                        *dst = t * t.abs() * max_v;
-                                    }
-                                } else {
-                                    fbuf.fill(0.0);
-                                }
-                                unsafe {
-                                    store.write_f32(ni as u32, node.data_offset, len, &fbuf);
-                                }
-                            } else {
-                                let Store::I16 { q, scale } = store else {
-                                    unreachable!()
-                                };
-                                let d_off = self.ft_offset[ni] as usize;
-                                unsafe {
-                                    q.slice(node.data_offset, len)
-                                        .copy_from_slice(&ft_h[d_off..d_off + len]);
-                                    scale.write_at(ni, sc_h[ni]);
-                                }
-                            }
-                        }
-                        Ok(())
+                        download(st, dev, &self.runs[p], q.as_mut_slice())?;
+                        st.memcpy_dtoh(&sc.slice(0..nn), scale.as_mut_slice())
+                            .map_err(e)
                     };
+                for p in 0..NP {
+                    signed(&reg[p], &rsc[p], &mut s.regrets[p], p)?;
+                    let Store::U16 { q, scale } = &mut s.strat[p] else {
+                        unreachable!()
+                    };
+                    download(st, &str[p], &self.runs[p], q.as_mut_slice())?;
+                    st.memcpy_dtoh(&ssc[p].slice(0..nn), scale.as_mut_slice())
+                        .map_err(e)?;
+                }
+                if let Some(small) = &self.small {
+                    small.download_river(st, &mut s)?;
+                }
+                if let (Some(pr), Some(ps)) = (prd, psc) {
+                    let mut host: [Store; NP] = std::array::from_fn(|p| Store::i16(ds[p], nn));
                     for p in 0..NP {
-                        download_signed(&reg[p], &reg_rv[p], &rsc[p], &mut s.regrets[p], p)?;
-                        let ft_h = st.clone_dtoh(&str[p]).map_err(e)?;
-                        let (rv_u8, rv_u16) = match &str_rv[p] {
-                            DevRiverStrat::U8(b) => (st.clone_dtoh(b).map_err(e)?, Vec::new()),
-                            DevRiverStrat::U16(b) => (Vec::new(), st.clone_dtoh(b).map_err(e)?),
-                        };
-                        let sc_h = st.clone_dtoh(&ssc[p].slice(0..nn)).map_err(e)?;
-                        let nh = self.spot.hands[p].len();
-                        let mut fbuf = Vec::new();
-                        for (ni, node) in self.spot.tree.nodes.iter().enumerate() {
-                            if node.kind != KIND_ACTION
-                                || node.player as usize != p
-                                || !self.swept[ni]
-                            {
-                                continue;
-                            }
-                            let len = node.num_children as usize * nh;
-                            if node.street >= 2 {
-                                let d_off = self.rv_offset[ni] as usize;
-                                if self.river_mode.uses_u16_strat() {
-                                    let Store::U16 { q, scale } = &mut s.strat[p] else {
-                                        unreachable!()
-                                    };
-                                    unsafe {
-                                        q.slice(node.data_offset, len)
-                                            .copy_from_slice(&rv_u16[d_off..d_off + len]);
-                                        scale.write_at(ni, sc_h[ni]);
-                                    }
-                                } else {
-                                    let max_v = sc_h[ni];
-                                    fbuf.resize(len, 0.0);
-                                    if max_v > 0.0 && max_v.is_finite() {
-                                        for (dst, &q8) in
-                                            fbuf.iter_mut().zip(rv_u8[d_off..d_off + len].iter())
-                                        {
-                                            let t = q8 as f32 * (1.0 / 255.0);
-                                            *dst = t * t * max_v;
-                                        }
-                                    } else {
-                                        fbuf.fill(0.0);
-                                    }
-                                    unsafe {
-                                        s.strat[p].write_f32(
-                                            ni as u32,
-                                            node.data_offset,
-                                            len,
-                                            &fbuf,
-                                        );
-                                    }
-                                }
-                            } else {
-                                let Store::U16 { q, scale } = &mut s.strat[p] else {
-                                    unreachable!()
-                                };
-                                let d_off = self.ft_offset[ni] as usize;
-                                unsafe {
-                                    q.slice(node.data_offset, len)
-                                        .copy_from_slice(&ft_h[d_off..d_off + len]);
-                                    scale.write_at(ni, sc_h[ni]);
-                                }
-                            }
-                        }
+                        signed(&pr[p], &ps[p], &mut host[p], p)?;
                     }
-                    if let (Some(pr), Some(pr_rv), Some(ps)) = (prd, prd_rv, psc) {
-                        let mut host: [Store; NP] = std::array::from_fn(|p| Store::i16(ds[p], nn));
-                        for p in 0..NP {
-                            download_signed(&pr[p], &pr_rv[p], &ps[p], &mut host[p], p)?;
-                        }
-                        preds = Some(host);
-                    }
+                    preds = Some(host);
                 }
             }
         }
@@ -2671,14 +2462,12 @@ fn upload_runs<T: DeviceRepr + ValidAsZeroBits + Copy>(
 
 /// Device arenas: zeros, or uploaded from a CPU solver (converted to the
 /// device storage when the modes differ).
-#[allow(clippy::too_many_arguments)]
 fn upload_arenas(
     stream: &Arc<CudaStream>,
     spot: &MwSpot,
     layout: &Layout,
     runs: &[Vec<Run>; NP],
     storage: Storage,
-    river_mode: RiverMode,
     algo: Algorithm,
     init: Option<&MwSolver>,
 ) -> Result<DevArenas, String> {
@@ -2712,7 +2501,7 @@ fn upload_arenas(
                 prd: if pcfr { Some(three(2)?) } else { None },
             })
         }
-        Storage::Compressed if !river_mode.is_compact() => {
+        Storage::Compressed => {
             let signed =
                 |p: usize, which: usize| -> Result<(CudaSlice<i16>, CudaSlice<f32>), String> {
                     match source(p, which) {
@@ -2756,185 +2545,154 @@ fn upload_arenas(
             } else {
                 (None, None)
             };
-            let zero_i8 = || stream.alloc_zeros::<i8>(1).map_err(e);
-            let zero_u8 = || -> Result<DevRiverStrat, String> {
-                Ok(DevRiverStrat::U8(stream.alloc_zeros::<u8>(1).map_err(e)?))
-            };
             Ok(DevArenas::Q {
                 reg: [r0.0, r1.0, r2.0],
                 rsc: [r0.1, r1.1, r2.1],
                 str: [s0.0, s1.0, s2.0],
                 ssc: [s0.1, s1.1, s2.1],
-                reg_rv: [zero_i8()?, zero_i8()?, zero_i8()?],
-                str_rv: [zero_u8()?, zero_u8()?, zero_u8()?],
                 prd,
-                prd_rv: if pcfr {
-                    Some([zero_i8()?, zero_i8()?, zero_i8()?])
-                } else {
-                    None
-                },
-                psc,
-            })
-        }
-        Storage::Compressed => {
-            let signed_split = |p: usize,
-                                which: usize|
-             -> Result<(CudaSlice<i16>, CudaSlice<i8>, CudaSlice<f32>), String> {
-                let ft_len = layout.ft_size[p] as usize;
-                let rv_len = layout.rv_size[p] as usize;
-                let Some(store) = source(p, which) else {
-                    return Ok((
-                        upload::<i16>(stream, &[], ft_len)?,
-                        upload::<i8>(stream, &[], rv_len)?,
-                        upload::<f32>(stream, &[], nn)?,
-                    ));
-                };
-                let nh = spot.hands[p].len();
-                let mut ft_q = vec![0i16; ft_len.max(1)];
-                let mut rv_q = vec![0i8; rv_len.max(1)];
-                let mut sc = vec![0f32; nn];
-                let mut fbuf = Vec::new();
-                for (ni, node) in spot.tree.nodes.iter().enumerate() {
-                    if node.kind != KIND_ACTION || node.player as usize != p || !layout.swept(ni) {
-                        continue;
-                    }
-                    let len = node.num_children as usize * nh;
-                    fbuf.resize(len, 0.0);
-                    unsafe {
-                        store.read_f32(ni as u32, node.data_offset, len, &mut fbuf);
-                    }
-                    if node.street >= 2 {
-                        let d_off = layout.rv_offset[ni] as usize;
-                        let max_v = fbuf
-                            .iter()
-                            .copied()
-                            .filter(|v| v.is_finite())
-                            .map(f32::abs)
-                            .fold(0.0f32, f32::max);
-                        sc[ni] = max_v;
-                        if max_v > 0.0 {
-                            for (dst, &v) in rv_q[d_off..d_off + len].iter_mut().zip(fbuf.iter()) {
-                                if v != 0.0 && v.is_finite() {
-                                    let ratio = (v.abs() / max_v).min(1.0);
-                                    let q8 =
-                                        (ratio.sqrt() * 127.0).round().clamp(0.0, 127.0) as i8;
-                                    *dst = if v > 0.0 { q8 } else { -q8 };
-                                }
-                            }
-                        }
-                    } else {
-                        let d_off = layout.ft_offset[ni] as usize;
-                        sc[ni] = crate::store::encode_i16(&fbuf, &mut ft_q[d_off..d_off + len]);
-                    }
-                }
-                Ok((
-                    upload(stream, &ft_q, 1)?,
-                    upload(stream, &rv_q, 1)?,
-                    upload(stream, &sc, nn)?,
-                ))
-            };
-            let unsigned_split = |p: usize| -> Result<
-                (CudaSlice<u16>, DevRiverStrat, CudaSlice<f32>),
-                String,
-            > {
-                let ft_len = layout.ft_size[p] as usize;
-                let rv_len = layout.rv_size[p] as usize;
-                let Some(store) = source(p, 1) else {
-                    let drv = if river_mode.uses_u16_strat() {
-                        DevRiverStrat::U16(upload::<u16>(stream, &[], rv_len)?)
-                    } else {
-                        DevRiverStrat::U8(upload::<u8>(stream, &[], rv_len)?)
-                    };
-                    return Ok((
-                        upload::<u16>(stream, &[], ft_len)?,
-                        drv,
-                        upload::<f32>(stream, &[], nn)?,
-                    ));
-                };
-                let nh = spot.hands[p].len();
-                let mut ft_q = vec![0u16; ft_len.max(1)];
-                let mut rv_u8 = if river_mode.uses_u16_strat() {
-                    Vec::new()
-                } else {
-                    vec![0u8; rv_len.max(1)]
-                };
-                let mut rv_u16 = if river_mode.uses_u16_strat() {
-                    vec![0u16; rv_len.max(1)]
-                } else {
-                    Vec::new()
-                };
-                let mut sc = vec![0f32; nn];
-                let mut fbuf = Vec::new();
-                for (ni, node) in spot.tree.nodes.iter().enumerate() {
-                    if node.kind != KIND_ACTION || node.player as usize != p || !layout.swept(ni) {
-                        continue;
-                    }
-                    let len = node.num_children as usize * nh;
-                    fbuf.resize(len, 0.0);
-                    unsafe {
-                        store.read_f32(ni as u32, node.data_offset, len, &mut fbuf);
-                    }
-                    if node.street >= 2 {
-                        let d_off = layout.rv_offset[ni] as usize;
-                        if river_mode.uses_u16_strat() {
-                            sc[ni] =
-                                crate::store::encode_u16(&fbuf, &mut rv_u16[d_off..d_off + len]);
-                        } else {
-                            let max_v = fbuf
-                                .iter()
-                                .copied()
-                                .filter(|v| v.is_finite() && *v > 0.0)
-                                .fold(0.0f32, f32::max);
-                            sc[ni] = max_v;
-                            if max_v > 0.0 {
-                                for (dst, &v) in
-                                    rv_u8[d_off..d_off + len].iter_mut().zip(fbuf.iter())
-                                {
-                                    if v > 0.0 && v.is_finite() {
-                                        let ratio = (v / max_v).min(1.0);
-                                        *dst =
-                                            (ratio.sqrt() * 255.0).round().clamp(0.0, 255.0) as u8;
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        let d_off = layout.ft_offset[ni] as usize;
-                        sc[ni] = crate::store::encode_u16(&fbuf, &mut ft_q[d_off..d_off + len]);
-                    }
-                }
-                let drv = if river_mode.uses_u16_strat() {
-                    DevRiverStrat::U16(upload(stream, &rv_u16, 1)?)
-                } else {
-                    DevRiverStrat::U8(upload(stream, &rv_u8, 1)?)
-                };
-                Ok((upload(stream, &ft_q, 1)?, drv, upload(stream, &sc, nn)?))
-            };
-            let [r0, r1, r2] = [signed_split(0, 0)?, signed_split(1, 0)?, signed_split(2, 0)?];
-            let [s0, s1, s2] = [unsigned_split(0)?, unsigned_split(1)?, unsigned_split(2)?];
-            let (prd, prd_rv, psc) = if pcfr {
-                let [p0, p1, p2] = [signed_split(0, 2)?, signed_split(1, 2)?, signed_split(2, 2)?];
-                (
-                    Some([p0.0, p1.0, p2.0]),
-                    Some([p0.1, p1.1, p2.1]),
-                    Some([p0.2, p1.2, p2.2]),
-                )
-            } else {
-                (None, None, None)
-            };
-            Ok(DevArenas::Q {
-                reg: [r0.0, r1.0, r2.0],
-                reg_rv: [r0.1, r1.1, r2.1],
-                rsc: [r0.2, r1.2, r2.2],
-                str: [s0.0, s1.0, s2.0],
-                str_rv: [s0.1, s1.1, s2.1],
-                ssc: [s0.2, s1.2, s2.2],
-                prd,
-                prd_rv,
                 psc,
             })
         }
     }
+}
+
+/// Device arenas of a solve in small numbers: zeros, or a CPU solver's
+/// 16-bit ones.
+fn upload_small(
+    stream: &Arc<CudaStream>,
+    spot: &MwSpot,
+    layout: &Layout,
+    runs: &[Vec<Run>; NP],
+    river: RiverMode,
+    init: Option<&MwSolver>,
+) -> Result<(DevArenas, Small), String> {
+    if init.is_some_and(|s| s.storage != Storage::Compressed) {
+        return Err("small numbers start from a 16-bit solve".into());
+    }
+    if !river.is_compact() {
+        let algo = Algorithm::Dcfr;
+        let arenas = upload_arenas(stream, spot, layout, runs, Storage::Compressed, algo, init)?;
+        let small = Small {
+            river,
+            arenas: None,
+            split: SplitRiver::default(),
+        };
+        return Ok((arenas, small));
+    }
+    let split = layout.split_river(spot);
+    let nn = spot.tree.nodes.len();
+    let scale = |store: Option<&Store>| match store {
+        Some(Store::I16 { scale, .. } | Store::U16 { scale, .. }) => {
+            upload(stream, scale.as_slice(), nn)
+        }
+        _ => upload(stream, &[], nn),
+    };
+    let early = |p: usize| &split.parts[0][p];
+    let regrets = |p: usize| match init.map(|s| &s.regrets[p]) {
+        Some(Store::I16 { q, .. }) => upload_runs(stream, &early(p).runs, q.as_slice()),
+        _ => upload::<i16>(stream, &[], early(p).len),
+    };
+    let sums = |p: usize| match init.map(|s| &s.strat[p]) {
+        Some(Store::U16 { q, .. }) => upload_runs(stream, &early(p).runs, q.as_slice()),
+        _ => upload::<u16>(stream, &[], early(p).len),
+    };
+    let last = |which: usize, p: usize| -> Result<CudaSlice<u8>, String> {
+        let part = &split.parts[1][p];
+        let store = init.map(|s| {
+            if which == 0 {
+                &s.regrets[p]
+            } else {
+                &s.strat[p]
+            }
+        });
+        match store {
+            None => upload::<u8>(stream, &[], part.len * river.river_bytes(which)),
+            Some(store) => upload(stream, &pack_river(river, store, which, &part.runs)?, 1),
+        }
+    };
+    let reg = |p: usize| scale(init.map(|s| &s.regrets[p]));
+    let strat = |p: usize| scale(init.map(|s| &s.strat[p]));
+    let arenas = DevArenas::Q {
+        reg: [regrets(0)?, regrets(1)?, regrets(2)?],
+        str: [sums(0)?, sums(1)?, sums(2)?],
+        prd: None,
+        rsc: [reg(0)?, reg(1)?, reg(2)?],
+        ssc: [strat(0)?, strat(1)?, strat(2)?],
+        psc: None,
+    };
+    let rivers = [
+        [last(0, 0)?, last(0, 1)?, last(0, 2)?],
+        [last(1, 0)?, last(1, 1)?, last(1, 2)?],
+    ];
+    let small = Small {
+        river,
+        arenas: Some(rivers),
+        split,
+    };
+    Ok((arenas, small))
+}
+
+/// One player's river numbers of a 16-bit arena, as the device's river arena.
+fn pack_river(
+    river: RiverMode,
+    store: &Store,
+    which: usize,
+    runs: &[Run],
+) -> Result<Vec<u8>, String> {
+    let (host, _) = small::numbers(store)?;
+    let width = river.river_bytes(which);
+    let mut out = vec![0u8; runs.iter().map(|r| r.len).sum::<usize>() * width];
+    let mut rest = out.as_mut_slice();
+    let mut pieces = Vec::with_capacity(runs.len());
+    for r in runs {
+        let (to, after) = rest.split_at_mut(r.len * width);
+        pieces.push((&host[r.host..r.host + r.len], to));
+        rest = after;
+    }
+    pieces
+        .into_par_iter()
+        .for_each(|(from, to)| river.encode(from, which, to));
+    Ok(out)
+}
+
+/// `download` for a river arena.
+fn unpack_river(
+    stream: &Arc<CudaStream>,
+    river: RiverMode,
+    dev: &CudaSlice<u8>,
+    which: usize,
+    runs: &[Run],
+    mut host: &mut [u16],
+) -> Result<(), String> {
+    let width = river.river_bytes(which);
+    let total = runs.last().map_or(0, |r| r.dev + r.len);
+    let mut stage = vec![0u8; STAGE.min(total * width)];
+    // `host` is what lies past `done` in the full arena: runs come in order
+    let (mut at, mut done) = (0, 0);
+    for from in (0..total).step_by(STAGE / width) {
+        let to = (from + STAGE / width).min(total);
+        let bytes = &mut stage[..(to - from) * width];
+        let view = dev.slice(from * width..to * width);
+        stream.memcpy_dtoh(&view, bytes).map_err(e)?;
+        let mut pieces = Vec::new();
+        while let Some(r) = runs.get(at).filter(|r| r.dev < to) {
+            let (a, b) = (r.dev.max(from), (r.dev + r.len).min(to));
+            let start = r.host + a - r.dev;
+            let (_, rest) = std::mem::take(&mut host).split_at_mut(start - done);
+            let (piece, rest) = rest.split_at_mut(b - a);
+            pieces.push((&bytes[(a - from) * width..(b - from) * width], piece));
+            (host, done) = (rest, start + b - a);
+            if r.dev + r.len > to {
+                break; // the rest of this run comes with the next piece
+            }
+            at += 1;
+        }
+        pieces
+            .into_par_iter()
+            .for_each(|(from, to)| river.decode(from, which, to));
+    }
+    Ok(())
 }
 
 /// Every swept action node of player p: (node, offset in the full arena,
@@ -2994,14 +2752,16 @@ mod tests {
     /// PTX compiles (needs libnvrtc, not a device).
     #[test]
     fn kernels_compile() {
-        cudarc::nvrtc::compile_ptx_with_opts(
-            include_str!("kernels.cu"),
-            cudarc::nvrtc::CompileOptions {
-                arch: Some("compute_86"),
-                ..Default::default()
-            },
-        )
-        .expect("multiway kernels compile");
+        for source in [include_str!("kernels.cu"), SMALL_KERNELS] {
+            cudarc::nvrtc::compile_ptx_with_opts(
+                source,
+                cudarc::nvrtc::CompileOptions {
+                    arch: Some("compute_86"),
+                    ..Default::default()
+                },
+            )
+            .expect("multiway kernels compile");
+        }
     }
 
     const R0: &str = "AA,KK,QQ,JJ,TT,99,AK,AQ,KQ,QJ,JT,T9s,98s,87s,A5s";
@@ -3523,59 +3283,6 @@ mod tests {
         assert!(e < 5.0, "flop exploitability {e}% pot");
     }
 
-    #[test]
-    #[ignore = "needs a CUDA device"]
-    fn gpu_compact_river_and_u16_reach_converge() {
-        // Test suit-isomorphic turn board + flop board across all three river
-        // precision modes and u16 sqrt-companded reach.
-        let sp = spot("Ks9s4c", [60.0; 3], "50", "a", 0.0);
-        let base_opts = MwGpuOptions {
-            storage: Some(Storage::Compressed),
-            river_mode: Some(RiverMode::Exact),
-            compact_reach: Some(false),
-            ..Default::default()
-        };
-        let mut exact = MwGpuSolver::with_options(sp.clone(), Algorithm::Dcfr, &base_opts).unwrap();
-        let exact_bytes = exact.device_bytes();
-        for _ in 0..40 {
-            exact.iterate().unwrap();
-        }
-        let exact_e = exact.progress(0.0).unwrap().exploit_pct_pot;
-
-        for (label, rm, cr) in [
-            ("i8_u16+u16reach", RiverMode::I8RegretU16Strat, true),
-            ("compact+u16reach", RiverMode::CompactSqrt, true),
-        ] {
-            let o = MwGpuOptions {
-                storage: Some(Storage::Compressed),
-                river_mode: Some(rm),
-                compact_reach: Some(cr),
-                ..Default::default()
-            };
-            let mut g = MwGpuSolver::with_options(sp.clone(), Algorithm::Dcfr, &o).unwrap();
-            assert!(
-                g.device_bytes() < exact_bytes,
-                "{label}: expected smaller VRAM than exact ({} vs {})",
-                g.device_bytes(),
-                exact_bytes
-            );
-            for _ in 0..40 {
-                g.iterate().unwrap();
-            }
-            assert_eval_matches(&mut g, label);
-            let e = g.progress(0.0).unwrap().exploit_pct_pot;
-            println!(
-                "{label}: {:.2} MB (exact {:.2} MB), exploit {e:.3}% (exact {exact_e:.3}%)",
-                g.device_bytes() as f64 / 1e6,
-                exact_bytes as f64 / 1e6,
-            );
-            assert!(
-                (e - exact_e).abs() < 0.75,
-                "{label}: exploit {e:.3}% diverged from exact {exact_e:.3}%"
-            );
-        }
-    }
-
     /// Planning alone (no device): grouping kicks in under a small budget
     /// and fails cleanly under a tiny one.
     #[test]
@@ -3586,30 +3293,10 @@ mod tests {
         let o = MwGpuOptions::default();
         let (full, min) = estimate_device_bytes(&sp, Algorithm::Dcfr);
         assert!(min < full);
-        let (s, g, b) = choose(
-            &sp,
-            &layout,
-            Algorithm::Dcfr,
-            full,
-            &o,
-            rivers,
-            RiverMode::Exact,
-            false,
-        )
-        .unwrap();
+        let (s, _, g, b) = choose(&sp, &layout, Algorithm::Dcfr, full, &o, rivers).unwrap();
         assert_eq!((s, g.len()), (Storage::F32, 1));
         assert!(b.total() <= full);
-        let (s, g, b) = choose(
-            &sp,
-            &layout,
-            Algorithm::Dcfr,
-            min,
-            &o,
-            rivers,
-            RiverMode::Exact,
-            false,
-        )
-        .unwrap();
+        let (s, _, g, b) = choose(&sp, &layout, Algorithm::Dcfr, min, &o, rivers).unwrap();
         println!("full {full}, min {min}: {s:?}, {} groups, {b:?}", g.len());
         assert!(
             g.len() > 1 && b.total() <= min,
@@ -3618,55 +3305,191 @@ mod tests {
             b.total(),
             min
         );
-        let plan = Plan::build(
-            &sp,
-            &layout,
-            terminals(&sp, &layout),
-            &g,
-            Storage::Compressed,
-            RiverMode::Exact,
-        )
-        .unwrap();
+        let plan = Plan::build(&sp, &layout, terminals(&sp, &layout), &g).unwrap();
         assert_eq!(plan.sweeps.len(), g.len() + 1);
         let c = MwGpuOptions {
             storage: Some(Storage::Compressed),
             ..Default::default()
         };
-        let (_, g, b_exact) = choose(
-            &sp,
-            &layout,
-            Algorithm::Dcfr,
-            full,
-            &c,
-            rivers,
-            RiverMode::Exact,
-            false,
-        )
-        .unwrap();
-        assert!(g.len() <= 49);
-        let (_, _, b_compact) = choose(
-            &sp,
-            &layout,
-            Algorithm::Dcfr,
-            full,
-            &c,
-            rivers,
-            RiverMode::CompactSqrt,
-            true,
-        )
-        .unwrap();
-        assert!(b_compact.arenas < b_exact.arenas);
-        assert!(b_compact.reach < b_exact.reach);
-        assert!(choose(
-            &sp,
-            &layout,
-            Algorithm::Dcfr,
-            min / 4,
-            &o,
-            rivers,
-            RiverMode::Exact,
-            false,
-        )
-        .is_err());
+        let (_, _, g, b) = choose(&sp, &layout, Algorithm::Dcfr, min, &c, rivers).unwrap();
+        assert!(b.total() <= min && g.len() <= 49);
+        assert!(choose(&sp, &layout, Algorithm::Dcfr, min / 4, &o, rivers).is_err());
+    }
+
+    fn small_opts(river: RiverMode, group: Option<usize>) -> MwGpuOptions {
+        MwGpuOptions {
+            max_cards_per_group: group,
+            small: SmallNumbers::Always(river),
+            ..Default::default()
+        }
+    }
+
+    /// Small numbers change nothing for a spot that fits without them, and
+    /// go on where today's smallest layout stops (planning alone, no device).
+    #[test]
+    fn small_numbers_only_when_nothing_else_fits() {
+        let sp = spot("Ks9d4c7h", [60.0; 3], "50 100", "a", 0.0);
+        let algo = Algorithm::Dcfr;
+        let layout = Layout::build(&sp, true).unwrap();
+        let rivers = terminals(&sp, &layout).river_keys.len();
+        let never = MwGpuOptions::default();
+        let to_fit = MwGpuOptions {
+            small: SmallNumbers::ToFit,
+            ..Default::default()
+        };
+        let (full, min, small) = estimate_with_small(&sp, algo);
+        assert_eq!(estimate_device_bytes(&sp, algo), (full, min));
+        assert!(small < min, "{small} against {min}");
+        let (min, small) = (min - HEADROOM, small - HEADROOM);
+        let mut seen = Vec::new();
+        for step in 0..=40 {
+            let budget = small + (full - small) / 40 * step;
+            let (a, b) = (
+                choose(&sp, &layout, algo, budget, &never, rivers),
+                choose(&sp, &layout, algo, budget, &to_fit, rivers),
+            );
+            let (storage, river, groups, bytes) = b.unwrap();
+            assert!(bytes.total() <= budget);
+            match a {
+                Ok(a) => {
+                    assert!(river.is_none());
+                    assert_eq!((a.0, a.2), (storage, groups));
+                }
+                Err(_) => {
+                    assert!(budget < min);
+                    seen.push(river.unwrap());
+                }
+            }
+        }
+        // the least memory takes the smallest numbers, more of it better ones
+        assert_eq!(seen[0], RiverMode::CompactU8Sqrt);
+        let rank = |m: &RiverMode| RiverMode::ALL.iter().position(|x| x == m);
+        assert!(seen.windows(2).all(|w| rank(&w[1]) <= rank(&w[0])));
+        assert!(choose(&sp, &layout, algo, small - 1, &to_fit, rivers).is_err());
+        // PCFR+ has predictions, which small numbers do not hold
+        let pcfr = Algorithm::PcfrPlus;
+        assert!(choose(&sp, &layout, pcfr, small, &to_fit, rivers).is_err());
+    }
+
+    /// The river's own arenas and the 16-bit ones hold every swept node once,
+    /// and the plan counts exactly their bytes.
+    #[test]
+    fn split_river_covers_every_node_once() {
+        for (board, iso) in [("Ks9d4c", true), ("9h9d8c", true), ("9h9d8c", false)] {
+            let sp = spot(board, [40.0; 3], "50", "a", 0.0);
+            let layout = Layout::build(&sp, iso).unwrap();
+            let split = layout.split_river(&sp);
+            let whole = layout.runs(&sp);
+            let mut entries = [0u64; 2];
+            for p in 0..NP {
+                let mut hosts: Vec<Run> = Vec::new();
+                for (part, total) in split.parts.iter().zip(&mut entries) {
+                    let mut at = 0;
+                    for r in &part[p].runs {
+                        assert_eq!(r.dev, at);
+                        at += r.len;
+                    }
+                    assert_eq!(at, part[p].len);
+                    *total += at as u64;
+                    hosts.extend(&part[p].runs);
+                }
+                hosts.sort_by_key(|r| r.host);
+                assert!(hosts.windows(2).all(|w| w[0].host + w[0].len <= w[1].host));
+                let sum = |runs: &[Run]| runs.iter().map(|r| r.len).sum::<usize>();
+                assert_eq!(sum(&hosts), sum(&whole[p]));
+            }
+            let scales = sp.tree.nodes.len() as u64 * 24;
+            for (river, bytes) in RiverMode::ALL.into_iter().zip([4, 3, 2]) {
+                assert_eq!(
+                    small_arena_bytes(&sp, &layout, river),
+                    entries[0] * 4 + entries[1] * bytes + scales
+                );
+            }
+        }
+    }
+
+    /// The device's values in small numbers are the CPU's on the downloaded
+    /// arenas, whole and in card groups, before and after more iterations,
+    /// and a solve taken up again from the download goes on from there.
+    #[test]
+    #[ignore = "needs a CUDA device"]
+    fn gpu_small_numbers_match_the_cpu() {
+        for (ci, sp) in eval_cases().into_iter().enumerate() {
+            for river in RiverMode::ALL {
+                for group in [None, Some(4)] {
+                    let o = small_opts(river, group);
+                    let algo = Algorithm::Dcfr;
+                    let mut g = MwGpuSolver::with_options(sp.clone(), algo, &o).unwrap();
+                    let label = format!("case {ci} {}", g.describe());
+                    for _ in 0..12 {
+                        g.iterate().unwrap();
+                    }
+                    assert_eval_matches(&mut g, &label);
+                    g.iterate().unwrap();
+                    assert_eval_matches(&mut g, &format!("{label} after eval"));
+                    let mut cpu = g.to_cpu().unwrap();
+                    let before = g.exploitability().unwrap();
+                    let mut back = MwGpuSolver::from_solver_with(&cpu, &o).unwrap();
+                    assert_eq!(before, back.exploitability().unwrap(), "{label} again");
+                    cpu.ensure_symmetric();
+                    back.iterate().unwrap();
+                    assert_eval_matches(&mut back, &format!("{label} taken up again"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a CUDA device"]
+    fn gpu_small_numbers_converge() {
+        let sp = spot("Ks9d4c7h", [90.0; 3], "66", "a", 0.0);
+        let run = |o: &MwGpuOptions| {
+            let mut g = MwGpuSolver::with_options(sp.clone(), Algorithm::Dcfr, o).unwrap();
+            for _ in 0..200 {
+                g.iterate().unwrap();
+            }
+            let e = g.progress(0.0).unwrap().exploit_pct_pot;
+            println!("{}: {e:.4}% pot", g.describe());
+            e
+        };
+        let today = run(&MwGpuOptions::default());
+        for (river, slack) in RiverMode::ALL.into_iter().zip([1.1, 1.15, 1.6]) {
+            let e = run(&small_opts(river, Some(5)));
+            assert!(e < today * slack + 0.02, "{river:?}: {e}% against {today}%");
+        }
+    }
+
+    /// Through the whole ladder: today's layouts while they fit, bit for bit
+    /// the same solve, then small numbers.
+    #[test]
+    #[ignore = "needs a CUDA device"]
+    fn gpu_small_numbers_only_to_fit() {
+        let sp = spot("Ks9d4c", [60.0; 3], "50", "a", 0.0);
+        let algo = Algorithm::Dcfr;
+        let (full, min, small) = estimate_with_small(&sp, algo);
+        let host = MwSolver::new(sp.clone(), Storage::Compressed);
+        for (budget, fits) in [(full, true), (min, true), (small - HEADROOM, false)] {
+            let o = |small| MwGpuOptions {
+                budget_bytes: Some(budget),
+                small,
+                ..Default::default()
+            };
+            let mut g = MwGpuSolver::from_solver_with(&host, &o(SmallNumbers::ToFit)).unwrap();
+            println!("{budget}: {}", g.describe());
+            assert_eq!(g.small.is_none(), fits);
+            assert!(g.device_bytes() <= budget);
+            let never = MwGpuSolver::from_solver_with(&host, &o(SmallNumbers::Never));
+            assert_eq!(never.is_ok(), fits);
+            for _ in 0..8 {
+                g.iterate().unwrap();
+            }
+            assert_eval_matches(&mut g, "ladder");
+            if let Ok(mut never) = never {
+                assert_eq!(never.describe(), g.describe());
+                for _ in 0..8 {
+                    never.iterate().unwrap();
+                }
+            }
+        }
     }
 }

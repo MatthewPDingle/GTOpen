@@ -7,7 +7,6 @@
 //!      (re-check the GPU result's exploitability on the CPU),
 //!      SOLVER_GPU_STORAGE=f32|i16 and SOLVER_GPU_GROUP=<cards per group>
 //!      (override the GPU memory plan), SOLVER_GPU_MEM_GB (device budget),
-//!      SOLVER_RIVER_MODE=exact|i8_u16|compact, SOLVER_COMPACT_REACH=0|1,
 //!      SOLVER_PROFILE=1 (per-kernel times, without CUDA graphs).
 
 use std::{sync::Arc, time::Instant};
@@ -66,11 +65,6 @@ fn main() {
             max_cards_per_group: std::env::var("SOLVER_GPU_GROUP")
                 .ok()
                 .and_then(|s| s.parse().ok()),
-            river_mode: std::env::var("SOLVER_RIVER_MODE")
-                .ok()
-                .and_then(|s| solver::multiway::gpu::parse_river_mode(&s).ok()),
-            compact_reach: solver::multiway::gpu::compact_reach_from_env_opt(),
-            ..Default::default()
         };
         let ti = Instant::now();
         let mut gpu = solver::multiway::gpu::MwGpuSolver::with_options(spot.clone(), algo, &opts)
