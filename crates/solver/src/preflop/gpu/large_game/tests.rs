@@ -1117,7 +1117,7 @@ mod on_the_card {
     }
 
     #[test]
-    fn a_game_that_only_just_fits_in_one_piece_solves_in_parts() {
+    fn a_small_game_that_only_just_fits_keeps_whole_packed_batches() {
         let s = game(6, "static", &[2.5, 4.0], 3, true);
         // the budgets that leave the normal plan batches the sample rotation
         // cannot use: more than it needs, less than full batches take
@@ -1126,29 +1126,31 @@ mod on_the_card {
             .step_by(4)
             .find_map(|budget| {
                 let batch = PreflopGpu::new(&s, budget).ok()?.layout().0;
-                (!sample_rotation::whole_batches(batch)).then_some((budget, batch))
+                (batch > 8 && !batch.is_power_of_two()).then_some((budget, batch))
             })
             .expect("a budget that squeezes the batches");
-        let (mut whole, was) = PreflopGpu::new_in_one_piece(&s, budget).unwrap();
-        assert_eq!(was.mode, "normal_gpu");
-        assert_eq!(whole.layout().0, batch);
+        let (mut was, selection) = PreflopGpu::new_in_one_piece(&s, budget).unwrap();
+        assert_eq!(selection.mode, "normal_gpu");
+        assert_eq!(was.layout().0, batch);
+        let ctx = CudaContext::new(0).unwrap();
+        let before = used_bytes(&ctx);
         let (mut g, selection) = PreflopGpu::new_throughput(&s, budget).unwrap();
-        println!("{budget} MB: batches of {batch} in one piece, {selection:?}");
-        assert_eq!(selection.mode, "large_game");
-        assert!(selection.fallback_reason.unwrap().contains("in one piece"));
-        assert_eq!(g.layout(), (32, true));
-        // the same solve, to the rounding of their batch choices
+        println!("{budget} MB: batches of {batch}, now {selection:?}");
+        assert_eq!(selection.mode, "normal_gpu");
+        assert_eq!(g.layout().0, 1 << batch.ilog2());
+        assert!((used_bytes(&ctx) - before) as f64 / 1e6 <= budget as f64);
+        // the same solve, to the rounding of their batches
         let (mut a, mut b) = (0, 0);
         for round in 0..5 {
-            whole.try_iterate_counter(&mut a, None).unwrap();
+            was.try_iterate_counter(&mut a, None).unwrap();
             g.try_iterate_counter(&mut b, None).unwrap();
-            let (want, got) = (whole.gaps_and_evs().unwrap(), g.gaps_and_evs().unwrap());
+            let (want, got) = (was.gaps_and_evs().unwrap(), g.gaps_and_evs().unwrap());
             assert!(
                 close(&want, &got, 2e-4),
                 "round {round}: {want:?} vs {got:?}"
             );
         }
-        drop((whole, g));
+        drop((was, g));
         // and either way the solve can learn on a rotating share
         for plan in [PreflopGpu::new_in_one_piece, PreflopGpu::new_throughput] {
             let (mut g, _) = plan(&s, budget).unwrap();

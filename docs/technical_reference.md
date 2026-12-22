@@ -333,10 +333,9 @@ The coupled-deck seven-seat validation game (1,003,570 nodes, 200 bb, RTX
 averaged **4.68 seconds per iteration** (39 minutes in iteration work, plus
 accuracy checks and saves). This is substantially more computation than the
 legacy product model. GPU scratch batches shrink to fit memory, which slows
-the solve; where they would have to, or where the heads-up equity cache has no
-room, the game is solved in parts instead (large-game mode), which has room
-for both. So is a game of 2 million nodes or more that is too big for the
-shared evaluation plan. The answer is the same. CPU uses the
+the solve, the bigger the game the more; where large-game mode is the faster
+way, a game that would still fit in one piece is solved in parts instead, with
+the same answer (`slower_than_parts` in `preflop/gpu.rs`). CPU uses the
 same model but large multiway trees are much slower. See the
 [validation evidence](../research/multiway-equity-audit/README.md).
 

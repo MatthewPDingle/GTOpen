@@ -1443,29 +1443,24 @@ fn multiway_terminal_key_stats(s: &PreflopSolver, sources: &[u32], terms: &[u32]
     );
 }
 
-/// From this many nodes on, large-game mode is the faster plan even where the
-/// normal one has room for full batches and its cache (an RTX 5090 with
-/// 2,003,000 nodes: 0.22 s a round against 0.23, 1.4 s against 1.7 on every
-/// sample). Smaller games lose more to the extra launches than they gain.
-const PARTS_FROM_NODES: usize = 2_000_000;
-
 /// Why large-game mode should take a game of `nodes` nodes over a normal plan
-/// with these choices, or None when the normal plan is the faster one. A plan
-/// that memory has cut to smaller multiway batches lost in every game timed
-/// (700,000 to 5.8M nodes, batches of 2 to 23): 1.2 to 2.8 times slower, 2 to 5.6
-/// on every sample.
+/// with these choices, or None when the normal plan is the faster one. The
+/// parts cost extra launches, which small games feel most; a normal plan that
+/// memory has cut to smaller batches, or that has no room for the heads-up
+/// cache, loses more the bigger the game. From timings on an RTX 5090 of ten
+/// games of 205,000 to 5.8M nodes, with the whole card and with limits of
+/// 1,500 to 8,200 MB (examples/preflop_layouts.rs).
 fn slower_than_parts(nodes: usize, mw_batch: usize, hu_cache_left_out: bool) -> Option<String> {
-    if mw_batch < 32 {
-        Some(format!(
-            "in one piece there is only room for {mw_batch}-sample multiway batches"
-        ))
-    } else if hu_cache_left_out {
-        Some("in one piece there is no room for the heads-up cache".into())
-    } else if nodes >= PARTS_FROM_NODES {
-        Some(format!("{nodes} nodes solve faster in parts"))
-    } else {
-        None
-    }
+    let parts_from = match mw_batch {
+        32.. if !hu_cache_left_out => 2_000_000,
+        16.. => 800_000,
+        8.. => 400_000,
+        _ => 200_000,
+    };
+    (nodes >= parts_from).then(|| {
+        let cache = if hu_cache_left_out { "no" } else { "a" };
+        format!("in parts it is faster than in one piece with {mw_batch}-sample multiway batches and {cache} heads-up cache")
+    })
 }
 
 impl PreflopGpu {
@@ -1576,9 +1571,10 @@ impl PreflopGpu {
         )
     }
 
-    /// `new`, but declined where large-game mode is faster
+    /// `new` for a game that large-game mode covers: multiway batches of 32,
+    /// 16, 8, 4, 2 or 1 samples, and declined where the parts are faster
     /// (`slower_than_parts`).
-    fn new_if_faster_than_parts(s: &PreflopSolver, budget_mb: u64) -> Result<Self, String> {
+    fn new_or_parts(s: &PreflopSolver, budget_mb: u64) -> Result<Self, String> {
         Self::construct(
             s, budget_mb, true, false, false, false, None, false, true, None,
         )
@@ -1587,8 +1583,7 @@ impl PreflopGpu {
     /// `large` = None builds the normal plan exactly as before. Some swaps
     /// in large-game mode's block tables and scratch sizes (large_game.rs);
     /// the kernels and every other table are the same. `or_parts`
-    /// declines a normal plan that large-game mode beats, before anything of
-    /// it is on the card.
+    /// is for `new_or_parts`; it declines before anything is on the card.
     fn construct(
         s: &PreflopSolver,
         budget_mb: u64,
@@ -1988,6 +1983,15 @@ impl PreflopGpu {
             mw_cache_len = plan.cache_len;
             use_mw_normalized = plan.normalized_bytes != 0;
             mw_normalized_len = (plan.normalized_bytes / 4).max(1);
+            // Packed rows that can rotate the samples need batches that divide
+            // the rotation's steps, and both are worth more than a few samples
+            // a batch (16 packed beat 22 and 26 plain, 8 beat 11 to 14).
+            let whole = 1 << mw_batch.ilog2();
+            if or_parts && use_mw_normalized && use_mw_prepared && whole < mw_batch {
+                mw_cache_len = mw_cache_len / mw_batch * whole;
+                mw_batch = whole;
+                mw_reference = None; // the heads-up cache may fit now
+            }
             need += (fixed + plan.normalized_bytes + mw_cache_len * 4) as f64 / 1e6;
         } else {
             mw_plan = EquityCachePlan::disabled(np);

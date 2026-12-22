@@ -170,7 +170,7 @@ impl PreflopGpu {
     }
 
     /// The whole tree at once: shared evaluation, else the normal plan (with
-    /// `or_parts`, only where large-game mode is not faster).
+    /// `or_parts`, `new_or_parts`).
     fn adaptive_with_offsets(
         s: &PreflopSolver,
         budget_mb: u64,
@@ -178,6 +178,13 @@ impl PreflopGpu {
         narrow: bool,
         or_parts: bool,
     ) -> Result<(Self, ThroughputSelection), String> {
+        let normal = || {
+            if or_parts {
+                Self::new_or_parts(s, budget_mb)
+            } else {
+                Self::new(s, budget_mb)
+            }
+        };
         let mut static_error = None;
         let (mut g, mut report) = choose(
             budget_mb,
@@ -209,13 +216,7 @@ impl PreflopGpu {
                     }
                 }
             },
-            || {
-                if or_parts {
-                    Self::new_if_faster_than_parts(s, budget_mb)
-                } else {
-                    Self::new(s, budget_mb)
-                }
-            },
+            normal,
         )?;
         // Packed rows cannot rotate the samples unless the batches divide the
         // rotation's steps, and the rotation is worth more than the packing.
@@ -228,7 +229,7 @@ impl PreflopGpu {
                 Ok(g) => g,
                 Err(error) => {
                     static_error = Some(error);
-                    Self::new(s, budget_mb)?
+                    normal()?
                 }
             };
         }
@@ -250,19 +251,34 @@ impl PreflopGpu {
 
 #[cfg(test)]
 mod choice_tests {
-    use super::super::{slower_than_parts, PARTS_FROM_NODES};
+    use super::super::slower_than_parts;
 
     #[test]
-    fn a_normal_plan_gives_way_when_memory_cuts_it_or_the_game_is_big() {
-        assert_eq!(slower_than_parts(700_000, 32, false), None);
-        for batch in [1, 2, 7, 16, 22] {
-            let why = slower_than_parts(700_000, batch, false).unwrap();
-            assert!(why.contains(&format!("{batch}-sample")), "{why}");
+    fn parts_take_over_sooner_the_less_a_normal_plan_has_room_for() {
+        // (nodes, batch, heads-up cache left out), as timed
+        for (nodes, batch, no_cache) in [
+            (205_139, 16, true),
+            (205_139, 8, true),
+            (410_270, 16, true),
+            (715_540, 16, true),
+            (1_751_033, 32, false),
+        ] {
+            assert_eq!(slower_than_parts(nodes, batch, no_cache), None, "{nodes}");
         }
-        let why = slower_than_parts(700_000, 32, true).unwrap();
-        assert!(why.contains("cache"), "{why}");
-        assert_eq!(slower_than_parts(PARTS_FROM_NODES - 1, 32, false), None);
-        assert!(slower_than_parts(PARTS_FROM_NODES, 32, false).is_some());
+        for (nodes, batch, no_cache) in [
+            (410_270, 8, true),
+            (715_540, 8, true),
+            (875_521, 16, true),
+            (1_751_033, 2, true),
+            (2_002_960, 32, false),
+            (2_890_084, 16, true),
+            (5_779_786, 4, true),
+        ] {
+            assert!(
+                slower_than_parts(nodes, batch, no_cache).is_some(),
+                "{nodes}"
+            );
+        }
     }
 }
 
