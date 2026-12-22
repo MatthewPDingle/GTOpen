@@ -147,10 +147,9 @@ fn preflop(args: &[String]) {
                 break;
             }
         }
-        return;
     }
     #[cfg(feature = "gpu")]
-    {
+    if !cpu {
         use solver::preflop::gpu::{PreflopGpu, LEARN_SAMPLES, LEARN_SEED, ROTATE_ABOVE_GAP};
         let switch_every: u32 = env("TRACE_SWITCH_EVERY")
             .and_then(|v| v.parse().ok())
