@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.64.2 - 2026-12-23
+
+- Preflop Lab: all-in equities are now exact. GTOpen looked up how often one hand beats another in a table made from 20,000 random deals per matchup, which was a quarter of a point off on average and 1.2 points at worst: 33 against A2o read 67.6% and is 68.8%. The new table counts every possible board.
+- Expect small changes. At 100 bb the ranges barely move. With short stacks a few borderline hands can switch, such as 76s on the button between a small raise and a shove at 15 bb. In the games we compared, playing the old answers cost less than 0.1 bb per 100 hands.
+- Games you saved keep their strategies. Their EVs can differ in the last digits, because they are worked out with the new table.
+- Pots with three or more players all-in are priced another way and do not change.
+- Thanks to adihebbalae for the report (issue 123).
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.64.1 - 2026-12-22
 
 - Solves on a graphics card finish 5 to 29% sooner, with the same answers. A solve stops now and then to check how accurate it is, and to copy the unfinished strategies over so you can browse them. It did both more often than was useful. It now works out from its last checks when the target can be reached and leaves out the checks before that, and it copies less often when a copy is slow.
