@@ -8,6 +8,7 @@
 //! (default all), RESOLVE_BOARDS (comma separated), RESOLVE_TARGET (% pot,
 //! default 0.3), RESOLVE_EVERY (rounds between checks, default 10),
 //! RESOLVE_REFERENCE (% pot of the long solve; none by default),
+//! RESOLVE_CLOCK (discount clocks an edited spot starts with, comma separated),
 //! RESOLVE_CPU=1 (stay on the processor in a gpu build).
 
 use std::{sync::Arc, time::Instant};
@@ -27,6 +28,11 @@ fn env(name: &str, default: &str) -> String {
 
 fn number(name: &str, default: &str) -> f64 {
     env(name, default).parse().unwrap()
+}
+
+fn list(name: &str, default: &str) -> Vec<u32> {
+    let text = env(name, default);
+    text.split(',').map(|x| x.parse().unwrap()).collect()
 }
 
 fn boards() -> Vec<String> {
@@ -171,24 +177,33 @@ fn distance(s: &Solver, truth: &Solver) -> (f64, f64) {
     (ev / ev_mass / pot * 100.0, play / play_mass * 100.0)
 }
 
-/// Solve one case the old way and the new way and print what each took.
-/// Returns the (old, new) rounds and seconds.
-fn compare(name: &str, mut old: Solver, mut new: Solver, spent: f64) -> [f64; 4] {
+/// The long solve of `case` (its spot and locks), if one is asked for: from
+/// nothing and by another algorithm, so that it owes nothing to the start or
+/// the path of either side.
+fn long_solve(case: &Solver) -> Option<Solver> {
+    let pct = std::env::var("RESOLVE_REFERENCE").ok()?;
+    let mut s = Solver::with_storage(case.spot.clone(), Storage::F32);
+    s.algo = Algorithm::CfrPlus;
+    s.locks = case.locks.clone();
+    let long = run(&mut s, pct.parse().unwrap());
+    assert!(long.rounds < MAX_ROUNDS, "the long solve stopped early");
+    Some(s)
+}
+
+/// Solve one case the old way and the new way and print what each took and
+/// how far each is from `truth`. Returns the (old, new) rounds and seconds.
+fn compare(
+    name: &str,
+    mut old: Solver,
+    mut new: Solver,
+    spent: f64,
+    truth: Option<&Solver>,
+) -> [f64; 4] {
     let target = number("RESOLVE_TARGET", "0.3");
-    let truth = std::env::var("RESOLVE_REFERENCE").ok().map(|pct| {
-        // from nothing and by another algorithm, so that it owes nothing to
-        // the start or the path of either side
-        let mut s = Solver::with_storage(old.spot.clone(), Storage::F32);
-        s.algo = Algorithm::CfrPlus;
-        s.locks = old.locks.clone();
-        let long = run(&mut s, pct.parse().unwrap());
-        assert!(long.rounds < MAX_ROUNDS, "the long solve stopped early");
-        s
-    });
     let a = run(&mut old, target);
     let b = run(&mut new, target);
     let mut line = format!(
-        "  {name:30} old {:4} rounds {:6.1} s ({:.3}%) | new {:4} rounds {:6.1} s ({:.3}%)",
+        "  {name:38} old {:4} rounds {:6.1} s ({:.3}%) | new {:4} rounds {:6.1} s ({:.3}%)",
         a.rounds,
         a.seconds,
         a.pct,
@@ -197,12 +212,12 @@ fn compare(name: &str, mut old: Solver, mut new: Solver, spent: f64) -> [f64; 4]
         b.pct
     );
     if let Some(truth) = truth {
-        let ((e0, s0), (e1, s1)) = (distance(&old, &truth), distance(&new, &truth));
+        let ((e0, s0), (e1, s1)) = (distance(&old, truth), distance(&new, truth));
         // what an ordinary solve of this game leaves at the same target
         let mut cold = Solver::with_storage(old.spot.clone(), Storage::Compressed);
         cold.locks = old.locks.clone();
         let c = run(&mut cold, target);
-        let (e2, s2) = distance(&cold, &truth);
+        let (e2, s2) = distance(&cold, truth);
         line += &format!(
             " | off the long solve: EV {e0:.3} / {e1:.3}% pot, play {s0:.1} / {s1:.1}% (from nothing {} rounds, {e2:.3}, {s2:.1})",
             c.rounds
@@ -277,7 +292,8 @@ fn locked(cases: &[LockChange], what: &str) {
             let mut new = old.fork().unwrap();
             old.accept_locks();
             new.restart_after_locks(new.iteration);
-            rows.push(compare(name, old, new, 0.0));
+            let truth = long_solve(&old);
+            rows.push(compare(name, old, new, 0.0, truth.as_ref()));
         }
     }
     total(what, &rows);
@@ -358,7 +374,10 @@ fn edits() {
             (c.tree.rake_pct, c.tree.rake_cap) = (0.05, 20.0)
         }),
     ];
-    let mut rows = vec![];
+    let mut rows: Vec<(u32, Vec<[f64; 4]>)> = list("RESOLVE_CLOCK", &WARM_CLOCK.to_string())
+        .into_iter()
+        .map(|clock| (clock, vec![]))
+        .collect();
     for board in boards() {
         let mut base = solver(config(&board, MENU));
         let first = run(&mut base, number("RESOLVE_TARGET", "0.3"));
@@ -371,29 +390,33 @@ fn edits() {
         for (name, change) in &cases {
             let mut cfg = config(&board, MENU);
             change(&mut cfg);
-            let old = solver(cfg);
-            let near = base.is_near(&old.spot);
-            let mut new = Solver::with_storage(old.spot.clone(), Storage::Compressed);
-            let t = Instant::now();
-            new.warm_start(&base.warm_source(), WARM_CLOCK).unwrap();
-            let name = format!("{name}{}", if near { "" } else { " (too far)" });
-            let row = compare(&name, old, new, t.elapsed().as_secs_f64());
-            if near {
-                rows.push(row);
+            let spot = Arc::new(Spot::new(cfg).unwrap());
+            let start = || Solver::with_storage(spot.clone(), Storage::Compressed);
+            let near = base.is_near(&spot);
+            let truth = long_solve(&start());
+            for (clock, rows) in &mut rows {
+                let mut new = start();
+                let t = Instant::now();
+                new.warm_start(&base.warm_source(), *clock).unwrap();
+                let far = if near { "" } else { " (too far)" };
+                let spent = t.elapsed().as_secs_f64();
+                let name = format!("{name}, clock {clock}{far}");
+                let row = compare(&name, start(), new, spent, truth.as_ref());
+                if near {
+                    rows.push(row);
+                }
             }
         }
     }
-    total("EDITS", &rows);
+    for (clock, rows) in &rows {
+        total(&format!("EDITS, clock {clock}"), rows);
+    }
 }
 
 /// A tree with many sizes: from nothing, or from a few rounds of the same
 /// spot with one size a street. RESOLVE_RICH and RESOLVE_LEAN are menus
 /// separated by ";", RESOLVE_LEAN_ROUNDS and RESOLVE_LEAN_CLOCK lists.
 fn rich() {
-    let list = |name: &str, default: &str| -> Vec<u32> {
-        let text = env(name, default);
-        text.split(',').map(|x| x.parse().unwrap()).collect()
-    };
     let menus = env(
         "RESOLVE_RICH",
         "33 75 125/50 100|33 75 125/50 100|33 75 125/50 100;33 75/60|33 75/60|33 75/60",
