@@ -180,6 +180,8 @@ def card_turn():
 def solve_in_app(url, name, old):
     """One press of SOLVE on a fresh spot: seconds, rounds, checks, the end."""
     kind, spot, target = APP[name]
+    # a spot like the one before would start from its answer
+    call(url, "/api/spot", {**heads_up("2c2d2h2s3c")[1], "range_oop": "AA", "range_ip": "KK"})
     call(url, f"/api{kind}/spot", spot)
     if kind == "/preflop":
         body = {"iterations": 3000, "target_gap": target, "early_preview": True}
