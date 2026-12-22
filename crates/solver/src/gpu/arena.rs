@@ -87,6 +87,18 @@ impl<'a> ZeroCheck<'a> {
         }
     }
 
+    /// `blank`: the caller knows the store is as it was made, all +0.0.
+    pub(super) fn known(store: &'a Store, blank: bool) -> Self {
+        if blank {
+            Self {
+                store,
+                positive: true,
+            }
+        } else {
+            Self::new(store)
+        }
+    }
+
     fn positive_for(&self, store: &Store) -> Option<bool> {
         std::ptr::eq(self.store, store).then_some(self.positive)
     }

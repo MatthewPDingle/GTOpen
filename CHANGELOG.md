@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.60.1 - 2026-12-22
+
+- Reports and My Hands finish sooner when the graphics card solves them, with exactly the same answers. The card used to wait while the last flop was written down and the next one was made ready. Now those happen beside it: the next flop is set up and the last one is read while the card solves the one between. Making the card ready for a flop is also quicker.
+- Measured on an RTX 5090: a report over 8 flops went from 55 to 33 seconds, one with WHY over 4 flops from 48 to 32, and a check of 24 hands from 52 to 36. A report against a player model gains little (60 to 56 seconds), because nearly all of its time is the solve itself. Every number in them is the same to the last digit.
+- Without a graphics card nothing changes: the solve already uses the whole processor.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.60.0 - 2026-12-22
 
 - New tab, 5 · PRACTICE: you see the table and act, and the solve's answer comes after you do. It is the same answer an opened hand in My Hands shows: what the solve does with your cards, what each action gives up, ODDS and WHY.
