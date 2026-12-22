@@ -258,6 +258,8 @@ type LockChange = (&'static str, fn(&mut Solver));
 /// Every change on every board: go on as before, or restart.
 fn locked(cases: &[LockChange], what: &str) {
     let mut rows = vec![];
+    // the same for both sides, so not in their times
+    let mut setting = 0.0;
     for board in boards() {
         let mut base = solver(config(&board, MENU));
         let first = run(&mut base, number("RESOLVE_TARGET", "0.3"));
@@ -269,7 +271,9 @@ fn locked(cases: &[LockChange], what: &str) {
         );
         for (name, change) in cases {
             let mut old = base.fork().unwrap();
+            let t = Instant::now();
             change(&mut old);
+            setting += t.elapsed().as_secs_f64();
             let mut new = old.fork().unwrap();
             old.accept_locks();
             new.restart_after_locks(new.iteration);
@@ -277,6 +281,7 @@ fn locked(cases: &[LockChange], what: &str) {
         }
     }
     total(what, &rows);
+    println!("  setting the {} locks took {setting:.1} s", rows.len());
 }
 
 #[test]
