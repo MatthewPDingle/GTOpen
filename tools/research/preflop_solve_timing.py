@@ -16,6 +16,7 @@ solver --example preflop_compare`. Standard library only.
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -41,7 +42,9 @@ def payouts(left, table, stack):
 
 SEATS = {
     6: ["UTG", "HJ", "CO", "BTN", "SB", "BB"],
+    7: ["UTG", "LJ", "HJ", "CO", "BTN", "SB", "BB"],
     8: ["UTG", "UTG1", "LJ", "HJ", "CO", "BTN", "SB", "BB"],
+    9: ["UTG", "UTG1", "UTG2", "LJ", "HJ", "CO", "BTN", "SB", "BB"],
 }
 
 
@@ -95,6 +98,24 @@ GAMES = {
     ),
 }
 
+EIGHT = dict(stack=150.0, open_raises=[3.0], max_raises=3, add_allin=False, rake_pct=10.0, rake_cap=4.0, **CASH)
+SMALLER = dict(stack=150.0, open_raises=[3.0], max_raises=3, add_allin=False, rake_pct=5.0, rake_cap=3.0, **CASH)
+
+# Cash games from 0.2 to 5.8 million nodes, all of which fit a 32 GB card in
+# one piece: which GPU layout is faster at which size.
+LADDER = {
+    "n0205k": game(8, **EIGHT),
+    "n0410k": game(8, **{**EIGHT, "open_raises": [3.0, 5.0]}),
+    "n0502k": game(7, **SMALLER, limp=True),
+    "n0716k": game(6, **{**SMALLER, "stack": 100.0, "open_raises": [2.5, 4.0], "max_raises": 4, "add_allin": True}, limp=True),
+    "n0876k": game(9, **SMALLER),
+    "n1001k": game(7, **{**SMALLER, "add_allin": True}, limp=True),
+    "n1751k": game(9, **{**SMALLER, "open_raises": [3.0, 5.0]}),
+    "n2003k": game(7, **{**SMALLER, "open_raises": [3.0, 5.0], "add_allin": True}, limp=True),
+    "n2890k": game(8, **EIGHT, limp=True),
+    "n5780k": game(8, **{**EIGHT, "add_allin": True}, limp=True),
+}
+
 
 def call(url, path, body=None):
     data = None if body is None else json.dumps(body).encode()
@@ -133,7 +154,7 @@ def go(args, name, iterations, target):
 
 
 def solve(args, name):
-    built = call(args.url, "/api/preflop/spot", GAMES[name])
+    built = call(args.url, "/api/preflop/spot", {**GAMES, **LADDER}[name])
     row = go(args, name, args.iterations, args.target)
     row["nodes"] = built.get("nodes")
     if args.save:
@@ -187,6 +208,13 @@ def compare(args):
               f"({b['reason']}); a seat's EV moved at most {ev:.4f} bb")
 
 
+def write(args):
+    os.makedirs(args.folder, exist_ok=True)
+    for name, config in {**GAMES, **LADDER}.items():
+        with open(os.path.join(args.folder, name + ".json"), "w") as f:
+            json.dump(config, f)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="what", required=True)
@@ -204,10 +232,12 @@ def main():
     c = sub.add_parser("compare")
     c.add_argument("before")
     c.add_argument("after")
+    w = sub.add_parser("write", help="save every game as FOLDER/NAME.json, for the solver's examples")
+    w.add_argument("folder")
     args = p.parse_args()
     if args.what == "run" and args.reference and not args.save:
         p.error("--reference needs --save")
-    run(args) if args.what == "run" else compare(args)
+    {"run": run, "compare": compare, "write": write}[args.what](args)
 
 
 if __name__ == "__main__":
