@@ -1,0 +1,97 @@
+PokerStars Hand #9101: Tournament #345, $5.00+$0.50 USD Hold'em No Limit - Level IV (50/100) - 2026/12/10 20:15:01 ET
+Table '345 7' 6-max Seat #3 is the button
+Seat 1: villain_a (2512 in chips)
+Seat 2: villain_b (1912 in chips)
+Seat 3: Hero (2112 in chips)
+Seat 4: villain_c (812 in chips)
+Seat 5: villain_d (2262 in chips)
+Seat 6: villain_e (2012 in chips) is sitting out
+villain_a: posts the ante 12
+villain_b: posts the ante 12
+Hero: posts the ante 12
+villain_c: posts the ante 12
+villain_d: posts the ante 12
+villain_e: posts the ante 12
+villain_c: posts small blind 50
+villain_d: posts big blind 100
+*** HOLE CARDS ***
+Dealt to Hero [As Qd]
+villain_e: folds
+villain_a: folds
+villain_b: folds
+Hero: raises 120 to 220
+villain_c: folds
+villain_d: calls 120
+*** FLOP *** [Qh 8s 4d]
+villain_d: checks
+Hero: bets 180
+villain_d: calls 180
+*** TURN *** [Qh 8s 4d] [2c]
+villain_d: checks
+Hero: checks
+*** RIVER *** [Qh 8s 4d 2c] [Ks]
+villain_d: bets 460
+Hero: calls 460
+*** SHOW DOWN ***
+villain_d: shows [Kh Jh] (a pair of Kings)
+Hero: mucks hand
+villain_d collected 1842 from pot
+*** SUMMARY ***
+Total pot 1842 | Rake 0
+
+Poker Hand #TM9102: Tournament #346, Daily Classic $10 Hold'em No Limit - Level12(1,250/2,500) - 2026/12/11 18:02:11
+Table '12' 6-max Seat #2 is the button
+Seat 1: v1 (20,300 in chips)
+Seat 2: v2 (90,300 in chips)
+Seat 3: v3 (60,300 in chips)
+Seat 4: Hero (30,300 in chips)
+v1: posts the ante 300
+v2: posts the ante 300
+v3: posts the ante 300
+Hero: posts the ante 300
+v3: posts small blind 1,250
+Hero: posts big blind 2,500
+*** HOLE CARDS ***
+Dealt to v1
+Dealt to v2
+Dealt to v3
+Dealt to Hero [9h 9c]
+v1: folds
+v2: raises 2,750 to 5,250
+v3: folds
+Hero: raises 24,750 to 30,000 and is all-in
+v2: folds
+Uncalled bet (24,750) returned to Hero
+Hero collected 12,950 from pot
+*** SUMMARY ***
+Total pot 12,950 | Rake 0
+
+PokerStars Hand #9103: Tournament #347, $4.60+$4.60+$0.80 USD Hold'em No Limit - Level I (10/20) - 2026/12/12 21:00:00 ET
+Table '347 1' 9-max Seat #1 is the button
+Seat 1: villain_a (1500 in chips, $4.60 bounty)
+Seat 2: Hero (1500 in chips, $4.60 bounty)
+Seat 3: villain_b (1500 in chips, $6.90 bounty)
+Hero: posts small blind 10
+villain_b: posts big blind 20
+*** HOLE CARDS ***
+Dealt to Hero [7h 7c]
+villain_a: folds
+Hero: raises 40 to 60
+villain_b: folds
+*** SUMMARY ***
+Total pot 40 | Rake 0
+
+Poker Hand #TM9104: Tournament #348, Bounty Hunters $5.40 Hold'em No Limit - Level3(50/100) - 2026/12/12 22:00:00
+Table '3' 6-max Seat #1 is the button
+Seat 1: v1 (10,000 in chips)
+Seat 2: Hero (10,000 in chips)
+Seat 3: v2 (10,000 in chips)
+Hero: posts small blind 50
+v2: posts big blind 100
+*** HOLE CARDS ***
+Dealt to Hero [Ah Kc]
+v1: folds
+Hero: raises 200 to 300
+v2: folds
+*** SUMMARY ***
+Total pot 200 | Rake 0

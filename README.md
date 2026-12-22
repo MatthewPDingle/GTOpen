@@ -164,6 +164,7 @@ Drop a hand history file on the tab, open the game you play in the Preflop Lab, 
 
 - **Worst first.** One line per hand: your cards, the spot, your costliest decision, what the solve does there with your exact cards, and the big blinds it cost. On top, in words: what you gave up per 100 hands and the one mistake that costs most.
 - **Live hands.** No file needed: ENTER A LIVE HAND opens a table you click. Seat, cards, each action, the board, in dollars or big blinds, with straddles and odd stacks, on the desktop or on a phone at the table. The hand is checked like any other.
+- **Tournaments.** Drop a tournament file and open a game with about the same stacks: the hands near that depth are checked, with your payouts counted before and after the flop. The rest say why they were left out. Knockouts are listed only, as bounties are not counted.
 - **Leaks.** Your mistakes added up by habit, costliest first: "BB against a BTN open: you fold too often", with how often you do it, how often the solve does with the same cards, and what it cost. Group them by spot, street, line or what you held, and click one to see its hands.
 - **You vs the solve.** The numbers a tracker shows (VPIP, PFR, 3-bet, c-bet, fold to a river bet and more), each beside how often the solve does it with the same cards in the same spots, and what the gap cost you.
 - **Preflop chart.** For a seat and a spot, the chart of what you did beside the solve's with the same cards, the hands you keep getting wrong framed, and the differences added up in words with their cost.
