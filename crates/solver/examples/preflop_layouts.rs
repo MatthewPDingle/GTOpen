@@ -4,7 +4,9 @@
 //!
 //! cargo run --release --features gpu -p solver --example preflop_layouts -- a.json b.json ...
 //! Env: LAYOUTS=whole,large    what to time: auto (what the app picks), whole (the tree
-//!                             in one piece), large (in parts) or large:PARTS
+//!                             in one piece), large (in parts), large:PARTS, or
+//!                             whole:BATCH (one piece, on the least memory that gives
+//!                             multiway batches of BATCH samples)
 //!      LAYOUT_ROUNDS=60       learning rounds on a rotating share of the samples
 //!      LAYOUT_FULL_ROUNDS=8   learning rounds on every sample after those
 //!      LAYOUT_BUDGET_MB       graphics memory a plan may use (default: free less 1,024 MB)
@@ -47,12 +49,38 @@ fn engine(s: &PreflopSolver, layout: &str, budget: u64) -> Result<(PreflopGpu, S
             Ok((g, format!("{}{packed}{why}", picked.mode)))
         }
         None if layout == "large" => Ok((PreflopGpu::new_large(s, budget)?, "large_game".into())),
+        Some(("whole", batch)) => {
+            let batch = batch.parse().map_err(|_| format!("bad layout {layout}"))?;
+            let budget = budget_for_batch(s, batch, budget)?;
+            let (g, plan) = engine(s, "whole", budget)?;
+            Ok((g, format!("{plan} in {budget} MB")))
+        }
         Some(("large", parts)) => {
             let parts = parts.parse().map_err(|_| format!("bad layout {layout}"))?;
             let g = PreflopGpu::new_large_pinned(s, budget, Some(parts), None)?;
             Ok((g, "large_game".into()))
         }
         _ => Err(format!("unknown layout {layout}")),
+    }
+}
+
+/// The least memory that gives the plan in one piece batches of `batch`
+/// samples, found by building it (batches grow with the memory).
+fn budget_for_batch(s: &PreflopSolver, batch: usize, most: u64) -> Result<u64, String> {
+    let least = solver::preflop::gpu::minimum_need_mb(s).ceil() as u64;
+    let given = |budget| PreflopGpu::new(s, budget).map_or(0, |g| g.layout().0);
+    let (mut low, mut high) = (least, most);
+    while low < high {
+        let middle = (low + high) / 2;
+        if given(middle) >= batch {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    match given(low) {
+        found if found == batch => Ok(low),
+        found => Err(format!("batches of {found}, not {batch}, in {low} MB")),
     }
 }
 
