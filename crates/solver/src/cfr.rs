@@ -53,6 +53,7 @@ pub struct Discounts {
     pub pos: f32,
     pub neg: f32,
     pub strat: f32,
+    pub over: f32,
 }
 
 impl Discounts {
@@ -65,6 +66,7 @@ impl Discounts {
                     pos: (ta / (ta + 1.0)) as f32,
                     neg: 0.5,
                     strat: (t / (t + 1.0)).powi(2) as f32,
+                    over: 1.0,
                 }
             }
             // RM+ flooring: multiplying a negative cumulative regret by 0
@@ -73,6 +75,7 @@ impl Discounts {
                 pos: 1.0,
                 neg: 0.0,
                 strat: (t / (t + 1.0)).powi(2) as f32,
+                over: 1.0,
             },
         }
     }
@@ -129,6 +132,7 @@ pub struct Solver {
     sym_dirty: bool,
     #[cfg(test)]
     traversal_visits: std::sync::atomic::AtomicUsize,
+    pub idle: Option<Box<crate::idle::Idle>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -240,6 +244,7 @@ impl Solver {
             sym_dirty: false,
             #[cfg(test)]
             traversal_visits: std::sync::atomic::AtomicUsize::new(0),
+            idle: None,
         }
     }
 
@@ -281,6 +286,7 @@ impl Solver {
             sym_dirty: self.sym_dirty,
             #[cfg(test)]
             traversal_visits: std::sync::atomic::AtomicUsize::new(0),
+            idle: None,
         })
     }
 
@@ -360,6 +366,12 @@ impl Solver {
             Storage::Compressed => Store::i16(len, num_nodes),
         };
         self.preds = Some(Box::new([mk(ds[0]), mk(ds[1])]));
+    }
+
+    pub fn begin_idle(&mut self) {
+        self.sym_dirty = true;
+        self.locks_moved = false;
+        self.iteration += 1;
     }
 
     pub fn iterate(&mut self) {
@@ -594,7 +606,8 @@ impl Solver {
                     for i in 0..nh {
                         let r = regrets[base + i];
                         let d = if r > 0.0 { disc.pos } else { disc.neg };
-                        regrets[base + i] = r * d + (vals[base + i] - out[i]);
+                        let x = r * d + (vals[base + i] - out[i]);
+                        regrets[base + i] = if x < 0.0 { x * disc.over } else { x };
                         strat[base + i] =
                             strat[base + i] * disc.strat + reach_p[i] * sigma[base + i];
                     }

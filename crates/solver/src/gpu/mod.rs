@@ -435,6 +435,8 @@ struct DownArgs {
     locks: u64,
     reach: [u64; 2],
     nh: [i32; 2],
+    /// Leave idle branches out: Some(true) in the pass that decides which.
+    idle: Option<bool>,
 }
 
 /// Buffers of an up sweep for traverser `p`.
@@ -453,6 +455,16 @@ struct UpArgs {
     locks: u64,
     own_reach: u64,
     opp_reach: u64,
+    idle: bool,
+}
+
+/// Device state of the idle branches (trial).
+struct IdleDev {
+    seen: CudaSlice<u32>,
+    state: CudaSlice<u32>,
+    times: CudaSlice<u32>,
+    keep: [CudaSlice<u16>; 2],
+    loud: [f32; 2],
 }
 
 pub struct GpuSolver {
@@ -471,6 +483,10 @@ pub struct GpuSolver {
     f_fit_dual: CudaFunction,
     f_rnr_mix: CudaFunction,
     f_restart_strat: CudaFunction,
+    f_idle_begin: CudaFunction,
+    f_down_action_idle: CudaFunction,
+    f_up_action_idle: CudaFunction,
+    idle: Option<IdleDev>,
 
     // plan metadata kept host-side
     /// Levels of the first sweep (the whole tree unless grouped).
@@ -713,7 +729,10 @@ impl GpuSolver {
         self.iteration = t;
         let disc = Discounts::for_iteration(self.algo, t);
         self.stream
-            .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
+            .memcpy_htod(
+                &[disc.pos, disc.neg, disc.strat, self.iteration as f32],
+                &mut self.d_disc,
+            )
             .map_err(e)?;
         self.sweep(p, None)?;
         self.stream
@@ -980,6 +999,25 @@ impl GpuSolver {
             f_fit_dual: func("fit_dual")?,
             f_rnr_mix: func("rnr_mix")?,
             f_restart_strat: func("restart_strat")?,
+            f_idle_begin: func("idle_begin")?,
+            f_down_action_idle: func("down_action_idle")?,
+            f_up_action_idle: func("up_action_idle")?,
+            idle: if std::env::var("GTOPEN_IDLE").is_ok_and(|v| v != "0") {
+                let share: f32 = std::env::var("GTOPEN_IDLE").unwrap().parse().unwrap();
+                let total = |w: &[f32]| w.iter().sum::<f32>() * share;
+                Some(IdleDev {
+                    seen: stream.alloc_zeros(plan.num_nodes).map_err(e)?,
+                    state: stream.alloc_zeros(plan.num_nodes).map_err(e)?,
+                    times: stream.alloc_zeros(plan.num_nodes).map_err(e)?,
+                    keep: [
+                        stream.alloc_zeros(data_len[0]).map_err(e)?,
+                        stream.alloc_zeros(data_len[1]).map_err(e)?,
+                    ],
+                    loud: [total(&plan.weights[0]), total(&plan.weights[1])],
+                })
+            } else {
+                None
+            },
             h_node_data_off: plan.node_data_off.clone(),
             h_node_level: {
                 // fits need single-sweep levels (with_options refuses them on grouped plans)
@@ -1082,7 +1120,7 @@ impl GpuSolver {
             d_cfv: stream
                 .alloc_zeros::<f32>(plan.cfv_blocks * plan.nh_max)
                 .map_err(e)?,
-            d_disc: stream.alloc_zeros::<f32>(3).map_err(e)?,
+            d_disc: stream.alloc_zeros::<f32>(4).map_err(e)?,
             d_eval_roots: stream.alloc_zeros::<f32>(4 * plan.nh_max).map_err(e)?,
             eval_graphs: [None, None],
             eval_warmed: [false; 2],
@@ -1145,7 +1183,10 @@ impl GpuSolver {
         self.iteration += 1;
         let disc = Discounts::for_iteration(self.algo, self.iteration);
         self.stream
-            .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
+            .memcpy_htod(
+                &[disc.pos, disc.neg, disc.strat, self.iteration as f32],
+                &mut self.d_disc,
+            )
             .map_err(e)?;
         let _ = &disc;
         let sweeps = self.sweep_list();
@@ -1209,7 +1250,10 @@ impl GpuSolver {
         self.iteration += 1;
         let disc = Discounts::for_iteration(self.algo, self.iteration);
         self.stream
-            .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
+            .memcpy_htod(
+                &[disc.pos, disc.neg, disc.strat, self.iteration as f32],
+                &mut self.d_disc,
+            )
             .map_err(e)?;
         let mut prof = Profile::default();
         for (p, reuse, free_pass) in self.sweep_list() {
@@ -1350,6 +1394,7 @@ impl GpuSolver {
             locks: dptr(locks, st),
             reach: [dptr(&self.d_reach[0], st), dptr(&self.d_reach[1], st)],
             nh: self.nh,
+            idle: None,
         }
     }
 
@@ -1415,6 +1460,7 @@ impl GpuSolver {
             locks: dptr(locks, st),
             own_reach: dptr(&self.d_reach[p], st),
             opp_reach: dptr(opp_reach, st),
+            idle: false,
         };
         let down = self.eval_down_args(false);
         for s in 1..self.sweeps.len() {
@@ -1449,6 +1495,31 @@ impl GpuSolver {
         prof_acc(&self.stream, prof, 0, t0)
     }
 
+    /// Device pointers of the idle state, null when nothing is left out.
+    fn idle_ptrs(&self, on: bool) -> (u64, u64, u64) {
+        match &self.idle {
+            Some(d) if on => {
+                let st = &self.stream;
+                (dptr(&d.seen, st), dptr(&d.state, st), dptr(&d.times, st))
+            }
+            _ => (0, 0, 0),
+        }
+    }
+
+    /// (trial) nodes visited in the last round, by kind of node.
+    pub fn idle_live(&self, solver: &Solver) -> Result<[(usize, usize); 4], String> {
+        let mut out = [(0, 0); 4];
+        if let Some(d) = &self.idle {
+            let seen = self.stream.clone_dtoh(&d.seen).map_err(e)?;
+            for (n, node) in solver.spot.tree.nodes.iter().enumerate() {
+                let o = &mut out[node.kind as usize];
+                o.1 += (seen[n] > 0) as usize;
+                o.0 += (seen[n] == self.iteration) as usize;
+            }
+        }
+        Ok(out)
+    }
+
     /// Chance edges `sp`: child reach = parent reach without the hands that
     /// hold the dealt card (both players).
     fn down_edges(
@@ -1463,6 +1534,8 @@ impl GpuSolver {
         let start = sp.start as i32;
         let count = sp.count as i32;
         let t0 = profq(prof);
+        let (seen, state, times) = self.idle_ptrs(a.idle.is_some());
+        let first = (a.idle == Some(true)) as i32;
         unsafe {
             self.stream
                 .launch_builder(&self.f_down_chance)
@@ -1479,6 +1552,11 @@ impl GpuSolver {
                 .arg(&a.reach[1])
                 .arg(&a.nh[0])
                 .arg(&a.nh[1])
+                .arg(&seen)
+                .arg(&state)
+                .arg(&times)
+                .arg(&self.d_disc)
+                .arg(&first)
                 .launch(Self::cfg(sp.count, 0))
                 .map_err(e)?;
         }
@@ -1501,6 +1579,43 @@ impl GpuSolver {
                 let start = sp.start as i32;
                 let count = sp.count as i32;
                 let t0 = profq(prof);
+                if let (Some(d), Some(first)) = (&self.idle, a.idle) {
+                    let first = first as i32;
+                    unsafe {
+                        self.stream
+                            .launch_builder(&self.f_down_action_idle)
+                            .arg(&self.d_action_nodes)
+                            .arg(&start)
+                            .arg(&count)
+                            .arg(&self.d_node_player)
+                            .arg(&self.d_node_na)
+                            .arg(&self.d_node_data_off)
+                            .arg(&self.d_node_children_start)
+                            .arg(&self.d_children)
+                            .arg(&self.d_rsrc[0])
+                            .arg(&self.d_rsrc[1])
+                            .arg(&a.arenas[0])
+                            .arg(&a.arenas[1])
+                            .arg(&a.locks)
+                            .arg(&self.d_lock_sigma)
+                            .arg(&a.reach[0])
+                            .arg(&a.reach[1])
+                            .arg(&a.nh[0])
+                            .arg(&a.nh[1])
+                            .arg(&d.seen)
+                            .arg(&d.state)
+                            .arg(&d.times)
+                            .arg(&self.d_disc)
+                            .arg(&d.loud[0])
+                            .arg(&d.loud[1])
+                            .arg(&first)
+                            .launch(Self::cfg(sp.count, 0))
+                            .map_err(e)?;
+                    }
+                    prof_acc(&self.stream, prof, 1, t0)?;
+                    self.down_edges(ls.edge, a, prof)?;
+                    continue;
+                }
                 unsafe {
                     self.stream
                         .launch_builder(&self.f_down_action)
@@ -1550,6 +1665,7 @@ impl GpuSolver {
             (a.opp_reach, a.own_reach)
         };
         let cfv = dptr(&self.d_cfv, st);
+        let (seen, _, _) = self.idle_ptrs(a.idle);
         let nh_p = self.nh[p];
         let nh_o = self.nh[1 - p];
         let nh_max = self.nh_max;
@@ -1587,6 +1703,8 @@ impl GpuSolver {
                         .arg(&nh_p)
                         .arg(&nh_o)
                         .arg(&nh_max)
+                        .arg(&seen)
+                        .arg(&self.d_disc)
                         .launch(Self::cfg(sp.count, nh_o as u32 * 4))
                         .map_err(e)?;
                 }
@@ -1627,6 +1745,8 @@ impl GpuSolver {
                         .arg(&nh_p)
                         .arg(&nh_o)
                         .arg(&nh_max)
+                        .arg(&seen)
+                        .arg(&self.d_disc)
                         .launch(Self::cfg(sp.count, show_shared))
                         .map_err(e)?;
                 }
@@ -1655,6 +1775,8 @@ impl GpuSolver {
                         .arg(&cfv)
                         .arg(&nh_p)
                         .arg(&nh_max)
+                        .arg(&seen)
+                        .arg(&self.d_disc)
                         .launch(Self::cfg(sp.count, 0))
                         .map_err(e)?;
                 }
@@ -1697,6 +1819,40 @@ impl GpuSolver {
                 let count = sp.count as i32;
                 let t0 = profq(prof);
                 match a.eval {
+                    None if a.idle => {
+                        let d = self.idle.as_ref().expect("idle state");
+                        unsafe {
+                            self.stream
+                                .launch_builder(&self.f_up_action_idle)
+                                .arg(&self.d_action_nodes)
+                                .arg(&start)
+                                .arg(&count)
+                                .arg(&pi)
+                                .arg(&self.d_node_player)
+                                .arg(&self.d_node_na)
+                                .arg(&self.d_node_data_off)
+                                .arg(&self.d_node_children_start)
+                                .arg(&self.d_children)
+                                .arg(&a.regrets)
+                                .arg(&a.strat)
+                                .arg(&self.d_rsrc[p])
+                                .arg(&a.own_reach)
+                                .arg(&a.locks)
+                                .arg(&self.d_lock_sigma)
+                                .arg(&self.d_cfv_slot)
+                                .arg(&cfv)
+                                .arg(&self.d_disc)
+                                .arg(&nh_p)
+                                .arg(&nh_max)
+                                .arg(&d.seen)
+                                .arg(&d.state)
+                                .arg(&d.times)
+                                .arg(&d.keep[p])
+                                .arg(&d.loud[p])
+                                .launch(Self::cfg(sp.count, 0))
+                                .map_err(e)?;
+                        }
+                    }
                     None => unsafe {
                         self.stream
                             .launch_builder(&self.f_up_action)
@@ -1783,6 +1939,7 @@ impl GpuSolver {
             locks: dptr(&self.d_lock_off, st),
             reach,
             nh,
+            idle: None,
         };
         self.copy_root(reach, nh, &mut None)?;
         for s in 0..self.sweeps.len() {
@@ -1938,6 +2095,7 @@ impl GpuSolver {
                 locks: dptr(locks, st),
                 reach,
                 nh: down_nh,
+                idle: self.idle.as_ref().map(|_| p == 0),
             }
         };
         // A group's reaches outlive the group's sweep only when it is the
@@ -1951,6 +2109,18 @@ impl GpuSolver {
             }
         };
         self.copy_root(reach, down_nh, &mut prof)?;
+        if let (Some(d), Some(true)) = (&self.idle, root.idle) {
+            unsafe {
+                self.stream
+                    .launch_builder(&self.f_idle_begin)
+                    .arg(&d.seen)
+                    .arg(&d.state)
+                    .arg(&d.times)
+                    .arg(&self.d_disc)
+                    .launch(Self::cfg(1, 0))
+                    .map_err(e)?;
+            }
+        }
         self.down_sweep(0, &root, &mut prof)?;
 
         if let Some(r) = rnr.filter(|_| hero_vs_mix) {
@@ -1986,6 +2156,7 @@ impl GpuSolver {
             locks: dptr(up_locks, st),
             own_reach,
             opp_reach: reach[1 - p],
+            idle: self.idle.is_some(),
         };
         for s in 1..self.sweeps.len() {
             self.down_sweep(s, &group, &mut prof)?;
@@ -2909,7 +3080,10 @@ mod tests {
         gpu.iteration += 1;
         let d = Discounts::for_iteration(gpu.algo, gpu.iteration);
         gpu.stream
-            .memcpy_htod(&[d.pos, d.neg, d.strat], &mut gpu.d_disc)
+            .memcpy_htod(
+                &[d.pos, d.neg, d.strat, gpu.iteration as f32],
+                &mut gpu.d_disc,
+            )
             .unwrap();
         gpu.sweep(0, None).unwrap();
         gpu.sweep(1, None).unwrap();
@@ -2983,6 +3157,11 @@ mod tests {
                         .arg(&mut *reach1)
                         .arg(&nh0)
                         .arg(&nh1)
+                        .arg(&0u64)
+                        .arg(&0u64)
+                        .arg(&0u64)
+                        .arg(&gpu.d_disc)
+                        .arg(&0i32)
                         .launch(GpuSolver::cfg(sp.count, 0))
                         .unwrap();
                 }

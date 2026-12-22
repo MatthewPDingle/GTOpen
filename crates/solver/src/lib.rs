@@ -22,6 +22,7 @@ pub mod game;
 pub mod gpu;
 pub mod gpu_turn;
 pub mod icm;
+pub mod idle;
 pub mod lock_history;
 pub mod multiway;
 pub mod preflop;

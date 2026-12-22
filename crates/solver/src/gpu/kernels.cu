@@ -12,6 +12,43 @@ typedef unsigned long long u64;
 
 #define SENTINEL 0xFFFFFFFFu
 
+// Idle branches (trial). seen[n]: the round node n was last visited in.
+// state[n], of the edge into n: bits 0-7 rounds left out in a row, 8-15 that
+// count + 1 when it was entered again, 16-23 rounds since n's last visit,
+// 24 may be left out. times[n]: what a change counts for, player 0 in the
+// low half, player 1 in the high half.
+#define IDLE_WAIT 4u
+#define IDLE_LIMIT 16u
+#define IDLE_FROM 20u
+#define IDLE_READY (1u << 24)
+
+__device__ __forceinline__ void idle_enter(
+    u32* seen, u32* state, u32* times, u32 it, u32 n, u32 child, int actor)
+{
+    u32 before = seen[child];
+    u32 miss = before == 0u ? 1u : it - before;
+    if (miss > 255u) miss = 255u;
+    u32 rep = (state[child] & 255u) + 1u;
+    seen[child] = it;
+    state[child] = (rep << 8) | (miss << 16);
+    u32 t = times[n];
+    u32 t0 = t & 0xffffu, t1 = t >> 16;
+    if (actor == 0) t0 *= rep;
+    if (actor == 1) t1 *= rep;
+    if (t0 > 0xffffu) t0 = 0xffffu;
+    if (t1 > 0xffffu) t1 = 0xffffu;
+    times[child] = t0 | (t1 << 16);
+}
+
+extern "C" __global__ void idle_begin(
+    u32* seen, u32* state, u32* times, const float* __restrict__ disc)
+{
+    if (threadIdx.x != 0 || blockIdx.x != 0) return;
+    times[0] = 1u | (1u << 16);
+    state[0] = 0u;
+    idle_enter(seen, state, times, (u32)disc[3], 0u, 0u, -1);
+}
+
 // Initialize the root node's reach with the range weights.
 extern "C" __global__ void copy_root(
     const float* __restrict__ w0, const float* __restrict__ w1,
@@ -122,11 +159,17 @@ extern "C" __global__ void down_chance(
     const u32* __restrict__ cards, int start, int count,
     const u32* __restrict__ rsrc0, const u32* __restrict__ rsrc1,
     const u64* __restrict__ mask0, const u64* __restrict__ mask1,
-    float* reach0, float* reach1, int nh0, int nh1)
+    float* reach0, float* reach1, int nh0, int nh1,
+    u32* seen, u32* state, u32* times, const float* disc, int first)
 {
     int e = blockIdx.x;
     if (e >= count) return;
     u32 pn = parents[start + e], cn = childs[start + e];
+    if (seen) {
+        u32 it = (u32)disc[3];
+        if (seen[pn] != it) return;
+        if (first && threadIdx.x == 0) idle_enter(seen, state, times, it, pn, cn, -1);
+    }
     u64 cm = 1ull << cards[start + e];
     const float* pr0 = reach0 + (u64)rsrc0[pn] * nh0;
     const float* pr1 = reach1 + (u64)rsrc1[pn] * nh1;
@@ -147,7 +190,8 @@ extern "C" __global__ void up_fold(
     const u32* __restrict__ card_off, const u32* __restrict__ card_idx,
     const u32* __restrict__ same_p,
     const u32* __restrict__ cfv_slot, float* cfv,
-    int nh_p, int nh_o, int nh_max)
+    int nh_p, int nh_o, int nh_max,
+    const u32* seen, const float* disc)
 {
     extern __shared__ float local_reach[];
     __shared__ float s[52];
@@ -155,6 +199,7 @@ extern "C" __global__ void up_fold(
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
+    if (seen && seen[n] != (u32)disc[3]) return;
     const float* global_reach = (p == 0 ? reach1 : reach0)
         + (u64)(p == 0 ? rsrc1[n] : rsrc0[n]) * nh_o;
     for (int j = threadIdx.x; j < nh_o; j += blockDim.x)
@@ -210,12 +255,14 @@ extern "C" __global__ void up_show(
     const u32* __restrict__ same_p,
     const u32* __restrict__ pc1, const u32* __restrict__ pc2,
     const u32* __restrict__ cfv_slot, float* cfv,
-    int nh_p, int nh_o, int nh_max)
+    int nh_p, int nh_o, int nh_max,
+    const u32* seen, const float* disc)
 {
     extern __shared__ char shraw[];
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
+    if (seen && seen[n] != (u32)disc[3]) return;
     int slot = node_river_slot[n];
     int m_o = o_cnt[slot];
     u32 ob = o_off[slot];
@@ -365,11 +412,13 @@ extern "C" __global__ void up_chance(
     const float* __restrict__ node_cdiv,
     const u64* __restrict__ mask_p,
     const u32* __restrict__ hand_perm_p, // perm k at [k*nh_p, (k+1)*nh_p)
-    const u32* __restrict__ cfv_slot, float* cfv, int nh_p, int nh_max)
+    const u32* __restrict__ cfv_slot, float* cfv, int nh_p, int nh_max,
+    const u32* seen, const float* disc)
 {
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
+    if (seen && seen[n] != (u32)disc[3]) return;
     u32 t0 = cc_start[n];
     u32 t1 = t0 + cc_count[n];
     float inv = node_cdiv[n];
@@ -494,6 +543,233 @@ extern "C" __global__ void up_action(
     else if (na == 3) up_action_impl<3>(nodes, start, count, p, node_player, node_na, node_data_off, node_children_start, children, regrets_p, strat_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, nh_p, nh_max);
     else if (na == 4) up_action_impl<4>(nodes, start, count, p, node_player, node_na, node_data_off, node_children_start, children, regrets_p, strat_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, nh_p, nh_max);
     else up_action_impl<0>(nodes, start, count, p, node_player, node_na, node_data_off, node_children_start, children, regrets_p, strat_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, nh_p, nh_max);
+}
+
+// ---------------------------------------------------------------------------
+// Idle branches: the two action kernels of a sweep that leaves some out.
+// ---------------------------------------------------------------------------
+template<int NA>
+__device__ __forceinline__ void down_action_idle_impl(
+    u32 n, int actor, int na_,
+    const u64* __restrict__ node_data_off,
+    const u32* __restrict__ node_children_start,
+    const u32* __restrict__ children,
+    const u32* __restrict__ rsrc0, const u32* __restrict__ rsrc1,
+    const float* __restrict__ regrets0, const float* __restrict__ regrets1,
+    const long long* __restrict__ lock_off,
+    const float* __restrict__ lock_sigma,
+    float* reach0, float* reach1,
+    int nh0, int nh1,
+    u32* seen, u32* state, u32* times, u32 it, float loud, int first)
+{
+    const int na = NA == 0 ? na_ : NA;
+    u64 doff = node_data_off[n];
+    u32 cs = node_children_start[n];
+    const float* regs = actor == 0 ? regrets0 : regrets1;
+    float* reach_a = actor == 0 ? reach0 : reach1;
+    int nh_a = actor == 0 ? nh0 : nh1;
+    const u32* rs = actor == 0 ? rsrc0 : rsrc1;
+    const float* parent_reach = reach_a + (u64)rs[n] * nh_a;
+    long long loff = lock_off[n];
+    const float* sig = loff >= 0 ? lock_sigma + loff : (const float*)0;
+    float rc[8];
+    bool small = na <= 8;
+    u32 bits = 0u;
+    for (int i = threadIdx.x; i < nh_a; i += blockDim.x) {
+        float pr = parent_reach[i];
+        float sum = 0.f;
+        if (!sig) for (int a = 0; a < na; a++) {
+            float r = regs[doff + (u64)a * nh_a + i];
+            if (small) rc[a] = r;
+            sum += r > 0.f ? r : 0.f;
+        }
+        float uni = pr / (float)na;
+        for (int a = 0; a < na; a++) {
+            float v;
+            if (sig) v = pr * sig[a * nh_a + i];
+            else if (sum > 1e-12f) {
+                float r = small ? rc[a] : regs[doff + (u64)a * nh_a + i];
+                v = pr * ((r > 0.f ? r : 0.f) / sum);
+            } else v = uni;
+            if (v > loud) bits |= 1u << (a & 31);
+            reach_a[(u64)rs[children[cs + a]] * nh_a + i] = v;
+        }
+    }
+    if (!first) return;
+    for (int a = 0; a < na; a++) {
+        int any = __syncthreads_or((bits >> (a & 31)) & 1u);
+        if (threadIdx.x == 0) {
+            u32 c = children[cs + a];
+            u32 w = state[c];
+            if (!any && (w & IDLE_READY) && (w & 255u) + 1u < IDLE_WAIT && it - seen[c] < IDLE_LIMIT)
+                state[c] = w + 1u;
+            else
+                idle_enter(seen, state, times, it, n, c, actor);
+        }
+    }
+}
+
+extern "C" __global__ void down_action_idle(
+    const u32* __restrict__ nodes, int start, int count,
+    const int* __restrict__ node_player,
+    const int* __restrict__ node_na,
+    const u64* __restrict__ node_data_off,
+    const u32* __restrict__ node_children_start,
+    const u32* __restrict__ children,
+    const u32* __restrict__ rsrc0, const u32* __restrict__ rsrc1,
+    const float* __restrict__ regrets0, const float* __restrict__ regrets1,
+    const long long* __restrict__ lock_off,
+    const float* __restrict__ lock_sigma,
+    float* reach0, float* reach1,
+    int nh0, int nh1,
+    u32* seen, u32* state, u32* times, const float* __restrict__ disc,
+    float loud0, float loud1, int first)
+{
+    if (blockIdx.x >= (u32)count) return;
+    u32 n = nodes[start + blockIdx.x];
+    u32 it = (u32)disc[3];
+    if (seen[n] != it) return;
+    int actor = node_player[n];
+    if ((actor == 0 ? nh0 : nh1) == 0) return;
+    float loud = actor == 0 ? loud0 : loud1;
+    const int na = node_na[n];
+#define GO(K) down_action_idle_impl<K>(n, actor, na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1, nh0, nh1, seen, state, times, it, loud, first)
+    if (na == 2) GO(2); else if (na == 3) GO(3); else if (na == 4) GO(4); else GO(0);
+#undef GO
+}
+
+// Values kept for a branch that is left out: the high half of the float.
+__device__ __forceinline__ float idle_get(unsigned short q) { return __uint_as_float((u32)q << 16); }
+__device__ __forceinline__ unsigned short idle_put(float v) { return (unsigned short)((__float_as_uint(v) + 0x8000u) >> 16); }
+
+template<int NA>
+__device__ __forceinline__ void up_action_idle_impl(
+    u32 n, int p, int na_, bool own,
+    const u64* __restrict__ node_data_off,
+    const u32* __restrict__ node_children_start,
+    const u32* __restrict__ children,
+    float* regrets_p, float* strat_p,
+    const u32* __restrict__ rsrc_p,
+    const float* __restrict__ reach_p_buf,
+    const long long* __restrict__ lock_off,
+    const float* __restrict__ lock_sigma,
+    const u32* __restrict__ cfv_slot, float* cfv,
+    const float* __restrict__ disc,
+    int nh_p, int nh_max,
+    const u32* __restrict__ seen, u32* state, const u32* __restrict__ times,
+    unsigned short* keep, float loud)
+{
+    const int na = NA == 0 ? na_ : NA;
+    u32 cs = node_children_start[n];
+    u32 it = (u32)disc[3];
+    u32 live = 0u;
+    for (int a = 0; a < na; a++)
+        if (seen[children[cs + a]] == it) live |= 1u << (a & 31);
+    float* mine = cfv + (u64)cfv_slot[n] * nh_max;
+    if (!own) {
+        for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
+            float acc = 0.f;
+            for (int a = 0; a < na; a++)
+                if (live & (1u << (a & 31))) acc += cfv[(u64)cfv_slot[children[cs + a]] * nh_max + i];
+            mine[i] = acc;
+        }
+        return;
+    }
+    u64 doff = node_data_off[n];
+    const float* rp = reach_p_buf + (u64)rsrc_p[n] * nh_p;
+    long long loff = lock_off[n];
+    const float* lock = loff >= 0 ? lock_sigma + loff : (const float*)0;
+    float pos = disc[0], neg = disc[1], ds = disc[2], over = 1.f;
+    u32 k = (state[n] >> 16) & 255u;
+    float tm = (float)(p == 0 ? times[n] & 0xffffu : times[n] >> 16);
+    if (k > 1u && k < 255u) {
+        float a0 = pos, b0 = neg, c0 = ds;
+        for (u32 j = 1u; j < k; j++) { pos *= a0; neg *= b0; ds *= c0; }
+        over = 2.f / (float)k;
+    }
+    bool weigh = it + 1u >= IDLE_FROM;
+    u32 bits = 0u;
+    float rc[8], vc[8];
+    bool small = na <= 8;
+    #define VALUE(a) ((live & (1u << ((a) & 31))) ? cfv[(u64)cfv_slot[children[cs + (a)]] * nh_max + i] : idle_get(keep[doff + (u64)(a) * nh_p + i]))
+    for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
+        float sum = 0.f;
+        if (!lock) for (int a = 0; a < na; a++) {
+            float r = regrets_p[doff + (u64)a * nh_p + i];
+            if (small) rc[a] = r;
+            sum += r > 0.f ? r : 0.f;
+        }
+        float uni = 1.f / (float)na;
+        float reach = rp[i];
+        float out = 0.f;
+        for (int a = 0; a < na; a++) {
+            u64 idx = doff + (u64)a * nh_p + i;
+            float sig;
+            if (lock) sig = lock[a * nh_p + i];
+            else {
+                float r = small ? rc[a] : regrets_p[idx];
+                sig = sum > 1e-12f ? (r > 0.f ? r : 0.f) / sum : uni;
+            }
+            float v = VALUE(a);
+            if (small) vc[a] = v;
+            out += sig * v;
+            float share = reach * sig;
+            if (share > loud) bits |= 1u << (a & 31);
+            if (!lock) strat_p[idx] = strat_p[idx] * ds + share;
+        }
+        for (int a = 0; a < na; a++) {
+            u64 idx = doff + (u64)a * nh_p + i;
+            float val = small ? vc[a] : VALUE(a);
+            if (reach > loud && val > out) bits |= 1u << (a & 31);
+            if (lock) continue;
+            float r = small ? rc[a] : regrets_p[idx];
+            float x = r * (r > 0.f ? pos : neg) + (val - out) * tm;
+            regrets_p[idx] = x < 0.f ? x * over : x;
+        }
+        mine[i] = out;
+    }
+    if (!weigh) return;
+    for (int a = 0; a < na; a++) {
+        int any = __syncthreads_or((bits >> (a & 31)) & 1u);
+        u32 c = children[cs + a];
+        bool here = live & (1u << (a & 31));
+        if (any) {
+            if (!here && threadIdx.x == 0) state[c] &= ~IDLE_READY;
+        } else if (here) {
+            if (threadIdx.x == 0) state[c] |= IDLE_READY;
+            const float* v = cfv + (u64)cfv_slot[c] * nh_max;
+            for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
+                keep[doff + (u64)a * nh_p + i] = idle_put(v[i]);
+        }
+    }
+    #undef VALUE
+}
+
+extern "C" __global__ void up_action_idle(
+    const u32* __restrict__ nodes, int start, int count, int p,
+    const int* __restrict__ node_player, const int* __restrict__ node_na,
+    const u64* __restrict__ node_data_off,
+    const u32* __restrict__ node_children_start,
+    const u32* __restrict__ children,
+    float* regrets_p, float* strat_p,
+    const u32* __restrict__ rsrc_p,
+    const float* __restrict__ reach_p_buf,
+    const long long* __restrict__ lock_off,
+    const float* __restrict__ lock_sigma,
+    const u32* __restrict__ cfv_slot, float* cfv,
+    const float* __restrict__ disc,
+    int nh_p, int nh_max,
+    const u32* __restrict__ seen, u32* state, const u32* __restrict__ times,
+    unsigned short* keep, float loud)
+{
+    if (blockIdx.x >= (u32)count) return;
+    u32 n = nodes[start + blockIdx.x];
+    if (seen[n] != (u32)disc[3]) return;
+    const int na = node_na[n];
+    bool own = node_player[n] == p;
+#define GO(K) up_action_idle_impl<K>(n, p, na, own, node_data_off, node_children_start, children, regrets_p, strat_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, nh_p, nh_max, seen, state, times, keep, loud)
+    if (na == 2) GO(2); else if (na == 3) GO(3); else if (na == 4) GO(4); else GO(0);
+#undef GO
 }
 
 // Copy the first n floats (used to extract the root cfv span).
