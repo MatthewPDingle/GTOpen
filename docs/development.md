@@ -15,6 +15,19 @@ For installing and using the app, start with the [README](../README.md). For wor
 
 [Engine, runtime settings, CLI and API](technical_reference.md) is the main reference.
 
+### Using the solver crate on its own
+
+`crates/solver` does not build from `crates/` alone. It compiles in three files from
+other folders, so a sparse or vendored checkout needs these as well:
+
+- `tools/datagen/mixes.json`
+- `cache/contextual/ignition-nl10-reraise-v1.json`
+- `research/preflop-evolution/behavior/pass3/evidence-metadata.json`
+
+Keep `.cargo/config.toml` too: it builds for your own processor, which makes CPU solves
+faster. The Preflop Lab also reads its models from `cache/` when it runs, relative to
+the working directory.
+
 ## Tests
 
 ```sh

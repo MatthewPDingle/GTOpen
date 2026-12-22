@@ -487,14 +487,7 @@ pub fn leaves3(o: &Opts) {
         .positional
         .first()
         .unwrap_or_else(|| fail(super::USAGE.into()));
-    let samples = std::env::var("PREFLOP_EQ_SAMPLES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(20_000);
-    let eq = Arc::new(EquityTable::load_or_build(
-        "cache/preflop_eq169.bin",
-        samples,
-    ));
+    let eq = Arc::new(EquityTable::standard());
     let s = PreflopSolver::load_game(game, eq).unwrap_or_else(|e| fail(format!("{game}: {e}")));
     // Only a plain solve's ranges are the game's own (the rule of `share_situation`).
     if s.has_overrides() || s.hero.is_some() {

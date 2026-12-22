@@ -197,6 +197,21 @@ pub fn estimate_low_memory_bytes(spot: &crate::game::Spot, use_iso: bool) -> u64
         .total()
 }
 
+/// The smallest budget [`GpuSolver::new_with_budget`] accepts for `spot`. For
+/// a solve without node locks, fits or "trust the read". CPU only: builds the
+/// plan, no CUDA.
+pub fn estimate_resident_bytes(spot: &crate::game::Spot, use_iso: bool) -> u64 {
+    let plan = GpuPlan::build_with(
+        spot,
+        use_iso,
+        &PlanOptions {
+            terminal_scratch: false,
+        },
+    );
+    let compact = (plan.arena_elements[0] + plan.arena_elements[1]) as u64 * 8;
+    plan.staging_bytes() + compact + HEADROOM
+}
+
 /// The device layout of a resident `plan`: arenas full or compact, and
 /// optionally first-layer card groups (the layout and the groups for
 /// `GpuPlan::regroup`).
@@ -3469,6 +3484,36 @@ mod tests {
                 .err()
                 .expect(label);
             assert!(err.contains("spot needs"), "{label}: {err}");
+        }
+    }
+
+    /// `estimate_resident_bytes` is the exact edge of the budget rule of
+    /// `new_with_budget` (no CUDA: the rule runs before the card is touched).
+    #[test]
+    fn resident_estimate_is_the_least_budget_admitted() {
+        for board in ["KsQs2d", "7c7dAh", "KsQs2d9h", "KsQs2d9h3c"] {
+            let s = scratch_solver(board, 0.05);
+            let need = estimate_resident_bytes(&s.spot, true);
+            let o = HuGpuOptions {
+                terminal_scratch: Some(false),
+                max_cards_per_group: Some(0),
+                ..Default::default()
+            };
+            let plan = GpuPlan::build_with(
+                &s.spot,
+                true,
+                &PlanOptions {
+                    terminal_scratch: false,
+                },
+            );
+            for f32_store in [true, false] {
+                let fits = |budget| {
+                    choose_layout(&s.spot, &plan, &o, budget, f32_store, true, None, None, 0)
+                        .is_ok()
+                };
+                assert!(fits(need), "{board}");
+                assert!(!fits(need - 1), "{board}");
+            }
         }
     }
 

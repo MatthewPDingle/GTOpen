@@ -9,6 +9,15 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - There is nothing to set. The tag under 4 · MODEL says "blockers". A tournament game you saved earlier keeps the solve it has; BUILD GAME starts one with blockers.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
+## 1.65.1 - 2026-12-23
+
+- Preflop Lab: all-in equities are now exact. GTOpen looked up how often one hand beats another in a table made from 20,000 random deals per matchup, which was a quarter of a point off on average and 1.2 points at worst: 33 against A2o read 67.6% and is 68.8%. The new table counts every possible board.
+- Expect small changes. At 100 bb the ranges barely move. With short stacks a few borderline hands can switch, such as 76s on the button between a small raise and a shove at 15 bb. In the games we compared, playing the old answers cost less than 0.1 bb per 100 hands.
+- Games you saved keep their strategies. Their EVs can differ in the last digits, because they are worked out with the new table.
+- Pots with three or more players all-in are priced another way and do not change.
+- Thanks to adihebbalae for the report (issue 123).
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.65.0 - 2026-12-23
 
 - My Hands checks tournament hands. Drop a tournament file and open a game in the Preflop Lab with about the same stacks, with tournament payouts on if they matter: hands within a quarter of that depth are checked, with your payouts counted before and after the flop. The others stay in the list, and their grey tag says why ("you had 12 bb, the game has 20 bb"). Open a game for the other depth and check again to see those.
