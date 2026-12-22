@@ -73,7 +73,7 @@ pub struct GpuPlan {
     pub action_spans: Vec<LevelSpan>,
     pub chance_parents: Vec<u32>,
     pub chance_children: Vec<u32>,
-    pub chance_cards: Vec<u32>,
+    pub chance_cards: Vec<u8>,
     pub chance_spans: Vec<LevelSpan>,
     pub chance_nodes: Vec<u32>,
     pub chance_node_spans: Vec<LevelSpan>,
@@ -86,17 +86,18 @@ pub struct GpuPlan {
     // into the cc_* arrays.
     pub cc_start: Vec<u32>,
     pub cc_count: Vec<u32>,
-    pub cc_card: Vec<u32>,
+    pub cc_card: Vec<u8>,
     /// Representative child traversed for this card's orbit.
     pub cc_child: Vec<u32>,
     /// suit_perms index mapping this card onto its representative.
-    pub cc_perm: Vec<u32>,
+    pub cc_perm: Vec<u8>,
     /// hand_perm[p] flattened: perm k occupies [k*nh_p, (k+1)*nh_p).
-    pub hand_perm_flat: [Vec<u32>; 2],
+    pub hand_perm_flat: [Vec<u16>; 2],
 
     // Per-node arrays (length num_nodes).
-    pub node_player: Vec<i32>,
-    pub node_na: Vec<i32>,
+    pub node_player: Vec<i8>,
+    pub node_na: Vec<u8>,
+    pub node_street: Vec<u8>,
     /// Arena offsets; compact plans use u64::MAX for inactive action nodes.
     pub node_data_off: Vec<u64>,
     pub arena_elements: [usize; 2],
@@ -107,10 +108,8 @@ pub struct GpuPlan {
     /// Offset of player 1's terminal payoffs in node_twin/tlose/ttie: 0
     /// when both players share the chip payoffs, the node count under ICM.
     pub payoff_stride: usize,
-    /// Chance nodes: 1 / (46 - street).
-    pub node_cdiv: Vec<f32>,
     /// Showdown nodes: dense river slot; -1 elsewhere.
-    pub node_river_slot: Vec<i32>,
+    pub node_river_slot: Vec<i16>,
     /// reach_src[p][n] = node whose reach buffer holds n's reach for player p.
     pub reach_src: [Vec<u32>; 2],
     /// Dense physical reach slots, sharing storage exactly when owners match.
@@ -145,7 +144,7 @@ pub struct GpuPlan {
     pub num_slots: usize,
     pub riv_off: [Vec<u32>; 2],
     pub riv_cnt: [Vec<u32>; 2],
-    pub riv_sorted_idx: [Vec<u32>; 2],
+    pub riv_sorted_idx: [Vec<u16>; 2],
     pub riv_sorted_str: [Vec<u32>; 2],
     /// Opponent sorted-list boundaries for each entry in riv_sorted_idx[p]:
     /// `lower | (upper << 16)` where `lower` is the first opponent hand with
@@ -159,7 +158,7 @@ pub struct GpuPlan {
     /// 53 entries per slot: span of card c is [slot*53+c, slot*53+c+1).
     pub riv_card_off: [Vec<u32>; 2],
     /// Positions (into the slot's sorted order) of hands containing the card.
-    pub riv_card_pos: [Vec<u32>; 2],
+    pub riv_card_pos: [Vec<u16>; 2],
     /// Max sorted-list length across slots, per player (shared-mem sizing).
     pub riv_max_cnt: [usize; 2],
 }
@@ -183,10 +182,10 @@ impl GpuPlan {
         let mut reach_src = [vec![0u32; n], vec![0u32; n]];
         let mut cc_start = vec![0u32; n];
         let mut cc_count = vec![0u32; n];
-        let mut cc_card: Vec<u32> = Vec::new();
+        let mut cc_card: Vec<u8> = Vec::new();
         let mut cc_child: Vec<u32> = Vec::new();
-        let mut cc_perm: Vec<u32> = Vec::new();
-        let mut rep_edges: Vec<(u32, u32, u32)> = Vec::new(); // parent, child, card
+        let mut cc_perm: Vec<u8> = Vec::new();
+        let mut rep_edges: Vec<(u32, u32, u8)> = Vec::new(); // parent, child, card
         let mut max_level = 0u32;
 
         struct Item {
@@ -247,11 +246,11 @@ impl GpuPlan {
                         }
                         let rep_child =
                             spot.tree.children[node.children_start as usize + rep as usize];
-                        cc_card.push(c as u32);
+                        cc_card.push(c);
                         cc_child.push(rep_child);
-                        cc_perm.push(k_rep as u32);
+                        cc_perm.push(k_rep as u8);
                         if c == rep {
-                            rep_edges.push((it.node, child, c as u32));
+                            rep_edges.push((it.node, child, c));
                             stack.push(Item {
                                 node: child,
                                 level: it.level + 1,
@@ -343,7 +342,7 @@ impl GpuPlan {
         let (show_nodes, show_spans) = flatten_nodes(show_by_level);
         let (chance_nodes, chance_node_spans) = flatten_nodes(cnode_by_level);
 
-        let mut edge_by_level: Vec<Vec<(u32, u32, u32)>> = vec![Vec::new(); num_levels];
+        let mut edge_by_level: Vec<Vec<(u32, u32, u8)>> = vec![Vec::new(); num_levels];
         for (p, c, card) in rep_edges {
             edge_by_level[level[p as usize] as usize].push((p, c, card));
         }
@@ -365,7 +364,7 @@ impl GpuPlan {
 
         // --- River slot assignment + flattened tables ----------------------
         let mut slot_of_key = std::collections::HashMap::new();
-        let mut node_river_slot = vec![-1i32; n];
+        let mut node_river_slot = vec![-1i16; n];
         let mut slots: Vec<usize> = Vec::new();
         for ni in 0..n {
             if river_key[ni] != usize::MAX {
@@ -374,7 +373,8 @@ impl GpuPlan {
                 if s == slots.len() {
                     slots.push(river_key[ni]);
                 }
-                node_river_slot[ni] = s as i32;
+                debug_assert!(s <= i16::MAX as usize);
+                node_river_slot[ni] = s as i16;
             }
         }
         let num_slots = slots.len();
@@ -399,7 +399,7 @@ impl GpuPlan {
                 riv_off[p].push(riv_sorted_idx[p].len() as u32);
                 riv_cnt[p].push(sorted.len() as u32);
                 riv_max_cnt[p] = riv_max_cnt[p].max(sorted.len());
-                let mut by_card: Vec<Vec<u32>> = vec![Vec::new(); 52];
+                let mut by_card: Vec<Vec<u16>> = vec![Vec::new(); 52];
                 for (pos, &(stren, idx)) in sorted.iter().enumerate() {
                     while lower < opponent.len() && opponent[lower].0 < stren {
                         let oh = &opp_hands[opponent[lower].1 as usize];
@@ -428,9 +428,9 @@ impl GpuPlan {
                     let u2 = o_upper_card[h.c2 as usize] as u32;
                     riv_card_bounds[p].push(l1 | (u1 << 8) | (l2 << 16) | (u2 << 24));
                     riv_sorted_str[p].push(stren);
-                    riv_sorted_idx[p].push(idx as u32);
-                    by_card[h.c1 as usize].push(pos as u32);
-                    by_card[h.c2 as usize].push(pos as u32);
+                    riv_sorted_idx[p].push(idx);
+                    by_card[h.c1 as usize].push(pos as u16);
+                    by_card[h.c2 as usize].push(pos as u16);
                 }
                 for c in 0..52 {
                     riv_card_off[p].push(riv_card_pos[p].len() as u32);
@@ -441,18 +441,19 @@ impl GpuPlan {
         }
 
         // --- Per-node scalar arrays -----------------------------------------
-        let mut node_player = vec![0i32; n];
-        let mut node_na = vec![0i32; n];
+        let mut node_player = vec![0i8; n];
+        let mut node_na = vec![0u8; n];
+        let mut node_street = vec![0u8; n];
         let mut node_data_off = vec![u64::MAX; n];
         let mut arena_elements = [0usize; 2];
         let mut node_children_start = vec![0u32; n];
         let mut node_twin = vec![0f32; n];
         let mut node_tlose = vec![0f32; n];
         let mut node_ttie = vec![0f32; n];
-        let mut node_cdiv = vec![0f32; n];
         for (ni, node) in spot.tree.nodes.iter().enumerate() {
-            node_player[ni] = node.player as i32;
-            node_na[ni] = node.num_children as i32;
+            node_player[ni] = node.player as i8;
+            node_na[ni] = node.num_children;
+            node_street[ni] = node.street;
             if node.kind == KIND_ACTION && reached[ni] {
                 let p = node.player as usize;
                 node_data_off[ni] = arena_elements[p] as u64;
@@ -462,9 +463,6 @@ impl GpuPlan {
             node_twin[ni] = node.t_win as f32;
             node_tlose[ni] = node.t_lose as f32;
             node_ttie[ni] = node.t_tie as f32;
-            if node.kind == KIND_CHANCE {
-                node_cdiv[ni] = 1.0 / (46 - node.street as i32) as f32;
-            }
         }
         // ICM: each player has its own payoffs, player 0's block first.
         let mut payoff_stride = 0;
@@ -501,7 +499,7 @@ impl GpuPlan {
                 hand_mask[p].push(h.mask);
             }
             for tbl in &spot.hand_perm[p] {
-                hand_perm_flat[p].extend(tbl.iter().map(|&i| i as u32));
+                hand_perm_flat[p].extend(tbl.iter().map(|&i| i as u16));
             }
         }
 
@@ -560,6 +558,7 @@ impl GpuPlan {
             hand_perm_flat,
             node_player,
             node_na,
+            node_street,
             node_data_off,
             arena_elements,
             node_children_start,
@@ -567,7 +566,6 @@ impl GpuPlan {
             node_tlose,
             node_ttie,
             payoff_stride,
-            node_cdiv,
             node_river_slot,
             reach_src,
             reach_slot,
@@ -730,9 +728,9 @@ impl GpuPlan {
             };
             by[sweep_of(ni)][layout.level[ni] as usize][k].push(ni as u32);
         }
-        let mut edges: Vec<Vec<Vec<(u32, u32, u32)>>> =
+        let mut edges: Vec<Vec<Vec<(u32, u32, u8)>>> =
             num_levels.iter().map(|&l| vec![Vec::new(); l]).collect();
-        let mut entry: Vec<Vec<(u32, u32, u32)>> = vec![Vec::new(); num_sweeps];
+        let mut entry: Vec<Vec<(u32, u32, u8)>> = vec![Vec::new(); num_sweeps];
         for i in 0..self.chance_parents.len() {
             let (par, child, card) = (
                 self.chance_parents[i],
@@ -747,8 +745,9 @@ impl GpuPlan {
             }
         }
         let mut lists: [Vec<u32>; 4] = Default::default();
-        let (mut cp, mut cc, mut ck) = (Vec::new(), Vec::new(), Vec::new());
-        let mut push_edges = |list: &[(u32, u32, u32)]| {
+        let (mut cp, mut cc, mut ck): (Vec<u32>, Vec<u32>, Vec<u8>) =
+            (Vec::new(), Vec::new(), Vec::new());
+        let mut push_edges = |list: &[(u32, u32, u8)]| {
             let span = LevelSpan {
                 start: cp.len() as u32,
                 count: list.len() as u32,
@@ -849,45 +848,71 @@ impl GpuPlan {
             * 4
     }
 
+    /// Convert element-indexed `node_data_off` into `nh[player]`-hand block
+    /// offsets (`u32`) for the device (`u32::MAX` for inactive nodes).
+    pub fn node_data_off_blk(&self) -> Result<Vec<u32>, String> {
+        let mut out = vec![u32::MAX; self.num_nodes];
+        for ni in 0..self.num_nodes {
+            let off = self.node_data_off[ni];
+            if off == u64::MAX {
+                continue;
+            }
+            let p = self.node_player[ni];
+            if p < 0 || p > 1 {
+                continue;
+            }
+            let nh = self.nh[p as usize] as u64;
+            if nh == 0 {
+                out[ni] = 0;
+                continue;
+            }
+            debug_assert_eq!(off % nh, 0, "node {ni} arena offset not aligned to nh[{p}]");
+            let blk = off / nh;
+            if blk >= u32::MAX as u64 {
+                return Err(format!("GPU arena block offset overflow ({blk})"));
+            }
+            out[ni] = blk as u32;
+        }
+        Ok(out)
+    }
+
     /// Device bytes of the read-only tables `GpuSolver` uploads for this plan
     /// (everything except arenas, reach and cfv), without locks and fits:
-    /// per-node arrays (76 B/node, payoffs ×2 under ICM), work lists, child
-    /// slots, chance card tables, hand tables, river tables, scalars.
+    /// narrowed per-node arrays (33 B/node fixed + payoffs, ×2 under ICM),
+    /// work lists, child slots, narrowed chance/hand/river tables, scalars.
     pub fn table_bytes(&self) -> u64 {
         let n = self.num_nodes as u64;
         let w = |len: usize| len as u64 * 4;
-        // player, na, data offset (8), children start, cdiv, river slot,
-        // cc span (2), reach slot (2), cfv slot, lock offsets (2 × 8)
-        let per_node = n * (4 + 4 + 8 + 4 + 4 + 4 + 8 + 8 + 4 + 16)
+        let h = |len: usize| len as u64 * 2;
+        let b1 = |len: usize| len as u64;
+        // player (1), na (1), street (1), data offset blk (4), children start (4),
+        // river slot (2), cc span (8), reach slot (8), cfv slot (4)
+        let per_node = n * (1 + 1 + 1 + 4 + 4 + 2 + 8 + 8 + 4)
             + w(self.node_twin.len() + self.node_tlose.len() + self.node_ttie.len());
         let lists = w(self.action_nodes.len()
             + self.chance_parents.len()
             + self.chance_children.len()
-            + self.chance_cards.len()
             + self.chance_nodes.len()
             + self.fold_nodes.len()
             + self.show_nodes.len()
             + self.children_len
-            + self.cc_card.len()
-            + self.cc_child.len()
-            + self.cc_perm.len()
-            + self.hand_perm_flat[0].len()
-            + self.hand_perm_flat[1].len());
+            + self.cc_child.len())
+            + b1(self.chance_cards.len() + self.cc_card.len() + self.cc_perm.len())
+            + h(self.hand_perm_flat[0].len() + self.hand_perm_flat[1].len());
         let mut hands = 0;
         let mut river = 0;
         for p in 0..2 {
-            // c1, c2, mask (8), same combo, weight; fold index: 53 offsets + 2 per hand
-            hands += self.nh[p] as u64 * 24 + w(53 + 2 * self.nh[p]);
+            // c1, c2, mask (8), same combo, weight; fold index: 53 u32 offsets + 2 u16 per hand
+            hands += self.nh[p] as u64 * 24 + w(53) + h(2 * self.nh[p]);
             river += w(self.riv_off[p].len()
                 + self.riv_cnt[p].len()
-                + self.riv_sorted_idx[p].len()
                 + self.riv_rank_bounds[p].len()
                 + self.riv_card_bounds[p].len()
-                + self.riv_card_off[p].len()
-                + self.riv_card_pos[p].len());
+                + self.riv_card_off[p].len())
+                + h(self.riv_sorted_idx[p].len() + self.riv_card_pos[p].len());
         }
-        // lock sigma placeholder, fit stride + 2 index words, discounts, eval roots
-        let scalars = w(1 + 48 + 2 + 3 + 4 * self.nh_max);
+        // fit stride + 2 index words, discounts, eval roots (no lock tables when unlocked)
+        let scalars = w(48 + 2 + 3 + 4 * self.nh_max);
         per_node + lists + hands + river + scalars
     }
 }
@@ -1640,8 +1665,11 @@ mod tests {
                     for (c, slot_rel) in card_rel.iter_mut().enumerate() {
                         *slot_rel = plan.riv_card_off[opp][slot * 53 + c] as usize - card_base;
                     }
-                    let mut card_sh: Vec<u32> =
-                        plan.riv_card_pos[opp][card_base..card_base + 2 * m_o].to_vec();
+                    let mut card_sh: Vec<u32> = plan.riv_card_pos[opp]
+                        [card_base..card_base + 2 * m_o]
+                        .iter()
+                        .map(|&v| v as u32)
+                        .collect();
                     let mut card_tot = [0.0f32; 52];
                     for (c, tot_out) in card_tot.iter_mut().enumerate() {
                         let mut cacc = 0.0f32;

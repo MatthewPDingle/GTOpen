@@ -62,12 +62,11 @@ fn metadata(p: &GpuPlan, s: &Spot) -> u64 {
         show_nodes,
         node_player,
         node_na,
-        node_data_off,
+        node_street,
         node_children_start,
         node_twin,
         node_tlose,
         node_ttie,
-        node_cdiv,
         node_river_slot,
         cc_start,
         cc_count,
@@ -75,7 +74,7 @@ fn metadata(p: &GpuPlan, s: &Spot) -> u64 {
         cc_child,
         cc_perm,
         cfv_slot
-    ) + bytes(&s.tree.children);
+    ) + (p.num_nodes * 4) as u64 + bytes(&s.tree.children);
     for q in 0..2 {
         n += bytes(&p.hand_perm_flat[q])
             + bytes(&p.reach_slot[q])
@@ -91,24 +90,26 @@ fn metadata(p: &GpuPlan, s: &Spot) -> u64 {
             + bytes(&p.riv_card_bounds[q])
             + bytes(&p.riv_card_off[q])
             + bytes(&p.riv_card_pos[q]);
-        n += 53 * 4 + (2 * p.nh[q] * 4) as u64; // fold-card offsets and two entries per hand
+        n += 53 * 4 + (2 * p.nh[q] * 2) as u64; // fold-card offsets and two u16 entries per hand
     }
-    n + (p.num_nodes * 8) as u64 + 4 + 12 + (4 * p.nh_max * 4) as u64 // unlocked table, sigma, discounts, eval roots
+    n + 12 + (4 * p.nh_max * 4) as u64 // discounts, eval roots (no lock tables when unlocked)
 }
 
 /// Actual CUDA slice payloads, excluding the seven borrowed mutable buffers.
 pub(super) fn observed_metadata(g: &GpuSolver) -> u64 {
     macro_rules! sum {($($f:ident:$t:ty),*)=>{0u64 $(+(g.$f.len()*size_of::<$t>()) as u64)*};}
-    let mut n = sum!(d_action_nodes:u32,d_chance_parents:u32,d_chance_children:u32,d_chance_cards:u32,d_chance_nodes:u32,
-        d_fold_nodes:u32,d_show_nodes:u32,d_node_player:i32,d_node_na:i32,d_node_data_off:u64,d_node_children_start:u32,
-        d_node_twin:f32,d_node_tlose:f32,d_node_ttie:f32,d_node_cdiv:f32,d_node_river_slot:i32,d_cc_start:u32,
-        d_cc_count:u32,d_cc_card:u32,d_cc_child:u32,d_cc_perm:u32,d_children:u32,d_lock_off:i64,d_lock_sigma:f32,
-        d_cfv_slot:u32,d_eval_roots:f32,d_disc:f32);
+    let mut n = sum!(d_action_nodes:u32,d_chance_parents:u32,d_chance_children:u32,d_chance_cards:u8,d_chance_nodes:u32,
+        d_fold_nodes:u32,d_show_nodes:u32,d_node_player:i8,d_node_na:u8,d_node_street:u8,d_node_data_off:u32,d_node_children_start:u32,
+        d_node_twin:f32,d_node_tlose:f32,d_node_ttie:f32,d_node_river_slot:i16,d_cc_start:u32,
+        d_cc_count:u32,d_cc_card:u8,d_cc_child:u32,d_cc_perm:u8,d_children:u32,
+        d_cfv_slot:u32,d_eval_roots:f32,d_disc:f32)
+        + g.d_lock_off.as_ref().map_or(0, |b| b.num_bytes() as u64)
+        + g.d_lock_sigma.as_ref().map_or(0, |b| b.num_bytes() as u64);
     for q in 0..2 {
         macro_rules! arr {($($f:ident:$t:ty),*)=>{0u64 $(+(g.$f[q].len()*size_of::<$t>()) as u64)*};}
-        n += arr!(d_hand_perm:u32,d_rsrc:u32,d_fold_card_off:u32,d_fold_card_idx:u32,d_hand_c1:u32,d_hand_c2:u32,
-            d_hand_mask:u64,d_same:u32,d_weights:f32,d_riv_off:u32,d_riv_cnt:u32,d_riv_idx:u32,d_riv_rank_bounds:u32,
-            d_riv_card_bounds:u32,d_riv_card_off:u32,d_riv_card_pos:u32);
+        n += arr!(d_hand_perm:u16,d_rsrc:u32,d_fold_card_off:u32,d_fold_card_idx:u16,d_hand_c1:u32,d_hand_c2:u32,
+            d_hand_mask:u64,d_same:u32,d_weights:f32,d_riv_off:u32,d_riv_cnt:u32,d_riv_idx:u16,d_riv_rank_bounds:u32,
+            d_riv_card_bounds:u32,d_riv_card_off:u32,d_riv_card_pos:u16);
     }
     n
 }

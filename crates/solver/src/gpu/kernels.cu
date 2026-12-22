@@ -9,6 +9,10 @@
 
 typedef unsigned int u32;
 typedef unsigned long long u64;
+typedef signed char i8;
+typedef unsigned char u8;
+typedef short i16;
+typedef unsigned short u16;
 
 #define SENTINEL 0xFFFFFFFFu
 
@@ -29,9 +33,9 @@ extern "C" __global__ void copy_root(
 template<int NA>
 __device__ __forceinline__ void down_action_impl(
     const u32* __restrict__ nodes, int start, int count,
-    const int* __restrict__ node_player,
-    const int* __restrict__ node_na,
-    const u64* __restrict__ node_data_off,
+    const i8* __restrict__ node_player,
+    const u8* __restrict__ node_na,
+    const u32* __restrict__ node_data_off,
     const u32* __restrict__ node_children_start,
     const u32* __restrict__ children,
     const u32* __restrict__ rsrc0, const u32* __restrict__ rsrc1,
@@ -44,17 +48,17 @@ __device__ __forceinline__ void down_action_impl(
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
-    int actor = node_player[n];
-    const int na = NA == 0 ? node_na[n] : NA;
-    u64 doff = node_data_off[n];
+    int actor = (int)node_player[n];
+    const int na = NA == 0 ? (int)node_na[n] : NA;
+    int nh_a = actor == 0 ? nh0 : nh1;
+    u64 doff = (u64)node_data_off[n] * (u64)nh_a;
     u32 cs = node_children_start[n];
     const float* regs = actor == 0 ? regrets0 : regrets1;
     float* reach_a = actor == 0 ? reach0 : reach1;
-    int nh_a = actor == 0 ? nh0 : nh1;
     u32 src = actor == 0 ? rsrc0[n] : rsrc1[n];
     const float* parent_reach = reach_a + (u64)src * nh_a;
 
-    long long loff = lock_off[n];
+    long long loff = lock_off ? lock_off[n] : -1LL;
     if (loff >= 0) {
         // locked node: play the fixed sigma
         const float* sig = lock_sigma + loff;
@@ -95,9 +99,9 @@ __device__ __forceinline__ void down_action_impl(
 
 extern "C" __global__ void down_action(
     const u32* __restrict__ nodes, int start, int count,
-    const int* __restrict__ node_player,
-    const int* __restrict__ node_na,
-    const u64* __restrict__ node_data_off,
+    const i8* __restrict__ node_player,
+    const u8* __restrict__ node_na,
+    const u32* __restrict__ node_data_off,
     const u32* __restrict__ node_children_start,
     const u32* __restrict__ children,
     const u32* __restrict__ rsrc0, const u32* __restrict__ rsrc1,
@@ -108,7 +112,7 @@ extern "C" __global__ void down_action(
     int nh0, int nh1)
 {
     if (blockIdx.x >= (u32)count) return;
-    const int na = node_na[nodes[start + blockIdx.x]];
+    const int na = (int)node_na[nodes[start + blockIdx.x]];
     if (na == 2) down_action_impl<2>(nodes, start, count, node_player, node_na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
     else if (na == 3) down_action_impl<3>(nodes, start, count, node_player, node_na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
     else if (na == 4) down_action_impl<4>(nodes, start, count, node_player, node_na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
@@ -119,7 +123,7 @@ extern "C" __global__ void down_action(
 // hands containing the dealt card zeroed (both players).
 extern "C" __global__ void down_chance(
     const u32* __restrict__ parents, const u32* __restrict__ childs,
-    const u32* __restrict__ cards, int start, int count,
+    const u8* __restrict__ cards, int start, int count,
     const u32* __restrict__ rsrc0, const u32* __restrict__ rsrc1,
     const u64* __restrict__ mask0, const u64* __restrict__ mask1,
     float* reach0, float* reach1, int nh0, int nh1)
@@ -139,12 +143,12 @@ extern "C" __global__ void down_chance(
 // Up sweep, fold terminals: cfv[i] = amount * (compatible opponent reach).
 extern "C" __global__ void up_fold(
     const u32* __restrict__ nodes, int start, int count, int p,
-    const int* __restrict__ node_player,
+    const i8* __restrict__ node_player,
     const float* __restrict__ node_twin, const float* __restrict__ node_tlose,
     const u32* __restrict__ rsrc0, const u32* __restrict__ rsrc1,
     const float* __restrict__ reach0, const float* __restrict__ reach1,
     const u32* __restrict__ pc1, const u32* __restrict__ pc2,
-    const u32* __restrict__ card_off, const u32* __restrict__ card_idx,
+    const u32* __restrict__ card_off, const u16* __restrict__ card_idx,
     const u32* __restrict__ same_p,
     const u32* __restrict__ cfv_slot, float* cfv,
     int nh_p, int nh_o, int nh_max)
@@ -198,15 +202,15 @@ extern "C" __global__ void up_show(
     const u32* __restrict__ nodes, int start, int count,
     const float* __restrict__ node_twin, const float* __restrict__ node_tlose,
     const float* __restrict__ node_ttie,
-    const int* __restrict__ node_river_slot,
+    const i16* __restrict__ node_river_slot,
     const u32* __restrict__ rsrc_o,
     const float* __restrict__ reach_o_buf,
     const u32* __restrict__ p_off, const u32* __restrict__ p_cnt,
-    const u32* __restrict__ p_idx,
+    const u16* __restrict__ p_idx,
     const u32* __restrict__ p_rank_bounds, const u32* __restrict__ p_card_bounds,
     const u32* __restrict__ o_off, const u32* __restrict__ o_cnt,
-    const u32* __restrict__ o_idx,
-    const u32* __restrict__ o_card_off, const u32* __restrict__ o_card_pos,
+    const u16* __restrict__ o_idx,
+    const u32* __restrict__ o_card_off, const u16* __restrict__ o_card_pos,
     const u32* __restrict__ same_p,
     const u32* __restrict__ pc1, const u32* __restrict__ pc2,
     const u32* __restrict__ cfv_slot, float* cfv,
@@ -216,7 +220,7 @@ extern "C" __global__ void up_show(
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
-    int slot = node_river_slot[n];
+    int slot = (int)node_river_slot[n];
     int m_o = o_cnt[slot];
     u32 ob = o_off[slot];
     float* ro_sh = (float*)shraw; // nh_o entries, original hand order
@@ -233,7 +237,7 @@ extern "C" __global__ void up_show(
 
     for (int j = threadIdx.x; j < nh_o; j += blockDim.x) ro_sh[j] = ro_g[j];
     for (int j = threadIdx.x; j < 2 * m_o; j += blockDim.x)
-        card_sh[j] = o_card_pos[card_base + j];
+        card_sh[j] = (u32)o_card_pos[card_base + j];
     if (threadIdx.x < 53)
         card_rel[threadIdx.x] = o_card_off[(u64)slot * 53 + threadIdx.x] - card_base;
     __syncthreads();
@@ -360,11 +364,11 @@ extern "C" __global__ void up_show(
 extern "C" __global__ void up_chance(
     const u32* __restrict__ nodes, int start, int count,
     const u32* __restrict__ cc_start, const u32* __restrict__ cc_count,
-    const u32* __restrict__ cc_card, const u32* __restrict__ cc_child,
-    const u32* __restrict__ cc_perm,
-    const float* __restrict__ node_cdiv,
+    const u8* __restrict__ cc_card, const u32* __restrict__ cc_child,
+    const u8* __restrict__ cc_perm,
+    const u8* __restrict__ node_street,
     const u64* __restrict__ mask_p,
-    const u32* __restrict__ hand_perm_p, // perm k at [k*nh_p, (k+1)*nh_p)
+    const u16* __restrict__ hand_perm_p, // perm k at [k*nh_p, (k+1)*nh_p)
     const u32* __restrict__ cfv_slot, float* cfv, int nh_p, int nh_max)
 {
     int b = blockIdx.x;
@@ -372,7 +376,7 @@ extern "C" __global__ void up_chance(
     u32 n = nodes[start + b];
     u32 t0 = cc_start[n];
     u32 t1 = t0 + cc_count[n];
-    float inv = node_cdiv[n];
+    float inv = 1.0f / (float)(46 - (int)node_street[n]);
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
         u64 hm = mask_p[i];
         float acc = 0.f;
@@ -392,8 +396,8 @@ extern "C" __global__ void up_chance(
 template<int NA>
 __device__ __forceinline__ void up_action_impl(
     const u32* __restrict__ nodes, int start, int count, int p,
-    const int* __restrict__ node_player, const int* __restrict__ node_na,
-    const u64* __restrict__ node_data_off,
+    const i8* __restrict__ node_player, const u8* __restrict__ node_na,
+    const u32* __restrict__ node_data_off,
     const u32* __restrict__ node_children_start,
     const u32* __restrict__ children,
     float* regrets_p, float* strat_p,
@@ -410,10 +414,10 @@ __device__ __forceinline__ void up_action_impl(
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
-    const int na = NA == 0 ? node_na[n] : NA;
+    const int na = NA == 0 ? (int)node_na[n] : NA;
     u32 cs = node_children_start[n];
-    if (node_player[n] == p) {
-        long long loff = lock_off[n];
+    if ((int)node_player[n] == p) {
+        long long loff = lock_off ? lock_off[n] : -1LL;
         if (loff >= 0) {
             // locked: fixed sigma, no regret/strategy update
             const float* sig = lock_sigma + loff;
@@ -425,7 +429,7 @@ __device__ __forceinline__ void up_action_impl(
             }
             return;
         }
-        u64 doff = node_data_off[n];
+        u64 doff = (u64)node_data_off[n] * (u64)nh_p;
         const float* rp = reach_p_buf + (u64)rsrc_p[n] * nh_p;
         // register-cache regrets and child values for the common small-na case
         float rc[8], vc[8];
@@ -472,8 +476,8 @@ __device__ __forceinline__ void up_action_impl(
 
 extern "C" __global__ void up_action(
     const u32* __restrict__ nodes, int start, int count, int p,
-    const int* __restrict__ node_player, const int* __restrict__ node_na,
-    const u64* __restrict__ node_data_off,
+    const i8* __restrict__ node_player, const u8* __restrict__ node_na,
+    const u32* __restrict__ node_data_off,
     const u32* __restrict__ node_children_start,
     const u32* __restrict__ children,
     float* regrets_p, float* strat_p,
@@ -487,7 +491,7 @@ extern "C" __global__ void up_action(
     int nh_p, int nh_max)
 {
     if (blockIdx.x >= (u32)count) return;
-    const int na = node_na[nodes[start + blockIdx.x]];
+    const int na = (int)node_na[nodes[start + blockIdx.x]];
     // Compile-time common action counts keep working arrays in registers.
     // The generic implementation retains arbitrary action-menu support.
     if (na == 2) up_action_impl<2>(nodes, start, count, p, node_player, node_na, node_data_off, node_children_start, children, regrets_p, strat_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, nh_p, nh_max);
@@ -511,8 +515,8 @@ extern "C" __global__ void copy_span(const float* __restrict__ src, float* dst, 
 // the way down).
 extern "C" __global__ void up_action_eval(
     const u32* __restrict__ nodes, int start, int count, int p, int mode,
-    const int* __restrict__ node_player, const int* __restrict__ node_na,
-    const u64* __restrict__ node_data_off,
+    const i8* __restrict__ node_player, const u8* __restrict__ node_na,
+    const u32* __restrict__ node_data_off,
     const u32* __restrict__ node_children_start,
     const u32* __restrict__ children,
     const float* __restrict__ strat_p,
@@ -524,9 +528,9 @@ extern "C" __global__ void up_action_eval(
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
-    int na = node_na[n];
+    int na = (int)node_na[n];
     u32 cs = node_children_start[n];
-    if (node_player[n] != p) {
+    if ((int)node_player[n] != p) {
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float acc = 0.f;
             for (int a = 0; a < na; a++)
@@ -535,7 +539,7 @@ extern "C" __global__ void up_action_eval(
         }
         return;
     }
-    long long loff = lock_off[n];
+    long long loff = lock_off ? lock_off[n] : -1LL;
     // A running least-exploitable fit (loff == -2) is the lock it will
     // become: its average strategy, fixed for the best responder too.
     if (loff == -2) mode = 1;
@@ -561,7 +565,7 @@ extern "C" __global__ void up_action_eval(
             cfv[(u64)cfv_slot[n] * nh_max + i] = best;
         }
     } else {
-        u64 doff = node_data_off[n];
+        u64 doff = (u64)node_data_off[n] * (u64)nh_p;
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float sum = 0.f;
             for (int a = 0; a < na; a++) {
@@ -601,8 +605,8 @@ extern "C" __global__ void up_action_eval(
 extern "C" __global__ void fit_apply(
     const u32* __restrict__ fit_order, int start, int count,
     const u32* __restrict__ fit_node, float* fit,
-    const int* __restrict__ node_na,
-    const u64* __restrict__ node_data_off,
+    const u8* __restrict__ node_na,
+    const u32* __restrict__ node_data_off,
     const u32* __restrict__ node_children_start,
     const u32* __restrict__ children,
     const float* __restrict__ regrets_p,
@@ -617,9 +621,9 @@ extern "C" __global__ void fit_apply(
     u32 k = fit_order[start + b];
     u32 n = fit_node[k];
     float* F = fit + (u64)k * FIT_STRIDE;
-    int na = node_na[n];
+    int na = (int)node_na[n];
     if (na > FIT_NA) return;
-    u64 doff = node_data_off[n];
+    u64 doff = (u64)node_data_off[n] * (u64)nh_p;
     u32 cs = node_children_start[n];
     const float* rp = reach_p_buf + (u64)rsrc_p[n] * nh_p;
     int t = threadIdx.x;
@@ -667,12 +671,12 @@ extern "C" __global__ void fit_apply(
 // After both sweeps of an iteration: one damped dual-ascent step per fit
 // (FitConstraint::step_from), then clear the frequency sums.
 extern "C" __global__ void fit_dual(
-    float* fit, const u32* __restrict__ fit_node, const int* __restrict__ node_na, int count)
+    float* fit, const u32* __restrict__ fit_node, const u8* __restrict__ node_na, int count)
 {
     int k = blockIdx.x * blockDim.x + threadIdx.x;
     if (k >= count) return;
     float* F = fit + (u64)k * FIT_STRIDE;
-    int na = node_na[fit_node[k]];
+    int na = (int)node_na[fit_node[k]];
     if (na > FIT_NA) return;
     float reach = F[32];
     if (reach > 1e-12f) {
@@ -722,17 +726,18 @@ extern "C" __global__ void rnr_mix(
 // by it, which changes no average and lets later rounds outweigh it sooner.
 extern "C" __global__ void restart_strat(
     const u32* __restrict__ nodes, int count, int p,
-    const int* __restrict__ node_player,
-    const int* __restrict__ node_na,
-    const u64* __restrict__ node_data_off,
+    const i8* __restrict__ node_player,
+    const u8* __restrict__ node_na,
+    const u32* __restrict__ node_data_off,
     const long long* __restrict__ lock_off,
     float* strat, int nh, float keep)
 {
     for (int k = blockIdx.x; k < count; k += gridDim.x) {
         const u32 n = nodes[k];
-        if (node_player[n] != p || (keep == 0.f && lock_off[n] >= 0)) continue;
-        const u64 off = node_data_off[n];
-        if (off == ~0ull) continue;
+        if ((int)node_player[n] != p || (keep == 0.f && lock_off && lock_off[n] >= 0)) continue;
+        const u32 blk = node_data_off[n];
+        if (blk == SENTINEL) continue;
+        const u64 off = (u64)blk * (u64)nh;
         const long long len = (long long)node_na[n] * nh;
         for (long long i = threadIdx.x; i < len; i += blockDim.x)
             strat[off + i] = keep > 0.f ? strat[off + i] * keep : 0.f;

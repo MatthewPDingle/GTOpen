@@ -13,6 +13,10 @@
 
 typedef unsigned int u32;
 typedef unsigned long long u64;
+typedef signed char i8;
+typedef unsigned char u8;
+typedef short i16;
+typedef unsigned short u16;
 #define SENT 0xffffffffu
 
 __device__ __forceinline__ float* pick(float* x0, float* x1, float* x2, int k) {
@@ -64,8 +68,8 @@ __device__ __forceinline__ float sigma_at(
 // only one that changed since the last sweep).
 extern "C" __global__ void mw_down_action(
     const u32* __restrict__ nodes, int start, int count, int mode, int only,
-    const int* __restrict__ node_player, const int* __restrict__ node_na,
-    const u64* __restrict__ node_off, const u32* __restrict__ node_cs,
+    const i8* __restrict__ node_player, const u8* __restrict__ node_na,
+    const u32* __restrict__ node_off, const u32* __restrict__ node_cs,
     const u32* __restrict__ children,
     const u32* __restrict__ rs0, const u32* __restrict__ rs1, const u32* __restrict__ rs2,
     const float* reg0, const float* reg1, const float* reg2,
@@ -78,17 +82,17 @@ extern "C" __global__ void mw_down_action(
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
-    int k = node_player[n];
+    int k = (int)node_player[n];
     if (only >= 0 && k != only) return;
-    int na = node_na[n];
+    int na = (int)node_na[n];
     int nh = k == 0 ? nh0 : (k == 1 ? nh1 : nh2);
     const u32* rs = picku(rs0, rs1, rs2, k);
     float* reach = pick(reach0, reach1, reach2, k);
     const float* reg = pickc(reg0, reg1, reg2, k);
     const float* prd = pickc(prd0, prd1, prd2, k);
     const float* str = pickc(str0, str1, str2, k);
-    u64 off = node_off[n];
-    long long lo = lock_off[n];
+    u64 off = (u64)node_off[n] * (u64)nh;
+    long long lo = lock_off ? lock_off[n] : -1LL;
     const float* src = reach + (u64)rs[n] * nh;
     for (int i = threadIdx.x; i < nh; i += blockDim.x) {
         float r = src[i];
@@ -105,7 +109,7 @@ extern "C" __global__ void mw_down_action(
 // Down sweep, chance edges: child reach = parent reach without hands that
 // hold the dealt card, for all three players (or only player `only`).
 extern "C" __global__ void mw_down_chance(
-    const u32* __restrict__ par, const u32* __restrict__ chi, const u32* __restrict__ card,
+    const u32* __restrict__ par, const u32* __restrict__ chi, const u8* __restrict__ card,
     int start, int count, int only,
     const u32* __restrict__ rs0, const u32* __restrict__ rs1, const u32* __restrict__ rs2,
     const u64* __restrict__ m0, const u64* __restrict__ m1, const u64* __restrict__ m2,
@@ -177,7 +181,7 @@ __device__ float block_sum(float v, float* scratch) {
 // Shared: Pq[2704], Pr[2704], Sq[52], Sr[52].
 extern "C" __global__ void mw_up_fold(
     const u32* __restrict__ nodes, int start, int count, int p, int q, int r,
-    const int* __restrict__ node_class, const float* __restrict__ coef,
+    const u16* __restrict__ node_class, const float* __restrict__ coef,
     const u32* __restrict__ rsq, const u32* __restrict__ rsr,
     const float* __restrict__ reach_q_buf, const float* __restrict__ reach_r_buf,
     const u32* __restrict__ c1p, const u32* __restrict__ c2p,
@@ -256,9 +260,9 @@ __device__ __forceinline__ int upper_bound_u32(const u32* a, int n, u32 v) {
     return lo;
 }
 // Number of entries in sorted positions pos[0..n) that are < lim.
-__device__ __forceinline__ int count_below(const u32* pos, int n, u32 lim) {
+__device__ __forceinline__ int count_below(const u16* pos, int n, u32 lim) {
     int lo = 0, hi = n;
-    while (lo < hi) { int m = (lo + hi) >> 1; if (pos[m] < lim) lo = m + 1; else hi = m; }
+    while (lo < hi) { int m = (lo + hi) >> 1; if ((u32)pos[m] < lim) lo = m + 1; else hi = m; }
     return lo;
 }
 
@@ -277,15 +281,15 @@ __device__ __forceinline__ int count_below(const u32* pos, int n, u32 lim) {
 // Pq, Pr, preq, kpre, cpreq, prer, cprer. The arithmetic is the same.
 extern "C" __global__ void __launch_bounds__(256) mw_up_show(
     const u32* __restrict__ nodes, int start, int count, int p, int q, int r,
-    const int* __restrict__ node_class, const float* __restrict__ coef,
-    const int* __restrict__ node_river,
+    const u16* __restrict__ node_class, const float* __restrict__ coef,
+    const i16* __restrict__ node_river,
     const u32* __restrict__ rsq, const u32* __restrict__ rsr,
     const float* __restrict__ reach_q_buf, const float* __restrict__ reach_r_buf,
-    const u32* __restrict__ srt_offp, const u32* __restrict__ srt_strp, const u32* __restrict__ srt_idxp,
-    const u32* __restrict__ srt_offq, const u32* __restrict__ srt_strq, const u32* __restrict__ srt_idxq,
-    const u32* __restrict__ srt_offr, const u32* __restrict__ srt_strr, const u32* __restrict__ srt_idxr,
-    const u32* __restrict__ cpos_offq, const u32* __restrict__ cposq,
-    const u32* __restrict__ cpos_offr, const u32* __restrict__ cposr,
+    const u32* __restrict__ srt_offp, const u32* __restrict__ srt_strp, const u16* __restrict__ srt_idxp,
+    const u32* __restrict__ srt_offq, const u32* __restrict__ srt_strq, const u16* __restrict__ srt_idxq,
+    const u32* __restrict__ srt_offr, const u32* __restrict__ srt_strr, const u16* __restrict__ srt_idxr,
+    const u32* __restrict__ cpos_offq, const u16* __restrict__ cposq,
+    const u32* __restrict__ cpos_offr, const u16* __restrict__ cposr,
     const u32* __restrict__ rank_pair,
     const u32* __restrict__ c1p, const u32* __restrict__ c2p,
     const u32* __restrict__ c1q, const u32* __restrict__ c2q,
@@ -301,14 +305,14 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
-    int slot = node_river[n];
+    int slot = (int)node_river[n];
     const float* rq = reach_q_buf + (u64)rsq[n] * nh_q;
     const float* rr = reach_r_buf + (u64)rsr[n] * nh_r;
     float* out = cfv + (u64)cs[n] * nh_max;
     u32 oq = srt_offq[slot], orr = srt_offr[slot], op = srt_offp[slot];
     int mq = srt_offq[slot + 1] - oq, mr = srt_offr[slot + 1] - orr, mp = srt_offp[slot + 1] - op;
-    const u32* strq = srt_strq + oq; const u32* idxq = srt_idxq + oq;
-    const u32* strr = srt_strr + orr; const u32* idxr = srt_idxr + orr;
+    const u32* strq = srt_strq + oq; const u16* idxq = srt_idxq + oq;
+    const u32* strr = srt_strr + orr; const u16* idxr = srt_idxr + orr;
     const u32* cq_off = cpos_offq + (u64)slot * 53; const u32* cr_off = cpos_offr + (u64)slot * 53;
     u32 cq_base = cq_off[0], cr_base = cr_off[0];
     const u32* rk = rank_pair + (u64)slot * 2704;
@@ -321,11 +325,11 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
     float* cpreq = kpre + mq;
     float* prer = cpreq + 2 * mq;
     float* cprer = prer + mr;
-    u32* posq_sh = (u32*)(cprer + 2 * mr);
-    u32* posr_sh = posq_sh + 2 * mq;
+    u16* posq_sh = (u16*)(cprer + 2 * mr);
+    u16* posr_sh = posq_sh + 2 * mq;
     const u32* rks = lean ? rk : rks_sh;
-    const u32* posq = lean ? cposq + cq_base : posq_sh;
-    const u32* posr = lean ? cposr + cr_base : posr_sh;
+    const u16* posq = lean ? cposq + cq_base : posq_sh;
+    const u16* posr = lean ? cposr + cr_base : posr_sh;
 
     if (threadIdx.x < 9) coefs[threadIdx.x] = coef[((u64)node_class[n] * 3 + p) * 9 + threadIdx.x];
     for (int k = threadIdx.x; k < 2 * 2704; k += blockDim.x) sh[k] = 0.f;
@@ -362,8 +366,8 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
         int c = t % 52;
         bool isq = t < 52;
         const u32* off = isq ? cqo : cro;
-        const u32* pos = isq ? posq : posr;
-        const u32* idx = isq ? idxq : idxr;
+        const u16* pos = isq ? posq : posr;
+        const u16* idx = isq ? idxq : idxr;
         const float* rch = isq ? rq : rr;
         float* dst = isq ? cpreq : cprer;
         float acc = 0.f;
@@ -405,7 +409,7 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
             {
                 u32 o0 = cqo[c], o1 = cqo[c + 1];
                 int len = o1 - o0;
-                const u32* ps = posq + o0;
+                const u16* ps = posq + o0;
                 sq[2] = len > 0 ? cpreq[o1 - 1] : 0.f;
                 if (nq0) { int m = count_below(ps, len, (u32)lbq); sq[0] = m > 0 ? cpreq[o0 + m - 1] : 0.f; } else sq[0] = 0.f;
                 if (nq1) { int m = count_below(ps, len, (u32)ubq); sq[1] = m > 0 ? cpreq[o0 + m - 1] : 0.f; } else sq[1] = 0.f;
@@ -413,7 +417,7 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
             {
                 u32 o0 = cro[c], o1 = cro[c + 1];
                 int len = o1 - o0;
-                const u32* ps = posr + o0;
+                const u16* ps = posr + o0;
                 sr[2] = len > 0 ? cprer[o1 - 1] : 0.f;
                 if (nr0) { int m = count_below(ps, len, (u32)lbr); sr[0] = m > 0 ? cprer[o0 + m - 1] : 0.f; } else sr[0] = 0.f;
                 if (nr1) { int m = count_below(ps, len, (u32)ubr); sr[1] = m > 0 ? cprer[o0 + m - 1] : 0.f; } else sr[1] = 0.f;
@@ -464,14 +468,14 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
 extern "C" __global__ void mw_up_chance(
     const u32* __restrict__ nodes, int start, int count,
     const u32* __restrict__ node_cs, const u32* __restrict__ children,
-    const float* __restrict__ node_cdiv, const u64* __restrict__ mp_,
+    const u8* __restrict__ node_street, const u64* __restrict__ mp_,
     const u32* __restrict__ cs, float* cfv, int nh_p, int nh_max)
 {
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
     const u32* ch = children + node_cs[n];
-    float inv = node_cdiv[n];
+    float inv = 1.0f / (float)(44 - (int)node_street[n]);
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
         u64 hm = mp_[i];
         float v = 0.f;
@@ -492,8 +496,8 @@ extern "C" __global__ void mw_up_chance(
 extern "C" __global__ void mw_up_chance_iso(
     const u32* __restrict__ nodes, int start, int count,
     const u32* __restrict__ node_cs, const u32* __restrict__ children,
-    const unsigned char* __restrict__ child_perm, const u32* __restrict__ hp,
-    const float* __restrict__ node_cdiv, const u64* __restrict__ mp_,
+    const unsigned char* __restrict__ child_perm, const u16* __restrict__ hp,
+    const u8* __restrict__ node_street, const u64* __restrict__ mp_,
     const u32* __restrict__ cs, float* cfv, int nh_p, int nh_max)
 {
     int b = blockIdx.x;
@@ -501,7 +505,7 @@ extern "C" __global__ void mw_up_chance_iso(
     u32 n = nodes[start + b];
     const u32* ch = children + node_cs[n];
     const unsigned char* cp = child_perm + node_cs[n];
-    float inv = node_cdiv[n];
+    float inv = 1.0f / (float)(44 - (int)node_street[n]);
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
         u64 hm = mp_[i];
         float v = 0.f;
@@ -509,7 +513,7 @@ extern "C" __global__ void mw_up_chance_iso(
             u32 cn = ch[c];
             if (cn == SENT || (hm >> c) & 1ull) continue;
             u32 k = cp[c];
-            u32 j = k == 0 ? (u32)i : hp[(u64)k * nh_p + i];
+            u32 j = k == 0 ? (u32)i : (u32)hp[(u64)k * nh_p + i];
             v += cfv[(u64)cs[cn] * nh_max + j];
         }
         cfv[(u64)cs[n] * nh_max + i] = v * inv;
@@ -521,8 +525,8 @@ extern "C" __global__ void mw_up_chance_iso(
 // (max over children); mode 2: average strategy. Opponent nodes sum.
 extern "C" __global__ void mw_up_action(
     const u32* __restrict__ nodes, int start, int count, int p, int mode,
-    const int* __restrict__ node_player, const int* __restrict__ node_na,
-    const u64* __restrict__ node_off, const u32* __restrict__ node_cs,
+    const i8* __restrict__ node_player, const u8* __restrict__ node_na,
+    const u32* __restrict__ node_off, const u32* __restrict__ node_cs,
     const u32* __restrict__ children,
     float* reg, float* prd, float* str,
     const float* __restrict__ lock_sigma, const long long* __restrict__ lock_off,
@@ -533,9 +537,9 @@ extern "C" __global__ void mw_up_action(
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
-    int na = node_na[n];
+    int na = (int)node_na[n];
     const u32* ch = children + node_cs[n];
-    if (node_player[n] != p) {
+    if ((int)node_player[n] != p) {
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float v = 0.f;
             for (int a = 0; a < na; a++) v += cfv[(u64)cs[ch[a]] * nh_max + i];
@@ -543,8 +547,8 @@ extern "C" __global__ void mw_up_action(
         }
         return;
     }
-    u64 off = node_off[n];
-    long long lo = lock_off[n];
+    u64 off = (u64)node_off[n] * (u64)nh_p;
+    long long lo = lock_off ? lock_off[n] : -1LL;
     float dpos = disc[0], dneg = disc[1], dstr = disc[2];
     const float* rp = reach_p + (u64)rsp[n] * nh_p;
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
@@ -584,9 +588,6 @@ extern "C" __global__ void mw_up_action(
 // counter-based rounding threshold per node, unbiased rounding, saturating
 // max entries.
 
-typedef short i16;
-typedef unsigned short u16;
-
 __device__ __forceinline__ float rounding_uniform(u64 seed) {
     u64 bits = seed + 0x9E3779B97F4A7C15ull;
     bits = (bits ^ (bits >> 30)) * 0xBF58476D1CE4E5B9ull;
@@ -611,8 +612,8 @@ __device__ __forceinline__ float qweight(
 
 extern "C" __global__ void mw_down_action_q(
     const u32* __restrict__ nodes, int start, int count, int mode, int only,
-    const int* __restrict__ node_player, const int* __restrict__ node_na,
-    const u64* __restrict__ node_off, const u32* __restrict__ node_cs,
+    const i8* __restrict__ node_player, const u8* __restrict__ node_na,
+    const u32* __restrict__ node_off, const u32* __restrict__ node_cs,
     const u32* __restrict__ children,
     const u32* __restrict__ rs0, const u32* __restrict__ rs1, const u32* __restrict__ rs2,
     const i16* rq0, const i16* rq1, const i16* rq2,
@@ -626,9 +627,9 @@ extern "C" __global__ void mw_down_action_q(
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
-    int k = node_player[n];
+    int k = (int)node_player[n];
     if (only >= 0 && k != only) return;
-    int na = node_na[n];
+    int na = (int)node_na[n];
     int nh = k == 0 ? nh0 : (k == 1 ? nh1 : nh2);
     const u32* rs = picku(rs0, rs1, rs2, k);
     float* reach = pick(reach0, reach1, reach2, k);
@@ -640,7 +641,7 @@ extern "C" __global__ void mw_down_action_q(
         kr = (k == 0 ? rsc0 : (k == 1 ? rsc1 : rsc2))[n] / 32767.f;
         kp = (k == 0 ? psc0 : (k == 1 ? psc1 : psc2))[n] / 32767.f;
     }
-    u64 off = node_off[n];
+    u64 off = (u64)node_off[n] * (u64)nh;
     const float* src = reach + (u64)rs[n] * nh;
     for (int i = threadIdx.x; i < nh; i += blockDim.x) {
         float r = src[i];
@@ -671,8 +672,8 @@ __device__ float block_max(float v, float* scratch) {
 // runs twice per hand: once to find the block maxima, once to quantize.
 extern "C" __global__ void mw_up_action_q(
     const u32* __restrict__ nodes, int start, int count, int p, int mode,
-    const int* __restrict__ node_player, const int* __restrict__ node_na,
-    const u64* __restrict__ node_off, const u32* __restrict__ node_cs,
+    const i8* __restrict__ node_player, const u8* __restrict__ node_na,
+    const u32* __restrict__ node_off, const u32* __restrict__ node_cs,
     const u32* __restrict__ children,
     i16* rq, i16* pq, u16* sq, float* rsc, float* psc, float* ssc,
     const u32* __restrict__ rsp, const float* __restrict__ reach_p,
@@ -685,9 +686,9 @@ extern "C" __global__ void mw_up_action_q(
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
-    int na = node_na[n];
+    int na = (int)node_na[n];
     const u32* ch = children + node_cs[n];
-    if (node_player[n] != p) {
+    if ((int)node_player[n] != p) {
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float v = 0.f;
             for (int a = 0; a < na; a++) v += cfv[(u64)cs[ch[a]] * nh_max + i];
@@ -695,7 +696,7 @@ extern "C" __global__ void mw_up_action_q(
         }
         return;
     }
-    u64 off = node_off[n];
+    u64 off = (u64)node_off[n] * (u64)nh_p;
     float kr = rsc[n] / 32767.f;
     float kp = pq ? psc[n] / 32767.f : 0.f;
     float dpos = disc[0], dneg = disc[1], dstr = disc[2];
@@ -800,7 +801,7 @@ __device__ __forceinline__ float all_below(const u32* str, int n, const float* p
 }
 // Same, over the hands holding card c (pos: their sorted positions,
 // ascending; cpre: inclusive prefix along the card list).
-__device__ __forceinline__ float card_below(const u32* str, int n, const u32* pos, const u32* off,
+__device__ __forceinline__ float card_below(const u32* str, int n, const u16* pos, const u32* off,
                                             const float* cpre, int c, long long t) {
     int k = lb_ll(str, n, t);
     u32 o0 = off[c], o1 = off[c + 1];
@@ -809,7 +810,7 @@ __device__ __forceinline__ float card_below(const u32* str, int n, const u32* po
 }
 
 struct IcmSide {
-    const u32* str; int n; const float* pre; const u32* pos; const u32* off; const float* cpre;
+    const u32* str; int n; const float* pre; const u16* pos; const u32* off; const float* cpre;
     __device__ float below(long long t) const { return all_below(str, n, pre, t); }
     __device__ float cbelow(int c, long long t) const { return card_below(str, n, pos, off, cpre, c, t); }
     __device__ float range(long long lo, long long hi) const { return hi <= lo + 1 ? 0.f : below(hi) - below(lo + 1); }
@@ -898,15 +899,15 @@ __device__ void icm_order_pair(const IcmSide& Q, const IcmSide& R, const IcmSide
 
 extern "C" __global__ void __launch_bounds__(256) mw_icm_order(
     const u32* __restrict__ nodes, int start, int count, int p,
-    const int* __restrict__ node_class, const float* __restrict__ ocoef,
-    const int* __restrict__ node_river,
+    const u16* __restrict__ node_class, const float* __restrict__ ocoef,
+    const i16* __restrict__ node_river,
     const u32* __restrict__ rsq, const u32* __restrict__ rsr,
     const float* __restrict__ reach_q_buf, const float* __restrict__ reach_r_buf,
-    const u32* __restrict__ srt_offp, const u32* __restrict__ srt_strp, const u32* __restrict__ srt_idxp,
-    const u32* __restrict__ srt_offq, const u32* __restrict__ srt_strq, const u32* __restrict__ srt_idxq,
-    const u32* __restrict__ srt_offr, const u32* __restrict__ srt_strr, const u32* __restrict__ srt_idxr,
-    const u32* __restrict__ cpos_offq, const u32* __restrict__ cposq,
-    const u32* __restrict__ cpos_offr, const u32* __restrict__ cposr,
+    const u32* __restrict__ srt_offp, const u32* __restrict__ srt_strp, const u16* __restrict__ srt_idxp,
+    const u32* __restrict__ srt_offq, const u32* __restrict__ srt_strq, const u16* __restrict__ srt_idxq,
+    const u32* __restrict__ srt_offr, const u32* __restrict__ srt_strr, const u16* __restrict__ srt_idxr,
+    const u32* __restrict__ cpos_offq, const u16* __restrict__ cposq,
+    const u32* __restrict__ cpos_offr, const u16* __restrict__ cposr,
     const u32* __restrict__ rank_pair,
     const u32* __restrict__ c1p, const u32* __restrict__ c2p,
     const u32* __restrict__ c1q, const u32* __restrict__ c2q,
@@ -925,18 +926,18 @@ extern "C" __global__ void __launch_bounds__(256) mw_icm_order(
     bool any = false;
     for (int k = 0; k < 6; k++) any |= oc[k] != 0.f;
     if (!any) return;
-    int slot = node_river[n];
+    int slot = (int)node_river[n];
     const float* rq = reach_q_buf + (u64)rsq[n] * nh_q;
     const float* rr = reach_r_buf + (u64)rsr[n] * nh_r;
     float* out = cfv + (u64)cs[n] * nh_max;
     u32 oq = srt_offq[slot], orr = srt_offr[slot], op = srt_offp[slot];
     int mq = srt_offq[slot + 1] - oq, mr = srt_offr[slot + 1] - orr, mp = srt_offp[slot + 1] - op;
-    const u32* strq = srt_strq + oq; const u32* idxq = srt_idxq + oq;
-    const u32* strr = srt_strr + orr; const u32* idxr = srt_idxr + orr;
+    const u32* strq = srt_strq + oq; const u16* idxq = srt_idxq + oq;
+    const u32* strr = srt_strr + orr; const u16* idxr = srt_idxr + orr;
     const u32* cq_off = cpos_offq + (u64)slot * 53; const u32* cr_off = cpos_offr + (u64)slot * 53;
     u32 cq_base = cq_off[0], cr_base = cr_off[0];
-    const u32* posq = cposq + cq_base;
-    const u32* posr = cposr + cr_base;
+    const u16* posq = cposq + cq_base;
+    const u16* posr = cposr + cr_base;
     const u32* rk = rank_pair + (u64)slot * 2704;
 
     float* Pq = sh;
@@ -970,7 +971,7 @@ extern "C" __global__ void __launch_bounds__(256) mw_icm_order(
         int c = t % 52;
         bool isq = t < 52;
         const u32* off = isq ? cqo : cro;
-        const u32* pos = isq ? posq : posr;
+        const u16* pos = isq ? posq : posr;
         const float* raw = isq ? preq : prer;
         float* dst = isq ? cpreq : cprer;
         float acc = 0.f;

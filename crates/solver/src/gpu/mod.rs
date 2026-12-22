@@ -37,10 +37,22 @@ use crate::{
 /// VRAM a plan must leave free on top of its buffers (the budget checks).
 const HEADROOM: u64 = 512 * 1024 * 1024;
 
-/// Device bytes of the lock-sigma buffer `update_locks` uploads for `solver`
-/// (at least one word: device buffers are never empty).
+/// Whether `solver` needs device lock-offset tables (node locks, running fits,
+/// or "trust the read"). When false, `d_lock_off*` / `d_lock_sigma` stay
+/// unallocated (saving 16 B/node).
+fn has_lock_tables(solver: &Solver) -> bool {
+    !solver.locks.is_empty() || solver.has_fits() || solver.rnr_active().is_some()
+}
+
+/// Device bytes of the lock buffers (`d_lock_off`, `d_lock_off_free`, and
+/// `d_lock_sigma`) uploaded for `solver` (0 when no locks/fits/trust are active).
 fn lock_payload_bytes(solver: &Solver) -> u64 {
-    solver.locks.values().map(Vec::len).sum::<usize>().max(1) as u64 * 4
+    if !has_lock_tables(solver) {
+        return 0;
+    }
+    let offsets = solver.spot.tree.nodes.len() as u64 * 16;
+    let sigma = solver.locks.values().map(Vec::len).sum::<usize>().max(1) as u64 * 4;
+    offsets + sigma
 }
 
 /// Device bytes of the fit buffers `update_fits` uploads for `solver` (one
@@ -55,8 +67,8 @@ fn payload_bytes(solver: &Solver) -> u64 {
 }
 
 /// The part of [`payload_bytes`] that `GpuPlan::table_bytes` already counts:
-/// one lock-sigma word, one fit stride and its two index words.
-const PAYLOAD_PLACEHOLDER: u64 = (1 + FIT_STRIDE as u64 + 2) * 4;
+/// one fit stride and its two index words (lock tables are omitted when unused).
+const PAYLOAD_PLACEHOLDER: u64 = (FIT_STRIDE as u64 + 2) * 4;
 
 /// Layout choices for [`GpuSolver::with_options`] and [`estimate_hu_bytes`].
 /// `None` fields take the defaults described on each.
@@ -426,6 +438,10 @@ fn dptr<T>(s: &CudaSlice<T>, stream: &CudaStream) -> u64 {
     s.device_ptr(stream).0
 }
 
+fn opt_dptr<T>(s: &Option<CudaSlice<T>>, stream: &CudaStream) -> u64 {
+    s.as_ref().map_or(0u64, |b| dptr(b, stream))
+}
+
 /// Buffers of a down sweep: the arenas whose sigma is played (regrets, or
 /// strategy sums for evaluation), lock offsets, both reaches, and the hand
 /// counts (0 = leave that player's reach untouched).
@@ -488,35 +504,35 @@ pub struct GpuSolver {
     d_action_nodes: CudaSlice<u32>,
     d_chance_parents: CudaSlice<u32>,
     d_chance_children: CudaSlice<u32>,
-    d_chance_cards: CudaSlice<u32>,
+    d_chance_cards: CudaSlice<u8>,
     d_chance_nodes: CudaSlice<u32>,
     d_fold_nodes: CudaSlice<u32>,
     d_show_nodes: CudaSlice<u32>,
     // device: per-node
-    d_node_player: CudaSlice<i32>,
-    d_node_na: CudaSlice<i32>,
-    d_node_data_off: CudaSlice<u64>,
+    d_node_player: CudaSlice<i8>,
+    d_node_na: CudaSlice<u8>,
+    d_node_street: CudaSlice<u8>,
+    d_node_data_off: CudaSlice<u32>,
     d_node_children_start: CudaSlice<u32>,
     d_node_twin: CudaSlice<f32>,
     d_node_tlose: CudaSlice<f32>,
     d_node_ttie: CudaSlice<f32>,
     /// See GpuPlan::payoff_stride.
     payoff_stride: usize,
-    d_node_cdiv: CudaSlice<f32>,
-    d_node_river_slot: CudaSlice<i32>,
+    d_node_river_slot: CudaSlice<i16>,
     d_cc_start: CudaSlice<u32>,
     d_cc_count: CudaSlice<u32>,
-    d_cc_card: CudaSlice<u32>,
+    d_cc_card: CudaSlice<u8>,
     d_cc_child: CudaSlice<u32>,
-    d_cc_perm: CudaSlice<u32>,
-    d_hand_perm: [CudaSlice<u32>; 2],
+    d_cc_perm: CudaSlice<u8>,
+    d_hand_perm: [CudaSlice<u16>; 2],
     /// Orbit folding active: syncs must mark the CPU solver sym-dirty.
     iso_active: bool,
     d_rsrc: [CudaSlice<u32>; 2],
     d_children: CudaSlice<u32>,
     // device: hands
     d_fold_card_off: [CudaSlice<u32>; 2],
-    d_fold_card_idx: [CudaSlice<u32>; 2],
+    d_fold_card_idx: [CudaSlice<u16>; 2],
     d_hand_c1: [CudaSlice<u32>; 2],
     d_hand_c2: [CudaSlice<u32>; 2],
     d_hand_mask: [CudaSlice<u64>; 2],
@@ -525,17 +541,17 @@ pub struct GpuSolver {
     // device: river tables
     d_riv_off: [CudaSlice<u32>; 2],
     d_riv_cnt: [CudaSlice<u32>; 2],
-    d_riv_idx: [CudaSlice<u32>; 2],
+    d_riv_idx: [CudaSlice<u16>; 2],
     d_riv_rank_bounds: [CudaSlice<u32>; 2],
     d_riv_card_bounds: [CudaSlice<u32>; 2],
     d_riv_card_off: [CudaSlice<u32>; 2],
-    d_riv_card_pos: [CudaSlice<u32>; 2],
-    // device: locks (rebuilt via update_locks)
-    d_lock_off: CudaSlice<i64>,
-    d_lock_sigma: CudaSlice<f32>,
+    d_riv_card_pos: [CudaSlice<u16>; 2],
+    // device: locks (allocated only when locks/fits/trust are active; rebuilt via update_locks)
+    d_lock_off: Option<CudaSlice<i64>>,
+    d_lock_sigma: Option<CudaSlice<f32>>,
     /// `d_lock_off` with the profile (read) locks removed: the free
     /// villain's view under "trust the read" (rnr.rs).
-    d_lock_off_free: CudaSlice<i64>,
+    d_lock_off_free: Option<CudaSlice<i64>>,
     /// The dial while it changes the solve (`Solver::rnr_active`).
     rnr: Option<crate::rnr::Trust>,
     /// The read villain's reach (same slot layout as his `d_reach`),
@@ -890,8 +906,11 @@ impl GpuSolver {
         )?;
         let func = |name: &str| module.load_function(name).map_err(e);
 
+        let up8 = |v: &Vec<u8>| stream.clone_htod(v).map_err(e);
+        let upi8 = |v: &Vec<i8>| stream.clone_htod(v).map_err(e);
+        let up16 = |v: &Vec<u16>| stream.clone_htod(v).map_err(e);
+        let upi16 = |v: &Vec<i16>| stream.clone_htod(v).map_err(e);
         let up32 = |v: &Vec<u32>| stream.clone_htod(v).map_err(e);
-        let upi32 = |v: &Vec<i32>| stream.clone_htod(v).map_err(e);
         let up64 = |v: &Vec<u64>| stream.clone_htod(v).map_err(e);
         let upf = |v: &Vec<f32>| stream.clone_htod(v).map_err(e);
 
@@ -932,7 +951,17 @@ impl GpuSolver {
                 zero_checks.as_ref().map(|checks| &checks[3]),
             )?,
         ];
-        let (lock_off, lock_off_free, lock_sigma) = build_lock_tables(solver);
+        let (d_lock_off, d_lock_off_free, d_lock_sigma) = if has_lock_tables(solver) {
+            let (lock_off, lock_off_free, lock_sigma) = build_lock_tables(solver);
+            (
+                Some(stream.clone_htod(&lock_off).map_err(e)?),
+                Some(stream.clone_htod(&lock_off_free).map_err(e)?),
+                Some(stream.clone_htod(&lock_sigma).map_err(e)?),
+            )
+        } else {
+            (None, None, None)
+        };
+        let node_data_off_blk = plan.node_data_off_blk()?;
         let rnr = solver.rnr_active();
         let d_reach_read = match rnr {
             Some(r) => Some(
@@ -954,13 +983,13 @@ impl GpuSolver {
         );
 
         let mut fold_card_off = [Vec::with_capacity(53), Vec::with_capacity(53)];
-        let mut fold_card_idx = [Vec::new(), Vec::new()];
+        let mut fold_card_idx: [Vec<u16>; 2] = [Vec::new(), Vec::new()];
         for p in 0..2 {
             for card in 0..52u8 {
                 fold_card_off[p].push(fold_card_idx[p].len() as u32);
                 for (i, hand) in solver.spot.hands[p].iter().enumerate() {
                     if hand.mask & (1u64 << card) != 0 {
-                        fold_card_idx[p].push(i as u32);
+                        fold_card_idx[p].push(i as u16);
                     }
                 }
             }
@@ -1011,34 +1040,34 @@ impl GpuSolver {
             d_action_nodes: up32(&plan.action_nodes)?,
             d_chance_parents: up32(&plan.chance_parents)?,
             d_chance_children: up32(&plan.chance_children)?,
-            d_chance_cards: up32(&plan.chance_cards)?,
+            d_chance_cards: up8(&plan.chance_cards)?,
             d_chance_nodes: up32(&plan.chance_nodes)?,
             d_fold_nodes: up32(&plan.fold_nodes)?,
             d_show_nodes: up32(&plan.show_nodes)?,
-            d_node_player: upi32(&plan.node_player)?,
-            d_node_na: upi32(&plan.node_na)?,
-            d_node_data_off: up64(&plan.node_data_off)?,
+            d_node_player: upi8(&plan.node_player)?,
+            d_node_na: up8(&plan.node_na)?,
+            d_node_street: up8(&plan.node_street)?,
+            d_node_data_off: up32(&node_data_off_blk)?,
             d_node_children_start: up32(&plan.node_children_start)?,
             d_node_twin: upf(&plan.node_twin)?,
             d_node_tlose: upf(&plan.node_tlose)?,
             d_node_ttie: upf(&plan.node_ttie)?,
             payoff_stride: plan.payoff_stride,
-            d_node_cdiv: upf(&plan.node_cdiv)?,
-            d_node_river_slot: upi32(&plan.node_river_slot)?,
+            d_node_river_slot: upi16(&plan.node_river_slot)?,
             d_cc_start: up32(&plan.cc_start)?,
             d_cc_count: up32(&plan.cc_count)?,
-            d_cc_card: up32(&plan.cc_card)?,
+            d_cc_card: up8(&plan.cc_card)?,
             d_cc_child: up32(&plan.cc_child)?,
-            d_cc_perm: up32(&plan.cc_perm)?,
+            d_cc_perm: up8(&plan.cc_perm)?,
             d_hand_perm: [
-                up32(&plan.hand_perm_flat[0])?,
-                up32(&plan.hand_perm_flat[1])?,
+                up16(&plan.hand_perm_flat[0])?,
+                up16(&plan.hand_perm_flat[1])?,
             ],
             iso_active: plan.iso_active,
             d_rsrc: [up32(&plan.reach_slot[0])?, up32(&plan.reach_slot[1])?],
             d_children: up32(&solver.spot.tree.children)?,
             d_fold_card_off: [up32(&fold_card_off[0])?, up32(&fold_card_off[1])?],
-            d_fold_card_idx: [up32(&fold_card_idx[0])?, up32(&fold_card_idx[1])?],
+            d_fold_card_idx: [up16(&fold_card_idx[0])?, up16(&fold_card_idx[1])?],
             d_hand_c1: [up32(&plan.hand_c1[0])?, up32(&plan.hand_c1[1])?],
             d_hand_c2: [up32(&plan.hand_c2[0])?, up32(&plan.hand_c2[1])?],
             d_hand_mask: [up64(&plan.hand_mask[0])?, up64(&plan.hand_mask[1])?],
@@ -1047,8 +1076,8 @@ impl GpuSolver {
             d_riv_off: [up32(&plan.riv_off[0])?, up32(&plan.riv_off[1])?],
             d_riv_cnt: [up32(&plan.riv_cnt[0])?, up32(&plan.riv_cnt[1])?],
             d_riv_idx: [
-                up32(&plan.riv_sorted_idx[0])?,
-                up32(&plan.riv_sorted_idx[1])?,
+                up16(&plan.riv_sorted_idx[0])?,
+                up16(&plan.riv_sorted_idx[1])?,
             ],
             d_riv_rank_bounds: [
                 up32(&plan.riv_rank_bounds[0])?,
@@ -1059,10 +1088,10 @@ impl GpuSolver {
                 up32(&plan.riv_card_bounds[1])?,
             ],
             d_riv_card_off: [up32(&plan.riv_card_off[0])?, up32(&plan.riv_card_off[1])?],
-            d_riv_card_pos: [up32(&plan.riv_card_pos[0])?, up32(&plan.riv_card_pos[1])?],
-            d_lock_off: stream.clone_htod(&lock_off).map_err(e)?,
-            d_lock_sigma: stream.clone_htod(&lock_sigma).map_err(e)?,
-            d_lock_off_free: stream.clone_htod(&lock_off_free).map_err(e)?,
+            d_riv_card_pos: [up16(&plan.riv_card_pos[0])?, up16(&plan.riv_card_pos[1])?],
+            d_lock_off,
+            d_lock_sigma,
+            d_lock_off_free,
             rnr,
             d_reach_read,
             d_free: None,
@@ -1347,7 +1376,7 @@ impl GpuSolver {
         };
         DownArgs {
             arenas: [strat(0), strat(1)],
-            locks: dptr(locks, st),
+            locks: opt_dptr(locks, st),
             reach: [dptr(&self.d_reach[0], st), dptr(&self.d_reach[1], st)],
             nh: self.nh,
         }
@@ -1412,7 +1441,7 @@ impl GpuSolver {
             terminals,
             regrets: 0,
             strat: dptr(own_strat, st),
-            locks: dptr(locks, st),
+            locks: opt_dptr(locks, st),
             own_reach: dptr(&self.d_reach[p], st),
             opp_reach: dptr(opp_reach, st),
         };
@@ -1501,6 +1530,7 @@ impl GpuSolver {
                 let start = sp.start as i32;
                 let count = sp.count as i32;
                 let t0 = profq(prof);
+                let lock_sigma = opt_dptr(&self.d_lock_sigma, &self.stream);
                 unsafe {
                     self.stream
                         .launch_builder(&self.f_down_action)
@@ -1517,7 +1547,7 @@ impl GpuSolver {
                         .arg(&a.arenas[0])
                         .arg(&a.arenas[1])
                         .arg(&a.locks)
-                        .arg(&self.d_lock_sigma)
+                        .arg(&lock_sigma)
                         .arg(&a.reach[0])
                         .arg(&a.reach[1])
                         .arg(&a.nh[0])
@@ -1648,7 +1678,7 @@ impl GpuSolver {
                         .arg(&self.d_cc_card)
                         .arg(&self.d_cc_child)
                         .arg(&self.d_cc_perm)
-                        .arg(&self.d_node_cdiv)
+                        .arg(&self.d_node_street)
                         .arg(&self.d_hand_mask[p])
                         .arg(&self.d_hand_perm[p])
                         .arg(&self.d_cfv_slot)
@@ -1696,6 +1726,7 @@ impl GpuSolver {
                 let start = sp.start as i32;
                 let count = sp.count as i32;
                 let t0 = profq(prof);
+                let lock_sigma = opt_dptr(&self.d_lock_sigma, st);
                 match a.eval {
                     None => unsafe {
                         self.stream
@@ -1714,7 +1745,7 @@ impl GpuSolver {
                             .arg(&self.d_rsrc[p])
                             .arg(&a.own_reach)
                             .arg(&a.locks)
-                            .arg(&self.d_lock_sigma)
+                            .arg(&lock_sigma)
                             .arg(&self.d_cfv_slot)
                             .arg(&cfv)
                             .arg(&self.d_disc)
@@ -1738,7 +1769,7 @@ impl GpuSolver {
                             .arg(&self.d_children)
                             .arg(&a.strat)
                             .arg(&a.locks)
-                            .arg(&self.d_lock_sigma)
+                            .arg(&lock_sigma)
                             .arg(&self.d_cfv_slot)
                             .arg(&cfv)
                             .arg(&nh_p)
@@ -1780,7 +1811,7 @@ impl GpuSolver {
         };
         let a = DownArgs {
             arenas: [dptr(&arenas[0], st), dptr(&arenas[1], st)],
-            locks: dptr(&self.d_lock_off, st),
+            locks: opt_dptr(&self.d_lock_off, st),
             reach,
             nh,
         };
@@ -1935,7 +1966,7 @@ impl GpuSolver {
             };
             DownArgs {
                 arenas: [regrets(0), regrets(1)],
-                locks: dptr(locks, st),
+                locks: opt_dptr(locks, st),
                 reach,
                 nh: down_nh,
             }
@@ -1983,7 +2014,7 @@ impl GpuSolver {
             terminals: true,
             regrets: dptr(up_regrets, st),
             strat: dptr(up_strat, st),
-            locks: dptr(up_locks, st),
+            locks: opt_dptr(up_locks, st),
             own_reach,
             opp_reach: reach[1 - p],
         };
@@ -2245,7 +2276,9 @@ impl GpuSolver {
         if let Some(f) = &self.d_free {
             read += b(f.regrets.num_bytes() + f.strat.num_bytes());
         }
-        let pair = |x: &[CudaSlice<u32>; 2]| b(x[0].num_bytes() + x[1].num_bytes());
+        let pair32 = |x: &[CudaSlice<u32>; 2]| b(x[0].num_bytes() + x[1].num_bytes());
+        let pair16 = |x: &[CudaSlice<u16>; 2]| b(x[0].num_bytes() + x[1].num_bytes());
+        let opt_bytes = |x: &Option<CudaSlice<i64>>| x.as_ref().map_or(0, |s| s.num_bytes());
         let tables = b(self.d_action_nodes.num_bytes()
             + self.d_chance_parents.num_bytes()
             + self.d_chance_children.num_bytes()
@@ -2255,12 +2288,12 @@ impl GpuSolver {
             + self.d_show_nodes.num_bytes()
             + self.d_node_player.num_bytes()
             + self.d_node_na.num_bytes()
+            + self.d_node_street.num_bytes()
             + self.d_node_data_off.num_bytes()
             + self.d_node_children_start.num_bytes()
             + self.d_node_twin.num_bytes()
             + self.d_node_tlose.num_bytes()
             + self.d_node_ttie.num_bytes()
-            + self.d_node_cdiv.num_bytes()
             + self.d_node_river_slot.num_bytes()
             + self.d_cc_start.num_bytes()
             + self.d_cc_count.num_bytes()
@@ -2269,30 +2302,30 @@ impl GpuSolver {
             + self.d_cc_perm.num_bytes()
             + self.d_children.num_bytes()
             + self.d_cfv_slot.num_bytes()
-            + self.d_lock_off.num_bytes()
-            + self.d_lock_off_free.num_bytes()
-            + self.d_lock_sigma.num_bytes()
+            + opt_bytes(&self.d_lock_off)
+            + opt_bytes(&self.d_lock_off_free)
+            + self.d_lock_sigma.as_ref().map_or(0, |s| s.num_bytes())
             + self.d_fit.num_bytes()
             + self.d_fit_node.num_bytes()
             + self.d_fit_order.num_bytes()
             + self.d_disc.num_bytes()
             + self.d_eval_roots.num_bytes())
-            + pair(&self.d_hand_perm)
-            + pair(&self.d_rsrc)
-            + pair(&self.d_fold_card_off)
-            + pair(&self.d_fold_card_idx)
-            + pair(&self.d_hand_c1)
-            + pair(&self.d_hand_c2)
+            + pair16(&self.d_hand_perm)
+            + pair32(&self.d_rsrc)
+            + pair32(&self.d_fold_card_off)
+            + pair16(&self.d_fold_card_idx)
+            + pair32(&self.d_hand_c1)
+            + pair32(&self.d_hand_c2)
             + b(self.d_hand_mask[0].num_bytes() + self.d_hand_mask[1].num_bytes())
-            + pair(&self.d_same)
+            + pair32(&self.d_same)
             + b(self.d_weights[0].num_bytes() + self.d_weights[1].num_bytes())
-            + pair(&self.d_riv_off)
-            + pair(&self.d_riv_cnt)
-            + pair(&self.d_riv_idx)
-            + pair(&self.d_riv_rank_bounds)
-            + pair(&self.d_riv_card_bounds)
-            + pair(&self.d_riv_card_off)
-            + pair(&self.d_riv_card_pos);
+            + pair32(&self.d_riv_off)
+            + pair32(&self.d_riv_cnt)
+            + pair16(&self.d_riv_idx)
+            + pair32(&self.d_riv_rank_bounds)
+            + pair32(&self.d_riv_card_bounds)
+            + pair32(&self.d_riv_card_off)
+            + pair16(&self.d_riv_card_pos);
         HuGpuBytes {
             arenas,
             reach,
@@ -2474,16 +2507,21 @@ impl GpuSolver {
                     .into(),
             );
         }
-        let offsets = solver.spot.tree.nodes.len() as u64 * 16;
-        self.check_update_budget(solver, "locks", offsets + lock_payload_bytes(solver), true)?;
+        self.check_update_budget(solver, "locks", lock_payload_bytes(solver), true)?;
         // Drain in-flight kernels before the assignments below drop (free) the
         // old device buffers. The server's mutex ordering already prevents an
         // overlap, but the safety of a device free shouldn't depend on it.
         self.stream.synchronize().map_err(e)?;
-        let (lock_off, lock_off_free, lock_sigma) = build_lock_tables(solver);
-        self.d_lock_off = self.stream.clone_htod(&lock_off).map_err(e)?;
-        self.d_lock_off_free = self.stream.clone_htod(&lock_off_free).map_err(e)?;
-        self.d_lock_sigma = self.stream.clone_htod(&lock_sigma).map_err(e)?;
+        if has_lock_tables(solver) {
+            let (lock_off, lock_off_free, lock_sigma) = build_lock_tables(solver);
+            self.d_lock_off = Some(self.stream.clone_htod(&lock_off).map_err(e)?);
+            self.d_lock_off_free = Some(self.stream.clone_htod(&lock_off_free).map_err(e)?);
+            self.d_lock_sigma = Some(self.stream.clone_htod(&lock_sigma).map_err(e)?);
+        } else {
+            self.d_lock_off = None;
+            self.d_lock_off_free = None;
+            self.d_lock_sigma = None;
+        }
         // the dial can change with the locks or on its own (set_trust)
         self.rnr = solver.rnr_active();
         self.sync_free()?;
@@ -2499,6 +2537,7 @@ impl GpuSolver {
                     .map_err(e)?;
             }
             let count = self.d_action_nodes.len() as i32;
+            let lock_off_ptr = opt_dptr(&self.d_lock_off, &self.stream);
             for p in 0..2 {
                 let (pi, nh) = (p as i32, self.nh[p]);
                 unsafe {
@@ -2510,7 +2549,7 @@ impl GpuSolver {
                         .arg(&self.d_node_player)
                         .arg(&self.d_node_na)
                         .arg(&self.d_node_data_off)
-                        .arg(&self.d_lock_off)
+                        .arg(&lock_off_ptr)
                         .arg(&mut self.d_strat[p])
                         .arg(&nh)
                         .arg(&keep)
@@ -2938,6 +2977,8 @@ mod tests {
             if sp.count > 0 {
                 let start = sp.start as i32;
                 let count = sp.count as i32;
+                let lock_off = opt_dptr(&gpu.d_lock_off, &gpu.stream);
+                let lock_sigma = opt_dptr(&gpu.d_lock_sigma, &gpu.stream);
                 unsafe {
                     gpu.stream
                         .launch_builder(&gpu.f_down_action)
@@ -2953,8 +2994,8 @@ mod tests {
                         .arg(&gpu.d_rsrc[1])
                         .arg(&gpu.d_regrets[0])
                         .arg(&gpu.d_regrets[1])
-                        .arg(&gpu.d_lock_off)
-                        .arg(&gpu.d_lock_sigma)
+                        .arg(&lock_off)
+                        .arg(&lock_sigma)
                         .arg(&mut *reach0)
                         .arg(&mut *reach1)
                         .arg(&nh0)
@@ -3446,12 +3487,8 @@ mod tests {
             .unwrap();
         fitted.prepare_fits();
         for (label, s, payload) in [
-            ("locks", &locked, lock_payload_bytes(&locked) - 4),
-            (
-                "fits",
-                &fitted,
-                fit_payload_bytes(&fitted) - (FIT_STRIDE as u64 + 2) * 4,
-            ),
+            ("locks", &locked, payload_bytes(&locked) - PAYLOAD_PLACEHOLDER),
+            ("fits", &fitted, payload_bytes(&fitted) - PAYLOAD_PLACEHOLDER),
         ] {
             assert!(payload > 0, "{label}");
             let need = GpuSolver::with_options(s, &resident(None))

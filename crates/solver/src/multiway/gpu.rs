@@ -336,18 +336,18 @@ fn arena_bytes(spot: &MwSpot, layout: &Layout, storage: Storage, algo: Algorithm
 
 fn table_bytes(spot: &MwSpot, layout: &Layout, river_slots: usize) -> u64 {
     let nn = spot.tree.nodes.len() as u64;
-    // suit permutations: one per chance child, and the hands under each
+    // suit permutations: one per chance child, and the u16 hands under each
     let twins = match &layout.twins {
         Some(t) => {
             t.perm.len() as u64
-                + (spot.suit_perms.len() * spot.hands.iter().map(Vec::len).sum::<usize>() * 4)
+                + (spot.suit_perms.len() * spot.hands.iter().map(Vec::len).sum::<usize>() * 2)
                     as u64
         }
         None => 0,
     };
-    // per node: player, na, offset (8), children start, cdiv, class, river,
-    // cfv slot, 3 reach slots, lock offset (8); level lists; chance edges.
-    nn * 72
+    // per node: player (1), na (1), street (1), offset blk (4), children start (4),
+    // class (2), river (2), cfv slot (4), 3 reach slots (12); level lists; chance edges (9 B/edge).
+    nn * 40
         + spot.tree.children.len() as u64 * 4
         + river_slots as u64 * (2704 * 4 + 53 * 4 * NP as u64)
         + spot.hands.iter().map(|h| h.len() as u64 * 64).sum::<u64>()
@@ -517,23 +517,23 @@ fn max_actions(spot: &MwSpot) -> usize {
 
 /// Terminal payoff classes and river boards (independent of grouping).
 struct Terminals {
-    node_class: Vec<i32>,
-    node_river: Vec<i32>,
+    node_class: Vec<u16>,
+    node_river: Vec<i16>,
     coef: Vec<f32>,
     /// ICM order coefficients, 6 per player per class (mw_icm_order).
     ocoef: Vec<f32>,
     river_keys: Vec<usize>,
 }
 
-fn terminals(spot: &MwSpot, layout: &Layout) -> Terminals {
+fn terminals(spot: &MwSpot, layout: &Layout) -> Result<Terminals, String> {
     let tree = &spot.tree;
     let nn = tree.nodes.len();
-    let mut node_class = vec![-1i32; nn];
-    let mut node_river = vec![-1i32; nn];
-    let mut classes: HashMap<Vec<u32>, i32> = HashMap::new();
+    let mut node_class = vec![u16::MAX; nn];
+    let mut node_river = vec![-1i16; nn];
+    let mut classes: HashMap<Vec<u32>, u16> = HashMap::new();
     let mut coef: Vec<f32> = Vec::new();
     let mut ocoef: Vec<f32> = Vec::new();
-    let mut river_slots: HashMap<usize, i32> = HashMap::new();
+    let mut river_slots: HashMap<usize, i16> = HashMap::new();
     let mut river_keys: Vec<usize> = Vec::new();
     for (n, node) in tree.nodes.iter().enumerate() {
         if (node.kind != KIND_TERM_FOLD && node.kind != KIND_TERM_SHOWDOWN) || !layout.swept(n) {
@@ -567,7 +567,11 @@ fn terminals(spot: &MwSpot, layout: &Layout) -> Terminals {
             }
         }
         let key: Vec<u32> = c27.iter().chain(&o18).map(|v| v.to_bits()).collect();
-        let next = classes.len() as i32;
+        let next = u16::try_from(classes.len())
+            .map_err(|_| "more than 65535 distinct terminal payoff classes".to_string())?;
+        if next == u16::MAX {
+            return Err("more than 65534 distinct terminal payoff classes".into());
+        }
         node_class[n] = *classes.entry(key).or_insert_with(|| {
             coef.extend_from_slice(&c27);
             ocoef.extend_from_slice(&o18);
@@ -575,7 +579,8 @@ fn terminals(spot: &MwSpot, layout: &Layout) -> Terminals {
         });
         if node.kind == KIND_TERM_SHOWDOWN {
             let k = spot.river.key(layout.dealt[n].as_slice());
-            let next = river_keys.len() as i32;
+            let next = i16::try_from(river_keys.len())
+                .map_err(|_| "more than 32767 distinct river boards".to_string())?;
             node_river[n] = *river_slots.entry(k).or_insert_with(|| {
                 river_keys.push(k);
                 next
@@ -586,13 +591,13 @@ fn terminals(spot: &MwSpot, layout: &Layout) -> Terminals {
         coef.push(0.0);
         ocoef.push(0.0);
     }
-    Terminals {
+    Ok(Terminals {
         node_class,
         node_river,
         coef,
         ocoef,
         river_keys,
-    }
+    })
 }
 
 /// Host-side layout of the tree for the kernels.
@@ -602,16 +607,16 @@ struct Plan {
     chance: Vec<u32>,
     edge_par: Vec<u32>,
     edge_chi: Vec<u32>,
-    edge_card: Vec<u32>,
+    edge_card: Vec<u8>,
     fold: Vec<u32>,
     show: Vec<u32>,
-    node_player: Vec<i32>,
-    node_na: Vec<i32>,
-    node_off: Vec<u64>,
+    node_player: Vec<i8>,
+    node_na: Vec<u8>,
+    node_street: Vec<u8>,
+    node_off: Vec<u32>,
     node_cs: Vec<u32>,
-    node_cdiv: Vec<f32>,
-    node_class: Vec<i32>,
-    node_river: Vec<i32>,
+    node_class: Vec<u16>,
+    node_river: Vec<i16>,
     cfv_slot: Vec<u32>,
     cfv_slots: usize,
     reach_slot: [Vec<u32>; NP],
@@ -620,9 +625,9 @@ struct Plan {
     ocoef: Vec<f32>,
     srt_off: [Vec<u32>; NP],
     srt_str: [Vec<u32>; NP],
-    srt_idx: [Vec<u32>; NP],
+    srt_idx: [Vec<u16>; NP],
     cpos_off: [Vec<u32>; NP],
-    cpos: [Vec<u32>; NP],
+    cpos: [Vec<u16>; NP],
     rank_pair: Vec<u32>,
     max_sorted: [usize; NP],
 }
@@ -730,9 +735,9 @@ impl Plan {
             .iter()
             .map(|&l| (0..l).map(|_| Default::default()).collect())
             .collect();
-        let mut edges: Vec<Vec<Vec<(u32, u32, u32)>>> =
+        let mut edges: Vec<Vec<Vec<(u32, u32, u8)>>> =
             num_levels.iter().map(|&l| vec![Vec::new(); l]).collect();
-        let mut entry: Vec<Vec<(u32, u32, u32)>> = vec![Vec::new(); num_sweeps];
+        let mut entry: Vec<Vec<(u32, u32, u8)>> = vec![Vec::new(); num_sweeps];
         for &n in &layout.order {
             let nu = n as usize;
             let node = &tree.nodes[nu];
@@ -747,7 +752,7 @@ impl Plan {
             };
             by[s][l][k].push(n);
             if node.kind == KIND_CHANCE {
-                for c in 0..52u32 {
+                for c in 0..52u8 {
                     let ch = tree.children[node.children_start as usize + c as usize];
                     if ch == SENTINEL || !layout.swept(ch as usize) {
                         continue;
@@ -762,8 +767,9 @@ impl Plan {
             }
         }
         let mut lists: [Vec<u32>; 4] = Default::default();
-        let (mut edge_par, mut edge_chi, mut edge_card) = (Vec::new(), Vec::new(), Vec::new());
-        let mut push_edges = |list: &[(u32, u32, u32)]| {
+        let (mut edge_par, mut edge_chi, mut edge_card): (Vec<u32>, Vec<u32>, Vec<u8>) =
+            (Vec::new(), Vec::new(), Vec::new());
+        let mut push_edges = |list: &[(u32, u32, u8)]| {
             let span = Span {
                 start: edge_par.len() as i32,
                 count: list.len() as i32,
@@ -802,30 +808,34 @@ impl Plan {
         }
         let [action, chance, fold, show] = lists;
 
-        let mut node_player = vec![-1i32; nn];
-        let mut node_na = vec![0i32; nn];
-        let mut node_off = vec![0u64; nn];
+        let mut node_player = vec![-1i8; nn];
+        let mut node_na = vec![0u8; nn];
+        let mut node_street = vec![0u8; nn];
+        let mut node_off = vec![0u32; nn];
         let mut node_cs = vec![0u32; nn];
-        let mut node_cdiv = vec![0f32; nn];
         for (n, node) in tree.nodes.iter().enumerate() {
             node_cs[n] = node.children_start;
-            match node.kind {
-                KIND_ACTION => {
-                    node_player[n] = node.player as i32;
-                    node_na[n] = node.num_children as i32;
-                    node_off[n] = layout.data_offset[n];
+            node_street[n] = node.street;
+            if node.kind == KIND_ACTION {
+                let p = node.player as usize;
+                node_player[n] = node.player as i8;
+                node_na[n] = node.num_children;
+                let nh = spot.hands[p].len() as u64;
+                if nh > 0 && layout.data_offset[n] > 0 {
+                    debug_assert_eq!(layout.data_offset[n] % nh, 0);
+                    let blk = layout.data_offset[n] / nh;
+                    node_off[n] = u32::try_from(blk)
+                        .map_err(|_| format!("GPU arena block offset overflow ({blk})"))?;
                 }
-                KIND_CHANCE => node_cdiv[n] = 1.0 / (44 - node.street as i32) as f32,
-                _ => {}
             }
         }
 
         // River boards.
         let mut srt_off: [Vec<u32>; NP] = Default::default();
         let mut srt_str: [Vec<u32>; NP] = Default::default();
-        let mut srt_idx: [Vec<u32>; NP] = Default::default();
+        let mut srt_idx: [Vec<u16>; NP] = Default::default();
         let mut cpos_off: [Vec<u32>; NP] = Default::default();
-        let mut cpos: [Vec<u32>; NP] = Default::default();
+        let mut cpos: [Vec<u16>; NP] = Default::default();
         let mut rank_pair = Vec::with_capacity(term.river_keys.len() * 2704);
         let mut max_sorted = [0usize; NP];
         for &key in &term.river_keys {
@@ -837,13 +847,13 @@ impl Plan {
                 srt_off[k].push(srt_str[k].len() as u32);
                 let list = &ev.sorted[k];
                 max_sorted[k] = max_sorted[k].max(list.len());
-                let mut by_card: Vec<Vec<u32>> = vec![Vec::new(); 52];
+                let mut by_card: Vec<Vec<u16>> = vec![Vec::new(); 52];
                 for (pos, &(s, i)) in list.iter().enumerate() {
                     srt_str[k].push(s);
-                    srt_idx[k].push(i as u32);
+                    srt_idx[k].push(i);
                     let h = &spot.hands[k][i as usize];
-                    by_card[h.c1 as usize].push(pos as u32);
-                    by_card[h.c2 as usize].push(pos as u32);
+                    by_card[h.c1 as usize].push(pos as u16);
+                    by_card[h.c2 as usize].push(pos as u16);
                 }
                 for v in by_card {
                     cpos_off[k].push(cpos[k].len() as u32);
@@ -867,9 +877,9 @@ impl Plan {
             show,
             node_player,
             node_na,
+            node_street,
             node_off,
             node_cs,
-            node_cdiv,
             node_class: term.node_class,
             node_river: term.node_river,
             cfv_slot,
@@ -895,7 +905,10 @@ pub fn estimate_device_bytes(spot: &MwSpot, algo: Algorithm) -> (u64, u64) {
     let Ok(layout) = Layout::build(spot, true) else {
         return (0, 0);
     };
-    let rivers = terminals(spot, &layout).river_keys.len();
+    let Ok(term) = terminals(spot, &layout) else {
+        return (0, 0);
+    };
+    let rivers = term.river_keys.len();
     let all = layout.cards_present();
     let single: Vec<Vec<u8>> = if all.is_empty() {
         vec![]
@@ -968,16 +981,16 @@ struct Bufs {
     chance: CudaSlice<u32>,
     edge_par: CudaSlice<u32>,
     edge_chi: CudaSlice<u32>,
-    edge_card: CudaSlice<u32>,
+    edge_card: CudaSlice<u8>,
     fold: CudaSlice<u32>,
     show: CudaSlice<u32>,
-    node_player: CudaSlice<i32>,
-    node_na: CudaSlice<i32>,
-    node_off: CudaSlice<u64>,
+    node_player: CudaSlice<i8>,
+    node_na: CudaSlice<u8>,
+    node_street: CudaSlice<u8>,
+    node_off: CudaSlice<u32>,
     node_cs: CudaSlice<u32>,
-    node_cdiv: CudaSlice<f32>,
-    node_class: CudaSlice<i32>,
-    node_river: CudaSlice<i32>,
+    node_class: CudaSlice<u16>,
+    node_river: CudaSlice<i16>,
     children: CudaSlice<u32>,
     cfv_slot: CudaSlice<u32>,
     cfv: CudaSlice<f32>,
@@ -992,12 +1005,10 @@ struct Bufs {
     ocoef: CudaSlice<f32>,
     srt_off: [CudaSlice<u32>; NP],
     srt_str: [CudaSlice<u32>; NP],
-    srt_idx: [CudaSlice<u32>; NP],
+    srt_idx: [CudaSlice<u16>; NP],
     cpos_off: [CudaSlice<u32>; NP],
-    cpos: [CudaSlice<u32>; NP],
+    cpos: [CudaSlice<u16>; NP],
     rank_pair: CudaSlice<u32>,
-    lock_off: CudaSlice<i64>,
-    lock_sigma: CudaSlice<f32>,
     /// {pos, neg, strat, iteration bits}
     disc: CudaSlice<f32>,
     arenas: DevArenas,
@@ -1029,7 +1040,7 @@ struct DevTwins {
     /// Suit permutation per chance child (parallel to the children table).
     perm: CudaSlice<u8>,
     /// Each player's hands under every permutation, one after the other.
-    hand_perm: [CudaSlice<u32>; NP],
+    hand_perm: [CudaSlice<u16>; NP],
 }
 
 pub struct MwGpuSolver {
@@ -1108,7 +1119,7 @@ impl MwGpuSolver {
     ) -> Result<MwGpuSolver, String> {
         let use_iso = !opts.no_isomorphism && init.is_none_or(|s| s.use_isomorphism);
         let layout = Layout::build(&spot, use_iso)?;
-        let term = terminals(&spot, &layout);
+        let term = terminals(&spot, &layout)?;
         let ctx = CudaContext::new(0).map_err(e)?;
         let stream = ctx.new_stream().map_err(e)?;
         // One stream: cross-stream event tracking is unnecessary and its
@@ -1196,8 +1207,11 @@ impl MwGpuSolver {
             None => None,
         };
 
+        let up8 = |v: &[u8]| upload(&stream, v, 1);
+        let upi8 = |v: &[i8]| upload(&stream, v, 1);
+        let up16 = |v: &[u16]| upload(&stream, v, 1);
+        let upi16 = |v: &[i16]| upload(&stream, v, 1);
         let up32 = |v: &[u32]| upload(&stream, v, 1);
-        let upi = |v: &[i32]| upload(&stream, v, 1);
         let up64 = |v: &[u64]| upload(&stream, v, 1);
         let upf = |v: &[f32]| upload(&stream, v, 1);
 
@@ -1229,34 +1243,33 @@ impl MwGpuSolver {
         let arenas = upload_arenas(&stream, &spot, &layout, &runs, storage, algo, init)?;
         let twins = match &layout.twins {
             Some(t) => {
-                let flat = |k: usize| -> Vec<u32> {
+                let flat = |k: usize| -> Vec<u16> {
                     let perms = spot.hand_perm[k].iter();
-                    perms.flatten().map(|&j| j as u32).collect()
+                    perms.flatten().map(|&j| j as u16).collect()
                 };
                 Some(DevTwins {
                     f_up_chance: func("mw_up_chance_iso")?,
                     perm: stream.clone_htod(&t.perm).map_err(e)?,
-                    hand_perm: [up32(&flat(0))?, up32(&flat(1))?, up32(&flat(2))?],
+                    hand_perm: [up16(&flat(0))?, up16(&flat(1))?, up16(&flat(2))?],
                 })
             }
             None => None,
         };
-        let nn = spot.tree.nodes.len();
         let bufs = Bufs {
             action: up32(&plan.action)?,
             chance: up32(&plan.chance)?,
             edge_par: up32(&plan.edge_par)?,
             edge_chi: up32(&plan.edge_chi)?,
-            edge_card: up32(&plan.edge_card)?,
+            edge_card: up8(&plan.edge_card)?,
             fold: up32(&plan.fold)?,
             show: up32(&plan.show)?,
-            node_player: upi(&plan.node_player)?,
-            node_na: upi(&plan.node_na)?,
-            node_off: up64(&plan.node_off)?,
+            node_player: upi8(&plan.node_player)?,
+            node_na: up8(&plan.node_na)?,
+            node_street: up8(&plan.node_street)?,
+            node_off: up32(&plan.node_off)?,
             node_cs: up32(&plan.node_cs)?,
-            node_cdiv: upf(&plan.node_cdiv)?,
-            node_class: upi(&plan.node_class)?,
-            node_river: upi(&plan.node_river)?,
+            node_class: up16(&plan.node_class)?,
+            node_river: upi16(&plan.node_river)?,
             children: up32(layout.children(&spot))?,
             cfv_slot: up32(&plan.cfv_slot)?,
             cfv: stream
@@ -1300,9 +1313,9 @@ impl MwGpuSolver {
                 up32(&plan.srt_str[2])?,
             ],
             srt_idx: [
-                up32(&plan.srt_idx[0])?,
-                up32(&plan.srt_idx[1])?,
-                up32(&plan.srt_idx[2])?,
+                up16(&plan.srt_idx[0])?,
+                up16(&plan.srt_idx[1])?,
+                up16(&plan.srt_idx[2])?,
             ],
             cpos_off: [
                 up32(&plan.cpos_off[0])?,
@@ -1310,13 +1323,11 @@ impl MwGpuSolver {
                 up32(&plan.cpos_off[2])?,
             ],
             cpos: [
-                up32(&plan.cpos[0])?,
-                up32(&plan.cpos[1])?,
-                up32(&plan.cpos[2])?,
+                up16(&plan.cpos[0])?,
+                up16(&plan.cpos[1])?,
+                up16(&plan.cpos[2])?,
             ],
             rank_pair: up32(&plan.rank_pair)?,
-            lock_off: stream.clone_htod(&vec![-1i64; nn]).map_err(e)?,
-            lock_sigma: stream.alloc_zeros::<f32>(1).map_err(e)?,
             disc: stream.alloc_zeros::<f32>(4).map_err(e)?,
             arenas,
         };
@@ -1368,7 +1379,9 @@ impl MwGpuSolver {
         if lean {
             (2 * 2704 + 4 * max_sorted[q] + 3 * max_sorted[r]) * 4
         } else {
-            (3 * 2704 + 6 * max_sorted[q] + 5 * max_sorted[r]) * 4
+            // posq_sh and posr_sh are u16 (2 bytes each).
+            (3 * 2704 + 4 * max_sorted[q] + 3 * max_sorted[r]) * 4
+                + 2 * (max_sorted[q] + max_sorted[r]) * 2
         }
     }
 
@@ -1554,8 +1567,8 @@ impl MwGpuSolver {
                                     self.p(&str[0]),
                                     self.p(&str[1]),
                                     self.p(&str[2]),
-                                    self.p(&b.lock_sigma),
-                                    self.p(&b.lock_off),
+                                    null,
+                                    null,
                                     reach[0],
                                     reach[1],
                                     reach[2],
@@ -1803,7 +1816,7 @@ impl MwGpuSolver {
                             sp.count,
                             self.p(&b.node_cs),
                             self.p(&b.children),
-                            self.p(&b.node_cdiv),
+                            self.p(&b.node_street),
                             self.p(&b.mask[p]),
                             self.p(&b.cfv_slot),
                             self.p(&b.cfv),
@@ -1823,7 +1836,7 @@ impl MwGpuSolver {
                             self.p(&b.children),
                             self.p(&t.perm),
                             self.p(&t.hand_perm[p]),
-                            self.p(&b.node_cdiv),
+                            self.p(&b.node_street),
                             self.p(&b.mask[p]),
                             self.p(&b.cfv_slot),
                             self.p(&b.cfv),
@@ -1857,8 +1870,8 @@ impl MwGpuSolver {
                                     self.p(&reg[p]),
                                     prd,
                                     self.p(&str[p]),
-                                    self.p(&b.lock_sigma),
-                                    self.p(&b.lock_off),
+                                    null,
+                                    null,
                                     self.p(&b.reach_slot[p]),
                                     self.p(&b.reach[p]),
                                     self.p(&b.disc),
@@ -2905,7 +2918,7 @@ mod tests {
     fn plan_groups_under_budget() {
         let sp = spot("Ks9d4c", [60.0; 3], "50", "a", 0.0);
         let layout = Layout::build(&sp, true).unwrap();
-        let rivers = terminals(&sp, &layout).river_keys.len();
+        let rivers = terminals(&sp, &layout).unwrap().river_keys.len();
         let o = MwGpuOptions::default();
         let (full, min) = estimate_device_bytes(&sp, Algorithm::Dcfr);
         assert!(min < full);
@@ -2921,7 +2934,7 @@ mod tests {
             b.total(),
             min
         );
-        let plan = Plan::build(&sp, &layout, terminals(&sp, &layout), &g).unwrap();
+        let plan = Plan::build(&sp, &layout, terminals(&sp, &layout).unwrap(), &g).unwrap();
         assert_eq!(plan.sweeps.len(), g.len() + 1);
         let c = MwGpuOptions {
             storage: Some(Storage::Compressed),
