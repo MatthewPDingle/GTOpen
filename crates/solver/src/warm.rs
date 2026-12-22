@@ -48,8 +48,9 @@ pub const WARM_CLOCK: u32 = 20;
 /// one to be a start for the other.
 const RANGE_REACH: f64 = 2.0 / 3.0;
 
-/// How far apart, as a ratio, the stack-to-pot ratios of two solves may be.
-const DEPTH_REACH: f64 = 2.0;
+/// The stack-to-pot ratio of the next solve as a share of this one's. A much
+/// shallower tree is solved so fast that the head start costs what it saves.
+const DEPTH_REACH: std::ops::RangeInclusive<f64> = 2.0 / 3.0..=2.0;
 
 /// What a restart against a player model keeps of the averages: next to
 /// nothing, but a line nobody plays any more still shows how it was played.
@@ -430,13 +431,12 @@ impl Solver {
 
     /// Whether this solve's answer is a better start for a solve of `next`
     /// than nothing is: the same board, at least two thirds of both ranges in
-    /// common, a stack at most twice as deep or as shallow. Any bet sizes will
-    /// do, but a very different range plays every hand differently and has
-    /// more to unlearn than to learn.
+    /// common, a stack at most twice as deep and at least two thirds as deep.
+    /// Any bet sizes will do, but a very different range plays every hand
+    /// differently and has more to unlearn than to learn.
     pub fn is_near(&self, next: &Spot) -> bool {
         let (a, b) = (&self.spot.config.tree, &next.config.tree);
         let depth = |t: &TreeConfig| t.effective_stack / t.starting_pot;
-        let deeper = depth(a) / depth(b);
         self.algo == Algorithm::Dcfr
             && (self.iteration >= WARM_CLOCK || self.carried)
             && self.locks.is_empty()
@@ -445,7 +445,7 @@ impl Solver {
             && self.spot.board == next.board
             && a.icm.is_none()
             && b.icm.is_none()
-            && (1.0 / DEPTH_REACH..=DEPTH_REACH).contains(&deeper)
+            && DEPTH_REACH.contains(&(depth(b) / depth(a)))
             && (0..2).all(|p| shared_weight(&self.spot, next, p) >= RANGE_REACH)
     }
 

@@ -1289,19 +1289,24 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   `web/js/browse.js`).
 - AGAINST A PLAYER MODEL (`read_villain`) only the hero learns. His regrets
   start from nothing at clock 0 and the averages keep a thousandth, so a line
-  nobody plays still shows how it was played. 115 rounds in place of 2,820 on
-  eight turn cases, and nearer to a long solve than a start from his
-  equilibrium regrets. `solve_board` (reports) and WHY's private copy
-  (`play_sometimes`) restart through the same call.
+  nobody plays still shows how it was played. On flops that takes 15 to 20
+  rounds in place of 500 to 800, and ends nearer to a long solve than a start
+  from his equilibrium regrets. `board_play` (reports) and WHY's private copy
+  (`play_sometimes`) restart through the same call. Putting the model on the
+  tree is a read-only walk over all cores (`ProfileWalk` in `query.rs`): on
+  one thread it took longer than the solve (16 s on a flop of 1.1M nodes).
 - AFTER AN EDIT of the spot. `build_spot` hands the regrets of the session it
   replaces to the new solver (`last_answer`) when `Solver::is_near` says so:
-  same board, two thirds of both ranges in common, stack-to-pot ratio within
-  2x, DCFR, no locks, no prizes, and room in memory for both. `carry_regrets`
-  leaves the new solver at iteration 0 ("ready"); `begin_carried` in
-  `start_solve` puts the clock at 20. Hands are matched by their cards (new
+  same board, two thirds of both ranges in common, stack-to-pot ratio between
+  two thirds and twice the old one, DCFR, no locks, no prizes, and room in
+  memory for both. `carry_regrets` leaves the new solver at iteration 0
+  ("ready"); `begin_carried` in `start_solve` puts the clock at 20. Hands are matched by their cards (new
   ones start cold), regrets scale with the pot, and when the number of sizes
   differs each new size starts from the nearest old one, sharing its positive
   regret. Very different ranges are WORSE than a cold start, hence the gate.
+- NOT for a tree with many sizes: starting it from a few rounds of the same
+  spot with fewer sizes gained nothing at 1.1M nodes, lost 15 to 30% on one of
+  two flops at 3.4M and won 4 to 16% at 5.6M (RTX 5090).
 - Tests: `tests/restart.rs`, `tests/warm.rs`, `resolve_tests.rs` in the server,
   `tests/gpu.rs::gpu_lock_change_restarts_the_averages_in_place`. Manual bench,
   old against new with a long solve as the judge: `tests/resolve_bench.rs`.

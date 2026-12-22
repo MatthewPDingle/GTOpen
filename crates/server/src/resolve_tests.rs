@@ -134,3 +134,38 @@ async fn a_lock_goes_on_from_the_last_answer() {
     let (st, rounds) = solve(&state, 0.15).await;
     assert_eq!((st.iteration, rounds), (now + 10, 10));
 }
+
+/// A report gives the answer to a player half the rounds of the solve. With
+/// every round of the plain solve still in the averages that was too few, and
+/// the report showed an answer well short of the best one.
+#[test]
+fn a_report_answers_a_player_in_full() {
+    let villain: ReportVillain = serde_json::from_value(serde_json::json!({
+        "player": 1, "name": "X", "aggressor": 1,
+        "stats": {
+            "cbet": [75.0, 60.0, 50.0], "fold_to_bet": [30.0, 30.0, 30.0],
+            "raise_bet": 3.0, "donk": 10.0, "bet_size": "min"
+        }
+    }))
+    .unwrap();
+    let stop = AtomicBool::new(false);
+    let target = 0.3;
+    let b = solve_board(
+        &stop,
+        &spot(IP, "50"),
+        "Kh9d5c2h",
+        Some(&villain),
+        200,
+        target,
+        StoragePolicy::Fixed(Storage::Compressed),
+        4000.0,
+        None,
+        false,
+        None,
+        None,
+    )
+    .unwrap_or_else(|_| panic!("board solve failed"));
+    let (plain, answer) = (b.exploit_pct, b.adapt_exploit_pct.unwrap());
+    assert!(plain <= target, "{plain}");
+    assert!(answer <= target, "{answer}");
+}

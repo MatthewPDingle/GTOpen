@@ -326,6 +326,8 @@ fn other_games_are_not_near() {
     assert!(!old.is_near(&turn("Td9d4s2c", "50", 600.0)));
     assert!(!old.is_near(&edited(|c| c.range_ip = "QQ,JJ,TT,55,22".into())));
     assert!(!old.is_near(&edited(|c| c.tree.effective_stack = 2400.0)));
+    assert!(old.is_near(&edited(|c| c.tree.effective_stack = 1200.0)));
+    assert!(!old.is_near(&edited(|c| c.tree.effective_stack = 300.0)));
     // a lock is not part of the new spot
     let path = [solver::PathStep::Action { index: 0 }];
     let freqs = vec![1.0, 0.0];
