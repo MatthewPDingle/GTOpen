@@ -211,7 +211,7 @@ pub struct PreflopConfig {
     /// Blockers: condition each opponent's range on the traverser's own two
     /// cards at every terminal (removal.rs), so hands differ in how often
     /// the others fold. Off keeps the independent-class model, and with it
-    /// every older save's payoffs. Not with ICM.
+    /// every older save's payoffs. With ICM payouts too since 1.65.0.
     #[serde(default, skip_serializing_if = "is_false")]
     pub card_removal: bool,
     /// Sizes that follow the action so far (all off by default, which keeps
@@ -2466,23 +2466,29 @@ impl PreflopSolver {
 
     /// Terminal values for traverser p (per class), times the product of the
     /// other players' reach mass: chip deltas, or prize-equity changes in bb
-    /// equivalents when the game has ICM payouts.
+    /// equivalents when the game has ICM payouts. With card removal the mass
+    /// is each class's own (see removal.rs).
     fn terminal_value(&self, node: usize, p: usize, reaches: &[Vec<f32>], out: &mut [f32]) {
         #[cfg(test)]
         checkpoint_tests::observe_terminal();
         if let Some(tables) = &self.icm {
-            let mut prob = 1f64;
-            for (q, reach_q) in reaches.iter().enumerate() {
-                if q != p {
-                    let s: f32 = reach_q.iter().sum();
-                    prob *= s as f64;
+            // the others' reach mass: one number, or one per class with card removal
+            let mut prob = [1f64; NUM_CLASSES];
+            let plain = if self.cfg.card_removal {
+                removal::reach_chances(p, reaches, &mut prob)
+            } else {
+                let mut plain = 1f64;
+                for (_, reach) in reaches.iter().enumerate().filter(|&(q, _)| q != p) {
+                    plain *= reach.iter().sum::<f32>() as f64;
                 }
-            }
-            if prob <= 0.0 {
+                prob.fill(plain);
+                plain
+            };
+            if plain <= 0.0 {
                 out.iter_mut().for_each(|v| *v = 0.0);
                 return;
             }
-            self.icm_terminal_value(tables, node, p, reaches, prob, out);
+            self.icm_terminal_value(tables, node, p, reaches, &prob, out);
             return;
         }
         self.chip_terminal_value(node, p, reaches, out);
@@ -4177,9 +4183,6 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
     if cfg.posts.len() != n {
         return Err("posts must align with positions".into());
     }
-    if cfg.card_removal && cfg.icm.is_some() {
-        return Err("blockers (card_removal) do not support ICM games yet".into());
-    }
     if let Some(name) = cfg.leaf_net_3p.as_deref() {
         leaf3::shipped3(name)?;
         if cfg.realization != "leafnet" {
@@ -5514,14 +5517,8 @@ impl PreflopSolver {
         // the reach mass of the other seats each class's value is scaled by
         // (see terminal_value): one number, or one per class with card removal
         let mut mass = [1f64; NUM_CLASSES];
-        if self.cfg.card_removal && self.icm.is_none() {
-            let mut one = [0f64; NUM_CLASSES];
-            for q in (0..self.n).filter(|&q| q != p) {
-                removal::conditioned_mass(&reaches[q], &mut one);
-                for h in 0..NUM_CLASSES {
-                    mass[h] *= one[h];
-                }
-            }
+        if self.cfg.card_removal {
+            removal::reach_chances(p, &reaches, &mut mass);
         } else {
             let mut plain = 1f64;
             for q in (0..self.n).filter(|&q| q != p) {

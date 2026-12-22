@@ -998,9 +998,10 @@ impl PreflopSolver {
         let mut shift = vec![0f32; 2 * NUM_CLASSES];
         for side in 0..2 {
             let seat = seats[side] as usize;
-            // the blocker pricing: chance x (pot x conditioned share - invested)
+            // the blocker pricing in chips: chance x (pot x conditioned share - invested).
+            // With tournament payouts too: they turn the share into prize money afterwards.
             let mut v = [0f32; NUM_CLASSES];
-            self.terminal_value(node, seat, norm, &mut v);
+            self.chip_terminal_value(node, seat, norm, &mut v);
             // every other seat's reach has a mass of 1, so the chance is the opponent's conditioned mass
             let mut chance = [0f64; NUM_CLASSES];
             super::removal::conditioned_mass(&norm[seats[1 - side] as usize], &mut chance);
@@ -1479,6 +1480,48 @@ mod tests {
             leaves > 3 && blocked > 0.02 && moved > 0.002,
             "leaves {leaves} blocked {blocked} moved {moved}"
         );
+    }
+
+    /// The corrections are shares of a pot of chips, the blockers' shift in
+    /// them included: tournament payouts turn the share into prize money
+    /// after they are added, so the same strategies get the same corrections
+    /// with and without payouts. (The shift is taken from a terminal's value,
+    /// which is prize money when the game has payouts.)
+    #[test]
+    fn with_blockers_on_payouts_leave_the_corrections_alone() {
+        let mut cfg = blockers_game("leafnet", 3).cfg.clone();
+        (cfg.rake_pct, cfg.rake_cap) = (0.0, 0.0);
+        let bias = pattern(0.03);
+        let mut games = [None, Some(vec![50.0, 30.0, 20.0])].map(|payouts| {
+            let mut cfg = cfg.clone();
+            cfg.icm = payouts
+                .map(|p| serde_json::from_value(serde_json::json!({ "payouts": p })).unwrap());
+            let mut s = PreflopSolver::new(cfg, table()).unwrap();
+            s.install_leaf_net(Arc::new(constant_net(&bias))).unwrap();
+            s.set_leaf_schedule(u32::MAX, Some(1.0));
+            s
+        });
+        let [chips, prizes] = &mut games;
+        for _ in 0..20 {
+            chips.iterate();
+        }
+        // SAFETY: nothing else reads or writes either solve
+        unsafe {
+            prizes
+                .strat_sum
+                .slice_mut()
+                .copy_from_slice(chips.strat_sum.slice());
+        }
+        prizes.iteration = chips.iteration;
+        assert!(chips.refresh_leaf_values().unwrap().priced > 3);
+        prizes.refresh_leaf_values().unwrap();
+        let (a, b) = (chips.leaf.as_ref().unwrap(), prizes.leaf.as_ref().unwrap());
+        let mut shifted = 0f32;
+        for (k, (x, y)) in a.corr.iter().zip(&b.corr).enumerate() {
+            assert!((x - y).abs() < 1e-6, "{k}: chips {x} vs payouts {y}");
+            shifted = shifted.max((x - bias[k % (2 * NUM_CLASSES)]).abs());
+        }
+        assert!(shifted > 0.002, "blockers shift nothing: {shifted}");
     }
 
     /// Different values per class and per side, so a swapped side or class shows.

@@ -51,8 +51,15 @@ pub(super) fn configs() -> Vec<PreflopConfig> {
 
 #[test]
 fn icm_terminals_match_cpu() {
-    for cfg in configs() {
+    let blockers = configs().into_iter().map(|mut c| {
+        c.card_removal = true;
+        c
+    });
+    for cfg in configs().into_iter().chain(blockers) {
         for model in ["coupled_deck_v1", "legacy_product", "three_way_table_v1"] {
+            if cfg.card_removal && model == "legacy_product" {
+                continue; // only old saves use it, and it does not know blockers
+            }
             let mut s = PreflopSolver::new(cfg.clone(), table()).unwrap();
             if model == "three_way_table_v1" {
                 s.set_three_way_table(small()).unwrap();
@@ -92,6 +99,7 @@ fn icm_terminals_match_cpu() {
                     })
                     .unwrap();
             }
+            gpu.removal_rank_mass().unwrap();
             // Heads-up pots read cached equities of the replaced reach.
             gpu.refresh_eq_cache(s.n).unwrap();
             let mut worst = 0f32;
@@ -114,12 +122,15 @@ fn icm_terminals_match_cpu() {
                         let err = (actual[base + h] - expected[h]).abs();
                         worst = worst.max(err);
                         assert!(err <= tolerance,
-                            "{model}, {} seats, terminal {t} (live {:b}, {} pots), p {p}, h {h}: gpu {} vs cpu {}",
-                            s.n, s.nodes[t].live, s.nodes[t].side_pots.len(), actual[base + h], expected[h]);
+                            "{model}, blockers {}, {} seats, terminal {t} (live {:b}, {} pots), p {p}, h {h}: gpu {} vs cpu {}",
+                            s.cfg.card_removal, s.n, s.nodes[t].live, s.nodes[t].side_pots.len(), actual[base + h], expected[h]);
                     }
                 }
             }
-            eprintln!("{model}, {} seats: worst ICM terminal error {worst:e}", s.n);
+            eprintln!(
+                "{model}, blockers {}, {} seats: worst ICM terminal error {worst:e}",
+                s.cfg.card_removal, s.n
+            );
         }
     }
 }
@@ -132,25 +143,30 @@ fn icm_games_take_the_normal_plan_and_solve() {
         "raise_mults": [], "max_raises": 2, "add_allin": true, "realization": "raw"
     }))
     .unwrap();
-    let cfg = icm(cfg, &[50.0, 30.0, 20.0], &[]);
-    let mut on_gpu = PreflopSolver::new(cfg.clone(), table()).unwrap();
-    assert!(
-        PreflopGpu::new_with_cohort_mode(&on_gpu, 2000, true, false, true, false)
-            .err()
-            .unwrap()
-            .contains("ICM")
-    );
-    let (mut gpu, selection) = PreflopGpu::new_throughput(&on_gpu, 2000).unwrap();
-    assert_eq!(selection.mode, "normal_gpu");
-    assert!(!selection.static_cdf);
-    let mut on_cpu = PreflopSolver::new(cfg, table()).unwrap();
-    for _ in 0..200 {
-        gpu.iterate(&mut on_gpu).unwrap();
-        on_cpu.iterate();
+    let mut cfg = icm(cfg, &[50.0, 30.0, 20.0], &[]);
+    for blockers in [false, true] {
+        cfg.card_removal = blockers;
+        let mut on_gpu = PreflopSolver::new(cfg.clone(), table()).unwrap();
+        assert!(
+            PreflopGpu::new_with_cohort_mode(&on_gpu, 2000, true, false, true, false)
+                .err()
+                .unwrap()
+                .contains("ICM")
+        );
+        let (mut gpu, selection) = PreflopGpu::new_throughput(&on_gpu, 2000).unwrap();
+        assert_eq!(selection.mode, "normal_gpu");
+        assert!(!selection.static_cdf);
+        let mut on_cpu = PreflopSolver::new(cfg.clone(), table()).unwrap();
+        for _ in 0..200 {
+            gpu.iterate(&mut on_gpu).unwrap();
+            on_cpu.iterate();
+        }
+        gpu.sync_to_cpu(&mut on_gpu).unwrap();
+        // The CPU's own ICM best responses grade both strategies.
+        let (g, c): (f64, f64) = (on_gpu.br_gaps().iter().sum(), on_cpu.br_gaps().iter().sum());
+        eprintln!(
+            "blockers {blockers}: ICM gap sums after 200 iterations: gpu {g:.5} bb, cpu {c:.5} bb"
+        );
+        assert!(g.is_finite() && g <= 1.5 * c + 0.02, "gpu {g} vs cpu {c}");
     }
-    gpu.sync_to_cpu(&mut on_gpu).unwrap();
-    // The CPU's own ICM best responses grade both strategies.
-    let (g, c): (f64, f64) = (on_gpu.br_gaps().iter().sum(), on_cpu.br_gaps().iter().sum());
-    eprintln!("ICM gap sums after 200 iterations: gpu {g:.5} bb, cpu {c:.5} bb");
-    assert!(g.is_finite() && g <= 1.5 * c + 0.02, "gpu {g} vs cpu {c}");
 }
