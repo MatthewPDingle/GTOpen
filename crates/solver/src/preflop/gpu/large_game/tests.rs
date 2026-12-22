@@ -614,7 +614,7 @@ fn the_cut_shrinks_what_the_card_holds_and_budgets_decide_the_rest() {
         assert!(fixed < last, "{parts} parts: {fixed} vs {last}");
         last = fixed;
         // too little: no fit; enough for one sample: batch 1 and no cache; plenty: all of it
-        let one = plan.mw_capacity_max * (NUM_CLASSES + 1) * 4;
+        let one = plan.least_cdf_bytes(&lists);
         assert_eq!(plan.fit(&s, &lists, fixed + one - 1, None).unwrap(), None);
         let least = plan.fit(&s, &lists, fixed + one, None).unwrap().unwrap();
         assert_eq!(
@@ -637,7 +637,7 @@ fn the_cut_shrinks_what_the_card_holds_and_budgets_decide_the_rest() {
     for (name, s) in named_net3_fixtures() {
         let lists = Lists::build(&s).unwrap();
         let plan = Plan::build(&s, &lists, 8).unwrap();
-        let one = plan.mw_capacity_max * (NUM_CLASSES + 1) * 4;
+        let one = plan.least_cdf_bytes(&lists);
         let least = plan.fixed_bytes(&s, &lists).unwrap() + one;
         let nets = leafnet::LeafNetGpu::bytes(&s) + leaf3::Leaf3Gpu::net_bytes(&s);
         assert!(nets > 0, "{name}");

@@ -65,6 +65,25 @@ pub(crate) fn compatible(g: &PreflopGpu) -> bool {
         && (1..=32).contains(&g.mw_batch)
 }
 
+/// `kernel_source` compiled for this card, once per process.
+pub(crate) fn compiled(ctx: &Arc<CudaContext>) -> Result<cudarc::nvrtc::Ptx, String> {
+    let (major, minor) = ctx.compute_capability().map_err(e)?;
+    let arch: &'static str = Box::leak(format!("compute_{major}{minor}").into_boxed_str());
+    static PTX: std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>> =
+        std::sync::OnceLock::new();
+    PTX.get_or_init(|| {
+        cudarc::nvrtc::compile_ptx_with_opts(
+            kernel_source()?,
+            cudarc::nvrtc::CompileOptions {
+                arch: Some(arch),
+                ..Default::default()
+            },
+        )
+        .map_err(e)
+    })
+    .clone()
+}
+
 pub(crate) fn promote(
     mut g: PreflopGpu,
     s: &PreflopSolver,
@@ -119,22 +138,7 @@ pub(crate) fn promote(
     g.d_mw_cdf = g.stream.alloc_zeros::<f32>(elements).map_err(e)?;
     #[cfg(test)]
     fault(&g, 3)?;
-    let (major, minor) = g._ctx.compute_capability().map_err(e)?;
-    let arch: &'static str = Box::leak(format!("compute_{major}{minor}").into_boxed_str());
-    static PTX: std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>> =
-        std::sync::OnceLock::new();
-    let ptx = PTX
-        .get_or_init(|| {
-            cudarc::nvrtc::compile_ptx_with_opts(
-                kernel_source()?,
-                cudarc::nvrtc::CompileOptions {
-                    arch: Some(arch),
-                    ..Default::default()
-                },
-            )
-            .map_err(e)
-        })
-        .clone()?;
+    let ptx = compiled(&g._ctx)?;
     let module = g._ctx.load_module(ptx.clone()).map_err(e)?;
     let writer = module.load_function("pf_ordinary_static_cdf").map_err(e)?;
     let terminal = module

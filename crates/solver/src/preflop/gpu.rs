@@ -285,6 +285,8 @@ pub struct PreflopGpu {
     /// Large-game mode: the tree is worked through in parts (large_game.rs).
     /// None on the normal plan, whose launches never look at it.
     large: Option<Box<large_game::Device>>,
+    /// Its CDFs shared between equal reaches, on the packed tables.
+    large_sharing: Option<large_game::Sharing>,
 }
 
 // Terminal values remain live across BR/average passes. Action values are
@@ -1896,7 +1898,7 @@ impl PreflopGpu {
         if let Some(l) = large.as_ref() {
             mw_reference_source = "large_game";
             mw_batch = l.fit.batch;
-            mw_cache_len = (l.plan.mw_capacity_max * l.fit.batch * (NUM_CLASSES + 1)).max(1);
+            mw_cache_len = l.fit.cdf_len.max(1);
             use_mw_normalized = true;
             mw_normalized_len = (l.plan.mw_capacity_max * NUM_CLASSES).max(1);
             mw_active_len = l.plan.mw_union_max.max(1);
@@ -2465,6 +2467,7 @@ impl PreflopGpu {
             leaf3: leaf3_gpu,
             rnr: rnr_gpu,
             large: None,
+            large_sharing: None,
             _ctx: ctx,
             stream,
         };
@@ -2472,6 +2475,7 @@ impl PreflopGpu {
             Some(selected) => {
                 let mut gpu = gpu;
                 gpu.large = Some(Box::new(large_game::Device::new(&gpu, selected)?));
+                gpu.pack_large(s)?;
                 gpu
             }
             None => gpu,
