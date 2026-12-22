@@ -2,12 +2,28 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.65.0 - 2026-12-23
+## 1.66.0 - 2026-12-23
 
 - Preflop Lab: games with tournament payouts now count blockers, as every other game has since November. The cards in your hand make some of the other players' hands less likely, so an offsuit ace gets a shove through more often than 54s does.
 - What changes: in 10 bb shove-or-fold games at a final table and on the bubble, each seat shoves about as often as before, but with other hands. Offsuit aces and kings go in, small suited connectors and small pairs come out. That is 3 to 11% of a seat's hands.
 - There is nothing to set. The tag under 4 · MODEL says "blockers". A tournament game you saved earlier keeps the solve it has; BUILD GAME starts one with blockers.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.65.0 - 2026-12-23
+
+- My Hands checks tournament hands. Drop a tournament file and open a game in the Preflop Lab with about the same stacks, with tournament payouts on if they matter: hands within a quarter of that depth are checked, with your payouts counted before and after the flop. The others stay in the list, and their grey tag says why ("you had 12 bb, the game has 20 bb"). Open a game for the other depth and check again to see those.
+- What counts is the stack you could win or lose: yours against the biggest other one, and against each player who put money in. A game that takes rake does not check tournament hands.
+- After the flop, prizes are worked out from the stacks the hand was really played with. In a game with payouts this used the game's stacks, and a hand played deeper than the game could not be checked past the flop at all.
+- OPEN IN BROWSE in My Hands works again. Since 1.60.0 the button did nothing.
+- A hand or a report flop from a game with tournament payouts now keeps them when it opens in Browse. It was solved for chips there.
+- Knockout tournaments are listed but not checked, because GTOpen does not count bounties. Tournaments where the big blind pays the ante for everyone are not checked yet either.
+- To check a tournament file you added before, drop it again.
+
+## 1.64.2 - 2026-12-23
+
+- My Hands: a hand you typed in can now be checked against a Preflop Lab game with a big blind ante, the usual ante in live tournaments. CHECK THIS HAND stayed grey and said the antes did not match. Type each player's share in the Ante box: $1,000 at 8 seats is $125.
+- The same button also refused a hand with a straddle when the game had that very straddle. It works now. A small blind far from the game's is told before you check, not after.
+- If a hand's ante is not the game's, the note under the opened hand now says when the game's is paid by the big blind alone.
 
 ## 1.64.1 - 2026-12-22
 
