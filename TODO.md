@@ -505,11 +505,16 @@ method from the machine), and nothing ships that makes a solve slower.
 Measure each on the bench flop and on small turn and river trees, to the
 same exploitability, before keeping any of them.
 
-- **Discount schedule.** We run the published DCFR values (alpha 1.5,
-  beta 0, gamma 2; `Discounts::for_iteration` in `cfr.rs`). Try alpha
-  1.3, gamma 4, and beta 0 for the first 50 rounds then 0.5. Our own
-  test of 17 Dec found gamma 4 with a ramp ahead on small trees and
-  behind on the full flop, so this fixed variant needs the same check.
+- **Discount schedule.** Gamma went from the published 2 to 4 in 1.66.1
+  (`Discounts::for_iteration` in `cfr.rs`): about a tenth fewer rounds,
+  the full flop included. Solves that start on the river keep 2: polar
+  ranges against bluff catchers there took up to four times the rounds with
+  4 (`Discounts::for_solve`). Alpha (1.5) and beta (0) are still the
+  published values. Try alpha 1.3, and beta 0 for the first 50 rounds
+  then 0.5.
+  `WARM_CLOCK` (20, `warm.rs`) was chosen with gamma 2 and stays right:
+  with gamma 4, 16 warm starts on four turns took 1,310 rounds with 20,
+  1,400 with 10 and 1,380 with 40 (`warm_bench`; 2,440 from nothing).
 - **Pruning on the CPU.** Skip an action whose current strategy is zero
   for every hand that can still hold it at the node, freeze its regrets,
   and look again every eighth round. Item 8 has the reason whole-branch

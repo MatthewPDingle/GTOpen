@@ -1948,7 +1948,7 @@ impl MwGpuSolver {
 
     pub fn iterate(&mut self) -> Result<(), String> {
         self.iteration += 1;
-        let d = Discounts::for_iteration(self.algo, self.iteration);
+        let d = Discounts::for_solve(self.algo, self.spot.board.len(), self.iteration);
         self.stream
             .memcpy_htod(
                 &[d.pos, d.neg, d.strat, f32::from_bits(self.iteration)],
