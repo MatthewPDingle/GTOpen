@@ -919,7 +919,9 @@ impl GpuSolver {
         budget_bytes: u64,
         ready: Option<GpuReady>,
     ) -> Result<GpuSolver, String> {
-        let ready = ready.filter(|r| !r.blank[0] && r.use_isomorphism == solver.use_isomorphism);
+        let ready = ready
+            .filter(|r| !r.blank[0] && r.use_isomorphism == solver.use_isomorphism)
+            .or_else(|| GpuReady::of_new(solver));
         if let Ok(gpu) = Self::normal(solver, budget_bytes, ready) {
             return Ok(gpu);
         }
