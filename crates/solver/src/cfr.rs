@@ -61,7 +61,7 @@ impl Discounts {
     /// One that starts on the river counts iteration t as t^2, as the paper
     /// does. A few kinds of hands against bluff catchers there trade the same
     /// mistakes back and forth, and an average that leans on the latest
-    /// iterations keeps more of them: with t^4 such rivers took up to 2.6
+    /// iterations keeps more of them: with t^4 such rivers took up to four
     /// times the iterations, and ordinary rivers, solved in a moment, only
     /// gained a tenth. Turns and flops with such ranges break even.
     pub fn for_solve(algo: Algorithm, board_cards: usize, t: u32) -> Discounts {

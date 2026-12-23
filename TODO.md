@@ -508,7 +508,7 @@ same exploitability, before keeping any of them.
 - **Discount schedule.** Gamma went from the published 2 to 4 in 1.66.1
   (`Discounts::for_iteration` in `cfr.rs`): about a tenth fewer rounds,
   the full flop included. Solves that start on the river keep 2: polar
-  ranges against bluff catchers there took up to 2.6 times the rounds with
+  ranges against bluff catchers there took up to four times the rounds with
   4 (`Discounts::for_solve`). Alpha (1.5) and beta (0) are still the
   published values. Try alpha 1.3, and beta 0 for the first 50 rounds
   then 0.5.
