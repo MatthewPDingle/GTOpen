@@ -1721,11 +1721,8 @@ fn gpu_solve_loop(
         }
         (gpu, pot, base)
     };
-    if !gpu.groups().is_empty() {
-        println!(
-            "the tree does not fit the GPU whole: solving it {} parts at a time",
-            gpu.groups().len()
-        );
+    if !gpu.groups().is_empty() || gpu.small_numbers().is_some() {
+        println!("the tree does not fit the GPU as it is: {}", gpu.describe());
     }
     {
         let mut st = app.status.lock().unwrap();
