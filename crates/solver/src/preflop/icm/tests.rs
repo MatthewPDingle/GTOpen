@@ -648,21 +648,20 @@ fn a_bounty_is_won_with_the_pot_and_never_in_a_split() {
             let split = worth([stack, stack], pool, [0.0; 2], p);
             assert!(split.abs() < 1e-9 && win > 0.0 && lose < 0.0);
             s.terminal_value(t, p, &w, &mut out);
-            for h in 0..NUM_CLASSES {
+            for (h, &got) in out.iter().enumerate() {
                 let mut want = 0f64;
-                for j in 0..NUM_CLASSES {
+                for (j, &reach) in w[q].iter().enumerate() {
                     let k = h * NUM_CLASSES + j;
                     let tied = ties[k] as f64;
                     let wins = s.eq.eq(h, j) as f64 - tied / 2.0;
                     let value = wins * win + tied * split + (1.0 - wins - tied) * lose;
                     let deals = if blockers { deal[k] as f64 } else { 1.0 };
-                    want += w[q][j] as f64 * deals * value;
+                    want += reach as f64 * deals * value;
                 }
                 assert!(
-                    (out[h] as f64 - want).abs() < 2e-5 * want.abs().max(1.0),
-                    "blockers {blockers} seat {p} {}: {} vs {want}",
-                    equity::class_label(h),
-                    out[h]
+                    (got as f64 - want).abs() < 2e-5 * want.abs().max(1.0),
+                    "blockers {blockers} seat {p} {}: {got} vs {want}",
+                    equity::class_label(h)
                 );
             }
         }

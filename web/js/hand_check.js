@@ -17,6 +17,7 @@
 
 import { RARE_STEP, UNSOLVED_LINE } from './preflop_reach.js';
 import { straddleSeats } from './preflop_straddle.js';
+import { needToWin } from './icm.js';
 
 export const RANKS = '23456789TJQKA';
 /** Under this many bb a loss is noise of the solve, not a mistake. */
@@ -33,6 +34,13 @@ export const FAR_BB = 0.25;
  *  game's. In a cash game most hands start near the same depth and the odd one
  *  gets a note; in a tournament every level is another depth. */
 export const FAR_DEPTH = 0.25;
+
+/** In a game with payouts the prizes have to weigh about the same too: how
+ *  often an all-in must win to break even may be this far from the game's.
+ *  Measured on solves of 3, 4 and 6 players: up to here the grades are as good
+ *  as a chips game's a quarter off in depth, past it one right play in seven to
+ *  ten was called a mistake. */
+export const FAR_NEED = 0.05;
 
 // A game's ante as it falls on each player of a hand: a hand keeps one ante
 // for everybody, so a big blind ante (`bb_ante`) counts as each player's share.
@@ -79,7 +87,9 @@ const gameStack = (game, seat) => +(game?.stacks?.[seat] ?? game?.stack);
 
 // Why a tournament hand is not one this game answers for, or null. What
 // counts is what could be won or lost: the user's stack against the biggest
-// other one, and against each player who put money in by choice.
+// other one, and against each player who put money in by choice; and, with
+// payouts, what the prizes ask of an all-in, which every stack at the table has
+// a say in (10 bb beside 100 and 12 is not 10 bb beside 56 and 56).
 function tourMisfit(hand, game, offset) {
   if (+game.rake_pct > 0) return 'a tournament hand, the game takes rake';
   if (game.icm?.bounties) return 'a tournament without bounties, the game has them';
@@ -91,11 +101,47 @@ function tourMisfit(hand, game, offset) {
   const deep = stack => Math.max(...rest.map(stack));
   const had = Math.min(mine(me), deep(mine)), has = Math.min(theirs(me), deep(theirs));
   if (far(had, has)) return `${mine(me) <= deep(mine) ? 'you had' : 'the others had at most'} ${bb(had)}, the game has ${bb(has)}`;
-  for (const i of new Set(hand.pre.filter(s => s.p !== me && (s.a === 'call' || s.a === 'raise')).map(s => s.p))) {
+  const paid = new Set(hand.pre.filter(s => s.p !== me && (s.a === 'call' || s.a === 'raise')).map(s => s.p));
+  for (const i of paid) {
     const a = Math.min(mine(me), mine(i)), b = Math.min(theirs(me), theirs(i));
     if (far(a, b)) return `${hand.seats[i].pos} had ${bb(mine(i))}, the game has ${bb(theirs(i))}`;
   }
-  return null;
+  return game.icm ? prizeMisfit(hand, game, offset, mine, paid) : null;
+}
+
+// What an all-in against each other seat has to win in the game: the same for
+// every hand of a session, so kept.
+const gameNeeds = new WeakMap();
+function gameNeed(game, me, them) {
+  if (!gameNeeds.has(game)) gameNeeds.set(game, new Map());
+  const kept = gameNeeds.get(game), stacks = game.positions.map((_, i) => gameStack(game, i));
+  return them.map(v => {
+    const key = `${me},${v}`;
+    if (!kept.has(key)) kept.set(key, needToWin(stacks, me, [v], game.icm)[0]);
+    return kept.get(key);
+  });
+}
+
+// Payouts that weigh differently at the hand's table: against a player who put
+// money in by choice (`paid`), or on average against everyone still in when the
+// user first acts. One odd stack among five that may yet fold moves little, so
+// the worst seat alone does not decide. Seats the hand did not have keep the
+// game's stack, as they do after the flop (`handIcm`).
+function prizeMisfit(hand, game, offset, mine, paid) {
+  const first = hand.pre.findIndex(s => s.p === hand.hero);
+  if (first < 0) return null;
+  const out = new Set(hand.pre.slice(0, first).filter(s => s.a === 'fold').map(s => s.p));
+  const them = hand.seats.map((_, i) => i).filter(i => i !== hand.hero && !out.has(i));
+  const stacks = [...Array.from({ length: offset }, (_, i) => gameStack(game, i)), ...hand.seats.map((_, i) => mine(i))];
+  const seat = i => i + offset;
+  const had = needToWin(stacks, seat(hand.hero), them.map(seat), game.icm), has = gameNeed(game, seat(hand.hero), them.map(seat));
+  const gaps = them.map((i, k) => ({ i, had: had[k], has: has[k], by: Math.abs(had[k] - has[k]) }))
+    .filter(g => g.had != null && g.has != null).sort((a, b) => b.by - a.by);
+  const far = by => by > FAR_NEED + 1e-6;
+  const worst = gaps.find(g => paid.has(g.i) && far(g.by)) || (far(gaps.reduce((a, g) => a + g.by, 0) / gaps.length) ? gaps[0] : null);
+  if (!worst) return null;
+  const pct = x => `${Math.round(100 * x)}%`;
+  return `with these stacks an all-in against ${hand.seats[worst.i].pos} has to win ${pct(worst.had)} of the time, in the game ${pct(worst.has)}`;
 }
 
 /**
@@ -149,7 +195,8 @@ export function gameNotes(hand, game) {
   }
   const stack = +game.stack || 0;
   const mine = hand.seats[hand.hero]?.stack;
-  if (stack > 0 && mine > 0 && (mine < stack * 0.7 || mine > stack * 1.5)) {
+  // (a tournament hand has been held against every seat's own stack)
+  if (hand.tour == null && stack > 0 && mine > 0 && (mine < stack * 0.7 || mine > stack * 1.5)) {
     notes.push(`you had ${Math.round(mine)} bb, the game is solved at ${Math.round(stack)} bb`);
   }
   if (hand.tour != null && game.payouts === false) notes.push('this tournament hand was checked for chips: the game has no tournament payouts');

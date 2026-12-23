@@ -2,12 +2,28 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.67.0 - 2026-12-23
+
+- Preflop Lab: bounty tournaments. With tournament payouts on, choose **Bounties**: knockout (the bounty is paid in full), progressive (half is paid, half goes on your own head) or mystery (counted at its average prize, once everyone left is in the money). Before this, GTOpen could only solve such a tournament as if knocking a player out paid nothing.
+- What to expect: calls of an all-in get wider when you have the shover's stack covered, and most of all early in the tournament. At 12 bb with 100 of 1,000 players left, the big blind calls a button shove with 28% of hands in a progressive tournament and 19% without bounties; at the final table 21% against 15%.
+- Each stage fills in the usual bounties. If you know a player's bounty, type it under **Stacks and bounties by seat**, counted in starting bounties: 3 is three times what everyone started with. After BUILD GAME, the advanced settings say what each knockout pays in big blinds.
+- There is a new stage, **Start of the tournament**, where bounties weigh the most.
+- Not yet: after the flop GTOpen counts the payouts but not the bounties, and My Hands still lists knockout hands without checking them. Opens and calls that see a flop use a general guess of how often stacks go in there, so with bounties trust shoves and calls of a shove more than those.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.66.0 - 2026-12-23
 
 - Preflop Lab: games with tournament payouts now count blockers, as every other game has since November. The cards in your hand make some of the other players' hands less likely, so an offsuit ace gets a shove through more often than 54s does.
 - What changes: in 10 bb shove-or-fold games at a final table and on the bubble, each seat shoves about as often as before, but with other hands. Offsuit aces and kings go in, small suited connectors and small pairs come out. That is 3 to 11% of a seat's hands.
 - There is nothing to set. The tag under 4 · MODEL says "blockers". A tournament game you saved earlier keeps the solve it has; BUILD GAME starts one with blockers.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.65.2 - 2026-12-23
+
+- My Hands: in a game with tournament payouts, a tournament hand is now checked only when the prizes weigh about the same at both tables. 1.65.0 compared the stacks you could win or lose and nothing else, so 10 bb beside stacks of 100 and 12 was checked in a game with 10, 56 and 56. The same 10 bb is at stake, but your all-in has to win 69% of the time at one table and 54% at the other, and right folds were called mistakes.
+- The hand's grey tag says so: "with these stacks an all-in against SB has to win 69% of the time, in the game 54%". Give the seats in the Preflop Lab stacks closer to the hand's and check again to see it.
+- This matters near the money and at a final table. Far from it, and in a game without payouts, the same hands are checked as before.
+- If you checked tournament hands in a game with payouts on 1.65.0 or 1.65.1, check them again.
 
 ## 1.65.1 - 2026-12-23
 

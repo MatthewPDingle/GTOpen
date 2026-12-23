@@ -353,42 +353,45 @@ impl IcmTables {
                 let shared: Vec<u32> = pots.iter().map(|&(_, mask)| mask).collect();
                 endings.end(&pots, &nd.invested, &shared)
             });
-            if nd.kind == KIND_POT_SHARE && nd.side_pots.is_empty() && icm.stack_off > 0.0 {
-                if cover > 1e-9 && nd.pot > 0.0 {
-                    let commit: Vec<f64> = (0..n)
-                        .map(|q| {
-                            if nd.live & (1 << q) != 0 {
-                                s.cfg.left(q, nd.invested[q]).max(0.0).min(cover)
-                            } else {
-                                0.0
-                            }
-                        })
-                        .collect();
-                    let paid: Vec<f64> = (0..n).map(|q| nd.invested[q] + commit[q]).collect();
-                    let a_pots = super::settle_pots(&s.cfg, &paid, nd.live)
-                        .map(|(_, p)| p)
-                        .filter(|p| !p.is_empty())
-                        .unwrap_or_else(|| vec![(paid.iter().sum(), nd.live)]);
-                    let wins = (0..n)
-                        .map(|q| {
-                            a_pots
-                                .iter()
-                                .filter(|(_, m)| m & (1 << q) != 0)
-                                .map(|(a, _)| a)
-                                .sum()
-                        })
-                        .collect();
-                    let (a_winners, a_ids) = endings.outcomes(&a_pots, &paid);
-                    stack_off = Some(StackOff {
-                        weight: icm.stack_off / (icm.stack_off + cover / nd.pot),
-                        pot: nd.pot,
-                        pots: a_pots,
-                        outcomes: a_winners.into_iter().map(|w| (w, Vec::new())).collect(),
-                        commit,
-                        wins,
-                    });
-                    off_refs = Some(a_ids);
-                }
+            if nd.kind == KIND_POT_SHARE
+                && nd.side_pots.is_empty()
+                && icm.stack_off > 0.0
+                && cover > 1e-9
+                && nd.pot > 0.0
+            {
+                let commit: Vec<f64> = (0..n)
+                    .map(|q| {
+                        if nd.live & (1 << q) != 0 {
+                            s.cfg.left(q, nd.invested[q]).max(0.0).min(cover)
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect();
+                let paid: Vec<f64> = (0..n).map(|q| nd.invested[q] + commit[q]).collect();
+                let a_pots = super::settle_pots(&s.cfg, &paid, nd.live)
+                    .map(|(_, p)| p)
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or_else(|| vec![(paid.iter().sum(), nd.live)]);
+                let wins = (0..n)
+                    .map(|q| {
+                        a_pots
+                            .iter()
+                            .filter(|(_, m)| m & (1 << q) != 0)
+                            .map(|(a, _)| a)
+                            .sum()
+                    })
+                    .collect();
+                let (a_winners, a_ids) = endings.outcomes(&a_pots, &paid);
+                stack_off = Some(StackOff {
+                    weight: icm.stack_off / (icm.stack_off + cover / nd.pot),
+                    pot: nd.pot,
+                    pots: a_pots,
+                    outcomes: a_winners.into_iter().map(|w| (w, Vec::new())).collect(),
+                    commit,
+                    wins,
+                });
+                off_refs = Some(a_ids);
             }
             index[node] = terms.len() as u32;
             terms.push(Term {
