@@ -2559,7 +2559,10 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-why .wr[data-tip]:hover .t { color: var(--ink); }
 /* the tip of a WHY line: the other player's range as a small chart with the
    hands of the line lit, and the kinds of hand beside it */
-#tip:has(.mh-who) { max-width: min(790px, calc(100vw - 16px)); white-space: normal; }
+/* wide enough for the chart with the widest table beside it ("with a backdoor
+   flush draw" and a last column headed CALLS OR RAISES): under 800 px the
+   table went under the chart and left the right half of the tip empty */
+#tip:has(.mh-who) { max-width: min(940px, calc(100vw - 16px)); white-space: normal; }
 #tip .mh-who { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 16px; }
 #tip .mh-who .g { flex: none; display: grid; grid-template-columns: repeat(13, 21px); grid-auto-rows: 17px; gap: 1px; }
 #tip .mh-who .g i { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #1b1d1b; color: #f2f2f2; font: 500 8px var(--font-data); font-style: normal; letter-spacing: -.02em; }
