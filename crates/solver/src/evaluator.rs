@@ -65,8 +65,10 @@ fn top_ranks(rank_mask: u16, n: usize, out: &mut [u8; 5]) -> usize {
 }
 
 /// Evaluate the best 5-card hand from 7 cards. Higher return value = stronger.
+/// Five or six cards (a hand on a flop or a turn, as the board lies) will do
+/// too, and compare with each other in the same way.
 pub fn evaluate7(cards: &[Card]) -> u32 {
-    debug_assert_eq!(cards.len(), 7);
+    debug_assert!((5..=7).contains(&cards.len()));
     let mut suit_masks = [0u16; 4];
     let mut rank_counts = [0u8; 13];
     let mut rank_mask = 0u16;

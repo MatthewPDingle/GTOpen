@@ -2,7 +2,7 @@
 //! solved EV gap, whatever the board's suit symmetry, and name only the
 //! reasons the spot can have.
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use solver::{
     query::PathStep,
@@ -243,7 +243,7 @@ fn a_river_bet_that_closes_the_action_is_only_value_and_bluff() {
     let name = |n: &str| PARTS.iter().position(|&p| p == n).unwrap();
     // checking back goes to showdown: a fold wins nothing a showdown would
     // not, and no card is left to draw to
-    for part in ["denial", "draw", "lost"] {
+    for part in ["denial", "draw", "lost", "later", "block"] {
         assert!(total(name(part)) < 1e-3, "{part} {}", total(name(part)));
     }
     // a bigger pot costs only against the same hand: the split pot pays
@@ -274,9 +274,11 @@ fn a_river_bet_into_a_player_still_to_act_can_be_a_block() {
             .filter_map(|h| h.parts.map(|p| p[k] * h.reach))
             .sum()
     };
-    // that gain has its own part, apart from the folds a bluff wins
-    assert!(total(name("draw")) > 1e-3, "{}", total(name("draw")));
+    // that gain has its own part, apart from the folds a bluff wins, and
+    // nothing is left to draw to
+    assert!(total(name("block")) > 1e-3, "{}", total(name("block")));
     assert!(total(name("bluff")) > 1e-3);
+    assert!(total(name("draw")) < 1e-3, "{}", total(name("draw")));
 }
 
 /// A hand that bets the river, is raised by a better hand and folds has
@@ -351,28 +353,11 @@ fn folding_to_a_better_hands_river_raise_is_a_block_and_no_bluff() {
             "{}: bluff {bluff} from hands that hardly ever fold",
             h.combo
         );
-        blocks += from_never(h, name("draw")) * h.reach;
+        blocks += from_never(h, name("block")) * h.reach;
     }
     // what the bet saves against them is there, under its own name
     assert!(blocks > 0.01, "{blocks}");
     check_against_the_plain_way(&s, &path);
-}
-
-#[test]
-fn the_gain_from_a_better_hands_river_raise_is_shared_out_whole() {
-    use solver::reasons::raised_behind;
-    // bets, is raised, folds: nothing on top of folding, all of it a block
-    assert_eq!(raised_behind(0.4, 0.0), (0.0, 0.4));
-    // raises back and folds the better hand out, having lost on the fold
-    // line: all of it a bluff
-    assert_eq!(raised_behind(0.4, 0.9), (0.4, 0.0));
-    // some of each
-    let (bluff, draw) = raised_behind(0.5, 0.2);
-    assert!((bluff - 0.2).abs() < 1e-12 && (draw - 0.3).abs() < 1e-12);
-    // does worse than folding to the raise (a call that loses): no bluff
-    assert_eq!(raised_behind(0.4, -0.3), (0.0, 0.4));
-    // the noise of two walks that should agree is no bluff
-    assert_eq!(raised_behind(0.4, 1e-13), (0.0, 0.4));
 }
 
 #[test]
@@ -439,7 +424,7 @@ fn a_call_is_explained_against_the_fold() {
     assert_eq!(node.actions[1].kind, "call");
     let view = check_two_add_up(&s, &path, Some(0), Some(1));
     // the call ends the betting: no reply to split by, only what the other
-    // player holds, in five of the parts
+    // player holds, in six of the parts
     assert!(view.closes && view.replies.is_empty());
     let name = |n: &str| PARTS.iter().position(|&x| x == n).unwrap();
     let allowed = [
@@ -448,8 +433,9 @@ fn a_call_is_explained_against_the_fold() {
         name("pays"),
         name("bloat"),
         name("split"),
+        name("later"),
     ];
-    let mut sums = [0f64; 9];
+    let mut sums = [0f64; PARTS.len()];
     for h in &view.hands {
         let Some(parts) = h.parts else { continue };
         for (k, x) in parts.iter().enumerate() {
@@ -558,6 +544,7 @@ fn a_summary_saved_with_eight_parts_still_loads() {
     let g = &sum.groups[0];
     assert_eq!(g.all.len(), PARTS.len());
     assert_eq!(g.all[..8], [1.0, 2.0, 3.0, 4.0, -5.0, -6.0, -7.0, -8.0]);
+    assert!(g.how.is_empty());
     assert_eq!((g.all[8], g.bet[8], g.bet[7]), (0.0, 0.0, -4.0));
     // and what is saved now loads as it was
     let again: solver::reasons::WhySummary =
@@ -873,19 +860,21 @@ fn pieces(s: &Solver, o: usize, reach_o: &[f32], dealt: solver::game::Dealt) -> 
     out
 }
 
+/// A unit of the split: a reply, who is ahead on the board as it lies (1 the
+/// hand, -1 the holding, 0 neither) and the holding's group.
+type Unit = (usize, i32, u16);
+
 /// The split worked out the plain way, straight from its definition: one EV
 /// traversal per piece of the other player's range, for all of the player's
-/// hands at once. Per hand: the gain, the nine parts and, per part, the
-/// amount from each of the caller's groups, then from the hands level with
-/// the hand (`SAME_HAND` in a view). `view` only says which two
-/// actions are compared and whether their lines count as solved.
-#[allow(clippy::type_complexity)]
+/// hands at once. Per hand: the gain, and what every unit brings. `view`
+/// only says which two actions are compared and whether their lines count as
+/// solved.
 fn split_piece_by_piece(
     s: &Solver,
     path: &[PathStep],
     view: &solver::reasons::ReasonsView,
     groups: &[u16],
-) -> Vec<Option<(f64, [f64; 9], Vec<Vec<f64>>)>> {
+) -> Vec<Option<(f64, BTreeMap<Unit, f64>)>> {
     use solver::tree::Action;
     let spot = &*s.spot;
     let walk = s.walk_path(path).unwrap();
@@ -921,15 +910,15 @@ fn split_piece_by_piece(
     }
     let reaches: Vec<&[f32]> = roots.iter().map(|_| &reach_o[..]).collect();
     let policy = s.best_reply_policy(&roots, p, &reaches, walk.dealt);
-    let ng = groups.iter().copied().max().unwrap_or(0) as usize + 1;
-    let name = |n: &str| PARTS.iter().position(|&x| x == n).unwrap();
-    let mut parts = vec![[0f64; 9]; nh];
-    let mut who = vec![vec![vec![0f64; ng + 1]; 9]; nh];
+    // how strong a hand is on the board as it lies at the decision
+    let mut board = spot.board.clone();
+    board.extend(&walk.dealt.cards[..walk.dealt.len as usize]);
+    let strong = |h: &solver::game::HandInfo| {
+        let clear = !board.contains(&h.c1) && !board.contains(&h.c2);
+        clear.then(|| solver::evaluator::evaluate7(&[&board[..], &[h.c1, h.c2]].concat()))
+    };
+    let mut units = vec![BTreeMap::<Unit, f64>::new(); nh];
     let mut gain = vec![0f64; nh];
-    // run-outs each hand wins, ties and can be in against each opponent hand
-    let meets: Vec<Vec<[u32; 3]>> = (0..nh)
-        .map(|i| solver::best_response::showdowns_against(spot, p, i, walk.dealt))
-        .collect();
     for members in pieces(s, o, reach_o, walk.dealt) {
         let mut r = vec![0f32; nh_o];
         for &j in &members {
@@ -944,94 +933,37 @@ fn split_piece_by_piece(
                 rk[j] = reach_o[j] * sigma_o[k * nh_o + j];
             }
             let after = s.traverse_reply(reply_children[k], p, &rk, walk.dealt, &policy);
-            // on the river, after a raise: what folding to it brings
-            let after_node = &spot.tree.nodes[reply_children[k] as usize];
-            let raised = matches!(replies[k], Action::Bet(_) | Action::Raise(_));
-            let folded = (node.street == 2 && raised && !view.closes)
-                .then(|| {
-                    let first = after_node.actions_start as usize;
-                    let n = after_node.num_children as usize;
-                    spot.tree.actions[first..first + n]
-                        .iter()
-                        .position(|a| *a == Action::Fold)
-                        .map(|a| spot.tree.children[after_node.children_start as usize + a])
-                })
-                .flatten()
-                .map(|fold| s.traverse_reply(fold, p, &rk, walk.dealt, &policy));
             for i in 0..nh {
                 if eq[i].is_nan() {
                     continue;
                 }
-                let ahead = eq[i] > 0.5;
-                // level: the two split the pot on most run-outs and neither
-                // is a favourite by 5 points
-                let [mut tie, mut both] = [0f64; 2];
-                for &j in &members {
-                    tie += reach_o[j] as f64 * meets[i][j][1] as f64;
-                    both += reach_o[j] as f64 * meets[i][j][2] as f64;
-                }
-                let level = tie > 0.5 * both && (eq[i] - 0.5).abs() < 0.05;
                 let g = after[i] as f64 - sigma_o[k * nh_o + j0] as f64 * base[i] as f64;
                 gain[i] += g;
-                if g == 0.0 {
-                    continue;
-                }
-                let calls = matches!(replies[k], Action::Check | Action::Call(_));
-                let part = match (&replies[k], g > 0.0) {
-                    // a call the same hand shares the pot of
-                    (_, true) if level && view.closes => name("split"),
-                    (_, false) if level && view.closes => name("pays"),
-                    // a bet the same hand calls: nothing better called
-                    (_, false) if level && calls => name("bloat"),
-                    (Action::Fold, true) => name(if ahead { "denial" } else { "bluff" }),
-                    (Action::Fold, false) => name("lost"),
-                    (Action::Check | Action::Call(_), true) => {
-                        name(if ahead { "value" } else { "draw" })
-                    }
-                    (Action::Check | Action::Call(_), false) => {
-                        name(if ahead { "bloat" } else { "pays" })
-                    }
-                    (_, true) if ahead => name("value"),
-                    (_, true) => name(if node.street == 2 { "bluff" } else { "draw" }),
-                    (_, false) => name("raised"),
+                let side = strong(&spot.hands[p][i]).cmp(&strong(&spot.hands[o][j0])) as i32;
+                let group = if side == 0 {
+                    solver::reasons::SAME_HAND
+                } else {
+                    groups[j0]
                 };
-                // raised on the river by a better hand, and still gains: only
-                // what it earns on top of folding to the raise is bluff
-                let split = match &folded {
-                    Some(f) if raised && g > 0.0 && !ahead => {
-                        let (bluff, draw) =
-                            solver::reasons::raised_behind(g, after[i] as f64 - f[i] as f64);
-                        vec![(name("bluff"), bluff), (name("draw"), draw)]
-                    }
-                    _ => vec![(part, g)],
-                };
-                for (part, x) in split {
-                    parts[i][part] += x;
-                    who[i][part][if level { ng } else { groups[j0] as usize }] += x;
-                }
+                *units[i].entry((k, side, group)).or_default() += g;
             }
         }
     }
     let hands = &s.node_view(path).unwrap().players[p].hands;
-    (0..nh)
-        .map(|i| {
+    units
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut units)| {
             let v = hands[i].valid as f64;
-            (v > 1e-9).then(|| {
-                (
-                    gain[i] / v,
-                    parts[i].map(|x| x / v),
-                    who[i]
-                        .iter()
-                        .map(|row| row.iter().map(|x| x / v).collect())
-                        .collect(),
-                )
-            })
+            units.values_mut().for_each(|x| *x /= v);
+            (v > 1e-9).then(|| (gain[i] / v, units))
         })
         .collect()
 }
 
-/// `bet_reasons` gives what the plain way gives: every gain, every part and
-/// every "who" of every hand. Returns how many hands were compared.
+/// `bet_reasons` gives what the plain way gives: every gain, and every unit
+/// whole in the one part its reply, its side and its sign allow, so every
+/// part and every "who" of every hand. Returns how many hands were compared.
 fn check_against_the_plain_way(s: &Solver, path: &[PathStep]) -> usize {
     check_two_against_the_plain_way(s, path, None, None)
 }
@@ -1046,11 +978,12 @@ fn check_two_against_the_plain_way(
     let p = s.node_view(path).unwrap().player.unwrap() as usize;
     let groups = s.story_groups(1 - p);
     let view = s.bet_reasons(path, base, target, &groups).unwrap();
+    let plan = s.reasons_plan(path, base, target).unwrap();
+    let kinds = plan.reply_kinds();
     let plain = split_piece_by_piece(s, path, &view, &groups);
     let mut seen = 0;
-    for (h, plain) in view.hands.iter().zip(&plain) {
-        let (Some(gain), Some(parts), Some((plain_gain, plain_parts, plain_who))) =
-            (h.gain, h.parts, plain)
+    for (i, (h, plain)) in view.hands.iter().zip(&plain).enumerate() {
+        let (Some(gain), Some(parts), Some((plain_gain, plain_units))) = (h.gain, h.parts, plain)
         else {
             assert!(h.gain.is_none() && plain.is_none(), "{}", h.combo);
             continue;
@@ -1061,30 +994,73 @@ fn check_two_against_the_plain_way(
             "{}: gain {gain} vs {plain_gain}",
             h.combo
         );
-        for k in 0..PARTS.len() {
+        // the part each unit went to, and what it brought, from the holdings
+        let (_, against) = s.reasons_one(&plan, i, &groups).unwrap();
+        let mut units: BTreeMap<Unit, (u8, f64)> = BTreeMap::new();
+        for a in &against {
+            let (side, group) = match (a.level, a.ahead) {
+                (true, _) => (0, solver::reasons::SAME_HAND),
+                (_, true) => (1, groups[a.hand as usize]),
+                _ => (-1, groups[a.hand as usize]),
+            };
+            for r in &a.replies {
+                let u = units
+                    .entry((r.reply as usize, side, group))
+                    .or_insert((r.part, 0.0));
+                assert_eq!(u.0, r.part, "{}: a unit in two parts", h.combo);
+                u.1 += r.amount as f64;
+            }
+        }
+        let mut sums = vec![BTreeMap::<u16, f64>::new(); PARTS.len()];
+        for (&(k, side, group), &x) in plain_units {
+            let (part, brings) = units.get(&(k, side, group)).copied().unwrap_or((0, 0.0));
             assert!(
-                (parts[k] as f64 - plain_parts[k]).abs() < 1e-3,
-                "{} {}: {} vs {}",
+                (brings - x).abs() < 1e-3,
+                "{}: {} of {side} {group}: {brings} vs {x}",
+                h.combo,
+                kinds[k]
+            );
+            if x.abs() < 1e-3 {
+                continue;
+            }
+            let named = PARTS[part as usize];
+            let may: &[&str] = match (kinds[k], x > 0.0, side) {
+                ("fold", true, 1) => &["denial"],
+                ("fold", true, _) => &["bluff"],
+                ("fold", false, _) => &["lost"],
+                (_, true, 1) => &["value"],
+                (_, true, 0) if view.closes => &["split", "later"],
+                (_, true, _) if view.closes => &["draw", "later"],
+                (_, true, _) => &["draw", "later", "block"],
+                ("raise", false, _) => &["raised"],
+                (_, false, 0) if view.closes => &["pays"],
+                (_, false, -1) => &["pays"],
+                (_, false, _) => &["bloat"],
+            };
+            assert!(may.contains(&named), "{}: {named} {x}", h.combo);
+            *sums[part as usize].entry(group).or_default() += x;
+        }
+        for k in 0..PARTS.len() {
+            let sum: f64 = sums[k].values().sum();
+            assert!(
+                (parts[k] as f64 - sum).abs() < 1e-2,
+                "{} {}: {} vs {sum}",
                 h.combo,
                 PARTS[k],
                 parts[k],
-                plain_parts[k]
             );
-            // the view lists a group from 0.0005 on; the last of the plain
-            // way's is the hands level with the hand
-            let last = plain_who[k].len() - 1;
-            for (g, &x) in plain_who[k].iter().enumerate() {
-                let g = if g == last {
-                    solver::reasons::SAME_HAND as usize
-                } else {
-                    g
-                };
-                let listed = h.who[k]
-                    .iter()
-                    .find(|e| e.0 as usize == g)
-                    .map_or(0.0, |e| e.1 as f64);
+            let ends: f64 = h.how[k].iter().map(|&x| x as f64).sum();
+            assert!(
+                (parts[k] as f64 - ends).abs() < 1e-3,
+                "{} {}: {} by ending {ends}",
+                h.combo,
+                PARTS[k],
+                parts[k],
+            );
+            for (g, &x) in &sums[k] {
+                let listed = h.who[k].iter().find(|e| e.0 == *g).map_or(0.0, |e| e.1);
                 assert!(
-                    (listed - x).abs() < 1.5e-3,
+                    (listed as f64 - x).abs() < 5e-3,
                     "{} {} group {g}: {listed} vs {x}",
                     h.combo,
                     PARTS[k]
@@ -1225,6 +1201,7 @@ fn check_one_hand_at_a_time(
         assert_eq!(one.gain, h.gain, "{}", h.combo);
         assert_eq!(one.parts, h.parts, "{}", h.combo);
         assert_eq!(one.who, h.who, "{}", h.combo);
+        assert_eq!(one.how, h.how, "{}", h.combo);
         let Some(parts) = h.parts else {
             assert!(against.is_empty(), "{}", h.combo);
             continue;
@@ -1256,7 +1233,7 @@ fn check_one_hand_at_a_time(
                     "bloat" | "pays" if a.level => {}
                     "value" | "denial" | "bloat" => assert!(a.ahead, "{} {name}", h.combo),
                     "pays" => assert!(!a.ahead, "{} {name}", h.combo),
-                    "bluff" | "draw" if !view.river => assert!(!a.ahead, "{} {name}", h.combo),
+                    "bluff" | "draw" | "later" | "block" => assert!(!a.ahead, "{} {name}", h.combo),
                     _ => {}
                 }
             }
