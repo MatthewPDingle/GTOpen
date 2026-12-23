@@ -4236,6 +4236,7 @@ mod tests {
                 }
                 let e = g.exploitability(s).unwrap() / pot * 100.0;
                 g.sync_to_cpu(s).unwrap();
+                g.download_fits(s).unwrap();
                 s.ensure_symmetric();
                 let cpu = s.exploitability() / pot * 100.0;
                 assert!((e - cpu).abs() < 0.03, "{label}: gpu {e} cpu {cpu}");
@@ -4249,14 +4250,13 @@ mod tests {
                 "fit" => {
                     s.add_fit(&after_check, &[0.7, 0.3], "after check".into())
                         .unwrap();
-                    let fresh = s.prepare_fits();
-                    g.update_fits(&s, &fresh).unwrap();
                 }
                 _ => s.set_trust(Some(0.2)).unwrap(),
             }
-            if case != "fit" {
-                g.update_locks(&s).unwrap();
-            }
+            // as the server does
+            let fresh = s.prepare_fits();
+            g.update_locks(&s).unwrap();
+            g.update_fits(&s, &fresh).unwrap();
             (first, rounds(&mut g, &mut s, 150))
         };
         for case in ["lock", "fit", "trust"] {
