@@ -17,12 +17,12 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, LazyLock, Mutex},
     time::SystemTime,
 };
 
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -36,8 +36,7 @@ fn valid_vec(s: &str) -> bool {
 
 /// Range Lab hand k (ASCII-sorted class names) -> GTOpen class index.
 fn rl_to_class() -> &'static [usize; 169] {
-    static MAP: OnceLock<[usize; 169]> = OnceLock::new();
-    MAP.get_or_init(|| {
+    static MAP: LazyLock<[usize; 169]> = LazyLock::new(|| {
         let mut names: Vec<(String, usize)> = (0..169)
             .map(|i| (solver::preflop::equity::class_label(i), i))
             .collect();
@@ -47,7 +46,8 @@ fn rl_to_class() -> &'static [usize; 169] {
             out[k] = idx;
         }
         out
-    })
+    });
+    &MAP
 }
 
 /// One 169-character vector, in GTOpen class order.
@@ -800,10 +800,10 @@ impl<'a> Walk<'a> {
             return (Point::Flop, None);
         };
         let hist = self.hist.join("-");
-        if let Some(&id) = self.lib.by_line.get(&self.key(&hist)) {
-            if self.lib.records[id].hero == p as i64 {
-                return (Point::Chart(id), Some(p));
-            }
+        if let Some(&id) = self.lib.by_line.get(&self.key(&hist))
+            && self.lib.records[id].hero == p as i64
+        {
+            return (Point::Chart(id), Some(p));
         }
         let fold = if hist.is_empty() {
             "F".to_string()
@@ -1045,12 +1045,21 @@ impl Library {
             ),
             (Point::Forced, Some(p)) => (
                 None,
-                Some(format!("The pre-solved GTO charts have no chart for {} here. The next chart on this line assumes {} folded, so {} is folded automatically.", pos(p), pos(p), pos(p))),
+                Some(format!(
+                    "The pre-solved GTO charts have no chart for {} here. The next chart on this line assumes {} folded, so {} is folded automatically.",
+                    pos(p),
+                    pos(p),
+                    pos(p)
+                )),
                 Value::Null,
             ),
             (Point::Chart(id), _) => {
                 let r = &self.records[id];
-                (None, None, json!({"id": id, "label": self.situation_label(r), "family_label": family_label(&r.family, &r.tag)}))
+                (
+                    None,
+                    None,
+                    json!({"id": id, "label": self.situation_label(r), "family_label": family_label(&r.family, &r.tag)}),
+                )
             }
             _ => (None, None, Value::Null),
         };
@@ -1152,17 +1161,14 @@ pub struct MatchRequest {
 /// The current library, reloaded when any data file is added, removed or
 /// changed (the folder listing is cheap; parsing the files is not).
 pub fn library() -> Arc<Library> {
-    static CACHE: OnceLock<Mutex<CachedLibrary>> = OnceLock::new();
+    static CACHE: LazyLock<Mutex<CachedLibrary>> = LazyLock::new(|| Mutex::new(None));
     let dirs = search_dirs();
     let stamp = candidate_files(&dirs);
-    let mut guard = CACHE
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
-    if let Some((s, lib)) = guard.as_ref() {
-        if *s == stamp {
-            return lib.clone();
-        }
+    let mut guard = CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((s, lib)) = guard.as_ref()
+        && *s == stamp
+    {
+        return lib.clone();
     }
     let lib = Arc::new(Library::load(&dirs, &stamp));
     *guard = Some((stamp, lib.clone()));
@@ -1312,10 +1318,12 @@ mod tests {
         // BTN folds, SB limps: BB has no chart there and the line ends.
         let end = lib.tree(&req(vec![0, 1], false)).unwrap();
         assert_eq!(end["actor_pos"], "BB");
-        assert!(end["strategy_note"]
-            .as_str()
-            .unwrap()
-            .contains("no chart for BB"));
+        assert!(
+            end["strategy_note"]
+                .as_str()
+                .unwrap()
+                .contains("no chart for BB")
+        );
         assert_eq!(
             lib.tree(&req(vec![0, 0], false)).unwrap()["kind"],
             "fold_win"

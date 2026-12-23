@@ -1,12 +1,12 @@
 //! Raise sizes that follow the action: an extra amount per limper, callers'
 //! money added to a re-raise, and separate out-of-position multipliers.
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
-use solver::preflop::{equity::EquityTable, estimate_tree, PreflopConfig, PreflopSolver};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable, estimate_tree};
 
 fn eq() -> Arc<EquityTable> {
-    static EQ: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    EQ.get_or_init(|| Arc::new(EquityTable::build(100))).clone()
+    static EQ: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(100)));
+    EQ.clone()
 }
 
 /// 6-max, 100 bb, open 3, 3-bet 3x in position.

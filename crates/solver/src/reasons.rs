@@ -775,11 +775,7 @@ impl Solver {
                 all += r;
                 takes += r * sigma_p[a * nh + i] as f64;
             }
-            if all > 0.0 {
-                (takes / all) as f32
-            } else {
-                0.0
-            }
+            if all > 0.0 { (takes / all) as f32 } else { 0.0 }
         };
         let (base_share, target_share) = (share(base), share(target));
         // a fold has no line after it: nothing there can be unsolved

@@ -1,13 +1,13 @@
 //! "Trust the read" in Preflop Lab hero mode (preflop/rnr.rs): anchors,
 //! convergence and the readout.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
-use solver::preflop::{archetypes, equity::EquityTable, PreflopConfig, PreflopSolver};
+use solver::preflop::{PreflopConfig, PreflopSolver, archetypes, equity::EquityTable};
 
 fn table() -> Arc<EquityTable> {
-    static T: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(4000))).clone()
+    static T: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(4000)));
+    T.clone()
 }
 
 /// 3-handed 20bb: BTN opens 2.5 or jams, one re-raise level.

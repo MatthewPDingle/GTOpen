@@ -2,11 +2,12 @@
 //! does on the CPU, before and after the host refreshes and re-uploads it,
 //! and while an accuracy measurement prices with the net's newest output.
 use super::*;
-use crate::preflop::{equity::EquityTable, leafnet::constant_net, PreflopConfig};
+use crate::preflop::{PreflopConfig, equity::EquityTable, leafnet::constant_net};
 
 fn table() -> Arc<EquityTable> {
-    static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(300))).clone()
+    static T: std::sync::LazyLock<Arc<EquityTable>> =
+        std::sync::LazyLock::new(|| Arc::new(EquityTable::build(300)));
+    T.clone()
 }
 
 /// Different per class and per side, so a swapped seat or class shows.

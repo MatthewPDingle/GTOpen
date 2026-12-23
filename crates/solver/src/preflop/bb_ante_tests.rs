@@ -3,16 +3,16 @@
 //! paid differs. Uncalled chips, rake and side pots compare what the seats
 //! bet, never the ante.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use super::{
-    equity::{class_prob, EquityTable, NUM_CLASSES},
+    equity::{EquityTable, NUM_CLASSES, class_prob},
     *,
 };
 
 fn table() -> Arc<EquityTable> {
-    static T: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(200))).clone()
+    static T: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(200)));
+    T.clone()
 }
 
 fn cfg(json: serde_json::Value) -> PreflopConfig {
@@ -375,10 +375,12 @@ fn saves_use_v8_and_round_trip() {
     out.extend(serde_json::to_vec(&header).unwrap());
     out.extend_from_slice(&bytes[end..]);
     std::fs::write(path, out).unwrap();
-    assert!(PreflopSolver::load_game(path, table())
-        .err()
-        .unwrap()
-        .contains("v8"));
+    assert!(
+        PreflopSolver::load_game(path, table())
+            .err()
+            .unwrap()
+            .contains("v8")
+    );
     // Without one the config and the file are what they always were.
     let old = PreflopSolver::new(four(0.25, 0.0), table()).unwrap();
     assert!(!serde_json::to_string(&old.cfg).unwrap().contains("bb_ante"));

@@ -9,7 +9,7 @@ fn main() -> Result<(), String> {
     use std::{path::Path, sync::Arc};
 
     use serde_json::json;
-    use solver::preflop::{equity::EquityTable, PreflopConfig, PreflopSolver};
+    use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable};
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.len() != 1 {
         return Err("shallow_boundary_seed OUTPUT_DIRECTORY".into());

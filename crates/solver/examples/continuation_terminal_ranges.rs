@@ -4,10 +4,10 @@ use std::{
     sync::Arc,
 };
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::preflop::{
-    equity::{class_prob, EquityTable},
     PreflopSolver,
+    equity::{EquityTable, class_prob},
 };
 
 fn normalize(values: &[f32], actions: usize) -> Vec<f32> {
@@ -38,6 +38,7 @@ struct Audit {
     range_rows: Vec<Value>,
 }
 
+#[allow(clippy::too_many_arguments)] // recursive walker: read-only spot context plus its accumulators
 fn walk(
     s: &PreflopSolver,
     regrets: &[f32],

@@ -4,8 +4,8 @@
 //! plus input validation on the node-lock path.
 
 use solver::{
-    tree::{parse_sizes, BetSize, StreetSizing, TreeConfig},
     Spot, SpotConfig,
+    tree::{BetSize, StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn sizing(bet: &str, raise: &str) -> StreetSizing {

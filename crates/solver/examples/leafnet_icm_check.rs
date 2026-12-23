@@ -14,14 +14,14 @@
 use std::sync::Arc;
 
 use solver::{
-    datagen::{menu_tree, random_flop, range_text, Rng, CHIPS_PER_BB},
+    Solver, Spot, SpotConfig,
+    datagen::{CHIPS_PER_BB, Rng, menu_tree, random_flop, range_text},
     icm::postflop::{IcmPricer, PostflopIcm},
     preflop::{
-        equity::{EquityTable, NUM_CLASSES},
-        leafnet::{pot_type_for_raises, LeafNet, LeafSpot},
         PreflopConfig, PreflopSolver,
+        equity::{EquityTable, NUM_CLASSES},
+        leafnet::{LeafNet, LeafSpot, pot_type_for_raises},
     },
-    Solver, Spot, SpotConfig,
 };
 
 /// Per class: the sum of weight x value and of weight, over flops.
@@ -36,7 +36,7 @@ fn solve(config: SpotConfig, pot_bb: f64, sums: &mut Sums) -> Result<f64, String
         let mut gpu = solver::gpu::GpuSolver::new_with_budget(&solver, 12 << 30)?;
         loop {
             gpu.iterate()?;
-            if gpu.iteration % 40 == 0 {
+            if gpu.iteration.is_multiple_of(40) {
                 let pct = gpu.exploitability(&solver)? / pot * 100.0;
                 if pct <= target || gpu.iteration >= most {
                     gpu.sync_to_cpu(&mut solver)?;

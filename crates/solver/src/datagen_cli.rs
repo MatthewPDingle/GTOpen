@@ -8,12 +8,12 @@ use std::{
 };
 
 use solver::{
+    Solver, Spot,
     datagen::{self, ExampleInputs, ExampleRecord, JobHeader, RealHeader},
     datagen_mix::{self, Book, MixSync},
-    Solver, Spot,
 };
 
-use super::{solve_quiet, EnvOpts, WhenFull};
+use super::{EnvOpts, WhenFull, solve_quiet};
 
 #[path = "datagen3_cli.rs"]
 mod three;
@@ -206,7 +206,9 @@ fn parse(rest: &[String]) -> Opts {
             "--tokens" => {
                 o.tokens = num(need(i), a);
                 if !(o.tokens >= 0.0 && o.tokens <= 0.001) {
-                    eprintln!("--tokens is a share of a range's largest weight, from 0 to 0.001 (0.0001 is usual)");
+                    eprintln!(
+                        "--tokens is a share of a range's largest weight, from 0 to 0.001 (0.0001 is usual)"
+                    );
                     std::process::exit(1);
                 }
                 i += 1;
@@ -338,7 +340,8 @@ fn mix_for(o: &Opts, id: u32) -> Result<MixSync, MixProblem> {
     if let Some(needs) = sync.book.too_new.get(&id) {
         return Err(MixProblem::Later(format!(
             "game mix {id} needs generator v{needs} and this build is v{}: update GTOpen (git pull, rebuild)",
-            datagen::GENERATOR_VERSION)));
+            datagen::GENERATOR_VERSION
+        )));
     }
     if !sync.book.mixes.contains_key(&id) {
         return Err(match read {
@@ -526,8 +529,10 @@ pub fn run(rest: &[String], env: &EnvOpts) {
             let who = o.contributor.clone().unwrap_or_else(|| "local".into());
             let mix = datagen::job_mix(job);
             if mix == 0 {
-                fail(format!("job {job} is a job number of generator v4 or older, which this build checks but no longer solves \
-                              (`datagen run` picks the job numbers of the current game mix)"));
+                fail(format!(
+                    "job {job} is a job number of generator v4 or older, which this build checks but no longer solves \
+                              (`datagen run` picks the job numbers of the current game mix)"
+                ));
             }
             let sync = mix_for(&o, mix).unwrap_or_else(|e| match e {
                 MixProblem::Unknown(msg) | MixProblem::Later(msg) => fail(msg),
@@ -579,7 +584,7 @@ pub fn run(rest: &[String], env: &EnvOpts) {
 /// With a leaf net, the line also has "leafnet" values and the raw
 /// "residual" (net output) for checking against the numpy net.
 fn baseline(net: Option<solver::preflop::leafnet::LeafNet>) {
-    use solver::preflop::{equity::EquityTable, PreflopConfig, PreflopSolver};
+    use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable};
     let eq = Arc::new(EquityTable::standard());
     let models = ["static", "balanced", "calibrated", "raw"];
     let mut solvers: Vec<PreflopSolver> = models
@@ -707,7 +712,7 @@ fn fail(msg: String) -> ! {
 /// earlier solve's: without this most of the difference between two exports
 /// is which flops each leaf happened to draw.
 fn leaves(o: &Opts) {
-    use solver::preflop::{equity::EquityTable, leafnet::POT_TYPES, PreflopSolver};
+    use solver::preflop::{PreflopSolver, equity::EquityTable, leafnet::POT_TYPES};
     let game = o.positional.first().unwrap_or_else(|| fail(USAGE.into()));
     let eq = Arc::new(EquityTable::standard());
     let s = PreflopSolver::load_game(game, eq).unwrap_or_else(|e| fail(format!("{game}: {e}")));
@@ -773,8 +778,14 @@ fn leaves(o: &Opts) {
         if let Some(b) = before {
             if (b.pot_bb - leaf.pot_bb).abs() > 0.011 || (b.stack_bb - leaf.stack_bb).abs() > 0.011
             {
-                fail(format!("{}: an export of another game (the line {line} has pot {} and stack {} there, {} and {} here)",
-                             o.boards_from.as_ref().unwrap().display(), b.pot_bb, b.stack_bb, leaf.pot_bb, leaf.stack_bb));
+                fail(format!(
+                    "{}: an export of another game (the line {line} has pot {} and stack {} there, {} and {} here)",
+                    o.boards_from.as_ref().unwrap().display(),
+                    b.pot_bb,
+                    b.stack_bb,
+                    leaf.pot_bb,
+                    leaf.stack_bb
+                ));
             }
             kept_leaves += 1;
         }
@@ -853,7 +864,10 @@ fn leaves(o: &Opts) {
         o.out.join("inputs.jsonl").display()
     );
     if earlier.is_some() {
-        println!("{kept_leaves} of the {} lines are in the earlier export and keep its flops ({kept_boards} examples)", all.len());
+        println!(
+            "{kept_leaves} of the {} lines are in the earlier export and keep its flops ({kept_boards} examples)",
+            all.len()
+        );
     }
 }
 
@@ -896,9 +910,19 @@ fn solve_dir(o: &Opts, env: &EnvOpts) {
         writeln!(f, "{}", serde_json::to_string(&rec).unwrap())
             .unwrap_or_else(|e| fail(e.to_string()));
         f.flush().ok();
-        println!("  {}/{}  leaf {} board {} {:8} pot {:6.2}bb  iter {:4}  exploit {:5.2}%  [{:.1}s, {:.0}s total]",
-                 n + 1, todo.len(), ex.job - LEAF_JOB_BASE, ex.index, ex.board, ex.pot_bb, rec.iterations,
-                 rec.exploit_pct_pot, rec.seconds, t0.elapsed().as_secs_f64());
+        println!(
+            "  {}/{}  leaf {} board {} {:8} pot {:6.2}bb  iter {:4}  exploit {:5.2}%  [{:.1}s, {:.0}s total]",
+            n + 1,
+            todo.len(),
+            ex.job - LEAF_JOB_BASE,
+            ex.index,
+            ex.board,
+            ex.pot_bb,
+            rec.iterations,
+            rec.exploit_pct_pot,
+            rec.seconds,
+            t0.elapsed().as_secs_f64()
+        );
     }
 }
 
@@ -1036,7 +1060,7 @@ fn situations(o: &Opts) {
     if let Err(e) = datagen_mix::SituationList::parse(&text) {
         fail(format!("the list would not be accepted: {e}"));
     }
-    let out = if o.out.extension().map(|e| e == "jsonl").unwrap_or(false) {
+    let out = if o.out.extension().is_some_and(|e| e == "jsonl") {
         o.out.clone()
     } else {
         o.out.join(format!("{name}.jsonl"))
@@ -1048,7 +1072,10 @@ fn situations(o: &Opts) {
     std::fs::write(&out, &text).unwrap_or_else(|e| fail(format!("{}: {e}", out.display())));
     let sha = datagen_mix::sha256_hex(text.as_bytes());
     println!("{n} situations -> {}", out.display());
-    println!("publish it as situations/{name}.jsonl in the dataset (python tools/datagen/validate.py --publish-situations {}),", out.display());
+    println!(
+        "publish it as situations/{name}.jsonl in the dataset (python tools/datagen/validate.py --publish-situations {}),",
+        out.display()
+    );
     println!("then add a mix to tools/datagen/mixes.json with this part (set the share):");
     println!(
         "{}",
@@ -1078,7 +1105,9 @@ fn run_loop(o: &Opts, env: &EnvOpts) {
         o.per_job,
         o.target,
         if use_gpu() { "GPU" } else { "CPU" },
-        vram_cap(o).map(|c| format!("{c} GB")).unwrap_or_else(|| "any size".into()),
+        vram_cap(o)
+            .map(|c| format!("{c} GB"))
+            .unwrap_or_else(|| "any size".into()),
         o.out.join(&login).display()
     );
     let mut done = 0u64;
@@ -1089,16 +1118,16 @@ fn run_loop(o: &Opts, env: &EnvOpts) {
     let mut said = Said::default();
     let mut mix: Option<u32> = None;
     loop {
-        if let Some(n) = o.jobs {
-            if done >= n {
-                break;
-            }
+        if let Some(n) = o.jobs
+            && done >= n
+        {
+            break;
         }
-        if let Some(h) = o.hours {
-            if t0.elapsed().as_secs_f64() >= h * 3600.0 {
-                println!("time limit reached");
-                break;
-            }
+        if let Some(h) = o.hours
+            && t0.elapsed().as_secs_f64() >= h * 3600.0
+        {
+            println!("time limit reached");
+            break;
         }
         match sync.refresh_if_due() {
             Some(Err(e)) => said.say("read", format!("could not look for a new game mix ({e}); carrying on with the one this machine has")),
@@ -1123,7 +1152,9 @@ fn run_loop(o: &Opts, env: &EnvOpts) {
             said.say(&p, format!("game {p}; solving the mix before it meanwhile"));
         }
         let Some(id) = chosen else {
-            eprintln!("no game mix can be drawn on this machine: update GTOpen (git pull) and start again");
+            eprintln!(
+                "no game mix can be drawn on this machine: update GTOpen (git pull) and start again"
+            );
             std::process::exit(1);
         };
         if let Some((newer, needs)) = sync.book.needs_update() {
@@ -1136,14 +1167,22 @@ fn run_loop(o: &Opts, env: &EnvOpts) {
             let m = &sync.book.mixes[&id];
             match mix {
                 None => println!("game mix {id}: {} ({})", m.note, m.summary()),
-                Some(old) => println!("NEW GAME MIX: moving from mix {old} to mix {id}: {} ({}). Nothing to do on your side.", m.note, m.summary()),
+                Some(old) => println!(
+                    "NEW GAME MIX: moving from mix {old} to mix {id}: {} ({}). Nothing to do on your side.",
+                    m.note,
+                    m.summary()
+                ),
             }
             if let Some(note) = m.card_note(vram_cap(o)) {
                 println!("game mix {id}: {note}");
             }
             if m.players == 3 {
-                println!("game mix {id}: three-player trees up to {} on this machine; a solve leaves a fifth of the card free",
-                         vram_cap3(o).map(|c| format!("{c} GB")).unwrap_or_else(|| "any size".into()));
+                println!(
+                    "game mix {id}: three-player trees up to {} on this machine; a solve leaves a fifth of the card free",
+                    vram_cap3(o)
+                        .map(|c| format!("{c} GB"))
+                        .unwrap_or_else(|| "any size".into())
+                );
             }
             mix = Some(id);
             k = o.worker;
@@ -1404,17 +1443,12 @@ fn verify(o: &Opts, env: &EnvOpts) {
                     })
                     .map(|e| (e, None))
             };
-            if expect.as_ref().map(|e| e.0 != r.inputs).unwrap_or(false) {
+            if expect.as_ref().is_some_and(|e| e.0 != r.inputs) {
                 errors.push(format!(
                     "example {i}: inputs differ from job {} as generated",
                     h.job
                 ));
-            } else if sized
-                && expect
-                    .as_ref()
-                    .map(|e| e.1 != r.tree_bytes)
-                    .unwrap_or(false)
-            {
+            } else if sized && expect.as_ref().is_some_and(|e| e.1 != r.tree_bytes) {
                 errors.push(format!(
                     "example {i}: tree_bytes {:?} is not the size of its tree ({:?})",
                     r.tree_bytes,
@@ -1641,11 +1675,11 @@ fn verify_real(
             if resolved.len() >= o.sample {
                 break;
             }
-            if let Some(gb) = cap {
-                if datagen::estimated_vram_bytes(&records[i].inputs) as f64 / 1e9 > gb {
-                    over_cap += 1;
-                    continue;
-                }
+            if let Some(gb) = cap
+                && datagen::estimated_vram_bytes(&records[i].inputs) as f64 / 1e9 > gb
+            {
+                over_cap += 1;
+                continue;
             }
             let before = resolved.len();
             resolve_check(i, &records[i], &ro, o, env, &mut errors, &mut resolved);
@@ -1879,11 +1913,11 @@ fn verify_user(file: &str, o: &Opts, env: &EnvOpts) -> ! {
             if resolved.len() >= o.sample {
                 break;
             }
-            if let Some(gb) = cap {
-                if size(&examples[i]) as f64 / 1e9 > gb {
-                    over_cap += 1;
-                    continue;
-                }
+            if let Some(gb) = cap
+                && size(&examples[i]) as f64 / 1e9 > gb
+            {
+                over_cap += 1;
+                continue;
             }
             let before = resolved.len();
             again(i, &mut errors, &mut resolved);
@@ -1945,15 +1979,15 @@ fn sanity(r: &ExampleRecord) -> Option<String> {
             if !reach.is_finite() || reach < 0.0 {
                 return Some(format!("bad reach for class {k}"));
             }
-            if let Some(e) = r.values.eq[p][k] {
-                if !(-1e-3..=1.001).contains(&e) {
-                    return Some(format!("equity {e} out of range"));
-                }
+            if let Some(e) = r.values.eq[p][k]
+                && !(-1e-3..=1.001).contains(&e)
+            {
+                return Some(format!("equity {e} out of range"));
             }
-            if let Some(v) = r.values.value[p][k] {
-                if !v.is_finite() || (v as f64) < -spr - 1e-3 || v as f64 > 1.0 + spr + 1e-3 {
-                    return Some(format!("value {v} out of range"));
-                }
+            if let Some(v) = r.values.value[p][k]
+                && (!v.is_finite() || (v as f64) < -spr - 1e-3 || v as f64 > 1.0 + spr + 1e-3)
+            {
+                return Some(format!("value {v} out of range"));
             }
         }
     }

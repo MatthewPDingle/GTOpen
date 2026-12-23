@@ -3,16 +3,16 @@
 //! it and only the pot grows. It is the same game as a big blind ante of
 //! that size which the big blind is handed back whatever happens.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use super::{
-    equity::{class_prob, EquityTable, NUM_CLASSES},
+    equity::{EquityTable, NUM_CLASSES, class_prob},
     *,
 };
 
 fn table() -> Arc<EquityTable> {
-    static T: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(200))).clone()
+    static T: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(200)));
+    T.clone()
 }
 
 fn cfg(json: serde_json::Value) -> PreflopConfig {
@@ -84,9 +84,11 @@ fn nobody_pays_the_splash_and_the_tree_is_the_same() {
     // A config without a splash is written as it always was.
     let json = serde_json::to_string(&four(0.0, 0.0)).unwrap();
     assert!(!json.contains("splash"), "{json}");
-    assert!(serde_json::to_string(&c)
-        .unwrap()
-        .contains("\"splash\":5.0"));
+    assert!(
+        serde_json::to_string(&c)
+            .unwrap()
+            .contains("\"splash\":5.0")
+    );
 }
 
 #[test]
@@ -339,10 +341,12 @@ fn saves_in_its_own_format_and_loads_back() {
         let mut bad = bytes;
         bad[10] = b'9';
         std::fs::write(&path, bad).unwrap();
-        assert!(PreflopSolver::load_game(path.to_str().unwrap(), table())
-            .err()
-            .unwrap()
-            .contains("v10"));
+        assert!(
+            PreflopSolver::load_game(path.to_str().unwrap(), table())
+                .err()
+                .unwrap()
+                .contains("v10")
+        );
         std::fs::remove_file(path).unwrap();
     }
     // A game without a splash keeps the format it always had.

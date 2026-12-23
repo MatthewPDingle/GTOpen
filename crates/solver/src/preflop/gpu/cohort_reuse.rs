@@ -106,7 +106,7 @@ impl Plan {
             let key = (rows, total, serde_json::to_string(&masks).unwrap());
             if best
                 .as_ref()
-                .map_or(true, |(old_key, _, _, _, _)| key < *old_key)
+                .is_none_or(|(old_key, _, _, _, _)| key < *old_key)
             {
                 best = Some((key, masks, cap, total as usize, extra as usize));
             }

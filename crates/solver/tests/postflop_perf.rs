@@ -4,7 +4,7 @@
 
 use std::{sync::Arc, time::Instant};
 
-use solver::{gpu::GpuSolver, Solver, Spot, SpotConfig};
+use solver::{Solver, Spot, SpotConfig, gpu::GpuSolver};
 
 fn median(mut samples: Vec<f64>) -> f64 {
     samples.sort_by(f64::total_cmp);
@@ -29,7 +29,7 @@ fn postflop_timings() {
             let start = Instant::now();
             loop {
                 gpu.iterate().unwrap();
-                if gpu.iteration % 20 == 0 {
+                if gpu.iteration.is_multiple_of(20) {
                     let pct =
                         gpu.exploitability(&s).unwrap() / s.spot.tree.config.starting_pot * 100.0;
                     println!(
@@ -73,7 +73,9 @@ fn postflop_timings() {
         gpu.sync_to_cpu(&mut s).unwrap();
         println!(
             "POSTFLOP board={board} rake={rake} nodes={} init_ms={init_ms:.3} iteration_ms={:.3} check_ms={:.3} exploit_chips={exploit:.9}",
-            s.spot.tree.nodes.len(), median(iteration_ms), median(check_ms),
+            s.spot.tree.nodes.len(),
+            median(iteration_ms),
+            median(check_ms),
         );
         // A synchronized kernel profile distinguishes launch overhead from
         // showdown work. These diagnostic iterations are outside the timings.

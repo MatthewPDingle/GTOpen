@@ -4,9 +4,9 @@ use std::{sync::Arc, time::Instant};
 
 use cudarc::driver::CudaContext;
 use solver::preflop::{
-    equity::EquityTable,
-    gpu::{vram_estimate_mb, PreflopGpu},
     PreflopConfig, PreflopSolver,
+    equity::EquityTable,
+    gpu::{PreflopGpu, vram_estimate_mb},
 };
 
 #[test]

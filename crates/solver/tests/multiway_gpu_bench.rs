@@ -12,13 +12,13 @@
 use std::{sync::Arc, time::Instant};
 
 use solver::{
-    datagen, datagen3,
+    Algorithm, datagen,
     datagen_mix::Book,
+    datagen3,
     multiway::{
-        gpu::{MwGpuOptions, MwGpuSolver},
         MwSpot, MwSpotConfig, NP,
+        gpu::{MwGpuOptions, MwGpuSolver},
     },
-    Algorithm,
 };
 
 const R0: &str = "22+,A2s+,K9s+,Q9s+,J9s+,T8s+,97s+,87s,76s,65s,ATo+,KTo+,QJo";

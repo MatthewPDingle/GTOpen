@@ -8,16 +8,16 @@ use std::{
     time::Instant,
 };
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
     cards::permute_card,
     game::Dealt,
-    gpu::{stored_capacity_plan, SymmetricContinuationGpu},
+    gpu::{SymmetricContinuationGpu, stored_capacity_plan},
     parse_sizes,
     preflop::equity::{class_index, class_label},
     store::Store,
     tree::{KIND_ACTION, KIND_CHANCE, SENTINEL},
-    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
 };
 
 fn reaches(spot: &Spot, weights: &[Vec<f64>; 2], t: u32) -> [Vec<f32>; 2] {
@@ -105,7 +105,7 @@ fn snapshot(
         writer.write_all(&x.to_le_bytes())?;
     }
     let mut hash = 0xcbf29ce484222325u64;
-    assert!(cfg!(target_endian = "little"));
+    const { assert!(cfg!(target_endian = "little")) };
     for k in 0..4 {
         let p = k % 2;
         let Store::F32(array) = (if k < 2 {
@@ -263,7 +263,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             snapshots.push(record);
             export_seconds += start.elapsed().as_secs_f64();
         }
-        if t % 50 == 0 {
+        if t.is_multiple_of(50) {
             println!(
                 "MATURITY_PROGRESS {}",
                 json!({"iteration":t,"seconds":began.elapsed().as_secs_f64()})

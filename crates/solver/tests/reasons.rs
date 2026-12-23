@@ -5,10 +5,10 @@
 use std::sync::Arc;
 
 use solver::{
+    Solver, Spot, SpotConfig,
     query::PathStep,
     reasons::PARTS,
-    tree::{parse_sizes, StreetSizing, TreeConfig},
-    Solver, Spot, SpotConfig,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn sizing(bet: &str, raise: &str) -> StreetSizing {
@@ -411,9 +411,10 @@ fn it_says_plainly_what_it_cannot_explain() {
         .unwrap_err();
     assert!(err.contains("one group per opponent hand"), "{err}");
     // a chance node has no decision
-    assert!(s
-        .bet_reasons(&[act(0), act(0)], None, None, &root_groups)
-        .is_err());
+    assert!(
+        s.bet_reasons(&[act(0), act(0)], None, None, &root_groups)
+            .is_err()
+    );
 }
 
 #[test]
@@ -622,7 +623,7 @@ fn a_bigger_bet_is_explained_against_a_smaller_one() {
 
 #[test]
 fn a_summary_by_kind_of_hand_keeps_the_sums() {
-    use solver::reasons::{story_group, why_summary, STORY};
+    use solver::reasons::{STORY, story_group, why_summary};
     let s = solve("Ks8s4d2c", 60);
     let p = s.node_view(&[]).unwrap().player.unwrap() as usize;
     let view = s

@@ -39,7 +39,7 @@
 //!                            variable is an error (exit 2).
 
 use std::{
-    sync::{atomic::AtomicBool, Arc},
+    sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
 
@@ -64,7 +64,10 @@ impl EnvOpts {
         if let Ok(t) = std::env::var("SOLVER_THREADS") {
             match t.parse::<usize>() {
                 Ok(n) if n > 0 => {
-                    rayon::ThreadPoolBuilder::new().num_threads(n).build_global().ok();
+                    rayon::ThreadPoolBuilder::new()
+                        .num_threads(n)
+                        .build_global()
+                        .ok();
                 }
                 _ => eprintln!(
                     "warning: SOLVER_THREADS={t:?} is not a positive integer — using rayon's default"
@@ -104,11 +107,7 @@ impl EnvOpts {
 
     /// The GPU engine needs full-precision arenas; otherwise the env choice.
     fn storage_for(&self, use_gpu: bool) -> Storage {
-        if use_gpu {
-            Storage::F32
-        } else {
-            self.storage
-        }
+        if use_gpu { Storage::F32 } else { self.storage }
     }
 }
 
@@ -198,9 +197,7 @@ fn main() {
         }
     };
 
-    let use_gpu = std::env::var("SOLVER_GPU")
-        .map(|v| v == "1")
-        .unwrap_or(false);
+    let use_gpu = std::env::var("SOLVER_GPU").is_ok_and(|v| v == "1");
     let storage = env.storage_for(use_gpu);
 
     // A save rebuilds its spot from the header config; a JSON config builds
@@ -508,7 +505,9 @@ fn print_stats(prefix: &str, elapsed: f64, solver: &Solver, storage: Storage) {
 /// multi-flop aggregate analysis.
 fn run_batch(rest: &[String], env: &EnvOpts) {
     if let Some(flag) = rest.iter().find(|a| a.starts_with("--")) {
-        eprintln!("{flag}: options are not accepted in batch mode; --save applies only to single-spot or resume mode (batch writes batch_results.json; use SOLVER_BATCH_SAVE=1 for per-board saves)");
+        eprintln!(
+            "{flag}: options are not accepted in batch mode; --save applies only to single-spot or resume mode (batch writes batch_results.json; use SOLVER_BATCH_SAVE=1 for per-board saves)"
+        );
         std::process::exit(1);
     }
     if rest.len() < 2 {
@@ -521,9 +520,7 @@ fn run_batch(rest: &[String], env: &EnvOpts) {
         && std::env::var("SOLVER_GPU")
             .map(|v| v == "1")
             .unwrap_or(true);
-    let save_each = std::env::var("SOLVER_BATCH_SAVE")
-        .map(|v| v == "1")
-        .unwrap_or(false);
+    let save_each = std::env::var("SOLVER_BATCH_SAVE").is_ok_and(|v| v == "1");
     let config_text = std::fs::read_to_string(&rest[0]).expect("cannot read config");
     let base: SpotConfig = serde_json::from_str(&config_text).expect("invalid config JSON");
     let boards: Vec<String> = match std::fs::read_to_string(&rest[1]) {
@@ -638,11 +635,15 @@ fn run_flops(rest: &[String]) {
 /// carries the full config.
 fn run_realization(rest: &[String], env: &EnvOpts) {
     if let Some(flag) = rest.iter().find(|a| a.starts_with("--")) {
-        eprintln!("{flag}: options are not accepted in realization mode; --save applies only to single-spot or resume mode (realization writes observations to realization_obs.jsonl)");
+        eprintln!(
+            "{flag}: options are not accepted in realization mode; --save applies only to single-spot or resume mode (realization writes observations to realization_obs.jsonl)"
+        );
         std::process::exit(1);
     }
     if rest.len() < 2 {
-        eprintln!("usage: solve-cli realization <config.json> <boards-file|b1,b2,..> [max_iterations] [target] [out.jsonl]");
+        eprintln!(
+            "usage: solve-cli realization <config.json> <boards-file|b1,b2,..> [max_iterations] [target] [out.jsonl]"
+        );
         std::process::exit(1);
     }
     use std::io::Write;
@@ -783,7 +784,7 @@ fn solve_quiet(
         };
         loop {
             gpu.iterate().expect("gpu iterate failed");
-            let check = gpu.iteration % 20 == 0 || gpu.iteration >= max_iterations;
+            let check = gpu.iteration.is_multiple_of(20) || gpu.iteration >= max_iterations;
             if check {
                 let e = gpu
                     .exploitability(solver)
@@ -947,7 +948,7 @@ fn parse_budget_mb(v: &str) -> Result<u64, String> {
         _ => {
             return Err(format!(
                 "SOLVER_GPU_BUDGET_MB={v:?} is not a positive integer number of MB"
-            ))
+            ));
         }
     };
     mb.checked_mul(1_000_000).ok_or_else(|| {
@@ -1020,7 +1021,11 @@ fn build_grouped(
         if est.groups.is_empty() {
             "the resident layout, terminal cfvs in the scratch".to_string()
         } else {
-            format!("{} turn groups of {:?} cards", est.groups.len(), est.groups.iter().map(Vec::len).collect::<Vec<_>>())
+            format!(
+                "{} turn groups of {:?} cards",
+                est.groups.len(),
+                est.groups.iter().map(Vec::len).collect::<Vec<_>>()
+            )
         },
         mb(est.bytes.arenas),
         mb(est.bytes.reach),
@@ -1051,10 +1056,7 @@ fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
     };
     let start_iteration = gpu.iteration;
 
-    if std::env::var("SOLVER_GPU_PROFILE")
-        .map(|v| v == "1")
-        .unwrap_or(false)
-    {
+    if std::env::var("SOLVER_GPU_PROFILE").is_ok_and(|v| v == "1") {
         // warm up (JIT + caches), then profile a few iterations
         for _ in 0..3 {
             gpu.iterate().expect("gpu iterate failed");
@@ -1094,8 +1096,8 @@ fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
         gpu.iterate().expect("gpu iterate failed");
         gpu.synchronize().expect("gpu sync failed");
         gpu_secs += t.elapsed().as_secs_f64();
-        let check =
-            gpu.iteration % opts.check_every.max(1) == 0 || gpu.iteration >= opts.max_iterations;
+        let check = gpu.iteration.is_multiple_of(opts.check_every.max(1))
+            || gpu.iteration >= opts.max_iterations;
         if check {
             // best response runs on the GPU too — no arena download needed
             let tchk = std::time::Instant::now();

@@ -30,9 +30,11 @@ fn terminal_unroll_partial_batches_are_exact() {
     let d_hi = stream.clone_htod(&hi).unwrap();
     for enabled in [false, true] {
         let mut src = source(include_str!("../../kernels.cu"), enabled).unwrap();
-        for o in 2..=8 {
-            let q = (o + 2) / 2;
-            src+=&format!("\nextern \"C\" __global__ void audit_{o}(const size_t* bases,const float* cdf,const u32* lo,const u32* hi,u32 start,u32 count,float* out) {{u32 h=threadIdx.x;if(h<NC)out[h]=pf_multiway_sum<{q},{o}>(h,bases,cdf,lo,hi,start,count);}}\n");
+        for o in 2usize..=8 {
+            let q = o.div_ceil(2);
+            src += &format!(
+                "\nextern \"C\" __global__ void audit_{o}(const size_t* bases,const float* cdf,const u32* lo,const u32* hi,u32 start,u32 count,float* out) {{u32 h=threadIdx.x;if(h<NC)out[h]=pf_multiway_sum<{q},{o}>(h,bases,cdf,lo,hi,start,count);}}\n"
+            );
         }
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
             &src,

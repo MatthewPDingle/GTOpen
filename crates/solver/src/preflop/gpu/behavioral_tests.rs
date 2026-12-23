@@ -1,5 +1,5 @@
 use super::*;
-use crate::preflop::{convergence_research::Experiment, equity::EquityTable, PreflopConfig};
+use crate::preflop::{PreflopConfig, convergence_research::Experiment, equity::EquityTable};
 fn fixture(cal: bool) -> PreflopSolver {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
     let bytes = std::fs::read(path).unwrap();
@@ -260,7 +260,9 @@ fn behavioral_virtual_action_recursion_matches_all_hands_and_fixed_nodes() {
             checked += r.len();
         }
     }
-    println!("behavioral independent recursion: {checked} regret entries, all 169 hands; eps 0.01/0.05/0.2, repeated own actions, constrained BR, fixed nodes");
+    println!(
+        "behavioral independent recursion: {checked} regret entries, all 169 hands; eps 0.01/0.05/0.2, repeated own actions, constrained BR, fixed nodes"
+    );
 }
 
 #[test]
@@ -316,9 +318,10 @@ fn behavioral_admission_and_cancellation_are_bounded() {
     }
     g.enable_research_behavioral_perturbation(0.05).unwrap();
     assert!(g.enable_research_behavioral_perturbation(0.05).is_err());
-    assert!(g
-        .configure_research(Experiment::new("dcfr", 64, 1000, 42).unwrap())
-        .is_err());
+    assert!(
+        g.configure_research(Experiment::new("dcfr", 64, 1000, 42).unwrap())
+            .is_err()
+    );
     assert!(g.enable_research_opponent_exploration(0.01, 250).is_err());
     assert!(g.enable_research_normalized_regret().is_err());
     assert!(g.enable_research_average_opponents().is_err());
@@ -337,9 +340,11 @@ fn behavioral_admission_and_cancellation_are_bounded() {
     assert!(fresh.enable_research_behavioral_perturbation(0.05).is_err());
     let mut evaluated = gpu(&s, None, 64);
     evaluated.gaps_and_evs().unwrap();
-    assert!(evaluated
-        .enable_research_behavioral_perturbation(0.05)
-        .is_err());
+    assert!(
+        evaluated
+            .enable_research_behavioral_perturbation(0.05)
+            .is_err()
+    );
     let mut other = gpu(&s, None, 64);
     other
         .enable_research_opponent_exploration(0.01, 250)

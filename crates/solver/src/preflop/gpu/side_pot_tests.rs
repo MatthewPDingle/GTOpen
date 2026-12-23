@@ -1,13 +1,14 @@
 //! Side-pot terminals (unequal stacks) on the GPU must price exactly as
 //! side_pot_value() on the CPU, under both multiway equity models.
 use super::*;
-use crate::preflop::{equity::EquityTable, PreflopConfig};
+use crate::preflop::{PreflopConfig, equity::EquityTable};
 
 fn table() -> Arc<EquityTable> {
-    static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
+    static T: std::sync::LazyLock<Arc<EquityTable>> =
+        std::sync::LazyLock::new(|| Arc::new(EquityTable::build(300)));
     // A small sample keeps the table visibly asymmetric, which is what the
     // symmetrized heads-up pots must correct for.
-    T.get_or_init(|| Arc::new(EquityTable::build(300))).clone()
+    T.clone()
 }
 
 pub(super) fn configs() -> Vec<PreflopConfig> {
@@ -37,20 +38,26 @@ fn side_pot_terminals_match_cpu() {
             let side: Vec<usize> = (0..s.nodes.len())
                 .filter(|&i| !s.nodes[i].side_pots.is_empty())
                 .collect();
-            assert!(side.iter().any(|&i| s.nodes[i]
-                .side_pots
-                .iter()
-                .any(|&(_, m)| m.count_ones() >= 3)));
-            assert!(side.iter().any(|&i| s.nodes[i]
-                .side_pots
-                .iter()
-                .any(|&(_, m)| m.count_ones() == 2)));
-            if s.n == 3 {
-                // Dead money above the short stack that only one live seat can win.
-                assert!(side.iter().any(|&i| s.nodes[i]
+            assert!(side.iter().any(|&i| {
+                s.nodes[i]
                     .side_pots
                     .iter()
-                    .any(|&(_, m)| m.count_ones() == 1)));
+                    .any(|&(_, m)| m.count_ones() >= 3)
+            }));
+            assert!(side.iter().any(|&i| {
+                s.nodes[i]
+                    .side_pots
+                    .iter()
+                    .any(|&(_, m)| m.count_ones() == 2)
+            }));
+            if s.n == 3 {
+                // Dead money above the short stack that only one live seat can win.
+                assert!(side.iter().any(|&i| {
+                    s.nodes[i]
+                        .side_pots
+                        .iter()
+                        .any(|&(_, m)| m.count_ones() == 1)
+                }));
             }
             let mut gpu = PreflopGpu::new(&s, 2000).unwrap();
             assert_eq!(gpu.sp_nterms as usize, side.len());
@@ -108,9 +115,13 @@ fn side_pot_terminals_match_cpu() {
                         let base = slots[t] as usize * NUM_CLASSES;
                         let tolerance = 2e-5 * (1.0 + s.nodes[t].pot as f32);
                         for h in 0..NUM_CLASSES {
-                            assert!((actual[base + h] - expected[h]).abs() <= tolerance,
+                            assert!(
+                                (actual[base + h] - expected[h]).abs() <= tolerance,
                                 "{model}, {} seats, batch {batch}, terminal {t}, p {p}, h {h}: gpu {} vs cpu {}",
-                                s.n, actual[base + h], expected[h]);
+                                s.n,
+                                actual[base + h],
+                                expected[h]
+                            );
                         }
                     }
                 }

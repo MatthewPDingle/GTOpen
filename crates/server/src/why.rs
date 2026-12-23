@@ -17,19 +17,19 @@
 //! decision; it goes when the spot or its strategies change.
 
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex, Weak,
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use solver::{
+    Solver,
     query::PathStep,
     reasons::{RareStep, ReasonsPlan, ReasonsView},
-    Solver,
 };
 
-use crate::{bad_request, lock_unpoisoned, ApiError, AppState};
+use crate::{ApiError, AppState, bad_request, lock_unpoisoned};
 
 /// Finished splits kept for a return to the same decision.
 const CACHE: usize = 8;
@@ -363,7 +363,7 @@ fn line_copy(
                     && a.locks == locks
                     && actions.iter().all(|x| a.actions.contains(x)) =>
             {
-                return Ok(a.copy.clone())
+                return Ok(a.copy.clone());
             }
             // the old copy makes room before the new one is made
             _ => *kept = None,
@@ -442,7 +442,7 @@ fn line_copy(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{install_session, Session, StatusInfo};
+    use crate::{Session, StatusInfo, install_session};
     use solver::{Spot, SpotConfig};
     use std::sync::atomic::AtomicBool;
 

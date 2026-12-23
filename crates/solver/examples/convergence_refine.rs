@@ -1,7 +1,7 @@
 //! Offline local re-solving screen: INPUT.gtop ITERATIONS OUTPUT_DIRECTORY.
 use std::sync::Arc;
 
-use solver::preflop::{equity::EquityTable, PreflopSolver};
+use solver::preflop::{PreflopSolver, equity::EquityTable};
 fn main() -> Result<(), String> {
     let a: Vec<_> = std::env::args().skip(1).collect();
     if a.len() != 3 && a.len() != 4 {

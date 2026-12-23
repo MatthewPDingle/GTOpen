@@ -4,7 +4,7 @@ pub mod poker_reference_v1;
 #[path = "research_sampled/state.rs"]
 pub mod state;
 use poker_reference_v1::Game;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use state::State;
 
 fn record(bounds: &mut [[f64; 2]; 2], values: [f64; 2]) {
@@ -104,9 +104,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     // A looser independent cash-flow envelope: stacks 200 each, dead SB 0.5.
-    assert!(bounds
-        .iter()
-        .all(|b| b[0] >= -200. - 1e-9 && b[1] <= 200.5 + 1e-9));
+    assert!(
+        bounds
+            .iter()
+            .all(|b| b[0] >= -200. - 1e-9 && b[1] <= 200.5 + 1e-9)
+    );
     let out = json!({"utility_bounds":bounds,"paired_difference_bounds":bounds.map(|b|[b[0]-b[1],b[1]-b[0]]),
   "public_terminal_templates":terminals,"cash_flow_envelope":[-200.,200.5],
   "scope":"All native public terminals and winner assignments; conservative over physically possible winners. Fixed registered BB context only."});

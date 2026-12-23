@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     use cudarc::driver::{CudaContext, LaunchConfig, PushKernelArg};
     use reference::*;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     fn e(x: impl std::fmt::Debug) -> String {
         format!("{x:?}")
     }
@@ -47,7 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let deal_count = u64::from_le_bytes(bytes[8..16].try_into().unwrap()) as usize;
     assert_eq!(deal_count, 262144);
     assert_eq!(bytes.len(), 16 + 9 * deal_count);
-    for cs in bytes[16..].chunks_exact(9) {
+    for cs in bytes[16..].as_chunks::<9>().0 {
         let mut mask = 0u64;
         for &c in cs {
             assert!(c < 52 && mask & (1u64 << c) == 0);
@@ -190,8 +190,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut record_counts = [0usize; 4];
         let mut hits = [0usize; 4];
         let mut all_keys = BTreeSet::new();
-        for sample in 0..ns as usize {
-            for i in 0..counts[sample] as usize {
+        for (sample, &count) in counts.iter().enumerate() {
+            for i in 0..count as usize {
                 let j = sample * cap as usize + i;
                 let k = (outkeys[j * 2], outkeys[j * 2 + 1]);
                 let s = street(k);
@@ -220,8 +220,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             break;
         }
-        for sample in 0..ns as usize {
-            for i in 0..counts[sample] as usize {
+        for (sample, &count) in counts.iter().enumerate() {
+            for i in 0..count as usize {
                 let j = sample * cap as usize + i;
                 let k = (outkeys[j * 2], outkeys[j * 2 + 1]);
                 let n = tags[j].unsigned_abs() as usize;

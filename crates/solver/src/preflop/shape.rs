@@ -6,7 +6,7 @@
 //! Made to compare two solves of one game, the way the three-player leaf
 //! net ([`super::leaf3`]) is judged: cold calls, overcalls and squeezes
 //! are where the value of a three-player flop shows.
-use super::{equity::NUM_CLASSES, PreflopSolver, KIND_ACTION, KIND_FOLD_WIN};
+use super::{KIND_ACTION, KIND_FOLD_WIN, PreflopSolver, equity::NUM_CLASSES};
 
 /// The kinds of spot a decision is counted under, in the order of
 /// [`Shape::rows`]. A decision that fits none (a second limp-raise, a
@@ -172,7 +172,7 @@ impl PreflopSolver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preflop::{equity::EquityTable, PreflopConfig};
+    use crate::preflop::{PreflopConfig, equity::EquityTable};
     use std::sync::Arc;
 
     fn game() -> PreflopSolver {
@@ -214,9 +214,11 @@ mod tests {
         );
         assert!((first.weight - 1.0).abs() < 1e-5);
         // the last seat, facing an open and a caller: the overcall and squeeze spot
-        assert!(shape
-            .rows
-            .iter()
-            .any(|r| r.spot == "facing an open and a caller" && r.seat == s.cfg.positions[2]));
+        assert!(
+            shape
+                .rows
+                .iter()
+                .any(|r| r.spot == "facing an open and a caller" && r.seat == s.cfg.positions[2])
+        );
     }
 }

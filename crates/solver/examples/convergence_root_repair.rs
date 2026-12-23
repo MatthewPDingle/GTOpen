@@ -1,8 +1,8 @@
 //! Offline root-only trust-region diagnostic. INPUT PATHS OUTPUT.
 use std::{collections::HashSet, sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopSolver};
+use serde_json::{Value, json};
+use solver::preflop::{PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
 const NC: usize = 169;
 
 fn main() -> Result<(), String> {

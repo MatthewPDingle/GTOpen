@@ -2,18 +2,18 @@
 //! parallelized over chance-node branches.
 
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    game::{fold_cfv, showdown_cfv, Dealt, Spot},
+    game::{Dealt, Spot, fold_cfv, showdown_cfv},
     scratch::Buf,
     store::{Storage, Store},
-    tree::{Node, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
+    tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, Node, SENTINEL},
 };
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -479,10 +479,8 @@ impl Solver {
     /// otherwise the main arenas.
     #[inline]
     pub(crate) fn arenas(&self, p: usize, free: bool) -> (&Store, &Store, Option<&Store>) {
-        if free {
-            if let Some(f) = self.free_arenas.as_deref().filter(|f| f.villain == p) {
-                return (&f.regrets, &f.strat, f.preds.as_ref());
-            }
+        if free && let Some(f) = self.free_arenas.as_deref().filter(|f| f.villain == p) {
+            return (&f.regrets, &f.strat, f.preds.as_ref());
         }
         (
             &self.regrets[p],
@@ -778,10 +776,10 @@ impl Solver {
                             &mut vals[a * nh..(a + 1) * nh],
                         );
                     }
-                    if !self.fits.is_empty() {
-                        if let Some(fit) = self.fits.get(&node_idx) {
-                            fit.apply(&sigma, reach_p, &mut vals, na, nh);
-                        }
+                    if !self.fits.is_empty()
+                        && let Some(fit) = self.fits.get(&node_idx)
+                    {
+                        fit.apply(&sigma, reach_p, &mut vals, na, nh);
                     }
                     for a in 0..na {
                         let sig = &sigma[a * nh..(a + 1) * nh];
@@ -930,13 +928,10 @@ impl Solver {
         let reps = &reps_arr[..nreps];
 
         // Parallelize when children start betting rounds (not bare runouts).
-        let parallel = cards
-            .first()
-            .map(|&c| {
-                let child = self.spot.tree.children[node.children_start as usize + c as usize];
-                self.node(child).kind == KIND_ACTION
-            })
-            .unwrap_or(false);
+        let parallel = cards.first().is_some_and(|&c| {
+            let child = self.spot.tree.children[node.children_start as usize + c as usize];
+            self.node(child).kind == KIND_ACTION
+        });
 
         let run_child = |c: u8| -> (u8, Buf) {
             let child = self.spot.tree.children[node.children_start as usize + c as usize];
@@ -1186,6 +1181,10 @@ impl Solver {
     /// Permute one arena block directly in its native storage representation
     /// (zero decode/re-encode for compressed stores: permuting hands preserves
     /// the node's exact scale).
+    ///
+    /// # Safety
+    /// The `src` and `dst` blocks must be in bounds, disjoint, and not
+    /// referenced by another thread or live borrow (the `ArenaBuf` contract).
     #[inline]
     #[allow(clippy::too_many_arguments)]
     unsafe fn permute_store(
@@ -1199,41 +1198,43 @@ impl Solver {
         tbl: &[u16],
     ) {
         let n = na * nh;
-        match store {
-            Store::F32(b) => {
-                let s = b.slice(src_off, n);
-                let d = b.slice(dst_off, n);
-                for a in 0..na {
-                    let sb = &s[a * nh..(a + 1) * nh];
-                    let db = &mut d[a * nh..(a + 1) * nh];
-                    for i in 0..nh {
-                        db[i] = sb[tbl[i] as usize];
+        unsafe {
+            match store {
+                Store::F32(b) => {
+                    let s = b.slice(src_off, n);
+                    let d = b.slice(dst_off, n);
+                    for a in 0..na {
+                        let sb = &s[a * nh..(a + 1) * nh];
+                        let db = &mut d[a * nh..(a + 1) * nh];
+                        for i in 0..nh {
+                            db[i] = sb[tbl[i] as usize];
+                        }
                     }
                 }
-            }
-            Store::I16 { q, scale } => {
-                let s = q.slice(src_off, n);
-                let d = q.slice(dst_off, n);
-                for a in 0..na {
-                    let sb = &s[a * nh..(a + 1) * nh];
-                    let db = &mut d[a * nh..(a + 1) * nh];
-                    for i in 0..nh {
-                        db[i] = sb[tbl[i] as usize];
+                Store::I16 { q, scale } => {
+                    let s = q.slice(src_off, n);
+                    let d = q.slice(dst_off, n);
+                    for a in 0..na {
+                        let sb = &s[a * nh..(a + 1) * nh];
+                        let db = &mut d[a * nh..(a + 1) * nh];
+                        for i in 0..nh {
+                            db[i] = sb[tbl[i] as usize];
+                        }
                     }
+                    scale.write_at(dst_idx as usize, scale.read_at(src_idx as usize));
                 }
-                scale.write_at(dst_idx as usize, scale.read_at(src_idx as usize));
-            }
-            Store::U16 { q, scale } => {
-                let s = q.slice(src_off, n);
-                let d = q.slice(dst_off, n);
-                for a in 0..na {
-                    let sb = &s[a * nh..(a + 1) * nh];
-                    let db = &mut d[a * nh..(a + 1) * nh];
-                    for i in 0..nh {
-                        db[i] = sb[tbl[i] as usize];
+                Store::U16 { q, scale } => {
+                    let s = q.slice(src_off, n);
+                    let d = q.slice(dst_off, n);
+                    for a in 0..na {
+                        let sb = &s[a * nh..(a + 1) * nh];
+                        let db = &mut d[a * nh..(a + 1) * nh];
+                        for i in 0..nh {
+                            db[i] = sb[tbl[i] as usize];
+                        }
                     }
+                    scale.write_at(dst_idx as usize, scale.read_at(src_idx as usize));
                 }
-                scale.write_at(dst_idx as usize, scale.read_at(src_idx as usize));
             }
         }
     }

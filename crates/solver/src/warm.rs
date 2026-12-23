@@ -38,7 +38,7 @@ use crate::{
     game::{Dealt, Spot},
     rnr::Kept,
     store::Store,
-    tree::{Action, Node, Tree, TreeConfig, KIND_ACTION, KIND_CHANCE, SENTINEL},
+    tree::{Action, KIND_ACTION, KIND_CHANCE, Node, SENTINEL, Tree, TreeConfig},
 };
 
 /// Where the discount clock of a warm-started solve begins.
@@ -165,12 +165,13 @@ fn match_actions(old: &Tree, a: &Node, new: &Tree, b: &Node, links: &mut Vec<Lin
     // bets and raises come in size order, so the last one is the biggest
     let mut old_agg: Vec<usize> = (0..oa.len()).filter(|&i| oa[i].is_aggressive()).collect();
     let mut new_agg: Vec<usize> = (0..na.len()).filter(|&j| na[j].is_aggressive()).collect();
-    if let (Some(&i), Some(&j)) = (old_agg.last(), new_agg.last()) {
-        if is_all_in(old, a, i) && is_all_in(new, b, j) {
-            links[j] = Link::to(i);
-            old_agg.pop();
-            new_agg.pop();
-        }
+    if let (Some(&i), Some(&j)) = (old_agg.last(), new_agg.last())
+        && is_all_in(old, a, i)
+        && is_all_in(new, b, j)
+    {
+        links[j] = Link::to(i);
+        old_agg.pop();
+        new_agg.pop();
     }
     if old_agg.len() == new_agg.len() {
         for (&i, &j) in old_agg.iter().zip(&new_agg) {
@@ -609,8 +610,8 @@ impl Solver {
 mod tests {
     use super::*;
     use crate::{
-        tree::{parse_sizes, StreetSizing, TreeConfig},
         SpotConfig,
+        tree::{StreetSizing, TreeConfig, parse_sizes},
     };
 
     /// A river spot with pot 100 and 100 behind, OOP betting `bet`.

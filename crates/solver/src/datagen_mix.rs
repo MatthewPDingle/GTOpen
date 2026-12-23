@@ -356,7 +356,9 @@ impl Mix {
                 }
                 Part::Situations { list, sha256, .. } => {
                     if !datagen::plain_name(list) {
-                        return Err(format!("{what}: list name {list:?} is not a plain name (letters, digits, - or _)"));
+                        return Err(format!(
+                            "{what}: list name {list:?} is not a plain name (letters, digits, - or _)"
+                        ));
                     }
                     if !is_sha256(sha256) {
                         return Err(format!(
@@ -865,7 +867,7 @@ fn choose_by<T>(
             if passed.is_none() {
                 passed = Some((bytes, ex));
             }
-        } else if smallest.as_ref().map(|b| bytes < b.0).unwrap_or(true) {
+        } else if smallest.as_ref().is_none_or(|b| bytes < b.0) {
             smallest = Some((bytes, ex));
         }
     }
@@ -1133,10 +1135,10 @@ impl MixSync {
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .collect();
         for (name, sha) in wanted {
-            if let Some((when, why)) = self.failed.get(&sha) {
-                if when.elapsed() < self.every {
-                    return Err(why.clone());
-                }
+            if let Some((when, why)) = self.failed.get(&sha)
+                && when.elapsed() < self.every
+            {
+                return Err(why.clone());
             }
             match self.load_list(id, &name, &sha) {
                 Ok(list) => {
@@ -1170,7 +1172,9 @@ impl MixSync {
                 let fetched = fetch(&source, MAX_LIST_BYTES, 300)
                     .map_err(|e| format!("situation list {name}: {e}"))?;
                 if sha256_hex(&fetched) != sha {
-                    return Err(format!("situation list {name}: the file is not the one mix {id} names (its SHA-256 differs)"));
+                    return Err(format!(
+                        "situation list {name}: the file is not the one mix {id} names (its SHA-256 differs)"
+                    ));
                 }
                 let _ = write_atomic(&path, &fetched);
                 data = Some(fetched);
@@ -1417,18 +1421,21 @@ mod tests {
         m.check().unwrap();
         assert_ne!(m.key(), plain.key());
         // a mix without rules keeps the key it always had, and is written without the field
-        assert!(!serde_json::to_string(&plain)
-            .unwrap()
-            .contains("card_rules"));
+        assert!(
+            !serde_json::to_string(&plain)
+                .unwrap()
+                .contains("card_rules")
+        );
         // which rule a card follows: the highest one its cap reaches; no cap reaches them all
         assert_eq!(m.rule_for(Some(6.0)), None);
         assert_eq!(m.rule_for(Some(12.0)).unwrap().under_gb, 4.0);
         assert_eq!(m.rule_for(Some(27.0)).unwrap().under_gb, 6.0);
         assert_eq!(m.rule_for(None).unwrap().under_gb, 6.0);
-        assert!(m
-            .card_note(Some(27.0))
-            .unwrap()
-            .contains("1 in 4 of the games under 6 GB"));
+        assert!(
+            m.card_note(Some(27.0))
+                .unwrap()
+                .contains("1 in 4 of the games under 6 GB")
+        );
         assert_eq!(m.card_note(Some(6.0)), None);
         let bad = |rules: serde_json::Value, needs: u32| {
             let mut v = ruled(rules);
@@ -1441,33 +1448,43 @@ mod tests {
         assert!(bad(rules.clone(), 5).contains("need generator v6"));
         assert!(bad(serde_json::json!([{"cap_from_gb": 19, "under_gb": 6, "keep": 0.25}, {"cap_from_gb": 12, "under_gb": 4, "keep": 0.5}]), 6)
             .contains("ascending"));
-        assert!(bad(
-            serde_json::json!([{"cap_from_gb": 12, "under_gb": 12, "keep": 0.5}]),
-            6
-        )
-        .contains("under_gb"));
-        assert!(bad(
-            serde_json::json!([{"cap_from_gb": 12, "under_gb": 4, "keep": 0.0}]),
-            6
-        )
-        .contains("keep"));
-        assert!(bad(
-            serde_json::json!([{"cap_from_gb": 12, "under_gb": 4, "keep": 1.0}]),
-            6
-        )
-        .contains("keep"));
-        assert!(bad(
-            serde_json::json!([{"cap_from_gb": 12, "under_gb": 4, "keep": 0.5, "run": "x"}]),
-            6
-        )
-        .contains("unknown field"));
-        assert!(bad(
-            serde_json::json!((0..9)
+        assert!(
+            bad(
+                serde_json::json!([{"cap_from_gb": 12, "under_gb": 12, "keep": 0.5}]),
+                6
+            )
+            .contains("under_gb")
+        );
+        assert!(
+            bad(
+                serde_json::json!([{"cap_from_gb": 12, "under_gb": 4, "keep": 0.0}]),
+                6
+            )
+            .contains("keep")
+        );
+        assert!(
+            bad(
+                serde_json::json!([{"cap_from_gb": 12, "under_gb": 4, "keep": 1.0}]),
+                6
+            )
+            .contains("keep")
+        );
+        assert!(
+            bad(
+                serde_json::json!([{"cap_from_gb": 12, "under_gb": 4, "keep": 0.5, "run": "x"}]),
+                6
+            )
+            .contains("unknown field")
+        );
+        assert!(
+            bad(
+                serde_json::json!((0..9)
                 .map(|i| serde_json::json!({"cap_from_gb": 10 + i, "under_gb": 4, "keep": 0.5}))
                 .collect::<Vec<_>>()),
-            6
-        )
-        .contains("at most 8"));
+                6
+            )
+            .contains("at most 8")
+        );
     }
 
     #[test]
@@ -1476,10 +1493,11 @@ mod tests {
         let mut plain = ruled(serde_json::json!([]));
         plain["id"] = 4.into();
         let mut book = Book::default();
-        assert!(book
-            .add_text(&file(vec![ruled(rules), plain]))
-            .unwrap()
-            .is_empty());
+        assert!(
+            book.add_text(&file(vec![ruled(rules), plain]))
+                .unwrap()
+                .is_empty()
+        );
         let job = |mix| datagen::mix_job("alice", mix, 5);
         let (mut small_with, mut small_without, mut passed) = (0, 0, 0);
         for i in 0..60 {
@@ -1684,14 +1702,18 @@ mod tests {
         b2.add_text(&file(vec![serde_json::json!({"id": 1, "needs_generator": 5, "note": "one", "parts": [random_part(1.0)]}), two, gone])).unwrap();
         assert_eq!(b2.open_ids(), [1]);
         assert_eq!(b2.needs_update(), None);
-        assert!(Book::default()
-            .add_text("{}")
-            .unwrap_err()
-            .contains("not a gtopen-datagen-mixes file"));
-        assert!(Book::default()
-            .add_text("<html>")
-            .unwrap_err()
-            .contains("not JSON"));
+        assert!(
+            Book::default()
+                .add_text("{}")
+                .unwrap_err()
+                .contains("not a gtopen-datagen-mixes file")
+        );
+        assert!(
+            Book::default()
+                .add_text("<html>")
+                .unwrap_err()
+                .contains("not JSON")
+        );
     }
 
     #[test]
@@ -1706,10 +1728,11 @@ mod tests {
         ]))]))
         .unwrap();
         let job = datagen::mix_job("alice", 2, 0);
-        assert!(book
-            .inputs(2, job, 0, None)
-            .unwrap_err()
-            .contains("not loaded"));
+        assert!(
+            book.inputs(2, job, 0, None)
+                .unwrap_err()
+                .contains("not loaded")
+        );
         book.lists.insert(sha, SituationList::parse(&text).unwrap());
         let n = 2000;
         let (mut listed, mut first, mut boards) = (0, 0, BTreeSet::new());
@@ -1759,8 +1782,10 @@ mod tests {
         assert!(
             bad(&|t| t.replace("\"situations\":3", "\"situations\":4")).contains("header says 4")
         );
-        assert!(bad(&|t| t.replace("gtopen-situations", "something-else"))
-            .contains("not a gtopen-situations"));
+        assert!(
+            bad(&|t| t.replace("gtopen-situations", "something-else"))
+                .contains("not a gtopen-situations")
+        );
         assert!(
             bad(&|t| t.replace("\"list\":\"callfix-1\"", "\"list\":\"a/b\""))
                 .contains("plain name")
@@ -1826,12 +1851,13 @@ mod tests {
         std::fs::write(dir.join("published").join("callfix-1.jsonl"), &text).unwrap();
         assert_eq!(sync.choose(), (Some(newest + 1), vec![]));
         let job = datagen::mix_job("alice", newest + 1, 0);
-        assert!((0..50).any(|i| sync
-            .book
-            .inputs(newest + 1, job, i, None)
-            .unwrap()
-            .situation
-            .is_some()));
+        assert!((0..50).any(|i| {
+            sync.book
+                .inputs(newest + 1, job, i, None)
+                .unwrap()
+                .situation
+                .is_some()
+        }));
         // a later start with no network still knows the new mix and its list
         std::fs::remove_dir_all(dir.join("published")).unwrap();
         let mut again = MixSync::open(&dir.join("cache"));

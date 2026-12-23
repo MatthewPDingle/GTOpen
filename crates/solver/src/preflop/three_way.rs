@@ -12,11 +12,11 @@
 //! so card removal between all three hands is exact at the class level. Shares
 //! are Monte-Carlo estimates (`samples` boards per class triple); 4+ way pots
 //! keep the coupled-deck model.
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use rayon::prelude::*;
 
-use super::equity::{class_index, NUM_CLASSES};
+use super::equity::{NUM_CLASSES, class_index};
 use crate::evaluator::evaluate7;
 
 pub const MODEL: &str = "three_way_table_v1";
@@ -140,23 +140,23 @@ impl ThreeWayTable {
     /// The production table: loaded from the cache, built (minutes) and
     /// cached when missing. PREFLOP_EQ3_SAMPLES overrides the board count.
     pub fn shared() -> Arc<Self> {
-        static TABLE: OnceLock<Arc<ThreeWayTable>> = OnceLock::new();
-        TABLE
-            .get_or_init(|| {
-                let samples = std::env::var("PREFLOP_EQ3_SAMPLES")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(DEFAULT_SAMPLES);
-                Arc::new(Self::load_or_build(CACHE_PATH, samples))
-            })
-            .clone()
+        static TABLE: LazyLock<Arc<ThreeWayTable>> = LazyLock::new(|| {
+            let samples = std::env::var("PREFLOP_EQ3_SAMPLES")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(DEFAULT_SAMPLES);
+            Arc::new(ThreeWayTable::load_or_build(CACHE_PATH, samples))
+        });
+        TABLE.clone()
     }
 
     pub fn load_or_build(path: &str, samples: u32) -> Self {
         if let Some(t) = Self::load(path, samples) {
             return t;
         }
-        eprintln!("building the 3-way equity table ({samples} boards per class triple); this takes a few minutes once");
+        eprintln!(
+            "building the 3-way equity table ({samples} boards per class triple); this takes a few minutes once"
+        );
         let t = Self::build(samples);
         if let Err(e) = t.save(path) {
             eprintln!("3-way equity table not cached: {e}");

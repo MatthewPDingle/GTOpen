@@ -2,15 +2,15 @@
 //! Does not implement sampling CFR or allocate CUDA. CONTEXT MANIFEST OUTPUT.
 use std::{collections::BTreeMap, fs::OpenOptions, io::Write};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
+    Spot, SpotConfig, StreetSizing, TreeConfig,
     cards::permute_card,
     game::Dealt,
     gpu::stored_capacity_plan,
     parse_sizes,
     preflop::equity::class_label,
     tree::{KIND_ACTION, KIND_CHANCE, SENTINEL},
-    Spot, SpotConfig, StreetSizing, TreeConfig,
 };
 
 fn census(spot: &Spot) -> Value {

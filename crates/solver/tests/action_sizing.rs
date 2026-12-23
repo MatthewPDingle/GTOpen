@@ -1,8 +1,8 @@
 //! Legal projection of observed ordinary raise sizes, independent of hand policy.
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use solver::preflop::{
-    equity::EquityTable, BucketPolicy, PreflopConfig, PreflopSolver, SeatProfile, NUM_BUCKETS,
+    BucketPolicy, NUM_BUCKETS, PreflopConfig, PreflopSolver, SeatProfile, equity::EquityTable,
 };
 
 fn cfg(sb: f64) -> PreflopConfig {
@@ -12,10 +12,8 @@ fn cfg(sb: f64) -> PreflopConfig {
     .unwrap()
 }
 fn table() -> Arc<EquityTable> {
-    static TABLE: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    TABLE
-        .get_or_init(|| Arc::new(EquityTable::build(100)))
-        .clone()
+    static TABLE: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(100)));
+    TABLE.clone()
 }
 fn policy() -> BucketPolicy {
     serde_json::from_value(
@@ -236,9 +234,10 @@ fn legacy_serialization_and_invalid_distributions_are_safe() {
             postflop: None,
             response: None,
         };
-        assert!(s
-            .set_table(vec![false; 4], vec![Some(profile), None, None, None])
-            .is_err());
+        assert!(
+            s.set_table(vec![false; 4], vec![Some(profile), None, None, None])
+                .is_err()
+        );
         assert!(s.lock_point(&[], Some(p)).is_err());
     }
     let mut p = policy();

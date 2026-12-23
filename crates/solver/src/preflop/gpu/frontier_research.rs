@@ -1,5 +1,5 @@
 //! Read-only average-continuation action values for large-tree diagnostics.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -147,7 +147,7 @@ impl PreflopGpu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preflop::{equity::EquityTable, PreflopConfig};
+    use crate::preflop::{PreflopConfig, equity::EquityTable};
     #[test]
     fn frontier_gpu_values_match_independent_cpu_actions_without_learning() {
         let eq = Arc::new(EquityTable::build(8));
@@ -181,11 +181,13 @@ mod tests {
             if cpu["status"] == "unreachable_under_reference" {
                 assert_eq!(cpu["opponent_mass"], 0.0);
                 for hand in row["hands"].as_array().unwrap() {
-                    assert!(hand["action_values_counterfactual_bb"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .all(|q| q.as_f64() == Some(0.0)));
+                    assert!(
+                        hand["action_values_counterfactual_bb"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .all(|q| q.as_f64() == Some(0.0))
+                    );
                 }
                 continue;
             }

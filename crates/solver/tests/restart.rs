@@ -5,10 +5,10 @@
 use std::sync::Arc;
 
 use solver::{
-    query::{LockMode, PathStep, PostflopStats},
-    tree::{parse_sizes, StreetSizing, TreeConfig},
-    warm::WARM_CLOCK,
     Algorithm, Solver, Spot, SpotConfig, Storage,
+    query::{LockMode, PathStep, PostflopStats},
+    tree::{StreetSizing, TreeConfig, parse_sizes},
+    warm::WARM_CLOCK,
 };
 
 const TARGET: f64 = 0.15;

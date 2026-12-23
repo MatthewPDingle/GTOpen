@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use serde_json::json;
 use solver::preflop::{
-    equity::{class_label, EquityTable, NUM_CLASSES},
     PreflopSolver,
+    equity::{EquityTable, NUM_CLASSES, class_label},
 };
 
 fn main() {

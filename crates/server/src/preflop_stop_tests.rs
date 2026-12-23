@@ -2,7 +2,7 @@
 //! so the gap it reports belongs to the strategies it leaves; a session that
 //! is being replaced ends without one.
 use axum::{
-    body::{to_bytes, Body},
+    body::{Body, to_bytes},
     http::Request,
 };
 use tower::ServiceExt;
@@ -61,11 +61,9 @@ async fn http_status(state: &Arc<AppState>) -> serde_json::Value {
 
 /// A fresh 3-handed 20bb game, nothing solved.
 fn session(realization: serde_json::Value) -> Arc<AppState> {
-    static EQ: std::sync::OnceLock<Arc<solver::preflop::equity::EquityTable>> =
-        std::sync::OnceLock::new();
-    let eq = EQ
-        .get_or_init(|| Arc::new(solver::preflop::equity::EquityTable::build(1000)))
-        .clone();
+    static EQ: std::sync::LazyLock<Arc<solver::preflop::equity::EquityTable>> =
+        std::sync::LazyLock::new(|| Arc::new(solver::preflop::equity::EquityTable::build(1000)));
+    let eq = Arc::clone(&EQ);
     let mut cfg = serde_json::json!({
         "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0], "stack": 20.0,
         "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 2, "add_allin": true,

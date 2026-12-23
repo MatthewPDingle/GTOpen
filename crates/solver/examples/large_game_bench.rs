@@ -17,7 +17,7 @@
 //!      BENCH_SAVE=path.gtop (save the solved game, for preflop_compare).
 use std::{sync::Arc, time::Instant};
 
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopConfig, PreflopSolver};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
 
 fn fingerprint(s: &PreflopSolver) -> String {
     let (regrets, strategy) = s.arena_snapshot();
@@ -161,7 +161,7 @@ fn main() {
             serde_json::json!({"event": "iteration", "engine": mode, "iteration": s.iteration, "seconds": times.last()})
         );
         // the app's accuracy check, on every sample; its time is kept apart from learning
-        if check_every.is_some_and(|n| s.iteration % n == 0) {
+        if check_every.is_some_and(|n| s.iteration.is_multiple_of(n)) {
             let t = Instant::now();
             let (gaps, _) = g.gaps_and_evs().expect("evaluate");
             let seconds = t.elapsed().as_secs_f64();

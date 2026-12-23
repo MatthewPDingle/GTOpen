@@ -3,13 +3,13 @@
 //! Never uses the live server or modifies saved games.
 use std::sync::Arc;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
-    game::{fold_cfv, Dealt},
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
+    game::{Dealt, fold_cfv},
     gpu::GpuSolver,
     parse_sizes,
     preflop::equity::{class_index, class_label},
-    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
 };
 
 const N: usize = 1326;
@@ -80,7 +80,7 @@ fn cashflow(s: &Solver, i: usize, reaches: &[Vec<f32>; 2], dealt: u64) -> (f64, 
             * (total - bycard[info.c1 as usize] - bycard[info.c2 as usize] + correction);
     }
     let rake = -(n.t_win + n.t_lose);
-    assert!(rake >= -1e-8 && rake <= 6.000001);
+    assert!((-1e-8..=6.000001).contains(&rake));
     if n.kind == solver::tree::KIND_TERM_SHOWDOWN {
         assert!((rake + 2. * n.t_tie).abs() < 1e-8);
     }

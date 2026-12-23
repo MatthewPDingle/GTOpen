@@ -2,8 +2,8 @@
 //! SAVE PATH_JSON OUTPUT. This does not solve or access the live server.
 use std::{fs::OpenOptions, io::Write, sync::Arc};
 
-use serde_json::{json, Value};
-use solver::preflop::{equity::EquityTable, PreflopSolver};
+use serde_json::{Value, json};
+use solver::preflop::{PreflopSolver, equity::EquityTable};
 
 fn collect(
     s: &PreflopSolver,

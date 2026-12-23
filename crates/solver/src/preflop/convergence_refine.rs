@@ -1,5 +1,5 @@
 //! Offline bounded conditional re-solving. Never used by the live server.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -319,9 +319,10 @@ mod tests {
         let sb_before = s.average_strategy(sb);
         let before = s.research_local_action_quality_against(&s, &path).unwrap();
         let arenas = s.arena_snapshot();
-        assert!(s
-            .research_refine_branches(&[path.clone(), path.clone()], 10)
-            .is_err());
+        assert!(
+            s.research_refine_branches(&[path.clone(), path.clone()], 10)
+                .is_err()
+        );
         assert_eq!(arenas, s.arena_snapshot());
         s.research_refine_branches(&[path.clone()], 100).unwrap();
         let after = s.research_local_action_quality_against(&s, &path).unwrap();

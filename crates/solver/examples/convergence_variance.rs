@@ -1,9 +1,9 @@
 //! Offline control-variate screen. Synthetic range drift, not a solver speed claim.
 use std::time::Instant;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::preflop::{
-    equity::{class_parts, class_prob, NUM_CLASSES},
+    equity::{NUM_CLASSES, class_parts, class_prob},
     multiway::{CoupledDeck, QUAD_T, QUAD_W, SAMPLES},
 };
 
@@ -40,7 +40,7 @@ fn particle_values(deck: &CoupledDeck, opponents: &[Vec<f32>]) -> Vec<[f64; NUM_
     assert!(opponents.len() <= 8);
     let mut result = vec![[0.0; NUM_CLASSES]; SAMPLES];
     let mut cdf = [[0.0; NUM_CLASSES + 1]; 8];
-    for sample in 0..SAMPLES {
+    for (sample, row) in result.iter_mut().enumerate() {
         let base = sample * NUM_CLASSES;
         for (q, range) in opponents.iter().enumerate() {
             assert_eq!(range.len(), NUM_CLASSES);
@@ -51,7 +51,7 @@ fn particle_values(deck: &CoupledDeck, opponents: &[Vec<f32>]) -> Vec<[f64; NUM_
         for h in 0..NUM_CLASSES {
             let lo = deck.lower[base + h] as usize;
             let hi = deck.upper[base + h] as usize;
-            result[sample][h] = QUAD_T
+            row[h] = QUAD_T
                 .iter()
                 .zip(QUAD_W)
                 .map(|(t, w)| {

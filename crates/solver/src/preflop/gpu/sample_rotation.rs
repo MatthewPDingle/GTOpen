@@ -56,7 +56,7 @@ const WINDOWS: usize = SAMPLES / WINDOW_STEP;
 /// Whether windows are made of whole batches of `batch` samples, which the
 /// packed CDF rows need.
 pub(super) fn whole_batches(batch: usize) -> bool {
-    batch != 0 && WINDOW_STEP % batch == 0
+    batch != 0 && WINDOW_STEP.is_multiple_of(batch)
 }
 
 pub(super) struct Rotation {
@@ -173,7 +173,7 @@ impl PreflopGpu {
         if batch == 0
             || samples_usize == 0
             || samples_usize >= SAMPLES
-            || samples_usize % WINDOW_STEP != 0
+            || !samples_usize.is_multiple_of(WINDOW_STEP)
         {
             return Err(format!(
                 "sample rotation takes whole steps of {WINDOW_STEP} samples, not {samples}"
@@ -641,9 +641,10 @@ mod tests {
         }
         // an interrupted round changes nothing that the next one does not redo
         let mut counter = parts.iteration;
-        assert!(!g
-            .try_iterate_counter(&mut counter, Some(&AtomicBool::new(true)))
-            .unwrap());
+        assert!(
+            !g.try_iterate_counter(&mut counter, Some(&AtomicBool::new(true)))
+                .unwrap()
+        );
         assert_eq!(counter, parts.iteration);
         g.iterate(&mut parts).unwrap();
         g.sync_to_cpu(&mut parts).unwrap();

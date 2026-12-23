@@ -6,11 +6,11 @@
 use std::sync::Arc;
 
 use solver::{
+    LockMode, Solver, Spot, SpotConfig,
     cards::card_mask,
     evaluator::evaluate7,
     query::PathStep,
-    tree::{parse_sizes, StreetSizing, TreeConfig},
-    LockMode, Solver, Spot, SpotConfig,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn sizing(bet: &str) -> StreetSizing {
@@ -357,7 +357,9 @@ fn full_fit_matches_the_constrained_lp_and_beats_raking() {
         );
         let s = full_fit(&freqs, 1500);
         let (full, ff) = locked_value(&s, &model);
-        eprintln!("t={t}: lp={opt:.4} full={full:.4} quick={quick:.4} rake={rake:.4} (chips per pair, pot {POT})");
+        eprintln!(
+            "t={t}: lp={opt:.4} full={full:.4} quick={quick:.4} rake={rake:.4} (chips per pair, pot {POT})"
+        );
         assert!((ff - t).abs() < 1e-4, "fit locked at {ff}, target {t}");
         // within 0.02% of pot of the exact constrained optimum
         assert!(

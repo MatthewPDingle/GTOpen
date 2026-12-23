@@ -85,10 +85,10 @@ pub fn evaluate7(cards: &[Card]) -> u32 {
         }
     }
 
-    if let Some(s) = flush_suit {
-        if let Some(top) = straight_top(suit_masks[s]) {
-            return make_value(CAT_STRAIGHT_FLUSH, &[top]);
-        }
+    if let Some(s) = flush_suit
+        && let Some(top) = straight_top(suit_masks[s])
+    {
+        return make_value(CAT_STRAIGHT_FLUSH, &[top]);
     }
 
     // Collect rank groups (descending rank order).

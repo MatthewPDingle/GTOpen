@@ -9,7 +9,7 @@ use super::{
 use crate::{
     cfr::Algorithm,
     store::Storage,
-    tree::{parse_sizes, Action},
+    tree::{Action, parse_sizes},
 };
 
 struct Rng(u64);
@@ -466,14 +466,18 @@ fn save_load_round_trip_and_browse() {
     assert_eq!(folded.history[1].actions[0].kind, "fold");
     assert_eq!(folded.live, [true, false, true]);
     assert_eq!(folded.player, Some(2));
-    assert!(folded.players[1]
-        .hands
-        .iter()
-        .all(|h| h.eq.is_none() && h.ev.is_none()));
-    assert!(folded.players[0]
-        .hands
-        .iter()
-        .any(|h| h.eq.is_some() && h.ev.is_some()));
+    assert!(
+        folded.players[1]
+            .hands
+            .iter()
+            .all(|h| h.eq.is_none() && h.ev.is_none())
+    );
+    assert!(
+        folded.players[0]
+            .hands
+            .iter()
+            .any(|h| h.eq.is_some() && h.ev.is_some())
+    );
 
     // Check, check, check, then a river card.
     let path = [act(0), act(0), act(0)];
@@ -553,11 +557,7 @@ fn equity_brute(spot: &MwSpot, live: u8, dealt: &[u8], p: usize, reach: [&[f32];
                     }
                 }
             }
-            if den > 0.0 {
-                num / den
-            } else {
-                f64::NAN
-            }
+            if den > 0.0 { num / den } else { f64::NAN }
         })
         .collect()
 }

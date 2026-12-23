@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use solver::{
-    query::{NodeView, PathStep},
-    tree::{parse_sizes, StreetSizing, TreeConfig},
     Solver, Spot, SpotConfig,
+    query::{NodeView, PathStep},
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn sizing(bet: &str, raise: &str) -> StreetSizing {
@@ -261,7 +261,9 @@ fn pooled_turn_matches_per_card_views() {
     // river lines are capped at the first response; deeper river shapes are absent
     let deep_river = lines.keys().filter(|k| k.matches('c').count() == 2).count();
     assert!(deep_river > 0, "river nodes recorded");
-    assert!(lines
-        .values()
-        .all(|v| v.street < 2 || v.kind != "action" || true));
+    assert!(
+        lines
+            .values()
+            .all(|v| v.street < 2 || v.kind != "action" || true)
+    );
 }

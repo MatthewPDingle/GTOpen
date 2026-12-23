@@ -4,7 +4,7 @@
 
 use std::{sync::Arc, time::Instant};
 
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopConfig, PreflopSolver};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
 
 fn config(n: usize) -> PreflopConfig {
     let mut posts = vec![0.0; n];
@@ -96,7 +96,12 @@ fn preflop_timings_and_fingerprints() {
         let hash = fingerprint(regrets.iter().chain(&strategy).map(|v| v.to_bits()));
         println!(
             "PERF seats={n} nodes={} iteration_ms={:.3} check_ms={:.3} sync_ms={:.3} arena_hash={hash:016x} gaps={:?} evs={:?}",
-            s.nodes.len(), median(iteration_ms), median(check_ms), median(sync_ms), last.0, last.1,
+            s.nodes.len(),
+            median(iteration_ms),
+            median(check_ms),
+            median(sync_ms),
+            last.0,
+            last.1,
         );
     }
 }

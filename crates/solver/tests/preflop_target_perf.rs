@@ -4,7 +4,7 @@
 
 use std::{sync::Arc, time::Instant};
 
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopConfig, PreflopSolver};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
 
 fn config(n: usize) -> PreflopConfig {
     let mut posts = vec![0.0; n];
@@ -69,7 +69,7 @@ fn preflop_target() {
         let start = Instant::now();
         let (gaps, evs) = loop {
             gpu.iterate(&mut s).unwrap();
-            if s.iteration % 25 == 0 {
+            if s.iteration.is_multiple_of(25) {
                 let (gaps, evs) = gpu.gaps_and_evs().unwrap();
                 let total: f64 = gaps.iter().sum();
                 println!(

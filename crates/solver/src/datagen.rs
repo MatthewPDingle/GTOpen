@@ -24,10 +24,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cards::{rank, suit},
-    preflop::equity::{class_index, class_label, class_parts, NUM_CLASSES},
-    tree::TreeConfig,
     Solver, SpotConfig,
+    cards::{rank, suit},
+    preflop::equity::{NUM_CLASSES, class_index, class_label, class_parts},
+    tree::TreeConfig,
 };
 
 /// Format name written in every file header.
@@ -278,11 +278,7 @@ fn threshold_weights(order: &[usize], frac: f64, edge: f64) -> Vec<f64> {
         let mid = (cum + combos(k) / 2.0) / total; // position in [0, 1]
         cum += combos(k);
         let x = if edge <= 1e-9 {
-            if mid <= frac {
-                1.0
-            } else {
-                0.0
-            }
+            if mid <= frac { 1.0 } else { 0.0 }
         } else {
             (0.5 - (mid - frac) / edge).clamp(0.0, 1.0)
         };
@@ -367,11 +363,7 @@ pub fn sample_range(rng: &mut Rng) -> Vec<f32> {
     w.iter()
         .map(|&x| {
             let r = (x * 1000.0).round() / 1000.0;
-            if r < 0.02 {
-                0.0
-            } else {
-                r as f32
-            }
+            if r < 0.02 { 0.0 } else { r as f32 }
         })
         .collect()
 }
@@ -436,7 +428,7 @@ pub(crate) fn capped(cap_gb: Option<f64>, draw: impl Fn(u32) -> ExampleInputs) -
         if bytes as f64 <= cap * 1e9 {
             return ex;
         }
-        if best.as_ref().map(|b| bytes < b.0).unwrap_or(true) {
+        if best.as_ref().is_none_or(|b| bytes < b.0) {
             best = Some((bytes, ex));
         }
     }
@@ -1065,9 +1057,11 @@ mod tests {
         );
         assert!(tokens < 0.02 * held, "{tokens} against {held}");
         // an empty range stays empty, and the result passes the checks a pooled example must pass
-        assert!(export_range(&vec![0f32; NUM_CLASSES], 0.0001)
-            .iter()
-            .all(|&w| w == 0.0));
+        assert!(
+            export_range(&vec![0f32; NUM_CLASSES], 0.0001)
+                .iter()
+                .all(|&w| w == 0.0)
+        );
         let ex = ExampleInputs {
             job: 1,
             index: 0,
@@ -1096,36 +1090,54 @@ mod tests {
             change(&mut ex);
             check_real_inputs(&ex)
         };
-        assert!(bad(&|ex| ex.board = "AcAc5h".into())
-            .unwrap()
-            .contains("not a flop"));
-        assert!(bad(&|ex| ex.board = "Ac5h".into())
-            .unwrap()
-            .contains("not a flop"));
-        assert!(bad(&|ex| ex.board = "Ac5h7d9s".into())
-            .unwrap()
-            .contains("not a flop"));
-        assert!(bad(&|ex| ex.pot_type = "5bet".into())
-            .unwrap()
-            .contains("pot type"));
+        assert!(
+            bad(&|ex| ex.board = "AcAc5h".into())
+                .unwrap()
+                .contains("not a flop")
+        );
+        assert!(
+            bad(&|ex| ex.board = "Ac5h".into())
+                .unwrap()
+                .contains("not a flop")
+        );
+        assert!(
+            bad(&|ex| ex.board = "Ac5h7d9s".into())
+                .unwrap()
+                .contains("not a flop")
+        );
+        assert!(
+            bad(&|ex| ex.pot_type = "5bet".into())
+                .unwrap()
+                .contains("pot type")
+        );
         assert!(bad(&|ex| ex.pot_bb = 0.0).unwrap().contains("pot"));
         assert!(bad(&|ex| ex.stack_bb = f64::NAN).unwrap().contains("stack"));
         assert!(bad(&|ex| ex.rake_pct = 5.0).unwrap().contains("rake"));
-        assert!(bad(&|ex| ex.rake_cap_bb = -1.0)
-            .unwrap()
-            .contains("rake cap"));
-        assert!(bad(&|ex| ex.range[0].truncate(100))
-            .unwrap()
-            .contains("classes"));
-        assert!(bad(&|ex| ex.range[1][5] = 1.5)
-            .unwrap()
-            .contains("outside 0..1"));
-        assert!(bad(&|ex| ex.range[1][5] = f32::NAN)
-            .unwrap()
-            .contains("outside 0..1"));
-        assert!(bad(&|ex| ex.range[0].iter_mut().for_each(|w| *w = 0.0))
-            .unwrap()
-            .contains("empty"));
+        assert!(
+            bad(&|ex| ex.rake_cap_bb = -1.0)
+                .unwrap()
+                .contains("rake cap")
+        );
+        assert!(
+            bad(&|ex| ex.range[0].truncate(100))
+                .unwrap()
+                .contains("classes")
+        );
+        assert!(
+            bad(&|ex| ex.range[1][5] = 1.5)
+                .unwrap()
+                .contains("outside 0..1")
+        );
+        assert!(
+            bad(&|ex| ex.range[1][5] = f32::NAN)
+                .unwrap()
+                .contains("outside 0..1")
+        );
+        assert!(
+            bad(&|ex| ex.range[0].iter_mut().for_each(|w| *w = 0.0))
+                .unwrap()
+                .contains("empty")
+        );
     }
 
     #[test]

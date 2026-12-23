@@ -7,33 +7,33 @@
 
 use std::{
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
     },
     time::Instant,
 };
 
 use axum::{
+    Json, Router,
     extract::State,
     http::StatusCode,
     routing::{get, post},
-    Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use solver::{
     cfr::Algorithm,
     check_plan::CheckPlan,
     multiway::{
-        query::{exploit_view, node_view, MwNodeView},
-        tree::MwTreeConfig,
         MwSolver, MwSpot, MwSpotConfig, NP,
+        query::{MwNodeView, exploit_view, node_view},
+        tree::MwTreeConfig,
     },
     query::{ExploitView, PathStep},
     store::Storage,
-    tree::{parse_sizes, StreetSizing},
+    tree::{StreetSizing, parse_sizes},
 };
 
-use crate::{bad_request, lock_unpoisoned, panic_msg, ApiError, AppState};
+use crate::{ApiError, AppState, bad_request, lock_unpoisoned, panic_msg};
 
 /// Largest tree the builder will attempt (nodes).
 const MAX_NODES: usize = 150_000_000;

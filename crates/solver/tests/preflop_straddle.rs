@@ -1,18 +1,16 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
-use solver::preflop::{equity::EquityTable, estimate_tree, PreflopConfig, PreflopSolver};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable, estimate_tree};
 fn eq() -> Arc<EquityTable> {
-    static TABLE: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    TABLE
-        .get_or_init(|| {
-            let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
-            let b = std::fs::read(p).unwrap();
-            Arc::new(EquityTable::load_or_build(
-                p,
-                u32::from_le_bytes(b[..4].try_into().unwrap()),
-            ))
-        })
-        .clone()
+    static TABLE: LazyLock<Arc<EquityTable>> = LazyLock::new(|| {
+        let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
+        let b = std::fs::read(p).unwrap();
+        Arc::new(EquityTable::load_or_build(
+            p,
+            u32::from_le_bytes(b[..4].try_into().unwrap()),
+        ))
+    });
+    TABLE.clone()
 }
 fn config(n: usize) -> PreflopConfig {
     let mut posts = vec![0.; n];
@@ -141,12 +139,13 @@ fn validates_straddle_layout_and_minimums() {
     cfg.stack = 3.;
     cfg.open_raises = vec![3.];
     let s = PreflopSolver::new(cfg, eq()).unwrap();
-    assert!(s
-        .node_view(&[])
-        .unwrap()
-        .actions
-        .iter()
-        .any(|a| a.kind == "jam" && a.to == 3.));
+    assert!(
+        s.node_view(&[])
+            .unwrap()
+            .actions
+            .iter()
+            .any(|a| a.kind == "jam" && a.to == 3.)
+    );
 }
 #[test]
 fn estimator_agrees_and_unstraddled_defaults_keep_order() {
@@ -159,10 +158,12 @@ fn estimator_agrees_and_unstraddled_defaults_keep_order() {
     json["posts"][0] = 0.into();
     let old: PreflopConfig = serde_json::from_value(json).unwrap();
     assert!(!old.utg_straddle);
-    assert!(serde_json::to_value(&old)
-        .unwrap()
-        .get("utg_straddle")
-        .is_none());
+    assert!(
+        serde_json::to_value(&old)
+            .unwrap()
+            .get("utg_straddle")
+            .is_none()
+    );
     let s = PreflopSolver::new(old, eq()).unwrap();
     assert_eq!(s.node_view(&[]).unwrap().actor, Some(0));
 }
@@ -184,10 +185,12 @@ fn versioned_save_reload_preserves_tree_and_continuation() {
     let mut bad = bytes;
     bad[10] = b'2';
     std::fs::write(&path, bad).unwrap();
-    assert!(PreflopSolver::load_game(path.to_str().unwrap(), eq())
-        .err()
-        .unwrap()
-        .contains("v3"));
+    assert!(
+        PreflopSolver::load_game(path.to_str().unwrap(), eq())
+            .err()
+            .unwrap()
+            .contains("v3")
+    );
     std::fs::remove_file(path).unwrap();
 }
 #[cfg(feature = "gpu")]
@@ -219,7 +222,7 @@ fn gpu_selected_and_ordinary_paths_agree_with_rotated_actor() {
 
 #[test]
 fn historical_models_keep_physical_roles_and_distinguish_paid_calls_from_checks() {
-    use solver::preflop::{archetypes, evidence::generated_evidence, BucketPolicy};
+    use solver::preflop::{BucketPolicy, archetypes, evidence::generated_evidence};
     let mut s = PreflopSolver::new(config(4), eq()).unwrap();
     s.iterate();
     let policy = |call, raise| BucketPolicy {
@@ -258,10 +261,12 @@ fn historical_models_keep_physical_roles_and_distinguish_paid_calls_from_checks(
     let bb = profiles[3].as_ref().unwrap();
     let evidence = generated_evidence(&s.cfg, 1, btn);
     assert_eq!(evidence["unopened"].kind, "extrapolated");
-    assert!(evidence["unopened"]
-        .details
-        .iter()
-        .any(|x| x.contains("straddle")));
+    assert!(
+        evidence["unopened"]
+            .details
+            .iter()
+            .any(|x| x.contains("straddle"))
+    );
     assert_eq!(
         generated_evidence(&s.cfg, 0, utg)["unopened"].kind,
         "unavailable"
@@ -270,12 +275,14 @@ fn historical_models_keep_physical_roles_and_distinguish_paid_calls_from_checks(
         generated_evidence(&s.cfg, 3, bb)["unopened"].kind,
         "stat_derived"
     );
-    assert!(bb.buckets[0]
-        .as_ref()
-        .unwrap()
-        .call
-        .iter()
-        .any(|&c| c < 0.5));
+    assert!(
+        bb.buckets[0]
+            .as_ref()
+            .unwrap()
+            .call
+            .iter()
+            .any(|&c| c < 0.5)
+    );
     s.set_table(vec![false; 4], profiles).unwrap();
     let mut path = vec![];
     step(&s, &mut path, "call", 2.);

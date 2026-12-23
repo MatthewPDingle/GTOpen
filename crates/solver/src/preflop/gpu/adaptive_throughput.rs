@@ -37,7 +37,7 @@ fn choose<T>(
                         static_cdf: false,
                         static_cdf_fallback_reason: None,
                     },
-                ))
+                ));
             }
             Err(reason) => (Some(limit), reason),
         },
@@ -148,7 +148,7 @@ impl PreflopGpu {
                         static_cdf: false,
                         static_cdf_fallback_reason: None,
                     },
-                ))
+                ));
             }
             Err(large) => large,
         };
@@ -287,7 +287,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::preflop::{equity::EquityTable, PreflopConfig};
+    use crate::preflop::{PreflopConfig, equity::EquityTable};
 
     #[test]
     fn budget_selection_and_error_paths() {
@@ -511,10 +511,12 @@ mod tests {
             assert_eq!(report.static_cdf, stage == 0);
             assert_eq!(static_cdf::FAIL_STAGE.get(), 0);
             if stage != 0 {
-                assert!(report
-                    .static_cdf_fallback_reason
-                    .unwrap()
-                    .contains(&format!("allocation stage {stage}")));
+                assert!(
+                    report
+                        .static_cdf_fallback_reason
+                        .unwrap()
+                        .contains(&format!("allocation stage {stage}"))
+                );
             }
             assert_eq!(initial, s.arena_snapshot());
             let mut rounds = Vec::new();
@@ -573,10 +575,12 @@ mod tests {
             assert!(!report.narrow_offsets);
             assert_eq!(report.static_cdf, stage == 0);
             if stage != 0 {
-                assert!(report
-                    .static_cdf_fallback_reason
-                    .unwrap()
-                    .contains(&format!("allocation stage {stage}")));
+                assert!(
+                    report
+                        .static_cdf_fallback_reason
+                        .unwrap()
+                        .contains(&format!("allocation stage {stage}"))
+                );
             }
             assert_eq!(initial, s.arena_snapshot());
             let mut rounds = Vec::new();

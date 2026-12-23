@@ -3,7 +3,7 @@
 //!     cargo run --release -p solver --example build_three_way_table
 //!
 //! PREFLOP_EQ3_SAMPLES overrides the boards per class triple (default 20000).
-use solver::preflop::three_way::{ThreeWayTable, CACHE_PATH, DEFAULT_SAMPLES};
+use solver::preflop::three_way::{CACHE_PATH, DEFAULT_SAMPLES, ThreeWayTable};
 
 fn main() {
     let samples = std::env::var("PREFLOP_EQ3_SAMPLES")

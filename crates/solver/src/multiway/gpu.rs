@@ -24,14 +24,14 @@
 use std::{collections::HashMap, sync::Arc};
 
 use cudarc::driver::{
-    sys, CudaContext, CudaFunction, CudaGraph, CudaModule, CudaSlice, CudaStream, DevicePtr,
-    DeviceRepr, LaunchConfig, PushKernelArg, ValidAsZeroBits,
+    CudaContext, CudaFunction, CudaGraph, CudaModule, CudaSlice, CudaStream, DevicePtr, DeviceRepr,
+    LaunchConfig, PushKernelArg, ValidAsZeroBits, sys,
 };
 
 use super::{
     game::MwSpot,
     solver::{Dealt, MwProgress, MwSolver},
-    tree::{others, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP},
+    tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP, others},
 };
 use crate::{
     cfr::{Algorithm, Discounts},
@@ -439,7 +439,7 @@ fn choose(
         Some(Storage::Compressed) if max_na > MAX_ACTIONS_Q => {
             return Err(format!(
                 "compressed GPU arenas support at most {MAX_ACTIONS_Q} actions per node"
-            ))
+            ));
         }
         Some(s) => vec![s],
         None if max_na > MAX_ACTIONS_Q => vec![Storage::F32],
@@ -476,7 +476,7 @@ fn choose(
                         None => {
                             let singles: Vec<Vec<u8>> = all.iter().map(|&c| vec![c]).collect();
                             let b = plan_bytes(spot, layout, &singles, storage, algo, river_slots);
-                            if smallest.map_or(true, |x| b.total() < x.total()) {
+                            if smallest.is_none_or(|x| b.total() < x.total()) {
                                 smallest = Some(b);
                             }
                             continue;
@@ -489,7 +489,7 @@ fn choose(
         if b.total() <= budget {
             return Ok((storage, groups, b));
         }
-        if smallest.map_or(true, |x| b.total() < x.total()) {
+        if smallest.is_none_or(|x| b.total() < x.total()) {
             smallest = Some(b);
         }
     }
@@ -1165,10 +1165,7 @@ impl MwGpuSolver {
                     format!("showdown kernel needs {need} bytes of shared memory: {err:?}")
                 })
         };
-        let show_lean = if std::env::var("SOLVER_SHOW_LEAN")
-            .map(|v| v == "1")
-            .unwrap_or(false)
-        {
+        let show_lean = if std::env::var("SOLVER_SHOW_LEAN").is_ok_and(|v| v == "1") {
             show_attr(true)?;
             true
         } else if show_attr(false).is_ok() {
@@ -1343,7 +1340,7 @@ impl MwGpuSolver {
             show_threads: std::env::var("SOLVER_SHOW_THREADS")
                 .ok()
                 .and_then(|v| v.parse::<u32>().ok())
-                .map(|t| (t + 31) / 32 * 32)
+                .map(|t| t.div_ceil(32) * 32)
                 .filter(|&t| (32..=256).contains(&t)),
             bufs,
             use_iso,
@@ -1640,7 +1637,7 @@ impl MwGpuSolver {
         // launch bound; SOLVER_SHOW_THREADS overrides, for tuning).
         let show_threads = self
             .show_threads
-            .unwrap_or(((nh_p as u32 + 31) / 32 * 32).clamp(64, 256));
+            .unwrap_or(((nh_p as u32).div_ceil(32) * 32).clamp(64, 256));
         let null = 0u64;
         for ls in self.sweeps[s].levels.iter().rev() {
             let sp = ls.fold;

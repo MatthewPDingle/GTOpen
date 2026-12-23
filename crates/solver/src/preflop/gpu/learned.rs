@@ -1,5 +1,5 @@
 //! Explicit opt-in for offline learned-value experiments. No server integration.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::*;
 

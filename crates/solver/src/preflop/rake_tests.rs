@@ -2,13 +2,13 @@
 //! Network's rule rakes a preflop fold-out only once the line had a 3-bet or
 //! more. Postflop pots are raked the same way under every type.
 
-use super::equity::{class_prob, EquityTable, NUM_CLASSES};
+use super::equity::{EquityTable, NUM_CLASSES, class_prob};
 use super::*;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 fn table() -> Arc<EquityTable> {
-    static T: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(200))).clone()
+    static T: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(200)));
+    T.clone()
 }
 
 fn cfg(json: serde_json::Value) -> PreflopConfig {
@@ -157,15 +157,19 @@ fn saves_use_v11_and_round_trip() {
     out.extend(serde_json::to_vec(&header).unwrap());
     out.extend_from_slice(&bytes[end..]);
     std::fs::write(path, out).unwrap();
-    assert!(PreflopSolver::load_game(path, table())
-        .err()
-        .unwrap()
-        .contains("v11"));
+    assert!(
+        PreflopSolver::load_game(path, table())
+            .err()
+            .unwrap()
+            .contains("v11")
+    );
     // Without the rule the config omits the field and the save is not v11.
     let old = PreflopSolver::new(three(false, true), table()).unwrap();
-    assert!(!serde_json::to_string(&old.cfg)
-        .unwrap()
-        .contains("rake_threebet"));
+    assert!(
+        !serde_json::to_string(&old.cfg)
+            .unwrap()
+            .contains("rake_threebet")
+    );
     old.save_game(path).unwrap();
     assert_ne!(
         &std::fs::read(path).unwrap()[..12],
@@ -180,10 +184,12 @@ fn saves_use_v11_and_round_trip() {
     out.extend(serde_json::to_vec(&header).unwrap());
     out.extend_from_slice(&bytes[end..]);
     std::fs::write(path, out).unwrap();
-    assert!(PreflopSolver::load_game(path, table())
-        .err()
-        .unwrap()
-        .contains("v11"));
+    assert!(
+        PreflopSolver::load_game(path, table())
+            .err()
+            .unwrap()
+            .contains("v11")
+    );
     // A v11 game can carry any earlier feature too: the big blind ante here.
     let mut both = three(true, true);
     both.bb_ante = 1.0;

@@ -2,11 +2,12 @@
 //! the CPU: fold wins, single pots under each continuation and multiway
 //! model, the 3-way table, and side pots; and an ICM game must solve.
 use super::*;
-use crate::preflop::{equity::EquityTable, three_way::tests::small, IcmConfig, PreflopConfig};
+use crate::preflop::{IcmConfig, PreflopConfig, equity::EquityTable, three_way::tests::small};
 
 fn table() -> Arc<EquityTable> {
-    static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(300))).clone()
+    static T: std::sync::LazyLock<Arc<EquityTable>> =
+        std::sync::LazyLock::new(|| Arc::new(EquityTable::build(300)));
+    T.clone()
 }
 
 fn icm(mut c: PreflopConfig, payouts: &[f64], field: &[f64]) -> PreflopConfig {
@@ -113,9 +114,15 @@ fn icm_terminals_match_cpu() {
                     for h in 0..NUM_CLASSES {
                         let err = (actual[base + h] - expected[h]).abs();
                         worst = worst.max(err);
-                        assert!(err <= tolerance,
+                        assert!(
+                            err <= tolerance,
                             "{model}, {} seats, terminal {t} (live {:b}, {} pots), p {p}, h {h}: gpu {} vs cpu {}",
-                            s.n, s.nodes[t].live, s.nodes[t].side_pots.len(), actual[base + h], expected[h]);
+                            s.n,
+                            s.nodes[t].live,
+                            s.nodes[t].side_pots.len(),
+                            actual[base + h],
+                            expected[h]
+                        );
                     }
                 }
             }

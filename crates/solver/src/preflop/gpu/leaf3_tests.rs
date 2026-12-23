@@ -10,16 +10,17 @@
 //! `a_refresh_on_the_card_matches_the_host_refresh`.
 use super::*;
 use crate::preflop::{
+    PreflopConfig,
     equity::EquityTable,
-    leaf3::{constant_net3, OUTPUTS3},
+    leaf3::{OUTPUTS3, constant_net3},
     leafnet::constant_net,
     three_way::tests::small,
-    PreflopConfig,
 };
 
 fn table() -> Arc<EquityTable> {
-    static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(300))).clone()
+    static T: std::sync::LazyLock<Arc<EquityTable>> =
+        std::sync::LazyLock::new(|| Arc::new(EquityTable::build(300)));
+    T.clone()
 }
 
 /// Different per class and per seat, and not zero over the three seats, so a

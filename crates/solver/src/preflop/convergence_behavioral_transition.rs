@@ -1,5 +1,5 @@
 //! Bounded offline warm-start preparation; does not claim history equivalence.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::*;
 impl PreflopSolver {
@@ -17,7 +17,7 @@ impl PreflopSolver {
             || self
                 .arena_len
                 .checked_mul(8)
-                .map_or(true, |bytes| bytes > 256 * 1024 * 1024)
+                .is_none_or(|bytes| bytes > 256 * 1024 * 1024)
         {
             return Err(
                 "bounded unstopped learned state required for offline average reset".into(),
@@ -32,7 +32,7 @@ impl PreflopSolver {
                         .len()
                         .checked_mul(NUM_CLASSES)
                         .and_then(|len| nd.data_off.checked_add(len))
-                        .map_or(true, |end| end > self.arena_len))
+                        .is_none_or(|end| end > self.arena_len))
             {
                 return Err("invalid action arena geometry".into());
             }

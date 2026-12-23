@@ -29,8 +29,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             None
         };
-        let (cat, tie) = if flush && straight.is_some() {
-            (8, vec![straight.unwrap()])
+        let (cat, tie) = if flush && let Some(s) = straight {
+            (8, vec![s])
         } else if groups[0].0 == 4 {
             (7, vec![groups[0].1, groups[1].1])
         } else if groups[0].0 == 3 && groups[1].0 == 2 {

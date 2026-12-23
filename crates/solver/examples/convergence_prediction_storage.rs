@@ -1,7 +1,7 @@
 //! Read-only exact-tree prediction storage inventory, without a GPU engine.
 use std::{path::Path, sync::Arc};
 
-use solver::preflop::{equity::EquityTable, PreflopSolver};
+use solver::preflop::{PreflopSolver, equity::EquityTable};
 fn main() -> Result<(), String> {
     let a: Vec<_> = std::env::args().skip(1).collect();
     if a.len() != 2 || Path::new(&a[1]).exists() {

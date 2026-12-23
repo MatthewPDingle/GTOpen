@@ -1,7 +1,7 @@
 #![cfg(feature = "gpu")]
 use std::{sync::Arc, time::Instant};
 
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopConfig, PreflopSolver};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
 
 #[test]
 #[ignore] // manual benchmark: cargo test --release --features gpu --test gpu_bench -- --ignored --nocapture

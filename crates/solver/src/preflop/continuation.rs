@@ -1,7 +1,7 @@
 //! Diagnostics of existing terminal pricing, not a replacement value model.
 use serde::Serialize;
 
-use super::{PreflopSolver, KIND_POT_SHARE, NUM_CLASSES};
+use super::{KIND_POT_SHARE, NUM_CLASSES, PreflopSolver};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ContinuationPlayerValue {

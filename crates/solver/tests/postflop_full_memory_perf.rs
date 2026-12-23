@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Instant};
 
 use cudarc::driver::CudaContext;
-use solver::{gpu::GpuSolver, store::Storage, Solver, Spot, SpotConfig};
+use solver::{Solver, Spot, SpotConfig, gpu::GpuSolver, store::Storage};
 
 // Same ABI as Windows PROCESS_MEMORY_COUNTERS_EX. Read-only process counters.
 #[repr(C)]

@@ -9,10 +9,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{icm_after_hand, malmuth_harville_groups, state_count, Group};
+use super::{Group, icm_after_hand, malmuth_harville_groups, state_count};
 use crate::{
     preflop::FieldGroup,
-    tree::{Tree, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN},
+    tree::{KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, Tree},
 };
 
 /// Tournament payouts for a postflop spot.

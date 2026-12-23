@@ -95,7 +95,9 @@ impl Lists {
             .leaf_terminals()
             .map_or(Vec::new(), |(nodes, _, _)| nodes.to_vec());
         let leaf3 = super::leaf3::Leaf3Gpu::nodes(s);
-        if leaf.windows(2).any(|w| w[0] >= w[1]) || leaf3.windows(2).any(|w| w[0] >= w[1]) {
+        if leaf.array_windows::<2>().any(|w| w[0] >= w[1])
+            || leaf3.array_windows::<2>().any(|w| w[0] >= w[1])
+        {
             return Err("learned terminals are not in tree order".into());
         }
         let mw = pick(&|nd| coupled_terminal(s, nd));
@@ -724,7 +726,7 @@ pub(super) fn choose(
             && fit.nets;
         let done = full && fit.need_bytes <= roomy;
         let rank = |f: &Fit| (f.nets, f.batch, f.eq_cache, std::cmp::Reverse(f.need_bytes));
-        if done || best.as_ref().map_or(true, |(_, b)| rank(&fit) > rank(b)) {
+        if done || best.as_ref().is_none_or(|(_, b)| rank(&fit) > rank(b)) {
             best = Some((plan, fit));
         }
         if done {
@@ -807,7 +809,7 @@ pub fn large_need_of(cfg: &super::super::PreflopConfig, est: &super::super::Tree
     words += 2.0 * nc + channels * nc * nc + 2.0 * np * nc;
     words += part * (nc + 1.0) + part * nc; // reach with totals, values
     words += 2.0 * np * 1000.0 * nc; // the parts' roots per evaluation pass
-                                     // each part's heads-up slot tables: a slot per block, the blocks read, the work lists
+    // each part's heads-up slot tables: a slot per block, the blocks read, the work lists
     let eq_blocks = n.min(2.0 * hu);
     words += 1.01 * n + eq_blocks + (eq_blocks + 2.0 * hu);
     if cfg.card_removal {
@@ -1268,8 +1270,13 @@ impl PreflopGpu {
         };
         println!(
             "preflop gpu: large-game mode, tree in {} parts (largest {} of {} nodes), {}-sample multiway batches, HU cache {}, learned nets on the {}, ~{:.0} MB VRAM",
-            plan.chunks.len(), plan.chunks.iter().map(|c| c.nodes).max().unwrap_or(0), s.nodes.len(),
-            fit.batch, fit.eq_cache, if fit.nets { "card" } else { "host" }, fit.need_bytes as f64 / 1e6
+            plan.chunks.len(),
+            plan.chunks.iter().map(|c| c.nodes).max().unwrap_or(0),
+            s.nodes.len(),
+            fit.batch,
+            fit.eq_cache,
+            if fit.nets { "card" } else { "host" },
+            fit.need_bytes as f64 / 1e6
         );
         Self::construct(
             s,

@@ -6,9 +6,9 @@
 use std::sync::Arc;
 
 use solver::{
-    query::{PathStep, PostflopStats},
-    tree::{parse_sizes, StreetSizing, TreeConfig},
     LockMode, Solver, Spot, SpotConfig,
+    query::{PathStep, PostflopStats},
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn sizing(bet: &str, raise: &str) -> StreetSizing {
@@ -246,9 +246,10 @@ fn path_descriptions_name_actions_and_cards() {
         s.path_description(&vs_bet()).unwrap(),
         "QcJc9c3d2d All-in 100"
     );
-    assert!(s
-        .path_description(&[PathStep::Action { index: 9 }])
-        .is_err());
+    assert!(
+        s.path_description(&[PathStep::Action { index: 9 }])
+            .is_err()
+    );
 }
 
 #[test]

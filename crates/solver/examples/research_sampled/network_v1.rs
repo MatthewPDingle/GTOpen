@@ -30,12 +30,13 @@ impl Network {
         assert_eq!(out.biases[0].len(), 64);
         assert_eq!(out.biases[1].len(), 64);
         assert_eq!(out.biases[2].len(), 4);
-        assert!(out
-            .weights
-            .iter()
-            .chain(out.biases.iter())
-            .flatten()
-            .all(|x| x.is_finite()));
+        assert!(
+            out.weights
+                .iter()
+                .chain(out.biases.iter())
+                .flatten()
+                .all(|x| x.is_finite())
+        );
         out
     }
     pub fn scores(&self, features: &[f32; WIDTH]) -> [f64; 4] {

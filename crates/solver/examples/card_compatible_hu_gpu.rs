@@ -7,7 +7,7 @@ fn main() {
 #[cfg(feature = "gpu")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use cudarc::driver::{CudaContext, LaunchConfig, PushKernelArg};
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     let args: Vec<_> = std::env::args().skip(1).collect();
     assert_eq!(args.len(), 3, "FIXTURES KERNEL OUTPUT");
     assert!(
