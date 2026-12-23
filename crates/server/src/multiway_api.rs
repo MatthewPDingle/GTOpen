@@ -876,3 +876,70 @@ async fn list_saves() -> Json<Vec<SaveEntry>> {
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Json(out)
 }
+
+#[cfg(all(test, feature = "gpu"))]
+mod first_pass_tests {
+    use super::*;
+    use solver::{first_pass::Plan, multiway::MwTreeConfig, tree::parse_sizes, warm::WARM_CLOCK};
+
+    /// A small flop, solved until the first pass has gone a few rounds and is
+    /// then stopped (`discard`: because another spot takes its place).
+    fn stopped_early(discard: bool) -> Option<(MwSolver, MwStatus)> {
+        let bets = parse_sizes("66").unwrap();
+        let spot = MwSpot::new(MwSpotConfig {
+            board: "Ks9d4c".into(),
+            ranges: ["AA,KQs,QJs,99,44", "KK-JJ,AKs,JTs,77", "QQ-88,AQs,T9s,KQo"].map(String::from),
+            tree: MwTreeConfig::uniform(30.0, 45.0, &bets, &[]),
+            seats: None,
+        })
+        .unwrap();
+        let solver = MwSolver::new(Arc::new(spot), Storage::Compressed);
+        Plan::of_three(&solver, 0.1)?;
+        let solver = Arc::new(Mutex::new(solver));
+        let status = Arc::new(Mutex::new(MwStatus::default()));
+        let [stop, thrown_away] = [(); 2].map(|_| Arc::new(AtomicBool::new(false)));
+        let req = SolveRequest {
+            max_iterations: 1000,
+            target_exploit_pct: 0.1,
+            check_every: None,
+            engine: None,
+            algorithm: None,
+        };
+        let solve = {
+            let (solver, stop) = (solver.clone(), stop.clone());
+            let (status, thrown_away) = (status.clone(), thrown_away.clone());
+            std::thread::spawn(move || run(solver, stop, thrown_away, status, req, "gpu".into()))
+        };
+        while lock_unpoisoned(&status).iteration == 0 && !solve.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        thrown_away.store(discard, Ordering::Relaxed);
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(solve.join().unwrap(), Ok("stopped"));
+        let status = lock_unpoisoned(&status).clone();
+        let solver = Arc::into_inner(solver).unwrap().into_inner().unwrap();
+        Some((solver, status))
+    }
+
+    #[test]
+    fn stop_in_the_first_pass_shows_the_real_accuracy() {
+        let Some((solver, st)) = stopped_early(false) else {
+            return; // left out by the test switch
+        };
+        assert!(st.gpu);
+        assert_eq!(
+            (st.iteration, solver.iteration),
+            (WARM_CLOCK + 1, WARM_CLOCK + 1)
+        );
+        let real = solver.progress(0.0).exploit_pct_pot;
+        let shown = st.exploit_pct;
+        assert!((shown - real).abs() < 0.05, "{shown} shown, really {real}");
+    }
+
+    #[test]
+    fn a_new_spot_ends_the_first_pass_at_once() {
+        if let Some((solver, st)) = stopped_early(true) {
+            assert!(st.history.is_empty() && solver.iteration <= WARM_CLOCK);
+        }
+    }
+}
