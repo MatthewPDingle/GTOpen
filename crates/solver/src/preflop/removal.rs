@@ -139,6 +139,11 @@ fn compatible_combos(h: usize, j: usize) -> f64 {
     n as f64
 }
 
+/// Pairs of hands of class `h` and class `j` that share no card.
+pub(crate) fn compatible_pairs(h: usize, j: usize) -> u64 {
+    (class_combos(h) as f64 * compatible_combos(h, j)).round() as u64
+}
+
 /// The symmetric weight table `W[h * 169 + j]` (see the module docs).
 pub fn weights() -> &'static [f32] {
     static W: OnceLock<Vec<f32>> = OnceLock::new();

@@ -15,6 +15,7 @@ fn icm(mut c: PreflopConfig, payouts: &[f64], field: &[f64]) -> PreflopConfig {
         field: field.to_vec(),
         field_groups: vec![],
         stack_off: 1.0,
+        bounties: None,
     });
     c
 }
@@ -38,7 +39,30 @@ pub(super) fn configs() -> Vec<PreflopConfig> {
         "max_raises": 2, "add_allin": true, "limp": true, "realization": "balanced"
     }))
     .unwrap();
-    vec![
+    // Bounties with split pots: side pots, and equal stacks at a full table
+    // whose folded seats watch two others all in.
+    let bounties = |mut c: PreflopConfig, seats: &[f64], elsewhere: f64| {
+        c.icm.as_mut().unwrap().bounties = Some(crate::preflop::Bounties {
+            start: 0.0,
+            seats: seats.to_vec(),
+            elsewhere,
+            paid: 0.5,
+        });
+        c
+    };
+    let knockouts = [
+        bounties(
+            icm(four.clone(), &[40.0, 25.0, 15.0, 10.0, 10.0], &[12.0]),
+            &[30.0, 12.0, 8.0, 20.0],
+            10.0,
+        ),
+        bounties(
+            icm(equal.clone(), &[30.0, 20.0, 14.0, 10.0, 8.0], &[]),
+            &[9.0, 7.0, 25.0, 3.0, 16.0],
+            0.0,
+        ),
+    ];
+    let mut games = vec![
         icm(short, &[50.0, 30.0, 20.0], &[]),
         icm(four, &[40.0, 25.0, 15.0, 10.0, 10.0], &[12.0]),
         icm(
@@ -46,7 +70,9 @@ pub(super) fn configs() -> Vec<PreflopConfig> {
             &[30.0, 20.0, 14.0, 10.0, 8.0, 6.0, 6.0, 6.0],
             &[20.0, 20.0, 20.0],
         ),
-    ]
+    ];
+    games.extend(knockouts);
+    games
 }
 
 #[test]
@@ -144,8 +170,16 @@ fn icm_games_take_the_normal_plan_and_solve() {
     }))
     .unwrap();
     let mut cfg = icm(cfg, &[50.0, 30.0, 20.0], &[]);
-    for blockers in [false, true] {
+    for (blockers, bounties) in [(false, false), (true, false), (true, true)] {
         cfg.card_removal = blockers;
+        if bounties {
+            cfg.icm.as_mut().unwrap().bounties = Some(crate::preflop::Bounties {
+                start: 0.0,
+                seats: vec![20.0, 10.0, 15.0],
+                elsewhere: 0.0,
+                paid: 0.5,
+            });
+        }
         let mut on_gpu = PreflopSolver::new(cfg.clone(), table()).unwrap();
         assert!(
             PreflopGpu::new_with_cohort_mode(&on_gpu, 2000, true, false, true, false)
@@ -165,7 +199,7 @@ fn icm_games_take_the_normal_plan_and_solve() {
         // The CPU's own ICM best responses grade both strategies.
         let (g, c): (f64, f64) = (on_gpu.br_gaps().iter().sum(), on_cpu.br_gaps().iter().sum());
         eprintln!(
-            "blockers {blockers}: ICM gap sums after 200 iterations: gpu {g:.5} bb, cpu {c:.5} bb"
+            "blockers {blockers}, bounties {bounties}: ICM gap sums after 200 iterations: gpu {g:.5} bb, cpu {c:.5} bb"
         );
         assert!(g.is_finite() && g <= 1.5 * c + 0.02, "gpu {g} vs cpu {c}");
     }

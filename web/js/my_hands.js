@@ -341,7 +341,7 @@ function gameInfo(game) {
   const models = (game.seats || []).some(s => s.profile || s.frozen);
   return {
     seats, positions: cfg.positions || [], stack: cfg.stack, ante: +cfg.ante || 0, bb_ante: +cfg.bb_ante || 0, iteration: game.iteration, models, payouts: !!cfg.icm,
-    text: `${seats} seats, ${num(cfg.stack)} bb${ante ? `, ante ${num(ante)}` : ''}${cfg.icm ? ', tournament payouts' : ''}`,
+    text: `${seats} seats, ${num(cfg.stack)} bb${ante ? `, ante ${num(ante)}` : ''}${cfg.icm ? `, tournament payouts${cfg.icm.bounties ? ' and bounties' : ''}` : ''}`,
   };
 }
 

@@ -29,6 +29,15 @@
 //! the continuation model's share of the pot becomes the chance of winning
 //! the whole pot, and otherwise the seat loses what it put in. This captures
 //! the risk premium on the preflop pot but not on the chips still behind.
+//!
+//! With `IcmConfig.bounties` every outcome also counts the bounties taken in
+//! it and a share, by chips, of the ones left (icm/bounty.rs). Everything
+//! above stays as it is, but for one thing: nobody busts in a split pot, so
+//! half a win is not worth half a bounty. All-ins between two players
+//! therefore get a correction, `P(split) * (V_split - (V_win + V_lose) / 2)`,
+//! with the exact chance of a split (`TieTable`). With three or more
+//! players all in, and in pots that go all in after the flop, splits still
+//! count as fractional wins.
 
 use std::collections::HashMap;
 
@@ -36,8 +45,10 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    equity::NUM_CLASSES, PNode, PreflopConfig, PreflopSolver, KIND_FOLD_WIN, KIND_POT_SHARE,
+    equity::{TieTable, NUM_CLASSES},
+    removal, PNode, PreflopConfig, PreflopSolver, KIND_FOLD_WIN, KIND_POT_SHARE,
 };
+pub use crate::icm::bounty::Bounties;
 use crate::icm::{icm_after_hand, malmuth_harville_groups, state_count, Group};
 
 /// Tournament payout settings for an ICM game.
@@ -63,6 +74,9 @@ pub struct IcmConfig {
     /// bubble charts' ICM shifts (BB folds vs a button open) in a sweep.
     #[serde(default = "default_stack_off")]
     pub stack_off: f64,
+    /// Bounties of a knockout tournament, in the payouts' unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounties: Option<Bounties>,
 }
 
 pub(crate) fn default_stack_off() -> f64 {
@@ -132,6 +146,9 @@ impl IcmConfig {
         if cfg.rake_pct != 0.0 {
             return Err("ICM games have no rake: set rake_pct to 0".into());
         }
+        if let Some(b) = &self.bounties {
+            b.validate(n)?;
+        }
         Ok(())
     }
 }
@@ -144,6 +161,9 @@ struct Term {
     outcomes: Vec<(Vec<u8>, Vec<f32>)>,
     /// Flop pots with chips behind: the all-in the hand can turn into.
     stack_off: Option<StackOff>,
+    /// All-ins between two players in a game with bounties: what a split pot
+    /// is worth to each seat beyond half a win and half a loss.
+    split: Option<Vec<f32>>,
 }
 
 /// The all-in a flop pot turns into with chance `weight`: every live seat
@@ -166,15 +186,81 @@ pub(crate) struct IcmTables {
     /// Node index -> term index (u32::MAX for action nodes).
     index: Vec<u32>,
     terms: Vec<Term>,
-    /// Big blinds per unit of prize: total chips over total prizes.
+    /// Big blinds per unit of prize: total chips over total prizes, bounties
+    /// included.
     pub scale: f64,
-    /// Each seat's prize equity before the hand, in payout units.
+    /// Each seat's prize equity before the hand (bounties included), in
+    /// payout units.
     pub start_equity: Vec<f64>,
     /// Off-table groups and each one's per-player equity before the hand.
     pub groups: Vec<Group>,
     pub group_equity: Vec<f64>,
     /// Symmetrized heads-up equity, `bal[j * 169 + h]` = class h vs class j.
     pub(crate) bal: Vec<f32>,
+}
+
+/// One way a hand can end: the stacks after it (by index into the priced
+/// ones), and each seat's bounty money when the game has bounties.
+struct Ending {
+    stacks: usize,
+    bounty: Vec<f64>,
+}
+
+/// The ways hands can end, each distinct set of stacks kept once.
+struct Endings<'a> {
+    start: &'a [f64],
+    /// All the chips in the tournament.
+    chips: f64,
+    bounties: Option<&'a Bounties>,
+    keys: HashMap<Vec<u64>, usize>,
+    stacks: Vec<Vec<f64>>,
+}
+
+impl Endings<'_> {
+    /// How a hand ends when `pots` fall to the seats in `won` (a mask per
+    /// pot, several bits in a split) after each seat has paid `paid`.
+    fn end(&mut self, pots: &[(f64, u32)], paid: &[f64], won: &[u32]) -> Ending {
+        let mut fin: Vec<f64> = self.start.iter().zip(paid).map(|(s, p)| s - p).collect();
+        for (&(amount, _), who) in pots.iter().zip(won) {
+            for (q, x) in fin.iter_mut().enumerate() {
+                if who & (1 << q) != 0 {
+                    *x += amount / who.count_ones() as f64;
+                }
+            }
+        }
+        for x in fin.iter_mut() {
+            if *x < 1e-9 {
+                *x = 0.0;
+            }
+        }
+        let bounty = self.bounties.map_or_else(Vec::new, |b| {
+            // a busted seat's last chips are in the last pot it could win
+            b.after_hand(&fin, self.chips, |q| {
+                let last = pots.iter().rposition(|(_, mask)| mask & (1 << q) != 0);
+                last.map_or(0, |k| won[k])
+            })
+        });
+        let key: Vec<u64> = fin.iter().map(|x| x.to_bits()).collect();
+        let stacks = *self.keys.entry(key).or_insert_with(|| {
+            self.stacks.push(fin);
+            self.stacks.len() - 1
+        });
+        Ending { stacks, bounty }
+    }
+
+    /// Every way `pots` can fall to one winner each.
+    fn outcomes(&mut self, pots: &[(f64, u32)], paid: &[f64]) -> (Vec<Vec<u8>>, Vec<Ending>) {
+        let mut winners = Vec::new();
+        enumerate(pots, 0, &mut Vec::new(), &mut winners);
+        let ends = winners
+            .iter()
+            .map(|w| {
+                let won: Vec<u32> = w.iter().map(|&q| 1 << q).collect();
+                self.end(pots, paid, &won)
+            })
+            .collect();
+        (winners, ends)
+    }
 }
 
 fn pots_of(nd: &PNode) -> Vec<(f64, u32)> {
@@ -221,120 +307,125 @@ impl IcmTables {
         let prizes: f64 = icm.payouts.iter().take(players).sum();
         let chips = start.iter().sum::<f64>()
             + groups.iter().map(|g| g.stack * g.count as f64).sum::<f64>();
-        let scale = chips / prizes;
-        let (start_equity, group_equity) = malmuth_harville_groups(&start, &groups, &icm.payouts);
+        let pool = icm.bounties.as_ref().map_or(0.0, Bounties::pool);
+        let scale = chips / (prizes + pool);
+        let (mut start_equity, mut group_equity) =
+            malmuth_harville_groups(&start, &groups, &icm.payouts);
+        if pool > 0.0 {
+            // before the hand every bounty is still to be won
+            for (e, stack) in start_equity.iter_mut().zip(&start) {
+                *e += pool * stack / chips;
+            }
+            for (e, g) in group_equity.iter_mut().zip(&groups) {
+                *e += pool * g.stack / chips;
+            }
+        }
 
         let mut index = vec![u32::MAX; s.nodes.len()];
         let mut terms = Vec::new();
-        // Final stacks of every outcome, deduplicated before pricing.
-        let mut keys: HashMap<Vec<u64>, usize> = HashMap::new();
-        let mut finals: Vec<Vec<f64>> = Vec::new();
-        let mut refs: Vec<Vec<usize>> = Vec::new();
-        // Price every way `pots` can fall after each seat has paid `paid`.
-        let mut outcomes_of = |pots: &[(f64, u32)], paid: &[f64]| -> (Vec<Vec<u8>>, Vec<usize>) {
-            let mut winners = Vec::new();
-            enumerate(pots, 0, &mut Vec::new(), &mut winners);
-            let mut ids = Vec::with_capacity(winners.len());
-            for w in &winners {
-                let mut fin = start.clone();
-                for i in 0..n {
-                    fin[i] -= paid[i];
-                }
-                for (k, &(amount, _)) in pots.iter().enumerate() {
-                    fin[w[k] as usize] += amount;
-                }
-                for x in fin.iter_mut() {
-                    if *x < 1e-9 {
-                        *x = 0.0;
-                    }
-                }
-                let key: Vec<u64> = fin.iter().map(|x| x.to_bits()).collect();
-                ids.push(*keys.entry(key).or_insert_with(|| {
-                    finals.push(fin);
-                    finals.len() - 1
-                }));
-            }
-            (winners, ids)
+        let mut endings = Endings {
+            start: &start,
+            chips,
+            bounties: icm.bounties.as_ref(),
+            keys: HashMap::new(),
+            stacks: Vec::new(),
         };
-        let mut stack_off_refs: Vec<Option<Vec<usize>>> = Vec::new();
+        let mut refs: Vec<Vec<Ending>> = Vec::new();
+        let mut stack_off_refs: Vec<Option<Vec<Ending>>> = Vec::new();
+        let mut split_refs: Vec<Option<Ending>> = Vec::new();
         for (node, nd) in s.nodes.iter().enumerate() {
             if nd.kind != KIND_FOLD_WIN && nd.kind != KIND_POT_SHARE {
                 continue;
             }
             let pots = pots_of(nd);
-            let (winners, term_refs) = outcomes_of(&pots, &nd.invested);
+            let (winners, term_refs) = endings.outcomes(&pots, &nd.invested);
             let mut stack_off = None;
             let mut off_refs = None;
-            if nd.kind == KIND_POT_SHARE && nd.side_pots.is_empty() && icm.stack_off > 0.0 {
-                let live: Vec<usize> = (0..n).filter(|&q| nd.live & (1 << q) != 0).collect();
-                let mut behind: Vec<f64> = live
-                    .iter()
-                    .map(|&q| s.cfg.left(q, nd.invested[q]).max(0.0))
+            // what the live seats can still play for: the second largest stack behind
+            let mut behind: Vec<f64> = (0..n)
+                .filter(|&q| nd.live & (1 << q) != 0)
+                .map(|q| s.cfg.left(q, nd.invested[q]).max(0.0))
+                .collect();
+            behind.sort_by(|a, b| b.partial_cmp(a).unwrap());
+            let cover = behind.get(1).copied().unwrap_or(0.0);
+            let all_in = nd.kind == KIND_POT_SHARE && behind.len() == 2 && cover <= 1e-9;
+            let split = (icm.bounties.is_some() && all_in).then(|| {
+                let shared: Vec<u32> = pots.iter().map(|&(_, mask)| mask).collect();
+                endings.end(&pots, &nd.invested, &shared)
+            });
+            if nd.kind == KIND_POT_SHARE
+                && nd.side_pots.is_empty()
+                && icm.stack_off > 0.0
+                && cover > 1e-9
+                && nd.pot > 0.0
+            {
+                let commit: Vec<f64> = (0..n)
+                    .map(|q| {
+                        if nd.live & (1 << q) != 0 {
+                            s.cfg.left(q, nd.invested[q]).max(0.0).min(cover)
+                        } else {
+                            0.0
+                        }
+                    })
                     .collect();
-                behind.sort_by(|a, b| b.partial_cmp(a).unwrap());
-                let cover = behind.get(1).copied().unwrap_or(0.0);
-                if cover > 1e-9 && nd.pot > 0.0 {
-                    let commit: Vec<f64> = (0..n)
-                        .map(|q| {
-                            if nd.live & (1 << q) != 0 {
-                                s.cfg.left(q, nd.invested[q]).max(0.0).min(cover)
-                            } else {
-                                0.0
-                            }
-                        })
-                        .collect();
-                    let paid: Vec<f64> = (0..n).map(|q| nd.invested[q] + commit[q]).collect();
-                    let a_pots = super::settle_pots(&s.cfg, &paid, nd.live)
-                        .map(|(_, p)| p)
-                        .filter(|p| !p.is_empty())
-                        .unwrap_or_else(|| vec![(paid.iter().sum(), nd.live)]);
-                    let wins = (0..n)
-                        .map(|q| {
-                            a_pots
-                                .iter()
-                                .filter(|(_, m)| m & (1 << q) != 0)
-                                .map(|(a, _)| a)
-                                .sum()
-                        })
-                        .collect();
-                    let (a_winners, a_ids) = outcomes_of(&a_pots, &paid);
-                    stack_off = Some(StackOff {
-                        weight: icm.stack_off / (icm.stack_off + cover / nd.pot),
-                        pot: nd.pot,
-                        pots: a_pots,
-                        outcomes: a_winners.into_iter().map(|w| (w, Vec::new())).collect(),
-                        commit,
-                        wins,
-                    });
-                    off_refs = Some(a_ids);
-                }
+                let paid: Vec<f64> = (0..n).map(|q| nd.invested[q] + commit[q]).collect();
+                let a_pots = super::settle_pots(&s.cfg, &paid, nd.live)
+                    .map(|(_, p)| p)
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or_else(|| vec![(paid.iter().sum(), nd.live)]);
+                let wins = (0..n)
+                    .map(|q| {
+                        a_pots
+                            .iter()
+                            .filter(|(_, m)| m & (1 << q) != 0)
+                            .map(|(a, _)| a)
+                            .sum()
+                    })
+                    .collect();
+                let (a_winners, a_ids) = endings.outcomes(&a_pots, &paid);
+                stack_off = Some(StackOff {
+                    weight: icm.stack_off / (icm.stack_off + cover / nd.pot),
+                    pot: nd.pot,
+                    pots: a_pots,
+                    outcomes: a_winners.into_iter().map(|w| (w, Vec::new())).collect(),
+                    commit,
+                    wins,
+                });
+                off_refs = Some(a_ids);
             }
             index[node] = terms.len() as u32;
             terms.push(Term {
                 pots,
                 outcomes: winners.into_iter().map(|w| (w, Vec::new())).collect(),
                 stack_off,
+                split: None,
             });
             refs.push(term_refs);
             stack_off_refs.push(off_refs);
+            split_refs.push(split);
         }
-        let equities: Vec<Vec<f64>> = finals
+        let equities: Vec<Vec<f64>> = endings
+            .stacks
             .par_iter()
             .map(|fin| icm_after_hand(&start, fin, &groups, &icm.payouts).0)
             .collect();
-        let price = |id: usize| -> Vec<f32> {
-            (0..n)
-                .map(|i| ((equities[id][i] - start_equity[i]) * scale) as f32)
-                .collect()
+        let change = |end: &Ending, i: usize| -> f64 {
+            let bounty = end.bounty.get(i).copied().unwrap_or(0.0);
+            (equities[end.stacks][i] + bounty - start_equity[i]) * scale
         };
-        for ((term, ids), off_ids) in terms.iter_mut().zip(refs).zip(stack_off_refs) {
-            for (outcome, id) in term.outcomes.iter_mut().zip(ids) {
-                outcome.1 = price(id);
+        let price = |end: &Ending| -> Vec<f32> { (0..n).map(|i| change(end, i) as f32).collect() };
+        for (t, term) in terms.iter_mut().enumerate() {
+            for (outcome, end) in term.outcomes.iter_mut().zip(&refs[t]) {
+                outcome.1 = price(end);
             }
-            if let (Some(a), Some(ids)) = (term.stack_off.as_mut(), off_ids) {
-                for (outcome, id) in a.outcomes.iter_mut().zip(ids) {
-                    outcome.1 = price(id);
+            if let (Some(a), Some(ends)) = (term.stack_off.as_mut(), &stack_off_refs[t]) {
+                for (outcome, end) in a.outcomes.iter_mut().zip(ends) {
+                    outcome.1 = price(end);
                 }
+            }
+            if let (Some(split), [a, b]) = (&split_refs[t], &refs[t][..]) {
+                let extra = |i| change(split, i) - 0.5 * (change(a, i) + change(b, i));
+                term.split = Some((0..n).map(|i| extra(i) as f32).collect());
             }
         }
         let mut bal = vec![0f32; NUM_CLASSES * NUM_CLASSES];
@@ -378,6 +469,15 @@ impl IcmTables {
                 return None;
             }
             let nd = &s.nodes[node];
+            if s.cfg.has_bounties() {
+                if term.split.is_some() {
+                    f.split_terms.push(f.nodes.len() as u32);
+                }
+                match &term.split {
+                    Some(v) => f.split.extend_from_slice(v),
+                    None => f.split.extend(std::iter::repeat_n(0.0, s.n)),
+                }
+            }
             f.nodes.push(node as u32);
             f.kinds.push(if nd.kind == KIND_FOLD_WIN {
                 0
@@ -460,6 +560,11 @@ pub(crate) struct IcmFlat {
     pub a_out_start: Vec<u32>,
     pub a_winners: Vec<u32>,
     pub a_values: Vec<f32>,
+    /// With bounties: what a split pot is worth to each seat beyond half a
+    /// win and half a loss (`[t * n + q]`, zeros where nothing splits), and
+    /// the terminals t that have one. Empty without bounties.
+    pub split: Vec<f32>,
+    pub split_terms: Vec<u32>,
 }
 
 /// What an ICM game's values mean, for API readers.
@@ -467,8 +572,12 @@ pub(crate) struct IcmFlat {
 pub struct IcmSummary {
     /// Big blinds per unit of prize: EVs are prize-equity changes times this.
     pub bb_per_prize: f64,
-    /// Each table seat's prize equity before the hand, in payout units.
+    /// Each table seat's prize equity before the hand (its share of the
+    /// bounties included), in payout units.
     pub seat_equity: Vec<f64>,
+    /// With bounties: what taking each seat's bounty pays in cash, in bb.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub knockout_bb: Vec<f64>,
     /// Players at other tables as (stack, count, per-player prize equity
     /// before the hand in payout units), equal stacks grouped.
     pub field: Vec<(f64, usize, f64)>,
@@ -480,9 +589,13 @@ impl PreflopSolver {
     /// Present when the game pays ICM prizes rather than chips.
     pub fn icm_summary(&self) -> Option<IcmSummary> {
         let t = self.icm.as_ref()?;
+        let bounties = self.cfg.icm.as_ref().and_then(|c| c.bounties.as_ref());
         Some(IcmSummary {
             bb_per_prize: t.scale,
             seat_equity: t.start_equity.clone(),
+            knockout_bb: bounties.map_or_else(Vec::new, |b| {
+                b.seats.iter().map(|x| x * b.paid * t.scale).collect()
+            }),
             field: t
                 .groups
                 .iter()
@@ -630,6 +743,10 @@ impl PreflopSolver {
         }
 
         if j == 0 {
+            // a folded seat: the other two's split counts range against range
+            if let Some(split) = &term.split {
+                base += Self::icm_split_odds(&dists) * split[p] as f64;
+            }
             for (x, prob) in out.iter_mut().zip(prob) {
                 *x = (prob * base) as f32;
             }
@@ -649,6 +766,7 @@ impl PreflopSolver {
             for h in 0..NUM_CLASSES {
                 out[h] = (prob[h] * base + (chip[h] as f64 + prob[h] * inv) * c / nd.pot) as f32;
             }
+            self.icm_add_split(term, p, nd.live, reaches, prob, out);
             return;
         }
         let mut value = vec![v_t[j]; NUM_CLASSES];
@@ -665,6 +783,49 @@ impl PreflopSolver {
         }
         for h in 0..NUM_CLASSES {
             out[h] = (prob[h] * value[h]) as f32;
+        }
+        self.icm_add_split(term, p, nd.live, reaches, prob, out);
+    }
+
+    /// Chance that the two players still in split the pot, range against
+    /// range (0 when either has no hand left).
+    fn icm_split_odds(dists: &[Option<Vec<f32>>]) -> f64 {
+        let live: Vec<&Vec<f32>> = dists.iter().flatten().collect();
+        let [a, b] = live[..] else { return 0.0 };
+        let ties = &TieTable::standard().t;
+        (0..NUM_CLASSES)
+            .map(|j| b[j] * dot(&ties[j * NUM_CLASSES..(j + 1) * NUM_CLASSES], a))
+            .sum::<f32>() as f64
+    }
+
+    /// Add what each hand's split pots are worth beyond half a win and half
+    /// a loss, in an all-in between `p` and one other player.
+    fn icm_add_split(
+        &self,
+        term: &Term,
+        p: usize,
+        live: u32,
+        reaches: &[Vec<f32>],
+        prob: &[f64; NUM_CLASSES],
+        out: &mut [f32],
+    ) {
+        let Some(split) = &term.split else { return };
+        let q = (live & !(1 << p)).trailing_zeros() as usize;
+        let ties = &TieTable::standard().t; // symmetric: by hero and by opponent alike
+        let extra = split[p] as f64;
+        let mut add = |h: usize, tied: f64, all: f64| {
+            if all > 0.0 {
+                out[h] = (out[h] as f64 + prob[h] * extra * tied / all) as f32;
+            }
+        };
+        if self.cfg.card_removal {
+            let w = removal::weights_by_opponent();
+            let (all, tied, _) = super::pairwise::conditioned_shares(&reaches[q], w, ties, ties);
+            (0..NUM_CLASSES).for_each(|h| add(h, tied[h], all[h]));
+        } else {
+            let all: f64 = reaches[q].iter().map(|&x| x as f64).sum();
+            let (tied, _) = super::pairwise::shares(&reaches[q], ties, ties);
+            (0..NUM_CLASSES).for_each(|h| add(h, tied[h] as f64, all));
         }
     }
 }

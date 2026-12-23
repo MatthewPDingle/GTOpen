@@ -343,10 +343,9 @@ const [river, turn, fold, limped, tourney] = hands;
   const big = { ...full, seats: full.seats.map((s, i) => (i === full.hero ? { ...s, stack: 90 } : s)) };
   assert.equal(gameFit(big, six).ok, true);
   assert.equal(gameFit(big, { ...six, stack: 60 }).why, 'the others had at most 25 bb, the game has 60 bb');
-  // four players in the six-seat game; a cash game with rake; a knockout
+  // four players in the six-seat game; a cash game with rake
   assert.deepEqual(gameFit(gg, { ...six, stack: 12 }), { ok: true, offset: 2 });
   assert.equal(gameFit(full, { ...six, rake_pct: 0.05 }).why, 'a tournament hand, the game takes rake');
-  assert.match(gameFit(ko, { ...six, stack: 75 }).why, /knockout/);
   // the note on another depth is a cash hand's: here every seat was compared
   assert.deepEqual(gameNotes(full, { stack: 60, ante: 0.12, payouts: true }), []);
   // checked for chips when the game has no payouts
@@ -394,16 +393,71 @@ const [river, turn, fold, limped, tourney] = hands;
   assert.deepEqual(icm.behind, [17.8, 17.8]);                         // the export is left as it was
   // neither stack may be under the one the flop is played with
   assert.ok(Math.min(...spot.icm.behind) >= spot.effective_stack);
-  // also when they do not come out even, and as Setup's boxes write them
+  // also when they do not come out even: the shorter one has exactly that
   const odd = flopJob({ ...full, seats: full.seats.map(s => ({ ...s, stack: s.stack + 0.0123 })) }, exp, { game: config }).spot;
   assert.equal(odd.effective_stack, 18.8123);
-  assert.deepEqual(odd.icm.behind, [20.313, 18.813]);
+  assert.deepEqual(odd.icm.behind, [20.3123, 18.8123]);
   assert.deepEqual(odd.icm.others, [20.012, 25.012, 19.012, 7.512, 33]);
-  for (const x of odd.icm.behind) assert.ok(+x.toFixed(3) >= odd.effective_stack);
+  assert.equal(Math.min(...odd.icm.behind), odd.effective_stack);
   // seats the hand did not have keep the game's stack
   const five = { ...full, n: 5, hero: full.hero - 1, seats: full.seats.slice(1), posts: full.posts.slice(1) };
   for (const st of ['pre', 'flop', 'turn', 'river']) five[st] = full[st].filter(s => s.p > 0).map(s => ({ ...s, p: s.p - 1 }));
   assert.deepEqual(flopJob(five, exp, { offset: 1, game: config }).spot.icm.others, [20, 25, 19, 7.5, 33]);
+
+  // ----- a knockout hand is checked in a game that counts bounties -----
+  assert.deepEqual(ko.heads, [1, 1, 1.5]);
+  const deep = { ...three, stack: 75, stacks: undefined };
+  const kos = (paid, seats = [0.2, 0.2, 0.2]) => ({ ...deep, icm: { payouts: [...Array(60).keys()].map(k => 100 / (k + 1)), field_groups: [{ stack: 75, count: 97 }], bounties: { start: 0.1, seats, elsewhere: 19.4, paid } } });
+  assert.equal(gameFit(ko, deep).why, 'a knockout tournament, the game has no bounties');
+  assert.equal(gameFit(ko, { ...deep, icm: kos(0.5).icm }).ok, true);
+  // no bounties in the hand: refused however it came in, from a tournament's
+  // file, a cash table's or typed in (ENTER A LIVE HAND marks no tournament)
+  const bare = 'the game has bounties, the hand has none', { tour: _, ...plain } = short([75, 75, 75]);
+  for (const h of [short([75, 75, 75]), plain, { ...plain, typed: true }]) {
+    for (const paid of [0, 0.5, 1]) assert.deepEqual(gameFit(h, kos(paid)), { ok: false, why: bare });
+    // payouts alone, or chips, check it as before
+    const { bounties, ...payouts } = kos(0.5).icm;
+    assert.equal(gameFit(h, { ...deep, icm: payouts }).ok, true);
+    assert.equal(gameFit(h, deep).ok, true);
+  }
+  // typed hands of other depths keep their note in a payouts game
+  assert.equal(gameFit({ ...plain, typed: true, seats: plain.seats.map(s => ({ ...s, stack: 10 })) }, top2).ok, true);
+  // bounties that differ grew, so half of each stays in play; the first hands
+  // of any knockout look the same
+  assert.equal(gameFit(ko, kos(1)).why, 'a progressive knockout, the game’s bounties are not');
+  assert.equal(gameFit({ ...ko, heads: [1, 1, 1] }, kos(1)).ok, true);
+  assert.equal(gameFit({ ...ko, heads: undefined, ko: 'mystery' }, kos(0.5)).why, 'a mystery bounty tournament, the game’s bounties are progressive');
+  assert.equal(gameFit({ ...ko, heads: undefined, ko: 'mystery' }, kos(1)).ok, true);
+  // the hand's own bounties count: a big one behind the all-in is another game
+  const jammed = heads => ({ ...short([75, 75, 75], [{ p: 2, a: 'call', to: 75 }]), ko: 'ko', heads });
+  assert.equal(gameFit(jammed([2, 2, 2]), kos(0.5)).ok, true);
+  assert.equal(gameFit(jammed([4, 2, 2]), kos(0.5)).ok, true);
+  // a big one on the user's own head costs them nothing, but gets them called
+  assert.match(gameFit(jammed([40, 2, 2]), kos(0.5)).why, /^with these stacks and bounties BB’s all-in against you has to win \d+% of the time, in the game \d+%$/);
+  assert.match(gameFit(jammed([2, 2, 40]), kos(0.5)).why, /^with these stacks and bounties an all-in against BB has to win \d+% of the time, in the game \d+%$/);
+  // a file without them is checked with the game's, and says so
+  assert.equal(gameFit(jammed(undefined), kos(0.5, [0.2, 0.2, 4])).ok, true);
+  assert.match(gameNotes(jammed(undefined), { stack: 75, ante: 0, payouts: true })[0], /^the file does not say what each player’s bounty was/);
+  assert.deepEqual(gameNotes(jammed([2, 2, 2]), { stack: 75, ante: 0, payouts: true }), []);
+  // the flop is priced with them too, everyone else's in one sum
+  {
+    const b = { start: 0.1, seats: [0.3, 0.3, 0.3, 0.3, 0.3, 0.3], elsewhere: 12, paid: 0.5 };
+    const game = { ...config, icm: { ...config.icm, bounties: b } };
+    const sent = { ...exp, icm: { ...icm, bounties: { ...b, seats: [0.3, 0.3], elsewhere: 13.2 } } };
+    const heads = [1, 2, 3, 4, 5, 6];                                    // BTN (3) and BB (5) see the flop
+    const own = flopJob({ ...full, ko: 'ko', heads }, sent, { game }).spot.icm.bounties;
+    own.seats.forEach((x, i) => near(x, [0.6, 0.4][i]));
+    near(own.elsewhere, 12 + 0.1 * (1 + 2 + 3 + 5));
+    assert.equal(own.paid, 0.5);
+    // not in the file: the game's
+    const theirs = flopJob({ ...full, ko: 'ko' }, sent, { game }).spot.icm.bounties;
+    assert.deepEqual(theirs.seats, [0.3, 0.3]);
+    near(theirs.elsewhere, 13.2);
+    // a seat the hand did not have keeps the game's
+    const four = flopJob({ ...five, ko: 'ko', heads: heads.slice(1) }, sent, { offset: 1, game }).spot.icm.bounties;
+    near(four.elsewhere, 12 + 0.3 + 0.1 * (2 + 3 + 5));
+    assert.equal(b.elsewhere, 12);
+  }
   // a game without payouts sends none
   const { icm: none, ...chips } = exp;
   assert.equal('icm' in flopJob(full, chips, { game: six }).spot, false);

@@ -11,6 +11,10 @@
 //! the leaf net's and the balanced model's chip share, and the four prices
 //! the preflop ICM model interpolates between (win or lose the pot, win or
 //! lose the stacks). Values are bb, measured from the pot split evenly.
+//!
+//! In a game with bounties every flop is solved a third time with the
+//! payouts alone: `plain` and `plain_prices` are `icm` and `prices` without
+//! the bounties, for the same ranges and flops.
 use std::sync::Arc;
 
 use solver::{
@@ -27,12 +31,22 @@ use solver::{
 /// Per class: the sum of weight x value and of weight, over flops.
 type Sums = [Vec<[f64; 2]>; 2];
 
-fn solve(config: SpotConfig, pot_bb: f64, sums: &mut Sums) -> Result<f64, String> {
+/// The turn on the card, kept over several flops: a flop takes seconds, and
+/// whoever waits in line takes minutes. Dropped once it has lasted `LONGEST`.
+#[cfg(feature = "gpu")]
+type Turn = Option<(solver::gpu_turn::GpuTurn, std::time::Instant)>;
+#[cfg(not(feature = "gpu"))]
+type Turn = Option<()>;
+#[cfg(feature = "gpu")]
+const LONGEST: std::time::Duration = std::time::Duration::from_secs(150);
+
+fn solve(config: SpotConfig, pot_bb: f64, sums: &mut Sums, turn: &mut Turn) -> Result<f64, String> {
     let mut solver = Solver::new(Arc::new(Spot::new(config)?));
     let pot = solver.spot.tree.config.starting_pot;
     let (most, target) = (600u32, 0.15);
     #[cfg(feature = "gpu")]
     let gap = {
+        turn.get_or_insert_with(|| (solver::gpu_turn::take(), std::time::Instant::now()));
         let mut gpu = solver::gpu::GpuSolver::new_with_budget(&solver, 12 << 30)?;
         loop {
             gpu.iterate()?;
@@ -47,11 +61,15 @@ fn solve(config: SpotConfig, pot_bb: f64, sums: &mut Sums) -> Result<f64, String
     };
     #[cfg(not(feature = "gpu"))]
     let gap = {
-        let _ = (most, target, pot, pot_bb, &mut solver, &sums);
+        let _ = (most, target, pot, pot_bb, &mut solver, &sums, turn);
         return Err("build with --features gpu".into());
         #[allow(unreachable_code)]
         0.0
     };
+    #[cfg(feature = "gpu")]
+    if turn.as_ref().is_some_and(|t| t.1.elapsed() > LONGEST) {
+        *turn = None;
+    }
     solver.ensure_symmetric();
     let view = solver.node_view(&[])?;
     for p in 0..2 {
@@ -106,6 +124,7 @@ fn main() -> Result<(), String> {
         .collect();
 
     let mut rng = Rng::new(seed);
+    let mut turn: Turn = None;
     for leaf in picked {
         let seat = |pos: &String| game.cfg.positions.iter().position(|p| p == pos).unwrap();
         let seats = [seat(&leaf.positions[0]), seat(&leaf.positions[1])];
@@ -132,23 +151,31 @@ fn main() -> Result<(), String> {
         // what the preflop model interpolates between, in bb from an even split
         let half = leaf.pot_bb / 2.0;
         let reference: Vec<f64> = behind.iter().map(|b| b + half).collect();
-        let pricer = IcmPricer::new(&spot_icm, reference.clone());
-        let after = |winner: usize, stake: f64| -> Vec<f64> {
-            let mut s: Vec<f64> = reference.iter().map(|r| r - half - stake).collect();
-            s[winner] += leaf.pot_bb + 2.0 * stake;
-            pricer.value(&s)
+        let prices_of = |icm: &PostflopIcm| -> Vec<[f64; 4]> {
+            let pricer = IcmPricer::new(icm, reference.clone());
+            let after = |winner: usize, stake: f64| -> [f64; 2] {
+                let mut s = [0, 1].map(|p| reference[p] - half - stake);
+                s[winner] += leaf.pot_bb + 2.0 * stake;
+                pricer.value_heads_up(s)
+            };
+            (0..2)
+                .map(|p| {
+                    let s = leaf.stack_bb;
+                    [
+                        after(p, 0.0)[p],
+                        after(1 - p, 0.0)[p],
+                        after(p, s)[p],
+                        after(1 - p, s)[p],
+                    ]
+                })
+                .collect()
         };
-        let prices: Vec<[f64; 4]> = (0..2)
-            .map(|p| {
-                let s = leaf.stack_bb;
-                [
-                    after(p, 0.0)[p],
-                    after(1 - p, 0.0)[p],
-                    after(p, s)[p],
-                    after(1 - p, s)[p],
-                ]
-            })
-            .collect();
+        let prices = prices_of(&spot_icm);
+        let plain_icm = spot_icm.bounties.is_some().then(|| PostflopIcm {
+            bounties: None,
+            ..spot_icm.clone()
+        });
+        let plain_prices = plain_icm.as_ref().map(prices_of);
 
         let balanced = plain.hu_leaf_values(
             [&leaf.range[0], &leaf.range[1]],
@@ -168,15 +195,15 @@ fn main() -> Result<(), String> {
         });
 
         let zero = || -> Sums { [vec![[0.0; 2]; NUM_CLASSES], vec![[0.0; 2]; NUM_CLASSES]] };
-        let (mut chips, mut prize) = (zero(), zero());
-        let mut gaps = [0f64; 2];
+        let (mut chips, mut prize, mut plain_prize) = (zero(), zero(), zero());
+        let mut gaps = [0f64; 3];
         for _ in 0..flops {
             let board = random_flop(&mut rng);
-            let config = |payouts: bool| {
+            let config = |payouts: Option<&PostflopIcm>| {
                 let mut tree = menu_tree(leaf.pot_bb, leaf.stack_bb, 0.0, 0.0);
-                if payouts {
+                if let Some(x) = payouts {
                     let c = CHIPS_PER_BB;
-                    let mut x = spot_icm.clone();
+                    let mut x = x.clone();
                     x.behind = Some(behind.iter().map(|v| v * c).collect());
                     x.others.iter_mut().for_each(|v| *v *= c);
                     x.field_groups.iter_mut().for_each(|g| g.stack *= c);
@@ -189,8 +216,13 @@ fn main() -> Result<(), String> {
                     tree,
                 }
             };
-            gaps[0] += solve(config(false), leaf.pot_bb, &mut chips)? / flops as f64;
-            gaps[1] += solve(config(true), leaf.pot_bb, &mut prize)? / flops as f64;
+            let share = 1.0 / flops as f64;
+            gaps[0] += share * solve(config(None), leaf.pot_bb, &mut chips, &mut turn)?;
+            gaps[1] += share * solve(config(Some(&spot_icm)), leaf.pot_bb, &mut prize, &mut turn)?;
+            if let Some(x) = &plain_icm {
+                gaps[2] +=
+                    share * solve(config(Some(x)), leaf.pot_bb, &mut plain_prize, &mut turn)?;
+            }
         }
         let side = |p: usize| {
             let mean = |s: &Sums| -> Vec<Option<f64>> {
@@ -202,6 +234,8 @@ fn main() -> Result<(), String> {
                 "seat": game.cfg.positions[seats[p]], "behind": behind[p], "prices": prices[p],
                 "weight": chips[p].iter().map(|x| x[1]).collect::<Vec<_>>(),
                 "chips": mean(&chips), "icm": mean(&prize), "net": learned[p], "balanced": balanced[p],
+                "plain": plain_icm.as_ref().map(|_| mean(&plain_prize)),
+                "plain_prices": plain_prices.as_ref().map(|x| x[p]),
             })
         };
         eprintln!(

@@ -50,4 +50,25 @@ near(needToWin([10, 100, 12], 0, [1], { payouts: [100] })[0], 0.5);
 near(needToWin([20, 30], 0, [1], { payouts: [50, 30, 20], field: [25, 25] })[0], needToWin([20, 30], 0, [1], { payouts: [50, 30, 20], field_groups: [{ stack: 25, count: 2 }] })[0]);
 // everybody left is paid the same: nothing to win or lose
 assert.deepEqual(needToWin([10, 20, 30], 0, [1], { payouts: [1, 1, 1] }), [null]);
+
+// ----- bounties: what is won in cash, and a share by chips of the rest -----
+{
+  // early on prizes go by chips too: 100 players of 20 bb, 1 a player of prizes
+  // and 1 of bounties, half of a bounty paid. 20 bb against 20 bb:
+  //   stay 1 + 1, win 2 + 0.5 + (100 − 0.5) × 2/100, lose nothing
+  const flat = { payouts: [100], field_groups: [{ stack: 20, count: 98 }] };
+  const pko = { ...flat, bounties: { start: 1, seats: [1, 1], elsewhere: 98, paid: 0.5 } };
+  near(needToWin([20, 20], 0, [1], flat)[0], 0.5);
+  near(needToWin([20, 20], 0, [1], pko)[0], 2 / (2 + 0.5 + 0.995 * 2));
+  // a bigger bounty on the other player makes the all-in cheaper; the player's
+  // own does not matter to them
+  near(needToWin([20, 20], 0, [1], pko, [1, 4])[0], (1 + 1.03) / (2 + 2 + (103 - 2) * 2 / 100));
+  near(needToWin([20, 20], 0, [1], pko, [4, 1])[0], (1 + 1.03) / (2 + 0.5 + (103 - 0.5) * 2 / 100));
+  // a player who covers them does not go out, so nothing is paid
+  near(needToWin([20, 40], 0, [1], { ...pko, bounties: { ...pko.bounties, seats: [1, 9] } })[0], 0.5);
+  // before a mystery tournament pays its bounties they are chips' worth
+  near(needToWin([20, 20], 0, [1], { ...pko, bounties: { ...pko.bounties, paid: 0 } })[0], 0.5);
+  // a knockout pays in full
+  assert.ok(needToWin([20, 20], 0, [1], { ...pko, bounties: { ...pko.bounties, paid: 1 } })[0] < needToWin([20, 20], 0, [1], pko)[0]);
+}
 console.log('icm: ok');

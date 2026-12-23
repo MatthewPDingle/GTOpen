@@ -1,6 +1,7 @@
 // What an all-in has to win for the prizes of a tournament to break even
-// (Malmuth–Harville, as `crates/solver/src/icm.rs`: the solver prices its own
-// games, this is for what the page works out by itself).
+// (Malmuth–Harville, as `crates/solver/src/icm.rs`, and bounties as
+// `icm/bounty.rs`: the solver prices its own games, this is for what the page
+// works out by itself).
 // Tests: node tools/test_icm.mjs
 
 // ln(k!) for k = 0, 1, 2, ...
@@ -61,21 +62,29 @@ export function prizeOf(mine, groups, payouts) {
  * How often player `me` must win an all-in against each of `them` for the
  * prizes to break even with staying out: 0.5 for chips alone, more when
  * losing costs more prize money than winning brings in. Blinds and antes are
- * left out. `icm` is a Preflop Lab game's (`payouts`, and the other tables'
- * `field` and `field_groups`). Null where the prizes do not change at all.
+ * left out. `icm` is a Preflop Lab game's (`payouts`, the other tables'
+ * `field` and `field_groups`, and in a knockout tournament `bounties`).
+ * `heads` is each player's bounty where they differ from the game's. Null
+ * where the prizes do not change at all.
  */
-export function needToWin(stacks, me, them, icm) {
+export function needToWin(stacks, me, them, icm, heads = icm.bounties?.seats) {
   const field = [...(icm.field || []).map(stack => ({ stack, count: 1 })), ...(icm.field_groups || [])];
   const alone = i => ({ stack: stacks[i], count: 1 });
   const rest = stacks.map((_, i) => i).filter(i => i !== me);
   const left = 1 + rest.length + field.reduce((a, g) => a + g.count, 0);
-  const stay = prizeOf(stacks[me], [...rest.map(alone), ...field], icm.payouts);
+  // bounties: what is taken in cash, and a share by chips of all still to win
+  const paid = icm.bounties?.paid || 0;
+  const pool = icm.bounties ? heads.reduce((a, b) => a + b, icm.bounties.elsewhere || 0) : 0;
+  const all = field.reduce((a, g) => a + g.stack * g.count, stacks.reduce((a, b) => a + b, 0));
+  const bounty = (mine, cash = 0) => cash + (pool - cash) * mine / all;
+  const stay = prizeOf(stacks[me], [...rest.map(alone), ...field], icm.payouts) + bounty(stacks[me]);
   return them.map(v => {
     const chips = Math.min(stacks[me], stacks[v]);
     const with_ = stack => [...rest.filter(i => i !== v).map(alone), { stack, count: 1 }, ...field];
-    const win = prizeOf(stacks[me] + chips, with_(stacks[v] - chips), icm.payouts);
+    const out = stacks[v] - chips <= 1e-9;
+    const win = prizeOf(stacks[me] + chips, with_(stacks[v] - chips), icm.payouts) + bounty(stacks[me] + chips, out && pool ? paid * heads[v] : 0);
     // out in this hand: the lowest place there is
-    const lose = stacks[me] - chips > 1e-9 ? prizeOf(stacks[me] - chips, with_(stacks[v] + chips), icm.payouts) : icm.payouts[left - 1] || 0;
+    const lose = stacks[me] - chips > 1e-9 ? prizeOf(stacks[me] - chips, with_(stacks[v] + chips), icm.payouts) + bounty(stacks[me] - chips) : icm.payouts[left - 1] || 0;
     return win - lose > 1e-12 ? (stay - lose) / (win - lose) : null;
   });
 }

@@ -5,11 +5,13 @@
 //! equivalents (prize change times total chips over total prizes), measured
 //! from the root with the pot split evenly. Winner-take-all payouts are
 //! linear in chips and reproduce chip EV exactly. ICM makes the game
-//! general-sum, so each player gets its own payoff per terminal.
+//! general-sum, so each player gets its own payoff per terminal. With
+//! `PostflopIcm.bounties` a terminal also pays the bounties taken in it and
+//! a share, by chips, of the ones left (`icm::bounty`).
 
 use serde::{Deserialize, Serialize};
 
-use super::{icm_after_hand, malmuth_harville_groups, state_count, Group};
+use super::{bounty::Bounties, icm_after_hand, malmuth_harville_groups, state_count, Group};
 use crate::{
     preflop::FieldGroup,
     tree::{Tree, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN},
@@ -35,6 +37,10 @@ pub struct PostflopIcm {
     /// More players elsewhere, as counts of equal stacks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub field_groups: Vec<FieldGroup>,
+    /// Bounties of a knockout tournament: `seats` holds the players in the
+    /// hand, in seat order (OOP first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounties: Option<Bounties>,
 }
 
 impl PostflopIcm {
@@ -95,6 +101,9 @@ impl PostflopIcm {
         if rake_pct != 0.0 {
             return Err("ICM spots have no rake: set rake to 0".into());
         }
+        if let Some(b) = &self.bounties {
+            b.validate(players)?;
+        }
         Ok(())
     }
 }
@@ -104,8 +113,12 @@ pub struct IcmPricer {
     reference: Vec<f64>,
     groups: Vec<Group>,
     payouts: Vec<f64>,
+    bounties: Option<Bounties>,
+    /// All the chips in the tournament.
+    chips: f64,
+    /// Each hand player's prize equity at the root, bounties included.
     start_equity: Vec<f64>,
-    /// Big blinds per unit of prize.
+    /// Big blinds per unit of prize (bounties included).
     pub scale: f64,
 }
 
@@ -117,27 +130,67 @@ impl IcmPricer {
         let prizes: f64 = icm.payouts.iter().take(players).sum();
         let chips = reference.iter().sum::<f64>()
             + groups.iter().map(|g| g.stack * g.count as f64).sum::<f64>();
-        let (start_equity, _) = malmuth_harville_groups(&reference, &groups, &icm.payouts);
+        let (mut start_equity, _) = malmuth_harville_groups(&reference, &groups, &icm.payouts);
+        let pool = icm.bounties.as_ref().map_or(0.0, Bounties::pool);
+        for (e, stack) in start_equity.iter_mut().zip(&reference) {
+            *e += pool * stack / chips;
+        }
         IcmPricer {
             reference,
             groups,
             payouts: icm.payouts.clone(),
+            bounties: icm.bounties.clone(),
+            chips,
             start_equity,
-            scale: chips / prizes,
+            scale: chips / (prizes + pool),
         }
     }
 
+    /// The stack that counts as nothing left. A bounty is all or nothing, so
+    /// with bounties it allows for stacks that come from sums of `f32`.
+    fn busted(&self) -> f64 {
+        match self.bounties {
+            Some(_) => 1e-6 * self.reference.iter().sum::<f64>(),
+            None => 1e-9,
+        }
+    }
+
+    /// The hand players left without chips, as a mask of bits, when the game
+    /// has bounties (0 without: who took them does not matter then).
+    pub fn knocked_out(&self, after: &[f64]) -> u32 {
+        if self.bounties.is_none() {
+            return 0;
+        }
+        let gone = self.busted();
+        (0..after.len()).fold(0, |m, q| m | ((after[q] < gone) as u32) << q)
+    }
+
     /// Each hand player's prize change, in bb equivalents, for final stacks.
-    pub fn value(&self, after: &[f64]) -> Vec<f64> {
+    /// `takers(q)`: who won the pot that held busted player q's last chips,
+    /// as a mask of bits (read only with bounties).
+    pub fn value(&self, after: &[f64], takers: impl Fn(usize) -> u32) -> Vec<f64> {
+        let gone = self.busted();
         let fin: Vec<f64> = after
             .iter()
-            .map(|&x| if x < 1e-9 { 0.0 } else { x })
+            .map(|&x| if x < gone { 0.0 } else { x })
             .collect();
-        let (eq, _) = icm_after_hand(&self.reference, &fin, &self.groups, &self.payouts);
+        let (mut eq, _) = icm_after_hand(&self.reference, &fin, &self.groups, &self.payouts);
+        if let Some(b) = &self.bounties {
+            for (e, money) in eq.iter_mut().zip(b.after_hand(&fin, self.chips, takers)) {
+                *e += money;
+            }
+        }
         eq.iter()
             .zip(&self.start_equity)
             .map(|(a, b)| (a - b) * self.scale)
             .collect()
+    }
+
+    /// `value` for a pot between two players: either one's bounty can only
+    /// go to the other.
+    pub fn value_heads_up(&self, after: [f64; 2]) -> [f64; 2] {
+        let v = self.value(&after, |q| 1 << (1 - q));
+        [v[0], v[1]]
     }
 
     pub fn start_equity(&self) -> &[f64] {
@@ -172,10 +225,7 @@ impl HuIcmPayoffs {
         let mut price = |s: [f64; 2]| -> [f32; 2] {
             *cache
                 .entry([s[0].to_bits(), s[1].to_bits()])
-                .or_insert_with(|| {
-                    let v = pricer.value(&s);
-                    [v[0] as f32, v[1] as f32]
-                })
+                .or_insert_with(|| pricer.value_heads_up(s).map(|v| v as f32))
         };
         for (ni, node) in tree.nodes.iter().enumerate() {
             let put = node.put;

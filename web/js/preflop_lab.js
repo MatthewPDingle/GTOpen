@@ -123,7 +123,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // The splash box gives way to tournament payouts: no splash pot in a tournament.
   const splashBox = createSplashBox(els.splash);
   const syncSplash = () => splashBox.hold('icm' in icmControls.scenario());
-  const icmControls = createIcmControls(els, positionsFor, () => { syncSplash(); estSoon(); });
+  const icmControls = createIcmControls(els, positionsFor, () => { syncSplash(); estSoon(); }, seatStacks);
   syncSplash();
   const leafNets = createLeafNet();
   // a new game prices three-player flops with the three-player net only on a server that knows it
@@ -654,7 +654,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const cur = currentScenario();
     const same = s => Object.entries(cur).every(([k, v]) =>
       k === 'smallBlind' || k === 'bigBlind' ? Math.abs(blindSizes(s).smallBlind / blindSizes(s).bigBlind - cur.smallBlind / cur.bigBlind) < 1e-9 :
-      k === 'positionSizes' || k === 'seatStacks' ? JSON.stringify(s[k] || {}) === JSON.stringify(v) :
+      k === 'positionSizes' || k === 'seatStacks' || k === 'seatBounties' ? JSON.stringify(s[k] || {}) === JSON.stringify(v) :
       k === 'laterMult' || k === 'limperExtra' || k === 'multOop' || k === 'laterOop' ? String(s[k] || '') === String(v) :
       k === 'callerMoney' ? !!s[k] === v :
       k === 'jamPct' ? sameJam(s, cur) :
@@ -950,7 +950,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       const info = await api.pfBuild(cfg, els.eq3?.checked ? 'three_way_table_v1' : null);
       S.multiwayModel = info.multiway_equity_model || S.multiwayModel;
       renderModelStrip();
-      icmControls.showSummary(info.icm);
+      icmControls.showSummary(info.icm, cfg.positions);
       if (!eqCold && expected > 0) {
         const took = performance.now() - t0;
         localStorage.setItem(BUILD_RATE_STORE, String(took / expected * 1e6));
@@ -1216,7 +1216,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     renderModelStrip();
     lastIter = out.iteration;
     renderSaveState();
-    icmControls.showSummary(out.icm);
+    icmControls.showSummary(out.icm, cfg.positions);
     els.buildInfo.textContent = `loaded “${name}”`;
     updateEstimate();
     startPolling();

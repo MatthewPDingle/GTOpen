@@ -83,7 +83,7 @@ export function readSeatRows(rows, nPlayers) {
 export function readSeatScenario(scenario) {
   if (!scenario || typeof scenario !== 'object') return scenario;
   const out = { ...scenario };
-  for (const key of ['positionSizes', 'seatStacks']) {
+  for (const key of ['positionSizes', 'seatStacks', 'seatBounties']) {
     if (out[key]) out[key] = readSeatRows(out[key], +out.players);
   }
   return out;
