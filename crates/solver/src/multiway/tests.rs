@@ -627,6 +627,7 @@ fn icm_cfg(payouts: &[f64], others: &[f64]) -> crate::icm::postflop::PostflopIcm
         behind: None,
         others: others.to_vec(),
         field_groups: vec![],
+        bounties: None,
     }
 }
 
@@ -716,4 +717,120 @@ fn icm_river_solve_converges() {
     // Prize equity is conserved, but the players outside the hand gain when
     // someone busts, so the three EVs sum to at most zero.
     assert!(evs.iter().sum::<f64>() < 1e-3, "{evs:?}");
+}
+
+/// Three players, side pots and every order of the hands: each player's price
+/// against prizes and bounties counted by hand, with the pots settled here in
+/// their own way. At a final table nothing is made or lost.
+#[test]
+fn bounties_follow_the_side_pots() {
+    let (pot, stacks, behind_all) = (30.0, [20.0, 120.0, 60.0], [40.0, 75.0]);
+    let payouts = [40.0, 25.0, 15.0, 10.0, 10.0];
+    let heads = [9.0, 3.0, 6.0];
+    for (others, paid) in [(&behind_all[..], 0.5), (&[][..], 1.0)] {
+        let mut c = cfg("Ks9d4c7h", [R0, R1, R2], pot, stacks, "50 a", "a");
+        let mut icm = icm_cfg(&payouts, others);
+        let elsewhere = 5.0 * others.len() as f64;
+        icm.bounties = Some(crate::icm::bounty::Bounties {
+            start: 0.0,
+            seats: heads.to_vec(),
+            elsewhere,
+            paid,
+        });
+        c.tree.icm = Some(icm);
+        let spot = MwSpot::new(c).unwrap();
+        let mw = spot.icm.as_ref().unwrap();
+        let root = stacks.map(|x| x + pot / 3.0);
+        let groups: Vec<crate::icm::Group> = others
+            .iter()
+            .map(|&stack| crate::icm::Group { stack, count: 1 })
+            .collect();
+        let chips = pot + stacks.iter().sum::<f64>() + others.iter().sum::<f64>();
+        let pool = heads.iter().sum::<f64>() + elsewhere;
+        let start = crate::icm::malmuth_harville_groups(&root, &groups, &payouts).0;
+        let prizes: f64 = payouts.iter().take(3 + others.len()).sum();
+        let scale = chips / (prizes + pool);
+        assert!((mw.scale() - scale).abs() < 1e-12);
+        let mut busts = 0;
+        for node in spot
+            .tree
+            .nodes
+            .iter()
+            .filter(|n| n.kind == KIND_TERM_SHOWDOWN || n.kind == KIND_TERM_FOLD)
+        {
+            let mut cache = crate::multiway::icm::Priced::new();
+            for order in 0..27 {
+                let strength = [order % 3, order / 3 % 3, order / 9];
+                // every player against every other: who is ahead takes the
+                // chips they matched from everyone behind, level by level
+                let put = node.put.map(f64::from);
+                let mut left: [f64; 3] = std::array::from_fn(|i| root[i] - put[i]);
+                let mut in_play = put;
+                let mut taker = [0u32; 3];
+                while in_play.iter().any(|&x| x > 1e-4) {
+                    let level = in_play
+                        .iter()
+                        .copied()
+                        .filter(|&x| x > 1e-4)
+                        .fold(f64::MAX, f64::min);
+                    let payers: Vec<usize> = (0..3).filter(|&i| in_play[i] > 1e-4).collect();
+                    let can_win: Vec<usize> = payers
+                        .iter()
+                        .copied()
+                        .filter(|i| node.live >> i & 1 == 1)
+                        .collect();
+                    let best = can_win.iter().map(|&i| strength[i]).max().unwrap();
+                    let win: Vec<usize> = can_win
+                        .iter()
+                        .copied()
+                        .filter(|&i| strength[i] == best)
+                        .collect();
+                    for &i in &payers {
+                        in_play[i] -= level;
+                        taker[i] = win.iter().map(|w| 1 << w).sum();
+                    }
+                    for &i in &win {
+                        left[i] += level * payers.len() as f64 / win.len() as f64;
+                    }
+                }
+                let fin = left.map(|x| if x < 1e-3 { 0.0 } else { x });
+                let mut money = [0f64; 3];
+                let mut unpaid = pool;
+                for q in (0..3).filter(|&q| fin[q] == 0.0) {
+                    busts += 1;
+                    unpaid -= paid * heads[q];
+                    for (w, m) in money.iter_mut().enumerate() {
+                        if taker[q] >> w & 1 == 1 {
+                            *m += paid * heads[q] / taker[q].count_ones() as f64;
+                        }
+                    }
+                }
+                let eq = crate::icm::icm_after_hand(&root, &fin, &groups, &payouts).0;
+                let got = mw.values(node, strength, &mut cache);
+                for p in 0..3 {
+                    let after = eq[p] + money[p] + unpaid * fin[p] / chips;
+                    let before = start[p] + pool * root[p] / chips;
+                    let want = (after - before) * scale;
+                    assert!(
+                        (got[p] - want).abs() < 1e-3,
+                        "live {:b} put {put:?} {strength:?} p{p}: {} vs {want}",
+                        node.live,
+                        got[p]
+                    );
+                }
+                if others.is_empty() {
+                    assert!(got.iter().sum::<f64>().abs() < 1e-3, "{got:?}");
+                }
+            }
+        }
+        assert!(busts > 50, "{busts}");
+        check_terminals(
+            {
+                let mut c = cfg("Ks9d4c7h2s", [R0, R1, R2], pot, stacks, "50 a", "a");
+                c.tree.icm = spot.config.tree.icm.clone();
+                c
+            },
+            29,
+        );
+    }
 }

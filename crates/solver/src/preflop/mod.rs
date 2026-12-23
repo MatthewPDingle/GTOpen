@@ -3158,6 +3158,14 @@ impl PreflopSolver {
             .filter(|&x| x > 1e-9)
             .collect();
         others.extend(icm.field.iter().copied());
+        // the players on the flop keep their bounties, the rest are together
+        let bounties = icm.bounties.as_ref().map(|b| Bounties {
+            seats: flop.iter().map(|&i| b.seats[i]).collect(),
+            elsewhere: (0..self.n)
+                .filter(|i| !flop.contains(i))
+                .fold(b.elsewhere, |sum, i| sum + b.seats[i]),
+            ..b.clone()
+        });
         Some(crate::icm::postflop::PostflopIcm {
             payouts: icm.payouts.clone(),
             behind: with_behind.then(|| {
@@ -3167,6 +3175,7 @@ impl PreflopSolver {
             }),
             others,
             field_groups: icm.field_groups.clone(),
+            bounties,
         })
     }
 

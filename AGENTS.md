@@ -236,7 +236,9 @@ game). Config shape (see `PreflopConfig` in
   which pays half a bounty that nobody won: two-player all-ins take the split
   apart with `TieTable`, on the CPU in `icm_add_split`, on the GPU in
   `pf_icm_split`. Any new kernel that prices an all-in must do the same.
-  Saves as `GTOPREFLOPD` (v13). Not after the flop and not in My Hands yet.
+  Saves as `GTOPREFLOPD` (v13). After the flop `PostflopIcm.bounties` does
+  the same in `IcmPricer` for two and three players (`takers` says who won
+  the busted player's last chips). Not in My Hands yet.
   See "Bounties" in `docs/technical_reference.md`; tests in
   `crates/solver/src/preflop/icm/tests.rs` and
   `node tools/test_preflop_bounties.mjs`.

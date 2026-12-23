@@ -381,7 +381,6 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         rows.map(([k, val]) => `<dt class="dim" style="margin:0">${k}</dt><dd style="margin:0;text-align:right">${esc(String(val))}</dd>`).join('') +
         `</dl>` : '') +
       (why ? `<div class="dim" style="margin-top:6px">${why}</div>` : '') +
-      (ready && cfg.icm?.bounties ? '<div class="dim" style="margin-top:6px">After the flop GTOpen does not count bounties yet: this spot is solved for the payouts alone.</div>' : '') +
       (!ready && flop && !strategyReady && hasStrategy && !canon.on ? `<div class="dim" style="margin-top:6px">Solve to iteration 2 first.</div>` : '');
     if (!ready && flop && live.length > 2) {
       const b = document.createElement('button');

@@ -2424,6 +2424,7 @@ mod tests {
             behind: None,
             others: others.to_vec(),
             field_groups: vec![],
+            bounties: None,
         });
         let c = MwSpotConfig {
             board: board.into(),

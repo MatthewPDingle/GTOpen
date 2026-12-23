@@ -133,10 +133,10 @@ fn main() -> Result<(), String> {
         let half = leaf.pot_bb / 2.0;
         let reference: Vec<f64> = behind.iter().map(|b| b + half).collect();
         let pricer = IcmPricer::new(&spot_icm, reference.clone());
-        let after = |winner: usize, stake: f64| -> Vec<f64> {
-            let mut s: Vec<f64> = reference.iter().map(|r| r - half - stake).collect();
+        let after = |winner: usize, stake: f64| -> [f64; 2] {
+            let mut s = [0, 1].map(|p| reference[p] - half - stake);
             s[winner] += leaf.pot_bb + 2.0 * stake;
-            pricer.value(&s)
+            pricer.value_heads_up(s)
         };
         let prices: Vec<[f64; 4]> = (0..2)
             .map(|p| {

@@ -631,6 +631,7 @@ fn gpu_icm_matches_cpu() {
                 behind: Some(vec![20.0, 31.0]),
                 others: vec![12.0, 25.0],
                 field_groups: vec![],
+                bounties: None,
             }),
             ..Default::default()
         },

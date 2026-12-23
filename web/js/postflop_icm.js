@@ -1,8 +1,10 @@
 // Tournament (ICM) payoffs for postflop spots: a collapsible panel that turns
 // the spot request's `icm` on and off, on the Setup/Solve Postflop page for
-// two or three players; the Preflop Lab's flop exports fill it in.
+// two or three players; the Preflop Lab's flop exports fill it in. Bounties
+// are counted in starting bounties here too (preflop_bounties.js).
 
 import { holdRakeBoxes, releaseRakeBoxes } from './icm_rake.js';
+import { BOUNTY_KINDS, bountiesConfig, bountiesFromConfig } from './preflop_bounties.js';
 
 const parseNums = text => String(text || '').split(/[\s,]+/).filter(Boolean);
 
@@ -14,13 +16,29 @@ const parseNums = text => String(text || '').split(/[\s,]+/).filter(Boolean);
 export function icmFingerprint(icm) {
   if (!icm) return null;
   const num = x => Math.round(+x * 1e3) / 1e3; // the form holds three decimals
+  const fine = x => Math.round(+x * 1e6) / 1e6; // a bounty can be a tenth of a unit
+  const b = icm.bounties;
   return JSON.stringify([
     (icm.payouts || []).map(num),
     icm.behind ? icm.behind.map(num) : null,
     (icm.others || []).map(num),
     (icm.field_groups || []).map(g => [+g.count, num(g.stack)]),
+    ...(b ? [[b.seats.map(fine), fine(b.elsewhere || 0), fine(b.paid)]] : []),
   ]);
 }
+
+/** How many players a request's `icm` has outside the hand. */
+const playersElsewhere = icm =>
+  (icm.others || []).length + (icm.field_groups || []).reduce((n, g) => n + g.count, 0);
+
+/** The request's `bounties` from the form's fields: `names` are the players
+ *  in the hand in the order they act, `icm` the rest of the request. */
+export const spotBounties = (state, names, icm) =>
+  bountiesConfig(state, names, state.rows, playersElsewhere(icm), icm.payouts.length);
+
+/** The form's fields for a request's or export's `icm`. */
+export const spotBountyFields = (icm, names) =>
+  bountiesFromConfig({ positions: names, icm: { ...icm, field: icm?.others || [] } });
 
 /** "35, 22, 144x25" -> { others: [35, 22], field_groups: [{count: 144, stack: 25}] } */
 export function parseStacks(text) {
@@ -50,10 +68,10 @@ export function formatStacks(icm) {
 /**
  * Builds the panel after `anchor`. `seats` = 2 shows the chips-behind fields
  * (heads-up spots have one effective stack); 3-way spots take each stack
- * from the player rows. `setSeats` switches between the two. `onChange` runs
- * after every edit.
+ * from the player rows. `setSeats` switches between the two. `seatNames`
+ * gives the three players' names. `onChange` runs after every edit.
  */
-export function createPostflopIcm(anchor, { seats = 2, onChange = () => {} } = {}) {
+export function createPostflopIcm(anchor, { seats = 2, seatNames = () => ['1st', '2nd', '3rd'], onChange = () => {} } = {}) {
   // The on/off box always shows, so whether a spot uses tournament payouts
   // reads without opening anything; its fields appear when it is on.
   const details = document.createElement('div');
@@ -111,7 +129,35 @@ export function createPostflopIcm(anchor, { seats = 2, onChange = () => {} } = {
       grid.append(label);
     }
   }
-  grid.append(payLabel, othersLabel);
+  // Bounties: the kind, and with one each player's bounty, the average of
+  // everyone else and what a bounty was at the start. `held` keeps the exact
+  // bounties of a spot that filled the form until one of these is edited.
+  let held = null;
+  const kind = document.createElement('select');
+  kind.innerHTML = BOUNTY_KINDS.map(k => `<option value="${k.id}">${k.label}</option>`).join('');
+  const kindLabel = document.createElement('label');
+  kindLabel.style.gridColumn = '1 / -1';
+  kindLabel.dataset.tip = 'For tournaments that pay for knocking players out. A flop sent from a Preflop Lab game '
+    + 'with bounties fills this in.';
+  kindLabel.append('Bounties ', kind);
+  const bountyBox = (text, tip) => {
+    const input = document.createElement('input');
+    input.type = 'number'; input.min = '0'; input.step = 'any';
+    const label = document.createElement('label');
+    label.dataset.tip = tip;
+    const name = document.createElement('span');
+    name.textContent = text;
+    label.append(name, input);
+    return { input, label, name };
+  };
+  const own = [0, 1, 2].map(() => bountyBox('',
+    'This player’s bounty, counted in starting bounties: 3 is three times what everyone started with. '
+    + 'Leave empty for the average.'));
+  const average = bountyBox('Average bounty (x start)',
+    'The average bounty of the other players still in, counted in starting bounties.');
+  const start = bountyBox('Starting bounty', 'What each player’s bounty was at the start, in the same unit as the payouts.');
+  const bountyBoxes = [...own, average, start];
+  grid.append(payLabel, othersLabel, kindLabel, ...bountyBoxes.map(b => b.label));
   details.append(grid);
   anchor.after(details);
   // ICM solves need rake 0 (the server refuses otherwise), so the panel's
@@ -143,13 +189,30 @@ export function createPostflopIcm(anchor, { seats = 2, onChange = () => {} } = {
     if (onBox.checked) holdRake();
     else releaseRake(false);
     grid.hidden = !onBox.checked;
+    // a mystery bounty is the average prize for everyone
+    const names = players();
+    own.forEach((b, i) => {
+      b.label.hidden = !['ko', 'pko'].includes(kind.value) || i >= names.length;
+      b.name.textContent = `${names[i] ?? ''} bounty (x start)`;
+      b.input.placeholder = average.input.value || 'average';
+    });
+    average.label.hidden = start.label.hidden = !kind.value;
   }
+  const players = () => (seats === 3 ? seatNames() : ['OOP', 'IP']);
   const changed = () => { render(); onChange(); };
   onBox.addEventListener('change', () => {
     if (!onBox.checked) releaseRake(true); // the user turned ICM off
     changed();
   });
   for (const el of [payouts, others, ...behind]) el.addEventListener('input', changed);
+  kind.addEventListener('change', () => {
+    if (kind.value && !average.input.value.trim()) average.input.value = '1';
+  });
+  // the payouts and the other players decide too: they say how many bounties
+  // there are and whether a mystery tournament has started paying them
+  for (const el of [payouts, others, ...bountyBoxes.map(b => b.input)]) el.addEventListener('input', () => { held = null; });
+  for (const el of bountyBoxes.map(b => b.input)) el.addEventListener('input', changed);
+  kind.addEventListener('change', () => { held = null; changed(); });
   render();
 
   return {
@@ -165,6 +228,12 @@ export function createPostflopIcm(anchor, { seats = 2, onChange = () => {} } = {
         if (behind.some(b => b.value.trim() === '')) throw new Error('ICM: give both players’ chips behind, or neither.');
         icm.behind = behind.map(b => Number(b.value));
       }
+      const names = players();
+      const bounties = held?.seats.length === names.length ? held : spotBounties({
+        bounty: kind.value, startBounty: start.input.value, avgBounty: average.input.value,
+        rows: Object.fromEntries(names.map((n, i) => [n, own[i].input.value])),
+      }, names, icm);
+      if (bounties) icm.bounties = bounties;
       return icm;
     },
     /** Fill from a request's or export's `icm` (falsy turns ICM off). */
@@ -176,8 +245,17 @@ export function createPostflopIcm(anchor, { seats = 2, onChange = () => {} } = {
       if (icm) {
         payouts.value = (icm.payouts || []).join(', ');
         others.value = formatStacks(icm);
-        behind.forEach((b, i) => { b.value = icm.behind ? String(+icm.behind[i].toFixed(3)) : ''; });
+        // as exact as the effective stack: a player who loses all of it must
+        // have nothing left, or their bounty would not be paid
+        behind.forEach((b, i) => { b.value = icm.behind ? String(+icm.behind[i].toFixed(6)) : ''; });
       }
+      held = icm?.bounties || null;
+      const names = held ? own.slice(0, held.seats.length).map((_, i) => String(i)) : [];
+      const fields = spotBountyFields(icm, names);
+      kind.value = fields.bounty;
+      start.input.value = fields.startBounty;
+      average.input.value = fields.avgBounty;
+      own.forEach((b, i) => { b.input.value = fields.rows[String(i)] ?? ''; });
       render();
     },
     get on() { return onBox.checked; },
@@ -185,6 +263,9 @@ export function createPostflopIcm(anchor, { seats = 2, onChange = () => {} } = {
     setSeats(n) {
       seats = n === 3 ? 3 : 2;
       for (const l of behindLabels) l.hidden = seats !== 2;
+      render();
     },
+    /** Show the players' names after they changed. */
+    showNames: render,
   };
 }

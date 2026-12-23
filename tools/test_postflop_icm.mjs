@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { icmFingerprint, parseStacks } from '../web/js/postflop_icm.js';
+import { icmFingerprint, parseStacks, spotBounties, spotBountyFields } from '../web/js/postflop_icm.js';
 
 // What the page sends for a tournament spot, and what the server echoes back
 // for the same spot: empty lists dropped, fields in its own order.
@@ -23,5 +23,22 @@ assert.notEqual(icmFingerprint(grouped), icmFingerprint({ ...grouped, field_grou
 assert.equal(icmFingerprint(null), null);
 assert.equal(icmFingerprint(undefined), null);
 assert.notEqual(icmFingerprint(bare), null, 'payouts on is not the same as payouts off');
+
+// ----- bounties -----
+// 100 players left of 1,000 in a progressive tournament, 2 in the hand
+const rest = { payouts: [50, 30, 20], ...parseStacks('35, 22, 96x25') };
+const form = { bounty: 'pko', startBounty: '0.1', avgBounty: '3', rows: { OOP: '7.5', IP: '' } };
+const bounties = spotBounties(form, ['OOP', 'IP'], rest);
+assert.deepEqual(bounties, { start: 0.1, seats: [0.75, 0.3], elsewhere: 29.4, paid: 0.5 });
+assert.equal(spotBounties({ ...form, bounty: '' }, ['OOP', 'IP'], rest), null);
+assert.equal(spotBounties({ ...form, bounty: 'mystery' }, ['OOP', 'IP'], rest).paid, 0, '100 left and 3 paid: not yet');
+const back = spotBountyFields({ ...rest, bounties }, ['OOP', 'IP']);
+assert.deepEqual(back, { bounty: 'pko', startBounty: '0.1', avgBounty: '3', rows: { OOP: '7.5' } });
+assert.deepEqual(spotBountyFields(rest, ['OOP', 'IP']), { bounty: '', startBounty: '', avgBounty: '', rows: {} });
+assert.equal(spotBountyFields(null, []).bounty, '');
+const counted = { ...rest, bounties };
+assert.equal(icmFingerprint(counted), icmFingerprint({ ...counted, bounties: { paid: 0.5, seats: [0.75, 0.3], elsewhere: 29.4 } }));
+assert.notEqual(icmFingerprint(counted), icmFingerprint(rest));
+assert.notEqual(icmFingerprint(counted), icmFingerprint({ ...counted, bounties: { ...bounties, seats: [0.75, 0.31] } }));
 
 console.log('test_postflop_icm: ok');
