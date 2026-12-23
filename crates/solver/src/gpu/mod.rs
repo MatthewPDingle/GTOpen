@@ -4063,8 +4063,9 @@ mod tests {
         assert_same_arenas(&normal, &auto, "auto, fits");
         drop((normal, auto));
 
-        // one byte short: the normal layout is refused, the same arithmetic
-        // with less scratch is not
+        // one byte short: the normal layout is refused, and here a scratch
+        // for the terminal values would save less than the tables take, which
+        // only the low-memory layouts count. So 16 bits, whole while that fits
         assert!(GpuSolver::new_with_budget(&s, normal_need - 1).is_err());
         let est = |s: &Solver, small, cards: usize| {
             let o = HuGpuOptions {
@@ -4072,22 +4073,16 @@ mod tests {
                 ..low_memory_options(None, Some(cards))
             };
             let layout = estimate_hu_layout(&s.spot, s.use_isomorphism, &o);
-            layout.bytes.total()
+            layout.bytes.total() + payload_bytes(s) - PAYLOAD_PLACEHOLDER
         };
         let sixteen = Some(RiverMode::Exact16);
-        let mut reference = GpuSolver::with_options(&s, &resident(None)).unwrap();
-        let mut lean = GpuSolver::new_auto(&s, est(&s, None, 0)).unwrap();
-        assert!(lean.small_numbers().is_none() && lean.groups().is_empty());
-        assert_same_exploitability(&mut reference, &mut lean, &s, 30, "auto, scratch");
-        assert_same_arenas(&reference, &lean, "auto, scratch");
-        drop((reference, lean));
-
-        // then 16 bits, whole while that fits and in no more groups than needed
-        for budget in [est(&s, None, 0) - 1, est(&s, sixteen, 0)] {
+        for budget in [normal_need - 1, est(&s, sixteen, 0)] {
             let whole = GpuSolver::new_auto(&s, budget).unwrap();
             assert_eq!(whole.small_numbers(), sixteen);
             assert!(whole.groups().is_empty());
         }
+
+        // in no more groups than needed
         let three = est(&s, sixteen, 3);
         let lean = GpuSolver::new_auto(&s, three).unwrap();
         assert_eq!(lean.small_numbers(), sixteen);
@@ -4119,21 +4114,33 @@ mod tests {
             format!("{} even a part at a time", nofit_msg(floor, floor - 1))
         );
 
-        // a node lock rules groups out: whole, in f32 and then in 16 bits
-        let mut locked = compressed(scratch_solver("KsQs2d", 0.0));
-        locked
-            .lock_node(&[], LockMode::Freeze, "root".into())
-            .unwrap();
-        let fits = GpuSolver::new_auto(&locked, normal_need).unwrap();
-        assert!(fits.small_numbers().is_none());
-        drop(fits);
-        for (budget, numbers) in [
-            (est(&locked, None, 0), None),
-            (est(&locked, None, 0) - 1, sixteen),
-        ] {
-            let lean = GpuSolver::new_auto(&locked, budget).unwrap();
-            assert_eq!(lean.small_numbers(), numbers);
-            assert!(lean.groups().is_empty());
+        // with wide ranges the scratch saves more: first the same arithmetic
+        // in it, then 16 bits. A node lock rules groups out, and changes
+        // nothing here
+        let wide = |lock: bool| {
+            let mut config = scratch_solver("KsQs2dJd", 0.0).spot.config.clone();
+            config.range_oop = "22+,A2s+,K2s+,Q2s+,J5s+,T6s+,96s+,85s+,A2o+,K7o+,Q9o+".into();
+            config.range_ip = config.range_oop.clone();
+            let mut s = compressed(Solver::new(Arc::new(Spot::new(config).unwrap())));
+            if lock {
+                s.lock_node(&[], LockMode::Freeze, "root".into()).unwrap();
+            }
+            s
+        };
+        for lock in [false, true] {
+            let s = wide(lock);
+            let scratch = est(&s, None, 0);
+            assert!(GpuSolver::new_with_budget(&s, scratch).is_err());
+            let mut normal = GpuSolver::new(&s).unwrap();
+            let mut lean = GpuSolver::new_auto(&s, scratch).unwrap();
+            assert!(lean.small_numbers().is_none() && lean.groups().is_empty());
+            assert!(lean.terminal_scratch() && !normal.terminal_scratch());
+            assert_same_exploitability(&mut normal, &mut lean, &s, 30, "auto, scratch");
+            assert_same_arenas(&normal, &lean, "auto, scratch");
+            drop((normal, lean));
+            let small = GpuSolver::new_auto(&s, scratch - 1).unwrap();
+            assert_eq!(small.small_numbers(), sixteen);
+            assert!(small.groups().is_empty());
         }
 
         // f32 host storage: the normal layout has a second, compact form a
