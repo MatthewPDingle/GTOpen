@@ -534,12 +534,13 @@ for colour-blind readers. The words the user asked for (2026-12-05): the part
 `denial` reads "Equity denial"; `draw` reads "Draw" for a hand that is drawing
 and "Improves" for any other (ace high that can pair up; the user, 2026-12-18:
 "is this draw WHY considering draws to two-pair or what?"; `partLabel`),
-`later` "Bluffs later", `block` "Block" ("called by" or "raised by ...,
-and loses less than after a check"; a top pair that bet the river and folded to a raise once read "folds out straights", the
-user, 2026-12-21: "I don't believe for a second"). A kind of hand that is on
-gaining and costing lines of both sides gets its side said ("weaker flush
-draws", "better flush draws"; `bothSides`), as the hand's own kind always
-does. Numbers from a server or a check of before 1.68 keep all three gains
+`later` "Bluffs later", `block` "Block" ("called by" or "raised by ..., and
+loses less than after a check"; a top pair that bet the river and folded to a
+raise once read "folds out straights", the user, 2026-12-21: "I don't believe
+for a second"). A kind of hand that is on gaining and costing lines of both
+sides gets its side said ("weaker flush draws", "better flush draws";
+`bothSides`), as the hand's own kind always does. Numbers from a server or a
+check of before 1.68 keep all three gains
 under `draw`: they read "Draw / block ... still does better than after a
 check" (`told`). Every hand that bets gets a KIND OF BET on top of the money
 split (`betType`, `typeLabel`: value bet, equity denial, bluff, semi-bluff, block
