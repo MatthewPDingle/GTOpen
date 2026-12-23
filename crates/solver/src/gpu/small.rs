@@ -708,6 +708,7 @@ mod tests {
                 let options = PlanOptions {
                     terminal_scratch: true,
                     small: Some(river),
+                    ..Default::default()
                 };
                 let plan = GpuPlan::build_with(&solver.spot, iso, &options);
                 let small = plan.small.as_ref().unwrap();

@@ -1,0 +1,276 @@
+#![cfg(feature = "gpu")]
+//! Manual benchmark of the quick first pass (`first_pass.rs`): every spot is
+//! solved to the same measured accuracy from nothing and after a first pass.
+//!
+//! cargo test --release --features gpu -p solver --test first_pass_bench -- --ignored --nocapture
+//!
+//! Env: FP_BENCH=hu,mw  FP_BOARDS  FP_TREE=small,mid,rich,3bet  FP_TARGET (% pot)
+//! FP_PLANS=rounds:turns:rivers:clock, comma separated (0 = no first pass).
+
+use std::{sync::Arc, time::Instant};
+
+use solver::{
+    check_plan::CheckPlan,
+    datagen3,
+    gpu::{GpuSolver, HuGpuOptions},
+    multiway::{
+        gpu::{MwGpuOptions, MwGpuSolver},
+        MwSolver, MwSpot, MwSpotConfig,
+    },
+    tree::{parse_sizes, StreetSizing},
+    Solver, Spot, SpotConfig, Storage,
+};
+
+const MAX_ROUNDS: u32 = 3000;
+
+fn env(name: &str, default: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| default.to_string())
+}
+
+fn words(name: &str, default: &str) -> Vec<String> {
+    env(name, default).split(',').map(String::from).collect()
+}
+
+/// rounds : turn groups : river groups : discount clock the full solve starts at
+#[derive(Clone, Copy)]
+struct Plan {
+    rounds: u32,
+    turns: usize,
+    rivers: usize,
+    clock: u32,
+}
+
+fn plans(default: &str) -> Vec<Plan> {
+    words("FP_PLANS", default)
+        .iter()
+        .map(|p| {
+            let n: Vec<u32> = p.split(':').map(|x| x.parse().unwrap()).collect();
+            let at = |i: usize| n.get(i).copied().unwrap_or(0);
+            Plan {
+                rounds: at(0),
+                turns: at(1) as usize,
+                rivers: at(2) as usize,
+                clock: at(3),
+            }
+        })
+        .collect()
+}
+
+fn config(board: &str, tree: &str) -> SpotConfig {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bench_spot.json");
+    let mut cfg: SpotConfig =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    cfg.board = board.into();
+    let menu = match tree {
+        "small" => "33/60|75/60|75/60",
+        "mid" | "3bet" => "33 75/60|75/60|75/60",
+        "rich" => "33 75/60|33 75/60|33 75 125/60",
+        other => panic!("no tree {other}"),
+    };
+    let street = |text: &str| {
+        let (bet, raise) = text.split_once('/').unwrap();
+        StreetSizing {
+            bet: parse_sizes(bet).unwrap(),
+            raise: parse_sizes(raise).unwrap(),
+            donk: vec![],
+        }
+    };
+    let streets: Vec<StreetSizing> = menu.split('|').map(street).collect();
+    let streets: [StreetSizing; 3] = streets.try_into().unwrap();
+    (cfg.tree.starting_pot, cfg.tree.effective_stack) = match tree {
+        "3bet" => (200.0, 900.0),
+        _ => (60.0, 970.0),
+    };
+    cfg.tree.max_raises = 3;
+    cfg.tree.allin_threshold = 0.67;
+    cfg.tree.oop = streets.clone();
+    cfg.tree.ip = streets;
+    cfg
+}
+
+struct Clock(Instant);
+impl Clock {
+    fn lap(&mut self) -> f64 {
+        let s = self.0.elapsed().as_secs_f64();
+        self.0 = Instant::now();
+        s
+    }
+}
+
+fn heads_up(board: &str, tree: &str, plan: Plan, target: f64) {
+    let spot = Arc::new(Spot::new(config(board, tree)).unwrap());
+    let pot = spot.tree.config.starting_pot;
+    let mut s = Solver::with_storage(spot, Storage::Compressed);
+    let budget = solver::gpu::vram_info_mb().map_or(u64::MAX, |(free, _)| free * 1_000_000);
+    let _turn = solver::gpu_turn::take();
+    let all = Instant::now();
+    let mut lap = Clock(Instant::now());
+    let mut parts = String::new();
+    if plan.rounds > 0 {
+        let o = HuGpuOptions {
+            budget_bytes: Some(budget),
+            terminal_scratch: Some(true),
+            full_arenas: Some(false),
+            max_cards_per_group: Some(0),
+            turn_clusters: (plan.turns > 0).then_some(plan.turns),
+            river_clusters: (plan.rivers > 0).then_some(plan.rivers),
+            ..Default::default()
+        };
+        let mut g = GpuSolver::with_options(&s, &o).unwrap();
+        let build = lap.lap();
+        for _ in 0..plan.rounds {
+            g.iterate().unwrap();
+        }
+        g.synchronize().unwrap();
+        let rounds = lap.lap();
+        g.sync_regrets(&mut s).unwrap();
+        drop(g);
+        s.iteration = if plan.clock > 0 {
+            plan.clock
+        } else {
+            plan.rounds
+        };
+        parts = format!(
+            "first: build {build:.2} + rounds {rounds:.2} + carry {:.2}, ",
+            lap.lap()
+        );
+    }
+    let base = s.iteration;
+    let mut g = GpuSolver::new_auto(&s, budget).unwrap();
+    parts += &format!("build {:.2}, ", lap.lap());
+    let mut checks = CheckPlan::postflop(base, target);
+    let mut path = String::new();
+    let mut check_secs = 0.0;
+    loop {
+        g.iterate().unwrap();
+        if checks.due(g.iteration) {
+            g.synchronize().unwrap();
+            let t = Instant::now();
+            let pct = g.exploitability(&s).unwrap() / pot * 100.0;
+            check_secs += t.elapsed().as_secs_f64();
+            checks.measured(g.iteration, pct);
+            path += &format!(" {}:{pct:.2}", g.iteration - base);
+            if pct <= target || g.iteration - base >= MAX_ROUNDS {
+                break;
+            }
+        }
+    }
+    let solve = lap.lap();
+    println!(
+        "  {:3}:{}:{}:{} {:6.2} s  {:4} rounds  ({parts}rounds {:.2}, checks {check_secs:.2}) [{path} ]",
+        plan.rounds, plan.turns, plan.rivers, plan.clock,
+        all.elapsed().as_secs_f64(),
+        g.iteration - base,
+        solve - check_secs,
+    );
+}
+
+const R0: &str = "22+,A2s+,K9s+,Q9s+,J9s+,T8s+,97s+,87s,76s,65s,ATo+,KTo+,QJo";
+const R1: &str = "22-JJ,A2s-AJs,KTs+,QTs+,JTs,T9s,98s,87s,76s,ATo-AQo,KJo+";
+const R2: &str = "22-TT,A2s-ATs,K8s+,Q8s+,J8s+,T8s+,97s+,86s+,75s+,64s+,54s,A8o-AJo,KTo+,QTo+,JTo";
+
+fn three(board: &str, plan: Plan, target: f64) {
+    let spot = Arc::new(
+        MwSpot::new(MwSpotConfig {
+            board: board.into(),
+            ranges: [R0, R1, R2].map(String::from),
+            tree: datagen3::menu_tree3(9.0, 97.0, 0.05, 3.0),
+            seats: None,
+        })
+        .unwrap(),
+    );
+    let mut s = MwSolver::new(spot, Storage::Compressed);
+    let _turn = solver::gpu_turn::take();
+    let all = Instant::now();
+    let mut lap = Clock(Instant::now());
+    let mut parts = String::new();
+    if plan.rounds > 0 {
+        let o = MwGpuOptions {
+            turn_clusters: (plan.turns > 0).then_some(plan.turns),
+            river_clusters: (plan.rivers > 0).then_some(plan.rivers),
+            ..Default::default()
+        };
+        let mut g = MwGpuSolver::from_solver_with(&s, &o).unwrap();
+        let build = lap.lap();
+        for _ in 0..plan.rounds {
+            g.iterate().unwrap();
+        }
+        g.synchronize().unwrap();
+        let rounds = lap.lap();
+        s = g.to_cpu_regrets().unwrap();
+        drop(g);
+        s.iteration = if plan.clock > 0 {
+            plan.clock
+        } else {
+            plan.rounds
+        };
+        parts = format!(
+            "first: build {build:.2} + rounds {rounds:.2} + carry {:.2}, ",
+            lap.lap()
+        );
+    }
+    let base = s.iteration;
+    let mut g = MwGpuSolver::from_solver(&s).unwrap();
+    parts += &format!("build {:.2}, ", lap.lap());
+    let mut checks = CheckPlan::postflop(base, target);
+    let mut path = String::new();
+    let mut check_secs = 0.0;
+    loop {
+        g.iterate().unwrap();
+        if checks.due(g.iteration) {
+            g.synchronize().unwrap();
+            let t = Instant::now();
+            let pct = g.progress(0.0).unwrap().exploit_pct_pot;
+            check_secs += t.elapsed().as_secs_f64();
+            checks.measured(g.iteration, pct);
+            path += &format!(" {}:{pct:.2}", g.iteration - base);
+            if pct <= target || g.iteration - base >= MAX_ROUNDS {
+                break;
+            }
+        }
+    }
+    let solve = lap.lap();
+    println!(
+        "  {:3}:{}:{}:{} {:6.2} s  {:4} rounds  ({parts}rounds {:.2}, checks {check_secs:.2}) [{path} ]",
+        plan.rounds, plan.turns, plan.rivers, plan.clock,
+        all.elapsed().as_secs_f64(),
+        g.iteration - base,
+        solve - check_secs,
+    );
+}
+
+#[test]
+#[ignore = "benchmark: needs a CUDA device"]
+fn bench_first_pass() {
+    let what = words("FP_BENCH", "hu,mw");
+    let target: f64 = env("FP_TARGET", "0.3").parse().unwrap();
+    // the kernels compile on first use
+    let small = Plan {
+        rounds: 2,
+        turns: 0,
+        rivers: 16,
+        clock: 20,
+    };
+    if what.iter().any(|w| w == "hu") {
+        println!("(warming up)");
+        heads_up("Ks7h2d5c", "small", small, 5.0);
+        for tree in words("FP_TREE", "mid") {
+            for board in words("FP_BOARDS", "Ks7h2d,9h8h6d") {
+                println!("{board} {tree}");
+                for plan in plans("0,100:20:16:20,100:20:16:0") {
+                    heads_up(&board, &tree, plan, target);
+                }
+            }
+        }
+    }
+    if what.iter().any(|w| w == "mw") {
+        println!("(warming up)");
+        three("Ks9d4c2h", small, 5.0);
+        for board in words("FP_BOARDS3", "Ks9d4c,Ks9s4c") {
+            println!("{board} three players");
+            for plan in plans("0,100:16:16:20,100:16:16:0") {
+                three(&board, plan, target);
+            }
+        }
+    }
+}
