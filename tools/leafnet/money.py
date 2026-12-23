@@ -33,6 +33,11 @@ never trained on (the test games, and each training game by the net that did
 not see it, by kind of bounty), in % of the pot, with the flops' luck taken out as in
 depths.py. "+ Leafnet" is the whole error in the Preflop Lab: the chip share
 from the leaf net, too.
+
+A preflop solve also asks what a hand would be worth that it hardly plays: that
+decides whether the hand comes in. So every hand of a range counts in the
+training as if at least `--floor` of it were played, and a second table gives
+the error by how much of a hand is played.
 """
 
 import argparse
@@ -126,7 +131,12 @@ def limits_of(d):
     return [[float(min(a, 0)), float(max(b, 0))] for a, b in zip(lo, hi)] + [[float(d["spr"].min()), float(d["spr"].max())]]
 
 
-def tensors(d, limits=None, device="cpu"):
+def counted(d, floor):
+    """Each hand's weight in the loss: as if at least `floor` of every hand in a range were played."""
+    return d["w"] * np.where(d["range"] > 0, np.maximum(1, floor / np.maximum(d["range"], 1e-9)), 1)
+
+
+def tensors(d, limits=None, device="cpu", floor=0.0):
     """The net's inputs and its target, two rows per flop (one per player). What lies outside `limits` is read as
     the nearest of them, as in leaf_icm.rs."""
     import torch
@@ -146,7 +156,8 @@ def tensors(d, limits=None, device="cpu"):
     pot, stacks = branches(d["share"], d["prices"], d["spr"])
     return dict(gap=t(flat((stacks - pot) / d["unit"][..., None])), allin=t(K / (K + spr)),
                 own=t(np.stack([flat(d["range"]), flat(d["share"]) - 0.5], -1)), their=t(np.stack([flat(other(d["range"])), flat(other(d["share"])) - 0.5], -1)),
-                table=t(table), m=t(m), target=t(flat(target) * (flat(d["w"]) > 0)), w=t(flat(d["w"])))
+                table=t(table), m=t(m), target=t(flat(target) * (flat(d["w"]) > 0)), w=t(flat(d["w"])),
+                count=t(flat(counted(d, floor))))
 
 
 def make_net(width=64, pool=24, act="silu"):
@@ -185,17 +196,17 @@ def make_net(width=64, pool=24, act="silu"):
 
 
 def loss_of(pred, t):
-    """Every hand by its weight, and the average of the whole range next to it."""
+    """Every hand by what it counts, and the average of the whole range next to it."""
     d = pred - t["target"]
     mass = t["w"].sum(1).clamp_min(1e-6)
-    return ((t["w"] * d ** 2).sum(1) / mass).mean() + 3 * (((t["w"] * d).sum(1) / mass) ** 2).mean()
+    return ((t["count"] * d ** 2).sum(1) / t["count"].sum(1).clamp_min(1e-6)).mean() + 3 * (((t["w"] * d).sum(1) / mass) ** 2).mean()
 
 
-def train_one(d, seed, steps, held, log=print, shape=()):
+def train_one(d, seed, steps, held, log=print, shape=(), floor=0.0):
     """One net; stops at its best on the held-out training games."""
     import torch
     torch.manual_seed(seed)
-    t = tensors(d)
+    t = tensors(d, floor=floor)
     row_held = np.repeat(np.isin(d["game"], list(held)), 2)
     tr, va = torch.tensor(np.nonzero(~row_held)[0]), torch.tensor(np.nonzero(row_held)[0])
     part = lambda i: {k: v[i] for k, v in t.items()}
@@ -310,6 +321,31 @@ def report(d, fix, by=None):
     return "\n".join(lines)
 
 
+def by_play(d, fix):
+    """The error of a hand by how much of it is in the range (its most played hand is 1), every combo alike, and
+    how far too high (+) or too low the values are on average."""
+    pot = d["pot"][:, None, None]
+    base = (formula(d["solved"], d["prices"], d["spr"]) - d["money"]) / pot
+    combos = np.where(d["range"] > 0, d["w"] / np.maximum(d["range"], 1e-9), 0)
+    combos /= np.maximum(combos.max(2, keepdims=True), 1e-9)
+    pots = {}
+    for i, l in enumerate(d["leaf"]):
+        pots.setdefault(l, []).append(i)
+    lines = ["| in the range | hands | formula | corrected | formula, on average | corrected, on average |", "|---|---|---|---|---|---|"]
+    for lo, hi in ((0, 0.01), (0.01, 0.1), (0.1, 0.5), (0.5, 1)):
+        w = combos * ((d["range"] > lo) & (d["range"] <= hi))
+        cells = []
+        for e in (base, base + fix / pot):
+            top = low = 0.0
+            for i in (i for i in pots.values() if len(i) > 1):
+                u = pair_products(e[i], w[i])
+                W = np.where(np.isfinite(u), w[i].sum(0), 0)
+                top, low = top + (W * np.nan_to_num(u)).sum(), low + W.sum()
+            cells.append((root(top / max(low, 1e-9)), 100 * (w * e).sum() / max(w.sum(), 1e-9)))
+        lines.append(f"| {lo:g} to {hi:g} | {int((w > 0).sum())} | {cells[0][0]:.2f} | {cells[1][0]:.2f} | {cells[0][1]:+.2f} | {cells[1][1]:+.2f} |")
+    return "\n".join(lines)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("what", choices=["train", "score", "export"])
@@ -321,6 +357,7 @@ def main():
     ap.add_argument("--nets", type=int, default=5, help="nets to average, each with other held-out games")
     ap.add_argument("--width", type=int, default=64)
     ap.add_argument("--act", choices=["silu", "relu"], default="relu", help="the solver reads relu nets only")
+    ap.add_argument("--floor", type=float, default=0.2, help="how much of a hand counts at least, as in Leafnet v4")
     ap.add_argument("--games", type=int, help="train on the first N games only (is more data worth it?)")
     ap.add_argument("--out", default="money.pt")
     ap.add_argument("--nets-file", default="money.pt", help="what `score` and `export` read")
@@ -340,13 +377,15 @@ def main():
         print(f"{len(d['pot'])} flops of {len(set(d['leaf']))} pots in {len(games)} games")
         order = np.random.default_rng(0).permutation(games)
         held = [set(order[i::args.nets]) for i in range(args.nets)] if len(games) >= args.nets else [set(order[:1])] * args.nets
-        nets = [train_one(d, s, args.steps, held[s], shape=shape) for s in range(args.nets)]
+        nets = [train_one(d, s, args.steps, held[s], shape=shape, floor=args.floor) for s in range(args.nets)]
         limits = limits_of(d)
         torch.save(dict(nets=[n.state_dict() for n in nets], shape=shape, limits=limits), args.out)
         fix, seen = held_out(nets, held, d)
         part = {k: v[seen] for k, v in d.items()}
         print("\n% of the pot, each training game by the net that did not see it (a whole range / one hand)\n")
         print(report(part, fix[seen], np.array([bounty_kind(g) for g in part["game"]])))
+        print("\nand one hand by how much of it is played\n")
+        print(by_play(part, fix[seen]))
     else:
         saved = torch.load(args.nets_file)
         nets, limits = [], saved["limits"]
@@ -358,6 +397,8 @@ def main():
         t = load(folders(args.test), cli, args.net)
         print("\n% of the pot, on games never trained on (a whole range / one hand)\n")
         print(report(t, correction(nets, t, limits)))
+        print("\nand one hand by how much of it is played\n")
+        print(by_play(t, correction(nets, t, limits)))
         print("\nand with one net instead of the mean of all\n")
         print(report(t, correction(nets[:1], t, limits)).split("\n| ft")[0])
 

@@ -44,6 +44,23 @@ class Money(unittest.TestCase):
         np.testing.assert_allclose(money.formula(share, prices, spr), pot * (share - 0.5), atol=1e-12)
         np.testing.assert_allclose(money.money_inputs(prices, spr)[0], 0, atol=1e-12)
 
+    def test_hardly_played_hands_count(self):
+        d = made_up(4, 3, lambda m, s: 0.05 * m[..., 2:] * s)
+        d["range"][:, :, 0], d["range"][:, :, 1] = 0.001, 0
+        d["w"] = d["range"].astype(np.float64)
+        count = money.counted(d, 0.2)
+        np.testing.assert_allclose(count[:, :, 0], 0.2, rtol=1e-5)
+        self.assertEqual(count[:, :, 1].max(), 0)
+        np.testing.assert_allclose(count[d["range"] > 0.2], d["w"][d["range"] > 0.2])
+        np.testing.assert_allclose(money.counted(d, 0), d["w"])
+        # a value 3% of the pot too high shows as that in every row of the table
+        d["money"] = money.formula(d["solved"], d["prices"], d["spr"])
+        rows = money.by_play(d, np.repeat(0.03 * d["pot"], 2 * NC).reshape(d["share"].shape)).split("\n")[2:]
+        self.assertEqual(len(rows), 4)
+        for row in rows:
+            cells = [c.strip() for c in row.split("|")[1:-1]]
+            self.assertEqual(cells[2:], ["0.00", "3.00", "+0.00", "+3.00"], row)
+
     def test_it_learns_a_correction(self):
         try:
             import torch  # noqa: F401
