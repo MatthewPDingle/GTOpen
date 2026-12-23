@@ -143,6 +143,10 @@ function targetRect(t) {
 
 function position(t) {
   const r = targetRect(t);
+  // measured from the window's left edge: a fixed box is only as wide as the
+  // room right of its `left`, so where the last tip stood could squeeze this
+  // one (a wide tip then wrapped although it had room once it was moved)
+  tipEl.style.left = '0px';
   const tw = tipEl.offsetWidth;
   const th = tipEl.offsetHeight;
   const follow = pointer && t.hasAttribute('data-tip-follow-pointer');

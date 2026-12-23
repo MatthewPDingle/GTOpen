@@ -950,7 +950,10 @@ time. The page: a WHY line is one tip target (`.wr`, `display: contents`,
 so `tooltip.js` takes its children's boxes; `data-tip-click` opens it on a
 tap), and its tip shows a 13 x 13 chart of the other player's range (a
 block as tall as the hand's weight in the range, its left part in the
-line's colour as wide as the share of that hand in the line) and a table:
+line's colour as wide as the share of that hand in the line; a cost has no
+colour of its own, its bar is grey, so its hands are lit in one blue,
+`WHO_COST`: a lighter grey on the range's grey could not be told apart,
+Matt, 2026-12-23) and a table:
 the kinds of hand that bring most (`WHO_ROWS`, the small ones as one last
 row), each with its amount, its share of the range and how many of that
 kind give the reply, counted against the hands of that kind on the line's
@@ -959,7 +962,9 @@ beats). A kind that comes with and without a draw gets a row for each
 (`EXTRAS`: flush draw, open-ender, gutshot, backdoor flush draw on the
 flop, no draw), which is what answers "only the third pairs with a flush
 draw?". A call against a fold has no reply to count, so that column is
-left out. A hand checked before level 32 has no `from` (`lacksWho`): its
+left out. The tip is as wide as the chart and its widest table side by
+side need (`#tip:has(.mh-who)`): at 790 px a table with a CALLS OR RAISES
+column went under the chart and left half the tip empty. A hand checked before level 32 has no `from` (`lacksWho`): its
 lines say so in their tip and a WHICH HANDS button under the hand runs the
 one job again, as WHY's and ODDS's do. Browse's WHY does not have this yet.
 THE OPENED HAND'S LAYOUT (Pan, 2026-12-19, of ODDS and WHY in one long

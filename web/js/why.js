@@ -27,6 +27,12 @@ export const WHY_COLORS = { value: '#c24345', bluff: '#7a5cc9', denial: '#b8691f
 export const WHY_REST = '#262d27';
 export const WHY_PENDING = '#555555';
 export const WHY_COST = '#5a5a5a';
+/** The hands of a cost line in the chart of its tip (My Hands, `whoTip`). Not
+ *  WHY_COST: the chart draws the range itself in grey, and a lighter grey on
+ *  it could not be told apart (Matt, 2026-12-23). One colour for every cost,
+ *  since a chart shows one line; a blue that is no gain's colour and carries
+ *  the chart's white letters. */
+export const WHO_COST = '#4f86d9';
 
 /** The names of the parts. 'draw' is every gain from a better hand that stays
  *  in: a draw's bigger pot or a made hand's cheaper price, so its name goes

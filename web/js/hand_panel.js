@@ -15,7 +15,7 @@ import { RARE_STEP } from './preflop_reach.js';
 import { decisionWhys, lacksWhy, whyNote, bluffNote } from './hand_why.js';
 import { oddsOf, oddsNote } from './hand_odds.js';
 import { WHO_LEVEL, whoAbout, sharePct, oftenPct, bbSigned, replyVerb } from './hand_who.js';
-import { WHY_COLORS, WHY_COST } from './why.js';
+import { WHY_COLORS, WHY_COST, WHO_COST } from './why.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pc = x => `${Math.round((x || 0) * 100)}%`;
@@ -240,7 +240,10 @@ export function handPanel({ level, fold }) {
       return fix && level() >= WHO_LEVEL
         ? 'data-tip="Which hands this line means was not kept when this hand was checked. Press WHICH HANDS under the hand to work it out." data-tip-click' : '';
     }
-    const color = r.amount > 0 ? WHY_COLORS[r.part] : '#8a8a8a';
+    // a gain's hands are lit in the gain's colour; a cost's bar is grey, and
+    // grey on the range's own grey could not be told apart (WHO_COST)
+    const cost = !(r.amount > 0);
+    const color = cost ? WHO_COST : WHY_COLORS[r.part];
     const about = whoAbout(r.part, { who, base: w.verbs.base, closes: w.closes, reply: m.reply });
     const share = `${sharePct(m.share)} of ${who}’s range here`;
     const cols = m.reply ? 4 : 3;
