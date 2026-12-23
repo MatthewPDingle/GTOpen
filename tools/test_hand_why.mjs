@@ -198,7 +198,7 @@ const facing = (chosen, evs = [0, -0.6, -0.3], freqs = [0.7, 0.2, 0.1], mine = [
   // ace high with no draw: a better hand calls and the bet still gains because the hand can improve
   const improves = ws[0].rows.find(r => r.part === 'draw');
   assert.equal(improves.label, 'Improves');
-  assert.equal(improves.text, 'called by underpairs, with a bigger pot for when it improves');
+  assert.equal(improves.text, 'called by better underpairs, with a bigger pot for when it improves');
   // the bigger bet the user made, against the smaller one
   const big = decisionWhys({ ...d, chosen: 2, mine: [0.22, 0.77, 0.01], loss: 0.11 }, ['Ac', 'Js']).find(w => w.other === 1);
   assert.equal(big.head, 'Bet 1.75 (30%) is best: your bet compared with Bet 1.75 (30%)');
