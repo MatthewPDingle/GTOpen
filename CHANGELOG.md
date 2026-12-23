@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.67.3 - 2026-12-23
+
+- My Hands: the Pot odds line of an opened hand now ends with the same price as betting odds, the pot to your call. A bet of 5.5 into 16.6 reads 20% and 4:1.
+
 ## 1.67.2 - 2026-12-23
 
 - My Hands: the box that shows which hands a WHY line means no longer has an empty half. On lines like Value, where the last column reads CALLS OR RAISES, the table dropped under the small chart; now it sits beside it, as it does for the other lines.
