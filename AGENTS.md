@@ -779,13 +779,25 @@ against those still in when the user first acts (10 bb beside 100 and 12 needs
 69%, beside 56 and 56 it is 54%). Comparing every stack instead was tried on
 the same solves: it refused nearly every hand and told good grades from bad
 ones less well. A cash hand keeps its note instead: there the odd stack is the
-exception, in a tournament it is every level. Knockouts are `odd` (no bounty
-model), found by the seat lines, the name or a buy-in in three parts; so is
-an ante the big blind alone paid, which a hand has no place for yet. In a
+exception, in a tournament it is every level. An ante the big blind
+alone paid is `odd`: a hand has no place for it yet. In a
 game with payouts `handIcm` gives the flop the hand's OWN stacks, for every
 hand and not only a tournament's: the export's are the game's, and the
 server refuses a flop played deeper than `behind`. How many players are left
 is in no file, so the stage is what the user chose in the Lab.
+KNOCKOUTS: `ko` ('ko' or 'mystery') comes from the name, a buy-in in three
+parts ("$4.60+$4.60+$0.80", the middle is the starting bounty) or the seat
+lines; `heads` is each seat's bounty in STARTING bounties and needs both the
+seat lines ("(1500 in chips, $6.90 bounty)", PokerStars) and the three parts.
+GGPoker writes no bounties: no `heads`, the game's are used, `gameNotes` says
+so. `bountyMisfit` is asked of EVERY hand in `gameFit`, not in `tourMisfit`:
+a typed or cash hand has no bounties and may not be graded in a game with
+them. With bounties `prizeMisfit` also takes the other player's side (a big
+bounty on the user's head changes who calls them, not their own price). In a
+stage preset a bounty of up to about 2.3 times the average stays within
+`FAR_NEED`. `handIcm` sends the hand's own bounties; the shorter stack's
+`behind` must be `effective_stack` exactly, or an all-in leaves crumbs and
+no bounty is paid.
 THE PHONE (`PHONE`, 760 px, the same line in app.css): the live hand is the
 whole screen (`.lh` fixed), an upright table (`tableHtml` shape 'tall', the
 replay uses it there too), and the answers as a sheet at the bottom; fields

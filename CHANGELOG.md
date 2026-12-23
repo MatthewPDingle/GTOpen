@@ -9,7 +9,9 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Each stage fills in the usual bounties. If you know a player's bounty, type it under **Stacks and bounties by seat**, counted in starting bounties: 3 is three times what everyone started with. After BUILD GAME, the advanced settings say what each knockout pays in big blinds.
 - There is a new stage, **Start of the tournament**, where bounties weigh the most.
 - After the flop bounties count too, for two and three players. A flop you send from a bounty game takes them along, and Setup/Solve Postflop has the same **Bounties** choice under its payouts. Whoever wins the pot with a player's last chips is paid their bounty.
-- Not yet: My Hands still lists knockout hands without checking them. Opens and calls that see a flop use a general guess of how often stacks go in there, so with bounties trust shoves and calls of a shove more than those.
+- My Hands checks knockout hands against such a game. Where the file has each player's bounty (PokerStars writes them), the hand is checked with those, before and after the flop, and the replay shows them at the seats: "KO 3x" is three starting bounties. A file without them, such as GGPoker's, is checked with the game's bounties, and a note under the hand says so.
+- A knockout hand is left out when its stacks or bounties make an all-in's price too different from the game's, and the grey tag says by how much. A hand without bounties, typed in or from a file, is not checked in a bounty game, and a knockout hand is not checked in a game without them. Knockout files you dropped before were listed only: drop them again to check them.
+- Opens and calls that see a flop use a general guess of how often stacks go in there, so with bounties trust shoves and calls of a shove more than those.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.66.0 - 2026-12-23

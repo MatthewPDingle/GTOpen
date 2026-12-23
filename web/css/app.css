@@ -2468,6 +2468,7 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-seat .bx { display: flex; flex-direction: column; align-items: center; width: 100%; padding: 3px 0 4px; background: #161616; border: 1px solid var(--line2); border-radius: 5px; line-height: 1.25; }
 .mh-seat .bx b { font: 700 10px var(--font-disp); letter-spacing: .12em; color: var(--ink-dim); }
 .mh-seat .bx span { font: 600 12px var(--font-data); color: var(--ink); }
+.mh-seat .bx small { font: 600 10px var(--font-data); color: var(--ink-dim); }
 .mh-seat .cds { height: 21px; white-space: nowrap; }
 .mh-seat .cds .mh-cd { margin: 0 1px; }
 .mh-seat .cds .bk { display: inline-block; width: 15px; height: 20px; margin: 0 1px; border-radius: 3px; border: 1px solid #4a4a4a; background: repeating-linear-gradient(135deg, #2c2c2c 0 3px, #383838 3px 6px); }

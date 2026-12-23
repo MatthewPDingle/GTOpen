@@ -211,7 +211,7 @@ export function bluffsOf(d, m, cards) {
 const TIPS = {
   odds: 'What the call costs as a share of the pot with your call in it. The call pays when it gets you back more than this share of that pot.',
   eq: 'How often your two cards win against every hand the solve’s other player has here, if the rest of the board were dealt with no more betting. A tie counts as half.',
-  eqr: 'Equity realization. The betting still to come changes what your equity is worth: you can be bet off the best hand, and you can win more when you hit. EQR is the share of your equity that calling turns into chips, by the solve’s play from here on. All-in or on the river after your call nothing is left to come, and it is 100% less rake.',
+  eqr: 'Equity realization. The betting still to come changes what your equity is worth: you can be bet off the best hand, and you can win more when you hit. EQR is the share of your equity that calling turns into chips, by the solve’s play from here on. All-in or on the river after your call nothing is left to come, and it is 100% less rake. In a game with tournament payouts the prizes and bounties are in it as well, so it can be far from 100% even then.',
   net: 'What you get less what you need, as a share of the pot with your call in it, is what the call earns more than the fold. The same difference as in the list above.',
   mdf: 'Minimum defence frequency. If your whole range folded more often than this allows, the other player would profit by betting any two cards. It is about your range, not this one hand. A solve can defend less (the bettor’s range is strong, or rake) or more (a bluff that is called still has outs).',
   bluff: 'A bet with no chance when called breaks even when it gets a fold this often: it risks the bet to win the pot. A hand that can still win when called, such as a draw, needs fewer folds. Beside it, how often the solve’s other player folds to this bet when you hold these cards.',
@@ -251,7 +251,7 @@ export function oddsOf(hand, k, d) {
     }
     if (c.eqr != null) {
       rows.push({ key: 'eqr', label: 'EQR', value: pct(c.eqr), fill: Math.max(0, Math.min(1, c.got)), mark: c.odds, over: c.got >= c.odds, tip: TIPS.eqr,
-        text: `${pct(c.eq)} equity × ${pct(c.eqr)} = ${pct(c.got)} of the pot is what the call gets you` });
+        text: `${pct(c.eq)} equity × ${pct(c.eqr)} = ${pct(c.got)} of the pot is what the call gets you${hand.ko ? ', prizes and bounties included' : ''}` });
     }
     if (c.got != null) {
       const more = Math.abs(c.gain) < 0.05 ? 'calling and folding earn the same' : c.gain > 0 ? 'calling earns more' : 'folding earns more';

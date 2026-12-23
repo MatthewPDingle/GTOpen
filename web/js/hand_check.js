@@ -85,6 +85,32 @@ export function className(cards) {
 // The stack a game seat starts with, in bb.
 const gameStack = (game, seat) => +(game?.stacks?.[seat] ?? game?.stack);
 
+// A progressive knockout pays part of a bounty and puts the rest on the
+// winner's head.
+const progressive = bounties => bounties.paid > 0 && bounties.paid < 1;
+
+/** Each game seat's bounty at a knockout hand's table, in the unit of the
+ *  game's payouts: the hand's own where its file has them, counted from the
+ *  same starting bounty, else the game's (and so for seats the hand did not
+ *  have). */
+function headsOf(hand, game, offset) {
+  const { seats, start } = game.icm.bounties;
+  return seats.map((b, i) => (hand.heads && start > 0 && i >= offset ? hand.heads[i - offset] * start : b));
+}
+
+// Why a hand's bounties are not the game's kind, or null. Every hand is asked,
+// not only a tournament's file: one typed in or from a cash table has none,
+// and a game with bounties calls far wider than it should.
+function bountyMisfit(hand, game) {
+  const b = game.icm?.bounties;
+  if (!hand.ko) return b ? 'the game has bounties, the hand has none' : null;
+  if (!b) return 'a knockout tournament, the game has no bounties';
+  if (hand.ko === 'mystery' && progressive(b)) return 'a mystery bounty tournament, the game’s bounties are progressive';
+  // bounties only come to differ where part of each goes on the winner's head
+  const grown = hand.heads?.some(x => Math.abs(x - 1) > 0.01);
+  return grown && !progressive(b) ? 'a progressive knockout, the game’s bounties are not' : null;
+}
+
 // Why a tournament hand is not one this game answers for, or null. What
 // counts is what could be won or lost: the user's stack against the biggest
 // other one, and against each player who put money in by choice; and, with
@@ -92,7 +118,6 @@ const gameStack = (game, seat) => +(game?.stacks?.[seat] ?? game?.stack);
 // a say in (10 bb beside 100 and 12 is not 10 bb beside 56 and 56).
 function tourMisfit(hand, game, offset) {
   if (+game.rake_pct > 0) return 'a tournament hand, the game takes rake';
-  if (game.icm?.bounties) return 'a tournament without bounties, the game has them';
   const bb = x => `${x < 10 ? Math.round(x * 10) / 10 : Math.round(x)} bb`;
   // a site's stacks are before the ante, the Preflop Lab's after it
   const mine = i => hand.seats[i].stack - hand.ante, theirs = i => gameStack(game, i + offset);
@@ -122,11 +147,13 @@ function gameNeed(game, me, them) {
   });
 }
 
-// Payouts that weigh differently at the hand's table: against a player who put
-// money in by choice (`paid`), or on average against everyone still in when the
+// Payouts and bounties that weigh differently at the hand's table: against a
+// player who put money in by choice (`paid`), or on average against everyone still in when the
 // user first acts. One odd stack among five that may yet fold moves little, so
 // the worst seat alone does not decide. Seats the hand did not have keep the
-// game's stack, as they do after the flop (`handIcm`).
+// game's stack, as they do after the flop (`handIcm`). With bounties the other
+// player's side counts as well: a big bounty on the user's head changes nothing
+// for the user's own price, and gets their all-ins called far wider.
 function prizeMisfit(hand, game, offset, mine, paid) {
   const first = hand.pre.findIndex(s => s.p === hand.hero);
   if (first < 0) return null;
@@ -134,14 +161,21 @@ function prizeMisfit(hand, game, offset, mine, paid) {
   const them = hand.seats.map((_, i) => i).filter(i => i !== hand.hero && !out.has(i));
   const stacks = [...Array.from({ length: offset }, (_, i) => gameStack(game, i)), ...hand.seats.map((_, i) => mine(i))];
   const seat = i => i + offset;
-  const had = needToWin(stacks, seat(hand.hero), them.map(seat), game.icm), has = gameNeed(game, seat(hand.hero), them.map(seat));
-  const gaps = them.map((i, k) => ({ i, had: had[k], has: has[k], by: Math.abs(had[k] - has[k]) }))
-    .filter(g => g.had != null && g.has != null).sort((a, b) => b.by - a.by);
+  const heads = game.icm.bounties && headsOf(hand, game, offset);
+  const had = needToWin(stacks, seat(hand.hero), them.map(seat), game.icm, heads), has = gameNeed(game, seat(hand.hero), them.map(seat));
+  const view = (i, had, has, theirs) => ({ i, had, has, theirs, by: had != null && has != null ? Math.abs(had - has) : -1 });
+  const gaps = them.map((i, k) => {
+    const mine = view(i, had[k], has[k], false);
+    if (!heads) return mine;
+    const me = seat(hand.hero), theirs = view(i, needToWin(stacks, seat(i), [me], game.icm, heads)[0], gameNeed(game, seat(i), [me])[0], true);
+    return theirs.by > mine.by ? theirs : mine;
+  }).filter(g => g.by >= 0).sort((a, b) => b.by - a.by);
   const far = by => by > FAR_NEED + 1e-6;
   const worst = gaps.find(g => paid.has(g.i) && far(g.by)) || (far(gaps.reduce((a, g) => a + g.by, 0) / gaps.length) ? gaps[0] : null);
   if (!worst) return null;
   const pct = x => `${Math.round(100 * x)}%`;
-  return `with these stacks an all-in against ${hand.seats[worst.i].pos} has to win ${pct(worst.had)} of the time, in the game ${pct(worst.has)}`;
+  const pos = hand.seats[worst.i].pos;
+  return `with these stacks${hand.heads ? ' and bounties' : ''} ${worst.theirs ? `${pos}’s all-in against you` : `an all-in against ${pos}`} has to win ${pct(worst.had)} of the time, in the game ${pct(worst.has)}`;
 }
 
 /**
@@ -180,7 +214,7 @@ export function gameFit(hand, game) {
     const to = game.posts?.[posted[0]];
     if (Math.abs(mine.to - to) > FAR_BB) return { ok: false, why: `the straddle was ${bb(mine.to)}, the game’s is ${bb(to)}` };
   }
-  const why = hand.tour != null ? tourMisfit(hand, game, offset) : null;
+  const why = bountyMisfit(hand, game) || (hand.tour != null ? tourMisfit(hand, game, offset) : null);
   if (why) return { ok: false, why };
   return { ok: true, offset };
 }
@@ -199,6 +233,7 @@ export function gameNotes(hand, game) {
   if (hand.tour == null && stack > 0 && mine > 0 && (mine < stack * 0.7 || mine > stack * 1.5)) {
     notes.push(`you had ${Math.round(mine)} bb, the game is solved at ${Math.round(stack)} bb`);
   }
+  if (hand.ko && !hand.heads) notes.push('the file does not say what each player’s bounty was: the game’s bounties were used');
   if (hand.tour != null && game.payouts === false) notes.push('this tournament hand was checked for chips: the game has no tournament payouts');
   return notes;
 }
@@ -569,21 +604,31 @@ export function flopJob(hand, exp, { held = [], offset = 0, menu = DEFAULT_MENU,
   };
 }
 
-// The game's payouts with the hand's own stacks. The export has the game's:
-// they price another hand's prizes, and the server refuses a flop played
-// deeper than they are. Seats the hand did not have keep the game's stack, as
-// before the flop, and the other tables stay as the game has them. Three
-// decimals, as Setup's boxes hold them (OPEN IN BROWSE), and the two players'
-// rounded up: neither may be under the stack the flop is played with.
+// The game's payouts with the hand's own stacks and bounties. The export has
+// the game's: they price another hand's prizes, and the server refuses a flop
+// played deeper than they are. Seats the hand did not have keep the game's, as
+// before the flop, and the other tables stay as the game has them. The two
+// players' stacks are rounded as `effective_stack` is: the shorter one may not
+// be under it, and must have nothing left after an all-in, or their bounty
+// would not be paid.
 function handIcm(icm, hand, { flop, first, last }, offset, game) {
-  const up = x => Math.ceil(x * 1e3 - 1e-6) / 1e3, near = x => Math.round(x * 1e3) / 1e3;
+  const near = x => Math.round(x * 1e3) / 1e3;
   const folded = hand.seats.map((_, i) => i).filter(i => i !== first && i !== last).map(i => near(flop.behind[i]));
   const absent = Array.from({ length: offset }, (_, i) => gameStack(game, i));
-  return {
+  const out = {
     ...icm,
-    behind: [first, last].map(i => up(flop.behind[i])),
+    behind: [first, last].map(i => round(flop.behind[i])),
     others: [...absent, ...folded, ...(game?.icm?.field || [])].filter(x => x > 1e-9),
   };
+  if (icm.bounties && game?.icm?.bounties) {
+    const heads = headsOf(hand, game, offset), two = [first, last].map(i => i + offset);
+    out.bounties = {
+      ...icm.bounties,
+      seats: two.map(i => heads[i]),
+      elsewhere: heads.reduce((a, b, i) => (two.includes(i) ? a : a + b), game.icm.bounties.elsewhere || 0),
+    };
+  }
+  return out;
 }
 
 const round = x => Math.round(x * 1e4) / 1e4;
