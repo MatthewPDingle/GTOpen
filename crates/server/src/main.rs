@@ -1697,6 +1697,12 @@ fn gpu_solve_loop(
     let started = std::time::Instant::now();
     let budget = gpu_budget().0 * 1_000_000;
     let headstart = first_pass(solver, stop, app, req, budget, started);
+    if stop.load(Ordering::Relaxed) && app.discard_solve.load(Ordering::Relaxed) {
+        // another spot takes its place: nobody will look at this one
+        end_sweep(app);
+        app.status.lock().unwrap().state = "stopped".to_string();
+        return Ok(());
+    }
     let (mut gpu, pot, base) = {
         let mut s = lock_unpoisoned(&solver);
         // fits restart their node's average before the arenas are uploaded

@@ -568,6 +568,9 @@ fn run(
         use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
         let started = Instant::now();
         let headstart = first_pass(&solver, &stop, &status, &req, started);
+        if discard.load(Ordering::Relaxed) {
+            return Ok("stopped"); // another spot takes its place
+        }
         let gpu = {
             let mut s = lock_unpoisoned(&solver);
             // (the card reads none of the branches this fills)

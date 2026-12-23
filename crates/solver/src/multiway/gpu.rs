@@ -3433,6 +3433,8 @@ mod tests {
         assert!(e < 5.0, "flop exploitability {e}% pot");
     }
 
+    /// Planning alone (no device): grouping kicks in under a small budget
+    /// and fails cleanly under a tiny one.
     #[test]
     fn plan_groups_under_budget() {
         let sp = spot("Ks9d4c", [60.0; 3], "50", "a", 0.0);

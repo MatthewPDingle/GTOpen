@@ -108,6 +108,10 @@ impl FirstPass {
         }
         self.left -= 1;
         self.gpu.iterate()?;
+        if self.left % 5 == 0 {
+            // few rounds wait on the card, so STOP is answered at once
+            self.gpu.synchronize()?;
+        }
         Ok(true)
     }
 

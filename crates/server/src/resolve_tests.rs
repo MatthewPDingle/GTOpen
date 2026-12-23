@@ -201,3 +201,55 @@ fn a_report_answers_a_player_in_full() {
     assert!(plain <= target, "{plain}");
     assert!(answer <= target, "{answer}");
 }
+
+/// STOP during the quick first pass of a flop (`solver::first_pass`): the
+/// solve ends on the real game, and the accuracy shown is the real one of the
+/// strategy it leaves.
+#[cfg(feature = "gpu")]
+#[tokio::test]
+async fn stop_in_the_first_pass_shows_the_real_accuracy() {
+    let state = Arc::new(AppState::default());
+    let flop = SpotRequest {
+        board: "Kh9d5c".into(),
+        ..spot(IP, "50")
+    };
+    let solver = build(&state, flop).await;
+    if solver::first_pass::Plan::of(&lock_unpoisoned(&solver), 0.1).is_none() {
+        return; // too small for one, or left out by the test switch
+    }
+    let req = SolveRequest {
+        max_iterations: 5000,
+        target_exploit_pct: 0.1,
+        check_every: None,
+        algorithm: None,
+        trust: None,
+        sweep: None,
+    };
+    let _ = start_solve(State(state.clone()), Json(req)).await.unwrap();
+    let status = || lock_unpoisoned(&state.status).clone();
+    while status().iteration == 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    let st = status();
+    assert!(st.gpu && st.iteration < WARM_CLOCK);
+    assert!(st.history.is_empty() && st.exploit_pct == 0.0);
+    let _ = stop_solve(State(state.clone())).await;
+    while status().state == "running" {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let st = status();
+    assert_eq!(
+        (st.state.as_str(), st.iteration),
+        ("stopped", WARM_CLOCK + 1),
+        "{}",
+        st.error
+    );
+    let mut s = lock_unpoisoned(&solver);
+    s.ensure_symmetric();
+    let real = s.exploitability() / 100.0 * 100.0;
+    assert!(
+        (st.exploit_pct - real).abs() < 0.05,
+        "{} shown, really {real}",
+        st.exploit_pct
+    );
+}

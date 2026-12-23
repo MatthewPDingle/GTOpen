@@ -1323,6 +1323,27 @@ then `compare`), not a setting. Tests: `tests/warm.rs`, the `Carry` tests in
 `sweep.rs`, `tests/gpu.rs::gpu_warm_start_is_a_head_start`; manual bench
 `tests/warm_bench.rs`.
 
+The quick first pass (`crates/solver/src/first_pass.rs`, card only; the idea is
+Thomas-MMJ's, #291): before a flop is solved from nothing, a much smaller game
+is, in which similar turn cards and similar river cards are one card
+(`clusters.rs`). Its regrets go to every card (each hand takes them from the
+hands that play alike on the card that was solved: suit for suit where that is
+the same hand, else the nearest equities), and the real game then starts as
+every warm start does, with an empty average and the clock at `WARM_CLOCK`.
+- `Plan::of` / `Plan::of_three` decide by themselves whether a solve gets one:
+  never a setting. Not with locks, fits, a player model or a saved solve, and
+  not in reports, My Hands or the pool generator.
+- The small game's own accuracy means little (it called itself 0.3% where the
+  real game stood at 2.2 and 2.9%): never show it. So the server shows no
+  accuracy before the real game is measured, and STOP during the pass still
+  plays and measures one round of the real game.
+- `iteration` in the status runs from 0 to 20 during the pass and goes on from
+  there; the time includes the pass. If anything about the pass fails, the
+  solve starts from nothing.
+- `SOLVER_FIRST_PASS=0` leaves it out: a test switch, not a setting. Tests:
+  `tests/first_pass.rs` (card), those in `clusters.rs`; manual bench
+  `tests/first_pass_bench.rs`.
+
 When a solve checks its accuracy (`crates/solver/src/check_plan.rs`): a check
 changes nothing in the solve but costs as much as a few rounds, so
 `CheckPlan` leaves out those that cannot be the last one. Checks stay on the
