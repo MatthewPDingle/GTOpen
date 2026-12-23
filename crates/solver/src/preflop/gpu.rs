@@ -33,6 +33,7 @@ mod exact_reuse;
 mod icm;
 mod large_game;
 mod leaf3;
+mod leaf_icm;
 mod narrow_offsets;
 mod net;
 mod removal;

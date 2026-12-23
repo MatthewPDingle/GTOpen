@@ -451,7 +451,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       statusChip(legacy ? 'older flop values' : VALUE_LABEL[value],
         legacy
           ? 'This saved game keeps the flop values it was solved with. RE-SOLVE continues it; BUILD GAME starts a game with the current ones.'
-          : valueTip(value, !!builtCfg.icm, three)),
+          : valueTip(value, !!builtCfg.icm, three, !!builtCfg.leaf_net_icm)),
       ...(S.multiwayModel ? [three && S.multiwayModel === 'coupled_deck_v1'
         ? statusChip(THREE_NET_LABEL, THREE_NET_TIP)
         : statusChip(MULTIWAY_LABEL[S.multiwayModel] || S.multiwayModel,
@@ -849,7 +849,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // the value model and, for learned flop values, its net
   function model() {
     return {
-      realization: NEW_GAME_MODEL, ...leafNets.config(true, !!icmControls.config().icm),
+      realization: NEW_GAME_MODEL, ...leafNets.config(true, icmControls.config().icm),
       ...blockersConfig(!!icmControls.config().icm, serverLevel),
     };
   }

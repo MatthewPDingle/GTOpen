@@ -70,6 +70,32 @@ impl PostflopIcm {
             .unwrap_or_else(|| vec![effective; players])
     }
 
+    /// What the money of a heads-up flop comes down to for each player, in
+    /// bb from an even split of the pot: winning the pot, losing it, winning
+    /// it with the stacks in, losing it with the stacks in, and winning with
+    /// all but a thousandth of the stacks in, where nobody is out yet (what
+    /// is missing there is the bounty). The Preflop Lab's payout model prices
+    /// a flop between the first four.
+    pub fn flop_prices(&self, pot: f64, stack: f64) -> [[f64; 5]; 2] {
+        let half = pot / 2.0;
+        let reference: Vec<f64> = self.behind_for(2, stack).iter().map(|b| b + half).collect();
+        let pricer = IcmPricer::new(self, reference.clone());
+        let after = |winner: usize, stake: f64| -> [f64; 2] {
+            let mut s = [0, 1].map(|p| reference[p] - half - stake);
+            s[winner] += pot + 2.0 * stake;
+            pricer.value_heads_up(s)
+        };
+        [0, 1].map(|p| {
+            [
+                after(p, 0.0)[p],
+                after(1 - p, 0.0)[p],
+                after(p, stack)[p],
+                after(1 - p, stack)[p],
+                after(p, stack * 0.999)[p],
+            ]
+        })
+    }
+
     pub fn validate(&self, players: usize, effective: f64, rake_pct: f64) -> Result<(), String> {
         if self.payouts.is_empty() || self.payouts.iter().any(|p| !p.is_finite() || *p < 0.0) {
             return Err("ICM payouts must be a list of finite, non-negative prizes".into());

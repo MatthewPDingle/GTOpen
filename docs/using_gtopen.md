@@ -30,6 +30,7 @@ The Preflop Lab does not play out the flop, turn and river. It estimates what ea
 
 - **Two-player flops** use **learned flop values**: a neural net (the leaf net, `cache/leaf_net_v4.bin`) trained on exact flop solves. It values hands by how they play after the flop and counts rake on the final pot.
 - **Three-player flops** use a second net (`cache/leaf_net_3p_v1.bin`) trained on solved three-player flops, except in games with tournament payouts. Without it a three-way flop was valued as if everyone checked to showdown, which gives every hand its full share of the pot and made calls into three-way pots look too good.
+- **Tournament payouts and bounties** use one more net on two-player flops (`cache/leaf_net_icm_v1.bin`), trained on flops solved for prize money: it knows that players take fewer risks near the money and more when a bounty can be won.
 - **Pots with four or more players and all-in pots** use a simpler estimate.
 - **Blockers** are on for every new game, tournament payouts included: each hand accounts for the cards it takes away from the other players' ranges.
 

@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.70.0 - 2026-12-24
+
+- Preflop Lab: new tournament games, with and without bounties, value flops better. Leafnet learned from flops played for chips, and a fixed rule turned its answer into prize money. A second small net now corrects that rule. It learned from 8,160 flops of 136 tournament games, each solved once for chips and once for prize money, with knockout, progressive and mystery bounties and without.
+- Measured on eight bounty games the net never saw, 768 flops: the step from chips to prize money is now off by 0.4% of the pot for a whole range (1.4% before) and by 0.7% for one hand (2.2% before). All eight got better. The start of a progressive tournament gained least: 1.0% for a range, 1.9% before.
+- How play changes, in two progressive games with 20 bb: the big blind folds more to an open (28% to 34% with 100 players left, 37% to 39% at the final table), and openers fold more to a 3-bet (1 to 2 points with 100 left, 4 to 6 at the final table). At the start of a progressive tournament with 30 bb both go the other way: the big blind folds 17% instead of 19%, and most openers fold 2 to 5 points less to a 3-bet. Opening ranges hardly move; the small blind opens 2 to 3 points less. Solves take as long as before.
+- Saved games keep the values they were solved with. To use the new ones, build the game again. Games for chips are the same as before.
+
 ## 1.69.0 - 2026-12-23
 
 - After the flop: solves that start on the flop finish sooner on your graphics card. GTOpen first plays a much smaller version of the spot, in which similar turn cards and similar river cards count as one. The real solve then starts from what that taught it instead of from nothing. There is nothing to set: GTOpen does this by itself where it saves time.

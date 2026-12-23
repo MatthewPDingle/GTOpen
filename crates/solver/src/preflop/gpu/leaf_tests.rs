@@ -185,11 +185,13 @@ fn gpu_leaf_refresh_matches_cpu() {
     use crate::preflop::leafnet::LeafNet;
 
     for (net_name, card_removal, weight, payouts) in [
-        ("v1", false, 1.0f32, false),
-        ("v4", false, 1.0f32, false),
-        ("v4", true, 1.0f32, false),
-        ("v1", false, 0.3f32, false),
-        ("v4", true, 1.0f32, true),
+        ("v1", false, 1.0f32, "none"),
+        ("v4", false, 1.0f32, "none"),
+        ("v4", true, 1.0f32, "none"),
+        ("v1", false, 0.3f32, "none"),
+        ("v4", true, 1.0f32, "prizes"),
+        ("v4", true, 1.0f32, "bounties and the payout net"),
+        ("v1", false, 0.3f32, "bounties and the payout net"),
     ] {
         let net = Arc::new(LeafNet::load_named(Some(net_name)).expect("shipped net"));
         let mut cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
@@ -199,16 +201,29 @@ fn gpu_leaf_refresh_matches_cpu() {
             "card_removal": card_removal,
         }))
         .unwrap();
-        if payouts {
+        let mut icm = serde_json::json!({"payouts": [50.0, 30.0, 20.0]});
+        let payout_net = (payouts == "bounties and the payout net").then(|| {
+            icm["field_groups"] = serde_json::json!([{"stack": 25.0, "count": 6}]);
+            icm["bounties"] = serde_json::json!(
+                {"start": 1.0, "seats": [4.0, 1.0, 2.0], "elsewhere": 9.0, "paid": 0.5}
+            );
+            Arc::new(crate::preflop::leaf_icm::random_net(3, 11))
+        });
+        if payouts != "none" {
             (cfg.rake_pct, cfg.rake_cap) = (0.0, 0.0);
-            cfg.icm =
-                serde_json::from_value(serde_json::json!({"payouts": [50.0, 30.0, 20.0]})).unwrap();
+            cfg.icm = serde_json::from_value(icm).unwrap();
         }
         let mut s_gpu = PreflopSolver::new(cfg.clone(), table()).unwrap();
         s_gpu.install_leaf_net(net.clone()).unwrap();
+        if let Some(p) = &payout_net {
+            s_gpu.install_payout_net(p.clone()).unwrap();
+        }
         s_gpu.set_leaf_schedule(u32::MAX, Some(weight));
         let mut s_cpu = PreflopSolver::new(cfg, table()).unwrap();
         s_cpu.install_leaf_net(net).unwrap();
+        if let Some(p) = &payout_net {
+            s_cpu.install_payout_net(p.clone()).unwrap();
+        }
         s_cpu.set_leaf_schedule(u32::MAX, Some(weight));
 
         let mut g = PreflopGpu::new(&s_gpu, 4000).expect("test requires CUDA");

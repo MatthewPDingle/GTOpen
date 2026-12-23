@@ -13,6 +13,9 @@
 //! and raises by kind of spot (cold calls, overcalls and squeezes are the
 //! rows "facing an open" and "facing an open and a caller"), how often a
 //! hand sees a flop heads-up or three-way, and each seat's value.
+//! In a game with tournament payouts the net compared is the payout net
+//! (`leaf_net_icm`, tools/leafnet/money.py) instead: the first solve prices
+//! flops with the plain rule, the second with the net.
 //! `--save STEM` keeps the solved games as STEM-plain.gtop and, with a net,
 //! STEM-net.gtop (for `solve-cli datagen leaves3`: the ranges each solve
 //! brings to its three-player flops). `--gpu MB` (a build with the `gpu`
@@ -22,15 +25,23 @@
 use solver::preflop::{
     equity::EquityTable,
     leaf3::{shipped3, LeafNet3},
+    leaf_icm::{shipped_icm, PayoutNet},
     shape::{Shape, SPOTS},
     PreflopConfig, PreflopSolver,
 };
 use std::{sync::Arc, time::Instant};
 
+/// The net to compare, from a file.
+enum Net {
+    ThreePlayer(Arc<LeafNet3>),
+    Payout(Arc<PayoutNet>),
+}
+
 struct Solved {
     shape: Shape,
     gaps: Vec<f64>,
     evs: Vec<f64>,
+    /// The rounds alone, without the wait for the card.
     seconds: f64,
     /// Reach-weighted mean and largest size of the net's correction, as a
     /// share of the pot, the flops priced, and the reach-weighted share of
@@ -42,14 +53,19 @@ fn solve(
     cfg: &PreflopConfig,
     eq: &Arc<EquityTable>,
     rounds: u32,
-    net: Option<&Arc<LeafNet3>>,
+    net: Option<&Net>,
     save: Option<String>,
     gpu_mb: Option<u64>,
 ) -> Solved {
     let mut s = PreflopSolver::new(cfg.clone(), eq.clone()).unwrap_or_else(|e| fail(e));
-    if let Some(net) = net {
-        s.install_leaf3_net(net.clone()).unwrap_or_else(|e| fail(e));
+    match net {
+        Some(Net::ThreePlayer(net)) => s.install_leaf3_net(net.clone()),
+        Some(Net::Payout(net)) => s.install_payout_net(net.clone()),
+        None => Ok(()),
     }
+    .unwrap_or_else(|e| fail(e));
+    // the card is shared: hold it for the rounds, not for the checks after them
+    let turn = gpu_mb.map(|_| solver::gpu_turn::take());
     let started = Instant::now();
     let progress = |i: u32| {
         if i.is_multiple_of(100) {
@@ -68,6 +84,8 @@ fn solve(
             }
         }
     }
+    let seconds = started.elapsed().as_secs_f64();
+    drop(turn);
     s.leaf_settle(false);
     let correction = s
         .refresh_leaf3_values()
@@ -82,7 +100,7 @@ fn solve(
         shape: s.shape(),
         gaps,
         evs,
-        seconds: started.elapsed().as_secs_f64(),
+        seconds,
         correction,
     }
 }
@@ -204,23 +222,43 @@ fn main() {
                 .cfg
         }
     };
-    // the first solve is always the check-down, whatever the game names
-    let own = cfg.leaf_net_3p.take();
+    // the first solve is always the plain one, whatever the game names
+    let payouts = cfg.icm.is_some();
+    let own = if payouts {
+        cfg.leaf_net_icm.take()
+    } else {
+        cfg.leaf_net_3p.take()
+    };
+    let shipped = |p: &str| {
+        if payouts {
+            shipped_icm(p).is_ok()
+        } else {
+            shipped3(p).is_ok()
+        }
+    };
     // a shipped net goes into the settings, so the game is built and saved as the app would
     let (file, name) = match args.get(2) {
-        Some(p) if shipped3(p).is_ok() => (None, Some(p.clone())),
-        Some(p) => (
-            Some(Arc::new(
-                LeafNet3::load(p).unwrap_or_else(|e| fail(format!("{p}: {e}"))),
-            )),
-            None,
-        ),
+        Some(p) if shipped(p) => (None, Some(p.clone())),
+        Some(p) => {
+            let net = if payouts {
+                PayoutNet::load(p).map(|n| Net::Payout(Arc::new(n)))
+            } else {
+                LeafNet3::load(p).map(|n| Net::ThreePlayer(Arc::new(n)))
+            };
+            (
+                Some(net.unwrap_or_else(|e| fail(format!("{p}: {e}")))),
+                None,
+            )
+        }
         None => (None, own),
     };
-    let with_cfg = PreflopConfig {
-        leaf_net_3p: name.clone(),
-        ..cfg.clone()
-    };
+    let mut with_cfg = cfg.clone();
+    if payouts {
+        with_cfg.leaf_net_icm = name.clone();
+    } else {
+        with_cfg.leaf_net_3p = name.clone();
+    }
+    let plain_name = if payouts { "plain rule" } else { "check-down" };
     eprintln!("solving without the net");
     let plain = solve(
         &cfg,
@@ -251,7 +289,7 @@ fn main() {
         "{:<36} {:>8}   {:<19}{}",
         "spot, seat",
         "comes up",
-        "check-down",
+        plain_name,
         if with.is_some() {
             "   with the net"
         } else {
@@ -306,12 +344,12 @@ fn main() {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    println!("how a hand ends, check-down: {}", flops(&plain));
+    println!("how a hand ends, {plain_name}: {}", flops(&plain));
     if let Some(w) = &with {
         println!("how a hand ends, with net:   {}", flops(w));
     }
     println!(
-        "value per hand in bb, check-down: {} (left to gain {:.4}, {:.0} s)",
+        "value per hand in bb, {plain_name}: {} (left to gain {:.4}, {:.0} s)",
         values(&plain),
         plain.gaps.iter().sum::<f64>(),
         plain.seconds

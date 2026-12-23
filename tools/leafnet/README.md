@@ -14,6 +14,8 @@ generator. The plan behind it is the [leaf net plan](https://claude.ai/artifact/
 | `sweep.py` | Optuna over train.py's numeric CONFIG | frozen |
 | `program.md` | the autoresearch loop's rules | frozen |
 | `scaling.py` | net size x data fraction grid and the fitted scaling law (WORK/scaling/) | frozen |
+| `depths.py`, `depth_games.mjs` | how far off a net is by starting stack, on exact flops of solved preflop games with the flop luck taken out; and the games for it (10 to 100 bb, with and without bounties) | anyone |
+| `money.py`, `money_games.mjs`, `money_data.py` | trains and scores a small correction to the payout formula (what bounties and prizes change about a flop, issue 302), on flops solved for chips and for the money, and exports it as `cache/leaf_net_icm_v1.bin`; the varied tournament games it learns from; and the program that solves them, before the flop and on it | anyone (torch to train, a card to solve) |
 | `report.py` | the loop's progress and the training data as one self-contained HTML page (WORK/dashboard.html); read-only | anyone |
 
 ## Setup (once)

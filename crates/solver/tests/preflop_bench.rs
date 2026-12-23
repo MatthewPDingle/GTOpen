@@ -14,6 +14,7 @@ fn bench_pruning_six_max() {
         splash: 0.0,
         leaf_net: None,
         leaf_net_3p: None,
+        leaf_net_icm: None,
         card_removal: false,
         limper_extra: 0.0,
         caller_extra: 0.0,

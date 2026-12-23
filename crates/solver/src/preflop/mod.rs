@@ -23,6 +23,7 @@ pub mod deal;
 pub mod evidence;
 pub mod leaf3;
 pub mod leaf_fix;
+pub mod leaf_icm;
 mod leaf_model;
 pub mod leaf_total;
 pub mod leafnet;
@@ -187,6 +188,14 @@ pub struct PreflopConfig {
     /// game is priced as it was solved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaf_net_3p: Option<String>,
+    /// The payout net that corrects the leaf net's flops for tournament
+    /// payouts and bounties (leaf_icm.rs), by its shipped name ("v1"): None
+    /// is none, the formula alone of every game built before that net
+    /// shipped. Only under realization "leafnet" and with tournament
+    /// payouts; at another `icm.stack_off` than the default, which it was
+    /// trained with, it stays out. Kept in saves like `leaf_net_3p`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf_net_icm: Option<String>,
     /// Seats that may never raise: their action menus keep fold/limp/call/check
     /// but drop every raise and jam (prop-player / calling-station constraint
     /// studies). Other seats' menus are unaffected.
@@ -3179,6 +3188,18 @@ impl PreflopSolver {
         })
     }
 
+    /// The payouts (and bounties) a flop leaf of [`Self::hu_flop_leaves`] is
+    /// played for; `None` in a game for chips.
+    pub fn leaf_payouts(&self, leaf: &FlopLeaf) -> Option<crate::icm::postflop::PostflopIcm> {
+        let nd = &self.nodes[leaf.node];
+        let seats: Vec<usize> = self
+            .postflop_order()
+            .into_iter()
+            .filter(|&i| nd.live & (1 << i) != 0)
+            .collect();
+        self.export_icm(nd, &seats, true)
+    }
+
     /// Reach-weighted aggregate frequency of each action at `node`.
     fn action_freqs(&self, node: usize, reaches: &[Vec<f32>]) -> Vec<PActionFreq> {
         let nd = &self.nodes[node];
@@ -4207,6 +4228,15 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
         if cfg.icm.is_some() {
             return Err(
                 "the three-player leaf net (leaf_net_3p) does not price tournament payouts".into(),
+            );
+        }
+    }
+    if let Some(name) = cfg.leaf_net_icm.as_deref() {
+        leaf_icm::shipped_icm(name)?;
+        if cfg.realization != "leafnet" || cfg.icm.is_none() {
+            return Err(
+                "the payout net (leaf_net_icm) needs realization \"leafnet\" and tournament payouts"
+                    .into(),
             );
         }
     }

@@ -26,7 +26,17 @@ fn config(stack: f64) -> PreflopConfig {
 
 /// A game solved for `iterations`, saved under `dir`.
 fn solved(dir: &Path, eq: &Arc<EquityTable>, name: &str, stack: f64, iterations: usize) -> PathBuf {
-    let mut s = PreflopSolver::new(config(stack), eq.clone()).expect("solver");
+    solved_game(dir, eq, name, config(stack), iterations)
+}
+
+fn solved_game(
+    dir: &Path,
+    eq: &Arc<EquityTable>,
+    name: &str,
+    config: PreflopConfig,
+    iterations: usize,
+) -> PathBuf {
+    let mut s = PreflopSolver::new(config, eq.clone()).expect("solver");
     for _ in 0..iterations {
         s.iterate();
     }
@@ -223,5 +233,65 @@ fn a_game_solved_again_keeps_its_flops_line_by_line() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert!(!dir.join("c").join("inputs.jsonl").exists());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A flop of a tournament game goes out with its payouts and bounties, and a
+/// stack that is all in on it stays exactly that after the rounding: a chip
+/// left behind would mean that nobody is ever knocked out.
+#[test]
+fn a_tournament_game_exports_its_payouts() {
+    let dir = std::env::temp_dir().join(format!("gtopen_leaves_icm_{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(dir.join("cache")).unwrap();
+    let table = dir.join("cache").join("preflop_eq169.bin");
+    let eq = Arc::new(EquityTable::load_or_build(table.to_str().unwrap(), SAMPLES));
+    let mut cfg = serde_json::to_value(config(16.0)).unwrap();
+    cfg["rake_pct"] = 0.0.into();
+    cfg["rake_cap"] = 0.0.into();
+    cfg["ante"] = 0.123.into();
+    cfg["stacks"] = serde_json::json!([16.0, 9.37, 12.0]);
+    cfg["icm"] = serde_json::json!({
+        "payouts": [50.0, 30.0, 20.0],
+        "bounties": {"start": 0.1, "seats": [8.0, 4.0, 8.0], "paid": 0.5},
+    });
+    let game = solved_game(
+        &dir,
+        &eq,
+        "pko.gtop",
+        serde_json::from_value(cfg).unwrap(),
+        20,
+    );
+    let run = leaves(&dir, &game, "pko", &[]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let text = std::fs::read_to_string(dir.join("pko/inputs.jsonl")).unwrap();
+    let mut uneven = 0;
+    for line in text.lines() {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap();
+        let icm = &v["icm"];
+        assert_eq!(icm["payouts"].as_array().unwrap().len(), 3, "{line}");
+        assert!(icm["bounties"]["paid"] == 0.5, "{line}");
+        let stack = v["stack_bb"].as_f64().unwrap();
+        let behind: Vec<f64> = icm["behind"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b.as_f64().unwrap())
+            .collect();
+        assert_eq!(behind.len(), 2);
+        assert!(behind.contains(&stack), "{stack} {behind:?}");
+        assert!(behind.iter().all(|&b| b >= stack), "{stack} {behind:?}");
+        uneven += (behind[0] != behind[1]) as usize;
+    }
+    assert!(uneven > 0, "every pot has even stacks: nothing shown");
+
+    let chips = solved(&dir, &eq, "chips.gtop", 16.0, 20);
+    assert!(leaves(&dir, &chips, "chips", &[]).status.success());
+    let text = std::fs::read_to_string(dir.join("chips/inputs.jsonl")).unwrap();
+    assert!(!text.is_empty() && !text.contains("\"icm\""));
     std::fs::remove_dir_all(&dir).ok();
 }

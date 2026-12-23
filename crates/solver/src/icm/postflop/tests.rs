@@ -362,3 +362,41 @@ fn a_bounty_lowers_the_price_of_calling_a_jam() {
     assert!(expl.is_finite() && expl < 0.05, "exploitability {expl}");
     assert!(called > 0.0 && called < 1.0, "{called}");
 }
+
+#[test]
+fn flop_prices_are_chips_for_one_prize_and_show_the_bounty() {
+    let mut icm = PostflopIcm {
+        payouts: vec![100.0],
+        behind: Some(vec![17.5, 24.0]),
+        others: vec![20.0, 38.5],
+        field_groups: vec![],
+        bounties: None,
+    };
+    let (pot, stack) = (5.0, 17.5);
+    for p in icm.flop_prices(pot, stack) {
+        let want = [2.5, -2.5, 20.0, -20.0, 2.5 + 0.999 * 17.5];
+        for (got, want) in p.iter().zip(want) {
+            assert!((got - want).abs() < 1e-9, "{got} for {want}");
+        }
+    }
+    // the short player can be knocked out, the deep one keeps 6.5 bb
+    let heads = [10.0, 30.0];
+    icm.payouts = vec![50.0, 30.0, 20.0];
+    icm.bounties = Some(Bounties {
+        start: 0.0,
+        seats: heads.to_vec(),
+        elsewhere: 60.0,
+        paid: 1.0,
+    });
+    let chips = 17.5 + 24.0 + 5.0 + 20.0 + 38.5;
+    let scale = chips / (100.0 + 100.0);
+    let [short, deep] = icm.flop_prices(pot, stack);
+    let jump = |p: [f64; 5]| (p[2] - p[4]) / scale;
+    assert!(jump(short).abs() < 0.5, "nobody is out: {}", jump(short));
+    let less_shared = heads[0] * (24.0 + 2.5 + 20.0) / chips;
+    assert!(
+        (jump(deep) - (heads[0] - less_shared)).abs() < 0.5,
+        "the bounty, less its share by chips: {}",
+        jump(deep)
+    );
+}
