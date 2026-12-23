@@ -2,12 +2,20 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.65.3 - 2026-12-23
+## 1.66.1 - 2026-12-23
 
 - Postflop solves reach the same accuracy in about 10% fewer rounds, so they finish about 10% sooner. The strategy you see is an average over all rounds of a solve, and the later, better rounds now count for more in it.
 - Measured on an RTX 5090, to 0.3% of the pot: flops against one opponent need about 10% fewer rounds, turns 7%, flops with three players 11%. A flop that took 4.9 seconds now takes 4.0. A few solves gain nothing, or take a little longer.
 - The accuracy targets have not changed, and the answers are as good as before. The last digits can differ from an older version's. Saved solves open as they are and can be solved further.
 - The Preflop Lab's own solves are not affected.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.66.0 - 2026-12-23
+
+- Preflop Lab: games with tournament payouts now count blockers, as every other game has since November. The cards in your hand make some of the other players' hands less likely, so an offsuit ace gets a shove through more often than 54s does.
+- What changes: in 10 bb shove-or-fold games at a final table and on the bubble, each seat shoves about as often as before, but with other hands. Offsuit aces and kings go in, small suited connectors and small pairs come out. That is 3 to 11% of a seat's hands.
+- There is nothing to set. The tag under 4 · MODEL says "blockers". A tournament game you saved earlier keeps the solve it has; BUILD GAME starts one with blockers.
+- Solve times on an RTX 5090: a final table takes as long as before. An 8-player bubble game took 94 to 101 seconds instead of 83, because working out the blockers costs a little time in every round.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.65.2 - 2026-12-23

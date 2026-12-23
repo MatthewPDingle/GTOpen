@@ -5,8 +5,14 @@
 // it; there is no switch. A loaded game keeps what it was solved with, and
 // saves from before blockers have none.
 
-/** Engine fields for a new game: blockers, except with ICM payouts, which
- *  the engine does not combine with them. */
-export const blockersConfig = icm => (icm ? {} : { card_removal: true });
+/** The first server level that takes blockers together with tournament
+ *  payouts: an older program refuses to build such a game. */
+export const ICM_BLOCKERS_LEVEL = 35;
+
+/** Engine fields for a new game: blockers. `icm` is whether it has
+ *  tournament payouts; those games go without on a server too old for the
+ *  pair (`level` is its level, GET /api/version). */
+export const blockersConfig = (icm, level = 0) =>
+  (icm && level < ICM_BLOCKERS_LEVEL ? {} : { card_removal: true });
 /** Whether a built or loaded game was solved with blockers. */
 export const blockersOf = cfg => !!cfg?.card_removal;

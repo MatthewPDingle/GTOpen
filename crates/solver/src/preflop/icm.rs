@@ -556,22 +556,27 @@ impl PreflopSolver {
         out
     }
 
-    /// Terminal value for traverser `p` in an ICM game, times `prob` (the
-    /// product of the other seats' reach mass), as `terminal_value` returns.
+    /// Terminal value for traverser `p` in an ICM game, times `prob` (per
+    /// class, the product of the other seats' reach mass), as
+    /// `terminal_value` returns. With blockers `prob` differs by class and the
+    /// chip-EV share is the one against the conditioned range (removal.rs);
+    /// who else wins the pots the seat loses stays range against range.
     pub(super) fn icm_terminal_value(
         &self,
         tables: &IcmTables,
         node: usize,
         p: usize,
         reaches: &[Vec<f32>],
-        prob: f64,
+        prob: &[f64; NUM_CLASSES],
         out: &mut [f32],
     ) {
         let nd = &self.nodes[node];
         let term = &tables.terms[tables.index[node] as usize];
         if nd.kind == KIND_FOLD_WIN {
-            let v = (prob * term.outcomes[0].1[p] as f64) as f32;
-            out.iter_mut().for_each(|x| *x = v);
+            let v = term.outcomes[0].1[p] as f64;
+            for (x, prob) in out.iter_mut().zip(prob) {
+                *x = (prob * v) as f32;
+            }
             return;
         }
         let dists: Vec<Option<Vec<f32>>> = (0..self.n)
@@ -625,8 +630,9 @@ impl PreflopSolver {
         }
 
         if j == 0 {
-            let v = (prob * base) as f32;
-            out.iter_mut().for_each(|x| *x = v);
+            for (x, prob) in out.iter_mut().zip(prob) {
+                *x = (prob * base) as f32;
+            }
             return;
         }
         // The value is linear in b[t][h], the chance class h holds the best
@@ -641,7 +647,7 @@ impl PreflopSolver {
             let inv = nd.invested[p];
             let c = c.max(0.0);
             for h in 0..NUM_CLASSES {
-                out[h] = (prob * base + (chip[h] as f64 + prob * inv) * c / nd.pot) as f32;
+                out[h] = (prob[h] * base + (chip[h] as f64 + prob[h] * inv) * c / nd.pot) as f32;
             }
             return;
         }
@@ -658,7 +664,7 @@ impl PreflopSolver {
             }
         }
         for h in 0..NUM_CLASSES {
-            out[h] = (prob * value[h]) as f32;
+            out[h] = (prob[h] * value[h]) as f32;
         }
     }
 }

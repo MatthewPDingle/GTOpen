@@ -127,7 +127,10 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   syncSplash();
   const leafNets = createLeafNet();
   // a new game prices three-player flops with the three-player net only on a server that knows it
-  api.version().then(info => leafNets.server(info)).catch(() => leafNets.server(null));
+  // and has blockers in a tournament game only on one that takes the two together
+  let serverLevel = 0;
+  const onServer = info => { serverLevel = info?.server_level ?? 0; leafNets.server(info); };
+  api.version().then(onServer).catch(() => onServer(null));
   // hero mode's trust dial, fed by every status poll
   const trustDial = els.trust ? initPreflopTrust(els.trust, { toast, positions: () => S.positions || [] }) : null;
   // Range source: this game's solve, or the pre-solved GTO charts walked
@@ -436,12 +439,11 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const value = S.activeModel || 'unknown';
     const legacy = !currentModel(value);
     const builtCfg = JSON.parse(S.builtCfg || '{}');
-    // every new game has blockers except with ICM payouts; a save from
-    // before them keeps its solve
+    // every new game has blockers; a save from before them keeps its solve
     const blockers = blockersOf(builtCfg)
       ? statusChip('blockers', 'The cards in a hand make some of the other players\u2019 hands less likely, and this solve counts that.')
       : builtCfg.icm
-        ? statusChip('no blockers', 'Games with tournament payouts are solved without blockers for now.')
+        ? statusChip('no blockers', 'This game was solved before blockers worked with tournament payouts. RE-SOLVE continues it as it is; BUILD GAME starts a game with blockers.')
         : statusChip('no blockers', 'This game was saved before blockers were added. RE-SOLVE continues it as it is; BUILD GAME starts a game with blockers.');
     // flops three players see, priced by the three-player net
     const three = value === 'leafnet' && !!builtCfg.leaf_net_3p;
@@ -848,7 +850,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   function model() {
     return {
       realization: NEW_GAME_MODEL, ...leafNets.config(true, !!icmControls.config().icm),
-      ...blockersConfig(!!icmControls.config().icm),
+      ...blockersConfig(!!icmControls.config().icm, serverLevel),
     };
   }
 
@@ -907,7 +909,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       return false;
     }
     // the server may have been restarted on a newer build since the page opened
-    try { leafNets.server(await api.version()); } catch { /* no reply: an older server */ }
+    try { onServer(await api.version()); } catch { /* no reply: an older server */ }
     let cfg;
     try { cfg = config(); } catch (e) { toast(e.message, true); return false; }
     // A GTOpen program from before these settings would ignore them and

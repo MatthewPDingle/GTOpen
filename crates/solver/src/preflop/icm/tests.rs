@@ -62,7 +62,11 @@ fn winner_take_all_reproduces_chip_ev() {
             "max_raises": 2, "add_allin": true, "realization": "balanced"
         })),
     ];
-    for c in games {
+    let blockers = games.clone().map(|mut c| {
+        c.card_removal = true;
+        c
+    });
+    for c in games.into_iter().chain(blockers) {
         let n = c.positions.len();
         let chip = PreflopSolver::new(c.clone(), table()).unwrap();
         let icm = PreflopSolver::new(with_icm(c, &[100.0], &[25.0]), table()).unwrap();
@@ -97,6 +101,78 @@ fn winner_take_all_reproduces_chip_ev() {
             "expected flop pots with a stack-off"
         );
     }
+}
+
+/// With blockers, a heads-up terminal must pay a hand what a count over real
+/// cards gives: every opponent combo that shares no card with it, times the
+/// prize money of winning or losing the pot against that combo. A third
+/// player at another table keeps the prizes away from chips.
+#[test]
+fn heads_up_prizes_with_blockers_match_a_count_over_real_cards() {
+    let mut c = with_icm(
+        cfg(serde_json::json!({
+            "positions": ["SB", "BB"], "posts": [0.5, 1.0], "stack": 15.0, "ante": 0.125,
+            "open_raises": [2.0], "raise_mults": [2.5], "max_raises": 3, "add_allin": true,
+            "limp": true, "realization": "raw", "card_removal": true
+        })),
+        &[50.0, 30.0, 20.0],
+        &[20.0],
+    );
+    // the plain pot lottery: a pot is won or lost, whatever is behind
+    c.icm.as_mut().unwrap().stack_off = 0.0;
+    let s = PreflopSolver::new(c, table()).unwrap();
+    let tables = s.icm.as_ref().unwrap();
+    let combos: Vec<(usize, u8, u8)> = (0..52u8)
+        .flat_map(|a| (a + 1..52).map(move |b| (a, b)))
+        .map(|(a, b)| {
+            let (ra, rb, suited) = (a / 4, b / 4, a % 4 == b % 4);
+            (equity::class_index(ra.max(rb), ra.min(rb), suited), a, b)
+        })
+        .collect();
+    let w = weights(2);
+    let mut out = [0f32; NUM_CLASSES];
+    let (mut checked, mut moved) = (0, 0f64);
+    for node in 0..s.nodes.len() {
+        let nd = &s.nodes[node];
+        if nd.kind == KIND_ACTION {
+            continue;
+        }
+        let term = &tables.terms[tables.index[node] as usize];
+        for p in 0..2 {
+            let q = 1 - p;
+            let prize = |winner: usize| -> f64 {
+                let won = term.outcomes.iter().find(|(w, _)| w[0] as usize == winner);
+                won.unwrap().1[p] as f64
+            };
+            s.terminal_value(node, p, &w, &mut out);
+            for h in (0..NUM_CLASSES).step_by(5) {
+                let hero = combos.iter().find(|c| c.0 == h).unwrap();
+                let (mut want, mut chance) = (0f64, 0f64);
+                for o in combos
+                    .iter()
+                    .filter(|o| ![o.1, o.2].iter().any(|c| *c == hero.1 || *c == hero.2))
+                {
+                    let reach = w[q][o.0] as f64 / class_prob(o.0) as f64 / 1225.0;
+                    let value = if nd.kind == KIND_FOLD_WIN {
+                        term.outcomes[0].1[p] as f64
+                    } else {
+                        let e = s.eq.eq(h, o.0) as f64;
+                        e * prize(p) + (1.0 - e) * prize(q)
+                    };
+                    want += reach * value;
+                    chance += reach;
+                }
+                assert!(
+                    (out[h] as f64 - want).abs() < 1e-4 * want.abs().max(1.0),
+                    "node {node} seat {p} class {h}: {} vs {want}",
+                    out[h]
+                );
+                moved = moved.max((chance / w[q].iter().sum::<f32>() as f64 - 1.0).abs());
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 300 && moved > 0.01, "{checked} {moved}");
 }
 
 /// Flop pots with chips behind carry the risk of the stacks behind: the
@@ -390,7 +466,7 @@ fn icm_push_fold_matches_oracle() {
 
 #[test]
 fn final_table_game_solves() {
-    let c = with_icm(
+    let mut c = with_icm(
         cfg(serde_json::json!({
             "positions": ["HJ", "CO", "BTN", "SB", "BB"], "posts": [0, 0, 0, 0.5, 1],
             "stack": 25.0, "stacks": [25.0, 12.0, 40.0, 8.0, 18.0], "ante": 0.125,
@@ -400,24 +476,27 @@ fn final_table_game_solves() {
         &[40.0, 25.0, 16.0, 11.0, 8.0],
         &[],
     );
-    let mut s = PreflopSolver::new(c, table()).unwrap();
-    let mut first = None;
-    for i in 0..60 {
-        s.iterate();
-        if i == 5 {
-            first = Some(s.br_gaps().iter().sum::<f64>());
+    for blockers in [false, true] {
+        c.card_removal = blockers;
+        let mut s = PreflopSolver::new(c.clone(), table()).unwrap();
+        let mut first = None;
+        for i in 0..60 {
+            s.iterate();
+            if i == 5 {
+                first = Some(s.br_gaps().iter().sum::<f64>());
+            }
         }
+        let gaps = s.br_gaps();
+        assert!(
+            gaps.iter().all(|g| g.is_finite() && *g >= -1e-6),
+            "{gaps:?}"
+        );
+        assert!(
+            gaps.iter().sum::<f64>() < first.unwrap(),
+            "{gaps:?} vs {first:?}"
+        );
+        assert!(s.evs().iter().all(|v| v.is_finite()));
     }
-    let gaps = s.br_gaps();
-    assert!(
-        gaps.iter().all(|g| g.is_finite() && *g >= -1e-6),
-        "{gaps:?}"
-    );
-    assert!(
-        gaps.iter().sum::<f64>() < first.unwrap(),
-        "{gaps:?} vs {first:?}"
-    );
-    assert!(s.evs().iter().all(|v| v.is_finite()));
 }
 
 #[test]
@@ -426,7 +505,7 @@ fn icm_saves_use_v6_and_round_trip() {
         cfg(serde_json::json!({
             "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0], "stack": 15.0,
             "open_raises": [2.0], "raise_mults": [], "max_raises": 2, "add_allin": true,
-            "realization": "raw"
+            "realization": "raw", "card_removal": true
         })),
         &[50.0, 30.0, 20.0],
         &[12.0],

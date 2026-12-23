@@ -505,7 +505,7 @@ method from the machine), and nothing ships that makes a solve slower.
 Measure each on the bench flop and on small turn and river trees, to the
 same exploitability, before keeping any of them.
 
-- **Discount schedule.** Gamma went from the published 2 to 4 in 1.65.3
+- **Discount schedule.** Gamma went from the published 2 to 4 in 1.66.1
   (`Discounts::for_iteration` in `cfr.rs`): about a tenth fewer rounds,
   the full flop included. Alpha (1.5) and beta (0) are still the published
   values. Try alpha 1.3, and beta 0 for the first 50 rounds then 0.5.
