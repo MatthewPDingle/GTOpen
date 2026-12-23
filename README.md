@@ -68,7 +68,7 @@ GTOpen is reported to work on Apple silicon Macs, but it has not been thoroughly
 
 ### Memory
 
-Big trees need a lot of memory. The app shows the RAM and GPU memory a tree needs before you build it. A preflop game or a heads-up postflop tree too big for the GPU in one piece is solved on the GPU a part at a time with the same result, and anything that still does not fit solves on the CPU. GTOpen picks the method by itself; there is nothing to set.
+Big trees need a lot of memory. The app shows the RAM and GPU memory a tree needs before you build it. A preflop game or a postflop tree too big for the GPU in one piece is solved on the GPU in less memory, to the same accuracy, and anything that still does not fit solves on the CPU. GTOpen picks the method by itself; there is nothing to set.
 
 ## A tour of the app
 

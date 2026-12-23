@@ -2,6 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.67.1 - 2026-12-23
+
+- After the flop: spots too big for your graphics card now solve faster, and more of them stay on the card. When a spot does not fit, GTOpen keeps its numbers in a smaller form. There is nothing to set.
+- Two players: a flop that had to be solved a part at a time now takes about a quarter less time per round (RTX 5090).
+- Spots with a locked decision, a fitted player or Trust the read cannot be solved a part at a time, so the big ones went to the processor. Now they stay on the card if the smaller form fits, where a round takes a small fraction of the time.
+- Three players: more flops stay on the card. One that needed at least 3.5 GB of graphics memory now gets by with 2 GB.
+- Spots that fit your card are solved as before, with the same answers at the same speed. This matters most on cards with little memory, or while other programs fill the card.
+- In the smaller form the last digits of an answer can differ. The accuracy target is the same. To 0.3% of the pot a solve takes as many rounds as before; to 0.1% some boards take up to half as many again.
+- Thanks to Thomas-MMJ, whose pull request 289 this is built on.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.67.0 - 2026-12-23
 
 - Preflop Lab: bounty tournaments. With tournament payouts on, choose **Bounties**: knockout (the bounty is paid in full), progressive (half is paid, half goes on your own head) or mystery (counted at its average prize, once everyone left is in the money). Before this, GTOpen could only solve such a tournament as if knocking a player out paid nothing.

@@ -976,6 +976,7 @@ fn grouped_gpu_options(default_budget: u64) -> Result<Option<solver::gpu::HuGpuO
         terminal_scratch: None,
         full_arenas: None,
         max_cards_per_group,
+        small: None,
     }))
 }
 

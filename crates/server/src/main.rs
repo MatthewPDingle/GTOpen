@@ -827,7 +827,7 @@ fn tree_info(spot: &Spot, arena_mb: f64) -> TreeInfo {
     // Only a spot that may not fit whole pays for the second plan.
     #[cfg(feature = "gpu")]
     let gpu_min_mb = if gpu_available && vram_mb > gpu_cap_mb as f64 {
-        solver::gpu::estimate_low_memory_bytes(spot, true) as f64 / 1e6
+        solver::gpu::estimate_low_memory_bytes(spot, true, storage_from_env()) as f64 / 1e6
     } else {
         0.0
     };
@@ -1699,8 +1699,9 @@ fn gpu_solve_loop(
         // fits restart their node's average before the arenas are uploaded
         s.prepare_fits();
         let budget = gpu_budget().0 * 1_000_000;
-        // the normal layout whenever it fits; a tree too big for it is swept
-        // a part at a time rather than sent to the CPU (GpuSolver::new_auto)
+        // the normal layout whenever it fits; a tree too big for it is solved
+        // in smaller numbers, or a part at a time, rather than sent to the
+        // CPU (GpuSolver::new_auto)
         let mut gpu = GpuSolver::new_auto(&s, budget)?;
         let pot = s.spot.tree.config.starting_pot;
         let mut base = base;
@@ -1720,11 +1721,8 @@ fn gpu_solve_loop(
         }
         (gpu, pot, base)
     };
-    if !gpu.groups().is_empty() {
-        println!(
-            "the tree does not fit the GPU whole: solving it {} parts at a time",
-            gpu.groups().len()
-        );
+    if !gpu.groups().is_empty() || gpu.small_numbers().is_some() {
+        println!("the tree does not fit the GPU as it is: {}", gpu.describe());
     }
     {
         let mut st = app.status.lock().unwrap();

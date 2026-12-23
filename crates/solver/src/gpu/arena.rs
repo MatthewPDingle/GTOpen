@@ -4,7 +4,7 @@ use std::sync::Arc;
 use cudarc::driver::{CudaSlice, CudaStream};
 use rayon::prelude::*;
 
-use super::{e, plan::GpuPlan, write_arena};
+use super::{e, plan::GpuPlan, small::SmallLayout, write_arena};
 use crate::{cfr::Solver, store::Store, tree::KIND_ACTION};
 
 struct ActiveBlock {
@@ -51,6 +51,7 @@ impl Blocks {
     }
 }
 
+#[derive(Default)]
 pub(super) struct ArenaLayout {
     compact: bool,
     len: usize,
@@ -59,6 +60,8 @@ pub(super) struct ArenaLayout {
     inactive: Vec<InactiveBlock>,
     initial: [Vec<f32>; 2],
     zeros: Vec<f32>,
+    /// Set for a solve in small numbers, which uses nothing above.
+    small: Option<SmallLayout>,
 }
 
 // A constructor-local proof, tied to an immutable borrow of this exact Store.
@@ -106,6 +109,12 @@ impl<'a> ZeroCheck<'a> {
 
 impl ArenaLayout {
     pub(super) fn new(solver: &Solver, plan: &GpuPlan, p: usize) -> Self {
+        if let Some(small) = &plan.small {
+            return Self {
+                small: Some(SmallLayout::new(solver, plan, small, p)),
+                ..Self::default()
+            };
+        }
         let len = plan.arena_elements[p];
         let compact = len != solver.spot.tree.data_size[p] as usize
             || solver.spot.tree.nodes.iter().enumerate().any(|(i, n)| {
@@ -121,6 +130,7 @@ impl ArenaLayout {
             inactive: Vec::new(),
             initial: [Vec::new(), Vec::new()],
             zeros: Vec::new(),
+            small: None,
         };
         if compact {
             let nh = solver.spot.hands[p].len();
@@ -186,6 +196,11 @@ impl ArenaLayout {
                 .all(|block| block.initial[which] == usize::MAX)
     }
 
+    /// The small-number layout; None for a normal solve.
+    pub(super) fn small(&self) -> Option<&SmallLayout> {
+        self.small.as_ref()
+    }
+
     pub(super) fn upload(
         &mut self,
         stream: &Arc<CudaStream>,
@@ -218,9 +233,13 @@ impl ArenaLayout {
         if zero {
             // Fresh compressed arenas need neither f32 host decoding nor a
             // host-to-device copy. Inactive positive-zero sentinels stay intact.
-            let device = stream.alloc_zeros::<f32>(self.len).map_err(e)?;
+            let len = self.small.as_ref().map_or(self.len, |s| s.words(which));
+            let device = stream.alloc_zeros::<f32>(len).map_err(e)?;
             stream.synchronize().map_err(e)?;
             return Ok(device);
+        }
+        if let Some(small) = &self.small {
+            return Self::upload_small(small, stream, store, which, staging);
         }
         if !self.compact {
             if let Store::F32(b) = store {
@@ -330,6 +349,21 @@ impl ArenaLayout {
         Ok(device)
     }
 
+    fn upload_small(
+        small: &SmallLayout,
+        stream: &Arc<CudaStream>,
+        store: &Store,
+        which: usize,
+        staging: &mut [f32],
+    ) -> Result<CudaSlice<f32>, String> {
+        small.pack(store, which, staging)?;
+        let device = stream
+            .clone_htod(&staging[..small.words(which)])
+            .map_err(e)?;
+        stream.synchronize().map_err(e)?;
+        Ok(device)
+    }
+
     /// Upload an explicit store of player `p`'s layout (the free villain's
     /// arenas). Inactive blocks are left out: the main upload's snapshots
     /// restore them on download.
@@ -338,9 +372,13 @@ impl ArenaLayout {
         stream: &Arc<CudaStream>,
         solver: &Solver,
         p: usize,
+        which: usize,
         store: &Store,
         staging: &mut [f32],
     ) -> Result<CudaSlice<f32>, String> {
+        if let Some(small) = &self.small {
+            return Self::upload_small(small, stream, store, which, staging);
+        }
         let data = &mut staging[..self.len];
         if !self.compact {
             if let Store::F32(b) = store {
@@ -399,6 +437,10 @@ impl ArenaLayout {
         store: &Store,
         data: &[f32],
     ) {
+        if let Some(small) = &self.small {
+            small.unpack(store, which, data);
+            return;
+        }
         if !self.compact {
             write_arena(solver, store, p, data);
             return;
@@ -464,6 +506,7 @@ mod tests {
             },
             initial: [Vec::new(), Vec::new()],
             zeros: vec![0.0; 2],
+            small: None,
         }
     }
 

@@ -2,13 +2,15 @@
 //! tree, with regrets/strategy resident in VRAM.
 //!
 //! Supports DCFR/CFR+, fixed node locks, suit isomorphism and either CPU
-//! storage mode. GPU arithmetic remains f32. Queries and saves use a CPU
+//! storage mode. GPU arithmetic remains f32; a solve too big for the card
+//! may keep smaller numbers there (small.rs). Queries and saves use a CPU
 //! `Solver`; call `sync_to_cpu` to download its arenas.
 
 mod arena;
 #[cfg(feature = "preflop-research")]
 mod continuation;
 pub mod plan;
+pub(crate) mod small;
 #[cfg(feature = "preflop-research")]
 pub use continuation::{StoredContinuationGpu, StoredWorkspace, SymmetricContinuationGpu};
 #[cfg(feature = "preflop-research")]
@@ -26,8 +28,10 @@ use cudarc::driver::{
     sys, CudaContext, CudaFunction, CudaGraph, CudaModule, CudaSlice, CudaStream, DevicePtr,
     LaunchConfig, PushKernelArg,
 };
+pub use plan::RiverMode;
 use plan::{GpuPlan, HuLayout, LevelSpan, PlanOptions, SweepSpans};
 use rayon::prelude::*;
+use small::Small;
 
 use crate::{
     cfr::{Algorithm, Discounts, Solver},
@@ -91,6 +95,20 @@ pub struct HuGpuOptions {
     /// groups keep terminal cfvs in the scratch and refuse locks, fits and
     /// "trust the read".
     pub max_cards_per_group: Option<usize>,
+    /// Keep the solve in small numbers on the device: 16 bits instead of f32,
+    /// and the river as given (a spot that starts there always 16). Needs
+    /// [`crate::Storage::Compressed`]. [`GpuSolver::new_auto`] picks it by
+    /// itself, and only for solves that do not fit the card whole in f32.
+    pub small: Option<RiverMode>,
+}
+
+impl HuGpuOptions {
+    fn small_for(&self, root_street: u8) -> Option<RiverMode> {
+        self.small.map(|river| match root_street {
+            0 | 1 => river,
+            _ => RiverMode::Exact16,
+        })
+    }
 }
 
 /// What [`estimate_hu_layout`] predicts [`GpuSolver::with_options`] does.
@@ -152,7 +170,15 @@ pub fn estimate_hu_layout(
     let terminal_scratch = o
         .terminal_scratch
         .unwrap_or(!spot.tree.config.general_sum());
-    let plan = GpuPlan::build_with(spot, use_iso, &PlanOptions { terminal_scratch });
+    let small = o.small_for(spot.tree.root_street);
+    let plan = GpuPlan::build_with(
+        spot,
+        use_iso,
+        &PlanOptions {
+            terminal_scratch,
+            small,
+        },
+    );
     let blocker = (o.terminal_scratch == Some(false)).then_some("terminal cfvs forced resident");
     let budget = o.budget_bytes.unwrap_or(u64::MAX);
     match choose_layout(spot, &plan, o, budget, true, false, None, blocker, 0) {
@@ -184,17 +210,33 @@ fn low_memory_options(
         terminal_scratch: Some(true),
         full_arenas: None,
         max_cards_per_group,
+        small: None,
     }
 }
 
-/// The least VRAM [`GpuSolver::new_auto`] can solve `spot` in (one
-/// first-layer card per group, its last resort), with the 512 MiB the budget
-/// check keeps free. For a solve without node locks, fits or "trust the
-/// read". CPU only: builds the plan, no CUDA.
-pub fn estimate_low_memory_bytes(spot: &crate::game::Spot, use_iso: bool) -> u64 {
-    estimate_hu_layout(spot, use_iso, &low_memory_options(None, Some(1)))
-        .bytes
-        .total()
+/// Whether `solver` can be solved in small numbers: its host arenas are the
+/// 16-bit ones that go to the card as they are, and no hand starts with more
+/// weight than a 16-bit reach holds.
+fn small_numbers_hold(solver: &Solver) -> bool {
+    solver.storage == crate::store::Storage::Compressed
+        && solver.spot.weights.iter().flatten().all(|&w| w <= 1.0)
+}
+
+/// The least VRAM [`GpuSolver::new_auto`] can solve `spot` in (its last
+/// resort: one first-layer card per group, in the smallest numbers `storage`
+/// allows), with the 512 MiB the budget check keeps free. For a solve without
+/// node locks, fits or "trust the read". CPU only: builds the plan, no CUDA.
+pub fn estimate_low_memory_bytes(
+    spot: &crate::game::Spot,
+    use_iso: bool,
+    storage: crate::store::Storage,
+) -> u64 {
+    let small = storage == crate::store::Storage::Compressed;
+    let o = HuGpuOptions {
+        small: small.then_some(RiverMode::CompactU8Sqrt),
+        ..low_memory_options(None, Some(1))
+    };
+    estimate_hu_layout(spot, use_iso, &o).bytes.total()
 }
 
 /// The smallest budget [`GpuSolver::new_with_budget`] accepts for `spot`. For
@@ -206,6 +248,7 @@ pub fn estimate_resident_bytes(spot: &crate::game::Spot, use_iso: bool) -> u64 {
         use_iso,
         &PlanOptions {
             terminal_scratch: false,
+            small: None,
         },
     );
     let compact = (plan.arena_elements[0] + plan.arena_elements[1]) as u64 * 8;
@@ -260,10 +303,13 @@ fn choose_layout(
     // `payload`: lock and fit bytes beyond the placeholders in table_bytes()
     let tables = plan.table_bytes() + payload;
     let check_tables = if legacy { 0 } else { tables };
+    // small numbers have no full layout, whatever the host store
+    let f32_store = f32_store && plan.small.is_none();
     let staging = plan.staging_bytes();
     let ds = spot.tree.data_size;
     let full_bytes = (ds[0] + ds[1]) * 8;
-    let compact_bytes = (plan.arena_elements[0] + plan.arena_elements[1]) as u64 * 8;
+    let arena_of = |p: usize| (plan.arena_words(p, 0) + plan.arena_words(p, 1)) as u64 * 4;
+    let compact_bytes = arena_of(0) + arena_of(1);
     if o.full_arenas == Some(true) && !f32_store {
         return Err(nofit(
             "full action arenas need f32 host storage".into(),
@@ -281,16 +327,12 @@ fn choose_layout(
     // "trust the read" keeps a second copy of the villain's reach
     // and the free villain's own regret and strategy arenas
     let read = rnr_villain.map_or(0, |v| {
-        let elements = if full {
-            ds[v]
-        } else {
-            plan.arena_elements[v] as u64
-        };
-        (plan.reach_blocks[v] * plan.nh[v]) as u64 * 4 + elements * 8
+        let arena = if full { ds[v] * 8 } else { arena_of(v) };
+        plan.reach_words(v) as u64 * 4 + arena
     });
     let resident = HuGpuBytes {
         arenas: if full { full_bytes } else { compact_bytes },
-        reach: (plan.reach_blocks[0] * plan.nh[0] + plan.reach_blocks[1] * plan.nh[1]) as u64 * 4,
+        reach: (plan.reach_words(0) + plan.reach_words(1)) as u64 * 4,
         cfv: (plan.cfv_blocks * plan.nh_max) as u64 * 4,
         tables,
         read,
@@ -447,6 +489,8 @@ fn dptr<T>(s: &CudaSlice<T>, stream: &CudaStream) -> u64 {
 #[derive(Clone, Copy)]
 struct DownArgs {
     arenas: [u64; 2],
+    /// The arenas are strategy sums, not regrets (told apart in small numbers only).
+    sums: bool,
     locks: u64,
     reach: [u64; 2],
     nh: [i32; 2],
@@ -486,6 +530,8 @@ pub struct GpuSolver {
     f_fit_dual: CudaFunction,
     f_rnr_mix: CudaFunction,
     f_restart_strat: CudaFunction,
+    /// Set when the arenas and reaches hold small numbers; None normally.
+    small: Option<Small>,
 
     // plan metadata kept host-side
     /// Levels of the first sweep (the whole tree unless grouped).
@@ -632,6 +678,7 @@ impl GpuReady {
                 solver.use_isomorphism,
                 &PlanOptions {
                     terminal_scratch: false,
+                    small: None,
                 },
             ),
         })
@@ -753,6 +800,7 @@ impl GpuSolver {
             terminal_scratch: Some(false),
             full_arenas: None,
             max_cards_per_group: Some(0),
+            small: None,
         };
         Self::construct(solver, &o, true, None)
     }
@@ -769,6 +817,7 @@ impl GpuSolver {
             terminal_scratch: Some(false),
             full_arenas: None,
             max_cards_per_group: Some(0),
+            small: None,
         };
         Self::construct(solver, &o, true, Some(ready))
     }
@@ -782,27 +831,49 @@ impl GpuSolver {
     /// The app's constructor, with nothing to configure: the normal layout
     /// whenever it fits `budget_bytes` (exactly [`GpuSolver::new_with_budget`],
     /// so a solve that fits is built, and runs, as it always has). Only when
-    /// that is refused does it try the low-memory layouts of
-    /// [`GpuSolver::with_options`]: terminal cfvs in the scratch, then the
-    /// fewest first-layer card groups that fit (each group costs time, so
-    /// never more than needed). Solves with node locks, least-exploitable
-    /// fits or "trust the read" have no low-memory layout: for them the
-    /// error is the normal layout's. When nothing fits, the error names what
-    /// the smallest layout needs.
+    /// that is refused does it try, fastest first, what takes less memory:
+    ///
+    /// 1. f32 whole, with terminal cfvs in the scratch;
+    /// 2. 16-bit numbers ([`RiverMode::Exact16`]), whole or in the fewest
+    ///    first-layer card groups that fit (each group costs time);
+    /// 3. f32 in groups, for what small numbers do not hold (they need less
+    ///    memory and time wherever they do);
+    /// 4. 8-bit numbers on the river, whole or in groups.
+    ///
+    /// Solves with node locks, least-exploitable fits or "trust the read" run
+    /// whole only. When nothing fits, the error names what the smallest layout
+    /// needs. Timings: tests/small_numbers_bench.rs.
     pub fn new_auto(solver: &Solver, budget_bytes: u64) -> Result<GpuSolver, String> {
-        let normal = match Self::new_with_budget(solver, budget_bytes) {
-            Ok(gpu) => return Ok(gpu),
-            Err(err) => err,
-        };
-        if !solver.locks.is_empty() || solver.has_fits() || solver.rnr_active().is_some() {
-            return Err(normal);
+        if let Ok(gpu) = Self::new_with_budget(solver, budget_bytes) {
+            return Ok(gpu);
         }
-        Self::with_options(solver, &low_memory_options(Some(budget_bytes), None)).map_err(|low| {
-            // too big even one card at a time: name that need, the one that decided it
-            match low.strip_suffix(ONE_CARD_PER_GROUP) {
-                Some(need) => format!("{need} even a part at a time"),
-                None => normal,
+        let whole = Some(0);
+        let grouped =
+            solver.locks.is_empty() && !solver.has_fits() && solver.rnr_active().is_none();
+        let fewest = if grouped { None } else { whole };
+        let small = small_numbers_hold(solver);
+        let steps = [
+            (true, None, whole),
+            (small, Some(RiverMode::Exact16), fewest),
+            (grouped, None, fewest),
+            (small, Some(RiverMode::I8RegretU16Strat), fewest),
+            (small, Some(RiverMode::CompactU8Sqrt), fewest),
+        ];
+        let mut refused = String::new();
+        for (_, small, cards) in steps.into_iter().filter(|step| step.0) {
+            let o = HuGpuOptions {
+                small,
+                ..low_memory_options(Some(budget_bytes), cards)
+            };
+            match Self::with_options(solver, &o) {
+                Ok(gpu) => return Ok(gpu),
+                Err(err) => refused = err,
             }
+        }
+        // too big even one card at a time: name that need, the one that decided it
+        Err(match refused.strip_suffix(ONE_CARD_PER_GROUP) {
+            Some(need) => format!("{need} even a part at a time"),
+            None => refused,
         })
     }
 
@@ -822,6 +893,10 @@ impl GpuSolver {
             .budget_bytes
             .unwrap_or_else(|| vram_info_mb().map_or(u64::MAX, |(free, _)| free * 1_000_000));
 
+        let small = o.small_for(solver.spot.tree.root_street);
+        if small.is_some() && solver.storage != crate::store::Storage::Compressed {
+            return Err("small-number GPU arenas need a compressed host store".into());
+        }
         // nothing in the arenas yet: the device's are zeroed, not sent
         let blank = ready.is_some();
         let mut plan = match ready {
@@ -829,7 +904,10 @@ impl GpuSolver {
             None => GpuPlan::build_with(
                 &solver.spot,
                 solver.use_isomorphism,
-                &PlanOptions { terminal_scratch },
+                &PlanOptions {
+                    terminal_scratch,
+                    small,
+                },
             ),
         };
         let f32_store = solver.storage == crate::store::Storage::F32;
@@ -872,6 +950,7 @@ impl GpuSolver {
         }
         let full_arenas = choice.full_arenas;
         let (ctx, module) = shared_context_and_module()?;
+        let small_module = small.map(|_| small::module(&ctx)).transpose()?;
         let stream = ctx.new_stream().map_err(e)?;
 
         let stores = [
@@ -894,8 +973,8 @@ impl GpuSolver {
         let ((mut h_staging, mut arena_layout), zero_checks) = checks_with_setup(
             overlap,
             || {
-                let data_len = plan.arena_elements;
-                let h_staging = PinnedBuf::acquire(&ctx, data_len[0].max(data_len[1]))?;
+                let words = |which| plan.arena_words(0, which).max(plan.arena_words(1, which));
+                let h_staging = PinnedBuf::acquire(&ctx, words(0).max(words(1)))?;
                 let arena_layout = [
                     ArenaLayout::new(solver, &plan, 0),
                     ArenaLayout::new(solver, &plan, 1),
@@ -906,13 +985,17 @@ impl GpuSolver {
             || (blank || overlap).then(|| stores.map(|s| ZeroCheck::known(s, blank))),
         )?;
         let func = |name: &str| module.load_function(name).map_err(e);
+        // the kernels that read or write reaches have a twin for small ones
+        let reach_func = |name: &str| match &small_module {
+            None => func(name),
+            Some(small) => small.load_function(name).map_err(e),
+        };
 
         let up32 = |v: &Vec<u32>| stream.clone_htod(v).map_err(e);
         let upi32 = |v: &Vec<i32>| stream.clone_htod(v).map_err(e);
         let up64 = |v: &Vec<u64>| stream.clone_htod(v).map_err(e);
         let upf = |v: &Vec<f32>| stream.clone_htod(v).map_err(e);
 
-        let data_len = plan.arena_elements;
         let d_regrets = [
             arena_layout[0].upload_prechecked(
                 &stream,
@@ -954,7 +1037,7 @@ impl GpuSolver {
         let d_reach_read = match rnr {
             Some(r) => Some(
                 stream
-                    .alloc_zeros::<f32>(plan.reach_blocks[r.villain] * plan.nh[r.villain])
+                    .alloc_zeros::<f32>(plan.reach_words(r.villain))
                     .map_err(e)?,
             ),
             None => None,
@@ -962,7 +1045,10 @@ impl GpuSolver {
 
         let n = plan.num_nodes;
         let nh = plan.nh;
-        let staging = plan.staging_bytes() + (data_len[0] + data_len[1]) as u64 * 8;
+        let staging = plan.staging_bytes()
+            + (0..2)
+                .map(|p| (plan.arena_words(p, 0) + plan.arena_words(p, 1)) as u64 * 4)
+                .sum::<u64>();
         println!(
             "gpu: {} nodes, {} levels, staging+arenas {:.1} MB",
             n,
@@ -984,19 +1070,24 @@ impl GpuSolver {
             fold_card_off[p].push(fold_card_idx[p].len() as u32);
         }
 
+        let reach_words = [plan.reach_words(0), plan.reach_words(1)];
         let mut gpu = GpuSolver {
-            f_copy_root: func("copy_root")?,
+            f_copy_root: reach_func("copy_root")?,
             f_down_action: func("down_action")?,
-            f_down_chance: func("down_chance")?,
-            f_up_fold: func("up_fold")?,
-            f_up_show: func("up_show")?,
+            f_down_chance: reach_func("down_chance")?,
+            f_up_fold: reach_func("up_fold")?,
+            f_up_show: reach_func("up_show")?,
             f_up_chance: func("up_chance")?,
             f_up_action: func("up_action")?,
             f_up_action_eval: func("up_action_eval")?,
             f_fit_apply: func("fit_apply")?,
             f_fit_dual: func("fit_dual")?,
-            f_rnr_mix: func("rnr_mix")?,
+            f_rnr_mix: reach_func("rnr_mix")?,
             f_restart_strat: func("restart_strat")?,
+            small: match (&small_module, &plan.small) {
+                (Some(module), Some(small)) => Some(Small::new(module, &stream, &plan, small)?),
+                _ => None,
+            },
             h_node_data_off: plan.node_data_off.clone(),
             h_node_level: {
                 // fits need single-sweep levels (with_options refuses them on grouped plans)
@@ -1088,12 +1179,8 @@ impl GpuSolver {
             d_strat,
             arena_layout,
             d_reach: [
-                stream
-                    .alloc_zeros::<f32>(plan.reach_blocks[0] * nh[0])
-                    .map_err(e)?,
-                stream
-                    .alloc_zeros::<f32>(plan.reach_blocks[1] * nh[1])
-                    .map_err(e)?,
+                stream.alloc_zeros::<f32>(reach_words[0]).map_err(e)?,
+                stream.alloc_zeros::<f32>(reach_words[1]).map_err(e)?,
             ],
             d_cfv_slot: up32(&plan.cfv_slot)?,
             d_cfv: stream
@@ -1124,6 +1211,7 @@ impl GpuSolver {
                     &gpu.stream,
                     solver,
                     v,
+                    0,
                     &f.regrets,
                     gpu.h_staging.as_mut_slice(),
                 )?;
@@ -1131,6 +1219,7 @@ impl GpuSolver {
                     &gpu.stream,
                     solver,
                     v,
+                    1,
                     &f.strat,
                     gpu.h_staging.as_mut_slice(),
                 )?;
@@ -1165,6 +1254,9 @@ impl GpuSolver {
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
+        if let Some(small) = &mut self.small {
+            small.set_iteration(&self.stream, self.iteration)?;
+        }
         let _ = &disc;
         let sweeps = self.sweep_list();
         if self.graphs.is_none() && self.iteration > 1 {
@@ -1229,6 +1321,9 @@ impl GpuSolver {
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
+        if let Some(small) = &mut self.small {
+            small.set_iteration(&self.stream, self.iteration)?;
+        }
         let mut prof = Profile::default();
         for (p, reuse, free_pass) in self.sweep_list() {
             self.paired_sweep(p, Some(&mut prof), reuse, free_pass)?;
@@ -1365,6 +1460,7 @@ impl GpuSolver {
         };
         DownArgs {
             arenas: [strat(0), strat(1)],
+            sums: true,
             locks: dptr(locks, st),
             reach: [dptr(&self.d_reach[0], st), dptr(&self.d_reach[1], st)],
             nh: self.nh,
@@ -1519,29 +1615,33 @@ impl GpuSolver {
                 let start = sp.start as i32;
                 let count = sp.count as i32;
                 let t0 = profq(prof);
-                unsafe {
-                    self.stream
-                        .launch_builder(&self.f_down_action)
-                        .arg(&self.d_action_nodes)
-                        .arg(&start)
-                        .arg(&count)
-                        .arg(&self.d_node_player)
-                        .arg(&self.d_node_na)
-                        .arg(&self.d_node_data_off)
-                        .arg(&self.d_node_children_start)
-                        .arg(&self.d_children)
-                        .arg(&self.d_rsrc[0])
-                        .arg(&self.d_rsrc[1])
-                        .arg(&a.arenas[0])
-                        .arg(&a.arenas[1])
-                        .arg(&a.locks)
-                        .arg(&self.d_lock_sigma)
-                        .arg(&a.reach[0])
-                        .arg(&a.reach[1])
-                        .arg(&a.nh[0])
-                        .arg(&a.nh[1])
-                        .launch(Self::cfg(sp.count, 0))
-                        .map_err(e)?;
+                if let Some(small) = &self.small {
+                    self.small_down_action(small, a, sp)?;
+                } else {
+                    unsafe {
+                        self.stream
+                            .launch_builder(&self.f_down_action)
+                            .arg(&self.d_action_nodes)
+                            .arg(&start)
+                            .arg(&count)
+                            .arg(&self.d_node_player)
+                            .arg(&self.d_node_na)
+                            .arg(&self.d_node_data_off)
+                            .arg(&self.d_node_children_start)
+                            .arg(&self.d_children)
+                            .arg(&self.d_rsrc[0])
+                            .arg(&self.d_rsrc[1])
+                            .arg(&a.arenas[0])
+                            .arg(&a.arenas[1])
+                            .arg(&a.locks)
+                            .arg(&self.d_lock_sigma)
+                            .arg(&a.reach[0])
+                            .arg(&a.reach[1])
+                            .arg(&a.nh[0])
+                            .arg(&a.nh[1])
+                            .launch(Self::cfg(sp.count, 0))
+                            .map_err(e)?;
+                    }
                 }
                 prof_acc(&self.stream, prof, 1, t0)?;
             }
@@ -1686,27 +1786,31 @@ impl GpuSolver {
                 let start = fsp.start as i32;
                 let count = fsp.count as i32;
                 let fit = dptr(&self.d_fit, st);
-                unsafe {
-                    self.stream
-                        .launch_builder(&self.f_fit_apply)
-                        .arg(&self.d_fit_order)
-                        .arg(&start)
-                        .arg(&count)
-                        .arg(&self.d_fit_node)
-                        .arg(&fit)
-                        .arg(&self.d_node_na)
-                        .arg(&self.d_node_data_off)
-                        .arg(&self.d_node_children_start)
-                        .arg(&self.d_children)
-                        .arg(&a.regrets)
-                        .arg(&self.d_rsrc[p])
-                        .arg(&a.own_reach)
-                        .arg(&self.d_cfv_slot)
-                        .arg(&cfv)
-                        .arg(&nh_p)
-                        .arg(&nh_max)
-                        .launch(Self::cfg(fsp.count, 0))
-                        .map_err(e)?;
+                if let Some(small) = &self.small {
+                    self.small_fit_apply(small, a, fsp)?;
+                } else {
+                    unsafe {
+                        self.stream
+                            .launch_builder(&self.f_fit_apply)
+                            .arg(&self.d_fit_order)
+                            .arg(&start)
+                            .arg(&count)
+                            .arg(&self.d_fit_node)
+                            .arg(&fit)
+                            .arg(&self.d_node_na)
+                            .arg(&self.d_node_data_off)
+                            .arg(&self.d_node_children_start)
+                            .arg(&self.d_children)
+                            .arg(&a.regrets)
+                            .arg(&self.d_rsrc[p])
+                            .arg(&a.own_reach)
+                            .arg(&self.d_cfv_slot)
+                            .arg(&cfv)
+                            .arg(&nh_p)
+                            .arg(&nh_max)
+                            .launch(Self::cfg(fsp.count, 0))
+                            .map_err(e)?;
+                    }
                 }
             }
             let sp = ls.action;
@@ -1714,8 +1818,9 @@ impl GpuSolver {
                 let start = sp.start as i32;
                 let count = sp.count as i32;
                 let t0 = profq(prof);
-                match a.eval {
-                    None => unsafe {
+                match (&self.small, a.eval) {
+                    (Some(small), _) => self.small_up_action(small, a, sp)?,
+                    (None, None) => unsafe {
                         self.stream
                             .launch_builder(&self.f_up_action)
                             .arg(&self.d_action_nodes)
@@ -1741,7 +1846,7 @@ impl GpuSolver {
                             .launch(Self::cfg(sp.count, 0))
                             .map_err(e)?;
                     },
-                    Some(mode) => unsafe {
+                    (None, Some(mode)) => unsafe {
                         self.stream
                             .launch_builder(&self.f_up_action_eval)
                             .arg(&self.d_action_nodes)
@@ -1798,6 +1903,7 @@ impl GpuSolver {
         };
         let a = DownArgs {
             arenas: [dptr(&arenas[0], st), dptr(&arenas[1], st)],
+            sums: use_strat,
             locks: dptr(&self.d_lock_off, st),
             reach,
             nh,
@@ -1817,7 +1923,8 @@ impl GpuSolver {
             .d_reach_read
             .as_ref()
             .ok_or("trust the read: reach buffer missing")?;
-        let n = read.len() as i64;
+        // a word of small reaches holds two
+        let n = read.len() as i64 * if self.small.is_some() { 2 } else { 1 };
         let blocks = (n as u64).div_ceil(BLOCK as u64).clamp(1, 65_535) as u32;
         unsafe {
             self.stream
@@ -1953,6 +2060,7 @@ impl GpuSolver {
             };
             DownArgs {
                 arenas: [regrets(0), regrets(1)],
+                sums: false,
                 locks: dptr(locks, st),
                 reach,
                 nh: down_nh,
@@ -2107,6 +2215,11 @@ impl GpuSolver {
                 continue;
             }
             let len = node.num_children as usize * self.nh[p] as usize;
+            if let Some(small) = self.arena_layout[p].small() {
+                let (d_strat, node) = (&mut self.d_strat[p], (idx, node));
+                small.clear_node(&self.stream, d_strat, 1, node, off as usize, len)?;
+                continue;
+            }
             let mut view = self.d_strat[p].slice_mut(off as usize..off as usize + len);
             self.stream.memset_zeros(&mut view).map_err(e)?;
         }
@@ -2146,6 +2259,16 @@ impl GpuSolver {
                 continue;
             }
             let len = node.num_children as usize * self.nh[p] as usize;
+            if let Some(small) = self.arena_layout[p].small() {
+                for (which, dev, store) in [
+                    (0, &self.d_regrets[p], &solver.regrets[p]),
+                    (1, &self.d_strat[p], &solver.strat[p]),
+                ] {
+                    let (st, node) = (&self.stream, (idx, node));
+                    small.download_node(st, dev, store, which, node, off as usize, len)?;
+                }
+                continue;
+            }
             let r = self
                 .stream
                 .clone_dtoh(&self.d_regrets[p].slice(off as usize..off as usize + len))
@@ -2176,6 +2299,8 @@ impl GpuSolver {
                 .map_err(e)?;
             self.stream.synchronize().map_err(e)?;
             self.arena_layout[p].write(solver, p, 0, &self.h_staging.as_slice()[..len]);
+            // in small numbers the two arenas differ in length
+            let len = self.d_strat[p].len();
             self.stream
                 .memcpy_dtoh(&self.d_strat[p], &mut self.h_staging.as_mut_slice()[..len])
                 .map_err(e)?;
@@ -2311,11 +2436,12 @@ impl GpuSolver {
             + pair(&self.d_riv_card_bounds)
             + pair(&self.d_riv_card_off)
             + pair(&self.d_riv_card_pos);
+        let small = self.small.as_ref().map_or(0, |s| b(s.num_bytes()));
         HuGpuBytes {
             arenas,
             reach,
             cfv: b(self.d_cfv.num_bytes()),
-            tables,
+            tables: tables + small,
             read,
             headroom: HEADROOM,
         }
@@ -2333,8 +2459,14 @@ impl GpuSolver {
                 self.max_group_cards()
             ),
         };
+        let numbers = match self.small_numbers() {
+            None => "f32",
+            Some(RiverMode::Exact16) => "16-bit",
+            Some(RiverMode::I8RegretU16Strat) => "16-bit (8-bit river regrets)",
+            Some(RiverMode::CompactU8Sqrt) => "16-bit (8-bit river)",
+        };
         format!(
-            "f32 {} arenas, terminal cfv {}{groups}, {:.2} GB on device",
+            "{numbers} {} arenas, terminal cfv {}{groups}, {:.2} GB on device",
             if self.full_arenas { "full" } else { "compact" },
             if self.terminal_scratch {
                 "in scratch"
@@ -2343,6 +2475,11 @@ impl GpuSolver {
             },
             total as f64 / 1e9
         )
+    }
+
+    /// The small numbers this solve runs in (None = f32, as whenever it fits).
+    pub fn small_numbers(&self) -> Option<RiverMode> {
+        self.small.as_ref().map(Small::river)
     }
 
     /// First-layer card groups swept one at a time (empty = resident).
@@ -2518,6 +2655,10 @@ impl GpuSolver {
             }
             let count = self.d_action_nodes.len() as i32;
             for p in 0..2 {
+                if let Some(small) = &self.small {
+                    self.small_restart_strat(small, p, keep)?;
+                    continue;
+                }
                 let (pi, nh) = (p as i32, self.nh[p]);
                 unsafe {
                     self.stream
@@ -3422,6 +3563,7 @@ mod tests {
             terminal_scratch: None,
             full_arenas: Some(false),
             max_cards_per_group: Some(0),
+            small: None,
         }
     }
 
@@ -3507,6 +3649,7 @@ mod tests {
                 true,
                 &PlanOptions {
                     terminal_scratch: false,
+                    small: None,
                 },
             );
             for f32_store in [true, false] {
@@ -3636,6 +3779,7 @@ mod tests {
             terminal_scratch: Some(ts),
             full_arenas: Some(full),
             max_cards_per_group: None,
+            small: None,
         };
         for (board, iso) in [("KsQs2dJd", true), ("KsQs2d", true), ("Qs7h2d", false)] {
             for full in [false, true] {
@@ -3703,6 +3847,7 @@ mod tests {
                         terminal_scratch,
                         full_arenas,
                         max_cards_per_group: None,
+                        small: None,
                     };
                     let gpu = GpuSolver::with_options(&s, &o).expect("test requires CUDA");
                     let est = estimate_hu_bytes(&s.spot, s.use_isomorphism, &o);
@@ -3741,6 +3886,7 @@ mod tests {
             terminal_scratch: Some(true),
             full_arenas: Some(false),
             max_cards_per_group: k,
+            small: None,
         }
     }
 
@@ -3943,9 +4089,8 @@ mod tests {
     }
 
     /// `new_auto`, the app's constructor: the normal layout whenever it fits
-    /// (the very solver `new_with_budget` builds), a low-memory layout with
-    /// the same arithmetic only when it does not, the normal layout's error
-    /// when a lock rules the low-memory layouts out, and the smallest
+    /// (the very solver `new_with_budget` builds), what takes less memory
+    /// only when it does not, in the documented order, and the smallest
     /// layout's need when nothing fits. Host storage is compressed, as in the
     /// app: the normal layout then has one form (compact arenas).
     #[test]
@@ -3968,39 +4113,50 @@ mod tests {
         assert_same_arenas(&normal, &auto, "auto, fits");
         drop((normal, auto));
 
-        // one byte short: the normal layout is refused, a low-memory one is used
-        let refused = GpuSolver::new_with_budget(&s, normal_need - 1)
-            .err()
-            .expect("one byte short of the normal layout");
-        let est = |k: usize| {
-            estimate_hu_layout(
-                &s.spot,
-                s.use_isomorphism,
-                &low_memory_options(None, Some(k)),
-            )
-            .bytes
-            .total()
+        // one byte short: the normal layout is refused, and here a scratch
+        // for the terminal values would save less than the tables take, which
+        // only the low-memory layouts count. So 16 bits, whole while that fits
+        assert!(GpuSolver::new_with_budget(&s, normal_need - 1).is_err());
+        let est = |s: &Solver, small, cards: usize| {
+            let o = HuGpuOptions {
+                small,
+                full_arenas: Some(false),
+                ..low_memory_options(None, Some(cards))
+            };
+            let layout = estimate_hu_layout(&s.spot, s.use_isomorphism, &o);
+            layout.bytes.total() + payload_bytes(s) - PAYLOAD_PLACEHOLDER
         };
-        let mut reference = GpuSolver::with_options(&s, &resident(None)).unwrap();
-        // room for groups of three cards, not for the whole tree at once
-        let three = est(3);
-        assert!(
-            GpuSolver::new_with_budget(&s, three).is_err(),
-            "the normal layout must not fit where groups of three just do"
-        );
-        let mut lean = GpuSolver::new_auto(&s, three).unwrap();
-        assert!(!lean.groups().is_empty(), "grouped when only groups fit");
+        let sixteen = Some(RiverMode::Exact16);
+        for budget in [normal_need - 1, est(&s, sixteen, 0)] {
+            let whole = GpuSolver::new_auto(&s, budget).unwrap();
+            assert_eq!(whole.small_numbers(), sixteen);
+            assert!(whole.groups().is_empty());
+        }
+
+        // in no more groups than needed
+        let three = est(&s, sixteen, 3);
+        let lean = GpuSolver::new_auto(&s, three).unwrap();
+        assert_eq!(lean.small_numbers(), sixteen);
         assert!(lean.max_group_cards() >= 3, "no more groups than needed");
         assert!(lean.device_bytes().total() <= three);
-        assert_same_exploitability(&mut reference, &mut lean, &s, 30, "auto, groups");
-        assert_same_arenas(&reference, &lean, "auto, groups");
-        drop((reference, lean));
+        drop(lean);
 
-        // at the floor it solves, one card at a time; a byte under it nothing
-        // fits, and the error names the floor, not the normal layout's need
-        let floor = estimate_low_memory_bytes(&s.spot, s.use_isomorphism);
-        assert_eq!(floor, est(1));
+        // down to one card a group, then 8 bits
+        let one = est(&s, sixteen, 1);
+        let last = GpuSolver::new_auto(&s, one).unwrap();
+        assert!(last.small_numbers() == sixteen && !last.groups().is_empty());
+        let next = GpuSolver::new_auto(&s, one - 1).unwrap();
+        assert!(next.small_numbers().unwrap().is_compact());
+        assert!(next.device_bytes().total() < one);
+        drop((last, next));
+
+        // at the floor it solves, one card at a time in the smallest numbers;
+        // a byte under it nothing fits, and the error names the floor, not
+        // the normal layout's need
+        let floor = estimate_low_memory_bytes(&s.spot, s.use_isomorphism, s.storage);
+        assert!(floor < one);
         let last = GpuSolver::new_auto(&s, floor).unwrap();
+        assert_eq!(last.small_numbers(), Some(RiverMode::CompactU8Sqrt));
         assert!(!last.groups().is_empty() && last.device_bytes().total() <= floor);
         drop(last);
         let none = GpuSolver::new_auto(&s, floor - 1).err().unwrap();
@@ -4009,15 +4165,34 @@ mod tests {
             format!("{} even a part at a time", nofit_msg(floor, floor - 1))
         );
 
-        // a node lock has no low-memory layout: refused like the normal layout
-        let mut locked = compressed(scratch_solver("KsQs2d", 0.0));
-        locked
-            .lock_node(&[], LockMode::Freeze, "root".into())
-            .unwrap();
-        assert_eq!(
-            GpuSolver::new_auto(&locked, normal_need - 1).err().unwrap(),
-            refused
-        );
+        // with wide ranges the scratch saves more: first the same arithmetic
+        // in it, then 16 bits. A node lock rules groups out, and changes
+        // nothing here
+        let wide = |lock: bool| {
+            let mut config = scratch_solver("KsQs2dJd", 0.0).spot.config.clone();
+            config.range_oop = "22+,A2s+,K2s+,Q2s+,J5s+,T6s+,96s+,85s+,A2o+,K7o+,Q9o+".into();
+            config.range_ip = config.range_oop.clone();
+            let mut s = compressed(Solver::new(Arc::new(Spot::new(config).unwrap())));
+            if lock {
+                s.lock_node(&[], LockMode::Freeze, "root".into()).unwrap();
+            }
+            s
+        };
+        for lock in [false, true] {
+            let s = wide(lock);
+            let scratch = est(&s, None, 0);
+            assert!(GpuSolver::new_with_budget(&s, scratch).is_err());
+            let mut normal = GpuSolver::new(&s).unwrap();
+            let mut lean = GpuSolver::new_auto(&s, scratch).unwrap();
+            assert!(lean.small_numbers().is_none() && lean.groups().is_empty());
+            assert!(lean.terminal_scratch() && !normal.terminal_scratch());
+            assert_same_exploitability(&mut normal, &mut lean, &s, 30, "auto, scratch");
+            assert_same_arenas(&normal, &lean, "auto, scratch");
+            drop((normal, lean));
+            let small = GpuSolver::new_auto(&s, scratch - 1).unwrap();
+            assert_eq!(small.small_numbers(), sixteen);
+            assert!(small.groups().is_empty());
+        }
 
         // f32 host storage: the normal layout has a second, compact form a
         // little under the first, and that is still the normal layout
@@ -4028,6 +4203,180 @@ mod tests {
         };
         let compact = GpuSolver::new_auto(&f, full_need - 1).unwrap();
         assert!(compact.groups().is_empty() && !compact.terminal_scratch());
+        drop(compact);
+        // small numbers start from a 16-bit host: here f32 goes on in groups
+        let three = est(&f, None, 3);
+        let mut lean = GpuSolver::new_auto(&f, three).unwrap();
+        assert!(lean.small_numbers().is_none() && lean.max_group_cards() >= 3);
+        assert!(lean.device_bytes().total() <= three);
+        let mut reference = GpuSolver::with_options(&f, &resident(None)).unwrap();
+        assert_same_exploitability(&mut reference, &mut lean, &f, 30, "auto, groups");
+    }
+
+    fn small_options(river: RiverMode, cards: usize) -> HuGpuOptions {
+        HuGpuOptions {
+            small: Some(river),
+            ..low_memory_options(None, Some(cards))
+        }
+    }
+
+    /// Small numbers, whole and in groups: the estimate is what is allocated,
+    /// grouping changes no bit, and the device's exploitability is the CPU's
+    /// on the downloaded arenas. A solve taken up again from the download
+    /// starts with the same strategy.
+    #[test]
+    fn small_numbers_match_the_cpu() {
+        let compressed =
+            |s: Solver| Solver::with_storage(s.spot.clone(), crate::store::Storage::Compressed);
+        for (board, iso) in [("KsQs2d", true), ("Qs7h2d", false), ("KsQs2dJd", true)] {
+            let mut s = compressed(scratch_solver(board, 0.0));
+            s.use_isomorphism = iso;
+            let pot = s.spot.tree.config.starting_pot;
+            for river in RiverMode::ALL {
+                let mut whole: Option<Vec<_>> = None;
+                for cards in [0, 1, 5] {
+                    let o = small_options(river, cards);
+                    let label = format!("{board} {river:?} {cards} cards");
+                    let mut g = GpuSolver::with_options(&s, &o).expect("test requires CUDA");
+                    let est = estimate_hu_layout(&s.spot, iso, &o);
+                    assert_eq!(est.bytes, g.device_bytes(), "{label}");
+                    for _ in 0..40 {
+                        g.iterate().unwrap();
+                    }
+                    let digests = arena_digests(&g);
+                    assert_eq!(whole.get_or_insert(digests.clone()), &digests, "{label}");
+                    let mut host = compressed(scratch_solver(board, 0.0));
+                    host.use_isomorphism = iso;
+                    let e = g.exploitability(&host).unwrap();
+                    g.sync_to_cpu(&mut host).unwrap();
+                    let mut again = GpuSolver::with_options(&host, &o).unwrap();
+                    assert_eq!(arena_digests(&again), digests, "{label} again");
+                    let back = again.exploitability(&host).unwrap();
+                    assert!((back - e).abs() <= 1e-6 * pot, "{label}: {back} for {e}");
+                    host.ensure_symmetric();
+                    let cpu = host.exploitability();
+                    assert!((e - cpu).abs() <= 2e-4 * pot, "{label}: gpu {e} cpu {cpu}");
+                }
+            }
+        }
+    }
+
+    /// What has no low-memory layout in f32 runs in small numbers, whole: node
+    /// locks, a least-exploitable fit and "trust the read", set before the
+    /// solve and changed in the middle of it. Each ends about as close as f32.
+    #[test]
+    fn small_numbers_hold_locks_fits_and_trust() {
+        let folder = crate::query::PostflopStats {
+            contextual_betting: None,
+            cbet: [60.0, 55.0, 50.0],
+            fold_to_bet: [70.0, 70.0, 75.0],
+            raise_bet: 0.0,
+            donk: 30.0,
+            lead: None,
+            stab: None,
+            bet_size: "min".into(),
+            bet_pct: None,
+        };
+        let after_check = [PathStep::Action { index: 0 }];
+        let build = |case: &str| {
+            let s = scratch_solver("KsQs2d", 0.0);
+            let mut s = Solver::with_storage(s.spot.clone(), crate::store::Storage::Compressed);
+            for _ in 0..20 {
+                s.iterate();
+            }
+            match case {
+                "lock" => s.lock_node(&[], LockMode::Freeze, "root".into()).unwrap(),
+                "fit" => drop(s.add_fit(&[], &[0.6, 0.4], "root".into()).unwrap()),
+                _ => {
+                    s.lock_profile(1, &folder, None).unwrap();
+                    s.set_trust(Some(0.5)).unwrap();
+                }
+            }
+            s.prepare_fits();
+            s
+        };
+        let run = |case: &str, small: Option<RiverMode>| {
+            let mut s = build(case);
+            let o = match small {
+                Some(river) => small_options(river, 0),
+                None => resident(None),
+            };
+            let pot = s.spot.tree.config.starting_pot;
+            let mut g = GpuSolver::with_options(&s, &o).expect("test requires CUDA");
+            let label = format!("{case} {small:?}");
+            let mut rounds = |g: &mut GpuSolver, s: &mut Solver, n: usize| {
+                for _ in 0..n {
+                    g.iterate().unwrap();
+                }
+                let e = g.exploitability(s).unwrap() / pot * 100.0;
+                g.sync_to_cpu(s).unwrap();
+                g.download_fits(s).unwrap();
+                s.ensure_symmetric();
+                let cpu = s.exploitability() / pot * 100.0;
+                assert!((e - cpu).abs() < 0.03, "{label}: gpu {e} cpu {cpu}");
+                e
+            };
+            let first = rounds(&mut g, &mut s, 100);
+            match case {
+                "lock" => s
+                    .lock_node(&after_check, LockMode::Freeze, "after check".into())
+                    .unwrap(),
+                "fit" => {
+                    s.add_fit(&after_check, &[0.7, 0.3], "after check".into())
+                        .unwrap();
+                }
+                _ => s.set_trust(Some(0.2)).unwrap(),
+            }
+            // as the server does
+            let fresh = s.prepare_fits();
+            g.update_locks(&s).unwrap();
+            g.update_fits(&s, &fresh).unwrap();
+            (first, rounds(&mut g, &mut s, 150))
+        };
+        for case in ["lock", "fit", "trust"] {
+            let today = run(case, None);
+            println!("{case}: f32 {today:.4?}% pot");
+            for river in RiverMode::ALL {
+                let small = run(case, Some(river));
+                let slack = if river.is_compact() { 3.0 } else { 1.5 };
+                println!("{case}: {river:?} {small:.4?}% pot");
+                for (e, today) in [(small.0, today.0), (small.1, today.1)] {
+                    assert!(
+                        e < today * slack + 0.05,
+                        "{case} {river:?}: {e} for {today}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Small numbers converge like f32 to the accuracies people solve to
+    /// (120 rounds: about 0.3% of the pot). Far below them, 8-bit river
+    /// regrets fall behind now and then (see `RiverMode`).
+    #[test]
+    fn small_numbers_converge() {
+        let s = threebet_solver();
+        let s = Solver::with_storage(s.spot.clone(), crate::store::Storage::Compressed);
+        let pot = s.spot.tree.config.starting_pot;
+        let run = |o: &HuGpuOptions| {
+            let mut g = GpuSolver::with_options(&s, o).expect("test requires CUDA");
+            [120, 300].map(|rounds| {
+                while g.iteration < rounds {
+                    g.iterate().unwrap();
+                }
+                let e = g.exploitability(&s).unwrap() / pot * 100.0;
+                println!("{}: {e:.4}% pot after {rounds}", g.describe());
+                e
+            })
+        };
+        let today = run(&resident(None));
+        for river in RiverMode::ALL {
+            let e = run(&small_options(river, 7));
+            let late = if river.is_compact() { 4.0 } else { 1.1 };
+            for ((e, today), slack) in e.into_iter().zip(today).zip([1.1, late]) {
+                assert!(e < today * slack + 0.01, "{river:?}: {e}% against {today}%");
+            }
+        }
     }
 
     /// Single-card groups converge like any layout, and the device's

@@ -22,6 +22,61 @@ use crate::{
     tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
 
+/// How a solve in small numbers keeps the river's action nodes. Flop and turn
+/// nodes are always i16 regrets and u16 strategy sums (the host's compressed
+/// store as it is), reaches always u16.
+///
+/// To about 0.3% of the pot all of them take the rounds f32 takes. Below
+/// that, any of them can need more on some spots: to 0.1%, i16 took 310
+/// rounds on Td9d6h where f32 took 210 and i8 220, and none took more on
+/// Ks7h2d. How far i8 gets is the least sure: after 300 rounds of
+/// `small_numbers_converge` it is about three times as far off as f32.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RiverMode {
+    /// i16 regrets, u16 strategy sums, as on the flop and turn.
+    Exact16,
+    /// Square-root scaled i8 regrets, u16 strategy sums.
+    I8RegretU16Strat,
+    /// Square-root scaled i8 regrets and u8 strategy sums.
+    CompactU8Sqrt,
+}
+
+impl RiverMode {
+    /// All of them, the most precise first.
+    pub const ALL: [Self; 3] = [Self::Exact16, Self::I8RegretU16Strat, Self::CompactU8Sqrt];
+
+    /// River nodes have numbers of their own, apart from the 16-bit ones.
+    pub fn is_compact(self) -> bool {
+        self != Self::Exact16
+    }
+
+    /// Bytes of a compact river's regret (`which` 0) or strategy sum (1).
+    pub fn river_bytes(self, which: usize) -> usize {
+        if which == 1 && self == Self::I8RegretU16Strat {
+            2
+        } else {
+            1
+        }
+    }
+
+    pub fn kernel_code(self) -> i32 {
+        match self {
+            Self::Exact16 => 0,
+            Self::CompactU8Sqrt => 1,
+            Self::I8RegretU16Strat => 2,
+        }
+    }
+}
+
+/// What a plan for small numbers has besides the normal plan.
+#[derive(Clone, Debug)]
+pub struct SmallPlan {
+    pub river: RiverMode,
+    /// River numbers per player in the river's own part of the arenas.
+    pub river_elements: [usize; 2],
+    pub node_street: Vec<u8>,
+}
+
 /// Plan layout options (see [`GpuPlan::build_with`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PlanOptions {
@@ -31,6 +86,8 @@ pub struct PlanOptions {
     /// reuses them (mode 1 after mode 0 under rake, "trust the read") must
     /// recompute them; `GpuSolver` does so whenever the plan has this set.
     pub terminal_scratch: bool,
+    /// Plan for small-number arenas; None is the normal f32 plan.
+    pub small: Option<RiverMode>,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -98,8 +155,11 @@ pub struct GpuPlan {
     pub node_player: Vec<i32>,
     pub node_na: Vec<i32>,
     /// Arena offsets; compact plans use u64::MAX for inactive action nodes.
+    /// River nodes of a compact river ([`RiverMode::is_compact`]) count in
+    /// the river's own part, not in `arena_elements`.
     pub node_data_off: Vec<u64>,
     pub arena_elements: [usize; 2],
+    pub small: Option<SmallPlan>,
     pub node_children_start: Vec<u32>,
     pub node_twin: Vec<f32>,
     pub node_tlose: Vec<f32>,
@@ -445,6 +505,8 @@ impl GpuPlan {
         let mut node_na = vec![0i32; n];
         let mut node_data_off = vec![u64::MAX; n];
         let mut arena_elements = [0usize; 2];
+        let own_river = opts.small.is_some_and(RiverMode::is_compact);
+        let mut river_elements = [0usize; 2];
         let mut node_children_start = vec![0u32; n];
         let mut node_twin = vec![0f32; n];
         let mut node_tlose = vec![0f32; n];
@@ -455,8 +517,13 @@ impl GpuPlan {
             node_na[ni] = node.num_children as i32;
             if node.kind == KIND_ACTION && reached[ni] {
                 let p = node.player as usize;
-                node_data_off[ni] = arena_elements[p] as u64;
-                arena_elements[p] += node.num_children as usize * nh[p];
+                let used = if own_river && node.street >= 2 {
+                    &mut river_elements[p]
+                } else {
+                    &mut arena_elements[p]
+                };
+                node_data_off[ni] = *used as u64;
+                *used += node.num_children as usize * nh[p];
             }
             node_children_start[ni] = node.children_start;
             node_twin[ni] = node.t_win as f32;
@@ -479,7 +546,7 @@ impl GpuPlan {
         // when unreachable blocks save less than 5% of action storage.
         let full_elements = spot.tree.data_size[0] + spot.tree.data_size[1];
         let packed_elements = (arena_elements[0] + arena_elements[1]) as u64;
-        if full_elements - packed_elements < full_elements / 20 {
+        if !own_river && full_elements - packed_elements < full_elements / 20 {
             arena_elements = [
                 spot.tree.data_size[0] as usize,
                 spot.tree.data_size[1] as usize,
@@ -562,6 +629,11 @@ impl GpuPlan {
             node_na,
             node_data_off,
             arena_elements,
+            small: opts.small.map(|river| SmallPlan {
+                river,
+                river_elements,
+                node_street: spot.tree.nodes.iter().map(|node| node.street).collect(),
+            }),
             node_children_start,
             node_twin,
             node_tlose,
@@ -843,10 +915,36 @@ impl GpuPlan {
 
     /// Total bytes of GPU staging (reach + cfv) this plan needs.
     pub fn staging_bytes(&self) -> u64 {
-        (self.reach_blocks[0] as u64 * self.nh[0] as u64
-            + self.reach_blocks[1] as u64 * self.nh[1] as u64
+        (self.reach_words(0) as u64
+            + self.reach_words(1) as u64
             + self.cfv_blocks as u64 * self.nh_max as u64)
             * 4
+    }
+
+    /// Length in f32 words of player `p`'s reach buffer. Small numbers pack
+    /// two reaches in a word.
+    pub fn reach_words(&self, p: usize) -> usize {
+        reach_words(self.reach_blocks[p] * self.nh[p], self.small.is_some())
+    }
+
+    /// Length in f32 words of player `p`'s regrets (`which` 0) or strategy
+    /// sums (1). A small-number arena packs three parts into one buffer: a
+    /// scale per node, the 16-bit numbers, the river's own numbers.
+    pub fn arena_words(&self, p: usize, which: usize) -> usize {
+        match &self.small {
+            None => self.arena_elements[p],
+            Some(s) => {
+                let [_, river] = self.small_parts(p);
+                river + (s.river_elements[p] * s.river.river_bytes(which)).div_ceil(4)
+            }
+        }
+    }
+
+    /// Where the 16-bit and the river part of player `p`'s small-number
+    /// arenas start, in f32 words.
+    pub fn small_parts(&self, p: usize) -> [usize; 2] {
+        let sixteen = self.num_nodes;
+        [sixteen, sixteen + self.arena_elements[p].div_ceil(2)]
     }
 
     /// Device bytes of the read-only tables `GpuSolver` uploads for this plan
@@ -888,7 +986,10 @@ impl GpuPlan {
         }
         // lock sigma placeholder, fit stride + 2 index words, discounts, eval roots
         let scalars = w(1 + 48 + 2 + 3 + 4 * self.nh_max);
-        per_node + lists + hands + river + scalars
+        // small numbers: streets, iteration counter
+        let small = self.small.as_ref();
+        let small = small.map_or(0, |s| s.node_street.len() as u64 + 4);
+        per_node + lists + hands + river + scalars + small
     }
 }
 
@@ -917,6 +1018,17 @@ pub struct HuLayout {
     /// Group roots: one resident cfv slot each.
     pub num_roots: usize,
     pub nh: [usize; 2],
+    /// Laid out for small numbers (reaches take half the room).
+    pub small: bool,
+}
+
+/// f32 words that `n` reaches take.
+fn reach_words(n: usize, small: bool) -> usize {
+    if small {
+        n.div_ceil(2)
+    } else {
+        n
+    }
 }
 
 fn parity_max(widths: &[usize]) -> [usize; 2] {
@@ -1021,6 +1133,7 @@ impl HuLayout {
             card_width,
             num_roots,
             nh: plan.nh,
+            small: plan.small.is_some(),
         }
     }
 
@@ -1065,7 +1178,9 @@ impl HuLayout {
         let (r, c) = self.grouped_blocks(groups);
         let nh_max = self.nh[0].max(self.nh[1]) as u64;
         (
-            (r[0] * self.nh[0] + r[1] * self.nh[1]) as u64 * 4,
+            (0..2)
+                .map(|p| reach_words(r[p] * self.nh[p], self.small) as u64 * 4)
+                .sum(),
             c as u64 * nh_max * 4,
         )
     }
@@ -1152,6 +1267,7 @@ mod tests {
                     iso,
                     &PlanOptions {
                         terminal_scratch: true,
+                        ..Default::default()
                     },
                 );
                 let layout = HuLayout::from_plan(&spot, &resident);
@@ -1175,6 +1291,7 @@ mod tests {
                         iso,
                         &PlanOptions {
                             terminal_scratch: true,
+                            ..Default::default()
                         },
                         &groups,
                     )
@@ -1341,7 +1458,8 @@ mod tests {
                     &spot,
                     iso,
                     &PlanOptions {
-                        terminal_scratch: true
+                        terminal_scratch: true,
+                        ..Default::default()
                     },
                     &bad
                 )
@@ -1396,7 +1514,14 @@ mod tests {
             for (iso, terminal_scratch) in
                 [(false, false), (true, false), (false, true), (true, true)]
             {
-                let plan = GpuPlan::build_with(&spot, iso, &PlanOptions { terminal_scratch });
+                let plan = GpuPlan::build_with(
+                    &spot,
+                    iso,
+                    &PlanOptions {
+                        terminal_scratch,
+                        ..Default::default()
+                    },
+                );
                 assert_eq!(plan.terminal_scratch, terminal_scratch);
                 assert_eq!(plan.cfv_slot[0], 0);
                 let mut used = vec![false; plan.cfv_blocks];

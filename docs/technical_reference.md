@@ -14,7 +14,7 @@ Optional environment:
 | `SOLVER_THREADS` | physical cores | rayon worker threads (SMT hurts this workload; 12–16 is the sweet spot on a 5950X) |
 | `SOLVER_COMPRESS` | `1` (interactive), auto (reports / My Hands) | `0` = full-precision f32 arenas; `1` = 16-bit compressed; unset keeps reports, size comparisons and My Hands in full precision when the flop is solved on the GPU and RAM allows, 16-bit compressed otherwise (on the CPU f32 is slightly slower) |
 | `SOLVER_GPU` | 1 (if built with `gpu`) | `0` forces the CPU engine even when CUDA is available |
-| `SOLVER_GPU_MEM_MB` | live free VRAM − 512 MB | manual VRAM cap for the GPU engine; spots over budget fall back to CPU |
+| `SOLVER_GPU_MEM_MB` | live free VRAM − 512 MB | manual VRAM cap for the GPU engine; spots over budget are solved in smaller numbers or a part at a time, and on the CPU when even that does not fit |
 | `SOLVER_MEM_MB` | 80% of free RAM (≤48 GB) | solver-arena + tree RAM budget; bigger builds are refused |
 | `PREFLOP_EQ_SAMPLES` | unset | Research: price with a Monte-Carlo equity table of this many deals per hand-class pair instead of the exact one |
 | `PREFLOP_MAX_NODES` | RAM-derived | Preflop Lab tree-size limit; the lab shows a live estimate + this machine's caps before BUILD |
@@ -85,6 +85,16 @@ it is offered as all-in instead. With 76 behind on the flop and a threshold of
   512 MB headroom**, with `SOLVER_GPU_MEM_MB` as a manual override. The final
   GPU plan is checked at solve time; allocation or CUDA failures fall back to
   CPU. The UI's conservative full-tree estimate can exceed that final plan.
+  A spot over the budget is tried in less memory before the CPU takes it, with
+  nothing to configure (`GpuSolver::new_auto`; three players: `choose` in
+  `multiway/gpu.rs`): 16-bit regrets, sums and reaches (`kernels_q.cu`,
+  `gpu/small.rs`), whole or in groups of first-layer cards, then 8-bit numbers
+  on the river. Locks, fits and "trust the read" run whole only. A spot that
+  fits uses the f32 kernels of `kernels.cu`, unchanged. Small
+  numbers take as many iterations as f32 to 0.3% of the pot. Closer than that
+  some spots need more (about 1.5 times as many to 0.1% on Td9d6h), and 8-bit
+  numbers can stay further off, so they come last. Timings:
+  `crates/solver/tests/small_numbers_bench.rs`.
   See [current performance and validation](../research/autoresearch/gpu-pass.md).
 - **Terminal evaluation**: O(n) sorted showdown sweep with exact card-removal
   (blocker) accounting via per-card prefix sums; precomputed 7-card strengths

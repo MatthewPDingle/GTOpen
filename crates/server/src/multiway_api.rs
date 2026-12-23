@@ -260,7 +260,7 @@ fn spot_config(req: &MwSpotRequest) -> Result<MwSpotConfig, String> {
 fn tree_info(spot: &MwSpot, build_secs: f64) -> MwTreeInfo {
     #[cfg(feature = "gpu")]
     let (gpu_mb, gpu_min_mb) = {
-        let (full, min) = solver::multiway::gpu::estimate_device_bytes(spot, Algorithm::Dcfr);
+        let (full, _, min) = solver::multiway::gpu::estimate_with_small(spot, Algorithm::Dcfr);
         (full as f64 / 1e6, min as f64 / 1e6)
     };
     #[cfg(not(feature = "gpu"))]
@@ -519,10 +519,16 @@ fn run(
 ) -> Result<&'static str, String> {
     #[cfg(feature = "gpu")]
     if engine != "cpu" {
+        use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
         let gpu = {
             let mut s = lock_unpoisoned(&solver);
             s.ensure_symmetric();
-            solver::multiway::gpu::MwGpuSolver::from_solver(&s)
+            // what does not fit otherwise is solved in smaller numbers
+            let options = MwGpuOptions {
+                small: SmallNumbers::ToFit,
+                ..Default::default()
+            };
+            MwGpuSolver::from_solver_with(&s, &options)
         };
         match gpu {
             Ok(mut g) => {
