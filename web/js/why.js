@@ -126,6 +126,19 @@ export function partLabel(part, { own = null, sort = sortOf(own), closes = false
   return !told ? 'Draw / block' : sort === 'draw' ? 'Draw' : PART_LABELS.draw;
 }
 
+/** The key of the gains' colours: [{ part, label, note }] in the order the bars
+ *  draw them, only the ones that can be there. `base`: what the bet is
+ *  compared with ('check', 'call'); `told`: see partLabel. */
+export function gainsKey({ told = true, river = false, base = 'check' } = {}) {
+  const note = n => (river && n === 'denial' ? 'worse hands fold before they can bluff'
+    : river && n === 'later' ? 'better hands raise, and fold to a raise back'
+    : n === 'block' ? `better hands call, for less than a ${base} costs`
+    : !told && n === 'draw' ? `better hands call, and it still does better than after a ${base}`
+    : GAIN_NOTES[n]);
+  return GAINS.filter(n => (told ? !(river && n === 'draw') : n !== 'later' && n !== 'block'))
+    .map(n => ({ part: n, label: partLabel(n, { told }), note: note(n) }));
+}
+
 /** The story group of a classified hand ({made, draw} from classify.js), as
  *  an index into GROUPS: its made hand, or its draw when it has nothing else. */
 export function storyGroup(cat) {
@@ -556,7 +569,7 @@ export function comboKinds(hands, opts = {}) {
   const most = Math.max(...live.map(h => h.reach), 0);
   const groupOf = h => (opts.ownOf ? opts.ownOf(h) : null);
   const bets = live.filter(h => h.bet > MIXES && h.reach >= 0.01 * most)
-    .map(h => ({ hand: h, type: betType(h.parts, { river: opts.river, own: groupOf(h) }) })).filter(c => c.type);
+    .map(h => ({ hand: h, type: betType(h.parts, { river: opts.river, told: opts.told, own: groupOf(h) }) })).filter(c => c.type);
   if (bets.length < 2) return null;
   const by = new Map();
   for (const c of bets) { if (!by.has(c.type.main)) by.set(c.type.main, []); by.get(c.type.main).push(c); }
@@ -573,7 +586,7 @@ export function comboKinds(hands, opts = {}) {
   const kind = cs => {
     const hs = cs.map(c => c.hand);
     const sort = opts.ownOf ? sortOfGroups(new Set(hs.map(groupOf))) : null;
-    return { hands: hs, type: betType(combine(hs).parts, { river: opts.river, sort }), sub: comboSubset(hs, all) };
+    return { hands: hs, type: betType(combine(hs).parts, { river: opts.river, told: opts.told, sort }), sub: comboSubset(hs, all) };
   };
   return { main: kind(first), others: rest.map(kind) };
 }

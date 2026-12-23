@@ -13,7 +13,7 @@ import { api } from './api.js';
 import { RANKS, SUIT_GLYPH, cardFromString, cardToString, cardHtml, cardsHtml } from './cards.js';
 import { positionLabel } from './positions.js';
 import { classify } from './classify.js';
-import { GAINS, WHY_COLORS, WHY_REST, GAIN_NOTES, PART_LABELS, storyGroup } from './why.js';
+import { GAINS, WHY_COLORS, WHY_REST, gainsKey, partLabel, storyGroup } from './why.js';
 import * as SR from './street_report.js';
 
 const STREET_UP = ['FLOP', 'TURN', 'RIVER'];
@@ -724,6 +724,9 @@ export function initStreetReports(el, ctx) {
     const why = S.mode === 'why' ? S.rep.why[lineKey() + '|' + S.target] : null;
     const whyReady = why && r.cards.every(c => c in why);
     const left = whyReady ? r.cards.filter(c => why[c].skip).length : 0;
+    // a report from before the gains from better hands that stay in were told apart
+    const told = !whyReady || r.cards.some(c => why[c].parts?.includes('block'));
+    const gainName = n => partLabel(n, { told });
     // Everything that follows the hand filter. `preview` is the row under the
     // pointer in FILTERS: those hands alone, whatever filters are on.
     const build = preview => {
@@ -750,9 +753,9 @@ export function initStreetReports(el, ctx) {
           for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
             const o = wg[i][j], name = SR.cellName(i, j);
             if (!(o.w > 0)) { cells += `<div class="sr-cell off"><span>${name}</span></div>`; continue; }
-            const tip = `${name} · makes this bet ${pc(o.bet)}` + (o.bet > 0.005 ? ' · ' + GAINS.filter(n => o.sh[n] > 0.05).map(n => `${PART_LABELS[n].toLowerCase()} ${pc(o.sh[n])}`).join(', ') : '');
+            const tip = `${name} · makes this bet ${pc(o.bet)}` + (o.bet > 0.005 ? ' · ' + GAINS.filter(n => o.sh[n] > 0.05).map(n => `${gainName(n).toLowerCase()} ${pc(o.sh[n])}`).join(', ') : '');
             const rich = () => richTip({ title: name, sub: on, facts: [['Makes this bet', pc(o.bet)]],
-              rows: o.bet > 0.005 ? GAINS.filter(n => o.sh[n] > 0.005).map(n => [PART_LABELS[n], pc(o.sh[n]), WHY_COLORS[n]]) : [] });
+              rows: o.bet > 0.005 ? GAINS.filter(n => o.sh[n] > 0.005).map(n => [gainName(n), pc(o.sh[n]), WHY_COLORS[n]]) : [] });
             cells += `<div class="sr-cell" style="background:${WHY_REST}" ${lazy(tip, rich)}><div class="sr-fill">` +
               GAINS.map(n => `<i style="width:${(100 * o.bet * o.sh[n]).toFixed(1)}%;background:${WHY_COLORS[n]}"></i>`).join('') + `</div><span>${name}</span></div>`;
           }
@@ -834,7 +837,7 @@ export function initStreetReports(el, ctx) {
     };
     const key = S.mode === 'strategy' ? keyHtml(lvl)
       : S.mode === 'change' ? `<div class="sr-key"><span><i style="background:rgba(232,72,76,.9)"></i>${lead.verb} more than on the average card</span><span><i style="background:rgba(74,120,200,.9)"></i>${lead.verb} less</span><span><i style="background:#2a2a2a"></i>about the same</span><span>the number is the change in points</span></div>`
-      : S.mode === 'why' ? `<div class="sr-key">` + GAINS.map(n => `<span><i style="background:${WHY_COLORS[n]}"></i>${esc(PART_LABELS[n])}: ${esc(GAIN_NOTES[n])}</span>`).join('') +
+      : S.mode === 'why' ? `<div class="sr-key">` + gainsKey({ told, river: board.length === 4 }).map(k => `<span><i style="background:${WHY_COLORS[k.part]}"></i>${esc(k.label)}: ${esc(k.note)}</span>`).join('') +
         `<span><i style="background:${WHY_REST}"></i>does not make this bet</span>` +
         (left ? `<span>${left} card${left === 1 ? '' : 's'} left out <button type="button" class="info-dot" data-tip-click data-tip="On those cards ${esc(pos(lvl.actor))} makes this bet (or the check) less than 5% of the time, so the solve has too little there to say why.">?</button></span>` : '') + `</div>`
       : `<div class="sr-key"><span>${esc(pos(lvl.actor))}'s EV of each hand in bb, pooled over the cards of the grid; greener is more of the pot</span></div>`;

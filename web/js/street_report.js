@@ -535,7 +535,7 @@ export function poolWhy(why, level, cards, pick = null) {
 }
 
 /** The grid coloured by the kind of bet: per cell { w, bet (how often the
- *  hand makes the bet), sh: {value, bluff, denial, draw} shares of that },
+ *  hand makes the bet), sh: { a share of that per one of GAINS } },
  *  and the same for the whole range in `tot`. */
 export function whyGrid(why, level, cards, pick = null) {
   const blank = () => ({ w: 0, bet: 0, sh: Object.fromEntries(GAINS.map(n => [n, 0])) });
@@ -576,6 +576,8 @@ const MOVED = {
   bluff: ['More better hands fold', 'Fewer better hands fold'],
   denial: ['More equity denied', 'Less equity denied'],
   draw: ['Gains more when a better hand calls', 'Gains less when a better hand calls'],
+  later: ['Better hands that call fold later more', 'Better hands that call fold later less'],
+  block: ['Loses less when a better hand calls', 'Loses more when a better hand calls'],
   lost: ['Loses less action', 'Loses more action'],
   pays: ['Pays off better hands less', 'Pays off better hands more'],
   bloat: ['Loses less in a bigger pot', 'Loses more in a bigger pot'],
