@@ -3179,6 +3179,18 @@ impl PreflopSolver {
         })
     }
 
+    /// The payouts (and bounties) a flop leaf of [`Self::hu_flop_leaves`] is
+    /// played for; `None` in a game for chips.
+    pub fn leaf_payouts(&self, leaf: &FlopLeaf) -> Option<crate::icm::postflop::PostflopIcm> {
+        let nd = &self.nodes[leaf.node];
+        let seats: Vec<usize> = self
+            .postflop_order()
+            .into_iter()
+            .filter(|&i| nd.live & (1 << i) != 0)
+            .collect();
+        self.export_icm(nd, &seats, true)
+    }
+
     /// Reach-weighted aggregate frequency of each action at `node`.
     fn action_freqs(&self, node: usize, reaches: &[Vec<f32>]) -> Vec<PActionFreq> {
         let nd = &self.nodes[node];

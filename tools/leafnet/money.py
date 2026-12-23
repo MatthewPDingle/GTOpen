@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Learn what payouts and bounties change about a flop, on top of the Preflop Lab's formula (issue 302).
+
+    node tools/leafnet/money_games.mjs GAMES 120                      # and tools/stack_off/games.mjs for the test
+    solve-cli datagen leaves GAME.gtop --leaves 20 --boards 3 --seed N --out TRAIN/GAME
+    solve-cli datagen solve TRAIN/GAME                                # every flop for chips and for the money
+    python tools/leafnet/money.py train --train TRAIN/* --test TEST/* --out money.pt
+
+In a tournament game the Lab takes a hand's share of the pot in chips from the
+leaf net and turns it into money with a formula: the pot goes all-in with a
+chance that depends on the stacks alone (`icm.stack_off`, 0.4). This trains a
+small net that corrects the formula. What it sees of the money, for the hand's
+player and for the other one, is
+
+    gain    what winning the stacks adds beyond their chips, before anyone is out
+    risk    what losing them costs beyond their chips
+    bounty  what knocking the other player out pays, in pots
+
+(IcmPricer's prices, `PostflopIcm::flop_prices`), all zero in a game for chips.
+Its output is multiplied by these six numbers, so in a game for chips the
+correction is exactly zero, whatever it learned.
+
+One small net is shared by all 169 hands: a hand is its cards, its weight in
+the range and its chip share, next to a summary of both ranges. The chip shares
+it reads are the leaf net's, as in a preflop solve. What it learns is the money
+solve minus the formula on the CHIP solve of the same flop, so neither the leaf
+net's own error nor most of the flop's luck is in it.
+
+The report gives the formula's error with and without the correction on games
+never trained on, in % of the pot, with the flops' luck taken out as in
+depths.py. "+ Leafnet" is the whole error in the Preflop Lab: the chip share
+from the leaf net, too.
+"""
+
+import argparse
+import copy
+import glob
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(ROOT, "tools", "datagen"))
+
+import numpy as np  # noqa: E402
+from depths import NC, draw, pair_products, root  # noqa: E402
+
+K = 0.4
+COMBOS = None
+
+
+def formula(share, prices, spr, k=K):
+    """The Lab's price of a chip share, in bb. share (..., 169), prices (..., 5), spr (...)."""
+    w0, l0, w1, l1 = (prices[..., i, None] for i in range(4))
+    s = spr[..., None]
+    w = k / (k + s)
+    q = (share + s) / (1 + 2 * s)
+    return (1 - w) * (l0 + share * (w0 - l0)) + w * (l1 + q * (w1 - l1))
+
+
+def money_inputs(prices, spr):
+    """(..., 3) for one player: gain, risk and bounty as in the module text, and the bb one pot is worth."""
+    w0, l0, w1, l1, before = (prices[..., i] for i in range(5))
+    d = w0 - l0
+    gain = (before - w0) / (d * spr * 0.999) - 1
+    risk = (l0 - l1) / (d * spr) - 1
+    return np.stack([gain, risk, (w1 - before) / d - 0.001 * spr * (1 + gain)], axis=-1), d
+
+
+def class_inputs():
+    from leafnet_io import class_parts
+    out = []
+    for i in range(NC):
+        hi, lo, suited = class_parts(i)
+        out.append([hi / 12, lo / 12, float(hi == lo), float(suited), (hi - lo) / 12, float(hi == 12)])
+    return np.array(out, np.float32)
+
+
+def load(dirs, cli, net):
+    """One row per solved flop."""
+    from gonogo import arrays
+    from leafcheck import price
+    recs = []
+    for d in dirs:
+        path = os.path.join(d, "solved.jsonl")
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                r = json.loads(line) if line.strip() else {}
+                if r.get("type") == "example" and r.get("money"):
+                    recs.append(dict(r, _game=os.path.basename(os.path.normpath(d))))
+    if not recs:
+        sys.exit("no flops solved for the money in " + ", ".join(dirs[:3]))
+    share = price(cli, net, recs)["net"].astype(np.float64)
+    rng, _, y, mask, _, w = arrays(recs)
+    money = np.array([[[np.nan if v is None else v for v in p] for p in r["money"]["value"]] for r in recs], np.float64)
+    ok = mask * np.isfinite(money)
+    prices = np.array([r["money"]["prices"] for r in recs], np.float64)
+    pot = np.array([r["pot_bb"] for r in recs], np.float64)
+    spr = np.array([r["stack_bb"] for r in recs], np.float64) / pot
+    two = np.repeat(spr[:, None], 2, axis=1)
+    m, unit = money_inputs(prices, two)
+    types = ["limped", "srp", "3bet", "4bet"]
+    return dict(
+        game=np.array([r["_game"] for r in recs]), leaf=np.array([f"{r['_game']}/{r['job']}" for r in recs]),
+        range=(rng / np.maximum(rng.max(axis=2, keepdims=True), 1e-12)).astype(np.float32), share=share, solved=y.astype(np.float64),
+        money=np.nan_to_num(money), w=w.astype(np.float64) * ok, prices=prices, pot=pot, spr=two, m=m, unit=unit,
+        kind=np.eye(4, dtype=np.float32)[[types.index(r["pot_type"]) for r in recs]])
+
+
+def tensors(d, device="cpu"):
+    """The net's inputs and its target, two rows per flop (one per player)."""
+    import torch
+    n = len(d["pot"])
+    t = lambda a: torch.tensor(np.asarray(a, np.float32), device=device)
+    other = lambda a: a[:, ::-1].copy()
+    flat = lambda a: a.reshape((2 * n,) + a.shape[2:])
+    seat = np.tile([0.0, 1.0], n)[:, None]
+    spr = flat(d["spr"])[:, None]
+    m = np.concatenate([flat(d["m"]), flat(other(d["m"]))], axis=1)
+    table = np.concatenate([np.log(spr), K / (K + spr), seat, np.repeat(d["kind"], 2, axis=0), np.tanh(m)], axis=1)
+    target = (d["money"] - formula(d["solved"], d["prices"], d["spr"])) / d["unit"][..., None]
+    return dict(own=t(np.stack([flat(d["range"]), flat(d["share"]) - 0.5], -1)), their=t(np.stack([flat(other(d["range"])), flat(other(d["share"])) - 0.5], -1)),
+                table=t(table), m=t(m), target=t(flat(target) * (flat(d["w"]) > 0)), w=t(flat(d["w"])))
+
+
+def make_net(width=64, pool=24):
+    import torch
+    L, R, S = torch.nn.Linear, torch.nn.SiLU, torch.nn.Sequential
+
+    class MoneyNet(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            c = torch.tensor(class_inputs())
+            pair, suited = c[:, 2], c[:, 3]
+            self.register_buffer("cards", c)
+            self.register_buffer("combos", (6 * pair + 4 * suited + 12 * (1 - pair) * (1 - suited)) / 12)
+            self.hand = S(L(8, width), R(), L(width, pool))
+            self.head = S(L(8 + 2 * pool + 13, width), R(), L(width, width), R(), L(width, 6))
+            with torch.no_grad():
+                self.head[-1].weight *= 0.1
+                self.head[-1].bias.zero_()
+
+        def pooled(self, r):
+            x = torch.cat([r, self.cards.expand(len(r), -1, -1)], -1)
+            w = r[..., :1] * self.combos[None, :, None]
+            return x, (self.hand(x) * w).sum(1) / w.sum(1).clamp_min(1e-6)
+
+        def forward(self, own, their, table, m):
+            x, a = self.pooled(own)
+            _, b = self.pooled(their)
+            ctx = torch.cat([a, b, table], -1)[:, None].expand(-1, NC, -1)
+            return (self.head(torch.cat([x, ctx], -1)) * m[:, None]).sum(-1)
+
+    return MoneyNet()
+
+
+def loss_of(pred, t):
+    """Every hand by its weight, and the average of the whole range next to it."""
+    d = pred - t["target"]
+    mass = t["w"].sum(1).clamp_min(1e-6)
+    return ((t["w"] * d ** 2).sum(1) / mass).mean() + 3 * (((t["w"] * d).sum(1) / mass) ** 2).mean()
+
+
+def train_one(d, seed, steps, held, log=print):
+    """One net; stops at its best on the held-out training games."""
+    import torch
+    torch.manual_seed(seed)
+    t = tensors(d)
+    row_held = np.repeat(np.isin(d["game"], list(held)), 2)
+    tr, va = torch.tensor(np.nonzero(~row_held)[0]), torch.tensor(np.nonzero(row_held)[0])
+    part = lambda i: {k: v[i] for k, v in t.items()}
+    net = make_net()
+    opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-2)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps, 2e-5)
+    best, state = float("inf"), None
+    val = part(va)
+    for step in range(steps + 1):
+        if step % 100 == 0:
+            with torch.no_grad():
+                v = float(loss_of(net(val["own"], val["their"], val["table"], val["m"]), val))
+            if v < best:
+                best, state = v, copy.deepcopy(net.state_dict())
+        if step == steps:
+            break
+        b = part(tr[torch.randint(len(tr), (128,))])
+        loss = loss_of(net(b["own"], b["their"], b["table"], b["m"]), b)
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        sched.step()
+    net.load_state_dict(state)
+    zero = float(loss_of(torch.zeros_like(val["target"]), val))
+    log(f"net {seed}: left on {len(held)} held-out training games {best / zero:.2f} of the formula's squared error (noise included)")
+    return net.eval()
+
+
+def correction(nets, d):
+    """The nets' mean correction in bb, (flops, 2, 169)."""
+    import torch
+    t = tensors(d)
+    with torch.no_grad():
+        out = sum(n(t["own"], t["their"], t["table"], t["m"]) for n in nets) / len(nets)
+    return out.double().numpy().reshape(-1, 2, NC) * d["unit"][..., None]
+
+
+def report(d, fix, groups=None):
+    """Formula and formula + correction, on the solved and on the leaf net's chip share."""
+    pot = d["pot"][:, None, None]
+    fs, fn = formula(d["solved"], d["prices"], d["spr"]), formula(d["share"], d["prices"], d["spr"])
+    models = {"formula": fs, "corrected": fs + fix, "formula + Leafnet": fn, "corrected + Leafnet": fn + fix}
+    leaves = {}
+    for i, l in enumerate(d["leaf"]):
+        leaves.setdefault(l, []).append(i)
+    leaves = {l: i for l, i in leaves.items() if len(i) > 1}
+    if not leaves:
+        return "every pot has one flop only: nothing to measure"
+    game = {l: d["game"][i[0]] for l, i in leaves.items()}
+    rng = np.random.default_rng(1)
+    lines = ["| | pots | " + " | ".join(f"{m}: range / hand" for m in models) + " |", "|---|---|" + "---|" * len(models)]
+    err = {}
+    for m, v in models.items():
+        e = (v - d["money"]) / pot
+        for l, i in leaves.items():
+            a = (d["w"][i] * e[i]).sum(2) / np.maximum(d["w"][i].sum(2), 1e-9)
+            u = pair_products(e[i], d["w"][i])
+            W = np.where(np.isfinite(u), d["w"][i].sum(0), 0)
+            err[m, l] = (pair_products(a, np.ones_like(a)).mean(), (W * np.nan_to_num(u)).sum() / max(W.sum(), 1e-9))
+    names = [("all", list(leaves))] + [(g, [l for l in leaves if game[l] == g]) for g in (groups or sorted(set(game.values())))]
+    for name, ls in names:
+        cells = []
+        for m in models:
+            r, h = [err[m, l][0] for l in ls], [err[m, l][1] for l in ls]
+            text = f"{root(np.mean(r)):.2f} / {root(np.mean(h)):.2f}"
+            if name == "all":
+                lo, hi = draw(r, rng)
+                text = f"{root(np.mean(r)):.2f} ({root(lo):.2f} to {root(hi):.2f}) / {root(np.mean(h)):.2f}"
+            cells.append(text)
+        lines.append(f"| {name} | {len(ls)} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("what", choices=["train", "score"])
+    ap.add_argument("--train", nargs="*", default=[])
+    ap.add_argument("--test", nargs="*", default=[])
+    ap.add_argument("--net", default=os.path.join(ROOT, "cache", "leaf_net_v4.bin"))
+    ap.add_argument("--solve-cli")
+    ap.add_argument("--steps", type=int, default=4000)
+    ap.add_argument("--nets", type=int, default=5, help="nets to average, each with other held-out games")
+    ap.add_argument("--games", type=int, help="train on the first N games only (is more data worth it?)")
+    ap.add_argument("--out", default="money.pt")
+    args = ap.parse_args()
+    import torch
+    from validate import default_cli
+    cli = args.solve_cli or default_cli()
+    folders = lambda ds: sorted(x for d in ds for x in (glob.glob(d) or [d]) if os.path.isdir(x))
+    if args.what == "train":
+        dirs = folders(args.train)[:args.games]
+        d = load(dirs, cli, args.net)
+        games = sorted(set(d["game"]))
+        print(f"{len(d['pot'])} flops of {len(set(d['leaf']))} pots in {len(games)} games")
+        order = np.random.default_rng(0).permutation(games)
+        held = [set(order[i::args.nets]) for i in range(args.nets)] if len(games) >= args.nets else [set(order[:1])] * args.nets
+        nets = [train_one(d, s, args.steps, held[s]) for s in range(args.nets)]
+        torch.save([n.state_dict() for n in nets], args.out)
+    else:
+        nets = []
+        for state in torch.load(args.out):
+            n = make_net()
+            n.load_state_dict(state)
+            nets.append(n.eval())
+    if args.test:
+        t = load(folders(args.test), cli, args.net)
+        print("\n% of the pot, on games never trained on (a whole range / one hand)\n")
+        print(report(t, correction(nets, t)))
+
+
+if __name__ == "__main__":
+    main()

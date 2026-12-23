@@ -76,6 +76,9 @@ fn main() {
             serde_json::json!({"event": "done", "engine": "cpu", "iteration_seconds": times, "check_seconds": t.elapsed().as_secs_f64(),
             "gap_total": gaps.iter().sum::<f64>(), "gaps": gaps, "evs": evs, "fingerprint": fingerprint(&s)})
         );
+        if let Ok(path) = std::env::var("BENCH_SAVE") {
+            s.save_game(&path).expect("save");
+        }
         return;
     }
 

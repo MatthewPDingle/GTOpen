@@ -291,7 +291,7 @@ mod tests {
     fn a_kept_turn_lasts_over_several_solves_and_then_goes_back() {
         let path = lock_file("kept.lock");
         let mut kept = KeptTurn::new(Duration::from_millis(200));
-        let mut begin = |kept: &mut KeptTurn| {
+        let begin = |kept: &mut KeptTurn| {
             if kept.turn.is_none() {
                 let turn = take_at(&path, |_| panic!("nobody else holds it yet"));
                 KEPT.store(turn.held(), Ordering::SeqCst);
