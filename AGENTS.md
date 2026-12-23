@@ -962,9 +962,15 @@ beats). A kind that comes with and without a draw gets a row for each
 (`EXTRAS`: flush draw, open-ender, gutshot, backdoor flush draw on the
 flop, no draw), which is what answers "only the third pairs with a flush
 draw?". A call against a fold has no reply to count, so that column is
-left out. The tip is as wide as the chart and its widest table side by
-side need (`#tip:has(.mh-who)`): at 790 px a table with a CALLS OR RAISES
-column went under the chart and left half the tip empty. A hand checked before level 32 has no `from` (`lacksWho`): its
+left out. The box is the chart with the table beside it and nothing else,
+at every place on the screen (Matt, 2026-12-23, twice: "look at all the
+empty space"): `#tip` has `width: max-content`, because a fixed box left to
+the browser is only as wide as the room right of its `left` and came out
+narrower at the window's edge than `position()` had measured it, and the
+room is the window LESS its scroll bar (`clientWidth`, not `innerWidth`: a
+bar takes 15 px on Windows and none in headless Chromium, so test tips with
+`--hide-scrollbars` off). Under 860 px of window the table goes under the
+chart. A hand checked before level 32 has no `from` (`lacksWho`): its
 lines say so in their tip and a WHICH HANDS button under the hand runs the
 one job again, as WHY's and ODDS's do. Browse's WHY does not have this yet.
 THE OPENED HAND'S LAYOUT (Pan, 2026-12-19, of ODDS and WHY in one long
