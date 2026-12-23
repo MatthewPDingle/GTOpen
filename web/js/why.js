@@ -507,6 +507,8 @@ export function popRows(agg, opts = {}) {
     part, label: partLabel(part, { ...opts, how: agg.how?.[part] }), amount: agg.parts[part], width: Math.abs(agg.parts[part]) / max,
     text: partText(part, whoNames(agg.who, part, { ...opts, n: 3, both }), { ...opts, how: agg.how?.[part] }),
     only: opts.hands ? partCombos(opts.hands, part) : null,
+    // what a cost comes from, for the tip of the line (whoAbout)
+    cost: agg.parts[part] < 0 ? costsBy(howOf(agg.how?.[part])) : null,
   }));
 }
 

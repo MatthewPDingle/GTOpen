@@ -198,8 +198,9 @@ export function whoOf(d, w, k, part, { own = null, closes = false } = {}) {
  *  you are ahead of". `who`: the other player's seat name; `base`: what the
  *  action is compared with ('check', 'call', ...); `closes`: a call against
  *  a fold, where the other player is the one who bet; `reply`: the line's
- *  reply as whoOf gives it ('calls or raises' where raises feed it too). */
-export function whoAbout(part, { who = 'the other player', base = 'check', closes = false, reply = null, told = true } = {}) {
+ *  reply as whoOf gives it ('calls or raises' where raises feed it too);
+ *  `cost`: what a cost comes from (popRows). */
+export function whoAbout(part, { who = 'the other player', base = 'check', closes = false, reply = null, told = true, cost = null } = {}) {
   const calls = reply === 'calls or raises' ? reply : 'calls';
   if (closes) {
     switch (part) {
@@ -222,7 +223,7 @@ export function whoAbout(part, { who = 'the other player', base = 'check', close
     case 'block': return `what ${who} ${calls} with that is ahead of you, where you lose less than after a ${base}`;
     case 'lost': return `what ${who} folds that would have paid you more after a ${base}`;
     case 'pays': return `what ${who} calls with that is ahead of you`;
-    case 'bloat': return `what ${who} calls with that you are ahead of, where the bigger pot costs you later`;
+    case 'bloat': return `what ${who} calls with that you are ahead of, ${cost === 'less' ? `that would have paid you more after a ${base}` : 'where the bigger pot costs you later'}`;
     case 'raised': return `what ${who} raises with`;
     default: return `what ${who} holds`;
   }

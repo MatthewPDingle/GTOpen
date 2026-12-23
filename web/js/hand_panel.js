@@ -241,7 +241,7 @@ export function handPanel({ level, fold }) {
     // grey on the range's own grey could not be told apart (WHO_COST)
     const cost = !(r.amount > 0);
     const color = cost ? WHO_COST : WHY_COLORS[r.part];
-    const about = whoAbout(r.part, { who, base: w.verbs.base, closes: w.closes, reply: m.reply, told: w.told });
+    const about = whoAbout(r.part, { who, base: w.verbs.base, closes: w.closes, reply: m.reply, told: w.told, cost: r.cost });
     const share = `${sharePct(m.share)} of ${who}’s range here`;
     const cols = m.reply ? 4 : 3;
     const line = (x, name, sub) => [name, bbSigned(x.amount), sharePct(x.share), ...(m.reply ? [oftenPct(x.often)] : [])]
