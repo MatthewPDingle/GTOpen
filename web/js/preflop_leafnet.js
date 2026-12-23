@@ -2,7 +2,8 @@
 // no switch and no picker: a new game uses learned flop values with the
 // shipped default net, with or without tournament payouts, and prices flops
 // three players see with the three-player net (`leaf_net_3p`), except with
-// tournament payouts. A loaded game keeps what it was solved with, so a
+// tournament payouts. With them, the payout net (`leaf_net_icm`) corrects the
+// flops two players see for prizes and bounties. A loaded game keeps what it was solved with, so a
 // re-solve of an old save prices it as before. (Through the API a game can
 // still ask for the simple estimate alone, `realization: "balanced"`, or
 // name another net in `leaf_net`, e.g. one from the leaf-net harness.)
@@ -18,19 +19,29 @@ export const DEFAULT_NET_3P = 'v1';
  *  ignore it and build the game with three-player flops checked down. */
 export const NET_3P_LEVEL = 29;
 
+/** The payout net a new tournament game uses (cache/leaf_net_icm_v1.bin). */
+export const DEFAULT_NET_ICM = 'v1';
+/** The first server level that knows `leaf_net_icm`: an older program would
+ *  ignore it and build the game without the correction. */
+export const NET_ICM_LEVEL = 38;
+
 /** The value model of a game built from the form: learned flop values. */
 export const NEW_GAME_MODEL = 'leafnet';
 /** The tooltip of the tag that says how a built or loaded game values flops:
  *  `model` is its value model, `icm` whether it has tournament payouts,
- *  `three` whether the three-player net prices its three-player flops. */
-export function valueTip(model, icm, three = false) {
+ *  `three` whether the three-player net prices its three-player flops,
+ *  `prizes` whether the payout net corrects its flops. */
+export function valueTip(model, icm, three = false, prizes = false) {
   if (model === 'leafnet') {
     return 'Each hand is valued by how it plays after the flop, using the leaf net: a neural net trained on many thousands of real flop solves. ' +
       (three
         ? 'It covers flops with two players, and a second net trained on solved three-player flops covers flops with three. Flops with four or more players and all-in pots use a simpler estimate. '
         : 'It covers flops with two players. Bigger pots and all-in pots use a simpler estimate. ') +
       'Close decisions are the least reliable.' +
-      (icm ? ' The net learned from flops played for chips. GTOpen turns its answer into prize money, counting the risk to the stacks still behind.' : '');
+      (!icm ? ''
+        : prizes
+          ? ' GTOpen turns its answer into prize money. A second net, trained on flops solved for prizes and bounties, corrects that step.'
+          : ' The net learned from flops played for chips. GTOpen turns its answer into prize money, counting the risk to the stacks still behind.');
   }
   return 'This game was solved with a simpler estimate, not the leaf net. RE-SOLVE continues it as it is. BUILD GAME starts a game with learned flop values.';
 }
@@ -51,22 +62,42 @@ export const net3Config = (on, id, icm) => (on && id && !icm ? { leaf_net_3p: id
 export const net3Of = cfg =>
   (cfg?.realization === 'leafnet' ? (cfg.leaf_net_3p || null) : DEFAULT_NET_3P);
 
+/** Engine field for the payout net: only with learned values and tournament
+ *  payouts. */
+export const netIcmConfig = (on, id, icm) => (on && id && icm ? { leaf_net_icm: id } : {});
+/** The payout net for a game: a tournament game with learned values keeps
+ *  its own (none for every game from before it shipped), anything else gets
+ *  the default. */
+export const netIcmOf = cfg =>
+  (cfg?.realization === 'leafnet' && cfg.icm ? (cfg.leaf_net_icm || null) : DEFAULT_NET_ICM);
+
 /** Tracks the nets of the game on the form. */
 export function createLeafNet() {
   let net = DEFAULT_NET;
   let net3 = DEFAULT_NET_3P;
+  let netIcm = DEFAULT_NET_ICM;
   let known3 = false; // whether the running server knows `leaf_net_3p`
+  let knownIcm = false; // and `leaf_net_icm`
   return {
     // fields for the engine config; `on` is whether this game uses learned
     // values, `icm` whether it has tournament payouts
-    config: (on, icm = false) => ({ ...netConfig(on, net), ...(known3 ? net3Config(on, net3, icm) : {}) }),
+    config: (on, icm = false) => ({
+      ...netConfig(on, net),
+      ...(known3 ? net3Config(on, net3, icm) : {}),
+      ...(knownIcm ? netIcmConfig(on, netIcm, icm) : {}),
+    }),
     // a loaded game keeps its nets; no game (a fresh scenario) goes back to the defaults
     load(cfg) {
       net = netOf(cfg);
       net3 = net3Of(cfg);
+      netIcm = netIcmOf(cfg);
       if (cfg?.leaf_net_3p) known3 = true; // its server built it
+      if (cfg?.leaf_net_icm) knownIcm = true;
     },
     // what the running server can do (GET /api/version; null: no reply)
-    server(info) { known3 = (info?.server_level ?? 0) >= NET_3P_LEVEL; },
+    server(info) {
+      known3 = (info?.server_level ?? 0) >= NET_3P_LEVEL;
+      knownIcm = (info?.server_level ?? 0) >= NET_ICM_LEVEL;
+    },
   };
 }

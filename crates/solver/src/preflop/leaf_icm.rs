@@ -160,7 +160,8 @@ impl PayoutNet {
             .map_err(|_| "not a payout net (its header has no \"payout_nets\")")?;
         let limits: [[f32; 2]; 4] = serde_json::from_value(read("limits"))
             .map_err(|e| format!("its header's \"limits\": {e}"))?;
-        if limits.iter().any(|[lo, hi]| !(lo <= hi)) || !(limits[3][0] > 0.0) {
+        let ordered = |[lo, hi]: &[f32; 2]| lo <= hi; // false for a NaN
+        if !limits.iter().all(ordered) || limits[3][0] <= 0.0 {
             return Err("its limits are not ranges".into());
         }
         if limits[..3].iter().any(|[lo, hi]| *lo > 0.0 || *hi < 0.0) {
@@ -350,8 +351,8 @@ impl Member {
         let (mut a, mut e) = (vec![0f32; first.cols], vec![0f32; pool]);
         for side in 0..2 {
             let mut mass = 0f32;
-            for h in 0..NUM_CLASSES {
-                let w = range[side][h] * pool_weight(h);
+            for (h, r) in range[side].iter().enumerate().take(NUM_CLASSES) {
+                let w = r * pool_weight(h);
                 if w <= 0.0 {
                     continue;
                 }
