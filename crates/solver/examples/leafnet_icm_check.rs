@@ -31,14 +31,22 @@ use solver::{
 /// Per class: the sum of weight x value and of weight, over flops.
 type Sums = [Vec<[f64; 2]>; 2];
 
-fn solve(config: SpotConfig, pot_bb: f64, sums: &mut Sums) -> Result<f64, String> {
+/// The turn on the card, kept over several flops: a flop takes seconds, and
+/// whoever waits in line takes minutes. Dropped once it has lasted `LONGEST`.
+#[cfg(feature = "gpu")]
+type Turn = Option<(solver::gpu_turn::GpuTurn, std::time::Instant)>;
+#[cfg(not(feature = "gpu"))]
+type Turn = Option<()>;
+#[cfg(feature = "gpu")]
+const LONGEST: std::time::Duration = std::time::Duration::from_secs(150);
+
+fn solve(config: SpotConfig, pot_bb: f64, sums: &mut Sums, turn: &mut Turn) -> Result<f64, String> {
     let mut solver = Solver::new(Arc::new(Spot::new(config)?));
     let pot = solver.spot.tree.config.starting_pot;
     let (most, target) = (600u32, 0.15);
     #[cfg(feature = "gpu")]
     let gap = {
-        // one turn on the card per flop, a few seconds: others can go between
-        let _turn = solver::gpu_turn::take();
+        turn.get_or_insert_with(|| (solver::gpu_turn::take(), std::time::Instant::now()));
         let mut gpu = solver::gpu::GpuSolver::new_with_budget(&solver, 12 << 30)?;
         loop {
             gpu.iterate()?;
@@ -53,11 +61,15 @@ fn solve(config: SpotConfig, pot_bb: f64, sums: &mut Sums) -> Result<f64, String
     };
     #[cfg(not(feature = "gpu"))]
     let gap = {
-        let _ = (most, target, pot, pot_bb, &mut solver, &sums);
+        let _ = (most, target, pot, pot_bb, &mut solver, &sums, turn);
         return Err("build with --features gpu".into());
         #[allow(unreachable_code)]
         0.0
     };
+    #[cfg(feature = "gpu")]
+    if turn.as_ref().is_some_and(|t| t.1.elapsed() > LONGEST) {
+        *turn = None;
+    }
     solver.ensure_symmetric();
     let view = solver.node_view(&[])?;
     for p in 0..2 {
@@ -112,6 +124,7 @@ fn main() -> Result<(), String> {
         .collect();
 
     let mut rng = Rng::new(seed);
+    let mut turn: Turn = None;
     for leaf in picked {
         let seat = |pos: &String| game.cfg.positions.iter().position(|p| p == pos).unwrap();
         let seats = [seat(&leaf.positions[0]), seat(&leaf.positions[1])];
@@ -204,10 +217,11 @@ fn main() -> Result<(), String> {
                 }
             };
             let share = 1.0 / flops as f64;
-            gaps[0] += share * solve(config(None), leaf.pot_bb, &mut chips)?;
-            gaps[1] += share * solve(config(Some(&spot_icm)), leaf.pot_bb, &mut prize)?;
+            gaps[0] += share * solve(config(None), leaf.pot_bb, &mut chips, &mut turn)?;
+            gaps[1] += share * solve(config(Some(&spot_icm)), leaf.pot_bb, &mut prize, &mut turn)?;
             if let Some(x) = &plain_icm {
-                gaps[2] += share * solve(config(Some(x)), leaf.pot_bb, &mut plain_prize)?;
+                gaps[2] +=
+                    share * solve(config(Some(x)), leaf.pot_bb, &mut plain_prize, &mut turn)?;
             }
         }
         let side = |p: usize| {
