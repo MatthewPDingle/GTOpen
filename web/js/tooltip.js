@@ -151,10 +151,13 @@ function position(t) {
   if (!follow && t.classList.contains('cell') &&
     placeGridTip(t, tipEl, { sides: ['below', 'above', 'right', 'left'], first: 'center', gap: 9, inset: 0 })) return;
   const proposedX = follow ? pointer.x + 14 : r.left + r.width / 2 - tw / 2;
-  const x = Math.max(8, Math.min(proposedX, window.innerWidth - tw - 8));
+  // the room is the window less its scroll bars: `innerWidth` counts a bar
+  // that takes 15 px on Windows, and a tip put against it stood under the bar
+  const room = { w: document.documentElement.clientWidth || window.innerWidth, h: document.documentElement.clientHeight || window.innerHeight };
+  const x = Math.max(8, Math.min(proposedX, room.w - tw - 8));
   let y = follow ? pointer.y + 16 : r.bottom + 9;
-  if (y + th > window.innerHeight - 8) y = (follow ? pointer.y : r.top) - th - 12;
-  y = Math.max(8, Math.min(y, window.innerHeight - th - 8));
+  if (y + th > room.h - 8) y = (follow ? pointer.y : r.top) - th - 12;
+  y = Math.max(8, Math.min(y, room.h - th - 8));
   tipEl.style.left = `${x}px`;
   tipEl.style.top = `${y}px`;
 }

@@ -30,12 +30,12 @@ import { replayFrames, stepWords, frameOfMine, handNet, netText, uncalled } from
 import { tableHtml, cardHtml as card, cardsHtml as cards } from './hand_table.js';
 import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, chartWords } from './hand_leaks.js';
 import { textOn } from './cell_text.js';
-import { lacksWhy, namesOld, staleBluff } from './hand_why.js';
+import { lacksWhy, oldRules } from './hand_why.js';
 import { lacksOdds } from './hand_odds.js';
 import { WHO_LEVEL, lacksWho } from './hand_who.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
 import {
-  handPanel, verdictOf, lossClass, youHtml, solveWords, barHtml, decisionTip, WHY_LEVEL, ODDS_LEVEL, SAME_LEVEL, BLUFF_LEVEL,
+  handPanel, verdictOf, lossClass, youHtml, solveWords, barHtml, decisionTip, WHY_LEVEL, ODDS_LEVEL, RULES_LEVEL,
 } from './hand_panel.js';
 import { initLivePage, PHONE } from './live_page.js';
 import {
@@ -1061,17 +1061,13 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   function whyButton(r, post) {
     const why = S.level >= WHY_LEVEL && post.some(e => lacksWhy(e.d));
     const odds = S.level >= ODDS_LEVEL && post.some(e => lacksOdds(e.d));
-    // its WHY calls the same hand a better one: checking it again puts that right
-    const words = !why && S.level >= SAME_LEVEL && post.some(e => namesOld(e.d, r.hand.cards));
-    // a river Bluff line from before a raise was told from a fold: the same
-    const stale = !why && S.level >= BLUFF_LEVEL && post.some(e => staleBluff(e.d, r.hand.cards));
+    // its WHY was split by older rules: checking it again puts its lines right
+    const words = !why && S.level >= RULES_LEVEL && post.some(e => oldRules(e.d));
     const who = S.level >= WHO_LEVEL && post.some(e => lacksWho(e.d));
-    if (!r.job || !(why || odds || words || stale || who)) return '';
+    if (!r.job || !(why || odds || words || who)) return '';
     const mine = S.run?.one === r.hand.id;
-    if (words || stale) {
-      const tip = stale
-        ? 'This hand was checked before GTOpen 1.56.2, which could count a better hand’s raise on the river as a fold in the Bluff line. This solves its flop again, which takes as long as one flop of a check, and works WHY out again.'
-        : 'This hand was checked before WHY told the same hand apart from better hands of its kind, so a line here can call the same hand better than yours (A K is not behind another A K, they split the pot). This solves its flop again, which takes as long as one flop of a check, and puts the words right.';
+    if (words) {
+      const tip = 'WHY has better rules since this hand was checked: each line now says how the money comes about, and only names hands it is true of. This solves the hand’s flop again, which takes as long as one flop of a check, and works WHY out again.';
       return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. WHY for this hand can be worked out again when that ends."' : ''}>` +
         `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} data-tip="${tip}">` +
         `${mine ? 'WORKING OUT WHY…' : 'WHY'}</button></span>`;

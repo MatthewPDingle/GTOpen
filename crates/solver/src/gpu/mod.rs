@@ -35,6 +35,7 @@ use small::Small;
 
 use crate::{
     cfr::{Algorithm, Discounts, Solver},
+    clusters::{self, Branch, Clusters},
     store::Store,
 };
 
@@ -100,6 +101,9 @@ pub struct HuGpuOptions {
     /// [`crate::Storage::Compressed`]. [`GpuSolver::new_auto`] picks it by
     /// itself, and only for solves that do not fit the card whole in f32.
     pub small: Option<RiverMode>,
+    /// Solve one card of each group of similar turn and river cards: a smaller
+    /// game, only good to start the real one from (`first_pass.rs`).
+    pub clusters: Option<Clusters>,
 }
 
 impl HuGpuOptions {
@@ -177,6 +181,7 @@ pub fn estimate_hu_layout(
         &PlanOptions {
             terminal_scratch,
             small,
+            clusters: o.clusters,
         },
     );
     let blocker = (o.terminal_scratch == Some(false)).then_some("terminal cfvs forced resident");
@@ -210,7 +215,7 @@ fn low_memory_options(
         terminal_scratch: Some(true),
         full_arenas: None,
         max_cards_per_group,
-        small: None,
+        ..Default::default()
     }
 }
 
@@ -249,6 +254,7 @@ pub fn estimate_resident_bytes(spot: &crate::game::Spot, use_iso: bool) -> u64 {
         &PlanOptions {
             terminal_scratch: false,
             small: None,
+            ..Default::default()
         },
     );
     let compact = (plan.arena_elements[0] + plan.arena_elements[1]) as u64 * 8;
@@ -643,8 +649,14 @@ pub struct GpuSolver {
     /// `update_locks`, `update_fits` and `ensure_reach_read`; None for `new` /
     /// `new_with_budget` (upstream: the budget is checked at construction only).
     budget: Option<u64>,
+    /// The branches a solve with `clusters` leaves out (turns, rivers) and
+    /// what each of them learns from.
+    turn_branches: Vec<Branch>,
+    river_branches: Vec<Branch>,
 
     pub iteration: u32,
+    /// As `Solver::regrets_ahead`.
+    regrets_ahead: u32,
     pub algo: Algorithm,
     /// Board cards the solve starts with (its averaging depends on it).
     board_cards: usize,
@@ -659,10 +671,13 @@ struct FreeDev {
 
 /// The host's part of [`GpuSolver::new`], worked out before the card is
 /// free: a batch of solves prepares the next one while the card is busy.
-/// Only for a solver as [`Solver::with_storage`] made it: its arenas hold
-/// nothing yet, so the device's are zeroed there instead of being sent.
 pub struct GpuReady {
     plan: GpuPlan,
+    use_isomorphism: bool,
+    /// Whether the solver's regrets and its sums are as
+    /// [`Solver::with_storage`] made them: arenas that hold nothing yet are
+    /// zeroed on the device instead of being read and sent.
+    blank: [bool; 2],
 }
 
 impl GpuReady {
@@ -673,19 +688,34 @@ impl GpuReady {
             return None;
         }
         Some(GpuReady {
-            plan: GpuPlan::build_with(
-                &solver.spot,
-                solver.use_isomorphism,
-                &PlanOptions {
-                    terminal_scratch: false,
-                    small: None,
-                },
-            ),
+            blank: [true; 2],
+            ..Self::of_spot(&solver.spot, solver.use_isomorphism)
         })
     }
 
-    fn is_new(solver: &Solver) -> bool {
+    /// For a solver of `spot` whose arenas are being filled meanwhile:
+    /// [`GpuSolver::new_auto_from`].
+    pub fn of_spot(spot: &crate::game::Spot, use_isomorphism: bool) -> GpuReady {
+        let options = PlanOptions {
+            terminal_scratch: false,
+            ..Default::default()
+        };
+        GpuReady {
+            plan: GpuPlan::build_with(spot, use_isomorphism, &options),
+            use_isomorphism,
+            blank: [false; 2],
+        }
+    }
+
+    /// For a solver that has regrets by now but no sums.
+    pub(crate) fn without_sums(mut self) -> GpuReady {
+        self.blank[1] = true;
+        self
+    }
+
+    pub(crate) fn is_new(solver: &Solver) -> bool {
         let plain = solver.iteration == 0
+            && !solver.carried
             && solver.average_epoch == 0
             && solver.preds.is_none()
             && solver.free_arenas.is_none()
@@ -795,14 +825,23 @@ impl GpuSolver {
     /// check counts staging + arenas + read extras + 512 MiB (not the tables).
     /// [`GpuSolver::with_options`] is the general form.
     pub fn new_with_budget(solver: &Solver, budget_bytes: u64) -> Result<GpuSolver, String> {
+        Self::normal(solver, budget_bytes, None)
+    }
+
+    /// The normal layout: whole, one resident cfv slot per terminal.
+    fn normal(
+        solver: &Solver,
+        budget_bytes: u64,
+        ready: Option<GpuReady>,
+    ) -> Result<GpuSolver, String> {
         let o = HuGpuOptions {
             budget_bytes: Some(budget_bytes),
             terminal_scratch: Some(false),
             full_arenas: None,
             max_cards_per_group: Some(0),
-            small: None,
+            ..Default::default()
         };
-        Self::construct(solver, &o, true, None)
+        Self::construct(solver, &o, true, ready)
     }
 
     /// [`GpuSolver::new`] with the host's part already done. The device ends
@@ -812,14 +851,41 @@ impl GpuSolver {
         if !GpuReady::is_new(solver) {
             return Self::new(solver);
         }
-        let o = HuGpuOptions {
-            budget_bytes: Some(u64::MAX),
-            terminal_scratch: Some(false),
-            full_arenas: None,
-            max_cards_per_group: Some(0),
-            small: None,
+        Self::normal(solver, u64::MAX, Some(ready))
+    }
+
+    /// The small game of a first pass (`first_pass.rs`) for `solver`, a new one.
+    pub(crate) fn of_clusters(
+        solver: &Solver,
+        clusters: Clusters,
+        budget_bytes: u64,
+    ) -> Result<GpuSolver, String> {
+        if !GpuReady::is_new(solver) {
+            return Err("a first pass is for a new solver".into());
+        }
+        let options = PlanOptions {
+            terminal_scratch: true,
+            clusters: Some(clusters),
+            ..Default::default()
         };
-        Self::construct(solver, &o, true, Some(ready))
+        let ready = GpuReady {
+            plan: GpuPlan::build_with(&solver.spot, solver.use_isomorphism, &options),
+            use_isomorphism: solver.use_isomorphism,
+            blank: [true; 2],
+        };
+        let o = HuGpuOptions {
+            budget_bytes: Some(budget_bytes),
+            terminal_scratch: Some(true),
+            full_arenas: Some(false),
+            max_cards_per_group: Some(0),
+            clusters: Some(clusters),
+            ..Default::default()
+        };
+        let mut gpu = Self::construct(solver, &o, false, Some(ready))?;
+        for layout in &mut gpu.arena_layout {
+            layout.leave_the_rest();
+        }
+        Ok(gpu)
     }
 
     /// Build with explicit layout options (see [`HuGpuOptions`]); the budget
@@ -844,7 +910,20 @@ impl GpuSolver {
     /// whole only. When nothing fits, the error names what the smallest layout
     /// needs. Timings: tests/small_numbers_bench.rs.
     pub fn new_auto(solver: &Solver, budget_bytes: u64) -> Result<GpuSolver, String> {
-        if let Ok(gpu) = Self::new_with_budget(solver, budget_bytes) {
+        Self::new_auto_from(solver, budget_bytes, None)
+    }
+
+    /// [`GpuSolver::new_auto`] with the host's part of the normal layout
+    /// already done ([`GpuReady::of_spot`] of the same spot).
+    pub fn new_auto_from(
+        solver: &Solver,
+        budget_bytes: u64,
+        ready: Option<GpuReady>,
+    ) -> Result<GpuSolver, String> {
+        let ready = ready
+            .filter(|r| !r.blank[0] && r.use_isomorphism == solver.use_isomorphism)
+            .or_else(|| GpuReady::of_new(solver));
+        if let Ok(gpu) = Self::normal(solver, budget_bytes, ready) {
             return Ok(gpu);
         }
         let whole = Some(0);
@@ -898,7 +977,7 @@ impl GpuSolver {
             return Err("small-number GPU arenas need a compressed host store".into());
         }
         // nothing in the arenas yet: the device's are zeroed, not sent
-        let blank = ready.is_some();
+        let blank = ready.as_ref().map_or([false; 2], |r| r.blank);
         let mut plan = match ready {
             Some(ready) => ready.plan,
             None => GpuPlan::build_with(
@@ -907,6 +986,7 @@ impl GpuSolver {
                 &PlanOptions {
                     terminal_scratch,
                     small,
+                    clusters: o.clusters,
                 },
             ),
         };
@@ -967,7 +1047,7 @@ impl GpuSolver {
                 Store::F32(_) => 0,
             })
             .sum();
-        let overlap = !blank && q_bytes >= 64 * 1024 * 1024;
+        let overlap = blank == [false; 2] && q_bytes >= 64 * 1024 * 1024;
         // Only immutable store scans leave this caller. Context, compilation,
         // allocation and every CUDA API stay here; joining precedes all uploads.
         let ((mut h_staging, mut arena_layout), zero_checks) = checks_with_setup(
@@ -982,7 +1062,12 @@ impl GpuSolver {
 
                 Ok((h_staging, arena_layout))
             },
-            || (blank || overlap).then(|| stores.map(|s| ZeroCheck::known(s, blank))),
+            || {
+                (overlap || blank.contains(&true)).then(|| {
+                    let known = |i: usize| ZeroCheck::known(stores[i], blank[i / 2]);
+                    [known(0), known(1), known(2), known(3)]
+                })
+            },
         )?;
         let func = |name: &str| module.load_function(name).map_err(e);
         // the kernels that read or write reaches have a twin for small ones
@@ -1195,7 +1280,10 @@ impl GpuSolver {
             terminal_scratch,
             full_arenas,
             budget: None, // set below, once the initial uploads are done
+            turn_branches: plan.turn_branches,
+            river_branches: plan.river_branches,
             iteration: solver.iteration,
+            regrets_ahead: solver.regrets_ahead,
             algo: solver.algo,
             board_cards: solver.spot.board.len(),
             _ctx: ctx,
@@ -1250,7 +1338,11 @@ impl GpuSolver {
 
     pub fn iterate(&mut self) -> Result<(), String> {
         self.iteration += 1;
-        let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration);
+        let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration).regrets_ahead(
+            self.algo,
+            self.iteration,
+            self.regrets_ahead,
+        );
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
@@ -1317,7 +1409,11 @@ impl GpuSolver {
     /// proportions show where the time goes.
     pub fn iterate_profiled(&mut self) -> Result<Profile, String> {
         self.iteration += 1;
-        let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration);
+        let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration).regrets_ahead(
+            self.algo,
+            self.iteration,
+            self.regrets_ahead,
+        );
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
@@ -2353,6 +2449,8 @@ impl GpuSolver {
             self.stream.synchronize().map_err(e)?;
             self.arena_layout[p].write(solver, p, 0, &self.h_staging.as_slice()[..len]);
         }
+        // after a first pass: the turn and river cards it left out
+        clusters::hand_over(solver, &self.river_branches, &self.turn_branches);
         if self.d_free.is_some() {
             self.sync_free_to_cpu(solver, true)?;
         } else if let Some(r) = solver.rnr_active() {
@@ -2681,6 +2779,7 @@ impl GpuSolver {
                 self.stream.memset_zeros(&mut f.strat).map_err(e)?;
             }
             self.iteration = solver.iteration;
+            self.regrets_ahead = solver.regrets_ahead;
             self.average_epoch = solver.average_epoch;
         }
         match self.rnr {
@@ -3563,7 +3662,7 @@ mod tests {
             terminal_scratch: None,
             full_arenas: Some(false),
             max_cards_per_group: Some(0),
-            small: None,
+            ..Default::default()
         }
     }
 
@@ -3650,6 +3749,7 @@ mod tests {
                 &PlanOptions {
                     terminal_scratch: false,
                     small: None,
+                    ..Default::default()
                 },
             );
             for f32_store in [true, false] {
@@ -3779,7 +3879,7 @@ mod tests {
             terminal_scratch: Some(ts),
             full_arenas: Some(full),
             max_cards_per_group: None,
-            small: None,
+            ..Default::default()
         };
         for (board, iso) in [("KsQs2dJd", true), ("KsQs2d", true), ("Qs7h2d", false)] {
             for full in [false, true] {
@@ -3847,7 +3947,7 @@ mod tests {
                         terminal_scratch,
                         full_arenas,
                         max_cards_per_group: None,
-                        small: None,
+                        ..Default::default()
                     };
                     let gpu = GpuSolver::with_options(&s, &o).expect("test requires CUDA");
                     let est = estimate_hu_bytes(&s.spot, s.use_isomorphism, &o);
@@ -3886,7 +3986,7 @@ mod tests {
             terminal_scratch: Some(true),
             full_arenas: Some(false),
             max_cards_per_group: k,
-            small: None,
+            ..Default::default()
         }
     }
 

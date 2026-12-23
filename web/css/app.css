@@ -1458,7 +1458,11 @@ button.lb-go:hover { background: var(--panel2); }
 
 /* tooltips */
 #tip {
-  position: fixed; z-index: 200; max-width: min(360px, calc(100vw - 16px));
+  /* as wide as its words, up to max-width, wherever it stands: left to the
+     browser, a fixed box is only as wide as the room right of its `left`, so
+     a tip measured in one place and then moved to the window's edge came out
+     narrower there than it was measured (and taller: it ran off the bottom) */
+  position: fixed; z-index: 200; width: max-content; max-width: min(360px, calc(100% - 16px));
   background: #2d2d2d; color: var(--ink);
   border: 1px solid var(--line2); border-radius: 5px;
   padding: 8px 11px; font-size: 12px; line-height: 1.55;
@@ -2559,8 +2563,17 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-why .wr[data-tip]:hover .t { color: var(--ink); }
 /* the tip of a WHY line: the other player's range as a small chart with the
    hands of the line lit, and the kinds of hand beside it */
-#tip:has(.mh-who) { max-width: min(790px, calc(100vw - 16px)); white-space: normal; }
-#tip .mh-who { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 16px; }
+/* wide enough for the chart with the widest table beside it ("with a backdoor
+   flush draw" and a last column headed CALLS OR RAISES, 796 px). The box is
+   the chart and the table side by side and nothing else: the line under the
+   heading wraps to that width instead of widening the box, and a table too
+   wide for the room breaks its names over two lines instead of going under
+   the chart. Only a window too narrow for the two puts the table under the
+   chart, and then the box is as wide as the wider of them. */
+#tip:has(.mh-who) { max-width: min(940px, calc(100% - 16px)); white-space: normal; }
+#tip:has(.mh-who) .rep-tip-heading > .dim { width: 0; min-width: 100%; }
+#tip .mh-who { display: flex; align-items: flex-start; gap: 10px 16px; }
+#tip .mh-who > div:last-child { min-width: 0; max-width: 100%; }
 #tip .mh-who .g { flex: none; display: grid; grid-template-columns: repeat(13, 21px); grid-auto-rows: 17px; gap: 1px; }
 #tip .mh-who .g i { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #1b1d1b; color: #f2f2f2; font: 500 8px var(--font-data); font-style: normal; letter-spacing: -.02em; }
 #tip .mh-who .g i.no { color: #5c5c5c; }
@@ -2569,13 +2582,22 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 #tip .mh-who .g i::before, #tip .mh-who .g i::after { content: ''; position: absolute; z-index: -1; left: 0; bottom: 0; height: calc(var(--h, 0) * 1%); }
 #tip .mh-who .g i::before { width: 100%; background: #4a4f4b; }
 #tip .mh-who .g i::after { width: calc(var(--w, 0) * 1%); background: var(--c); }
-#tip .mh-who .k { display: grid; grid-template-columns: auto auto auto auto; column-gap: 14px; row-gap: 2px; align-items: baseline; }
-#tip .mh-who .k.c3 { grid-template-columns: auto auto auto; }
+#tip .mh-who .k { display: grid; grid-template-columns: minmax(0, auto) auto auto auto; column-gap: 14px; row-gap: 2px; align-items: baseline; }
+#tip .mh-who .k.c3 { grid-template-columns: minmax(0, auto) auto auto; }
 #tip .mh-who .k > b { font: 700 9px var(--font-disp); letter-spacing: .12em; color: var(--ink-dim); text-align: right; white-space: nowrap; padding-bottom: 2px; }
 #tip .mh-who .k > span { white-space: nowrap; text-align: right; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
-#tip .mh-who .k.c4 > span:nth-child(4n + 1), #tip .mh-who .k.c3 > span:nth-child(3n + 1) { text-align: left; font-family: inherit; font-weight: 600; }
+#tip .mh-who .k.c4 > span:nth-child(4n + 1), #tip .mh-who .k.c3 > span:nth-child(3n + 1) { text-align: left; font-family: inherit; font-weight: 600; white-space: normal; }
 #tip .mh-who .k > span.sub { font-size: 11px; line-height: 1.35; color: #b4b4b4; }
 #tip .mh-who .k.c4 > span.sub:nth-child(4n + 1), #tip .mh-who .k.c3 > span.sub:nth-child(3n + 1) { padding-left: 12px; font-weight: 400; }
+/* a window too narrow for chart and table side by side (a phone): the table
+   goes under the chart and is made to fit the phone, its number columns as
+   narrow as their numbers with the headings broken over lines, the names the rest */
+@media (max-width: 859px) {
+  #tip .mh-who { flex-direction: column; }
+  #tip .mh-who .k { column-gap: 9px; grid-template-columns: minmax(0, 1fr) repeat(3, min-content); }
+  #tip .mh-who .k.c3 { grid-template-columns: minmax(0, 1fr) repeat(2, min-content); }
+  #tip .mh-who .k > b { white-space: normal; align-self: end; line-height: 1.3; }
+}
 #tip .mh-who .key { display: grid; gap: 1px; margin-top: 9px; font-size: 10.5px; line-height: 1.4; }
 #tip .mh-who .key i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 1px; background: #4a4f4b; }
 #tip .mh-who .key i.on { background: var(--c); }

@@ -18,6 +18,7 @@
 //! tables degenerate to identity orbits.
 
 use crate::{
+    clusters::{Branch, CardGroups, Clusters},
     game::{Dealt, Spot},
     tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
@@ -88,6 +89,9 @@ pub struct PlanOptions {
     pub terminal_scratch: bool,
     /// Plan for small-number arenas; None is the normal f32 plan.
     pub small: Option<RiverMode>,
+    /// Solve one card of each group of similar turn and river cards (a first
+    /// pass, `first_pass.rs`); None: every card.
+    pub clusters: Option<Clusters>,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -160,6 +164,10 @@ pub struct GpuPlan {
     pub node_data_off: Vec<u64>,
     pub arena_elements: [usize; 2],
     pub small: Option<SmallPlan>,
+    /// With `clusters`: the turn and river branches left out of the plan, and
+    /// the branch each of them learns from.
+    pub(crate) turn_branches: Vec<Branch>,
+    pub(crate) river_branches: Vec<Branch>,
     pub node_children_start: Vec<u32>,
     pub node_twin: Vec<f32>,
     pub node_tlose: Vec<f32>,
@@ -224,6 +232,19 @@ pub struct GpuPlan {
     pub riv_max_cnt: [usize; 2],
 }
 
+/// The card solved for `c` among its suit twins, and the suit permutation that
+/// maps `c` onto it.
+fn representative(spot: &Spot, iso_active: bool, valid: &[usize], c: u8) -> (u8, usize) {
+    let (mut rep, mut k_rep) = (c, 0);
+    for &k in valid.iter().filter(|_| iso_active) {
+        let pc = crate::cards::permute_card(c, &spot.suit_perms[k]);
+        if pc < rep {
+            (rep, k_rep) = (pc, k);
+        }
+    }
+    (rep, k_rep)
+}
+
 impl GpuPlan {
     /// The upstream layout: one resident cfv slot per terminal.
     pub fn build(spot: &Spot, use_iso: bool) -> GpuPlan {
@@ -247,6 +268,24 @@ impl GpuPlan {
         let mut cc_child: Vec<u32> = Vec::new();
         let mut cc_perm: Vec<u32> = Vec::new();
         let mut rep_edges: Vec<(u32, u32, u32)> = Vec::new(); // parent, child, card
+        let mut turn_branches = Vec::new();
+        let mut river_branches = Vec::new();
+        let groups = opts.clusters.map(|size| {
+            let cards = |dealt: &Dealt| {
+                let valid = spot.perms_fixing(dealt);
+                let mut stands_for = [0u32; 52];
+                for c in (0..52u8).filter(|&c| spot.board_mask >> c & 1 == 0) {
+                    if !dealt.contains(c) {
+                        stands_for[representative(spot, iso_active, &valid, c).0 as usize] += 1;
+                    }
+                }
+                (0..52u8)
+                    .map(|c| (c, stands_for[c as usize]))
+                    .filter(|&(_, n)| n > 0)
+                    .collect()
+            };
+            CardGroups::new(spot, spot.tree.root_street == 0, size, cards)
+        });
         let mut max_level = 0u32;
 
         struct Item {
@@ -285,31 +324,37 @@ impl GpuPlan {
                     }
                 }
                 KIND_CHANCE => {
-                    let valid_perms: Vec<usize> = if iso_active {
-                        spot.perms_fixing(&it.dealt)
-                    } else {
-                        vec![0]
-                    };
+                    let valid_perms = spot.perms_fixing(&it.dealt);
+                    let children = &spot.tree.children[node.children_start as usize..][..52];
+                    // runouts after an all-in have no decisions: every card is dealt
+                    let decides =
+                        |&c: &u32| c != SENTINEL && spot.tree.nodes[c as usize].kind == KIND_ACTION;
+                    let groups = (groups.as_ref())
+                        .filter(|_| children.iter().any(decides))
+                        .map(|g| g.after(&it.dealt));
                     cc_start[ni] = cc_card.len() as u32;
                     for c in 0..52u8 {
-                        let child = spot.tree.children[node.children_start as usize + c as usize];
+                        let child = children[c as usize];
                         if child == SENTINEL || it.dealt.contains(c) {
                             continue;
                         }
-                        let mut rep = c;
-                        let mut k_rep = 0usize;
-                        for &k in &valid_perms {
-                            let pc = crate::cards::permute_card(c, &spot.suit_perms[k]);
-                            if pc < rep {
-                                rep = pc;
-                                k_rep = k;
-                            }
-                        }
-                        let rep_child =
-                            spot.tree.children[node.children_start as usize + rep as usize];
-                        cc_card.push(c as u32);
+                        let (twin, k) = representative(spot, iso_active, &valid_perms, c);
+                        let rep = groups.map_or(twin, |g| g[twin as usize]);
+                        let rep_child = children[rep as usize];
+                        // The kernel leaves out the hands that hold `cc_card`.
+                        // A card solved for others leaves out the hands that
+                        // hold it, as they are before the suit swap `k`.
+                        let blocked = if rep == twin {
+                            c
+                        } else {
+                            let swap = &spot.suit_perms[k];
+                            (0..52u8)
+                                .find(|&b| crate::cards::permute_card(b, swap) == rep)
+                                .expect("a suit swap moves every card")
+                        };
+                        cc_card.push(blocked as u32);
                         cc_child.push(rep_child);
-                        cc_perm.push(k_rep as u32);
+                        cc_perm.push(k as u32);
                         if c == rep {
                             rep_edges.push((it.node, child, c as u32));
                             stack.push(Item {
@@ -317,6 +362,19 @@ impl GpuPlan {
                                 level: it.level + 1,
                                 dealt: it.dealt.push(c),
                                 src: [child, child], // chance edges rewrite both
+                            });
+                        } else if c == twin {
+                            // (its suit twins are filled from it, as ever)
+                            let branches = if node.street == 1 {
+                                &mut turn_branches
+                            } else {
+                                &mut river_branches
+                            };
+                            branches.push(Branch {
+                                from: rep_child,
+                                to: child,
+                                from_dealt: it.dealt.push(rep),
+                                to_dealt: it.dealt.push(c),
                             });
                         }
                     }
@@ -634,6 +692,8 @@ impl GpuPlan {
                 river_elements,
                 node_street: spot.tree.nodes.iter().map(|node| node.street).collect(),
             }),
+            turn_branches,
+            river_branches,
             node_children_start,
             node_twin,
             node_tlose,

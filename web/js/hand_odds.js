@@ -2,7 +2,8 @@
 // opened hand. Four known numbers and the sums behind them:
 //   facing a bet
 //     pot odds   call ÷ (pot + call): the share of the pot with the call in
-//                it that the call has to get back
+//                it that the call has to get back; beside the sum the same
+//                price as betting odds, pot ÷ call to 1
 //     equity     how often the user's cards win against what the other
 //                player bets with, if no more chips went in (`d.eq`)
 //     EQR        the share of that equity the call turns into chips. The
@@ -208,8 +209,11 @@ export function bluffsOf(d, m, cards) {
   return out.slice(0, 2);
 }
 
+/** The same price as betting odds: the pot to the call, as "4:1". */
+const toOne = x => `${Math.round(x * 10) / 10}:1`;
+
 const TIPS = {
-  odds: 'What the call costs as a share of the pot with your call in it. The call pays when it gets you back more than this share of that pot.',
+  odds: 'What the call costs as a share of the pot with your call in it. The call pays when it gets you back more than this share of that pot. At the end of the line the same price as betting odds, the pot to your call: at 4:1 you win 4 for each 1 you put in.',
   eq: 'How often your two cards win against every hand the solve’s other player has here, if the rest of the board were dealt with no more betting. A tie counts as half.',
   eqr: 'Equity realization. The betting still to come changes what your equity is worth: you can be bet off the best hand, and you can win more when you hit. EQR is the share of your equity that calling turns into chips, by the solve’s play from here on. All-in or on the river after your call nothing is left to come, and it is 100% less rake. In a game with tournament payouts the prizes and bounties are in it as well, so it can be far from 100% even then.',
   net: 'What you get less what you need, as a share of the pot with your call in it, is what the call earns more than the fold. The same difference as in the list above.',
@@ -244,7 +248,7 @@ export function oddsOf(hand, k, d) {
     const counts = m.over > 0 ? ` (${num(m.raise ? m.to : m.bet)} effective)` : '';
     head = (m.raise ? `${they} raises to ${num(m.to + m.over)}` : `${they} bets ${num(m.bet + m.over)} into ${num(m.before)}`) + counts;
     rows.push({ key: 'odds', label: 'Pot odds', value: pct(c.odds), fill: c.odds, mark: null, over: null, tip: TIPS.odds,
-      text: `${num(c.call)} to call ÷ (${num(c.pot)} pot + ${num(c.call)} call)` });
+      text: `${num(c.call)} to call ÷ (${num(c.pot)} pot + ${num(c.call)} call) · ${toOne(c.pot / c.call)}` });
     if (c.eq != null) {
       rows.push({ key: 'eq', label: 'Equity', value: pct(c.eq), fill: c.eq, mark: c.odds, over: null, tip: TIPS.eq,
         text: `${held} against what ${they} ${m.raise ? 'raises' : 'bets'} with, if no more chips went in` });

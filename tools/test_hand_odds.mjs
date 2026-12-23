@@ -83,7 +83,7 @@ const turn = (extra = {}) => ({
   assert.deepEqual(o.rows.map(r => r.key), ['odds', 'eq', 'eqr', 'net', 'mdf']);
   const by = Object.fromEntries(o.rows.map(r => [r.key, r]));
   assert.equal(by.odds.value, '29%');
-  assert.equal(by.odds.text, '5.1 to call ÷ (12.4 pot + 5.1 call)');
+  assert.equal(by.odds.text, '5.1 to call ÷ (12.4 pot + 5.1 call) · 2.4:1');
   assert.equal(by.eq.value, '34%');
   assert.equal(by.eq.text, 'A♦7♦ against what BB bets with, if no more chips went in');
   near(by.eq.mark, 5.1 / 17.5);
@@ -135,7 +135,7 @@ const turn = (extra = {}) => ({
   const d = { street: 0, board: ['4c', '3s', '5d'], actions: [FCR[0], { kind: 'call', label: 'Call', amount: 10.5 }, { kind: 'raise', label: 'Raise 27', amount: 27 }], freqs: [0.3, 0.6, 0.1], mine: [0, 1, 0], chosen: 1, evs: [0, 2, 1], eq: 0.45, folds: [null, null, 0.5], whys: [] };
   const o = oddsOf(h, 2, d);
   assert.equal(o.head, 'BB raises to 10.5');
-  assert.equal(o.rows[0].text, '7.5 to call ÷ (18 pot + 7.5 call)');
+  assert.equal(o.rows[0].text, '7.5 to call ÷ (18 pot + 7.5 call) · 2.4:1');
   assert.match(o.rows.find(r => r.key === 'eq').text, /against what BB raises with/);
   assert.match(o.rows.find(r => r.key === 'mdf').text, /^7\.5 pot ÷ \(7\.5 \+ 10\.5 raise\)/);
 }
@@ -233,7 +233,7 @@ const turn = (extra = {}) => ({
   const o = oddsOf(h, k, d);
   // the raise is named as it was made, with what counts of it
   assert.equal(o.head, 'CO raises to 96 (76 effective)');
-  assert.equal(o.rows[0].text, '64 to call ÷ (138 pot + 64 call)');
+  assert.equal(o.rows[0].text, '64 to call ÷ (138 pot + 64 call) · 2.1:1');
   assert.equal(o.rows[0].value, pct(64 / 201.5));
   assert.match(o.rows.find(r => r.key === 'mdf').text, /^61\.5 pot ÷ \(61\.5 \+ 76 raise\)/);
   // a stack that covers the raise: nothing is left out, and the head says nothing more

@@ -204,6 +204,8 @@ const own = GROUPS.findIndex(g => g[0] === 'top_pair');
 {
   assert.equal(whoAbout('value', { who: 'BB' }), 'what BB calls with that you are ahead of');
   assert.equal(whoAbout('lost', { who: 'BB', base: 'check' }), 'what BB folds that would have paid you more after a check');
+  assert.equal(whoAbout('bloat', { who: 'BB' }), 'what BB calls with that you are ahead of, where the bigger pot costs you later');
+  assert.equal(whoAbout('bloat', { who: 'BB', cost: 'less' }), 'what BB calls with that you are ahead of, that would have paid you more after a check');
   assert.equal(sharePct(0.214), '21%');
   assert.equal(sharePct(0.034), '3.4%');
   assert.equal(sharePct(0.0004), '<0.1%');

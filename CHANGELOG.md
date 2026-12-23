@@ -2,6 +2,43 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.69.0 - 2026-12-23
+
+- After the flop: solves that start on the flop finish sooner on your graphics card. GTOpen first plays a much smaller version of the spot, in which similar turn cards and similar river cards count as one. The real solve then starts from what that taught it instead of from nothing. There is nothing to set: GTOpen does this by itself where it saves time.
+- Measured on an RTX 5090, to 0.3% of the pot: 22 flops against one opponent took 11% less time together (the best went from 4.9 to 3.7 seconds, a few gained nothing), four with very many bet sizes 5% less. Three players gain most on big flops: one went from 236 to 183 seconds, another from 129 to 92.
+- The answers are as good as before. The real solve still plays every turn and river card, and the accuracy you see is always its own. The last digits can differ from an older version's.
+- For the first moments of such a solve no accuracy is shown yet. With two players that is a second or two longer than before, with big three-player spots about 20 seconds.
+- Small spots, solves that start on the turn or the river, spots with a locked decision, a fitted player or Trust the read, and solves on the processor go as before. So do Reports and My Hands.
+- Every new solve on the card also starts a little sooner, because GTOpen no longer copies empty memory to it. With three players that saves a second or more.
+- Thanks to Thomas-MMJ: the idea and the method come from pull request 291.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.68.0 - 2026-12-23
+
+- WHY (Browse and My Hands) no longer names hands a line cannot be true of. A bet with A4 on T55 read "Improves: called by top pair, quads and better ace high, with a bigger pot for when it improves", and ace high never catches up with quads. "Improves" now names only hands it can catch up with. Hands that call and then fold to a later bet are "Bluffs later", and hands it merely loses less to are "Loses less".
+- WHY says how much of a kind of hand does what: "folds out half the top pair", "called by better: some top pair". Where a worse hand raises instead of calling it says so, and "Gets raised" says whether your hand has to fold.
+- The last line of WHY now tells you something: "Betting is better. They fold 47%, call 50% and raise 3%. You are ahead of 22% of the hands that stay in."
+- WHY is shorter where it was long. It shows the five or six biggest reasons and puts what is left in "The rest", so the lines add up to the total. A raise compared with a fold has all the folds in one line, "Wins the pot".
+- "Equity denial" is no longer used where there is no equity to deny: on the river it is "Stops bluffs". A fold by the same hand as yours is "Takes the chop", no longer a bluff.
+- These rules were tried on 2,200 WHY explanations from 100 solved flops. 43 in 100 of the old ones named at least one hand that did not belong there; now it is fewer than 2 in 100.
+- Hands you checked earlier keep their old WHY, with more careful words. Press WHY under the hand to work it out again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.67.4 - 2026-12-23
+
+- My Hands: the box that shows which hands a WHY line means is now packed the same way for every line, wherever it opens. Near the right edge of the window the table could still drop under the chart, which left half the box empty and pushed its end off the bottom of the screen.
+- On a phone that box now fits the screen: the chart on top, the table under it with every number in view.
+- No tooltip in the app slides under the window's scroll bar any more.
+
+## 1.67.3 - 2026-12-23
+
+- My Hands: the Pot odds line of an opened hand now ends with the same price as betting odds, the pot to your call. A bet of 5.5 into 16.6 reads 20% and 4:1.
+
+## 1.67.2 - 2026-12-23
+
+- My Hands: the box that shows which hands a WHY line means no longer has an empty half. On lines like Value, where the last column reads CALLS OR RAISES, the table dropped under the small chart; now it sits beside it, as it does for the other lines.
+- In that box, the hands of a cost line (Gets raised, Loses action, Pays off) are now blue on the chart. They were light grey on the range's own grey and could hardly be told apart.
+
 ## 1.67.1 - 2026-12-23
 
 - After the flop: spots too big for your graphics card now solve faster, and more of them stay on the card. When a spot does not fit, GTOpen keeps its numbers in a smaller form. There is nothing to set.

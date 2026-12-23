@@ -507,6 +507,44 @@ fn record(status: &Mutex<MwStatus>, pr: &solver::multiway::MwProgress, base_iter
     });
 }
 
+/// Give a solve that starts from nothing its quick first pass
+/// (`solver::first_pass`) where that saves time. When it had one the solver
+/// holds a warm start, and what comes back is its start on the card. Whatever
+/// goes wrong here, the solve just starts from nothing, as it would have
+/// without.
+#[cfg(feature = "gpu")]
+fn first_pass(
+    solver: &Mutex<MwSolver>,
+    stop: &AtomicBool,
+    status: &Mutex<MwStatus>,
+    req: &SolveRequest,
+    started: Instant,
+) -> Option<solver::multiway::gpu::MwGpuReady> {
+    use solver::first_pass::{MwFirstPass, Plan};
+    let (plan, mut pass) = {
+        let s = lock_unpoisoned(solver);
+        let plan = Plan::of_three(&s, req.target_exploit_pct)?;
+        (plan, MwFirstPass::new(&s, plan).ok()?)
+    };
+    lock_unpoisoned(status).gpu = true;
+    let mut rounds = 0;
+    // STOP: go on with what it knows by now (`run` then plays one round of
+    // the real game and measures that)
+    while !stop.load(Ordering::Relaxed) {
+        match pass.round() {
+            Ok(true) => rounds += 1,
+            Ok(false) => break,
+            Err(_) => return None,
+        }
+        let mut st = lock_unpoisoned(status);
+        st.iteration = plan.counts_as(rounds);
+        st.elapsed_secs = started.elapsed().as_secs_f64();
+    }
+    let (warm, ready) = pass.hand_over().ok()?;
+    *lock_unpoisoned(solver) = warm;
+    Some(ready)
+}
+
 /// Solve worker: GPU when allowed and it fits, else CPU. Returns the final
 /// state name.
 fn run(
@@ -520,15 +558,24 @@ fn run(
     #[cfg(feature = "gpu")]
     if engine != "cpu" {
         use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
+        let started = Instant::now();
+        let headstart = first_pass(&solver, &stop, &status, &req, started);
+        let started = headstart.as_ref().map(|_| started);
+        if discard.load(Ordering::Relaxed) {
+            return Ok("stopped"); // another spot takes its place
+        }
         let gpu = {
             let mut s = lock_unpoisoned(&solver);
-            s.ensure_symmetric();
+            // (the card reads none of the branches this fills)
+            if headstart.is_none() {
+                s.ensure_symmetric();
+            }
             // what does not fit otherwise is solved in smaller numbers
             let options = MwGpuOptions {
                 small: SmallNumbers::ToFit,
                 ..Default::default()
             };
-            MwGpuSolver::from_solver_with(&s, &options)
+            MwGpuSolver::from_solver_ready(&s, &options, headstart)
         };
         match gpu {
             Ok(mut g) => {
@@ -538,14 +585,20 @@ fn run(
                     st.gpu_used_mb = g.device_bytes() as f64 / 1e6;
                 }
                 let base = g.iteration;
-                let start = Instant::now();
+                // the time shown is the user's wait, so a first pass counts
+                let start = started.unwrap_or_else(Instant::now);
                 // Keeps the browsable copy fresh.
                 let mut copies = solver::check_plan::CopyPace::new();
                 let mut synced = true;
                 let mut done = false;
                 let mut plan =
                     CheckPlan::postflop(base, req.target_exploit_pct).every(base, req.check_every);
-                while g.iteration < base + req.max_iterations && !stop.load(Ordering::Relaxed) {
+                while g.iteration < base + req.max_iterations {
+                    // a warm start has no strategy to show before its first round
+                    let bare = started.is_some() && g.iteration == base;
+                    if stop.load(Ordering::Relaxed) && !bare {
+                        break;
+                    }
                     g.iterate()?;
                     g.synchronize()?;
                     synced = false;
@@ -822,4 +875,85 @@ async fn list_saves() -> Json<Vec<SaveEntry>> {
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Json(out)
+}
+
+#[cfg(all(test, feature = "gpu"))]
+mod first_pass_tests {
+    use super::*;
+    use solver::{first_pass::Plan, multiway::MwTreeConfig, tree::parse_sizes, warm::WARM_CLOCK};
+
+    /// While it lives, small flops get a first pass too.
+    struct EveryFlop(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+    impl EveryFlop {
+        fn new() -> Self {
+            static ONE_TEST: Mutex<()> = Mutex::new(());
+            let turn = lock_unpoisoned(&ONE_TEST);
+            std::env::set_var("SOLVER_FIRST_PASS", "1");
+            EveryFlop(turn)
+        }
+    }
+    impl Drop for EveryFlop {
+        fn drop(&mut self) {
+            std::env::remove_var("SOLVER_FIRST_PASS");
+        }
+    }
+
+    /// A small flop, solved until the first pass has gone a few rounds and is
+    /// then stopped (`discard`: because another spot takes its place).
+    fn stopped_early(discard: bool) -> (MwSolver, MwStatus) {
+        let _every = EveryFlop::new();
+        let bets = parse_sizes("66").unwrap();
+        let spot = MwSpot::new(MwSpotConfig {
+            board: "Ks9d4c".into(),
+            ranges: ["AA,KQs,QJs,99,44", "KK-JJ,AKs,JTs,77", "QQ-88,AQs,T9s,KQo"].map(String::from),
+            tree: MwTreeConfig::uniform(30.0, 45.0, &bets, &[]),
+            seats: None,
+        })
+        .unwrap();
+        let solver = MwSolver::new(Arc::new(spot), Storage::Compressed);
+        assert!(Plan::of_three(&solver, 0.1).is_some());
+        let solver = Arc::new(Mutex::new(solver));
+        let status = Arc::new(Mutex::new(MwStatus::default()));
+        let [stop, thrown_away] = [(); 2].map(|_| Arc::new(AtomicBool::new(false)));
+        let req = SolveRequest {
+            max_iterations: 1000,
+            target_exploit_pct: 0.1,
+            check_every: None,
+            engine: None,
+            algorithm: None,
+        };
+        let solve = {
+            let (solver, stop) = (solver.clone(), stop.clone());
+            let (status, thrown_away) = (status.clone(), thrown_away.clone());
+            std::thread::spawn(move || run(solver, stop, thrown_away, status, req, "gpu".into()))
+        };
+        while lock_unpoisoned(&status).iteration == 0 && !solve.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        thrown_away.store(discard, Ordering::Relaxed);
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(solve.join().unwrap(), Ok("stopped"));
+        let status = lock_unpoisoned(&status).clone();
+        let solver = Arc::into_inner(solver).unwrap().into_inner().unwrap();
+        (solver, status)
+    }
+
+    #[test]
+    fn stop_in_the_first_pass_shows_the_real_accuracy() {
+        let (solver, st) = stopped_early(false);
+        assert!(st.gpu);
+        assert_eq!(
+            (st.iteration, solver.iteration),
+            (WARM_CLOCK + 1, WARM_CLOCK + 1)
+        );
+        let real = solver.progress(0.0).exploit_pct_pot;
+        let shown = st.exploit_pct;
+        assert!((shown - real).abs() < 0.05, "{shown} shown, really {real}");
+    }
+
+    #[test]
+    fn a_new_spot_ends_the_first_pass_at_once() {
+        let (solver, st) = stopped_early(true);
+        assert!(st.history.is_empty() && solver.iteration <= WARM_CLOCK);
+    }
 }
