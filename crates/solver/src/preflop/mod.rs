@@ -211,7 +211,7 @@ pub struct PreflopConfig {
     /// Blockers: condition each opponent's range on the traverser's own two
     /// cards at every terminal (removal.rs), so hands differ in how often
     /// the others fold. Off keeps the independent-class model, and with it
-    /// every older save's payoffs. With ICM payouts too since 1.65.0.
+    /// every older save's payoffs. With ICM payouts too since 1.66.0.
     #[serde(default, skip_serializing_if = "is_false")]
     pub card_removal: bool,
     /// Sizes that follow the action so far (all off by default, which keeps
