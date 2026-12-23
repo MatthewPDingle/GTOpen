@@ -41,7 +41,7 @@ for (let n = 0; n < count; n++) {
   };
   const normal = () => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
   const left = pick([1000, 2], [500, 2], [200, 1], [152, 1], [100, 2], [40, 1], [16, 2], ['ft', 3]);
-  const seats = left === 'ft' ? pick([4, 1], [6, 1], [8, 1]) : pick([8, 3], [6, 1]);
+  const seats = left === 'ft' ? pick([4, 1], [6, 1], [8, 1]) : pick([8, 3], [6, 2]);
   const players = left === 'ft' ? seats : left;
   // the test covers 14 to 50 bb; short stacks are where the money matters most
   const avg = half(8 * (50 / 8) ** r());
@@ -61,7 +61,8 @@ for (let n = 0; n < count; n++) {
   const deepest = Math.max(...stacks);
   const cfg = {
     positions, posts: positions.map((_, i) => (i === seats - 2 ? 0.5 : i === seats - 1 ? 1 : 0)), ante: 0.125, rake_pct: 0, rake_cap: 0,
-    stack: deepest, ...(uneven ? { stacks } : {}), limp: r() < 0.4,
+    // with limps an eight-handed game is too large for the card
+    stack: deepest, ...(uneven ? { stacks } : {}), limp: r() < 0.6 && seats <= 6,
     open_raises: [pick([2, 2], [2.2, 1], [2.5, 1])], raise_mults: [pick([2.5, 1], [3, 1])], max_raises: 3, add_allin: true,
     realization: 'leafnet', leaf_net: 'v4', card_removal: true, icm,
   };
