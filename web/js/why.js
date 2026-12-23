@@ -22,7 +22,7 @@ export const SPLIT = 'split';
 const ALL_GAINS = [...GAINS, SPLIT];
 const ALL_PARTS = [...ALL_GAINS, ...COSTS];
 
-export const WHY_COLORS = { value: '#c24345', bluff: '#7a5cc9', later: '#a98fe0', denial: '#b8691f', draw: '#1e96a6', block: '#4d8f5b', split: '#8a8f3a' };
+export const WHY_COLORS = { value: '#c24345', bluff: '#7a5cc9', later: '#9d80dc', denial: '#b8691f', draw: '#1e96a6', block: '#3a7046', split: '#8a8f3a' };
 /** The part of a hand that does not bet, and a bet whose reasons are not in yet. */
 export const WHY_REST = '#262d27';
 export const WHY_PENDING = '#555555';

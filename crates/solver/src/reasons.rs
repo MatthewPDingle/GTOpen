@@ -14,35 +14,42 @@
 //! shared chance branches rely on; on a board with no symmetry a piece is a
 //! single combo.
 //!
-//! For every (hand, piece, reply) the gain over the base action falls into one
-//! of these parts by the reply and its sign, and by who is ahead on raw equity:
+//! The pieces are then taken together into UNITS: one kind of the opponent's
+//! hands (the caller's `groups`), on one side of the hand, giving one reply.
+//! The side is who is ahead NOW, on the board as it lies: 22 is ahead of a
+//! flush draw and AK behind 22, whatever their equities, which is how a
+//! player says it. A unit goes whole to one of these parts, by the reply, the
+//! sign of its gain over the base action and the side:
 //!
-//! | reply        | gains                         | costs                          |
-//! |--------------|-------------------------------|--------------------------------|
-//! | fold         | ahead: denial, behind: bluff  | lost (pays more after a check) |
-//! | call         | ahead: value, behind: draw    | behind: pays, ahead: bloat     |
-//! | raise        | ahead: value, behind: draw    | raised                         |
+//! | reply        | gains                                      | costs                          |
+//! |--------------|--------------------------------------------|--------------------------------|
+//! | fold         | ahead: denial, behind: bluff               | lost (pays more after a check) |
+//! | call         | ahead: value, behind: draw, later or block | behind: pays, ahead: bloat     |
+//! | raise        | ahead: value, behind: draw, later or block | raised                         |
 //!
-//! (On the river a raise by a better hand that still gains is draw, bluff or
-//! some of each: see below.)
+//! (Until 1.67 each PIECE went to a part by itself, by raw equity: ace high
+//! could be on a gain's line and on the opposite cost's at once, and 22 was
+//! "behind" a flush draw.)
 //!
-//! "Draw" is every gain from a better hand that stays in: the hand is called
-//! and is still better off than after the base action. Before the river that
-//! is a bigger pot for when it gets there, or a cheaper way to the next card
-//! than the base action leaves it (the page names it by the hand: a draw's
-//! "draw", a made hand's "block"). On the river no card is left to draw to,
-//! so a call from a better hand that still gains is only the cheaper price,
-//! a block bet: the better hand calls less than a check would have had to
-//! call. A hand that is RAISED on the river while behind and still gains can
-//! do so in two ways, told apart by what FOLDING to the raise would bring it
-//! against that holding (`ReasonsPlan::reply_folds`). What folding to the
-//! raise still gains over the base action is the cheaper price again: the
-//! hand bets, is raised, gives up, and has lost its bet where after a check
-//! it would have called a bigger one. That is "draw" (a block), and nobody
-//! folded. Only what the hand earns ON TOP of folding can come from raising
-//! back and folding the better hand out: that is bluff. (Until 1.56.2 all of
-//! it was called bluff, and a top pair that bet and folded to a straight's
-//! raise read "folds out straights".)
+//! A better hand that stays in and that the hand still gains from is three
+//! different stories, told apart by HOW THE POT ENDS (`Ends`): the walks keep
+//! every hand's value by ending (it wins the showdown, takes the pot because
+//! the opponent folds, splits, folds, loses the showdown), each counted from
+//! folding at the decision, so a unit's gain over the base action is a sum
+//! over the five. Where most of it is
+//!   - showdowns won (or split), the hand gets there in a bigger pot: "draw";
+//!   - pots taken, the better hand called now and folds to a later bet:
+//!     "later" (on the river, to a raise back);
+//!   - less given up and lost, the hand only gets away cheaper than after the
+//!     base action, say a small bet that saves it calling a bigger one:
+//!     "block".
+//!
+//! So a hand is never said to draw against a hand it cannot beat. (All three
+//! were one part before, and A4 that bet T55 read "called by quads, with a
+//! bigger pot for when it improves": Matt, 2026-12-23, "no matter how the
+//! board runs out". What quads bring is a block's few cents.) `how` keeps the
+//! five of every part, so a reader can say how a cost comes about too:
+//! "raised, and has to fold".
 //!
 //! What the hand does AFTER the action matters as much as the action. A hand
 //! that never checks has no solved play after a check worth the name (the
@@ -90,29 +97,27 @@
 //! raises by size. So a raise can be read against a fold, a big bet against a
 //! small one, and a CALL against a FOLD. A call that ends the betting has no
 //! reply from the opponent to split by, so the split is by what the opponent
-//! holds alone, in four of the parts:
+//! holds alone, in six of the parts:
 //!
-//! | the caller is | gains                           | costs                      |
-//! |---------------|---------------------------------|----------------------------|
-//! | ahead         | value: beats a hand that bet    | bloat: loses to it later   |
-//! | behind        | draw: catches up often enough   | pays: loses to a better one |
-//! | level         | split: shares the pot with it   | pays                       |
+//! | the caller is | gains                                                       | costs                       |
+//! |---------------|-------------------------------------------------------------|-----------------------------|
+//! | ahead         | value: beats a hand that bet                                | bloat: loses to it later    |
+//! | behind        | draw: catches up often enough; later: makes it fold later   | pays: loses to a better one |
+//! | level         | split: shares the pot with it; later: makes it fold later   | pays                        |
 //!
 //! (`ReasonsView::closes` says the split is of this kind, and a reader names
-//! the parts for a call: "ahead", "catches up", "loses later", "loses",
-//! "chops".) A fold has no line after it, so it is never the unsolved one of
+//! the parts for a call: "ahead", "catches up", "bluffs later", "loses
+//! later", "loses", "chops".) A fold has no line after it, so it is never the unsolved one of
 //! the two.
 //!
-//! LEVEL: a piece the hand splits the pot with on most run-outs, neither
-//! side a favourite (`LEVEL_EDGE`): the same hand in other suits (AK against
-//! AK), or two hands that both play the board. Raw equity puts such a piece
-//! "behind" (it is not over a half) or "ahead" on the strength of a backdoor
-//! flush, and a reader would then be told that AK is "behind better ace
-//! high". So a level piece is counted under its own group, `SAME_HAND`, in
-//! `who`, whatever kind of hand the caller says it is, and a call's gain
-//! against it is the ninth part, `split`. In a bet's split it keeps the part
-//! its reply and sign give it, except that a call that costs is `bloat`, not
-//! `pays`: nothing better called.
+//! LEVEL: a piece that is exactly as strong as the hand on the board as it
+//! lies: the same hand in other suits (AK against AK), or two hands that both
+//! play the board. It is no better or weaker hand of its kind (AK is not
+//! "behind better ace high" against another AK), so it is counted under its
+//! own group, `SAME_HAND`, in `who`, whatever kind of hand the caller says it
+//! is, and a call's gain against it is the ninth part, `split`. In a bet's
+//! split it takes the parts of a hand that is behind, except that a call that
+//! costs is `bloat`, not `pays`: nothing better called.
 //!
 //! The work is offered in steps (`reasons_plan` / `reasons_step` /
 //! `reasons_finish`; a step is some of the player's hands) so a server can
