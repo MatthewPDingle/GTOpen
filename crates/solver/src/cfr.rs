@@ -18,7 +18,8 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Algorithm {
-    /// Discounted CFR (Brown & Sandholm): alpha=1.5, beta=0, gamma=2.
+    /// Discounted CFR (Brown & Sandholm): alpha=1.5, beta=0, gamma=4 (the
+    /// paper's 2 needs about a tenth more iterations here, see `Discounts`).
     Dcfr,
     /// CFR+ style: regrets floored at zero, quadratic strategy averaging.
     CfrPlus,
@@ -64,7 +65,12 @@ impl Discounts {
                 Discounts {
                     pos: (ta / (ta + 1.0)) as f32,
                     neg: 0.5,
-                    strat: (t / (t + 1.0)).powi(2) as f32,
+                    // Iteration t counts t^4 in the average strategy. Measured
+                    // against t^2 (2026-12-23, issue #78): 7 to 15% fewer
+                    // iterations to 0.3% of the pot on flops and turns, two
+                    // and three players, and hand EVs no further from a long
+                    // solve's; t^3 gains a little less, t^6 no more.
+                    strat: (t / (t + 1.0)).powi(4) as f32,
                 }
             }
             // RM+ flooring: multiplying a negative cumulative regret by 0

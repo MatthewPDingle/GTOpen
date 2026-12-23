@@ -505,11 +505,10 @@ method from the machine), and nothing ships that makes a solve slower.
 Measure each on the bench flop and on small turn and river trees, to the
 same exploitability, before keeping any of them.
 
-- **Discount schedule.** We run the published DCFR values (alpha 1.5,
-  beta 0, gamma 2; `Discounts::for_iteration` in `cfr.rs`). Try alpha
-  1.3, gamma 4, and beta 0 for the first 50 rounds then 0.5. Our own
-  test of 17 Dec found gamma 4 with a ramp ahead on small trees and
-  behind on the full flop, so this fixed variant needs the same check.
+- **Discount schedule.** Gamma went from the published 2 to 4 in 1.65.3
+  (`Discounts::for_iteration` in `cfr.rs`): about a tenth fewer rounds,
+  the full flop included. Alpha (1.5) and beta (0) are still the published
+  values. Try alpha 1.3, and beta 0 for the first 50 rounds then 0.5.
 - **Pruning on the CPU.** Skip an action whose current strategy is zero
   for every hand that can still hold it at the node, freeze its regrets,
   and look again every eighth round. Item 8 has the reason whole-branch

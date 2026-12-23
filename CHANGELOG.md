@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.65.3 - 2026-12-23
+
+- Postflop solves reach the same accuracy in about 10% fewer rounds, so they finish about 10% sooner. The strategy you see is an average over all rounds of a solve, and the later, better rounds now count for more in it.
+- Measured on an RTX 5090, to 0.3% of the pot: flops against one opponent need about 10% fewer rounds, turns 7%, flops with three players 11%. A flop that took 4.9 seconds now takes 4.0. A few solves gain nothing, or take a little longer.
+- The accuracy targets have not changed, and the answers are as good as before. The last digits can differ from an older version's. Saved solves open as they are and can be solved further.
+- The Preflop Lab's own solves are not affected.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.65.2 - 2026-12-23
 
 - My Hands: in a game with tournament payouts, a tournament hand is now checked only when the prizes weigh about the same at both tables. 1.65.0 compared the stacks you could win or lose and nothing else, so 10 bb beside stacks of 100 and 12 was checked in a game with 10, 56 and 56. The same 10 bb is at stake, but your all-in has to win 69% of the time at one table and 54% at the other, and right folds were called mistakes.
