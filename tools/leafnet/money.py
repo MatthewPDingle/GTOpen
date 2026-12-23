@@ -2,8 +2,7 @@
 """Learn what payouts and bounties change about a flop, on top of the Preflop Lab's formula (issue 302).
 
     node tools/leafnet/money_games.mjs GAMES 120                      # and tools/stack_off/games.mjs for the test
-    solve-cli datagen leaves GAME.gtop --leaves 20 --boards 3 --seed N --out TRAIN/GAME
-    solve-cli datagen solve TRAIN/GAME                                # every flop for chips and for the money
+    python tools/leafnet/money_data.py GAMES TRAIN --bench ... --solve-cli ...   # every flop for chips and for the money
     python tools/leafnet/money.py train --train TRAIN/* --test TEST/* --out money.pt
 
 In a tournament game the Lab takes a hand's share of the pot in chips from the
