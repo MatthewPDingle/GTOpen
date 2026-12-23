@@ -13,7 +13,7 @@ use solver::{
     Solver, Spot,
 };
 
-use super::{solve_quiet, EnvOpts};
+use super::{solve_quiet, EnvOpts, WhenFull};
 
 #[path = "datagen3_cli.rs"]
 mod three;
@@ -289,7 +289,8 @@ fn solve_config(
     let mut solver = Solver::with_storage(Arc::new(spot), env.storage_for(gpu));
     solver.algo = env.algo;
     solver.use_isomorphism = env.iso;
-    let (iterations, exploit) = solve_quiet(&mut solver, o.max_iters, o.target, gpu);
+    let (iterations, exploit) =
+        solve_quiet(&mut solver, o.max_iters, o.target, gpu, WhenFull::UseCpu);
     solver.ensure_symmetric();
     let values = datagen::extract_values(&solver)?;
     Ok(ExampleRecord {
