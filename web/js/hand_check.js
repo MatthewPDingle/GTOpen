@@ -82,6 +82,7 @@ const gameStack = (game, seat) => +(game?.stacks?.[seat] ?? game?.stack);
 // other one, and against each player who put money in by choice.
 function tourMisfit(hand, game, offset) {
   if (+game.rake_pct > 0) return 'a tournament hand, the game takes rake';
+  if (game.icm?.bounties) return 'a tournament without bounties, the game has them';
   const bb = x => `${x < 10 ? Math.round(x * 10) / 10 : Math.round(x)} bb`;
   // a site's stacks are before the ante, the Preflop Lab's after it
   const mine = i => hand.seats[i].stack - hand.ante, theirs = i => gameStack(game, i + offset);

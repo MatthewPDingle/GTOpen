@@ -8,6 +8,7 @@ use super::super::{
     equity::{class_prob, EquityTable, NUM_CLASSES},
     *,
 };
+use crate::icm::{icm_after_hand, malmuth_harville_groups};
 
 fn table() -> Arc<EquityTable> {
     static T: OnceLock<Arc<EquityTable>> = OnceLock::new();
@@ -24,6 +25,7 @@ fn with_icm(mut c: PreflopConfig, payouts: &[f64], field: &[f64]) -> PreflopConf
         field: field.to_vec(),
         field_groups: vec![],
         stack_off: 1.0,
+        bounties: None,
     });
     c
 }
@@ -558,4 +560,275 @@ fn icm_config_is_validated() {
         "open_raises": [], "raise_mults": [], "icm": {"payouts": [1.0], "feild": [3.0]}
     }));
     assert!(bad.is_err());
+}
+
+/// `c` with a bounty on every seat, `elsewhere` on the other tables' players.
+fn with_bounties(mut c: PreflopConfig, seats: &[f64], elsewhere: f64, paid: f64) -> PreflopConfig {
+    c.icm.as_mut().unwrap().bounties = Some(Bounties {
+        start: 0.0,
+        seats: seats.to_vec(),
+        elsewhere,
+        paid,
+    });
+    c
+}
+
+/// The exact two-player table, which the shipped split-pot table belongs to.
+fn exact_table() -> Arc<EquityTable> {
+    static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
+        let path = format!("{root}{}", equity::EXACT_PATH);
+        Arc::new(EquityTable::load_or_build_exact(&path))
+    })
+    .clone()
+}
+
+/// Heads-up all-ins with bounties, against prizes worked out by hand: a win
+/// pays the other player's bounty (half of it now, half on the winner's own
+/// head), a loss leaves nothing, and a split pot pays nobody. With and
+/// without blockers.
+#[test]
+fn a_bounty_is_won_with_the_pot_and_never_in_a_split() {
+    let (payouts, bounties, field) = ([50.0, 30.0, 20.0], [12.0, 7.0], 20.0);
+    let (stack, elsewhere) = (10.0, 9.0);
+    for blockers in [false, true] {
+        let mut c = with_bounties(
+            with_icm(
+                cfg(serde_json::json!({
+                    "positions": ["SB", "BB"], "posts": [0.5, 1.0], "stack": stack,
+                    "open_raises": [], "raise_mults": [], "max_raises": 1, "add_allin": true,
+                    "realization": "raw"
+                })),
+                &payouts,
+                &[field],
+            ),
+            &bounties,
+            elsewhere,
+            0.5,
+        );
+        c.card_removal = blockers;
+        let s = PreflopSolver::new(c, exact_table()).unwrap();
+        // bb per unit of money: 40 bb of chips, 100 of prizes and 28 of bounties
+        let (chips, pool) = (2.0 * stack + field, 28.0);
+        let scale = chips / (100.0 + pool);
+        assert!((s.icm_summary().unwrap().bb_per_prize - scale).abs() < 1e-12);
+        let start = brute_icm(&[stack, stack, field], &payouts);
+        let worth = |stacks: [f64; 2], left: f64, cash: [f64; 2], p: usize| -> f64 {
+            let prize = brute_icm(&[stacks[0], stacks[1], field], &payouts)[p] - start[p];
+            (prize + cash[p] + left * stacks[p] / chips - pool * stack / chips) * scale
+        };
+        let jam = s.nodes[0]
+            .actions
+            .iter()
+            .position(|a| a.kind == "jam")
+            .unwrap();
+        let bb = s.child(0, jam);
+        let call = s.nodes[bb]
+            .actions
+            .iter()
+            .position(|a| a.kind == "call")
+            .unwrap();
+        let t = s.child(bb, call);
+        let w = weights(2);
+        let ties = &equity::TieTable::standard().t;
+        let deal = super::super::removal::weights();
+        let mut out = [0f32; NUM_CLASSES];
+        for p in 0..2 {
+            let q = 1 - p;
+            let mut won = [0.0; 2];
+            won[p] = 2.0 * stack;
+            let mut lost = [0.0; 2];
+            lost[q] = 2.0 * stack;
+            let (mut cash, mut paid) = ([0.0; 2], [0.0; 2]);
+            cash[p] = bounties[q] / 2.0;
+            paid[q] = bounties[p] / 2.0;
+            let win = worth(won, pool - bounties[q] / 2.0, cash, p);
+            let lose = worth(lost, pool - bounties[p] / 2.0, paid, p);
+            let split = worth([stack, stack], pool, [0.0; 2], p);
+            assert!(split.abs() < 1e-9 && win > 0.0 && lose < 0.0);
+            s.terminal_value(t, p, &w, &mut out);
+            for h in 0..NUM_CLASSES {
+                let mut want = 0f64;
+                for j in 0..NUM_CLASSES {
+                    let k = h * NUM_CLASSES + j;
+                    let tied = ties[k] as f64;
+                    let wins = s.eq.eq(h, j) as f64 - tied / 2.0;
+                    let value = wins * win + tied * split + (1.0 - wins - tied) * lose;
+                    let deals = if blockers { deal[k] as f64 } else { 1.0 };
+                    want += w[q][j] as f64 * deals * value;
+                }
+                assert!(
+                    (out[h] as f64 - want).abs() < 2e-5 * want.abs().max(1.0),
+                    "blockers {blockers} seat {p} {}: {} vs {want}",
+                    equity::class_label(h),
+                    out[h]
+                );
+            }
+        }
+    }
+}
+
+/// Three all-in for different amounts: the short stack's bounty goes with the
+/// main pot and the middle one's with the side pot, whoever wins them, and
+/// at a final table no money appears or disappears in any hand.
+#[test]
+fn bounties_follow_the_pot_with_the_last_chips() {
+    let bounties = [40.0, 20.0, 8.0, 4.0];
+    let stacks = [30.0, 12.0, 6.0, 20.0];
+    let payouts = [40.0, 25.0, 15.0, 10.0];
+    let c = with_bounties(
+        with_icm(
+            cfg(serde_json::json!({
+                "positions": ["CO", "BTN", "SB", "BB"], "posts": [0.0, 0.0, 0.5, 1.0],
+                "stack": 30.0, "stacks": stacks, "open_raises": [], "raise_mults": [],
+                "max_raises": 1, "add_allin": true, "realization": "raw"
+            })),
+            &payouts,
+            &[],
+        ),
+        &bounties,
+        0.0,
+        0.5,
+    );
+    let s = PreflopSolver::new(c, exact_table()).unwrap();
+    let tables = s.icm.as_ref().unwrap();
+    let (chips, pool) = (68.0, 72.0);
+    let start_prize = malmuth_harville_groups(&stacks, &[], &payouts).0;
+    let (mut three_way, mut splits) = (0, 0);
+    let w = weights(4);
+    let mut out = [0f32; NUM_CLASSES];
+    for (node, nd) in s.nodes.iter().enumerate() {
+        if nd.kind == KIND_ACTION {
+            continue;
+        }
+        let term = &tables.terms[tables.index[node] as usize];
+        // CO, BTN and SB all in, BB folded
+        if nd.live == 0b0111 {
+            three_way += 1;
+            assert_eq!(term.pots.len(), 2);
+            for (won, value) in &term.outcomes {
+                let (main, side) = (won[0] as usize, won[1] as usize);
+                let mut fin: Vec<f64> = (0..4).map(|i| stacks[i] - nd.invested[i]).collect();
+                fin[main] += term.pots[0].0;
+                fin[side] += term.pots[1].0;
+                let mut cash = [0.0; 4];
+                let mut left = pool;
+                if main != 2 {
+                    cash[main] += bounties[2] / 2.0;
+                    left -= bounties[2] / 2.0;
+                }
+                if main != 1 && side != 1 {
+                    cash[side] += bounties[1] / 2.0;
+                    left -= bounties[1] / 2.0;
+                }
+                let prize = icm_after_hand(&stacks, &fin, &[], &payouts).0;
+                for i in 0..4 {
+                    let money = prize[i] - start_prize[i] + cash[i] + left * fin[i] / chips
+                        - pool * stacks[i] / chips;
+                    let want = money * chips / (90.0 + pool);
+                    assert!((value[i] as f64 - want).abs() < 1e-5, "{won:?} seat {i}");
+                }
+            }
+        }
+        for (won, value) in &term.outcomes {
+            let sum: f32 = value.iter().sum();
+            assert!(sum.abs() < 1e-4, "{won:?}: {sum}");
+        }
+        // range against range: what every seat gets adds up to nothing
+        if nd.live.count_ones() <= 2 {
+            splits += usize::from(term.split.is_some());
+            let mut sum = 0f64;
+            for p in 0..4 {
+                s.terminal_value(node, p, &w, &mut out);
+                sum += (0..NUM_CLASSES)
+                    .map(|h| (w[p][h] * out[h]) as f64)
+                    .sum::<f64>();
+            }
+            assert!(sum.abs() < 1e-4, "node {node}: {sum}");
+        }
+    }
+    assert!(three_way > 0 && splits >= 6, "{three_way} {splits}");
+}
+
+/// What a bounty does to the price of a call: a player who covers the all-in
+/// needs clearly less equity, because a win busts the other one. One who is
+/// covered wins no bounty and only gains what chips are worth in the others'
+/// bounties. Both games still solve.
+#[test]
+fn a_bounty_lowers_the_price_of_a_call_that_can_win_it() {
+    let price = |stacks: [f64; 2], bounty: f64| {
+        let c = with_bounties(
+            with_icm(
+                cfg(serde_json::json!({
+                    "positions": ["SB", "BB"], "posts": [0.5, 1.0], "stack": 20.0, "stacks": stacks,
+                    "open_raises": [], "raise_mults": [], "max_raises": 1, "add_allin": true,
+                    "realization": "raw", "card_removal": true
+                })),
+                &[50.0, 30.0, 20.0],
+                &[20.0],
+            ),
+            &[bounty; 2],
+            bounty,
+            0.5,
+        );
+        let mut s = PreflopSolver::new(c, exact_table()).unwrap();
+        let act = |s: &PreflopSolver, node: usize, kind: &str| {
+            let a = s.nodes[node].actions.iter().position(|a| a.kind == kind);
+            s.child(node, a.unwrap())
+        };
+        let jam = act(&s, 0, "jam");
+        let (fold, call) = (act(&s, jam, "fold"), act(&s, jam, "call"));
+        let tables = s.icm.as_ref().unwrap();
+        let term = |node: usize| &tables.terms[tables.index[node] as usize];
+        let end = |winner: usize| {
+            let won = |o: &&(Vec<u8>, Vec<f32>)| o.0[0] as usize == winner;
+            term(call).outcomes.iter().find(won).unwrap().1[1]
+        };
+        let (fold, win, lose) = (term(fold).outcomes[0].1[1], end(1), end(0));
+        for _ in 0..400 {
+            s.iterate();
+        }
+        let gaps = s.br_gaps();
+        assert!(gaps.iter().sum::<f64>() < 0.05, "{gaps:?}");
+        (fold - lose) / (win - lose)
+    };
+    let covering = [0.0, 30.0].map(|b| price([10.0, 20.0], b));
+    let covered = [0.0, 30.0].map(|b| price([20.0, 10.0], b));
+    eprintln!(
+        "equity needed without and with bounties: covering {covering:.3?}, covered {covered:.3?}"
+    );
+    let (drop, less) = (covering[0] - covering[1], covered[0] - covered[1]);
+    assert!(drop > 0.05 && less > 0.0 && less < drop - 0.02);
+}
+
+#[test]
+fn bounty_settings_are_checked_and_saved() {
+    let base = with_icm(
+        cfg(serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0], "stack": 10.0,
+            "open_raises": [], "raise_mults": [], "max_raises": 1, "add_allin": true,
+            "realization": "raw"
+        })),
+        &[50.0, 30.0, 20.0],
+        &[],
+    );
+    let err = |c: PreflopConfig| PreflopSolver::new(c, table()).err().unwrap();
+    assert!(err(with_bounties(base.clone(), &[1.0; 2], 0.0, 0.5)).contains("3 players"));
+    assert!(err(with_bounties(base.clone(), &[-1.0; 3], 0.0, 0.5)).contains("negative"));
+    assert!(err(with_bounties(base.clone(), &[1.0; 3], 0.0, 1.5)).contains("between 0 and 1"));
+    let c = with_bounties(base, &[10.0, 5.0, 5.0], 0.0, 1.0);
+    let mut s = PreflopSolver::new(c.clone(), table()).unwrap();
+    s.iterate();
+    // 30 bb of chips over 120 of prizes and bounties
+    assert_eq!(s.icm_summary().unwrap().knockout_bb, vec![2.5, 1.25, 1.25]);
+    let path = std::env::temp_dir().join(format!("gtopen-bounty-save-{}.gtop", std::process::id()));
+    let path = path.to_str().unwrap();
+    s.save_game(path).unwrap();
+    let bytes = std::fs::read(path).unwrap();
+    assert_eq!(&bytes[..12], super::super::save::MAGIC_BOUNTIES);
+    let loaded = PreflopSolver::load_game(path, table()).unwrap();
+    assert_eq!(loaded.cfg.icm, c.icm);
+    assert_eq!(loaded.arena_snapshot(), s.arena_snapshot());
+    std::fs::remove_file(path).unwrap();
 }

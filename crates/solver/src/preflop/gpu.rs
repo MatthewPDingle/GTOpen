@@ -2868,6 +2868,7 @@ impl PreflopGpu {
     fn terminals_masked(&mut self, p: i32, gate: i32) -> Result<(), String> {
         self.icm_prepare(p)?;
         self.ordinary_terminals(p)?;
+        self.icm_split(p)?;
         #[cfg(feature = "preflop-research")]
         self.learned_terminals(p)?;
         #[cfg(feature = "preflop-research")]

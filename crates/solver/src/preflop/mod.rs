@@ -16,7 +16,7 @@ pub mod equity;
 pub mod icm;
 pub mod multiway;
 pub mod three_way;
-pub use icm::{FieldGroup, IcmConfig, IcmSummary};
+pub use icm::{Bounties, FieldGroup, IcmConfig, IcmSummary};
 pub mod contextual;
 pub mod dataset;
 pub mod deal;
@@ -261,6 +261,11 @@ impl PreflopConfig {
             Some(v) => v.iter().cloned().fold(f64::MIN, f64::max),
             None => self.stack,
         }
+    }
+
+    /// A tournament game that counts bounties.
+    pub fn has_bounties(&self) -> bool {
+        self.icm.as_ref().is_some_and(|icm| icm.bounties.is_some())
     }
     /// True when some seat's stack differs from another's.
     pub fn unequal_stacks(&self) -> bool {
