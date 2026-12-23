@@ -7,7 +7,7 @@ import { GROUPS } from '../web/js/why.js';
 // the part order and the kinds of hand are the server's
 const rust = fs.readFileSync(new URL('../crates/solver/src/reasons.rs', import.meta.url), 'utf8');
 const names = body => body.match(/"(\w+)"/g).map(s => s.slice(1, -1));
-assert.deepEqual(PART_ORDER, names(/pub const PARTS: \[&str; 9\] = \[([^\]]*)\]/.exec(rust)[1]));
+assert.deepEqual(PART_ORDER, names(/pub const PARTS: \[&str; 11\] = \[([^\]]*)\]/.exec(rust)[1]));
 assert.deepEqual(GROUPS.map(g => g[0]), names(/pub const STORY: \[&str; 21\] = \[([^\]]*)\]/.exec(rust)[1]));
 
 const G = key => GROUPS.findIndex(g => g[0] === key);

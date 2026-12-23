@@ -1,7 +1,7 @@
 // My Hands, WHY for one of the user's decisions (web/js/hand_why.js): the
 // rows and words made from what the hands worker keeps on a decision.
 import assert from 'node:assert/strict';
-import { PARTS, WHYS_SHOWN, decisionWhy, decisionWhys, whyNote, lacksWhy, namesOld, staleBluff, bluffNote, BLUFF_RULES } from '../web/js/hand_why.js';
+import { PARTS, WHYS_SHOWN, decisionWhy, decisionWhys, whyNote, lacksWhy, oldRules, oldNote, RULES } from '../web/js/hand_why.js';
 
 const CHECK_BET = [{ kind: 'check', label: 'Check', amount: 0 }, { kind: 'bet', label: 'Bet 26.40 (100%)', amount: 26.4 }];
 // queens on 9s 5d 4d Ac after betting the flop: a real split from a test
@@ -15,7 +15,7 @@ const who = [
 const turn = (chosen, why = { base: 0, target: 1, river: false, gain: -2.325, parts, who }) => ({
   street: 1, board: ['9s', '5d', '4d', 'Ac'], pot: 26.4, actions: CHECK_BET, freqs: [0.8, 0.2], mine: [1, 0], chosen, evs: [11.83, 9.51], why,
 });
-assert.equal(PARTS.length, 9);
+assert.equal(PARTS.length, 11);
 
 // ----- the user's own bet, a mistake -----
 {
@@ -109,12 +109,13 @@ const facing = (chosen, evs = [0, -0.6, -0.3], freqs = [0.7, 0.2, 0.1], mine = [
   const before = decisionWhys(d, ['As', 'Kh']);
   assert.equal(before[0].rows[1].text, 'behind better ace high now, wins often enough later');
   assert.equal(before[1].rows[1].text, 'folds out better ace high and underpairs');
-  assert.equal(namesOld(d, ['As', 'Kh']), true, 'the WHY button under the hand checks it again');
-  // the same decision from a server that tells the same hand apart
+  assert.equal(oldRules(d), true, 'the WHY button under the hand checks it again');
+  assert.match(oldNote(d, ['As', 'Kh']), /WHY has better rules/, 'its "Catches up" may be hands that fold later');
+  // the same decision by the rules of now
   const same = 255;
   d.whys = [
-    { ...oldCall, parts: [7.91, 0, 0, 0, 0, -6.14, 0, 0, 0.4], who: [...oldCall.who.slice(0, 3), [], ...oldCall.who.slice(4), [[same, 0.4]]] },
-    { ...oldRaise, parts: [...oldRaise.parts, 0], who: [[], oldRaise.who[1], [[same, 1.2], [13, 0.62]], [], [], [], [], oldRaise.who[7], []] },
+    { ...oldCall, v: RULES, parts: [7.91, 0, 0, 0, 0, -6.14, 0, 0, 0.4], who: [...oldCall.who.slice(0, 3), [], ...oldCall.who.slice(4), [[same, 0.4]]] },
+    { ...oldRaise, v: RULES, parts: [...oldRaise.parts, 0], who: [[], oldRaise.who[1], [[same, 1.2], [13, 0.62]], [], [], [], [], oldRaise.who[7], []] },
   ];
   const [call, raise] = decisionWhys(d, ['As', 'Kh']);
   assert.deepEqual(call.rows.map(r => [r.label, r.text]), [
@@ -125,15 +126,14 @@ const facing = (chosen, evs = [0, -0.6, -0.3], freqs = [0.7, 0.2, 0.1], mine = [
   assert.ok(Math.abs(call.net - 2.17) < 1e-9 && Math.abs(call.gains - 8.31) < 1e-9, 'the split pot counts as a gain');
   assert.equal(call.type, 'Bluff-catcher');
   assert.equal(raise.rows[1].text, 'folds out the same hand and underpairs');
-  assert.equal(namesOld(d, ['As', 'Kh']), false);
-  // an older check that names no hand of the user's own kind as better needs no second look
-  d.whys = [{ ...oldCall, who: [oldCall.who[0], [], [], [[9, 0.4]], [], oldCall.who[5], [], []] }];
-  assert.equal(namesOld(d, ['As', 'Kh']), false);
-  // "loses to better top pair" can be true: no reason to check again
+  assert.equal(oldRules(d), false);
+  assert.equal(oldNote(d, ['As', 'Kh']), '');
+  // an older check without a line that can mislead can be checked again, but says nothing
   d.whys = [{ ...oldCall, parts: [7.91, 0, 0, 0, 0, -6.14, 0, 0], who: [oldCall.who[0], [], [], [], [], [[18, -6.14]], [], []] }];
-  assert.equal(namesOld(d, ['As', 'Kh']), false);
-  assert.equal(namesOld({ street: 0, actions: FCR, why: { none: 'fold' } }, ['As', 'Kh']), false);
-  assert.equal(namesOld(null, ['As', 'Kh']), false);
+  assert.equal(oldRules(d), true);
+  assert.equal(oldNote(d, ['As', 'Kh']), '');
+  assert.equal(oldRules({ street: 0, actions: FCR, why: { none: 'fold' } }), false);
+  assert.equal(oldRules(null), false);
 }
 {
   // the user folded, as the solve does: nothing is "best", the call is explained
@@ -189,7 +189,7 @@ const facing = (chosen, evs = [0, -0.6, -0.3], freqs = [0.7, 0.2, 0.1], mine = [
 {
   const acts = [{ kind: 'check', label: 'Check' }, { kind: 'bet', label: 'Bet 1.75 (30%)' }, { kind: 'bet', label: 'Bet 4.38 (75%)' }];
   const p = [0.35, 0.51, 0, 0.08, 0, -0.04, 0, -0.88];
-  const split = (base, target, gain) => ({ base, target, river: false, closes: false, gain, parts: p, who: p.map(x => (x ? [[13, x]] : [])) });
+  const split = (base, target, gain) => ({ v: RULES, base, target, river: false, closes: false, gain, parts: p, who: p.map(x => (x ? [[13, x]] : [])) });
   const d = { street: 0, board: ['4d', '9h', '9c'], actions: acts, chosen: 1, evs: [1.0, 1.01, 0.9], freqs: [0.3, 0.6, 0.1], mine: [0.22, 0.77, 0.01], held: 1, loss: 0,
     why: split(0, 1, 0.01), whys: [split(1, 2, -0.11), split(0, 1, 0.01)] };
   const ws = decisionWhys(d, ['Ac', 'Js']);
@@ -242,43 +242,39 @@ assert.equal(lacksWhy({ ...old, street: 'pre' }), false);
 assert.equal(lacksWhy({ street: 2, actions: [{ kind: 'check' }], chosen: 0 }), false);
 assert.equal(whyNote({ ...old, street: 'pre' }), '');
 
-// ----- a river Bluff line from before a raise was told from a fold -----
+// ----- a check made by older rules -----
 {
-  // the user's hand of 19 Dec 2026: A♦T♦ bet half pot on 8♥J♥A♥Q♣5♣ after
-  // two checked streets, and the Bluff line read "folds out straights, sets
-  // and better top pair". Four fifths of it were straights and sets RAISING:
-  // the bet folded and lost less than a check and a call would have.
-  const HALF = [{ kind: 'check', label: 'Check', amount: 0 }, { kind: 'bet', label: 'Bet 7.42 (50%)', amount: 7.42 }];
-  const river = (parts, who, v) => {
-    const why = { base: 0, target: 1, river: true, closes: false, gain: parts.reduce((a, b) => a + b, 0), parts, who, ...(v ? { v } : {}) };
-    return { street: 2, board: ['8h', 'Jh', 'Ah', 'Qc', '5c'], pot: 14.84, actions: HALF, freqs: [0.72, 0.28], mine: [1, 0], chosen: 1, evs: [7.64, 6.79], why, whys: [why] };
-  };
-  const before = river([0.993, 0, 0.052, 0.184, -0.95, -1.021, 0, -0.104],
-    [[[9, 0.892]], [], [[4, 0.027], [5, 0.016], [9, 0.009]], [[7, 0.176]], [[13, -0.557]], [[9, -0.831]], [], [[13, -0.044]]]);
-  const after = river([0.993, 0, 0.011, 0.225, -0.95, -1.021, 0, -0.104, 0],
-    [[[9, 0.892]], [], [[9, 0.011]], [[7, 0.176], [4, 0.027], [5, 0.022]], [[13, -0.557]], [[9, -0.831]], [], [[13, -0.044]], []], BLUFF_RULES);
-  const cards = ['Ad', 'Td'];
-  const bluff = d => decisionWhy(d, cards).rows.find(r => r.part === 'bluff');
-  assert.equal(bluff(before).text, 'folds out straights, sets and better top pair');
-  assert.equal(staleBluff(before, cards), true);
-  assert.match(bluffNote(before, cards, true), /before GTOpen 1\.56\.2/);
-  assert.equal(bluffNote(before, cards, false), '', 'an older server cannot put it right');
-  // worked out again: the raises are in the Block line, and no Bluff line is left
-  assert.equal(bluff(after), undefined);
-  assert.equal(decisionWhy(after, cards).rows.find(r => r.part === 'draw').text, 'loses less to two pair than after a check');
-  assert.equal(staleBluff(after, cards), false);
-  assert.equal(bluffNote(after, cards, true), '');
-  // a Bluff line under the new rules is believed, and an old split without one says nothing
-  const real = river([0, 0, 0.6, 0, -0.2, 0, 0, 0, 0], [[], [], [[9, 0.6]], [], [[13, -0.2]], [], [], [], []], BLUFF_RULES);
-  // a hand checked on 1.56.1 (nine parts, no rules mark) is from before, too
-  assert.equal(staleBluff(river([0.993, 0, 0.052, 0.184, -0.95, -1.021, 0, -0.104, 0], [...before.why.who, []]), cards), true);
-  assert.equal(staleBluff(real, ['7c', '6c']), false);
-  const none = river([0.993, 0, 0, 0.184, -0.95, -1.021, 0, -0.104], before.why.who);
-  assert.equal(staleBluff(none, cards), false);
-  // before the river a raise was never counted as a fold
-  assert.equal(staleBluff({ ...turn(1), whys: [turn(1).why] }, ['Qh', 'Qd']), false);
-  // a call compared with a fold has no reply to split by
-  assert.equal(staleBluff({ ...before, whys: [{ ...before.why, closes: true }] }, cards), false);
+  // Matt's hand of 23 Dec 2026: A♦4♦ on T♦5♣5♠, checked, and the bet's
+  // Improves line read "called by top pair, quads and better ace high, with
+  // a bigger pot for when it improves": nothing beats quads.
+  const BET = [{ kind: 'check', label: 'Check', amount: 0 }, { kind: 'bet', label: 'Bet 4.45 (33%)', amount: 4.45 }];
+  const at = (street, why) => ({ street, board: ['Td', '5c', '5s', '2h', '9c'].slice(0, 3 + street), pot: 13.5, actions: BET, freqs: [0.6, 0.4], mine: [0.5, 0.5],
+    chosen: 0, evs: [6.1, 6.11], why, whys: [why] });
+  const cards = ['Ad', '4d'];
+  const split = { base: 0, target: 1, river: false, closes: false, gain: 0.47 };
+  const before = at(0, { ...split, v: 2, parts: [0, 0, 0, 0.47, 0, 0, 0, 0, 0], who: [[], [], [], [[9, 0.2], [1, 0.15], [18, 0.12]], [], [], [], [], []] });
+  // the reason was not kept: only what is true of all of them is said
+  const line = decisionWhy(before, cards).rows[0];
+  assert.deepEqual([line.label, line.text], ['Draw / block', 'called by top pair, quads and better ace high, and still does better than after a check']);
+  assert.equal(oldRules(before), true);
+  assert.match(oldNote(before, cards, true), /Press WHY under the hand/);
+  assert.equal(oldNote(before, cards, false), '', 'an older server cannot put it right');
+  // worked out again: each kind of hand is on the line that is true of it
+  const after = at(0, { ...split, v: RULES,
+    parts: [0, 0, 0, 0.12, 0, 0, 0, 0, 0, 0.2, 0.15], who: [[], [], [], [[18, 0.12]], [], [], [], [], [], [[9, 0.2]], [[1, 0.15]]],
+    how: [[], [], [], [0.2, 0.1, 0, -0.1, -0.08], [], [], [], [], [], [0, 0.4, 0, -0.1, -0.1], [0, 0, 0, 0.05, 0.1]] });
+  assert.deepEqual(decisionWhy(after, cards).rows.map(r => [r.label, r.text]), [
+    ['Bluffs later', 'called by top pair, which fold to a later bet'],
+    ['Block', 'loses less to quads than after a check'],
+    ['Improves', 'called by better ace high, with a bigger pot for when it improves'],
+  ]);
+  assert.equal(oldRules(after), false);
+  assert.equal(oldNote(after, cards, true), '');
+  // a river Bluff line from before a raise was told from a fold (rules 2)
+  const bluff = (v, river = true) => at(river ? 2 : 0, { ...split, river, v, parts: [0, 0, 0.47, 0, 0, 0, 0, 0, 0], who: [[], [], [[4, 0.47]], [], [], [], [], [], []] });
+  assert.match(oldNote(bluff(undefined), cards), /better rules/);
+  assert.equal(oldNote(bluff(2), cards), '', 'counted right since');
+  assert.equal(oldNote(bluff(undefined, false), cards), '', 'before the river it always was');
 }
 
 console.log('hand_why: ok');

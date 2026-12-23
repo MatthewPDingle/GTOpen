@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { GAINS, COSTS, GROUPS, WHY_COLORS, storyGroup, classLabel, readWhy, combine, sharesOf, mainOf,
   whoNames, listOf, partText, storyOf, handTypeRows, rangeStory, cellStory, popRows, popFoot, verbsOf,
   netOf, comboStories, rareLines, sideNote, howRarely, PLAYED, PART_LABELS, partLabel, sortOf, sortOfGroups, betType, typeLabel,
-  rangeBet, rangeBetText, RANGE_BET, partCombos, comboSubset, subsetWords, comboKinds, SPLIT, SAME_HAND }
+  rangeBet, rangeBetText, RANGE_BET, partCombos, comboSubset, subsetWords, comboKinds, gainsKey, SPLIT, SAME_HAND }
   from '../web/js/why.js';
 import { classify } from '../web/js/classify.js';
 import { cardFromString } from '../web/js/cards.js';
@@ -86,7 +86,7 @@ const reply = hands => ({ player: 1, base: 0, target: 1, actions: ['Check', 'Bet
   near(quiet.parts.pays, -3);
   assert.equal(combine([]).any, false);
   const s = sharesOf({ value: 3, bluff: 1, denial: 0, draw: -0.2 });
-  near(s.value + s.bluff + s.denial + s.draw, 1);
+  near(GAINS.reduce((t, n) => t + s[n], 0), 1);
   near(s.value, 0.75);
   near(s.draw, 0);
   assert.equal(mainOf({ value: 1, bluff: 2, denial: 0, draw: 0 }), 'bluff');
@@ -154,7 +154,8 @@ assert.equal(partText('bloat', ['the same hand'], { river: true }), 'called by t
   assert.deepEqual(popRows({ parts: eight, who }, { own: G('ace_high'), base: 'fold', closes: true }).map(r => r.label), ['Ahead', 'Loses']);
   near(netOf(eight).net, 1.8);
 }
-// a better hand calls and the bet still does better: named by the hand that bets
+// a better hand calls and the bet still gains: three reasons, told apart by
+// how the pot ends (`how`: wins, takes, splits, folds, loses)
 assert.equal(PART_LABELS.denial, 'Equity denial');
 assert.equal(sortOf(G('top_pair')), 'made');
 assert.equal(sortOf(G('fd')), 'draw');
@@ -167,19 +168,66 @@ assert.equal(sortOfGroups([G('fd'), G('gutshot')]), 'draw');
 assert.equal(sortOfGroups([G('set'), G('top_pair')]), 'made');
 assert.equal(sortOfGroups([G('top_pair'), G('fd')]), null);
 assert.equal(partLabel('draw', { sort: sortOfGroups([G('fd'), G('king_high')]) }), 'Improves');
-assert.equal(partLabel('draw', { sort: sortOfGroups([G('top_pair'), G('fd')]) }), 'Draw / block');
+assert.equal(partLabel('draw', { sort: sortOfGroups([G('top_pair'), G('fd')]) }), 'Improves');
 assert.equal(partLabel('draw', { own: G('fd') }), 'Draw');
 assert.equal(partLabel('draw', { own: G('ace_high') }), 'Improves');
-assert.equal(partLabel('draw', { own: G('second_pair') }), 'Block');
-assert.equal(partLabel('draw', { own: G('fd'), river: true }), 'Block', 'nothing is left to draw to on the river');
-assert.equal(partLabel('draw'), 'Draw / block', 'hands of both sorts together');
+assert.equal(partLabel('draw', { own: G('second_pair') }), 'Improves', 'a pair that is behind can make two pair');
+assert.equal(partLabel('draw'), 'Improves', 'hands of both sorts together');
+assert.equal(partLabel('later'), 'Bluffs later');
+assert.equal(partLabel('block'), 'Block');
 assert.equal(partLabel('denial', { own: G('fd') }), 'Equity denial');
 assert.equal(partText('draw', ['top pair'], { own: G('fd') }), 'called by top pair, with a bigger pot for when it hits');
-assert.equal(partText('draw', ['top pair'], { own: G('second_pair') }), 'called by top pair, and still loses less than after a check');
-// on the river the better hand may have raised and the hand folded: no "called by"
-assert.equal(partText('draw', ['sets'], { own: G('fd'), river: true, base: 'call' }), 'loses less to sets than after a call');
-assert.equal(partText('draw', ['two pair', 'straights'], { own: G('top_pair'), river: true }), 'loses less to two pair and straights than after a check');
-assert.equal(partText('draw', ['top pair']), 'called by top pair, and still does better than after a check');
+assert.equal(partText('draw', ['top pair'], { own: G('ace_high') }), 'called by top pair, with a bigger pot for when it improves');
+assert.equal(partText('later', ['ace high', 'underpairs']), 'called by ace high and underpairs, which fold to a later bet');
+assert.equal(partText('later', ['the same hand']), 'called by the same hand, which folds to a later bet');
+assert.equal(partText('later', ['two pair'], { river: true }), 'raised by two pair, which fold to a raise back', 'no later bet on the river');
+// the better hand may have raised and the hand folded: no "called by"
+assert.equal(partText('block', ['sets'], { base: 'call' }), 'loses less to sets than after a call');
+assert.equal(partText('block', ['sets'], { base: 'fold' }), 'called by sets, and still comes out ahead');
+// a server or a kept check from before the three were told apart: words that are true of all of them
+{
+  const old = { told: false };
+  assert.equal(partLabel('draw', { ...old, own: G('ace_high') }), 'Draw / block');
+  assert.equal(partText('draw', ['quads'], { ...old, own: G('ace_high') }), 'called by quads, and still does better than after a check');
+  assert.equal(partText('draw', ['ace high'], { ...old, closes: true, base: 'fold' }), 'behind ace high now, wins often enough later');
+}
+// a call against a fold
+assert.equal(partText('draw', ['top pair'], { closes: true, base: 'fold' }), 'behind top pair now, catches up often enough');
+assert.equal(partText('later', ['ace high'], { closes: true, base: 'fold' }), 'behind ace high now, but they fold to a later bet often enough');
+assert.equal(partLabel('later', { closes: true }), 'Bluffs later');
+// how a cost comes about: the hand gives up later, or loses the showdown
+{
+  const folds = [-0.1, 0, 0, -0.6, -0.2], loses = [-0.1, 0, 0, -0.2, -0.6];
+  assert.equal(partText('raised', ['sets'], { how: folds }), 'raised by sets, and has to fold');
+  assert.equal(partText('raised', ['sets'], { how: loses }), 'raised by sets');
+  assert.equal(partText('raised', ['sets']), 'raised by sets', 'nothing said about how');
+  assert.equal(partText('bloat', ['gutshots'], { how: folds }), 'called by gutshots, and has to fold a bigger pot later');
+  assert.equal(partText('bloat', ['gutshots'], { how: loses }), 'called by gutshots, and the bigger pot costs it later');
+  assert.equal(partText('bloat', ['gutshots'], { how: folds, closes: true }), 'ahead of gutshots now, has to fold to them later');
+  // what a folded hand would have done: bluffed, or caught up
+  assert.equal(partText('denial', ['air'], { how: [-1, 1.2, 0, 0.5, 0.2] }), 'folds out air before they can bluff');
+  assert.equal(partText('denial', ['air'], { how: [-1, 1.2, 0, 0.2, 0.5] }), 'folds out air before a free card');
+}
+// a kind of hand that is on both sides says which: some flush draws are
+// ahead of a king high now and some behind it
+{
+  const none = () => Object.fromEntries([...GAINS, ...COSTS, SPLIT].map(n => [n, []]));
+  const parts = { value: 0.5, later: 0.5 };
+  const who = { ...none(), value: [[G('fd'), 0.5]], later: [[G('fd'), 0.4], [G('ace_high'), 0.1]] };
+  const text = (p, w) => popRows({ parts: p, who: w }, { own: G('king_high') }).map(r => r.text);
+  assert.deepEqual(text(parts, who), ['called by weaker flush draws', 'called by better flush draws and ace high, which fold to a later bet']);
+  assert.deepEqual(text({ value: 0.5 }, who), ['called by flush draws'], 'on one side only: the name will do');
+  // a raise, or a fold that costs, can be either side's
+  assert.deepEqual(text({ raised: -0.5 }, { ...none(), raised: [[G('king_high'), -0.5]] }), ['raised by king high']);
+}
+// the key of the colours: only what can be there
+{
+  const names = o => gainsKey(o).map(k => k.label);
+  assert.deepEqual(names(), ['Value', 'Bluff', 'Bluffs later', 'Equity denial', 'Improves', 'Block']);
+  assert.deepEqual(names({ river: true }), ['Value', 'Bluff', 'Bluffs later', 'Equity denial', 'Block']);
+  assert.deepEqual(names({ told: false }), ['Value', 'Bluff', 'Equity denial', 'Draw / block'], 'an older server');
+  assert.ok(gainsKey({ base: 'call' }).some(k => k.note === 'better hands call, for less than a call costs'));
+}
 
 // ----- the kind of bet a hand makes -----
 {
@@ -253,7 +301,7 @@ assert.equal(partText('draw', ['top pair']), 'called by top pair, and still does
   assert.deepEqual(under.cost, { part: 'pays', text: 'called by better: top pair' });
   assert.deepEqual(nothing.gains.map(g => g.part), ['bluff', 'denial'], 'two reasons, the bigger first');
   assert.equal(nothing.gains[1].text, 'folds out weaker air before a free card');
-  near(nothing.shares.value + nothing.shares.bluff + nothing.shares.denial + nothing.shares.draw, 1);
+  near(GAINS.reduce((t, n) => t + nothing.shares[n], 0), 1);
   // a cost that is small beside the gain is not named
   assert.equal(storyOf(combine([readWhy(reply([hand('AhAd', 1, 1, { value: 2, raised: -0.1 })])).hands[0]])).cost, null);
   // all the bets together

@@ -237,9 +237,9 @@ export function combine(hands) {
 
 /** Share of the gain each reason brings (they sum to 1, or all 0). */
 export function sharesOf(parts) {
-  const pos = GAINS.reduce((s, n) => s + Math.max(0, parts[n]), 0);
+  const pos = GAINS.reduce((s, n) => s + Math.max(0, parts[n] || 0), 0);
   const out = {};
-  for (const n of GAINS) out[n] = pos > 1e-9 ? Math.max(0, parts[n]) / pos : 0;
+  for (const n of GAINS) out[n] = pos > 1e-9 ? Math.max(0, parts[n] || 0) / pos : 0;
   return out;
 }
 
@@ -388,7 +388,7 @@ export function partText(part, names, { base = 'check', river = false, own = nul
     // equity, or caught up with it
     case 'denial': return river || (ends && ends.folds > ends.loses) ? `folds out ${w} before they can bluff` : `folds out ${w} before a free card`;
     case 'draw':
-      if (!told) return `called by ${w}, and still does better than after a ${base}`;
+      if (!told) return `called by ${w}, and still ${base === 'fold' ? 'comes out ahead' : `does better than after a ${base}`}`;
       return `called by ${w}, with a bigger pot for when it ${sort === 'draw' ? 'hits' : 'improves'}`;
     case 'later': return river ? `raised by ${w}, ${one ? 'which folds' : 'which fold'} to a raise back`
       : `called by ${w}, ${one ? 'which folds' : 'which fold'} to a later bet`;
@@ -407,7 +407,7 @@ export function partText(part, names, { base = 'check', river = false, own = nul
 /** The line for a group of hands: its one or two main reasons and its biggest
  *  cost (null when the cost is small beside the gain). */
 export function storyOf(agg, opts = {}) {
-  const pos = GAINS.reduce((s, n) => s + Math.max(0, agg.parts[n]), 0);
+  const pos = GAINS.reduce((s, n) => s + Math.max(0, agg.parts[n] || 0), 0);
   const main = GAINS.filter(n => agg.parts[n] > 1e-9 && agg.parts[n] >= 0.3 * pos)
     .sort((a, b) => agg.parts[b] - agg.parts[a]).slice(0, 2);
   let worst = null;
