@@ -28,6 +28,7 @@ fn main() {
                 field: vec![],
                 field_groups: vec![],
                 stack_off: 1.0,
+                bounties: None,
             }),
         ),
     ] {

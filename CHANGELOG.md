@@ -2,6 +2,18 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.67.0 - 2026-12-23
+
+- Preflop Lab: bounty tournaments. With tournament payouts on, choose **Bounties**: knockout (the bounty is paid in full), progressive (half is paid, half goes on your own head) or mystery (counted at its average prize, once everyone left is in the money). Before this, GTOpen could only solve such a tournament as if knocking a player out paid nothing.
+- What to expect: calls of an all-in get wider when you have the shover's stack covered, and most of all early in the tournament. At 12 bb with 100 of 1,000 players left, the big blind calls a button shove with 28% of hands in a progressive tournament and 19% without bounties; at the final table 21% against 15%.
+- Each stage fills in the usual bounties. If you know a player's bounty, type it under **Stacks and bounties by seat**, counted in starting bounties: 3 is three times what everyone started with. After BUILD GAME, the advanced settings say what each knockout pays in big blinds.
+- There is a new stage, **Start of the tournament**, where bounties weigh the most.
+- After the flop bounties count too, for two and three players. A flop you send from a bounty game takes them along, and Setup/Solve Postflop has the same **Bounties** choice under its payouts. Whoever wins the pot with a player's last chips is paid their bounty.
+- My Hands checks knockout hands against such a game. Where the file has each player's bounty (PokerStars writes them), the hand is checked with those, before and after the flop, and the replay shows them at the seats: "KO 3x" is three starting bounties. A file without them, such as GGPoker's, is checked with the game's bounties, and a note under the hand says so.
+- A knockout hand is left out when its stacks or bounties make an all-in's price too different from the game's, and the grey tag says by how much. A hand without bounties, typed in or from a file, is not checked in a bounty game, and a knockout hand is not checked in a game without them. Knockout files you dropped before were listed only: drop them again to check them.
+- How good are opens and calls that see a flop? The Preflop Lab estimates what a flop is worth instead of playing it out. We checked that against 384 really solved flops from eight bounty tournaments: the estimate is off by about 1.3% of the pot, against 0.7% in the same games without bounties. It is weakest for mystery bounties (2.4%), so read close calls there with care. Shoves and calls of a shove do not depend on it.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.66.1 - 2026-12-23
 
 - Postflop solves that start on the flop or the turn reach the same accuracy in about 10% fewer rounds, so they finish about 10% sooner. The strategy you see is an average over all rounds of a solve, and the later, better rounds now count for more in it.

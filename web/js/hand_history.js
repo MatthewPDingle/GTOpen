@@ -16,11 +16,14 @@
 // An action is { p, a, to?, allin? }: p the seat's index, a one of fold /
 // check / call / bet / raise, `to` what the seat has put in on that street
 // once the action is made. `odd` says in a few words why a hand cannot be
-// checked (a straddle, a dead blind, a knockout); such a hand is still
+// checked (a straddle, a dead blind, a bomb pot); such a hand is still
 // listed. Hands of another game (Omaha, a bomb pot) are counted and left out.
 // A tournament hand has `tour`, the tournament's number as the file has it
 // ('' when it has none): whether it can be checked depends on its stacks and
-// the game (`gameFit` in hand_check.js).
+// the game (`gameFit` in hand_check.js). In a knockout tournament it also has
+// `ko`, 'ko' or 'mystery' (where the name says so), and `heads`, each seat's
+// bounty counted in starting bounties, when the file has both: PokerStars
+// writes every player's bounty beside their chips, GGPoker writes none.
 // `end` is how the hand ended, when the file says: `{ won: { seat: bb },
 // shown: { seat: ['Qs','Qc'] }, rank: { seat: 'Three Of A Kind' }, out:
 // { seat: bb }, runs: [{ board, won, rank }] }`. `won` is what a seat took
@@ -38,8 +41,10 @@ import { positionsFor } from './seat_names.js';
 const HEADER = /^(?:[A-Za-z]+ )*?(?:Hand|Game) #([A-Za-z0-9-]+)\s*:/;
 const TOURNAMENT = /Tournament|Tourney|Sit ?& ?Go|Spin/i;
 // A tournament with bounties: the site's word for it, or a buy-in in three
-// parts ("$4.60+$4.60+$0.80": prize pool, bounty, fee).
-const KNOCKOUT = /Bount(?:y|ies)|Knock-?out|\bP?KO\b|(?:\D{0,2}\d[\d.,]*\+){2}\D{0,2}\d/i;
+// parts ("$4.60+$4.60+$0.80": prize pool, bounty, fee), whose middle is what
+// every player's bounty was at the start.
+const THREE_PARTS = /\d[\d.,]*\+\D{0,2}(\d[\d.,]*)\+\D{0,2}\d/;
+const KNOCKOUT = /Bount(?:y|ies)|Knock-?out|\bP?KO\b/i;
 const STREETS = { 'HOLE CARDS': 'pre', FLOP: 'flop', TURN: 'turn', RIVER: 'river' };
 
 /** The game a hand's first line names: 'holdem' (no-limit), 'bomb' (a bomb pot) or 'other'. */
@@ -110,18 +115,19 @@ export function readHand(lines) {
   if (deal < 0) return odd('no cards were dealt');
   const button = +(lines.slice(0, deal).map(l => l.match(/Seat #(\d+) is the button/)).find(Boolean) || [])[1];
   const seated = [];
-  let bounty = tour && KNOCKOUT.test(head);
+  const start = tour ? amount((head.match(THREE_PARTS) || [])[1]) : NaN;
+  if (tour && (KNOCKOUT.test(head) || start > 0)) hand.ko = /Mystery/i.test(head) ? 'mystery' : 'ko';
   // a tournament deals in a player who is sitting out: they post and fold
   const plays = name => lines.some(l => l.startsWith(name + ': ') && /^(?:posts|folds|checks|calls|bets|raises)\b/.test(l.slice(name.length + 2)));
   for (const line of lines.slice(1, deal)) {
     // "(1500 in chips)", in a knockout "(1500 in chips, $2.50 bounty)"
     const m = line.match(/^Seat (\d+): (.+) \((\S+) in chips(,[^)]*)?\)(.*)$/);
     if (!m) continue;
-    if (/bounty/i.test(m[4] || '')) bounty = true;
+    const bounty = /bounty/i.test(m[4] || '') ? amount(m[4].slice(1)) : NaN;
+    if (tour && bounty >= 0) hand.ko ||= 'ko';
     if (/out of hand/i.test(m[5]) || (/sitting out/i.test(m[5]) && !(tour && plays(m[2])))) continue;
-    seated.push({ seat: +m[1], name: m[2], chips: amount(m[3]) });
+    seated.push({ seat: +m[1], name: m[2], chips: amount(m[3]), bounty });
   }
-  if (bounty) odd('a knockout tournament, and GTOpen does not count bounties');
   if (seated.length < 2) return odd('fewer than two players');
   if (seated.length > 9) return odd('more than nine players');
   if (new Set(seated.map(s => s.name)).size !== seated.length) return odd('two players share a name');
@@ -175,6 +181,7 @@ export function readHand(lines) {
   if (antes.some(a => Math.abs(a - antes[0]) > 1e-9)) odd('not everyone paid the same ante');
   hand.posts = order.map(s => r4(posted.get(s.name).blind / bb));
   hand.seats = order.map((s, i) => ({ pos: pos[i], stack: r4(s.chips / bb) }));
+  if (hand.ko && start > 0 && order.every(s => s.bounty >= 0)) hand.heads = order.map(s => r4(s.bounty / start));
 
   // the cards and the action
   let street = 'pre';

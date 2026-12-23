@@ -109,7 +109,7 @@ const STRIP_TABS = new Set(['setup', 'browse', 'reports']);
 // ---------------------------------------------------------------------------
 
 // Tournament payouts (ICM) for the spot, under Pot & stack.
-const postflopIcm = createPostflopIcm(document.querySelector('#panel-money .field-grid'), { seats: 2 });
+const postflopIcm = createPostflopIcm(document.querySelector('#panel-money .field-grid'), { seats: 2, seatNames: () => seatNames() });
 
 /** Range tabs: 0 and 1 are the two-player ranges (OOP, IP), 2 to 4 the
  *  three-player ones in the order they act. Each count keeps its own. */
@@ -157,6 +157,7 @@ function syncSeatNames() {
     const tab = document.querySelector(`.rtab[data-player="${THREE_SLOT + i}"]`);
     if (tab && tab.textContent !== name) tab.textContent = name;
   });
+  postflopIcm.showNames();
 }
 for (let i = 0; i < 3; i++) $(`cfg-seat-${i}`).addEventListener('input', syncSeatNames);
 

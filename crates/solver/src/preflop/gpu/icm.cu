@@ -17,6 +17,12 @@
 // (preflop/icm.rs StackOff): its value blends in the all-in's win-all and
 // lose-all values, still linear in the flop pot share.
 //
+// In a game with bounties an all-in between two players also counts split
+// pots apart (preflop/icm.rs icm_add_split): `split` holds what a split is
+// worth beyond half a win and half a loss. pf_icm_split adds it to the
+// showdown values of the two players; for a folded seat it is part of the
+// constant this kernel sets.
+//
 // V[t] weighs how the other pots fall by the other seats' range-against-range
 // chances: the product of their heads-up chances, normalized, exactly as
 // icm_range_odds() on the CPU.
@@ -115,6 +121,7 @@ extern "C" __global__ void pf_icm_prepare(
     const float* __restrict__ a_values, const float* __restrict__ weight,
     const float* __restrict__ flop_pot, const float* __restrict__ commit,
     const float* __restrict__ wins,
+    int has_split, const float* __restrict__ split, const float* __restrict__ ties,
     float* pots, float* potg, float* invested, float* sp_amount)
 {
     u32 t = blockIdx.x;
@@ -168,6 +175,21 @@ extern "C" __global__ void pf_icm_prepare(
             }
         }
     }
+    // A folded seat while the other two are all in: how often they split.
+    float tied = 0.f; // valid in thread 0 only
+    if (has_split && __popc(others) == 2 && !(((u32)live[nd] >> p) & 1) && split[(size_t)t * np + p] != 0.f) {
+        int a = __ffs((int)others) - 1, b = 31 - __clz((int)others);
+        if (has[a] && has[b]) {
+            float part = 0.f;
+            for (int j = threadIdx.x; j < NC; j += blockDim.x) {
+                const float* row = ties + (size_t)j * NC;
+                float s = 0.f;
+                for (int h = 0; h < NC; h++) s += row[h] * dist[a][h];
+                part += dist[b][j] * s;
+            }
+            tied = icm_block_sum(part, scratch);
+        }
+    }
     __syncthreads();
 
     u32 first = pot_start[t];
@@ -207,6 +229,7 @@ extern "C" __global__ void pf_icm_prepare(
         }
     }
     if (j == 0) {
+        if (has_split) base += tied * split[(size_t)t * np + p];
         invested[ip] = -base;
     } else if (kind == 1) {
         c = fmaxf(c, 0.f);
@@ -217,5 +240,45 @@ extern "C" __global__ void pf_icm_prepare(
         u32 base_at = sp_base[t];
         for (int k = 0; k < j; k++) sp_amount[base_at + k] = vt[k] - vt[k + 1];
         invested[ip] = -vt[j];
+    }
+}
+
+// Split pots of an all-in between traverser p and one other player, in games
+// with bounties. One block per such terminal, after its showdown value is
+// written and before blockers rescale it (removal.cu). deals[j*NC+h] is the
+// blockers' weight of opponent class j against hero class h (1 without
+// blockers), tied[j*NC+h] that times the chance the two split.
+extern "C" __global__ void pf_icm_split(
+    const u32* __restrict__ terms, int count, int p, int np,
+    const u32* __restrict__ nodes, const float* __restrict__ split,
+    const int* __restrict__ live, const float* __restrict__ deals,
+    const float* __restrict__ tied, const u32* __restrict__ reach_src,
+    const float* __restrict__ reach, const float* __restrict__ reach_mass,
+    const u32* __restrict__ val_slot, float* val)
+{
+    if (blockIdx.x >= (u32)count) return;
+    u32 t = terms[blockIdx.x], nd = nodes[t];
+    int lv = live[nd];
+    if (!((lv >> p) & 1)) return;
+    float extra = split[(size_t)t * np + p];
+    float prob = 1.f;
+    u32 block = 0;
+    for (int q = 0; q < np; q++) {
+        if (q == p) continue;
+        u32 b = reach_src[(size_t)nd * np + q];
+        prob *= reach_mass[b];
+        if ((lv >> q) & 1) block = b;
+    }
+    if (!(prob > 0.f)) return;
+    const float* rq = reach + (size_t)block * NC;
+    for (int h = threadIdx.x; h < NC; h += blockDim.x) {
+        float all = 0.f, splits = 0.f;
+        for (int j = 0; j < NC; j++) {
+            float r = rq[j];
+            if (r == 0.f) continue;
+            all += r * deals[(size_t)j * NC + h];
+            splits += r * tied[(size_t)j * NC + h];
+        }
+        if (all > 0.f) val[(size_t)val_slot[nd] * NC + h] += prob * extra * splits / all;
     }
 }

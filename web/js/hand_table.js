@@ -44,6 +44,11 @@ const SHAPES = {
   },
 };
 
+// A knockout hand's bounty on a seat, counted in starting bounties; nothing
+// where the file does not say it.
+const headHtml = (x, me) => (x >= 0
+  ? `<small data-tip="The bounty on ${me ? 'your' : 'this player’s'} head: ${num(x)} times what every player started with.">KO ${num(x)}x</small>` : '');
+
 /**
  * The table as HTML.
  *  - `hand`: `{ n, hero, cards, seats: [{ pos }] }`; `frame` as above;
@@ -77,7 +82,7 @@ export function tableHtml({
     const name = act?.(i), stack = chipsAct?.(i);
     const box = act || chipsAct
       ? `<span class="bx"><button type="button" class="nm" ${name || 'disabled'}><b>${esc(seat.pos)}</b></button><button type="button" class="stk" ${stack || 'disabled'}>${money(f.stacks[i])}</button></span>`
-      : `<span class="bx"><b>${esc(seat.pos)}</b><span>${money(f.stacks[i])}</span></span>`;
+      : `<span class="bx"><b>${esc(seat.pos)}</b><span>${money(f.stacks[i])}</span>${headHtml(hand.heads?.[i], me)}</span>`;
     return `<div class="${cls}${shown ? ' shown' : ''}${took ? ' took' : ''}" style="left:${spots[i].x}%;top:${spots[i].y}%">` +
       (label ? `<span class="bdg">${esc(label)}</span>` : '') +
       `<span class="cds">${held}</span>${box}</div>` +

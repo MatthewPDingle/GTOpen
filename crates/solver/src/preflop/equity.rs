@@ -23,6 +23,8 @@ use crate::{
 pub const NUM_CLASSES: usize = 169;
 /// The exact table, relative to the GTOpen folder.
 pub const EXACT_PATH: &str = "cache/preflop_eq169_exact.bin";
+/// How often each pair of classes splits the pot, counted the same way.
+static EXACT_TIES: &[u8] = include_bytes!("../../../../cache/preflop_tie169_exact.bin");
 /// What `EquityTable::samples` and the disk format's header say of an exact table.
 pub const EXACT: u32 = 0;
 /// Boards of five cards from 48: the runouts two known hands can meet.
@@ -177,15 +179,21 @@ fn distinct_boards() -> Vec<([Card; 5], u32)> {
         .collect()
 }
 
-/// On one board, for hero class i and opponent class j: twice the pairs of
-/// hands without a shared card that hero wins, plus the ones that tie.
+/// What `counted_on_board` adds up: twice the pairs hero wins plus the ones
+/// that tie, or the ones that tie alone (counted after them, less before).
+const TWICE_WON: [u16; 2] = [1, 1];
+const TIED: [u16; 2] = [u16::MAX, 1];
+
+/// On one board, for hero class i and opponent class j, over the pairs of
+/// hands without a shared card: `weigh[0]` times the ones hero beats plus
+/// `weigh[1]` times the ones hero beats or ties (see `TWICE_WON`, `TIED`).
 ///
 /// The hands are taken from weakest to strongest. `below[j]` counts the hands
 /// of class j so far and `holding[c][j]` those that hold card c, so hero with
 /// cards c1 and c2 beats `below - holding[c1] - holding[c2]` hands of each
 /// class. Counted once before and once after the hands of equal strength are
 /// added, a win counts twice and a tie once.
-fn twice_won_on_board(board: &[Card; 5]) -> Vec<[u16; NUM_CLASSES]> {
+fn counted_on_board(board: &[Card; 5], weigh: [u16; 2]) -> Vec<[u16; NUM_CLASSES]> {
     let used = board.iter().fold(0u64, |m, &c| m | 1 << c);
     let free: Vec<Card> = (0..52).filter(|&c| used >> c & 1 == 0).collect();
     let mut hands: Vec<(u32, Card, Card, usize)> = Vec::with_capacity(1081);
@@ -204,17 +212,18 @@ fn twice_won_on_board(board: &[Card; 5]) -> Vec<[u16; NUM_CLASSES]> {
     let add_beaten = |won: &mut [u16; NUM_CLASSES],
                       below: &[u16; NUM_CLASSES],
                       holding: &[[u16; NUM_CLASSES]; 52],
-                      (c1, c2): (Card, Card)| {
+                      (c1, c2): (Card, Card),
+                      weigh: u16| {
         let (h1, h2) = (&holding[c1 as usize], &holding[c2 as usize]);
         for j in 0..NUM_CLASSES {
             // wraps for hero's own hand only, which is counted once and taken off twice
             let beaten = below[j].wrapping_sub(h1[j]).wrapping_sub(h2[j]);
-            won[j] = won[j].wrapping_add(beaten);
+            won[j] = won[j].wrapping_add(beaten.wrapping_mul(weigh));
         }
     };
     for equal in hands.chunk_by(|x, y| x.0 == y.0) {
         for &(_, c1, c2, class) in equal {
-            add_beaten(&mut won[class], &below, &holding, (c1, c2));
+            add_beaten(&mut won[class], &below, &holding, (c1, c2), weigh[0]);
         }
         for &(_, c1, c2, class) in equal {
             below[class] += 1;
@@ -222,11 +231,66 @@ fn twice_won_on_board(board: &[Card; 5]) -> Vec<[u16; NUM_CLASSES]> {
             holding[c2 as usize][class] += 1;
         }
         for &(_, c1, c2, class) in equal {
-            add_beaten(&mut won[class], &below, &holding, (c1, c2));
-            won[class][class] = won[class][class].wrapping_add(1);
+            add_beaten(&mut won[class], &below, &holding, (c1, c2), weigh[1]);
+            won[class][class] = won[class][class].wrapping_add(weigh[1]);
         }
     }
     won
+}
+
+/// `counted_on_board` over every board, hero-major.
+fn counted_over_boards(weigh: [u16; 2]) -> Vec<u32> {
+    distinct_boards()
+        .par_chunks(256)
+        .map(|boards| {
+            let mut sum = vec![0u32; NUM_CLASSES * NUM_CLASSES];
+            for (board, namings) in boards {
+                let on_board = counted_on_board(board, weigh);
+                let rows = sum.as_chunks_mut::<NUM_CLASSES>().0;
+                for (row, won) in rows.iter_mut().zip(&on_board) {
+                    for (s, &w) in row.iter_mut().zip(won) {
+                        *s += namings * w as u32;
+                    }
+                }
+            }
+            sum
+        })
+        .reduce(
+            || vec![0u32; NUM_CLASSES * NUM_CLASSES],
+            |mut a, b| {
+                a.iter_mut().zip(&b).for_each(|(a, b)| *a += b);
+                a
+            },
+        )
+}
+
+/// How often two hands split the pot, for every pair of classes: exact, and
+/// symmetric. A split counts as half a win in `EquityTable`, which is right
+/// for chips; a bounty is not paid in one, so those games need it apart.
+pub struct TieTable {
+    /// t[i * 169 + j]
+    pub t: Vec<f32>,
+}
+
+impl TieTable {
+    /// The table `build_exact` counts, which is part of the program.
+    pub fn standard() -> &'static Self {
+        static T: std::sync::OnceLock<TieTable> = std::sync::OnceLock::new();
+        T.get_or_init(|| Self {
+            t: EquityTable::values(EXACT_TIES, EXACT).expect("a table of 169 by 169"),
+        })
+    }
+
+    pub fn build_exact() -> Self {
+        let tied = counted_over_boards(TIED);
+        let t = (0..NUM_CLASSES * NUM_CLASSES)
+            .map(|k| {
+                let deals = super::removal::compatible_pairs(k / NUM_CLASSES, k % NUM_CLASSES);
+                (tied[k] as f64 / (deals * RUNOUTS) as f64) as f32
+            })
+            .collect();
+        Self { t }
+    }
 }
 
 /// The pairwise class-equity table.
@@ -345,7 +409,13 @@ impl EquityTable {
     }
 
     fn try_load(path: &str, samples: u32) -> Option<Self> {
-        let bytes = std::fs::read(path).ok()?;
+        let t = Self::values(&std::fs::read(path).ok()?, samples)?;
+        Some(EquityTable::from_values(t, samples))
+    }
+
+    /// The numbers in a table's file: its samples, then 169 x 169 values.
+    /// None when it was made with another number of samples.
+    fn values(bytes: &[u8], samples: u32) -> Option<Vec<f32>> {
         let want = 4 + NUM_CLASSES * NUM_CLASSES * 4;
         if bytes.len() != want {
             return None;
@@ -359,7 +429,7 @@ impl EquityTable {
             let o = 4 + k * 4;
             *v = f32::from_le_bytes(bytes[o..o + 4].try_into().ok()?);
         }
-        Some(EquityTable::from_values(t, samples))
+        Some(t)
     }
 
     fn save(&self, path: &str) {
@@ -379,28 +449,7 @@ impl EquityTable {
     /// that differ by more than a renaming of suits are dealt, each counted
     /// as often as it has namings.
     pub fn build_exact() -> Self {
-        let twice_won = distinct_boards()
-            .par_chunks(256)
-            .map(|boards| {
-                let mut sum = vec![0u32; NUM_CLASSES * NUM_CLASSES];
-                for (board, namings) in boards {
-                    let on_board = twice_won_on_board(board);
-                    let rows = sum.as_chunks_mut::<NUM_CLASSES>().0;
-                    for (row, won) in rows.iter_mut().zip(&on_board) {
-                        for (s, &w) in row.iter_mut().zip(won) {
-                            *s += namings * w as u32;
-                        }
-                    }
-                }
-                sum
-            })
-            .reduce(
-                || vec![0u32; NUM_CLASSES * NUM_CLASSES],
-                |mut a, b| {
-                    a.iter_mut().zip(&b).for_each(|(a, b)| *a += b);
-                    a
-                },
-            );
+        let twice_won = counted_over_boards(TWICE_WON);
         let t = (0..NUM_CLASSES * NUM_CLASSES)
             .map(|k| {
                 // each deal is worth 2 (won 2, tied 1), shared by the two hands
@@ -550,6 +599,26 @@ mod tests {
         }
     }
 
+    /// The shipped split-pot table is the counted one, symmetric, and never
+    /// more than what the equity table leaves room for.
+    #[test]
+    fn shipped_tie_table_is_the_enumerated_one() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
+        let shipped = &TieTable::standard().t;
+        let counted = TieTable::build_exact().t;
+        let eq = EquityTable::load_or_build_exact(&format!("{path}{EXACT_PATH}"));
+        for (k, (a, b)) in shipped.iter().zip(&counted).enumerate() {
+            assert_eq!(a.to_bits(), b.to_bits(), "{k}");
+            let (i, j) = (k / NUM_CLASSES, k % NUM_CLASSES);
+            assert_eq!(a.to_bits(), shipped[j * NUM_CLASSES + i].to_bits());
+            let room = 2.0 * eq.eq(i, j).min(eq.eq(j, i));
+            assert!(*a > 0.0 && *a <= room + 1e-6, "{i} {j}: {a} vs {room}");
+        }
+        // two aces split unless one of them makes a flush
+        let aces = class_index(12, 12, false);
+        assert!((shipped[aces * NUM_CLASSES + aces] - 0.9565).abs() < 0.001);
+    }
+
     /// The counting shortcut against dealing one matchup out in full: 33
     /// against A2o, the pair the Monte-Carlo table has most wrong.
     #[test]
@@ -557,7 +626,7 @@ mod tests {
         let (threes, ace_two) = (class_index(1, 1, false), class_index(12, 0, false));
         // every 33 is the same up to the names of the suits, so one will do
         let hero = [make_card(1, 0), make_card(1, 1)];
-        let twice_won: u64 = (0..16u8)
+        let (twice_won, tied): (u64, u64) = (0..16u8)
             .into_par_iter()
             .filter(|k| k / 4 != k % 4)
             .map(|k| {
@@ -565,7 +634,7 @@ mod tests {
                 let deck: Vec<Card> = (0..52)
                     .filter(|c| !hero.contains(c) && !villain.contains(c))
                     .collect();
-                let mut twice = 0u64;
+                let (mut twice, mut tied) = (0u64, 0u64);
                 for a in 0..44 {
                     for b in a + 1..45 {
                         for c in b + 1..46 {
@@ -575,19 +644,26 @@ mod tests {
                                     let h = evaluate7(&[a, b, c, d, e, hero[0], hero[1]]);
                                     let v = evaluate7(&[a, b, c, d, e, villain[0], villain[1]]);
                                     twice += (h > v) as u64 + (h >= v) as u64;
+                                    tied += (h == v) as u64;
                                 }
                             }
                         }
                     }
                 }
-                twice
+                (twice, tied)
             })
-            .sum();
+            .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
         let want = (twice_won as f64 / (2 * 12 * RUNOUTS) as f64) as f32;
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
         let table = EquityTable::load_or_build_exact(&format!("{path}{EXACT_PATH}"));
         assert_eq!(table.eq(threes, ace_two).to_bits(), want.to_bits());
         assert!((want - 0.68842).abs() < 1e-5, "{want}");
+        let ties = &TieTable::standard().t;
+        let want = (tied as f64 / (12 * RUNOUTS) as f64) as f32;
+        assert_eq!(
+            ties[threes * NUM_CLASSES + ace_two].to_bits(),
+            want.to_bits()
+        );
     }
 
     #[test]

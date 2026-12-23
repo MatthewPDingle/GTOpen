@@ -62,6 +62,11 @@ pub(super) const MAGIC_RAKE3BET: &[u8] = b"GTOPREFLOPB\n";
 // flops as check-downs, so it must refuse. Version 12, written "C". A
 // superset of v11 (each earlier feature may be present or not).
 pub(super) const MAGIC_LEAF3: &[u8] = b"GTOPREFLOPC\n";
+// Bounties change every payoff of a tournament game but not the tree's shape,
+// so the arenas would fit an older binary's rebuilt tree: it must refuse
+// rather than continue them for the prizes alone. Version 13, written "D". A
+// superset of v12 (each earlier feature may be present or not).
+pub(super) const MAGIC_BOUNTIES: &[u8] = b"GTOPREFLOPD\n";
 
 fn legacy_multiway_equity_model() -> String {
     "legacy_product".into()
@@ -196,7 +201,9 @@ impl PreflopSolver {
     fn write_game(&self, path: &str) -> Result<(), String> {
         let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
         let mut w = BufWriter::new(file);
-        let magic = if self.cfg.leaf_net_3p.is_some() {
+        let magic = if self.cfg.has_bounties() {
+            MAGIC_BOUNTIES
+        } else if self.cfg.leaf_net_3p.is_some() {
             MAGIC_LEAF3
         } else if self.cfg.rake_threebet {
             MAGIC_RAKE3BET
@@ -275,10 +282,13 @@ impl PreflopSolver {
             && magic != MAGIC_SPLASH
             && magic != MAGIC_RAKE3BET
             && magic != MAGIC_LEAF3
+            && magic != MAGIC_BOUNTIES
         {
             return Err("not a preflop game save".to_string());
         }
-        let leaf3 = magic == MAGIC_LEAF3;
+        let bounties = magic == MAGIC_BOUNTIES;
+        // from v13 on the three-player net is present or not, like the rest
+        let leaf3 = magic == MAGIC_LEAF3 || bounties;
         // from v12 on the 3-bet rake rule is present or not, like the rest
         let rake_threebet = magic == MAGIC_RAKE3BET || leaf3;
         let splash = magic == MAGIC_SPLASH || rake_threebet;
@@ -320,7 +330,10 @@ impl PreflopSolver {
             return Err("preflop v4 save is missing its heads-up realization model".into());
         }
         let header: Header = serde_json::from_value(raw_header).map_err(|e| e.to_string())?;
-        if leaf3 != header.config.leaf_net_3p.is_some() {
+        if bounties != header.config.has_bounties() {
+            return Err("saves of a game with bounties require preflop v13 format and them".into());
+        }
+        if !bounties && leaf3 != header.config.leaf_net_3p.is_some() {
             return Err(
                 "saves of a game with the three-player leaf net require preflop v12 format and the net's name".into(),
             );

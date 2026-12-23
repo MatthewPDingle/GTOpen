@@ -1,11 +1,13 @@
 //! ICM payoffs on the GPU. Before each traverser's terminal pass,
 //! `pf_icm_prepare` (icm.cu) rewrites that traverser's pot amounts and
 //! investments so the chip-EV terminal kernels return ICM values; see
-//! `IcmTables` in preflop/icm.rs for the model and the CPU reference.
+//! `IcmTables` in preflop/icm.rs for the model and the CPU reference. With
+//! bounties `pf_icm_split` then adds what split all-ins are worth.
 use super::*;
 
 pub(super) struct IcmGpu {
     f_prepare: CudaFunction,
+    f_split: CudaFunction,
     count: u32,
     d_nodes: CudaSlice<u32>,
     d_kinds: CudaSlice<i32>,
@@ -25,6 +27,15 @@ pub(super) struct IcmGpu {
     d_pot: CudaSlice<f32>,
     d_commit: CudaSlice<f32>,
     d_wins: CudaSlice<f32>,
+    /// All-ins between two players in a game with bounties (none without).
+    split_count: u32,
+    d_split_terms: CudaSlice<u32>,
+    d_split: CudaSlice<f32>,
+    /// Chance of a split per pair of classes, the blockers' weights and the
+    /// two multiplied, opponent class major.
+    d_ties: CudaSlice<f32>,
+    d_deals: CudaSlice<f32>,
+    d_tied: CudaSlice<f32>,
 }
 
 impl IcmGpu {
@@ -37,6 +48,11 @@ impl IcmGpu {
             + summary * (4 + 4 * s.n)
             + terms * 16 * 4
             + NUM_CLASSES * NUM_CLASSES * 4
+            + if s.cfg.has_bounties() {
+                terms * 4 * (s.n + 1) + 3 * NUM_CLASSES * NUM_CLASSES * 4
+            } else {
+                0
+            }
     }
 
     /// `sp_terms`/`sp_start` are the side-pot list as uploaded, so each
@@ -87,7 +103,25 @@ impl IcmGpu {
         let module = ctx.load_module(ptx).map_err(e)?;
         let nonempty = |v: &[u32]| if v.is_empty() { vec![0u32] } else { v.to_vec() };
         let nonempty_f = |v: &[f32]| if v.is_empty() { vec![0f32] } else { v.to_vec() };
+        // Tables of 169 x 169 only a game with bounties reads.
+        let (mut ties, mut deals, mut tied) = (vec![0f32], vec![0f32], vec![0f32]);
+        if !flat.split_terms.is_empty() {
+            ties = crate::preflop::equity::TieTable::standard().t.clone();
+            deals = if s.cfg.card_removal {
+                crate::preflop::removal::weights_by_opponent().to_vec()
+            } else {
+                vec![1.0; ties.len()]
+            };
+            tied = ties.iter().zip(&deals).map(|(t, d)| t * d).collect();
+        }
         Ok(Some(Self {
+            f_split: module.load_function("pf_icm_split").map_err(e)?,
+            split_count: flat.split_terms.len() as u32,
+            d_split_terms: stream.clone_htod(&nonempty(&flat.split_terms)).map_err(e)?,
+            d_split: stream.clone_htod(&nonempty_f(&flat.split)).map_err(e)?,
+            d_ties: stream.clone_htod(&ties).map_err(e)?,
+            d_deals: stream.clone_htod(&deals).map_err(e)?,
+            d_tied: stream.clone_htod(&tied).map_err(e)?,
             f_prepare: module.load_function("pf_icm_prepare").map_err(e)?,
             count: flat.nodes.len() as u32,
             d_nodes: stream.clone_htod(&nonempty(&flat.nodes)).map_err(e)?,
@@ -131,6 +165,7 @@ impl PreflopGpu {
         if icm.count == 0 {
             return Ok(());
         }
+        let has_split = (icm.split_count > 0) as i32;
         unsafe {
             self.stream
                 .launch_builder(&icm.f_prepare)
@@ -159,6 +194,9 @@ impl PreflopGpu {
                 .arg(&icm.d_pot)
                 .arg(&icm.d_commit)
                 .arg(&icm.d_wins)
+                .arg(&has_split)
+                .arg(&icm.d_split)
+                .arg(&icm.d_ties)
                 .arg(&mut self.d_pots)
                 .arg(&mut self.d_potg)
                 .arg(&mut self.d_inv)
@@ -166,6 +204,41 @@ impl PreflopGpu {
                 .launch(LaunchConfig {
                     grid_dim: (icm.count, 1, 1),
                     block_dim: (128, 1, 1),
+                    shared_mem_bytes: 0,
+                })
+                .map_err(e)?;
+        }
+        Ok(())
+    }
+
+    /// Add what split all-ins are worth to traverser p, in a game with
+    /// bounties. Runs after the showdown kernels, before blockers rescale.
+    pub(super) fn icm_split(&mut self, p: i32) -> Result<(), String> {
+        let Some(icm) = &self.icm else { return Ok(()) };
+        if icm.split_count == 0 {
+            return Ok(());
+        }
+        let count = icm.split_count as i32;
+        unsafe {
+            self.stream
+                .launch_builder(&icm.f_split)
+                .arg(&icm.d_split_terms)
+                .arg(&count)
+                .arg(&p)
+                .arg(&self.np)
+                .arg(&icm.d_nodes)
+                .arg(&icm.d_split)
+                .arg(&self.d_live)
+                .arg(&icm.d_deals)
+                .arg(&icm.d_tied)
+                .arg(&self.d_reach_src)
+                .arg(&self.d_reach)
+                .arg(&self.d_reach_mass)
+                .arg(&self.d_val_slot)
+                .arg(&mut self.d_val)
+                .launch(LaunchConfig {
+                    grid_dim: (icm.split_count, 1, 1),
+                    block_dim: (192, 1, 1),
                     shared_mem_bytes: 0,
                 })
                 .map_err(e)?;

@@ -2,6 +2,9 @@
 // pays the change in Malmuth–Harville prize equity, in bb equivalents.
 
 import { holdRakeBoxes, releaseRakeBoxes } from './icm_rake.js';
+import {
+  BOUNTY_KINDS, PRESET_START_BOUNTY, bountiesConfig, bountiesFromConfig, knockoutText, usualBounty,
+} from './preflop_bounties.js';
 
 /**
  * An approximate standard payout structure: prizes for places 1..paid of an
@@ -26,12 +29,15 @@ export const ICM_STAGES = [
   { id: 'pct10', label: 'In the money, 10% left (100 left)', left: 100 },
   { id: 'bubble', label: 'Bubble (152 left, 150 paid)', left: 152 },
   { id: 'pct50', label: 'Half the field left (500 left)', left: 500 },
+  { id: 'start', label: 'Start of the tournament (1,000 left)', left: 1000 },
 ];
 
 const parseList = text => String(text || '').split(/[\s,]+/).filter(Boolean).map(Number);
 
-/** The engine's `icm` object from the panel's fields, or null when off. */
-export function icmConfig(state, tableStack) {
+/** The engine's `icm` object from the panel's fields, or null when off. With
+ *  bounties it needs the table's `positions`, and `seatBounties` for the ones
+ *  typed by hand. */
+export function icmConfig(state, tableStack, positions = [], seatBounties = {}) {
   if (!state.on) return null;
   const payouts = parseList(state.payouts);
   if (!payouts.length || payouts.some(p => !Number.isFinite(p) || p < 0)) {
@@ -43,9 +49,11 @@ export function icmConfig(state, tableStack) {
   if (count > 0 && !(stack > 0)) throw new Error('Other tables need a positive average stack.');
   const stackOff = String(state.stackOff ?? '').trim() ? Number(state.stackOff) : null;
   if (stackOff !== null && !(stackOff >= 0)) throw new Error('Stack-off rate must be 0 or more.');
+  const bounties = bountiesConfig(state, positions, seatBounties, count, payouts.length);
   return {
     payouts, ...(count > 0 ? { field_groups: [{ stack, count }] } : {}),
     ...(stackOff !== null ? { stack_off: stackOff } : {}),
+    ...(bounties ? { bounties } : {}),
   };
 }
 
@@ -59,6 +67,7 @@ export function icmScenario(state, rakePct, rakeCap) {
       on: state.on, payouts: state.payouts, fieldCount: state.fieldCount,
       fieldStack: state.fieldStack, stage: state.stage, stackOff: state.stackOff,
       edited: !!state.edited,
+      ...(state.bounty ? { bounty: state.bounty, startBounty: state.startBounty, avgBounty: state.avgBounty } : {}),
     },
     rakePct: +(rakePct || 0), rakeCap: +(rakeCap || 0),
   };
@@ -67,7 +76,9 @@ export function icmScenario(state, rakePct, rakeCap) {
 /** Panel fields from a saved config's `icm`. */
 export function icmFromConfig(cfg) {
   const icm = cfg.icm;
-  if (!icm) return { on: false, payouts: '', fieldCount: '', fieldStack: '', stage: '', stackOff: '', edited: false };
+  const { bounty, startBounty, avgBounty } = bountiesFromConfig(cfg);
+  const bounties = { bounty, startBounty, avgBounty };
+  if (!icm) return { on: false, payouts: '', fieldCount: '', fieldStack: '', stage: '', stackOff: '', edited: false, ...bounties };
   const groups = [...(icm.field_groups || []), ...(icm.field || []).map(stack => ({ stack, count: 1 }))];
   const count = groups.reduce((a, g) => a + g.count, 0);
   const avg = count ? groups.reduce((a, g) => a + g.stack * g.count, 0) / count : '';
@@ -75,16 +86,21 @@ export function icmFromConfig(cfg) {
     on: true, payouts: icm.payouts.join(', '), stage: '', edited: false,
     fieldCount: count ? String(count) : '', fieldStack: count ? String(+avg.toFixed(3)) : '',
     stackOff: icm.stack_off === undefined ? '' : String(icm.stack_off),
+    ...bounties,
   };
 }
 
-export function createIcmControls(els, positionsFor, changed) {
+const NO_BOUNTIES = { bounty: '', startBounty: '', avgBounty: '' };
+
+/** `seatStacks` (preflop_stacks.js) is the by-seat table, which holds the
+ *  bounties typed for single players. */
+export function createIcmControls(els, positionsFor, changed, seatStacks = null) {
   let state = { on: false, payouts: '', fieldCount: '', fieldStack: '', stage: '', stackOff: '', edited: false,
-    rakePct: '', rakeCap: '' };
+    ...NO_BOUNTIES, rakePct: '', rakeCap: '' };
   // Simple by default. The on/off box is part of the scenario form itself,
   // right under the rake boxes it switches off, so whether a game uses
   // tournament payouts shows without opening anything. Turning it on adds the
-  // stage. Everything a stage fills in (other tables, stack-off rate, the
+  // stage and the kind of bounties. Everything a stage fills in (other tables, stack-off rate, the
   // payout list) and the read-out of a built game sit under an "Advanced"
   // opener, closed until the user opens it or picks the Custom stage, which
   // needs them.
@@ -117,6 +133,14 @@ export function createIcmControls(els, positionsFor, changed) {
     + '1,000-player tournament. Custom lets you type your own under Advanced tournament settings.';
   stageLabel.append('Stage ', stage);
   details.append(stageLabel);
+  const bounty = document.createElement('select');
+  bounty.innerHTML = BOUNTY_KINDS.map(k => `<option value="${k.id}">${k.label}</option>`).join('');
+  const bountyLabel = document.createElement('label');
+  bountyLabel.className = 'pfl-icm-stage';
+  bountyLabel.dataset.tip = 'For tournaments that pay for knocking players out, which makes calling an all-in worth more. '
+    + 'Each kind fills in the usual bounties for the stage. Type a player’s own bounty under Stacks and bounties by seat.';
+  bountyLabel.append('Bounties ', bounty);
+  details.append(bountyLabel);
   const advanced = document.createElement('details');
   advanced.className = 'pfl-position-sizes pfl-icm-adv';
   const advSummary = document.createElement('summary');
@@ -148,10 +172,22 @@ export function createIcmControls(els, positionsFor, changed) {
   offLabel.dataset.tip = 'How often a pot that sees the flop ends up all-in, which happens more when stacks are short '
     + 'next to the pot. Leave empty for the usual 0.4. At 0 only the pot is at risk.';
   offLabel.append('Stack-off rate ', stackOff);
+  const startBounty = document.createElement('input');
+  startBounty.type = 'number'; startBounty.min = '0'; startBounty.step = 'any';
+  const startLabel = document.createElement('label');
+  startLabel.dataset.tip = 'What each player’s bounty was at the start, in the same unit as the payouts. '
+    + 'The stages use 0.1, half of the buy-in.';
+  startLabel.append('Starting bounty ', startBounty);
+  const avgBounty = document.createElement('input');
+  avgBounty.type = 'number'; avgBounty.min = '0'; avgBounty.step = 'any';
+  const avgLabel = document.createElement('label');
+  avgLabel.dataset.tip = 'The average bounty still in play, counted in starting bounties. Used for the players at other '
+    + 'tables and for every seat without its own bounty.';
+  avgLabel.append('Average bounty (x start) ', avgBounty);
   const status = document.createElement('p');
   status.className = 'mono';
   status.hidden = true;
-  advanced.append(countLabel, stackLabel, offLabel, payLabel, status);
+  advanced.append(countLabel, stackLabel, offLabel, startLabel, avgLabel, payLabel, status);
   details.append(advanced);
   els.stack.closest('.pfl-grid2')?.after(details);
 
@@ -163,6 +199,9 @@ export function createIcmControls(els, positionsFor, changed) {
   function render() {
     onBox.checked = state.on;
     stage.value = state.stage || '';
+    bounty.value = state.bounty || '';
+    startBounty.value = state.startBounty ?? '';
+    avgBounty.value = state.avgBounty ?? '';
     renderEdited();
     payouts.value = state.payouts;
     fieldCount.value = state.fieldCount;
@@ -171,7 +210,23 @@ export function createIcmControls(els, positionsFor, changed) {
     fieldStack.placeholder = els.stack.value || 'Stack';
     zeroRake(state.on);
     stageLabel.hidden = !state.on;
+    bountyLabel.hidden = !state.on;
+    startLabel.hidden = avgLabel.hidden = !state.bounty;
     advanced.hidden = !state.on;
+    showSeatBounties();
+  }
+  // The by-seat table asks for bounties only where players can have different
+  // ones: a mystery bounty is the average prize for everyone.
+  function showSeatBounties() {
+    const own = state.on && (state.bounty === 'ko' || state.bounty === 'pko');
+    seatStacks?.showBounties(own ? state.avgBounty || 'average' : null);
+  }
+  /** The usual average bounty with the players the form has left. */
+  function fillBounties() {
+    if (!state.bounty) return;
+    const left = positionsFor(+els.players.value).length + (Math.round(Number(state.fieldCount)) || 0);
+    state.avgBounty = String(+usualBounty(state.bounty, left).toFixed(2));
+    if (!String(state.startBounty ?? '').trim()) state.startBounty = String(PRESET_START_BOUNTY);
   }
   // ICM solves need rake 0, so the fields are driven to 0 and greyed out
   // (icm_rake.js says why in a tooltip). The numbers the user entered are kept
@@ -214,6 +269,8 @@ export function createIcmControls(els, positionsFor, changed) {
     state.payouts = all.slice(0, Math.min(s.left, all.length)).join(', ');
     state.fieldCount = String(Math.max(0, s.left - table));
     state.fieldStack = '';
+    state.startBounty = state.bounty ? String(PRESET_START_BOUNTY) : '';
+    fillBounties();
   }
   const edit = fn => () => { fn(); render(); changed(); };
   const presetEdited = () => { state.edited = true; renderEdited(); };
@@ -228,6 +285,11 @@ export function createIcmControls(els, positionsFor, changed) {
     applyStage(stage.value);
     showCustom();
   }));
+  bounty.addEventListener('change', edit(() => { state.bounty = bounty.value; fillBounties(); }));
+  startBounty.addEventListener('input', () => { state.startBounty = startBounty.value; presetEdited(); changed(); });
+  avgBounty.addEventListener('input', () => {
+    state.avgBounty = avgBounty.value; presetEdited(); showSeatBounties(); changed();
+  });
   payouts.addEventListener('input', () => { state.payouts = payouts.value; presetEdited(); changed(); });
   fieldCount.addEventListener('input', () => { state.fieldCount = fieldCount.value; presetEdited(); changed(); });
   fieldStack.addEventListener('input', () => { state.fieldStack = fieldStack.value; changed(); });
@@ -239,12 +301,13 @@ export function createIcmControls(els, positionsFor, changed) {
   render();
   return {
     config: () => {
-      const icm = icmConfig(state, +els.stack.value || 100);
+      const icm = icmConfig(state, +els.stack.value || 100, positionsFor(+els.players.value), seatStacks?.bounties());
       return icm ? { icm } : {};
     },
     scenario: () => (state.on ? icmScenario(state, state.rakePct, state.rakeCap) : {}),
     restore: value => {
-      state = value?.icm ? { ...value.icm, edited: !!value.icm.edited, rakePct: '', rakeCap: '' } : { ...state, on: false };
+      state = value?.icm ? { ...NO_BOUNTIES, ...value.icm, edited: !!value.icm.edited, rakePct: '', rakeCap: '' }
+        : { ...state, on: false };
       // a scenario stores the rake the user entered, never ICM's displayed 0
       if (value?.icm) {
         if (els.rakePct) els.rakePct.value = String(value.rakePct ?? els.rakePct.value ?? '');
@@ -264,15 +327,17 @@ export function createIcmControls(els, positionsFor, changed) {
       render();
     },
     /** Show what the built game's values mean (the build response's `icm`). */
-    showSummary: info => {
+    showSummary: (info, positions) => {
       status.hidden = !info;
       if (!info) return;
       const pool = info.seat_equity.reduce((a, b) => a + b, 0)
         + (info.field || []).reduce((a, [, count, eq]) => a + count * eq, 0);
       const pct = pool > 0 ? 100 / (info.bb_per_prize * pool) : 0;
       const eqs = info.seat_equity.map(e => (100 * e / pool).toFixed(2) + '%').join(' · ');
-      status.textContent = `In the built game 1 bb is worth about ${pct.toPrecision(3)}% of the prize pool. `
-        + `Each seat’s share of the prize pool: ${eqs}`;
+      const knockouts = knockoutText(info, positions);
+      const all = knockouts ? 'prizes and bounties left' : 'prize pool';
+      status.textContent = `In the built game 1 bb is worth about ${pct.toPrecision(3)}% of the ${all}. `
+        + `${knockouts ? `${knockouts} ` : ''}Each seat’s share of the ${all}: ${eqs}`;
     },
   };
 }

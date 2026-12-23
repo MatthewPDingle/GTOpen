@@ -93,16 +93,31 @@ assert.equal(tourney.n, 3);
   assert.equal(gg.bb, 2500);
   assert.equal(gg.ante, 0.12);
   assert.equal(gg.seats[gg.hero].stack, 12.12);
-  // knockouts are listed and not checked, by the seat lines or by the name
+  // a knockout says so: by its seat lines, its buy-in or its name. The bounties
+  // are kept in starting bounties, in the order the players act
   for (const h of [ko, hunters]) {
-    assert.match(h.odd, /knockout/);
+    assert.equal(h.odd, null);
+    assert.equal(h.ko, 'ko');
     assert.equal(h.n, 3);
     assert.equal(h.cards.length, 2);
   }
+  assert.deepEqual(ko.seats.map(s => s.pos), ['BTN', 'SB', 'BB']);
+  assert.deepEqual(ko.heads, [1, 1, 1.5]);
+  // GGPoker writes no bounties at all, and a file without the buy-in's three
+  // parts does not say what they started at
+  assert.equal(hunters.heads, undefined);
   const seatsOnly = readHistory(file.replace('$4.60+$4.60+$0.80', '$9.20+$0.80')).hands[2];
-  assert.match(seatsOnly.odd, /knockout/);
+  assert.equal(seatsOnly.ko, 'ko');
+  assert.equal(seatsOnly.heads, undefined);
   const buyInOnly = readHistory(file.replace(/, \$[\d.]+ bounty/g, '')).hands[2];
-  assert.match(buyInOnly.odd, /knockout/);
+  assert.equal(buyInOnly.ko, 'ko');
+  assert.equal(buyInOnly.heads, undefined);
+  assert.equal(readHistory(file.replace('Bounty Hunters', 'Mystery Bounty')).hands[3].ko, 'mystery');
+  // big buy-ins: a comma is not a decimal point, and whole dollars have none
+  const high = readHistory(file.replace('$4.60+$4.60+$0.80', '$1,000+$1,000+$100').replace('$6.90 bounty', '$2,250.50 bounty').replaceAll('$4.60 bounty', '$1,000 bounty')).hands[2];
+  assert.deepEqual(high.heads, [1, 1, 2.2505]);
+  assert.equal(full.ko, undefined);
+  assert.equal(full.heads, undefined);
   // in a cash game a player who sits out is not in the hand
   const cash = readHistory(file.replace(/Tournament #345, \S+ USD /, '').replace('Level IV (50/100)', '(50/100)')).hands[0];
   assert.equal(cash.tour, undefined);

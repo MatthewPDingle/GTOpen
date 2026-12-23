@@ -12,6 +12,9 @@
 //! down. For those the table holds the value when the second opponent wins,
 //! and `order` the corrections when the first wins or they tie, which the
 //! evaluator weights with exact ordered pair masses (`eval::order_masses`).
+//!
+//! Bounties fit the same tables: who takes one depends on the order of the
+//! hands and nothing else.
 
 use std::collections::HashMap;
 
@@ -19,14 +22,16 @@ use super::tree::{others, MwNode, MwTree, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP
 use crate::icm::postflop::{IcmPricer, PostflopIcm};
 
 /// Net chips (won minus put) for every player at a terminal, given each
-/// player's hand strength (higher wins). Pots are settled layer by layer;
-/// folded players contribute but cannot win. No rake.
-pub fn chip_results(node: &MwNode, strength: [i32; NP]) -> [f64; NP] {
+/// player's hand strength (higher wins), and for each live player who won the
+/// last pot they were in, as a mask of bits. Pots are settled layer by
+/// layer; folded players contribute but cannot win. No rake.
+fn settle(node: &MwNode, strength: [i32; NP]) -> ([f64; NP], [u32; NP]) {
     let put = node.put.map(|x| x as f64);
     let mut levels: Vec<f64> = put.to_vec();
     levels.sort_by(f64::total_cmp);
     levels.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
     let mut won = [0f64; NP];
+    let mut last = [0u32; NP];
     let mut prev = 0.0;
     for &lv in &levels {
         let payers: Vec<usize> = (0..NP).filter(|&i| put[i] >= lv - 1e-7).collect();
@@ -49,14 +54,18 @@ pub fn chip_results(node: &MwNode, strength: [i32; NP]) -> [f64; NP] {
         }
         let best = contenders.iter().map(|&i| strength[i]).max().unwrap();
         let winners: Vec<usize> = contenders
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|&i| strength[i] == best)
             .collect();
         for &i in &winners {
             won[i] += amount / winners.len() as f64;
         }
+        for i in contenders {
+            last[i] = winners.iter().fold(0, |m, w| m | 1 << w);
+        }
     }
-    std::array::from_fn(|i| won[i] - put[i])
+    (std::array::from_fn(|i| won[i] - put[i]), last)
 }
 
 /// Per-terminal ICM payoff tables for a three-player tree.
@@ -72,6 +81,9 @@ pub struct MwIcm {
 /// order corrections.
 type IcmTable = [([[f64; 3]; 3], [f64; 4]); NP];
 
+/// Prices already worked out, by final stacks and who took each bounty.
+pub type Priced = HashMap<([u64; NP], [u32; NP]), [f64; NP]>;
+
 impl MwIcm {
     pub fn build(tree: &MwTree, icm: &PostflopIcm) -> Self {
         let cfg = &tree.config;
@@ -83,7 +95,7 @@ impl MwIcm {
             reference,
             tables: HashMap::new(),
         };
-        let mut cache: HashMap<[u64; NP], [f64; NP]> = HashMap::new();
+        let mut cache = Priced::new();
         for node in &tree.nodes {
             if node.kind != KIND_TERM_FOLD && node.kind != KIND_TERM_SHOWDOWN {
                 continue;
@@ -109,26 +121,20 @@ impl MwIcm {
     }
 
     /// Every player's ICM value for given hand strengths (higher wins).
-    pub fn values(
-        &self,
-        node: &MwNode,
-        strength: [i32; NP],
-        cache: &mut HashMap<[u64; NP], [f64; NP]>,
-    ) -> [f64; NP] {
-        let net = chip_results(node, strength);
+    pub fn values(&self, node: &MwNode, strength: [i32; NP], cache: &mut Priced) -> [f64; NP] {
+        let (net, last) = settle(node, strength);
         let after: [f64; NP] = std::array::from_fn(|i| self.reference[i] + net[i]);
-        *cache.entry(after.map(f64::to_bits)).or_insert_with(|| {
-            let v = self.pricer.value(&after);
-            [v[0], v[1], v[2]]
-        })
+        let out = self.pricer.knocked_out(&after);
+        let takers: [u32; NP] = std::array::from_fn(|q| last[q] * (out >> q & 1));
+        *cache
+            .entry((after.map(f64::to_bits), takers))
+            .or_insert_with(|| {
+                let v = self.pricer.value(&after, |q| takers[q]);
+                [v[0], v[1], v[2]]
+            })
     }
 
-    fn table_for(
-        &self,
-        node: &MwNode,
-        p: usize,
-        cache: &mut HashMap<[u64; NP], [f64; NP]>,
-    ) -> ([[f64; 3]; 3], [f64; 4]) {
+    fn table_for(&self, node: &MwNode, p: usize, cache: &mut Priced) -> ([[f64; 3]; 3], [f64; 4]) {
         let (q, r) = others(p);
         let live = |i: usize| node.live & (1 << i) != 0;
         let both = live(q) && live(r);
