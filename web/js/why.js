@@ -683,9 +683,8 @@ export function popRows(agg, opts = {}) {
     (keep.length < MOST_ROWS && Math.abs(sumOf(left)) > 0.75 * size(keep[keep.length - 1])))) keep.push(left.shift());
   const sum = sumOf(left);
   // a row for the rest is no shorter than the one line that is most of it
-  const alone = Math.abs(sum) >= missed && left.filter(n => size(n) >= missed).length === 1;
+  const alone = Math.abs(sum) >= missed && Math.abs(sumOf(left.slice(1))) < Math.max(missed, 0.25 * Math.abs(sum));
   const shown = alone ? [...keep, left[0]] : keep;
-  const rest = alone ? sum - a.parts[left[0]] : sum;
   shown.sort((x, y) => (a.parts[y] > 0) - (a.parts[x] > 0) || size(y) - size(x));
   const names = namesOf(a, shown, { n: 3, own: opts.own, closes: opts.closes });
   const label = part => partLabel(part, { ...opts, how: a.how?.[part] });
@@ -696,9 +695,9 @@ export function popRows(agg, opts = {}) {
     // what a cost comes from, for the tip of the line (whoAbout)
     cost: a.parts[part] < 0 ? costsBy(howOf(a.how?.[part])) : null,
   }));
-  if (Math.abs(rest) >= missed) {
-    rows.push({ part: 'rest', label: 'The rest', amount: rest, width: Math.abs(rest) / max, text: 'smaller gains and costs', only: null, cost: null,
-      parts: left.filter(n => !(alone && n === left[0])).map(n => ({ label: label(n), amount: a.parts[n] })) });
+  if (!alone && Math.abs(sum) >= missed) {
+    rows.push({ part: 'rest', label: 'The rest', amount: sum, width: Math.abs(sum) / max, text: 'smaller gains and costs', only: null, cost: null,
+      parts: left.map(n => ({ label: label(n), amount: a.parts[n] })) });
   }
   return rows;
 }

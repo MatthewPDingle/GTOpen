@@ -241,7 +241,7 @@ const facing = (chosen, evs = [0, -0.6, -0.3], freqs = [0.7, 0.2, 0.1], mine = [
   assert.equal(decisionWhys({ ...d, whys: [less] }, ['Ac', 'Js'])[0].foot, 'The smaller bet is better.');
   // a last line for the small ones has no hands to show
   const crowd = split(0, 1, 0);
-  crowd.parts = [1, 0.8, 0.6, 0.3, -0.9, -0.7, 0, -0.3, 0, 0.3, 0];
+  crowd.parts = [1, 0.8, 0.6, 0.3, -0.9, -0.7, 0, -0.25, 0, 0.2, 0.18];
   const rest = decisionWhys({ ...d, whys: [crowd] }, ['Ac', 'Js'])[0].rows.at(-1);
   assert.deepEqual([rest.label, rest.text, rest.from], ['The rest', 'smaller gains and costs', null]);
   // no more than three comparisons at a decision
