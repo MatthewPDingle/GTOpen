@@ -613,9 +613,19 @@ fn gpu_clairvoyance_closed_form() {
 
 /// ICM payoffs on the GPU: each player reads its own terminal values. A
 /// bubble flop solve must converge like the CPU's, and the GPU best response
-/// must agree with the CPU's on the same arenas.
+/// must agree with the CPU's on the same arenas. The same with bounties.
 #[test]
 fn gpu_icm_matches_cpu() {
+    icm_flop_matches_cpu(None);
+    icm_flop_matches_cpu(Some(solver::icm::bounty::Bounties {
+        start: 0.0,
+        seats: vec![15.0, 6.0],
+        elsewhere: 12.0,
+        paid: 0.5,
+    }));
+}
+
+fn icm_flop_matches_cpu(bounties: Option<solver::icm::bounty::Bounties>) {
     let config = SpotConfig {
         board: "Th9h2c".to_string(),
         range_oop: "QQ,JJ,TT,99,AhKh,AsKs,87s".to_string(),
@@ -631,7 +641,7 @@ fn gpu_icm_matches_cpu() {
                 behind: Some(vec![20.0, 31.0]),
                 others: vec![12.0, 25.0],
                 field_groups: vec![],
-                bounties: None,
+                bounties,
             }),
             ..Default::default()
         },

@@ -2435,6 +2435,19 @@ mod tests {
         Arc::new(MwSpot::new(c).unwrap())
     }
 
+    /// The same spot in a progressive knockout: `heads` on the three players
+    /// and the same on everyone else together.
+    fn with_bounties(spot: &MwSpot, heads: [f64; 3]) -> Arc<MwSpot> {
+        let mut c = spot.config.clone();
+        c.tree.icm.as_mut().unwrap().bounties = Some(crate::icm::bounty::Bounties {
+            start: 0.0,
+            seats: heads.to_vec(),
+            elsewhere: heads.iter().sum(),
+            paid: 0.5,
+        });
+        Arc::new(MwSpot::new(c).unwrap())
+    }
+
     fn opts(storage: Storage, group: Option<usize>) -> MwGpuOptions {
         MwGpuOptions {
             storage: Some(storage),
@@ -2485,6 +2498,15 @@ mod tests {
     }
 
     fn eval_cases() -> Vec<Arc<MwSpot>> {
+        let final_table = icm_spot(
+            "9h9d8c8s",
+            [20.0, 60.0, 45.0],
+            "75 a",
+            "a",
+            &[40.0, 25.0, 15.0, 10.0, 10.0],
+            &[30.0, 50.0],
+        );
+        let bounties = with_bounties(&final_table, [12.0, 3.0, 6.0]);
         vec![
             spot("9h9d8c8s", [60.0; 3], "75", "100", 0.0),
             spot("Ks9d4c7h", [20.0, 120.0, 60.0], "50 a", "a", 0.05),
@@ -2499,14 +2521,8 @@ mod tests {
                 &[50.0, 30.0, 20.0],
                 &[],
             ),
-            icm_spot(
-                "9h9d8c8s",
-                [20.0, 60.0, 45.0],
-                "75 a",
-                "a",
-                &[40.0, 25.0, 15.0, 10.0, 10.0],
-                &[30.0, 50.0],
-            ),
+            final_table,
+            bounties,
         ]
     }
 

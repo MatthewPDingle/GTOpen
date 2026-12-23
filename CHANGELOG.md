@@ -2,19 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.68.0 - 2026-12-23
-
-- Bounties count after the flop too, for two and three players. A flop you send from a Preflop Lab game with bounties takes them along, and Browse, reports and three-player solves price each knockout: whoever wins the pot with a player's last chips is paid their bounty, or half of it in a progressive tournament.
-- In Setup/Solve Postflop, **Bounties** sits under the tournament payouts. It asks for each player's bounty, the average of everyone else and what a bounty was at the start.
-- This arrives the next time GTOpen is restarted (it rebuilds itself).
-
 ## 1.67.0 - 2026-12-23
 
 - Preflop Lab: bounty tournaments. With tournament payouts on, choose **Bounties**: knockout (the bounty is paid in full), progressive (half is paid, half goes on your own head) or mystery (counted at its average prize, once everyone left is in the money). Before this, GTOpen could only solve such a tournament as if knocking a player out paid nothing.
 - What to expect: calls of an all-in get wider when you have the shover's stack covered, and most of all early in the tournament. At 12 bb with 100 of 1,000 players left, the big blind calls a button shove with 28% of hands in a progressive tournament and 19% without bounties; at the final table 21% against 15%.
 - Each stage fills in the usual bounties. If you know a player's bounty, type it under **Stacks and bounties by seat**, counted in starting bounties: 3 is three times what everyone started with. After BUILD GAME, the advanced settings say what each knockout pays in big blinds.
 - There is a new stage, **Start of the tournament**, where bounties weigh the most.
-- Not yet: after the flop GTOpen counts the payouts but not the bounties, and My Hands still lists knockout hands without checking them. Opens and calls that see a flop use a general guess of how often stacks go in there, so with bounties trust shoves and calls of a shove more than those.
+- After the flop bounties count too, for two and three players. A flop you send from a bounty game takes them along, and Setup/Solve Postflop has the same **Bounties** choice under its payouts. Whoever wins the pot with a player's last chips is paid their bounty.
+- Not yet: My Hands still lists knockout hands without checking them. Opens and calls that see a flop use a general guess of how often stacks go in there, so with bounties trust shoves and calls of a shove more than those.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.66.0 - 2026-12-23
