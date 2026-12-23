@@ -14,6 +14,14 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Opens and calls that see a flop use a general guess of how often stacks go in there, so with bounties trust shoves and calls of a shove more than those.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
+## 1.66.1 - 2026-12-23
+
+- Postflop solves that start on the flop or the turn reach the same accuracy in about 10% fewer rounds, so they finish about 10% sooner. The strategy you see is an average over all rounds of a solve, and the later, better rounds now count for more in it.
+- Measured on an RTX 5090, to 0.3% of the pot: flops against one opponent need about 10% fewer rounds, turns 7%, flops with three players 11%. Trust the read gains too, most at full trust. A flop that took 4.5 seconds now takes 4.0. Some solves gain nothing or take longer, most often small ones with only a few kinds of hands in each range. Solves that start on the river are as before.
+- The accuracy targets have not changed, and the answers are as good as before. The last digits can differ from an older version's. Saved solves open as they are and can be solved further.
+- The Preflop Lab's own solves are not affected.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.66.0 - 2026-12-23
 
 - Preflop Lab: games with tournament payouts now count blockers, as every other game has since November. The cards in your hand make some of the other players' hands less likely, so an offsuit ace gets a shove through more often than 54s does.

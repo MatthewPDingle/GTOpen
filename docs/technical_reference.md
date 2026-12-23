@@ -60,9 +60,9 @@ it is offered as all-in instead. With 76 behind on the flop and a threshold of
 
 ## Engine
 
-- **Algorithm**: Discounted CFR (α=1.5, β=0, γ=2) with alternating updates,
-  vectorized over hands. CFR+ and Predictive CFR+ (PCFR+) are selectable per
-  solve (`POST /api/solve {"algorithm": "pcfr+"}` or `SOLVER_ALGO` in the CLI).
+- **Algorithm**: Discounted CFR (α=1.5, β=0, γ=4; γ=2 for solves that start
+  on the river) with alternating updates, vectorized over hands. CFR+ and
+  Predictive CFR+ (PCFR+) are selectable per solve (`POST /api/solve {"algorithm": "pcfr+"}` or `SOLVER_ALGO` in the CLI).
 - **Compressed arenas (16-bit)**: regrets stored as i16 and strategy
   sums as u16, quantized per node against the node's max magnitude — half the
   memory of f32, and faster on big trees because CFR is memory-bandwidth
@@ -158,7 +158,7 @@ never takes tells him he faces the free villain.
   best-response gain against the mixture plus p times the read villain's
   gain and (1 − p) times the free villain's gain, halved.
 - **A new trust level** restarts the average strategy (`restart_averages`):
-  otherwise DCFR's t² weighting keeps iterates of the old game and a
+  otherwise DCFR's weighting keeps iterates of the old game and a
   warm-started sweep stalls. Locked nodes keep their pre-lock average, so
   re-applying a profile still rakes from the solve. The restart does not
   depend on the solver's own iteration count, which is stale while a GPU
