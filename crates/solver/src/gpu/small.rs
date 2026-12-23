@@ -1,5 +1,5 @@
 //! Solves in small numbers ([`RiverMode`]), for spots too big for the card
-//! in f32: the device keeps the host's 16-bit regrets and strategy sums as
+//! whole in f32: the device keeps the host's 16-bit regrets and strategy sums as
 //! they are, fewer bits on the river, and 16-bit reaches. The kernels are in
 //! `kernels_q.cu`. A normal solve uses nothing from this file.
 //!

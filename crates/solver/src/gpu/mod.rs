@@ -98,7 +98,7 @@ pub struct HuGpuOptions {
     /// Keep the solve in small numbers on the device: 16 bits instead of f32,
     /// and the river as given (a spot that starts there always 16). Needs
     /// [`crate::Storage::Compressed`]. [`GpuSolver::new_auto`] picks it by
-    /// itself, and only for solves that fit the card no other way.
+    /// itself, and only for solves that do not fit the card whole in f32.
     pub small: Option<RiverMode>,
 }
 
@@ -813,51 +813,49 @@ impl GpuSolver {
     /// The app's constructor, with nothing to configure: the normal layout
     /// whenever it fits `budget_bytes` (exactly [`GpuSolver::new_with_budget`],
     /// so a solve that fits is built, and runs, as it always has). Only when
-    /// that is refused does it try the low-memory layouts of
-    /// [`GpuSolver::with_options`]: terminal cfvs in the scratch, then the
-    /// fewest first-layer card groups that fit (each group costs time, so
-    /// never more than needed). Solves with node locks, least-exploitable
-    /// fits or "trust the read" have no such layout.
+    /// that is refused does it try, fastest first, what takes less memory:
     ///
-    /// What still does not fit is solved in small numbers ([`RiverMode`])
-    /// rather than on the CPU: 16-bit ones, then 8-bit ones on the river, each
-    /// whole or in as few groups as fit (whole only with locks, fits or
-    /// trust). When nothing fits, the error names what the smallest layout
-    /// needs.
+    /// 1. f32 whole, with terminal cfvs in the scratch;
+    /// 2. 16-bit numbers ([`RiverMode::Exact16`]), whole or in the fewest
+    ///    first-layer card groups that fit (each group costs time);
+    /// 3. f32 in groups, for what small numbers do not hold (they need less
+    ///    memory and time wherever they do);
+    /// 4. 8-bit numbers on the river, whole or in groups.
+    ///
+    /// Solves with node locks, least-exploitable fits or "trust the read" run
+    /// whole only. When nothing fits, the error names what the smallest layout
+    /// needs. Timings: tests/small_numbers_bench.rs.
     pub fn new_auto(solver: &Solver, budget_bytes: u64) -> Result<GpuSolver, String> {
-        let normal = match Self::new_with_budget(solver, budget_bytes) {
-            Ok(gpu) => return Ok(gpu),
-            Err(err) => err,
-        };
+        if let Ok(gpu) = Self::new_with_budget(solver, budget_bytes) {
+            return Ok(gpu);
+        }
+        let whole = Some(0);
         let grouped =
             solver.locks.is_empty() && !solver.has_fits() && solver.rnr_active().is_none();
-        let max_cards_per_group = if grouped { None } else { Some(0) };
-        let mut steps = Vec::new();
-        if grouped {
-            steps.push(None);
-        }
-        if small_numbers_hold(solver) {
-            steps.extend(RiverMode::ALL.map(Some));
-        }
-        let mut last = None;
-        for small in steps {
+        let fewest = if grouped { None } else { whole };
+        let small = small_numbers_hold(solver);
+        let steps = [
+            (true, None, whole),
+            (small, Some(RiverMode::Exact16), fewest),
+            (grouped, None, fewest),
+            (small, Some(RiverMode::I8RegretU16Strat), fewest),
+            (small, Some(RiverMode::CompactU8Sqrt), fewest),
+        ];
+        let mut refused = String::new();
+        for (_, small, cards) in steps.into_iter().filter(|step| step.0) {
             let o = HuGpuOptions {
                 small,
-                ..low_memory_options(Some(budget_bytes), max_cards_per_group)
+                ..low_memory_options(Some(budget_bytes), cards)
             };
             match Self::with_options(solver, &o) {
                 Ok(gpu) => return Ok(gpu),
-                Err(err) => last = Some(err),
+                Err(err) => refused = err,
             }
         }
         // too big even one card at a time: name that need, the one that decided it
-        Err(match last {
-            None => normal,
-            Some(low) => match low.strip_suffix(ONE_CARD_PER_GROUP) {
-                Some(need) => format!("{need} even a part at a time"),
-                None if grouped => normal,
-                None => low,
-            },
+        Err(match refused.strip_suffix(ONE_CARD_PER_GROUP) {
+            Some(need) => format!("{need} even a part at a time"),
+            None => refused,
         })
     }
 
@@ -4041,9 +4039,8 @@ mod tests {
     }
 
     /// `new_auto`, the app's constructor: the normal layout whenever it fits
-    /// (the very solver `new_with_budget` builds), a low-memory layout with
-    /// the same arithmetic only when it does not, small numbers only when
-    /// that does not fit either (or a lock rules it out), and the smallest
+    /// (the very solver `new_with_budget` builds), what takes less memory
+    /// only when it does not, in the documented order, and the smallest
     /// layout's need when nothing fits. Host storage is compressed, as in the
     /// app: the normal layout then has one form (compact arenas).
     #[test]
@@ -4066,45 +4063,52 @@ mod tests {
         assert_same_arenas(&normal, &auto, "auto, fits");
         drop((normal, auto));
 
-        // one byte short: the normal layout is refused, a low-memory one is used
+        // one byte short: the normal layout is refused, the same arithmetic
+        // with less scratch is not
         assert!(GpuSolver::new_with_budget(&s, normal_need - 1).is_err());
-        let est = |k: usize| {
-            estimate_hu_layout(
-                &s.spot,
-                s.use_isomorphism,
-                &low_memory_options(None, Some(k)),
-            )
-            .bytes
-            .total()
+        let est = |s: &Solver, small, cards: usize| {
+            let o = HuGpuOptions {
+                small,
+                ..low_memory_options(None, Some(cards))
+            };
+            let layout = estimate_hu_layout(&s.spot, s.use_isomorphism, &o);
+            layout.bytes.total()
         };
+        let sixteen = Some(RiverMode::Exact16);
         let mut reference = GpuSolver::with_options(&s, &resident(None)).unwrap();
-        // room for groups of three cards, not for the whole tree at once
-        let three = est(3);
-        assert!(
-            GpuSolver::new_with_budget(&s, three).is_err(),
-            "the normal layout must not fit where groups of three just do"
-        );
-        let mut lean = GpuSolver::new_auto(&s, three).unwrap();
-        assert!(!lean.groups().is_empty(), "grouped when only groups fit");
-        assert!(lean.max_group_cards() >= 3, "no more groups than needed");
-        assert!(lean.device_bytes().total() <= three);
-        assert_same_exploitability(&mut reference, &mut lean, &s, 30, "auto, groups");
-        assert_same_arenas(&reference, &lean, "auto, groups");
+        let mut lean = GpuSolver::new_auto(&s, est(&s, None, 0)).unwrap();
+        assert!(lean.small_numbers().is_none() && lean.groups().is_empty());
+        assert_same_exploitability(&mut reference, &mut lean, &s, 30, "auto, scratch");
+        assert_same_arenas(&reference, &lean, "auto, scratch");
         drop((reference, lean));
 
-        // f32 down to one card a group, then small numbers
-        let last = GpuSolver::new_auto(&s, est(1)).unwrap();
-        assert!(last.small_numbers().is_none() && !last.groups().is_empty());
-        let next = GpuSolver::new_auto(&s, est(1) - 1).unwrap();
-        assert_eq!(next.small_numbers(), Some(RiverMode::Exact16));
-        assert!(next.device_bytes().total() < est(1));
+        // then 16 bits, whole while that fits and in no more groups than needed
+        for budget in [est(&s, None, 0) - 1, est(&s, sixteen, 0)] {
+            let whole = GpuSolver::new_auto(&s, budget).unwrap();
+            assert_eq!(whole.small_numbers(), sixteen);
+            assert!(whole.groups().is_empty());
+        }
+        let three = est(&s, sixteen, 3);
+        let lean = GpuSolver::new_auto(&s, three).unwrap();
+        assert_eq!(lean.small_numbers(), sixteen);
+        assert!(lean.max_group_cards() >= 3, "no more groups than needed");
+        assert!(lean.device_bytes().total() <= three);
+        drop(lean);
+
+        // down to one card a group, then 8 bits
+        let one = est(&s, sixteen, 1);
+        let last = GpuSolver::new_auto(&s, one).unwrap();
+        assert!(last.small_numbers() == sixteen && !last.groups().is_empty());
+        let next = GpuSolver::new_auto(&s, one - 1).unwrap();
+        assert!(next.small_numbers().unwrap().is_compact());
+        assert!(next.device_bytes().total() < one);
         drop((last, next));
 
         // at the floor it solves, one card at a time in the smallest numbers;
         // a byte under it nothing fits, and the error names the floor, not
         // the normal layout's need
         let floor = estimate_low_memory_bytes(&s.spot, s.use_isomorphism, s.storage);
-        assert!(floor < est(1));
+        assert!(floor < one);
         let last = GpuSolver::new_auto(&s, floor).unwrap();
         assert_eq!(last.small_numbers(), Some(RiverMode::CompactU8Sqrt));
         assert!(!last.groups().is_empty() && last.device_bytes().total() <= floor);
@@ -4115,7 +4119,7 @@ mod tests {
             format!("{} even a part at a time", nofit_msg(floor, floor - 1))
         );
 
-        // a node lock has no low-memory layout in f32: small numbers, whole
+        // a node lock rules groups out: whole, in f32 and then in 16 bits
         let mut locked = compressed(scratch_solver("KsQs2d", 0.0));
         locked
             .lock_node(&[], LockMode::Freeze, "root".into())
@@ -4123,10 +4127,14 @@ mod tests {
         let fits = GpuSolver::new_auto(&locked, normal_need).unwrap();
         assert!(fits.small_numbers().is_none());
         drop(fits);
-        let small = GpuSolver::new_auto(&locked, normal_need - 1).unwrap();
-        assert_eq!(small.small_numbers(), Some(RiverMode::Exact16));
-        assert!(small.groups().is_empty());
-        drop(small);
+        for (budget, numbers) in [
+            (est(&locked, None, 0), None),
+            (est(&locked, None, 0) - 1, sixteen),
+        ] {
+            let lean = GpuSolver::new_auto(&locked, budget).unwrap();
+            assert_eq!(lean.small_numbers(), numbers);
+            assert!(lean.groups().is_empty());
+        }
 
         // f32 host storage: the normal layout has a second, compact form a
         // little under the first, and that is still the normal layout
@@ -4137,6 +4145,14 @@ mod tests {
         };
         let compact = GpuSolver::new_auto(&f, full_need - 1).unwrap();
         assert!(compact.groups().is_empty() && !compact.terminal_scratch());
+        drop(compact);
+        // small numbers start from a 16-bit host: here f32 goes on in groups
+        let three = est(&f, None, 3);
+        let mut lean = GpuSolver::new_auto(&f, three).unwrap();
+        assert!(lean.small_numbers().is_none() && lean.max_group_cards() >= 3);
+        assert!(lean.device_bytes().total() <= three);
+        let mut reference = GpuSolver::with_options(&f, &resident(None)).unwrap();
+        assert_same_exploitability(&mut reference, &mut lean, &f, 30, "auto, groups");
     }
 
     fn small_options(river: RiverMode, cards: usize) -> HuGpuOptions {

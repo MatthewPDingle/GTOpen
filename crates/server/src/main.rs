@@ -1699,8 +1699,8 @@ fn gpu_solve_loop(
         // fits restart their node's average before the arenas are uploaded
         s.prepare_fits();
         let budget = gpu_budget().0 * 1_000_000;
-        // the normal layout whenever it fits; a tree too big for it is swept
-        // a part at a time, or in smaller numbers, rather than sent to the
+        // the normal layout whenever it fits; a tree too big for it is solved
+        // in smaller numbers, or a part at a time, rather than sent to the
         // CPU (GpuSolver::new_auto)
         let mut gpu = GpuSolver::new_auto(&s, budget)?;
         let pot = s.spot.tree.config.starting_pot;
