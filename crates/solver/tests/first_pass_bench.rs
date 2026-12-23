@@ -5,7 +5,9 @@
 //! cargo test --release --features gpu -p solver --test first_pass_bench -- --ignored --nocapture
 //!
 //! Env: FP_BENCH=hu,mw  FP_BOARDS  FP_TREE=small,mid,rich,3bet  FP_TARGET (% pot)
-//! FP_PLANS=rounds:turns:rivers, comma separated (0 = no first pass).
+//! FP_PLANS=rounds:turns:rivers, comma separated (0 = no first pass). A fourth
+//! number is the round the real game's clock starts at, in place of
+//! `WARM_CLOCK`. The totals of every plan over all boards come last.
 
 use std::{sync::Arc, time::Instant};
 
@@ -17,6 +19,7 @@ use solver::{
     gpu::GpuSolver,
     multiway::{gpu::MwGpuSolver, MwSolver, MwSpot, MwSpotConfig},
     tree::{parse_sizes, StreetSizing},
+    warm::WARM_CLOCK,
     Solver, Spot, SpotConfig, Storage,
 };
 
@@ -30,24 +33,56 @@ fn words(name: &str, default: &str) -> Vec<String> {
     env(name, default).split(',').map(String::from).collect()
 }
 
-fn plans(default: &str) -> Vec<Option<Plan>> {
-    let plan = |text: &String| {
+/// A first pass and the clock after it, or none.
+#[derive(Clone, Copy)]
+struct Start(Option<(Plan, u32)>);
+
+fn starts(default: &str) -> Vec<Start> {
+    let start = |text: &String| {
         let n: Vec<u32> = text.split(':').map(|x| x.parse().unwrap()).collect();
-        (n[0] > 0).then(|| Plan {
-            rounds: n[0],
-            clusters: Clusters {
+        Start((n[0] > 0).then(|| {
+            let clusters = Clusters {
                 turns: n[1] as usize,
                 rivers: n[2] as usize,
-            },
-        })
+            };
+            let rounds = n[0];
+            let clock = n.get(3).copied().unwrap_or(WARM_CLOCK);
+            (Plan { rounds, clusters }, clock)
+        }))
     };
-    words("FP_PLANS", default).iter().map(plan).collect()
+    words("FP_PLANS", default).iter().map(start).collect()
 }
 
-fn name(plan: Option<Plan>) -> String {
-    plan.map_or("today".into(), |p| {
-        format!("{}:{}:{}", p.rounds, p.clusters.turns, p.clusters.rivers)
-    })
+impl std::fmt::Display for Start {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let text = self.0.map_or("today".into(), |(p, clock)| {
+            let size = p.clusters;
+            format!("{}:{}:{}:{clock}", p.rounds, size.turns, size.rivers)
+        });
+        f.pad(&text)
+    }
+}
+
+/// Run `solve` for every start and board; the sums per start at the end.
+fn compare(
+    what: &str,
+    boards: &[String],
+    default: &str,
+    solve: impl Fn(&str, Start) -> (f64, u32),
+) {
+    let starts = starts(default);
+    let mut sums = vec![(0.0, 0); starts.len()];
+    for board in boards {
+        println!("{board} {what}");
+        for (start, sum) in starts.iter().zip(&mut sums) {
+            let (secs, rounds) = solve(board, *start);
+            *sum = (sum.0 + secs, sum.1 + rounds);
+        }
+    }
+    println!("{what}, all {} boards", boards.len());
+    for (start, (secs, rounds)) in starts.iter().zip(sums) {
+        println!("  {start:14} {secs:7.2} s  {rounds:5} rounds");
+    }
 }
 
 fn config(board: &str, tree: &str) -> SpotConfig {
@@ -91,7 +126,7 @@ impl Clock {
     }
 }
 
-fn heads_up(board: &str, tree: &str, plan: Option<Plan>, target: f64) {
+fn heads_up(board: &str, tree: &str, start: Start, target: f64) -> (f64, u32) {
     let spot = Arc::new(Spot::new(config(board, tree)).unwrap());
     let pot = spot.tree.config.starting_pot;
     let mut s = Solver::with_storage(spot, Storage::Compressed);
@@ -101,12 +136,13 @@ fn heads_up(board: &str, tree: &str, plan: Option<Plan>, target: f64) {
     let mut lap = Clock(Instant::now());
     let mut parts = String::new();
     let mut ready = None;
-    if let Some(plan) = plan {
+    if let Some((plan, clock)) = start.0 {
         let mut first = FirstPass::new(&s, plan, budget).unwrap();
         let build = lap.lap();
         while first.round().unwrap() {}
         let rounds = lap.lap();
         ready = Some(first.hand_over(&mut s).unwrap());
+        s.iteration = clock;
         parts = format!(
             "first: build {build:.2} + rounds {rounds:.2} + carry {:.2}, ",
             lap.lap()
@@ -133,20 +169,19 @@ fn heads_up(board: &str, tree: &str, plan: Option<Plan>, target: f64) {
         }
     }
     let solve = lap.lap();
+    let (secs, rounds) = (all.elapsed().as_secs_f64(), g.iteration - base);
     println!(
-        "  {:12} {:6.2} s  {:4} rounds  ({parts}rounds {:.2}, checks {check_secs:.2}) [{path} ]",
-        name(plan),
-        all.elapsed().as_secs_f64(),
-        g.iteration - base,
+        "  {start:14} {secs:6.2} s  {rounds:4} rounds  ({parts}rounds {:.2}, checks {check_secs:.2}) [{path} ]",
         solve - check_secs,
     );
+    (secs, rounds)
 }
 
 const R0: &str = "22+,A2s+,K9s+,Q9s+,J9s+,T8s+,97s+,87s,76s,65s,ATo+,KTo+,QJo";
 const R1: &str = "22-JJ,A2s-AJs,KTs+,QTs+,JTs,T9s,98s,87s,76s,ATo-AQo,KJo+";
 const R2: &str = "22-TT,A2s-ATs,K8s+,Q8s+,J8s+,T8s+,97s+,86s+,75s+,64s+,54s,A8o-AJo,KTo+,QTo+,JTo";
 
-fn three(board: &str, plan: Option<Plan>, target: f64) {
+fn three(board: &str, start: Start, target: f64) -> (f64, u32) {
     let spot = Arc::new(
         MwSpot::new(MwSpotConfig {
             board: board.into(),
@@ -162,13 +197,14 @@ fn three(board: &str, plan: Option<Plan>, target: f64) {
     let mut lap = Clock(Instant::now());
     let mut parts = String::new();
     let mut ready = None;
-    if let Some(plan) = plan {
+    if let Some((plan, clock)) = start.0 {
         let mut first = MwFirstPass::new(&s, plan).unwrap();
         let build = lap.lap();
         while first.round().unwrap() {}
         let rounds = lap.lap();
         let (warm, next) = first.hand_over().unwrap();
         (s, ready) = (warm, Some(next));
+        s.iteration = clock;
         parts = format!(
             "first: build {build:.2} + rounds {rounds:.2} + carry {:.2}, ",
             lap.lap()
@@ -195,13 +231,12 @@ fn three(board: &str, plan: Option<Plan>, target: f64) {
         }
     }
     let solve = lap.lap();
+    let (secs, rounds) = (all.elapsed().as_secs_f64(), g.iteration - base);
     println!(
-        "  {:12} {:6.2} s  {:4} rounds  ({parts}rounds {:.2}, checks {check_secs:.2}) [{path} ]",
-        name(plan),
-        all.elapsed().as_secs_f64(),
-        g.iteration - base,
+        "  {start:14} {secs:6.2} s  {rounds:4} rounds  ({parts}rounds {:.2}, checks {check_secs:.2}) [{path} ]",
         solve - check_secs,
     );
+    (secs, rounds)
 }
 
 #[test]
@@ -210,33 +245,33 @@ fn bench_first_pass() {
     let what = words("FP_BENCH", "hu,mw");
     let target: f64 = env("FP_TARGET", "0.3").parse().unwrap();
     // the kernels compile on first use
-    let small = Some(Plan {
-        rounds: 2,
-        clusters: Clusters {
-            turns: 0,
-            rivers: 16,
+    let clusters = Clusters {
+        turns: 0,
+        rivers: 16,
+    };
+    let small = Start(Some((
+        Plan {
+            rounds: 2,
+            clusters,
         },
-    });
+        WARM_CLOCK,
+    )));
     if what.iter().any(|w| w == "hu") {
         println!("(warming up)");
         heads_up("Ks7h2d5c", "small", small, 5.0);
         for tree in words("FP_TREE", "mid") {
-            for board in words("FP_BOARDS", "Ks7h2d,9h8h6d") {
-                println!("{board} {tree}");
-                for plan in plans("0,100:20:16") {
-                    heads_up(&board, &tree, plan, target);
-                }
-            }
+            let boards = words("FP_BOARDS", "Ks7h2d,9h8h6d");
+            compare(&tree, &boards, "0,100:20:16", |board, start| {
+                heads_up(board, &tree, start, target)
+            });
         }
     }
     if what.iter().any(|w| w == "mw") {
         println!("(warming up)");
         three("Ks9d4c2h", small, 5.0);
-        for board in words("FP_BOARDS3", "Ks9d4c,Ks9s4c") {
-            println!("{board} three players");
-            for plan in plans("0,100:16:16") {
-                three(&board, plan, target);
-            }
-        }
+        let boards = words("FP_BOARDS3", "Ks9d4c,Ks9s4c");
+        compare("three players", &boards, "0,100:16:16", |board, start| {
+            three(board, start, target)
+        });
     }
 }
