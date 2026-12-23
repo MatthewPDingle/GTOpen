@@ -1317,6 +1317,8 @@ pub struct MwGpuReady {
     layout: Layout,
     term: Terminals,
     use_iso: bool,
+    /// The solver has regrets by now but no sums.
+    no_sums: bool,
 }
 
 impl MwGpuReady {
@@ -1335,7 +1337,36 @@ impl MwGpuReady {
             term: terminals(spot, &layout),
             layout,
             use_iso,
+            no_sums: false,
         })
+    }
+
+    pub(crate) fn without_sums(mut self) -> MwGpuReady {
+        self.no_sums = true;
+        self
+    }
+}
+
+/// What a device solver starts from. Arenas that hold nothing yet are not
+/// read: the device's are zeroed instead.
+#[derive(Clone, Copy)]
+struct Start<'a> {
+    solver: Option<&'a MwSolver>,
+    no_sums: bool,
+}
+
+impl<'a> Start<'a> {
+    fn regrets(&self, p: usize) -> Option<&'a Store> {
+        self.solver.map(|s| &s.regrets[p])
+    }
+
+    fn sums(&self, p: usize) -> Option<&'a Store> {
+        let solver = self.solver.filter(|_| !self.no_sums);
+        solver.map(|s| &s.strat[p])
+    }
+
+    fn preds(&self, p: usize) -> Option<&'a Store> {
+        self.solver?.preds.as_ref().map(|preds| &preds[p])
     }
 }
 
@@ -1435,9 +1466,18 @@ impl MwGpuSolver {
     ) -> Result<MwGpuSolver, String> {
         let use_iso = !opts.no_isomorphism && init.is_none_or(|s| s.use_isomorphism);
         let ready = ready.filter(|r| r.use_iso == use_iso && opts.clusters.is_none());
-        let MwGpuReady { layout, term, .. } = match ready {
+        let MwGpuReady {
+            layout,
+            term,
+            no_sums,
+            ..
+        } = match ready {
             Some(ready) => ready,
             None => MwGpuReady::build(&spot, use_iso, opts.clusters)?,
+        };
+        let start = Start {
+            solver: init.filter(|s| s.iteration > 0),
+            no_sums,
         };
         let ctx = CudaContext::new(0).map_err(e)?;
         let stream = ctx.new_stream().map_err(e)?;
@@ -1567,11 +1607,11 @@ impl MwGpuSolver {
 
         let (arenas, small) = match small {
             None => (
-                upload_arenas(&stream, &spot, &layout, &runs, storage, algo, init)?,
+                upload_arenas(&stream, &spot, &layout, &runs, storage, algo, start)?,
                 None,
             ),
             Some(river) => {
-                let (arenas, small) = upload_small(&stream, &spot, &layout, &runs, river, init)?;
+                let (arenas, small) = upload_small(&stream, &spot, &layout, &runs, river, start)?;
                 if small.arenas.is_some() {
                     // the 16-bit arenas hold only the first streets
                     plan.node_off.clone_from(&small.split.offset);
@@ -2649,19 +2689,16 @@ fn upload_arenas(
     runs: &[Vec<Run>; NP],
     storage: Storage,
     algo: Algorithm,
-    init: Option<&MwSolver>,
+    start: Start,
 ) -> Result<DevArenas, String> {
     let ds = layout.data_size;
     let nn = spot.tree.nodes.len();
     let pcfr = algo == Algorithm::PcfrPlus;
     // which: 0 regrets, 1 strategy sums, 2 predictions
-    let source = |p: usize, which: usize| -> Option<&Store> {
-        let s = init?;
-        match which {
-            0 => Some(&s.regrets[p]),
-            1 => Some(&s.strat[p]),
-            _ => s.preds.as_ref().map(|pr| &pr[p]),
-        }
+    let source = |p: usize, which: usize| match which {
+        0 => start.regrets(p),
+        1 => start.sums(p),
+        _ => start.preds(p),
     };
     match storage {
         Storage::F32 => {
@@ -2745,14 +2782,17 @@ fn upload_small(
     layout: &Layout,
     runs: &[Vec<Run>; NP],
     river: RiverMode,
-    init: Option<&MwSolver>,
+    start: Start,
 ) -> Result<(DevArenas, Small), String> {
-    if init.is_some_and(|s| s.storage != Storage::Compressed) {
+    if start
+        .solver
+        .is_some_and(|s| s.storage != Storage::Compressed)
+    {
         return Err("small numbers start from a 16-bit solve".into());
     }
     if !river.is_compact() {
         let algo = Algorithm::Dcfr;
-        let arenas = upload_arenas(stream, spot, layout, runs, Storage::Compressed, algo, init)?;
+        let arenas = upload_arenas(stream, spot, layout, runs, Storage::Compressed, algo, start)?;
         let small = Small {
             river,
             arenas: None,
@@ -2769,30 +2809,28 @@ fn upload_small(
         _ => upload(stream, &[], nn),
     };
     let early = |p: usize| &split.parts[0][p];
-    let regrets = |p: usize| match init.map(|s| &s.regrets[p]) {
+    let regrets = |p: usize| match start.regrets(p) {
         Some(Store::I16 { q, .. }) => upload_runs(stream, &early(p).runs, q.as_slice()),
         _ => upload::<i16>(stream, &[], early(p).len),
     };
-    let sums = |p: usize| match init.map(|s| &s.strat[p]) {
+    let sums = |p: usize| match start.sums(p) {
         Some(Store::U16 { q, .. }) => upload_runs(stream, &early(p).runs, q.as_slice()),
         _ => upload::<u16>(stream, &[], early(p).len),
     };
     let last = |which: usize, p: usize| -> Result<CudaSlice<u8>, String> {
         let part = &split.parts[1][p];
-        let store = init.map(|s| {
-            if which == 0 {
-                &s.regrets[p]
-            } else {
-                &s.strat[p]
-            }
-        });
+        let store = if which == 0 {
+            start.regrets(p)
+        } else {
+            start.sums(p)
+        };
         match store {
             None => upload::<u8>(stream, &[], part.len * river.river_bytes(which)),
             Some(store) => upload(stream, &pack_river(river, store, which, &part.runs)?, 1),
         }
     };
-    let reg = |p: usize| scale(init.map(|s| &s.regrets[p]));
-    let strat = |p: usize| scale(init.map(|s| &s.strat[p]));
+    let reg = |p: usize| scale(start.regrets(p));
+    let strat = |p: usize| scale(start.sums(p));
     let arenas = DevArenas::Q {
         reg: [regrets(0)?, regrets(1)?, regrets(2)?],
         str: [sums(0)?, sums(1)?, sums(2)?],

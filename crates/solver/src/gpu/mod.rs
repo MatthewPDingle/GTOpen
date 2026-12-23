@@ -674,9 +674,10 @@ struct FreeDev {
 pub struct GpuReady {
     plan: GpuPlan,
     use_isomorphism: bool,
-    /// For a solver as [`Solver::with_storage`] made it: its arenas hold
-    /// nothing yet, so the device's are zeroed there instead of being sent.
-    blank: bool,
+    /// Whether the solver's regrets and its sums are as
+    /// [`Solver::with_storage`] made them: arenas that hold nothing yet are
+    /// zeroed on the device instead of being read and sent.
+    blank: [bool; 2],
 }
 
 impl GpuReady {
@@ -687,7 +688,7 @@ impl GpuReady {
             return None;
         }
         Some(GpuReady {
-            blank: true,
+            blank: [true; 2],
             ..Self::of_spot(&solver.spot, solver.use_isomorphism)
         })
     }
@@ -702,11 +703,17 @@ impl GpuReady {
         GpuReady {
             plan: GpuPlan::build_with(spot, use_isomorphism, &options),
             use_isomorphism,
-            blank: false,
+            blank: [false; 2],
         }
     }
 
-    fn is_new(solver: &Solver) -> bool {
+    /// For a solver that has regrets by now but no sums.
+    pub(crate) fn without_sums(mut self) -> GpuReady {
+        self.blank[1] = true;
+        self
+    }
+
+    pub(crate) fn is_new(solver: &Solver) -> bool {
         let plain = solver.iteration == 0
             && solver.average_epoch == 0
             && solver.preds.is_none()
@@ -846,6 +853,40 @@ impl GpuSolver {
         Self::normal(solver, u64::MAX, Some(ready))
     }
 
+    /// The small game of a first pass (`first_pass.rs`) for `solver`, a new one.
+    pub(crate) fn of_clusters(
+        solver: &Solver,
+        clusters: Clusters,
+        budget_bytes: u64,
+    ) -> Result<GpuSolver, String> {
+        if !GpuReady::is_new(solver) {
+            return Err("a first pass is for a new solver".into());
+        }
+        let options = PlanOptions {
+            terminal_scratch: true,
+            clusters: Some(clusters),
+            ..Default::default()
+        };
+        let ready = GpuReady {
+            plan: GpuPlan::build_with(&solver.spot, solver.use_isomorphism, &options),
+            use_isomorphism: solver.use_isomorphism,
+            blank: [true; 2],
+        };
+        let o = HuGpuOptions {
+            budget_bytes: Some(budget_bytes),
+            terminal_scratch: Some(true),
+            full_arenas: Some(false),
+            max_cards_per_group: Some(0),
+            clusters: Some(clusters),
+            ..Default::default()
+        };
+        let mut gpu = Self::construct(solver, &o, false, Some(ready))?;
+        for layout in &mut gpu.arena_layout {
+            layout.leave_the_rest();
+        }
+        Ok(gpu)
+    }
+
     /// Build with explicit layout options (see [`HuGpuOptions`]); the budget
     /// check counts every device buffer including the tables.
     pub fn with_options(solver: &Solver, o: &HuGpuOptions) -> Result<GpuSolver, String> {
@@ -878,7 +919,7 @@ impl GpuSolver {
         budget_bytes: u64,
         ready: Option<GpuReady>,
     ) -> Result<GpuSolver, String> {
-        let ready = ready.filter(|r| !r.blank && r.use_isomorphism == solver.use_isomorphism);
+        let ready = ready.filter(|r| !r.blank[0] && r.use_isomorphism == solver.use_isomorphism);
         if let Ok(gpu) = Self::normal(solver, budget_bytes, ready) {
             return Ok(gpu);
         }
@@ -933,7 +974,7 @@ impl GpuSolver {
             return Err("small-number GPU arenas need a compressed host store".into());
         }
         // nothing in the arenas yet: the device's are zeroed, not sent
-        let blank = ready.as_ref().is_some_and(|r| r.blank);
+        let blank = ready.as_ref().map_or([false; 2], |r| r.blank);
         let mut plan = match ready {
             Some(ready) => ready.plan,
             None => GpuPlan::build_with(
@@ -1003,7 +1044,7 @@ impl GpuSolver {
                 Store::F32(_) => 0,
             })
             .sum();
-        let overlap = !blank && q_bytes >= 64 * 1024 * 1024;
+        let overlap = blank == [false; 2] && q_bytes >= 64 * 1024 * 1024;
         // Only immutable store scans leave this caller. Context, compilation,
         // allocation and every CUDA API stay here; joining precedes all uploads.
         let ((mut h_staging, mut arena_layout), zero_checks) = checks_with_setup(
@@ -1018,7 +1059,12 @@ impl GpuSolver {
 
                 Ok((h_staging, arena_layout))
             },
-            || (blank || overlap).then(|| stores.map(|s| ZeroCheck::known(s, blank))),
+            || {
+                (overlap || blank.contains(&true)).then(|| {
+                    let known = |i: usize| ZeroCheck::known(stores[i], blank[i / 2]);
+                    [known(0), known(1), known(2), known(3)]
+                })
+            },
         )?;
         let func = |name: &str| module.load_function(name).map_err(e);
         // the kernels that read or write reaches have a twin for small ones

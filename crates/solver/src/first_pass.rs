@@ -21,7 +21,7 @@ use std::thread::JoinHandle;
 use crate::{
     cfr::{Algorithm, Solver},
     clusters::{walked_entries, Clusters},
-    gpu::{GpuReady, GpuSolver, HuGpuOptions},
+    gpu::{GpuReady, GpuSolver},
     multiway::{
         gpu::{MwGpuOptions, MwGpuReady, MwGpuSolver},
         MwSolver,
@@ -46,10 +46,8 @@ impl Plan {
     /// The first pass a two-player solve to `target` (% of the pot) should
     /// have: none unless it starts from nothing and is long enough for one.
     pub fn of(solver: &Solver, target: f64) -> Option<Plan> {
-        let plain = solver.iteration == 0
+        let plain = GpuReady::is_new(solver)
             && solver.algo == Algorithm::Dcfr
-            && solver.locks.is_empty()
-            && !solver.has_fits()
             && solver.rnr_active().is_none();
         let tree = &solver.spot.tree;
         let long = || walked_entries(solver, tree.data_size.iter().sum()) >= WORTH_TWO_PLAYERS;
@@ -107,19 +105,11 @@ pub struct FirstPass {
 impl FirstPass {
     /// Set it up beside `solver`, which stays as it is until `hand_over`.
     pub fn new(solver: &Solver, plan: Plan, budget_bytes: u64) -> Result<FirstPass, String> {
-        let options = HuGpuOptions {
-            budget_bytes: Some(budget_bytes),
-            terminal_scratch: Some(true),
-            full_arenas: Some(false),
-            max_cards_per_group: Some(0),
-            clusters: Some(plan.clusters),
-            ..Default::default()
-        };
-        let gpu = GpuSolver::with_options(solver, &options)?;
         let (spot, iso) = (solver.spot.clone(), solver.use_isomorphism);
+        let next = std::thread::spawn(move || GpuReady::of_spot(&spot, iso));
         Ok(FirstPass {
-            gpu,
-            next: std::thread::spawn(move || GpuReady::of_spot(&spot, iso)),
+            gpu: GpuSolver::of_clusters(solver, plan.clusters, budget_bytes)?,
+            next,
             left: plan.rounds,
         })
     }
@@ -145,7 +135,7 @@ impl FirstPass {
         solver.regrets_ahead = self.gpu.iteration.saturating_sub(WARM_CLOCK);
         solver.iteration = WARM_CLOCK;
         drop(self.gpu); // its memory, before the real game asks for some
-        Ok(joined(self.next))
+        Ok(joined(self.next).without_sums())
     }
 }
 
@@ -165,11 +155,11 @@ impl MwFirstPass {
             clusters: Some(plan.clusters),
             ..Default::default()
         };
-        let gpu = MwGpuSolver::from_solver_with(solver, &options)?;
         let (spot, iso) = (solver.spot.clone(), solver.use_isomorphism);
+        let next = std::thread::spawn(move || MwGpuReady::of(&spot, iso));
         Ok(MwFirstPass {
-            gpu,
-            next: std::thread::spawn(move || MwGpuReady::of(&spot, iso)),
+            gpu: MwGpuSolver::from_solver_with(solver, &options)?,
+            next,
             left: plan.rounds,
         })
     }
@@ -190,7 +180,7 @@ impl MwFirstPass {
         let mut solver = self.gpu.to_cpu_regrets()?;
         solver.regrets_ahead = self.gpu.iteration.saturating_sub(WARM_CLOCK);
         solver.iteration = WARM_CLOCK;
-        Ok((solver, joined(self.next)?))
+        Ok((solver, joined(self.next)?.without_sums()))
     }
 }
 

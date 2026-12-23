@@ -178,6 +178,12 @@ impl ArenaLayout {
         layout
     }
 
+    /// Copies to the host write what the device holds and nothing else: for a
+    /// host whose other blocks are blank and to be filled another way.
+    pub(super) fn leave_the_rest(&mut self) {
+        self.inactive.clear();
+    }
+
     fn can_upload_zeros(&self, store: &Store, which: usize) -> bool {
         // Both inputs must prove positive-zero decoded bits: a negative q
         // with +0 scale, or a zero q with -0 scale, can decode to -0.0.
