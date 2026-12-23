@@ -14,35 +14,42 @@
 //! shared chance branches rely on; on a board with no symmetry a piece is a
 //! single combo.
 //!
-//! For every (hand, piece, reply) the gain over the base action falls into one
-//! of these parts by the reply and its sign, and by who is ahead on raw equity:
+//! The pieces are then taken together into UNITS: one kind of the opponent's
+//! hands (the caller's `groups`), on one side of the hand, giving one reply.
+//! The side is who is ahead NOW, on the board as it lies: 22 is ahead of a
+//! flush draw and AK behind 22, whatever their equities, which is how a
+//! player says it. A unit goes whole to one of these parts, by the reply, the
+//! sign of its gain over the base action and the side:
 //!
-//! | reply        | gains                         | costs                          |
-//! |--------------|-------------------------------|--------------------------------|
-//! | fold         | ahead: denial, behind: bluff  | lost (pays more after a check) |
-//! | call         | ahead: value, behind: draw    | behind: pays, ahead: bloat     |
-//! | raise        | ahead: value, behind: draw    | raised                         |
+//! | reply        | gains                                      | costs                          |
+//! |--------------|--------------------------------------------|--------------------------------|
+//! | fold         | ahead: denial, behind: bluff, level: split | lost (pays more after a check) |
+//! | call         | ahead: value, behind: draw, later or block | behind: pays, ahead: bloat     |
+//! | raise        | ahead: value, behind: draw, later or block | raised                         |
 //!
-//! (On the river a raise by a better hand that still gains is draw, bluff or
-//! some of each: see below.)
+//! (Until 1.67 each PIECE went to a part by itself, by raw equity: ace high
+//! could be on a gain's line and on the opposite cost's at once, and 22 was
+//! "behind" a flush draw.)
 //!
-//! "Draw" is every gain from a better hand that stays in: the hand is called
-//! and is still better off than after the base action. Before the river that
-//! is a bigger pot for when it gets there, or a cheaper way to the next card
-//! than the base action leaves it (the page names it by the hand: a draw's
-//! "draw", a made hand's "block"). On the river no card is left to draw to,
-//! so a call from a better hand that still gains is only the cheaper price,
-//! a block bet: the better hand calls less than a check would have had to
-//! call. A hand that is RAISED on the river while behind and still gains can
-//! do so in two ways, told apart by what FOLDING to the raise would bring it
-//! against that holding (`ReasonsPlan::reply_folds`). What folding to the
-//! raise still gains over the base action is the cheaper price again: the
-//! hand bets, is raised, gives up, and has lost its bet where after a check
-//! it would have called a bigger one. That is "draw" (a block), and nobody
-//! folded. Only what the hand earns ON TOP of folding can come from raising
-//! back and folding the better hand out: that is bluff. (Until 1.56.2 all of
-//! it was called bluff, and a top pair that bet and folded to a straight's
-//! raise read "folds out straights".)
+//! A better hand that stays in and that the hand still gains from is three
+//! different stories, told apart by HOW THE POT ENDS (`Ends`): the walks keep
+//! every hand's value by ending (it wins the showdown, takes the pot because
+//! the opponent folds, splits, folds, loses the showdown), each counted from
+//! folding at the decision, so a unit's gain over the base action is a sum
+//! over the five. Where most of it is
+//!   - showdowns won (or split), the hand gets there in a bigger pot: "draw";
+//!   - pots taken, the better hand called now and folds to a later bet:
+//!     "later" (on the river, to a raise back);
+//!   - less given up and lost, the hand only gets away cheaper than after the
+//!     base action, say a small bet that saves it calling a bigger one:
+//!     "block".
+//!
+//! So a hand is never said to draw against a hand it cannot beat. (All three
+//! were one part before, and A4 that bet T55 read "called by quads, with a
+//! bigger pot for when it improves": Matt, 2026-12-23, "no matter how the
+//! board runs out". What quads bring is a block's few cents.) `how` keeps the
+//! five of every part, so a reader can say how a cost comes about too:
+//! "raised, and has to fold".
 //!
 //! What the hand does AFTER the action matters as much as the action. A hand
 //! that never checks has no solved play after a check worth the name (the
@@ -90,29 +97,27 @@
 //! raises by size. So a raise can be read against a fold, a big bet against a
 //! small one, and a CALL against a FOLD. A call that ends the betting has no
 //! reply from the opponent to split by, so the split is by what the opponent
-//! holds alone, in four of the parts:
+//! holds alone, in six of the parts:
 //!
-//! | the caller is | gains                           | costs                      |
-//! |---------------|---------------------------------|----------------------------|
-//! | ahead         | value: beats a hand that bet    | bloat: loses to it later   |
-//! | behind        | draw: catches up often enough   | pays: loses to a better one |
-//! | level         | split: shares the pot with it   | pays                       |
+//! | the caller is | gains                                                       | costs                       |
+//! |---------------|-------------------------------------------------------------|-----------------------------|
+//! | ahead         | value: beats a hand that bet                                | bloat: loses to it later    |
+//! | behind        | draw: catches up often enough; later: makes it fold later   | pays: loses to a better one |
+//! | level         | split: shares the pot with it; later: makes it fold later   | pays                        |
 //!
 //! (`ReasonsView::closes` says the split is of this kind, and a reader names
-//! the parts for a call: "ahead", "catches up", "loses later", "loses",
-//! "chops".) A fold has no line after it, so it is never the unsolved one of
+//! the parts for a call: "ahead", "catches up", "bluffs later", "loses
+//! later", "loses", "chops".) A fold has no line after it, so it is never the unsolved one of
 //! the two.
 //!
-//! LEVEL: a piece the hand splits the pot with on most run-outs, neither
-//! side a favourite (`LEVEL_EDGE`): the same hand in other suits (AK against
-//! AK), or two hands that both play the board. Raw equity puts such a piece
-//! "behind" (it is not over a half) or "ahead" on the strength of a backdoor
-//! flush, and a reader would then be told that AK is "behind better ace
-//! high". So a level piece is counted under its own group, `SAME_HAND`, in
-//! `who`, whatever kind of hand the caller says it is, and a call's gain
-//! against it is the ninth part, `split`. In a bet's split it keeps the part
-//! its reply and sign give it, except that a call that costs is `bloat`, not
-//! `pays`: nothing better called.
+//! LEVEL: a piece that is exactly as strong as the hand on the board as it
+//! lies: the same hand in other suits (AK against AK), or two hands that both
+//! play the board. It is no better or weaker hand of its kind (AK is not
+//! "behind better ace high" against another AK), so it is counted under its
+//! own group, `SAME_HAND`, in `who`, whatever kind of hand the caller says it
+//! is, and a call's gain against it is the ninth part, `split`. In a bet's
+//! split it takes the parts of a hand that is behind, except that a call that
+//! costs is `bloat`, not `pays`: nothing better called.
 //!
 //! The work is offered in steps (`reasons_plan` / `reasons_step` /
 //! `reasons_finish`; a step is some of the player's hands) so a server can
@@ -123,17 +128,19 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    best_response::ReplyPolicy,
-    cards::combo_to_string,
+    best_response::{Ends, ReplyPolicy, ENDS, END_FOLDS, END_LOSES, END_TAKES},
+    cards::{combo_to_string, Card},
     cfr::Solver,
-    game::Dealt,
+    evaluator::evaluate7,
+    game::{Dealt, HandInfo},
     query::PathStep,
     tree::{Action, KIND_ACTION},
 };
 
 /// Part names, in the order every `parts` array uses.
-pub const PARTS: [&str; 9] = [
-    "value", "denial", "bluff", "draw", "lost", "pays", "bloat", "raised", "split",
+pub const PARTS: [&str; 11] = [
+    "value", "denial", "bluff", "draw", "lost", "pays", "bloat", "raised", "split", "later",
+    "block",
 ];
 const VALUE: usize = 0;
 const DENIAL: usize = 1;
@@ -144,6 +151,8 @@ const PAYS: usize = 5;
 const BLOAT: usize = 6;
 const RAISED: usize = 7;
 const SPLIT: usize = 8;
+const LATER: usize = 9;
+const BLOCK: usize = 10;
 const NP: usize = PARTS.len();
 
 /// Share of the acting player's range that must take an action for the line
@@ -154,12 +163,6 @@ pub const PLAYED: f32 = 0.05;
 /// it (see the module notes): no kind of hand, so past every caller's own
 /// groups, which must stay below it.
 pub const SAME_HAND: u16 = 255;
-
-/// A piece is level with a hand when the two split the pot on more than half
-/// of the run-outs and the hand's raw equity is within this of a half (AK
-/// against AK with a backdoor flush draw is 2 to 4 points off; the same hand
-/// with a made flush draw is a freeroll, 15 or more off, and not level).
-pub const LEVEL_EDGE: f64 = 0.05;
 
 /// How often every hand takes a hardly played action in the private copy
 /// that learns its line, when it is the only such action: as often as all
@@ -191,73 +194,95 @@ enum Reply {
     Raise,
 }
 
-/// Whether a hand is LEVEL with a piece of the opponent's range (see the
-/// module notes). `win`, `tie` and `valid`: the run-outs the hand wins, ties
-/// and can be in against the piece, weighted by the piece's reach (`valid`
-/// above 0).
-fn is_level(win: f64, tie: f64, valid: f64) -> bool {
-    let equity = (win + 0.5 * tie) / valid;
-    tie > 0.5 * valid && (equity - 0.5).abs() < LEVEL_EDGE
+/// Who has the better hand on the board as it lies at the decision, seen from
+/// the acting player's side.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Side {
+    Ahead,
+    Behind,
+    /// The same strength: the same hand in other suits, or two hands that
+    /// both play the board.
+    Level,
 }
 
-/// The part a gain or a cost belongs to: by the reply, by its sign and by who
-/// is ahead on raw equity (the tables in the module notes). `level`: the two
-/// hands split most pots; `closes`: a call against a fold, whose one
-/// stand-in reply is a call. A river raise by a better hand that the hand
-/// still gains from is BLUFF here; `raised_behind` takes out of it what is no
-/// bluff.
-fn part_of(
-    reply: Reply,
-    gains: bool,
-    ahead: bool,
-    level: bool,
-    river: bool,
-    closes: bool,
-) -> usize {
-    if level && reply == Reply::Call {
-        match (closes, gains) {
-            (true, true) => return SPLIT,
-            (true, false) => return PAYS,
-            // a bet the same hand calls and that costs: nothing better
-            // called, the bigger pot is what costs
-            (false, false) => return BLOAT,
-            (false, true) => {}
-        }
+/// The part one unit of the split belongs to (the tables in the module
+/// notes): what one kind of the opponent's hands, on one side of the hand,
+/// brings by one reply. `by`: what it brings, by how the pot ends (`Ends`'
+/// order), each counted from folding at the decision; its sum's sign is the
+/// unit's. `closes`: a call against a fold, whose one stand-in reply is a call.
+fn part_of(reply: Reply, side: Side, by: &[f64; ENDS], closes: bool) -> usize {
+    let gains = by.iter().sum::<f64>() > 0.0;
+    if !gains {
+        return match (reply, side) {
+            (Reply::Fold, _) => LOST,
+            (Reply::Raise, _) => RAISED,
+            (Reply::Call, Side::Ahead) => BLOAT,
+            (Reply::Call, Side::Level) if !closes => BLOAT,
+            (Reply::Call, _) => PAYS,
+        };
     }
-    match (reply, gains, ahead) {
-        (Reply::Fold, true, true) => DENIAL,
-        (Reply::Fold, true, false) => BLUFF,
-        (Reply::Fold, false, _) => LOST,
-        (Reply::Call, true, true) | (Reply::Raise, true, true) => VALUE,
-        (Reply::Call, true, false) => DRAW,
-        (Reply::Raise, true, false) => {
-            if river {
-                BLUFF
-            } else {
-                DRAW
-            }
-        }
-        (Reply::Call, false, true) => BLOAT,
-        (Reply::Call, false, false) => PAYS,
-        (Reply::Raise, false, _) => RAISED,
+    if reply == Reply::Fold {
+        // the same hand's fold takes the half of the pot it would have won
+        return match side {
+            Side::Ahead => DENIAL,
+            Side::Behind => BLUFF,
+            Side::Level => SPLIT,
+        };
     }
-}
-
-/// A gain `g` from a better hand that RAISES on the river, as (bluff, draw).
-/// `rest` is what the hand earns against that holding on top of folding to
-/// the raise: only that can come from folding the better hand out later.
-/// What is left is what folding to the raise gains over the base action,
-/// the cheaper price of a block. Where one of the two is a loss the other
-/// takes the whole (net) gain, so the two always add up to `g`.
-pub fn raised_behind(g: f64, rest: f64) -> (f64, f64) {
-    let bluff = rest.clamp(0.0, g.max(0.0));
-    // rounding of two walks that should give the same number
-    let bluff = if bluff < 1e-9 * g.abs().max(1.0) {
-        0.0
+    if side == Side::Ahead {
+        return VALUE;
+    }
+    // a better hand (or the same one) stays in, and the hand still gains:
+    // by getting there, by a bet that makes it fold later, or only by losing
+    // less than it would have
+    let less = by[END_FOLDS] + by[END_LOSES];
+    let takes = by[END_TAKES];
+    let shows = by.iter().sum::<f64>() - less - takes;
+    if less >= takes && less >= shows {
+        BLOCK
+    } else if takes > shows {
+        LATER
+    } else if closes && side == Side::Level {
+        SPLIT
     } else {
-        bluff
-    };
-    (bluff, g - bluff)
+        DRAW
+    }
+}
+
+/// How strong each hand is on the board as it lies (0 for a hand that shares
+/// a card with it).
+fn strengths(hands: &[HandInfo], board: &[Card]) -> Vec<u32> {
+    let mut cards = board.to_vec();
+    hands
+        .iter()
+        .map(|h| {
+            if board.contains(&h.c1) || board.contains(&h.c2) {
+                return 0;
+            }
+            cards.truncate(board.len());
+            cards.extend([h.c1, h.c2]);
+            evaluate7(&cards)
+        })
+        .collect()
+}
+
+/// What a part keeps of how it comes about: the five endings (`Ends`), how
+/// much of the part the other player's raises bring, how often its hands meet
+/// this one with its reply (a share of the range), and how often this hand
+/// then gives up later (in a part of folds: how often it would have).
+const HOW: usize = ENDS + 3;
+const HOW_RAISES: usize = ENDS;
+const HOW_OFTEN: usize = ENDS + 1;
+const HOW_GIVES_UP: usize = ENDS + 2;
+
+/// The numbers per kind of the opponent's hands (`ReasonsHand::kinds`): how
+/// much of the range folds, calls and raises, first the hands this one is
+/// ahead of (or level with), then those that are ahead of it.
+const KINDS: usize = 6;
+
+/// What a hand gets in all, however the pot ends.
+fn worth(e: &Ends) -> f64 {
+    e.iter().map(|x| x[1]).sum()
 }
 
 /// Most hands of the acting player that go down the tree in one walk. The
@@ -279,6 +304,10 @@ struct HandRow {
     target: f64,
     parts: [f64; NP],
     who: Vec<f64>,
+    /// Per part, by how the pot ends and the rest of `HOW`.
+    how: [[f64; HOW]; NP],
+    /// Per group, how often it meets the hand with each reply (`KINDS`).
+    kinds: Vec<f64>,
 }
 
 /// Everything fixed before the first step: the decision, the two actions
@@ -296,9 +325,13 @@ pub struct ReasonsPlan {
     base_child: u32,
     reply_children: Vec<u32>,
     reply_kind: Vec<Reply>,
-    /// Per reply: on the river, after a raise, the node where the acting
-    /// player has folded to it (`raised_behind` needs what that brings).
-    reply_folds: Vec<Option<u32>>,
+    /// What the acting player gets by folding here and now, on the scale of
+    /// the terminals' payoffs (its loss of what it has put in): the zero the
+    /// `Ends` are counted from.
+    given_up: f64,
+    /// How strong each player's hands are on the board as it lies here, the
+    /// acting player's first (`strengths`).
+    strong: [Vec<u32>; 2],
     /// Opponent's average strategy at the target's child (replies x hands).
     sigma_o: Vec<f32>,
     reach_o: Vec<f32>,
@@ -343,6 +376,20 @@ impl ReasonsPlan {
         out
     }
 
+    /// What the opponent's replies to the explained action are, in order:
+    /// "fold", "call" or "raise" (a call that ends the betting has the one
+    /// stand-in, "call").
+    pub fn reply_kinds(&self) -> Vec<&'static str> {
+        self.reply_kind
+            .iter()
+            .map(|k| match k {
+                Reply::Fold => "fold",
+                Reply::Call => "call",
+                Reply::Raise => "raise",
+            })
+            .collect()
+    }
+
     /// Number of `reasons_step` units: the acting player's hands.
     pub fn len(&self) -> usize {
         self.reach_p.len()
@@ -372,6 +419,8 @@ pub struct ReasonsAcc {
     ng: usize,
     parts: Vec<f64>,
     who: Vec<f64>,
+    how: Vec<[f64; HOW]>,
+    kinds: Vec<f64>,
     cfv_base: Vec<f64>,
     cfv_target: Vec<f64>,
 }
@@ -394,6 +443,26 @@ pub struct ReasonsHand {
     /// Per part, the caller's opponent groups that make it up: (group,
     /// amount). The hands level with this one are group `SAME_HAND`.
     pub who: Vec<Vec<(u16, f32)>>,
+    /// Per part, how it comes about: the same amount by how the pot ends
+    /// (`Ends`' order: the hand wins the showdown, takes the pot because the
+    /// other player folds, splits it, folds, loses the showdown), each
+    /// counted from folding at the decision. In a part of the other
+    /// player's folds (denial, bluff, lost) the endings are those of the base
+    /// action, each counted from winning the pot at once: what the fold
+    /// saves the hand from, or costs it. A part's five add up to it.
+    /// The sixth is what raises bring of the part (against ace high that
+    /// raises more often than it calls, "called by ace high" would be
+    /// untrue). The seventh is how often the part's hands meet this one with
+    /// their reply, as a share of the range, and the eighth how often this
+    /// hand then folds later (where they fold: how often it would have after
+    /// the base action). `[]` for a part that is nothing.
+    pub how: Vec<Vec<f32>>,
+    /// The opponent's range by kind of hand and side: (group, 1 the hand is
+    /// ahead of it on the board as it lies / -1 behind / 0 level, how much of
+    /// the range folds, calls and raises). Adds up to 1, but for kinds under a
+    /// twentieth of a percent. A call against a
+    /// fold has no reply: the hands are all under "calls".
+    pub kinds: Vec<(u16, i8, [f32; 3])>,
 }
 
 /// One holding of the opponent's in one hand's split (`Solver::reasons_one`):
@@ -406,24 +475,39 @@ pub struct Against {
     /// the hand (holdings that share a card with it are no part of it): the
     /// shares of one hand's list add up to 1.
     pub share: f32,
-    /// The hand is ahead of the holding's piece on raw equity.
+    /// The hand is ahead of the holding on the board as it lies.
     pub ahead: bool,
-    /// The hand is LEVEL with the holding's piece (the same hand in other
-    /// suits, see the module notes): `SAME_HAND` in `who`, no better or
-    /// weaker hand of its kind.
+    /// The hand is LEVEL with the holding (the same hand in other suits, see
+    /// the module notes): `SAME_HAND` in `who`, no better or weaker hand of
+    /// its kind.
     pub level: bool,
-    /// One entry per reply of the holding's that moved the split (a better
-    /// hand's river raise can be two: some bluff, some draw).
+    /// One entry per reply of the holding's that moved the split.
     pub replies: Vec<AgainstReply>,
+    /// The piece the holding belongs to, by its first holding (which may
+    /// itself share a card with the hand, and so not be in the list). What
+    /// follows is the piece's, so twins all say the same.
+    pub piece: u32,
+    /// Shares of the run-outs the hand wins and ties against the holding's
+    /// piece when both stay to the end.
+    pub wins: f32,
+    pub ties: f32,
+    /// How the pot ends against the holding's piece after the base action.
+    pub base: Ends,
+    /// The same after each reply to the explained action (all of them, in
+    /// `ReasonsView::replies`' order), the reply's own frequency included.
+    pub after: Vec<Ends>,
 }
 
 /// What one reply of a holding adds to a hand's split.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AgainstReply {
+    /// Which of the replies it is (`ReasonsView::replies`' order).
+    pub reply: u8,
     /// The part it went to: an index into `PARTS`.
     pub part: u8,
     /// What it adds to that part. The entries of a part over all holdings
-    /// add up to the part.
+    /// add up to the part. (One holding's can point the other way: the part
+    /// is its kind of hand's, taken together.)
     pub amount: f32,
     /// How often the holding gives the reply.
     pub often: f32,
@@ -552,6 +636,10 @@ pub struct WhyGroup {
     /// (`STORY` index, amount), with `SAME_HAND` for the hands level with
     /// the bettor's.
     pub who: Vec<Vec<(u8, f32)>>,
+    /// Per part of `bet`, how it comes about (`ReasonsHand::how`). A report
+    /// saved before this was kept has none.
+    #[serde(default)]
+    pub how: Vec<Vec<f32>>,
 }
 
 /// A parts array as saved, with 0 for the parts a shorter one does not have.
@@ -589,6 +677,7 @@ pub fn why_summary(view: &ReasonsView, own: &[u16]) -> WhySummary {
     let mut bet = vec![[0f64; NP]; ng];
     // the other player's kinds and, last, the hands level with the bettor's
     let mut who = vec![vec![vec![0f64; ng + 1]; NP]; ng];
+    let mut how = vec![[[0f64; HOW]; NP]; ng];
     for (i, h) in view.hands.iter().enumerate() {
         let (Some(parts), true) = (&h.parts, h.reach > 1e-9) else {
             continue;
@@ -607,6 +696,9 @@ pub fn why_summary(view: &ReasonsView, own: &[u16]) -> WhySummary {
                     (o as usize).min(ng - 1)
                 };
                 who[g][n][o] += r * f * x as f64;
+            }
+            for (sum, &x) in how[g][n].iter_mut().zip(&h.how[n]) {
+                *sum += r * f * x as f64;
             }
         }
     }
@@ -627,6 +719,14 @@ pub fn why_summary(view: &ReasonsView, own: &[u16]) -> WhySummary {
                         .map(|(o, &x)| (if o == ng { SAME_HAND as u8 } else { o as u8 }, r4(x)))
                         .filter(|&(_, x)| x.abs() >= 1e-3)
                         .collect()
+                })
+                .collect(),
+            how: how[g]
+                .iter()
+                .zip(&bet[g])
+                .map(|(row, x)| match x.abs() >= 1e-3 {
+                    true => row.map(r4).to_vec(),
+                    false => Vec::new(),
                 })
                 .collect(),
         })
@@ -744,26 +844,8 @@ impl Solver {
                 self.average_strategy(target_child, tnode),
             )
         };
-        // on the river: where the acting player has folded to a raise
-        let reply_folds: Vec<Option<u32>> = reply_children
-            .iter()
-            .zip(&reply_kind)
-            .map(|(&c, &kind)| {
-                let after = &spot.tree.nodes[c as usize];
-                if node.street != 2
-                    || kind != Reply::Raise
-                    || after.kind != KIND_ACTION
-                    || after.player as usize != p
-                {
-                    return None;
-                }
-                let (first, n) = (after.actions_start as usize, after.num_children as usize);
-                spot.tree.actions[first..first + n]
-                    .iter()
-                    .position(|a| *a == Action::Fold)
-                    .map(|a| spot.tree.children[after.children_start as usize + a])
-            })
-            .collect();
+        let mut board = spot.board.clone();
+        board.extend(&walk.dealt.cards[..walk.dealt.len as usize]);
         let reach_o = walk.reach[o].clone();
 
         // The best reply after each action, where the range plays the action
@@ -827,7 +909,11 @@ impl Solver {
             base_child: child(base),
             reply_children,
             reply_kind,
-            reply_folds,
+            given_up: self.given_up(node, p),
+            strong: [
+                strengths(&spot.hands[p], &board),
+                strengths(&spot.hands[o], &board),
+            ],
             sigma_o,
             valid: self.valid_opp_sum(p, &reach_o),
             reach_o,
@@ -858,6 +944,34 @@ impl Solver {
         })
     }
 
+    /// What player `p` ends with when it folds at `node`, on the scale of the
+    /// terminals' payoffs.
+    fn given_up(&self, node: &crate::tree::Node, p: usize) -> f64 {
+        let spot = &*self.spot;
+        let put = node.put[p];
+        if spot.icm.is_none() {
+            return -put;
+        }
+        // with prizes to win a loss is priced by what has been put in, and
+        // some pot of the tree ends with the player losing just that
+        spot.tree
+            .nodes
+            .iter()
+            .enumerate()
+            .find(|(_, n)| {
+                (n.put[p] - put).abs() < 1e-9
+                    && (n.kind == crate::tree::KIND_TERM_SHOWDOWN
+                        || n.kind == crate::tree::KIND_TERM_FOLD && n.player as usize == p)
+            })
+            .map_or(-put, |(i, n)| {
+                if n.kind == crate::tree::KIND_TERM_SHOWDOWN {
+                    spot.showdown_payoffs(i as u32, n, p).1 as f64
+                } else {
+                    spot.fold_payoff(i as u32, n, p) as f64
+                }
+            })
+    }
+
     /// Empty sums for `plan`, with room for the caller's `groups` labels (one
     /// per opponent hand, in the order of the opponent's hand list).
     pub fn reasons_acc(&self, plan: &ReasonsPlan, groups: &[u16]) -> Result<ReasonsAcc, String> {
@@ -879,6 +993,8 @@ impl Solver {
             ng,
             parts: vec![0.0; nh * NP],
             who: vec![0.0; nh * NP * ng],
+            how: vec![[0.0; HOW]; nh * NP],
+            kinds: vec![0.0; nh * ng * KINDS],
             cfv_base: vec![0.0; nh],
             cfv_target: vec![0.0; nh],
         })
@@ -914,6 +1030,8 @@ impl Solver {
             acc.cfv_target[i] = row.target;
             acc.parts[i * NP..(i + 1) * NP].copy_from_slice(&row.parts);
             acc.who[i * NP * ng..(i + 1) * NP * ng].copy_from_slice(&row.who);
+            acc.how[i * NP..(i + 1) * NP].copy_from_slice(&row.how);
+            acc.kinds[i * ng * KINDS..(i + 1) * ng * KINDS].copy_from_slice(&row.kinds);
         }
     }
 
@@ -941,7 +1059,7 @@ impl Solver {
         let nh_o = spot.hands[1 - p].len();
         let nr = plan.reply_children.len();
         let policy = self.reply_policy(plan);
-        let base = self.traverse_reply_against(
+        let base = self.traverse_ends_against(
             plan.base_child,
             p,
             hands,
@@ -950,32 +1068,24 @@ impl Solver {
             policy,
         );
         let mut rk = vec![0f32; nh_o];
-        // after each reply, and (a river raise) after folding to it
-        let (replies, folded): (Vec<Vec<f64>>, Vec<Option<Vec<f64>>>) = (0..nr)
+        let replies: Vec<Vec<Ends>> = (0..nr)
             .map(|k| {
                 let sigma = &plan.sigma_o[k * nh_o..(k + 1) * nh_o];
                 for ((x, &r), &sig) in rk.iter_mut().zip(&plan.reach_o).zip(sigma) {
                     *x = r * sig;
                 }
-                let walk = |root: u32| {
-                    self.traverse_reply_against(root, p, hands, &rk, plan.dealt, policy)
-                };
-                (walk(plan.reply_children[k]), plan.reply_folds[k].map(walk))
+                let child = plan.reply_children[k];
+                self.traverse_ends_against(child, p, hands, &rk, plan.dealt, policy)
             })
-            .unzip();
+            .collect();
         hands
             .iter()
             .enumerate()
             .map(|(n, &i)| {
                 let row = n * nh_o..(n + 1) * nh_o;
-                let replies: Vec<&[f64]> = replies.iter().map(|v| &v[row.clone()]).collect();
-                let folded: Vec<Option<&[f64]>> = folded
-                    .iter()
-                    .map(|v| v.as_ref().map(|v| &v[row.clone()]))
-                    .collect();
-                let after = (&replies[..], &folded[..]);
+                let after: Vec<&[Ends]> = replies.iter().map(|v| &v[row.clone()]).collect();
                 let detail = detail.as_deref_mut();
-                self.reasons_hand(plan, i as usize, &base[row.clone()], after, labels, detail)
+                self.reasons_hand(plan, i as usize, &base[row], &after, labels, detail)
             })
             .collect()
     }
@@ -1005,115 +1115,207 @@ impl Solver {
     }
 
     /// One hand's sums over the pieces, from what it earns against each
-    /// opponent hand after the base action and after each reply (`after.0`),
-    /// and after folding to a river raise (`after.1`, where there is one).
+    /// opponent hand after the base action and after each reply, by how the
+    /// pot ends.
     fn reasons_hand(
         &self,
         plan: &ReasonsPlan,
         i: usize,
-        base: &[f64],
-        after: (&[&[f64]], &[Option<&[f64]>]),
+        base: &[Ends],
+        after: &[&[Ends]],
         labels: Labels,
         mut detail: Option<&mut Vec<Against>>,
     ) -> HandRow {
-        let (replies, folded) = after;
         let Labels { groups, ng } = labels;
         let spot = &*self.spot;
         let p = plan.player;
         let nh_o = spot.hands[1 - p].len();
-        let meets = crate::best_response::showdowns_against(spot, p, i, plan.dealt);
+        let nr = after.len();
+        let mask = spot.hands[p][i].mask;
         let all = plan.valid[i];
+        // run-outs won and tied, only for a caller that wants the holdings
+        let meets = detail
+            .is_some()
+            .then(|| crate::best_response::showdowns_against(spot, p, i, plan.dealt));
         let mut row = HandRow {
             base: 0.0,
             target: 0.0,
             parts: [0.0; NP],
             who: vec![0.0; NP * ng],
+            how: [[0.0; HOW]; NP],
+            kinds: vec![0.0; ng * KINDS],
         };
+        // The units: what each kind of the opponent's hands, on each side of
+        // this one, brings by each reply (level hands have a kind of their
+        // own, the last). Every unit goes to one part whole.
+        let unit = |k: usize, side: Side, group: usize| {
+            (k * 2 + usize::from(side == Side::Behind)) * ng + group
+        };
+        let mut units = vec![[0f64; ENDS]; nr * 2 * ng];
+        // per unit how often it meets the hand, and how often the hand then
+        // folds later (or would have, had the other player not folded)
+        let mut meet = vec![[0f64; 2]; nr * 2 * ng];
+        // the holdings' places in `detail`, with their piece's unit and gains
+        let mut held: Vec<(usize, usize, Side, Vec<f64>)> = Vec::new();
         for members in &plan.orbits {
-            // raw equity against this piece: who is ahead
-            let (mut win, mut tie, mut valid) = (0f64, 0f64, 0f64);
-            for &j in members {
-                let j = j as usize;
-                let r = plan.reach_o[j] as f64;
-                win += r * meets[j][0] as f64;
-                tie += r * meets[j][1] as f64;
-                valid += r * meets[j][2] as f64;
-            }
-            // no compatible holding in this piece: nothing to add
-            if valid <= 1e-12 {
+            // twins stand to the hand's twins as they do to it, so any one
+            // holding that can be out there says who is ahead of all of them
+            let Some(&live) = members
+                .iter()
+                .find(|&&j| spot.hands[1 - p][j as usize].mask & mask == 0)
+            else {
                 continue;
-            }
-            let ahead = ((win + 0.5 * tie) / valid) as f32 > 0.5;
-            let level = is_level(win, tie, valid);
+            };
+            let side = match plan.strong[0][i].cmp(&plan.strong[1][live as usize]) {
+                std::cmp::Ordering::Greater => Side::Ahead,
+                std::cmp::Ordering::Less => Side::Behind,
+                std::cmp::Ordering::Equal => Side::Level,
+            };
             let j0 = members[0] as usize;
             // a level piece is no better or weaker hand of its kind
-            let group = if level { ng - 1 } else { groups[j0] as usize };
-            let sum = |v: &[f64]| -> f64 { members.iter().map(|&j| v[j as usize]).sum() };
-            let b = sum(base);
-            row.base += b;
+            let group = match side {
+                Side::Level => ng - 1,
+                _ => groups[j0] as usize,
+            };
+            // summed over the twins, and counted from folding here and now
+            let ends = |v: &[Ends]| -> Ends {
+                let mut out = [[0f64; 2]; ENDS];
+                for &j in members {
+                    for (o, e) in out.iter_mut().zip(&v[j as usize]) {
+                        o[0] += e[0];
+                        o[1] += e[1] - plan.given_up * e[0];
+                    }
+                }
+                out
+            };
+            let often = |e: &Ends| -> f64 { e.iter().map(|x| x[0]).sum() };
+            let base = ends(base);
+            row.base += worth(&base) + plan.given_up * often(&base);
+            let first = detail.as_ref().map(|d| d.len());
+            let mut afters = Vec::new();
+            let mut gains = Vec::with_capacity(nr);
+            for (k, after) in after.iter().enumerate() {
+                let end = ends(after);
+                row.target += worth(&end) + plan.given_up * often(&end);
+                let sigma = plan.sigma_o[k * nh_o + j0] as f64;
+                let u = &mut units[unit(k, side, group)];
+                // A fold is one ending, the pot won here and now, so its gain
+                // is told by the endings it saves the hand from (each counted
+                // from winning that pot): folding later, losing later.
+                let won = match plan.reply_kind[k] {
+                    Reply::Fold if often(&base) > 0.0 => Some(worth(&end) / often(&base)),
+                    _ => None,
+                };
+                let m = &mut meet[unit(k, side, group)];
+                m[0] += often(&end);
+                m[1] += match won {
+                    Some(_) => sigma * base[END_FOLDS][0],
+                    None => end[END_FOLDS][0],
+                };
+                let mut g = 0.0;
+                for ((u, a), b) in u.iter_mut().zip(&end).zip(&base) {
+                    let x = match won {
+                        Some(pot) => pot * b[0] - sigma * b[1],
+                        None => a[1] - sigma * b[1],
+                    };
+                    *u += x;
+                    g += x;
+                }
+                gains.push(g);
+                if first.is_some() {
+                    afters.push(end.map(|x| x.map(|x| x / all)));
+                }
+            }
             // the piece's holdings one by one, for a caller that asked
-            let from = detail.as_ref().map(|d| d.len());
-            if let Some(detail) = detail.as_deref_mut() {
+            if let (Some(detail), Some(first), Some(meets)) = (detail.as_deref_mut(), first, &meets)
+            {
+                let (mut win, mut tie, mut valid) = (0f64, 0f64, 0f64);
+                for &j in members {
+                    let (r, m) = (plan.reach_o[j as usize] as f64, meets[j as usize]);
+                    win += r * m[0] as f64;
+                    tie += r * m[1] as f64;
+                    valid += r * m[2] as f64;
+                }
                 for &j in members {
                     if meets[j as usize][2] > 0 {
                         detail.push(Against {
                             hand: j,
                             share: (plan.reach_o[j as usize] as f64 / all) as f32,
-                            ahead,
-                            level,
+                            ahead: side == Side::Ahead,
+                            level: side == Side::Level,
                             replies: Vec::new(),
+                            piece: members[0],
+                            wins: (win / valid) as f32,
+                            ties: (tie / valid) as f32,
+                            base: base.map(|x| x.map(|x| x / all)),
+                            after: afters.clone(),
                         });
                     }
                 }
+                held.push((first, detail.len(), side, gains));
             }
-            for (k, after) in replies.iter().enumerate() {
-                let v = sum(after);
-                row.target += v;
-                let sigma = plan.sigma_o[k * nh_o + j0] as f64;
-                let g = v - sigma * b;
+        }
+        let part = |k: usize, side: Side, u: &[f64; ENDS]| {
+            part_of(plan.reply_kind[k], side, u, plan.closes)
+        };
+        for k in 0..nr {
+            for group in 0..ng {
+                for side in [Side::Ahead, Side::Behind] {
+                    let by = &units[unit(k, side, group)];
+                    let m = &meet[unit(k, side, group)];
+                    let reply = match plan.reply_kind[k] {
+                        _ if plan.closes => 1,
+                        Reply::Fold => 0,
+                        Reply::Call => 1,
+                        Reply::Raise => 2,
+                    };
+                    row.kinds[group * KINDS + usize::from(side == Side::Behind) * 3 + reply] +=
+                        m[0];
+                    let g: f64 = by.iter().sum();
+                    if g == 0.0 {
+                        continue;
+                    }
+                    let side = if group == ng - 1 { Side::Level } else { side };
+                    let part = part(k, side, by);
+                    row.parts[part] += g;
+                    row.who[part * ng + group] += g;
+                    for (h, x) in row.how[part].iter_mut().zip(by) {
+                        *h += x;
+                    }
+                    if plan.reply_kind[k] == Reply::Raise {
+                        row.how[part][HOW_RAISES] += g;
+                    }
+                    row.how[part][HOW_OFTEN] += m[0];
+                    row.how[part][HOW_GIVES_UP] += m[1];
+                }
+            }
+        }
+        let Some(detail) = detail else {
+            return row;
+        };
+        for (first, end, side, gains) in held {
+            let group = match side {
+                Side::Level => ng - 1,
+                _ => groups[detail[first].piece as usize] as usize,
+            };
+            // The piece's amount goes to its holdings by how much of the
+            // range each is. A piece is the unit of the walk: with shared
+            // card branches only the twins' sum is the hand's value against
+            // them, not each twin's number.
+            let shares: f64 = detail[first..end].iter().map(|a| a.share as f64).sum();
+            for (k, g) in gains.into_iter().enumerate() {
                 if g == 0.0 {
                     continue;
                 }
-                let part = part_of(
-                    plan.reply_kind[k],
-                    g > 0.0,
-                    ahead,
-                    level,
-                    plan.river,
-                    plan.closes,
-                );
-                let raise = plan.reply_kind[k] == Reply::Raise;
-                let mut add = |part: usize, x: f64| {
-                    if x == 0.0 {
-                        return;
-                    }
-                    row.parts[part] += x;
-                    row.who[part * ng + group] += x;
-                    if let (Some(detail), Some(from)) = (detail.as_deref_mut(), from) {
-                        // The piece's amount goes to its holdings by how much
-                        // of the range each is. A piece is the unit of the
-                        // split: with shared card branches only the twins'
-                        // sum is the hand's value against them, not each
-                        // twin's number.
-                        let held: f64 = detail[from..].iter().map(|a| a.share as f64).sum();
-                        for a in &mut detail[from..] {
-                            a.replies.push(AgainstReply {
-                                part: part as u8,
-                                amount: (x / all * a.share as f64 / held) as f32,
-                                often: sigma as f32,
-                                raise,
-                            });
-                        }
-                    }
-                };
-                match folded[k] {
-                    // raised on the river by a better hand, and still gains
-                    Some(giving_up) if part == BLUFF && raise => {
-                        let (bluff, draw) = raised_behind(g, v - sum(giving_up));
-                        add(BLUFF, bluff);
-                        add(DRAW, draw);
-                    }
-                    _ => add(part, g),
+                let part = part(k, side, &units[unit(k, side, group)]);
+                for a in &mut detail[first..end] {
+                    a.replies.push(AgainstReply {
+                        reply: k as u8,
+                        part: part as u8,
+                        amount: (g / all * a.share as f64 / shares) as f32,
+                        often: plan.sigma_o[k * nh_o + a.piece as usize],
+                        raise: plan.reply_kind[k] == Reply::Raise,
+                    });
                 }
             }
         }
@@ -1130,9 +1332,26 @@ impl Solver {
         let live = v > 1e-9;
         let mut parts = [0f32; NP];
         let mut who: Vec<Vec<(u16, f32)>> = vec![Vec::new(); NP];
+        let mut how: Vec<Vec<f32>> = vec![Vec::new(); NP];
+        let mut kinds = Vec::new();
+        // words are picked by these: five decimals do, and keep the reply small
+        let short = |x: f64| ((x * 1e5).round() / 1e5) as f32;
         if live {
+            for (at, does) in row.kinds.as_chunks::<3>().0.iter().enumerate() {
+                if does.iter().sum::<f64>() / v < 5e-4 {
+                    continue;
+                }
+                let (g, side) = match at / 2 {
+                    g if g + 1 == ng => (SAME_HAND, 0),
+                    g => (g as u16, if at % 2 == 0 { 1 } else { -1 }),
+                };
+                kinds.push((g, side, [0, 1, 2].map(|k| short(does[k] / v))));
+            }
             for part in 0..NP {
                 parts[part] = (row.parts[part] / v) as f32;
+                if parts[part].abs() >= 5e-4 {
+                    how[part] = row.how[part].iter().map(|x| short(x / v)).collect();
+                }
                 who[part] = row.who[part * ng..(part + 1) * ng]
                     .iter()
                     .enumerate()
@@ -1154,6 +1373,8 @@ impl Solver {
             gain: live.then(|| ((row.target - row.base) / v) as f32),
             parts: live.then_some(parts),
             who,
+            how,
+            kinds,
         }
     }
 
@@ -1168,11 +1389,15 @@ impl Solver {
             .map(|i| {
                 let mut parts = [0f64; NP];
                 parts.copy_from_slice(&acc.parts[i * NP..(i + 1) * NP]);
+                let mut how = [[0f64; HOW]; NP];
+                how.copy_from_slice(&acc.how[i * NP..(i + 1) * NP]);
                 let row = HandRow {
                     base: acc.cfv_base[i],
                     target: acc.cfv_target[i],
                     parts,
                     who: acc.who[i * NP * acc.ng..(i + 1) * NP * acc.ng].to_vec(),
+                    how,
+                    kinds: acc.kinds[i * acc.ng * KINDS..(i + 1) * acc.ng * KINDS].to_vec(),
                 };
                 self.hand_view(plan, i, &row, acc.ng)
             })
@@ -1313,5 +1538,68 @@ impl Solver {
     /// Tree node of a plan's decision (for callers that key a cache on it).
     pub fn reasons_node(&self, plan: &ReasonsPlan) -> u32 {
         plan.node_idx
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [wins, takes, splits, folds, loses]
+    fn part(reply: Reply, side: Side, by: [f64; ENDS], closes: bool) -> &'static str {
+        PARTS[part_of(reply, side, &by, closes)]
+    }
+
+    #[test]
+    fn a_gain_from_a_better_hand_that_stays_in_is_named_by_how_it_comes_about() {
+        use {Reply::*, Side::*};
+        for reply in [Call, Raise] {
+            // it gets there, and wins a bigger pot
+            assert_eq!(
+                part(reply, Behind, [0.6, 0.1, 0.0, -0.1, -0.2], false),
+                "draw"
+            );
+            // the better hand calls now and folds to a later bet
+            assert_eq!(
+                part(reply, Behind, [0.1, 0.6, 0.0, -0.1, -0.2], false),
+                "later"
+            );
+            // it only loses less than after the check
+            assert_eq!(
+                part(reply, Behind, [0.0, -0.1, 0.0, 0.1, 0.3], false),
+                "block"
+            );
+            // ahead, a gain is value however it comes
+            assert_eq!(
+                part(reply, Ahead, [0.0, 0.0, 0.0, 0.1, 0.3], false),
+                "value"
+            );
+        }
+        // quads can never be outdrawn: with nothing won, no words of a draw
+        for by in [[0.0, 0.2, 0.0, 0.0, -0.1], [0.0, 0.0, 0.0, 0.3, 0.2]] {
+            assert_ne!(part(Call, Behind, by, false), "draw");
+        }
+    }
+
+    #[test]
+    fn who_folds_and_what_costs_go_by_who_is_ahead_now() {
+        use {Reply::*, Side::*};
+        let (gain, cost) = ([0.0, 1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, -1.0, 0.0]);
+        assert_eq!(part(Fold, Ahead, gain, false), "denial");
+        assert_eq!(part(Fold, Behind, gain, false), "bluff");
+        assert_eq!(part(Fold, Level, gain, false), "split");
+        for side in [Ahead, Behind, Level] {
+            assert_eq!(part(Fold, side, cost, false), "lost");
+            assert_eq!(part(Raise, side, cost, false), "raised");
+        }
+        assert_eq!(part(Call, Ahead, cost, false), "bloat");
+        assert_eq!(part(Call, Level, cost, false), "bloat");
+        assert_eq!(part(Call, Behind, cost, false), "pays");
+        // a call against a fold
+        assert_eq!(part(Call, Ahead, gain, true), "value");
+        assert_eq!(part(Call, Ahead, cost, true), "bloat");
+        assert_eq!(part(Call, Behind, gain, true), "later");
+        assert_eq!(part(Call, Level, [0.0, 0.1, 0.4, 0.0, -0.1], true), "split");
+        assert_eq!(part(Call, Level, cost, true), "pays");
     }
 }

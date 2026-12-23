@@ -37,13 +37,13 @@ export const WHO_LEVEL = 32;
  *  cards are ahead of, the ones they are behind, or either. */
 const SIDE = {
   value: 'ahead', denial: 'ahead', bloat: 'ahead',
-  bluff: 'behind', draw: 'behind', pays: 'behind',
-  lost: 'both', raised: 'both', split: 'both',
+  bluff: 'behind', draw: 'behind', later: 'behind', block: 'behind', pays: 'behind',
+  lost: 'both', raised: 'both', split: 'both', pot: 'both',
 };
 /** The reply a part is about. */
 const REPLY = {
-  value: 'calls', draw: 'calls', pays: 'calls', bloat: 'calls',
-  denial: 'folds', bluff: 'folds', lost: 'folds', raised: 'raises', split: 'calls',
+  value: 'calls', draw: 'calls', later: 'calls', block: 'calls', pays: 'calls', bloat: 'calls',
+  denial: 'folds', bluff: 'folds', lost: 'folds', raised: 'raises', split: 'folds', pot: 'folds',
 };
 
 /** What a kind of hand has beside what it is, in the order the tip lists
@@ -106,7 +106,8 @@ export function lacksWho(d) {
 
 /**
  * The hands behind one line of a split. `d`: the decision, `w`: the split,
- * `k`: the part's index in the split's lists, `part`: its name. `own`: the
+ * `k`: the part's index in the split's lists (or several, for a line made of
+ * more than one part), `part`: its name. `own`: the
  * story group of the user's own hand (names "weaker top pair"); `closes`:
  * the split is of a call against a fold, which has no reply to count.
  * Null when the check did not keep them.
@@ -123,8 +124,9 @@ export function lacksWho(d) {
  *           weight in the range beside the fullest cell's (0 to 1)
  */
 export function whoOf(d, w, k, part, { own = null, closes = false } = {}) {
-  const f = w?.from?.[k];
-  if (!Array.isArray(f) || f.length < 2 || !d?.opp) return null;
+  const from = [k].flat().map(n => w?.from?.[n]).filter(x => Array.isArray(x) && x.length >= 2);
+  if (!from.length || !d?.opp) return null;
+  const f = [from.flatMap(x => x[0]), from.flatMap(x => x[1]), from.reduce((s, x) => s + (x[2] || 0), 0)];
   const side = SIDE[part] || 'both';
   const kinds = new Map();
   const kindOf = story => {
@@ -176,7 +178,8 @@ export function whoOf(d, w, k, part, { own = null, closes = false } = {}) {
     : null;
   // the chart: each cell's weight in the range, and how much of it is in the line
   const held = new Map(pairs(d.opp.cells, 2).map(([c, s]) => [c, s / 1e4]));
-  const inPart = new Map(pairs(f[1], 2).map(([c, s]) => [c, s / 1e4]));
+  const inPart = new Map();
+  for (const [c, s] of pairs(f[1], 2)) inPart.set(c, (inPart.get(c) || 0) + s / 1e4);
   const cells = [];
   let fullest = 0;
   for (let i = 0; i < 13; i++) {
@@ -198,13 +201,15 @@ export function whoOf(d, w, k, part, { own = null, closes = false } = {}) {
  *  you are ahead of". `who`: the other player's seat name; `base`: what the
  *  action is compared with ('check', 'call', ...); `closes`: a call against
  *  a fold, where the other player is the one who bet; `reply`: the line's
- *  reply as whoOf gives it ('calls or raises' where raises feed it too). */
-export function whoAbout(part, { who = 'the other player', base = 'check', closes = false, reply = null } = {}) {
+ *  reply as whoOf gives it ('calls or raises' where raises feed it too);
+ *  `cost`: what a cost comes from (popRows). */
+export function whoAbout(part, { who = 'the other player', base = 'check', closes = false, reply = null, told = true, cost = null } = {}) {
   const calls = reply === 'calls or raises' ? reply : 'calls';
   if (closes) {
     switch (part) {
       case 'value': return `what ${who} bets that you are ahead of`;
       case 'draw': return `what ${who} bets that is ahead of you now, and that you catch up with often enough`;
+      case 'later': return `what ${who} bets that is ahead of you now, and that folds to a later bet often enough`;
       case 'pays': return `what ${who} bets that is ahead of you`;
       case 'bloat': return `what ${who} bets that you are ahead of now and lose to later`;
       case 'split': return `what ${who} bets that you split the pot with`;
@@ -215,10 +220,15 @@ export function whoAbout(part, { who = 'the other player', base = 'check', close
     case 'value': return `what ${who} ${calls} with that you are ahead of`;
     case 'denial': return `what ${who} folds that you are ahead of`;
     case 'bluff': return `what ${who} folds that is ahead of you`;
-    case 'draw': return `what ${who} ${calls} with that is ahead of you, where you still do better than after a ${base}`;
+    case 'pot': return `what ${who} folds, which wins you the pot`;
+    case 'split': return `what ${who} folds that would split the pot with you`;
+    case 'draw': return told ? `what ${who} ${calls} with that is ahead of you now, and that you catch up with in a bigger pot`
+      : `what ${who} ${calls} with that is ahead of you, where you still do better than after a ${base}`;
+    case 'later': return `what ${who} ${calls} with that is ahead of you now, and folds to a later bet`;
+    case 'block': return `what ${who} ${calls} with that is ahead of you, where you lose less than after a ${base}`;
     case 'lost': return `what ${who} folds that would have paid you more after a ${base}`;
     case 'pays': return `what ${who} calls with that is ahead of you`;
-    case 'bloat': return `what ${who} calls with that you are ahead of, where the bigger pot costs you later`;
+    case 'bloat': return `what ${who} calls with that you are ahead of, ${cost === 'less' ? `that would have paid you more after a ${base}` : 'where the bigger pot costs you later'}`;
     case 'raised': return `what ${who} raises with`;
     default: return `what ${who} holds`;
   }
