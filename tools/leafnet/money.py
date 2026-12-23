@@ -137,10 +137,10 @@ def tensors(d, device="cpu"):
                 table=t(table), m=t(m), target=t(flat(target) * (flat(d["w"]) > 0)), w=t(flat(d["w"])))
 
 
-def make_net(width=64, pool=24):
+def make_net(width=64, pool=24, act="silu"):
     """A hand's correction, in pots of what the pot is worth (`unit`)."""
     import torch
-    L, R, S = torch.nn.Linear, torch.nn.SiLU, torch.nn.Sequential
+    L, R, S = torch.nn.Linear, dict(silu=torch.nn.SiLU, relu=torch.nn.ReLU)[act], torch.nn.Sequential
 
     class MoneyNet(torch.nn.Module):
         def __init__(self):
@@ -179,7 +179,7 @@ def loss_of(pred, t):
     return ((t["w"] * d ** 2).sum(1) / mass).mean() + 3 * (((t["w"] * d).sum(1) / mass) ** 2).mean()
 
 
-def train_one(d, seed, steps, held, log=print, width=64):
+def train_one(d, seed, steps, held, log=print, shape=()):
     """One net; stops at its best on the held-out training games."""
     import torch
     torch.manual_seed(seed)
@@ -187,7 +187,7 @@ def train_one(d, seed, steps, held, log=print, width=64):
     row_held = np.repeat(np.isin(d["game"], list(held)), 2)
     tr, va = torch.tensor(np.nonzero(~row_held)[0]), torch.tensor(np.nonzero(row_held)[0])
     part = lambda i: {k: v[i] for k, v in t.items()}
-    net = make_net(width)
+    net = make_net(*shape)
     opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-2)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps, 2e-5)
     best, state = float("inf"), None
@@ -283,11 +283,13 @@ def main():
     ap.add_argument("--steps", type=int, default=4000)
     ap.add_argument("--nets", type=int, default=5, help="nets to average, each with other held-out games")
     ap.add_argument("--width", type=int, default=64)
+    ap.add_argument("--act", choices=["silu", "relu"], default="silu")
     ap.add_argument("--games", type=int, help="train on the first N games only (is more data worth it?)")
     ap.add_argument("--out", default="money.pt")
     args = ap.parse_args()
     import torch
     from validate import default_cli
+    shape = (args.width, 24, args.act)
     cli = args.solve_cli or default_cli()
     folders = lambda ds: sorted(x for d in ds for x in (glob.glob(d) or [d]) if os.path.isdir(x))
     if args.what == "train":
@@ -297,7 +299,7 @@ def main():
         print(f"{len(d['pot'])} flops of {len(set(d['leaf']))} pots in {len(games)} games")
         order = np.random.default_rng(0).permutation(games)
         held = [set(order[i::args.nets]) for i in range(args.nets)] if len(games) >= args.nets else [set(order[:1])] * args.nets
-        nets = [train_one(d, s, args.steps, held[s], width=args.width) for s in range(args.nets)]
+        nets = [train_one(d, s, args.steps, held[s], shape=shape) for s in range(args.nets)]
         torch.save([n.state_dict() for n in nets], args.out)
         fix, seen = held_out(nets, held, d)
         part = {k: v[seen] for k, v in d.items()}
@@ -306,7 +308,7 @@ def main():
     else:
         nets = []
         for state in torch.load(args.out):
-            n = make_net(args.width)
+            n = make_net(*shape)
             n.load_state_dict(state)
             nets.append(n.eval())
     if args.test:
