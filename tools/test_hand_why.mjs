@@ -265,7 +265,7 @@ assert.equal(whyNote({ ...old, street: 'pre' }), '');
     how: [[], [], [], [0.2, 0.1, 0, -0.1, -0.08], [], [], [], [], [], [0, 0.4, 0, -0.1, -0.1], [0, 0, 0, 0.05, 0.1]] });
   assert.deepEqual(decisionWhy(after, cards).rows.map(r => [r.label, r.text]), [
     ['Bluffs later', 'called by top pair, which fold to a later bet'],
-    ['Block', 'loses less to quads than after a check'],
+    ['Block', 'called by quads, and loses less than after a check'],
     ['Improves', 'called by better ace high, with a bigger pot for when it improves'],
   ]);
   assert.equal(oldRules(after), false);

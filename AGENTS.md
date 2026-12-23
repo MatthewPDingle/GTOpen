@@ -450,9 +450,14 @@ equity). A gain from a better hand that stays in is `draw`, `later` or
 showdown lost): the hand gets there, the better hand folds to a later bet, or
 the hand only loses less. Until 1.67 all three were `draw`, and Matt's A4 on
 T55 read "Improves: called by quads, with a bigger pot for when it improves"
-(23 Dec 2026). `how` gives the five numbers of every part, and the page picks
-between two ways of costing the same by them ("raised by trips, and has to
-fold"). THE WORDS ARE HELD AGAINST THE CARDS: `tools/why_check` solves flops
+(23 Dec 2026). `how` gives every part's amount by those five endings and,
+sixth, how much of it the other player's raises bring; a part of folds goes by
+the endings the fold saves the hand from (`HOW` in `why.js`). The page picks
+its words by them: "raised by worse: ace high" where the ace high that brings
+the value raises rather than calls, "folds out air before they can bluff or
+catch up" where a check would mostly end in a fold, "before a free card" where
+it would end in a lost showdown, "Wins less: called by top pair, which pay
+more after a check" where the pot is not what costs. THE WORDS ARE HELD AGAINST THE CARDS: `tools/why_check` solves flops
 of a list, keeps every holding's numbers, prints the page's words over all of
 them (`read.mjs`), tries rules without solving again (`rules.mjs`) and counts
 every name of a hand that is untrue where it stands (`check.mjs`): run it
@@ -529,9 +534,8 @@ for colour-blind readers. The words the user asked for (2026-12-05): the part
 `denial` reads "Equity denial"; `draw` reads "Draw" for a hand that is drawing
 and "Improves" for any other (ace high that can pair up; the user, 2026-12-18:
 "is this draw WHY considering draws to two-pair or what?"; `partLabel`),
-`later` "Bluffs later", `block` "Block" ("loses less to ... than after a
-check": the better hand may have raised, so no "called by"; a top pair that
-bet the river and folded to a raise once read "folds out straights", the
+`later` "Bluffs later", `block` "Block" ("called by" or "raised by ...,
+and loses less than after a check"; a top pair that bet the river and folded to a raise once read "folds out straights", the
 user, 2026-12-21: "I don't believe for a second"). A kind of hand that is on
 gaining and costing lines of both sides gets its side said ("weaker flush
 draws", "better flush draws"; `bothSides`), as the hand's own kind always

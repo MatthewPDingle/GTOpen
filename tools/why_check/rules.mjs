@@ -33,7 +33,10 @@ export function units(x, closes) {
       const key = `${k} ${p.now} ${group}`;
       if (!out.has(key)) out.set(key, { reply, side: p.now, group, by: [0, 0, 0, 0, 0], share: 0, pieces: [] });
       const u = out.get(key);
-      p.after[k].forEach((e, n) => { u.by[n] += e.bb - does * p.base[n].bb; });
+      // a fold is one ending (the pot, now), so it is told by the endings it
+      // saves the hand from, or costs it: each counted from winning that pot
+      const won = reply === 'fold' ? sum(p.after[k].map(e => e.bb)) / all : null;
+      p.after[k].forEach((e, n) => { u.by[n] += (won === null ? e.bb : won * p.base[n].often) - does * p.base[n].bb; });
       u.share += does * p.share;
       u.pieces.push(p);
     });

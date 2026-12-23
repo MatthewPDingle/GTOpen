@@ -200,7 +200,9 @@ export function readWhy(reply) {
 
 /** How a part comes about, as the server gives it (`how`): the part's amount
  *  by how the pot ends for the hand, each counted from folding now, and last
- *  how much of the amount the other player's raises bring. */
+ *  how much of the amount the other player's raises bring. A part of the
+ *  other player's folds goes by how the pot would have ended otherwise, each
+ *  counted from winning it now: what the fold saves the hand from. */
 export const HOW = ['wins', 'takes', 'splits', 'folds', 'loses', 'raises'];
 const NO_HOW = () => HOW.map(() => 0);
 /** `how` of one part under its names, with `total`, the part's amount; null
@@ -403,9 +405,9 @@ export function partText(part, names, { base = 'check', river = false, own = nul
   switch (part) {
     case 'value': return stay === 'raised' ? `raised by worse: ${w}` : `${stay} by ${w}`;
     case 'bluff': return `folds out ${w}`;
-    // what the folded hands would have done: bluffed the hand off its
-    // equity, or caught up with it
-    case 'denial': return river || (by && by.folds > by.loses) ? `folds out ${w} before they can bluff` : `folds out ${w} before a free card`;
+    // what the folded hands would have done: caught up and won the
+    // showdown, or made the hand fold later (a bluff, or a card that helped)
+    case 'denial': return base === 'fold' ? `folds out ${w}` : `folds out ${w} before ${river ? 'they can bluff' : by && by.folds > 0.5 * by.loses ? 'they can bluff or catch up' : 'a free card'}`;
     case 'draw':
       if (!told) return `called by ${w}, and still ${base === 'fold' ? 'comes out ahead' : `does better than after a ${base}`}`;
       return `${stay} by ${w}, with a bigger pot for when it ${sort === 'draw' ? 'hits' : 'improves'}`;
@@ -413,9 +415,7 @@ export function partText(part, names, { base = 'check', river = false, own = nul
       : `${stay} by ${w}, ${one ? 'which folds' : 'which fold'} ${stay === 'raised' ? 'to a raise back' : 'to a later bet'}`;
     case 'block':
       if (base === 'fold') return `${stay} by ${w}, and still comes out ahead`;
-      return !by || stay === 'called or raised' ? `loses less to ${w} than after a ${base}`
-        : stay === 'raised' ? `raised by ${w}, and loses less than after a ${base}`
-        : `called by ${w}, for less than a ${base} costs`;
+      return by ? `${stay} by ${w}, and loses less than after a ${base}` : `loses less to ${w} than after a ${base}`;
     case 'lost': return `folds out ${w}, which ${one ? 'pays' : 'pay'} more after a ${base}`;
     case 'pays': return `called by better: ${w}`;
     case 'bloat':

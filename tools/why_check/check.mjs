@@ -21,8 +21,7 @@ const RULES = [
   [/^(called|raised|called or raised) by (.*?), with a bigger pot for when it (?:hits|improves)$/, { side: -1, gain: true, how: 'wins' }],
   [/^(called|raised|called or raised) by (.*?), which folds? to a (?:later bet|raise back)$/, { side: -1, gain: true, how: 'takes' }],
   [/^called by (.*?), and still loses less than after a .*$/, { reply: 'stay', side: -1, how: 'less' }],
-  [/^called by (.*?), for less than a .* costs$/, { reply: 'call', side: -1, gain: true, how: 'less' }],
-  [/^raised by (.*?), and loses less than after a .*$/, { reply: 'raise', side: -1, gain: true, how: 'less' }],
+  [/^(called|raised|called or raised) by (.*?), and loses less than after a .*$/, { side: -1, gain: true, how: 'less' }],
   [/^loses less to (.*?) than after a .*$/, { reply: 'stay', side: -1, how: 'less' }],
   [/^called by (.*?), which pays? more after a .*$/, { reply: 'call', side: 1, also: 0, how: 'pays less' }],
   [/^called by (.*?), and (?:the bigger pot costs it later|has to fold a bigger pot later)$/, { reply: 'call', side: 1, also: 0 }],
@@ -32,7 +31,8 @@ const RULES = [
   [/^(called|called or raised) by (.*)$/, { side: 1, gain: true }],
   [/^raised by (.*?)(?:, and has to fold)?$/, { reply: 'raise' }],
   [/^folds out (.*?), which pays? more after a .*$/, { reply: 'fold' }],
-  [/^folds out (.*?) before (?:a free card|they can bluff)$/, { reply: 'fold', side: 1 }],
+  [/^folds out (.*?) before (?:a free card|they can bluff or catch up)$/, { reply: 'fold', side: 1, how: 'outs' }],
+  [/^folds out (.*?) before they can bluff$/, { reply: 'fold', side: 1 }],
   [/^folds out (.*)$/, { reply: 'fold', side: -1, also: 0 }],
   [/^beats (.*)$/, { side: 1 }],
   [/^behind (.*?) now, (?:wins|catches up) often enough(?: later)?$/, { side: -1, how: 'wins' }],
@@ -58,6 +58,7 @@ export function claims(text) {
 /** What is untrue in one line, as [kind, reason] per name. `x`: facts() of the comparison. */
 export function untrue(row, x) {
   const c = claims(row.text), out = [];
+  if (row.part === 'denial') { c.side = 1; delete c.also; }
   const groupOf = p => storyGroup({ made: MADE_ORDER[p.kind >> 3], draw: DRAW_ORDER[p.kind & 7] });
   for (const { group, side } of c.named) {
     if (group === undefined) { out.push(['?', 'a name nobody has']); continue; }
@@ -93,6 +94,7 @@ export function untrue(row, x) {
     else if (c.how === 'wins' && takes > shows) out.push([name, 'they fold later, it does not win']);
     else if (c.how === 'takes' && !(takes > shows)) out.push([name, 'they do not fold later']);
     else if (c.how === 'less' && !(less > 0)) out.push([name, 'does not lose less']);
+    else if (c.how === 'outs' && on.every(p => p.wins === 1)) out.push([name, 'can never catch up']);
     else if (c.how === 'pays less' && !(shows + takes < 0)) out.push([name, 'does not pay more the other way']);
   }
   return out;

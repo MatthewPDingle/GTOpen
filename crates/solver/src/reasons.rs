@@ -428,7 +428,10 @@ pub struct ReasonsHand {
     /// Per part, how it comes about: the same amount by how the pot ends
     /// (`Ends`' order: the hand wins the showdown, takes the pot because the
     /// other player folds, splits it, folds, loses the showdown), each
-    /// counted from folding at the decision. A part's five add up to it.
+    /// counted from folding at the decision. In a part of the other
+    /// player's folds (denial, bluff, lost) the endings are those of the base
+    /// action, each counted from winning the pot at once: what the fold
+    /// saves the hand from, or costs it. A part's five add up to it.
     /// The sixth is what raises bring of the part (against ace high that
     /// raises more often than it calls, "called by ace high" would be
     /// untrue). `[]` for a part that is nothing.
@@ -1163,9 +1166,19 @@ impl Solver {
                 row.target += worth(&end) + plan.given_up * often(&end);
                 let sigma = plan.sigma_o[k * nh_o + j0] as f64;
                 let u = &mut units[unit(k, side, group)];
+                // A fold is one ending, the pot won here and now, so its gain
+                // is told by the endings it saves the hand from (each counted
+                // from winning that pot): folding later, losing later.
+                let won = match plan.reply_kind[k] {
+                    Reply::Fold if often(&base) > 0.0 => Some(worth(&end) / often(&base)),
+                    _ => None,
+                };
                 let mut g = 0.0;
                 for ((u, a), b) in u.iter_mut().zip(&end).zip(&base) {
-                    let x = a[1] - sigma * b[1];
+                    let x = match won {
+                        Some(pot) => pot * b[0] - sigma * b[1],
+                        None => a[1] - sigma * b[1],
+                    };
                     *u += x;
                     g += x;
                 }

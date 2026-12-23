@@ -218,12 +218,13 @@ assert.equal(partLabel('later', { closes: true }), 'Bluffs later');
   assert.equal(partText('later', ['overpairs'], { how: raise(0.9) }), 'raised by overpairs, which fold to a raise back');
   // a block: what it costs against the hands that call it, or raise it
   const block = x => [0, 0, 0, 0.1, 0.9, x];
-  assert.equal(partText('block', ['sets'], { how: block(0) }), 'called by sets, for less than a check costs');
+  assert.equal(partText('block', ['sets'], { how: block(0) }), 'called by sets, and loses less than after a check');
   assert.equal(partText('block', ['sets'], { how: block(1) }), 'raised by sets, and loses less than after a check');
-  assert.equal(partText('block', ['sets'], { how: block(0.5) }), 'loses less to sets than after a check');
+  assert.equal(partText('block', ['sets'], { how: block(0.5) }), 'called or raised by sets, and loses less than after a check');
   // what a folded hand would have done: bluffed, or caught up
-  assert.equal(partText('denial', ['air'], { how: [-1, 1.2, 0, 0.5, 0.2] }), 'folds out air before they can bluff');
-  assert.equal(partText('denial', ['air'], { how: [-1, 1.2, 0, 0.2, 0.5] }), 'folds out air before a free card');
+  assert.equal(partText('denial', ['air'], { how: [-1, 0, 0, 1.5, 0.2, 0] }), 'folds out air before they can bluff or catch up');
+  assert.equal(partText('denial', ['air'], { how: [-1, 0, 0, 1.5, 0, 0], river: true }), 'folds out air before they can bluff');
+  assert.equal(partText('denial', ['air'], { how: [-1, 0, 0, 0.2, 1.5, 0] }), 'folds out air before a free card');
 }
 // a kind of hand that is on both sides says which: some flush draws are
 // ahead of a king high now and some behind it
