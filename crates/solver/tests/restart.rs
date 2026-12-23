@@ -86,7 +86,9 @@ fn a_lock_is_answered_in_fewer_rounds() {
     }
     let restarted = rounds(&mut s);
     println!("went on {went_on}, restarted {restarted}");
-    assert!(restarted * 2 <= went_on, "{restarted} vs {went_on}");
+    // 60 against 100. Going on took 170 while iteration t counted t^2 in the
+    // average: with t^4 new rounds outweigh the old answer sooner by themselves.
+    assert!(restarted * 3 <= went_on * 2, "{restarted} vs {went_on}");
 }
 
 #[test]
