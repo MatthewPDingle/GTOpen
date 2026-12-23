@@ -57,6 +57,24 @@ pub struct Discounts {
 }
 
 impl Discounts {
+    /// Iteration `t` of a solve that starts with `board_cards` cards dealt.
+    /// One that starts on the river counts iteration t as t^2, as the paper
+    /// does. A few kinds of hands against bluff catchers there trade the same
+    /// mistakes back and forth, and an average that leans on the latest
+    /// iterations keeps more of them: with t^4 such rivers took up to 2.6
+    /// times the iterations, and ordinary rivers, solved in a moment, only
+    /// gained a tenth. Turns and flops with such ranges break even.
+    pub fn for_solve(algo: Algorithm, board_cards: usize, t: u32) -> Discounts {
+        let mut d = Self::for_iteration(algo, t);
+        if algo == Algorithm::Dcfr && board_cards == 5 {
+            let t = t as f64;
+            d.strat = (t / (t + 1.0)).powi(2) as f32;
+        }
+        d
+    }
+
+    /// Iteration `t` of a solve from the flop or the turn. The engines go
+    /// through `for_solve`.
     pub fn for_iteration(algo: Algorithm, t: u32) -> Discounts {
         let t = t as f64;
         match algo {
@@ -201,7 +219,7 @@ impl Solver {
             own,
             opponent,
             Dealt::default(),
-            &Discounts::for_iteration(self.algo, t),
+            &Discounts::for_solve(self.algo, self.spot.board.len(), t),
             false,
             &mut out,
         );
@@ -378,7 +396,7 @@ impl Solver {
         self.sym_dirty = true;
         self.locks_moved = false;
         self.iteration += 1;
-        let disc = Discounts::for_iteration(self.algo, self.iteration);
+        let disc = Discounts::for_solve(self.algo, self.spot.board.len(), self.iteration);
         let rnr = self.rnr_active();
         self.sync_free_arenas(rnr);
         for p in 0..2usize {
@@ -1426,3 +1444,21 @@ pub fn regret_match_inplace(sigma: &mut [f32], na: usize, nh: usize) {
 
 #[cfg(test)]
 mod runout_tests;
+
+#[cfg(test)]
+mod discount_tests {
+    use super::*;
+
+    #[test]
+    fn the_average_leans_on_later_rounds_except_from_the_river() {
+        let kept = |algo, cards| Discounts::for_solve(algo, cards, 9).strat;
+        let power = |g: i32| 0.9f64.powi(g) as f32;
+        assert_eq!(kept(Algorithm::Dcfr, 3), power(4));
+        assert_eq!(kept(Algorithm::Dcfr, 4), power(4));
+        assert_eq!(kept(Algorithm::Dcfr, 5), power(2));
+        for cards in 3..=5 {
+            assert_eq!(kept(Algorithm::CfrPlus, cards), power(2));
+            assert_eq!(kept(Algorithm::PcfrPlus, cards), power(2));
+        }
+    }
+}

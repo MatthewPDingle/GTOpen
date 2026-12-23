@@ -106,7 +106,7 @@ impl Solver {
     /// Changing the dial changes the game, so while a profile lock exists the
     /// average strategy restarts from the current regrets
     /// (`restart_averages`): otherwise the average keeps iterates of the old
-    /// game, weighted by DCFR's t^4 schedule, and a warm-started trust
+    /// game, weighted by DCFR's schedule, and a warm-started trust
     /// sweep stalls far from the new equilibrium.
     pub fn set_trust(&mut self, trust: Option<f32>) -> Result<(), String> {
         if let Some(t) = trust {
