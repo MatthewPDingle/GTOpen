@@ -15,7 +15,8 @@ def model(prices, chips, pot, stack, k):
     q = (b * pot + stack) / (pot + 2 * stack)
     return (1 - w) * (l0 + b * (w0 - l0)) + w * (l1 + q * (w1 - l1))
 
-rows = [json.loads(x) for f in sys.argv[1:] for x in open(f)]
+# (the card's solver prints lines of its own between the rows)
+rows = [json.loads(x) for f in sys.argv[1:] for x in open(f) if x.startswith("{")]
 def sides(kind):
     """(game, row, seat, pairs of weight, chips, solved, prices)"""
     for r in rows:
