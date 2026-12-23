@@ -37,8 +37,9 @@ pub struct Plan {
 }
 
 /// Strategy entries a round must have (`walked_entries`) for a pass to save
-/// more time than it takes. A solve of a smaller game is over in a moment.
-const WORTH_TWO_PLAYERS: f64 = 100e6;
+/// more time than it takes: on an RTX 5090 the pass costs 0.7 s, and a solve of
+/// a smaller two-player game to 0.3% is over in about one.
+const WORTH_TWO_PLAYERS: f64 = 140e6;
 const WORTH_THREE_PLAYERS: f64 = 100e6;
 
 impl Plan {
