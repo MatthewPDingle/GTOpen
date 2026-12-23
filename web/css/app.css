@@ -2450,6 +2450,7 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-open .ft { display: flex; gap: 10px; align-items: center; margin-top: 9px; font-size: 11.5px; line-height: 1.45; color: var(--ink-dim); }
 .mh-open .ft:empty { display: none; }
 .mh-open .ft .btn { flex: none; }
+.mh-open > .mh-note { margin-top: 6px; }
 /* the replay of the open hand: the table, the verdict beside it, the steps under it */
 .mh-replay { margin: 2px 0 12px; }
 /* two columns of one width: the table over the first WHY block, the words and

@@ -196,6 +196,32 @@ fn read_results(doc: &std::path::Path) -> BTreeMap<String, serde_json::Value> {
         .unwrap_or_default()
 }
 
+/// Keeps a hand's new result. A hand that was checked before keeps that
+/// check until another one succeeds: solving its flop again (the WHY button
+/// under it) can fail or be left out for want of room on the card, and that
+/// must not cost the user what they had. The failure goes beside the kept
+/// check as `refresh_failed` (`error`, and `left` as in a result of its own),
+/// which the next result that succeeds takes away. True when the earlier
+/// check was kept.
+fn keep_result(
+    results: &mut BTreeMap<String, serde_json::Value>,
+    id: &str,
+    result: serde_json::Value,
+) -> bool {
+    if result["ok"] != true {
+        if let Some(checked) = results.get_mut(id).filter(|r| r["ok"] == true) {
+            let mut failed = result;
+            if let Some(f) = failed.as_object_mut() {
+                f.remove("ok");
+            }
+            checked["refresh_failed"] = failed;
+            return true;
+        }
+    }
+    results.insert(id.to_string(), result);
+    false
+}
+
 // ------------------------------------------------- two programs, one folder --
 
 /// What a running check writes about itself, for another GTOpen program on
@@ -1349,11 +1375,18 @@ pub(crate) async fn run(
                         Err(JobErr::Failed(e)) => serde_json::json!({"ok": false, "error": e}),
                         // kept, so the page can say why; CHECK THE REST tries it again
                         Err(JobErr::Left(e)) => {
-                            left += 1;
                             serde_json::json!({"ok": false, "left": "gpu", "error": e})
                         }
                         Err(JobErr::NoCard(e)) => {
-                            fatal = Some(e);
+                            // a hand solved again says so itself; one that was
+                            // never solved stays unsolved, for CHECK THE REST
+                            let id = &job(i).id;
+                            let checked = results.get(id).is_some_and(|r| r["ok"] == true);
+                            if checked {
+                                let failed = serde_json::json!({"ok": false, "error": e});
+                                keep_result(&mut results, id, failed);
+                            }
+                            fatal = Some((e, checked));
                             // the hand after this one may be on the card
                             app.hands.stop.store(true, Ordering::Relaxed);
                             return false;
@@ -1365,7 +1398,10 @@ pub(crate) async fn run(
                     if let (Some(lab), true) = (&job(i).lab, result["ok"] == true) {
                         share::offer_hand(&app.share, lab);
                     }
-                    results.insert(job(i).id.clone(), result);
+                    let too_big = result["left"] == "gpu";
+                    if !keep_result(&mut results, &job(i).id, result) && too_big {
+                        left += 1;
+                    }
                     done = i + 1;
                     worked += sizes.as_ref().map_or(0.0, |s| s[order[i]]);
                     {
@@ -1393,9 +1429,14 @@ pub(crate) async fn run(
         match outcome {
             Ok(Ok((done, fatal))) => {
                 st.done = done;
-                if let Some(why) = fatal {
+                if let Some((why, checked)) = fatal {
+                    let (kept, again) = if checked {
+                        (" The hand keeps its earlier check.", "try again")
+                    } else {
+                        ("", "press CHECK THE REST")
+                    };
                     st.error = format!(
-                        "{why} The check stopped there and solved nothing on the processor. Close other programs that use the card, or close GTOpen and start it again, then press CHECK THE REST."
+                        "{why} The check stopped there and solved nothing on the processor.{kept} Close other programs that use the card, or close GTOpen and start it again, then {again}."
                     );
                 }
             }
@@ -2074,6 +2115,56 @@ mod tests {
                 assert_eq!(why["river"], false);
             }
         }
+    }
+
+    /// Solving a checked hand's flop again, on a file as an older check left
+    /// it: only a success may take the place of what was checked.
+    #[test]
+    fn a_checked_hand_keeps_its_check_until_another_succeeds() {
+        let dir = lock_dir("refresh");
+        let doc = dir.join("a.json");
+        // WHY of rules 2, with no sign of anything else wrong
+        let old = serde_json::json!({
+            "ok": true, "exploit_pct": 0.29, "cut": null,
+            "decisions": [{"street": 0, "chosen": 1, "loss": 0.4, "whys": [
+                {"v": 2, "base": 0, "target": 1, "parts": [{"part": "draw", "ev": 0.2}]},
+            ]}],
+        });
+        let too_big = serde_json::json!({"ok": false, "left": "gpu", "error": "no room"});
+        let failed = serde_json::json!({"ok": false, "error": "the tree is too large"});
+        let new = serde_json::json!({"ok": true, "exploit_pct": 0.28, "decisions": []});
+        // each step reads the file and writes it back, as a run does
+        let file = |id: &str, result: &serde_json::Value| {
+            let mut results = read_results(&doc);
+            let kept = keep_result(&mut results, id, result.clone());
+            write_atomic(
+                &flops_path(&doc),
+                &serde_json::json!({ "results": results }),
+            )
+            .unwrap();
+            (kept, read_results(&doc)[id].clone())
+        };
+        let with = |note: serde_json::Value| {
+            let mut v = old.clone();
+            v["refresh_failed"] = note;
+            v
+        };
+        assert_eq!(file("1", &old), (false, old.clone()));
+
+        // left out, then an error: the check stays, the last failure beside it
+        let note = serde_json::json!({"left": "gpu", "error": "no room"});
+        assert_eq!(file("1", &too_big), (true, with(note)));
+        let note = serde_json::json!({"error": "the tree is too large"});
+        assert_eq!(file("1", &failed), (true, with(note)));
+        // a success takes its place, and the failure goes with it
+        assert_eq!(file("1", &new), (false, new.clone()));
+
+        // a hand that was never solved says why, as before
+        assert_eq!(file("2", &too_big), (false, too_big.clone()));
+        assert_eq!(file("2", &failed), (false, failed.clone()));
+        assert_eq!(file("2", &new), (false, new.clone()));
+        assert_eq!(read_results(&doc)["1"], new, "the other hand is untouched");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

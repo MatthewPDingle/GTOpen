@@ -904,7 +904,12 @@ hand checked before level 27 has no `whys` (`lacksWhy`; before 26 no `why`
 either): the page shows the one comparison it has, and a WHY button under
 the hand (`whyButton`, `whyOne`) runs that one job again through
 `/api/hands/run`, without its Lab export so SHARE SOLVES is not offered the
-flop twice, and the new result takes the old one's place. A kept split says
+flop twice, and the new result takes the old one's place. Only a result that
+is `ok` may do that (`keep_result` in `hands.rs`, level 39): an error or a
+flop left out for want of room on the card goes beside the kept check as
+`refresh_failed: {error, left?}`, the page says so under the hand
+(`refreshNote`, `node tools/test_hand_refresh.mjs`), and the next success
+takes it away. A kept split says
 which rules made it (`v`, `SPLIT_RULES` in `hands.rs`, `RULES` in
 `hand_why.js`; 3 since level 37, `RULES_LEVEL`): a hand with a split of older
 rules gets the same WHY button (`oldRules`), and where one of its lines may
