@@ -63,8 +63,10 @@ export const net3Of = cfg =>
   (cfg?.realization === 'leafnet' ? (cfg.leaf_net_3p || null) : DEFAULT_NET_3P);
 
 /** Engine field for the payout net: only with learned values and tournament
- *  payouts. */
-export const netIcmConfig = (on, id, icm) => (on && id && icm ? { leaf_net_icm: id } : {});
+ *  payouts (`icm`, the engine's settings), at the stack-off rate it was
+ *  trained with. The solver leaves it out at any other rate. */
+export const netIcmConfig = (on, id, icm) =>
+  (on && id && icm && (icm.stack_off ?? 0.4) === 0.4 ? { leaf_net_icm: id } : {});
 /** The payout net for a game: a tournament game with learned values keeps
  *  its own (none for every game from before it shipped), anything else gets
  *  the default. */
@@ -80,8 +82,8 @@ export function createLeafNet() {
   let knownIcm = false; // and `leaf_net_icm`
   return {
     // fields for the engine config; `on` is whether this game uses learned
-    // values, `icm` whether it has tournament payouts
-    config: (on, icm = false) => ({
+    // values, `icm` its tournament payouts, if it has any
+    config: (on, icm = null) => ({
       ...netConfig(on, net),
       ...(known3 ? net3Config(on, net3, icm) : {}),
       ...(knownIcm ? netIcmConfig(on, netIcm, icm) : {}),

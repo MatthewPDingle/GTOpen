@@ -849,7 +849,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // the value model and, for learned flop values, its net
   function model() {
     return {
-      realization: NEW_GAME_MODEL, ...leafNets.config(true, !!icmControls.config().icm),
+      realization: NEW_GAME_MODEL, ...leafNets.config(true, icmControls.config().icm),
       ...blockersConfig(!!icmControls.config().icm, serverLevel),
     };
   }
