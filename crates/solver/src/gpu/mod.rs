@@ -4070,6 +4070,7 @@ mod tests {
         let est = |s: &Solver, small, cards: usize| {
             let o = HuGpuOptions {
                 small,
+                full_arenas: Some(false),
                 ..low_memory_options(None, Some(cards))
             };
             let layout = estimate_hu_layout(&s.spot, s.use_isomorphism, &o);
