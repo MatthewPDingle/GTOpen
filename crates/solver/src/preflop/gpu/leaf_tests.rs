@@ -178,26 +178,32 @@ fn learned_corrections_match_the_cpu_under_icm() {
 
 /// On-device Leafnet refresh, measurement, and settle must agree with the CPU
 /// path across both v1 (686-input) and v4 (3-member 1,024-input near-zero)
-/// nets, with and without card removal, and with both replace and blended
-/// refresh weights.
+/// nets, with and without card removal, with tournament payouts, and with both
+/// replace and blended refresh weights.
 #[test]
 fn gpu_leaf_refresh_matches_cpu() {
     use crate::preflop::leafnet::LeafNet;
 
-    for (net_name, card_removal, weight) in [
-        ("v1", false, 1.0f32),
-        ("v4", false, 1.0f32),
-        ("v4", true, 1.0f32),
-        ("v1", false, 0.3f32),
+    for (net_name, card_removal, weight, payouts) in [
+        ("v1", false, 1.0f32, false),
+        ("v4", false, 1.0f32, false),
+        ("v4", true, 1.0f32, false),
+        ("v1", false, 0.3f32, false),
+        ("v4", true, 1.0f32, true),
     ] {
         let net = Arc::new(LeafNet::load_named(Some(net_name)).expect("shipped net"));
-        let cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
+        let mut cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
             "positions": ["BTN", "SB", "BB"], "stack": 30.0, "posts": [0.0, 0.5, 1.0],
             "limp": true, "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 3,
             "add_allin": true, "rake_pct": 5.0, "rake_cap": 2.0, "realization": "leafnet",
             "card_removal": card_removal,
         }))
         .unwrap();
+        if payouts {
+            (cfg.rake_pct, cfg.rake_cap) = (0.0, 0.0);
+            cfg.icm =
+                serde_json::from_value(serde_json::json!({"payouts": [50.0, 30.0, 20.0]})).unwrap();
+        }
         let mut s_gpu = PreflopSolver::new(cfg.clone(), table()).unwrap();
         s_gpu.install_leaf_net(net.clone()).unwrap();
         s_gpu.set_leaf_schedule(u32::MAX, Some(weight));
@@ -231,7 +237,7 @@ fn gpu_leaf_refresh_matches_cpu() {
             .fold(0.0f32, f32::max);
         assert!(
             max_diff < 2e-4,
-            "net={net_name} removal={card_removal} w={weight} refresh 1: max_diff={max_diff}"
+            "net={net_name} removal={card_removal} payouts={payouts} w={weight} refresh 1: max_diff={max_diff}"
         );
 
         // Second refresh (exercises blending when weight < 1.0) after 10 more rounds.
@@ -255,7 +261,7 @@ fn gpu_leaf_refresh_matches_cpu() {
             .fold(0.0f32, f32::max);
         assert!(
             max_diff2 < 2e-4,
-            "net={net_name} removal={card_removal} w={weight} refresh 2: max_diff={max_diff2}"
+            "net={net_name} removal={card_removal} payouts={payouts} w={weight} refresh 2: max_diff={max_diff2}"
         );
 
         // Measurement begin/end + settle on GPU vs CPU.
@@ -272,7 +278,7 @@ fn gpu_leaf_refresh_matches_cpu() {
         s_cpu.leaf_measure_end();
         assert!(
             close(&ge_cpu, &ge_gpu),
-            "net={net_name} removal={card_removal} w={weight} measure: cpu {ge_cpu:?} gpu {ge_gpu:?}"
+            "net={net_name} removal={card_removal} payouts={payouts} w={weight} measure: cpu {ge_cpu:?} gpu {ge_gpu:?}"
         );
 
         assert!(g.leaf_settle_on_gpu(&mut s_gpu, it).unwrap());
@@ -287,7 +293,7 @@ fn gpu_leaf_refresh_matches_cpu() {
             .fold(0.0f32, f32::max);
         assert!(
             settled_diff < 2e-4,
-            "net={net_name} removal={card_removal} w={weight} settle: max_diff={settled_diff}"
+            "net={net_name} removal={card_removal} payouts={payouts} w={weight} settle: max_diff={settled_diff}"
         );
     }
 }

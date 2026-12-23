@@ -525,9 +525,17 @@ fn paired_checkpoint_all_fold_frontier_stress() {
 
 #[test]
 fn action_values_add_up_to_the_best_reply_and_a_fold_costs_what_is_in() {
-    for removal in [false, true] {
+    for (removal, payouts) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut s = fixture(3, false);
         s.cfg.card_removal = removal;
+        if payouts {
+            let mut cfg = s.cfg.clone();
+            cfg.rake_pct = 0.0;
+            cfg.icm = Some(
+                serde_json::from_value(serde_json::json!({"payouts": [50.0, 30.0, 20.0]})).unwrap(),
+            );
+            s = PreflopSolver::new(cfg, s.eq.clone()).unwrap();
+        }
         seed(&mut s, false);
         let (gaps, evs) = s.gaps_and_evs();
         // the first decision: the best action of each class, over all classes,
@@ -545,9 +553,12 @@ fn action_values_add_up_to_the_best_reply_and_a_fold_costs_what_is_in() {
         }
         assert!(
             (best - (evs[p] + gaps[p])).abs() < 1e-4,
-            "removal {removal}: {best} vs {}",
+            "removal {removal}, payouts {payouts}: {best} vs {}",
             evs[p] + gaps[p]
         );
+        if payouts {
+            continue; // a folded seat still gains when another one busts
+        }
         // deeper in: folding is worth exactly minus what the seat has put in,
         // whatever the hand, so the scaling by the others' reach is right
         let raise = root

@@ -440,12 +440,14 @@ mod tests {
     }
 
     /// Games the rotation runs on beside `four_seats`: side pots (with
-    /// blockers), and tournament payouts with and without them.
+    /// blockers), and tournament payouts with side pots and without (with
+    /// blockers).
     fn other_games() -> Vec<(&'static str, PreflopSolver)> {
         let eq = Arc::new(crate::preflop::equity::EquityTable::build(300));
         let mut side = side_pot_tests::configs().remove(1);
         side.card_removal = true;
-        let icm = icm_tests::configs();
+        let mut icm = icm_tests::configs();
+        icm[2].card_removal = true;
         [
             ("side pots", side),
             ("payouts, side pots", icm[1].clone()),

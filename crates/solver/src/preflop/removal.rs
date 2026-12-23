@@ -17,6 +17,10 @@
 //! one is conditioned on the hero's cards only; blocking between opponents
 //! is still ignored, as in the plain model.
 //!
+//! Games with tournament payouts use the same chances and the same share of
+//! each pot: icm.rs turns that share into prize money and scales every
+//! terminal by the class's own chance (`reach_chances`).
+//!
 //! `conditioned_mass` computes `sum_j reach[j] * W[h][j]` for every `h` in
 //! O(169) via inclusion-exclusion over the hero's two cards: by suit
 //! symmetry an opponent's mass on combos holding one specific card depends
@@ -82,6 +86,28 @@ pub fn conditioned_mass(reach: &[f32], out: &mut [f64; NUM_CLASSES]) {
         let compatible = total - per_card[hi as usize] - per_card[lo as usize] + own;
         *o = (DECK_SCALE * compatible).max(0.0);
     }
+}
+
+/// For every class of seat `p`, the chance that all the other seats hold
+/// their reaching hands once the class has its two cards: the product of
+/// each seat's [`conditioned_mass`]. Returns the plain product of the reach
+/// masses, the one number that takes its place without blockers.
+pub(super) fn reach_chances(
+    p: usize,
+    reaches: &[Vec<f32>],
+    chance: &mut [f64; NUM_CLASSES],
+) -> f64 {
+    chance.fill(1.0);
+    let mut mass = [0f64; NUM_CLASSES];
+    let mut plain = 1f64;
+    for (_, reach) in reaches.iter().enumerate().filter(|&(q, _)| q != p) {
+        conditioned_mass(reach, &mut mass);
+        for (c, m) in chance.iter_mut().zip(&mass) {
+            *c *= m;
+        }
+        plain *= reach.iter().sum::<f32>() as f64;
+    }
+    plain
 }
 
 /// Number of class `j` combos sharing no card with one fixed combo of class
@@ -151,15 +177,7 @@ impl PreflopSolver {
     ) {
         let nd = &self.nodes[node];
         let mut prob = [1f64; NUM_CLASSES];
-        let mut mass = [0f64; NUM_CLASSES];
-        let mut plain = 1f64;
-        for q in (0..self.n).filter(|&q| q != p) {
-            conditioned_mass(&reaches[q], &mut mass);
-            for h in 0..NUM_CLASSES {
-                prob[h] *= mass[h];
-            }
-            plain *= reaches[q].iter().sum::<f32>() as f64;
-        }
+        let plain = reach_chances(p, reaches, &mut prob);
         if plain.partial_cmp(&0.0) != Some(Ordering::Greater) {
             out.iter_mut().for_each(|v| *v = 0.0);
             return;
