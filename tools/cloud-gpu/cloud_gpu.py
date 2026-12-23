@@ -23,6 +23,8 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -36,7 +38,8 @@ FALLBACK_RUST = "1.100.1"
 TARGET_CPU = "x86-64-v3"
 # G4 is an RTX PRO 6000, the same chip family as an RTX 5090, with 96 GB.
 DEFAULT_CARDS = "G4,A100,L4"
-CARDS = ("G4", "A100", "H100", "L4", "T4")
+NO_CARD = "NONE"
+CARDS = ("G4", "A100", "H100", "L4", "T4", NO_CARD)
 MAX_MACHINES = 3
 # Colab units left alone, for the data generator and the owner's own use.
 KEEP_UNITS = 200.0
@@ -112,10 +115,10 @@ class Colab:
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
             json.dump(login, f)
         env = dict(os.environ, GOOGLE_APPLICATION_CREDENTIALS=str(path))
+        # start_machine() asks again itself. The one repeat left here is the
+        # CLI's check whether a request that failed made a machine after all.
+        env.update(COLAB_CLI_ASSIGN_RETRIES="1", COLAB_CLI_RETRY_BACKOFF="5")
         env.pop("GTOPEN_COLAB_LOGIN", None)
-        ca = env.get("SSL_CERT_FILE") or env.get("REQUESTS_CA_BUNDLE")
-        if ca:
-            env.setdefault("WEBSOCKET_CLIENT_CA_BUNDLE", ca)
         return env
 
     def argv(self, *args: str) -> list[str]:
@@ -126,7 +129,8 @@ class Colab:
         p = subprocess.run(self.argv(*args), env=self.env, capture_output=True, text=True,
                            timeout=timeout, stdin=subprocess.DEVNULL)
         if check and p.returncode != 0:
-            raise Trouble(f"colab {args[0]} failed: {(p.stderr or p.stdout).strip()[-1500:]}")
+            said = re.sub(r"(token=)[^&\s]+", r"\1...", (p.stderr or p.stdout).strip())
+            raise Trouble(f"colab {args[0]} failed: {said[-1500:]}")
         return p
 
     def units(self) -> float:
@@ -142,6 +146,25 @@ class Colab:
         """Every machine of the account, the owner's own notebooks included."""
         out = self.run("sessions").stdout
         return set(re.findall(r"^\[[^\]]*\] (\S+) \|", out, re.M))
+
+    def jupyter(self, name: str, method: str, path: str, body: dict | None = None) -> dict | None:
+        """One call to the machine's notebook server; None if there is no such file."""
+        machine = json.loads(self.state.read_text())[name]
+        req = urllib.request.Request(
+            f"{machine['url'].rstrip('/')}/api/{path}", method=method,
+            data=None if body is None else json.dumps(body).encode(),
+            headers={"X-Colab-Runtime-Proxy-Token": machine["token"],
+                     "X-Colab-Client-Agent": "colab-cli", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=120) as answer:
+                return json.loads(answer.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise Trouble(f"{method} {path.split('?')[0]} on the machine: "
+                          f"{e.code} {e.read()[:300].decode('utf-8', 'replace')}") from None
+        except OSError as e:
+            raise Trouble(f"{method} {path.split('?')[0]} on the machine: {e}") from None
 
     def endpoint(self, name: str) -> str:
         return json.loads(self.state.read_text())[name]["endpoint"]
@@ -415,61 +438,85 @@ class Job:
 
 # ----------------------------------------------------------- one machine
 
-# Runs in the machine's notebook kernel. The runner is a process of its own, so
-# a lost connection does not end the job; the kernel then waits for it, because
-# Colab takes back a machine whose kernel has nothing to do.
+# Runs as a startup file of the machine's notebook kernel: starting a kernel is
+# plain HTTPS, while running a cell needs a websocket, which the proxy of a
+# Claude session does not carry. The runner is a process of its own; the kernel
+# stays with it, because Colab takes back a machine whose kernel does nothing.
 BOOT = """
-import glob, hashlib, os, subprocess, sys, tarfile, time
-job = {job!r}
-os.makedirs(job, exist_ok=True)
-data = b"".join(open(p, "rb").read() for p in sorted(glob.glob("/content/gtopen-part.*")))
-assert hashlib.sha256(data).hexdigest() == {sha!r}, "the job arrived damaged"
-open(job + ".tar.xz", "wb").write(data)
-with tarfile.open(job + ".tar.xz") as t:
-    t.extractall(job, filter="data")
-runner = subprocess.Popen([sys.executable, job + "/vm_runner.py"], start_new_session=True,
-                          stdout=open(job + "/runner.log", "w"), stderr=subprocess.STDOUT)
-print("GTOPEN-STARTED", flush=True)
-while runner.poll() is None:
-    time.sleep(5)
+def gtopen():
+    import glob, hashlib, json, os, subprocess, sys, tarfile, time
+    job = {job!r}
+    try:
+        os.makedirs(job)
+    except FileExistsError:
+        return
+    try:
+        data = b"".join(open(p, "rb").read() for p in sorted(glob.glob("/content/gtopen-part.*")))
+        assert hashlib.sha256(data).hexdigest() == {sha!r}, "the job arrived damaged"
+        open(job + ".tar.xz", "wb").write(data)
+        with tarfile.open(job + ".tar.xz") as t:
+            t.extractall(job, filter="data")
+        runner = subprocess.Popen([sys.executable, job + "/vm_runner.py"], start_new_session=True,
+                                  stdout=open(job + "/runner.log", "w"), stderr=subprocess.STDOUT)
+    except Exception as e:
+        json.dump(dict(state="failed", steps=[], error=repr(e)), open(job + "/status.json", "w"))
+        return
+    while runner.poll() is None:
+        time.sleep(5)
+gtopen()
+del gtopen
 """
+STARTUP = "etc/ipython/startup"
 
 
 def start_machine(colab: Colab, name: str, cards: list[str], wait_minutes: float) -> str:
     """The first card Colab has of those asked for."""
     until = time.time() + wait_minutes * 60
+    told = set()
     while True:
-        said = ""
         for card in cards:
-            p = colab.run("new", "-s", name, "--gpu", card, check=False)
+            p = colab.run("new", "-s", name, *([] if card == NO_CARD else ["--gpu", card]), check=False)
             if p.returncode == 0:
                 note(f"machine ready: {card}")
                 return card
-            said = (p.stderr or p.stdout).strip().splitlines()[-1:] or [""]
-            note(f"no {card} now: {said[0][:200]}")
+            said = ((p.stderr or p.stdout).strip().splitlines()[-1:] or [""])[0][:200]
+            if (card, said) not in told:
+                told.add((card, said))
+                note(f"no {card} now, asking again every minute: {said}")
         if time.time() > until:
-            raise Trouble(f"Colab had none of {', '.join(cards)}")
+            others = colab.machines()
+            raise Trouble(f"Colab gave none of {', '.join(cards)} in {wait_minutes:.0f} minutes"
+                          + (f", with {len(others)} other machine(s) on the account" if others else ""))
         time.sleep(60)
 
 
 def launch(colab: Colab, name: str, parts: list[Path], sha: str, work: Path) -> None:
+    # A new machine answers with errors until its notebook server is up.
+    until = time.time() + 180
     for p in parts:
-        colab.run("upload", "-s", name, str(p), f"/content/gtopen-{p.name}")
-    boot = work / "boot.py"
-    boot.write_text(BOOT.format(job=VM_JOB, sha=sha))
-    p = subprocess.Popen(colab.argv("exec", "-s", name, "--timeout", "120", "-f", str(boot)),
-                         env=colab.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True)
-    said = []
-    for line in p.stdout:
-        said.append(line)
-        if "GTOPEN-STARTED" in line:
-            # The cell keeps running on the machine; only this listener ends.
-            p.kill()
-            p.wait()
-            return
-    p.wait()
-    raise Trouble("the job did not start on the machine: " + "".join(said)[-1500:])
+        while True:
+            try:
+                colab.jupyter(name, "PUT", f"contents/content/gtopen-{p.name}", {
+                    "type": "file", "format": "base64", "chunk": 1,
+                    "content": base64.b64encode(p.read_bytes()).decode()})
+                break
+            except Trouble:
+                if time.time() > until:
+                    raise
+                time.sleep(5)
+    boot = BOOT.format(job=VM_JOB, sha=sha)
+    for i in range(1, STARTUP.count("/") + 2):
+        folder = "/".join(STARTUP.split("/")[:i])
+        if colab.jupyter(name, "GET", f"contents/{folder}?content=0") is None:
+            colab.jupyter(name, "PUT", f"contents/{folder}", {"type": "directory"})
+    colab.jupyter(name, "PUT", f"contents/{STARTUP}/00-gtopen.py",
+                  {"type": "file", "format": "text", "content": boot})
+    colab.jupyter(name, "POST", "kernels", {"name": "python3"})
+    until = time.time() + 120
+    while not fetch(colab, name, "status.json", work / "status.json"):
+        if time.time() > until:
+            raise Trouble("the job did not start on the machine")
+        time.sleep(3)
 
 
 def fetch(colab: Colab, name: str, remote: str, local: Path) -> bool:
@@ -567,7 +614,7 @@ def cmd_run(a) -> int:
 
     name = f"gtopen-{time.strftime('%m%d-%H%M', time.gmtime())}-{secrets.token_hex(2)}"
     work = CACHE / "work" / name
-    job = Job(work / "job", a.minutes, a.hold, a.get, needs_card=True)
+    job = Job(work / "job", a.minutes, a.hold, a.get, needs_card=NO_CARD not in cards)
     cargo = rust() if any("cargo" in s for s in steps) else []
     for s in steps:
         job.add_step(s, a.need, cargo)
@@ -661,7 +708,8 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="what", required=True)
     r = sub.add_parser("run", help="build, start a machine, run, bring back, stop")
-    r.add_argument("--gpu", default=DEFAULT_CARDS, help=f"cards to try in order (default {DEFAULT_CARDS})")
+    r.add_argument("--gpu", default=DEFAULT_CARDS,
+                   help=f"cards to try in order (default {DEFAULT_CARDS}); `none` for a machine without one")
     r.add_argument("--minutes", type=int, default=30, help="the machine ends itself after this long (default 30)")
     r.add_argument("--step", action="append", default=[], metavar="COMMAND",
                    help="one command as a single string; repeat for several on the same machine")

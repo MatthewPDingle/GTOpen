@@ -240,7 +240,7 @@ def main() -> None:
             to.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(JOB / "bin" / built["file"], to)
             to.chmod(0o755)
-        env = cuda_env() if job["needs_card"] else dict(os.environ)
+        env = cuda_env()
         save_status(state="running", prepared_seconds=round(time.time() - status["started"], 1))
         for step in job["steps"]:
             save_status(step=step["name"])

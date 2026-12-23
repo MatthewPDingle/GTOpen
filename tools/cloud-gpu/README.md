@@ -40,6 +40,7 @@ on Windows; WSL works), Rust, and a Google account with Colab compute units.
   for `--hold` minutes (default 15) after the end, then they are gone.
 - **Which card:** `--gpu G4,A100,L4` is the default, in that order of trying.
   G4 is an RTX PRO 6000 (96 GB), the RTX 5090's chip family. L4 costs the least.
+  `--gpu none` takes a machine without a card, for processor work.
 - `cloud_gpu.py status` shows the units left and what runs; `stop NAME` ends a
   job early.
 
@@ -57,6 +58,9 @@ A machine is paid for by the hour in compute units for as long as it exists.
 - Every run first looks for machines of ours that should have ended and stops
   them. It never touches a machine it did not start.
 - At most 3 of ours run at once, and none starts with fewer than 200 units left.
+- Colab can refuse a second card while the account has one running, the owner's
+  own notebooks included. The command then keeps asking for `--wait-minutes`
+  (default 20).
 
 Which machines are ours is kept in one small file each, in
 `$GTOPEN_CLOUD_LEDGER` (default `/mnt/project-files/cloud-gpu/jobs` where that
@@ -69,11 +73,13 @@ shared folder exists, else `~/.cache/gtopen-cloud-gpu/jobs`).
    and see the account's address, nothing else. Treat it like a password.
 2. Give it to the machine that runs `cloud_gpu.py`, one of two ways:
    - Claude Code in the cloud, in the environment's settings: a network secret of
-     type *Body parameter* for `oauth2.googleapis.com`, parameter
-     `refresh_token`. The sessions can use it but never see it.
+     type *Body parameter*, parameter `refresh_token`, with
+     `oauth2.googleapis.com` as its only website. The sessions can use it but
+     never see it.
    - Anywhere else: the environment variable `GTOPEN_COLAB_LOGIN`.
-3. If that machine's network is limited, allow `colab.research.google.com`,
-   `oauth2.googleapis.com` and `*.colab.dev`.
+3. If that machine's network is limited, add `colab.research.google.com` and
+   `*.colab.dev` to its allowed domains (and `oauth2.googleapis.com`, unless the
+   network secret has it). They do not belong in the secret.
 4. `python3 tools/cloud-gpu/cloud_gpu.py status` shows your units when it works.
 
 To take the key back: [Google account, connections](https://myaccount.google.com/connections).
