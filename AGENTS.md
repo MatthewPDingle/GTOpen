@@ -194,7 +194,14 @@ game). Config shape (see `PreflopConfig` in
   only to a server of level 29 or more (`createLeafNet` in
   `web/js/preflop_leafnet.js`, `node tools/test_preflop_leafnet.mjs`), and a
   loaded game keeps what it names, so older saves stay check-down games.
-  Four or more players on a flop are still a check-down. Unticked, and always with ICM payouts, they use "balanced"
+  Four or more players on a flop are still a check-down. Since 1.70.0 a new
+  game WITH tournament payouts names `leaf_net_icm: "v1"`, the payout net
+  (`preflop/leaf_icm.rs`, `gpu/leaf_icm.cu`, trained by
+  `tools/leafnet/money.py`), which corrects two-player flops for what prizes
+  and bounties change and is exactly zero for chips; such a game saves as
+  `GTOPREFLOPE` (v14) and needs a server of level 38. The card test is
+  `leaf_tests`; change the processor and the card code together.
+  Through the API a game can also use "balanced"
   (relative class priors, pot-conserving HU shares, explicit configured
   rake, charged once on the pot at the flop). Neither is a newly trained
   rake-free model. "calibrated" retains embedded training rake;
