@@ -12,7 +12,7 @@ import { num, sideWords } from './hand_words.js';
 import { endWords } from './hand_replay.js';
 import { cardsHtml as cards } from './hand_table.js';
 import { RARE_STEP } from './preflop_reach.js';
-import { decisionWhys, lacksWhy, whyNote, bluffNote } from './hand_why.js';
+import { decisionWhys, lacksWhy, whyNote, oldNote } from './hand_why.js';
 import { oddsOf, oddsNote } from './hand_odds.js';
 import { WHO_LEVEL, whoAbout, sharePct, oftenPct, bbSigned, replyVerb } from './hand_who.js';
 import { WHY_COLORS, WHY_COST, WHO_COST } from './why.js';
@@ -36,12 +36,9 @@ export const WHY_LEVEL = 27;
  *  the user's equity and how often the other player folds to each bet: what
  *  ODDS in the opened hand shows beside the pot odds. */
 export const ODDS_LEVEL = 28;
-/** The server level whose WHY tells the same hand apart from better and
- *  weaker hands of its kind (AK against AK splits the pot). */
-export const SAME_LEVEL = 30;
-/** The server level whose WHY no longer counts a better hand's river raise
- *  as a fold in the Bluff line (`staleBluff` in hand_why.js). */
-export const BLUFF_LEVEL = 31;
+/** The server level whose WHY names every gain and cost by how it comes
+ *  about (`RULES` in hand_why.js). */
+export const RULES_LEVEL = 37;
 
 // ------------------------------------------------------------- colours --
 
@@ -178,7 +175,7 @@ export function handPanel({ level, fold }) {
         `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
         decisionNotes(d).map(note).join('') + (odds ? oddsBlock(odds, h) : '') +
         note(oddsNote(d, odds, { canAdd: can(ODDS_LEVEL), whyToo: lacksWhy(d) && can(WHY_LEVEL) })) + note(whyNote(d, can(WHY_LEVEL))) +
-        note(bluffNote(d, h.cards, can(BLUFF_LEVEL))),
+        note(oldNote(d, h.cards, can(RULES_LEVEL))),
       under: whys ? `<div class="mh-whys">${whys}</div>` : '',
     };
   }
@@ -234,6 +231,7 @@ export function handPanel({ level, fold }) {
   // it is, and how many of that kind give the reply the line is about.
   // `who`: the other player's seat name.
   function whoTip(w, r, who, fix) {
+    if (r.part === 'rest') return `data-tip="${esc(r.parts.map(x => `${x.label} ${signed(x.amount)}`).join('\n'))}" data-tip-click`;
     const m = r.from;
     if (!m) {
       // a hand checked before the hands of a line were kept
@@ -244,7 +242,7 @@ export function handPanel({ level, fold }) {
     // grey on the range's own grey could not be told apart (WHO_COST)
     const cost = !(r.amount > 0);
     const color = cost ? WHO_COST : WHY_COLORS[r.part];
-    const about = whoAbout(r.part, { who, base: w.verbs.base, closes: w.closes, reply: m.reply });
+    const about = whoAbout(r.part, { who, base: w.verbs.base, closes: w.closes, reply: m.reply, told: w.told, cost: r.cost });
     const share = `${sharePct(m.share)} of ${who}’s range here`;
     const cols = m.reply ? 4 : 3;
     const line = (x, name, sub) => [name, bbSigned(x.amount), sharePct(x.share), ...(m.reply ? [oftenPct(x.often)] : [])]
@@ -271,7 +269,7 @@ export function handPanel({ level, fold }) {
   function whyBlock(w, who, fix = true) {
     const rows = w.rows.map(r =>
       `<span class="wr" ${whoTip(w, r, who, fix)}><span class="l">${esc(r.label)}</span><span class="n${r.amount > 0 ? '' : ' cost'}">${signed(r.amount)}</span>` +
-      `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${r.amount > 0 ? WHY_COLORS[r.part] : WHY_COST}"></i></span>` +
+      `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${r.amount > 0 ? WHY_COLORS[r.part] || WHY_COST : WHY_COST}"></i></span>` +
       `<span class="t">${esc(r.text)}</span></span>`).join('');
     const tip = `What the ${w.verbs.act} gains and what it costs with your cards, in bb, against everything the other player holds here. The parts add up to the ${w.verbs.act}’s value less the ${w.verbs.base}’s. The same split as WHY in Browse.`;
     const net = `${w.verbs.act} − ${w.verbs.base}`;

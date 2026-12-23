@@ -440,16 +440,44 @@ hand's value is linear in the other player's reach, so `POST /api/why {path,
 base?, target?, groups}` values every hand against each piece of that range (a
 combo with its suit twins) after the check and after each reply to the bet,
 and returns per hand the bet-minus-check EV split into `parts` (gains
-value / denial / bluff / draw; costs lost / pays / bloat / raised, by the
-reply, its sign and who is ahead on raw equity; a ninth, `split`, is only
-a call's against a fold) plus `who`: which of the
+value / denial / bluff / draw / later / block; costs lost / pays / bloat /
+raised; `split` is a gain from hands level with the hand: a fold gives up
+their half of the pot, a call against a fold wins the other). What one kind of the other
+player's hands on one side of the hand brings by one reply goes WHOLE to one
+part, by the reply, its sign and who is ahead on the board AS IT LIES (not on
+equity). A gain from a better hand that stays in is `draw`, `later` or
+`block` by HOW THE POT ENDS (`traverse_ends_against`, `Ends` in
+`best_response.rs`: the value by showdown won, pot taken, split, fold,
+showdown lost): the hand gets there, the better hand folds to a later bet, or
+the hand only loses less. Until 1.67 all three were `draw`, and Matt's A4 on
+T55 read "Improves: called by quads, with a bigger pot for when it improves"
+(23 Dec 2026). `how` gives every part's amount by those five endings (a part
+of folds goes by the endings the fold saves the hand from), then how much of it
+the other player's raises bring, how often its hands meet the hand, and how
+often the hand then gives up (`HOW` in `why.js`). `kinds` says of every kind
+on every side how much of the range it is and how much of it folds, calls and
+raises. The page picks its words by them: "raised by worse: ace high" where the ace high that brings
+the value raises rather than calls, "folds out air before they can bluff or
+catch up" where a check would mostly end in a fold, "before a free card" where
+it would end in a lost showdown, "Wins less: called by top pair, which pays
+more after a check" where the pot is not what costs, "and has to fold" by how
+often it does, "most / half the / some" for a kind that folds on one line and
+stays in on another (`namesOf`), and a last line that says what they do and how
+much of what stays in the hand is ahead of (`factsText`). Read by two Opus 5.6
+agents over 100 flops, one of them blind (old words against new on 60 spots
+nobody had worked on: 59 for the new); what they found is what these rules
+are. THE WORDS ARE HELD AGAINST THE CARDS: `tools/why_check` solves flops
+of a list, keeps every holding's numbers, prints the page's words over all of
+them (`read.mjs`), tries rules without solving again (`rules.mjs`) and counts
+every name of a hand that is untrue where it stands (`check.mjs`): run it
+after any change to the rules or the words. The reply also has `who`: which of the
 caller's `groups` (one label per hand of the other player, in `/api/node`
 order; the page sends its own hand types) each part comes from. The other
-player's hands that are LEVEL with the hand (they split the pot on most
-run-outs and neither is a 5-point favourite: AK against AK) are listed
-apart, as group 255 (`SAME_HAND`), whatever the caller's label, and the
-page names them "the same hand": raw equity alone put them "behind", and
-AK was told it was behind "better ace high" (Matt, 21 Dec 2026). The parts sum
+player's hands that are LEVEL with the hand (as strong on the board as it
+lies: AK against AK) are listed apart, as group 255 (`SAME_HAND`), whatever
+the caller's label, and the page names them "the same hand": raw equity
+alone put them "behind", and AK was told it was behind "better ace high"
+(Matt, 21 Dec 2026). The parts sum
 to the EV gap exactly (`cargo test --release -p solver --test reasons`). After
 each of the two actions the hand plays its BEST REPLY to the other player's
 solved strategy, worked out once against the whole range and held fixed
@@ -510,25 +538,27 @@ flops with and without suit symmetry; keep that test when touching either.
 What is still slow is a RANGE BET: the private copy has to be solved first
 (next sentences), and that is a solve, not a split. The page's words, hand-type lines
 and colours are in `web/js/why.js` (`node tools/test_why.mjs`); the bars draw
-value, bluff, denial, draw in that order because red beside orange is hard to
-tell apart for colour-blind readers. The words the user asked for
-(2026-12-05): the part `denial` reads "Equity denial"; the part `draw` is
-every gain from a better hand that stays in, so it reads "Draw" for a hand
-that is drawing, "Improves" for a hand with neither a pair nor a draw (ace
-high that can pair up; the user, 2026-12-18: "is this draw WHY considering
-draws to two-pair or what?") and "Block" for a made hand and on the river (`partLabel`;
-on the river a call by a better hand that still gains is counted there, not
-as bluff, and so is a RAISE by a better hand as far as FOLDING to it still
-gains on the check: the bet cost less than the bet the hand would have called
-after checking. Only what the hand earns on top of folding to the raise, by
-raising back and folding the better hand out, is bluff (`raised_behind`,
-`ReasonsPlan::reply_folds`; until 1.56.2 all of it was bluff, and the user's
-top pair that bet half pot read "folds out straights, sets and better top
-pair", 2026-12-21: "I don't believe for a second". Its words on the river are
-"loses less to ... than after a check", since "called by" would be wrong for
-a raise); every hand that bets gets a KIND OF BET on top of the money split
-(`betType`, `typeLabel`: value bet, equity denial, bluff, semi-bluff, block
-bet); a range that hardly ever checks gets one "Range bet" line on top of the
+the gains in `GAINS`' order because red beside orange is hard to tell apart
+for colour-blind readers. The words the user asked for (2026-12-05): the part
+`denial` reads "Equity denial"; `draw` reads "Draw" for a hand that is drawing
+and "Improves" for any other (ace high that can pair up; the user, 2026-12-18:
+"is this draw WHY considering draws to two-pair or what?"; `partLabel`),
+`later` "Bluffs later" (either is "Wins later" when it is as much the one as
+the other), `block` "Loses less" ("called by" or "raised by ..., and loses less
+than after a check"; a top pair that bet the river and folded to a raise once
+read "folds out straights", the user, 2026-12-21: "I don't believe for a
+second"), `split` "Takes the chop". `denial` is "Stops bluffs" on the river,
+where no card comes, and a raise against a fold has all its folds in one line,
+"Wins the pot" (`withPot`): a fold denies nothing there. A kind of hand that is
+on lines of both sides gets its side said ("weaker flush draws", "better flush
+draws"), as the hand's own kind always does. A split shows five lines, six when
+the next weighs about as much, and the others as "The rest", so the lines add
+up to the total (`popRows`). Numbers from a server or a
+check of before 1.68 keep all three gains
+under `draw`: they read "Draw / block ... still does better than after a
+check" (`told`). Every hand that bets gets a KIND OF BET on top of the money
+split (`betType`, `typeLabel`: value bet, equity denial, bluff, semi-bluff, block
+bet, which only a small bet against a check can be); a range that hardly ever checks gets one "Range bet" line on top of the
 WHY tab (`rangeBet`), since a range bet describes the range and not a hand;
 and a hand that mixes is told that balance sets how often it bets
 (`popFoot`). In a solved strategy no hand bets at a loss "for balance", so
@@ -853,13 +883,10 @@ compares any two actions as long as the one explained is the LOUDER (fold,
 then check or call, then bets and raises by size; `reasons_plan`), so a fold
 is explained by the call it is compared with. A call ends the betting, so
 the other player has no reply to it: it gets one stand-in reply that every
-hand takes (`closes`), and its split has five parts, read with their own
-words (`CALL_LABELS` in `why.js`: Ahead, Catches up, Loses, Loses later,
-and Chops for the pot it splits with the same hand, the `split` part;
-kinds of call in `callType`). A hand checked before server level 30
-(`SAME_LEVEL`) has eight parts and no same-hand group; where its words call
-the user's own kind of hand "better" in a catch-up or a bluff line
-(`namesOld`), the WHY button under the hand checks it again. A fold is always "solved" (nothing follows it);
+hand takes (`closes`), and its split has six parts, read with their own
+words (`CALL_LABELS` in `why.js`: Ahead, Catches up, Bluffs later, Loses,
+Loses later, and Chops for the pot it splits with the same hand, the `split`
+part; kinds of call in `callType`). A fold is always "solved" (nothing follows it);
 a choice the range hardly makes has no solved line and is left out, and the
 hidden solve is still not run here. The page (`decisionWhys`) shows at most
 three blocks: where the user's action lost chips the solve's best action
@@ -871,11 +898,11 @@ either): the page shows the one comparison it has, and a WHY button under
 the hand (`whyButton`, `whyOne`) runs that one job again through
 `/api/hands/run`, without its Lab export so SHARE SOLVES is not offered the
 flop twice, and the new result takes the old one's place. A kept split says
-which rules made it (`v`, `SPLIT_RULES` in `hands.rs`; none before 2, level
-31): a river split from before a raise was told from a fold that shows a
-Bluff line gets the same WHY button and a sentence under the decision
-(`staleBluff`, `bluffNote`, `BLUFF_LEVEL`), since the kept numbers do not say
-who raised. Browse's WHY still
+which rules made it (`v`, `SPLIT_RULES` in `hands.rs`, `RULES` in
+`hand_why.js`; 3 since level 37, `RULES_LEVEL`): a hand with a split of older
+rules gets the same WHY button (`oldRules`), and where one of its lines may
+not mean what it says also a sentence under the decision (`oldNote`), since
+the kept numbers cannot be split again. Browse's WHY still
 explains bets and raises only; WHY for every action there is scoped, not
 built.
 ODDS IN THE OPENED HAND (Pan, 2026-12-18: "see my pot odds when facing a

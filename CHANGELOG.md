@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.68.0 - 2026-12-23
+## 1.69.0 - 2026-12-23
 
 - After the flop: solves that start on the flop finish sooner on your graphics card. GTOpen first plays a much smaller version of the spot, in which similar turn cards and similar river cards count as one. The real solve then starts from what that taught it instead of from nothing. There is nothing to set: GTOpen does this by itself where it saves time.
 - Measured on an RTX 5090, to 0.3% of the pot: 22 flops against one opponent took 11% less time together (the best went from 4.9 to 3.7 seconds, a few gained nothing), four with very many bet sizes 5% less. Three players gain most on big flops: one went from 236 to 183 seconds, another from 129 to 92.
@@ -11,6 +11,17 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Small spots, solves that start on the turn or the river, spots with a locked decision, a fitted player or Trust the read, and solves on the processor go as before. So do Reports and My Hands.
 - Every new solve on the card also starts a little sooner, because GTOpen no longer copies empty memory to it. With three players that saves a second or more.
 - Thanks to Thomas-MMJ: the idea and the method come from pull request 291.
+
+## 1.68.0 - 2026-12-23
+
+- WHY (Browse and My Hands) no longer names hands a line cannot be true of. A bet with A4 on T55 read "Improves: called by top pair, quads and better ace high, with a bigger pot for when it improves", and ace high never catches up with quads. "Improves" now names only hands it can catch up with. Hands that call and then fold to a later bet are "Bluffs later", and hands it merely loses less to are "Loses less".
+- WHY says how much of a kind of hand does what: "folds out half the top pair", "called by better: some top pair". Where a worse hand raises instead of calling it says so, and "Gets raised" says whether your hand has to fold.
+- The last line of WHY now tells you something: "Betting is better. They fold 47%, call 50% and raise 3%. You are ahead of 22% of the hands that stay in."
+- WHY is shorter where it was long. It shows the five or six biggest reasons and puts what is left in "The rest", so the lines add up to the total. A raise compared with a fold has all the folds in one line, "Wins the pot".
+- "Equity denial" is no longer used where there is no equity to deny: on the river it is "Stops bluffs". A fold by the same hand as yours is "Takes the chop", no longer a bluff.
+- These rules were tried on 2,200 WHY explanations from 100 solved flops. 43 in 100 of the old ones named at least one hand that did not belong there; now it is fewer than 2 in 100.
+- Hands you checked earlier keep their old WHY, with more careful words. Press WHY under the hand to work it out again.
+
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.67.4 - 2026-12-23

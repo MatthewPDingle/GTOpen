@@ -49,6 +49,47 @@ struct Carried {
 /// No strength: the board is not complete, or the hand holds one of its cards.
 const OFF_BOARD: u32 = u32::MAX;
 
+/// The ways a pot can end for a hand, in the order `Ends` lists them.
+pub const ENDS: usize = 5;
+/// It is shown down and the hand wins it.
+pub const END_WINS: usize = 0;
+/// The opponent folds.
+pub const END_TAKES: usize = 1;
+/// It is shown down and split.
+pub const END_SPLITS: usize = 2;
+/// The hand folds.
+pub const END_FOLDS: usize = 3;
+/// It is shown down and the hand loses it.
+pub const END_LOSES: usize = 4;
+
+/// One hand against one hand of the opponent's, by how the pot ends: per
+/// ending how often it ends so and what that adds to the hand's value, both
+/// times the opponent hand's reach. The second numbers add up to what
+/// `traverse_reply_against` gives; the first to the reach times the chance
+/// that the two hands meet, whatever the line.
+pub type Ends = [[f64; 2]; ENDS];
+
+/// What `against_into` keeps of a pot's end. `r`: the opponent hand's reach
+/// there, `x`: how much of the hand comes this way, `pay`: `x` times what
+/// the hand is paid.
+trait Tally: Copy {
+    fn add(&mut self, end: usize, r: f64, x: f64, pay: f64);
+}
+impl Tally for f64 {
+    #[inline(always)]
+    fn add(&mut self, _: usize, r: f64, _: f64, pay: f64) {
+        *self += r * pay;
+    }
+}
+impl Tally for Ends {
+    #[inline(always)]
+    fn add(&mut self, end: usize, r: f64, x: f64, pay: f64) {
+        let e = &mut self[end];
+        e[0] += r * x;
+        e[1] += r * pay;
+    }
+}
+
 /// Give every carried hand its strength on a complete board.
 fn rank_on(eval: &crate::game::RiverBoardEval, p: usize, nh: usize, carried: &mut [Carried]) {
     let mut stren = vec![OFF_BOARD; nh];
@@ -150,8 +191,39 @@ impl Solver {
         dealt: Dealt,
         policy: &ReplyPolicy,
     ) -> Vec<f64> {
+        self.tally_against(node_idx, p, hands, reach_o, dealt, policy, 0f64)
+    }
+
+    /// `traverse_reply_against` with every number split by how the pot ends
+    /// (`Ends`): whether the hand wins at showdown, sees the opponent fold,
+    /// splits, folds itself or loses at showdown, how often and for how much.
+    /// The same walk; it costs more only where pots end.
+    pub fn traverse_ends_against(
+        &self,
+        node_idx: u32,
+        p: usize,
+        hands: &[u32],
+        reach_o: &[f32],
+        dealt: Dealt,
+        policy: &ReplyPolicy,
+    ) -> Vec<Ends> {
+        let none = [[0f64; 2]; ENDS];
+        self.tally_against(node_idx, p, hands, reach_o, dealt, policy, none)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tally_against<T: Tally>(
+        &self,
+        node_idx: u32,
+        p: usize,
+        hands: &[u32],
+        reach_o: &[f32],
+        dealt: Dealt,
+        policy: &ReplyPolicy,
+        none: T,
+    ) -> Vec<T> {
         let spot = &*self.spot;
-        let mut out = vec![0f64; hands.len() * spot.hands[1 - p].len()];
+        let mut out = vec![none; hands.len() * spot.hands[1 - p].len()];
         let mut carried: Vec<Carried> = hands
             .iter()
             .enumerate()
@@ -175,7 +247,7 @@ impl Solver {
     /// hand); every kind of node only ever adds, so one buffer serves the
     /// whole walk.
     #[allow(clippy::too_many_arguments)]
-    fn against_into(
+    fn against_into<T: Tally>(
         &self,
         node_idx: u32,
         p: usize,
@@ -184,7 +256,7 @@ impl Solver {
         dealt: Dealt,
         free: bool,
         policy: &ReplyPolicy,
-        out: &mut [f64],
+        out: &mut [T],
     ) {
         if w.is_empty() || reach_o.iter().all(|&r| r <= 0.0) {
             return;
@@ -199,13 +271,18 @@ impl Solver {
                 // fold_cfv seen from the other side: against every opponent
                 // hand it shares no card with, the hand gets `amount`
                 let amount = spot.fold_payoff(node_idx, node, p);
+                let end = if node.player as usize == p {
+                    END_FOLDS
+                } else {
+                    END_TAKES
+                };
                 for e in w {
                     let mask = hands_p[e.hand as usize].mask;
-                    let pay = e.x as f64 * amount as f64;
+                    let (x, pay) = (e.x as f64, e.x as f64 * amount as f64);
                     let row = &mut out[e.row as usize * nh_o..(e.row as usize + 1) * nh_o];
                     for ((v, &r), h) in row.iter_mut().zip(reach_o).zip(hands_o) {
                         if h.mask & mask == 0 {
-                            *v += r as f64 * pay;
+                            v.add(end, r as f64, x, pay);
                         }
                     }
                 }
@@ -225,15 +302,15 @@ impl Solver {
                     let lo = theirs.partition_point(|t| t.0 < e.stren);
                     let hi = lo + theirs[lo..].partition_point(|t| t.0 == e.stren);
                     let x = e.x as f64;
-                    for (part, pay) in [
-                        (&theirs[..lo], x * t_win as f64),
-                        (&theirs[lo..hi], x * t_tie as f64),
-                        (&theirs[hi..], x * t_lose as f64),
+                    for (part, end, pay) in [
+                        (&theirs[..lo], END_WINS, x * t_win as f64),
+                        (&theirs[lo..hi], END_SPLITS, x * t_tie as f64),
+                        (&theirs[hi..], END_LOSES, x * t_lose as f64),
                     ] {
                         for &(_, j) in part {
                             let j = j as usize;
                             if hands_o[j].mask & mask == 0 {
-                                row[j] += reach_o[j] as f64 * pay;
+                                row[j].add(end, reach_o[j] as f64, x, pay);
                             }
                         }
                     }
