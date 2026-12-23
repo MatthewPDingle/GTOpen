@@ -1341,6 +1341,12 @@ is, in which similar turn cards and similar river cards are one card
 hands that play alike on the card that was solved: suit for suit where that is
 the same hand, else the nearest equities), and the real game then starts as
 every warm start does, with an empty average and the clock at `WARM_CLOCK`.
+- The regrets keep the clock of the rounds they come from (`regrets_ahead`);
+  only the average starts at `WARM_CLOCK`. With both at 20, 6 of 16 flops
+  slipped back after 60 to 170 rounds, to as much as three times their gap: one
+  flop decision starts to swing, a little more each round. A plain solve can do
+  that too (Tc7c3d with rich sizes, after round 280, just past its target), so
+  a rise late in a solve is no proof of a fault in the pass.
 - `Plan::of` / `Plan::of_three` decide by themselves whether a solve gets one:
   never a setting. Not with locks, fits, a player model or a saved solve, and
   not in reports, My Hands or the pool generator.
