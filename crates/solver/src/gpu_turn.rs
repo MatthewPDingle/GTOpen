@@ -18,6 +18,8 @@
 use std::{
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
 };
 
 /// Holds this process's turn on the card until dropped.
@@ -80,10 +82,69 @@ fn shared_dir() -> PathBuf {
     std::env::temp_dir()
 }
 
+/// This process keeps its turn over several solves ([`KeptTurn`]), so
+/// [`take`] has nothing to wait for.
+static KEPT: AtomicBool = AtomicBool::new(false);
+
+/// One turn over many short solves, for a run of them that shares the card
+/// with other programs. A flop takes seconds and whoever waits in line takes
+/// minutes, so a turn per flop leaves such a run almost no card time.
+/// Solve on one thread at a time while it is used.
+pub struct KeptTurn {
+    longest: Duration,
+    turn: Option<(GpuTurn, Instant)>,
+}
+
+impl KeptTurn {
+    /// The turn goes back to the others once it has lasted `longest`.
+    pub fn new(longest: Duration) -> KeptTurn {
+        KeptTurn {
+            longest,
+            turn: None,
+        }
+    }
+
+    /// Before a solve: wait for the turn unless this run still has it.
+    pub fn begin(&mut self) {
+        if self.turn.is_none() {
+            let turn = take();
+            KEPT.store(turn.held(), Ordering::SeqCst);
+            self.turn = Some((turn, Instant::now()));
+        }
+    }
+
+    /// After a solve: give the turn back if it has lasted long enough.
+    pub fn end(&mut self) {
+        if self
+            .turn
+            .as_ref()
+            .is_some_and(|t| t.1.elapsed() >= self.longest)
+        {
+            self.give_back();
+        }
+    }
+
+    fn give_back(&mut self) {
+        if self.turn.is_some() {
+            KEPT.store(false, Ordering::SeqCst);
+            self.turn = None;
+        }
+    }
+}
+
+impl Drop for KeptTurn {
+    fn drop(&mut self) {
+        self.give_back();
+    }
+}
+
 /// Wait for this process's turn on the card. Never fails: when the lock
 /// file cannot be opened or locked the solve goes ahead without a turn, as
 /// it did before there were turns.
 pub fn take() -> GpuTurn {
+    if KEPT.load(Ordering::SeqCst) {
+        return GpuTurn::none();
+    }
     match default_path() {
         Some(path) => take_at(&path, |p| {
             eprintln!(
@@ -223,5 +284,31 @@ mod tests {
         drop(first);
         let second = take_at(&path, |_| waited.store(true, Ordering::SeqCst));
         assert!(second.held() && !waited.load(Ordering::SeqCst));
+    }
+
+    /// Everything about kept turns in one test: they are one flag per process.
+    #[test]
+    fn a_kept_turn_lasts_over_several_solves_and_then_goes_back() {
+        let path = lock_file("kept.lock");
+        let mut kept = KeptTurn::new(Duration::from_millis(200));
+        let mut begin = |kept: &mut KeptTurn| {
+            if kept.turn.is_none() {
+                let turn = take_at(&path, |_| panic!("nobody else holds it yet"));
+                KEPT.store(turn.held(), Ordering::SeqCst);
+                kept.turn = Some((turn, Instant::now()));
+            }
+        };
+        let free = || File::open(&path).unwrap().try_lock().is_ok();
+        begin(&mut kept);
+        kept.end();
+        assert!(!free(), "the turn is kept after a short solve");
+        // a solve inside does not wait for its own process
+        assert!(!take().held());
+        std::thread::sleep(Duration::from_millis(250));
+        kept.end();
+        assert!(free(), "and goes back once it has lasted long enough");
+        begin(&mut kept);
+        drop(kept);
+        assert!(free() && !KEPT.load(Ordering::SeqCst));
     }
 }

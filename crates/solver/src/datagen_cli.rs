@@ -890,9 +890,14 @@ fn solve_dir(o: &Opts, env: &EnvOpts) {
         .open(&out)
         .unwrap_or_else(|e| fail(format!("{}: {e}", out.display())));
     let t0 = std::time::Instant::now();
+    let mut turn = solver::gpu_turn::KeptTurn::new(std::time::Duration::from_secs(150));
     for (n, ex) in todo.iter().enumerate() {
+        if use_gpu() {
+            turn.begin();
+        }
         let rec = solve_example(ex, o, env)
             .unwrap_or_else(|e| fail(format!("job {} #{}: {e}", ex.job, ex.index)));
+        turn.end();
         writeln!(f, "{}", serde_json::to_string(&rec).unwrap())
             .unwrap_or_else(|e| fail(e.to_string()));
         f.flush().ok();
