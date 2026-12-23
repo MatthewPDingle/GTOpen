@@ -715,6 +715,7 @@ impl GpuReady {
 
     pub(crate) fn is_new(solver: &Solver) -> bool {
         let plain = solver.iteration == 0
+            && !solver.carried
             && solver.average_epoch == 0
             && solver.preds.is_none()
             && solver.free_arenas.is_none()
