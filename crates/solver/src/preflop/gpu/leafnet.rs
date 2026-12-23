@@ -7,6 +7,7 @@
 //! place (`Refresh`, large_game.rs).
 use super::{
     super::leafnet::{LeafNet, INPUTS},
+    leaf_icm::PayoutGpu,
     net::NetGpu,
     *,
 };
@@ -34,7 +35,10 @@ pub(super) struct LeafNetGpu {
     d_meta: CudaSlice<f32>,
     d_room: CudaSlice<f32>,
     d_rake_scale: CudaSlice<f32>,
-    /// The blockers' shift of one chunk (one float without blockers).
+    /// The payout net of a tournament game (leaf_icm.rs).
+    payout: Option<PayoutGpu>,
+    /// What one chunk's corrections get on top of the net's output: the
+    /// blockers' shift and the payout net's (one float without either).
     d_shift: CudaSlice<f32>,
     /// The corrections the solve iterates on, kept in host memory while a
     /// measurement prices with the net's newest output: only a check away
@@ -52,7 +56,7 @@ pub(super) struct LeafNetGpu {
 
 impl LeafNetGpu {
     fn shift_len(s: &PreflopSolver, chunk: usize) -> usize {
-        if s.cfg.card_removal {
+        if s.cfg.card_removal || s.leaf_payout_net().is_some() {
             chunk * OUT_DIM
         } else {
             1
@@ -71,7 +75,9 @@ impl LeafNetGpu {
         let n = nodes.len();
         let meta = n * 12; // 10 inputs + room + rake_scale
         let shift = Self::shift_len(s, NetGpu::chunk_of(n));
-        NetGpu::bytes(&net.member_refs(), FEAT_DIM, OUT_DIM, n) + (meta + shift) * 4
+        NetGpu::bytes(&net.member_refs(), FEAT_DIM, OUT_DIM, n)
+            + (meta + shift) * 4
+            + s.leaf_payout_net().map_or(0, PayoutGpu::bytes)
     }
 
     pub(super) fn new(
@@ -121,6 +127,10 @@ impl LeafNetGpu {
             arch,
         )?;
         let shift_len = Self::shift_len(s, net.chunk);
+        let payout = match s.leaf_payout_net() {
+            Some(p) => Some(PayoutGpu::new(ctx, stream, p, arch)?),
+            None => None,
+        };
         Ok(Some(Self {
             f_features: module.load_function("pf_leaf_features").map_err(e)?,
             f_finalize: module.load_function("pf_leaf_finalize").map_err(e)?,
@@ -129,6 +139,7 @@ impl LeafNetGpu {
             d_meta: stream.clone_htod(&meta).map_err(e)?,
             d_room: stream.clone_htod(&room).map_err(e)?,
             d_rake_scale: stream.clone_htod(&rake_scale).map_err(e)?,
+            payout,
             d_shift: stream.alloc_zeros::<f32>(shift_len).map_err(e)?,
             aside: None,
             corr_host_dirty: false,
@@ -141,8 +152,13 @@ impl LeafNetGpu {
     }
 
     fn matches_net(&self, s: &PreflopSolver) -> bool {
-        s.leaf_net_arc()
-            .is_some_and(|arc| Arc::ptr_eq(arc, &self.source))
+        let payout = match (&self.payout, s.leaf_payout_net()) {
+            (Some(card), Some(host)) => card.is(&host.net),
+            (card, host) => card.is_none() && host.is_none(),
+        };
+        payout
+            && s.leaf_net_arc()
+                .is_some_and(|arc| Arc::ptr_eq(arc, &self.source))
     }
 
     pub(super) fn reset_on_host_upload(&mut self) {
@@ -268,6 +284,19 @@ impl PreflopGpu {
                     .map_err(e)?;
             }
             lg.net.run(&self.stream, count)?;
+            if let Some(p) = &lg.payout {
+                let add = self.removal.is_some();
+                p.run(
+                    &self.stream,
+                    &lg.net,
+                    &room,
+                    start,
+                    count,
+                    add,
+                    &mut lg.d_shift,
+                )?;
+            }
+            let use_shift = i32::from(self.removal.is_some() || lg.payout.is_some());
             unsafe {
                 self.stream
                     .launch_builder(&lg.f_finalize)
@@ -278,7 +307,7 @@ impl PreflopGpu {
                     .arg(&room)
                     .arg(&count_u32)
                     .arg(&members)
-                    .arg(&use_removal)
+                    .arg(&use_shift)
                     .arg(&rep_flag)
                     .arg(&weight)
                     .arg(&mut corr_slice)

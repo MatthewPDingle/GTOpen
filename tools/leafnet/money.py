@@ -4,6 +4,7 @@
     node tools/leafnet/money_games.mjs GAMES 120                      # and tools/stack_off/games.mjs for the test
     python tools/leafnet/money_data.py GAMES TRAIN --bench ... --solve-cli ...   # every flop for chips and for the money
     python tools/leafnet/money.py train --train TRAIN/* --test TEST/* --out money.pt
+    python tools/leafnet/money.py export --nets-file money.pt --out cache/leaf_net_icm_v1.bin   # for leaf_icm.rs
 
 In a tournament game the Lab takes a hand's share of the pot in chips from the
 leaf net and turns it into money with a formula: the pot goes all-in with a
@@ -119,8 +120,15 @@ def load(dirs, cli, net):
         kind=np.eye(4, dtype=np.float32)[[types.index(r["pot_type"]) for r in recs]])
 
 
-def tensors(d, device="cpu"):
-    """The net's inputs and its target, two rows per flop (one per player)."""
+def limits_of(d):
+    """Smallest and largest gain, risk, bounty and stack / pot of the training flops (0 always inside the first three)."""
+    lo, hi = d["m"].min((0, 1)), d["m"].max((0, 1))
+    return [[float(min(a, 0)), float(max(b, 0))] for a, b in zip(lo, hi)] + [[float(d["spr"].min()), float(d["spr"].max())]]
+
+
+def tensors(d, limits=None, device="cpu"):
+    """The net's inputs and its target, two rows per flop (one per player). What lies outside `limits` is read as
+    the nearest of them, as in leaf_icm.rs."""
     import torch
     n = len(d["pot"])
     t = lambda a: torch.tensor(np.asarray(a, np.float32), device=device)
@@ -128,8 +136,12 @@ def tensors(d, device="cpu"):
     flat = lambda a: a.reshape((2 * n,) + a.shape[2:])
     seat = np.tile([0.0, 1.0], n)[:, None]
     spr = flat(d["spr"])[:, None]
-    m = np.concatenate([flat(d["m"]), flat(other(d["m"]))], axis=1)
-    table = np.concatenate([np.log(spr), K / (K + spr), seat, np.repeat(d["kind"], 2, axis=0), np.tanh(m)], axis=1)
+    adds, seen = d["m"], spr
+    if limits is not None:
+        lo, hi = np.array(limits).T
+        adds, seen = np.clip(adds, lo[:3], hi[:3]), np.clip(spr, lo[3], hi[3])
+    m = np.concatenate([flat(adds), flat(other(adds))], axis=1)
+    table = np.concatenate([np.log(seen), K / (K + seen), seat, np.repeat(d["kind"], 2, axis=0), np.tanh(m)], axis=1)
     target = (d["money"] - formula(d["solved"], d["prices"], d["spr"])) / d["unit"][..., None]
     pot, stacks = branches(d["share"], d["prices"], d["spr"])
     return dict(gap=t(flat((stacks - pot) / d["unit"][..., None])), allin=t(K / (K + spr)),
@@ -212,13 +224,38 @@ def train_one(d, seed, steps, held, log=print, shape=()):
     return net.eval()
 
 
-def correction(nets, d):
-    """The nets' mean correction in bb, (flops, 2, 169)."""
+def correction(nets, d, limits=None):
+    """The nets' mean correction in bb, (flops, 2, 169). A hand stays between the worst and the best that can happen to it."""
     import torch
-    t = tensors(d)
+    t = tensors(d, limits)
     with torch.no_grad():
         out = sum(n(t) for n in nets) / len(nets)
-    return out.double().numpy().reshape(-1, 2, NC) * d["unit"][..., None]
+    out = out.double().numpy().reshape(-1, 2, NC) * d["unit"][..., None]
+    worth = formula(d["share"], d["prices"], d["spr"])
+    lo = d["prices"][..., [1, 3]].min(-1)[..., None] - worth
+    hi = d["prices"][..., [0, 2]].max(-1)[..., None] - worth
+    return np.clip(out, np.minimum(lo, 0), np.maximum(hi, 0))
+
+
+def export(saved, path, note):
+    """The nets as leaf_icm.rs reads them: a JSON header, then every layer's weights (input by input) and biases."""
+    import struct
+    if saved["shape"][2] != "relu":
+        sys.exit("leaf_icm.rs runs relu nets only")
+    shapes, data = [], []
+    for state in saved["nets"]:
+        shape = {}
+        for part in ("hand", "head"):
+            ws = sorted((k for k in state if k.startswith(part + ".") and k.endswith(".weight")), key=lambda k: int(k.split(".")[1]))
+            shape[part] = [state[ws[0]].shape[1]] + [state[k].shape[0] for k in ws]
+            for k in ws:
+                data += [state[k].numpy().T, state[k.replace("weight", "bias")].numpy()]
+        shapes.append(shape)
+    head = json.dumps({"payout_nets": shapes, "limits": saved["limits"], "note": note}).encode()
+    with open(path, "wb") as f:
+        f.write(b"GTOLEAF1" + struct.pack("<I", len(head)) + head)
+        for a in data:
+            f.write(np.ascontiguousarray(a, "<f4").tobytes())
 
 
 def bounty_kind(game):
@@ -275,7 +312,7 @@ def report(d, fix, by=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["train", "score"])
+    ap.add_argument("what", choices=["train", "score", "export"])
     ap.add_argument("--train", nargs="*", default=[])
     ap.add_argument("--test", nargs="*", default=[])
     ap.add_argument("--net", default=os.path.join(ROOT, "cache", "leaf_net_v4.bin"))
@@ -286,12 +323,16 @@ def main():
     ap.add_argument("--act", choices=["silu", "relu"], default="silu")
     ap.add_argument("--games", type=int, help="train on the first N games only (is more data worth it?)")
     ap.add_argument("--out", default="money.pt")
+    ap.add_argument("--nets-file", default="money.pt", help="what `score` and `export` read")
+    ap.add_argument("--note", default="", help="kept in the exported file's header")
     args = ap.parse_args()
     import torch
+    folders = lambda ds: sorted(x for d in ds for x in (glob.glob(d) or [d]) if os.path.isdir(x))
+    if args.what == "export":
+        return export(torch.load(args.nets_file), args.out, args.note)
     from validate import default_cli
     shape = (args.width, 24, args.act)
     cli = args.solve_cli or default_cli()
-    folders = lambda ds: sorted(x for d in ds for x in (glob.glob(d) or [d]) if os.path.isdir(x))
     if args.what == "train":
         dirs = folders(args.train)[:args.games]
         d = load(dirs, cli, args.net)
@@ -300,23 +341,25 @@ def main():
         order = np.random.default_rng(0).permutation(games)
         held = [set(order[i::args.nets]) for i in range(args.nets)] if len(games) >= args.nets else [set(order[:1])] * args.nets
         nets = [train_one(d, s, args.steps, held[s], shape=shape) for s in range(args.nets)]
-        torch.save([n.state_dict() for n in nets], args.out)
+        limits = limits_of(d)
+        torch.save(dict(nets=[n.state_dict() for n in nets], shape=shape, limits=limits), args.out)
         fix, seen = held_out(nets, held, d)
         part = {k: v[seen] for k, v in d.items()}
         print("\n% of the pot, each training game by the net that did not see it (a whole range / one hand)\n")
         print(report(part, fix[seen], np.array([bounty_kind(g) for g in part["game"]])))
     else:
-        nets = []
-        for state in torch.load(args.out):
-            n = make_net(*shape)
+        saved = torch.load(args.nets_file)
+        nets, limits = [], saved["limits"]
+        for state in saved["nets"]:
+            n = make_net(*saved["shape"])
             n.load_state_dict(state)
             nets.append(n.eval())
     if args.test:
         t = load(folders(args.test), cli, args.net)
         print("\n% of the pot, on games never trained on (a whole range / one hand)\n")
-        print(report(t, correction(nets, t)))
+        print(report(t, correction(nets, t, limits)))
         print("\nand with one net instead of the mean of all\n")
-        print(report(t, correction(nets[:1], t)).split("\n| ft")[0])
+        print(report(t, correction(nets[:1], t, limits)).split("\n| ft")[0])
 
 
 if __name__ == "__main__":

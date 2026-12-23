@@ -7,8 +7,10 @@
 //     when card removal is active compute `leaf_blocker_shift`.
 //  2. The net itself (net.cu): 686 features in, the members' summed 338
 //     outputs out.
-//  3. pf_leaf_finalize: average ensemble members, clamp to
-//     `[-room - balanced, 1 + room - balanced]`, add blocker shift if active,
+//  3. With tournament payouts, the payout net (leaf_icm.cu) adds what the
+//     payouts change to the shift.
+//  4. pf_leaf_finalize: average ensemble members, clamp to
+//     `[-room - balanced, 1 + room - balanced]`, add the shift if active,
 //     and replace or blend into `d_leaf_corr`.
 
 typedef unsigned int u32;
@@ -184,15 +186,15 @@ extern "C" __global__ void pf_leaf_features(
     }
 }
 
-// Average ensemble members, clamp to stack/pot bounds, add blocker shift when
-// active, and replace or blend into `corr`. Grid: (count, 1, 1), block: (192, 1, 1).
+// Average ensemble members, clamp to stack/pot bounds, add the shift (of the
+// blockers, the payouts or both) when active, and replace or blend into `corr`. Grid: (count, 1, 1), block: (192, 1, 1).
 extern "C" __global__ void pf_leaf_finalize(
     const u32* __restrict__ active,
     const float* __restrict__ feat,
     const float* __restrict__ out_sum,
     const float* __restrict__ shift,
     const float* __restrict__ room,
-    u32 count, int members, int use_removal, int replace, float weight,
+    u32 count, int members, int use_shift, int replace, float weight,
     float* corr)
 {
     u32 i = blockIdx.x;
@@ -214,7 +216,7 @@ extern "C" __global__ void pf_leaf_finalize(
         if (members > 1) v *= inv_m;
         float b = bal[j];
         float c = isfinite(v) ? fminf(fmaxf(v, -r - b), 1.f + r - b) : 0.f;
-        if (use_removal) c += shift_row[j];
+        if (use_shift) c += shift_row[j];
         dst[j] = replace ? c : (1.f - weight) * dst[j] + weight * c;
     }
 }

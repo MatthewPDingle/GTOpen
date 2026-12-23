@@ -21,6 +21,7 @@ use std::time::Instant;
 use super::{
     equity::{class_prob, NUM_CLASSES},
     leaf_fix::LeafFix,
+    leaf_icm::{PayoutFlop, PayoutNet},
     leaf_total::{book_leaf, leaf_total, LeafBooks, LeafSums, LeafTotal},
     leafnet::{pot_type_for_raises, LeafNet, LeafSpot},
     PreflopSolver, KIND_ACTION, KIND_POT_SHARE,
@@ -91,8 +92,18 @@ pub(crate) struct LeafState {
     /// Research setting: corrections from a file, added to the net's output
     /// (leaf_fix.rs). None by default.
     pub(crate) fix: Option<LeafFixAt>,
+    /// The payout net of a tournament game (leaf_icm.rs), whose output is
+    /// part of the corrections. None without payouts, and in games that
+    /// name none.
+    pub(crate) payout: Option<LeafPayouts>,
     /// Where the time of the last refresh went.
     pub(crate) seconds: LeafSeconds,
+}
+
+/// The payout net and what the payouts make of every learned terminal.
+pub(crate) struct LeafPayouts {
+    pub(crate) net: Arc<PayoutNet>,
+    pub(crate) flops: Vec<PayoutFlop>,
 }
 
 /// A corrections file matched to this game's learned terminals.
@@ -267,8 +278,53 @@ impl PreflopSolver {
             version: 0,
             books,
             fix,
+            payout: None,
             seconds: LeafSeconds::default(),
         }));
+        match self.cfg.leaf_net_icm.as_deref() {
+            Some(name) => self.install_payout_net(PayoutNet::load_shipped(name)?),
+            None => Ok(()),
+        }
+    }
+
+    /// Correct the learned terminals for the payouts with this net from here
+    /// on (a game's own net at build; tests and research). Without payouts,
+    /// or with another `stack_off` than the net was trained with, nothing
+    /// changes.
+    pub fn install_payout_net(&mut self, net: Arc<PayoutNet>) -> Result<(), String> {
+        let Some(st) = self.leaf.as_ref() else {
+            return Err("the payout net corrects a leaf net, and this game has none".into());
+        };
+        let stack_off = match &self.cfg.icm {
+            Some(icm) if icm.stack_off == super::icm::default_stack_off() => icm.stack_off,
+            _ => return Ok(()),
+        };
+        let flops = st
+            .nodes
+            .par_iter()
+            .zip(&st.seats)
+            .map(|(&node, seats)| {
+                let nd = &self.nodes[node as usize];
+                let seats = seats.map(usize::from);
+                let icm = self
+                    .export_icm(nd, &seats, true)
+                    .expect("a tournament game");
+                let stack = seats
+                    .iter()
+                    .map(|&q| self.cfg.left(q, nd.invested[q]))
+                    .fold(f64::MAX, f64::min);
+                net.flop(
+                    &icm,
+                    nd.pot,
+                    stack,
+                    pot_type_for_raises(nd.raises),
+                    stack_off,
+                )
+            })
+            .collect();
+        if let Some(st) = self.leaf.as_mut() {
+            st.payout = Some(LeafPayouts { net, flops });
+        }
         Ok(())
     }
 
@@ -605,6 +661,12 @@ impl PreflopSolver {
         self.leaf.as_ref().map(|st| &st.net)
     }
 
+    /// The payout net of this game and its flops (leaf_icm.rs).
+    #[cfg(feature = "gpu")]
+    pub(crate) fn leaf_payout_net(&self) -> Option<&LeafPayouts> {
+        self.leaf.as_ref()?.payout.as_ref()
+    }
+
     /// `(replace, weight)` for the next scheduled refresh, matching
     /// `refresh_leaf_values`.
     #[cfg(feature = "gpu")]
@@ -925,6 +987,22 @@ impl PreflopSolver {
                     leaf.invested,
                     leaf.known,
                 );
+                // what the payouts change, as a share of the pot (leaf_icm.rs)
+                if let Some(p) = &st.payout {
+                    let share: Vec<f32> = corr
+                        .iter()
+                        .zip(&leaf.balanced)
+                        .map(|(c, b)| c + b)
+                        .collect();
+                    let range = [
+                        &leaf.x[..NUM_CLASSES],
+                        &leaf.x[NUM_CLASSES..2 * NUM_CLASSES],
+                    ];
+                    let more = p.net.correction(&p.flops[leaf.k], range, &share);
+                    for (c, d) in corr.iter_mut().zip(more) {
+                        *c += d;
+                    }
+                }
                 // with blockers on, count the correction from the plain share (leaf_blocker_shift)
                 if let Some(shift) = &leaf.shift {
                     for (c, d) in corr.iter_mut().zip(shift) {
@@ -2347,6 +2425,89 @@ mod tests {
                 *x > 0.3 * pot && (x - pot).abs() > 1e-2,
                 "{x} for a pot of {pot}"
             );
+        }
+    }
+
+    /// A three-handed 20 bb tournament game with a correction per class.
+    fn payouts_game(icm: serde_json::Value) -> PreflopSolver {
+        let cfg = serde_json::from_value(serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "stack": 20.0, "stacks": [20.0, 14.0, 9.0], "posts": [0.0, 0.5, 1.0],
+            "bb_ante": 1.0, "limp": true, "open_raises": [2.0], "raise_mults": [2.5], "max_raises": 3,
+            "add_allin": true, "realization": "leafnet", "card_removal": true, "icm": icm,
+        }));
+        let mut s = PreflopSolver::new(cfg.unwrap(), table()).unwrap();
+        s.install_leaf_net(Arc::new(constant_net(&pattern(0.04))))
+            .unwrap();
+        s.set_leaf_schedule(u32::MAX, Some(1.0));
+        for _ in 0..10 {
+            s.iterate();
+        }
+        s.refresh_leaf_values().unwrap();
+        s
+    }
+
+    /// The payout net's money arrives as money: what one unit of correction
+    /// is worth at a terminal is the slope the net divided its output by, at
+    /// every flop and for both players, on one scale.
+    #[test]
+    fn the_payout_net_changes_the_money_and_nothing_else() {
+        use crate::preflop::leaf_icm::random_net;
+        let mut s = payouts_game(serde_json::json!({
+            "payouts": [50.0, 30.0, 20.0], "field_groups": [{"stack": 18.0, "count": 5}],
+            "bounties": {"start": 1.0, "seats": [4.0, 1.0, 2.0], "elsewhere": 7.0, "paid": 0.5},
+        }));
+        let before = s.leaf.as_ref().unwrap().corr.clone();
+        s.install_payout_net(Arc::new(random_net(2, 5))).unwrap();
+        s.refresh_leaf_values().unwrap();
+        let st = s.leaf.as_ref().unwrap();
+        let (nodes, players) = (st.nodes.clone(), st.seats.clone());
+        let moved = |k: usize| (st.corr[k] - before[k]).abs();
+        assert!((0..before.len()).map(moved).fold(0.0, f32::max) > 0.02);
+        let reaches: Vec<Vec<f32>> = (0..3)
+            .map(|_| (0..NUM_CLASSES).map(class_prob).collect())
+            .collect();
+        let mut scale: Option<f64> = None;
+        for (k, seats) in players.iter().enumerate() {
+            let node = nodes[k] as usize;
+            let nd = &s.nodes[node];
+            let icm = s.export_icm(nd, &seats.map(usize::from), true).unwrap();
+            let stack = seats
+                .iter()
+                .map(|&q| s.cfg.left(q as usize, nd.invested[q as usize]))
+                .fold(f64::MAX, f64::min);
+            let prices = icm.flop_prices(nd.pot, stack);
+            let spr = stack / nd.pot;
+            let w = 0.4 / (0.4 + spr);
+            for side in 0..2 {
+                let [win, lose, win_all, lose_all, _] = prices[side];
+                let slope = (1.0 - w) * (win - lose) + w * (win_all - lose_all) / (1.0 + 2.0 * spr);
+                // what a share is worth to the solve: its value with every share a tenth higher
+                let mut price = |corr: f32| {
+                    let mut out = vec![0f32; NUM_CLASSES];
+                    s.leaf.as_mut().unwrap().corr.fill(corr);
+                    s.terminal_value(node, seats[side] as usize, &reaches, &mut out);
+                    out[84] as f64
+                };
+                let per_share = (price(0.1) - price(0.0)) / 0.1;
+                let ratio = per_share / slope;
+                let scale = *scale.get_or_insert(ratio);
+                assert!(
+                    (ratio / scale - 1.0).abs() < 2e-3,
+                    "flop {k}, side {side}: {ratio} vs {scale}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_payout_net_leaves_a_winner_take_all_game_alone() {
+        use crate::preflop::leaf_icm::random_net;
+        let mut s = payouts_game(serde_json::json!({"payouts": [100.0], "field": [20.0, 35.0]}));
+        let before = s.leaf.as_ref().unwrap().corr.clone();
+        s.install_payout_net(Arc::new(random_net(2, 5))).unwrap();
+        s.refresh_leaf_values().unwrap();
+        for (a, b) in before.iter().zip(&s.leaf.as_ref().unwrap().corr) {
+            assert!((a - b).abs() < 1e-5, "{a} vs {b}");
         }
     }
 }
