@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.67.2 - 2026-12-23
+
+- My Hands: the box that shows which hands a WHY line means no longer has an empty half. On lines like Value, where the last column reads CALLS OR RAISES, the table dropped under the small chart; now it sits beside it, as it does for the other lines.
+- In that box, the hands of a cost line (Gets raised, Loses action, Pays off) are now blue on the chart. They were light grey on the range's own grey and could hardly be told apart.
+
 ## 1.67.1 - 2026-12-23
 
 - After the flop: spots too big for your graphics card now solve faster, and more of them stay on the card. When a spot does not fit, GTOpen keeps its numbers in a smaller form. There is nothing to set.
