@@ -9,7 +9,7 @@
 // tools/test_report_why.mjs.
 
 import { texOf } from './textures.js';
-import { GROUPS, ENDS, GAINS, COSTS, sharesOf, mainOf, storyOf, QUIET, PLAYED } from './why.js';
+import { GROUPS, HOW, GAINS, COSTS, sharesOf, mainOf, storyOf, QUIET, PLAYED } from './why.js';
 import { FLOP_KINDS, MIN_FLOPS, MIN_SHARE } from './report_short.js';
 
 /** The server's part order (PARTS in reasons.rs). The ninth, a call's split
@@ -22,7 +22,7 @@ const NP = PART_ORDER.length;
 export const MIN_HAND_SHARE = 0.01;
 
 const blank = () => ({ reach: 0, betting: 0, all: new Array(NP).fill(0), bet: new Array(NP).fill(0), who: PART_ORDER.map(() => new Map()),
-  how: PART_ORDER.map(() => ENDS.map(() => 0)) });
+  how: PART_ORDER.map(() => HOW.map(() => 0)) });
 
 function add(acc, g, weight) {
   acc.reach += weight * g.reach;

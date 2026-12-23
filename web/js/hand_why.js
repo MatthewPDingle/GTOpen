@@ -11,7 +11,7 @@
 // with split = { v: the rules it was made by (RULES), base, target, river,
 // closes, gain, parts: [in PARTS' order; the last ones missing in an older
 // check], who: [per part, [[group, amount], ...]], how: [per part, its amount
-// by how the pot ends, see ENDS in why.js], from: [per part, the hands it
+// by how the pot ends, see HOW in why.js], from: [per part, the hands it
 // comes from, see hand_who.js] }, or d.why = { none:
 // 'fold' | 'range' | 'quiet' | 'plain' } when there is nothing solved to
 // compare (see `whyNote`). This file turns that into the rows and words the

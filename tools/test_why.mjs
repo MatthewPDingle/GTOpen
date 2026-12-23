@@ -204,6 +204,23 @@ assert.equal(partLabel('later', { closes: true }), 'Bluffs later');
   assert.equal(partText('bloat', ['gutshots'], { how: folds }), 'called by gutshots, and has to fold a bigger pot later');
   assert.equal(partText('bloat', ['gutshots'], { how: loses }), 'called by gutshots, and the bigger pot costs it later');
   assert.equal(partText('bloat', ['gutshots'], { how: folds, closes: true }), 'ahead of gutshots now, has to fold to them later');
+  // worse hands that pay more after a check: the pot is not what costs
+  const less = [-0.6, 0.1, 0, -0.1, -0.1, 0];
+  assert.equal(partText('bloat', ['top pair'], { how: less }), 'called by top pair, which pay more after a check');
+  assert.equal(partLabel('bloat', { how: less }), 'Wins less');
+  assert.equal(partLabel('bloat', { how: loses }), 'Bigger pot');
+  // whether the hands of a gain call or raise (a worse hand that raises)
+  const raise = x => [0.8, 0.2, 0, 0, 0, x];
+  assert.equal(partText('value', ['ace high'], { how: raise(0.1) }), 'called by ace high');
+  assert.equal(partText('value', ['ace high'], { how: raise(0.5) }), 'called or raised by ace high');
+  assert.equal(partText('value', ['ace high'], { how: raise(0.9) }), 'raised by worse: ace high');
+  assert.equal(partText('draw', ['ace high'], { how: raise(0.9), own: G('fd') }), 'raised by ace high, with a bigger pot for when it hits');
+  assert.equal(partText('later', ['overpairs'], { how: raise(0.9) }), 'raised by overpairs, which fold to a raise back');
+  // a block: what it costs against the hands that call it, or raise it
+  const block = x => [0, 0, 0, 0.1, 0.9, x];
+  assert.equal(partText('block', ['sets'], { how: block(0) }), 'called by sets, for less than a check costs');
+  assert.equal(partText('block', ['sets'], { how: block(1) }), 'raised by sets, and loses less than after a check');
+  assert.equal(partText('block', ['sets'], { how: block(0.5) }), 'loses less to sets than after a check');
   // what a folded hand would have done: bluffed, or caught up
   assert.equal(partText('denial', ['air'], { how: [-1, 1.2, 0, 0.5, 0.2] }), 'folds out air before they can bluff');
   assert.equal(partText('denial', ['air'], { how: [-1, 1.2, 0, 0.2, 0.5] }), 'folds out air before a free card');
@@ -245,16 +262,20 @@ assert.equal(partLabel('later', { closes: true }), 'Bluffs later');
   assert.equal(name({ bluff: 1 }, { own: G('fd') }), 'Semi-bluff', 'a draw');
   assert.equal(name({ bluff: 1, draw: 0.4 }, { own: G('ace_high') }), 'Semi-bluff', 'or enough of the gain comes from calls');
   assert.equal(name({ bluff: 1, draw: 0.1 }, { own: G('ace_high') }), 'Bluff');
-  assert.equal(name({ bluff: 1, draw: 0.5 }, { own: G('weak_pair') }), 'Bluff and block', 'a made hand turned into a bluff is no semi-bluff');
+  assert.equal(name({ bluff: 1, draw: 0.5 }, { own: G('weak_pair') }), 'Semi-bluff', 'a pair can get there too');
+  assert.equal(name({ bluff: 1, draw: 0.5 }, { own: G('weak_pair'), told: false }), 'Bluff and block', 'an older server: most of it is a block');
   assert.equal(name({ bluff: 1, draw: 0.2 }, { own: G('third_pair') }), 'Bluff');
   assert.equal(name({ bluff: 1, draw: 0.4 }), 'Semi-bluff', 'hands of several kinds together go by the money');
   assert.equal(name({ bluff: 1 }, { own: G('fd'), river: true }), 'Bluff', 'the river has no semi-bluff');
   assert.equal(name({ draw: 1, bluff: 0.6 }, { own: G('oesd') }), 'Semi-bluff', 'both reasons are one kind of bet');
   // better hands call and the bet still does better
-  assert.equal(name({ draw: 1, value: 0.2 }, { own: G('second_pair') }), 'Block bet');
+  assert.equal(name({ block: 1, value: 0.2 }, { own: G('second_pair') }), 'Block bet');
+  assert.equal(name({ draw: 1, value: 0.2 }, { own: G('second_pair'), told: false }), 'Block bet', 'an older server');
   assert.equal(name({ draw: 1 }, { own: G('gutshot') }), 'Semi-bluff');
-  assert.equal(name({ draw: 1 }, { own: G('gutshot'), river: true }), 'Block bet');
-  assert.equal(name({ value: 1, draw: 0.9 }, { own: G('second_pair') }), 'Value bet and block');
+  assert.equal(name({ block: 1 }, { own: G('gutshot'), river: true }), 'Block bet');
+  assert.equal(name({ value: 1, block: 0.9 }, { own: G('second_pair') }), 'Value bet and block');
+  // folds now and folds later are one reason
+  assert.equal(name({ bluff: 0.5, later: 0.5, value: 0.8 }, { own: G('no_made') }), 'Bluff and value');
   // nothing to gain: no kind of bet
   assert.equal(betType(P(), {}), null);
   assert.equal(typeLabel(null, v), '');

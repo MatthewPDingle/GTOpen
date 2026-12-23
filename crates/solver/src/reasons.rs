@@ -261,6 +261,10 @@ fn strengths(hands: &[HandInfo], board: &[Card]) -> Vec<u32> {
         .collect()
 }
 
+/// What a part keeps of how it comes about: the five endings (`Ends`) and,
+/// last, how much of the part the other player's raises bring.
+const HOW: usize = ENDS + 1;
+
 /// What a hand gets in all, however the pot ends.
 fn worth(e: &Ends) -> f64 {
     e.iter().map(|x| x[1]).sum()
@@ -285,8 +289,8 @@ struct HandRow {
     target: f64,
     parts: [f64; NP],
     who: Vec<f64>,
-    /// Per part, by how the pot ends.
-    how: [[f64; ENDS]; NP],
+    /// Per part, by how the pot ends and what raises bring of it (`HOW`).
+    how: [[f64; HOW]; NP],
 }
 
 /// Everything fixed before the first step: the decision, the two actions
@@ -398,7 +402,7 @@ pub struct ReasonsAcc {
     ng: usize,
     parts: Vec<f64>,
     who: Vec<f64>,
-    how: Vec<[f64; ENDS]>,
+    how: Vec<[f64; HOW]>,
     cfv_base: Vec<f64>,
     cfv_target: Vec<f64>,
 }
@@ -424,8 +428,10 @@ pub struct ReasonsHand {
     /// Per part, how it comes about: the same amount by how the pot ends
     /// (`Ends`' order: the hand wins the showdown, takes the pot because the
     /// other player folds, splits it, folds, loses the showdown), each
-    /// counted from folding at the decision. A part's five add up to it;
-    /// `[]` for a part that is nothing.
+    /// counted from folding at the decision. A part's five add up to it.
+    /// The sixth is what raises bring of the part (against ace high that
+    /// raises more often than it calls, "called by ace high" would be
+    /// untrue). `[]` for a part that is nothing.
     pub how: Vec<Vec<f32>>,
 }
 
@@ -641,7 +647,7 @@ pub fn why_summary(view: &ReasonsView, own: &[u16]) -> WhySummary {
     let mut bet = vec![[0f64; NP]; ng];
     // the other player's kinds and, last, the hands level with the bettor's
     let mut who = vec![vec![vec![0f64; ng + 1]; NP]; ng];
-    let mut how = vec![[[0f64; ENDS]; NP]; ng];
+    let mut how = vec![[[0f64; HOW]; NP]; ng];
     for (i, h) in view.hands.iter().enumerate() {
         let (Some(parts), true) = (&h.parts, h.reach > 1e-9) else {
             continue;
@@ -957,7 +963,7 @@ impl Solver {
             ng,
             parts: vec![0.0; nh * NP],
             who: vec![0.0; nh * NP * ng],
-            how: vec![[0.0; ENDS]; nh * NP],
+            how: vec![[0.0; HOW]; nh * NP],
             cfv_base: vec![0.0; nh],
             cfv_target: vec![0.0; nh],
         })
@@ -1104,7 +1110,7 @@ impl Solver {
             target: 0.0,
             parts: [0.0; NP],
             who: vec![0.0; NP * ng],
-            how: [[0.0; ENDS]; NP],
+            how: [[0.0; HOW]; NP],
         };
         // The units: what each kind of the opponent's hands, on each side of
         // this one, brings by each reply (level hands have a kind of their
@@ -1215,6 +1221,9 @@ impl Solver {
                     for (h, x) in row.how[part].iter_mut().zip(by) {
                         *h += x;
                     }
+                    if plan.reply_kind[k] == Reply::Raise {
+                        row.how[part][ENDS] += g;
+                    }
                 }
             }
         }
@@ -1303,7 +1312,7 @@ impl Solver {
             .map(|i| {
                 let mut parts = [0f64; NP];
                 parts.copy_from_slice(&acc.parts[i * NP..(i + 1) * NP]);
-                let mut how = [[0f64; ENDS]; NP];
+                let mut how = [[0f64; HOW]; NP];
                 how.copy_from_slice(&acc.how[i * NP..(i + 1) * NP]);
                 let row = HandRow {
                     base: acc.cfv_base[i],

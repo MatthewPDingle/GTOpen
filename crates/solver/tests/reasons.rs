@@ -1012,6 +1012,7 @@ fn check_two_against_the_plain_way(
             }
         }
         let mut sums = vec![BTreeMap::<u16, f64>::new(); PARTS.len()];
+        let mut raises = vec![0.0; PARTS.len()];
         for (&(k, side, group), &x) in plain_units {
             let (part, brings) = units.get(&(k, side, group)).copied().unwrap_or((0, 0.0));
             assert!(
@@ -1039,6 +1040,9 @@ fn check_two_against_the_plain_way(
             };
             assert!(may.contains(&named), "{}: {named} {x}", h.combo);
             *sums[part as usize].entry(group).or_default() += x;
+            if kinds[k] == "raise" {
+                raises[part as usize] += x;
+            }
         }
         for k in 0..PARTS.len() {
             let sum: f64 = sums[k].values().sum();
@@ -1049,7 +1053,15 @@ fn check_two_against_the_plain_way(
                 PARTS[k],
                 parts[k],
             );
-            let ends: f64 = h.how[k].iter().map(|&x| x as f64).sum();
+            let ends: f64 = h.how[k].iter().take(5).map(|&x| x as f64).sum();
+            let raised = h.how[k].get(5).map_or(0.0, |&x| x as f64);
+            assert!(
+                (raised - raises[k]).abs() < 1e-2,
+                "{} {}: raises bring {raised} vs {}",
+                h.combo,
+                PARTS[k],
+                raises[k],
+            );
             assert!(
                 (parts[k] as f64 - ends).abs() < 1e-3,
                 "{} {}: {} by ending {ends}",

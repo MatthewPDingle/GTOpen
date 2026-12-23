@@ -18,15 +18,18 @@ const NAME = new Map([...GROUPS.map((g, i) => [g[2], i]), ['the same hand', SAME
 const RULES = [
   // [the words, what they say of the hands named]
   [/^called by better: (.*)$/, { reply: 'call', side: -1 }],
-  [/^called by (.*?), with a bigger pot for when it (?:hits|improves)$/, { reply: 'stay', side: -1, how: 'wins' }],
-  [/^called by (.*?), which folds? to a later bet$/, { reply: 'stay', side: -1, how: 'takes' }],
-  [/^raised by (.*?), which folds? to a raise back$/, { reply: 'raise', side: -1, how: 'takes' }],
+  [/^(called|raised|called or raised) by (.*?), with a bigger pot for when it (?:hits|improves)$/, { side: -1, gain: true, how: 'wins' }],
+  [/^(called|raised|called or raised) by (.*?), which folds? to a (?:later bet|raise back)$/, { side: -1, gain: true, how: 'takes' }],
   [/^called by (.*?), and still loses less than after a .*$/, { reply: 'stay', side: -1, how: 'less' }],
+  [/^called by (.*?), for less than a .* costs$/, { reply: 'call', side: -1, gain: true, how: 'less' }],
+  [/^raised by (.*?), and loses less than after a .*$/, { reply: 'raise', side: -1, gain: true, how: 'less' }],
   [/^loses less to (.*?) than after a .*$/, { reply: 'stay', side: -1, how: 'less' }],
+  [/^called by (.*?), which pays? more after a .*$/, { reply: 'call', side: 1, also: 0, how: 'pays less' }],
   [/^called by (.*?), and (?:the bigger pot costs it later|has to fold a bigger pot later)$/, { reply: 'call', side: 1, also: 0 }],
   [/^called by (.*?), and still (?:comes out ahead|does better than after a .*)$/, { reply: 'stay', side: -1 }],
   [/^called by (.*?): the split pot pays more rake$/, { reply: 'call', side: 0 }],
-  [/^called by (.*)$/, { reply: 'stay', side: 1 }],
+  [/^raised by worse: (.*)$/, { reply: 'raise', side: 1, gain: true }],
+  [/^(called|called or raised) by (.*)$/, { side: 1, gain: true }],
   [/^raised by (.*?)(?:, and has to fold)?$/, { reply: 'raise' }],
   [/^folds out (.*?), which pays? more after a .*$/, { reply: 'fold' }],
   [/^folds out (.*?) before (?:a free card|they can bluff)$/, { reply: 'fold', side: 1 }],
@@ -44,8 +47,10 @@ export function claims(text) {
   for (const [words, says] of RULES) {
     const m = words.exec(text);
     if (!m) continue;
-    const named = m[1].split(/, | and /).map(n => ({ side: /^(better|weaker) /.exec(n)?.[1], group: NAME.get(n.replace(/^(better|weaker) /, '')) }));
-    return { ...says, named };
+    // "called by", "raised by" or both: which of the two the hands do
+    const reply = says.reply ?? { called: 'call', raised: 'raise', 'called or raised': 'stay' }[m[1]];
+    const named = m[m.length - 1].split(/, | and /).map(n => ({ side: /^(better|weaker) /.exec(n)?.[1], group: NAME.get(n.replace(/^(better|weaker) /, '')) }));
+    return { ...says, reply, named };
   }
   throw new Error(`no rule for the words: ${text}`);
 }
@@ -63,19 +68,24 @@ export function untrue(row, x) {
     const name = group === SAME_HAND ? 'the same hand' : GROUPS[group][2];
     if (!on.length) { out.push([name, want > 0 ? 'none is behind now' : 'none is ahead now']); continue; }
     // how the money comes about against them, over the replies the line is about
-    const by = [0, 0, 0, 0, 0];
+    const by = [0, 0, 0, 0, 0], brings = { fold: 0, call: 0, raise: 0 };
     let does = 0, held = 0;
     for (const p of on) {
       const all = sum(p.base.map(e => e.often));
       held += p.share;
       x.replies.forEach((r, k) => {
-        if (c.reply && !(c.reply === 'stay' ? r !== 'fold' : r === c.reply)) return;
         const f = all > 0 ? sum(p.after[k].map(e => e.often)) / all : 0;
+        brings[r] += sum(p.after[k].map(e => e.bb)) - f * sum(p.base.map(e => e.bb));
+        if (c.reply && !(c.reply === 'stay' ? r !== 'fold' : r === c.reply)) return;
         does += f * p.share;
         p.after[k].forEach((e, n) => { by[n] += e.bb - f * p.base[n].bb; });
       });
     }
     if (c.reply && does < 0.02 * held && does < 0.002) { out.push([name, `hardly ever ${c.reply}s`]); continue; }
+    // a gain that says "called by" of hands whose raises bring it, or the
+    // other way round
+    if (c.gain && c.reply === 'call' && brings.raise > 3 * Math.max(brings.call, 0)) { out.push([name, 'it is their raises that bring it']); continue; }
+    if (c.gain && c.reply === 'raise' && brings.call > 3 * Math.max(brings.raise, 0)) { out.push([name, 'it is their calls that bring it']); continue; }
     if (!c.how) continue;
     const [wins, takes, splits, folds, loses] = by, shows = wins + splits, less = folds + loses;
     if (c.how === 'wins' && on.every(p => p.wins === 0)) out.push([name, 'can never be outdrawn']);
@@ -83,6 +93,7 @@ export function untrue(row, x) {
     else if (c.how === 'wins' && takes > shows) out.push([name, 'they fold later, it does not win']);
     else if (c.how === 'takes' && !(takes > shows)) out.push([name, 'they do not fold later']);
     else if (c.how === 'less' && !(less > 0)) out.push([name, 'does not lose less']);
+    else if (c.how === 'pays less' && !(shows + takes < 0)) out.push([name, 'does not pay more the other way']);
   }
   return out;
 }

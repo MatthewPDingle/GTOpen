@@ -45,12 +45,13 @@ export function units(x, closes) {
 
 /** A kept split `w` made again by the rules here, as the check would keep it. */
 export function resplit(w, x) {
-  const parts = PARTS.map(() => 0), who = PARTS.map(() => new Map()), how = PARTS.map(() => [0, 0, 0, 0, 0]);
+  const parts = PARTS.map(() => 0), who = PARTS.map(() => new Map()), how = PARTS.map(() => [0, 0, 0, 0, 0, 0]);
   for (const u of units(x, w.closes)) {
     const k = PARTS.indexOf(u.part);
     parts[k] += u.amount;
     who[k].set(u.group, (who[k].get(u.group) || 0) + u.amount);
     u.by.forEach((v, n) => { how[k][n] += v; });
+    if (u.reply === 'raise') how[k][5] += u.amount;
   }
   return { ...w, v: RULES, parts, who: who.map(m => [...m]), how, from: undefined };
 }
