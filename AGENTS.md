@@ -758,7 +758,14 @@ the reader gives such a hand `tour` (the tournament's number), and
 that could be won or lost are within `FAR_DEPTH` (a quarter) of the game's,
 the user's against the biggest other one and against every player who called
 or raised before the flop. A site's stacks are before the ante, the Lab's
-after it. A cash hand keeps its note instead: there the odd stack is the
+after it. With payouts that is not enough: `prizeMisfit` also compares how
+often an all-in has to win to break even (`needToWin` in `web/js/icm.js`,
+`node tools/test_icm.mjs`) at the hand's stacks and at the game's, within
+`FAR_NEED` (5 points) against each player who put money in and on average
+against those still in when the user first acts (10 bb beside 100 and 12 needs
+69%, beside 56 and 56 it is 54%). Comparing every stack instead was tried on
+the same solves: it refused nearly every hand and told good grades from bad
+ones less well. A cash hand keeps its note instead: there the odd stack is the
 exception, in a tournament it is every level. Knockouts are `odd` (no bounty
 model), found by the seat lines, the name or a buy-in in three parts; so is
 an ante the big blind alone paid, which a hand has no place for yet. In a
