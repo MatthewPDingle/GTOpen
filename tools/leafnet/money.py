@@ -16,8 +16,10 @@ player and for the other one, is
     bounty  what knocking the other player out pays, in pots
 
 (IcmPricer's prices, `PostflopIcm::flop_prices`), all zero in a game for chips.
-Its output is multiplied by these six numbers, so in a game for chips the
-correction is exactly zero, whatever it learned.
+It changes the formula's all-in chance hand by hand, and adds a value that is
+multiplied by these six numbers. In a game for chips the formula gives the same
+price whatever the all-in chance, so there the correction is exactly zero,
+whatever the net learned.
 
 One small net is shared by all 169 hands: a hand is its cards, its weight in
 the range and its chip share, next to a summary of both ranges. The chip shares
@@ -26,7 +28,8 @@ solve minus the formula on the CHIP solve of the same flop, so neither the leaf
 net's own error nor most of the flop's luck is in it.
 
 The report gives the formula's error with and without the correction on games
-never trained on, in % of the pot, with the flops' luck taken out as in
+never trained on (the test games, and each training game by the net that did
+not see it, by kind of bounty), in % of the pot, with the flops' luck taken out as in
 depths.py. "+ Leafnet" is the whole error in the Preflop Lab: the chip share
 from the leaf net, too.
 """
@@ -50,13 +53,19 @@ K = 0.4
 COMBOS = None
 
 
-def formula(share, prices, spr, k=K):
-    """The Lab's price of a chip share, in bb. share (..., 169), prices (..., 5), spr (...)."""
+def branches(share, prices, spr):
+    """A chip share's worth in bb when the pot is all that is played for, and when the stacks go in.
+    share (..., 169), prices (..., 5), spr (...)."""
     w0, l0, w1, l1 = (prices[..., i, None] for i in range(4))
     s = spr[..., None]
-    w = k / (k + s)
-    q = (share + s) / (1 + 2 * s)
-    return (1 - w) * (l0 + share * (w0 - l0)) + w * (l1 + q * (w1 - l1))
+    return l0 + share * (w0 - l0), l1 + (share + s) / (1 + 2 * s) * (w1 - l1)
+
+
+def formula(share, prices, spr, k=K):
+    """The Lab's price of a chip share, in bb."""
+    pot, stacks = branches(share, prices, spr)
+    w = k / (k + spr[..., None])
+    return (1 - w) * pot + w * stacks
 
 
 def money_inputs(prices, spr):
@@ -122,11 +131,14 @@ def tensors(d, device="cpu"):
     m = np.concatenate([flat(d["m"]), flat(other(d["m"]))], axis=1)
     table = np.concatenate([np.log(spr), K / (K + spr), seat, np.repeat(d["kind"], 2, axis=0), np.tanh(m)], axis=1)
     target = (d["money"] - formula(d["solved"], d["prices"], d["spr"])) / d["unit"][..., None]
-    return dict(own=t(np.stack([flat(d["range"]), flat(d["share"]) - 0.5], -1)), their=t(np.stack([flat(other(d["range"])), flat(other(d["share"])) - 0.5], -1)),
+    pot, stacks = branches(d["share"], d["prices"], d["spr"])
+    return dict(gap=t(flat((stacks - pot) / d["unit"][..., None])), allin=t(K / (K + spr)),
+                own=t(np.stack([flat(d["range"]), flat(d["share"]) - 0.5], -1)), their=t(np.stack([flat(other(d["range"])), flat(other(d["share"])) - 0.5], -1)),
                 table=t(table), m=t(m), target=t(flat(target) * (flat(d["w"]) > 0)), w=t(flat(d["w"])))
 
 
 def make_net(width=64, pool=24):
+    """A hand's correction, in pots of what the pot is worth (`unit`)."""
     import torch
     L, R, S = torch.nn.Linear, torch.nn.SiLU, torch.nn.Sequential
 
@@ -138,7 +150,7 @@ def make_net(width=64, pool=24):
             self.register_buffer("cards", c)
             self.register_buffer("combos", (6 * pair + 4 * suited + 12 * (1 - pair) * (1 - suited)) / 12)
             self.hand = S(L(8, width), R(), L(width, pool))
-            self.head = S(L(8 + 2 * pool + 13, width), R(), L(width, width), R(), L(width, 6))
+            self.head = S(L(8 + 2 * pool + 13, width), R(), L(width, width), R(), L(width, 7))
             with torch.no_grad():
                 self.head[-1].weight *= 0.1
                 self.head[-1].bias.zero_()
@@ -148,11 +160,14 @@ def make_net(width=64, pool=24):
             w = r[..., :1] * self.combos[None, :, None]
             return x, (self.hand(x) * w).sum(1) / w.sum(1).clamp_min(1e-6)
 
-        def forward(self, own, their, table, m):
-            x, a = self.pooled(own)
-            _, b = self.pooled(their)
-            ctx = torch.cat([a, b, table], -1)[:, None].expand(-1, NC, -1)
-            return (self.head(torch.cat([x, ctx], -1)) * m[:, None]).sum(-1)
+        def forward(self, t):
+            x, a = self.pooled(t["own"])
+            _, b = self.pooled(t["their"])
+            ctx = torch.cat([a, b, t["table"]], -1)[:, None].expand(-1, NC, -1)
+            out = self.head(torch.cat([x, ctx], -1))
+            w = t["allin"]
+            more = torch.sigmoid(torch.logit(w) + out[..., 6]) - w
+            return (out[..., :6] * t["m"][:, None]).sum(-1) + more * t["gap"]
 
     return MoneyNet()
 
@@ -164,7 +179,7 @@ def loss_of(pred, t):
     return ((t["w"] * d ** 2).sum(1) / mass).mean() + 3 * (((t["w"] * d).sum(1) / mass) ** 2).mean()
 
 
-def train_one(d, seed, steps, held, log=print):
+def train_one(d, seed, steps, held, log=print, width=64):
     """One net; stops at its best on the held-out training games."""
     import torch
     torch.manual_seed(seed)
@@ -172,7 +187,7 @@ def train_one(d, seed, steps, held, log=print):
     row_held = np.repeat(np.isin(d["game"], list(held)), 2)
     tr, va = torch.tensor(np.nonzero(~row_held)[0]), torch.tensor(np.nonzero(row_held)[0])
     part = lambda i: {k: v[i] for k, v in t.items()}
-    net = make_net()
+    net = make_net(width)
     opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-2)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps, 2e-5)
     best, state = float("inf"), None
@@ -180,13 +195,13 @@ def train_one(d, seed, steps, held, log=print):
     for step in range(steps + 1):
         if step % 100 == 0:
             with torch.no_grad():
-                v = float(loss_of(net(val["own"], val["their"], val["table"], val["m"]), val))
+                v = float(loss_of(net(val), val))
             if v < best:
                 best, state = v, copy.deepcopy(net.state_dict())
         if step == steps:
             break
         b = part(tr[torch.randint(len(tr), (128,))])
-        loss = loss_of(net(b["own"], b["their"], b["table"], b["m"]), b)
+        loss = loss_of(net(b), b)
         opt.zero_grad()
         loss.backward()
         opt.step()
@@ -202,12 +217,28 @@ def correction(nets, d):
     import torch
     t = tensors(d)
     with torch.no_grad():
-        out = sum(n(t["own"], t["their"], t["table"], t["m"]) for n in nets) / len(nets)
+        out = sum(n(t) for n in nets) / len(nets)
     return out.double().numpy().reshape(-1, 2, NC) * d["unit"][..., None]
 
 
-def report(d, fix, groups=None):
+def bounty_kind(game):
+    return next((k for k in ("mystery", "pko", "ko") if k in game.split("-")), "none")
+
+
+def held_out(nets, held, d):
+    """Each game's correction from the nets that never saw it, and which flops have one."""
+    fix, seen = np.zeros(d["share"].shape), np.zeros(len(d["pot"]))
+    for n, games in zip(nets, held):
+        i = np.isin(d["game"], list(games))
+        if i.any():
+            fix[i] += correction([n], {k: v[i] for k, v in d.items()})
+            seen[i] += 1
+    return fix / np.maximum(seen, 1)[:, None, None], seen > 0
+
+
+def report(d, fix, by=None):
     """Formula and formula + correction, on the solved and on the leaf net's chip share."""
+    by = d["game"] if by is None else by
     pot = d["pot"][:, None, None]
     fs, fn = formula(d["solved"], d["prices"], d["spr"]), formula(d["share"], d["prices"], d["spr"])
     models = {"formula": fs, "corrected": fs + fix, "formula + Leafnet": fn, "corrected + Leafnet": fn + fix}
@@ -217,7 +248,7 @@ def report(d, fix, groups=None):
     leaves = {l: i for l, i in leaves.items() if len(i) > 1}
     if not leaves:
         return "every pot has one flop only: nothing to measure"
-    game = {l: d["game"][i[0]] for l, i in leaves.items()}
+    group = {l: by[i[0]] for l, i in leaves.items()}
     rng = np.random.default_rng(1)
     lines = ["| | pots | " + " | ".join(f"{m}: range / hand" for m in models) + " |", "|---|---|" + "---|" * len(models)]
     err = {}
@@ -228,7 +259,7 @@ def report(d, fix, groups=None):
             u = pair_products(e[i], d["w"][i])
             W = np.where(np.isfinite(u), d["w"][i].sum(0), 0)
             err[m, l] = (pair_products(a, np.ones_like(a)).mean(), (W * np.nan_to_num(u)).sum() / max(W.sum(), 1e-9))
-    names = [("all", list(leaves))] + [(g, [l for l in leaves if game[l] == g]) for g in (groups or sorted(set(game.values())))]
+    names = [("all", list(leaves))] + [(g, [l for l in leaves if group[l] == g]) for g in sorted(set(group.values()))]
     for name, ls in names:
         cells = []
         for m in models:
@@ -251,6 +282,7 @@ def main():
     ap.add_argument("--solve-cli")
     ap.add_argument("--steps", type=int, default=4000)
     ap.add_argument("--nets", type=int, default=5, help="nets to average, each with other held-out games")
+    ap.add_argument("--width", type=int, default=64)
     ap.add_argument("--games", type=int, help="train on the first N games only (is more data worth it?)")
     ap.add_argument("--out", default="money.pt")
     args = ap.parse_args()
@@ -265,18 +297,24 @@ def main():
         print(f"{len(d['pot'])} flops of {len(set(d['leaf']))} pots in {len(games)} games")
         order = np.random.default_rng(0).permutation(games)
         held = [set(order[i::args.nets]) for i in range(args.nets)] if len(games) >= args.nets else [set(order[:1])] * args.nets
-        nets = [train_one(d, s, args.steps, held[s]) for s in range(args.nets)]
+        nets = [train_one(d, s, args.steps, held[s], width=args.width) for s in range(args.nets)]
         torch.save([n.state_dict() for n in nets], args.out)
+        fix, seen = held_out(nets, held, d)
+        part = {k: v[seen] for k, v in d.items()}
+        print("\n% of the pot, each training game by the net that did not see it (a whole range / one hand)\n")
+        print(report(part, fix[seen], np.array([bounty_kind(g) for g in part["game"]])))
     else:
         nets = []
         for state in torch.load(args.out):
-            n = make_net()
+            n = make_net(args.width)
             n.load_state_dict(state)
             nets.append(n.eval())
     if args.test:
         t = load(folders(args.test), cli, args.net)
         print("\n% of the pot, on games never trained on (a whole range / one hand)\n")
         print(report(t, correction(nets, t)))
+        print("\nand with one net instead of the mean of all\n")
+        print(report(t, correction(nets[:1], t)).split("\n| ft")[0])
 
 
 if __name__ == "__main__":

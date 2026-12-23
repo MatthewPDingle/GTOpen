@@ -56,8 +56,11 @@ class Money(unittest.TestCase):
         fix = money.correction([net], t) / t["unit"][..., None]
         want = truth(t["m"], t["share"])
         self.assertLess(np.abs(fix - want).mean(), 0.35 * np.abs(want).mean())
-        t["m"] = np.zeros_like(t["m"])
-        self.assertEqual(np.abs(money.correction([net], t)).max(), 0.0)
+        # what it learned is worth nothing in a game for chips
+        pot, spr = t["pot"][:, None], t["spr"]
+        t["prices"] = np.stack([pot / 2 + 0 * spr, -pot / 2 + 0 * spr, pot / 2 + pot * spr, -pot / 2 - pot * spr, pot / 2 + 0.999 * pot * spr], -1)
+        t["m"], t["unit"] = money.money_inputs(t["prices"], spr)
+        self.assertLess(np.abs(money.correction([net], t)).max(), 1e-5)
         self.assertIn("corrected", money.report(d, money.correction([net], d)))
 
 
