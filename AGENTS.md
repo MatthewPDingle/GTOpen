@@ -1361,6 +1361,39 @@ then `compare`), not a setting. Tests: `tests/warm.rs`, the `Carry` tests in
 `sweep.rs`, `tests/gpu.rs::gpu_warm_start_is_a_head_start`; manual bench
 `tests/warm_bench.rs`.
 
+The quick first pass (`crates/solver/src/first_pass.rs`, card only; the idea is
+Thomas-MMJ's, #291): before a flop is solved from nothing, a much smaller game
+is, in which similar turn cards and similar river cards are one card
+(`clusters.rs`). Its regrets go to every card (each hand takes them from the
+hands that play alike on the card that was solved: suit for suit where that is
+the same hand, else the nearest equities), and the real game then starts as
+every warm start does, with an empty average and the clock at `WARM_CLOCK`.
+- The regrets keep the clock of the rounds they come from (`regrets_ahead`);
+  only the average starts at `WARM_CLOCK`. With both at 20, 6 of 16 flops
+  slipped back after 60 to 170 rounds, to as much as three times their gap: one
+  flop decision starts to swing, a little more each round. A plain solve can do
+  that too (Tc7c3d with rich sizes, after round 280, just past its target), so
+  a rise late in a solve is no proof of a fault in the pass.
+- `Plan::of` / `Plan::of_three` decide by themselves whether a solve gets one:
+  never a setting. Not with locks, fits, a player model or a saved solve, and
+  not in reports, My Hands or the pool generator. It goes by how many strategy
+  entries a round walks, suit twins left out (`walked_entries`): a smaller
+  solve is over before the pass pays. 5090, to 0.3%, 2026-12-23: two players
+  22 flops 65.6 to 58.3 s and four with rich sizes 60.5 to 57.6 s; three
+  players Ks9d4c 236 to 183 s, Td9d6h 129 to 92 s, 380 to 630 million entries
+  break even. A pass of 200 rounds or with 30:24 groups is no better.
+- The small game's own accuracy means little (it called itself 0.3% where the
+  real game stood at 2.2 and 2.9%): never show it. So the server shows no
+  accuracy before the real game is measured, and STOP during the pass still
+  plays and measures one round of the real game.
+- `iteration` in the status runs from 0 to 20 during the pass and goes on from
+  there; the time includes the pass. If anything about the pass fails, the
+  solve starts from nothing.
+- `SOLVER_FIRST_PASS=0` leaves it out and `1` gives one to every flop, however
+  small: a test switch, not a setting. Tests:
+  `tests/first_pass.rs` (card), those in `clusters.rs`; manual bench
+  `tests/first_pass_bench.rs`.
+
 When a solve checks its accuracy (`crates/solver/src/check_plan.rs`): a check
 changes nothing in the solve but costs as much as a few rounds, so
 `CheckPlan` leaves out those that cannot be the last one. Checks stay on the

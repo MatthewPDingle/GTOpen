@@ -127,6 +127,7 @@ fn low_memory(small: Option<RiverMode>, cards: usize) -> HuGpuOptions {
         full_arenas: None,
         max_cards_per_group: Some(cards),
         small,
+        ..Default::default()
     }
 }
 

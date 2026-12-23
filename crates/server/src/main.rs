@@ -1694,15 +1694,25 @@ fn gpu_solve_loop(
     base: u32,
 ) -> Result<(), String> {
     use solver::gpu::GpuSolver;
+    let started = std::time::Instant::now();
+    let budget = gpu_budget().0 * 1_000_000;
+    let headstart = first_pass(solver, stop, app, req, budget, started);
+    let started = headstart.as_ref().map(|_| started);
+    if stop.load(Ordering::Relaxed) && app.discard_solve.load(Ordering::Relaxed) {
+        // another spot takes its place: nobody will look at this one
+        end_sweep(app);
+        app.status.lock().unwrap().state = "stopped".to_string();
+        return Ok(());
+    }
     let (mut gpu, pot, base) = {
         let mut s = lock_unpoisoned(&solver);
         // fits restart their node's average before the arenas are uploaded
         s.prepare_fits();
-        let budget = gpu_budget().0 * 1_000_000;
         // the normal layout whenever it fits; a tree too big for it is solved
         // in smaller numbers, or a part at a time, rather than sent to the
         // CPU (GpuSolver::new_auto)
-        let mut gpu = GpuSolver::new_auto(&s, budget)?;
+        let base = headstart.as_ref().map_or(base, |_| s.iteration);
+        let mut gpu = GpuSolver::new_auto_from(&s, budget, headstart)?;
         let pot = s.spot.tree.config.starting_pot;
         let mut base = base;
         if s.iteration > solver::warm::WARM_CLOCK && s.locks_moved() {
@@ -1730,13 +1740,53 @@ fn gpu_solve_loop(
         st.gpu_note = String::new();
     }
     println!("solving on GPU");
-    let result = gpu_solve_inner(&mut gpu, solver, stop, lock_gen, app, req, base, pot);
+    // the time shown is the user's wait, so a first pass counts
+    let start = started.unwrap_or_else(std::time::Instant::now);
+    let result = gpu_solve_inner(&mut gpu, solver, stop, lock_gen, app, req, base, pot, start);
     if result.is_err() {
         // best-effort final sync — see the fallback guarantee above
         let mut s = lock_unpoisoned(&solver);
         let _ = gpu.sync_to_cpu(&mut s);
     }
     result
+}
+
+/// Give a solve that starts from nothing its quick first pass
+/// (`solver::first_pass`) where that saves time. When it had one the solver
+/// holds a warm start, and what comes back is its start on the card. Whatever
+/// goes wrong here, the solve just starts from nothing, as it would have
+/// without.
+#[cfg(feature = "gpu")]
+fn first_pass(
+    solver: &Arc<Mutex<Solver>>,
+    stop: &AtomicBool,
+    app: &Arc<AppState>,
+    req: &SolveRequest,
+    budget: u64,
+    started: std::time::Instant,
+) -> Option<solver::gpu::GpuReady> {
+    use solver::first_pass::{FirstPass, Plan};
+    let (plan, mut pass) = {
+        let s = lock_unpoisoned(solver);
+        let plan = Plan::of(&s, req.target_exploit_pct)?;
+        (plan, FirstPass::new(&s, plan, budget).ok()?)
+    };
+    app.status.lock().unwrap().gpu = true;
+    let mut rounds = 0;
+    // STOP: go on with what it knows by now (`gpu_solve_inner` then plays one
+    // round of the real game and measures that)
+    while !stop.load(Ordering::Relaxed) {
+        match pass.round() {
+            Ok(true) => rounds += 1,
+            Ok(false) => break,
+            Err(_) => return None,
+        }
+        let mut st = app.status.lock().unwrap();
+        st.iteration = plan.counts_as(rounds);
+        st.elapsed_secs = started.elapsed().as_secs_f64();
+    }
+    let mut s = lock_unpoisoned(solver);
+    pass.hand_over(&mut s).ok()
 }
 
 #[cfg(feature = "gpu")]
@@ -1750,14 +1800,16 @@ fn gpu_solve_inner(
     req: &SolveRequest,
     mut base: u32,
     pot: f64,
+    start: std::time::Instant,
 ) -> Result<(), String> {
-    let start = std::time::Instant::now();
     let mut level_start = std::time::Instant::now();
     let mut seen_gen = lock_gen.load(Ordering::Relaxed);
     let mut plan = CheckPlan::postflop(base, req.target_exploit_pct).every(base, req.check_every);
     let mut copies = CopyPace::new();
     loop {
-        if stop.load(Ordering::Relaxed) {
+        // a warm start has no strategy to show before its first round
+        let bare = base == solver::warm::WARM_CLOCK && gpu.iteration == base;
+        if stop.load(Ordering::Relaxed) && !bare {
             let mut s = lock_unpoisoned(&solver);
             // the number shown for a stopped solve belongs to what it leaves
             // (best response on the device, as at every check)

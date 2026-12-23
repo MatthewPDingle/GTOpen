@@ -148,6 +148,7 @@ impl Solver {
             self.regrets[p].clear();
         }
         self.iteration = clock;
+        self.regrets_ahead = 0;
         self.average_epoch = self.average_epoch.wrapping_add(1);
         self.kept = kept;
         self.locks_moved = false;

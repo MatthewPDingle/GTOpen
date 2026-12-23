@@ -47,6 +47,15 @@ impl Dealt {
     }
 }
 
+impl From<Dealt> for crate::game::Dealt {
+    fn from(d: Dealt) -> Self {
+        crate::game::Dealt {
+            cards: d.cards,
+            len: d.len,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct MwProgress {
     pub iteration: u32,
@@ -73,6 +82,9 @@ pub struct MwSolver {
     pub strat: [Store; NP],
     pub preds: Option<Box<[Store; NP]>>,
     pub iteration: u32,
+    /// Iterations the regrets have behind them beyond `iteration`
+    /// (`Discounts::regrets_ahead`); not saved.
+    pub(crate) regrets_ahead: u32,
     pub algo: Algorithm,
     pub use_isomorphism: bool,
     /// Fixed strategies by node (na*nh, action-major).
@@ -99,6 +111,7 @@ impl MwSolver {
             spot,
             storage,
             iteration: 0,
+            regrets_ahead: 0,
             algo: Algorithm::Dcfr,
             use_isomorphism: true,
             locks: Default::default(),
@@ -143,7 +156,8 @@ impl MwSolver {
         }
         self.sym_dirty = true;
         self.iteration += 1;
-        let disc = Discounts::for_solve(self.algo, self.spot.board.len(), self.iteration);
+        let disc = Discounts::for_solve(self.algo, self.spot.board.len(), self.iteration)
+            .regrets_ahead(self.algo, self.iteration, self.regrets_ahead);
         for p in 0..NP {
             let mut out = Buf::zeroed(self.spot.hands[p].len());
             let w = &self.spot.weights;
