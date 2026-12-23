@@ -38,7 +38,8 @@ pub struct Plan {
 
 /// Strategy entries a round must have (`walked_entries`) for a pass to save
 /// more time than it takes. On an RTX 5090 it costs 0.5 to 0.8 s with two
-/// players, and a solve of a smaller game to 0.3% is over in about one.
+/// players (2 s and more with many bet sizes), and a solve of a smaller game
+/// to 0.3% is over in about one.
 const WORTH_TWO_PLAYERS: f64 = 140e6;
 /// With three players the pass is a larger part of the solve: 380 to 630 million
 /// broke even, 1,030 and 1,720 took 29 and 22% less time.
