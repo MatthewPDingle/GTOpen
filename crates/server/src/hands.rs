@@ -1548,6 +1548,10 @@ pub(crate) async fn delete(
 }
 
 #[cfg(test)]
+#[path = "why_check_tests.rs"]
+mod why_check_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -1295,3 +1295,67 @@ fn one_hand_at_a_time_gives_the_same_split_and_says_which_holdings_it_comes_from
     let groups = groups(&s, 1 - plan.player);
     assert!(s.reasons_one(&plan, plan.len(), &groups).is_err());
 }
+
+/// How the pot ends against each holding (`Against::base`, `after`) is the
+/// same split told another way: the amounts add back up to what the holding
+/// brings, nothing is won by losing, and a hand that cannot win a showdown
+/// against a holding is never said to win one.
+fn check_the_ends(s: &Solver, path: &[PathStep], base: Option<usize>, target: Option<usize>) {
+    use solver::best_response::{Ends, END_FOLDS, END_LOSES, END_SPLITS, END_TAKES, END_WINS};
+    let plan = s.reasons_plan(path, base, target).unwrap();
+    let groups = groups(s, 1 - plan.player);
+    let worth = |e: &Ends| -> f64 { e.iter().map(|x| x[1]).sum() };
+    let often = |e: &Ends| -> f64 { e.iter().map(|x| x[0]).sum() };
+    let (mut seen, mut drawing_dead) = (0, 0);
+    for i in 0..plan.len() {
+        let (one, against) = s.reasons_one(&plan, i, &groups).unwrap();
+        let Some(gain) = one.gain else { continue };
+        let mut sum = 0.0;
+        let mut pieces = std::collections::HashSet::new();
+        for a in against.iter().filter(|a| pieces.insert(a.piece)) {
+            let gap = a.after.iter().map(&worth).sum::<f64>() - worth(&a.base);
+            sum += gap;
+            // both lines meet the holding equally often
+            let (x, y) = (a.after.iter().map(&often).sum::<f64>(), often(&a.base));
+            assert!((x - y).abs() < 1e-4, "{}: {x} vs {y}", one.combo);
+            for e in a.after.iter().chain([&a.base]) {
+                assert!(e.iter().all(|x| x[0] >= -1e-9));
+                assert!(e[END_WINS][1] >= -1e-9 && e[END_TAKES][1] >= -1e-9);
+                assert!(e[END_FOLDS][1] <= 1e-9 && e[END_LOSES][1] <= 1e-9);
+                if a.wins == 0.0 {
+                    assert!(e[END_WINS][0] < 1e-9, "{}: wins with no outs", one.combo);
+                }
+                if a.ties == 0.0 {
+                    assert!(e[END_SPLITS][0] < 1e-9, "{}: splits", one.combo);
+                }
+            }
+            drawing_dead += usize::from(a.wins == 0.0);
+        }
+        assert!(
+            (sum - gain as f64).abs() < 2e-3,
+            "{}: {sum} vs {gain}",
+            one.combo
+        );
+        seen += 1;
+    }
+    assert!(seen > 20);
+    // a river has hands that cannot win against every range
+    assert!(!plan.river || drawing_dead > 0);
+}
+
+#[test]
+fn how_the_pot_ends_adds_up_and_never_says_what_the_cards_rule_out() {
+    let s = solve("Ks8s4d2c", 60);
+    check_the_ends(&s, &[act(0)], None, None);
+    check_the_ends(&s, &[act(0), act(1)], None, None);
+    check_the_ends(&s, &[act(0), act(1)], Some(0), Some(1));
+    check_the_ends(
+        &s,
+        &[act(0), act(0), PathStep::Card { card: "3h".into() }],
+        None,
+        None,
+    );
+    // twins in one piece
+    let s = solve("Ks8s4s2d", 60);
+    check_the_ends(&s, &[act(0)], None, None);
+}
