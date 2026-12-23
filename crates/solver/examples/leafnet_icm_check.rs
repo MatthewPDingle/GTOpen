@@ -37,6 +37,8 @@ fn solve(config: SpotConfig, pot_bb: f64, sums: &mut Sums) -> Result<f64, String
     let (most, target) = (600u32, 0.15);
     #[cfg(feature = "gpu")]
     let gap = {
+        // one turn on the card per flop, a few seconds: others can go between
+        let _turn = solver::gpu_turn::take();
         let mut gpu = solver::gpu::GpuSolver::new_with_budget(&solver, 12 << 30)?;
         loop {
             gpu.iterate()?;
