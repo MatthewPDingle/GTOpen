@@ -1337,7 +1337,7 @@ impl Solver {
         // words are picked by these: five decimals do, and keep the reply small
         let short = |x: f64| ((x * 1e5).round() / 1e5) as f32;
         if live {
-            for (at, does) in row.kinds.chunks_exact(3).enumerate() {
+            for (at, does) in row.kinds.as_chunks::<3>().0.iter().enumerate() {
                 if does.iter().sum::<f64>() / v < 5e-4 {
                     continue;
                 }

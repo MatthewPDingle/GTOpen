@@ -2,6 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.68.0 - 2026-12-23
+
+- WHY (Browse and My Hands) no longer names hands a line cannot be true of. A bet with A4 on T55 read "Improves: called by top pair, quads and better ace high, with a bigger pot for when it improves", and ace high never catches up with quads. "Improves" now names only hands it can catch up with. Hands that call and then fold to a later bet are "Bluffs later", and hands it merely loses less to are "Loses less".
+- WHY says how much of a kind of hand does what: "folds out half the top pair", "called by better: some top pair". Where a worse hand raises instead of calling it says so, and "Gets raised" says whether your hand has to fold.
+- The last line of WHY now tells you something: "Betting is better. They fold 47%, call 50% and raise 3%. You are ahead of 22% of the hands that stay in."
+- WHY is shorter where it was long. It shows the five or six biggest reasons and puts what is left in "The rest", so the lines add up to the total. A raise compared with a fold has all the folds in one line, "Wins the pot".
+- "Equity denial" is no longer used where there is no equity to deny: on the river it is "Stops bluffs". A fold by the same hand as yours is "Takes the chop", no longer a bluff.
+- These rules were tried on 2,200 WHY explanations from 100 solved flops. 43 in 100 of the old ones named at least one hand that did not belong there; now it is fewer than 2 in 100.
+- Hands you checked earlier keep their old WHY, with more careful words. Press WHY under the hand to work it out again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.67.4 - 2026-12-23
 
 - My Hands: the box that shows which hands a WHY line means is now packed the same way for every line, wherever it opens. Near the right edge of the window the table could still drop under the chart, which left half the box empty and pushed its end off the bottom of the screen.

@@ -441,7 +441,8 @@ base?, target?, groups}` values every hand against each piece of that range (a
 combo with its suit twins) after the check and after each reply to the bet,
 and returns per hand the bet-minus-check EV split into `parts` (gains
 value / denial / bluff / draw / later / block; costs lost / pays / bloat /
-raised; `split` is only a call's against a fold). What one kind of the other
+raised; `split` is a gain from hands level with the hand: a fold gives up
+their half of the pot, a call against a fold wins the other). What one kind of the other
 player's hands on one side of the hand brings by one reply goes WHOLE to one
 part, by the reply, its sign and who is ahead on the board AS IT LIES (not on
 equity). A gain from a better hand that stays in is `draw`, `later` or
@@ -450,14 +451,22 @@ equity). A gain from a better hand that stays in is `draw`, `later` or
 showdown lost): the hand gets there, the better hand folds to a later bet, or
 the hand only loses less. Until 1.67 all three were `draw`, and Matt's A4 on
 T55 read "Improves: called by quads, with a bigger pot for when it improves"
-(23 Dec 2026). `how` gives every part's amount by those five endings and,
-sixth, how much of it the other player's raises bring; a part of folds goes by
-the endings the fold saves the hand from (`HOW` in `why.js`). The page picks
-its words by them: "raised by worse: ace high" where the ace high that brings
+(23 Dec 2026). `how` gives every part's amount by those five endings (a part
+of folds goes by the endings the fold saves the hand from), then how much of it
+the other player's raises bring, how often its hands meet the hand, and how
+often the hand then gives up (`HOW` in `why.js`). `kinds` says of every kind
+on every side how much of the range it is and how much of it folds, calls and
+raises. The page picks its words by them: "raised by worse: ace high" where the ace high that brings
 the value raises rather than calls, "folds out air before they can bluff or
 catch up" where a check would mostly end in a fold, "before a free card" where
-it would end in a lost showdown, "Wins less: called by top pair, which pay
-more after a check" where the pot is not what costs. THE WORDS ARE HELD AGAINST THE CARDS: `tools/why_check` solves flops
+it would end in a lost showdown, "Wins less: called by top pair, which pays
+more after a check" where the pot is not what costs, "and has to fold" by how
+often it does, "most / half the / some" for a kind that folds on one line and
+stays in on another (`namesOf`), and a last line that says what they do and how
+much of what stays in the hand is ahead of (`factsText`). Read by two Opus 5.6
+agents over 100 flops, one of them blind (old words against new on 60 spots
+nobody had worked on: 59 for the new); what they found is what these rules
+are. THE WORDS ARE HELD AGAINST THE CARDS: `tools/why_check` solves flops
 of a list, keeps every holding's numbers, prints the page's words over all of
 them (`read.mjs`), tries rules without solving again (`rules.mjs`) and counts
 every name of a hand that is untrue where it stands (`check.mjs`): run it
@@ -534,17 +543,22 @@ for colour-blind readers. The words the user asked for (2026-12-05): the part
 `denial` reads "Equity denial"; `draw` reads "Draw" for a hand that is drawing
 and "Improves" for any other (ace high that can pair up; the user, 2026-12-18:
 "is this draw WHY considering draws to two-pair or what?"; `partLabel`),
-`later` "Bluffs later", `block` "Block" ("called by" or "raised by ..., and
-loses less than after a check"; a top pair that bet the river and folded to a
-raise once read "folds out straights", the user, 2026-12-21: "I don't believe
-for a second"). A kind of hand that is on gaining and costing lines of both
-sides gets its side said ("weaker flush draws", "better flush draws";
-`bothSides`), as the hand's own kind always does. Numbers from a server or a
+`later` "Bluffs later" (either is "Wins later" when it is as much the one as
+the other), `block` "Loses less" ("called by" or "raised by ..., and loses less
+than after a check"; a top pair that bet the river and folded to a raise once
+read "folds out straights", the user, 2026-12-21: "I don't believe for a
+second"), `split` "Takes the chop". `denial` is "Stops bluffs" on the river,
+where no card comes, and a raise against a fold has all its folds in one line,
+"Wins the pot" (`withPot`): a fold denies nothing there. A kind of hand that is
+on lines of both sides gets its side said ("weaker flush draws", "better flush
+draws"), as the hand's own kind always does. A split shows five lines, six when
+the next weighs about as much, and the others as "The rest", so the lines add
+up to the total (`popRows`). Numbers from a server or a
 check of before 1.68 keep all three gains
 under `draw`: they read "Draw / block ... still does better than after a
 check" (`told`). Every hand that bets gets a KIND OF BET on top of the money
 split (`betType`, `typeLabel`: value bet, equity denial, bluff, semi-bluff, block
-bet); a range that hardly ever checks gets one "Range bet" line on top of the
+bet, which only a small bet against a check can be); a range that hardly ever checks gets one "Range bet" line on top of the
 WHY tab (`rangeBet`), since a range bet describes the range and not a hand;
 and a hand that mixes is told that balance sets how often it bets
 (`popFoot`). In a solved strategy no hand bets at a loss "for balance", so

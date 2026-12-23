@@ -12,8 +12,8 @@ import { texOf } from './textures.js';
 import { GROUPS, HOW, GAINS, COSTS, sharesOf, mainOf, storyOf, QUIET, PLAYED } from './why.js';
 import { FLOP_KINDS, MIN_FLOPS, MIN_SHARE } from './report_short.js';
 
-/** The server's part order (PARTS in reasons.rs). The ninth, a call's split
- *  pot, is 0 in a bet's reasons; a report saved before it has eight, and one
+/** The server's part order (PARTS in reasons.rs). A report saved
+ *  before the ninth (what the same hand brings) has eight, and one
  *  saved before the gains from better hands that stay in were told apart has
  *  no `how` and all of them under 'draw'. */
 export const PART_ORDER = ['value', 'denial', 'bluff', 'draw', 'lost', 'pays', 'bloat', 'raised', 'split', 'later', 'block'];
