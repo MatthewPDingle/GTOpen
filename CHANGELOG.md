@@ -9,7 +9,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Spots with a locked decision, a fitted player or Trust the read cannot be solved a part at a time, so the big ones went to the processor. Now they stay on the card if the smaller form fits, where a round takes a small fraction of the time.
 - Three players: more flops stay on the card. One that needed at least 3.5 GB of graphics memory now gets by with 2 GB.
 - Spots that fit your card are solved as before, with the same answers at the same speed. This matters most on cards with little memory, or while other programs fill the card.
-- In the smaller form the last digits of an answer can differ. The accuracy target is the same. With very little memory left, a solve to 0.1% of the pot or closer can take more rounds.
+- In the smaller form the last digits of an answer can differ. The accuracy target is the same. To 0.3% of the pot a solve takes as many rounds as before; to 0.1% some boards take up to half as many again.
 - Thanks to Thomas-MMJ, whose pull request 289 this is built on.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 

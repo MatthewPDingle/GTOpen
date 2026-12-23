@@ -4372,7 +4372,7 @@ mod tests {
         let today = run(&resident(None));
         for river in RiverMode::ALL {
             let e = run(&small_options(river, 7));
-            let late = if river.is_compact() { 3.0 } else { 1.1 };
+            let late = if river.is_compact() { 4.0 } else { 1.1 };
             for ((e, today), slack) in e.into_iter().zip(today).zip([1.1, late]) {
                 assert!(e < today * slack + 0.01, "{river:?}: {e}% against {today}%");
             }

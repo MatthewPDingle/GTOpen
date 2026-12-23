@@ -90,9 +90,10 @@ it is offered as all-in instead. With 76 behind on the flop and a threshold of
   `multiway/gpu.rs`): 16-bit regrets, sums and reaches (`kernels_q.cu`,
   `gpu/small.rs`), whole or in groups of first-layer cards, then 8-bit numbers
   on the river. Locks, fits and "trust the read" run whole only. A spot that
-  fits uses the f32 kernels of `kernels.cu`, unchanged. 8-bit river regrets
-  take as many iterations to 0.3% of the pot, but on some boards up to 1.7
-  times as many to 0.1%, so they come last. Timings:
+  fits uses the f32 kernels of `kernels.cu`, unchanged. Small
+  numbers take as many iterations as f32 to 0.3% of the pot. Closer than that
+  some spots need more (about 1.5 times as many to 0.1% on Td9d6h), and 8-bit
+  numbers can stay further off, so they come last. Timings:
   `crates/solver/tests/small_numbers_bench.rs`.
   See [current performance and validation](../research/autoresearch/gpu-pass.md).
 - **Terminal evaluation**: O(n) sorted showdown sweep with exact card-removal
