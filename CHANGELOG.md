@@ -11,6 +11,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Small spots, solves that start on the turn or the river, spots with a locked decision, a fitted player or Trust the read, and solves on the processor go as before. So do Reports and My Hands.
 - Every new solve on the card also starts a little sooner, because GTOpen no longer copies empty memory to it. With three players that saves a second or more.
 - Thanks to Thomas-MMJ: the idea and the method come from pull request 291.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.68.0 - 2026-12-23
 
@@ -21,7 +22,6 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - "Equity denial" is no longer used where there is no equity to deny: on the river it is "Stops bluffs". A fold by the same hand as yours is "Takes the chop", no longer a bluff.
 - These rules were tried on 2,200 WHY explanations from 100 solved flops. 43 in 100 of the old ones named at least one hand that did not belong there; now it is fewer than 2 in 100.
 - Hands you checked earlier keep their old WHY, with more careful words. Press WHY under the hand to work it out again.
-
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.67.4 - 2026-12-23
