@@ -124,6 +124,7 @@ export function partLabel(part, { own = null, sort = sortOf(own), closes = false
   if (closes && CALL_LABELS[part]) return CALL_LABELS[part];
   // worse hands call, but the pot is not what costs: they pay less this way
   if (part === 'bloat' && costsBy(howOf(how)) === 'less') return 'Wins less';
+  if (part === 'draw' && chops(howOf(how))) return CALL_LABELS.split;
   if (part !== 'draw') return PART_LABELS[part];
   return !told ? 'Draw / block' : sort === 'draw' ? 'Draw' : PART_LABELS.draw;
 }
@@ -216,8 +217,10 @@ function howOf(how) {
  *  worse hand's raise is value too), or some of both. */
 function stays(by) {
   const raises = by ? by.raises / by.total : 0;
-  return raises > 0.7 ? 'raised' : raises > 0.3 ? 'called or raised' : 'called';
+  return raises > 0.8 ? 'raised' : raises > 0.2 ? 'called or raised' : 'called';
 }
+/** A gain against the same hand that comes from splitting the pot with it. */
+const chops = by => !!by && by.splits > by.wins && by.splits > by.takes;
 /** What a bigger cost comes from: giving up later, losing the showdown, or
  *  winning less than the other line does. */
 function costsBy(by) {
@@ -410,6 +413,7 @@ export function partText(part, names, { base = 'check', river = false, own = nul
     case 'denial': return base === 'fold' ? `folds out ${w}` : `folds out ${w} before ${river ? 'they can bluff' : by && by.folds > 0.5 * by.loses ? 'they can bluff or catch up' : 'a free card'}`;
     case 'draw':
       if (!told) return `called by ${w}, and still ${base === 'fold' ? 'comes out ahead' : `does better than after a ${base}`}`;
+      if (chops(by)) return `${stay} by ${w}, and splits ${base === 'fold' ? 'the pot' : 'a bigger pot'}`;
       return `${stay} by ${w}, with a bigger pot for when it ${sort === 'draw' ? 'hits' : 'improves'}`;
     case 'later': return river ? `raised by ${w}, ${one ? 'which folds' : 'which fold'} to a raise back`
       : `${stay} by ${w}, ${one ? 'which folds' : 'which fold'} ${stay === 'raised' ? 'to a raise back' : 'to a later bet'}`;

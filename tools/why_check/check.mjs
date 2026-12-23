@@ -23,6 +23,7 @@ const RULES = [
   [/^called by (.*?), and still loses less than after a .*$/, { reply: 'stay', side: -1, how: 'less' }],
   [/^(called|raised|called or raised) by (.*?), and loses less than after a .*$/, { side: -1, gain: true, how: 'less' }],
   [/^loses less to (.*?) than after a .*$/, { reply: 'stay', side: -1, how: 'less' }],
+  [/^(called|raised|called or raised) by (.*?), and splits (?:the|a bigger) pot$/, { side: 0 }],
   [/^called by (.*?), which pays? more after a .*$/, { reply: 'call', side: 1, also: 0, how: 'pays less' }],
   [/^called by (.*?), and (?:the bigger pot costs it later|has to fold a bigger pot later)$/, { reply: 'call', side: 1, also: 0 }],
   [/^called by (.*?), and still (?:comes out ahead|does better than after a .*)$/, { reply: 'stay', side: -1 }],
@@ -31,8 +32,8 @@ const RULES = [
   [/^(called|called or raised) by (.*)$/, { side: 1, gain: true }],
   [/^raised by (.*?)(?:, and has to fold)?$/, { reply: 'raise' }],
   [/^folds out (.*?), which pays? more after a .*$/, { reply: 'fold' }],
-  [/^folds out (.*?) before (?:a free card|they can bluff or catch up)$/, { reply: 'fold', side: 1, how: 'outs' }],
-  [/^folds out (.*?) before they can bluff$/, { reply: 'fold', side: 1 }],
+  [/^folds out (.*?) before a free card$/, { reply: 'fold', side: 1, how: 'outs' }],
+  [/^folds out (.*?) before they can bluff(?: or catch up)?$/, { reply: 'fold', side: 1 }],
   [/^folds out (.*)$/, { reply: 'fold', side: -1, also: 0 }],
   [/^beats (.*)$/, { side: 1 }],
   [/^behind (.*?) now, (?:wins|catches up) often enough(?: later)?$/, { side: -1, how: 'wins' }],
@@ -64,7 +65,7 @@ export function untrue(row, x) {
     if (group === undefined) { out.push(['?', 'a name nobody has']); continue; }
     const want = side === 'better' ? -1 : side === 'weaker' ? 1 : c.side;
     // the hands of the kind that are on the side the line says
-    const kind = x.pieces.filter(p => (group === SAME_HAND ? p.now === 0 || p.level : groupOf(p) === group && !p.level));
+    const kind = x.pieces.filter(p => (group === SAME_HAND ? p.now === 0 || p.level : groupOf(p) === group));
     const on = kind.filter(p => group === SAME_HAND || want === undefined || p.now === want || (c.also !== undefined && p.now === c.also));
     const name = group === SAME_HAND ? 'the same hand' : GROUPS[group][2];
     if (!on.length) { out.push([name, want > 0 ? 'none is behind now' : 'none is ahead now']); continue; }
