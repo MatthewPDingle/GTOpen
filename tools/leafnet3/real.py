@@ -117,7 +117,7 @@ def export_one(args, plan, game):
     cmd = [args.cli, "datagen", "leaves3", os.path.abspath(path), "--out", folder, "--leaves", str(leaves),
            "--boards", "1"]
     log = os.path.join(args.real, "logs", f"export-{stem}.log")
-    code = run_logged(cmd, log, cwd=ROOT)  # leaves3 reads cache/preflop_eq169.bin from the checkout
+    code = run_logged(cmd, log, cwd=ROOT)  # leaves3 reads cache/preflop_eq169_exact.bin from the checkout
     ok = code == 0 and os.path.exists(os.path.join(folder, "leaves3.json"))
     return stem, ok, "exported" if ok else (last_line(log) or f"leaves3 ended with {code}")
 

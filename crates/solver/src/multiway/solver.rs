@@ -143,7 +143,7 @@ impl MwSolver {
         }
         self.sym_dirty = true;
         self.iteration += 1;
-        let disc = Discounts::for_iteration(self.algo, self.iteration);
+        let disc = Discounts::for_solve(self.algo, self.spot.board.len(), self.iteration);
         for p in 0..NP {
             let mut out = Buf::zeroed(self.spot.hands[p].len());
             let w = &self.spot.weights;

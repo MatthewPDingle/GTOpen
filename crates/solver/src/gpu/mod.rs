@@ -239,6 +239,22 @@ pub fn estimate_low_memory_bytes(
     estimate_hu_layout(spot, use_iso, &o).bytes.total()
 }
 
+/// The smallest budget [`GpuSolver::new_with_budget`] accepts for `spot`. For
+/// a solve without node locks, fits or "trust the read". CPU only: builds the
+/// plan, no CUDA.
+pub fn estimate_resident_bytes(spot: &crate::game::Spot, use_iso: bool) -> u64 {
+    let plan = GpuPlan::build_with(
+        spot,
+        use_iso,
+        &PlanOptions {
+            terminal_scratch: false,
+            small: None,
+        },
+    );
+    let compact = (plan.arena_elements[0] + plan.arena_elements[1]) as u64 * 8;
+    plan.staging_bytes() + compact + HEADROOM
+}
+
 /// The device layout of a resident `plan`: arenas full or compact, and
 /// optionally first-layer card groups (the layout and the groups for
 /// `GpuPlan::regroup`).
@@ -630,6 +646,8 @@ pub struct GpuSolver {
 
     pub iteration: u32,
     pub algo: Algorithm,
+    /// Board cards the solve starts with (its averaging depends on it).
+    board_cards: usize,
 }
 
 /// The free villain's device arenas ("trust the read").
@@ -757,7 +775,7 @@ impl GpuSolver {
             .memcpy_htod(opponent, &mut self.d_weights[1 - p])
             .map_err(e)?;
         self.iteration = t;
-        let disc = Discounts::for_iteration(self.algo, t);
+        let disc = Discounts::for_solve(self.algo, self.board_cards, t);
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
@@ -1179,6 +1197,7 @@ impl GpuSolver {
             budget: None, // set below, once the initial uploads are done
             iteration: solver.iteration,
             algo: solver.algo,
+            board_cards: solver.spot.board.len(),
             _ctx: ctx,
             stream,
             _module: module,
@@ -1231,7 +1250,7 @@ impl GpuSolver {
 
     pub fn iterate(&mut self) -> Result<(), String> {
         self.iteration += 1;
-        let disc = Discounts::for_iteration(self.algo, self.iteration);
+        let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration);
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
@@ -1298,7 +1317,7 @@ impl GpuSolver {
     /// proportions show where the time goes.
     pub fn iterate_profiled(&mut self) -> Result<Profile, String> {
         self.iteration += 1;
-        let disc = Discounts::for_iteration(self.algo, self.iteration);
+        let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration);
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
@@ -3047,7 +3066,7 @@ mod tests {
 
     fn legacy_iteration(gpu: &mut GpuSolver) {
         gpu.iteration += 1;
-        let d = Discounts::for_iteration(gpu.algo, gpu.iteration);
+        let d = Discounts::for_solve(gpu.algo, gpu.board_cards, gpu.iteration);
         gpu.stream
             .memcpy_htod(&[d.pos, d.neg, d.strat], &mut gpu.d_disc)
             .unwrap();
@@ -3610,6 +3629,37 @@ mod tests {
                 .err()
                 .expect(label);
             assert!(err.contains("spot needs"), "{label}: {err}");
+        }
+    }
+
+    /// `estimate_resident_bytes` is the exact edge of the budget rule of
+    /// `new_with_budget` (no CUDA: the rule runs before the card is touched).
+    #[test]
+    fn resident_estimate_is_the_least_budget_admitted() {
+        for board in ["KsQs2d", "7c7dAh", "KsQs2d9h", "KsQs2d9h3c"] {
+            let s = scratch_solver(board, 0.05);
+            let need = estimate_resident_bytes(&s.spot, true);
+            let o = HuGpuOptions {
+                terminal_scratch: Some(false),
+                max_cards_per_group: Some(0),
+                ..Default::default()
+            };
+            let plan = GpuPlan::build_with(
+                &s.spot,
+                true,
+                &PlanOptions {
+                    terminal_scratch: false,
+                    small: None,
+                },
+            );
+            for f32_store in [true, false] {
+                let fits = |budget| {
+                    choose_layout(&s.spot, &plan, &o, budget, f32_store, true, None, None, 0)
+                        .is_ok()
+                };
+                assert!(fits(need), "{board}");
+                assert!(!fits(need - 1), "{board}");
+            }
         }
     }
 

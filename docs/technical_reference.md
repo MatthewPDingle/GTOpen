@@ -14,9 +14,9 @@ Optional environment:
 | `SOLVER_THREADS` | physical cores | rayon worker threads (SMT hurts this workload; 12–16 is the sweet spot on a 5950X) |
 | `SOLVER_COMPRESS` | `1` (interactive), auto (reports / My Hands) | `0` = full-precision f32 arenas; `1` = 16-bit compressed; unset keeps reports, size comparisons and My Hands in full precision when the flop is solved on the GPU and RAM allows, 16-bit compressed otherwise (on the CPU f32 is slightly slower) |
 | `SOLVER_GPU` | 1 (if built with `gpu`) | `0` forces the CPU engine even when CUDA is available |
-| `SOLVER_GPU_MEM_MB` | live free VRAM − 512 MB | manual VRAM cap for the GPU engine; spots over budget fall back to CPU |
+| `SOLVER_GPU_MEM_MB` | live free VRAM − 512 MB | manual VRAM cap for the GPU engine; spots over budget are solved in smaller numbers or a part at a time, and on the CPU when even that does not fit |
 | `SOLVER_MEM_MB` | 80% of free RAM (≤48 GB) | solver-arena + tree RAM budget; bigger builds are refused |
-| `PREFLOP_EQ_SAMPLES` | 20000 | Monte-Carlo samples per hand-class pair for the Preflop Lab equity table |
+| `PREFLOP_EQ_SAMPLES` | unset | Research: price with a Monte-Carlo equity table of this many deals per hand-class pair instead of the exact one |
 | `PREFLOP_MAX_NODES` | RAM-derived | Preflop Lab tree-size limit; the lab shows a live estimate + this machine's caps before BUILD |
 | `PREFLOP_MAX_ARENA_MB` | ~40% of free RAM | Preflop Lab regret/strategy memory limit (MB) |
 
@@ -60,9 +60,9 @@ it is offered as all-in instead. With 76 behind on the flop and a threshold of
 
 ## Engine
 
-- **Algorithm**: Discounted CFR (α=1.5, β=0, γ=2) with alternating updates,
-  vectorized over hands. CFR+ and Predictive CFR+ (PCFR+) are selectable per
-  solve (`POST /api/solve {"algorithm": "pcfr+"}` or `SOLVER_ALGO` in the CLI).
+- **Algorithm**: Discounted CFR (α=1.5, β=0, γ=4; γ=2 for solves that start
+  on the river) with alternating updates, vectorized over hands. CFR+ and
+  Predictive CFR+ (PCFR+) are selectable per solve (`POST /api/solve {"algorithm": "pcfr+"}` or `SOLVER_ALGO` in the CLI).
 - **Compressed arenas (16-bit)**: regrets stored as i16 and strategy
   sums as u16, quantized per node against the node's max magnitude — half the
   memory of f32, and faster on big trees because CFR is memory-bandwidth
@@ -85,6 +85,15 @@ it is offered as all-in instead. With 76 behind on the flop and a threshold of
   512 MB headroom**, with `SOLVER_GPU_MEM_MB` as a manual override. The final
   GPU plan is checked at solve time; allocation or CUDA failures fall back to
   CPU. The UI's conservative full-tree estimate can exceed that final plan.
+  A spot over the budget is tried in less memory before the CPU takes it, with
+  nothing to configure (`GpuSolver::new_auto`; three players: `choose` in
+  `multiway/gpu.rs`): 16-bit regrets, sums and reaches (`kernels_q.cu`,
+  `gpu/small.rs`), whole or in groups of first-layer cards, then 8-bit numbers
+  on the river. Locks, fits and "trust the read" run whole only. A spot that
+  fits uses the f32 kernels of `kernels.cu`, unchanged. 8-bit river regrets
+  take as many iterations to 0.3% of the pot, but on some boards up to 1.7
+  times as many to 0.1%, so they come last. Timings:
+  `crates/solver/tests/small_numbers_bench.rs`.
   See [current performance and validation](../research/autoresearch/gpu-pass.md).
 - **Terminal evaluation**: O(n) sorted showdown sweep with exact card-removal
   (blocker) accounting via per-card prefix sums; precomputed 7-card strengths
@@ -158,7 +167,7 @@ never takes tells him he faces the free villain.
   best-response gain against the mixture plus p times the read villain's
   gain and (1 − p) times the free villain's gain, halved.
 - **A new trust level** restarts the average strategy (`restart_averages`):
-  otherwise DCFR's t² weighting keeps iterates of the old game and a
+  otherwise DCFR's weighting keeps iterates of the old game and a
   warm-started sweep stalls. Locked nodes keep their pre-lock average, so
   re-applying a profile still rakes from the solve. The restart does not
   depend on the solver's own iteration count, which is stale while a GPU
@@ -219,9 +228,11 @@ New preflop games use `coupled_deck_v1` at leaves with **three or more live play
 
 These latent strengths are an approximation, **not jointly dealt physical hole cards and boards**. Opponent card removal remains approximate: heavily overlapping premium ranges can still produce large errors. Pot conservation and a small best-response gap establish consistency within the configured model; they do not establish accurate real-game equity or a unique multiway Nash strategy.
 
+**Two-player equities.** All-ins between two players, the balanced model's flop shares and two-player side pots read a 169 x 169 table of class against class, `cache/preflop_eq169_exact.bin`: win plus half a tie over every deal the two classes can have. `EquityTable::build_exact` counts it from the 134,459 boards that differ by more than a renaming of the suits (about 5 s on four cloud cores) and rebuilds the file when it is missing. Before 1.65.1 the table was a Monte-Carlo estimate of 20,000 deals per pair, 0.0026 off on average and 0.0122 at worst. That file, `cache/preflop_eq169.bin`, stays for finished research, which checks its hash, and for programs built before the change.
+
 **Exact 3-way table (opt-in, `three_way_table_v1`).** Pots with exactly three eligible players can instead use `cache/preflop_eq169x3.bin`. For every class triple it stores the hero's showdown share with all three hands dealt from one deck (20,000 Monte-Carlo boards per triple, seeded per triple), plus the fraction of combo triples that can be dealt together. Against opponent class distributions A and B the hero's share is `sum_ab A[a] B[b] w[h,a,b] e[h,a,b] / sum_ab A[a] B[b] w[h,a,b]`, so card removal among the three hands is exact at the class level. Pots with four or more players keep the coupled-deck model, as do 4+ way side pots; 3-seat side pots use the table. The Preflop Lab enables it with "exact 3-way equity"; the API takes `?multiway_model=three_way_table_v1` on `/api/preflop/spot`. `cargo run --release -p solver --example build_three_way_table` rebuilds the cache, and `three_way_model_compare` solves 3-handed spots under both models. On the GPU, `pf_three_way_terminal` prices single-pot 3-way terminals and `pf_side_pot_terminal` the 3-seat side pots; the throughput variants decline these games. A table lookup costs about 4.8M multiply-adds per 3-way terminal and seat, several times the coupled model's cost on CPU.
 
-**Blockers (`card_removal`).** The 169-class model otherwise treats every seat's class as independent of the others, so every hand gets the same chance that the table folds. With `"card_removal": true` in the game config, every terminal conditions each opponent's reach on the traverser's own two cards: an opponent class keeps only the combos that share no card with the hero's, rescaled to the 1,225 holdings of a 50-card deck (`preflop/removal.rs`). By suit symmetry this takes 13 per-rank sums per range, O(169) per opponent. Folds, folded traversers, side pots and pots of three or more take each class's own conditioned deal probability. Heads-up showdowns and flop leaves (every realization) also condition the opponent's range per hero class, which is exact at the class level: the tests match a count over all 1,326 combos, and a 20 bb heads-up solve's best-response gap is the same whether it is measured on classes or on real cards. Opponents do not block each other yet (3+ way pots use the hero-conditioned mass with unconditioned shares). Learned flop leaves are the one exception to the conditioned share. The leaf net was trained on the plain pot share and its correction is what an exact flop solve, which already deals around the hero's cards, pays above that plain share. So the net's input is the plain share (`leaf_balanced`), and at every refresh the host adds plain share minus conditioned share to the corrections (`leaf_blocker_shift`, `preflop/leaf_model.rs`): the terminal then pays plain share plus correction, times the class's own conditioned deal probability, and the terminal pricing itself is the same on the CPU and the GPU as for the balanced model. Up to 1.6.1 the input carried the class's blocker weight and the correction sat on the conditioned share, which counted the hero's cards twice and made the solve call too little. In the game config the option is off unless named, so older saves and API callers are unchanged; it is kept in saves and refused with ICM. The Preflop Lab sets it for every new game except those with ICM payouts; it has no switch, and the model strip shows whether the built or loaded game has blockers. On the GPU `pf_removal_rank_mass` computes the per-rank masses, `pf_removal_heads_up` reprices heads-up single-pot showdowns after `pf_terminal`, and `pf_removal_scale` rescales every terminal from the plain reach product to each class's own after the other terminal kernels (`gpu/removal.cu`). The kernels wrap the terminal pass of every plan: the shared-evaluation variants change only how multiway CDFs are built and read, so they solve these games too, and `queue_cohort_evaluation` applies the rescale per seat before its upward passes.
+**Blockers (`card_removal`).** The 169-class model otherwise treats every seat's class as independent of the others, so every hand gets the same chance that the table folds. With `"card_removal": true` in the game config, every terminal conditions each opponent's reach on the traverser's own two cards: an opponent class keeps only the combos that share no card with the hero's, rescaled to the 1,225 holdings of a 50-card deck (`preflop/removal.rs`). By suit symmetry this takes 13 per-rank sums per range, O(169) per opponent. Folds, folded traversers, side pots and pots of three or more take each class's own conditioned deal probability. Heads-up showdowns and flop leaves (every realization) also condition the opponent's range per hero class, which is exact at the class level: the tests match a count over all 1,326 combos, and a 20 bb heads-up solve's best-response gap is the same whether it is measured on classes or on real cards. Opponents do not block each other yet (3+ way pots use the hero-conditioned mass with unconditioned shares). Learned flop leaves are the one exception to the conditioned share. The leaf net was trained on the plain pot share and its correction is what an exact flop solve, which already deals around the hero's cards, pays above that plain share. So the net's input is the plain share (`leaf_balanced`), and at every refresh the host adds plain share minus conditioned share to the corrections (`leaf_blocker_shift`, `preflop/leaf_model.rs`): the terminal then pays plain share plus correction, times the class's own conditioned deal probability, and the terminal pricing itself is the same on the CPU and the GPU as for the balanced model. Up to 1.6.1 the input carried the class's blocker weight and the correction sat on the conditioned share, which counted the hero's cards twice and made the solve call too little. In the game config the option is off unless named, so older saves and API callers are unchanged; it is kept in saves. The Preflop Lab sets it for every new game; it has no switch, and the model strip shows whether the built or loaded game has blockers. On the GPU `pf_removal_rank_mass` computes the per-rank masses, `pf_removal_heads_up` reprices heads-up single-pot showdowns after `pf_terminal`, and `pf_removal_scale` rescales every terminal from the plain reach product to each class's own after the other terminal kernels (`gpu/removal.cu`). The kernels wrap the terminal pass of every plan: the shared-evaluation variants change only how multiway CDFs are built and read, so they solve these games too, and `queue_cohort_evaluation` applies the rescale per seat before its upward passes. **With ICM payouts** (since 1.66.0; an older program refuses the pair) the same two pieces carry over: the share of the pot, conditioned heads-up as above, is what the ICM code turns into prize money, and every terminal is scaled by the class's own chance. Who else wins the pots a seat loses stays range against range. `leaf_blocker_shift` works in chips there too, before the payouts are applied. On the GPU `pf_icm_prepare` swaps the money before the terminal kernels and the removal kernels read the same buffers, so they need no ICM version. The tests match a count over real cards heads-up with a third player at another table, and winner-take-all payouts still reproduce the chip game with blockers on. In 10 bb jam-or-fold games (8 seats at a final table and on the bubble, 6 uneven stacks) blockers change the first-in play of 3 to 11% of hands and each seat's total by under 4 points: offsuit aces and kings go in, small suited connectors and small pairs come out. The cards of seats that already folded are not modelled, in chip games either; dealing real cards shows a late seat's jam getting through 3 to 4 points less often than the model says.
 
 Multiway leaves use showdown expectation with the requested rake and cap, without a positional realization multiplier or future betting. New UI scenarios select `leafnet` (below) for heads-up leaves, which is `balanced` plus a learned correction (games with ICM payouts too since 1.44.0; before that they used `balanced` alone). The UI has no switch for it since 1.5.3; a game built through the API can still name `balanced`. `balanced`: relative hand-class priors divide one pot, then the configured rake is deducted explicitly. This is an accounting correction and a new approximation, not a retrained rake-free postflop solver. Legacy `calibrated`, `static`, and `raw` modes remain available; `calibrated` embeds its training rake. [Balanced model, units, and limitations](preflop_balanced_model.md). Neither continuation model solves a full postflop tree during a Preflop Lab solve.
 
@@ -427,6 +438,13 @@ board per line, or an inline `b1,b2,..` list), prints one row per board
 Batch duration depends on each board, ranges, bet menu, target, and any
 CPU fallback; the current single-board measurements above are not a full-set ETA. `SOLVER_BATCH_SAVE=1` also
 writes `saves/batch_<board>.gto` per board.
+
+When other programs hold the card memory a board needs, `batch` and
+`realization` wait for it and say so on stderr. A board that is too big for the
+card even when it is free is solved on the CPU, and `SOLVER_GPU=0` solves every
+board there. On Windows this rarely comes into play: the driver reports most of
+the memory as free while other programs hold it, so a board usually starts at
+once and shares the card, more slowly if the other program is busy.
 
 **Datagen mode** (`solve-cli datagen run|job|inputs|spot|verify|block`)
 produces the pooled value-net training data: seeded random heads-up flop

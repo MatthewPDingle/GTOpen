@@ -2,6 +2,65 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.66.2 - 2026-12-23
+
+- After the flop: spots too big for your graphics card now solve faster, and more of them stay on the card. When a spot does not fit, GTOpen keeps its numbers in a smaller form. There is nothing to set.
+- Two players: a flop that had to be solved a part at a time now takes about a quarter less time per round (RTX 5090).
+- Spots with a locked decision, a fitted player or Trust the read cannot be solved a part at a time, so the big ones went to the processor. Now they stay on the card if the smaller form fits, where a round takes a small fraction of the time.
+- Three players: more flops stay on the card. One that needed at least 3.5 GB of graphics memory now gets by with 2 GB.
+- Spots that fit your card are solved as before, with the same answers at the same speed. This matters most on cards with little memory, or while other programs fill the card.
+- In the smaller form the last digits of an answer can differ. The accuracy target is the same. With very little memory left, a solve to 0.1% of the pot or closer can take more rounds.
+- Thanks to Thomas-MMJ, whose pull request 289 this is built on.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.66.1 - 2026-12-23
+
+- Postflop solves that start on the flop or the turn reach the same accuracy in about 10% fewer rounds, so they finish about 10% sooner. The strategy you see is an average over all rounds of a solve, and the later, better rounds now count for more in it.
+- Measured on an RTX 5090, to 0.3% of the pot: flops against one opponent need about 10% fewer rounds, turns 7%, flops with three players 11%. Trust the read gains too, most at full trust. A flop that took 4.5 seconds now takes 4.0. Some solves gain nothing or take longer, most often small ones with only a few kinds of hands in each range. Solves that start on the river are as before.
+- The accuracy targets have not changed, and the answers are as good as before. The last digits can differ from an older version's. Saved solves open as they are and can be solved further.
+- The Preflop Lab's own solves are not affected.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.66.0 - 2026-12-23
+
+- Preflop Lab: games with tournament payouts now count blockers, as every other game has since November. The cards in your hand make some of the other players' hands less likely, so an offsuit ace gets a shove through more often than 54s does.
+- What changes: in 10 bb shove-or-fold games at a final table and on the bubble, each seat shoves about as often as before, but with other hands. Offsuit aces and kings go in, small suited connectors and small pairs come out. That is 3 to 11% of a seat's hands.
+- There is nothing to set. The tag under 4 · MODEL says "blockers". A tournament game you saved earlier keeps the solve it has; BUILD GAME starts one with blockers.
+- Solve times on an RTX 5090: a final table takes as long as before. An 8-player bubble game took 94 to 101 seconds instead of 83, because working out the blockers costs a little time in every round.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.65.2 - 2026-12-23
+
+- My Hands: in a game with tournament payouts, a tournament hand is now checked only when the prizes weigh about the same at both tables. 1.65.0 compared the stacks you could win or lose and nothing else, so 10 bb beside stacks of 100 and 12 was checked in a game with 10, 56 and 56. The same 10 bb is at stake, but your all-in has to win 69% of the time at one table and 54% at the other, and right folds were called mistakes.
+- The hand's grey tag says so: "with these stacks an all-in against SB has to win 69% of the time, in the game 54%". Give the seats in the Preflop Lab stacks closer to the hand's and check again to see it.
+- This matters near the money and at a final table. Far from it, and in a game without payouts, the same hands are checked as before.
+- If you checked tournament hands in a game with payouts on 1.65.0 or 1.65.1, check them again.
+
+## 1.65.1 - 2026-12-23
+
+- Preflop Lab: all-in equities are now exact. GTOpen looked up how often one hand beats another in a table made from 20,000 random deals per matchup, which was a quarter of a point off on average and 1.2 points at worst: 33 against A2o read 67.6% and is 68.8%. The new table counts every possible board.
+- Expect small changes. At 100 bb the ranges barely move. With short stacks a few borderline hands can switch, such as 76s on the button between a small raise and a shove at 15 bb. In the games we compared, playing the old answers cost less than 0.1 bb per 100 hands.
+- Games you saved keep their strategies. Their EVs can differ in the last digits, because they are worked out with the new table.
+- Pots with three or more players all-in are priced another way and do not change.
+- Thanks to adihebbalae for the report (issue 123).
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.65.0 - 2026-12-23
+
+- My Hands checks tournament hands. Drop a tournament file and open a game in the Preflop Lab with about the same stacks, with tournament payouts on if they matter: hands within a quarter of that depth are checked, with your payouts counted before and after the flop. The others stay in the list, and their grey tag says why ("you had 12 bb, the game has 20 bb"). Open a game for the other depth and check again to see those.
+- What counts is the stack you could win or lose: yours against the biggest other one, and against each player who put money in. A game that takes rake does not check tournament hands.
+- After the flop, prizes are worked out from the stacks the hand was really played with. In a game with payouts this used the game's stacks, and a hand played deeper than the game could not be checked past the flop at all.
+- OPEN IN BROWSE in My Hands works again. Since 1.60.0 the button did nothing.
+- A hand or a report flop from a game with tournament payouts now keeps them when it opens in Browse. It was solved for chips there.
+- Knockout tournaments are listed but not checked, because GTOpen does not count bounties. Tournaments where the big blind pays the ante for everyone are not checked yet either.
+- To check a tournament file you added before, drop it again.
+
+## 1.64.2 - 2026-12-23
+
+- My Hands: a hand you typed in can now be checked against a Preflop Lab game with a big blind ante, the usual ante in live tournaments. CHECK THIS HAND stayed grey and said the antes did not match. Type each player's share in the Ante box: $1,000 at 8 seats is $125.
+- The same button also refused a hand with a straddle when the game had that very straddle. It works now. A small blind far from the game's is told before you check, not after.
+- If a hand's ante is not the game's, the note under the opened hand now says when the game's is paid by the big blind alone.
+
 ## 1.64.1 - 2026-12-22
 
 - Solves on a graphics card finish 5 to 29% sooner, with the same answers. A solve stops now and then to check how accurate it is, and to copy the unfinished strategies over so you can browse them. It did both more often than was useful. It now works out from its last checks when the target can be reached and leaves out the checks before that, and it copies less often when a copy is slow.
