@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.70.1 - 2026-12-24
+
+- My Hands: a hand you checked before keeps its result when solving it again does not work. The WHY button under an older hand solves its flop again, and if that failed, or the flop did not fit on the graphics card, the error took the place of the finished check. Now only a solve that succeeds replaces it.
+- When it does not work, a line under the hand says so and why, and the button stays there to try again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.70.0 - 2026-12-24
 
 - Preflop Lab: new tournament games, with and without bounties, value flops better. Leafnet learned from flops played for chips, and a fixed rule turned its answer into prize money. A second small net now corrects that rule. It learned from 8,160 flops of 136 tournament games, each solved once for chips and once for prize money, with knockout, progressive and mystery bounties and without.

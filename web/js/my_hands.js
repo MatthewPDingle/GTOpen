@@ -287,6 +287,21 @@ function unpackJob(job, ranges, withLab = false) {
 const TOO_BIG = 'too big for the GPU';
 
 /**
+ * The line under a checked hand whose flop could not be solved again: the
+ * server keeps the earlier check and puts the failure beside it
+ * (`refresh_failed`, hands.rs). `{ text, tip }`, or null when there is none.
+ */
+export function refreshNote(flop) {
+  const f = flop?.ok ? flop.refresh_failed : null;
+  if (!f) return null;
+  const why = f.error ? `${f.error[0].toUpperCase()}${f.error.slice(1)}${/[.!?]$/.test(f.error) ? '' : '.'} ` : '';
+  return f.left
+    ? { text: 'This flop did not fit on the graphics card, so it was not solved again. The earlier check is kept.',
+      tip: `${why}Try again once other programs have let go of the card. Untick GPU only to solve it on the processor, which is slow.` }
+    : { text: 'This flop could not be solved again. The earlier check is kept.', tip: `${why}You can try again.` };
+}
+
+/**
  * One row per hand: the hand, its score, and its decisions in order with
  * what was said about each (`entries[i].d`, missing where nothing was
  * checked). Pure: the page and the session list both use it.
@@ -743,7 +758,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   }
 
   /** WHY for one hand that was checked before the check kept it: its flop
-   *  is solved again, alone, and the result takes the old one's place. It is
+   *  is solved again, alone, and the result takes the old one's place. If
+   *  that fails the old one stays and the hand says so (refreshNote). It is
    *  not offered to SHARE SOLVES a second time (no Lab export named). */
   async function whyOne(id) {
     const job = S.doc?.jobs?.[id];
@@ -1045,13 +1061,16 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const at = post.length ? (r.worst && r.worst.street !== 'pre' ? r.worst : post[post.length - 1]) : null;
     // how far the table is from the game matters only to a hand that was checked
     const table = r.score?.tag === 'not checked' ? [] : gameNotes(h, S.doc.game).map(n => (n.startsWith('played') ? `this hand was ${n}` : n));
+    // not while it is being tried again
+    const failed = S.run?.one === h.id ? null : refreshNote(r.flop);
     const notes = [r.why, ...table].filter(Boolean).map(n => `${n[0].toUpperCase()}${n.slice(1)}${/[.!?]$/.test(n) ? '' : '.'}`);
     return `<div class="mh-open">${h.cards.length === 2 ? replayHtml(r) : ''}` +
       `<div class="hd"><span>STREET</span><span>WHAT HAPPENED</span><span>YOU</span><span>THE SOLVE WITH YOUR HAND</span><span class="r">LOST, BB</span></div>` +
       (lines || `<div class="st"><span class="n"></span><span class="a dim">You had no decision in this hand.</span></div>`) +
       `<div class="ft">${at ? `<button type="button" class="btn primary sm" data-act="browse" data-id="${esc(h.id)}" data-tip="Builds this hand’s flop in Setup, solves it again and opens Browse at your ${STREET_NAME[at.street].toLowerCase()} decision with your hand picked. Bet sizing gets the sizes the hand was played with and common sizes beside them, as many as your machine has room for. It replaces the spot that is open in Browse.">OPEN IN BROWSE</button>` : ''}` +
       whyButton(r, post) + (h.typed ? `<button type="button" class="btn sm" data-act="tedit" data-id="${esc(h.id)}" ${S.run ? 'disabled' : ''} data-tip="Opens the hand as you typed it in, to change any part of it. It is then checked again.">CHANGE THIS HAND</button>` +
-        `<button type="button" class="btn sm" data-act="tdel" data-id="${esc(h.id)}" ${S.run ? 'disabled' : ''} data-tip="Takes this hand out of the session.">DELETE</button>` : '') + `<span>${notes.map(esc).join(' ')}</span></div></div>`;
+        `<button type="button" class="btn sm" data-act="tdel" data-id="${esc(h.id)}" ${S.run ? 'disabled' : ''} data-tip="Takes this hand out of the session.">DELETE</button>` : '') + `<span>${notes.map(esc).join(' ')}</span></div>` +
+      (failed ? `<div class="mh-note" role="status">${esc(failed.text)} <button type="button" class="info-dot" aria-label="Why it failed" data-tip="${esc(failed.tip)}">?</button></div>` : '') + `</div>`;
   }
 
   // A hand checked before the check kept WHY for every choice: a button that
