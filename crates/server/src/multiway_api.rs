@@ -507,6 +507,52 @@ fn record(status: &Mutex<MwStatus>, pr: &solver::multiway::MwProgress, base_iter
     });
 }
 
+/// Give a solve that starts from nothing its quick first pass
+/// (`solver::first_pass`) where that saves time. True when it had one: the
+/// solver then holds a warm start. Whatever goes wrong here, the solve just
+/// starts from nothing, as it would have without.
+#[cfg(feature = "gpu")]
+fn first_pass(
+    solver: &Mutex<MwSolver>,
+    stop: &AtomicBool,
+    status: &Mutex<MwStatus>,
+    req: &SolveRequest,
+    started: Instant,
+) -> bool {
+    use solver::first_pass::{MwFirstPass, Plan};
+    let (plan, mut pass) = {
+        let s = lock_unpoisoned(solver);
+        let Some(plan) = Plan::of_three(&s, req.target_exploit_pct) else {
+            return false;
+        };
+        match MwFirstPass::new(&s, plan) {
+            Ok(pass) => (plan, pass),
+            Err(_) => return false,
+        }
+    };
+    lock_unpoisoned(status).gpu = true;
+    let mut rounds = 0;
+    // STOP: go on with what it knows by now (`run` then plays one round of
+    // the real game and measures that)
+    while !stop.load(Ordering::Relaxed) {
+        match pass.round() {
+            Ok(true) => rounds += 1,
+            Ok(false) => break,
+            Err(_) => return false,
+        }
+        let mut st = lock_unpoisoned(status);
+        st.iteration = plan.counts_as(rounds);
+        st.elapsed_secs = started.elapsed().as_secs_f64();
+    }
+    match pass.hand_over() {
+        Ok(warm) => {
+            *lock_unpoisoned(solver) = warm;
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// Solve worker: GPU when allowed and it fits, else CPU. Returns the final
 /// state name.
 fn run(
@@ -520,9 +566,14 @@ fn run(
     #[cfg(feature = "gpu")]
     if engine != "cpu" {
         use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
+        let started = Instant::now();
+        let headstart = first_pass(&solver, &stop, &status, &req, started);
         let gpu = {
             let mut s = lock_unpoisoned(&solver);
-            s.ensure_symmetric();
+            // (the card reads none of the branches this fills)
+            if !headstart {
+                s.ensure_symmetric();
+            }
             // what does not fit otherwise is solved in smaller numbers
             let options = MwGpuOptions {
                 small: SmallNumbers::ToFit,
@@ -538,14 +589,20 @@ fn run(
                     st.gpu_used_mb = g.device_bytes() as f64 / 1e6;
                 }
                 let base = g.iteration;
-                let start = Instant::now();
+                // the time shown is the user's wait, so a first pass counts
+                let start = if headstart { started } else { Instant::now() };
                 // Keeps the browsable copy fresh.
                 let mut copies = solver::check_plan::CopyPace::new();
                 let mut synced = true;
                 let mut done = false;
                 let mut plan =
                     CheckPlan::postflop(base, req.target_exploit_pct).every(base, req.check_every);
-                while g.iteration < base + req.max_iterations && !stop.load(Ordering::Relaxed) {
+                while g.iteration < base + req.max_iterations {
+                    // a warm start has no strategy to show before its first round
+                    let bare = headstart && g.iteration == base;
+                    if stop.load(Ordering::Relaxed) && !bare {
+                        break;
+                    }
                     g.iterate()?;
                     g.synchronize()?;
                     synced = false;

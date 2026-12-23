@@ -18,6 +18,7 @@
 //! tables degenerate to identity orbits.
 
 use crate::{
+    clusters::{Branch, CardGroups, Clusters},
     game::{Dealt, Spot},
     tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
@@ -88,27 +89,9 @@ pub struct PlanOptions {
     pub terminal_scratch: bool,
     /// Plan for small-number arenas; None is the normal f32 plan.
     pub small: Option<RiverMode>,
-    /// Optional potential-aware turn card clustering cap at flop-to-turn chance
-    /// nodes (`street == 1` on a flop root): groups surviving suit-iso orbit reps
-    /// into at most `N` EMD medoid clusters while keeping all 49 cards in `cc_card`.
-    pub turn_clusters: Option<usize>,
-    /// Optional board-aware river card clustering cap at turn-to-river chance
-    /// nodes (`street == 2`): groups surviving suit-iso orbit reps into at most
-    /// `N` EMD medoid clusters while keeping all 44 cards in `cc_card` for blockers.
-    pub river_clusters: Option<usize>,
-}
-
-/// Metadata to materialize a clustered-out turn or river subtree back onto the
-/// host `Solver` (exact suit-iso copy when `exact_iso`, otherwise equity-aligned
-/// strategy/regret remapping from `src_dealt` to `dst_dealt`).
-#[derive(Clone, Copy, Debug)]
-pub struct RiverClusterCopy {
-    pub src_child: u32,
-    pub dst_child: u32,
-    pub perm_k: usize,
-    pub src_dealt: Dealt,
-    pub dst_dealt: Dealt,
-    pub exact_iso: bool,
+    /// Solve one card of each group of similar turn and river cards (a first
+    /// pass, `first_pass.rs`); None: every card.
+    pub clusters: Option<Clusters>,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -181,14 +164,10 @@ pub struct GpuPlan {
     pub node_data_off: Vec<u64>,
     pub arena_elements: [usize; 2],
     pub small: Option<SmallPlan>,
-    pub turn_clusters: Option<usize>,
-    pub river_clusters: Option<usize>,
-    /// Non-representative turn subtrees folded by `turn_clusters`, used when
-    /// syncing clustered arenas back to the unclustered host `Solver`.
-    pub turn_cluster_copies: Vec<RiverClusterCopy>,
-    /// Non-representative river subtrees folded by `river_clusters`, used when
-    /// syncing clustered arenas back to the unclustered host `Solver`.
-    pub river_cluster_copies: Vec<RiverClusterCopy>,
+    /// With `clusters`: the turn and river branches left out of the plan, and
+    /// the branch each of them learns from.
+    pub(crate) turn_branches: Vec<Branch>,
+    pub(crate) river_branches: Vec<Branch>,
     pub node_children_start: Vec<u32>,
     pub node_twin: Vec<f32>,
     pub node_tlose: Vec<f32>,
@@ -253,501 +232,17 @@ pub struct GpuPlan {
     pub riv_max_cnt: [usize; 2],
 }
 
-/// Shared medoid-delta agglomerative clustering + 4-pass k-medoids refinement
-/// + suit-balanced final medoid selection on a symmetric `m × m` distance matrix.
-fn medoid_cluster_from_dist(
-    iso_reps: &[u8],
-    mult: &[u32; 52],
-    dist: &[f32],
-    max_clusters: usize,
-    out: &mut [u8; 52],
-) {
-    use crate::cards::suit;
-    let m = iso_reps.len();
-    let weights: Vec<f32> = iso_reps.iter().map(|&c| mult[c as usize] as f32).collect();
-    let medoid_cost = |members: &[usize]| -> (usize, f32) {
-        let mut best_cand = members[0];
-        let mut best_cost = f32::INFINITY;
-        for &cand in members {
-            let row = &dist[cand * m..(cand + 1) * m];
-            let mut csum = 0.0f32;
-            for &x in members {
-                csum += weights[x] * row[x];
-            }
-            if csum < best_cost {
-                best_cost = csum;
-                best_cand = cand;
-            }
-        }
-        (best_cand, best_cost)
-    };
-
-    // Exact medoid-delta agglomerative clustering.
-    let mut clusters: Vec<Vec<usize>> = (0..m).map(|i| vec![i]).collect();
-    let mut cl_cost: Vec<f32> = vec![0.0; m];
-    let mut cl_weight: Vec<f32> = weights.clone();
-    let mut scratch: Vec<usize> = Vec::with_capacity(m);
-
-    while clusters.len() > max_clusters {
-        let mut best_pair = (0usize, 1usize);
-        let mut best_obj = f32::INFINITY;
-        let mut best_merged_cost = 0.0f32;
-        for i in 0..clusters.len() {
-            for j in (i + 1)..clusters.len() {
-                scratch.clear();
-                scratch.extend_from_slice(&clusters[i]);
-                scratch.extend_from_slice(&clusters[j]);
-                let (_, mcost) = medoid_cost(&scratch);
-                let delta = mcost - cl_cost[i] - cl_cost[j];
-                // Tiny size tie-breaker keeps zero-distance same-rank splits balanced.
-                let obj = delta + 1e-4 * (cl_weight[i] + cl_weight[j]);
-                if obj < best_obj {
-                    best_obj = obj;
-                    best_pair = (i, j);
-                    best_merged_cost = mcost;
-                }
-            }
-        }
-        let (i, j) = best_pair;
-        let other = clusters.remove(j);
-        let ow = cl_weight.remove(j);
-        cl_cost.remove(j);
-        clusters[i].extend_from_slice(&other);
-        cl_weight[i] += ow;
-        cl_cost[i] = best_merged_cost;
-    }
-
-    // Refine with k-medoids reassignment passes to reach a local EMD optimum.
-    let mut medoids: Vec<usize> = clusters.iter().map(|cl| medoid_cost(cl).0).collect();
-    let k = medoids.len();
-    let mut assign = vec![0usize; m];
-    for (ci, cl) in clusters.iter().enumerate() {
-        for &x in cl {
-            assign[x] = ci;
+/// The card solved for `c` among its suit twins, and the suit permutation that
+/// maps `c` onto it.
+fn representative(spot: &Spot, iso_active: bool, valid: &[usize], c: u8) -> (u8, usize) {
+    let (mut rep, mut k_rep) = (c, 0);
+    for &k in valid.iter().filter(|_| iso_active) {
+        let pc = crate::cards::permute_card(c, &spot.suit_perms[k]);
+        if pc < rep {
+            (rep, k_rep) = (pc, k);
         }
     }
-    for _ in 0..4 {
-        let mut changed = false;
-        let mut cur_w = vec![0.0f32; k];
-        let mut new_clusters: Vec<Vec<usize>> = vec![Vec::new(); k];
-        for (ci, &med) in medoids.iter().enumerate() {
-            new_clusters[ci].push(med);
-            cur_w[ci] += weights[med];
-        }
-        for x in 0..m {
-            if let Some(ci) = medoids.iter().position(|&med| med == x) {
-                if assign[x] != ci {
-                    assign[x] = ci;
-                    changed = true;
-                }
-                continue;
-            }
-            let mut best_c = 0usize;
-            let mut best_d = f32::INFINITY;
-            for (ci, &med) in medoids.iter().enumerate() {
-                let d = dist[x * m + med];
-                if d + 1e-5 < best_d || ((d - best_d).abs() <= 1e-5 && cur_w[ci] < cur_w[best_c]) {
-                    best_d = d;
-                    best_c = ci;
-                }
-            }
-            new_clusters[best_c].push(x);
-            cur_w[best_c] += weights[x];
-            if assign[x] != best_c {
-                assign[x] = best_c;
-                changed = true;
-            }
-        }
-        for ci in 0..k {
-            if !new_clusters[ci].is_empty() {
-                let (new_med, _) = medoid_cost(&new_clusters[ci]);
-                if new_med != medoids[ci] {
-                    medoids[ci] = new_med;
-                    changed = true;
-                }
-            }
-        }
-        clusters = new_clusters;
-        if !changed {
-            break;
-        }
-    }
-
-    // Suit-balanced final medoid selection: break near-ties (e.g. same-rank
-    // non-flush suits) by choosing the suit with least cumulative weight so far.
-    clusters.sort_by(|a, b| {
-        let wa: f32 = a.iter().map(|&x| weights[x]).sum();
-        let wb: f32 = b.iter().map(|&x| weights[x]).sum();
-        wb.total_cmp(&wa)
-    });
-    let mut suit_weight = [0usize; 4];
-    for cl in &clusters {
-        if cl.is_empty() {
-            continue;
-        }
-        let (_, min_c) = medoid_cost(cl);
-        let mut best_rep = iso_reps[cl[0]];
-        let mut best_key = (usize::MAX, u8::MAX);
-        let mut cl_w_int = 0usize;
-        for &x in cl {
-            cl_w_int += mult[iso_reps[x] as usize] as usize;
-        }
-        for &cand in cl {
-            let row = &dist[cand * m..(cand + 1) * m];
-            let csum: f32 = cl.iter().map(|&x| weights[x] * row[x]).sum();
-            if csum <= min_c + 1e-4 {
-                let card = iso_reps[cand];
-                let s = suit(card);
-                let key = (suit_weight[s as usize], s);
-                if key < best_key {
-                    best_key = key;
-                    best_rep = card;
-                }
-            }
-        }
-        suit_weight[suit(best_rep) as usize] += cl_w_int;
-        for &x in cl {
-            out[iso_reps[x] as usize] = best_rep;
-        }
-    }
-}
-
-/// Group surviving suit-isomorphism orbit representatives at a turn-to-river
-/// chance node into at most `max_clusters` clusters using Earth Mover's
-/// Distance (1D Wasserstein-1 on range-weighted river equity CDFs) combined
-/// with range-weighted per-hand equity transport distance (`hand_l1`).
-pub(crate) fn cluster_river_reps_emd(
-    spot: &Spot,
-    dealt: &Dealt,
-    iso_reps: &[u8],
-    mult: &[u32; 52],
-    max_clusters: usize,
-    out: &mut [u8; 52],
-) {
-    let m = iso_reps.len();
-    if max_clusters == 0 || m <= max_clusters {
-        return;
-    }
-
-    const BINS: usize = 32;
-    let nh = [spot.hands[0].len(), spot.hands[1].len()];
-    let mut eq = [vec![-1.0f32; m * nh[0]], vec![-1.0f32; m * nh[1]]];
-    let mut cdf = [vec![0.0f32; m * BINS], vec![0.0f32; m * BINS]];
-
-    for (idx, &c) in iso_reps.iter().enumerate() {
-        let eval = spot.river.get(&dealt.push(c));
-        for p in 0..2 {
-            let my_s = &eval.sorted[p];
-            let opp_s = &eval.sorted[1 - p];
-            let my_w = &spot.weights[p];
-            let opp_w = &spot.weights[1 - p];
-
-            let total_opp_w: f32 = opp_s.iter().map(|&(_, oh)| opp_w[oh as usize]).sum();
-            let inv_opp = if total_opp_w > 0.0 {
-                1.0 / total_opp_w
-            } else {
-                0.0
-            };
-
-            let eq_row = &mut eq[p][idx * nh[p]..(idx + 1) * nh[p]];
-            let mut hist = [0.0f32; BINS];
-            let mut total_my_w = 0.0f32;
-
-            let (mut lower, mut upper) = (0usize, 0usize);
-            let (mut below_w, mut upto_w) = (0.0f32, 0.0f32);
-            for &(stren, h_u16) in my_s {
-                while lower < opp_s.len() && opp_s[lower].0 < stren {
-                    below_w += opp_w[opp_s[lower].1 as usize];
-                    lower += 1;
-                }
-                if upper < lower {
-                    upper = lower;
-                    upto_w = below_w;
-                }
-                while upper < opp_s.len() && opp_s[upper].0 <= stren {
-                    upto_w += opp_w[opp_s[upper].1 as usize];
-                    upper += 1;
-                }
-                let e = ((below_w + 0.5 * (upto_w - below_w)) * inv_opp).clamp(0.0, 1.0);
-                let h = h_u16 as usize;
-                eq_row[h] = e;
-                let w = my_w[h];
-                if w > 0.0 {
-                    let b = ((e * BINS as f32) as usize).min(BINS - 1);
-                    hist[b] += w;
-                    total_my_w += w;
-                }
-            }
-
-            let cdf_row = &mut cdf[p][idx * BINS..(idx + 1) * BINS];
-            if total_my_w > 0.0 {
-                let inv_my = 1.0 / total_my_w;
-                let mut acc = 0.0f32;
-                for b in 0..BINS {
-                    acc += hist[b] * inv_my;
-                    cdf_row[b] = acc;
-                }
-            }
-        }
-    }
-
-    let mut dist = vec![0.0f32; m * m];
-    let inv_bins = 1.0 / BINS as f32;
-    for a in 0..m {
-        for b in (a + 1)..m {
-            let mut emd1 = 0.0f32;
-            let mut hand_l1 = 0.0f32;
-            for p in 0..2 {
-                let ca = &cdf[p][a * BINS..(a + 1) * BINS];
-                let cb = &cdf[p][b * BINS..(b + 1) * BINS];
-                let mut d_cdf = 0.0f32;
-                for bin in 0..BINS {
-                    d_cdf += (ca[bin] - cb[bin]).abs();
-                }
-                emd1 += d_cdf * inv_bins;
-
-                let ea = &eq[p][a * nh[p]..(a + 1) * nh[p]];
-                let eb = &eq[p][b * nh[p]..(b + 1) * nh[p]];
-                let wp = &spot.weights[p];
-                let mut num = 0.0f32;
-                let mut den = 0.0f32;
-                for i in 0..nh[p] {
-                    let va = ea[i];
-                    let vb = eb[i];
-                    if va >= 0.0 && vb >= 0.0 {
-                        let w = wp[i];
-                        num += w * (va - vb).abs();
-                        den += w;
-                    }
-                }
-                if den > 0.0 {
-                    hand_l1 += num / den;
-                }
-            }
-            let d = 0.5 * (hand_l1 + emd1);
-            dist[a * m + b] = d;
-            dist[b * m + a] = d;
-        }
-    }
-
-    medoid_cluster_from_dist(iso_reps, mult, &dist, max_clusters, out);
-}
-
-/// Group surviving suit-isomorphism turn representatives on a flop root into
-/// at most `max_clusters` potential-aware clusters using river-averaged
-/// range-weighted equity CDFs and per-hand expected river equity + equity std.
-pub(crate) fn cluster_turn_reps_emd(
-    spot: &Spot,
-    iso_reps: &[u8],
-    mult: &[u32; 52],
-    max_clusters: usize,
-    out: &mut [u8; 52],
-) {
-    let m = iso_reps.len();
-    if max_clusters == 0 || m <= max_clusters {
-        return;
-    }
-    const BINS: usize = 32;
-    let nh = [spot.hands[0].len(), spot.hands[1].len()];
-    let mut idx_of = [usize::MAX; 52];
-    for (idx, &c) in iso_reps.iter().enumerate() {
-        idx_of[c as usize] = idx;
-    }
-    let rem: Vec<u8> = (0..52u8)
-        .filter(|&c| (spot.board_mask & (1u64 << c)) == 0)
-        .collect();
-    let mut pairs: Vec<(u8, u8)> = Vec::new();
-    for (i, &a) in rem.iter().enumerate() {
-        for &b in &rem[i + 1..] {
-            if idx_of[a as usize] != usize::MAX || idx_of[b as usize] != usize::MAX {
-                pairs.push((a, b));
-            }
-        }
-    }
-
-    let mut eq_sum = [vec![0.0f32; m * nh[0]], vec![0.0f32; m * nh[1]]];
-    let mut eq_sq_sum = [vec![0.0f32; m * nh[0]], vec![0.0f32; m * nh[1]]];
-    let mut eq_cnt = [vec![0u16; m * nh[0]], vec![0u16; m * nh[1]]];
-    let mut cdf_sum = [vec![0.0f32; m * BINS], vec![0.0f32; m * BINS]];
-    let mut riv_cnt = vec![0u32; m];
-
-    for &(a, b) in &pairs {
-        let eval = spot.river.get(&Dealt::default().push(a).push(b));
-        let ia = idx_of[a as usize];
-        let ib = idx_of[b as usize];
-        if ia != usize::MAX {
-            riv_cnt[ia] += 1;
-        }
-        if ib != usize::MAX {
-            riv_cnt[ib] += 1;
-        }
-        for p in 0..2 {
-            let my_s = &eval.sorted[p];
-            let opp_s = &eval.sorted[1 - p];
-            let my_w = &spot.weights[p];
-            let opp_w = &spot.weights[1 - p];
-
-            let total_opp_w: f32 = opp_s.iter().map(|&(_, oh)| opp_w[oh as usize]).sum();
-            let inv_opp = if total_opp_w > 0.0 {
-                1.0 / total_opp_w
-            } else {
-                0.0
-            };
-
-            let mut hist = [0.0f32; BINS];
-            let mut total_my_w = 0.0f32;
-            let (mut lower, mut upper) = (0usize, 0usize);
-            let (mut below_w, mut upto_w) = (0.0f32, 0.0f32);
-            let base_a = if ia != usize::MAX { ia * nh[p] } else { 0 };
-            let base_b = if ib != usize::MAX { ib * nh[p] } else { 0 };
-            for &(stren, h_u16) in my_s {
-                while lower < opp_s.len() && opp_s[lower].0 < stren {
-                    below_w += opp_w[opp_s[lower].1 as usize];
-                    lower += 1;
-                }
-                if upper < lower {
-                    upper = lower;
-                    upto_w = below_w;
-                }
-                while upper < opp_s.len() && opp_s[upper].0 <= stren {
-                    upto_w += opp_w[opp_s[upper].1 as usize];
-                    upper += 1;
-                }
-                let e = ((below_w + 0.5 * (upto_w - below_w)) * inv_opp).clamp(0.0, 1.0);
-                let e2 = e * e;
-                let h = h_u16 as usize;
-                if ia != usize::MAX {
-                    eq_sum[p][base_a + h] += e;
-                    eq_sq_sum[p][base_a + h] += e2;
-                    eq_cnt[p][base_a + h] += 1;
-                }
-                if ib != usize::MAX {
-                    eq_sum[p][base_b + h] += e;
-                    eq_sq_sum[p][base_b + h] += e2;
-                    eq_cnt[p][base_b + h] += 1;
-                }
-                let w = my_w[h];
-                if w > 0.0 {
-                    let bin = ((e * BINS as f32) as usize).min(BINS - 1);
-                    hist[bin] += w;
-                    total_my_w += w;
-                }
-            }
-            if total_my_w > 0.0 {
-                let inv_my = 1.0 / total_my_w;
-                let mut acc = 0.0f32;
-                for bin in 0..BINS {
-                    acc += hist[bin] * inv_my;
-                    if ia != usize::MAX {
-                        cdf_sum[p][ia * BINS + bin] += acc;
-                    }
-                    if ib != usize::MAX {
-                        cdf_sum[p][ib * BINS + bin] += acc;
-                    }
-                }
-            }
-        }
-    }
-
-    let mut eq = [vec![-1.0f32; m * nh[0]], vec![-1.0f32; m * nh[1]]];
-    let mut std_eq = [vec![-1.0f32; m * nh[0]], vec![-1.0f32; m * nh[1]]];
-    let mut cdf = [vec![0.0f32; m * BINS], vec![0.0f32; m * BINS]];
-    let mut cdf_std = [vec![0.0f32; m * BINS], vec![0.0f32; m * BINS]];
-    for idx in 0..m {
-        let inv_r = if riv_cnt[idx] > 0 {
-            1.0 / riv_cnt[idx] as f32
-        } else {
-            0.0
-        };
-        for p in 0..2 {
-            for bin in 0..BINS {
-                cdf[p][idx * BINS + bin] = cdf_sum[p][idx * BINS + bin] * inv_r;
-            }
-            let base = idx * nh[p];
-            let wp = &spot.weights[p];
-            let mut shist = [0.0f32; BINS];
-            let mut stot_w = 0.0f32;
-            for h in 0..nh[p] {
-                let c = eq_cnt[p][base + h];
-                if c > 0 {
-                    let inv_c = 1.0 / c as f32;
-                    let mu = eq_sum[p][base + h] * inv_c;
-                    let var = (eq_sq_sum[p][base + h] * inv_c - mu * mu).max(0.0);
-                    let sd = var.sqrt();
-                    eq[p][base + h] = mu;
-                    std_eq[p][base + h] = sd;
-                    let w = wp[h];
-                    if w > 0.0 {
-                        let bin = ((sd * 2.0 * BINS as f32) as usize).min(BINS - 1);
-                        shist[bin] += w;
-                        stot_w += w;
-                    }
-                }
-            }
-            if stot_w > 0.0 {
-                let inv_w = 1.0 / stot_w;
-                let mut acc = 0.0f32;
-                for bin in 0..BINS {
-                    acc += shist[bin] * inv_w;
-                    cdf_std[p][idx * BINS + bin] = acc;
-                }
-            }
-        }
-    }
-
-    let mut dist = vec![0.0f32; m * m];
-    let inv_bins = 1.0 / BINS as f32;
-    for a in 0..m {
-        for b in (a + 1)..m {
-            let mut emd_eq = 0.0f32;
-            let mut emd_std = 0.0f32;
-            let mut hand_mu_l1 = 0.0f32;
-            let mut hand_std_l1 = 0.0f32;
-            for p in 0..2 {
-                let ca = &cdf[p][a * BINS..(a + 1) * BINS];
-                let cb = &cdf[p][b * BINS..(b + 1) * BINS];
-                let sa = &cdf_std[p][a * BINS..(a + 1) * BINS];
-                let sb = &cdf_std[p][b * BINS..(b + 1) * BINS];
-                let mut d_cdf = 0.0f32;
-                let mut d_scdf = 0.0f32;
-                for bin in 0..BINS {
-                    d_cdf += (ca[bin] - cb[bin]).abs();
-                    d_scdf += (sa[bin] - sb[bin]).abs();
-                }
-                emd_eq += d_cdf * inv_bins;
-                emd_std += d_scdf * inv_bins;
-
-                let ea = &eq[p][a * nh[p]..(a + 1) * nh[p]];
-                let eb = &eq[p][b * nh[p]..(b + 1) * nh[p]];
-                let sda = &std_eq[p][a * nh[p]..(a + 1) * nh[p]];
-                let sdb = &std_eq[p][b * nh[p]..(b + 1) * nh[p]];
-                let wp = &spot.weights[p];
-                let mut num_mu = 0.0f32;
-                let mut num_sd = 0.0f32;
-                let mut den = 0.0f32;
-                for i in 0..nh[p] {
-                    let va = ea[i];
-                    let vb = eb[i];
-                    if va >= 0.0 && vb >= 0.0 {
-                        let w = wp[i];
-                        num_mu += w * (va - vb).abs();
-                        num_sd += w * 2.0 * (sda[i] - sdb[i]).abs();
-                        den += w;
-                    }
-                }
-                if den > 0.0 {
-                    let inv_d = 1.0 / den;
-                    hand_mu_l1 += num_mu * inv_d;
-                    hand_std_l1 += num_sd * inv_d;
-                }
-            }
-            let d = 0.35 * hand_mu_l1 + 0.25 * hand_std_l1 + 0.25 * emd_eq + 0.15 * emd_std;
-            dist[a * m + b] = d;
-            dist[b * m + a] = d;
-        }
-    }
-
-    medoid_cluster_from_dist(iso_reps, mult, &dist, max_clusters, out);
+    (rep, k_rep)
 }
 
 impl GpuPlan {
@@ -773,12 +268,24 @@ impl GpuPlan {
         let mut cc_child: Vec<u32> = Vec::new();
         let mut cc_perm: Vec<u32> = Vec::new();
         let mut rep_edges: Vec<(u32, u32, u32)> = Vec::new(); // parent, child, card
-        let mut turn_cluster_copies: Vec<RiverClusterCopy> = Vec::new();
-        let mut river_cluster_copies: Vec<RiverClusterCopy> = Vec::new();
-        let mut turn_cluster_cache: std::collections::HashMap<u64, [u8; 52]> =
-            std::collections::HashMap::new();
-        let mut river_cluster_cache: std::collections::HashMap<(u8, u8, u64), [u8; 52]> =
-            std::collections::HashMap::new();
+        let mut turn_branches = Vec::new();
+        let mut river_branches = Vec::new();
+        let groups = opts.clusters.map(|size| {
+            let cards = |dealt: &Dealt| {
+                let valid = spot.perms_fixing(dealt);
+                let mut stands_for = [0u32; 52];
+                for c in (0..52u8).filter(|&c| spot.board_mask >> c & 1 == 0) {
+                    if !dealt.contains(c) {
+                        stands_for[representative(spot, iso_active, &valid, c).0 as usize] += 1;
+                    }
+                }
+                (0..52u8)
+                    .map(|c| (c, stands_for[c as usize]))
+                    .filter(|&(_, n)| n > 0)
+                    .collect()
+            };
+            CardGroups::new(spot, spot.tree.root_street == 0, size, cards)
+        });
         let mut max_level = 0u32;
 
         struct Item {
@@ -817,121 +324,38 @@ impl GpuPlan {
                     }
                 }
                 KIND_CHANCE => {
-                    let valid_perms: Vec<usize> = if iso_active {
-                        spot.perms_fixing(&it.dealt)
-                    } else {
-                        vec![0]
-                    };
+                    let valid_perms = spot.perms_fixing(&it.dealt);
+                    let children = &spot.tree.children[node.children_start as usize..][..52];
+                    // runouts after an all-in have no decisions: every card is dealt
+                    let decides =
+                        |&c: &u32| c != SENTINEL && spot.tree.nodes[c as usize].kind == KIND_ACTION;
+                    let groups = (groups.as_ref())
+                        .filter(|_| children.iter().any(decides))
+                        .map(|g| g.after(&it.dealt));
                     cc_start[ni] = cc_card.len() as u32;
-                    let mut valid_cards: Vec<(u8, u8, usize)> = Vec::with_capacity(48);
-                    let mut iso_reps: Vec<u8> = Vec::with_capacity(48);
                     for c in 0..52u8 {
-                        let child = spot.tree.children[node.children_start as usize + c as usize];
+                        let child = children[c as usize];
                         if child == SENTINEL || it.dealt.contains(c) {
                             continue;
                         }
-                        let mut rep = c;
-                        let mut k_rep = 0usize;
-                        for &k in &valid_perms {
-                            let pc = crate::cards::permute_card(c, &spot.suit_perms[k]);
-                            if pc < rep {
-                                rep = pc;
-                                k_rep = k;
-                            }
-                        }
-                        valid_cards.push((c, rep, k_rep));
-                        if c == rep {
-                            iso_reps.push(c);
-                        }
-                    }
-
-                    let mut cluster_rep = [0u8; 52];
-                    for c in 0..52u8 {
-                        cluster_rep[c as usize] = c;
-                    }
-                    let first_is_action = valid_cards.first().is_some_and(|&(c, _, _)| {
-                        let ch = spot.tree.children[node.children_start as usize + c as usize];
-                        spot.tree.nodes[ch as usize].kind == KIND_ACTION
-                    });
-                    let do_turn_cluster = node.street == 1
-                        && spot.tree.root_street == 0
-                        && opts
-                            .turn_clusters
-                            .is_some_and(|k| k > 0 && iso_reps.len() > k)
-                        && first_is_action;
-                    let do_river_cluster = node.street == 2
-                        && opts
-                            .river_clusters
-                            .is_some_and(|k| k > 0 && iso_reps.len() > k)
-                        && first_is_action;
-                    let do_cluster = do_turn_cluster || do_river_cluster;
-                    if do_turn_cluster {
-                        let max_k = opts.turn_clusters.unwrap();
-                        let mut mult = [0u32; 52];
-                        let mut iso_mask = 0u64;
-                        for &(_, iso_rep, _) in &valid_cards {
-                            mult[iso_rep as usize] += 1;
-                            iso_mask |= 1u64 << iso_rep;
-                        }
-                        if let Some(&cached) = turn_cluster_cache.get(&iso_mask) {
-                            cluster_rep = cached;
-                        } else {
-                            cluster_turn_reps_emd(spot, &iso_reps, &mult, max_k, &mut cluster_rep);
-                            turn_cluster_cache.insert(iso_mask, cluster_rep);
-                        }
-                    } else if do_river_cluster {
-                        let max_k = opts.river_clusters.unwrap();
-                        let mut mult = [0u32; 52];
-                        let mut iso_mask = 0u64;
-                        for &(_, iso_rep, _) in &valid_cards {
-                            mult[iso_rep as usize] += 1;
-                            iso_mask |= 1u64 << iso_rep;
-                        }
-                        let turn_card = if it.dealt.len > 0 {
-                            it.dealt.cards[0]
-                        } else {
-                            255
-                        };
-                        let key = (it.dealt.len, turn_card, iso_mask);
-                        if let Some(&cached) = river_cluster_cache.get(&key) {
-                            cluster_rep = cached;
-                        } else {
-                            cluster_river_reps_emd(
-                                spot,
-                                &it.dealt,
-                                &iso_reps,
-                                &mult,
-                                max_k,
-                                &mut cluster_rep,
-                            );
-                            river_cluster_cache.insert(key, cluster_rep);
-                        }
-                    }
-
-                    for &(c, iso_rep, k_rep) in &valid_cards {
-                        let final_rep = cluster_rep[iso_rep as usize];
-                        let child = spot.tree.children[node.children_start as usize + c as usize];
-                        let rep_child =
-                            spot.tree.children[node.children_start as usize + final_rep as usize];
-                        // In up_chance, hand `i` is mapped via `k_rep` to `idx` in `rep_child`,
-                        // where hands holding `final_rep` have zero reach and are excluded from
-                        // showdowns. Masking by `inv(k_rep)(final_rep)` skips `i` iff `idx` holds
-                        // `final_rep`, keeping the clustered chance transition 100% zero-sum
-                        // for both players without modifying any CUDA kernel.
-                        let c_block = if do_cluster && final_rep != iso_rep {
-                            let pm = &spot.suit_perms[k_rep];
-                            let mut inv_pm = [0u8; 4];
-                            for s in 0..4u8 {
-                                inv_pm[pm[s as usize] as usize] = s;
-                            }
-                            crate::cards::permute_card(final_rep, &inv_pm)
-                        } else {
+                        let (twin, k) = representative(spot, iso_active, &valid_perms, c);
+                        let rep = groups.map_or(twin, |g| g[twin as usize]);
+                        let rep_child = children[rep as usize];
+                        // The kernel leaves out the hands that hold `cc_card`.
+                        // A card solved for others leaves out the hands that
+                        // hold it, as they are before the suit swap `k`.
+                        let blocked = if rep == twin {
                             c
+                        } else {
+                            let swap = &spot.suit_perms[k];
+                            (0..52u8)
+                                .find(|&b| crate::cards::permute_card(b, swap) == rep)
+                                .expect("a suit swap moves every card")
                         };
-                        cc_card.push(c_block as u32);
+                        cc_card.push(blocked as u32);
                         cc_child.push(rep_child);
-                        cc_perm.push(k_rep as u32);
-                        if c == final_rep {
+                        cc_perm.push(k as u32);
+                        if c == rep {
                             rep_edges.push((it.node, child, c as u32));
                             stack.push(Item {
                                 node: child,
@@ -939,23 +363,18 @@ impl GpuPlan {
                                 dealt: it.dealt.push(c),
                                 src: [child, child], // chance edges rewrite both
                             });
-                        } else if do_turn_cluster {
-                            turn_cluster_copies.push(RiverClusterCopy {
-                                src_child: rep_child,
-                                dst_child: child,
-                                perm_k: k_rep,
-                                src_dealt: it.dealt.push(final_rep),
-                                dst_dealt: it.dealt.push(c),
-                                exact_iso: iso_rep == final_rep,
-                            });
-                        } else if do_river_cluster {
-                            river_cluster_copies.push(RiverClusterCopy {
-                                src_child: rep_child,
-                                dst_child: child,
-                                perm_k: k_rep,
-                                src_dealt: it.dealt.push(final_rep),
-                                dst_dealt: it.dealt.push(c),
-                                exact_iso: iso_rep == final_rep,
+                        } else if c == twin {
+                            // (its suit twins are filled from it, as ever)
+                            let branches = if node.street == 1 {
+                                &mut turn_branches
+                            } else {
+                                &mut river_branches
+                            };
+                            branches.push(Branch {
+                                from: rep_child,
+                                to: child,
+                                from_dealt: it.dealt.push(rep),
+                                to_dealt: it.dealt.push(c),
                             });
                         }
                     }
@@ -1273,10 +692,8 @@ impl GpuPlan {
                 river_elements,
                 node_street: spot.tree.nodes.iter().map(|node| node.street).collect(),
             }),
-            turn_clusters: opts.turn_clusters,
-            river_clusters: opts.river_clusters,
-            turn_cluster_copies,
-            river_cluster_copies,
+            turn_branches,
+            river_branches,
             node_children_start,
             node_twin,
             node_tlose,

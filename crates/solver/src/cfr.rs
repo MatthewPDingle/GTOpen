@@ -1267,19 +1267,6 @@ impl Solver {
     /// PCFR+ predictions are not copied: CFR only ever traverses orbit
     /// representatives, so sibling predictions are never read.
     fn copy_branch(&self, src_idx: u32, dst_idx: u32, k: usize) {
-        self.copy_branch_arenas(src_idx, dst_idx, k, true, true);
-    }
-
-    /// Copy solved arena data below `src_idx` onto the structurally identical
-    /// branch below `dst_idx`, permuting hands (and cards) by `suit_perms[k]`.
-    pub(crate) fn copy_branch_arenas(
-        &self,
-        src_idx: u32,
-        dst_idx: u32,
-        k: usize,
-        copy_regrets: bool,
-        copy_strat: bool,
-    ) {
         let spot = &*self.spot;
         let src = &spot.tree.nodes[src_idx as usize];
         let dst = &spot.tree.nodes[dst_idx as usize];
@@ -1293,9 +1280,29 @@ impl Solver {
                 let tbl = &spot.hand_perm[p][k];
                 let lock = self.locks.get(&src_idx);
                 unsafe {
-                    if copy_regrets {
+                    Self::permute_store(
+                        &self.regrets[p],
+                        src_idx,
+                        src.data_offset,
+                        dst_idx,
+                        dst.data_offset,
+                        na,
+                        nh,
+                        tbl,
+                    );
+                    if let Some(l) = lock {
+                        // locked source: materialize the locked sigma so
+                        // average_strategy() on the copy matches it
+                        let mut dst_s = Buf::for_overwrite(n);
+                        for a in 0..na {
+                            for i in 0..nh {
+                                dst_s[a * nh + i] = l[a * nh + tbl[i] as usize];
+                            }
+                        }
+                        self.strat[p].write_f32(dst_idx, dst.data_offset, n, &dst_s);
+                    } else {
                         Self::permute_store(
-                            &self.regrets[p],
+                            &self.strat[p],
                             src_idx,
                             src.data_offset,
                             dst_idx,
@@ -1305,39 +1312,33 @@ impl Solver {
                             tbl,
                         );
                     }
-                    if copy_strat {
-                        if let Some(l) = lock {
-                            // locked source: materialize the locked sigma so
-                            // average_strategy() on the copy matches it
-                            let mut dst_s = Buf::for_overwrite(n);
-                            for a in 0..na {
-                                for i in 0..nh {
-                                    dst_s[a * nh + i] = l[a * nh + tbl[i] as usize];
-                                }
-                            }
-                            self.strat[p].write_f32(dst_idx, dst.data_offset, n, &dst_s);
-                        } else {
-                            Self::permute_store(
-                                &self.strat[p],
-                                src_idx,
-                                src.data_offset,
-                                dst_idx,
-                                dst.data_offset,
-                                na,
-                                nh,
-                                tbl,
-                            );
-                        }
-                    }
                 }
                 // the free villain's own arenas ("trust the read"): same
                 // transport, materializing only the locks that bind him
                 if let Some(f) = self.free_arenas.as_deref().filter(|f| f.villain == p) {
                     let free_lock = self.lock_view(src_idx, true);
                     unsafe {
-                        if copy_regrets {
+                        Self::permute_store(
+                            &f.regrets,
+                            src_idx,
+                            src.data_offset,
+                            dst_idx,
+                            dst.data_offset,
+                            na,
+                            nh,
+                            tbl,
+                        );
+                        if let Some(l) = free_lock {
+                            let mut dst_s = Buf::for_overwrite(n);
+                            for a in 0..na {
+                                for i in 0..nh {
+                                    dst_s[a * nh + i] = l[a * nh + tbl[i] as usize];
+                                }
+                            }
+                            f.strat.write_f32(dst_idx, dst.data_offset, n, &dst_s);
+                        } else {
                             Self::permute_store(
-                                &f.regrets,
+                                &f.strat,
                                 src_idx,
                                 src.data_offset,
                                 dst_idx,
@@ -1347,34 +1348,12 @@ impl Solver {
                                 tbl,
                             );
                         }
-                        if copy_strat {
-                            if let Some(l) = free_lock {
-                                let mut dst_s = Buf::for_overwrite(n);
-                                for a in 0..na {
-                                    for i in 0..nh {
-                                        dst_s[a * nh + i] = l[a * nh + tbl[i] as usize];
-                                    }
-                                }
-                                f.strat.write_f32(dst_idx, dst.data_offset, n, &dst_s);
-                            } else {
-                                Self::permute_store(
-                                    &f.strat,
-                                    src_idx,
-                                    src.data_offset,
-                                    dst_idx,
-                                    dst.data_offset,
-                                    na,
-                                    nh,
-                                    tbl,
-                                );
-                            }
-                        }
                     }
                 }
                 for a in 0..na {
                     let sc = spot.tree.children[src.children_start as usize + a];
                     let dc = spot.tree.children[dst.children_start as usize + a];
-                    self.copy_branch_arenas(sc, dc, k, copy_regrets, copy_strat);
+                    self.copy_branch(sc, dc, k);
                 }
             }
             KIND_CHANCE => {
@@ -1385,747 +1364,10 @@ impl Solver {
                     }
                     let sx = crate::cards::permute_card(x, &spot.suit_perms[k]);
                     let sc = spot.tree.children[src.children_start as usize + sx as usize];
-                    self.copy_branch_arenas(sc, dc, k, copy_regrets, copy_strat);
+                    self.copy_branch(sc, dc, k);
                 }
             }
             _ => {}
-        }
-    }
-
-    /// Expand clustered river subtrees (first) and clustered turn subtrees (second)
-    /// onto the host solver using cached river and turn expected-equity remapping.
-    ///
-    /// Each tuple is `(src_child, dst_child, perm_k, src_dealt, dst_dealt, exact_iso)`.
-    #[cfg(feature = "gpu")]
-    pub(crate) fn expand_clusters_equity_remapped(
-        &self,
-        river_copies: &[(u32, u32, usize, Dealt, Dealt, bool)],
-        turn_copies: &[(u32, u32, usize, Dealt, Dealt, bool)],
-        copy_regrets: bool,
-        copy_strat: bool,
-    ) {
-        if river_copies.is_empty() && turn_copies.is_empty() {
-            return;
-        }
-        use std::collections::{HashMap, HashSet};
-
-        #[derive(Clone, Copy)]
-        enum HandRemap {
-            Blocked,
-            Direct(u16),
-            Window { pos: u16, lo: u16, hi: u16 },
-            Neighbors2D { pos: u16, hands: [u16; 4], len: u8 },
-        }
-
-        let spot = &*self.spot;
-        let board_key = |d: Dealt| (d.len, d.cards);
-
-        let compute_river_eq = |my_sorted: &[(u32, u16)], opp_sorted: &[(u32, u16)]| -> Vec<f32> {
-            let m_o = opp_sorted.len();
-            let inv = if m_o > 0 { 1.0 / m_o as f32 } else { 0.0 };
-            let mut eq = Vec::with_capacity(my_sorted.len());
-            let (mut lower, mut upper) = (0usize, 0usize);
-            for &(stren, _) in my_sorted {
-                while lower < m_o && opp_sorted[lower].0 < stren {
-                    lower += 1;
-                }
-                upper = upper.max(lower);
-                while upper < m_o && opp_sorted[upper].0 <= stren {
-                    upper += 1;
-                }
-                eq.push((lower as f32 + 0.5 * (upper - lower) as f32) * inv);
-            }
-            eq
-        };
-
-        let closest_in = |slice: &[f32], lo: usize, hi: usize, target: f32| -> usize {
-            let sub = &slice[lo..hi];
-            let rel = sub.partition_point(|&e| e < target);
-            if rel == 0 {
-                lo
-            } else if rel >= sub.len() {
-                hi - 1
-            } else if (target - sub[rel - 1]) <= (sub[rel] - target) {
-                lo + rel - 1
-            } else {
-                lo + rel
-            }
-        };
-
-        let build_river_maps = |src_dealt: Dealt,
-                                dst_dealt: Dealt,
-                                perm_k: usize,
-                                board_eq: &HashMap<(u8, [u8; 2]), [Vec<f32>; 2]>|
-         -> [Vec<HandRemap>; 2] {
-            let src_eval = spot.river.get(&src_dealt);
-            let dst_eval = spot.river.get(&dst_dealt);
-            let src_eqs = &board_eq[&board_key(src_dealt)];
-            let dst_eqs = &board_eq[&board_key(dst_dealt)];
-            let mut maps: [Vec<HandRemap>; 2] = [Vec::new(), Vec::new()];
-            for p in 0..2 {
-                let nh = spot.hands[p].len();
-                let src_s = &src_eval.sorted[p];
-                let dst_s = &dst_eval.sorted[p];
-                let src_eq = &src_eqs[p];
-                let dst_eq = &dst_eqs[p];
-                let src_cat: Vec<u32> = src_s.iter().map(|&(st, _)| st >> 20).collect();
-
-                let mut src_pos_of = vec![usize::MAX; nh];
-                let mut cat_range = [(usize::MAX, 0usize); 9];
-                for (pos, &(_, h)) in src_s.iter().enumerate() {
-                    src_pos_of[h as usize] = pos;
-                    let c = (src_cat[pos] as usize).min(8);
-                    if cat_range[c].0 == usize::MAX {
-                        cat_range[c].0 = pos;
-                    }
-                    cat_range[c].1 = pos + 1;
-                }
-
-                let tbl = &spot.hand_perm[p][perm_k];
-                let mut map = vec![HandRemap::Blocked; nh];
-                if !src_s.is_empty() {
-                    for (dpos, &(dst_stren, h_u16)) in dst_s.iter().enumerate() {
-                        let i = h_u16 as usize;
-                        let eq_d = dst_eq[dpos];
-                        let cat_d = dst_stren >> 20;
-                        let j_same = tbl[i] as usize;
-                        let sp_same = src_pos_of[j_same];
-                        if sp_same != usize::MAX
-                            && src_cat[sp_same] == cat_d
-                            && (src_eq[sp_same] - eq_d).abs() <= 0.03
-                        {
-                            map[i] = HandRemap::Direct(j_same as u16);
-                            continue;
-                        }
-                        let g_pos = closest_in(src_eq, 0, src_s.len(), eq_d);
-                        let (clo, chi) = cat_range[(cat_d as usize).min(8)];
-                        let pos = if clo != usize::MAX {
-                            let c_pos = closest_in(src_eq, clo, chi, eq_d);
-                            if (src_eq[c_pos] - eq_d).abs() <= 0.10 {
-                                c_pos
-                            } else {
-                                g_pos
-                            }
-                        } else {
-                            g_pos
-                        };
-                        let pcat = src_cat[pos];
-                        let mut lo = pos;
-                        while lo > 0
-                            && pos - lo < 4
-                            && src_cat[lo - 1] == pcat
-                            && (src_eq[lo - 1] - eq_d).abs() <= 0.04
-                        {
-                            lo -= 1;
-                        }
-                        let mut hi = pos + 1;
-                        while hi < src_s.len()
-                            && hi - pos <= 4
-                            && src_cat[hi] == pcat
-                            && (src_eq[hi] - eq_d).abs() <= 0.04
-                        {
-                            hi += 1;
-                        }
-                        map[i] = HandRemap::Window {
-                            pos: pos as u16,
-                            lo: lo as u16,
-                            hi: hi as u16,
-                        };
-                    }
-                }
-                maps[p] = map;
-            }
-            maps
-        };
-
-        let remap_action_node = |s_idx: u32,
-                                 d_idx: u32,
-                                 maps: &[Vec<HandRemap>; 2],
-                                 src_order: &[&[u16]; 2],
-                                 src_buf: &mut Vec<f32>,
-                                 dst_buf: &mut Vec<f32>| {
-            let src = &spot.tree.nodes[s_idx as usize];
-            let dst = &spot.tree.nodes[d_idx as usize];
-            let p = src.player as usize;
-            let nh = spot.hands[p].len();
-            let na = src.num_children as usize;
-            let n = na * nh;
-            let map = &maps[p];
-            let order = src_order[p];
-
-            let remap_store =
-                |store: &Store, is_strat: bool, src_buf: &mut Vec<f32>, dst_buf: &mut Vec<f32>| {
-                    src_buf.resize(n, 0.0);
-                    dst_buf.clear();
-                    dst_buf.resize(n, 0.0);
-                    unsafe {
-                        store.read_f32(s_idx, src.data_offset, n, src_buf);
-                    }
-                    for i in 0..nh {
-                        match map[i] {
-                            HandRemap::Blocked => {}
-                            HandRemap::Direct(j) => {
-                                let ju = j as usize;
-                                for a in 0..na {
-                                    dst_buf[a * nh + i] = src_buf[a * nh + ju];
-                                }
-                            }
-                            HandRemap::Neighbors2D { pos, hands, len } => {
-                                let cnt = len as usize;
-                                let inv = 1.0 / cnt as f32;
-                                let mut tot = 0.0f32;
-                                for a in 0..na {
-                                    let mut acc = 0.0f32;
-                                    for &hu in &hands[..cnt] {
-                                        acc += src_buf[a * nh + hu as usize];
-                                    }
-                                    let v = acc * inv;
-                                    dst_buf[a * nh + i] = v;
-                                    tot += v;
-                                }
-                                if is_strat && tot <= 0.0 && !order.is_empty() {
-                                    let p0 = pos as usize;
-                                    for d in 1..=24usize {
-                                        let mut found = false;
-                                        for cand in [
-                                            p0.checked_sub(d),
-                                            (p0 + d < order.len()).then_some(p0 + d),
-                                        ]
-                                        .into_iter()
-                                        .flatten()
-                                        {
-                                            let ju = order[cand] as usize;
-                                            let mut ssum = 0.0f32;
-                                            for a in 0..na {
-                                                ssum += src_buf[a * nh + ju];
-                                            }
-                                            if ssum > 0.0 {
-                                                for a in 0..na {
-                                                    dst_buf[a * nh + i] += src_buf[a * nh + ju];
-                                                }
-                                                found = true;
-                                            }
-                                        }
-                                        if found {
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                            HandRemap::Window { pos, lo, hi } => {
-                                let (lo, hi) = (lo as usize, hi as usize);
-                                let inv = 1.0 / (hi - lo) as f32;
-                                let mut tot = 0.0f32;
-                                for a in 0..na {
-                                    let mut acc = 0.0f32;
-                                    for m in lo..hi {
-                                        let ju = order[m] as usize;
-                                        acc += src_buf[a * nh + ju];
-                                    }
-                                    let v = acc * inv;
-                                    dst_buf[a * nh + i] = v;
-                                    tot += v;
-                                }
-                                if is_strat && tot <= 0.0 && !order.is_empty() {
-                                    let p0 = pos as usize;
-                                    for d in 1..=24usize {
-                                        let mut found = false;
-                                        for cand in [
-                                            p0.checked_sub(d),
-                                            (p0 + d < order.len()).then_some(p0 + d),
-                                        ]
-                                        .into_iter()
-                                        .flatten()
-                                        {
-                                            let ju = order[cand] as usize;
-                                            let mut ssum = 0.0f32;
-                                            for a in 0..na {
-                                                ssum += src_buf[a * nh + ju];
-                                            }
-                                            if ssum > 0.0 {
-                                                for a in 0..na {
-                                                    dst_buf[a * nh + i] += src_buf[a * nh + ju];
-                                                }
-                                                found = true;
-                                            }
-                                        }
-                                        if found {
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    unsafe {
-                        store.write_f32(d_idx, dst.data_offset, n, dst_buf);
-                    }
-                };
-
-            if copy_regrets {
-                remap_store(&self.regrets[p], false, src_buf, dst_buf);
-            }
-            if copy_strat {
-                remap_store(&self.strat[p], true, src_buf, dst_buf);
-            }
-            if let Some(f) = self.free_arenas.as_deref().filter(|f| f.villain == p) {
-                if copy_regrets {
-                    remap_store(&f.regrets, false, src_buf, dst_buf);
-                }
-                if copy_strat {
-                    remap_store(&f.strat, true, src_buf, dst_buf);
-                }
-            }
-        };
-
-        // Precompute river equities for all needed river boards.
-        let mut unique_boards: Vec<Dealt> = Vec::new();
-        let mut seen_boards: HashSet<(u8, [u8; 2])> = HashSet::new();
-        for &(_, _, _, sd, dd, exact_iso) in river_copies {
-            if !exact_iso {
-                if seen_boards.insert(board_key(sd)) {
-                    unique_boards.push(sd);
-                }
-                if seen_boards.insert(board_key(dd)) {
-                    unique_boards.push(dd);
-                }
-            }
-        }
-        let has_non_iso_turns = turn_copies.iter().any(|c| !c.5);
-        if has_non_iso_turns {
-            let rem: Vec<u8> = (0..52u8)
-                .filter(|&c| (spot.board_mask & (1u64 << c)) == 0)
-                .collect();
-            for (i, &a) in rem.iter().enumerate() {
-                for &b in &rem[i + 1..] {
-                    let d1 = Dealt::default().push(a).push(b);
-                    if seen_boards.insert(board_key(d1)) {
-                        unique_boards.push(d1);
-                    }
-                    let d2 = Dealt::default().push(b).push(a);
-                    if seen_boards.insert(board_key(d2)) {
-                        unique_boards.push(d2);
-                    }
-                }
-            }
-        }
-        let board_eq: HashMap<(u8, [u8; 2]), [Vec<f32>; 2]> = unique_boards
-            .par_iter()
-            .map(|&d| {
-                let eval = spot.river.get(&d);
-                let eq0 = compute_river_eq(&eval.sorted[0], &eval.sorted[1]);
-                let eq1 = compute_river_eq(&eval.sorted[1], &eval.sorted[0]);
-                (board_key(d), [eq0, eq1])
-            })
-            .collect();
-        let board_hands: HashMap<(u8, [u8; 2]), [Vec<u16>; 2]> = unique_boards
-            .par_iter()
-            .map(|&d| {
-                let eval = spot.river.get(&d);
-                let h0: Vec<u16> = eval.sorted[0].iter().map(|&(_, h)| h).collect();
-                let h1: Vec<u16> = eval.sorted[1].iter().map(|&(_, h)| h).collect();
-                (board_key(d), [h0, h1])
-            })
-            .collect();
-
-        // Step A: Expand clustered rivers inside traversed (medoid) turn branches.
-        if !river_copies.is_empty() {
-            let mut unique_rpairs: Vec<(Dealt, Dealt, usize)> = Vec::new();
-            let mut seen_rpairs = HashSet::new();
-            for &(_, _, pk, sd, dd, exact_iso) in river_copies {
-                if !exact_iso && seen_rpairs.insert((board_key(sd), board_key(dd), pk)) {
-                    unique_rpairs.push((sd, dd, pk));
-                }
-            }
-            let rpair_maps: HashMap<((u8, [u8; 2]), (u8, [u8; 2]), usize), [Vec<HandRemap>; 2]> =
-                unique_rpairs
-                    .par_iter()
-                    .map(|&(sd, dd, pk)| {
-                        (
-                            (board_key(sd), board_key(dd), pk),
-                            build_river_maps(sd, dd, pk, &board_eq),
-                        )
-                    })
-                    .collect();
-
-            river_copies.par_iter().for_each(
-                |&(src_child, dst_child, perm_k, src_dealt, dst_dealt, exact_iso)| {
-                    if exact_iso {
-                        self.copy_branch_arenas(
-                            src_child,
-                            dst_child,
-                            perm_k,
-                            copy_regrets,
-                            copy_strat,
-                        );
-                        return;
-                    }
-                    let bh = &board_hands[&board_key(src_dealt)];
-                    let orders = [bh[0].as_slice(), bh[1].as_slice()];
-                    let maps = &rpair_maps[&(board_key(src_dealt), board_key(dst_dealt), perm_k)];
-                    let mut src_buf = Vec::new();
-                    let mut dst_buf = Vec::new();
-                    let mut stack = vec![(src_child, dst_child)];
-                    while let Some((s_idx, d_idx)) = stack.pop() {
-                        let src = &spot.tree.nodes[s_idx as usize];
-                        let dst = &spot.tree.nodes[d_idx as usize];
-                        if src.kind != KIND_ACTION {
-                            continue;
-                        }
-                        remap_action_node(s_idx, d_idx, maps, &orders, &mut src_buf, &mut dst_buf);
-                        for a in 0..src.num_children as usize {
-                            let sc = spot.tree.children[src.children_start as usize + a];
-                            let dc = spot.tree.children[dst.children_start as usize + a];
-                            stack.push((sc, dc));
-                        }
-                    }
-                },
-            );
-        }
-
-        // Step B: Expand clustered turns from now-complete medoid turn branches.
-        if !turn_copies.is_empty() {
-            const BINS: usize = 32;
-            let rem: Vec<u8> = (0..52u8)
-                .filter(|&c| (spot.board_mask & (1u64 << c)) == 0)
-                .collect();
-
-            let board_cdf: HashMap<(u8, [u8; 2]), [[f32; BINS]; 2]> = unique_boards
-                .par_iter()
-                .map(|&d| {
-                    let eval = spot.river.get(&d);
-                    let eqs = &board_eq[&board_key(d)];
-                    let mut cdfs = [[0.0f32; BINS]; 2];
-                    for p in 0..2 {
-                        let wp = &spot.weights[p];
-                        let mut hist = [0.0f32; BINS];
-                        let mut tot_w = 0.0f32;
-                        for (pos, &(_, h_u16)) in eval.sorted[p].iter().enumerate() {
-                            let w = wp[h_u16 as usize];
-                            if w > 0.0 {
-                                let bin = ((eqs[p][pos] * BINS as f32) as usize).min(BINS - 1);
-                                hist[bin] += w;
-                                tot_w += w;
-                            }
-                        }
-                        if tot_w > 0.0 {
-                            let inv_w = 1.0 / tot_w;
-                            let mut acc = 0.0f32;
-                            for bin in 0..BINS {
-                                acc += hist[bin] * inv_w;
-                                cdfs[p][bin] = acc;
-                            }
-                        }
-                    }
-                    (board_key(d), cdfs)
-                })
-                .collect();
-
-            let mut unique_turns: Vec<u8> = Vec::new();
-            let mut seen_turns = HashSet::new();
-            let mut unique_tpairs: Vec<(u8, u8, usize)> = Vec::new();
-            let mut seen_tpairs = HashSet::new();
-            for &(_, _, pk, sd, dd, exact_iso) in turn_copies {
-                if exact_iso {
-                    continue;
-                }
-                let st = sd.cards[0];
-                let dt = dd.cards[0];
-                if seen_turns.insert(st) {
-                    unique_turns.push(st);
-                }
-                if seen_turns.insert(dt) {
-                    unique_turns.push(dt);
-                }
-                if seen_tpairs.insert((st, dt, pk)) {
-                    unique_tpairs.push((st, dt, pk));
-                }
-            }
-
-            let tr_river_map: HashMap<(u8, u8, usize), [u8; 52]> = unique_tpairs
-                .par_iter()
-                .map(|&(st, dt, pk)| {
-                    let pm = &spot.suit_perms[pk];
-                    let iso_t = crate::cards::permute_card(dt, pm);
-                    let mut map = [0u8; 52];
-                    let inv_bins = 0.5 / BINS as f32;
-                    for &r_dst in &rem {
-                        if r_dst == dt {
-                            continue;
-                        }
-                        let r_perm = crate::cards::permute_card(r_dst, pm);
-                        let r_def = if r_perm != st { r_perm } else { iso_t };
-                        let dr = Dealt::default().push(dt).push(r_dst);
-                        let dst_cdf = &board_cdf[&board_key(dr)];
-                        let mut best_r = r_def;
-                        let mut best_d = f32::INFINITY;
-                        for &r_cand in &rem {
-                            if r_cand == st {
-                                continue;
-                            }
-                            let sr = Dealt::default().push(st).push(r_cand);
-                            let src_cdf = &board_cdf[&board_key(sr)];
-                            let mut emd = 0.0f32;
-                            for p in 0..2 {
-                                for bin in 0..BINS {
-                                    emd += (src_cdf[p][bin] - dst_cdf[p][bin]).abs();
-                                }
-                            }
-                            let mut score = emd * inv_bins;
-                            if r_cand == r_def {
-                                score -= 0.015;
-                            }
-                            if score < best_d {
-                                best_d = score;
-                                best_r = r_cand;
-                            }
-                        }
-                        map[r_dst as usize] = best_r;
-                    }
-                    ((st, dt, pk), map)
-                })
-                .collect();
-
-            let mut unique_trpairs: Vec<(Dealt, Dealt, usize)> = Vec::new();
-            let mut seen_trpairs = HashSet::new();
-            for &(st, dt, pk) in &unique_tpairs {
-                let rmap = &tr_river_map[&(st, dt, pk)];
-                for &r_dst in &rem {
-                    if r_dst == dt {
-                        continue;
-                    }
-                    let r_src = rmap[r_dst as usize];
-                    let sr = Dealt::default().push(st).push(r_src);
-                    let dr = Dealt::default().push(dt).push(r_dst);
-                    if seen_trpairs.insert((board_key(sr), board_key(dr), pk)) {
-                        unique_trpairs.push((sr, dr, pk));
-                    }
-                }
-            }
-
-            type TurnOrder = [(Vec<u16>, Vec<f32>, Vec<f32>, Vec<usize>); 2];
-            let turn_orders: HashMap<u8, TurnOrder> = unique_turns
-                .par_iter()
-                .map(|&t| {
-                    let mut out: TurnOrder = Default::default();
-                    for p in 0..2 {
-                        let nh = spot.hands[p].len();
-                        let mut sum = vec![0.0f32; nh];
-                        let mut sq_sum = vec![0.0f32; nh];
-                        let mut cnt = vec![0u16; nh];
-                        for &r in &rem {
-                            if r == t {
-                                continue;
-                            }
-                            let d = Dealt::default().push(t).push(r);
-                            let eval = spot.river.get(&d);
-                            let eqs = &board_eq[&board_key(d)][p];
-                            for (pos, &(_, h)) in eval.sorted[p].iter().enumerate() {
-                                let e = eqs[pos];
-                                let hi = h as usize;
-                                sum[hi] += e;
-                                sq_sum[hi] += e * e;
-                                cnt[hi] += 1;
-                            }
-                        }
-                        let mut rows: Vec<(f32, f32, u16)> = (0..nh)
-                            .filter_map(|h| {
-                                (cnt[h] > 0).then(|| {
-                                    let inv_c = 1.0 / cnt[h] as f32;
-                                    let mu = sum[h] * inv_c;
-                                    let sd = (sq_sum[h] * inv_c - mu * mu).max(0.0).sqrt();
-                                    (mu, sd, h as u16)
-                                })
-                            })
-                            .collect();
-                        rows.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
-                        let mut pos_of = vec![usize::MAX; nh];
-                        let mut hands = Vec::with_capacity(rows.len());
-                        let mut eqs = Vec::with_capacity(rows.len());
-                        let mut sds = Vec::with_capacity(rows.len());
-                        for (pos, (mu, sd, h)) in rows.into_iter().enumerate() {
-                            pos_of[h as usize] = pos;
-                            hands.push(h);
-                            eqs.push(mu);
-                            sds.push(sd);
-                        }
-                        out[p] = (hands, eqs, sds, pos_of);
-                    }
-                    (t, out)
-                })
-                .collect();
-
-            let tpair_maps: HashMap<(u8, u8, usize), [Vec<HandRemap>; 2]> = unique_tpairs
-                .par_iter()
-                .map(|&(st, dt, pk)| {
-                    let src_ord = &turn_orders[&st];
-                    let dst_ord = &turn_orders[&dt];
-                    let mut maps: [Vec<HandRemap>; 2] = [Vec::new(), Vec::new()];
-                    for p in 0..2 {
-                        let nh = spot.hands[p].len();
-                        let (ref src_h, ref src_eq, ref src_sd, ref src_pos_of) = src_ord[p];
-                        let (ref dst_h, ref dst_eq, ref dst_sd, _) = dst_ord[p];
-                        let tbl = &spot.hand_perm[p][pk];
-                        let mut map = vec![HandRemap::Blocked; nh];
-                        if !src_h.is_empty() {
-                            for (dpos, &h_u16) in dst_h.iter().enumerate() {
-                                let i = h_u16 as usize;
-                                let mu_d = dst_eq[dpos];
-                                let sd_d = dst_sd[dpos];
-                                let j_same = tbl[i] as usize;
-                                let sp_same = src_pos_of[j_same];
-                                if sp_same != usize::MAX
-                                    && (src_eq[sp_same] - mu_d).abs() <= 0.03
-                                    && (src_sd[sp_same] - sd_d).abs() <= 0.04
-                                {
-                                    map[i] = HandRemap::Direct(j_same as u16);
-                                    continue;
-                                }
-                                let mut top_d = [f32::INFINITY; 4];
-                                let mut top_h = [0u16; 4];
-                                let mut top_p = [0usize; 4];
-                                for (spos, &sh) in src_h.iter().enumerate() {
-                                    let d = (src_eq[spos] - mu_d).abs()
-                                        + 1.5 * (src_sd[spos] - sd_d).abs();
-                                    if d < top_d[3] {
-                                        let mut ins = 3;
-                                        while ins > 0 && d < top_d[ins - 1] {
-                                            top_d[ins] = top_d[ins - 1];
-                                            top_h[ins] = top_h[ins - 1];
-                                            top_p[ins] = top_p[ins - 1];
-                                            ins -= 1;
-                                        }
-                                        top_d[ins] = d;
-                                        top_h[ins] = sh;
-                                        top_p[ins] = spos;
-                                    }
-                                }
-                                let thresh = (top_d[0] + 0.03).min(0.08);
-                                let mut len = 1u8;
-                                for k in 1..4 {
-                                    if top_d[k] <= thresh {
-                                        len += 1;
-                                    } else {
-                                        break;
-                                    }
-                                }
-                                map[i] = HandRemap::Neighbors2D {
-                                    pos: top_p[0] as u16,
-                                    hands: top_h,
-                                    len,
-                                };
-                            }
-                        }
-                        maps[p] = map;
-                    }
-                    ((st, dt, pk), maps)
-                })
-                .collect();
-
-            let trpair_maps: HashMap<((u8, [u8; 2]), (u8, [u8; 2]), usize), [Vec<HandRemap>; 2]> =
-                unique_trpairs
-                    .par_iter()
-                    .map(|&(sd, dd, pk)| {
-                        (
-                            (board_key(sd), board_key(dd), pk),
-                            build_river_maps(sd, dd, pk, &board_eq),
-                        )
-                    })
-                    .collect();
-
-            turn_copies.par_iter().for_each(
-                |&(src_child, dst_child, perm_k, src_dealt, dst_dealt, exact_iso)| {
-                    if exact_iso {
-                        self.copy_branch_arenas(
-                            src_child,
-                            dst_child,
-                            perm_k,
-                            copy_regrets,
-                            copy_strat,
-                        );
-                        return;
-                    }
-                    let st = src_dealt.cards[0];
-                    let dt = dst_dealt.cards[0];
-                    let rmap = &tr_river_map[&(st, dt, perm_k)];
-                    let t_ord = &turn_orders[&st];
-                    let t_orders = [t_ord[0].0.as_slice(), t_ord[1].0.as_slice()];
-                    let t_maps = &tpair_maps[&(st, dt, perm_k)];
-                    let mut src_buf = Vec::new();
-                    let mut dst_buf = Vec::new();
-                    let mut tstack = vec![(src_child, dst_child)];
-                    while let Some((s_idx, d_idx)) = tstack.pop() {
-                        let src = &spot.tree.nodes[s_idx as usize];
-                        let dst = &spot.tree.nodes[d_idx as usize];
-                        match src.kind {
-                            KIND_ACTION => {
-                                remap_action_node(
-                                    s_idx,
-                                    d_idx,
-                                    t_maps,
-                                    &t_orders,
-                                    &mut src_buf,
-                                    &mut dst_buf,
-                                );
-                                for a in 0..src.num_children as usize {
-                                    let sc = spot.tree.children[src.children_start as usize + a];
-                                    let dc = spot.tree.children[dst.children_start as usize + a];
-                                    tstack.push((sc, dc));
-                                }
-                            }
-                            KIND_CHANCE => {
-                                for r_dst in 0..52u8 {
-                                    if r_dst == dt || (spot.board_mask & (1u64 << r_dst)) != 0 {
-                                        continue;
-                                    }
-                                    let dc = spot.tree.children
-                                        [dst.children_start as usize + r_dst as usize];
-                                    if dc == SENTINEL {
-                                        continue;
-                                    }
-                                    let r_src = rmap[r_dst as usize];
-                                    let sc = spot.tree.children
-                                        [src.children_start as usize + r_src as usize];
-                                    if sc == SENTINEL
-                                        || spot.tree.nodes[sc as usize].kind != KIND_ACTION
-                                    {
-                                        continue;
-                                    }
-                                    let sr = Dealt::default().push(st).push(r_src);
-                                    let dr = Dealt::default().push(dt).push(r_dst);
-                                    let bh = &board_hands[&board_key(sr)];
-                                    let r_orders = [bh[0].as_slice(), bh[1].as_slice()];
-                                    let r_maps =
-                                        &trpair_maps[&(board_key(sr), board_key(dr), perm_k)];
-                                    let mut rstack = vec![(sc, dc)];
-                                    while let Some((rs, rd)) = rstack.pop() {
-                                        let rsn = &spot.tree.nodes[rs as usize];
-                                        let rdn = &spot.tree.nodes[rd as usize];
-                                        if rsn.kind != KIND_ACTION {
-                                            continue;
-                                        }
-                                        remap_action_node(
-                                            rs,
-                                            rd,
-                                            r_maps,
-                                            &r_orders,
-                                            &mut src_buf,
-                                            &mut dst_buf,
-                                        );
-                                        for a in 0..rsn.num_children as usize {
-                                            rstack.push((
-                                                spot.tree.children[rsn.children_start as usize + a],
-                                                spot.tree.children[rdn.children_start as usize + a],
-                                            ));
-                                        }
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                },
-            );
         }
     }
 }

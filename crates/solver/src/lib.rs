@@ -11,12 +11,16 @@ pub mod best_response;
 pub mod cards;
 pub mod cfr;
 pub mod check_plan;
+#[cfg(feature = "gpu")]
+pub mod clusters;
 mod contextual_postflop;
 pub mod datagen;
 pub mod datagen3;
 pub mod datagen_mix;
 pub mod deal;
 pub mod evaluator;
+#[cfg(feature = "gpu")]
+pub mod first_pass;
 pub mod fit;
 pub mod game;
 #[cfg(feature = "gpu")]

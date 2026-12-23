@@ -1,0 +1,161 @@
+//! The quick first pass of a card solve (`first_pass.rs`). Requires an NVIDIA
+//! GPU, the `gpu` feature, and libnvrtc on LD_LIBRARY_PATH:
+//!   cargo test --release --features gpu -p solver --test first_pass
+
+#![cfg(feature = "gpu")]
+
+use std::sync::Arc;
+
+use solver::{
+    clusters::Clusters,
+    first_pass::{FirstPass, MwFirstPass, Plan},
+    gpu::GpuSolver,
+    multiway::{gpu::MwGpuSolver, MwSolver, MwSpot, MwSpotConfig, MwTreeConfig},
+    tree::{parse_sizes, StreetSizing, TreeConfig},
+    warm::WARM_CLOCK,
+    Solver, Spot, SpotConfig, Storage,
+};
+
+const TARGET: f64 = 0.3;
+
+fn sizing(bet: &str, raise: &str) -> StreetSizing {
+    StreetSizing {
+        bet: parse_sizes(bet).unwrap(),
+        raise: parse_sizes(raise).unwrap(),
+        donk: vec![],
+    }
+}
+
+fn plan(turns: usize, rivers: usize) -> Plan {
+    Plan {
+        clusters: Clusters { turns, rivers },
+        rounds: 100,
+    }
+}
+
+/// Rounds of the real game to the target, measured every 10, and the accuracy
+/// reached. The device's measure must be the one the processor takes of the
+/// downloaded answer: what is shown belongs to the real game.
+fn two_player_rounds(s: &mut Solver) -> (u32, f64) {
+    let pot = s.spot.tree.config.starting_pot;
+    let base = s.iteration;
+    let mut gpu = GpuSolver::new(s).unwrap();
+    let mut x = f64::INFINITY;
+    while x > TARGET && gpu.iteration - base < 1000 {
+        for _ in 0..10 {
+            gpu.iterate().unwrap();
+        }
+        x = gpu.exploitability(s).unwrap() / pot * 100.0;
+    }
+    gpu.sync_to_cpu(s).unwrap();
+    s.ensure_symmetric();
+    let on_host = s.exploitability() / pot * 100.0;
+    assert!((x - on_host).abs() < 0.02, "device {x}% vs host {on_host}%");
+    (s.iteration - base, x)
+}
+
+#[test]
+fn a_first_pass_saves_rounds_with_two_players() {
+    // a two-tone flop, a rainbow flop on compressed numbers, and a turn
+    // (whose rivers alone are grouped)
+    for (board, storage, turns) in [
+        ("Th9h2c", Storage::F32, 20),
+        ("Ks8d3c", Storage::Compressed, 20),
+        ("Ks8h3d2c", Storage::F32, 0),
+    ] {
+        let config = SpotConfig {
+            board: board.into(),
+            range_oop: "QQ-22,AKs-A9s,KQs-KTs,QJs,JTs,T9s,98s,87s,76s,AKo-AJo,KQo".into(),
+            range_ip: "AA-55,AKs-A2s,KQs-K9s,QJs,QTs,JTs,T9s,98s,AKo-ATo,KQo,KJo".into(),
+            tree: TreeConfig {
+                starting_pot: 60.0,
+                effective_stack: 600.0,
+                oop: [sizing("50", "60"), sizing("75", "60"), sizing("75", "60")],
+                ip: [sizing("50", "60"), sizing("75", "60"), sizing("75", "60")],
+                ..Default::default()
+            },
+        };
+        let spot = Arc::new(Spot::new(config).unwrap());
+        let (cold, x_cold) = two_player_rounds(&mut Solver::with_storage(spot.clone(), storage));
+
+        let mut s = Solver::with_storage(spot, storage);
+        let mut first = FirstPass::new(&s, plan(turns, 16), u64::MAX).unwrap();
+        while first.round().unwrap() {}
+        assert_eq!(s.iteration, 0, "nothing changes before the hand-over");
+        first.hand_over(&mut s).unwrap();
+        assert_eq!(s.iteration, WARM_CLOCK);
+        let (warm, x_warm) = two_player_rounds(&mut s);
+        println!("{board}: {cold} rounds ({x_cold:.3}%), after a first pass {warm} ({x_warm:.3}%)");
+        assert!(x_cold <= TARGET && x_warm <= TARGET);
+        assert!(warm < cold, "{board}: {warm} rounds, {cold} without");
+    }
+}
+
+/// Stopped early, the pass hands over what it has.
+#[test]
+fn a_first_pass_can_be_cut_short() {
+    let config = SpotConfig {
+        board: "Th9h2c".into(),
+        range_oop: "QQ,JJ,TT,99,AhKh,AsKs,87s".into(),
+        range_ip: "AA,KK,AQs,JTs,T9s".into(),
+        tree: TreeConfig {
+            starting_pot: 60.0,
+            effective_stack: 200.0,
+            oop: [sizing("50", ""), sizing("50", ""), sizing("50", "")],
+            ip: [sizing("50", ""), sizing("50", ""), sizing("50", "")],
+            ..Default::default()
+        },
+    };
+    let mut s = Solver::new(Arc::new(Spot::new(config).unwrap()));
+    let mut first = FirstPass::new(&s, plan(20, 16), u64::MAX).unwrap();
+    for _ in 0..3 {
+        assert!(first.round().unwrap());
+    }
+    first.hand_over(&mut s).unwrap();
+    let (_, x) = two_player_rounds(&mut s);
+    assert!(x <= TARGET);
+}
+
+#[test]
+fn a_first_pass_saves_rounds_with_three_players() {
+    for (board, stack, turns) in [("Ks9d4c", 45.0, 16), ("Ks9d4c7h", 90.0, 0)] {
+        let spot = Arc::new(
+            MwSpot::new(MwSpotConfig {
+                board: board.into(),
+                ranges: [
+                    "AA,KQs,QJs,T9s,87s,99,44,AQo",
+                    "KK-JJ,AKs-ATs,KQs,JTs,98s,77",
+                    "QQ-88,AKs-A9s,KJs,QJs,T9s,76s,KQo",
+                ]
+                .map(String::from),
+                tree: MwTreeConfig::uniform(30.0, stack, &parse_sizes("66").unwrap(), &[]),
+                seats: None,
+            })
+            .unwrap(),
+        );
+        let rounds = |s: &MwSolver| {
+            let base = s.iteration;
+            let mut g = MwGpuSolver::from_solver(s).unwrap();
+            let mut x = f64::INFINITY;
+            while x > TARGET && g.iteration - base < 1000 {
+                for _ in 0..10 {
+                    g.iterate().unwrap();
+                }
+                x = g.progress(0.0).unwrap().exploit_pct_pot;
+            }
+            let on_host = g.to_cpu().unwrap().progress(0.0).exploit_pct_pot;
+            assert!((x - on_host).abs() < 0.02, "device {x}% vs host {on_host}%");
+            (g.iteration - base, x)
+        };
+        let s = MwSolver::new(spot, Storage::Compressed);
+        let (cold, x_cold) = rounds(&s);
+        let mut first = MwFirstPass::new(&s, plan(turns, 16)).unwrap();
+        while first.round().unwrap() {}
+        let s = first.hand_over().unwrap();
+        assert_eq!((s.iteration, s.storage), (WARM_CLOCK, Storage::Compressed));
+        let (warm, x_warm) = rounds(&s);
+        println!("{board}: {cold} rounds ({x_cold:.3}%), after a first pass {warm} ({x_warm:.3}%)");
+        assert!(x_cold <= TARGET && x_warm <= TARGET);
+        assert!(warm < cold, "{board}: {warm} rounds, {cold} without");
+    }
+}

@@ -42,6 +42,7 @@ use super::{
 };
 use crate::{
     cfr::{Algorithm, Discounts},
+    clusters::{self, Branch, CardGroups, Clusters},
     gpu::{small, RiverMode},
     store::{Storage, Store},
     tree::SENTINEL,
@@ -99,464 +100,6 @@ struct Sweep {
     entry: Span,
 }
 
-/// Mapping from a clustered representative turn/river subtree back to one of
-/// its folded non-representative sibling subtrees (used on `to_cpu` / warm-start).
-#[derive(Clone, Copy, Debug)]
-struct MwRiverClusterCopy {
-    src_child: u32,
-    dst_child: u32,
-    src_dealt: Dealt,
-    dst_dealt: Dealt,
-}
-
-/// Agglomerative medoid-delta clustering + k-medoids refinement + suit-balanced
-/// medoid selection from a precomputed symmetric pairwise distance matrix.
-fn medoid_cluster_from_dist_mw(
-    valid_cards: &[u8],
-    dist: &[f32],
-    max_clusters: usize,
-    out: &mut [u8; 52],
-) {
-    use crate::cards::suit;
-    let m = valid_cards.len();
-    let medoid_cost = |members: &[usize]| -> (usize, f32) {
-        let mut best_cand = members[0];
-        let mut best_cost = f32::INFINITY;
-        for &cand in members {
-            let row = &dist[cand * m..(cand + 1) * m];
-            let mut csum = 0.0f32;
-            for &x in members {
-                csum += row[x];
-            }
-            if csum < best_cost {
-                best_cost = csum;
-                best_cand = cand;
-            }
-        }
-        (best_cand, best_cost)
-    };
-
-    let mut clusters: Vec<Vec<usize>> = (0..m).map(|i| vec![i]).collect();
-    let mut cl_cost: Vec<f32> = vec![0.0; m];
-    let mut scratch: Vec<usize> = Vec::with_capacity(m);
-
-    while clusters.len() > max_clusters {
-        let mut best_pair = (0usize, 1usize);
-        let mut best_obj = f32::INFINITY;
-        let mut best_merged_cost = 0.0f32;
-        for i in 0..clusters.len() {
-            for j in (i + 1)..clusters.len() {
-                scratch.clear();
-                scratch.extend_from_slice(&clusters[i]);
-                scratch.extend_from_slice(&clusters[j]);
-                let (_, mcost) = medoid_cost(&scratch);
-                let delta = mcost - cl_cost[i] - cl_cost[j];
-                let obj = delta + 1e-4 * (clusters[i].len() + clusters[j].len()) as f32;
-                if obj < best_obj {
-                    best_obj = obj;
-                    best_pair = (i, j);
-                    best_merged_cost = mcost;
-                }
-            }
-        }
-        let (i, j) = best_pair;
-        let other = clusters.remove(j);
-        cl_cost.remove(j);
-        clusters[i].extend_from_slice(&other);
-        cl_cost[i] = best_merged_cost;
-    }
-
-    let mut medoids: Vec<usize> = clusters.iter().map(|cl| medoid_cost(cl).0).collect();
-    let k = medoids.len();
-    let mut assign = vec![0usize; m];
-    for (ci, cl) in clusters.iter().enumerate() {
-        for &x in cl {
-            assign[x] = ci;
-        }
-    }
-    for _ in 0..4 {
-        let mut changed = false;
-        let mut cur_w = vec![0usize; k];
-        let mut new_clusters: Vec<Vec<usize>> = vec![Vec::new(); k];
-        for (ci, &med) in medoids.iter().enumerate() {
-            new_clusters[ci].push(med);
-            cur_w[ci] += 1;
-        }
-        for x in 0..m {
-            if let Some(ci) = medoids.iter().position(|&med| med == x) {
-                if assign[x] != ci {
-                    assign[x] = ci;
-                    changed = true;
-                }
-                continue;
-            }
-            let mut best_c = 0usize;
-            let mut best_d = f32::INFINITY;
-            for (ci, &med) in medoids.iter().enumerate() {
-                let d = dist[x * m + med];
-                if d + 1e-5 < best_d || ((d - best_d).abs() <= 1e-5 && cur_w[ci] < cur_w[best_c]) {
-                    best_d = d;
-                    best_c = ci;
-                }
-            }
-            new_clusters[best_c].push(x);
-            cur_w[best_c] += 1;
-            if assign[x] != best_c {
-                assign[x] = best_c;
-                changed = true;
-            }
-        }
-        for ci in 0..k {
-            if !new_clusters[ci].is_empty() {
-                let (new_med, _) = medoid_cost(&new_clusters[ci]);
-                if new_med != medoids[ci] {
-                    medoids[ci] = new_med;
-                    changed = true;
-                }
-            }
-        }
-        clusters = new_clusters;
-        if !changed {
-            break;
-        }
-    }
-
-    clusters.sort_by(|a, b| b.len().cmp(&a.len()));
-    let mut suit_weight = [0usize; 4];
-    for cl in &clusters {
-        if cl.is_empty() {
-            continue;
-        }
-        let (_, min_c) = medoid_cost(cl);
-        let mut best_rep = valid_cards[cl[0]];
-        let mut best_key = (usize::MAX, u8::MAX);
-        for &cand in cl {
-            let row = &dist[cand * m..(cand + 1) * m];
-            let csum: f32 = cl.iter().map(|&x| row[x]).sum();
-            if csum <= min_c + 1e-4 {
-                let card = valid_cards[cand];
-                let s = suit(card);
-                let key = (suit_weight[s as usize], s);
-                if key < best_key {
-                    best_key = key;
-                    best_rep = card;
-                }
-            }
-        }
-        suit_weight[suit(best_rep) as usize] += cl.len();
-        for &x in cl {
-            out[valid_cards[x] as usize] = best_rep;
-        }
-    }
-}
-
-/// Group valid river cards at a turn-to-river chance node into at most
-/// `max_clusters` clusters using Earth Mover's Distance + hand L1 distance.
-fn cluster_river_reps_emd_mw(
-    spot: &MwSpot,
-    dealt: &Dealt,
-    valid_cards: &[u8],
-    max_clusters: usize,
-    out: &mut [u8; 52],
-) {
-    for &c in valid_cards {
-        out[c as usize] = c;
-    }
-    let m = valid_cards.len();
-    if max_clusters == 0 || m <= max_clusters {
-        return;
-    }
-
-    const BINS: usize = 32;
-    let nh: [usize; NP] = std::array::from_fn(|p| spot.hands[p].len());
-    let mut eq: [Vec<f32>; NP] = std::array::from_fn(|p| vec![-1.0f32; m * nh[p]]);
-    let mut cdf: [Vec<f32>; NP] = std::array::from_fn(|_| vec![0.0f32; m * BINS]);
-
-    for (idx, &c) in valid_cards.iter().enumerate() {
-        let d5 = dealt.push(c);
-        let eval = spot.river.get(d5.as_slice());
-        for p in 0..NP {
-            let my_s = &eval.sorted[p];
-            let my_w = &spot.weights[p];
-            let my_eq = super::solver::river_equity_3p(eval, &spot.weights, p);
-            let eq_row = &mut eq[p][idx * nh[p]..(idx + 1) * nh[p]];
-            let mut hist = [0.0f32; BINS];
-            let mut total_my_w = 0.0f32;
-            for (pos, &(_, h_u16)) in my_s.iter().enumerate() {
-                let e = my_eq[pos];
-                let h = h_u16 as usize;
-                eq_row[h] = e;
-                let w = my_w[h];
-                if w > 0.0 {
-                    let b = ((e * BINS as f32) as usize).min(BINS - 1);
-                    hist[b] += w;
-                    total_my_w += w;
-                }
-            }
-            let cdf_row = &mut cdf[p][idx * BINS..(idx + 1) * BINS];
-            if total_my_w > 0.0 {
-                let inv_my = 1.0 / total_my_w;
-                let mut acc = 0.0f32;
-                for b in 0..BINS {
-                    acc += hist[b] * inv_my;
-                    cdf_row[b] = acc;
-                }
-            }
-        }
-    }
-
-    let mut dist = vec![0.0f32; m * m];
-    let inv_bins = 1.0 / BINS as f32;
-    let inv_np = 1.0 / NP as f32;
-    for a in 0..m {
-        for b in (a + 1)..m {
-            let mut emd1 = 0.0f32;
-            let mut hand_l1 = 0.0f32;
-            for p in 0..NP {
-                let ca = &cdf[p][a * BINS..(a + 1) * BINS];
-                let cb = &cdf[p][b * BINS..(b + 1) * BINS];
-                let mut d_cdf = 0.0f32;
-                for bin in 0..BINS {
-                    d_cdf += (ca[bin] - cb[bin]).abs();
-                }
-                emd1 += d_cdf * inv_bins;
-
-                let ea = &eq[p][a * nh[p]..(a + 1) * nh[p]];
-                let eb = &eq[p][b * nh[p]..(b + 1) * nh[p]];
-                let wp = &spot.weights[p];
-                let mut num = 0.0f32;
-                let mut den = 0.0f32;
-                for i in 0..nh[p] {
-                    let va = ea[i];
-                    let vb = eb[i];
-                    if va >= 0.0 && vb >= 0.0 {
-                        let w = wp[i];
-                        num += w * (va - vb).abs();
-                        den += w;
-                    }
-                }
-                if den > 0.0 {
-                    hand_l1 += num / den;
-                }
-            }
-            let d = 0.5 * inv_np * (hand_l1 + emd1);
-            dist[a * m + b] = d;
-            dist[b * m + a] = d;
-        }
-    }
-
-    medoid_cluster_from_dist_mw(valid_cards, &dist, max_clusters, out);
-}
-
-/// Potential-aware EMD clustering of flop-to-turn chance cards on a 3-player
-/// flop root (`root_street == 0`).
-fn cluster_turn_reps_emd_mw(
-    spot: &MwSpot,
-    valid_cards: &[u8],
-    max_clusters: usize,
-    out: &mut [u8; 52],
-) {
-    use rayon::prelude::*;
-    for &c in valid_cards {
-        out[c as usize] = c;
-    }
-    let m = valid_cards.len();
-    if max_clusters == 0 || m <= max_clusters {
-        return;
-    }
-
-    const BINS: usize = 32;
-    let nh: [usize; NP] = std::array::from_fn(|p| spot.hands[p].len());
-    let mut pairs: Vec<(usize, usize)> = Vec::with_capacity(m * (m - 1) / 2);
-    for a in 0..m {
-        for b in (a + 1)..m {
-            pairs.push((a, b));
-        }
-    }
-
-    let pair_stats: Vec<(usize, usize, [[f32; BINS]; NP], [Vec<(u16, f32)>; NP])> = pairs
-        .par_iter()
-        .map(|&(a, b)| {
-            let ca = valid_cards[a];
-            let cb = valid_cards[b];
-            let d5 = Dealt {
-                cards: [ca, cb],
-                len: 2,
-            };
-            let eval = spot.river.get(d5.as_slice());
-            let mut cdfs = [[0.0f32; BINS]; NP];
-            let mut eqs: [Vec<(u16, f32)>; NP] = Default::default();
-            for p in 0..NP {
-                let my_s = &eval.sorted[p];
-                let my_w = &spot.weights[p];
-                let my_eq = super::solver::river_equity_3p(eval, &spot.weights, p);
-                let mut hist = [0.0f32; BINS];
-                let mut total_my_w = 0.0f32;
-                let mut list = Vec::with_capacity(my_s.len());
-                for (pos, &(_, h_u16)) in my_s.iter().enumerate() {
-                    let e = my_eq[pos];
-                    list.push((h_u16, e));
-                    let w = my_w[h_u16 as usize];
-                    if w > 0.0 {
-                        let bin = ((e * BINS as f32) as usize).min(BINS - 1);
-                        hist[bin] += w;
-                        total_my_w += w;
-                    }
-                }
-                if total_my_w > 0.0 {
-                    let inv_my = 1.0 / total_my_w;
-                    let mut acc = 0.0f32;
-                    for bin in 0..BINS {
-                        acc += hist[bin] * inv_my;
-                        cdfs[p][bin] = acc;
-                    }
-                }
-                eqs[p] = list;
-            }
-            (a, b, cdfs, eqs)
-        })
-        .collect();
-
-    let mut eq_sum: [Vec<f32>; NP] = std::array::from_fn(|p| vec![0.0f32; m * nh[p]]);
-    let mut eq_sq_sum: [Vec<f32>; NP] = std::array::from_fn(|p| vec![0.0f32; m * nh[p]]);
-    let mut eq_cnt: [Vec<u16>; NP] = std::array::from_fn(|p| vec![0u16; m * nh[p]]);
-    let mut cdf_sum: [Vec<f32>; NP] = std::array::from_fn(|_| vec![0.0f32; m * BINS]);
-    let mut cdf_cnt = vec![0u32; m];
-
-    for (a, b, cdfs, eqs) in pair_stats {
-        cdf_cnt[a] += 1;
-        cdf_cnt[b] += 1;
-        for p in 0..NP {
-            let ca_row = &mut cdf_sum[p][a * BINS..(a + 1) * BINS];
-            for bin in 0..BINS {
-                ca_row[bin] += cdfs[p][bin];
-            }
-            let cb_row = &mut cdf_sum[p][b * BINS..(b + 1) * BINS];
-            for bin in 0..BINS {
-                cb_row[bin] += cdfs[p][bin];
-            }
-            let a_off = a * nh[p];
-            let b_off = b * nh[p];
-            for &(h_u16, e) in &eqs[p] {
-                let h = h_u16 as usize;
-                let e2 = e * e;
-                eq_sum[p][a_off + h] += e;
-                eq_sq_sum[p][a_off + h] += e2;
-                eq_cnt[p][a_off + h] += 1;
-                eq_sum[p][b_off + h] += e;
-                eq_sq_sum[p][b_off + h] += e2;
-                eq_cnt[p][b_off + h] += 1;
-            }
-        }
-    }
-
-    let mut eq: [Vec<f32>; NP] = std::array::from_fn(|p| vec![-1.0f32; m * nh[p]]);
-    let mut std_eq: [Vec<f32>; NP] = std::array::from_fn(|p| vec![-1.0f32; m * nh[p]]);
-    let mut cdf: [Vec<f32>; NP] = std::array::from_fn(|_| vec![0.0f32; m * BINS]);
-    let mut cdf_std: [Vec<f32>; NP] = std::array::from_fn(|_| vec![0.0f32; m * BINS]);
-    for idx in 0..m {
-        let t_bit = 1u64 << valid_cards[idx];
-        let inv_r = if cdf_cnt[idx] > 0 {
-            1.0 / cdf_cnt[idx] as f32
-        } else {
-            0.0
-        };
-        for p in 0..NP {
-            let cr = &mut cdf[p][idx * BINS..(idx + 1) * BINS];
-            let cs = &cdf_sum[p][idx * BINS..(idx + 1) * BINS];
-            for bin in 0..BINS {
-                cr[bin] = cs[bin] * inv_r;
-            }
-            let off = idx * nh[p];
-            let wp = &spot.weights[p];
-            let mut shist = [0.0f32; BINS];
-            let mut stot_w = 0.0f32;
-            for h in 0..nh[p] {
-                let cnt = eq_cnt[p][off + h];
-                if (spot.hands[p][h].mask & t_bit) == 0 && cnt > 0 {
-                    let inv_c = 1.0 / cnt as f32;
-                    let mu = eq_sum[p][off + h] * inv_c;
-                    let var = (eq_sq_sum[p][off + h] * inv_c - mu * mu).max(0.0);
-                    let sd = var.sqrt();
-                    eq[p][off + h] = mu;
-                    std_eq[p][off + h] = sd;
-                    let w = wp[h];
-                    if w > 0.0 {
-                        let bin = ((sd * 2.0 * BINS as f32) as usize).min(BINS - 1);
-                        shist[bin] += w;
-                        stot_w += w;
-                    }
-                }
-            }
-            if stot_w > 0.0 {
-                let inv_w = 1.0 / stot_w;
-                let mut acc = 0.0f32;
-                let sr = &mut cdf_std[p][idx * BINS..(idx + 1) * BINS];
-                for bin in 0..BINS {
-                    acc += shist[bin] * inv_w;
-                    sr[bin] = acc;
-                }
-            }
-        }
-    }
-
-    let mut dist = vec![0.0f32; m * m];
-    let inv_bins = 1.0 / BINS as f32;
-    let inv_np = 1.0 / NP as f32;
-    for a in 0..m {
-        for b in (a + 1)..m {
-            let mut emd_eq = 0.0f32;
-            let mut emd_std = 0.0f32;
-            let mut hand_mu_l1 = 0.0f32;
-            let mut hand_std_l1 = 0.0f32;
-            for p in 0..NP {
-                let ca = &cdf[p][a * BINS..(a + 1) * BINS];
-                let cb = &cdf[p][b * BINS..(b + 1) * BINS];
-                let sa = &cdf_std[p][a * BINS..(a + 1) * BINS];
-                let sb = &cdf_std[p][b * BINS..(b + 1) * BINS];
-                let mut d_cdf = 0.0f32;
-                let mut d_scdf = 0.0f32;
-                for bin in 0..BINS {
-                    d_cdf += (ca[bin] - cb[bin]).abs();
-                    d_scdf += (sa[bin] - sb[bin]).abs();
-                }
-                emd_eq += d_cdf * inv_bins;
-                emd_std += d_scdf * inv_bins;
-
-                let ea = &eq[p][a * nh[p]..(a + 1) * nh[p]];
-                let eb = &eq[p][b * nh[p]..(b + 1) * nh[p]];
-                let sda = &std_eq[p][a * nh[p]..(a + 1) * nh[p]];
-                let sdb = &std_eq[p][b * nh[p]..(b + 1) * nh[p]];
-                let wp = &spot.weights[p];
-                let mut num_mu = 0.0f32;
-                let mut num_sd = 0.0f32;
-                let mut den = 0.0f32;
-                for i in 0..nh[p] {
-                    let va = ea[i];
-                    let vb = eb[i];
-                    if va >= 0.0 && vb >= 0.0 {
-                        let w = wp[i];
-                        num_mu += w * (va - vb).abs();
-                        num_sd += w * 2.0 * (sda[i] - sdb[i]).abs();
-                        den += w;
-                    }
-                }
-                if den > 0.0 {
-                    let inv_d = 1.0 / den;
-                    hand_mu_l1 += num_mu * inv_d;
-                    hand_std_l1 += num_sd * inv_d;
-                }
-            }
-            let d =
-                inv_np * (0.35 * hand_mu_l1 + 0.25 * hand_std_l1 + 0.25 * emd_eq + 0.15 * emd_std);
-            dist[a * m + b] = d;
-            dist[b * m + a] = d;
-        }
-    }
-
-    medoid_cluster_from_dist_mw(valid_cards, &dist, max_clusters, out);
-}
-
 /// Tree structure shared by every grouping choice.
 struct Layout {
     order: Vec<u32>,
@@ -573,13 +116,10 @@ struct Layout {
     card_slots: Vec<[usize; NP]>,
     card_width: Vec<Vec<u32>>,
     num_roots: usize,
-    /// Suit isomorphism (None when every branch is swept or clustering is active).
+    /// Suit isomorphism (None when every branch is swept, or with `folded`).
     twins: Option<Twins>,
-    /// Clustered children table & per-slot weights when EMD turn/river clustering is active.
-    clustered_children: Option<(Vec<u32>, Vec<u8>)>,
-    /// Non-representative turn/river branches folded by EMD clustering.
-    turn_cluster_copies: Vec<MwRiverClusterCopy>,
-    river_cluster_copies: Vec<MwRiverClusterCopy>,
+    /// One card solved for each group of similar ones (a first pass).
+    folded: Option<Folded>,
     /// Arena offset of every swept action node, and entries per player: the
     /// tree's own offsets with the branches left out squeezed out.
     data_offset: Vec<u64>,
@@ -595,6 +135,19 @@ struct Twins {
     perm: Vec<u8>,
 }
 
+/// Chance children when only one card of each group of similar ones is solved
+/// (`clusters.rs`), parallel to `MwTree::children`. Suit twins fall into the
+/// same group by themselves.
+struct Folded {
+    /// The tree's children without the branches left out.
+    children: Vec<u32>,
+    /// How many cards each branch counts for (0 = left out).
+    count: Vec<u8>,
+    /// The turn and river branches left out, and what each learns from.
+    turns: Vec<Branch>,
+    rivers: Vec<Branch>,
+}
+
 /// A stretch of a player's arena that lies in one piece both on the device
 /// and in the full tree.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -605,24 +158,32 @@ struct Run {
 }
 
 impl Layout {
-    fn build(
-        spot: &MwSpot,
-        use_iso: bool,
-        turn_clusters: Option<usize>,
-        river_clusters: Option<usize>,
-    ) -> Result<Layout, String> {
+    fn build(spot: &MwSpot, use_iso: bool, clusters: Option<Clusters>) -> Result<Layout, String> {
         let tree = &spot.tree;
         let nn = tree.nodes.len();
-        let tc = turn_clusters.filter(|&k| k > 0);
-        let rc = river_clusters.filter(|&k| k > 0);
-        // When EMD clustering is active, cluster all valid cards directly
-        // (suit-iso twins have 0 EMD distance and merge naturally into the
-        // same medoid cluster; Stage-2 unclustered refinement runs with full
-        // suit-iso `Twins`).
-        let iso_enabled = use_iso && tc.is_none() && rc.is_none() && spot.suit_perms.len() > 1;
-        let mut twins = iso_enabled.then(|| Twins {
+        let mut twins =
+            (use_iso && clusters.is_none() && spot.suit_perms.len() > 1).then(|| Twins {
+                children: tree.children.clone(),
+                perm: vec![0u8; tree.children.len()],
+            });
+        let groups = clusters.map(|size| {
+            let left = |dealt: &crate::game::Dealt| {
+                (0..52u8)
+                    .filter(|&c| spot.board_mask >> c & 1 == 0 && !dealt.contains(c))
+                    .map(|c| (c, 1))
+                    .collect()
+            };
+            CardGroups::new(spot, tree.root_street == 0, size, left)
+        });
+        let mut folded = groups.as_ref().map(|_| Folded {
             children: tree.children.clone(),
-            perm: vec![0u8; tree.children.len()],
+            count: tree
+                .children
+                .iter()
+                .map(|&c| (c != SENTINEL) as u8)
+                .collect(),
+            turns: Vec::new(),
+            rivers: Vec::new(),
         });
         let mut seg = vec![0u8; nn];
         let mut level = vec![u32::MAX; nn];
@@ -635,12 +196,6 @@ impl Layout {
         let mut card_slots = vec![[0usize; NP]; 52];
         let mut num_roots = 0;
         let mut kids: Vec<(usize, Option<u8>)> = Vec::new();
-        let mut valid_cards: Vec<u8> = Vec::with_capacity(52);
-        let mut clustered_children: Option<(Vec<u32>, Vec<u8>)> = None;
-        let mut turn_cluster_cache: Option<[u8; 52]> = None;
-        let mut river_cluster_cache: HashMap<(u8, u8), [u8; 52]> = HashMap::new();
-        let mut turn_cluster_copies: Vec<MwRiverClusterCopy> = Vec::new();
-        let mut river_cluster_copies: Vec<MwRiverClusterCopy> = Vec::new();
         while head < order.len() {
             let n = order[head] as usize;
             head += 1;
@@ -652,103 +207,52 @@ impl Layout {
                 ),
                 KIND_CHANCE => {
                     let cs = node.children_start as usize;
-                    if twins.is_some() {
-                        let valid = spot.perms_fixing(dealt[n].as_slice());
-                        for c in 0..52u8 {
-                            let ch = tree.children[cs + c as usize];
-                            if ch == SENTINEL {
+                    let children = &tree.children[cs..cs + 52];
+                    let valid = match use_iso {
+                        true => spot.perms_fixing(dealt[n].as_slice()),
+                        false => Vec::new(),
+                    };
+                    // runouts after an all-in have no decisions: every card is dealt
+                    let decides =
+                        |&c: &u32| c != SENTINEL && tree.nodes[c as usize].kind == KIND_ACTION;
+                    let solved = (groups.as_ref())
+                        .filter(|_| children.iter().any(decides))
+                        .map(|g| g.after(&dealt[n].into()));
+                    for c in 0..52u8 {
+                        let ch = children[c as usize];
+                        if ch == SENTINEL {
+                            continue;
+                        }
+                        let (twin, k) = spot.card_rep(c, &valid);
+                        if let (Some(f), Some(solved)) = (&mut folded, solved) {
+                            let rep = solved[c as usize];
+                            if rep == c {
+                                let group = solved.iter().zip(children);
+                                let group = group.filter(|g| *g.0 == c && *g.1 != SENTINEL);
+                                f.count[cs + c as usize] = group.count() as u8;
+                                kids.push((ch as usize, Some(c)));
                                 continue;
                             }
-                            let (rep, k) = spot.card_rep(c, &valid);
-                            if rep == c {
-                                kids.push((ch as usize, Some(c)));
-                            } else if let Some(t) = &mut twins {
-                                t.children[cs + c as usize] = tree.children[cs + rep as usize];
-                                t.perm[cs + c as usize] = k as u8;
+                            f.children[cs + c as usize] = SENTINEL;
+                            f.count[cs + c as usize] = 0;
+                            // (the real solve fills suit twins itself)
+                            if twin == c {
+                                let branches = match node.street {
+                                    1 => &mut f.turns,
+                                    _ => &mut f.rivers,
+                                };
+                                branches.push(Branch {
+                                    from: children[rep as usize],
+                                    to: ch,
+                                    from_dealt: dealt[n].push(rep).into(),
+                                    to_dealt: dealt[n].push(c).into(),
+                                });
                             }
-                        }
-                    } else {
-                        valid_cards.clear();
-                        for c in 0..52u8 {
-                            if tree.children[cs + c as usize] != SENTINEL {
-                                valid_cards.push(c);
-                            }
-                        }
-                        let first_is_action = !valid_cards.is_empty()
-                            && tree.nodes[tree.children[cs + valid_cards[0] as usize] as usize]
-                                .kind
-                                == KIND_ACTION;
-                        let do_turn_cluster = tc.is_some_and(|max_k| {
-                            node.street == 1
-                                && tree.root_street == 0
-                                && valid_cards.len() > max_k
-                                && first_is_action
-                        });
-                        let do_river_cluster = rc.is_some_and(|max_k| {
-                            node.street == 2 && valid_cards.len() > max_k && first_is_action
-                        });
-                        if do_turn_cluster || do_river_cluster {
-                            let rep_of = if do_turn_cluster {
-                                let max_k = tc.unwrap();
-                                *turn_cluster_cache.get_or_insert_with(|| {
-                                    let mut map = [0u8; 52];
-                                    cluster_turn_reps_emd_mw(spot, &valid_cards, max_k, &mut map);
-                                    map
-                                })
-                            } else {
-                                let max_k = rc.unwrap();
-                                let cache_key = (dealt[n].len, dealt[n].cards[0]);
-                                *river_cluster_cache.entry(cache_key).or_insert_with(|| {
-                                    let mut map = [0u8; 52];
-                                    cluster_river_reps_emd_mw(
-                                        spot,
-                                        &dealt[n],
-                                        &valid_cards,
-                                        max_k,
-                                        &mut map,
-                                    );
-                                    map
-                                })
-                            };
-                            let mut wt = [0u8; 52];
-                            for &c in &valid_cards {
-                                wt[rep_of[c as usize] as usize] += 1;
-                            }
-                            let (ch_vec, wt_vec) = clustered_children.get_or_insert_with(|| {
-                                let w = tree
-                                    .children
-                                    .iter()
-                                    .map(|&x| u8::from(x != SENTINEL))
-                                    .collect();
-                                (tree.children.clone(), w)
-                            });
-                            let copies_out = if do_turn_cluster {
-                                &mut turn_cluster_copies
-                            } else {
-                                &mut river_cluster_copies
-                            };
-                            for &c in &valid_cards {
-                                let ch = tree.children[cs + c as usize];
-                                let rep = rep_of[c as usize];
-                                if c == rep {
-                                    wt_vec[cs + c as usize] = wt[c as usize];
-                                    kids.push((ch as usize, Some(c)));
-                                } else {
-                                    ch_vec[cs + c as usize] = SENTINEL;
-                                    wt_vec[cs + c as usize] = 0;
-                                    let rep_ch = tree.children[cs + rep as usize];
-                                    copies_out.push(MwRiverClusterCopy {
-                                        src_child: rep_ch,
-                                        dst_child: ch,
-                                        src_dealt: dealt[n].push(rep),
-                                        dst_dealt: dealt[n].push(c),
-                                    });
-                                }
-                            }
+                        } else if let (Some(t), true) = (&mut twins, twin != c) {
+                            t.children[cs + c as usize] = children[twin as usize];
+                            t.perm[cs + c as usize] = k as u8;
                         } else {
-                            for &c in &valid_cards {
-                                kids.push((tree.children[cs + c as usize] as usize, Some(c)));
-                            }
+                            kids.push((ch as usize, Some(c)));
                         }
                     }
                 }
@@ -783,7 +287,7 @@ impl Layout {
                 order.push(c as u32);
             }
         }
-        if twins.is_none() && clustered_children.is_none() && order.len() != nn {
+        if twins.is_none() && folded.is_none() && order.len() != nn {
             return Err("tree has unreachable nodes".into());
         }
         if order.len() == nn {
@@ -826,27 +330,24 @@ impl Layout {
             card_width,
             num_roots,
             twins,
-            clustered_children,
-            turn_cluster_copies,
-            river_cluster_copies,
+            folded,
             data_offset,
             data_size,
         })
     }
 
-    /// Whether the node is swept (false: its branch is another one's twin or folded).
+    /// Whether the node is swept (false: its branch is another one's twin, or
+    /// left out by a first pass).
     fn swept(&self, n: usize) -> bool {
         self.level[n] != u32::MAX
     }
 
     /// Children table of the kernels.
     fn children<'a>(&'a self, spot: &'a MwSpot) -> &'a [u32] {
-        if let Some(t) = &self.twins {
-            &t.children
-        } else if let Some((ch, _)) = &self.clustered_children {
-            ch
-        } else {
-            &spot.tree.children
+        match (&self.twins, &self.folded) {
+            (Some(t), _) => &t.children,
+            (_, Some(f)) => &f.children,
+            _ => &spot.tree.children,
         }
     }
 
@@ -1010,10 +511,7 @@ fn table_bytes(spot: &MwSpot, layout: &Layout, river_slots: usize) -> u64 {
         }
         None => 0,
     };
-    let cluster_wt = layout
-        .clustered_children
-        .as_ref()
-        .map_or(0, |(_, w)| w.len() as u64);
+    let counts = layout.folded.as_ref().map_or(0, |f| f.count.len() as u64);
     // per node: player, na, offset (8), children start, cdiv, class, river,
     // cfv slot, 3 reach slots, lock offset (8); level lists; chance edges.
     nn * 72
@@ -1021,7 +519,7 @@ fn table_bytes(spot: &MwSpot, layout: &Layout, river_slots: usize) -> u64 {
         + river_slots as u64 * (2704 * 4 + 53 * 4 * NP as u64)
         + spot.hands.iter().map(|h| h.len() as u64 * 64).sum::<u64>()
         + twins
-        + cluster_wt
+        + counts
 }
 
 /// Bytes of one reach on the device.
@@ -1619,7 +1117,7 @@ pub fn estimate_with_small(spot: &MwSpot, algo: Algorithm) -> (u64, u64, u64) {
 }
 
 fn estimate(spot: &MwSpot, algo: Algorithm, with_small: bool) -> (u64, u64, u64) {
-    let Ok(layout) = Layout::build(spot, true, None, None) else {
+    let Ok(layout) = Layout::build(spot, true, None) else {
         return (0, 0, 0);
     };
     let rivers = terminals(spot, &layout).river_keys.len();
@@ -1668,14 +1166,6 @@ fn device_budget(free: u64, total: u64) -> u64 {
     free.min(cap).saturating_sub(HEADROOM)
 }
 
-/// Default Stage-1 turn cluster cap for 3-way multiway two-stage solves
-/// (`root_street == 0`). Empirically optimal VRAM/wall-clock sweet spot on 3-way flops.
-pub const DEFAULT_WARM_START_TURN_CLUSTERS: usize = 16;
-/// Default Stage-1 river cluster cap for 3-way multiway two-stage solves.
-pub const DEFAULT_WARM_START_RIVER_CLUSTERS: usize = 16;
-/// Default Stage-1 coarse iteration count before `to_cpu_regrets` handoff to Stage 2.
-pub const DEFAULT_WARM_START_COARSE_ITERS: u32 = 100;
-
 /// Overrides for tests and tuning.
 #[derive(Clone, Debug, Default)]
 pub struct MwGpuOptions {
@@ -1690,46 +1180,9 @@ pub struct MwGpuOptions {
     pub no_isomorphism: bool,
     /// Small numbers, for spots that do not fit otherwise.
     pub small: SmallNumbers,
-    /// Optional potential-aware EMD turn card clustering: fold flop-to-turn chance
-    /// nodes into at most `N` representative turn cards.
-    pub turn_clusters: Option<usize>,
-    /// Optional EMD river card clustering: fold turn-to-river chance nodes into
-    /// at most `N` representative river cards.
-    pub river_clusters: Option<usize>,
-}
-
-impl MwGpuOptions {
-    /// Recommended Stage-1 coarse options for a two-stage 3-way warm-start solve
-    /// (16 turn / 16 river EMD clusters). After [`DEFAULT_WARM_START_COARSE_ITERS`]
-    /// iterations, call `MwGpuSolver::to_cpu_regrets()` and construct Stage 2 with
-    /// [`MwGpuOptions::two_stage_fine`]. Stage 2 automatically decouples the
-    /// quadratic strategy clock (`burn_in = 0, gamma = 2`).
-    pub fn two_stage_coarse(root_street: u8, budget_bytes: Option<u64>) -> Self {
-        Self {
-            storage: Some(Storage::Compressed),
-            budget_bytes,
-            max_cards_per_group: None,
-            no_isomorphism: false,
-            turn_clusters: (root_street == 0).then_some(DEFAULT_WARM_START_TURN_CLUSTERS),
-            river_clusters: (root_street < 2).then_some(DEFAULT_WARM_START_RIVER_CLUSTERS),
-            small: SmallNumbers::Never,
-        }
-    }
-
-    /// Recommended Stage-2 unclustered refinement options. When built from
-    /// `to_cpu_regrets()`, `MwGpuSolver` automatically enables the decoupled
-    /// quadratic strategy clock.
-    pub fn two_stage_fine(budget_bytes: Option<u64>) -> Self {
-        Self {
-            storage: Some(Storage::Compressed),
-            budget_bytes,
-            max_cards_per_group: None,
-            no_isomorphism: false,
-            turn_clusters: None,
-            river_clusters: None,
-            small: SmallNumbers::Never,
-        }
-    }
+    /// Solve one card of each group of similar turn and river cards: a smaller
+    /// game, only good to start the real one from (`first_pass.rs`).
+    pub clusters: Option<Clusters>,
 }
 
 enum DevArenas {
@@ -1805,7 +1258,7 @@ struct Bufs {
     node_class: CudaSlice<i32>,
     node_river: CudaSlice<i32>,
     children: CudaSlice<u32>,
-    child_wt: Option<CudaSlice<u8>>,
+    child_count: Option<CudaSlice<u8>>,
     cfv_slot: CudaSlice<u32>,
     cfv: CudaSlice<f32>,
     reach_slot: [CudaSlice<u32>; NP],
@@ -1899,14 +1352,10 @@ pub struct MwGpuSolver {
     graphs: Option<Vec<CudaGraph>>,
     /// Per-kernel wall time and launch count while profiling (no graphs).
     prof: Option<std::cell::RefCell<HashMap<&'static str, (f64, u64)>>>,
-    /// Non-representative turn/river branches folded by EMD clustering.
-    turn_cluster_copies: Vec<MwRiverClusterCopy>,
-    river_cluster_copies: Vec<MwRiverClusterCopy>,
-    /// Optional decoupled strategy-averaging clock for regret-only warm-started
-    /// Stage-2 refinement: `Some(k)` weights strategy updates by `(k/(k+1))^gamma`.
-    strat_iter: Option<u32>,
-    /// Number of iterations run by this `MwGpuSolver` instance (for graph capture).
-    iters_run: u32,
+    /// What a solve with `clusters` leaves out.
+    folded: Option<Folded>,
+    /// Iterations run on this device solver: the first one loads the kernels.
+    ran: u32,
 }
 
 impl MwGpuSolver {
@@ -1944,9 +1393,7 @@ impl MwGpuSolver {
         opts: &MwGpuOptions,
     ) -> Result<MwGpuSolver, String> {
         let use_iso = !opts.no_isomorphism && init.is_none_or(|s| s.use_isomorphism);
-        let turn_clusters = opts.turn_clusters.filter(|&k| k > 0);
-        let river_clusters = opts.river_clusters.filter(|&k| k > 0);
-        let layout = Layout::build(&spot, use_iso, turn_clusters, river_clusters)?;
+        let layout = Layout::build(&spot, use_iso, opts.clusters)?;
         let term = terminals(&spot, &layout);
         let ctx = CudaContext::new(0).map_err(e)?;
         let stream = ctx.new_stream().map_err(e)?;
@@ -2110,8 +1557,8 @@ impl MwGpuSolver {
             }
             None => None,
         };
-        let child_wt = match &layout.clustered_children {
-            Some((_, wt)) => Some(stream.clone_htod(wt).map_err(e)?),
+        let child_count = match &layout.folded {
+            Some(f) => Some(stream.clone_htod(&f.count).map_err(e)?),
             None => None,
         };
         let nn = spot.tree.nodes.len();
@@ -2131,7 +1578,7 @@ impl MwGpuSolver {
             node_class: upi(&plan.node_class)?,
             node_river: upi(&plan.node_river)?,
             children: up32(layout.children(&spot))?,
-            child_wt,
+            child_count,
             cfv_slot: up32(&plan.cfv_slot)?,
             cfv: stream
                 .alloc_zeros::<f32>(plan.cfv_slots.max(1) * nh_max)
@@ -2200,7 +1647,10 @@ impl MwGpuSolver {
             f_up_fold: func("mw_up_fold")?,
             f_up_show,
             f_icm_order,
-            f_up_chance: func("mw_up_chance")?,
+            f_up_chance: func(match layout.folded {
+                Some(_) => "mw_up_chance_grouped",
+                None => "mw_up_chance",
+            })?,
             f_up_action: func("mw_up_action")?,
             f_up_action_q: func("mw_up_action_q")?,
             sweeps: plan.sweeps,
@@ -2222,16 +1672,8 @@ impl MwGpuSolver {
             reach_current: false,
             graphs: None,
             prof: None,
-            turn_cluster_copies: layout.turn_cluster_copies,
-            river_cluster_copies: layout.river_cluster_copies,
-            strat_iter: init
-                .is_some_and(|s| {
-                    std::env::var("FP_AVG").is_ok_and(|v| v == "own")
-                        && s.iteration > 0
-                        && s.strat.iter().all(Store::is_blank)
-                })
-                .then_some(0),
-            iters_run: 0,
+            folded: layout.folded,
+            ran: 0,
             spot,
             _ctx: ctx,
             stream,
@@ -2685,9 +2127,8 @@ impl MwGpuSolver {
             }
             let sp = ls.chance;
             if sp.count > 0 {
-                let wt_ptr = b.child_wt.as_ref().map(|x| self.p(x)).unwrap_or(null);
-                self.timed("up_chance", || match &self.twins {
-                    None => launch!(
+                self.timed("up_chance", || match (&self.twins, &b.child_count) {
+                    (None, None) => launch!(
                         self.stream,
                         &self.f_up_chance,
                         Self::cfg(sp.count, 0),
@@ -2697,7 +2138,6 @@ impl MwGpuSolver {
                             sp.count,
                             self.p(&b.node_cs),
                             self.p(&b.children),
-                            wt_ptr,
                             self.p(&b.node_cdiv),
                             self.p(&b.mask[p]),
                             self.p(&b.cfv_slot),
@@ -2706,7 +2146,26 @@ impl MwGpuSolver {
                             nh_max,
                         ]
                     ),
-                    Some(t) => launch!(
+                    (None, Some(count)) => launch!(
+                        self.stream,
+                        &self.f_up_chance,
+                        Self::cfg(sp.count, 0),
+                        [
+                            self.p(&b.chance),
+                            sp.start,
+                            sp.count,
+                            self.p(&b.node_cs),
+                            self.p(&b.children),
+                            self.p(count),
+                            self.p(&b.node_cdiv),
+                            self.p(&b.mask[p]),
+                            self.p(&b.cfv_slot),
+                            self.p(&b.cfv),
+                            nh_p,
+                            nh_max,
+                        ]
+                    ),
+                    (Some(t), _) => launch!(
                         self.stream,
                         &t.f_up_chance,
                         Self::cfg(sp.count, 0),
@@ -2843,22 +2302,10 @@ impl MwGpuSolver {
         self.up(0, p, 0)
     }
 
-    /// The discounts of iteration `self.iteration`. While the average runs on
-    /// a clock of its own (`strat_iter`), that one weighs the average.
-    fn next_discounts(&mut self) -> Discounts {
-        let cards = self.spot.board.len();
-        let mut d = Discounts::for_solve(self.algo, cards, self.iteration);
-        if let Some(t) = &mut self.strat_iter {
-            *t += 1;
-            d.strat = Discounts::for_solve(self.algo, cards, *t).strat;
-        }
-        d
-    }
-
     pub fn iterate(&mut self) -> Result<(), String> {
         self.iteration += 1;
-        self.iters_run += 1;
-        let d = self.next_discounts();
+        self.ran += 1;
+        let d = Discounts::for_solve(self.algo, self.spot.board.len(), self.iteration);
         self.stream
             .memcpy_htod(
                 &[d.pos, d.neg, d.strat, f32::from_bits(self.iteration)],
@@ -2869,7 +2316,7 @@ impl MwGpuSolver {
             self.down_all(0)?;
             self.reach_current = true;
         }
-        if self.graphs.is_none() && self.iters_run > 1 && self.prof.is_none() {
+        if self.graphs.is_none() && self.ran > 1 && self.prof.is_none() {
             // The first iteration ran eagerly (module JIT, lazy loading);
             // capture the three traversals. Kernels read the discounts and
             // the iteration from device memory, so the graphs stay valid.
@@ -2991,17 +2438,13 @@ impl MwGpuSolver {
 
     /// Downloads the arenas into a CPU solver (same storage as the device)
     /// for queries, saves or further CPU iterations. Under suit isomorphism
-    /// the branches not swept stay empty until `ensure_symmetric`. When EMD
-    /// turn/river clustering is active, folded subtrees are populated via
-    /// 3-player equity-aligned remapping.
+    /// the branches not swept stay empty until `ensure_symmetric`.
     pub fn to_cpu(&self) -> Result<MwSolver, String> {
         self.download_cpu(true)
     }
 
-    /// Downloads only regrets (and PCFR+ predictions), leaving average strategy
-    /// sums blank — for fast two-stage coarse-to-fine warm starts where Stage 2
-    /// accumulates a clean unclustered average strategy with an auto-decoupled
-    /// quadratic strategy clock.
+    /// Downloads what the solve learned without its average, which stays
+    /// empty; after a first pass the branches it left out are filled too.
     pub fn to_cpu_regrets(&self) -> Result<MwSolver, String> {
         self.download_cpu(false)
     }
@@ -3011,7 +2454,7 @@ impl MwGpuSolver {
         s.algo = self.algo;
         s.iteration = self.iteration;
         s.use_isomorphism = self.use_iso;
-        if self.twins.is_some() {
+        if self.twins.is_some() || self.folded.is_some() {
             s.mark_sym_dirty();
         }
         let ds = self.spot.tree.data_size;
@@ -3081,24 +2524,8 @@ impl MwGpuSolver {
             }
         }
         s.preds = preds.map(Box::new);
-        if !self.river_cluster_copies.is_empty() || !self.turn_cluster_copies.is_empty() {
-            let rcopies: Vec<_> = self
-                .river_cluster_copies
-                .iter()
-                .map(|c| (c.src_child, c.dst_child, c.src_dealt, c.dst_dealt))
-                .collect();
-            let tcopies: Vec<_> = self
-                .turn_cluster_copies
-                .iter()
-                .map(|c| (c.src_child, c.dst_child, c.src_dealt, c.dst_dealt))
-                .collect();
-            s.expand_clusters_equity_remapped(
-                &rcopies,
-                &tcopies,
-                true,
-                include_strat,
-                self.algo == Algorithm::PcfrPlus,
-            );
+        if let Some(f) = &self.folded {
+            clusters::hand_over(&s, &f.rivers, &f.turns);
         }
         Ok(s)
     }
@@ -3855,8 +3282,8 @@ mod tests {
         for (board, swaps) in TWIN_BOARDS.into_iter().chain([("Ks9d4c", 1)]) {
             let sp = spot(board, [60.0; 3], "50", "a", 0.0);
             assert_eq!(sp.suit_perms.len(), swaps, "{board}");
-            let full = Layout::build(&sp, false, None, None).unwrap();
-            let layout = Layout::build(&sp, true, None, None).unwrap();
+            let full = Layout::build(&sp, false, None).unwrap();
+            let layout = Layout::build(&sp, true, None).unwrap();
             assert_eq!(full.data_size, sp.tree.data_size);
             assert_eq!(full.order.len(), sp.tree.nodes.len());
             assert_eq!(full.runs(&sp).map(|r| r.len()), [1; NP]);
@@ -4007,59 +3434,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a CUDA device"]
-    fn gpu_mw_emd_clustering_and_two_stage_converge() {
-        // Test suit-iso flop board through Stage 1 (EMD 16T/16R) -> to_cpu_regrets
-        // -> Stage 2 (unclustered with suit-iso + auto-decoupled strategy clock).
-        let sp = spot("Ks9s4c", [60.0; 3], "50", "a", 0.0);
-        let coarse_opts = MwGpuOptions::two_stage_coarse(sp.tree.root_street, None);
-        let fine_opts = MwGpuOptions::two_stage_fine(None);
-
-        let mut g1 = MwGpuSolver::with_options(sp.clone(), Algorithm::Dcfr, &coarse_opts).unwrap();
-        assert!(!g1.turn_cluster_copies.is_empty());
-        assert!(!g1.river_cluster_copies.is_empty());
-        let coarse_bytes = g1.device_bytes();
-        for _ in 0..30 {
-            g1.iterate().unwrap();
-        }
-        let warm = g1.to_cpu_regrets().unwrap();
-        drop(g1);
-
-        let mut g2 = MwGpuSolver::from_solver_with(&warm, &fine_opts).unwrap();
-        assert_eq!(
-            g2.strat_iter,
-            Some(0),
-            "regret-only warm start must auto-decouple MW strategy clock"
-        );
-        assert!(
-            coarse_bytes < g2.device_bytes() / 2,
-            "expected >2x VRAM reduction in Stage 1 ({} vs {})",
-            coarse_bytes,
-            g2.device_bytes()
-        );
-        for _ in 0..40 {
-            g2.iterate().unwrap();
-        }
-        let pr = g2.progress(0.0).unwrap();
-        println!(
-            "MW two-stage 30+40: stage1 {:.1} MB, stage2 {:.1} MB, exploit {:.3}% pot",
-            coarse_bytes as f64 / 1e6,
-            g2.device_bytes() as f64 / 1e6,
-            pr.exploit_pct_pot
-        );
-        assert!(
-            pr.exploit_pct_pot < 2.0,
-            "MW two-stage did not converge: {:.3}% pot",
-            pr.exploit_pct_pot
-        );
-    }
-
-    /// Planning alone (no device): grouping kicks in under a small budget
-    /// and fails cleanly under a tiny one.
-    #[test]
     fn plan_groups_under_budget() {
         let sp = spot("Ks9d4c", [60.0; 3], "50", "a", 0.0);
-        let layout = Layout::build(&sp, true, None, None).unwrap();
+        let layout = Layout::build(&sp, true, None).unwrap();
         let rivers = terminals(&sp, &layout).river_keys.len();
         let o = MwGpuOptions::default();
         let (full, min) = estimate_device_bytes(&sp, Algorithm::Dcfr);
@@ -4101,7 +3478,7 @@ mod tests {
     fn small_numbers_only_when_nothing_else_fits() {
         let sp = spot("Ks9d4c7h", [60.0; 3], "50 100", "a", 0.0);
         let algo = Algorithm::Dcfr;
-        let layout = Layout::build(&sp, true, None, None).unwrap();
+        let layout = Layout::build(&sp, true, None).unwrap();
         let rivers = terminals(&sp, &layout).river_keys.len();
         let never = MwGpuOptions::default();
         let to_fit = MwGpuOptions {
@@ -4148,7 +3525,7 @@ mod tests {
     fn split_river_covers_every_node_once() {
         for (board, iso) in [("Ks9d4c", true), ("9h9d8c", true), ("9h9d8c", false)] {
             let sp = spot(board, [40.0; 3], "50", "a", 0.0);
-            let layout = Layout::build(&sp, iso, None, None).unwrap();
+            let layout = Layout::build(&sp, iso, None).unwrap();
             let split = layout.split_river(&sp);
             let whole = layout.runs(&sp);
             let mut entries = [0u64; 2];

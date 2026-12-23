@@ -481,14 +481,10 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
 }
 
 // Up sweep, chance nodes: average over dealt cards of the child values,
-// skipping hands that hold the card. When EMD card clustering is active,
-// `child_wt` carries the cluster weight on each representative slot (1 on
-// unclustered nodes), non-representative slots are SENT, and per-hand
-// renormalization (`expected_kept / kept`) removes blocker-weight asymmetry.
+// skipping hands that hold the card.
 extern "C" __global__ void mw_up_chance(
     const u32* __restrict__ nodes, int start, int count,
     const u32* __restrict__ node_cs, const u32* __restrict__ children,
-    const unsigned char* __restrict__ child_wt,
     const float* __restrict__ node_cdiv, const u64* __restrict__ mp_,
     const u32* __restrict__ cs, float* cfv, int nh_p, int nh_max)
 {
@@ -496,27 +492,51 @@ extern "C" __global__ void mw_up_chance(
     if (b >= count) return;
     u32 n = nodes[start + b];
     const u32* ch = children + node_cs[n];
-    const unsigned char* wt = child_wt ? (child_wt + node_cs[n]) : 0;
     float inv = node_cdiv[n];
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
         u64 hm = mp_[i];
         float v = 0.f;
-        int kept = 0;
-        int total = 0;
+        for (int c = 0; c < 52; c++) {
+            u32 cn = ch[c];
+            if (cn == SENT || (hm >> c) & 1ull) continue;
+            v += cfv[(u64)cs[cn] * nh_max + i];
+        }
+        cfv[(u64)cs[n] * nh_max + i] = v * inv;
+    }
+}
+
+// The same when one card is solved for each group of similar ones (a first
+// pass): a branch counts for `child_count` cards, 0 where it is left out. A
+// hand that holds the solved card of a group misses the whole group, so its
+// average is taken over the cards it does see.
+extern "C" __global__ void mw_up_chance_grouped(
+    const u32* __restrict__ nodes, int start, int count,
+    const u32* __restrict__ node_cs, const u32* __restrict__ children,
+    const unsigned char* __restrict__ child_count,
+    const float* __restrict__ node_cdiv, const u64* __restrict__ mp_,
+    const u32* __restrict__ cs, float* cfv, int nh_p, int nh_max)
+{
+    int b = blockIdx.x;
+    if (b >= count) return;
+    u32 n = nodes[start + b];
+    const u32* ch = children + node_cs[n];
+    const unsigned char* cards = child_count + node_cs[n];
+    float inv = node_cdiv[n];
+    for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
+        u64 hm = mp_[i];
+        float v = 0.f;
+        int all = 0, seen = 0;
         for (int c = 0; c < 52; c++) {
             u32 cn = ch[c];
             if (cn == SENT) continue;
-            int w = wt ? (int)wt[c] : 1;
-            total += w;
+            all += cards[c];
             if ((hm >> c) & 1ull) continue;
-            kept += w;
-            v += (float)w * cfv[(u64)cs[cn] * nh_max + i];
+            seen += cards[c];
+            v += (float)cards[c] * cfv[(u64)cs[cn] * nh_max + i];
         }
-        int expected_kept = total - 2;
-        float scale = (wt && kept > 0 && kept != expected_kept)
-            ? ((float)expected_kept / (float)kept)
-            : 1.0f;
-        cfv[(u64)cs[n] * nh_max + i] = v * (inv * scale);
+        // the real game takes two cards from every hand, one group or not
+        float scale = seen > 0 ? (float)(all - 2) / (float)seen : 0.f;
+        cfv[(u64)cs[n] * nh_max + i] = v * inv * scale;
     }
 }
 

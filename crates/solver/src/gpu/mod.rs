@@ -35,6 +35,7 @@ use small::Small;
 
 use crate::{
     cfr::{Algorithm, Discounts, Solver},
+    clusters::{self, Branch, Clusters},
     store::Store,
 };
 
@@ -61,14 +62,6 @@ fn payload_bytes(solver: &Solver) -> u64 {
 /// The part of [`payload_bytes`] that `GpuPlan::table_bytes` already counts:
 /// one lock-sigma word, one fit stride and its two index words.
 const PAYLOAD_PLACEHOLDER: u64 = (1 + FIT_STRIDE as u64 + 2) * 4;
-
-/// Default Stage-1 turn cluster cap for HU two-stage coarse-to-fine solves
-/// (`root_street == 0`). Empirically optimal VRAM/wall-clock sweet spot on HU flops.
-pub const DEFAULT_WARM_START_TURN_CLUSTERS: usize = 20;
-/// Default Stage-1 river cluster cap for HU two-stage coarse-to-fine solves.
-pub const DEFAULT_WARM_START_RIVER_CLUSTERS: usize = 16;
-/// Default Stage-1 coarse iteration count before regret-only handoff to Stage 2.
-pub const DEFAULT_WARM_START_COARSE_ITERS: u32 = 100;
 
 /// Layout choices for [`GpuSolver::with_options`] and [`estimate_hu_bytes`].
 /// `None` fields take the defaults described on each.
@@ -108,14 +101,9 @@ pub struct HuGpuOptions {
     /// [`crate::Storage::Compressed`]. [`GpuSolver::new_auto`] picks it by
     /// itself, and only for solves that do not fit the card whole in f32.
     pub small: Option<RiverMode>,
-    /// Optional potential-aware turn card clustering cap at flop-to-turn chance
-    /// nodes (`street == 1` on a flop root): groups surviving suit-iso orbit reps
-    /// into at most `N` EMD medoid clusters while keeping all 49 cards in `cc_card`.
-    pub turn_clusters: Option<usize>,
-    /// Optional board-aware river card clustering cap at turn-to-river chance
-    /// nodes (`street == 2`): groups surviving suit-iso orbit reps into at most
-    /// `N` EMD medoid clusters while keeping all 44 cards in `cc_card` for blockers.
-    pub river_clusters: Option<usize>,
+    /// Solve one card of each group of similar turn and river cards: a smaller
+    /// game, only good to start the real one from (`first_pass.rs`).
+    pub clusters: Option<Clusters>,
 }
 
 impl HuGpuOptions {
@@ -124,39 +112,6 @@ impl HuGpuOptions {
             0 | 1 => river,
             _ => RiverMode::Exact16,
         })
-    }
-
-    /// Recommended Stage-1 coarse options for a two-stage warm-start solve
-    /// (20 turn / 16 river EMD clusters). After [`DEFAULT_WARM_START_COARSE_ITERS`]
-    /// iterations, call `GpuSolver::sync_regrets(&mut solver)` and
-    /// `solver.iteration = gpu.iteration`, then construct Stage 2 with
-    /// [`HuGpuOptions::two_stage_fine`]. Stage 2 automatically decouples the
-    /// quadratic strategy clock (`burn_in = 0, gamma = 2`).
-    pub fn two_stage_coarse(root_street: u8, budget_bytes: Option<u64>) -> Self {
-        Self {
-            budget_bytes,
-            terminal_scratch: Some(true),
-            full_arenas: Some(false),
-            max_cards_per_group: None,
-            turn_clusters: (root_street == 0).then_some(DEFAULT_WARM_START_TURN_CLUSTERS),
-            river_clusters: (root_street < 2).then_some(DEFAULT_WARM_START_RIVER_CLUSTERS),
-            small: None,
-        }
-    }
-
-    /// Recommended Stage-2 unclustered refinement options. When built from a
-    /// regret-only warm-started `Solver`, `GpuSolver` automatically enables the
-    /// decoupled quadratic strategy clock.
-    pub fn two_stage_fine(budget_bytes: Option<u64>) -> Self {
-        Self {
-            budget_bytes,
-            terminal_scratch: Some(true),
-            full_arenas: Some(false),
-            max_cards_per_group: None,
-            turn_clusters: None,
-            river_clusters: None,
-            small: None,
-        }
     }
 }
 
@@ -226,8 +181,7 @@ pub fn estimate_hu_layout(
         &PlanOptions {
             terminal_scratch,
             small,
-            turn_clusters: o.turn_clusters,
-            river_clusters: o.river_clusters,
+            clusters: o.clusters,
         },
     );
     let blocker = (o.terminal_scratch == Some(false)).then_some("terminal cfvs forced resident");
@@ -695,13 +649,10 @@ pub struct GpuSolver {
     /// `update_locks`, `update_fits` and `ensure_reach_read`; None for `new` /
     /// `new_with_budget` (upstream: the budget is checked at construction only).
     budget: Option<u64>,
-    /// Non-representative turn subtrees folded by `turn_clusters`.
-    turn_cluster_copies: Vec<plan::RiverClusterCopy>,
-    /// Non-representative river subtrees folded by `river_clusters`.
-    river_cluster_copies: Vec<plan::RiverClusterCopy>,
-    /// Optional decoupled strategy-averaging clock for regret-only warm-started
-    /// Stage-2 refinement: `Some(k)` weights strategy updates by `(k/(k+1))^gamma`.
-    strat_iter: Option<u32>,
+    /// The branches a solve with `clusters` leaves out (turns, rivers) and
+    /// what each of them learns from.
+    turn_branches: Vec<Branch>,
+    river_branches: Vec<Branch>,
 
     pub iteration: u32,
     pub algo: Algorithm,
@@ -966,8 +917,7 @@ impl GpuSolver {
                 &PlanOptions {
                     terminal_scratch,
                     small,
-                    turn_clusters: o.turn_clusters,
-                    river_clusters: o.river_clusters,
+                    clusters: o.clusters,
                 },
             ),
         };
@@ -1256,12 +1206,8 @@ impl GpuSolver {
             terminal_scratch,
             full_arenas,
             budget: None, // set below, once the initial uploads are done
-            turn_cluster_copies: plan.turn_cluster_copies,
-            river_cluster_copies: plan.river_cluster_copies,
-            strat_iter: (std::env::var("FP_AVG").is_ok_and(|v| v == "own")
-                && solver.iteration > 0
-                && solver.strat.iter().all(Store::is_blank))
-            .then_some(0),
+            turn_branches: plan.turn_branches,
+            river_branches: plan.river_branches,
             iteration: solver.iteration,
             algo: solver.algo,
             board_cards: solver.spot.board.len(),
@@ -1315,20 +1261,9 @@ impl GpuSolver {
         }
     }
 
-    /// The discounts of iteration `self.iteration`. While the average runs on
-    /// a clock of its own (`strat_iter`), that one weighs the average.
-    fn next_discounts(&mut self) -> Discounts {
-        let mut disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration);
-        if let Some(t) = &mut self.strat_iter {
-            *t += 1;
-            disc.strat = Discounts::for_solve(self.algo, self.board_cards, *t).strat;
-        }
-        disc
-    }
-
     pub fn iterate(&mut self) -> Result<(), String> {
         self.iteration += 1;
-        let disc = self.next_discounts();
+        let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration);
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
@@ -1395,7 +1330,7 @@ impl GpuSolver {
     /// proportions show where the time goes.
     pub fn iterate_profiled(&mut self) -> Result<Profile, String> {
         self.iteration += 1;
-        let disc = self.next_discounts();
+        let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration);
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
@@ -2386,7 +2321,6 @@ impl GpuSolver {
             self.arena_layout[p].write(solver, p, 1, &self.h_staging.as_slice()[..len]);
         }
         self.sync_free_to_cpu(solver, true)?;
-        self.fill_grouped_cards(solver, true, true);
         solver.iteration = self.iteration;
         if self.iso_active {
             // only representative branches hold fresh data; queries/saves
@@ -2394,33 +2328,6 @@ impl GpuSolver {
             solver.mark_sym_dirty();
         }
         Ok(())
-    }
-
-    /// Give every turn and river card that was played as part of a group its
-    /// share of the group's regrets and/or average.
-    fn fill_grouped_cards(&self, solver: &Solver, regrets: bool, strat: bool) {
-        let list = |copies: &[plan::RiverClusterCopy]| -> Vec<_> {
-            copies
-                .iter()
-                .map(|c| {
-                    (
-                        c.src_child,
-                        c.dst_child,
-                        c.perm_k,
-                        c.src_dealt,
-                        c.dst_dealt,
-                        c.exact_iso,
-                    )
-                })
-                .collect()
-        };
-        let (rivers, turns) = (
-            list(&self.river_cluster_copies),
-            list(&self.turn_cluster_copies),
-        );
-        if !rivers.is_empty() || !turns.is_empty() {
-            solver.expand_clusters_equity_remapped(&rivers, &turns, regrets, strat);
-        }
     }
 
     /// Copy only the cumulative strategy back — all that exploitability
@@ -2436,7 +2343,6 @@ impl GpuSolver {
             self.arena_layout[p].write(solver, p, 1, &self.h_staging.as_slice()[..len]);
         }
         self.sync_free_to_cpu(solver, false)?;
-        self.fill_grouped_cards(solver, false, true);
         solver.iteration = self.iteration;
         if self.iso_active {
             solver.mark_sym_dirty();
@@ -2460,6 +2366,8 @@ impl GpuSolver {
             self.stream.synchronize().map_err(e)?;
             self.arena_layout[p].write(solver, p, 0, &self.h_staging.as_slice()[..len]);
         }
+        // after a first pass: the turn and river cards it left out
+        clusters::hand_over(solver, &self.river_branches, &self.turn_branches);
         if self.d_free.is_some() {
             self.sync_free_to_cpu(solver, true)?;
         } else if let Some(r) = solver.rnr_active() {
@@ -2468,7 +2376,6 @@ impl GpuSolver {
             solver.free_arenas = None;
             solver.sync_free_arenas(Some(r));
         }
-        self.fill_grouped_cards(solver, true, false);
         if self.iso_active {
             solver.mark_sym_dirty();
         }
@@ -4679,51 +4586,5 @@ mod tests {
         }
 
         assert_eq!(lifecycle, 12);
-    }
-
-    #[test]
-    fn gpu_emd_clustering_and_two_stage_converge() {
-        let mut s = scratch_solver("KsQs2d", 0.0);
-        let pot = s.spot.tree.config.starting_pot;
-
-        // Stage 1: coarse EMD turn+river clustering significantly reduces VRAM.
-        let coarse_opts = HuGpuOptions::two_stage_coarse(s.spot.tree.root_street, None);
-        let fine_opts = HuGpuOptions::two_stage_fine(None);
-        let est_coarse = estimate_hu_bytes(&s.spot, s.use_isomorphism, &coarse_opts);
-        let est_fine = estimate_hu_bytes(&s.spot, s.use_isomorphism, &fine_opts);
-        assert!(
-            est_coarse.arenas < est_fine.arenas / 2,
-            "expected >2x arena reduction from EMD clustering ({} vs {})",
-            est_coarse.arenas,
-            est_fine.arenas
-        );
-
-        let mut g1 = GpuSolver::with_options(&s, &coarse_opts).expect("test requires CUDA");
-        assert!(!g1.turn_cluster_copies.is_empty());
-        assert!(!g1.river_cluster_copies.is_empty());
-        for _ in 0..40 {
-            g1.iterate().unwrap();
-        }
-        // Regret-only handoff expands clustered turn/river branches by equity remapping.
-        g1.sync_regrets(&mut s).unwrap();
-        s.iteration = g1.iteration;
-        drop(g1);
-
-        // Stage 2: unclustered refinement auto-decouples the quadratic strategy clock.
-        let mut g2 = GpuSolver::with_options(&s, &fine_opts).unwrap();
-        assert_eq!(
-            g2.strat_iter,
-            Some(0),
-            "regret-only warm start must auto-decouple strategy clock"
-        );
-        for _ in 0..60 {
-            g2.iterate().unwrap();
-        }
-        let e = g2.exploitability(&s).unwrap() / pot * 100.0;
-        g2.sync_to_cpu(&mut s).unwrap();
-        let cpu_e = s.exploitability() / pot * 100.0;
-        println!("HU two-stage 40+60: gpu {e:.3}% pot, cpu {cpu_e:.3}% pot");
-        assert!((e - cpu_e).abs() < 0.05, "gpu {e:.3}% vs cpu {cpu_e:.3}%");
-        assert!(e < 1.5, "two-stage did not converge: {e:.3}% pot");
     }
 }
