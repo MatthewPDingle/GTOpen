@@ -73,6 +73,21 @@ impl Discounts {
         d
     }
 
+    /// The same when the regrets have `ahead` more iterations behind them than
+    /// the average (after a first pass, `first_pass.rs`): they keep fading at
+    /// the pace they had. Set back to the average's clock they lose a percent
+    /// an iteration, more than a solve near its end adds, and the smaller they
+    /// get the further each iteration moves the strategy. Then the play of a
+    /// line can start to swing, a little more every iteration: 6 of 16 flops
+    /// slipped back after 60 to 170 iterations, to as much as three times the
+    /// gap they had reached (5090, 2026-12-23).
+    pub fn regrets_ahead(mut self, algo: Algorithm, t: u32, ahead: u32) -> Discounts {
+        if ahead > 0 {
+            self.pos = Self::for_iteration(algo, t + ahead).pos;
+        }
+        self
+    }
+
     /// Iteration `t` of a solve from the flop or the turn. The engines go
     /// through `for_solve`.
     pub fn for_iteration(algo: Algorithm, t: u32) -> Discounts {
@@ -147,6 +162,10 @@ pub struct Solver {
     /// The regrets of this unsolved solver come from another solve
     /// (`carry_regrets`); `begin_carried` starts the clock to match.
     pub(crate) carried: bool,
+    /// Iterations the regrets have behind them beyond `iteration`
+    /// (`Discounts::regrets_ahead`). Not saved: it no longer matters by the
+    /// time a solve is.
+    pub(crate) regrets_ahead: u32,
     /// Exploit suit symmetries by traversing one chance branch per orbit.
     pub use_isomorphism: bool,
     /// Non-representative branches hold stale data until symmetrize() runs.
@@ -260,6 +279,7 @@ impl Solver {
             kept: Default::default(),
             locks_moved: false,
             carried: false,
+            regrets_ahead: 0,
             use_isomorphism: true,
             sym_dirty: false,
             #[cfg(test)]
@@ -301,6 +321,7 @@ impl Solver {
             kept: self.kept,
             locks_moved: self.locks_moved,
             carried: self.carried,
+            regrets_ahead: self.regrets_ahead,
             use_isomorphism: self.use_isomorphism,
             sym_dirty: self.sym_dirty,
             #[cfg(test)]
@@ -396,7 +417,8 @@ impl Solver {
         self.sym_dirty = true;
         self.locks_moved = false;
         self.iteration += 1;
-        let disc = Discounts::for_solve(self.algo, self.spot.board.len(), self.iteration);
+        let disc = Discounts::for_solve(self.algo, self.spot.board.len(), self.iteration)
+            .regrets_ahead(self.algo, self.iteration, self.regrets_ahead);
         let rnr = self.rnr_active();
         self.sync_free_arenas(rnr);
         for p in 0..2usize {
@@ -1460,5 +1482,16 @@ mod discount_tests {
             assert_eq!(kept(Algorithm::CfrPlus, cards), power(2));
             assert_eq!(kept(Algorithm::PcfrPlus, cards), power(2));
         }
+    }
+
+    /// After a first pass the average starts young and the regrets do not.
+    #[test]
+    fn regrets_ahead_of_the_average_fade_at_their_own_pace() {
+        let dcfr = Algorithm::Dcfr;
+        let plain = Discounts::for_solve(dcfr, 3, 21);
+        let ahead = plain.regrets_ahead(dcfr, 21, 30);
+        assert_eq!(ahead.pos, Discounts::for_solve(dcfr, 3, 51).pos);
+        assert_eq!((ahead.neg, ahead.strat), (plain.neg, plain.strat));
+        assert_eq!(plain.regrets_ahead(dcfr, 21, 0).pos, plain.pos);
     }
 }

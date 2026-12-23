@@ -1342,6 +1342,8 @@ impl MwGpuReady {
 pub struct MwGpuSolver {
     pub spot: Arc<MwSpot>,
     pub iteration: u32,
+    /// As `MwSolver::regrets_ahead`.
+    regrets_ahead: u32,
     pub algo: Algorithm,
     pub storage: Storage,
     _ctx: Arc<CudaContext>,
@@ -1420,6 +1422,7 @@ impl MwGpuSolver {
         }
         let mut g = Self::build(s.spot.clone(), s.algo, Some(s), opts, ready)?;
         g.iteration = s.iteration;
+        g.regrets_ahead = s.regrets_ahead;
         Ok(g)
     }
 
@@ -1679,6 +1682,7 @@ impl MwGpuSolver {
 
         Ok(MwGpuSolver {
             iteration: 0,
+            regrets_ahead: 0,
             algo,
             storage,
             f_copy_root: func("mw_copy_root")?,
@@ -2346,7 +2350,8 @@ impl MwGpuSolver {
     pub fn iterate(&mut self) -> Result<(), String> {
         self.iteration += 1;
         self.ran += 1;
-        let d = Discounts::for_solve(self.algo, self.spot.board.len(), self.iteration);
+        let d = Discounts::for_solve(self.algo, self.spot.board.len(), self.iteration)
+            .regrets_ahead(self.algo, self.iteration, self.regrets_ahead);
         self.stream
             .memcpy_htod(
                 &[d.pos, d.neg, d.strat, f32::from_bits(self.iteration)],
@@ -2494,6 +2499,7 @@ impl MwGpuSolver {
         let mut s = MwSolver::new(self.spot.clone(), self.storage);
         s.algo = self.algo;
         s.iteration = self.iteration;
+        s.regrets_ahead = self.regrets_ahead;
         s.use_isomorphism = self.use_iso;
         if self.twins.is_some() || self.folded.is_some() {
             s.mark_sym_dirty();

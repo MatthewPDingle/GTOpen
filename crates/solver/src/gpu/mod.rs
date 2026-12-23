@@ -655,6 +655,8 @@ pub struct GpuSolver {
     river_branches: Vec<Branch>,
 
     pub iteration: u32,
+    /// As `Solver::regrets_ahead`.
+    regrets_ahead: u32,
     pub algo: Algorithm,
     /// Board cards the solve starts with (its averaging depends on it).
     board_cards: usize,
@@ -1232,6 +1234,7 @@ impl GpuSolver {
             turn_branches: plan.turn_branches,
             river_branches: plan.river_branches,
             iteration: solver.iteration,
+            regrets_ahead: solver.regrets_ahead,
             algo: solver.algo,
             board_cards: solver.spot.board.len(),
             _ctx: ctx,
@@ -1286,7 +1289,11 @@ impl GpuSolver {
 
     pub fn iterate(&mut self) -> Result<(), String> {
         self.iteration += 1;
-        let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration);
+        let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration).regrets_ahead(
+            self.algo,
+            self.iteration,
+            self.regrets_ahead,
+        );
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
@@ -1353,7 +1360,11 @@ impl GpuSolver {
     /// proportions show where the time goes.
     pub fn iterate_profiled(&mut self) -> Result<Profile, String> {
         self.iteration += 1;
-        let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration);
+        let disc = Discounts::for_solve(self.algo, self.board_cards, self.iteration).regrets_ahead(
+            self.algo,
+            self.iteration,
+            self.regrets_ahead,
+        );
         self.stream
             .memcpy_htod(&[disc.pos, disc.neg, disc.strat], &mut self.d_disc)
             .map_err(e)?;
@@ -2719,6 +2730,7 @@ impl GpuSolver {
                 self.stream.memset_zeros(&mut f.strat).map_err(e)?;
             }
             self.iteration = solver.iteration;
+            self.regrets_ahead = solver.regrets_ahead;
             self.average_epoch = solver.average_epoch;
         }
         match self.rnr {

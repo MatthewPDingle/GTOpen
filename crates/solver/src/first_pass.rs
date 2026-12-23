@@ -5,7 +5,8 @@
 //! similar turn cards and similar river cards are solved as one
 //! (`clusters.rs`). What it learned is handed to every card, and the real
 //! game goes on from there the way every warm start does (`warm.rs`): with
-//! the regrets only, an empty average and the discount clock at `WARM_CLOCK`.
+//! the regrets only, an empty average and its clock at `WARM_CLOCK`. The
+//! regrets keep the clock they had (`Discounts::regrets_ahead`): that matters.
 //!
 //! Nothing of the smaller game is in the result: it is an ordinary solve of
 //! every card, measured on the real game, that did not have to begin with
@@ -131,6 +132,7 @@ impl FirstPass {
     /// `GpuSolver::new_auto_from`.
     pub fn hand_over(mut self, solver: &mut Solver) -> Result<GpuReady, String> {
         self.gpu.sync_regrets(solver)?;
+        solver.regrets_ahead = self.gpu.iteration.saturating_sub(WARM_CLOCK);
         solver.iteration = WARM_CLOCK;
         drop(self.gpu); // its memory, before the real game asks for some
         Ok(joined(self.next))
@@ -176,6 +178,7 @@ impl MwFirstPass {
     /// start on the card for `MwGpuSolver::from_solver_ready`.
     pub fn hand_over(self) -> Result<(MwSolver, MwGpuReady), String> {
         let mut solver = self.gpu.to_cpu_regrets()?;
+        solver.regrets_ahead = self.gpu.iteration.saturating_sub(WARM_CLOCK);
         solver.iteration = WARM_CLOCK;
         Ok((solver, joined(self.next)?))
     }
