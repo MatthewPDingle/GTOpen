@@ -320,7 +320,7 @@ def main():
     ap.add_argument("--steps", type=int, default=4000)
     ap.add_argument("--nets", type=int, default=5, help="nets to average, each with other held-out games")
     ap.add_argument("--width", type=int, default=64)
-    ap.add_argument("--act", choices=["silu", "relu"], default="silu")
+    ap.add_argument("--act", choices=["silu", "relu"], default="relu", help="the solver reads relu nets only")
     ap.add_argument("--games", type=int, help="train on the first N games only (is more data worth it?)")
     ap.add_argument("--out", default="money.pt")
     ap.add_argument("--nets-file", default="money.pt", help="what `score` and `export` read")

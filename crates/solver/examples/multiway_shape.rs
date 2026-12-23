@@ -41,6 +41,7 @@ struct Solved {
     shape: Shape,
     gaps: Vec<f64>,
     evs: Vec<f64>,
+    /// The rounds alone, without the wait for the card.
     seconds: f64,
     /// Reach-weighted mean and largest size of the net's correction, as a
     /// share of the pot, the flops priced, and the reach-weighted share of
@@ -63,6 +64,8 @@ fn solve(
         None => Ok(()),
     }
     .unwrap_or_else(|e| fail(e));
+    // the card is shared: hold it for the rounds, not for the checks after them
+    let turn = gpu_mb.map(|_| solver::gpu_turn::take());
     let started = Instant::now();
     let progress = |i: u32| {
         if i.is_multiple_of(100) {
@@ -81,6 +84,8 @@ fn solve(
             }
         }
     }
+    let seconds = started.elapsed().as_secs_f64();
+    drop(turn);
     s.leaf_settle(false);
     let correction = s
         .refresh_leaf3_values()
@@ -95,7 +100,7 @@ fn solve(
         shape: s.shape(),
         gaps,
         evs,
-        seconds: started.elapsed().as_secs_f64(),
+        seconds,
         correction,
     }
 }
