@@ -1,13 +1,13 @@
 //! Offline average-policy edits; never resumes learning from repaired histories.
 use std::collections::BTreeSet;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::*;
 
 fn valid_policy(policy: &[f32]) -> bool {
     if policy.is_empty()
-        || policy.len() % NUM_CLASSES != 0
+        || !policy.len().is_multiple_of(NUM_CLASSES)
         || policy
             .iter()
             .any(|x| !x.is_finite() || *x < 0.0 || *x > 1.0)
@@ -15,7 +15,12 @@ fn valid_policy(policy: &[f32]) -> bool {
         return false;
     }
     (0..NUM_CLASSES).all(|h| {
-        let sum: f64 = policy.chunks_exact(NUM_CLASSES).map(|a| a[h] as f64).sum();
+        let sum: f64 = policy
+            .as_chunks::<NUM_CLASSES>()
+            .0
+            .iter()
+            .map(|a| a[h] as f64)
+            .sum();
         (sum - 1.0).abs() <= 1e-6
     })
 }
@@ -68,7 +73,12 @@ pub fn mix_policy(policy: &[f32], target: &[f32], alpha: f64) -> Result<Vec<f32>
         .map(|(&a, &b)| ((1.0 - alpha) * a as f64 + alpha * b as f64) as f32)
         .collect();
     for h in 0..NUM_CLASSES {
-        let sum: f64 = result.chunks_exact(NUM_CLASSES).map(|a| a[h] as f64).sum();
+        let sum: f64 = result
+            .as_chunks::<NUM_CLASSES>()
+            .0
+            .iter()
+            .map(|a| a[h] as f64)
+            .sum();
         for action in result.chunks_exact_mut(NUM_CLASSES) {
             action[h] = (action[h] as f64 / sum) as f32;
         }
@@ -150,7 +160,7 @@ impl PreflopSolver {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|m| m.as_f64().map_or(true, |v| !v.is_finite() || v <= 0.0))
+                .any(|m| m.as_f64().is_none_or(|v| !v.is_finite() || v <= 0.0))
             {
                 return Err("positive original prefix mass required".into());
             }
@@ -193,7 +203,7 @@ impl PreflopSolver {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .all(|m| m.as_f64().map_or(false, |v| v.is_finite() && v > 0.0))
+                    .all(|m| m.as_f64().is_some_and(|v| v.is_finite() && v > 0.0))
                 {
                     heldout.push(path);
                 }
@@ -277,9 +287,10 @@ mod tests {
             vec![0.0; policies[1].len()],
             vec![2.0; policies[1].len()],
         ] {
-            assert!(s
-                .research_set_nonroot_averages(&paths, &[policies[0].clone(), invalid])
-                .is_err());
+            assert!(
+                s.research_set_nonroot_averages(&paths, &[policies[0].clone(), invalid])
+                    .is_err()
+            );
             assert_eq!(before, s.arena_snapshot());
         }
         for bad_paths in [
@@ -288,9 +299,10 @@ mod tests {
             vec![vec![0], vec![999]],
             vec![vec![0, 0], vec![0, 0, 0]],
         ] {
-            assert!(s
-                .research_set_nonroot_averages(&bad_paths, &policies)
-                .is_err());
+            assert!(
+                s.research_set_nonroot_averages(&bad_paths, &policies)
+                    .is_err()
+            );
             assert_eq!(before, s.arena_snapshot());
         }
         s.set_stop_flag(Some(Arc::new(AtomicBool::new(true))));

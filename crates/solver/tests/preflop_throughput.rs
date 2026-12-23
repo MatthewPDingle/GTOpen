@@ -1,8 +1,8 @@
 //! Retained-path qualification in the normal GPU build, without research features.
 #![cfg(all(feature = "gpu", not(feature = "preflop-research")))]
-use std::sync::{atomic::AtomicBool, Arc};
+use std::sync::{Arc, atomic::AtomicBool};
 
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopConfig, PreflopSolver};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
 
 #[test]
 fn production_selection_matches_reference_and_falls_back_with_small_budget() {

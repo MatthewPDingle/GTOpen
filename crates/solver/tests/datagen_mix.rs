@@ -11,7 +11,7 @@ use std::{
 use solver::{
     datagen,
     datagen_mix::{self, Book},
-    preflop::{equity::EquityTable, PreflopConfig, PreflopSolver},
+    preflop::{PreflopConfig, PreflopSolver, equity::EquityTable},
 };
 
 const SAMPLES: u32 = 2000;
@@ -133,10 +133,11 @@ fn a_new_mix_reaches_a_generator_and_its_jobs_pass_the_check() {
         part["sha256"],
         datagen_mix::sha256_hex(list_text.as_bytes())
     );
-    assert!(list
-        .entries
-        .iter()
-        .all(|s| s.id.starts_with("g01:") && s.about.as_ref().unwrap()["line"].is_string()));
+    assert!(
+        list.entries
+            .iter()
+            .all(|s| s.id.starts_with("g01:") && s.about.as_ref().unwrap()["line"].is_string())
+    );
 
     // The pool publishes a mix this build has never seen: all of it from the list.
     let built_in: Vec<serde_json::Value> =
@@ -263,10 +264,12 @@ fn a_new_mix_reaches_a_generator_and_its_jobs_pass_the_check() {
     write_rows(&invented_file, &invented);
     let out = check(&invented_file, "validator");
     assert_eq!(out.status.code(), Some(2), "{}", text(&out));
-    assert!(answer(&out)["errors"][0]
-        .as_str()
-        .unwrap()
-        .contains("is not a published mix"));
+    assert!(
+        answer(&out)["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("is not a published mix")
+    );
 
     // The mix is withdrawn: its jobs stop being accepted, and the generator goes back to the mix before
     // it without being restarted by hand (here: on its next start, with nothing changed on the machine).
@@ -274,10 +277,12 @@ fn a_new_mix_reaches_a_generator_and_its_jobs_pass_the_check() {
     publish(&published);
     let out = check(&file, "validator");
     assert_eq!(out.status.code(), Some(2), "{}", text(&out));
-    assert!(answer(&out)["errors"][0]
-        .as_str()
-        .unwrap()
-        .contains("was withdrawn"));
+    assert!(
+        answer(&out)["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("was withdrawn")
+    );
     // (the newest earlier mix whose situation lists this test publishes, and that this small card may draw:
     // one of random ranges only, for any card)
     let fallback = Book::built_in()
@@ -310,9 +315,11 @@ fn a_new_mix_reaches_a_generator_and_its_jobs_pass_the_check() {
     std::fs::remove_file(dir.join("published").join("mixes.json")).unwrap();
     let out = check(&file, "offline");
     assert_eq!(out.status.code(), Some(3), "{}", text(&out));
-    assert!(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .all(|l| !l.starts_with('{')));
+    assert!(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .all(|l| !l.starts_with('{'))
+    );
     assert!(text(&out).contains("could not be read"));
     // ... while one that did see it still gives its answer (the mix was withdrawn when it last looked)
     let out = check(&file, "validator");

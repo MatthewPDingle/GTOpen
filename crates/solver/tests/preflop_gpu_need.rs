@@ -5,10 +5,10 @@
 use std::sync::Arc;
 
 use solver::preflop::{
+    PreflopConfig, PreflopSolver,
     equity::EquityTable,
     estimate_tree,
     gpu::{minimum_need_mb, minimum_need_of, policy_need_mb, tree_need_mb},
-    PreflopConfig, PreflopSolver,
 };
 
 fn games() -> Vec<serde_json::Value> {

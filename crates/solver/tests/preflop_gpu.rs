@@ -7,17 +7,17 @@
 //! disagreement beyond float-order noise is a GPU bug.
 #![cfg(feature = "gpu")]
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use solver::preflop::{
-    equity::{class_index, EquityTable, NUM_CLASSES},
+    BUCKET_VS_RAISE, BucketPolicy, NUM_BUCKETS, PreflopConfig, PreflopSolver, SeatProfile,
+    equity::{EquityTable, NUM_CLASSES, class_index},
     gpu::PreflopGpu,
-    BucketPolicy, PreflopConfig, PreflopSolver, SeatProfile, BUCKET_VS_RAISE, NUM_BUCKETS,
 };
 
 fn table() -> Arc<EquityTable> {
-    static T: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(4000))).clone()
+    static T: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(4000)));
+    T.clone()
 }
 
 // Historical trajectory/anchor fixtures keep the payoff model they originally
@@ -87,10 +87,9 @@ fn gpu_matches_cpu_side_pots() {
 fn gpu_matches_cpu_three_way_table() {
     // three_way_table_v1: single-pot 3-way terminals, 3-seat side pots, and
     // coupled 4-way pots next to the table.
-    static T: OnceLock<Arc<solver::preflop::three_way::ThreeWayTable>> = OnceLock::new();
-    let tw = T
-        .get_or_init(|| Arc::new(solver::preflop::three_way::ThreeWayTable::build(64)))
-        .clone();
+    static T: LazyLock<Arc<solver::preflop::three_way::ThreeWayTable>> =
+        LazyLock::new(|| Arc::new(solver::preflop::three_way::ThreeWayTable::build(64)));
+    let tw = T.clone();
     let mut equal = hu25();
     equal.positions = vec!["BTN".into(), "SB".into(), "BB".into()];
     equal.posts = vec![0.0, 0.5, 1.0];
@@ -282,10 +281,11 @@ fn gpu_matches_cpu_three_bet_rake() {
     // The tree must actually reach a fold-win after a 3-bet, or this compares
     // two games that never exercise the rule.
     const FOLD_WIN: u8 = 1; // PNode.kind for a fold-win terminal
-    assert!(cpu
-        .nodes
-        .iter()
-        .any(|nd| nd.kind == FOLD_WIN && cpu.fold_win_rake(nd) > 0.0));
+    assert!(
+        cpu.nodes
+            .iter()
+            .any(|nd| nd.kind == FOLD_WIN && cpu.fold_win_rake(nd) > 0.0)
+    );
     let mut gs = PreflopSolver::new(cfg, table()).unwrap();
     cpu.prune = false;
     gs.prune = false;
@@ -402,7 +402,7 @@ fn flat_policy(call: f32, raise: f32) -> BucketPolicy {
 
 #[test]
 fn gpu_matches_cpu_with_limper_count_policies() {
-    use solver::preflop::{archetypes, LimpContextPolicy, ProfileResponse};
+    use solver::preflop::{LimpContextPolicy, ProfileResponse, archetypes};
     let mut cfg = hu25();
     cfg.positions = vec!["BTN".into(), "SB".into(), "BB".into()];
     cfg.posts = vec![0.0, 0.5, 1.0];
@@ -436,7 +436,7 @@ fn gpu_matches_cpu_with_limper_count_policies() {
 
 #[test]
 fn gpu_matches_cpu_with_contextual_reraise_profiles() {
-    use solver::preflop::{archetypes, contextual, ProfileResponse};
+    use solver::preflop::{ProfileResponse, archetypes, contextual};
     let mut cfg = hu25();
     cfg.positions = vec!["BTN".into(), "SB".into(), "BB".into()];
     cfg.posts = vec![0.0, 0.5, 1.0];
@@ -459,11 +459,12 @@ fn gpu_matches_cpu_with_contextual_reraise_profiles() {
         });
         s.set_table(vec![false; 3], vec![None, Some(p.clone()), Some(p)])
             .unwrap();
-        assert!(s
-            .nodes
-            .iter()
-            .enumerate()
-            .any(|(i, _)| s.contextual_status(i).is_some_and(|v| v.active)));
+        assert!(
+            s.nodes
+                .iter()
+                .enumerate()
+                .any(|(i, _)| s.contextual_status(i).is_some_and(|v| v.active))
+        );
     }
     run_equivalence(cpu, gs);
 }
@@ -757,7 +758,7 @@ fn gpu_matches_cpu_with_observed_open_size_distribution() {
 
 #[test]
 fn gpu_matches_cpu_with_observed_iso_3bet_and_squeeze_sizes() {
-    use solver::preflop::{LimpContextPolicy, ProfileResponse, BUCKET_SQUEEZE, BUCKET_VS_LIMPS};
+    use solver::preflop::{BUCKET_SQUEEZE, BUCKET_VS_LIMPS, LimpContextPolicy, ProfileResponse};
     for (bucket, seat, path, sb) in [
         (BUCKET_VS_LIMPS, 1, vec!["call"], 0.5),
         (BUCKET_VS_RAISE, 1, vec!["raise"], 1.0),
@@ -874,7 +875,13 @@ fn gpu_matches_cpu_with_observed_iso_3bet_and_squeeze_sizes() {
                 .map(|(x, y)| (x - y).abs())
                 .fold(0.0f64, f64::max)
         };
-        eprintln!("sizing bucket {bucket}: 300-iteration max CPU/GPU gap delta {:.8}, EV delta {:.8}; device gap {:.8}, EV {:.8} bb",delta(&cpu_gaps,&synced_gaps),delta(&cpu_evs,&synced_evs),delta(&device_gaps,&synced_gaps),delta(&device_evs,&synced_evs));
+        eprintln!(
+            "sizing bucket {bucket}: 300-iteration max CPU/GPU gap delta {:.8}, EV delta {:.8}; device gap {:.8}, EV {:.8} bb",
+            delta(&cpu_gaps, &synced_gaps),
+            delta(&cpu_evs, &synced_evs),
+            delta(&device_gaps, &synced_gaps),
+            delta(&device_evs, &synced_evs)
+        );
         assert!((cpu_gaps.iter().sum::<f64>() - synced_gaps.iter().sum::<f64>()).abs() < 0.02);
         assert!((device_gaps.iter().sum::<f64>() - synced_gaps.iter().sum::<f64>()).abs() < 0.02);
         for seat in 0..cpu_gaps.len() {

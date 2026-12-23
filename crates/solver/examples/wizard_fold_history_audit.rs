@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use serde_json::json;
-use solver::preflop::{equity::EquityTable, PreflopSolver};
+use solver::preflop::{PreflopSolver, equity::EquityTable};
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

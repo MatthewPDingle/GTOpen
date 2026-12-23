@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 use crate::{
     cfr::Solver,
-    game::{fold_cfv, showdown_cfv, sweep_buckets, Dealt},
+    game::{Dealt, fold_cfv, showdown_cfv, sweep_buckets},
     scratch::Buf,
     tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };

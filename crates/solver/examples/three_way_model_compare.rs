@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use solver::preflop::{
-    equity::{class_label, EquityTable, NUM_CLASSES},
     PreflopConfig, PreflopSolver,
+    equity::{EquityTable, NUM_CLASSES, class_label},
 };
 
 fn solve(

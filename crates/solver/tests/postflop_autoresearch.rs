@@ -13,11 +13,11 @@ use std::{
     time::Instant,
 };
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
+    Algorithm, Solver, Spot, SpotConfig,
     gpu::{GpuSolver, KERNEL_NAMES},
     store::{Storage, Store},
-    Algorithm, Solver, Spot, SpotConfig,
 };
 
 const TARGET_PCT_POT: f64 = 0.3;

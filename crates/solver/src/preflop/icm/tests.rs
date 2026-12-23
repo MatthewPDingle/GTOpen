@@ -2,16 +2,16 @@
 //! ladder value of a folded seat, a heads-up ICM jam/fold oracle, saves and
 //! validation.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use super::super::{
-    equity::{class_prob, EquityTable, NUM_CLASSES},
+    equity::{EquityTable, NUM_CLASSES, class_prob},
     *,
 };
 
 fn table() -> Arc<EquityTable> {
-    static T: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(200))).clone()
+    static T: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(200)));
+    T.clone()
 }
 
 fn cfg(json: serde_json::Value) -> PreflopConfig {
@@ -167,7 +167,9 @@ fn stack_off_raises_the_price_of_flop_calls() {
     );
     let short = break_even(8.0, 1.0).0;
     eprintln!("8bb stacks, stack-off 1: {short:.3}");
-    eprintln!("BB flat break-even: chip {chip:.3}, pot lottery {plain:.3}, stack-off 0.5 {half:.3}, 1 {full:.3}");
+    eprintln!(
+        "BB flat break-even: chip {chip:.3}, pot lottery {plain:.3}, stack-off 0.5 {half:.3}, 1 {full:.3}"
+    );
 }
 
 /// With equal stacks at a three-handed final table, a folded seat gains a
@@ -214,10 +216,12 @@ fn folded_seat_collects_the_ladder() {
     }
     let summary = s.icm_summary().unwrap();
     assert!((summary.bb_per_prize - 0.3).abs() < 1e-12);
-    assert!(summary
-        .seat_equity
-        .iter()
-        .all(|e| (e - 100.0 / 3.0).abs() < 1e-9));
+    assert!(
+        summary
+            .seat_equity
+            .iter()
+            .all(|e| (e - 100.0 / 3.0).abs() < 1e-9)
+    );
     assert!(summary.field.is_empty());
 }
 
@@ -452,10 +456,12 @@ fn icm_saves_use_v6_and_round_trip() {
     out.extend(serde_json::to_vec(&header).unwrap());
     out.extend_from_slice(&bytes[end..]);
     std::fs::write(path, out).unwrap();
-    assert!(PreflopSolver::load_game(path, table())
-        .err()
-        .unwrap()
-        .contains("v6"));
+    assert!(
+        PreflopSolver::load_game(path, table())
+            .err()
+            .unwrap()
+            .contains("v6")
+    );
     std::fs::remove_file(path).unwrap();
 }
 

@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::leafnet::LeafNet;
 
@@ -75,7 +75,13 @@ pub const SHIPPED_NETS: [ShippedNet; 4] = [
         trained: Some("2026-11-12"),
         examples: Some(66_325),
     },
-    ShippedNet { name: SHIPPED, file: "leaf_net_v1.bin", desc: "shipped with GTOpen: the first net", trained: None, examples: None },
+    ShippedNet {
+        name: SHIPPED,
+        file: "leaf_net_v1.bin",
+        desc: "shipped with GTOpen: the first net",
+        trained: None,
+        examples: None,
+    },
 ];
 
 /// The shipped net of that name.
@@ -439,8 +445,10 @@ mod tests {
              2026-11-10T04:00:00\tsnap-1k\tens2-r3\tensemble: mean of 2 nets (r2, r3)\t0.139\tensemble\n",
         )
         .unwrap();
-        // LEAFNET_WORK is process-wide: this is the only test that sets it
-        std::env::set_var("LEAFNET_WORK", &work);
+        // LEAFNET_WORK is process-wide: this is the only test that sets it.
+        // SAFETY: no test reads or writes the variable concurrently, by the
+        // module's convention that this test owns it.
+        unsafe { std::env::set_var("LEAFNET_WORK", &work) };
         let out = list();
         let ids: Vec<&str> = out["nets"]
             .as_array()
@@ -507,7 +515,8 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.contains("snap-1k/r1"), "{err}");
-        std::env::remove_var("LEAFNET_WORK");
+        // SAFETY: this test owns LEAFNET_WORK (see above).
+        unsafe { std::env::remove_var("LEAFNET_WORK") };
         let _ = std::fs::remove_dir_all(&work);
     }
 }

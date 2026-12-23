@@ -29,9 +29,9 @@ use std::{cmp::Ordering, path::Path, sync::Arc};
 use rayon::prelude::*;
 
 use super::{
-    equity::{class_prob, NUM_CLASSES},
+    KIND_ACTION, KIND_POT_SHARE, PreflopSolver,
+    equity::{NUM_CLASSES, class_prob},
     leafnet::pot_type_for_raises,
-    PreflopSolver, KIND_ACTION, KIND_POT_SHARE,
 };
 
 const MAGIC: &[u8; 8] = b"GTOLEAF1";
@@ -229,15 +229,10 @@ impl LeafNet3 {
                 return Err("leaf net has invalid numbers".into());
             }
             let mut layers = Vec::new();
-            for win in sizes.windows(2) {
-                let w = take(win[0] * win[1])?;
-                let b = take(win[1])?;
-                layers.push(Dense {
-                    rows: win[0],
-                    cols: win[1],
-                    w,
-                    b,
-                });
+            for &[rows, cols] in sizes.array_windows::<2>() {
+                let w = take(rows * cols)?;
+                let b = take(cols)?;
+                layers.push(Dense { rows, cols, w, b });
             }
             members.push(Member { mu, sd, layers });
         }
@@ -687,12 +682,13 @@ impl PreflopSolver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preflop::{equity::EquityTable, PreflopConfig};
+    use crate::preflop::{PreflopConfig, equity::EquityTable};
 
     /// Built in memory: a test must not touch the repository's cached table.
     fn table() -> Arc<EquityTable> {
-        static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
-        T.get_or_init(|| Arc::new(EquityTable::build(300))).clone()
+        static T: std::sync::LazyLock<Arc<EquityTable>> =
+            std::sync::LazyLock::new(|| Arc::new(EquityTable::build(300)));
+        T.clone()
     }
 
     fn game() -> PreflopSolver {
@@ -727,8 +723,8 @@ mod tests {
             for _ in 0..sizes[0] {
                 push(1.0); // sd
             }
-            for win in sizes.windows(2) {
-                for _ in 0..win[0] * win[1] + win[1] {
+            for &[rows, cols] in sizes.array_windows::<2>() {
+                for _ in 0..rows * cols + cols {
                     push(fill(k));
                     k += 1;
                 }
@@ -832,9 +828,11 @@ mod tests {
         assert_eq!(x.len(), INPUTS3);
         assert_eq!((x[0], x[7], x[9], x[1]), (1.0, 0.5, 0.0, 0.0));
         assert!(x[NUM_CLASSES..2 * NUM_CLASSES].iter().all(|&v| v == 1.0));
-        assert!(x[2 * NUM_CLASSES..3 * NUM_CLASSES]
-            .iter()
-            .all(|&v| v == 0.0));
+        assert!(
+            x[2 * NUM_CLASSES..3 * NUM_CLASSES]
+                .iter()
+                .all(|&v| v == 0.0)
+        );
         let m = &x[3 * NUM_CLASSES..];
         let want = [
             7.5f64.ln(),
@@ -947,9 +945,10 @@ mod tests {
         }))
         .unwrap();
         let mut s = PreflopSolver::new(cfg, table()).unwrap();
-        assert!(s
-            .install_leaf3_net(Arc::new(constant_net3(&[0.0; OUTPUTS3])))
-            .is_err());
+        assert!(
+            s.install_leaf3_net(Arc::new(constant_net3(&[0.0; OUTPUTS3])))
+                .is_err()
+        );
         assert!(s.leaf3_terminals().is_none() && s.refresh_leaf3_values().is_none());
     }
 
@@ -978,9 +977,11 @@ mod tests {
         // a game that names none is the check-down it always was
         let mut plain = game();
         assert!(plain.leaf3_terminals().is_none());
-        assert!(!serde_json::to_string(&plain.cfg)
-            .unwrap()
-            .contains("leaf_net_3p"));
+        assert!(
+            !serde_json::to_string(&plain.cfg)
+                .unwrap()
+                .contains("leaf_net_3p")
+        );
         for _ in 0..60 {
             plain.iterate();
             with.iterate();

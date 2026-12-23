@@ -7,8 +7,8 @@
 //! representative, as the heads-up solver does.
 
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 use rayon::prelude::*;
@@ -17,10 +17,10 @@ use serde::Serialize;
 use super::{
     eval::terminal_cfv,
     game::MwSpot,
-    tree::{MwNode, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP},
+    tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, MwNode, NP},
 };
 use crate::{
-    cfr::{regret_match, regret_match_inplace, regret_match_q, Algorithm, Discounts, RunOptions},
+    cfr::{Algorithm, Discounts, RunOptions, regret_match, regret_match_inplace, regret_match_q},
     scratch::Buf,
     store::{Storage, Store},
     tree::SENTINEL,
@@ -765,15 +765,17 @@ impl MwSolver {
                 }
             }
         }
-        match store {
-            Store::F32(b) => permute(b.slice(src_off, n), b.slice(dst_off, n), tbl),
-            Store::I16 { q, scale } => {
-                permute(q.slice(src_off, n), q.slice(dst_off, n), tbl);
-                scale.write_at(dst_idx as usize, scale.read_at(src_idx as usize));
-            }
-            Store::U16 { q, scale } => {
-                permute(q.slice(src_off, n), q.slice(dst_off, n), tbl);
-                scale.write_at(dst_idx as usize, scale.read_at(src_idx as usize));
+        unsafe {
+            match store {
+                Store::F32(b) => permute(b.slice(src_off, n), b.slice(dst_off, n), tbl),
+                Store::I16 { q, scale } => {
+                    permute(q.slice(src_off, n), q.slice(dst_off, n), tbl);
+                    scale.write_at(dst_idx as usize, scale.read_at(src_idx as usize));
+                }
+                Store::U16 { q, scale } => {
+                    permute(q.slice(src_off, n), q.slice(dst_off, n), tbl);
+                    scale.write_at(dst_idx as usize, scale.read_at(src_idx as usize));
+                }
             }
         }
     }

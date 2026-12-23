@@ -6,8 +6,8 @@ pub mod state;
 use std::{path::Path, sync::Arc};
 
 use poker_reference_v1::Game;
-use serde_json::{json, Value};
-use solver::preflop::{equity::EquityTable, PreflopConfig, PreflopSolver};
+use serde_json::{Value, json};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable};
 use state::State;
 fn collect(
     s: &PreflopSolver,

@@ -1,9 +1,9 @@
 //! Read-only CPU planning for future-card suit folding. No CUDA allocation.
 //! Does not assert that the external-reach research bridge supports folding.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
-    gpu::plan::GpuPlan, parse_sizes, preflop::equity::class_label, Spot, SpotConfig, StreetSizing,
-    TreeConfig,
+    Spot, SpotConfig, StreetSizing, TreeConfig, gpu::plan::GpuPlan, parse_sizes,
+    preflop::equity::class_label,
 };
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();

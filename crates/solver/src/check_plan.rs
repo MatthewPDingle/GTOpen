@@ -243,7 +243,7 @@ mod tests {
                 let seen = checks(CheckPlan::postflop(0, target), target, gap);
                 let plain = met.div_ceil(10) * 10;
                 assert_eq!(seen.last(), Some(&plain), "{met} {power}: {seen:?}");
-                assert!(seen.iter().all(|n| n % 10 == 0), "{seen:?}");
+                assert!(seen.iter().all(|n| n.is_multiple_of(10)), "{seen:?}");
                 assert!(seen.len() as u32 <= 6 + plain / 30, "{met}: {seen:?}");
             }
         }

@@ -2,8 +2,8 @@ use super::*;
 
 /// A coarse table, shared by the tests (a few seconds to build).
 pub(crate) fn small() -> Arc<ThreeWayTable> {
-    static T: OnceLock<Arc<ThreeWayTable>> = OnceLock::new();
-    T.get_or_init(|| Arc::new(ThreeWayTable::build(48))).clone()
+    static T: LazyLock<Arc<ThreeWayTable>> = LazyLock::new(|| Arc::new(ThreeWayTable::build(48)));
+    T.clone()
 }
 
 fn class(label: &str) -> usize {
@@ -98,13 +98,14 @@ mod solver {
 
     use super::small;
     use crate::preflop::{
+        KIND_POT_SHARE, PreflopConfig, PreflopSolver,
         equity::{EquityTable, NUM_CLASSES},
-        PreflopConfig, PreflopSolver, KIND_POT_SHARE,
     };
 
     fn table() -> Arc<EquityTable> {
-        static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
-        T.get_or_init(|| Arc::new(EquityTable::build(200))).clone()
+        static T: std::sync::LazyLock<Arc<EquityTable>> =
+            std::sync::LazyLock::new(|| Arc::new(EquityTable::build(200)));
+        T.clone()
     }
 
     fn game(positions: &[&str]) -> PreflopSolver {

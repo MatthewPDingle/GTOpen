@@ -23,8 +23,8 @@ use arena::{ArenaLayout, ZeroCheck};
 #[cfg(feature = "preflop-research")]
 pub use continuation_paging::{ContinuationWorkspace, PagedContinuationGpu};
 use cudarc::driver::{
-    sys, CudaContext, CudaFunction, CudaGraph, CudaModule, CudaSlice, CudaStream, DevicePtr,
-    LaunchConfig, PushKernelArg,
+    CudaContext, CudaFunction, CudaGraph, CudaModule, CudaSlice, CudaStream, DevicePtr,
+    LaunchConfig, PushKernelArg, sys,
 };
 use plan::{GpuPlan, HuLayout, LevelSpan, PlanOptions, SweepSpans};
 use rayon::prelude::*;
@@ -2700,22 +2700,23 @@ impl Drop for PinnedBuf {
         if self.ptr.is_null() {
             return;
         }
-        if self.pooled && staging_pooled(self.len) {
-            if let Ok(mut slot) = STAGING_POOL.lock() {
-                let keep = slot.as_ref().is_none_or(|b| self.len >= b.len);
-                if keep {
-                    if let Some(mut old) = slot.replace(PinnedBuf {
-                        ctx: self.ctx.clone(),
-                        ptr: self.ptr,
-                        len: self.len,
-                        pooled: false,
-                    }) {
-                        old.pooled = false;
-                        drop(old);
-                    }
-                    self.ptr = std::ptr::null_mut();
-                    return;
+        if self.pooled
+            && staging_pooled(self.len)
+            && let Ok(mut slot) = STAGING_POOL.lock()
+        {
+            let keep = slot.as_ref().is_none_or(|b| self.len >= b.len);
+            if keep {
+                if let Some(mut old) = slot.replace(PinnedBuf {
+                    ctx: self.ctx.clone(),
+                    ptr: self.ptr,
+                    len: self.len,
+                    pooled: false,
+                }) {
+                    old.pooled = false;
+                    drop(old);
                 }
+                self.ptr = std::ptr::null_mut();
+                return;
             }
         }
         let _ = self.ctx.bind_to_thread();
@@ -2736,16 +2737,15 @@ pub fn estimate_vram(spot: &crate::game::Spot) -> u64 {
 /// (no device / driver). Caches the primary-context handle so repeated queries
 /// don't re-init the device; `mem_get_info` always reads live free memory.
 pub fn vram_info_mb() -> Option<(u64, u64)> {
-    static MEM_CTX: std::sync::OnceLock<Option<Arc<CudaContext>>> = std::sync::OnceLock::new();
-    // Without a CUDA runtime on the machine cudarc panics while loading it;
-    // that is "no device" here, not a crash of the caller.
-    let ctx = MEM_CTX
-        .get_or_init(|| {
+    static MEM_CTX: std::sync::LazyLock<Option<Arc<CudaContext>>> =
+        std::sync::LazyLock::new(|| {
             std::panic::catch_unwind(|| CudaContext::new(0).ok())
                 .ok()
                 .flatten()
-        })
-        .as_ref()?;
+        });
+    // Without a CUDA runtime on the machine cudarc panics while loading it;
+    // that is "no device" here, not a crash of the caller.
+    let ctx = MEM_CTX.as_ref()?;
     let (free, total) = ctx.mem_get_info().ok()?;
     Some((free as u64 / 1_000_000, total as u64 / 1_000_000))
 }
@@ -2821,7 +2821,7 @@ fn write_arena(solver: &Solver, store: &Store, p: usize, data: &[f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{parse_sizes, LockMode, PathStep, Spot, SpotConfig, StreetSizing, TreeConfig};
+    use crate::{LockMode, PathStep, Spot, SpotConfig, StreetSizing, TreeConfig, parse_sizes};
 
     fn reach_reuse_solver(
         storage: crate::store::Storage,
@@ -3039,9 +3039,11 @@ mod tests {
                             &format!("{case}/iteration{step}"),
                         );
                     }
-                    assert!(device_bits(&candidate, &candidate.d_strat[1])
-                        .iter()
-                        .any(|&b| b != 0));
+                    assert!(
+                        device_bits(&candidate, &candidate.d_strat[1])
+                            .iter()
+                            .any(|&b| b != 0)
+                    );
                     // Evaluation overwrites reaches with average-strategy values.
                     // The following p0 sweep must refresh both before any reuse.
                     for _ in 0..2 {
@@ -3141,7 +3143,7 @@ mod tests {
             for p in 0..2 {
                 let weights: Vec<f32> = (0..gpu.nh[p] as usize)
                     .map(|i| {
-                        if i % 7 == 0 {
+                        if i.is_multiple_of(7) {
                             -0.0
                         } else {
                             (i % 11 + 1) as f32 / 16.0
@@ -3403,7 +3405,7 @@ mod tests {
         for i in 1..=iterations {
             a.iterate().unwrap();
             b.iterate().unwrap();
-            if i % 10 == 0 {
+            if i.is_multiple_of(10) {
                 assert_eq!(
                     a.exploitability(s).unwrap().to_bits(),
                     b.exploitability(s).unwrap().to_bits(),
@@ -3672,21 +3674,27 @@ mod tests {
         // Rake: the default keeps terminals resident; forcing the scratch makes
         // mode 1 recompute the terminals it would reuse, bit for bit.
         let s = scratch_solver("KsQs2d", 0.05);
-        assert!(!GpuSolver::with_options(&s, &HuGpuOptions::default())
-            .unwrap()
-            .terminal_scratch());
+        assert!(
+            !GpuSolver::with_options(&s, &HuGpuOptions::default())
+                .unwrap()
+                .terminal_scratch()
+        );
         let mut resident = GpuSolver::with_options(&s, &opts(false, true)).unwrap();
         let mut scratch = GpuSolver::with_options(&s, &opts(true, true)).unwrap();
         assert_same_exploitability(&mut resident, &mut scratch, &s, 20, "rake");
         // Rake-free default turns it on; the legacy constructors keep the upstream layout.
         let s = scratch_solver("KsQs2d", 0.0);
-        assert!(GpuSolver::with_options(&s, &HuGpuOptions::default())
-            .unwrap()
-            .terminal_scratch());
+        assert!(
+            GpuSolver::with_options(&s, &HuGpuOptions::default())
+                .unwrap()
+                .terminal_scratch()
+        );
         assert!(!GpuSolver::new(&s).unwrap().terminal_scratch());
-        assert!(!GpuSolver::new_with_budget(&s, u64::MAX)
-            .unwrap()
-            .terminal_scratch());
+        assert!(
+            !GpuSolver::new_with_budget(&s, u64::MAX)
+                .unwrap()
+                .terminal_scratch()
+        );
     }
 
     #[test]
@@ -3835,7 +3843,7 @@ mod tests {
                 for i in 2..=50u32 {
                     resident.iterate().unwrap();
                     g.iterate().unwrap();
-                    if i % 10 == 0 {
+                    if i.is_multiple_of(10) {
                         // evaluation in the middle of a solve (the next sweep refreshes the reaches)
                         assert_eq!(
                             g.exploitability(s).unwrap().to_bits(),
@@ -3931,8 +3939,13 @@ mod tests {
         assert!(first.iter().chain(&last).all(|&(_, nz)| nz > 0));
         for k in [1, 3, 52] {
             let (groups, f, l, e, b) = run(k);
-            println!("bench_spot k={k}: {groups} groups, reach {:.2} GB + cfv {:.2} GB vs resident {:.2} + {:.2}",
-                b.reach as f64 / 1e9, b.cfv as f64 / 1e9, bytes.reach as f64 / 1e9, bytes.cfv as f64 / 1e9);
+            println!(
+                "bench_spot k={k}: {groups} groups, reach {:.2} GB + cfv {:.2} GB vs resident {:.2} + {:.2}",
+                b.reach as f64 / 1e9,
+                b.cfv as f64 / 1e9,
+                bytes.reach as f64 / 1e9,
+                bytes.cfv as f64 / 1e9
+            );
             assert_eq!(f, first, "bench_spot k={k}: first iteration");
             assert_eq!(l, last, "bench_spot k={k}: 50 iterations");
             assert_eq!(e, expl, "bench_spot k={k}: exploitability");
@@ -4115,14 +4128,16 @@ mod tests {
                 "{err}"
             );
             assert!(!estimate_hu_layout(&s.spot, iso, &none).fits);
-            assert!(GpuSolver::with_options(
-                &s,
-                &HuGpuOptions {
-                    budget_bytes: Some(single.bytes.total()),
-                    ..auto.clone()
-                }
-            )
-            .is_ok());
+            assert!(
+                GpuSolver::with_options(
+                    &s,
+                    &HuGpuOptions {
+                        budget_bytes: Some(single.bytes.total()),
+                        ..auto.clone()
+                    }
+                )
+                .is_ok()
+            );
             // Some(0) never groups; terminal cfvs forced resident cannot group
             let never = HuGpuOptions {
                 max_cards_per_group: Some(0),

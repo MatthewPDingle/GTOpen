@@ -12,7 +12,7 @@ fn candidate(base: &str) -> String {
             .find("extern \"C\" __global__ void pf_exact_reuse_terminal(")
             .unwrap();
     let writer = &base[start..end];
-    let old="        #pragma unroll\n        for (int step = 1; step < 32; step <<= 1) {\n            float add = __shfl_up_sync(0xffffffff, value, step);\n            if (lane >= (u32)step) value += add;\n        }";
+    let old = "        #pragma unroll\n        for (int step = 1; step < 32; step <<= 1) {\n            float add = __shfl_up_sync(0xffffffff, value, step);\n            if (lane >= (u32)step) value += add;\n        }";
     let new = r#"        if (__any_sync(0xffffffff, value != 0.f)) {
             #pragma unroll
             for (int step = 1; step < 32; step <<= 1) {

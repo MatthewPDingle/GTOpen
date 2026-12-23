@@ -110,13 +110,19 @@ fn separate_products_preserve_hand_histories() {
     let control = base.clone() + &original;
     let mut src = control.clone() + include_str!("rank_pipeline.cu");
     // A nonzero scratch prefix and output row offset expose incorrect indexing.
-    let args="const u32* bases,const float* cdf,const u32* lo,const u32* hi,const u32* gl,const u32* gu,const u32* hg,const u32* gc,const u32* active,u32 first,u32 terminals,u32 start,u32 count,u32 groups,u32 quadratures,const float* initial,float* scratch,float* out";
-    for o in 2..=8 {
-        let q = (o + 2) / 2;
-        let prefix="u32 slot=blockIdx.x;if(slot>=terminals)return;u32 terminal=first+slot;u32 h=threadIdx.x;";
-        src+=&format!("\nextern \"C\" __global__ void original_{o}({args}){{{prefix}if(h<NC){{u32 at=terminal*192+h;out[at]=!active[terminal]?(start==0?0.f:initial[at]):pf_original_init<{q},{o}>(h,bases+terminal*{o},cdf,lo,hi,start,count,initial[at]);}}}}\n");
-        src+=&format!("\nextern \"C\" __global__ void producer_{o}({args}){{{prefix}if(!active[terminal])return;pf_rank_produce<{q},{o}>(h,bases+terminal*{o},cdf,gl,gu,gc,start,count,groups,quadratures,scratch+13+(size_t)slot*32*groups*quadratures);}}\n");
-        src+=&format!("\nextern \"C\" __global__ void consumer_{o}({args}){{{prefix}if(h<NC){{u32 at=terminal*192+h;out[at]=!active[terminal]?(start==0?0.f:initial[at]):pf_rank_consume<{q}>(h,hg,start,count,groups,quadratures,initial[at],scratch+13+(size_t)slot*32*groups*quadratures);}}}}\n");
+    let args = "const u32* bases,const float* cdf,const u32* lo,const u32* hi,const u32* gl,const u32* gu,const u32* hg,const u32* gc,const u32* active,u32 first,u32 terminals,u32 start,u32 count,u32 groups,u32 quadratures,const float* initial,float* scratch,float* out";
+    for o in 2usize..=8 {
+        let q = o.div_ceil(2);
+        let prefix = "u32 slot=blockIdx.x;if(slot>=terminals)return;u32 terminal=first+slot;u32 h=threadIdx.x;";
+        src += &format!(
+            "\nextern \"C\" __global__ void original_{o}({args}){{{prefix}if(h<NC){{u32 at=terminal*192+h;out[at]=!active[terminal]?(start==0?0.f:initial[at]):pf_original_init<{q},{o}>(h,bases+terminal*{o},cdf,lo,hi,start,count,initial[at]);}}}}\n"
+        );
+        src += &format!(
+            "\nextern \"C\" __global__ void producer_{o}({args}){{{prefix}if(!active[terminal])return;pf_rank_produce<{q},{o}>(h,bases+terminal*{o},cdf,gl,gu,gc,start,count,groups,quadratures,scratch+13+(size_t)slot*32*groups*quadratures);}}\n"
+        );
+        src += &format!(
+            "\nextern \"C\" __global__ void consumer_{o}({args}){{{prefix}if(h<NC){{u32 at=terminal*192+h;out[at]=!active[terminal]?(start==0?0.f:initial[at]):pf_rank_consume<{q}>(h,hg,start,count,groups,quadratures,initial[at],scratch+13+(size_t)slot*32*groups*quadratures);}}}}\n"
+        );
     }
     let opts = cudarc::nvrtc::CompileOptions {
         arch: Some(arch),
@@ -174,7 +180,7 @@ fn separate_products_preserve_hand_histories() {
                 .collect();
             let d_cdf = stream.clone_htod(&cdf).unwrap();
             for nonzero in [false, true] {
-                for o in 2..=8 {
+                for o in 2usize..=8 {
                     for start in [0u32, 1, 37, 992] {
                         for count in [1u32, 5, 7, 23, 31, 32] {
                             let (total, capacity) =
@@ -182,14 +188,18 @@ fn separate_products_preserve_hand_histories() {
                             let offset = 2usize;
                             let rows = offset + total + 1;
                             let quadratures = 5u32;
-                            let q = (o + 2) / 2;
+                            let q = o.div_ceil(2);
                             let active: Vec<u32> =
-                                (0..rows).map(|t| u32::from(t % 3 != 0)).collect();
+                                (0..rows).map(|t| u32::from(!t.is_multiple_of(3))).collect();
                             let bases: Vec<u32> = (0..rows * o)
                                 .map(|i| {
                                     let t = i / o;
                                     let opponent = i % o;
-                                    let row = if t % 2 == 0 { opponent } else { opponent % 2 };
+                                    let row = if t.is_multiple_of(2) {
+                                        opponent
+                                    } else {
+                                        opponent % 2
+                                    };
                                     (row * 32 * 170) as u32
                                 })
                                 .collect();
@@ -224,7 +234,7 @@ fn separate_products_preserve_hand_histories() {
                                         &mut out_candidate
                                     };
                                     let threads = if name == "producer" {
-                                        ((groups + 31) / 32) * 32
+                                        groups.next_multiple_of(32)
                                     } else {
                                         192
                                     };
@@ -293,7 +303,12 @@ fn separate_products_preserve_hand_histories() {
                             let a = stream.clone_dtoh(&out_control).unwrap();
                             let b = stream.clone_dtoh(&out_candidate).unwrap();
                             for i in 0..a.len() {
-                                assert_eq!(a[i].to_bits(),b[i].to_bits(),"case={} output={i},kind={kind},o={o},start={start},count={count}",cases.len());
+                                assert_eq!(
+                                    a[i].to_bits(),
+                                    b[i].to_bits(),
+                                    "case={} output={i},kind={kind},o={o},start={start},count={count}",
+                                    cases.len()
+                                );
                                 let t = i / 192;
                                 let h = i % 192;
                                 if t < offset || t >= offset + total || h >= 169 {

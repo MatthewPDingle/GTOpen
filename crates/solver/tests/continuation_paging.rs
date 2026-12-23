@@ -2,10 +2,10 @@
 use std::sync::Arc;
 
 use solver::{
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
     gpu::{ContinuationWorkspace, GpuSolver, PagedContinuationGpu},
     parse_sizes,
     store::Store,
-    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
 };
 
 fn host(board: &str, ranges: [&str; 2]) -> Solver {
@@ -50,7 +50,7 @@ fn snapshot(s: &Solver) -> Vec<Vec<u32>> {
 
 #[test]
 fn paging_preserves_resident_trajectories_and_rejects_invalid_inputs() {
-    let mut hosts = vec![
+    let mut hosts = [
         host("KsQs2s", ["AA,AKs,KQo,88,76s", "AA,QQ,AKo,QJs,99"]),
         host(
             "9c6d3h",
@@ -76,11 +76,13 @@ fn paging_preserves_resident_trajectories_and_rejects_invalid_inputs() {
         .map(|h| PagedContinuationGpu::new(h, &mut pool).unwrap())
         .collect();
     let before = snapshot(&hosts[0]);
-    assert!(paged[0]
-        .sweep(&mut hosts[0], &mut pool, 0, 1, &[], &[])
-        .is_err());
+    assert!(
+        paged[0]
+            .sweep(&mut hosts[0], &mut pool, 0, 1, &[], &[])
+            .is_err()
+    );
     assert_eq!(before, snapshot(&hosts[0]));
-    for t in 1..=40 {
+    for t in 1..=40u32 {
         for p in 0..2 {
             for b in 0..hosts.len() {
                 let weights: [Vec<f32>; 2] = std::array::from_fn(|q| {
@@ -88,7 +90,7 @@ fn paging_preserves_resident_trajectories_and_rejects_invalid_inputs() {
                         .iter()
                         .enumerate()
                         .map(|(h, _)| {
-                            if t % 7 == 0 && q == p {
+                            if t.is_multiple_of(7) && q == p {
                                 0.
                             } else {
                                 0.02 + ((h * 7 + t as usize * 3 + q * 11) % 23) as f32 / 23.
@@ -116,6 +118,9 @@ fn paging_preserves_resident_trajectories_and_rejects_invalid_inputs() {
             }
         }
     }
-    println!("bitwise paging matches: 160 alternating board/player sweeps; workspace={} bytes; transfers={} bytes",
-        pool.bytes(),paged.iter().map(|g|g.transferred_bytes).sum::<u64>());
+    println!(
+        "bitwise paging matches: 160 alternating board/player sweeps; workspace={} bytes; transfers={} bytes",
+        pool.bytes(),
+        paged.iter().map(|g| g.transferred_bytes).sum::<u64>()
+    );
 }

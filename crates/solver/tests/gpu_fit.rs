@@ -9,10 +9,10 @@
 use std::sync::Arc;
 
 use solver::{
+    Solver, Spot, SpotConfig, Storage,
     gpu::GpuSolver,
     query::PathStep,
-    tree::{parse_sizes, StreetSizing, TreeConfig},
-    Solver, Spot, SpotConfig, Storage,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn sizing(bet: &str) -> StreetSizing {
@@ -102,7 +102,9 @@ fn gpu_fit_matches_cpu_on_the_river() {
         cpu.fits_view()[0].bounty_pct_pot.clone(),
         host.fits_view()[0].bounty_pct_pot.clone(),
     );
-    eprintln!("exploitability cpu {x_cpu:.4} gpu {x_gpu:.4} host {x_host:.4}; bounty cpu {bc:?} gpu {bg:?}");
+    eprintln!(
+        "exploitability cpu {x_cpu:.4} gpu {x_gpu:.4} host {x_host:.4}; bounty cpu {bc:?} gpu {bg:?}"
+    );
     assert!(
         (x_gpu - x_host).abs() < 0.01,
         "GPU readout {x_gpu} vs CPU on GPU arenas {x_host}"

@@ -16,7 +16,7 @@
 use rayon::prelude::*;
 
 use crate::{
-    cards::{make_card, permute_card, rank, suit, Card},
+    cards::{Card, make_card, permute_card, rank, suit},
     evaluator::evaluate7,
 };
 
@@ -611,7 +611,7 @@ mod tests {
         for seed in 0..32 {
             let mut dist = [0.0; NUM_CLASSES];
             for (j, d) in dist.iter_mut().enumerate() {
-                if seed != 0 && (j + seed) % (seed + 1) == 0 {
+                if seed != 0 && (j + seed).is_multiple_of(seed + 1) {
                     *d = ((j * 61 + seed * 13) % 101) as f32;
                 }
             }

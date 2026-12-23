@@ -199,8 +199,7 @@ mod tests {
         }
         let all = releases(&text);
         assert!(!all.is_empty(), "CHANGELOG.md needs a release heading");
-        for pair in all.windows(2) {
-            let (newer, older) = (&pair[0], &pair[1]);
+        for [newer, older] in all.array_windows::<2>() {
             assert!(
                 parse_version(&newer.version) > parse_version(&older.version),
                 "versions must go down the file: {} is above {}",

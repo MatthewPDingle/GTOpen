@@ -2,10 +2,10 @@
 use std::{sync::Arc, time::Instant};
 
 use solver::{
-    preflop::{equity::EquityTable, PreflopConfig, PreflopSolver},
-    query::PostflopStats,
-    tree::{parse_sizes, StreetSizing, TreeConfig},
     Solver, Spot, SpotConfig, Storage,
+    preflop::{PreflopConfig, PreflopSolver, equity::EquityTable},
+    query::PostflopStats,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn median(mut v: Vec<f64>) -> f64 {

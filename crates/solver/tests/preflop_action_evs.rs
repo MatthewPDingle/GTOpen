@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use solver::preflop::{
-    equity::{class_prob, EquityTable, NUM_CLASSES},
     BucketPolicy, PreflopConfig, PreflopSolver,
+    equity::{EquityTable, NUM_CLASSES, class_prob},
 };
 #[test]
 fn conditional_action_values_match_closed_form_and_do_not_change_strategy() {

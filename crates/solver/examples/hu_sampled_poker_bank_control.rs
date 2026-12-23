@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 
 use network_v1::Network;
 use observation_v1::Observation;
-use poker_reference_v1::{key, Game, Key};
-use serde_json::{json, Value};
+use poker_reference_v1::{Game, Key, key};
+use serde_json::{Value, json};
 use state::State;
 type Distribution = BTreeMap<(usize, u64), f64>;
 

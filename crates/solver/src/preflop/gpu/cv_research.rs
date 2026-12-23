@@ -13,7 +13,7 @@ struct Reference {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preflop::{convergence_research::Experiment, equity::EquityTable, PreflopConfig};
+    use crate::preflop::{PreflopConfig, convergence_research::Experiment, equity::EquityTable};
     fn run(samples: u32, refresh: Option<u32>) -> (Vec<f32>, Vec<f32>, Vec<f64>) {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
         let bytes = std::fs::read(path).unwrap();
@@ -69,11 +69,13 @@ mod tests {
             error <= 0.0002,
             "full-gradient floating-point tolerance exceeded: {error}"
         );
-        assert!(baseline
-            .2
-            .iter()
-            .zip(candidate.2)
-            .all(|(&a, b)| (a - b).abs() <= 0.0002));
+        assert!(
+            baseline
+                .2
+                .iter()
+                .zip(candidate.2)
+                .all(|(&a, b)| (a - b).abs() <= 0.0002)
+        );
     }
 }
 pub(super) struct ControlVariate {
@@ -203,7 +205,7 @@ impl PreflopGpu {
         if self
             .research_cv
             .as_ref()
-            .map_or(false, |c| c.shared.is_some())
+            .is_some_and(|c| c.shared.is_some())
         {
             return self.cv_shared_sweep(p, iteration);
         }
@@ -213,7 +215,7 @@ impl PreflopGpu {
             let reference = cv.references[p as usize]
                 .as_mut()
                 .ok_or("missing learning-seat reference")?;
-            if !reference.valid || iteration % cv.interval == 0 {
+            if !reference.valid || iteration.is_multiple_of(cv.interval) {
                 self.stream
                     .memcpy_dtod(&self.d_reach, &mut reference.reach)
                     .map_err(e)?;

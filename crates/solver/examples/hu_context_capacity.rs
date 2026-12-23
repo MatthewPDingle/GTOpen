@@ -2,10 +2,10 @@
 //! CONTEXT MANIFEST OUTPUT; use a small texture probe before planning a panel.
 use std::{fs::OpenOptions, io::Write};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
-    gpu::stored_capacity_plan, parse_sizes, preflop::equity::class_label, Spot, SpotConfig,
-    StreetSizing, TreeConfig,
+    Spot, SpotConfig, StreetSizing, TreeConfig, gpu::stored_capacity_plan, parse_sizes,
+    preflop::equity::class_label,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -1,5 +1,5 @@
 //! Offline compact GPU branch refinement. Never resumes a global session.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -112,10 +112,7 @@ impl PreflopSolver {
                 || history.paths != paths
                 || history.learning != learning
                 || history.expected.len() != learning.len()
-                || history
-                    .age
-                    .checked_add(iterations)
-                    .map_or(true, |v| v > 4000)
+                || history.age.checked_add(iterations).is_none_or(|v| v > 4000)
             {
                 return Err("incompatible or poisoned ancestor history".into());
             }
@@ -546,33 +543,43 @@ mod tests {
         assert_eq!(resumed["local_iteration_start"], 50);
         assert_eq!(resumed["local_iteration_end"], 51);
         let before = split.arena_snapshot();
-        assert!(split
-            .research_continue_ancestors_gpu(&[path.clone(), path.clone()], 1, &mut history)
-            .is_err());
+        assert!(
+            split
+                .research_continue_ancestors_gpu(&[path.clone(), path.clone()], 1, &mut history)
+                .is_err()
+        );
         assert_eq!(before, split.arena_snapshot());
         history.as_mut().unwrap().valid = false;
-        assert!(split
-            .research_continue_ancestors_gpu(&[path.clone()], 1, &mut history)
-            .is_err());
+        assert!(
+            split
+                .research_continue_ancestors_gpu(&[path.clone()], 1, &mut history)
+                .is_err()
+        );
         assert_eq!(before, split.arena_snapshot());
         history.as_mut().unwrap().valid = true;
         let before = split.arena_snapshot();
         split.seat_frozen[0] = true;
-        assert!(split
-            .research_continue_ancestors_gpu(&[path.clone()], 1, &mut history)
-            .is_err());
+        assert!(
+            split
+                .research_continue_ancestors_gpu(&[path.clone()], 1, &mut history)
+                .is_err()
+        );
         assert_eq!(before, split.arena_snapshot());
         split.seat_frozen[0] = false;
-        assert!(continuous
-            .research_continue_ancestors_gpu(&[path.clone()], 1, &mut history)
-            .is_err());
+        assert!(
+            continuous
+                .research_continue_ancestors_gpu(&[path.clone()], 1, &mut history)
+                .is_err()
+        );
         unsafe {
             split.regrets.slice_mut()[0] += 1.0;
         }
         let changed = split.arena_snapshot();
-        assert!(split
-            .research_continue_ancestors_gpu(&[path], 1, &mut history)
-            .is_err());
+        assert!(
+            split
+                .research_continue_ancestors_gpu(&[path], 1, &mut history)
+                .is_err()
+        );
         assert_eq!(changed, split.arena_snapshot());
     }
     #[test]
@@ -585,7 +592,7 @@ mod tests {
                 for h in 0..NUM_CLASSES {
                     let i = nd.data_off + a * NUM_CLASSES + h;
                     unsafe {
-                        s.regrets.slice_mut()[i] = if h % 2 == 0 { 2.5 } else { -0.75 };
+                        s.regrets.slice_mut()[i] = if h.is_multiple_of(2) { 2.5 } else { -0.75 };
                         s.strat_sum.slice_mut()[i] = (a + 1) as f32;
                     }
                 }

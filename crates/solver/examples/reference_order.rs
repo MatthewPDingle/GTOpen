@@ -8,8 +8,8 @@
 use std::{fmt::Write as _, sync::Arc};
 
 use solver::preflop::{
-    equity::{class_label, class_prob, EquityTable, NUM_CLASSES},
     PreflopConfig, PreflopSolver,
+    equity::{EquityTable, NUM_CLASSES, class_label, class_prob},
 };
 
 fn main() {
@@ -67,7 +67,7 @@ fn main() {
     let mut gap_total = f64::NAN;
     for i in 1..=iters {
         s.iterate();
-        if i % 50 == 0 || i == iters {
+        if i.is_multiple_of(50) || i == iters {
             let gaps = s.br_gaps();
             gap_total = gaps.iter().sum::<f64>();
             eprintln!(
@@ -185,7 +185,7 @@ fn main() {
     });
     println!("\nopen order (mean P(open|class) over 8 first-in seats), with 3-bet / call means:");
     for (k, &h) in order.iter().enumerate() {
-        if k % 6 == 0 {
+        if k.is_multiple_of(6) {
             println!();
         }
         print!(

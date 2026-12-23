@@ -2,7 +2,7 @@
 //! on from the last answer instead of from nothing (or from an average that
 //! holds hundreds of rounds of the old one).
 use super::*;
-use solver::{query::PathStep, warm::WARM_CLOCK, LockMode};
+use solver::{LockMode, query::PathStep, warm::WARM_CLOCK};
 
 fn spot(ip_range: &str, turn_bets: &str) -> SpotRequest {
     let sizes = |bet: &str| SizesRequest {

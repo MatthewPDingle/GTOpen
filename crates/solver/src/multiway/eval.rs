@@ -20,7 +20,7 @@
 
 use super::{
     game::{MwRiverEval, MwSpot, NO_HAND},
-    tree::{others, MwNode, NP},
+    tree::{MwNode, NP, others},
 };
 
 /// Basis indices for the cumulative sets.

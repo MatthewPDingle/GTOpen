@@ -4,10 +4,10 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use serde_json::json;
 use solver::{
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
     gpu::{StoredContinuationGpu, StoredWorkspace},
     parse_sizes,
     store::Store,
-    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
 };
 
 fn values(s: &Store) -> &[f32] {

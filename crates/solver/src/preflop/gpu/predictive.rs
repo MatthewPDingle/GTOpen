@@ -1,5 +1,5 @@
 //! Offline predictive RM+: persistent compressed counterfactual terminal history.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::*;
 

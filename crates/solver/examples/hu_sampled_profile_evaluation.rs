@@ -8,8 +8,8 @@ pub mod poker_reference_v1;
 #[path = "research_sampled/state.rs"]
 pub mod state;
 use batch_queries_v1::Queries;
-use poker_reference_v1::{key, Game, Key};
-use serde_json::{json, Value};
+use poker_reference_v1::{Game, Key, key};
+use serde_json::{Value, json};
 use state::State;
 
 fn winner(d: &[u8; 9]) -> i32 {
@@ -43,11 +43,7 @@ fn post(
         return std::array::from_fn(|i| {
             g.offsets[b * 2 + i]
                 + if s.kind == 2 {
-                    if i == s.player as usize {
-                        v[1]
-                    } else {
-                        v[0]
-                    }
+                    if i == s.player as usize { v[1] } else { v[0] }
                 } else if w < 0 {
                     v[2]
                 } else if i == w as usize {

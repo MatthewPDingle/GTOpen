@@ -5,10 +5,10 @@
 use std::sync::Arc;
 
 use solver::{
+    Solver, Spot, SpotConfig,
     game::Dealt,
     query::{PathStep, PostflopStats},
-    tree::{parse_sizes, StreetSizing, TreeConfig},
-    Solver, Spot, SpotConfig,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn sizing(bet: &str, raise: &str) -> StreetSizing {
@@ -199,7 +199,7 @@ fn frontier_trades_ev_vs_read_for_safety() {
     }
     eprintln!("trust, EV vs read, worst case: {rows:?}");
     let tol = 0.3; // chips, about the convergence level
-    for w in rows.windows(2) {
+    for w in rows.array_windows::<2>() {
         let ((t0, read0, worst0), (t1, read1, worst1)) = (w[0], w[1]);
         assert!(
             read1 >= read0 - tol,
@@ -281,9 +281,9 @@ fn read_and_free_villain_learn_apart_off_the_profile() {
         assert!(s.unlock_node(CHECKED).unwrap());
         s.set_trust(Some(trust)).unwrap();
         let mut xs = Vec::new();
-        for k in 1..=600 {
+        for k in 1..=600u32 {
             s.iterate();
-            if k % 200 == 0 {
+            if k.is_multiple_of(200) {
                 xs.push(s.exploitability());
             }
         }

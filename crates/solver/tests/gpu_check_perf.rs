@@ -3,9 +3,9 @@
 use std::{sync::Arc, time::Instant};
 
 use solver::{
-    gpu::GpuSolver,
-    preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopConfig, PreflopSolver},
     Solver, Spot, SpotConfig,
+    gpu::GpuSolver,
+    preflop::{PreflopConfig, PreflopSolver, equity::EquityTable, gpu::PreflopGpu},
 };
 fn median(mut v: Vec<f64>) -> f64 {
     v.sort_by(f64::total_cmp);

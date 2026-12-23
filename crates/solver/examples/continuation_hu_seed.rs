@@ -1,8 +1,8 @@
 //! Tiny offline fixtures only. No live server, solving, or default-model changes.
 use std::{path::Path, sync::Arc};
 
-use serde_json::{json, Value};
-use solver::preflop::{equity::EquityTable, PreflopConfig, PreflopSolver};
+use serde_json::{Value, json};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable};
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();

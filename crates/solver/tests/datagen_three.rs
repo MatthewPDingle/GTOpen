@@ -7,7 +7,7 @@ use std::{
     process::{Command, Output},
 };
 
-use solver::{datagen, datagen3, datagen_mix};
+use solver::{datagen, datagen_mix, datagen3};
 
 fn cli(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_solve-cli"))

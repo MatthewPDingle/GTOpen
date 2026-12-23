@@ -2,7 +2,7 @@
 //! under ICM payouts. `cargo run --release -p solver --example icm_cpu_bench -- [stack] [iters]`
 use std::{sync::Arc, time::Instant};
 
-use solver::preflop::{equity::EquityTable, IcmConfig, PreflopConfig, PreflopSolver};
+use solver::preflop::{IcmConfig, PreflopConfig, PreflopSolver, equity::EquityTable};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

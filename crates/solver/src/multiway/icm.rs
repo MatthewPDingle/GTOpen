@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use super::tree::{others, MwNode, MwTree, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP};
+use super::tree::{KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, MwNode, MwTree, NP, others};
 use crate::icm::postflop::{IcmPricer, PostflopIcm};
 
 /// Net chips (won minus put) for every player at a terminal, given each

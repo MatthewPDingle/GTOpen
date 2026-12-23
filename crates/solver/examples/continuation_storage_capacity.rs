@@ -1,12 +1,12 @@
 //! Payload planning for the stored bridge; optional small GPU constructor validation.
 use std::sync::Arc;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
-    gpu::{stored_capacity_plan, StoredContinuationGpu, StoredWorkspace},
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
+    gpu::{StoredContinuationGpu, StoredWorkspace, stored_capacity_plan},
     parse_sizes,
     preflop::equity::class_label,
-    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
 };
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();

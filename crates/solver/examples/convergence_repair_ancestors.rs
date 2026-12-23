@@ -2,7 +2,7 @@
 use std::{sync::Arc, time::Instant};
 
 use serde_json::json;
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopSolver};
+use solver::preflop::{PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
 fn main() -> Result<(), String> {
     let a: Vec<_> = std::env::args().skip(1).collect();
     if a.len() != 4 {

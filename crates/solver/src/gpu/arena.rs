@@ -47,7 +47,7 @@ impl Blocks {
     #[allow(clippy::mut_from_ref)]
     unsafe fn block(&self, off: usize, len: usize) -> &mut [f32] {
         assert!(off.checked_add(len).is_some_and(|end| end <= self.1));
-        std::slice::from_raw_parts_mut(self.0.add(off), len)
+        unsafe { std::slice::from_raw_parts_mut(self.0.add(off), len) }
     }
 }
 
@@ -150,13 +150,12 @@ impl ArenaLayout {
             }
             layout.zeros.resize(max_inactive, 0.0);
             for block in &layout.active {
-                if let Some(last) = layout.copies.last_mut() {
-                    if last.host + last.len as u64 == block.host
-                        && last.device + last.len == block.device
-                    {
-                        last.len += block.len;
-                        continue;
-                    }
+                if let Some(last) = layout.copies.last_mut()
+                    && last.host + last.len as u64 == block.host
+                    && last.device + last.len == block.device
+                {
+                    last.len += block.len;
+                    continue;
                 }
                 layout.copies.push(CopySpan {
                     host: block.host,
@@ -480,10 +479,12 @@ mod tests {
                     store.read_f32(0, 0, decoded.len(), &mut decoded);
                 }
                 assert!(decoded.iter().all(|v| v.to_bits() == 0));
-                assert!(layout
-                    .inactive
-                    .iter()
-                    .all(|block| block.initial == [usize::MAX; 2]));
+                assert!(
+                    layout
+                        .inactive
+                        .iter()
+                        .all(|block| block.initial == [usize::MAX; 2])
+                );
                 assert!(layout.initial.iter().all(Vec::is_empty));
             }
             assert!(!layout.can_upload_zeros(&Store::f32(4), 0));

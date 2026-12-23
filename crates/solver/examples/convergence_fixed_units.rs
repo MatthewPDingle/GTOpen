@@ -1,8 +1,8 @@
 //! One-process fixed-unit screen. Saved outputs are read-only audit artifacts.
 use std::{path::Path, sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopSolver};
+use serde_json::{Value, json};
+use solver::preflop::{PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
 fn audit(
     s: &PreflopSolver,
     paths: &[Vec<usize>],

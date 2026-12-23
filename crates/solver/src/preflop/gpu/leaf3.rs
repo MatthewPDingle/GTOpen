@@ -11,7 +11,7 @@
 //! without the net has no `Leaf3Gpu`: nothing is compiled, allocated or
 //! launched.
 use super::{
-    super::leaf3::{LeafNet3, INPUTS3, MAX_CORRECTION, META, OUTPUTS3},
+    super::leaf3::{INPUTS3, LeafNet3, MAX_CORRECTION, META, OUTPUTS3},
     leafnet::Refresh,
     net::NetGpu,
     *,

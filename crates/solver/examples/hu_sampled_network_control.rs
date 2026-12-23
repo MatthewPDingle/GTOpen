@@ -13,9 +13,9 @@ use std::collections::BTreeSet;
 
 use network_v1::Network;
 use observation_v1::Observation;
-use poker_reference_v1::{key, sample_seed, Entry, Game, Key, Table, Walk};
+use poker_reference_v1::{Entry, Game, Key, Table, Walk, key, sample_seed};
 use policy_walk_v1::PolicyWalk;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use state::State;
 
 fn add(table: &mut Table, key: Key, p: [f64; 4], n: usize) {

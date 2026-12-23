@@ -5,15 +5,15 @@
 //!     cargo test --release --features gpu --test preflop_gpu_rnr -- --test-threads=1
 #![cfg(feature = "gpu")]
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use solver::preflop::{
-    archetypes, equity::EquityTable, gpu::PreflopGpu, IcmConfig, PreflopConfig, PreflopSolver,
+    IcmConfig, PreflopConfig, PreflopSolver, archetypes, equity::EquityTable, gpu::PreflopGpu,
 };
 
 fn table() -> Arc<EquityTable> {
-    static T: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(4000))).clone()
+    static T: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(4000)));
+    T.clone()
 }
 
 /// 3-handed 20bb: BTN opens 2.5 or jams, one re-raise level.

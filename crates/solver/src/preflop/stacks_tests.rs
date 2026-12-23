@@ -1,16 +1,16 @@
 //! Per-seat stacks: tree rules (all-in for less, raise caps, incomplete
 //! all-ins), uncalled returns, side-pot layering and side-pot payoffs.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use super::{
-    equity::{class_index, class_prob, EquityTable, NUM_CLASSES},
+    equity::{EquityTable, NUM_CLASSES, class_index, class_prob},
     *,
 };
 
 fn table() -> Arc<EquityTable> {
-    static T: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(200))).clone()
+    static T: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(200)));
+    T.clone()
 }
 
 fn cfg(json: serde_json::Value) -> PreflopConfig {
@@ -85,9 +85,11 @@ fn validation_checks_each_seat() {
     c.stacks = Some(vec![20.0, 10.0]);
     assert!(validate(&c).unwrap_err().contains("one entry per seat"));
     c.stacks = Some(vec![20.0, 0.5, 30.0]);
-    assert!(validate(&c)
-        .unwrap_err()
-        .contains("must exceed its 0.5 bb post"));
+    assert!(
+        validate(&c)
+            .unwrap_err()
+            .contains("must exceed its 0.5 bb post")
+    );
     c.stacks = Some(vec![20.0, f64::NAN, 30.0]);
     assert!(validate(&c).unwrap_err().contains("finite"));
     // An open bigger than a short seat's stack is that seat's jam, not an error.
@@ -127,16 +129,20 @@ fn incomplete_all_in_does_not_reopen_raising() {
     // A full-raise shove (2.5 more) reopens it.
     let s = PreflopSolver::new(three([100.0, 100.0, 5.0], &[2.5]), table()).unwrap();
     let btn = walk(&s, &["Raise 2.5", "Call 2.5", "All-in 5"]);
-    assert!(labels(&s, btn)
-        .iter()
-        .any(|l| l.starts_with("4-bet") || l.starts_with("All-in")));
+    assert!(
+        labels(&s, btn)
+            .iter()
+            .any(|l| l.starts_with("4-bet") || l.starts_with("All-in"))
+    );
     // A seat that has not acted yet keeps its raise after an incomplete shove:
     // SB shoves 3 over BTN's 2.5 open; BB never acted and may raise.
     let s = PreflopSolver::new(three([100.0, 3.0, 100.0], &[2.5]), table()).unwrap();
     let bb = walk(&s, &["Raise 2.5", "All-in 3"]);
-    assert!(labels(&s, bb)
-        .iter()
-        .any(|l| l.starts_with("All-in") || l.starts_with("3-bet")));
+    assert!(
+        labels(&s, bb)
+            .iter()
+            .any(|l| l.starts_with("All-in") || l.starts_with("3-bet"))
+    );
 }
 
 #[test]
@@ -344,9 +350,11 @@ fn unequal_stack_saves_use_v5_and_round_trip() {
     out.extend(serde_json::to_vec(&header).unwrap());
     out.extend_from_slice(&bytes[end..]);
     std::fs::write(path, out).unwrap();
-    assert!(PreflopSolver::load_game(path, table())
-        .err()
-        .unwrap()
-        .contains("v5"));
+    assert!(
+        PreflopSolver::load_game(path, table())
+            .err()
+            .unwrap()
+            .contains("v5")
+    );
     std::fs::remove_file(path).unwrap();
 }

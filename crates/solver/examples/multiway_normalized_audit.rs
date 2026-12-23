@@ -1,5 +1,5 @@
 //! Offline test of coherent normalized pairwise-product tuple payoffs.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::preflop::equity::{class_combos, class_index};
 struct Rng(u64);
 impl Rng {

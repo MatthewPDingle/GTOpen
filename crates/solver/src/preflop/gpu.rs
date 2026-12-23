@@ -8,18 +8,18 @@
 //! CPU + system RAM instead.
 
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 
 use cudarc::driver::{
-    sys, CudaContext, CudaFunction, CudaGraph, CudaSlice, CudaStream, LaunchConfig, PushKernelArg,
+    CudaContext, CudaFunction, CudaGraph, CudaSlice, CudaStream, LaunchConfig, PushKernelArg, sys,
 };
 
-use super::{PreflopSolver, KIND_ACTION, KIND_POT_SHARE};
+use super::{KIND_ACTION, KIND_POT_SHARE, PreflopSolver};
 use crate::{
     gpu::PinnedBuf,
-    preflop::equity::{class_prob, NUM_CLASSES},
+    preflop::equity::{NUM_CLASSES, class_prob},
 };
 
 const BLOCK: u32 = 256; // narrow per-node launches; reach totals always use 128 threads
@@ -40,8 +40,8 @@ mod rnr;
 mod terminal_unroll;
 pub use adaptive_throughput::ThroughputSelection;
 pub use large_game::{
-    large_need_mb, large_need_of, large_plan_report, large_policy_need_mb, large_tree_need_mb,
-    LargeGameInfo,
+    LargeGameInfo, large_need_mb, large_need_of, large_plan_report, large_policy_need_mb,
+    large_tree_need_mb,
 };
 #[cfg(feature = "preflop-research")]
 mod average_opponents;
@@ -1049,7 +1049,10 @@ fn reserve_forced_vram_mb(base_mb: f64, elements: usize, budget_mb: u64) -> Resu
     let bytes = forced_storage_bytes(elements)?;
     let need = base_mb + bytes as f64 / 1e6;
     if !need.is_finite() || need > budget_mb as f64 {
-        return Err(format!("needs ~{need:.0} MB VRAM including {:.1} MB forced policies (budget {budget_mb} MB); solving on CPU", bytes as f64 / 1e6));
+        return Err(format!(
+            "needs ~{need:.0} MB VRAM including {:.1} MB forced policies (budget {budget_mb} MB); solving on CPU",
+            bytes as f64 / 1e6
+        ));
     }
     Ok(need)
 }
@@ -1324,7 +1327,9 @@ fn multiway_terminal_key_stats(s: &PreflopSolver, sources: &[u32], terms: &[u32]
     };
     let mut records = Vec::<Record>::new();
     if let Err(err) = records.try_reserve_exact(tasks) {
-        eprintln!("preflop mw key stats: skipped {requested_bytes}-byte host diagnostic allocation: {err}");
+        eprintln!(
+            "preflop mw key stats: skipped {requested_bytes}-byte host diagnostic allocation: {err}"
+        );
         return;
     }
     for &node in terms {
@@ -1726,7 +1731,7 @@ impl PreflopGpu {
             live[i] = nd.live as i32;
             winner[i] = nd.winner as i32;
             let rake = s.rake_of(nd.pot); // cap 0 = uncapped, same as the CPU
-                                          // fold-win: matched pot only is raked (uncalled chips return)
+            // fold-win: matched pot only is raked (uncalled chips return)
             potf[i] = (nd.pot - s.fold_win_rake(nd)) as f32;
             pots[i] = (nd.pot - rake) as f32;
             potg[i] = nd.pot as f32;
@@ -1966,8 +1971,10 @@ impl PreflopGpu {
             }
             let Some(selected) = selected else {
                 let one_particle = compact.capacity * (NUM_CLASSES + 1) * 4;
-                return Err(format!("coupled multiway model needs at least ~{:.0} MB VRAM (budget {budget_mb} MB); solving the same model on CPU",
-                    need + (fixed + one_particle) as f64 / 1e6));
+                return Err(format!(
+                    "coupled multiway model needs at least ~{:.0} MB VRAM (budget {budget_mb} MB); solving the same model on CPU",
+                    need + (fixed + one_particle) as f64 / 1e6
+                ));
             };
             mw_reference_source = selected.reference_source;
             mw_literal_reference = selected.literal_reference;
@@ -2176,8 +2183,13 @@ impl PreflopGpu {
 
         let ncalib = calib.iter().filter(|&&c| c != 0).count();
         if use_multiway {
-            println!("preflop gpu: coupled multiway, {} particles, {} reach CDFs, {}-particle batches, {:.0} MB CDF scratch",
-                super::multiway::SAMPLES, mw_plan.blocks.len(), mw_batch, mw_cache_len as f64 * 4.0 / 1e6);
+            println!(
+                "preflop gpu: coupled multiway, {} particles, {} reach CDFs, {}-particle batches, {:.0} MB CDF scratch",
+                super::multiway::SAMPLES,
+                mw_plan.blocks.len(),
+                mw_batch,
+                mw_cache_len as f64 * 4.0 / 1e6
+            );
             if compact.enabled {
                 println!(
                     "preflop gpu: compact CDF slots {} of {}, {:.1} MB immutable map",
@@ -2187,19 +2199,29 @@ impl PreflopGpu {
                 );
             }
             if !use_mw_normalized {
-                println!("preflop gpu: direct CDF normalization to preserve reference grouping or minimum-VRAM fit");
+                println!(
+                    "preflop gpu: direct CDF normalization to preserve reference grouping or minimum-VRAM fit"
+                );
             }
             if !use_mw_prepared {
-                println!("preflop gpu: original union/direct metadata fallback, no active/probability scratch");
+                println!(
+                    "preflop gpu: original union/direct metadata fallback, no active/probability scratch"
+                );
             }
             if let Some(reference) = &mw_reference {
-                println!("preflop gpu: {} reference, {}-particle grouping and HU-cache={} with accurately budgeted storage",
-                    mw_reference_source, reference.batch, reference.use_eq_cache);
+                println!(
+                    "preflop gpu: {} reference, {}-particle grouping and HU-cache={} with accurately budgeted storage",
+                    mw_reference_source, reference.batch, reference.use_eq_cache
+                );
                 if mw_reference_source == "corrected_budget_fallback" {
-                    println!("preflop gpu: deployed grouping could not fit safely; using corrected-budget grouping");
+                    println!(
+                        "preflop gpu: deployed grouping could not fit safely; using corrected-budget grouping"
+                    );
                 }
             } else {
-                println!("preflop gpu: optimized capacity extension; no safely fitting reference grouping");
+                println!(
+                    "preflop gpu: optimized capacity extension; no safely fitting reference grouping"
+                );
             }
         }
         // The learned nets themselves, where there is room: a refresh then
@@ -2595,11 +2617,7 @@ impl PreflopGpu {
             return Ok(());
         }
         let shift = if learning {
-            if advance {
-                r.next_offset()
-            } else {
-                r.offset
-            }
+            if advance { r.next_offset() } else { r.offset }
         } else {
             0
         };
@@ -3322,7 +3340,7 @@ impl PreflopGpu {
         if self.rnr.is_some() {
             return self.try_iterate_rnr(iteration, stop);
         }
-        let stopped = || stop.map_or(false, |f| f.load(Ordering::Relaxed));
+        let stopped = || stop.is_some_and(|f| f.load(Ordering::Relaxed));
         #[cfg(feature = "preflop-research")]
         self.research_exploration_schedule(*iteration)?;
         for p in 0..self.np {
@@ -3719,7 +3737,7 @@ impl PreflopGpu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preflop::{BucketPolicy, PreflopConfig, SeatProfile, NUM_BUCKETS};
+    use crate::preflop::{BucketPolicy, NUM_BUCKETS, PreflopConfig, SeatProfile};
 
     #[test]
     fn coupled_minimal_metadata_preserves_graphs_and_counterfactual_values() {
@@ -4012,7 +4030,7 @@ mod tests {
         let mut reach = vec![0f32; gpu.d_reach.len()];
         for (block, r) in reach.chunks_exact_mut(NUM_CLASSES).enumerate() {
             for (h, x) in r.iter_mut().enumerate() {
-                *x = if (block + h) % 7 == 0 {
+                *x = if (block + h).is_multiple_of(7) {
                     0.0
                 } else {
                     ((h * 13 + block * 3) % 31 + 1) as f32 / 4096.0
@@ -4380,7 +4398,9 @@ mod tests {
         }
         let (cfg, direct_budget, normalized_budget, slots, nodes) = chosen
             .expect("medium fixture must admit both integer-MB paths with batch1 and identical HU cache mode");
-        eprintln!("boundary fixture: {nodes} nodes, {slots} slots, direct {direct_budget}MB, normalized {normalized_budget}MB");
+        eprintln!(
+            "boundary fixture: {nodes} nodes, {slots} slots, direct {direct_budget}MB, normalized {normalized_budget}MB"
+        );
         let mut snapshots = Vec::new();
         let mut terminal_snapshots = Vec::new();
         let mut cache_modes = Vec::new();
@@ -4460,12 +4480,13 @@ mod tests {
                     reaches[off..off + NUM_CLASSES].fill(0.0);
                 }
                 if phase == 2 {
-                    assert!(gpu
-                        .stream
-                        .clone_dtoh(&gpu.d_mw_active)
-                        .unwrap()
-                        .iter()
-                        .all(|&x| x == 0));
+                    assert!(
+                        gpu.stream
+                            .clone_dtoh(&gpu.d_mw_active)
+                            .unwrap()
+                            .iter()
+                            .all(|&x| x == 0)
+                    );
                 }
                 gpu.d_reach = gpu.stream.clone_htod(&reaches).unwrap();
                 unsafe {
@@ -5185,7 +5206,7 @@ mod tests {
         inputs[2 * NUM_CLASSES..3 * NUM_CLASSES].fill(f32::from_bits(1));
         inputs[3 * NUM_CLASSES..4 * NUM_CLASSES].fill(f32::from_bits(0x80000001));
         let mut expected = Vec::new();
-        for values in inputs.chunks_exact(NUM_CLASSES) {
+        for values in inputs.as_chunks::<NUM_CLASSES>().0 {
             let mut sums = [0f32; 256];
             for (dst, value) in sums.iter_mut().zip(values) {
                 *dst += value;
@@ -5235,10 +5256,12 @@ mod tests {
         let values = ValuePlan::build(&s);
         assert_eq!(values.slots[0], 0);
         assert!(values.blocks < s.nodes.len());
-        assert!(values
-            .slots
-            .iter()
-            .all(|&slot| (slot as usize) < values.blocks));
+        assert!(
+            values
+                .slots
+                .iter()
+                .all(|&slot| (slot as usize) < values.blocks)
+        );
         let terminal: std::collections::HashSet<_> = s
             .nodes
             .iter()
@@ -5376,9 +5399,11 @@ mod tests {
                 // Host metadata may intentionally be an older published clock;
                 // poison it here to detect any accidental shared-solver read.
                 host.iteration = 10_000 + pass;
-                assert!(detached
-                    .try_iterate_counter(&mut counter, Some(&stop))
-                    .unwrap());
+                assert!(
+                    detached
+                        .try_iterate_counter(&mut counter, Some(&stop))
+                        .unwrap()
+                );
                 old.iterate(&mut reference).unwrap();
                 assert_eq!(counter, reference.iteration);
                 assert_eq!(host.iteration, 10_000 + pass);
@@ -5392,9 +5417,11 @@ mod tests {
                     let before_sums = detached.stream.clone_dtoh(&detached.d_strat).unwrap();
                     let prior_counter = counter;
                     stop.store(true, Ordering::Relaxed);
-                    assert!(!detached
-                        .try_iterate_counter(&mut counter, Some(&stop))
-                        .unwrap());
+                    assert!(
+                        !detached
+                            .try_iterate_counter(&mut counter, Some(&stop))
+                            .unwrap()
+                    );
                     assert_eq!(counter, prior_counter);
                     assert_eq!(
                         detached.stream.clone_dtoh(&detached.d_regrets).unwrap(),
@@ -5543,7 +5570,7 @@ mod tests {
 #[cfg(test)]
 mod forced_budget_tests {
     use super::*;
-    use crate::preflop::{BucketPolicy, PreflopConfig, SeatProfile, NUM_BUCKETS};
+    use crate::preflop::{BucketPolicy, NUM_BUCKETS, PreflopConfig, SeatProfile};
 
     fn fixture() -> PreflopSolver {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
@@ -5684,7 +5711,7 @@ mod forced_budget_tests {
 #[cfg(test)]
 mod forced_budget_cuda_tests {
     use super::*;
-    use crate::preflop::{BucketPolicy, PreflopConfig, SeatProfile, NUM_BUCKETS};
+    use crate::preflop::{BucketPolicy, NUM_BUCKETS, PreflopConfig, SeatProfile};
 
     fn cached_equity() -> Arc<crate::preflop::equity::EquityTable> {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
@@ -5945,9 +5972,11 @@ mod compatibility_batch_tests {
         assert!(p.reference.is_none());
         assert_eq!(p.storage.batch, 1);
         assert_eq!(p.storage.normalized_bytes, 0);
-        assert!(compatible_multiway_plan(1, 0.9, 0, 0, 1000, 500, 0, false)
-            .unwrap()
-            .is_none());
+        assert!(
+            compatible_multiway_plan(1, 0.9, 0, 0, 1000, 500, 0, false)
+                .unwrap()
+                .is_none()
+        );
         assert!(reference_multiway_plan(23_000, 0., 0, usize::MAX, 0, false).is_err());
         assert!(compatible_multiway_plan(23_000, 0., 0, 0, 1000, usize::MAX, 0, false).is_err());
         assert!(reference_multiway_plan(1, f64::NAN, 0, 1, 0, false).is_err());
@@ -6078,19 +6107,10 @@ mod deployed_reference_tests {
             deployed_compatible_multiway_plan(3, 0.4, 0.5, 0, 0, 1000, 500, 0, false, false)
                 .is_err()
         );
-        assert!(deployed_compatible_multiway_plan(
-            3,
-            f64::NAN,
-            0.,
-            0,
-            0,
-            1000,
-            500,
-            0,
-            false,
-            false
-        )
-        .is_err());
+        assert!(
+            deployed_compatible_multiway_plan(3, f64::NAN, 0., 0, 0, 1000, 500, 0, false, false)
+                .is_err()
+        );
     }
 }
 

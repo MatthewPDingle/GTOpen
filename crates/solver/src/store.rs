@@ -38,7 +38,7 @@ impl<T: Copy + Default> ArenaBuf<T> {
     #[allow(clippy::mut_from_ref)]
     pub unsafe fn slice(&self, offset: u64, len: usize) -> &mut [T] {
         debug_assert!(offset as usize + len <= self.buf.len());
-        std::slice::from_raw_parts_mut(self.ptr.add(offset as usize), len)
+        unsafe { std::slice::from_raw_parts_mut(self.ptr.add(offset as usize), len) }
     }
 
     /// # Safety
@@ -46,7 +46,7 @@ impl<T: Copy + Default> ArenaBuf<T> {
     #[inline(always)]
     pub unsafe fn read_at(&self, idx: usize) -> T {
         debug_assert!(idx < self.buf.len());
-        *self.ptr.add(idx)
+        unsafe { *self.ptr.add(idx) }
     }
 
     /// # Safety
@@ -54,7 +54,9 @@ impl<T: Copy + Default> ArenaBuf<T> {
     #[inline(always)]
     pub unsafe fn write_at(&self, idx: usize, v: T) {
         debug_assert!(idx < self.buf.len());
-        *self.ptr.add(idx) = v;
+        unsafe {
+            *self.ptr.add(idx) = v;
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -190,13 +192,15 @@ impl Store {
     /// Same disjointness contract as [`ArenaBuf::slice`].
     #[inline]
     pub unsafe fn read_f32(&self, node_idx: u32, offset: u64, len: usize, out: &mut [f32]) {
-        match self {
-            Store::F32(b) => out.copy_from_slice(b.slice(offset, len)),
-            Store::I16 { q, scale } => {
-                decode_i16(q.slice(offset, len), scale.read_at(node_idx as usize), out)
-            }
-            Store::U16 { q, scale } => {
-                decode_u16(q.slice(offset, len), scale.read_at(node_idx as usize), out)
+        unsafe {
+            match self {
+                Store::F32(b) => out.copy_from_slice(b.slice(offset, len)),
+                Store::I16 { q, scale } => {
+                    decode_i16(q.slice(offset, len), scale.read_at(node_idx as usize), out)
+                }
+                Store::U16 { q, scale } => {
+                    decode_u16(q.slice(offset, len), scale.read_at(node_idx as usize), out)
+                }
             }
         }
     }
@@ -207,13 +211,15 @@ impl Store {
     /// Same disjointness contract as [`ArenaBuf::slice`].
     #[inline]
     pub unsafe fn write_f32(&self, node_idx: u32, offset: u64, len: usize, src: &[f32]) {
-        match self {
-            Store::F32(b) => b.slice(offset, len).copy_from_slice(src),
-            Store::I16 { q, scale } => {
-                scale.write_at(node_idx as usize, encode_i16(src, q.slice(offset, len)))
-            }
-            Store::U16 { q, scale } => {
-                scale.write_at(node_idx as usize, encode_u16(src, q.slice(offset, len)))
+        unsafe {
+            match self {
+                Store::F32(b) => b.slice(offset, len).copy_from_slice(src),
+                Store::I16 { q, scale } => {
+                    scale.write_at(node_idx as usize, encode_i16(src, q.slice(offset, len)))
+                }
+                Store::U16 { q, scale } => {
+                    scale.write_at(node_idx as usize, encode_u16(src, q.slice(offset, len)))
+                }
             }
         }
     }

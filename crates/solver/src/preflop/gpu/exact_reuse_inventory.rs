@@ -206,17 +206,21 @@ fn exact_reuse_inventory_from_saved_state() {
         }
     }
     let actual = g.stream.clone_dtoh(&g.d_regrets).unwrap();
-    assert!(actual
-        .iter()
-        .zip(&before.0)
-        .all(|(a, b)| a.to_bits() == b.to_bits()));
+    assert!(
+        actual
+            .iter()
+            .zip(&before.0)
+            .all(|(a, b)| a.to_bits() == b.to_bits())
+    );
     assert_eq!(actual.len(), before.0.len());
     drop(actual);
     let actual = g.stream.clone_dtoh(&g.d_strat).unwrap();
-    assert!(actual
-        .iter()
-        .zip(&before.1)
-        .all(|(a, b)| a.to_bits() == b.to_bits()));
+    assert!(
+        actual
+            .iter()
+            .zip(&before.1)
+            .all(|(a, b)| a.to_bits() == b.to_bits())
+    );
     assert_eq!(actual.len(), before.1.len());
     assert_eq!(s.iteration, age);
     let result = json!({"input":input,"nodes":s.nodes.len(),"players":s.n,"iteration":age,

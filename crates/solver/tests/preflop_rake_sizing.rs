@@ -1,14 +1,13 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use solver::preflop::{
-    equity::{EquityTable, NUM_CLASSES},
     PreflopConfig, PreflopSolver, RealizationFit,
+    equity::{EquityTable, NUM_CLASSES},
 };
 
 fn eq() -> Arc<EquityTable> {
-    static EQ: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    EQ.get_or_init(|| Arc::new(EquityTable::build(1000)))
-        .clone()
+    static EQ: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(1000)));
+    EQ.clone()
 }
 fn config() -> PreflopConfig {
     serde_json::from_value(serde_json::json!({

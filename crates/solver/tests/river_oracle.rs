@@ -7,7 +7,7 @@
 //! exhaustive support enumeration, and compares the resulting behavior,
 //! per-hand EVs, game value, and exploitability with the CFR implementation.
 
-use solver::tree::{parse_sizes, StreetSizing, TreeConfig};
+use solver::tree::{StreetSizing, TreeConfig, parse_sizes};
 use solver::{Algorithm, PathStep, Solver, Spot, SpotConfig};
 use std::sync::Arc;
 
@@ -84,11 +84,7 @@ fn oracle_spot() -> Spot {
 /// therefore produces +/-50 on a fold and +/-150 at a called showdown.
 fn terminal_utility(hand: usize, bet: bool, call: bool) -> f64 {
     if !bet {
-        if hand == 0 {
-            INITIAL_PUT
-        } else {
-            -INITIAL_PUT
-        }
+        if hand == 0 { INITIAL_PUT } else { -INITIAL_PUT }
     } else if !call {
         INITIAL_PUT
     } else if hand == 0 {

@@ -19,11 +19,11 @@ use rayon::prelude::*;
 use std::time::Instant;
 
 use super::{
-    equity::{class_prob, NUM_CLASSES},
+    KIND_ACTION, KIND_POT_SHARE, PreflopSolver,
+    equity::{NUM_CLASSES, class_prob},
     leaf_fix::LeafFix,
-    leaf_total::{book_leaf, leaf_total, LeafBooks, LeafSums, LeafTotal},
-    leafnet::{pot_type_for_raises, LeafNet, LeafSpot},
-    PreflopSolver, KIND_ACTION, KIND_POT_SHARE,
+    leaf_total::{LeafBooks, LeafSums, LeafTotal, book_leaf, leaf_total},
+    leafnet::{LeafNet, LeafSpot, pot_type_for_raises},
 };
 
 const NO_SLOT: u32 = u32::MAX;
@@ -511,21 +511,23 @@ impl PreflopSolver {
     /// nothing without a learned model.
     pub fn leaf_measure_begin(&mut self) {
         self.leaf_bring_latest();
-        if let Some(st) = self.leaf.as_mut() {
-            if st.aside.is_none() && !st.latest.is_empty() && st.latest != st.corr {
-                st.aside = Some(std::mem::replace(&mut st.corr, st.latest.clone()));
-                st.version += 1;
-            }
+        if let Some(st) = self.leaf.as_mut()
+            && st.aside.is_none()
+            && !st.latest.is_empty()
+            && st.latest != st.corr
+        {
+            st.aside = Some(std::mem::replace(&mut st.corr, st.latest.clone()));
+            st.version += 1;
         }
     }
 
     /// After the measurement: back to the corrections the solve iterates on.
     pub fn leaf_measure_end(&mut self) {
-        if let Some(st) = self.leaf.as_mut() {
-            if let Some(blend) = st.aside.take() {
-                st.corr = blend;
-                st.version += 1;
-            }
+        if let Some(st) = self.leaf.as_mut()
+            && let Some(blend) = st.aside.take()
+        {
+            st.corr = blend;
+            st.version += 1;
         }
     }
 
@@ -535,17 +537,16 @@ impl PreflopSolver {
     /// have changed the strategies).
     pub fn leaf_settle(&mut self, force: bool) {
         self.leaf_measure_end();
-        if force {
-            if let Some(st) = self.leaf.as_mut() {
-                st.fresh_at = None;
-            }
+        if force && let Some(st) = self.leaf.as_mut() {
+            st.fresh_at = None;
         }
         self.leaf_bring_latest();
-        if let Some(st) = self.leaf.as_mut() {
-            if !st.latest.is_empty() && st.corr != st.latest {
-                st.corr = st.latest.clone();
-                st.version += 1;
-            }
+        if let Some(st) = self.leaf.as_mut()
+            && !st.latest.is_empty()
+            && st.corr != st.latest
+        {
+            st.corr = st.latest.clone();
+            st.version += 1;
         }
         self.leaf3_settle(force);
     }
@@ -1267,7 +1268,7 @@ impl PreflopSolver {
     /// values are not chips) and a game solved for too few rounds to mean
     /// anything.
     pub fn share_situation(&self, path: &[usize]) -> Result<crate::share::Situation, String> {
-        use crate::share::{class_weights, Situation, Table, MIN_ROUNDS};
+        use crate::share::{MIN_ROUNDS, Situation, Table, class_weights};
         if self.has_overrides() || self.hero.is_some() {
             return Err("the game has a player model, a hero or a lock".into());
         }
@@ -1316,11 +1317,12 @@ impl PreflopSolver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preflop::{equity::EquityTable, leafnet::constant_net, PreflopConfig};
+    use crate::preflop::{PreflopConfig, equity::EquityTable, leafnet::constant_net};
 
     fn table() -> Arc<EquityTable> {
-        static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
-        T.get_or_init(|| Arc::new(EquityTable::build(300))).clone()
+        static T: std::sync::LazyLock<Arc<EquityTable>> =
+            std::sync::LazyLock::new(|| Arc::new(EquityTable::build(300)));
+        T.clone()
     }
 
     fn game(realization: &str, n: usize) -> PreflopSolver {
@@ -1352,11 +1354,7 @@ mod tests {
                     let big = hi >= 10 && lo >= 8;
                     class_prob(h)
                         * if side == 0 {
-                            if big {
-                                1.0
-                            } else {
-                                0.05
-                            }
+                            if big { 1.0 } else { 0.05 }
                         } else {
                             0.3 + 0.7 * ((h * 5) % 7) as f32 / 6.0
                         }
@@ -1633,9 +1631,11 @@ mod tests {
                 .fold(f64::MAX, f64::min)
                 / nd.pot;
             let block = &st.corr[k * 2 * NUM_CLASSES..(k + 1) * 2 * NUM_CLASSES];
-            assert!(block
-                .iter()
-                .all(|&c| c > 0.0 && (c as f64) <= 1.0 + room + 1e-6));
+            assert!(
+                block
+                    .iter()
+                    .all(|&c| c > 0.0 && (c as f64) <= 1.0 + room + 1e-6)
+            );
         }
     }
 
@@ -1827,10 +1827,11 @@ mod tests {
                 l.positions[0], s.cfg.positions[st.seats[k][0] as usize],
                 "out of position first"
             );
-            assert!(l
-                .range
-                .iter()
-                .all(|r| r.iter().cloned().fold(0f32, f32::max) == 1.0));
+            assert!(
+                l.range
+                    .iter()
+                    .all(|r| r.iter().cloned().fold(0f32, f32::max) == 1.0)
+            );
             assert!(l.reach > 0.0 && l.pot_bb > 0.0 && l.stack_bb > 0.0 && !l.path.is_empty());
         }
     }
@@ -1857,10 +1858,11 @@ mod tests {
                 live,
                 "first to act first"
             );
-            assert!(l
-                .range
-                .iter()
-                .all(|r| r.len() == NUM_CLASSES && r.iter().cloned().fold(0f32, f32::max) == 1.0));
+            assert!(
+                l.range.iter().all(
+                    |r| r.len() == NUM_CLASSES && r.iter().cloned().fold(0f32, f32::max) == 1.0
+                )
+            );
             assert!(l.reach > 0.0 && l.pot_bb > 0.0 && l.stack_bb > 0.0 && !l.path.is_empty());
         }
         // no leaf is both a heads-up and a three-player one

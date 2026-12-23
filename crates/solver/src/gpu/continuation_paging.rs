@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use cudarc::driver::CudaSlice;
 
-use super::{e, GpuSolver, PinnedBuf};
-use crate::{store::Store, Algorithm, Solver, Spot};
+use super::{GpuSolver, PinnedBuf, e};
+use crate::{Algorithm, Solver, Spot, store::Store};
 
 #[derive(Default)]
 pub struct ContinuationWorkspace {

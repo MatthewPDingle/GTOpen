@@ -4,10 +4,10 @@ use std::{
     sync::Arc,
 };
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::preflop::{
-    equity::{class_prob, EquityTable},
     PreflopSolver,
+    equity::{EquityTable, class_prob},
 };
 
 fn normalize(values: &[f32], actions: usize) -> Vec<f32> {

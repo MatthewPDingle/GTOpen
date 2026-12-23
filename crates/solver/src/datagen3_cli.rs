@@ -10,12 +10,12 @@ use std::{
 
 use solver::{
     datagen::{self, JobHeader},
-    datagen3::{self, Inputs3, Record3, Skipped3},
     datagen_mix::Book,
+    datagen3::{self, Inputs3, Record3, Skipped3},
     multiway::{MwSolver, MwSpot, NP},
 };
 
-use super::{fail, mix_for, use_gpu, MixProblem, Opts};
+use super::{MixProblem, Opts, fail, mix_for, use_gpu};
 
 /// Re-solves of a check may differ from the upload by this much (fractions
 /// of the pot: reach-weighted mean, and the largest class with real reach).
@@ -119,7 +119,7 @@ fn solve_gpu(spot: &Arc<MwSpot>, o: &Opts) -> Result<Solved, String> {
         g.iterate()?;
         g.synchronize()?;
         let late = t0.elapsed().as_secs_f64() >= o.max_minutes * 60.0;
-        if g.iteration % 20 == 0 || g.iteration >= o.max_iters || late {
+        if g.iteration.is_multiple_of(20) || g.iteration >= o.max_iters || late {
             let (best, avg) = g.root_values_all()?;
             let gaps = gaps_of(spot, &best, &avg);
             let pct = gaps.iter().sum::<f64>() / NP as f64 / pot * 100.0;
@@ -296,14 +296,27 @@ pub fn run_job3(
             Ok(rec) => {
                 println!(
                     "  job {job} #{index:3}  {:8} {:6} pot {:6.2}bb stack {:6.1}bb  {:4.1} GB  iter {:4}  exploit {:5.2}%  [{:.1} min, {}]",
-                    rec.inputs.board, rec.inputs.pot_type, rec.inputs.pot_bb, rec.inputs.stack_bb, tree_bytes as f64 / 1e9,
-                    rec.iterations, rec.exploit_pct_pot, rec.seconds / 60.0, rec.ended
+                    rec.inputs.board,
+                    rec.inputs.pot_type,
+                    rec.inputs.pot_bb,
+                    rec.inputs.stack_bb,
+                    tree_bytes as f64 / 1e9,
+                    rec.iterations,
+                    rec.exploit_pct_pot,
+                    rec.seconds / 60.0,
+                    rec.ended
                 );
                 serde_json::to_string(&rec).unwrap()
             }
             Err(reason) => {
-                println!("  job {job} #{index:3}  {:8} {:6} pot {:6.2}bb stack {:6.1}bb  {:4.1} GB  left out: {reason}",
-                         inputs.board, inputs.pot_type, inputs.pot_bb, inputs.stack_bb, tree_bytes as f64 / 1e9);
+                println!(
+                    "  job {job} #{index:3}  {:8} {:6} pot {:6.2}bb stack {:6.1}bb  {:4.1} GB  left out: {reason}",
+                    inputs.board,
+                    inputs.pot_type,
+                    inputs.pot_bb,
+                    inputs.stack_bb,
+                    tree_bytes as f64 / 1e9
+                );
                 let reason: String = reason
                     .chars()
                     .filter(|c| !c.is_control())
@@ -383,9 +396,20 @@ pub fn sizes3(o: &Opts) {
                     );
                 }
             }
-            println!("  job {k} #{index:2}  {:8} {:6} pot {:6.2}bb stack {:6.1}bb  hands {:4} {:4} {:4}  {:5.2}B entries  est {:5.1} GB  attempt {:2}  [{:.1}s]{real}",
-                     ex.board, ex.pot_type, ex.pot_bb, ex.stack_bb, nh[0], nh[1], nh[2], entries as f64 / 1e9,
-                     bytes as f64 / 1e9, ex.attempt, t.elapsed().as_secs_f64());
+            println!(
+                "  job {k} #{index:2}  {:8} {:6} pot {:6.2}bb stack {:6.1}bb  hands {:4} {:4} {:4}  {:5.2}B entries  est {:5.1} GB  attempt {:2}  [{:.1}s]{real}",
+                ex.board,
+                ex.pot_type,
+                ex.pot_bb,
+                ex.stack_bb,
+                nh[0],
+                nh[1],
+                nh[2],
+                entries as f64 / 1e9,
+                bytes as f64 / 1e9,
+                ex.attempt,
+                t.elapsed().as_secs_f64()
+            );
         }
     }
 }
@@ -437,7 +461,7 @@ pub fn draw3(o: &Opts) {
 /// solved. A line whose ranges cannot be dealt together on its flop comes
 /// back with an `error` instead. Runs on the CPU.
 pub fn eq3() {
-    use solver::multiway::{tree::MwTreeConfig, MwSpotConfig};
+    use solver::multiway::{MwSpotConfig, tree::MwTreeConfig};
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut out = std::io::BufWriter::new(stdout.lock());
@@ -482,7 +506,7 @@ pub fn eq3() {
 /// as `datagen leaves` does for heads-up flops. Writes DIR/inputs3.jsonl
 /// and DIR/leaves3.json.
 pub fn leaves3(o: &Opts) {
-    use solver::preflop::{equity::EquityTable, leafnet::POT_TYPES, PreflopSolver};
+    use solver::preflop::{PreflopSolver, equity::EquityTable, leafnet::POT_TYPES};
     let game = o
         .positional
         .first()
@@ -660,13 +684,13 @@ pub fn solve3(o: &Opts) {
     let mut done = std::collections::HashSet::new();
     let old = std::fs::read_to_string(&out).unwrap_or_default();
     for line in old.lines() {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
-            if v["type"] == "example" || v["type"] == "skipped" {
-                done.insert((
-                    v["job"].as_u64().unwrap_or(0),
-                    v["index"].as_u64().unwrap_or(0),
-                ));
-            }
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line)
+            && (v["type"] == "example" || v["type"] == "skipped")
+        {
+            done.insert((
+                v["job"].as_u64().unwrap_or(0),
+                v["index"].as_u64().unwrap_or(0),
+            ));
         }
     }
     let all: Vec<Inputs3> = text
@@ -912,13 +936,13 @@ pub fn verify3(file: &str, o: &Opts) -> ! {
                             return Some(format!(
                                 "example {i}: inputs differ from job {} as generated",
                                 h.job
-                            ))
+                            ));
                         }
                         Ok((_, bytes)) if bytes != r.tree_bytes => {
                             return Some(format!(
                                 "example {i}: tree_bytes {} is not the size of its tree ({bytes})",
                                 r.tree_bytes
-                            ))
+                            ));
                         }
                         Ok(_) => {}
                         Err(e) => return Some(format!("example {i}: {e}")),

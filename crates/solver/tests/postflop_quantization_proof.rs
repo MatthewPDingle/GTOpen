@@ -6,7 +6,7 @@ use std::io::Write;
 
 use cudarc::{
     driver::{CudaContext, LaunchConfig, PushKernelArg},
-    nvrtc::{compile_ptx_with_opts, CompileOptions},
+    nvrtc::{CompileOptions, compile_ptx_with_opts},
 };
 use serde_json::json;
 use solver::store::{encode_i16, encode_u16};
@@ -117,7 +117,7 @@ fn cases() -> Vec<Case> {
             &mut cases,
             format!("signed_zeros_{length}"),
             (0..length)
-                .map(|i| if i % 2 == 0 { 0.0 } else { -0.0 })
+                .map(|i| if i.is_multiple_of(2) { 0.0 } else { -0.0 })
                 .collect(),
         );
         add(
@@ -208,8 +208,8 @@ fn cases() -> Vec<Case> {
     }
 
     let mut rng = Rng(SEED);
-    for index in 0..2048 {
-        let length = if index % 2 == 0 {
+    for index in 0..2048usize {
+        let length = if index.is_multiple_of(2) {
             LENGTHS[index % LENGTHS.len()]
         } else {
             (rng.next() % 2050) as usize
@@ -354,9 +354,14 @@ fn postflop_quantization_matches_cpu() {
             );
             let start = offsets[index] as usize;
             for (i, value) in case.values.iter().enumerate() {
-                assert_eq!(actual[start + i], expected[start + i],
+                assert_eq!(
+                    actual[start + i],
+                    expected[start + i],
                     "{variant} word mismatch case={index} name={} element={i} input_bits={:08x} scale_bits={:08x}",
-                    case.name, value.to_bits(), expected_scales[index].to_bits());
+                    case.name,
+                    value.to_bits(),
+                    expected_scales[index].to_bits()
+                );
             }
             for i in (start - GUARD_WORDS..start)
                 .chain(start + case.values.len()..start + case.values.len() + GUARD_WORDS)

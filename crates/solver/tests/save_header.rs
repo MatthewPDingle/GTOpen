@@ -13,9 +13,8 @@ use std::{
 };
 
 use solver::{
-    permute_card,
-    tree::{parse_sizes, StreetSizing, TreeConfig},
-    Algorithm, LockMode, PathStep, Solver, Spot, SpotConfig,
+    Algorithm, LockMode, PathStep, Solver, Spot, SpotConfig, permute_card,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 const MAGIC_LEN: usize = 10; // b"GTOSOLVE2\n"
@@ -354,7 +353,7 @@ fn resaving_a_locked_solver_is_stable() {
         .collect();
     assert_eq!(saved.len(), 2);
     assert!(
-        saved.windows(2).all(|w| w[0] < w[1]),
+        saved.array_windows::<2>().all(|w| w[0] < w[1]),
         "locks not in node order: {saved:?}"
     );
 

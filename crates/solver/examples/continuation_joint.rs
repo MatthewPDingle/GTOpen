@@ -3,14 +3,14 @@
 //! cargo run --release -p solver --example continuation_joint
 use std::{path::Path, sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
-    combo_index,
+    Range, Solver, Spot, SpotConfig, combo_index,
     preflop::{
-        equity::{class_index, EquityTable, NUM_CLASSES},
         RealizationFit,
+        equity::{EquityTable, NUM_CLASSES, class_index},
     },
-    rank, suit, Range, Solver, Spot, SpotConfig,
+    rank, suit,
 };
 
 const ROOT: &str = "research/preflop-evolution/continuation/pass2";

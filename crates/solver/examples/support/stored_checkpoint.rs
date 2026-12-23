@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::Game;
 
@@ -75,7 +75,7 @@ pub(super) fn identity(subtree: &Path, manifest: &Path) -> Result<Value, String>
     )
 }
 fn raw_bytes(values: &[f64]) -> &[u8] {
-    assert!(cfg!(target_endian = "little"));
+    const { assert!(cfg!(target_endian = "little")) };
     unsafe { std::slice::from_raw_parts(values.as_ptr().cast(), values.len() * 8) }
 }
 fn write_preflop(path: &Path, iteration: u32, values: &[f64]) -> Result<u64, String> {
@@ -110,7 +110,7 @@ fn read_preflop(path: &Path, iteration: u32, len: usize, hash: u64) -> Result<Ve
         }
     }
     let mut result = vec![0f64; len];
-    assert!(cfg!(target_endian = "little"));
+    const { assert!(cfg!(target_endian = "little")) };
     let payload =
         unsafe { std::slice::from_raw_parts_mut(result.as_mut_ptr().cast::<u8>(), len * 8) };
     f.read_exact(payload).map_err(|e| e.to_string())?;

@@ -13,9 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use network_v1::Network;
 use observation_v1::Observation;
-use poker_reference_v1::{sample_seed, Game, Key};
+use poker_reference_v1::{Game, Key, sample_seed};
 use policy_walk_v1::PolicyWalk;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn read(path: &str) -> Value {
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()

@@ -14,11 +14,11 @@ pub mod state;
 use std::collections::BTreeSet;
 
 use batch_queries_v1::Queries;
-use network_v1::{regret_policy, Network};
+use network_v1::{Network, regret_policy};
 use observation_v1::Observation;
-use poker_reference_v1::{key, sample_seed, Game, Key};
+use poker_reference_v1::{Game, Key, key, sample_seed};
 use policy_walk_v1::PolicyWalk;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn read(p: &str) -> Value {
     serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()

@@ -139,7 +139,7 @@ impl LeafFix {
                     Some(_) => {
                         return Err(at(format!(
                             "\"{key}\" must be one number or {NUM_CLASSES} numbers"
-                        )))
+                        )));
                     }
                 }
             }
@@ -150,7 +150,7 @@ impl LeafFix {
             };
             match (text_of("line")?, text_of("pot_type")?) {
                 (Some(_), Some(_)) => {
-                    return Err(at("give \"line\" or \"pot_type\", not both".into()))
+                    return Err(at("give \"line\" or \"pot_type\", not both".into()));
                 }
                 (Some(line), None) => fix.set_line(line, &both).map_err(at)?,
                 (None, Some(name)) => {
@@ -176,7 +176,9 @@ impl LeafFix {
             ));
         }
         if let Some(v) = both.iter().find(|v| !v.is_finite() || v.abs() > MAX_FIX) {
-            return Err(format!("{v} is not a correction: the numbers are fractions of the pot (0.01 is 1% of the pot), at most {MAX_FIX} either way"));
+            return Err(format!(
+                "{v} is not a correction: the numbers are fractions of the pot (0.01 is 1% of the pot), at most {MAX_FIX} either way"
+            ));
         }
         Ok(both.into())
     }
@@ -327,12 +329,14 @@ mod tests {
         let only_type = LeafFix::from_json(r#"{"format":"gtopen-leaf-fix","version":1,"entries":[{"pot_type":"4bet","oop":0.01}]}"#, "t").unwrap();
         let mut corr = vec![0f32; 2 * NUM_CLASSES];
         assert!(!only_type.add(1, None, &mut corr) && corr.iter().all(|&c| c == 0.0));
-        assert!(LeafFix::from_json(
-            r#"{"format":"gtopen-leaf-fix","version":1,"entries":[]}"#,
-            "t"
-        )
-        .unwrap()
-        .is_empty());
+        assert!(
+            LeafFix::from_json(
+                r#"{"format":"gtopen-leaf-fix","version":1,"entries":[]}"#,
+                "t"
+            )
+            .unwrap()
+            .is_empty()
+        );
     }
 
     #[test]

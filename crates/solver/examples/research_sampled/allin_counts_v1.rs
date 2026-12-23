@@ -1,6 +1,6 @@
 //! All-in metadata is simulation information, never an observation feature.
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -1,11 +1,11 @@
 //! Preflop solver validation: CFR vs an independent push/fold oracle,
 //! structural sanity of the action grammar, and model invariants.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use solver::preflop::{
-    equity::{class_prob, EquityTable, NUM_CLASSES},
     PreflopConfig, PreflopSolver,
+    equity::{EquityTable, NUM_CLASSES, class_prob},
 };
 
 // These established convergence/profile regressions pin their original payoff
@@ -20,9 +20,8 @@ fn legacy_solver(cfg: PreflopConfig, eq: Arc<EquityTable>) -> Result<PreflopSolv
 #[test]
 fn dataset_contexts_replace_position_prior_and_preserve_measured_hands() {
     use solver::preflop::{
-        archetypes,
+        BucketPolicy, archetypes,
         dataset::{DatasetModel, DatasetRow},
-        BucketPolicy,
     };
     let mut cfg = hu_push_fold_config(10.0);
     cfg.positions = vec!["BTN".into(), "SB".into(), "BB".into()];
@@ -98,20 +97,22 @@ fn dataset_contexts_replace_position_prior_and_preserve_measured_hands() {
         .as_mut()
         .unwrap()
         .raise[0] = 0.99;
-    assert!(solver
-        .generate_profile(0, &stats, "invalid")
-        .unwrap_err()
-        .contains("probabilities"));
+    assert!(
+        solver
+            .generate_profile(0, &stats, "invalid")
+            .unwrap_err()
+            .contains("probabilities")
+    );
 }
 
 fn table() -> Arc<EquityTable> {
-    static T: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(4000))).clone()
+    static T: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(4000)));
+    T.clone()
 }
 
 #[test]
 fn measured_responses_reach_size_bands_squeezes_and_cold_reraises() {
-    use solver::preflop::{archetypes, BucketPolicy};
+    use solver::preflop::{BucketPolicy, archetypes};
     let mut cfg = hu_push_fold_config(100.0);
     cfg.positions = vec!["BTN".into(), "SB".into(), "BB".into()];
     cfg.posts = vec![0.0, 0.5, 1.0];
@@ -184,15 +185,16 @@ fn measured_responses_reach_size_bands_squeezes_and_cold_reraises() {
     st.dataset.as_mut().unwrap().rows[0]
         .responses
         .insert("raise".into(), 999);
-    assert!(s
-        .generate_profile(0, &st, "bad index")
-        .unwrap_err()
-        .contains("reference"));
+    assert!(
+        s.generate_profile(0, &st, "bad index")
+            .unwrap_err()
+            .contains("reference")
+    );
 }
 
 #[test]
 fn limp_policies_route_by_paid_entry_free_check_and_voluntary_limper_count() {
-    use solver::preflop::{archetypes, BucketPolicy, LimpContextPolicy, ProfileResponse};
+    use solver::preflop::{BucketPolicy, LimpContextPolicy, ProfileResponse, archetypes};
     for sb in [0.5, 1.0] {
         let mut cfg = hu_push_fold_config(20.0);
         cfg.positions = vec!["CO".into(), "BTN".into(), "SB".into(), "BB".into()];
@@ -314,8 +316,10 @@ fn published_ignition_responses_generate_and_roundtrip_for_all_table_sizes() {
                 row.opening.as_ref().unwrap().raise
             );
             if n == 8 && seat < 2 {
-                assert!(d.response_notes[&format!("open_{n}_{}", n - 3 - seat)]
-                    .starts_with("Position-adjusted estimate"));
+                assert!(
+                    d.response_notes[&format!("open_{n}_{}", n - 3 - seat)]
+                        .starts_with("Position-adjusted estimate")
+                );
             }
             let contexts = &p.response.as_ref().unwrap().limp_contexts;
             assert_eq!(contexts.len(), 6);
@@ -690,8 +694,8 @@ fn estimate_matches_build() {
 // ---------------------------------------------------------------------------
 
 use solver::preflop::{
-    BucketPolicy, HudStats, SeatProfile, BUCKET_SQUEEZE, BUCKET_UNOPENED, BUCKET_VS_3BET,
-    BUCKET_VS_LIMPS, BUCKET_VS_RAISE, NUM_BUCKETS,
+    BUCKET_SQUEEZE, BUCKET_UNOPENED, BUCKET_VS_3BET, BUCKET_VS_LIMPS, BUCKET_VS_RAISE,
+    BucketPolicy, HudStats, NUM_BUCKETS, SeatProfile,
 };
 
 fn hu_limp_config() -> PreflopConfig {
@@ -2803,9 +2807,11 @@ fn ruled_seat_frozen_as_solved_keeps_its_play() {
     );
     // a never-solved live seat still cannot be frozen "as solved"
     let mut fresh = legacy_solver(hu_limp_config(), table()).unwrap();
-    assert!(fresh
-        .set_table(vec![false, true], vec![None, None])
-        .is_err());
+    assert!(
+        fresh
+            .set_table(vec![false, true], vec![None, None])
+            .is_err()
+    );
 }
 
 /// A profile seat facing a raise PLUS a re-raise COLD (it has not entered
@@ -3393,9 +3399,10 @@ fn adaptive_profiles_learn_large_responses_and_preserve_locks() {
     );
     assert_eq!(loaded.average_strategy(jn), lock);
     p.response.as_mut().unwrap().adaptive_from = Some(f64::NAN);
-    assert!(s
-        .set_table(vec![false; 6], vec![None, Some(p), None, None, None, None])
-        .is_err());
+    assert!(
+        s.set_table(vec![false; 6], vec![None, Some(p), None, None, None, None])
+            .is_err()
+    );
 }
 
 #[test]
@@ -3434,10 +3441,12 @@ fn equal_blinds_allow_checks_and_keep_bb_out_of_position_heads_up() {
     let s = legacy_solver(cfg, table()).unwrap();
     assert_eq!(s.postflop_order(), vec![1, 0]);
     assert_eq!(s.nodes[0].actions[0].kind, "check");
-    assert!(!s.nodes[0]
-        .actions
-        .iter()
-        .any(|a| a.kind == "fold" || a.kind == "call"));
+    assert!(
+        !s.nodes[0]
+            .actions
+            .iter()
+            .any(|a| a.kind == "fold" || a.kind == "call")
+    );
     let bb = s.child(0, 0);
     assert_eq!(s.nodes[bb].actor, 1);
     assert_eq!(s.nodes[bb].actions[0].kind, "check");
@@ -3458,15 +3467,17 @@ fn equal_blinds_allow_checks_and_keep_bb_out_of_position_heads_up() {
     }
     assert_eq!(s.nodes[node].actor, 4);
     assert_eq!(s.nodes[node].actions[0].kind, "check");
-    assert!(!s.nodes[node]
-        .actions
-        .iter()
-        .any(|a| a.kind == "call" || a.kind == "fold"));
+    assert!(
+        !s.nodes[node]
+            .actions
+            .iter()
+            .any(|a| a.kind == "call" || a.kind == "fold")
+    );
     assert_eq!(s.nodes[node].pot, 3.0);
 }
 #[test]
 fn observed_open_sizes_preserve_mass_and_unreachable_views_hide_placeholders() {
-    use solver::preflop::{BucketPolicy, SeatProfile, NUM_BUCKETS};
+    use solver::preflop::{BucketPolicy, NUM_BUCKETS, SeatProfile};
     let mut cfg = hu_push_fold_config(30.0);
     cfg.limp = true;
     cfg.open_raises = vec![2.0, 2.5, 3.0, 5.0];
@@ -3517,10 +3528,12 @@ fn observed_open_sizes_preserve_mass_and_unreachable_views_hide_placeholders() {
     // Legacy saves omit size distributions and retain their exact min/max behavior.
     let mut old = serde_json::to_value(&pol).unwrap();
     old.as_object_mut().unwrap().remove("raise_sizes");
-    assert!(serde_json::from_value::<BucketPolicy>(old)
-        .unwrap()
-        .raise_sizes
-        .is_empty());
+    assert!(
+        serde_json::from_value::<BucketPolicy>(old)
+            .unwrap()
+            .raise_sizes
+            .is_empty()
+    );
     let mut bad = p.clone();
     bad.buckets[0].as_mut().unwrap().raise_sizes = vec![(2.0, -1.0)];
     assert!(s.set_table(vec![false; 2], vec![Some(bad), None]).is_err());
@@ -3589,7 +3602,7 @@ fn hu_leaf_values_price_a_flop_like_the_terminal_model() {
 /// and the size; a profile without one answers every raiser alike.
 #[test]
 fn raise_tilts_tell_raisers_and_sizes_apart() {
-    use solver::preflop::{dataset::TILT_LEN, BucketPolicy, ProfileResponse, SeatProfile};
+    use solver::preflop::{BucketPolicy, ProfileResponse, SeatProfile, dataset::TILT_LEN};
     let mut cfg = hu_push_fold_config(40.0);
     cfg.positions = ["CO", "BTN", "SB", "BB"].map(String::from).to_vec();
     cfg.posts = vec![0.0, 0.0, 0.5, 1.0];
@@ -3662,12 +3675,13 @@ fn raise_tilts_tell_raisers_and_sizes_apart() {
     assert!((folds(&s, &btn) - 0.6).abs() < 1e-4);
     assert!((folds(&s, &co) - odds(1.0)).abs() < 1e-4);
     assert!((folds(&s, &big) - odds(2.0)).abs() < 1e-4);
-    assert!(s
-        .set_table(
+    assert!(
+        s.set_table(
             vec![false; 4],
             vec![None, None, None, Some(profile(&[("raise", vec![0.0; 3])]))],
         )
-        .is_err());
+        .is_err()
+    );
     // a measured model hands its corrections to the profile made from it
     s.set_table(vec![false; 4], vec![None; 4]).unwrap();
     s.iterate();

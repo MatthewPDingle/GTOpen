@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::{
     observation_v1::Observation,
-    poker_reference_v1::{key, Game, Key},
+    poker_reference_v1::{Game, Key, key},
     state::State,
 };
 

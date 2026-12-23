@@ -1,11 +1,12 @@
 //! Offline GPU postflop labels, including per-hand best-response checks for both players.
 use std::{sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
+    Solver, Spot, SpotConfig, Storage,
     gpu::GpuSolver,
-    preflop::equity::{class_index, class_label, NUM_CLASSES},
-    rank, suit, Solver, Spot, SpotConfig, Storage,
+    preflop::equity::{NUM_CLASSES, class_index, class_label},
+    rank, suit,
 };
 
 fn main() -> Result<(), String> {

@@ -7,15 +7,16 @@ use std::collections::HashSet;
 
 use super::*;
 use crate::preflop::{
-    equity::EquityTable,
-    leaf3::{constant_net3, OUTPUTS3},
-    leafnet::constant_net,
     PreflopConfig,
+    equity::EquityTable,
+    leaf3::{OUTPUTS3, constant_net3},
+    leafnet::constant_net,
 };
 
 fn table() -> Arc<EquityTable> {
-    static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(300))).clone()
+    static T: std::sync::LazyLock<Arc<EquityTable>> =
+        std::sync::LazyLock::new(|| Arc::new(EquityTable::build(300)));
+    T.clone()
 }
 
 fn game(
@@ -277,7 +278,9 @@ impl<'a> Steps for Model<'a> {
                         Some((part, which))
                             if part == chunk.frontier.0 && (which == pu || which == np) => {}
                         other => {
-                            return Err(format!("terminal {nd}: equity cache filled for {other:?}"))
+                            return Err(format!(
+                                "terminal {nd}: equity cache filled for {other:?}"
+                            ));
                         }
                     }
                 }
@@ -523,7 +526,9 @@ fn every_read_finds_what_the_normal_plan_holds_there() {
                         );
                     }
                 }
-                let best: Vec<i32> = (0..np).map(|p| if p % 2 == 0 { 2 } else { 3 }).collect();
+                let best: Vec<i32> = (0..np)
+                    .map(|p| if p.is_multiple_of(2) { 2 } else { 3 })
+                    .collect();
                 model.clear_counts();
                 run_evaluation(&plan, &mut model, np, &best)
                     .unwrap_or_else(|err| panic!("{at}, evaluation, round {round}: {err}"));

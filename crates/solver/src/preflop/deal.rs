@@ -3,13 +3,13 @@
 
 use std::collections::HashMap;
 
-use crate::cards::{rank, suit, Card};
+use crate::cards::{Card, rank, suit};
 use crate::datagen::Rng;
 use crate::deal::{close_call, draw};
 
 use super::{
-    equity::{class_index, NUM_CLASSES},
-    PreflopSolver, KIND_ACTION,
+    KIND_ACTION, PreflopSolver,
+    equity::{NUM_CLASSES, class_index},
 };
 
 /// Deals tried for one that reaches the spot asked for.
@@ -184,8 +184,8 @@ impl PreflopSolver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preflop::equity::EquityTable;
     use crate::preflop::PreflopConfig;
+    use crate::preflop::equity::EquityTable;
     use std::sync::Arc;
 
     fn game() -> PreflopSolver {
@@ -253,9 +253,10 @@ mod tests {
             assert_eq!(s.nodes[node].actor as usize, d.seat);
             assert!(rank(d.cards.0) >= rank(d.cards.1));
         }
-        assert!(s
-            .deal_decision(Some(9), PfSpot::Any, false, &mut rng)
-            .is_err());
+        assert!(
+            s.deal_decision(Some(9), PfSpot::Any, false, &mut rng)
+                .is_err()
+        );
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! with the parts of the tree, prices each part's while that part is in
 //! place (`Refresh`, large_game.rs).
 use super::{
-    super::leafnet::{LeafNet, INPUTS},
+    super::leafnet::{INPUTS, LeafNet},
     net::NetGpu,
     *,
 };
@@ -440,9 +440,9 @@ impl PreflopGpu {
 mod tests {
     use super::*;
     use crate::preflop::{
-        equity::EquityTable,
-        leafnet::{pot_type_for_raises, LeafNet, LeafSpot, NEAR_ZERO_TAU},
         PreflopConfig,
+        equity::EquityTable,
+        leafnet::{LeafNet, LeafSpot, NEAR_ZERO_TAU, pot_type_for_raises},
     };
 
     /// Exact host mirror of `pf_net_normalize`, tiled 64x64x16 `pf_net_linear`
@@ -606,8 +606,9 @@ mod tests {
     }
 
     fn eq_table() -> Arc<EquityTable> {
-        static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
-        T.get_or_init(|| Arc::new(EquityTable::build(300))).clone()
+        static T: std::sync::LazyLock<Arc<EquityTable>> =
+            std::sync::LazyLock::new(|| Arc::new(EquityTable::build(300)));
+        T.clone()
     }
 
     #[test]

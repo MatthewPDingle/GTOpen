@@ -3,14 +3,14 @@
 //! Optional environment: AUDIT_CASE, AUDIT_BOARD, AUDIT_MAX_ITERATIONS (default 250).
 use std::{path::Path, sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
-    combo_index, parse_sizes,
+    Range, Solver, Spot, SpotConfig, StreetSizing, TreeConfig, combo_index, parse_sizes,
     preflop::{
-        equity::{class_index, EquityTable, NUM_CLASSES},
         RealizationFit,
+        equity::{EquityTable, NUM_CLASSES, class_index},
     },
-    rank, suit, Range, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
+    rank, suit,
 };
 
 const OUT: &str = "research/preflop-evolution/continuation/results.json";
@@ -161,7 +161,11 @@ fn main() {
                     solver.iterate();
                     if solver.iteration.is_multiple_of(25) || solver.iteration == max_iterations {
                         gap_pct = solver.exploitability() / pot * 100.0;
-                        eprintln!("{case} {board} rake {rake}% iteration {} gap {gap_pct:.5}% elapsed {:.1}s", solver.iteration, solve_start.elapsed().as_secs_f64());
+                        eprintln!(
+                            "{case} {board} rake {rake}% iteration {} gap {gap_pct:.5}% elapsed {:.1}s",
+                            solver.iteration,
+                            solve_start.elapsed().as_secs_f64()
+                        );
                         convergence.push(json!({"iteration": solver.iteration, "gap_pct_pot": gap_pct, "seconds": solve_start.elapsed().as_secs_f64()}));
                         if gap_pct <= 0.3 {
                             break;

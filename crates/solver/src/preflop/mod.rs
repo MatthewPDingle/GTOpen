@@ -59,14 +59,14 @@ mod convergence_fixed_units;
 use std::{
     cell::UnsafeCell,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
 };
 
 #[cfg(feature = "preflop-research")]
 pub use convergence_fixed_units::FixedUnitResearchState;
-use equity::{class_combos, class_prob, EquityTable, NUM_CLASSES};
+use equity::{EquityTable, NUM_CLASSES, class_combos, class_prob};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -378,24 +378,22 @@ impl PreflopConfig {
     /// raiser on the flop) picks the out-of-position list when one is set.
     fn mults_of(&self, actor: usize, raises: u8, oop: bool) -> &[f64] {
         if raises >= 2 {
-            if let Some(per) = &self.fourbet_mults_by_seat {
-                if !per[actor].is_empty() {
-                    return &per[actor];
-                }
+            if let Some(per) = &self.fourbet_mults_by_seat
+                && !per[actor].is_empty()
+            {
+                return &per[actor];
             }
-            if oop {
-                if let Some(out) = &self.fourbet_mults_oop {
-                    return out;
-                }
+            if oop && let Some(out) = &self.fourbet_mults_oop {
+                return out;
             }
             if let Some(global) = &self.fourbet_mults {
                 return global;
             }
         }
-        if let Some(per) = &self.raise_mults_by_seat {
-            if !per[actor].is_empty() {
-                return &per[actor];
-            }
+        if let Some(per) = &self.raise_mults_by_seat
+            && !per[actor].is_empty()
+        {
+            return &per[actor];
         }
         match &self.raise_mults_oop {
             Some(out) if oop => out,
@@ -647,15 +645,13 @@ pub const NUM_BUCKETS: usize = 5;
 /// A profile covering every bucket forces the seat's play everywhere —
 /// such a seat never needs solved averages.
 fn fully_ruled(p: &Option<SeatProfile>) -> bool {
-    p.as_ref()
-        .map(|prof| {
-            prof.response
-                .as_ref()
-                .and_then(|r| r.adaptive_from)
-                .is_none()
-                && (0..NUM_BUCKETS).all(|b| prof.buckets.get(b).is_some_and(|x| x.is_some()))
-        })
-        .unwrap_or(false)
+    p.as_ref().is_some_and(|prof| {
+        prof.response
+            .as_ref()
+            .and_then(|r| r.adaptive_from)
+            .is_none()
+            && (0..NUM_BUCKETS).all(|b| prof.buckets.get(b).is_some_and(|x| x.is_some()))
+    })
 }
 
 pub(crate) fn validate_profiles(profiles: &[Option<SeatProfile>]) -> Result<(), String> {
@@ -943,16 +939,18 @@ impl Arena {
     }
     #[inline]
     unsafe fn slice(&self) -> &[f32] {
-        &*self.0.get()
+        unsafe { &*self.0.get() }
     }
     #[allow(clippy::mut_from_ref)]
     #[inline]
     unsafe fn slice_mut(&self) -> &mut [f32] {
-        &mut *self.0.get()
+        unsafe { &mut *self.0.get() }
     }
     #[inline]
     unsafe fn add(&self, i: usize, v: f32) {
-        (&mut *self.0.get())[i] += v;
+        unsafe {
+            (&mut *self.0.get())[i] += v;
+        }
     }
 }
 
@@ -1201,8 +1199,9 @@ impl PreflopSolver {
             match RealizationFit::load_default() {
                 Ok(f) => Some(Arc::new(f)),
                 Err(e) => {
-                    realization_note =
-                        format!("realization fit unavailable ({e}) — balanced uses raw equity; legacy calibrated uses positional values");
+                    realization_note = format!(
+                        "realization fit unavailable ({e}) — balanced uses raw equity; legacy calibrated uses positional values"
+                    );
                     eprintln!("{realization_note}");
                     None
                 }
@@ -1600,28 +1599,26 @@ impl PreflopSolver {
             {
                 return None;
             }
-            if nd.bucket == BUCKET_VS_3BET {
-                if let Some(version) = prof
+            if nd.bucket == BUCKET_VS_3BET
+                && let Some(version) = prof
                     .response
                     .as_ref()
                     .and_then(|r| r.contextual_reraise.as_deref())
-                {
-                    if let Some(policy) = self.contextual_policy(node, version) {
-                        let sizing = if self.is_cold(nd) {
-                            prof.response
-                                .as_ref()
-                                .and_then(|r| r.cold_reraise.as_ref())
-                                .or_else(|| prof.buckets[BUCKET_VS_3BET as usize].as_ref())
-                        } else {
-                            prof.buckets[BUCKET_VS_3BET as usize].as_ref()
-                        };
-                        return Some(self.policy_sigma_with_sizes(
-                            node,
-                            &policy,
-                            sizing.unwrap_or(&policy),
-                        ));
-                    }
-                }
+                && let Some(policy) = self.contextual_policy(node, version)
+            {
+                let sizing = if self.is_cold(nd) {
+                    prof.response
+                        .as_ref()
+                        .and_then(|r| r.cold_reraise.as_ref())
+                        .or_else(|| prof.buckets[BUCKET_VS_3BET as usize].as_ref())
+                } else {
+                    prof.buckets[BUCKET_VS_3BET as usize].as_ref()
+                };
+                return Some(self.policy_sigma_with_sizes(
+                    node,
+                    &policy,
+                    sizing.unwrap_or(&policy),
+                ));
             }
             // A seat that LIMPED (or called) and now faces a raise plays its
             // limp-defence policy — built over its limp range at the
@@ -1648,16 +1645,16 @@ impl PreflopSolver {
             // bucket policy (real pools tighten vs big opens; a size-blind
             // policy overvalues large hero sizes in max-exploit studies).
             // Squeeze and re-raise buckets keep their single policies.
-            if nd.bucket == BUCKET_VS_RAISE {
-                if let Some(bands) = prof.vs_raise_bands.as_ref().filter(|b| !b.is_empty()) {
-                    let faced = self.faced_to(node);
-                    let pol = bands
-                        .iter()
-                        .find(|(max_to, _)| faced <= *max_to + 1e-9)
-                        .map(|(_, p)| p)
-                        .unwrap_or(&bands[bands.len() - 1].1);
-                    return Some(self.raise_sigma(node, prof, "raise", pol));
-                }
+            if nd.bucket == BUCKET_VS_RAISE
+                && let Some(bands) = prof.vs_raise_bands.as_ref().filter(|b| !b.is_empty())
+            {
+                let faced = self.faced_to(node);
+                let pol = bands
+                    .iter()
+                    .find(|(max_to, _)| faced <= *max_to + 1e-9)
+                    .map(|(_, p)| p)
+                    .unwrap_or(&bands[bands.len() - 1].1);
+                return Some(self.raise_sigma(node, prof, "raise", pol));
             }
             if let Some(pol) = prof
                 .buckets
@@ -1838,7 +1835,10 @@ impl PreflopSolver {
             .adaptive_from
             .is_some_and(|f| context.to_call + 1e-9 >= self.cfg.stack_of(nd.actor as usize) * f)
         {
-            Some(format!("Adaptive response: faced amount is at least {:.0}% of stack; the solver learns this response instead of forcing the contextual model.",response.adaptive_from.unwrap()*100.0))
+            Some(format!(
+                "Adaptive response: faced amount is at least {:.0}% of stack; the solver learns this response instead of forcing the contextual model.",
+                response.adaptive_from.unwrap() * 100.0
+            ))
         } else {
             contextual::support_note(&self.cfg)
         };
@@ -1852,9 +1852,14 @@ impl PreflopSolver {
             });
         }
         let prediction = contextual::predict(version, &self.cfg, nd.actor as usize, &context);
-        let (active,note) = match prediction {
-            Ok(p) => (p.policy.is_some(),p.note),
-            Err(e) => (false,format!("Contextual prediction unavailable ({e}); using the saved non-contextual policy.")),
+        let (active, note) = match prediction {
+            Ok(p) => (p.policy.is_some(), p.note),
+            Err(e) => (
+                false,
+                format!(
+                    "Contextual prediction unavailable ({e}); using the saved non-contextual policy."
+                ),
+            ),
         };
         Some(contextual::ContextualStatus {
             version: version.clone(),
@@ -1960,10 +1965,10 @@ impl PreflopSolver {
                 (pass_t, c),
                 (fold_t, f),
             ] {
-                if let Some(a) = target {
-                    if mass > 0.0 {
-                        sigma[a * NUM_CLASSES + h] += mass;
-                    }
+                if let Some(a) = target
+                    && mass > 0.0
+                {
+                    sigma[a * NUM_CLASSES + h] += mass;
                 }
             }
             let tot: f32 = (0..na).map(|a| sigma[a * NUM_CLASSES + h]).sum();
@@ -2677,10 +2682,10 @@ impl PreflopSolver {
         if opponents.is_empty() {
             return out;
         }
-        if opponents.len() >= 2 {
-            if let Some(model) = &self.multiway {
-                return self.multiway_shares(model, opponents);
-            }
+        if opponents.len() >= 2
+            && let Some(model) = &self.multiway
+        {
+            return self.multiway_shares(model, opponents);
         }
         if let [dist] = opponents {
             // Symmetrized so a two-way pot pays out exactly what is in it
@@ -3213,7 +3218,10 @@ impl PreflopSolver {
             .iter()
             .all(|v| *v <= 0.0)
         {
-            Some(format!("Not solved — {} has no accumulated strategy at this point. Re-solve after applying the player models.", self.cfg.positions[nd.actor as usize]))
+            Some(format!(
+                "Not solved — {} has no accumulated strategy at this point. Re-solve after applying the player models.",
+                self.cfg.positions[nd.actor as usize]
+            ))
         } else {
             None
         }
@@ -3244,7 +3252,10 @@ impl PreflopSolver {
                 reaches[actor][h] *= sigma[a * NUM_CLASSES + h];
             }
             if unreachable.is_none() && reaches[actor].iter().all(|w| *w == 0.0) {
-                unreachable = Some(format!("Unreachable branch — {} never takes {} with the range arriving here under the current model/strategy. Choose a used action, or change the model and re-solve.", self.cfg.positions[actor], nd.actions[a].label));
+                unreachable = Some(format!(
+                    "Unreachable branch — {} never takes {} with the range arriving here under the current model/strategy. Choose a used action, or change the model and re-solve.",
+                    self.cfg.positions[actor], nd.actions[a].label
+                ));
             }
             node = self.child(node, a);
         }
@@ -3616,10 +3627,10 @@ impl PreflopSolver {
         };
         let fourbet = stats.fourbet.unwrap_or(stats.threebet * 0.4);
         let mut targets = [(0f64, 0f64); NUM_BUCKETS]; // (continue, raise)
-                                                       // Entry buckets: the measured first-in / vs-limpers rates when
-                                                       // given; else PFR raises and the VPIP−PFR gap limps — the only
-                                                       // reading of VPIP/PFR alone, and a poor one for regs, whose gap is
-                                                       // calls (a 17/12 TAG open-limps ~2%, not 5%).
+        // Entry buckets: the measured first-in / vs-limpers rates when
+        // given; else PFR raises and the VPIP−PFR gap limps — the only
+        // reading of VPIP/PFR alone, and a poor one for regs, whose gap is
+        // calls (a 17/12 TAG open-limps ~2%, not 5%).
         let gap = ((stats.vpip - stats.pfr) / 100.0).max(0.0);
         let fi_raise = stats
             .open_raise
@@ -3942,14 +3953,13 @@ impl PreflopSolver {
         // with in any of the entry buckets (built first — bucket order)
         let mut raise_range = vec![0f64; NUM_CLASSES];
         for (b, &(t_cont, t_raise)) in targets.iter().enumerate() {
-            if b == BUCKET_VS_LIMPS as usize {
-                if let Some(c) = limp_contexts
+            if b == BUCKET_VS_LIMPS as usize
+                && let Some(c) = limp_contexts
                     .iter()
                     .find(|c| c.free_check == free_limp && c.limpers == 1)
-                {
-                    buckets.push(Some(c.policy.clone()));
-                    continue;
-                }
+            {
+                buckets.push(Some(c.policy.clone()));
+                continue;
             }
             if b != BUCKET_VS_3BET as usize {
                 let key = match b as u8 {
@@ -3963,22 +3973,23 @@ impl PreflopSolver {
                     continue;
                 }
             }
-            if b == BUCKET_UNOPENED as usize && !paid_bb_entry {
-                if let Some(p) = dataset_row.and_then(|r| r.opening.as_ref()) {
-                    let mut p = p.clone();
-                    p.raise_size = stats.raise_size.clone();
-                    if stats.raise_size == "jam" {
-                        for h in 0..NUM_CLASSES {
-                            p.jam[h] += p.raise[h];
-                            p.raise[h] = 0.0;
-                        }
-                        p.raise_size = "max".into();
-                        p.raise_sizes.clear();
-                        p.raise_multiples.clear();
+            if b == BUCKET_UNOPENED as usize
+                && !paid_bb_entry
+                && let Some(p) = dataset_row.and_then(|r| r.opening.as_ref())
+            {
+                let mut p = p.clone();
+                p.raise_size = stats.raise_size.clone();
+                if stats.raise_size == "jam" {
+                    for h in 0..NUM_CLASSES {
+                        p.jam[h] += p.raise[h];
+                        p.raise[h] = 0.0;
                     }
-                    buckets.push(Some(p));
-                    continue;
+                    p.raise_size = "max".into();
+                    p.raise_sizes.clear();
+                    p.raise_multiples.clear();
                 }
+                buckets.push(Some(p));
+                continue;
             }
             if b == BUCKET_VS_3BET as usize {
                 // HUD "fold to 3-bet" is defined for the FIRST raiser: fill
@@ -5189,24 +5200,24 @@ pub fn archetypes_all() -> Vec<Archetype> {
             .find(|p| std::path::Path::new(p).exists())
             .map(|p| p.to_string())
     });
-    if let Some(path) = file {
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            match serde_json::from_str::<Vec<Archetype>>(&text) {
-                Ok(list) => {
-                    for a in list {
-                        if validate_stats(&a.stats).is_err() {
-                            eprintln!("archetypes.json: skipping {:?} (invalid stats)", a.name);
-                            continue;
-                        }
-                        if let Some(slot) = out.iter_mut().find(|x| x.name == a.name) {
-                            *slot = a;
-                        } else {
-                            out.push(a);
-                        }
+    if let Some(path) = file
+        && let Ok(text) = std::fs::read_to_string(&path)
+    {
+        match serde_json::from_str::<Vec<Archetype>>(&text) {
+            Ok(list) => {
+                for a in list {
+                    if validate_stats(&a.stats).is_err() {
+                        eprintln!("archetypes.json: skipping {:?} (invalid stats)", a.name);
+                        continue;
+                    }
+                    if let Some(slot) = out.iter_mut().find(|x| x.name == a.name) {
+                        *slot = a;
+                    } else {
+                        out.push(a);
                     }
                 }
-                Err(e) => eprintln!("archetypes.json: {e}"),
             }
+            Err(e) => eprintln!("archetypes.json: {e}"),
         }
     }
     out

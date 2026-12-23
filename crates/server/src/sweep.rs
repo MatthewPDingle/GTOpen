@@ -13,7 +13,7 @@
 //! are recorded as points only: their sizes differ per board.
 
 use solver::size_sweep::{self, BoardSweep, SizePoint};
-use solver::warm::{WarmSource, WARM_CLOCK};
+use solver::warm::{WARM_CLOCK, WarmSource};
 
 use super::*;
 
@@ -597,10 +597,10 @@ fn run(
         let _ = write_all(&rows, &boards, variants, false);
     }
     let done = rows.len();
-    if let Err(e) = write_all(&rows, &boards, variants, err.is_empty() && !stopped) {
-        if err.is_empty() {
-            err = e;
-        }
+    if let Err(e) = write_all(&rows, &boards, variants, err.is_empty() && !stopped)
+        && err.is_empty()
+    {
+        err = e;
     }
     if !err.is_empty() {
         mark_report_failed(path, &err);
@@ -752,7 +752,10 @@ mod tests {
                 c.ev_pct
             );
             // rounds are the solve's own, not counted from the warm clock
-            assert_eq!(wd["iterations"].as_u64().unwrap() % 20, 0, "{wd}");
+            assert!(
+                wd["iterations"].as_u64().unwrap().is_multiple_of(20),
+                "{wd}"
+            );
         }
         assert!(
             rounds(&warm[1..]) < rounds(&cold[1..]),
@@ -852,11 +855,8 @@ mod tests {
             freqs.push(d["bet_freq"].as_f64().unwrap());
             points.push(p);
         }
-        for w in points.windows(2) {
-            assert!(
-                w[1].ev_pct > w[0].ev_pct,
-                "EV must rise with size: {points:?}"
-            );
+        for [a, b] in points.array_windows::<2>() {
+            assert!(b.ev_pct > a.ev_pct, "EV must rise with size: {points:?}");
         }
         // and by the textbook amount: value bets win P + bP/(1+b) against a
         // caller who calls 1/(1+b), bluffs and checks win 0, so the bettor's
@@ -876,8 +876,8 @@ mod tests {
         }
         // polarized bettor: bets all value + some air; a bigger bet bluffs
         // MORE (b/(1+b) of the value), so the bet frequency rises too
-        for w in freqs.windows(2) {
-            assert!(w[1] > w[0] - 1e-3, "bet frequencies {freqs:?}");
+        for &[a, b] in freqs.array_windows::<2>() {
+            assert!(b > a - 1e-3, "bet frequencies {freqs:?}");
         }
         let edge = size_sweep::refine(&mut points, spec.refine, |_| -> Result<SizePoint, ()> {
             panic!("an edge optimum must not refine")

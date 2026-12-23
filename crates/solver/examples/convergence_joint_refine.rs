@@ -1,8 +1,8 @@
 //! Offline alternating upstream/conditional GPU refinement. No live resume.
 use std::{collections::HashSet, sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopSolver};
+use serde_json::{Value, json};
+use solver::preflop::{PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();

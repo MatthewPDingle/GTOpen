@@ -97,7 +97,7 @@ impl PreflopGpu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preflop::{equity::EquityTable, PreflopConfig};
+    use crate::preflop::{PreflopConfig, equity::EquityTable};
 
     fn fixture() -> PreflopSolver {
         let eq = Arc::new(EquityTable::build(8));
@@ -154,9 +154,11 @@ mod tests {
         };
         let mut base = make(false);
         let mut candidate = make(true);
-        assert!(candidate
-            .enable_research_normalized_pair_control(100)
-            .is_err());
+        assert!(
+            candidate
+                .enable_research_normalized_pair_control(100)
+                .is_err()
+        );
         assert!(candidate.enable_research_normalized_regret().is_err());
         assert!(candidate.enable_research_control_variate(1, 100).is_err());
         let p = 1;
@@ -221,12 +223,14 @@ mod tests {
             let actual = gpu.gaps_and_evs().unwrap();
             gpu.sync_to_cpu(&mut state).unwrap();
             let expected = state.gaps_and_evs();
-            assert!(actual
-                .0
-                .iter()
-                .chain(&actual.1)
-                .zip(expected.0.iter().chain(&expected.1))
-                .all(|(a, b)| (a - b).abs() < 0.005));
+            assert!(
+                actual
+                    .0
+                    .iter()
+                    .chain(&actual.1)
+                    .zip(expected.0.iter().chain(&expected.1))
+                    .all(|(a, b)| (a - b).abs() < 0.005)
+            );
             assert!(!gpu.research_pair_control.as_ref().unwrap().learning);
             records.push(state.arena_snapshot());
         }
@@ -316,11 +320,12 @@ mod tests {
             let (gaps, evs) = gpu.gaps_and_evs().unwrap();
             gpu.sync_to_cpu(&mut s).unwrap();
             let cpu = s.gaps_and_evs();
-            assert!(gaps
-                .iter()
-                .chain(&evs)
-                .zip(cpu.0.iter().chain(&cpu.1))
-                .all(|(a, b)| (a - b).abs() < 0.005));
+            assert!(
+                gaps.iter()
+                    .chain(&evs)
+                    .zip(cpu.0.iter().chain(&cpu.1))
+                    .all(|(a, b)| (a - b).abs() < 0.005)
+            );
             records.push((s.arena_snapshot(), gaps, evs));
         }
         assert_eq!(records[0], records[1]);

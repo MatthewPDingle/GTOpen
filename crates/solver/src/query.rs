@@ -10,7 +10,7 @@ pub use crate::contextual_postflop::{
 use crate::{
     cards::*,
     cfr::Solver,
-    contextual_postflop::{adjust_betting, BettingHistory},
+    contextual_postflop::{BettingHistory, adjust_betting},
     game::Dealt,
     tree::{Action, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
@@ -1333,18 +1333,18 @@ impl PostflopStats {
         if let Some(data) = &self.contextual_betting {
             data.validate()?;
         }
-        if let Some(p) = self.bet_pct {
-            if !p.is_finite() || p < 0.0 {
-                return Err(format!(
-                    "the usual bet must be 0% of the pot or more, got {p}"
-                ));
-            }
+        if let Some(p) = self.bet_pct
+            && (!p.is_finite() || p < 0.0)
+        {
+            return Err(format!(
+                "the usual bet must be 0% of the pot or more, got {p}"
+            ));
         }
         for (name, v) in [("lead", self.lead), ("stab", self.stab)] {
-            if let Some(v) = v {
-                if !v.is_finite() || !(0.0..=100.0).contains(&v) {
-                    return Err(format!("{name} must be between 0 and 100, got {v}"));
-                }
+            if let Some(v) = v
+                && (!v.is_finite() || !(0.0..=100.0).contains(&v))
+            {
+                return Err(format!("{name} must be between 0 and 100, got {v}"));
             }
         }
         Ok(())
@@ -1729,47 +1729,48 @@ impl ProfileWalk<'_> {
         let pref = stats.preferred_size(&sizes);
 
         // pre-existing manual lock wins (point read > profile), like preflop
-        if let Some(lbl) = self.solver.lock_labels.get(&node_idx) {
-            if !lbl.starts_with(PROFILE_LABEL) {
-                return self.solver.locks[&node_idx].clone();
-            }
+        if let Some(lbl) = self.solver.lock_labels.get(&node_idx)
+            && !lbl.starts_with(PROFILE_LABEL)
+        {
+            return self.solver.locks[&node_idx].clone();
         }
 
         // Contextual no-initiative bets are bounded tilts of ALL solved bet
         // sizes, not a rake to a pooled frequency or a forced min/max size.
-        if !facing && (aggressor != Some(villain) || !history.known) {
-            if let Some(data) = &stats.contextual_betting {
-                let mut sigma = vec![0f32; na * nh];
-                self.solver.solved_strategy_into(node, &mut sigma);
-                let evidence = adjust_betting(
-                    &mut sigma,
-                    acts,
-                    reach,
-                    data,
-                    history.kind(villain, node.street),
-                    node.street,
-                    self.pot_type,
-                );
-                let mass: f64 = reach.iter().map(|&w| w as f64).sum();
-                if !aggro.is_empty() {
-                    let done = mass * evidence.achieved as f64 / 100.0;
-                    found.played.push((7, mass, done));
-                    let target = mass * evidence.target as f64 / 100.0;
-                    found.contextual_targets.push(target);
-                }
-                let label = format!(
-                    "{PROFILE_LABEL} {} {} {:.1}% ({} observations; bounded, solved hand/size mix)",
-                    ["flop", "turn", "river"][st],
-                    evidence.kind,
-                    evidence.achieved,
-                    evidence.opportunities
-                );
-                found.locks.push((node_idx, sigma.clone(), label));
-                if node_idx == 0 {
-                    found.root_evidence = Some(evidence);
-                }
-                return sigma;
+        if !facing
+            && (aggressor != Some(villain) || !history.known)
+            && let Some(data) = &stats.contextual_betting
+        {
+            let mut sigma = vec![0f32; na * nh];
+            self.solver.solved_strategy_into(node, &mut sigma);
+            let evidence = adjust_betting(
+                &mut sigma,
+                acts,
+                reach,
+                data,
+                history.kind(villain, node.street),
+                node.street,
+                self.pot_type,
+            );
+            let mass: f64 = reach.iter().map(|&w| w as f64).sum();
+            if !aggro.is_empty() {
+                let done = mass * evidence.achieved as f64 / 100.0;
+                found.played.push((7, mass, done));
+                let target = mass * evidence.target as f64 / 100.0;
+                found.contextual_targets.push(target);
             }
+            let label = format!(
+                "{PROFILE_LABEL} {} {} {:.1}% ({} observations; bounded, solved hand/size mix)",
+                ["flop", "turn", "river"][st],
+                evidence.kind,
+                evidence.achieved,
+                evidence.opportunities
+            );
+            found.locks.push((node_idx, sigma.clone(), label));
+            if node_idx == 0 {
+                found.root_evidence = Some(evidence);
+            }
+            return sigma;
         }
 
         let mut target = vec![0f32; na];

@@ -8,12 +8,12 @@ use std::{
     time::Instant,
 };
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
     gpu::{StoredContinuationGpu, StoredWorkspace},
     parse_sizes,
     preflop::equity::{class_index, class_label},
-    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
 };
 
 fn files_equal(a: &Path, b: &Path) -> std::io::Result<()> {

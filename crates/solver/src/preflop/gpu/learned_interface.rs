@@ -1,7 +1,7 @@
 //! Offline chance/value interface. The two-player root uses an exact legal-pair
 //! prior. Larger games reset that prior on first reaching two live seats; this
 //! explicitly ignores folded-card bunching and is not exact multiplayer dealing.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::*;
 use crate::preflop::KIND_FOLD_WIN;
@@ -134,11 +134,7 @@ impl PreflopGpu {
             let mut sigma = vec![0.; na * NUM_CLASSES];
             for h in 0..NUM_CLASSES {
                 let a = if i == 0 && na > 2 {
-                    if h % 2 == 0 {
-                        0
-                    } else {
-                        na - 1
-                    }
+                    if h.is_multiple_of(2) { 0 } else { na - 1 }
                 } else {
                     (h + i) % na
                 };
@@ -228,7 +224,9 @@ impl PreflopGpu {
                         }) as f32
                 })
                 .collect();
-            summary["scope"]=json!("Two-player physical class-pair chance with configured rake. Fixed Balanced continuation; no learned pricing or multiway support. CPU queries and saves are not converted.");
+            summary["scope"] = json!(
+                "Two-player physical class-pair chance with configured rake. Fixed Balanced continuation; no learned pricing or multiway support. CPU queries and saves are not converted."
+            );
             summary["rake_pct"] = json!(s.cfg.rake_pct);
             summary["rake_cap"] = json!(s.cfg.rake_cap);
             summary["no_flop_no_drop"] = json!(s.cfg.no_flop_no_drop);

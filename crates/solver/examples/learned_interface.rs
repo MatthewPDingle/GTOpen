@@ -1,8 +1,8 @@
 //! Standalone research only; never load its policy saves in the ordinary app.
 use std::{path::Path, sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopConfig, PreflopSolver};
+use serde_json::{Value, json};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
 fn write(p: impl AsRef<Path>, v: &Value) -> Result<(), String> {
     std::fs::write(p, serde_json::to_vec(v).unwrap()).map_err(|e| e.to_string())
 }
@@ -16,22 +16,22 @@ fn paths(s: &PreflopSolver) -> Vec<Vec<usize>> {
             break;
         }
         out.push(prefix.clone());
-        if prefix.is_empty() || n.actor as usize == s.n.saturating_sub(3) {
-            if let Some(a) = n.actions.iter().position(|a| a.label.starts_with("Raise")) {
-                let mut p = prefix.clone();
-                p.push(a);
-                for _ in 0..s.n {
-                    let (i, _) = s.walk(&p).unwrap();
-                    let n = &s.nodes[i];
-                    if n.kind != 0 {
-                        break;
-                    }
-                    out.push(p.clone());
-                    if let Some(f) = n.actions.iter().position(|a| a.label == "Fold") {
-                        p.push(f);
-                    } else {
-                        break;
-                    }
+        if (prefix.is_empty() || n.actor as usize == s.n.saturating_sub(3))
+            && let Some(a) = n.actions.iter().position(|a| a.label.starts_with("Raise"))
+        {
+            let mut p = prefix.clone();
+            p.push(a);
+            for _ in 0..s.n {
+                let (i, _) = s.walk(&p).unwrap();
+                let n = &s.nodes[i];
+                if n.kind != 0 {
+                    break;
+                }
+                out.push(p.clone());
+                if let Some(f) = n.actions.iter().position(|a| a.label == "Fold") {
+                    p.push(f);
+                } else {
+                    break;
                 }
             }
         }
@@ -206,7 +206,7 @@ fn main() -> Result<(), String> {
     let time = Instant::now();
     for _ in 0..steps {
         g.iterate(&mut s)?;
-        if s.iteration % 25 == 0 {
+        if s.iteration.is_multiple_of(25) {
             println!(
                 "iteration {} elapsed {:.2}",
                 s.iteration,

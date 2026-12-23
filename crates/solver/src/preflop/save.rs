@@ -12,8 +12,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
+    KIND_ACTION, PreflopConfig, PreflopSolver, SeatProfile,
     equity::{EquityTable, NUM_CLASSES},
-    PreflopConfig, PreflopSolver, SeatProfile, KIND_ACTION,
 };
 
 const MAGIC_LEGACY: &[u8] = b"GTOPREFLOP1\n";
@@ -125,30 +125,30 @@ fn validate_header(s: &PreflopSolver, header: &Header) -> Result<(), String> {
     if header.seat_frozen.len() != s.n || header.seat_profiles.len() != s.n {
         return Err("save is inconsistent (seat count mismatch)".to_string());
     }
-    if let Some(h) = header.hero {
-        if h >= s.n {
-            return Err(format!(
-                "save is inconsistent (hero seat {h}, but the game has {} seats)",
-                s.n
-            ));
-        }
+    if let Some(h) = header.hero
+        && h >= s.n
+    {
+        return Err(format!(
+            "save is inconsistent (hero seat {h}, but the game has {} seats)",
+            s.n
+        ));
     }
-    if let Some((seat, _)) = header.hero_backup {
-        if seat >= s.n || header.hero != Some(seat) {
-            return Err(format!(
-                "save is inconsistent (hero backup for seat {seat}, hero is {:?})",
-                header.hero
-            ));
-        }
+    if let Some((seat, _)) = header.hero_backup
+        && (seat >= s.n || header.hero != Some(seat))
+    {
+        return Err(format!(
+            "save is inconsistent (hero backup for seat {seat}, hero is {:?})",
+            header.hero
+        ));
     }
-    if let Some(f) = &header.pre_hero_frozen {
-        if f.len() != s.n {
-            return Err(format!(
-                "save is inconsistent (pre-hero frozen flags have {} entries for {} seats)",
-                f.len(),
-                s.n
-            ));
-        }
+    if let Some(f) = &header.pre_hero_frozen
+        && f.len() != s.n
+    {
+        return Err(format!(
+            "save is inconsistent (pre-hero frozen flags have {} entries for {} seats)",
+            f.len(),
+            s.n
+        ));
     }
     for (idx, sigma) in &header.point_locks {
         let node = s.nodes.get(*idx as usize).ok_or_else(|| {
@@ -409,12 +409,12 @@ impl PreflopSolver {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::OnceLock;
+    use std::sync::LazyLock;
 
     use super::*;
 
     fn fixture() -> PreflopSolver {
-        static EQ: OnceLock<Arc<EquityTable>> = OnceLock::new();
+        static EQ: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(8)));
         let cfg = PreflopConfig {
             bb_ante: 0.0,
             splash: 0.0,
@@ -450,11 +450,7 @@ mod tests {
             raise_mults_by_seat: None,
             icm: None,
         };
-        PreflopSolver::new(
-            cfg,
-            EQ.get_or_init(|| Arc::new(EquityTable::build(8))).clone(),
-        )
-        .unwrap()
+        PreflopSolver::new(cfg, EQ.clone()).unwrap()
     }
 
     fn rewrite_model(path: &str, model: Option<&str>) {
@@ -511,10 +507,12 @@ mod tests {
             }
             if model == "coupled_deck_v1" {
                 rewrite_model(path, None);
-                assert!(PreflopSolver::load_game(path, original.eq.clone())
-                    .err()
-                    .unwrap()
-                    .contains("missing its multiway equity model"));
+                assert!(
+                    PreflopSolver::load_game(path, original.eq.clone())
+                        .err()
+                        .unwrap()
+                        .contains("missing its multiway equity model")
+                );
             }
         }
         // Files predating this field are legacy, even under a new default.

@@ -1,7 +1,7 @@
 //! How far two solves of one game are from each other, decision by decision.
 use serde::Serialize;
 
-use super::{equity::class_prob, PreflopSolver, KIND_ACTION, NUM_CLASSES};
+use super::{KIND_ACTION, NUM_CLASSES, PreflopSolver, equity::class_prob};
 
 /// Average-strategy distance of a candidate solve from a reference solve.
 /// Every decision of a hand class is weighted by how often the reference

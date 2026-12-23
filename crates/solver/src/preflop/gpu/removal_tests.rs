@@ -4,12 +4,13 @@
 //! and the exact 3-way table.
 use super::*;
 use crate::preflop::{
-    equity::EquityTable, leafnet::constant_net, three_way::tests::small, PreflopConfig,
+    PreflopConfig, equity::EquityTable, leafnet::constant_net, three_way::tests::small,
 };
 
 fn table() -> Arc<EquityTable> {
-    static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(300))).clone()
+    static T: std::sync::LazyLock<Arc<EquityTable>> =
+        std::sync::LazyLock::new(|| Arc::new(EquityTable::build(300)));
+    T.clone()
 }
 
 fn close(a: &(Vec<f64>, Vec<f64>), b: &(Vec<f64>, Vec<f64>)) -> bool {
@@ -277,7 +278,10 @@ fn blockers_learn_the_same_on_the_shared_and_normal_plans() {
                     .zip(&y[..len])
                     .map(|(u, v)| (u - v).abs())
                     .fold(0f32, f32::max);
-                assert_eq!(differing, 0, "{name}, round {round}: {differing} of {len} {what} differ, largest by {worst:e}");
+                assert_eq!(
+                    differing, 0,
+                    "{name}, round {round}: {differing} of {len} {what} differ, largest by {worst:e}"
+                );
             }
             let (x, y) = (fast.gaps_and_evs().unwrap(), normal.gaps_and_evs().unwrap());
             assert!(

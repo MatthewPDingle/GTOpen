@@ -356,10 +356,12 @@ mod tests {
         assert_eq!(v.best_grid, 50.0);
         assert!((v.best - 42.0).abs() <= 3.0, "refined best {}", v.best);
         assert!(v.best_ev_pct >= f(50.0).ev_pct);
-        assert!(points
-            .iter()
-            .filter(|p| p.refined)
-            .all(|p| p.size > 33.0 && p.size < 75.0));
+        assert!(
+            points
+                .iter()
+                .filter(|p| p.refined)
+                .all(|p| p.size > 33.0 && p.size < 75.0)
+        );
     }
 
     #[test]

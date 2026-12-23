@@ -1,8 +1,8 @@
 //! Read-only conditional audit for an explicit, preregistered path list.
 use std::sync::Arc;
 
-use serde_json::{json, Value};
-use solver::preflop::{equity::EquityTable, PreflopSolver};
+use serde_json::{Value, json};
+use solver::preflop::{PreflopSolver, equity::EquityTable};
 fn main() -> Result<(), String> {
     let a: Vec<_> = std::env::args().skip(1).collect();
     if a.len() != 3 {

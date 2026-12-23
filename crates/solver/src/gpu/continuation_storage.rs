@@ -5,9 +5,9 @@ use cudarc::driver::{CudaFunction, CudaModule, CudaSlice, PushKernelArg};
 
 use super::SymmetricContinuationGpu;
 use crate::{
-    gpu::{plan::GpuPlan, GpuSolver, PinnedBuf},
-    store::Store,
     Algorithm, Solver, Spot,
+    gpu::{GpuSolver, PinnedBuf, plan::GpuPlan},
+    store::Store,
 };
 #[path = "continuation_disk_state_tests.rs"]
 mod disk_state;
@@ -361,11 +361,13 @@ impl StoredContinuationGpu {
         let lengths = std::array::from_fn(|k| arrays[k].len());
         let (_, loaded) =
             DiskState::reopen(root, 7, 37, lengths, descriptor).map_err(|e| e.to_string())?;
-        assert!(arrays
-            .iter()
-            .flatten()
-            .zip(loaded.iter().flatten())
-            .all(|(a, b)| a.to_bits() == b.to_bits()));
+        assert!(
+            arrays
+                .iter()
+                .flatten()
+                .zip(loaded.iter().flatten())
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
         let mut rejected = 0;
         for k in 0..8 {
             let mut bad = descriptor;

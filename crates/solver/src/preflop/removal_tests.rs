@@ -1,16 +1,16 @@
 //! Blockers (card removal): terminal values against a count over real
 //! cards, and a heads-up solve checked card by card.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use super::{
-    equity::{class_index, class_prob, EquityTable, NUM_CLASSES},
+    equity::{EquityTable, NUM_CLASSES, class_index, class_prob},
     *,
 };
 
 fn table() -> Arc<EquityTable> {
-    static T: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(200))).clone()
+    static T: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(200)));
+    T.clone()
 }
 
 fn cfg(json: serde_json::Value) -> PreflopConfig {
@@ -19,8 +19,7 @@ fn cfg(json: serde_json::Value) -> PreflopConfig {
 
 /// Every two-card combo as (class, card, card), cards as rank*4+suit.
 fn combos() -> &'static [(usize, u8, u8)] {
-    static C: OnceLock<Vec<(usize, u8, u8)>> = OnceLock::new();
-    C.get_or_init(|| {
+    static C: LazyLock<Vec<(usize, u8, u8)>> = LazyLock::new(|| {
         let mut v = Vec::new();
         for a in 0..52u8 {
             for b in (a + 1)..52 {
@@ -29,7 +28,8 @@ fn combos() -> &'static [(usize, u8, u8)] {
             }
         }
         v
-    })
+    });
+    C.as_slice()
 }
 
 fn disjoint(x: &(usize, u8, u8), y: &(usize, u8, u8)) -> bool {
@@ -310,7 +310,9 @@ fn heads_up_game_with_blockers_is_unexploitable_card_by_card() {
     };
     let (own_b, cards_b) = game(true);
     let (own_p, cards_p) = game(false);
-    eprintln!("blockers: own gap {own_b:.5}, card-level gap {cards_b:.5}; plain: own {own_p:.5}, card-level {cards_p:.5}");
+    eprintln!(
+        "blockers: own gap {own_b:.5}, card-level gap {cards_b:.5}; plain: own {own_p:.5}, card-level {cards_p:.5}"
+    );
     // With blockers the solver's own gap is the real one, dealing real cards.
     assert!((own_b - cards_b).abs() < 2e-3, "{own_b} vs {cards_b}");
     assert!(cards_b < 0.01, "{cards_b}");

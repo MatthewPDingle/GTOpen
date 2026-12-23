@@ -12,8 +12,8 @@
 use std::{sync::Arc, time::Instant};
 
 use solver::{
-    multiway::{MwSolver, MwSpot, MwSpotConfig},
     Algorithm, Storage,
+    multiway::{MwSolver, MwSpot, MwSpotConfig},
 };
 
 fn main() {
@@ -65,6 +65,7 @@ fn main() {
             max_cards_per_group: std::env::var("SOLVER_GPU_GROUP")
                 .ok()
                 .and_then(|s| s.parse().ok()),
+            no_isomorphism: false,
         };
         let ti = Instant::now();
         let mut gpu = solver::multiway::gpu::MwGpuSolver::with_options(spot.clone(), algo, &opts)
@@ -86,7 +87,7 @@ fn main() {
             if it == 1 {
                 println!("first iteration (includes JIT): {:.1} ms", solve_time * 1e3);
             }
-            if it % check == 0 || it == iters {
+            if it.is_multiple_of(check) || it == iters {
                 let te = Instant::now();
                 let pr = gpu
                     .progress(t.elapsed().as_secs_f64())
@@ -127,7 +128,7 @@ fn main() {
         let ti = Instant::now();
         s.iterate();
         solve_time += ti.elapsed().as_secs_f64();
-        if it % check == 0 || it == iters {
+        if it.is_multiple_of(check) || it == iters {
             let pr = s.progress(t.elapsed().as_secs_f64());
             println!(
                 "iter {:5} {:8.2}s  {:.1} ms/iter  exploit {:.3}% pot  gaps {:?}",

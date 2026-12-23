@@ -275,10 +275,12 @@ fn cross_player_inventory_from_saved_state() {
         (g.stream.clone_dtoh(&g.d_reach_mass).unwrap(), &mass),
     ] {
         assert_eq!(actual.len(), expected.len());
-        assert!(actual
-            .iter()
-            .zip(expected)
-            .all(|(a, b)| a.to_bits() == b.to_bits()));
+        assert!(
+            actual
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
     }
     assert_eq!(age, s.iteration);
     let result = json!({"input":input,"players":s.n,"nodes":s.nodes.len(),"iteration":age,"batch":g.mw_batch,

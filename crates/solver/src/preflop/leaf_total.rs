@@ -38,10 +38,10 @@
 //!
 //! None of them changes how a total is split between the players.
 use std::cmp::Ordering;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 use super::{
-    equity::{class_parts, NUM_CLASSES},
+    equity::{NUM_CLASSES, class_parts},
     leafnet::POT_TYPES,
 };
 
@@ -124,7 +124,7 @@ impl LeafBooks {
             other => {
                 return Err(format!(
                     "PREFLOP_LEAF_PIN must be off, exact or rule, not \"{other}\""
-                ))
+                ));
             }
         };
         let sum = match sum {
@@ -133,7 +133,7 @@ impl LeafBooks {
             other => {
                 return Err(format!(
                     "PREFLOP_LEAF_PIN_SUM must be dealt or plain, not \"{other}\""
-                ))
+                ));
             }
         };
         let blocking = match blocking {
@@ -142,7 +142,7 @@ impl LeafBooks {
             other => {
                 return Err(format!(
                     "PREFLOP_LEAF_BLOCKING must be off or on, not \"{other}\""
-                ))
+                ));
             }
         };
         Ok(LeafBooks { pin, sum, blocking })
@@ -230,7 +230,7 @@ impl TotalRule {
             other => {
                 return Err(format!(
                     "total_rule form must be \"linear\" or \"share\", not {other:?}"
-                ))
+                ));
             }
         };
         let numbers =
@@ -332,8 +332,7 @@ pub fn leaf_total(
 /// card: `[h * 169 + g]`. Pocket aces against pocket aces is 1/6, against
 /// pocket kings 1.
 pub fn disjoint_share() -> &'static [f64] {
-    static TABLE: OnceLock<Vec<f64>> = OnceLock::new();
-    TABLE.get_or_init(|| {
+    static TABLE: LazyLock<Vec<f64>> = LazyLock::new(|| {
         let combos: Vec<Vec<u64>> = (0..NUM_CLASSES).map(class_card_masks).collect();
         let mut table = vec![0f64; NUM_CLASSES * NUM_CLASSES];
         for h in 0..NUM_CLASSES {
@@ -348,7 +347,8 @@ pub fn disjoint_share() -> &'static [f64] {
             }
         }
         table
-    })
+    });
+    TABLE.as_slice()
 }
 
 /// The combos of a class, each as a bit mask of its two cards.
@@ -664,7 +664,7 @@ mod tests {
         // the same two ranges and numbers as tools/datagen/test_total_rule.py (test_dealt_weights)
         let oop: Vec<f32> = (0..NUM_CLASSES)
             .map(|h| {
-                if h % 2 == 0 {
+                if h.is_multiple_of(2) {
                     ((h * 37) % 11 + 1) as f32
                 } else {
                     0.0
@@ -686,12 +686,13 @@ mod tests {
         // both sides' weights always add up to 1
         let mut next = noise(5);
         let (oop, ip): (Vec<f32>, Vec<f32>) = (0..NUM_CLASSES)
-            .map(|h| (next(), if h % 4 == 0 { 0.0 } else { next() }))
+            .map(|h| (next(), if h.is_multiple_of(4) { 0.0 } else { next() }))
             .unzip();
         let w = Blocking::of(&oop, &ip).unwrap().weights(&oop, &ip);
-        assert!(w
-            .iter()
-            .all(|side| (side.iter().sum::<f64>() - 1.0).abs() < 1e-9));
+        assert!(
+            w.iter()
+                .all(|side| (side.iter().sum::<f64>() - 1.0).abs() < 1e-9)
+        );
     }
 
     #[test]
@@ -833,10 +834,12 @@ mod tests {
                 .is_err(),
             "two ways at once"
         );
-        assert!(LeafBooks::parse("exact", "plain", "")
-            .unwrap()
-            .check(false)
-            .is_ok());
+        assert!(
+            LeafBooks::parse("exact", "plain", "")
+                .unwrap()
+                .check(false)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -844,7 +847,7 @@ mod tests {
         let mut next = noise(12345);
         let oop: Vec<f32> = (0..NUM_CLASSES).map(|_| next()).collect();
         let ip: Vec<f32> = (0..NUM_CLASSES)
-            .map(|h| if h % 3 == 0 { 0.0 } else { next() })
+            .map(|h| if h.is_multiple_of(3) { 0.0 } else { next() })
             .collect();
         let weights = Blocking::of(&oop, &ip).unwrap().weights(&oop, &ip);
         let balanced: Vec<f32> = (0..2 * NUM_CLASSES).map(|_| 0.2 + 0.6 * next()).collect();
@@ -863,10 +866,11 @@ mod tests {
         // one shift for every class of both players, also the ones a range does not hold
         let shift = corr[0] - net[0];
         assert!(((before + 2.0 * shift as f64) - 0.95).abs() < 1e-5);
-        assert!(corr
-            .iter()
-            .zip(&net)
-            .all(|(c, n)| ((c - n) - shift).abs() < 1e-6));
+        assert!(
+            corr.iter()
+                .zip(&net)
+                .all(|(c, n)| ((c - n) - shift).abs() < 1e-6)
+        );
         // a total that is already right is left alone
         let again = corr.clone();
         pin_total(&mut corr, &balanced, &weights, after, 5.0);
@@ -883,10 +887,11 @@ mod tests {
             before > 1.2 && (after - 1.0).abs() < 1e-3,
             "{before} -> {after}"
         );
-        assert!(corr
-            .iter()
-            .zip(&balanced)
-            .all(|(c, b)| c + b >= -1e-6 && c + b <= 1.0 + 1e-6));
+        assert!(
+            corr.iter()
+                .zip(&balanced)
+                .all(|(c, b)| c + b >= -1e-6 && c + b <= 1.0 + 1e-6)
+        );
     }
 
     /// One leaf under every setting: what is pinned, and what the books show.
@@ -982,10 +987,11 @@ mod tests {
             "the gap between the sums stays"
         );
         let shift = corr[0] - net[0];
-        assert!(corr
-            .iter()
-            .zip(&net)
-            .all(|(c, n)| ((c - n) - shift).abs() < 1e-6));
+        assert!(
+            corr.iter()
+                .zip(&net)
+                .all(|(c, n)| ((c - n) - shift).abs() < 1e-6)
+        );
         // a leaf whose total is not known is left alone, and so is a ruled one under "exact"
         for known in [LeafTotal::Unknown, LeafTotal::Rule(0.93)] {
             let (corr, s) = run(pin, known, false);

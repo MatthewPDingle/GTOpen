@@ -47,4 +47,4 @@ pub use lock_history::{LockHistoryView, LockView, LocksView};
 pub use query::{LockMode, NodeView, PathStep};
 pub use range::Range;
 pub use store::Storage;
-pub use tree::{parse_sizes, BetSize, StreetSizing, TreeConfig};
+pub use tree::{BetSize, StreetSizing, TreeConfig, parse_sizes};

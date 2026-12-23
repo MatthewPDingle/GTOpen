@@ -10,7 +10,7 @@
 //! `Solver::rare_step`), so the solve's own seat never picks one, and the
 //! caller ends the hand after the user does.
 
-use crate::cards::{card_mask, card_to_string, Card};
+use crate::cards::{Card, card_mask, card_to_string};
 use crate::cfr::Solver;
 use crate::datagen::Rng;
 use crate::query::{HistoryStep, NodeView, PathStep};
@@ -218,11 +218,7 @@ impl Solver {
                 let close = evs
                     .as_deref()
                     .is_some_and(|evs| close_call(evs, |a| freqs[a] >= PLAYED as f64, gap));
-                if free && close {
-                    h.reach as f64
-                } else {
-                    0.0
-                }
+                if free && close { h.reach as f64 } else { 0.0 }
             })
             .collect();
         if let Some(i) = draw(weights.iter().copied(), rng) {
@@ -248,7 +244,7 @@ mod tests {
     use super::*;
     use crate::cards::parse_cards;
     use crate::game::{Spot, SpotConfig};
-    use crate::tree::{parse_sizes, StreetSizing, TreeConfig};
+    use crate::tree::{StreetSizing, TreeConfig, parse_sizes};
 
     fn solved() -> Solver {
         let menu = || StreetSizing {
