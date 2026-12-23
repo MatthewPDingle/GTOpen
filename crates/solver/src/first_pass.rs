@@ -15,12 +15,14 @@
 //!
 //! The idea and the method are Thomas-MMJ's (pull request #291).
 
+use std::thread::JoinHandle;
+
 use crate::{
     cfr::{Algorithm, Solver},
     clusters::Clusters,
-    gpu::{GpuSolver, HuGpuOptions},
+    gpu::{GpuReady, GpuSolver, HuGpuOptions},
     multiway::{
-        gpu::{MwGpuOptions, MwGpuSolver},
+        gpu::{MwGpuOptions, MwGpuReady, MwGpuSolver},
         MwSolver,
     },
     warm::WARM_CLOCK,
@@ -78,9 +80,16 @@ fn wanted() -> bool {
     std::env::var("SOLVER_FIRST_PASS").map_or(true, |v| v != "0")
 }
 
+fn joined<T>(work: JoinHandle<T>) -> T {
+    work.join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 /// The first pass of a two-player solve, running on the card.
 pub struct FirstPass {
     gpu: GpuSolver,
+    /// The real game's start on the card, prepared while the pass runs.
+    next: JoinHandle<GpuReady>,
     left: u32,
 }
 
@@ -95,8 +104,11 @@ impl FirstPass {
             clusters: Some(plan.clusters),
             ..Default::default()
         };
+        let gpu = GpuSolver::with_options(solver, &options)?;
+        let (spot, iso) = (solver.spot.clone(), solver.use_isomorphism);
         Ok(FirstPass {
-            gpu: GpuSolver::with_options(solver, &options)?,
+            gpu,
+            next: std::thread::spawn(move || GpuReady::of_spot(&spot, iso)),
             left: plan.rounds,
         })
     }
@@ -115,17 +127,20 @@ impl FirstPass {
         Ok(true)
     }
 
-    /// Let `solver` start from what was learned.
-    pub fn hand_over(mut self, solver: &mut Solver) -> Result<(), String> {
+    /// Let `solver` start from what was learned; what comes back is for
+    /// `GpuSolver::new_auto_from`.
+    pub fn hand_over(mut self, solver: &mut Solver) -> Result<GpuReady, String> {
         self.gpu.sync_regrets(solver)?;
         solver.iteration = WARM_CLOCK;
-        Ok(())
+        drop(self.gpu); // its memory, before the real game asks for some
+        Ok(joined(self.next))
     }
 }
 
 /// The first pass of a three-player solve, running on the card.
 pub struct MwFirstPass {
     gpu: MwGpuSolver,
+    next: JoinHandle<Result<MwGpuReady, String>>,
     left: u32,
 }
 
@@ -138,8 +153,11 @@ impl MwFirstPass {
             clusters: Some(plan.clusters),
             ..Default::default()
         };
+        let gpu = MwGpuSolver::from_solver_with(solver, &options)?;
+        let (spot, iso) = (solver.spot.clone(), solver.use_isomorphism);
         Ok(MwFirstPass {
-            gpu: MwGpuSolver::from_solver_with(solver, &options)?,
+            gpu,
+            next: std::thread::spawn(move || MwGpuReady::of(&spot, iso)),
             left: plan.rounds,
         })
     }
@@ -154,10 +172,11 @@ impl MwFirstPass {
         Ok(true)
     }
 
-    /// A solver of the real game that starts from what was learned.
-    pub fn hand_over(self) -> Result<MwSolver, String> {
+    /// A solver of the real game that starts from what was learned, and its
+    /// start on the card for `MwGpuSolver::from_solver_ready`.
+    pub fn hand_over(self) -> Result<(MwSolver, MwGpuReady), String> {
         let mut solver = self.gpu.to_cpu_regrets()?;
         solver.iteration = WARM_CLOCK;
-        Ok(solver)
+        Ok((solver, joined(self.next)?))
     }
 }

@@ -1312,6 +1312,33 @@ struct DevTwins {
     hand_perm: [CudaSlice<u32>; NP],
 }
 
+/// The processor's part of a [`MwGpuSolver`] of a spot, worked out ahead.
+pub struct MwGpuReady {
+    layout: Layout,
+    term: Terminals,
+    use_iso: bool,
+}
+
+impl MwGpuReady {
+    /// For a solver of `spot` that solves every card.
+    pub fn of(spot: &MwSpot, use_iso: bool) -> Result<MwGpuReady, String> {
+        Self::build(spot, use_iso, None)
+    }
+
+    fn build(
+        spot: &MwSpot,
+        use_iso: bool,
+        clusters: Option<Clusters>,
+    ) -> Result<MwGpuReady, String> {
+        let layout = Layout::build(spot, use_iso, clusters)?;
+        Ok(MwGpuReady {
+            term: terminals(spot, &layout),
+            layout,
+            use_iso,
+        })
+    }
+}
+
 pub struct MwGpuSolver {
     pub spot: Arc<MwSpot>,
     pub iteration: u32,
@@ -1361,7 +1388,7 @@ pub struct MwGpuSolver {
 impl MwGpuSolver {
     /// Fresh solver (zero regrets) for `spot`.
     pub fn new(spot: Arc<MwSpot>, algo: Algorithm) -> Result<MwGpuSolver, String> {
-        Self::build(spot, algo, None, &MwGpuOptions::default())
+        Self::build(spot, algo, None, &MwGpuOptions::default(), None)
     }
 
     pub fn with_options(
@@ -1369,7 +1396,7 @@ impl MwGpuSolver {
         algo: Algorithm,
         opts: &MwGpuOptions,
     ) -> Result<MwGpuSolver, String> {
-        Self::build(spot, algo, None, opts)
+        Self::build(spot, algo, None, opts, None)
     }
 
     /// Continue from a CPU solver's state (any storage; locks unsupported).
@@ -1378,10 +1405,20 @@ impl MwGpuSolver {
     }
 
     pub fn from_solver_with(s: &MwSolver, opts: &MwGpuOptions) -> Result<MwGpuSolver, String> {
+        Self::from_solver_ready(s, opts, None)
+    }
+
+    /// The same with the processor's part already done ([`MwGpuReady::of`] of
+    /// the same spot).
+    pub fn from_solver_ready(
+        s: &MwSolver,
+        opts: &MwGpuOptions,
+        ready: Option<MwGpuReady>,
+    ) -> Result<MwGpuSolver, String> {
         if !s.locks.is_empty() {
             return Err("the GPU solver does not support node locks yet".into());
         }
-        let mut g = Self::build(s.spot.clone(), s.algo, Some(s), opts)?;
+        let mut g = Self::build(s.spot.clone(), s.algo, Some(s), opts, ready)?;
         g.iteration = s.iteration;
         Ok(g)
     }
@@ -1391,10 +1428,14 @@ impl MwGpuSolver {
         algo: Algorithm,
         init: Option<&MwSolver>,
         opts: &MwGpuOptions,
+        ready: Option<MwGpuReady>,
     ) -> Result<MwGpuSolver, String> {
         let use_iso = !opts.no_isomorphism && init.is_none_or(|s| s.use_isomorphism);
-        let layout = Layout::build(&spot, use_iso, opts.clusters)?;
-        let term = terminals(&spot, &layout);
+        let ready = ready.filter(|r| r.use_iso == use_iso && opts.clusters.is_none());
+        let MwGpuReady { layout, term, .. } = match ready {
+            Some(ready) => ready,
+            None => MwGpuReady::build(&spot, use_iso, opts.clusters)?,
+        };
         let ctx = CudaContext::new(0).map_err(e)?;
         let stream = ctx.new_stream().map_err(e)?;
         // One stream: cross-stream event tracking is unnecessary and its

@@ -1697,6 +1697,7 @@ fn gpu_solve_loop(
     let started = std::time::Instant::now();
     let budget = gpu_budget().0 * 1_000_000;
     let headstart = first_pass(solver, stop, app, req, budget, started);
+    let started = headstart.as_ref().map(|_| started);
     if stop.load(Ordering::Relaxed) && app.discard_solve.load(Ordering::Relaxed) {
         // another spot takes its place: nobody will look at this one
         end_sweep(app);
@@ -1710,9 +1711,10 @@ fn gpu_solve_loop(
         // the normal layout whenever it fits; a tree too big for it is solved
         // in smaller numbers, or a part at a time, rather than sent to the
         // CPU (GpuSolver::new_auto)
-        let mut gpu = GpuSolver::new_auto(&s, budget)?;
+        let base = headstart.as_ref().map_or(base, |_| s.iteration);
+        let mut gpu = GpuSolver::new_auto_from(&s, budget, headstart)?;
         let pot = s.spot.tree.config.starting_pot;
-        let mut base = if headstart { s.iteration } else { base };
+        let mut base = base;
         if s.iteration > solver::warm::WARM_CLOCK && s.locks_moved() {
             let pct = gpu.exploitability(&s)? / pot * 100.0;
             if restart_for_locks(&mut s, pct, req.target_exploit_pct) {
@@ -1739,11 +1741,7 @@ fn gpu_solve_loop(
     }
     println!("solving on GPU");
     // the time shown is the user's wait, so a first pass counts
-    let start = if headstart {
-        started
-    } else {
-        std::time::Instant::now()
-    };
+    let start = started.unwrap_or_else(std::time::Instant::now);
     let result = gpu_solve_inner(&mut gpu, solver, stop, lock_gen, app, req, base, pot, start);
     if result.is_err() {
         // best-effort final sync — see the fallback guarantee above
@@ -1754,9 +1752,10 @@ fn gpu_solve_loop(
 }
 
 /// Give a solve that starts from nothing its quick first pass
-/// (`solver::first_pass`) where that saves time. True when it had one: the
-/// solver then holds a warm start. Whatever goes wrong here, the solve just
-/// starts from nothing, as it would have without.
+/// (`solver::first_pass`) where that saves time. When it had one the solver
+/// holds a warm start, and what comes back is its start on the card. Whatever
+/// goes wrong here, the solve just starts from nothing, as it would have
+/// without.
 #[cfg(feature = "gpu")]
 fn first_pass(
     solver: &Arc<Mutex<Solver>>,
@@ -1765,17 +1764,12 @@ fn first_pass(
     req: &SolveRequest,
     budget: u64,
     started: std::time::Instant,
-) -> bool {
+) -> Option<solver::gpu::GpuReady> {
     use solver::first_pass::{FirstPass, Plan};
     let (plan, mut pass) = {
         let s = lock_unpoisoned(solver);
-        let Some(plan) = Plan::of(&s, req.target_exploit_pct) else {
-            return false;
-        };
-        match FirstPass::new(&s, plan, budget) {
-            Ok(pass) => (plan, pass),
-            Err(_) => return false,
-        }
+        let plan = Plan::of(&s, req.target_exploit_pct)?;
+        (plan, FirstPass::new(&s, plan, budget).ok()?)
     };
     app.status.lock().unwrap().gpu = true;
     let mut rounds = 0;
@@ -1785,14 +1779,14 @@ fn first_pass(
         match pass.round() {
             Ok(true) => rounds += 1,
             Ok(false) => break,
-            Err(_) => return false,
+            Err(_) => return None,
         }
         let mut st = app.status.lock().unwrap();
         st.iteration = plan.counts_as(rounds);
         st.elapsed_secs = started.elapsed().as_secs_f64();
     }
     let mut s = lock_unpoisoned(solver);
-    pass.hand_over(&mut s).is_ok()
+    pass.hand_over(&mut s).ok()
 }
 
 #[cfg(feature = "gpu")]

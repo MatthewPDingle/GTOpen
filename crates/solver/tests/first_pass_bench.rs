@@ -100,19 +100,20 @@ fn heads_up(board: &str, tree: &str, plan: Option<Plan>, target: f64) {
     let all = Instant::now();
     let mut lap = Clock(Instant::now());
     let mut parts = String::new();
+    let mut ready = None;
     if let Some(plan) = plan {
         let mut first = FirstPass::new(&s, plan, budget).unwrap();
         let build = lap.lap();
         while first.round().unwrap() {}
         let rounds = lap.lap();
-        first.hand_over(&mut s).unwrap();
+        ready = Some(first.hand_over(&mut s).unwrap());
         parts = format!(
             "first: build {build:.2} + rounds {rounds:.2} + carry {:.2}, ",
             lap.lap()
         );
     }
     let base = s.iteration;
-    let mut g = GpuSolver::new_auto(&s, budget).unwrap();
+    let mut g = GpuSolver::new_auto_from(&s, budget, ready).unwrap();
     parts += &format!("build {:.2}, ", lap.lap());
     let mut checks = CheckPlan::postflop(base, target);
     let mut path = String::new();
@@ -160,19 +161,21 @@ fn three(board: &str, plan: Option<Plan>, target: f64) {
     let all = Instant::now();
     let mut lap = Clock(Instant::now());
     let mut parts = String::new();
+    let mut ready = None;
     if let Some(plan) = plan {
         let mut first = MwFirstPass::new(&s, plan).unwrap();
         let build = lap.lap();
         while first.round().unwrap() {}
         let rounds = lap.lap();
-        s = first.hand_over().unwrap();
+        let (warm, next) = first.hand_over().unwrap();
+        (s, ready) = (warm, Some(next));
         parts = format!(
             "first: build {build:.2} + rounds {rounds:.2} + carry {:.2}, ",
             lap.lap()
         );
     }
     let base = s.iteration;
-    let mut g = MwGpuSolver::from_solver(&s).unwrap();
+    let mut g = MwGpuSolver::from_solver_ready(&s, &Default::default(), ready).unwrap();
     parts += &format!("build {:.2}, ", lap.lap());
     let mut checks = CheckPlan::postflop(base, target);
     let mut path = String::new();

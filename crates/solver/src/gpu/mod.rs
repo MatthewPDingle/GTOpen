@@ -669,10 +669,12 @@ struct FreeDev {
 
 /// The host's part of [`GpuSolver::new`], worked out before the card is
 /// free: a batch of solves prepares the next one while the card is busy.
-/// Only for a solver as [`Solver::with_storage`] made it: its arenas hold
-/// nothing yet, so the device's are zeroed there instead of being sent.
 pub struct GpuReady {
     plan: GpuPlan,
+    use_isomorphism: bool,
+    /// For a solver as [`Solver::with_storage`] made it: its arenas hold
+    /// nothing yet, so the device's are zeroed there instead of being sent.
+    blank: bool,
 }
 
 impl GpuReady {
@@ -683,15 +685,23 @@ impl GpuReady {
             return None;
         }
         Some(GpuReady {
-            plan: GpuPlan::build_with(
-                &solver.spot,
-                solver.use_isomorphism,
-                &PlanOptions {
-                    terminal_scratch: false,
-                    ..Default::default()
-                },
-            ),
+            blank: true,
+            ..Self::of_spot(&solver.spot, solver.use_isomorphism)
         })
+    }
+
+    /// For a solver of `spot` whose arenas are being filled meanwhile:
+    /// [`GpuSolver::new_auto_from`].
+    pub fn of_spot(spot: &crate::game::Spot, use_isomorphism: bool) -> GpuReady {
+        let options = PlanOptions {
+            terminal_scratch: false,
+            ..Default::default()
+        };
+        GpuReady {
+            plan: GpuPlan::build_with(spot, use_isomorphism, &options),
+            use_isomorphism,
+            blank: false,
+        }
     }
 
     fn is_new(solver: &Solver) -> bool {
@@ -805,6 +815,15 @@ impl GpuSolver {
     /// check counts staging + arenas + read extras + 512 MiB (not the tables).
     /// [`GpuSolver::with_options`] is the general form.
     pub fn new_with_budget(solver: &Solver, budget_bytes: u64) -> Result<GpuSolver, String> {
+        Self::normal(solver, budget_bytes, None)
+    }
+
+    /// The normal layout: whole, one resident cfv slot per terminal.
+    fn normal(
+        solver: &Solver,
+        budget_bytes: u64,
+        ready: Option<GpuReady>,
+    ) -> Result<GpuSolver, String> {
         let o = HuGpuOptions {
             budget_bytes: Some(budget_bytes),
             terminal_scratch: Some(false),
@@ -812,7 +831,7 @@ impl GpuSolver {
             max_cards_per_group: Some(0),
             ..Default::default()
         };
-        Self::construct(solver, &o, true, None)
+        Self::construct(solver, &o, true, ready)
     }
 
     /// [`GpuSolver::new`] with the host's part already done. The device ends
@@ -822,14 +841,7 @@ impl GpuSolver {
         if !GpuReady::is_new(solver) {
             return Self::new(solver);
         }
-        let o = HuGpuOptions {
-            budget_bytes: Some(u64::MAX),
-            terminal_scratch: Some(false),
-            full_arenas: None,
-            max_cards_per_group: Some(0),
-            ..Default::default()
-        };
-        Self::construct(solver, &o, true, Some(ready))
+        Self::normal(solver, u64::MAX, Some(ready))
     }
 
     /// Build with explicit layout options (see [`HuGpuOptions`]); the budget
@@ -854,7 +866,18 @@ impl GpuSolver {
     /// whole only. When nothing fits, the error names what the smallest layout
     /// needs. Timings: tests/small_numbers_bench.rs.
     pub fn new_auto(solver: &Solver, budget_bytes: u64) -> Result<GpuSolver, String> {
-        if let Ok(gpu) = Self::new_with_budget(solver, budget_bytes) {
+        Self::new_auto_from(solver, budget_bytes, None)
+    }
+
+    /// [`GpuSolver::new_auto`] with the host's part of the normal layout
+    /// already done ([`GpuReady::of_spot`] of the same spot).
+    pub fn new_auto_from(
+        solver: &Solver,
+        budget_bytes: u64,
+        ready: Option<GpuReady>,
+    ) -> Result<GpuSolver, String> {
+        let ready = ready.filter(|r| !r.blank && r.use_isomorphism == solver.use_isomorphism);
+        if let Ok(gpu) = Self::normal(solver, budget_bytes, ready) {
             return Ok(gpu);
         }
         let whole = Some(0);
@@ -908,7 +931,7 @@ impl GpuSolver {
             return Err("small-number GPU arenas need a compressed host store".into());
         }
         // nothing in the arenas yet: the device's are zeroed, not sent
-        let blank = ready.is_some();
+        let blank = ready.as_ref().is_some_and(|r| r.blank);
         let mut plan = match ready {
             Some(ready) => ready.plan,
             None => GpuPlan::build_with(

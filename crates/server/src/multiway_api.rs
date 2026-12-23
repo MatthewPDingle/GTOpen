@@ -508,9 +508,10 @@ fn record(status: &Mutex<MwStatus>, pr: &solver::multiway::MwProgress, base_iter
 }
 
 /// Give a solve that starts from nothing its quick first pass
-/// (`solver::first_pass`) where that saves time. True when it had one: the
-/// solver then holds a warm start. Whatever goes wrong here, the solve just
-/// starts from nothing, as it would have without.
+/// (`solver::first_pass`) where that saves time. When it had one the solver
+/// holds a warm start, and what comes back is its start on the card. Whatever
+/// goes wrong here, the solve just starts from nothing, as it would have
+/// without.
 #[cfg(feature = "gpu")]
 fn first_pass(
     solver: &Mutex<MwSolver>,
@@ -518,17 +519,12 @@ fn first_pass(
     status: &Mutex<MwStatus>,
     req: &SolveRequest,
     started: Instant,
-) -> bool {
+) -> Option<solver::multiway::gpu::MwGpuReady> {
     use solver::first_pass::{MwFirstPass, Plan};
     let (plan, mut pass) = {
         let s = lock_unpoisoned(solver);
-        let Some(plan) = Plan::of_three(&s, req.target_exploit_pct) else {
-            return false;
-        };
-        match MwFirstPass::new(&s, plan) {
-            Ok(pass) => (plan, pass),
-            Err(_) => return false,
-        }
+        let plan = Plan::of_three(&s, req.target_exploit_pct)?;
+        (plan, MwFirstPass::new(&s, plan).ok()?)
     };
     lock_unpoisoned(status).gpu = true;
     let mut rounds = 0;
@@ -538,19 +534,15 @@ fn first_pass(
         match pass.round() {
             Ok(true) => rounds += 1,
             Ok(false) => break,
-            Err(_) => return false,
+            Err(_) => return None,
         }
         let mut st = lock_unpoisoned(status);
         st.iteration = plan.counts_as(rounds);
         st.elapsed_secs = started.elapsed().as_secs_f64();
     }
-    match pass.hand_over() {
-        Ok(warm) => {
-            *lock_unpoisoned(solver) = warm;
-            true
-        }
-        Err(_) => false,
-    }
+    let (warm, ready) = pass.hand_over().ok()?;
+    *lock_unpoisoned(solver) = warm;
+    Some(ready)
 }
 
 /// Solve worker: GPU when allowed and it fits, else CPU. Returns the final
@@ -568,13 +560,14 @@ fn run(
         use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
         let started = Instant::now();
         let headstart = first_pass(&solver, &stop, &status, &req, started);
+        let started = headstart.as_ref().map(|_| started);
         if discard.load(Ordering::Relaxed) {
             return Ok("stopped"); // another spot takes its place
         }
         let gpu = {
             let mut s = lock_unpoisoned(&solver);
             // (the card reads none of the branches this fills)
-            if !headstart {
+            if headstart.is_none() {
                 s.ensure_symmetric();
             }
             // what does not fit otherwise is solved in smaller numbers
@@ -582,7 +575,7 @@ fn run(
                 small: SmallNumbers::ToFit,
                 ..Default::default()
             };
-            MwGpuSolver::from_solver_with(&s, &options)
+            MwGpuSolver::from_solver_ready(&s, &options, headstart)
         };
         match gpu {
             Ok(mut g) => {
@@ -593,7 +586,7 @@ fn run(
                 }
                 let base = g.iteration;
                 // the time shown is the user's wait, so a first pass counts
-                let start = if headstart { started } else { Instant::now() };
+                let start = started.unwrap_or_else(Instant::now);
                 // Keeps the browsable copy fresh.
                 let mut copies = solver::check_plan::CopyPace::new();
                 let mut synced = true;
@@ -602,7 +595,7 @@ fn run(
                     CheckPlan::postflop(base, req.target_exploit_pct).every(base, req.check_every);
                 while g.iteration < base + req.max_iterations {
                     // a warm start has no strategy to show before its first round
-                    let bare = headstart && g.iteration == base;
+                    let bare = started.is_some() && g.iteration == base;
                     if stop.load(Ordering::Relaxed) && !bare {
                         break;
                     }
