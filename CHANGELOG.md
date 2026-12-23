@@ -2,6 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.68.0 - 2026-12-23
+
+- After the flop: solves that start on the flop finish sooner on your graphics card. GTOpen first plays a much smaller version of the spot, in which similar turn cards and similar river cards count as one. The real solve then starts from what that taught it instead of from nothing. There is nothing to set: GTOpen does this by itself where it saves time.
+- Measured on an RTX 5090, to 0.3% of the pot: 22 flops against one opponent took 11% less time together (the best went from 4.9 to 3.7 seconds, a few gained nothing), four with very many bet sizes 5% less. Three players gain most on big flops: one went from 236 to 183 seconds, another from 129 to 92.
+- The answers are as good as before. The real solve still plays every turn and river card, and the accuracy you see is always its own. The last digits can differ from an older version's.
+- For the first moments of such a solve no accuracy is shown yet. With two players that is a second or two longer than before, with big three-player spots about 20 seconds.
+- Small spots, solves that start on the turn or the river, spots with a locked decision, a fitted player or Trust the read, and solves on the processor go as before. So do Reports and My Hands.
+- Every new solve on the card also starts a little sooner, because GTOpen no longer copies empty memory to it. With three players that saves a second or more.
+- Thanks to Thomas-MMJ: the idea and the method come from pull request 291.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.67.4 - 2026-12-23
 
 - My Hands: the box that shows which hands a WHY line means is now packed the same way for every line, wherever it opens. Near the right edge of the window the table could still drop under the chart, which left half the box empty and pushed its end off the bottom of the screen.

@@ -1349,7 +1349,12 @@ every warm start does, with an empty average and the clock at `WARM_CLOCK`.
   a rise late in a solve is no proof of a fault in the pass.
 - `Plan::of` / `Plan::of_three` decide by themselves whether a solve gets one:
   never a setting. Not with locks, fits, a player model or a saved solve, and
-  not in reports, My Hands or the pool generator.
+  not in reports, My Hands or the pool generator. It goes by how many strategy
+  entries a round walks, suit twins left out (`walked_entries`): a smaller
+  solve is over before the pass pays. 5090, to 0.3%, 2026-12-23: two players
+  22 flops 65.6 to 58.3 s and four with rich sizes 60.5 to 57.6 s; three
+  players Ks9d4c 236 to 183 s, Td9d6h 129 to 92 s, 380 to 630 million entries
+  break even. A pass of 200 rounds or with 30:24 groups is no better.
 - The small game's own accuracy means little (it called itself 0.3% where the
   real game stood at 2.2 and 2.9%): never show it. So the server shows no
   accuracy before the real game is measured, and STOP during the pass still
