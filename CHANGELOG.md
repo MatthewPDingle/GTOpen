@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.67.4 - 2026-12-23
+
+- My Hands: the box that shows which hands a WHY line means is now packed the same way for every line, wherever it opens. Near the right edge of the window the table could still drop under the chart, which left half the box empty and pushed its end off the bottom of the screen.
+- On a phone that box now fits the screen: the chart on top, the table under it with every number in view.
+- No tooltip in the app slides under the window's scroll bar any more.
+
 ## 1.67.3 - 2026-12-23
 
 - My Hands: the Pot odds line of an opened hand now ends with the same price as betting odds, the pot to your call. A bet of 5.5 into 16.6 reads 20% and 4:1.
