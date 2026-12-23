@@ -117,6 +117,21 @@ fn beats(mine: &[(u32, u16)], theirs: &[(u32, u16)], weights: &[f32]) -> Vec<f32
         .collect()
 }
 
+/// How big a round of a flop solve is: strategy entries (a hand and an
+/// action), without the turns and rivers that are only suit twins of others.
+/// `entries`: those of the whole tree, nearly all of them on the river.
+pub(crate) fn walked_entries<L: Learner>(solve: &L, entries: u64) -> f64 {
+    let flop = Dealt::default();
+    let cards = cards_left(solve.spot().board_mask());
+    let mut walked = 0;
+    for &turn in cards.iter().filter(|&&t| solve.walked(&flop, t).0 == t) {
+        let after = flop.push(turn);
+        let own = |&&r: &&u8| r != turn && solve.walked(&after, r).0 == r;
+        walked += cards.iter().filter(own).count();
+    }
+    entries as f64 * walked as f64 / (cards.len() * (cards.len() - 1)) as f64
+}
+
 /// Running sum of a distribution over `BINS` steps from 0 to 1.
 fn cumulative(values: impl Iterator<Item = (f32, f32)>) -> [f32; BINS] {
     let mut sums = [0.0f32; BINS];

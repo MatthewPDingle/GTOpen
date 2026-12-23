@@ -20,7 +20,7 @@ use std::thread::JoinHandle;
 
 use crate::{
     cfr::{Algorithm, Solver},
-    clusters::Clusters,
+    clusters::{walked_entries, Clusters},
     gpu::{GpuReady, GpuSolver, HuGpuOptions},
     multiway::{
         gpu::{MwGpuOptions, MwGpuReady, MwGpuSolver},
@@ -36,6 +36,11 @@ pub struct Plan {
     pub rounds: u32,
 }
 
+/// Strategy entries a round must have (`walked_entries`) for a pass to save
+/// more time than it takes. A solve of a smaller game is over in a moment.
+const WORTH_TWO_PLAYERS: f64 = 100e6;
+const WORTH_THREE_PLAYERS: f64 = 100e6;
+
 impl Plan {
     /// The first pass a two-player solve to `target` (% of the pot) should
     /// have: none unless it starts from nothing and is long enough for one.
@@ -45,8 +50,10 @@ impl Plan {
             && solver.locks.is_empty()
             && !solver.has_fits()
             && solver.rnr_active().is_none();
-        let _ = target;
-        (plain && solver.spot.tree.root_street == 0 && wanted()).then_some(Plan {
+        let tree = &solver.spot.tree;
+        let long = || walked_entries(solver, tree.data_size.iter().sum()) >= WORTH_TWO_PLAYERS;
+        let worth = plain && tree.root_street == 0 && target <= 0.5 && wanted() && long();
+        worth.then_some(Plan {
             clusters: Clusters {
                 turns: 20,
                 rivers: 16,
@@ -59,8 +66,10 @@ impl Plan {
     pub fn of_three(solver: &MwSolver, target: f64) -> Option<Plan> {
         let plain =
             solver.iteration == 0 && solver.algo == Algorithm::Dcfr && solver.locks.is_empty();
-        let _ = target;
-        (plain && solver.spot.tree.root_street == 0 && wanted()).then_some(Plan {
+        let tree = &solver.spot.tree;
+        let long = || walked_entries(solver, tree.data_size.iter().sum()) >= WORTH_THREE_PLAYERS;
+        let worth = plain && tree.root_street == 0 && target <= 1.0 && wanted() && long();
+        worth.then_some(Plan {
             clusters: Clusters {
                 turns: 16,
                 rivers: 16,
@@ -181,5 +190,61 @@ impl MwFirstPass {
         solver.regrets_ahead = self.gpu.iteration.saturating_sub(WARM_CLOCK);
         solver.iteration = WARM_CLOCK;
         Ok((solver, joined(self.next)?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{store::Storage, tree::parse_sizes, LockMode, Spot, SpotConfig};
+    use std::sync::Arc;
+
+    fn solver(board: &str, stack: f64) -> Solver {
+        let mut config: SpotConfig =
+            serde_json::from_str(include_str!("../../../bench_spot.json")).unwrap();
+        config.board = board.into();
+        config.tree.effective_stack = stack;
+        for street in config.tree.oop.iter_mut().chain(&mut config.tree.ip) {
+            street.bet = parse_sizes("75").unwrap();
+            street.raise = parse_sizes("60").unwrap();
+            street.donk = vec![];
+        }
+        // (compressed: the untouched arenas cost nothing)
+        Solver::with_storage(Arc::new(Spot::new(config).unwrap()), Storage::Compressed)
+    }
+
+    #[test]
+    fn only_long_flop_solves_from_nothing_get_a_first_pass() {
+        let mut s = solver("Ks7h2d", 970.0);
+        assert!(Plan::of(&s, 0.3).is_some());
+        assert_eq!(Plan::of(&s, 1.0), None, "soon there without one");
+        s.iteration = 20;
+        assert_eq!(Plan::of(&s, 0.3), None, "goes on from an answer");
+        s.iteration = 0;
+        s.lock_node(
+            &[],
+            LockMode::Range {
+                freqs: vec![1.0, 0.0],
+            },
+            "x".into(),
+        )
+        .unwrap();
+        assert_eq!(Plan::of(&s, 0.3), None, "a locked decision");
+
+        assert_eq!(Plan::of(&solver("Ks7h2d", 100.0), 0.3), None, "small");
+        assert_eq!(Plan::of(&solver("Ks7h2d5c", 970.0), 0.3), None, "a turn");
+    }
+
+    #[test]
+    fn suit_twins_do_not_count_as_work() {
+        let work = |board| {
+            let s = solver(board, 100.0);
+            let all = s.spot.tree.data_size.iter().sum();
+            walked_entries(&s, all) / all as f64
+        };
+        assert_eq!(work("Ks7h2d"), 1.0);
+        let (two_tone, monotone) = (work("9h8h6d"), work("Jh7h2h"));
+        assert!((0.55..0.65).contains(&two_tone), "{two_tone}");
+        assert!((0.25..0.32).contains(&monotone), "{monotone}");
     }
 }

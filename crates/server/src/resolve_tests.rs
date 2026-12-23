@@ -209,14 +209,15 @@ fn a_report_answers_a_player_in_full() {
 #[tokio::test]
 async fn stop_in_the_first_pass_shows_the_real_accuracy() {
     let state = Arc::new(AppState::default());
-    let flop = SpotRequest {
-        board: "Kh9d5c".into(),
-        ..spot(IP, "50")
-    };
+    let wide = "22+,A2s+,K9s+,Q9s+,J9s+,T8s+,97s+,87s,76s,65s,ATo+,KTo+,QJo";
+    let mut flop = spot(wide, "75");
+    flop.range_oop = wide.into();
+    flop.board = "Kh9d5c".into();
+    (flop.starting_pot, flop.effective_stack) = (60.0, 970.0);
+    (flop.oop[0].bet, flop.ip[0].bet) = ("75".into(), "75".into());
     let solver = build(&state, flop).await;
-    if solver::first_pass::Plan::of(&lock_unpoisoned(&solver), 0.1).is_none() {
-        return; // too small for one, or left out by the test switch
-    }
+    let plan = solver::first_pass::Plan::of(&lock_unpoisoned(&solver), 0.1);
+    assert!(plan.is_some(), "a flop this big gets a first pass");
     let req = SolveRequest {
         max_iterations: 5000,
         target_exploit_pct: 0.1,
@@ -227,7 +228,7 @@ async fn stop_in_the_first_pass_shows_the_real_accuracy() {
     };
     let _ = start_solve(State(state.clone()), Json(req)).await.unwrap();
     let status = || lock_unpoisoned(&state.status).clone();
-    while status().iteration == 0 {
+    while status().iteration == 0 && status().state == "running" {
         tokio::time::sleep(std::time::Duration::from_millis(1)).await;
     }
     let st = status();
@@ -246,7 +247,7 @@ async fn stop_in_the_first_pass_shows_the_real_accuracy() {
     );
     let mut s = lock_unpoisoned(&solver);
     s.ensure_symmetric();
-    let real = s.exploitability() / 100.0 * 100.0;
+    let real = s.exploitability() / 60.0 * 100.0;
     assert!(
         (st.exploit_pct - real).abs() < 0.05,
         "{} shown, really {real}",

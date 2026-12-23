@@ -5,6 +5,7 @@
 //! cargo test --release --features gpu -p solver --test first_pass_bench -- --ignored --nocapture
 //!
 //! Env: FP_BENCH=hu,mw  FP_BOARDS  FP_TREE=small,mid,rich,3bet  FP_TARGET (% pot)
+//! FP_BOARDS3  FP_POT3=pot:stacks in bb (three players)
 //! FP_PLANS=rounds:turns:rivers, comma separated (0 = no first pass). A fourth
 //! number is the round the real game's clock starts at, in place of
 //! `WARM_CLOCK`. The totals of every plan over all boards come last.
@@ -181,12 +182,14 @@ const R0: &str = "22+,A2s+,K9s+,Q9s+,J9s+,T8s+,97s+,87s,76s,65s,ATo+,KTo+,QJo";
 const R1: &str = "22-JJ,A2s-AJs,KTs+,QTs+,JTs,T9s,98s,87s,76s,ATo-AQo,KJo+";
 const R2: &str = "22-TT,A2s-ATs,K8s+,Q8s+,J8s+,T8s+,97s+,86s+,75s+,64s+,54s,A8o-AJo,KTo+,QTo+,JTo";
 
-fn three(board: &str, start: Start, target: f64) -> (f64, u32) {
+/// `pot`: pot and stacks in big blinds, "9:97".
+fn three(board: &str, pot: &str, start: Start, target: f64) -> (f64, u32) {
+    let (pot, stack) = pot.split_once(':').unwrap();
     let spot = Arc::new(
         MwSpot::new(MwSpotConfig {
             board: board.into(),
             ranges: [R0, R1, R2].map(String::from),
-            tree: datagen3::menu_tree3(9.0, 97.0, 0.05, 3.0),
+            tree: datagen3::menu_tree3(pot.parse().unwrap(), stack.parse().unwrap(), 0.05, 3.0),
             seats: None,
         })
         .unwrap(),
@@ -268,10 +271,13 @@ fn bench_first_pass() {
     }
     if what.iter().any(|w| w == "mw") {
         println!("(warming up)");
-        three("Ks9d4c2h", small, 5.0);
+        three("Ks9d4c2h", "9:97", small, 5.0);
         let boards = words("FP_BOARDS3", "Ks9d4c,Ks9s4c");
-        compare("three players", &boards, "0,100:16:16", |board, start| {
-            three(board, start, target)
-        });
+        for pot in words("FP_POT3", "9:97") {
+            let what = format!("three players {pot}");
+            compare(&what, &boards, "0,100:16:16", |board, start| {
+                three(board, &pot, start, target)
+            });
+        }
     }
 }
