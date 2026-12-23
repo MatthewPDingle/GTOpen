@@ -7,6 +7,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Preflop Lab: games with tournament payouts now count blockers, as every other game has since November. The cards in your hand make some of the other players' hands less likely, so an offsuit ace gets a shove through more often than 54s does.
 - What changes: in 10 bb shove-or-fold games at a final table and on the bubble, each seat shoves about as often as before, but with other hands. Offsuit aces and kings go in, small suited connectors and small pairs come out. That is 3 to 11% of a seat's hands.
 - There is nothing to set. The tag under 4 · MODEL says "blockers". A tournament game you saved earlier keeps the solve it has; BUILD GAME starts one with blockers.
+- Solve times on an RTX 5090: a final table takes as long as before. An 8-player bubble game took 94 to 101 seconds instead of 83, because working out the blockers costs a little time in every round.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.65.2 - 2026-12-23
