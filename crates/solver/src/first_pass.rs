@@ -40,7 +40,9 @@ pub struct Plan {
 /// more time than it takes: on an RTX 5090 the pass costs 0.7 s, and a solve of
 /// a smaller two-player game to 0.3% is over in about one.
 const WORTH_TWO_PLAYERS: f64 = 140e6;
-const WORTH_THREE_PLAYERS: f64 = 100e6;
+/// With three players the pass is a larger part of the solve: 380 to 630 million
+/// broke even, 1,030 and more took a fifth to a quarter less time.
+const WORTH_THREE_PLAYERS: f64 = 800e6;
 
 impl Plan {
     /// The first pass a two-player solve to `target` (% of the pot) should
@@ -50,8 +52,8 @@ impl Plan {
             && solver.algo == Algorithm::Dcfr
             && solver.rnr_active().is_none();
         let tree = &solver.spot.tree;
-        let long = || walked_entries(solver, tree.data_size.iter().sum()) >= WORTH_TWO_PLAYERS;
-        let worth = plain && tree.root_street == 0 && target <= 0.5 && wanted() && long();
+        let big = || walked_entries(solver, tree.data_size.iter().sum()) >= WORTH_TWO_PLAYERS;
+        let worth = plain && tree.root_street == 0 && target <= 0.5 && wanted(big);
         worth.then_some(Plan {
             clusters: Clusters {
                 turns: 20,
@@ -66,8 +68,8 @@ impl Plan {
         let plain =
             solver.iteration == 0 && solver.algo == Algorithm::Dcfr && solver.locks.is_empty();
         let tree = &solver.spot.tree;
-        let long = || walked_entries(solver, tree.data_size.iter().sum()) >= WORTH_THREE_PLAYERS;
-        let worth = plain && tree.root_street == 0 && target <= 1.0 && wanted() && long();
+        let big = || walked_entries(solver, tree.data_size.iter().sum()) >= WORTH_THREE_PLAYERS;
+        let worth = plain && tree.root_street == 0 && target <= 1.0 && wanted(big);
         worth.then_some(Plan {
             clusters: Clusters {
                 turns: 16,
@@ -84,9 +86,14 @@ impl Plan {
     }
 }
 
-/// `SOLVER_FIRST_PASS=0` leaves it out (for tests and comparisons).
-fn wanted() -> bool {
-    std::env::var("SOLVER_FIRST_PASS").map_or(true, |v| v != "0")
+/// For tests and comparisons: `SOLVER_FIRST_PASS=0` leaves the pass out, `1`
+/// gives one to every flop, however small.
+fn wanted(big_enough: impl Fn() -> bool) -> bool {
+    match std::env::var("SOLVER_FIRST_PASS").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        _ => big_enough(),
+    }
 }
 
 fn joined<T>(work: JoinHandle<T>) -> T {

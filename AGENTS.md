@@ -1357,7 +1357,8 @@ every warm start does, with an empty average and the clock at `WARM_CLOCK`.
 - `iteration` in the status runs from 0 to 20 during the pass and goes on from
   there; the time includes the pass. If anything about the pass fails, the
   solve starts from nothing.
-- `SOLVER_FIRST_PASS=0` leaves it out: a test switch, not a setting. Tests:
+- `SOLVER_FIRST_PASS=0` leaves it out and `1` gives one to every flop, however
+  small: a test switch, not a setting. Tests:
   `tests/first_pass.rs` (card), those in `clusters.rs`; manual bench
   `tests/first_pass_bench.rs`.
 

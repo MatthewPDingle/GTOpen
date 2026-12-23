@@ -882,9 +882,26 @@ mod first_pass_tests {
     use super::*;
     use solver::{first_pass::Plan, multiway::MwTreeConfig, tree::parse_sizes, warm::WARM_CLOCK};
 
+    /// While it lives, small flops get a first pass too.
+    struct EveryFlop(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+    impl EveryFlop {
+        fn new() -> Self {
+            static ONE_TEST: Mutex<()> = Mutex::new(());
+            let turn = lock_unpoisoned(&ONE_TEST);
+            std::env::set_var("SOLVER_FIRST_PASS", "1");
+            EveryFlop(turn)
+        }
+    }
+    impl Drop for EveryFlop {
+        fn drop(&mut self) {
+            std::env::remove_var("SOLVER_FIRST_PASS");
+        }
+    }
+
     /// A small flop, solved until the first pass has gone a few rounds and is
     /// then stopped (`discard`: because another spot takes its place).
-    fn stopped_early(discard: bool) -> Option<(MwSolver, MwStatus)> {
+    fn stopped_early(discard: bool) -> (MwSolver, MwStatus) {
+        let _every = EveryFlop::new();
         let bets = parse_sizes("66").unwrap();
         let spot = MwSpot::new(MwSpotConfig {
             board: "Ks9d4c".into(),
@@ -894,7 +911,7 @@ mod first_pass_tests {
         })
         .unwrap();
         let solver = MwSolver::new(Arc::new(spot), Storage::Compressed);
-        Plan::of_three(&solver, 0.1)?;
+        assert!(Plan::of_three(&solver, 0.1).is_some());
         let solver = Arc::new(Mutex::new(solver));
         let status = Arc::new(Mutex::new(MwStatus::default()));
         let [stop, thrown_away] = [(); 2].map(|_| Arc::new(AtomicBool::new(false)));
@@ -918,14 +935,12 @@ mod first_pass_tests {
         assert_eq!(solve.join().unwrap(), Ok("stopped"));
         let status = lock_unpoisoned(&status).clone();
         let solver = Arc::into_inner(solver).unwrap().into_inner().unwrap();
-        Some((solver, status))
+        (solver, status)
     }
 
     #[test]
     fn stop_in_the_first_pass_shows_the_real_accuracy() {
-        let Some((solver, st)) = stopped_early(false) else {
-            return; // left out by the test switch
-        };
+        let (solver, st) = stopped_early(false);
         assert!(st.gpu);
         assert_eq!(
             (st.iteration, solver.iteration),
@@ -938,8 +953,7 @@ mod first_pass_tests {
 
     #[test]
     fn a_new_spot_ends_the_first_pass_at_once() {
-        if let Some((solver, st)) = stopped_early(true) {
-            assert!(st.history.is_empty() && solver.iteration <= WARM_CLOCK);
-        }
+        let (solver, st) = stopped_early(true);
+        assert!(st.history.is_empty() && solver.iteration <= WARM_CLOCK);
     }
 }
