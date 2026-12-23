@@ -2256,8 +2256,8 @@ export class Browser {
   whyCellWord(i, j, story, preview = false) {
     const why = this.why;
     const groups = new Set(this.whyCellHands(i, j, preview).map(h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))]));
-    const type = betType(story.parts, { river: why.river, told: why.told, sort: sortOfGroups(groups) });
-    return { value: 'value', denial: 'eq. denial', bluff: 'bluff', semi: 'semi-bluff', block: 'block' }[type?.main] || '';
+    const type = betType(story.parts, { river: why.river, told: why.told, base: why.verbs.base, size: why.verbs.size, sort: sortOfGroups(groups) });
+    return { value: 'value', denial: 'eq. denial', stops: 'stops bluffs', bluff: 'bluff', semi: 'semi-bluff', block: 'block', chop: 'chop' }[type?.main] || '';
   }
 
   /** "working out…" with a bar: under the grid and in the WHY tab. */
@@ -2373,7 +2373,7 @@ export class Browser {
     const why = this.why, v = why.verbs;
     const who = this.posLabel(this.view.player);
     if (!why.rows) {
-      const opts = { base: v.base, river: why.river, told: why.told };
+      const opts = { base: v.base, size: v.size, river: why.river, told: why.told };
       why.rows = handTypeRows(why.hands, (h, i) => why.own[i], opts);
       why.all = rangeStory(why.hands);
     }
@@ -2388,7 +2388,7 @@ export class Browser {
       const kind = typeLabel(r.type, v);
       const type = kind ? `<b class="ty">${kind}.</b> ` : '';
       const gains = r.gains.map(g => {
-        const label = partLabel(g.part, { told: why.told, own: r.own });
+        const label = partLabel(g.part, { told: why.told, river: why.river, own: r.own });
         return label === kind ? g.text[0].toUpperCase() + g.text.slice(1)
           : `<em>${label}:</em> ${g.text}`;
       }).join('; ');
@@ -2405,7 +2405,7 @@ export class Browser {
         `<div class="why-row quiet sel" data-key="kind:${key}"><div class="n">${title}</div><div class="f"></div><div class="b"></div>` +
         `<div class="t">No line here: fewer than two combos. Click to take the filter off.</div></div>`).join('');
     const a = why.all;
-    const allLabel = n => partLabel(n, { told: why.told });
+    const allLabel = n => partLabel(n, { told: why.told, river: why.river });
     // the range hardly ever checks: said once on top, for the range as a whole
     const range = rangeBet(why.hands, why.baseShare, v, why.eps);
     const all = a.any
@@ -2443,7 +2443,7 @@ export class Browser {
       const gain = r.amount > 0;
       return `<div class="pr"><span class="l">${r.label}</span>` +
         `<span class="v${gain ? '' : ' cost'}">${this.whyNum(r.amount)}</span>` +
-        `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${gain ? WHY_COLORS[r.part] : WHY_COST}"></i></span>` +
+        `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${(gain && WHY_COLORS[r.part]) || WHY_COST}"></i></span>` +
         `<span class="w">${r.only ? `<b class="only">Only ${this.whySubsetHtml(r.only)}:</b> ` : ''}${r.text}</span></div>`;
     }).join('');
   }
@@ -2462,7 +2462,7 @@ export class Browser {
   whyComboStories(i, j) {
     const why = this.why, v = why.verbs;
     return comboStories(this.whyCellHands(i, j), {
-      base: v.base, river: why.river, told: why.told,
+      base: v.base, size: v.size, river: why.river, told: why.told,
       ownOf: h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))],
     });
   }
@@ -2484,9 +2484,9 @@ export class Browser {
     const body = this.whyPartRows(popRows(agg, { own, sort, base: v.base, river: why.river, told: why.told, hands: hs }));
     // the kind of bet: the hand's, or when its combos make different kinds,
     // the kind most of them make and then the others by name
-    const kinds = agg.bet > MIXES ? comboKinds(hs, { river: why.river, told: why.told, ownOf }) : null;
+    const kinds = agg.bet > MIXES ? comboKinds(hs, { base: v.base, size: v.size, river: why.river, told: why.told, ownOf }) : null;
     const type = agg.bet <= MIXES ? ''
-      : !kinds ? typeLabel(betType(agg.parts, { sort, river: why.river, told: why.told }), v)
+      : !kinds ? typeLabel(betType(agg.parts, { sort, river: why.river, told: why.told, base: v.base, size: v.size }), v)
       : typeLabel(kinds.main.type, v) + ` <span class="ex">(${kinds.others.length > 2 ? 'the other combos differ'
           : kinds.others.map(k => `${this.whySubsetHtml(k.sub)}: ${typeLabel(k.type, v).toLowerCase()}`).join('; ')})</span>`;
     const combos = this.whyComboStories(i, j);

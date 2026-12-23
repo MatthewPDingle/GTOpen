@@ -558,10 +558,11 @@ const SPLIT_RULES: u32 = 3;
 /// What `target` earns the user's own cards more than `base` at their
 /// decision, split as Browse's WHY splits it (`solver::reasons`), read while
 /// the hand's solve is still here: `{v, base, target, river, closes, gain,
-/// parts, who, how, from}` (`v`: `SPLIT_RULES`; `how`: per part its amount by
-/// how the pot ends, `ReasonsHand::how`; `from`: which hands each part
-/// comes from, `from_of`). One hand against the other player's whole range is a small
-/// part of what the flop's solve took. `Err` says why there is nothing:
+/// parts, who, how, kinds, from}` (`v`: `SPLIT_RULES`; `how`: per part its
+/// amount by how the pot ends, `ReasonsHand::how`; `kinds`: what the other
+/// player's kinds of hands do, `ReasonsHand::kinds`; `from`: which hands each
+/// part comes from, `from_of`). One hand against the other player's whole
+/// range is a small part of what the flop's solve took. `Err` says why there is nothing:
 /// "plain" (the two cannot be compared, or the cards are not in the range),
 /// "range" (the range hardly ever takes `base`, so the line after it is not
 /// solved), "quiet" (the same for `target`).
@@ -619,6 +620,11 @@ fn split_of(
                     .iter()
                     .map(|h| h.iter().map(r4).collect())
                     .collect();
+                let kinds: Vec<(u16, i8, [f64; 3])> = hand
+                    .kinds
+                    .iter()
+                    .map(|(g, side, does)| (*g, *side, [0, 1, 2].map(|k| r4(&does[k]))))
+                    .collect();
                 opp = Some(opp_of(solver, who, &board, &against));
                 Ok(serde_json::json!({
                     "v": SPLIT_RULES,
@@ -630,6 +636,7 @@ fn split_of(
                     "parts": parts,
                     "who": hand.who,
                     "how": how,
+                    "kinds": kinds,
                     "from": from_of(solver, who, &board, &against),
                 }))
             }

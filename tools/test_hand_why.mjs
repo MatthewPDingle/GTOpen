@@ -25,13 +25,14 @@ assert.equal(PARTS.length, 11);
   assert.ok(Math.abs(w.net - parts.reduce((a, b) => a + b, 0)) < 1e-9);
   assert.ok(Math.abs(w.gains - (0.879 + 2.916 + 0.048)) < 1e-9);
   // gains first, then costs, each biggest first; the small bluff part is left out
+  // (one line left over is shown itself, not as "The rest")
   assert.deepEqual(w.rows.map(r => r.part), ['denial', 'value', 'pays', 'raised', 'bloat', 'lost']);
   assert.deepEqual(w.rows.map(r => r.label), ['Equity denial', 'Value', 'Pays off', 'Gets raised', 'Bigger pot', 'Loses action']);
   assert.equal(w.rows[2].text, 'called by better: top pair and sets');
   assert.equal(w.rows[1].text, 'called by second pair');
   // the biggest part fills the bar
   assert.equal(w.rows.find(r => r.part === 'pays').width, 1);
-  assert.equal(w.foot, 'The costs are bigger than the gains: checking earns this hand more.');
+  assert.equal(w.foot, 'Checking is better.');
   // a bet that loses is not called a value bet
   assert.equal(w.type, '');
 }
@@ -43,7 +44,7 @@ assert.equal(PARTS.length, 11);
   assert.equal(w.mine, false);
   assert.equal(w.head, 'Bet 26.40 (100%) compared with your check');
   assert.equal(w.type, 'Value bet');
-  assert.equal(w.foot, 'The gains are bigger than the costs: betting earns this hand more.');
+  assert.equal(w.foot, 'Betting is better.');
 }
 
 // ----- a raise compared with a call, and a close one -----
@@ -54,8 +55,8 @@ assert.equal(PARTS.length, 11);
   const w = decisionWhy(d, ['9h', '9d']);
   assert.equal(w.head, 'your raise compared with a call');
   assert.equal(w.same, true);
-  assert.equal(w.foot, 'Raising and calling earn this hand about the same here.');
-  assert.equal(w.rows[1].text, 'folds out top pair, which pay more after a call');
+  assert.equal(w.foot, 'Close: raising and calling earn about the same.');
+  assert.equal(w.rows[1].text, 'folds out top pair, which pays more after a call');
 }
 
 // ----- a call compared with a fold: the words of a call -----
@@ -85,15 +86,23 @@ const facing = (chosen, evs = [0, -0.6, -0.3], freqs = [0.7, 0.2, 0.1], mine = [
   assert.deepEqual(fold.rows.map(r => r.label), ['Ahead', 'Catches up', 'Loses', 'Loses later']);
   assert.deepEqual(fold.rows.map(r => r.text), [
     'beats air and weaker ace high', 'behind top pair now, wins often enough later',
-    'loses to top pair and sets', 'ahead of air now, loses to them later',
+    'loses to top pair and sets', 'ahead of air now, loses to it later',
   ]);
-  assert.equal(fold.foot, 'The costs are bigger than the gains: folding earns this hand more.');
+  assert.equal(fold.foot, 'Folding is better.');
   assert.equal(fold.type, '', 'a call that loses is not called a bluff-catcher');
   assert.equal(fold.verbs.act, 'call');
   // the raise the user did not make follows, as before
   assert.equal(raise.best, undefined);
   assert.equal(raise.head, 'Raise 9.00 compared with your call');
   assert.equal(raise.rows[0].label, 'Bluff');
+  // where the check kept what each kind of hand does, the last line says it
+  const d = facing(1);
+  d.whys[0].kinds = [[20, 1, [0, 0.4, 0]], [5, -1, [0, 0.2, 0]], [9, -1, [0, 0.4, 0]]];
+  d.whys[1].kinds = [[20, 1, [0.4, 0, 0]], [5, -1, [0, 0.1, 0.1]], [9, -1, [0, 0.4, 0]]];
+  assert.deepEqual(decisionWhys(d, ['Ac', '2d']).map(w => w.foot), [
+    'Folding is better. You are ahead of 40% of their range here.',
+    `${raise.foot} They fold 40%, call 50% and raise 10%. You are ahead of none of the hands that stay in.`,
+  ]);
 }
 {
   // ace king facing a flop bet (the hand from the 21 Dec 2026 report): the
@@ -126,6 +135,10 @@ const facing = (chosen, evs = [0, -0.6, -0.3], freqs = [0.7, 0.2, 0.1], mine = [
   assert.ok(Math.abs(call.net - 2.17) < 1e-9 && Math.abs(call.gains - 8.31) < 1e-9, 'the split pot counts as a gain');
   assert.equal(call.type, 'Bluff-catcher');
   assert.equal(raise.rows[1].text, 'folds out the same hand and underpairs');
+  // since the same hand has a line of its own
+  d.whys[1] = { ...d.whys[1], parts: [0, 7.02, 0.62, 0, 0, 0, 0, -9.65, 1.2], who: [[], oldRaise.who[1], [[13, 0.62]], [], [], [], [], oldRaise.who[7], [[same, 1.2]]] };
+  const chop = decisionWhys(d, ['As', 'Kh'])[1].rows.find(r => r.part === 'split');
+  assert.deepEqual([chop.label, chop.text], ['Takes the chop', 'folds out the same hand, which would split the pot']);
   assert.equal(oldRules(d), false);
   assert.equal(oldNote(d, ['As', 'Kh']), '');
   // an older check without a line that can mislead can be checked again, but says nothing
@@ -144,7 +157,7 @@ const facing = (chosen, evs = [0, -0.6, -0.3], freqs = [0.7, 0.2, 0.1], mine = [
   assert.equal(ws[0].best, undefined);
   assert.equal(ws[0].mine, false);
   assert.equal(ws[0].head, 'Call compared with your fold');
-  assert.equal(ws[0].foot, 'The costs are bigger than the gains: folding earns this hand more.');
+  assert.equal(ws[0].foot, 'Folding is better.');
 }
 {
   // the user folded a hand the solve calls: the call is best, and it has a kind
@@ -157,7 +170,7 @@ const facing = (chosen, evs = [0, -0.6, -0.3], freqs = [0.7, 0.2, 0.1], mine = [
   assert.equal(w.best, 'Call');
   assert.equal(w.head, 'Call is best, compared with your fold');
   assert.equal(w.type, 'Bluff-catcher');
-  assert.equal(w.foot, 'The gains are bigger than the costs: calling earns this hand more.');
+  assert.equal(w.foot, 'Calling is better.');
   d.whys[0].parts = [2.1, 0, 0, 0.1, 0, -0.2, 0, 0];
   assert.equal(decisionWhys(d, ['Ac', '2d'])[0].type, 'Value call');
   d.whys[0].parts = [0.3, 0, 0, 1.1, 0, -0.9, 0, 0];
@@ -182,13 +195,30 @@ const facing = (chosen, evs = [0, -0.6, -0.3], freqs = [0.7, 0.2, 0.1], mine = [
   d.whys[1] = { ...d.whys[1], gain: 1.21, parts: big, who: big.map(x => (x ? [[9, x]] : [])) };
   const w = decisionWhys(d, ['Ac', '2d']).find(x => x.other === 2);
   assert.equal(w.same, false);
-  assert.equal(w.foot, 'The gains are bigger than the costs: raising earns this hand more.');
+  assert.equal(w.foot, 'Raising is better.');
+}
+
+{
+  // the solve all but always calls, and the raise seems a little better:
+  // that is what the solve is still off by, not a better action
+  const small = [0.8, 0, 0, 0, 0, -0.6, 0, 0];
+  const d = { street: 1, board: ['9s', '7d', '4d', 'Tc'], pot: 20, actions: FCR, chosen: 1, mine: [0, 1, 0], evs: [0, 1, 1.2],
+    why: { base: 1, target: 2, river: false, gain: 0.2, parts: small, who: small.map(x => (x ? [[9, x]] : [])) } };
+  assert.equal(decisionWhy(d, ['9h', '9d']).foot, 'Close: raising and calling earn about the same.');
+  assert.equal(decisionWhy({ ...d, mine: [0, 0.6, 0.4] }, ['9h', '9d']).foot, 'Raising is better.');
+  assert.equal(decisionWhy({ ...d, pot: 5 }, ['9h', '9d']).foot, 'Raising is better.', 'too big to be that');
+}
+{
+  // ahead of most of what bets, and still a fold
+  const d = facing(1);
+  d.whys[0].kinds = [[20, 1, [0, 0.54, 0]], [5, -1, [0, 0.46, 0]]];
+  assert.equal(decisionWhys(d, ['Ac', '2d'])[0].foot, 'Folding is better, though you are ahead of 54% of their range here.');
 }
 
 // ----- two bet sizes: told apart by their sizes; the choices in the solve's order -----
 {
   const acts = [{ kind: 'check', label: 'Check' }, { kind: 'bet', label: 'Bet 1.75 (30%)' }, { kind: 'bet', label: 'Bet 4.38 (75%)' }];
-  const p = [0.35, 0.51, 0, 0.08, 0, -0.04, 0, -0.88];
+  const p = [0.35, 0.49, 0, 0.1, 0, -0.04, 0, -0.88];
   const split = (base, target, gain) => ({ v: RULES, base, target, river: false, closes: false, gain, parts: p, who: p.map(x => (x ? [[13, x]] : [])) });
   const d = { street: 0, board: ['4d', '9h', '9c'], actions: acts, chosen: 1, evs: [1.0, 1.01, 0.9], freqs: [0.3, 0.6, 0.1], mine: [0.22, 0.77, 0.01], held: 1, loss: 0,
     why: split(0, 1, 0.01), whys: [split(1, 2, -0.11), split(0, 1, 0.01)] };
@@ -204,6 +234,16 @@ const facing = (chosen, evs = [0, -0.6, -0.3], freqs = [0.7, 0.2, 0.1], mine = [
   assert.equal(big.head, 'Bet 1.75 (30%) is best: your bet compared with Bet 1.75 (30%)');
   assert.equal(big.best, 'Bet 1.75 (30%)');
   assert.equal(big.rows.find(r => r.part === 'raised').text, 'raised by underpairs');
+  // two bets are called by their sizes in the last line too
+  assert.equal(big.foot, 'Close: the two sizes earn about the same.');
+  const less = split(1, 2, -0.6);
+  less.parts = [0.35, 0, 0, 0, 0, -0.07, 0, -0.88];
+  assert.equal(decisionWhys({ ...d, whys: [less] }, ['Ac', 'Js'])[0].foot, 'The smaller bet is better.');
+  // a last line for the small ones has no hands to show
+  const crowd = split(0, 1, 0);
+  crowd.parts = [1, 0.8, 0.6, 0.3, -0.9, -0.7, 0, -0.3, 0, 0.3, 0];
+  const rest = decisionWhys({ ...d, whys: [crowd] }, ['Ac', 'Js'])[0].rows.at(-1);
+  assert.deepEqual([rest.label, rest.text, rest.from], ['The rest', 'smaller gains and costs', null]);
   // no more than three comparisons at a decision
   assert.equal(WHYS_SHOWN, 3);
   const many = { ...d, actions: [...acts, acts[2], acts[2]], whys: [split(0, 1, 0), split(1, 2, 0), split(1, 3, 0), split(1, 4, 0)] };
@@ -264,8 +304,8 @@ assert.equal(whyNote({ ...old, street: 'pre' }), '');
     parts: [0, 0, 0, 0.12, 0, 0, 0, 0, 0, 0.2, 0.15], who: [[], [], [], [[18, 0.12]], [], [], [], [], [], [[9, 0.2]], [[1, 0.15]]],
     how: [[], [], [], [0.2, 0.1, 0, -0.1, -0.08], [], [], [], [], [], [0, 0.4, 0, -0.1, -0.1], [0, 0, 0, 0.05, 0.1]] });
   assert.deepEqual(decisionWhy(after, cards).rows.map(r => [r.label, r.text]), [
-    ['Bluffs later', 'called by top pair, which fold to a later bet'],
-    ['Block', 'called by quads, and loses less than after a check'],
+    ['Bluffs later', 'called by top pair, which folds to a later bet'],
+    ['Loses less', 'called by quads, and loses less than after a check'],
     ['Improves', 'called by better ace high, with a bigger pot for when it improves'],
   ]);
   assert.equal(oldRules(after), false);

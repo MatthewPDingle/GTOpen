@@ -17,7 +17,7 @@
 // compare (see `whyNote`). This file turns that into the rows and words the
 // page shows. Pure: `node tools/test_hand_why.mjs`.
 
-import { GROUPS, PLAYED, popRows, netOf, verbsOf, betType, typeLabel, storyGroup } from './why.js';
+import { GROUPS, PLAYED, POT_PARTS, popRows, netOf, verbsOf, betType, typeLabel, sideShares, factsText, storyGroup } from './why.js';
 import { classify } from './classify.js';
 import { cardFromString } from './cards.js';
 import { bestAction, counted, mixOf } from './hand_check.js';
@@ -40,6 +40,9 @@ const SAME_BB = 0.05;
 /** A bigger difference than this is never "about the same", however big the
  *  gains and costs it is left over from (a raise's run to tens of bb). */
 const SAME_MOST = 0.25;
+/** Up to this share of the pot a difference that the solve plays against is
+ *  no difference (it stops at a fraction of a percent of the pot). */
+const OFF_POT = 0.02;
 
 const cap = s => s[0].toUpperCase() + s.slice(1);
 
@@ -57,14 +60,14 @@ const sized = a => a?.kind === 'bet' || a?.kind === 'raise';
  *           quieter one it is compared with)
  *   other   the index of the action the user's own is compared with
  *   head    what is compared with what, for the heading
- *   type    the kind of bet or call ("Value bet"), when it earns its keep
+ *   type    the kind of bet or call ("Value bet"), unless it costs chips
  *   kind    the same as betType() gives it ({ main, second }), earning or not
  *   rows    popRows(): a part, its amount in bb, a bar width and the words;
  *           `from`: the other player's hands the row is about (whoOf() in
  *           hand_who.js), null for a hand checked before they were kept
  *   closes  the split is of a call against a fold
  *   net     the explained action minus the other, in bb
- *   foot    how the gains and costs net out, in a sentence
+ *   foot    which of the two earns more, and what the other player does
  */
 export function decisionWhy(d, cards, w = d?.why) {
   if (!w || !Array.isArray(w.parts) || !d.actions?.[w.target] || !d.actions?.[w.base]) return null;
@@ -75,24 +78,34 @@ export function decisionWhy(d, cards, w = d?.why) {
   const board = (d.board || []).map(cardFromString);
   const own = cards?.length === 2 ? storyGroup(classify(board, cardFromString(cards[0]), cardFromString(cards[1]))) : null;
   const river = !!w.river, closes = !!w.closes, told = w.v >= RULES;
-  const rows = popRows({ parts, who, how }, { own, base: verbs.base, river, closes, told })
-    .map(r => ({ ...r, from: whoOf(d, w, PARTS.indexOf(r.part), r.part, { own, closes }) }));
+  const kinds = w.kinds || [];
+  // the numbers behind a row: a raise against a fold has its folds in one
+  const behind = part => (part === 'pot' ? POT_PARTS : [part]).map(n => PARTS.indexOf(n));
+  const rows = popRows({ parts, who, how, kinds }, { own, base: verbs.base, river, closes, told, pot: d.pot })
+    .map(r => ({ ...r, from: r.part === 'rest' ? null : whoOf(d, w, behind(r.part), r.part, { own, closes }) }));
   const { gains, costs, net } = netOf(parts);
   const mine = d.chosen === w.target;
   // close beside what is at stake, and never more than a quarter of a big blind
-  const same = Math.abs(net) < Math.max(SAME_BB, Math.min(0.06 * gains, SAME_MOST));
+  // (or when the solve all but always takes the one that seems to earn less:
+  // the difference is then what the solve is still off by)
+  const [does, not] = [w.target, w.base].map(k => d.mine?.[k] || 0);
+  const odd = net > 0 ? not > 9 * does : does > 9 * not;
+  const same = Math.abs(net) < Math.max(SAME_BB, Math.min(0.06 * gains, SAME_MOST), odd ? OFF_POT * (d.pot || 0) : 0);
   // what kind of bet or call the action is, whether it earns its keep or not
-  const kind = betType(parts, { own, river, closes, told });
-  const type = net > -SAME_BB ? typeLabel(kind, verbs) : '';
+  const kind = betType(parts, { own, river, closes, told, base: verbs.base, size: verbs.size, kinds });
+  const type = same || net > 0 ? typeLabel(kind, verbs) : '';
   // two bets are told apart by their sizes, anything else by its name
   const both = sized(target) && sized(base);
   const name = mine ? `your ${verbs.act}` : sized(target) ? target.label : cap(verbs.act);
   const against = !mine ? `your ${base.kind || verbs.base}` : both ? base.label : `a ${verbs.base}`;
   const head = `${name} compared with ${against}`;
+  const better = !both ? (net > 0 ? cap(verbs.doing) : cap(verbs.basing)) : `The ${net > 0 ? 'bigger' : 'smaller'} ${verbs.act}`;
+  const verdict = same ? `Close: ${both ? 'the two sizes' : `${verbs.doing} and ${verbs.basing}`} earn about the same` : `${better} is better`;
+  const facts = factsText(kinds, { closes });
+  // ahead of most of what bets and still a fold: said as the surprise it is
+  const though = closes && !same && net < 0 && sideShares(kinds, [0, 1, 2])?.ahead >= 0.5;
   const foot = !rows.length ? 'Nothing to gain or lose either way.'
-    : same ? `${cap(verbs.doing)} and ${verbs.basing} earn this hand about the same here.`
-    : net > 0 ? `The gains are bigger than the costs: ${verbs.doing} earns this hand more.`
-    : `The costs are bigger than the gains: ${verbs.basing} earns this hand more.`;
+    : though ? `${verdict}, though y${facts.slice(1)}` : facts ? `${verdict}. ${facts}` : `${verdict}.`;
   return { mine, other: mine ? w.base : w.target, verbs, name, against, head, type, kind, rows, gains, costs, net, same, foot, own, closes, told };
 }
 

@@ -1913,7 +1913,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const bar = shares => GAINS.map(n => `<div style="width:${(100 * shares[n]).toFixed(1)}%;background:${WHY_COLORS[n]}" data-tip="${partLabel(n, { told: pool.told })} ${(100 * shares[n]).toFixed(0)}%"></div>`).join('');
     const words = r => r.quiet ? '<span class="dim">Mostly checks.</span>'
       // a kind of hand has a kind of bet; flops and the whole range mix several
-      : (r.own != null && r.gains.length ? `<b>${typeLabel(betType(r.parts, { own: r.own, told: pool.told }), { act: facing ? 'raise' : 'bet' })}.</b> ` : '') +
+      : (r.own != null && r.gains.length ? `<b>${typeLabel(betType(r.parts, { own: r.own, told: pool.told, base }), { act: facing ? 'raise' : 'bet' })}.</b> ` : '') +
         r.gains.map(g => `<b style="color:${WHY_COLORS[g.part]}">${partLabel(g.part, { own: r.own ?? null, told: pool.told })}:</b> ${esc(g.text)}`).join('. ') + (r.gains.length ? '.' : '') +
         (r.cost ? ` <span class="dim">Cost: ${esc(r.cost.text)}.</span>` : '');
     const size = s => (/\((\d+(?:\.\d+)?%)\)/.exec(s.label) || [])[1] || (/^all-?in/i.test(s.label) ? 'all-in' : s.label);

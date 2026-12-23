@@ -231,6 +231,7 @@ export function handPanel({ level, fold }) {
   // it is, and how many of that kind give the reply the line is about.
   // `who`: the other player's seat name.
   function whoTip(w, r, who, fix) {
+    if (r.part === 'rest') return `data-tip="${esc(r.parts.map(x => `${x.label} ${signed(x.amount)}`).join('\n'))}" data-tip-click`;
     const m = r.from;
     if (!m) {
       // a hand checked before the hands of a line were kept
@@ -268,7 +269,7 @@ export function handPanel({ level, fold }) {
   function whyBlock(w, who, fix = true) {
     const rows = w.rows.map(r =>
       `<span class="wr" ${whoTip(w, r, who, fix)}><span class="l">${esc(r.label)}</span><span class="n${r.amount > 0 ? '' : ' cost'}">${signed(r.amount)}</span>` +
-      `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${r.amount > 0 ? WHY_COLORS[r.part] : WHY_COST}"></i></span>` +
+      `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${r.amount > 0 ? WHY_COLORS[r.part] || WHY_COST : WHY_COST}"></i></span>` +
       `<span class="t">${esc(r.text)}</span></span>`).join('');
     const tip = `What the ${w.verbs.act} gains and what it costs with your cards, in bb, against everything the other player holds here. The parts add up to the ${w.verbs.act}’s value less the ${w.verbs.base}’s. The same split as WHY in Browse.`;
     const net = `${w.verbs.act} − ${w.verbs.base}`;

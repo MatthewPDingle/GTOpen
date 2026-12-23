@@ -23,7 +23,7 @@
 //!
 //! | reply        | gains                                      | costs                          |
 //! |--------------|--------------------------------------------|--------------------------------|
-//! | fold         | ahead: denial, behind: bluff               | lost (pays more after a check) |
+//! | fold         | ahead: denial, behind: bluff, level: split | lost (pays more after a check) |
 //! | call         | ahead: value, behind: draw, later or block | behind: pays, ahead: bloat     |
 //! | raise        | ahead: value, behind: draw, later or block | raised                         |
 //!
@@ -222,7 +222,12 @@ fn part_of(reply: Reply, side: Side, by: &[f64; ENDS], closes: bool) -> usize {
         };
     }
     if reply == Reply::Fold {
-        return if side == Side::Ahead { DENIAL } else { BLUFF };
+        // the same hand's fold takes the half of the pot it would have won
+        return match side {
+            Side::Ahead => DENIAL,
+            Side::Behind => BLUFF,
+            Side::Level => SPLIT,
+        };
     }
     if side == Side::Ahead {
         return VALUE;
@@ -261,9 +266,19 @@ fn strengths(hands: &[HandInfo], board: &[Card]) -> Vec<u32> {
         .collect()
 }
 
-/// What a part keeps of how it comes about: the five endings (`Ends`) and,
-/// last, how much of the part the other player's raises bring.
-const HOW: usize = ENDS + 1;
+/// What a part keeps of how it comes about: the five endings (`Ends`), how
+/// much of the part the other player's raises bring, how often its hands meet
+/// this one with its reply (a share of the range), and how often this hand
+/// then gives up later (in a part of folds: how often it would have).
+const HOW: usize = ENDS + 3;
+const HOW_RAISES: usize = ENDS;
+const HOW_OFTEN: usize = ENDS + 1;
+const HOW_GIVES_UP: usize = ENDS + 2;
+
+/// The numbers per kind of the opponent's hands (`ReasonsHand::kinds`): how
+/// much of the range folds, calls and raises, first the hands this one is
+/// ahead of (or level with), then those that are ahead of it.
+const KINDS: usize = 6;
 
 /// What a hand gets in all, however the pot ends.
 fn worth(e: &Ends) -> f64 {
@@ -289,8 +304,10 @@ struct HandRow {
     target: f64,
     parts: [f64; NP],
     who: Vec<f64>,
-    /// Per part, by how the pot ends and what raises bring of it (`HOW`).
+    /// Per part, by how the pot ends and the rest of `HOW`.
     how: [[f64; HOW]; NP],
+    /// Per group, how often it meets the hand with each reply (`KINDS`).
+    kinds: Vec<f64>,
 }
 
 /// Everything fixed before the first step: the decision, the two actions
@@ -403,6 +420,7 @@ pub struct ReasonsAcc {
     parts: Vec<f64>,
     who: Vec<f64>,
     how: Vec<[f64; HOW]>,
+    kinds: Vec<f64>,
     cfv_base: Vec<f64>,
     cfv_target: Vec<f64>,
 }
@@ -434,8 +452,17 @@ pub struct ReasonsHand {
     /// saves the hand from, or costs it. A part's five add up to it.
     /// The sixth is what raises bring of the part (against ace high that
     /// raises more often than it calls, "called by ace high" would be
-    /// untrue). `[]` for a part that is nothing.
+    /// untrue). The seventh is how often the part's hands meet this one with
+    /// their reply, as a share of the range, and the eighth how often this
+    /// hand then folds later (where they fold: how often it would have after
+    /// the base action). `[]` for a part that is nothing.
     pub how: Vec<Vec<f32>>,
+    /// The opponent's range by kind of hand and side: (group, 1 the hand is
+    /// ahead of it on the board as it lies / -1 behind / 0 level, how much of
+    /// the range folds, calls and raises). Adds up to 1, but for kinds under a
+    /// twentieth of a percent. A call against a
+    /// fold has no reply: the hands are all under "calls".
+    pub kinds: Vec<(u16, i8, [f32; 3])>,
 }
 
 /// One holding of the opponent's in one hand's split (`Solver::reasons_one`):
@@ -967,6 +994,7 @@ impl Solver {
             parts: vec![0.0; nh * NP],
             who: vec![0.0; nh * NP * ng],
             how: vec![[0.0; HOW]; nh * NP],
+            kinds: vec![0.0; nh * ng * KINDS],
             cfv_base: vec![0.0; nh],
             cfv_target: vec![0.0; nh],
         })
@@ -1003,6 +1031,7 @@ impl Solver {
             acc.parts[i * NP..(i + 1) * NP].copy_from_slice(&row.parts);
             acc.who[i * NP * ng..(i + 1) * NP * ng].copy_from_slice(&row.who);
             acc.how[i * NP..(i + 1) * NP].copy_from_slice(&row.how);
+            acc.kinds[i * ng * KINDS..(i + 1) * ng * KINDS].copy_from_slice(&row.kinds);
         }
     }
 
@@ -1114,6 +1143,7 @@ impl Solver {
             parts: [0.0; NP],
             who: vec![0.0; NP * ng],
             how: [[0.0; HOW]; NP],
+            kinds: vec![0.0; ng * KINDS],
         };
         // The units: what each kind of the opponent's hands, on each side of
         // this one, brings by each reply (level hands have a kind of their
@@ -1122,6 +1152,9 @@ impl Solver {
             (k * 2 + usize::from(side == Side::Behind)) * ng + group
         };
         let mut units = vec![[0f64; ENDS]; nr * 2 * ng];
+        // per unit how often it meets the hand, and how often the hand then
+        // folds later (or would have, had the other player not folded)
+        let mut meet = vec![[0f64; 2]; nr * 2 * ng];
         // the holdings' places in `detail`, with their piece's unit and gains
         let mut held: Vec<(usize, usize, Side, Vec<f64>)> = Vec::new();
         for members in &plan.orbits {
@@ -1173,6 +1206,12 @@ impl Solver {
                     Reply::Fold if often(&base) > 0.0 => Some(worth(&end) / often(&base)),
                     _ => None,
                 };
+                let m = &mut meet[unit(k, side, group)];
+                m[0] += often(&end);
+                m[1] += match won {
+                    Some(_) => sigma * base[END_FOLDS][0],
+                    None => end[END_FOLDS][0],
+                };
                 let mut g = 0.0;
                 for ((u, a), b) in u.iter_mut().zip(&end).zip(&base) {
                     let x = match won {
@@ -1223,6 +1262,15 @@ impl Solver {
             for group in 0..ng {
                 for side in [Side::Ahead, Side::Behind] {
                     let by = &units[unit(k, side, group)];
+                    let m = &meet[unit(k, side, group)];
+                    let reply = match plan.reply_kind[k] {
+                        _ if plan.closes => 1,
+                        Reply::Fold => 0,
+                        Reply::Call => 1,
+                        Reply::Raise => 2,
+                    };
+                    row.kinds[group * KINDS + usize::from(side == Side::Behind) * 3 + reply] +=
+                        m[0];
                     let g: f64 = by.iter().sum();
                     if g == 0.0 {
                         continue;
@@ -1235,8 +1283,10 @@ impl Solver {
                         *h += x;
                     }
                     if plan.reply_kind[k] == Reply::Raise {
-                        row.how[part][ENDS] += g;
+                        row.how[part][HOW_RAISES] += g;
                     }
+                    row.how[part][HOW_OFTEN] += m[0];
+                    row.how[part][HOW_GIVES_UP] += m[1];
                 }
             }
         }
@@ -1283,11 +1333,24 @@ impl Solver {
         let mut parts = [0f32; NP];
         let mut who: Vec<Vec<(u16, f32)>> = vec![Vec::new(); NP];
         let mut how: Vec<Vec<f32>> = vec![Vec::new(); NP];
+        let mut kinds = Vec::new();
+        // words are picked by these: five decimals do, and keep the reply small
+        let short = |x: f64| ((x * 1e5).round() / 1e5) as f32;
         if live {
+            for (at, does) in row.kinds.chunks_exact(3).enumerate() {
+                if does.iter().sum::<f64>() / v < 5e-4 {
+                    continue;
+                }
+                let (g, side) = match at / 2 {
+                    g if g + 1 == ng => (SAME_HAND, 0),
+                    g => (g as u16, if at % 2 == 0 { 1 } else { -1 }),
+                };
+                kinds.push((g, side, [0, 1, 2].map(|k| short(does[k] / v))));
+            }
             for part in 0..NP {
                 parts[part] = (row.parts[part] / v) as f32;
                 if parts[part].abs() >= 5e-4 {
-                    how[part] = row.how[part].iter().map(|x| (x / v) as f32).collect();
+                    how[part] = row.how[part].iter().map(|x| short(x / v)).collect();
                 }
                 who[part] = row.who[part * ng..(part + 1) * ng]
                     .iter()
@@ -1311,6 +1374,7 @@ impl Solver {
             parts: live.then_some(parts),
             who,
             how,
+            kinds,
         }
     }
 
@@ -1333,6 +1397,7 @@ impl Solver {
                     parts,
                     who: acc.who[i * NP * acc.ng..(i + 1) * NP * acc.ng].to_vec(),
                     how,
+                    kinds: acc.kinds[i * acc.ng * KINDS..(i + 1) * acc.ng * KINDS].to_vec(),
                 };
                 self.hand_view(plan, i, &row, acc.ng)
             })
@@ -1522,7 +1587,7 @@ mod tests {
         let (gain, cost) = ([0.0, 1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, -1.0, 0.0]);
         assert_eq!(part(Fold, Ahead, gain, false), "denial");
         assert_eq!(part(Fold, Behind, gain, false), "bluff");
-        assert_eq!(part(Fold, Level, gain, false), "bluff");
+        assert_eq!(part(Fold, Level, gain, false), "split");
         for side in [Ahead, Behind, Level] {
             assert_eq!(part(Fold, side, cost, false), "lost");
             assert_eq!(part(Raise, side, cost, false), "raised");

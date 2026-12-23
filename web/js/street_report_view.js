@@ -726,7 +726,7 @@ export function initStreetReports(el, ctx) {
     const left = whyReady ? r.cards.filter(c => why[c].skip).length : 0;
     // a report from before the gains from better hands that stay in were told apart
     const told = !whyReady || r.cards.some(c => why[c].parts?.includes('block'));
-    const gainName = n => partLabel(n, { told });
+    const gainName = n => partLabel(n, { told, river: boardInts().length === 4 });
     // Everything that follows the hand filter. `preview` is the row under the
     // pointer in FILTERS: those hands alone, whatever filters are on.
     const build = preview => {

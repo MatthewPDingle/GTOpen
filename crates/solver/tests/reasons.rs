@@ -501,14 +501,13 @@ fn the_same_hand_is_neither_ahead_nor_behind() {
         assert_eq!(view.closes, closes);
         for h in &view.hands {
             let Some(parts) = h.parts else { continue };
-            // a call's split pot is all the same hand's
+            // a call's split pot, or the pot a bet takes, is all the same hand's
             let split: f32 = h.who[name("split")]
                 .iter()
                 .inspect(|e| assert_eq!(e.0, SAME_HAND, "{}", h.combo))
                 .map(|e| e.1)
                 .sum();
             assert!((split - parts[name("split")]).abs() < 2e-2, "{}", h.combo);
-            assert!(closes || parts[name("split")] == 0.0, "{}", h.combo);
             chopped += usize::from(parts[name("split")] > 0.01);
             for (k, who) in h.who.iter().enumerate() {
                 for &(g, x) in who {
@@ -519,7 +518,7 @@ fn the_same_hand_is_neither_ahead_nor_behind() {
                         let wrong = if closes {
                             ["value", "draw", "bloat"]
                         } else {
-                            ["pays", "pays", "split"]
+                            ["pays", "bluff", "value"]
                         };
                         assert!(!wrong.contains(&PARTS[k]), "{} {}: {x}", h.combo, PARTS[k]);
                     } else if h.c1 % 4 != h.c2 % 4 {
@@ -1027,6 +1026,7 @@ fn check_two_against_the_plain_way(
             let named = PARTS[part as usize];
             let may: &[&str] = match (kinds[k], x > 0.0, side) {
                 ("fold", true, 1) => &["denial"],
+                ("fold", true, 0) => &["split"],
                 ("fold", true, _) => &["bluff"],
                 ("fold", false, _) => &["lost"],
                 (_, true, 1) => &["value"],
@@ -1301,7 +1301,23 @@ fn check_the_ends(s: &Solver, path: &[PathStep], base: Option<usize>, target: Op
         let Some(gain) = one.gain else { continue };
         let mut sum = 0.0;
         let mut pieces = std::collections::HashSet::new();
+        // what each kind on each side does, for `kinds`
+        let mut does = BTreeMap::<(u16, i8), [f64; 3]>::new();
         for a in against.iter().filter(|a| pieces.insert(a.piece)) {
+            let kind = match (a.level, a.ahead) {
+                (true, _) => (solver::reasons::SAME_HAND, 0),
+                (_, true) => (groups[a.hand as usize], 1),
+                _ => (groups[a.hand as usize], -1),
+            };
+            for (after, reply) in a.after.iter().zip(plan.reply_kinds()) {
+                let k = match reply {
+                    _ if plan.closes => 1,
+                    "fold" => 0,
+                    "call" => 1,
+                    _ => 2,
+                };
+                does.entry(kind).or_default()[k] += often(after);
+            }
             let gap = a.after.iter().map(&worth).sum::<f64>() - worth(&a.base);
             sum += gap;
             // both lines meet the holding equally often
@@ -1325,6 +1341,18 @@ fn check_the_ends(s: &Solver, path: &[PathStep], base: Option<usize>, target: Op
             "{}: {sum} vs {gain}",
             one.combo
         );
+        for (kind, x) in &does {
+            let told = one.kinds.iter().find(|k| (k.0, k.1) == *kind);
+            for k in 0..3 {
+                let y = told.map_or(0.0, |t| t.2[k] as f64);
+                assert!((x[k] - y).abs() < 1e-3, "{}: {kind:?} {x:?}", one.combo);
+            }
+        }
+        let all: f64 = one.kinds.iter().flat_map(|k| k.2).map(|x| x as f64).sum();
+        assert!((all - 1.0).abs() < 0.02, "{}: {all}", one.combo);
+        for how in one.how.iter().filter(|h| !h.is_empty()) {
+            assert!(how[7] >= 0.0 && how[7] <= how[6] + 1e-4, "{how:?}");
+        }
         seen += 1;
     }
     assert!(seen > 20);
