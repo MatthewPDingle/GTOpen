@@ -37,12 +37,12 @@ export const WHO_LEVEL = 32;
  *  cards are ahead of, the ones they are behind, or either. */
 const SIDE = {
   value: 'ahead', denial: 'ahead', bloat: 'ahead',
-  bluff: 'behind', draw: 'behind', pays: 'behind',
+  bluff: 'behind', draw: 'behind', later: 'behind', block: 'behind', pays: 'behind',
   lost: 'both', raised: 'both', split: 'both',
 };
 /** The reply a part is about. */
 const REPLY = {
-  value: 'calls', draw: 'calls', pays: 'calls', bloat: 'calls',
+  value: 'calls', draw: 'calls', later: 'calls', block: 'calls', pays: 'calls', bloat: 'calls',
   denial: 'folds', bluff: 'folds', lost: 'folds', raised: 'raises', split: 'calls',
 };
 
@@ -199,12 +199,13 @@ export function whoOf(d, w, k, part, { own = null, closes = false } = {}) {
  *  action is compared with ('check', 'call', ...); `closes`: a call against
  *  a fold, where the other player is the one who bet; `reply`: the line's
  *  reply as whoOf gives it ('calls or raises' where raises feed it too). */
-export function whoAbout(part, { who = 'the other player', base = 'check', closes = false, reply = null } = {}) {
+export function whoAbout(part, { who = 'the other player', base = 'check', closes = false, reply = null, told = true } = {}) {
   const calls = reply === 'calls or raises' ? reply : 'calls';
   if (closes) {
     switch (part) {
       case 'value': return `what ${who} bets that you are ahead of`;
       case 'draw': return `what ${who} bets that is ahead of you now, and that you catch up with often enough`;
+      case 'later': return `what ${who} bets that is ahead of you now, and that folds to a later bet often enough`;
       case 'pays': return `what ${who} bets that is ahead of you`;
       case 'bloat': return `what ${who} bets that you are ahead of now and lose to later`;
       case 'split': return `what ${who} bets that you split the pot with`;
@@ -215,7 +216,10 @@ export function whoAbout(part, { who = 'the other player', base = 'check', close
     case 'value': return `what ${who} ${calls} with that you are ahead of`;
     case 'denial': return `what ${who} folds that you are ahead of`;
     case 'bluff': return `what ${who} folds that is ahead of you`;
-    case 'draw': return `what ${who} ${calls} with that is ahead of you, where you still do better than after a ${base}`;
+    case 'draw': return told ? `what ${who} ${calls} with that is ahead of you now, and that you catch up with in a bigger pot`
+      : `what ${who} ${calls} with that is ahead of you, where you still do better than after a ${base}`;
+    case 'later': return `what ${who} ${calls} with that is ahead of you now, and folds to a later bet`;
+    case 'block': return `what ${who} ${calls} with that is ahead of you, where you lose less than after a ${base}`;
     case 'lost': return `what ${who} folds that would have paid you more after a ${base}`;
     case 'pays': return `what ${who} calls with that is ahead of you`;
     case 'bloat': return `what ${who} calls with that you are ahead of, where the bigger pot costs you later`;

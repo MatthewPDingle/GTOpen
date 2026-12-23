@@ -9,17 +9,20 @@
 // tools/test_report_why.mjs.
 
 import { texOf } from './textures.js';
-import { GROUPS, GAINS, COSTS, sharesOf, mainOf, storyOf, QUIET, PLAYED } from './why.js';
+import { GROUPS, ENDS, GAINS, COSTS, sharesOf, mainOf, storyOf, QUIET, PLAYED } from './why.js';
 import { FLOP_KINDS, MIN_FLOPS, MIN_SHARE } from './report_short.js';
 
-/** The server's part order (PARTS in reasons.rs). The last, a call's split
- *  pot, is 0 in a bet's reasons; a report saved before it has eight. */
-export const PART_ORDER = ['value', 'denial', 'bluff', 'draw', 'lost', 'pays', 'bloat', 'raised', 'split'];
+/** The server's part order (PARTS in reasons.rs). The ninth, a call's split
+ *  pot, is 0 in a bet's reasons; a report saved before it has eight, and one
+ *  saved before the gains from better hands that stay in were told apart has
+ *  no `how` and all of them under 'draw'. */
+export const PART_ORDER = ['value', 'denial', 'bluff', 'draw', 'lost', 'pays', 'bloat', 'raised', 'split', 'later', 'block'];
 const NP = PART_ORDER.length;
 /** A kind of hand under this share of the range gets no line. */
 export const MIN_HAND_SHARE = 0.01;
 
-const blank = () => ({ reach: 0, betting: 0, all: new Array(NP).fill(0), bet: new Array(NP).fill(0), who: PART_ORDER.map(() => new Map()) });
+const blank = () => ({ reach: 0, betting: 0, all: new Array(NP).fill(0), bet: new Array(NP).fill(0), who: PART_ORDER.map(() => new Map()),
+  how: PART_ORDER.map(() => ENDS.map(() => 0)) });
 
 function add(acc, g, weight) {
   acc.reach += weight * g.reach;
@@ -28,6 +31,7 @@ function add(acc, g, weight) {
     acc.all[n] += weight * (g.all[n] || 0);
     acc.bet[n] += weight * (g.bet[n] || 0);
     for (const [o, x] of g.who?.[n] || []) acc.who[n].set(o, (acc.who[n].get(o) || 0) + weight * x);
+    (g.how?.[n] || []).forEach((x, k) => { acc.how[n][k] += weight * x; });
   }
 }
 
@@ -36,14 +40,15 @@ function add(acc, g, weight) {
 function finish(acc) {
   const bet = acc.reach > 0 ? acc.betting / acc.reach : 0;
   const betting = bet > 0.005;
-  const parts = {}, who = {};
+  const parts = {}, who = {}, how = {};
   PART_ORDER.forEach((name, n) => {
     parts[name] = betting ? acc.bet[n] / acc.betting : acc.reach > 0 ? acc.all[n] / acc.reach : 0;
     // who brings a part is kept for the hands that bet only
     who[name] = new Map(betting ? [...acc.who[n]].map(([o, x]) => [o, x / acc.betting]) : []);
+    how[name] = acc.how[n].map(x => (betting ? x / acc.betting : 0));
   });
   for (const name of [...GAINS, ...COSTS]) { parts[name] ??= 0; who[name] ??= new Map(); }
-  return { combos: acc.reach, bet, parts, who, any: acc.reach > 0 };
+  return { combos: acc.reach, bet, parts, who, how, any: acc.reach > 0 };
 }
 
 /**
@@ -69,10 +74,11 @@ export function poolWhy(rows, { base = 'check' } = {}) {
   const live = kept.filter(r => (r.why.aside || played(r, r.why.base)) && played(r, r.why.target));
   const left = kept.length - live.length;
   if (!live.length) return { n: 0, left };
+  const told = live.some(r => r.why.groups.some(g => g.how?.length));
   const line = (acc, own = null) => {
     const agg = finish(acc);
     return { combos: agg.combos, bet: agg.bet, quiet: agg.bet < QUIET, shares: sharesOf(agg.parts), main: mainOf(agg.parts),
-      parts: agg.parts, ...storyOf(agg, { base, ...(own === null ? {} : { own }) }) };
+      parts: agg.parts, ...storyOf(agg, { base, told, ...(own === null ? {} : { own }) }) };
   };
   const pool = set => {
     const acc = blank();
@@ -101,7 +107,7 @@ export function poolWhy(rows, { base = 'check' } = {}) {
     .filter(h => h.share >= MIN_HAND_SHARE);
 
   return {
-    n: live.length, left,
+    n: live.length, left, told,
     all: line(pool(live)),
     sizes: [...sizes.values()].sort((a, b) => b.flops - a.flops),
     flops, hands,

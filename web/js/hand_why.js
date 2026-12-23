@@ -8,10 +8,11 @@
 //                             explained by the call it is compared with
 //   d.why  = split            the bet (or raise) against the check (or call),
 //                             all that was kept before `whys` was
-// with split = { base, target, river, closes, gain, parts: [in PARTS' order;
-// eight in a check from before a call's split pot was a part], who: [per
-// part, [[group, amount], ...]], from: [per part, the hands it comes from,
-// see hand_who.js] }, or d.why = { none:
+// with split = { v: the rules it was made by (RULES), base, target, river,
+// closes, gain, parts: [in PARTS' order; the last ones missing in an older
+// check], who: [per part, [[group, amount], ...]], how: [per part, its amount
+// by how the pot ends, see ENDS in why.js], from: [per part, the hands it
+// comes from, see hand_who.js] }, or d.why = { none:
 // 'fold' | 'range' | 'quiet' | 'plain' } when there is nothing solved to
 // compare (see `whyNote`). This file turns that into the rows and words the
 // page shows. Pure: `node tools/test_hand_why.mjs`.
@@ -23,7 +24,16 @@ import { bestAction, counted, mixOf } from './hand_check.js';
 import { whoOf } from './hand_who.js';
 
 /** The parts as the server lists them (`PARTS` in reasons.rs). */
-export const PARTS = ['value', 'denial', 'bluff', 'draw', 'lost', 'pays', 'bloat', 'raised', 'split'];
+export const PARTS = ['value', 'denial', 'bluff', 'draw', 'lost', 'pays', 'bloat', 'raised', 'split', 'later', 'block'];
+
+/** The rules the running server splits by (`v` on a kept split, `SPLIT_RULES`
+ *  in hands.rs). Since 3 a kind of the other player's hands is ahead or
+ *  behind by the board as it lies, its gain or cost is named by how it comes
+ *  about, and each goes to one line whole. Before, "Improves" and "Block"
+ *  were any gain from a better hand that stayed in: a bet with A4 on T55
+ *  read "called by quads, with a bigger pot for when it improves" (Matt,
+ *  2026-12-23: "no matter how the board runs out"). */
+export const RULES = 3;
 
 /** A difference under this many bb says nothing (the check's `NOISE_BB`). */
 const SAME_BB = 0.05;
@@ -58,21 +68,21 @@ const sized = a => a?.kind === 'bet' || a?.kind === 'raise';
  */
 export function decisionWhy(d, cards, w = d?.why) {
   if (!w || !Array.isArray(w.parts) || !d.actions?.[w.target] || !d.actions?.[w.base]) return null;
-  const parts = {}, who = {};
-  PARTS.forEach((n, k) => { parts[n] = w.parts[k] || 0; who[n] = w.who?.[k] || []; });
+  const parts = {}, who = {}, how = {};
+  PARTS.forEach((n, k) => { parts[n] = w.parts[k] || 0; who[n] = w.who?.[k] || []; how[n] = w.how?.[k] || []; });
   const target = d.actions[w.target], base = d.actions[w.base];
   const verbs = verbsOf(target, base);
   const board = (d.board || []).map(cardFromString);
   const own = cards?.length === 2 ? storyGroup(classify(board, cardFromString(cards[0]), cardFromString(cards[1]))) : null;
-  const river = !!w.river, closes = !!w.closes;
-  const rows = popRows({ parts, who }, { own, base: verbs.base, river, closes })
+  const river = !!w.river, closes = !!w.closes, told = w.v >= RULES;
+  const rows = popRows({ parts, who, how }, { own, base: verbs.base, river, closes, told })
     .map(r => ({ ...r, from: whoOf(d, w, PARTS.indexOf(r.part), r.part, { own, closes }) }));
   const { gains, costs, net } = netOf(parts);
   const mine = d.chosen === w.target;
   // close beside what is at stake, and never more than a quarter of a big blind
   const same = Math.abs(net) < Math.max(SAME_BB, Math.min(0.06 * gains, SAME_MOST));
   // what kind of bet or call the action is, whether it earns its keep or not
-  const kind = betType(parts, { own, river, closes });
+  const kind = betType(parts, { own, river, closes, told });
   const type = net > -SAME_BB ? typeLabel(kind, verbs) : '';
   // two bets are told apart by their sizes, anything else by its name
   const both = sized(target) && sized(base);
@@ -83,25 +93,7 @@ export function decisionWhy(d, cards, w = d?.why) {
     : same ? `${cap(verbs.doing)} and ${verbs.basing} earn this hand about the same here.`
     : net > 0 ? `The gains are bigger than the costs: ${verbs.doing} earns this hand more.`
     : `The costs are bigger than the gains: ${verbs.basing} earns this hand more.`;
-  // kept before the same hand was told apart (see `namesOld`)
-  const old = w.parts.length < PARTS.length;
-  return { mine, other: mine ? w.base : w.target, verbs, name, against, head, type, kind, rows, gains, costs, net, same, foot, own, old, closes };
-}
-
-/** A decision whose WHY was kept before the check told the same hand apart
- *  from better hands of its kind (eight parts, no SAME_HAND in `who`), and
- *  that says of the user's own kind of hand what is most often true of the
- *  same hand only: that it is "behind better ace high" and catches up, or
- *  folds out "better ace high", where AK meets another AK. Checking the
- *  hand's flop again puts the words right (the WHY button under the hand). */
-export function namesOld(d, cards) {
-  if (!d) return false;
-  const splits = Array.isArray(d.whys) ? d.whys : [d.why];
-  return splits.some(w => {
-    const why = decisionWhy(d, cards, w);
-    const kind = GROUPS[why?.own]?.[2];
-    return !!kind && why.old && why.rows.some(r => (r.part === 'draw' || r.part === 'bluff') && r.text.includes(`better ${kind}`));
-  });
+  return { mine, other: mine ? w.base : w.target, verbs, name, against, head, type, kind, rows, gains, costs, net, same, foot, own, closes, told };
 }
 
 /**
@@ -142,28 +134,22 @@ export function lacksWhy(d) {
   return hasChoice(d) && !Array.isArray(d.whys);
 }
 
-/** The rules a kept split was made by (`v` on it, `SPLIT_RULES` in hands.rs;
- *  none before 2). Since 2 a better hand's RAISE on the river that the hand
- *  still gains from is a block where the hand folds to it; before, it was
- *  counted as bluff, and a bet that folded to a straight's raise read "folds
- *  out straights" (the user, 2026-12-21: "I don't believe for a second"). */
-export const BLUFF_RULES = 2;
+/** The splits of a decision kept under older rules than RULES: solving the
+ *  hand's flop again (the WHY button under it) puts their words right. */
+const older = d => (hasChoice(d) ? (Array.isArray(d.whys) ? d.whys : [d.why]) : []).filter(w => Array.isArray(w?.parts) && !(w.v >= RULES));
 
-/** A river decision that shows a Bluff line made under the older rules: it
- *  may count raises as folds, and only solving the hand's flop again can
- *  tell (the kept split does not say who raised). `cards`: the user's two. */
-export function staleBluff(d, cards) {
-  if (!hasChoice(d)) return false;
-  const old = w => !!w && !!w.river && !w.closes && Array.isArray(w.parts) && !(w.v >= BLUFF_RULES);
-  const shows = w => !!decisionWhy(d, cards, w)?.rows.some(r => r.part === 'bluff' && r.amount > 0);
-  return (Array.isArray(d.whys) ? d.whys : [d.why]).some(w => old(w) && shows(w));
-}
+/** A decision with a WHY kept under older rules. */
+export const oldRules = d => older(d).length > 0;
 
-/** The sentence under such a decision. `canFix`: the running server splits
- *  by the new rules, so the WHY button under the hand puts it right. */
-export function bluffNote(d, cards, canFix = true) {
-  return canFix && staleBluff(d, cards) && !lacksWhy(d)
-    ? 'The Bluff line here was worked out before GTOpen 1.56.2 and may count a better hand’s raise as a fold. Press WHY under the hand to work it out again.' : '';
+/** The sentence under a decision whose older WHY shows a line that may not
+ *  mean what it says: a gain from better hands that stay in, whose reason
+ *  was not kept, or a river Bluff line that can count a raise as a fold.
+ *  `cards`: the user's two; `canFix`: the running server splits by RULES, so
+ *  the WHY button under the hand puts it right. */
+export function oldNote(d, cards, canFix = true) {
+  const loose = w => decisionWhy(d, cards, w)?.rows.some(r => r.part === 'draw' || (r.part === 'bluff' && w.river && !(w.v >= 2)));
+  return canFix && !lacksWhy(d) && older(d).some(loose)
+    ? 'WHY has better rules since this hand was checked. Press WHY under the hand to work it out again.' : '';
 }
 
 /** A sentence for a decision after the flop about the WHY it does not have,

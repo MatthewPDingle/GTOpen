@@ -451,8 +451,8 @@ fn milli_bb(x: f64) -> i64 {
 /// What the other player holds at a decision, as the user's two cards meet
 /// it: `{kinds: [kind, ahead, behind, ...], cells: [cell, share, ...]}`,
 /// flat lists of whole numbers. A kind (`kind_of`) with the share of the
-/// range that is that kind and that the user's cards are ahead of on raw
-/// equity, and the share they are behind (the same hand, `SAME_HAND`, is
+/// range that is that kind and that the user's cards are ahead of on the board
+/// as it lies, and the share they are behind (the same hand, `SAME_HAND`, is
 /// neither: all of it comes first); a chart cell (`chart_cell`) with the
 /// share of the range it is. Shares in hundredths of a percent.
 fn opp_of(
@@ -495,13 +495,10 @@ fn opp_of(
 /// percent; the same share per chart cell (`chart_cell`), for a small chart
 /// of the hands a line of WHY means.
 ///
-/// A RAISE can feed a part named for another reply. In a part about calls
-/// (a weaker hand's raise is value, a better hand's can be draw) the raise
-/// counts like a call, and `raises` says how much of the part's share is
-/// raises, so the page can say "call or raise". In a part about folds (on
-/// the river, the bluff of raising back) the amount counts and the share
-/// does not: how many of those hands fold to the raise back is not known
-/// here.
+/// A RAISE can feed a part named for a call (a weaker hand's raise is value,
+/// a better hand's can be a draw or a block): it counts like a call, and
+/// `raises` says how much of the part's share is raises, so the page can say
+/// "call or raise".
 fn from_of(
     solver: &Solver,
     who: usize,
@@ -510,10 +507,6 @@ fn from_of(
 ) -> serde_json::Value {
     let hands = &solver.spot.hands[1 - who];
     let np = solver::reasons::PARTS.len();
-    let folds: Vec<bool> = solver::reasons::PARTS
-        .iter()
-        .map(|p| matches!(*p, "bluff" | "denial" | "lost"))
-        .collect();
     let mut kinds: Vec<BTreeMap<u16, [f64; 2]>> = vec![BTreeMap::new(); np];
     let mut cells: Vec<BTreeMap<u16, f64>> = vec![BTreeMap::new(); np];
     let mut raises = vec![0f64; np];
@@ -522,13 +515,8 @@ fn from_of(
         let (kind, cell) = (kind_of(board, h.c1, h.c2, a.level), chart_cell(h.c1, h.c2));
         for r in &a.replies {
             let part = r.part as usize;
-            let other = r.raise && solver::reasons::PARTS[part] != "raised";
-            let does = if other && folds[part] {
-                0.0
-            } else {
-                a.share as f64 * r.often as f64
-            };
-            if other {
+            let does = a.share as f64 * r.often as f64;
+            if r.raise && solver::reasons::PARTS[part] != "raised" {
                 raises[part] += does;
             }
             let k = kinds[part].entry(kind).or_default();
@@ -559,17 +547,19 @@ fn from_of(
 }
 
 /// The rules a split kept with a hand was made by (`v` on it; none before 2).
-/// 2: on the river a better hand's RAISE that the hand still gains from is a
-/// block where the hand folds to it, and a bluff only for what it earns on top
-/// of folding (`solver::reasons::raised_behind`); before, all of it was bluff.
-/// The page offers hands kept under older rules their WHY again
-/// (`staleBluff` in hand_why.js).
-const SPLIT_RULES: u32 = 2;
+/// 3: a kind of the other player's hands is ahead or behind by the board as it
+/// lies, its gain or cost goes to one part whole, and a gain from a better
+/// hand that stays in is named by how it comes about (`part_of` in
+/// solver::reasons). 2: a river raise that the hand folds to was no bluff.
+/// The page offers hands kept under older rules their WHY again (`oldRules`
+/// in hand_why.js, `RULES` there is this number).
+const SPLIT_RULES: u32 = 3;
 
 /// What `target` earns the user's own cards more than `base` at their
 /// decision, split as Browse's WHY splits it (`solver::reasons`), read while
 /// the hand's solve is still here: `{v, base, target, river, closes, gain,
-/// parts, who, from}` (`v`: `SPLIT_RULES`; `from`: which hands each part
+/// parts, who, how, from}` (`v`: `SPLIT_RULES`; `how`: per part its amount by
+/// how the pot ends, `ReasonsHand::how`; `from`: which hands each part
 /// comes from, `from_of`). One hand against the other player's whole range is a small
 /// part of what the flop's solve took. `Err` says why there is nothing:
 /// "plain" (the two cannot be compared, or the cards are not in the range),
@@ -622,6 +612,13 @@ fn split_of(
             .map_err(|_| "plain")?;
         match (&hand.parts, hand.gain) {
             (Some(parts), Some(gain)) => {
+                // to a ten-thousandth of a big blind: enough to pick words by
+                let r4 = |x: &f32| (*x as f64 * 1e4).round() / 1e4;
+                let how: Vec<Vec<f64>> = hand
+                    .how
+                    .iter()
+                    .map(|h| h.iter().map(r4).collect())
+                    .collect();
                 opp = Some(opp_of(solver, who, &board, &against));
                 Ok(serde_json::json!({
                     "v": SPLIT_RULES,
@@ -632,6 +629,7 @@ fn split_of(
                     "gain": gain,
                     "parts": parts,
                     "who": hand.who,
+                    "how": how,
                     "from": from_of(solver, who, &board, &against),
                 }))
             }
