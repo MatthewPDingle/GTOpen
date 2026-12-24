@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.71.1 - 2026-12-24
+
+- My Hands: raises before the flop now say how much of the pot they are too, in brackets after the amount: "SB raises to 24.2 (79%)", "Raise to 9 (83%)". After the flop this was added in 1.70.2. It is in the hand's story, the step's headline and the solve's list of actions.
+- It is counted the same way as after the flop: what the raise adds on top of the call, as a share of the pot with the call in it. Blinds, antes and any other money in the pot count. Sizes stay in bb, the percent only follows them.
+- This works on hands you checked before, after a refresh.
+
 ## 1.71.0 - 2026-12-24
 
 - My Hands: a decision that is "not checked" still shows ODDS when you face a bet. It used to show nothing, for example when the other player went all-in where the solve hardly ever does. The pot odds, the same price as betting odds, and MDF need no solve, so they are there for every such decision after the flop, on hands you checked before too.

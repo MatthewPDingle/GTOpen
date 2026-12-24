@@ -126,12 +126,12 @@ export function decisionNotes(d) {
 // The formatted tooltip of one decision: every action with how often the
 // solve takes it (the user's cards, all hands) and what it gives up.
 export function decisionTip(hand, e) {
-  const d = sizedDecision(e.d, e.putNow);
+  const d = sizedDecision(e.d, e);
   const where = `${STREET_NAME[d.street]}${e.facing > 0 ? `, ${num(e.facing)} bb to call` : ''}`;
   const rows = decisionRows(d);
   const side = sideWords(hand, e);
   // what the percent on a raise is of: the one size that is not plain to read
-  const raise = d.actions.some(a => a.kind === 'raise' && /%\)/.test(a.label || ''))
+  const raise = d.actions.some(a => (a.kind === 'raise' || a.kind === 'jam') && /%\)/.test(a.label || ''))
     ? ['The percent on a raise is what it adds on top of the call, as a share of the pot with the call in it.'] : [];
   const notes = [...(side ? [side.tip] : []), ...decisionNotes(d), ...raise];
   const text = [`${where} · pot ${num(e.potNow)} bb`, ...rows.map(r => `${r[0]}: your hand ${r[1]}, all hands ${r[2]}, gives up ${r[3]}`), ...notes].join('\n');
@@ -165,7 +165,7 @@ export function handPanel({ level, fold }) {
     // `off`: an answer in practice the solve has no price for
     // every bet and raise with its share of the pot, in the list and in
     // the headings of ODDS and WHY
-    const d = sizedDecision(e.d, e.putNow), cls = d.off ? 'sm' : verdictOf(e), loss = counted(d);
+    const d = sizedDecision(e.d, e), cls = d.off ? 'sm' : verdictOf(e), loss = counted(d);
     const verdict = d.off ? 'THE SOLVE HARDLY DOES THIS' : cls === 'ok' ? 'AS THE SOLVE' : `${cls === 'bg' ? 'MISTAKE' : 'SMALL MISTAKE'} · LOST ${d.rough ? '~' : ''}${bbText(loss)} bb`;
     const rows = decisionRows(d).map(x =>
       `<span class="a${x[5] ? ' me' : ''}"><i class="rep-tip-swatch" style="background:${x[4]}"></i>${esc(x[0])}</span>` +
