@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.71.0 - 2026-12-24
+
+- My Hands: a decision that is "not checked" still shows ODDS when you face a bet. It used to show nothing, for example when the other player went all-in where the solve hardly ever does. The pot odds, the same price as betting odds, and MDF need no solve, so they are there for every such decision after the flop, on hands you checked before too.
+- Where the check stopped at that very bet, ODDS also shows your equity. The solve cannot say which hands make a bet it hardly makes, so this is your two cards against every hand the other player has at that point, not only the ones that bet. The line says so. Against a player who only bets like this with strong hands you have less.
+- There is no EQR and no "call − fold" there: those need a solve of what comes after the bet.
+- The equity arrives the next time GTOpen is restarted (it rebuilds itself). A hand checked before that gets an ODDS button under it, which solves its flop again.
+
 ## 1.70.1 - 2026-12-24
 
 - My Hands: a hand you checked before keeps its result when solving it again does not work. The WHY button under an older hand solves its flop again, and if that failed, or the flop did not fit on the graphics card, the error took the place of the finished check. Now only a solve that succeeds replaces it.

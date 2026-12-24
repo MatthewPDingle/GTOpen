@@ -148,6 +148,13 @@ assert.equal(timeline(byId('9003')).length, 1);
   assert.equal(r.worst.text, 'Call 6.8');
   near(r.lost, 1.5);
   assert.equal(r.tag, 'checked to the river');
+  // the cut sits on the user's answer to that river bet and on nothing else:
+  // ODDS reads the equity against the bet from it
+  assert.deepEqual(r.entries.map(e => !!e.cut), [false, false, false, false, false, true, false]);
+  assert.equal(r.entries[5].cut, flop.cut);
+  // a cut on an earlier street than the next unchecked decision is not about a bet they face
+  assert.ok(!rowsOf(doc, { 9001: { ...flop, cut: { ...flop.cut, street: 1 } } }, false)[0].entries.some(e => e.cut));
+  assert.ok(!rowsOf(doc, { 9001: { ...flop, cut: { street: 2, who: 'tree', why: 'x' } } }, false)[0].entries.some(e => e.cut));
   assert.equal(rows[1].worst.text, 'Fold');
   const sum = summaryOf(doc, rows);
   assert.equal(sum.hands, 2);

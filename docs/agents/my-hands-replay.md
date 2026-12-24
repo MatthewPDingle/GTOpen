@@ -143,6 +143,24 @@ Colours: the bars are grey-blue on purpose; green, yellow and red mean a
 decision against the solve in this panel. Not before the flop (no equity is
 kept there) and two players only.
 
+ODDS ON A DECISION THAT WAS NOT CHECKED (Matt, 2026-12-24, of a fold to an
+all-in the solve makes 0% of the time: "I still would have liked to see my
+odds here to make this all-in call"; `bareOdds` in `hand_odds.js`, server
+level 40, `CUT_EQ_LEVEL`). The price of a bet needs no solve, so every
+unchecked decision after the flop that faces one gets the block: pot odds
+always, MDF with two players in (the sum alone: there is no solve to set
+beside it). The equity is shown ONLY where the walk was cut at the very bet
+faced (`cut.who == "other"`; `rowsOf` puts the cut on the first unchecked
+entry of that street, `e.cut`): no solved range makes that bet, so the worker
+keeps the user's cards against the WHOLE range the other player had before
+it (`cut.eq`, read off the node view where that player acts), and the row
+says so in its visible words, not only in the tooltip. Do not present it as
+the equity against the betting range, and do not add EQR or "call − fold"
+there: both need solved play after the bet. A hand cut before level 40 has
+no `eq` in its cut (`lacksCutEq`): the ODDS button under the hand runs its
+job again. Not built: the range the solve WOULD bet with if it had to make
+the bet (a locked frequency, solved on), which would be the better answer.
+
 ## Which hands a WHY line means
 
 WHICH HANDS A WHY LINE MEANS (Pan, 2026-12-21, of "Value: called by second

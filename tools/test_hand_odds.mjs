@@ -2,7 +2,7 @@
 // odds, equity, EQR and MDF of a bet faced, and how often a bluff has to get
 // a fold, from the hand's own amounts and what the hands worker keeps.
 import assert from 'node:assert/strict';
-import { moneyAt, callOdds, mdfOf, bluffsOf, oddsOf, oddsNote, lacksOdds, pct } from '../web/js/hand_odds.js';
+import { moneyAt, callOdds, mdfOf, bluffsOf, oddsOf, oddsNote, lacksOdds, bareOdds, lacksCutEq, pct } from '../web/js/hand_odds.js';
 import { timeline } from '../web/js/hand_words.js';
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
@@ -245,6 +245,74 @@ const turn = (extra = {}) => ({
   const kl = timeline(lead).length - 1;
   assert.equal(oddsOf(lead, kl, d).head, 'HJ bets 96 into 49.5 (76 effective)');
   near(moneyAt(lead, kl).pot, timeline(lead)[kl].potNow);
+}
+
+// ----- a decision the check did not reach: the sums that need no solve -----
+{
+  // the small blind opens, the big blind 3-bets, calls the 4-bet and has 96.6
+  // left on 8♣5♠2♠ with 49.6 in the pot. The small blind bets 203, far more
+  // than that, and the solve hardly makes that bet: the check ends there.
+  const h = hand({
+    hero: 5, cards: ['Th', 'Td'], seats: POS.map((pos, i) => ({ pos, stack: [100, 100, 100, 100, 227.2, 120.8][i] })),
+    pre: [{ p: 0, a: 'fold' }, { p: 1, a: 'fold' }, { p: 2, a: 'fold' }, { p: 3, a: 'fold' }, { p: 4, a: 'raise', to: 3 }, { p: 5, a: 'raise', to: 9 }, { p: 4, a: 'raise', to: 24.2 }, { p: 5, a: 'call', to: 24.2 }],
+    flop: [{ p: 4, a: 'bet', to: 203, allin: true }, { p: 5, a: 'fold' }], turn: [], board: ['8c', '5s', '2s'],
+  });
+  const es = timeline(h), k = es.length - 1;
+  const cut = { street: 0, who: 'other', action: 'All-in 96.60', freq: 0.001, eq: 0.437 };
+  const e = { ...es[k], d: null, cut };
+  const m = moneyAt(h, k);
+  near(m.call, 96.6); near(m.pot, 48.4 + 96.6); near(m.over, 106.4); assert.equal(m.players, 2); assert.equal(m.street, 0);
+  const o = bareOdds(h, k, e);
+  assert.equal(o.bare, true);
+  // the bet is named as it was made, with the part of it that counts
+  assert.equal(o.head, 'SB bets 203 into 48.4 (96.6 effective)');
+  assert.deepEqual(o.rows.map(r => r.key), ['odds', 'eq', 'mdf']);
+  assert.equal(o.rows[0].value, pct(96.6 / 241.6));
+  assert.equal(o.rows[0].text, '96.6 to call ÷ (145 pot + 96.6 call) · 1.5:1');
+  // the equity is against everything the other player has, and says so
+  assert.equal(o.rows[1].value, '44%');
+  near(o.rows[1].mark, 96.6 / 241.6);
+  assert.equal(o.rows[1].text, 'T♥T♦ against every hand SB has here, not only those that bet');
+  assert.match(o.rows[1].tip, /cannot say which hands make it/);
+  // MDF is the sum alone: no solve to set beside it
+  assert.equal(o.rows[2].text, '48.4 pot ÷ (48.4 + 96.6 bet)');
+  assert.equal(o.rows[2].mark, null);
+  // no EQR and no call − fold: they need a solve of what comes after
+  assert.ok(!o.rows.some(r => r.key === 'eqr' || r.key === 'net'));
+  assert.equal(lacksCutEq(h, k, e), false);
+
+  // checked before the cut kept the equity: the pot odds and MDF stand, the button can add it
+  const { eq, ...older } = cut;
+  const then = { ...es[k], d: null, cut: older };
+  assert.deepEqual(bareOdds(h, k, then).rows.map(r => r.key), ['odds', 'mdf']);
+  assert.equal(lacksCutEq(h, k, then), true);
+  // the solve does not bring these cards there: kept as null, nothing to add
+  assert.deepEqual(bareOdds(h, k, { ...then, cut: { ...older, eq: null } }).rows.map(r => r.key), ['odds', 'mdf']);
+  assert.equal(lacksCutEq(h, k, { ...then, cut: { ...older, eq: null } }), false);
+  // an unchecked decision with no cut on it (the hand was not solved at all): the price alone
+  assert.deepEqual(bareOdds(h, k, { ...es[k], d: null }).rows.map(r => r.key), ['odds', 'mdf']);
+  assert.equal(lacksCutEq(h, k, { ...es[k], d: null }), false);
+  // a cut on an earlier street is not about this bet
+  assert.deepEqual(bareOdds(h, k, { ...es[k], d: null, cut: { ...cut, street: 1 } }).rows.map(r => r.key), ['odds', 'mdf']);
+  // a checked decision has its own ODDS, and before the flop there are none
+  assert.equal(bareOdds(h, k, { ...es[k], d: {} }), null);
+  assert.equal(bareOdds(h, 0, { ...es[0], d: null }), null);
+  assert.equal(bareOdds(h, k, null), null);
+
+  // nothing to call: no block
+  const lead = hand({ flop: [{ p: 5, a: 'check' }, { p: 2, a: 'check' }], turn: [], board: ['4c', '3s', '5d'] });
+  const kl = timeline(lead).length - 1;
+  assert.equal(bareOdds(lead, kl, { ...timeline(lead)[kl], d: null, cut }), null);
+
+  // three players in: the price, but no MDF (it is a sum for two) and no equity
+  const three = hand({
+    pre: [{ p: 0, a: 'fold' }, { p: 1, a: 'fold' }, { p: 2, a: 'raise', to: 2 }, { p: 3, a: 'call', to: 2 }, { p: 4, a: 'fold' }, { p: 5, a: 'call', to: 2 }],
+    flop: [{ p: 5, a: 'bet', to: 3 }, { p: 2, a: 'fold' }], turn: [], board: ['4c', '3s', '5d'],
+  });
+  const k3 = timeline(three).length - 1;
+  const o3 = bareOdds(three, k3, { ...timeline(three)[k3], d: null, cut });
+  assert.deepEqual(o3.rows.map(r => r.key), ['odds']);
+  assert.equal(o3.rows[0].text, '3 to call ÷ (9.5 pot + 3 call) · 3.2:1');
 }
 
 assert.equal(pct(0.2914), '29%');
