@@ -4,7 +4,10 @@
 //! - Pairs: `AA`, `TT+`, `99-66`
 //! - Suited/offsuit/both: `AKs`, `AKo`, `AK`, `ATs+`, `A5s-A2s`, `T9s-54s` (same-gap run)
 //! - Specific combos: `AhKh`, `AsAd`
-//! - Weights: `AA:0.5` or `AA:50` (values > 1 are treated as percentages)
+//! - Weights: `AA:0.5` or `AA:50` (values > 1 are treated as percentages),
+//!   `AA:50%`, and a space beside the colon (`KcQc: 0.5`, GTO Wizard)
+//! - One weight for several hands, always a percentage: `[50]AA,KK[/50]`
+//!   (GTO+, Flopzilla)
 //!
 //! Later tokens overwrite earlier ones for the combos they cover.
 
@@ -25,36 +28,56 @@ impl Default for Range {
 }
 
 impl Range {
+    /// The whole text or nothing: one part that cannot be read is an error
+    /// that names it.
     pub fn parse(s: &str) -> Result<Range, String> {
         let mut range = Range::default();
-        let normalized = s.replace(['\n', '\t', ';'], ",");
-        for raw_token in normalized.split([',', ' ']) {
-            let token = raw_token.trim();
-            if token.is_empty() {
-                continue;
-            }
-            let (item, weight) = match token.rsplit_once(':') {
-                Some((item, w)) => {
-                    let mut weight: f32 = w
-                        .trim()
-                        .parse()
-                        .map_err(|_| format!("invalid weight in token {token:?}"))?;
-                    if weight > 1.0 {
-                        weight /= 100.0;
-                    }
-                    if !(0.0..=1.0).contains(&weight) {
-                        return Err(format!("weight out of range in token {token:?}"));
-                    }
-                    (item.trim(), weight)
+        // the open `[50]`: its text and its weight
+        let mut block: Option<(String, f32)> = None;
+        for piece in pieces(s)? {
+            let token = match piece {
+                Piece::Hands(token) => token,
+                Piece::Mark(mark) => {
+                    let (closes, number) = match mark.strip_prefix('/') {
+                        Some(number) => (true, number),
+                        None => (false, mark.as_str()),
+                    };
+                    let weight = block_weight(number)
+                        .ok_or_else(|| format!("[{mark}] is not a weight from 0 to 100"))?;
+                    block = match (closes, block) {
+                        (false, None) => Some((mark, weight)),
+                        (false, Some((open, _))) => {
+                            return Err(format!("[{mark}] starts before [/{open}] ends [{open}]"))
+                        }
+                        (true, Some((_, open))) if open == weight => None,
+                        (true, Some((open, _))) => {
+                            return Err(format!("[{open}] ends with [{mark}], not [/{open}]"))
+                        }
+                        (true, None) => return Err(format!("[{mark}] ends nothing")),
+                    };
+                    continue;
                 }
-                None => (token, 1.0),
             };
-            let combos = expand_item(item)?;
-            for (c1, c2) in combos {
+            let (item, own) = match token.rsplit_once(':') {
+                Some((item, w)) => (item, Some(token_weight(&token, w)?)),
+                None => (token.as_str(), None),
+            };
+            let weight = match (own, &block) {
+                (Some(_), Some((open, _))) => {
+                    return Err(format!("{token:?} has two weights: its own and [{open}]"))
+                }
+                (Some(w), None) => w,
+                (None, Some((_, w))) => *w,
+                (None, None) => 1.0,
+            };
+            for (c1, c2) in expand_item(item)? {
                 range.weights[combo_index(c1, c2)] = weight;
             }
         }
-        Ok(range)
+        match block {
+            Some((open, _)) => Err(format!("[{open}] has no [/{open}]")),
+            None => Ok(range),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -112,6 +135,77 @@ impl Range {
         }
         parts.join(",")
     }
+}
+
+/// A part of a range's text.
+enum Piece {
+    /// Hands, with their `:weight` if they have one.
+    Hands(String),
+    /// What stands between square brackets: `50` or `/50`.
+    Mark(String),
+}
+
+/// Cut the text at commas, semicolons, spaces, line breaks and `[marks]`. A
+/// space beside a colon cuts nothing: GTO Wizard writes `KcQc: 1`.
+fn pieces(text: &str) -> Result<Vec<Piece>, String> {
+    let mut out = Vec::new();
+    let mut hands = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        if c == '[' {
+            let (mark, after) = rest
+                .split_once(']')
+                .ok_or_else(|| "a [ has no ]".to_string())?;
+            if !hands.is_empty() {
+                out.push(Piece::Hands(std::mem::take(&mut hands)));
+            }
+            out.push(Piece::Mark(mark.trim().to_string()));
+            rest = after;
+            continue;
+        }
+        let blank = c.is_whitespace();
+        if blank && (hands.ends_with(':') || rest.trim_start().starts_with(':')) {
+            continue;
+        }
+        if blank || c == ',' || c == ';' {
+            if !hands.is_empty() {
+                out.push(Piece::Hands(std::mem::take(&mut hands)));
+            }
+        } else {
+            hands.push(c);
+        }
+    }
+    if !hands.is_empty() {
+        out.push(Piece::Hands(hands));
+    }
+    Ok(out)
+}
+
+/// The weight after a colon: up to 1 a fraction, above 1 or with a % sign a
+/// percentage.
+fn token_weight(token: &str, text: &str) -> Result<f32, String> {
+    let (number, percent) = match text.strip_suffix('%') {
+        Some(number) => (number, true),
+        None => (text, false),
+    };
+    let mut weight: f32 = number
+        .parse()
+        .map_err(|_| format!("invalid weight in token {token:?}"))?;
+    if percent || weight > 1.0 {
+        weight /= 100.0;
+    }
+    if !(0.0..=1.0).contains(&weight) {
+        return Err(format!("weight out of range in token {token:?}"));
+    }
+    Ok(weight)
+}
+
+/// The weight of `[50]` and `[/50]`: always a percentage, so `[0.5]` is half
+/// a percent.
+fn block_weight(number: &str) -> Option<f32> {
+    let percent: f32 = number.trim().parse().ok()?;
+    (0.0..=100.0).contains(&percent).then_some(percent / 100.0)
 }
 
 fn fmt_weight(w: f32) -> String {
@@ -356,6 +450,71 @@ mod tests {
                 r.weights[i],
                 r2.weights[i]
             );
+        }
+    }
+
+    fn same(a: &str, b: &str) {
+        let (x, y) = (Range::parse(a).unwrap(), Range::parse(b).unwrap());
+        for i in 0..NUM_COMBOS {
+            assert!((x.weights[i] - y.weights[i]).abs() < 1e-6, "{a} is not {b}");
+        }
+    }
+
+    #[test]
+    fn reads_what_other_tools_copy() {
+        // PioSOLVER, and GTO Wizard with its space after the colon
+        same("AA:0.5,AKs:1,AhKd:0.25", "AA:50,AKs,AhKd:25");
+        same("KcQc: 1,AcAd: 0.5597,5c4c: 0", "KcQc,AcAd:0.5597");
+        same("AA :0.5 , KK : 0.25", "AA:0.5,KK:0.25");
+        // GTO+ and Flopzilla: one weight for several hands
+        same("[50]AA,KK[/50]", "AA:0.5,KK:0.5");
+        same(
+            "QQ+,[50.0]AKs, TdTh[/50.0],[25.00]77-55 A5s[/25]",
+            "QQ+,AKs:0.5,TdTh:0.5,77-55:0.25,A5s:0.25",
+        );
+        same("AA[50]KK[/50]QQ", "AA,KK:0.5,QQ");
+        same("[100]AA[/100],[0]KK[/0]", "AA");
+        // always a percentage between brackets
+        same("[0.5]AA[/0.5],[1]KK[/1]", "AA:0.5%,KK:1%");
+        // Equilab
+        same(
+            "22+, A2s+, K9s+, T9s, AJo+, KQo",
+            "AA-22,AKs-A2s,KQs-K9s,T9s,AKo-AJo,KQo",
+        );
+        same("AKs:75%;AQs:0.5%", "AKs:0.75,AQs:0.005");
+        // one hand per line, as from a spreadsheet
+        same("AA: 1\r\nKK: 0.5\r\n", "AA,KK:0.5");
+    }
+
+    #[test]
+    fn says_what_it_cannot_read() {
+        for (text, says) in [
+            ("[50]AA,KK", "[50] has no [/50]"),
+            ("AA,KK[/50]", "[/50] ends nothing"),
+            ("[50]AA[/25]", "[50] ends with [/25], not [/50]"),
+            (
+                "[50]AA,[25]KK[/25][/50]",
+                "[25] starts before [/50] ends [50]",
+            ),
+            (
+                "[50]AA:0.5[/50]",
+                "\"AA:0.5\" has two weights: its own and [50]",
+            ),
+            ("[150]AA[/150]", "[150] is not a weight from 0 to 100"),
+            ("[-5]AA[/-5]", "[-5] is not a weight from 0 to 100"),
+            ("[nan]AA[/nan]", "[nan] is not a weight from 0 to 100"),
+            ("[half]AA[/half]", "[half] is not a weight from 0 to 100"),
+            ("[50AA", "a [ has no ]"),
+            ("AA:", "invalid weight in token \"AA:\""),
+            ("AA:\nKK", "invalid weight in token \"AA:KK\""),
+            ("AA:150%", "weight out of range in token \"AA:150%\""),
+            ("AA:nan", "weight out of range in token \"AA:nan\""),
+            ("AA,XX:0.5", "invalid range token: \"XX\""),
+            // Power-Equilab's own text has the weight first; read the other
+            // way round, 22:77 would silently be another range
+            ("100:KK+,50:QQ-JJ", "invalid weight in token \"100:KK+\""),
+        ] {
+            assert_eq!(Range::parse(text).err().as_deref(), Some(says), "{text}");
         }
     }
 
