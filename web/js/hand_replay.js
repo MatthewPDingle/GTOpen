@@ -29,8 +29,8 @@ const r4 = x => Math.round(x * 1e4) / 1e4;
  *   each seat has in front of it on this street, `stacks` what it has behind;
  * - `live` who still has cards; `step` the action just made (`{ p, a, to,
  *   allin }`), null on a frame that only deals; `deal` true on such a frame;
- *   `added` the chips that action put in, `share` a bet or raise after the
- *   flop as a share of the pot (`potShare`, else null);
+ *   `added` the chips that action put in, `share` a bet or raise as a
+ *   share of the pot (`potShare`, else null);
  * - `mine` the user's decision this frame shows, or -1.
  * The last frame of a hand with an ending has `end: true` and, by seat, `won`
  * (taken from the pot), `out` (paid for a cash-out), `back` (the part of a bet
@@ -66,7 +66,7 @@ export function replayFrames(hand) {
     const board = street === 'pre' ? [] : hand.board.slice(0, 3 + street);
     for (const s of steps) {
       let added = 0;
-      const share = street !== 'pre' && (s.a === 'bet' || s.a === 'raise')
+      const share = s.a === 'bet' || s.a === 'raise'
         ? potShare(s.to, Math.max(...put), put[s.p], pot + put.reduce((a, b) => a + b, 0)) : null;
       if (s.a === 'fold') live[s.p] = false;
       else if (s.to != null) {

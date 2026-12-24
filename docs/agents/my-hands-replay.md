@@ -163,27 +163,35 @@ the bet (a locked frequency, solved on), which would be the better answer.
 
 ## Sizes as a share of the pot
 
-EVERY BET AND RAISE AFTER THE FLOP SAYS ITS SHARE OF THE POT (Matt,
-2026-12-24, of an opened hand that read "Raise 28.72" and "HJ bets 9 into
-15": "show what percentage of the pot bets/raises are? Fit it in neatly").
-It is written the way the solver's own label writes a bet, in brackets
-after the amount in bb ("Bet 6.11 (33%)"), so nothing new had to be laid
-out: "Raise 28.72 (60%)", "All-in 64.63 (91%)", "HJ bets 9 into 15 (60%)",
-"CO raises to 21.5 (50%)", "Raise to 7.5 (58%)". `potShare` in
-`hand_words.js` is the one sum (`node tools/test_hand_words.mjs`): a bet
-against the pot it goes into, a raise by what it adds over the call against
-the pot with that call in it, which is how the tree sizes a raise
-(`BetSize::PotPct` in `tree.rs`), so the solve's 60% raise reads 60%. The
-played hand's own actions get it from the hand's amounts (`share` on a frame
-of `replayFrames`, on the steps `told` writes, `share` of `moneyAt`); the
-solve's choices from the decision (`sizedDecision`: the tree's pot and
-amounts, and `putNow` for the user's chips on the street, which the decision
-does not keep). `sizedDecision` returns a copy and the panel reads labels
-only through it (`decision`, `decisionTip`): what the check keeps is never
+EVERY BET AND RAISE SAYS ITS SHARE OF THE POT (Matt, 2026-12-24, of an
+opened hand that read "Raise 28.72" and "HJ bets 9 into 15": "show what
+percentage of the pot bets/raises are? Fit it in neatly"; and the same
+evening, of a 4-bet before the flop that still read "SB raises to 24.2":
+"I want to see how much of a raise this is in %"). It is written the way
+the solver's own label writes a bet, in brackets after the amount in bb
+("Bet 6.11 (33%)"), so nothing new had to be laid out: "Raise 28.72 (60%)",
+"All-in 64.63 (91%)", "HJ bets 9 into 15 (60%)", "CO raises to 21.5 (50%)",
+"Raise to 7.5 (58%)", and before the flop "SB raises to 24.2 (79%)".
+`potShare` in `hand_words.js` is the one sum (`node
+tools/test_hand_words.mjs`): a bet against the pot it goes into, a raise by
+what it adds over the call against the pot with that call in it, which is
+how the tree sizes a raise (`BetSize::PotPct` in `tree.rs`), so the solve's
+60% raise reads 60%. The played hand's own actions get it from the hand's
+amounts (`share` on a frame of `replayFrames`, on the steps `told` writes,
+`share` of `moneyAt`); the solve's choices through `sizedDecision(d, e)`.
+After the flop that reads the decision (the tree's pot and amounts, and the
+entry's `putNow` for the user's chips on the street, which the decision
+does not keep). Before the flop it reads the entry alone (`potNow`,
+`facing`, `putNow`): the money that was on the table, antes and dead blinds
+too, because the Preflop Lab game the hand is checked against can have
+other blinds and sizes than the hand and the percent should fit what the
+replay shows. `sizedDecision` returns a copy and the panel reads labels only
+through it (`decision`, `decisionTip`): what the check keeps is never
 changed, and an action's kind is still told by its `kind`, not its label. A
 bet for more than the user can call is sized as it was made ("(114%, 76
-effective)"). Not before the flop: sizes there are in bb alone (Pan,
-2026-11-18, no mixed units). The badge on a seat stays the amount alone.
+effective)"). Before the flop bb stays the size and the percent only
+follows it in brackets (Pan, 2026-11-18: one unit, the other in brackets),
+and a limp or a call has none. The badge on a seat stays the amount alone.
 `plain` on a timeline entry is `before` without the shares, for Practice's
 "BB bets 20.3 into 30.7". Practice's own buttons still tag a raise with its
 multiple of the bet, and Browse's raise labels are the solver's. Page only.

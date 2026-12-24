@@ -33,20 +33,30 @@ export function potShare(to, top, mine, pot) {
 export const shareText = x => (Number.isFinite(x) ? ` (${Math.round(x * 100)}%)` : '');
 
 /**
- * A decision after the flop with the share of the pot on every bet and
- * raise (Matt, 2026-12-24: "show what percentage of the pot bets/raises
- * are"). The solver's label has it for a bet ("Bet 6.11 (33%)") and not for
- * a raise or an all-in ("Raise 28.72", "All-in 64.63"): those get it here,
- * in the same words. `mine`: what the user had in front of them on the
- * street (`putNow` of their entry). The decision itself is not changed.
+ * A decision with the share of the pot on every bet and raise (Matt,
+ * 2026-12-24: "show what percentage of the pot bets/raises are", and of a
+ * 4-bet before the flop: "I want to see how much of a raise this is in %").
+ * The solver's label has it for a bet after the flop ("Bet 6.11 (33%)") and
+ * not for a raise or an all-in ("Raise 28.72", "All-in 64.63"), nor for
+ * anything before the flop ("Raise 22"): those get it here, in the same
+ * words. `e`: the user's entry of the timeline for the decision. After the
+ * flop the pot and the bet faced are the tree's own, and the entry gives
+ * the user's chips on the street (`putNow`), which the decision does not
+ * keep. Before the flop all three are the hand's (`potNow`, `facing`,
+ * `putNow`): the raise against the money that was on the table. The
+ * decision itself is not changed.
  */
-export function sizedDecision(d, mine = 0) {
-  if (!d || d.street === 'pre' || !Array.isArray(d.actions) || !(d.pot > 0)) return d;
-  const top = d.actions.find(a => a.kind === 'call')?.amount || 0;
-  const had = Math.min(Number.isFinite(mine) ? mine : 0, top);
-  const lacks = a => (a.kind === 'bet' || a.kind === 'raise') && !/%\)/.test(a.label || '');
+export function sizedDecision(d, e = null) {
+  if (!d || !Array.isArray(d.actions)) return d;
+  const pre = d.street === 'pre';
+  const mine = Number.isFinite(e?.putNow) ? e.putNow : 0;
+  const top = pre ? mine + (e?.facing || 0) : d.actions.find(a => a.kind === 'call')?.amount || 0;
+  const pot = pre ? e?.potNow : d.pot;
+  if (!(pot > 0)) return d;
+  const lacks = a => (a.kind === 'bet' || a.kind === 'raise' || a.kind === 'jam') && !/%\)/.test(a.label || '');
   if (!d.actions.some(lacks)) return d;
-  return { ...d, actions: d.actions.map(a => (lacks(a) ? { ...a, label: a.label + shareText(potShare(a.amount, top, had, d.pot)) } : a)) };
+  const to = a => (pre ? a.to : a.amount);
+  return { ...d, actions: d.actions.map(a => (lacks(a) ? { ...a, label: a.label + shareText(potShare(to(a), top, Math.min(mine, top), pot)) } : a)) };
 }
 
 const RAISE_NAME = ['limp', 'open', '3-bet', '4-bet', '5-bet', '6-bet'];
@@ -134,8 +144,8 @@ export function told(steps, hand) {
  * - `street` 'pre' or 0 / 1 / 2; `first` on the user's first entry of a street;
  * - `cards` the board cards that street brought; `pot` the pot when it began;
  * - `before` what happened since the user's last decision on the street,
- *   each bet and raise after the flop with its share of the pot; `plain` the
- *   same without the shares;
+ *   each bet and raise with its share of the pot; `plain` the same without
+ *   the shares;
  * - `potNow` the pot when the user acted, `facing` what there was to call;
  * - `side` the chips in front of the other players that the user had too few
  *   chips to call (0 as a rule). They are in neither `potNow` nor `facing`:
@@ -145,7 +155,7 @@ export function told(steps, hand) {
  *   `sideA` how that seat put them in ('bet', 'raise' or null); `putNow` what
  *   the user had in front of them on the street;
  * - `text` the user's action in words ("Bet 4.1 (75%)", "Raise to 21.5
- *   (50%)": a bet or raise after the flop says its share of the pot).
+ *   (50%)": a bet or raise says its share of the pot).
  */
 export function timeline(hand) {
   const out = [];
@@ -158,11 +168,13 @@ export function timeline(hand) {
     if (street !== 'pre' && !cards.length) break;
     const put = street === 'pre' ? [...hand.posts] : hand.seats.map(() => 0);
     const start = pot;
+    const posted = hand.posts.reduce((a, b) => a + b, 0);
     let since = [], sized = null, first = true;
     for (const s of steps) {
-      // a bet or raise after the flop as a share of the pot
-      const share = street !== 'pre' && (s.a === 'bet' || s.a === 'raise')
-        ? potShare(s.to, Math.max(...put), put[s.p], start + put.reduce((a, b) => a + b, 0)) : null;
+      // a bet or raise as a share of the pot (before the flop `start` has
+      // the blinds in it, and so has `put`)
+      const share = s.a === 'bet' || s.a === 'raise'
+        ? potShare(s.to, Math.max(...put), put[s.p], start + put.reduce((a, b) => a + b, 0) - (street === 'pre' ? posted : 0)) : null;
       if (s.p === hand.hero) {
         const top = Math.max(...put);
         // the most the user can have in front of them: a bet over that

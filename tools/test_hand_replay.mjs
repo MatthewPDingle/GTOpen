@@ -64,7 +64,8 @@ assert.equal(last.board.length, 5);
 
 // words and labels
 assert.equal(stepWords(river, frames[0]), 'The cards are dealt');
-assert.equal(stepWords(river, frames[4]), 'BTN raises to 2.5');
+// 1.5 over the call of 1, into the blinds with that call
+assert.equal(stepWords(river, frames[4]), 'BTN raises to 2.5 (60%)');
 assert.equal(stepWords(river, frames[6]), 'You call 1.5');
 assert.equal(stepWords(river, frames[7]), 'The flop');
 assert.equal(stepWords(river, last), 'You fold');
@@ -207,8 +208,8 @@ assert.equal(replayFrames(turn).at(-1).end, undefined);
   // 60 into the 32 in the middle
   assert.match(stepWords(turn, shove), /bets 60 \(188%\), all-in$/);
   assert.ok(Math.abs(shove.share - 60 / 32) < 1e-9);
-  // nothing before the flop, and nothing for a call or a check
-  assert.ok(f2.every(f => (f.share != null) === (f.street !== 'pre' && ['bet', 'raise'].includes(f.step?.a))));
+  // every bet and raise has it, before the flop too; a call or a check has none
+  assert.ok(f2.every(f => (f.share != null) === ['bet', 'raise'].includes(f.step?.a)));
   assert.equal(shove.stacks[shove.step.p], 0);
   assert.ok(f2.every(f => f.stacks.every(x => x >= 0)));
 }
