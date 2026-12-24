@@ -372,6 +372,15 @@ impl Solver {
         !self.external_arenas
     }
 
+    /// The refusal of whatever changes or copies the arenas, on a solver
+    /// without them.
+    pub(crate) fn require_arenas(&self) -> Result<(), String> {
+        if self.external_arenas {
+            return Err("the solve keeps no host arenas (Solver::without_arenas)".into());
+        }
+        Ok(())
+    }
+
     /// Serve every strategy read from a compact host strategy (compact.rs);
     /// reads equal the symmetrized full store's bit for bit.
     pub fn attach_compact(&mut self, c: crate::compact::CompactStrategy) {
@@ -395,9 +404,7 @@ impl Solver {
         if self.trust.is_some() || self.free_arenas.is_some() {
             return Err("the \"trust the read\" dial is on".to_string());
         }
-        if self.external_arenas {
-            return Err("the solve keeps no host arenas (Solver::without_arenas)".to_string());
-        }
+        self.require_arenas()?;
         Ok(Solver {
             spot: self.spot.clone(),
             storage: self.storage,
@@ -436,6 +443,7 @@ impl Solver {
     /// start cannot be uploaded to the card and the solve must fall back to
     /// starting from nothing).
     pub fn reset_cold(&mut self) {
+        assert!(self.has_arenas(), "reset_cold needs host arenas");
         self.regrets[0].clear();
         self.regrets[1].clear();
         self.strat[0].clear();

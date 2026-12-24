@@ -585,6 +585,63 @@ mod tests {
         }
     }
 
+    /// What needs host arenas says so on a solver without them, also what the
+    /// engine gained after the compact store was written. A hand lock would
+    /// otherwise take, and be missing on the runouts alike by suit: they read
+    /// the solved block of the card that was walked.
+    #[test]
+    fn a_compact_solver_refuses_what_needs_arenas() {
+        use crate::query::{HandEdit, PostflopStats};
+        use crate::{warm::WARM_CLOCK, LockMode};
+        let sp = spot("Td9d6h", 40.0);
+        let mut full = Solver::new(sp.clone());
+        for _ in 0..2 {
+            full.iterate();
+        }
+        let (off, parts) = compact_from_full(&full);
+        let mut c = Solver::without_arenas(sp.clone());
+        c.iteration = WARM_CLOCK;
+        c.attach_compact(CompactStrategy::new(&sp, true, &off, parts).unwrap());
+        let before = c.average_strategy(0, &sp.tree.nodes[0]);
+
+        let na = sp.tree.nodes[0].num_children as usize;
+        let mut freqs = vec![0.0; na];
+        freqs[0] = 1.0;
+        let hands = LockMode::Hands {
+            edits: vec![HandEdit {
+                combo: "AcKc".into(),
+                freqs: freqs.clone(),
+            }],
+        };
+        let range = LockMode::Range {
+            freqs: freqs.clone(),
+        };
+        let fit = LockMode::Fit {
+            freqs: freqs.clone(),
+        };
+        let mut said = Vec::new();
+        for mode in [LockMode::Freeze, range, fit, hands] {
+            said.push(c.lock_node(&[], mode, "x".into()).unwrap_err());
+        }
+        said.push(c.add_fit(&[], &freqs, "x".into()).unwrap_err());
+        said.push(c.play_sometimes(&[], &[0]).unwrap_err());
+        let stats: PostflopStats = serde_json::from_str(
+            r#"{"cbet":[0.5,0.5,0.5],"fold_to_bet":[0.5,0.5,0.5],"raise_bet":0.1,"donk":0.1,"bet_size":"min"}"#,
+        )
+        .unwrap();
+        said.push(c.lock_profile(1, &stats, None).unwrap_err());
+        said.push(c.fork().err().unwrap());
+        for err in said {
+            assert!(err.contains("no host arenas"), "{err}");
+        }
+        assert!(c.locks.is_empty() && !c.has_fits() && !c.locks_moved());
+        assert_eq!(before, c.average_strategy(0, &sp.tree.nodes[0]));
+        // the start of another solve: the caller would go on to copy regrets
+        full.iteration = WARM_CLOCK;
+        assert!(full.is_near(&sp) && !c.is_near(&sp));
+        assert!(c.can_warm_start(&full.warm_source()).is_err());
+    }
+
     #[test]
     fn compact_layout_rejects_mismatched_offsets() {
         let sp = spot("Td9d6h", 40.0);

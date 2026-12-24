@@ -336,6 +336,12 @@ fn host_store_options(
     if o.full_arenas == Some(true) {
         return Err("full action arenas need host arenas".into());
     }
+    if o.small.is_some() {
+        return Err("small numbers need host arenas (a compact host store is f32)".into());
+    }
+    if o.clusters.is_some() {
+        return Err("a first pass needs host arenas to hand its regrets to".into());
+    }
     let o = HuGpuOptions {
         full_arenas: Some(false),
         ..o.clone()
@@ -1124,7 +1130,8 @@ pub struct GpuReady {
 
 impl GpuReady {
     /// `None` for a solver that is not new (iterated, warm started, loaded,
-    /// locked): [`GpuSolver::new`] takes those.
+    /// locked): [`GpuSolver::new`] takes those. Also for one without host
+    /// arenas, which only [`GpuSolver::with_options`] takes.
     pub fn of_new(solver: &Solver) -> Option<GpuReady> {
         if !Self::is_new(solver) {
             return None;
@@ -1157,6 +1164,7 @@ impl GpuReady {
 
     pub(crate) fn is_new(solver: &Solver) -> bool {
         let plain = solver.iteration == 0
+            && solver.has_arenas()
             && !solver.carried
             && solver.average_epoch == 0
             && solver.preds.is_none()
@@ -1462,6 +1470,8 @@ impl GpuSolver {
         }
         let (o, paging) = host_store_options(o, compact_host)?;
         let o = &o;
+        // (what is refused above needs no card to be refused)
+        ensure_nvrtc()?;
 
         let small = o.small_for(solver.spot.tree.root_street);
         if small.is_some() && solver.storage != crate::store::Storage::Compressed {
@@ -3527,6 +3537,9 @@ impl GpuSolver {
             return Err(
                 "node locks and trust the read need host arenas (compact host store)".into(),
             );
+        }
+        if self.host_off.is_some() && solver.average_epoch != self.average_epoch {
+            return Err("a restart needs host arenas (compact host store)".into());
         }
         if !self.groups.is_empty() && (!solver.locks.is_empty() || solver.rnr_active().is_some()) {
             return Err(
@@ -6162,14 +6175,48 @@ mod tests {
         );
     }
 
-    /// Host-paged turn groups do exactly the resident
-    /// arithmetic: every group paged, and a budget that keeps some groups
-    /// resident and pages the rest, against the turn-grouped resident layout
-    /// with the same groups: regrets and strategy sums (device and pinned
-    /// images, in node order) bit for bit after the first (eager) iteration,
-    /// after 50 (captured graphs), after a timed and a profiled iteration;
-    /// device exploitability bit for bit at every 10th iteration; the compact
-    /// host stores read identically after `finish_compact`.
+    /// What came with small numbers and first passes does not go with a compact
+    /// host store: refused in the estimate and before anything is allocated.
+    /// A first pass leaves branches out that `finish_compact` would miss after
+    /// the solve, and the paged account is one of f32 arenas.
+    #[test]
+    fn compact_host_refuses_small_numbers_and_first_passes() {
+        let spot = scratch_solver("KsQs2d", 0.0).spot;
+        let small = HuGpuOptions {
+            small: Some(RiverMode::Exact16),
+            ..grouped(Some(1))
+        };
+        let pass = HuGpuOptions {
+            clusters: Some(Clusters {
+                turns: 8,
+                rivers: 8,
+            }),
+            ..grouped(Some(0))
+        };
+        let compact = Solver::without_arenas(spot.clone());
+        for (o, why) in [(small, "small numbers"), (pass, "first pass")] {
+            for host_paging in [None, Some(false), Some(true)] {
+                let o = HuGpuOptions {
+                    host_paging,
+                    ..o.clone()
+                };
+                let est = estimate_compact_host_layout(&spot, true, &o);
+                assert!(!est.fits, "{why}");
+                assert!(est.error.unwrap().contains(why), "{why}");
+                let err = GpuSolver::with_options(&compact, &o).err().unwrap();
+                assert!(err.contains(why), "{err}");
+            }
+        }
+        let clusters = Clusters {
+            turns: 8,
+            rivers: 8,
+        };
+        assert!(GpuSolver::of_clusters(&compact, clusters, u64::MAX).is_err());
+        // the app's own constructors: the normal layout, the prepared start
+        assert!(GpuReady::of_new(&compact).is_none());
+        assert!(GpuSolver::new(&compact).is_err());
+    }
+
     /// A paged sweep left open (copy streams forked, uploads queued, never
     /// joined: the state an error inside a sweep leaves behind) is settled
     /// by the next entry point, before the first iteration, between eager
@@ -6222,6 +6269,14 @@ mod tests {
         drop(pg);
     }
 
+    /// Host-paged turn groups do exactly the resident
+    /// arithmetic: every group paged, and a budget that keeps some groups
+    /// resident and pages the rest, against the turn-grouped resident layout
+    /// with the same groups: regrets and strategy sums (device and pinned
+    /// images, in node order) bit for bit after the first (eager) iteration,
+    /// after 50 (captured graphs), after a timed and a profiled iteration;
+    /// device exploitability bit for bit at every 10th iteration; the compact
+    /// host stores read identically after `finish_compact`.
     #[test]
     fn gpu_paged_groups_match_resident() {
         let mut cases: Vec<(String, Solver)> = Vec::new();

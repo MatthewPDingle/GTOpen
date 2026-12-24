@@ -240,6 +240,8 @@ mod tests {
 
         assert_eq!(Plan::of(&solver("Ks7h2d", 100.0), 0.3), None, "small");
         assert_eq!(Plan::of(&solver("Ks7h2d5c", 970.0), 0.3), None, "a turn");
+        let bare = Solver::without_arenas(solver("Ks7h2d", 970.0).spot);
+        assert_eq!(Plan::of(&bare, 0.3), None, "no host arenas to hand over to");
     }
 
     #[test]

@@ -370,6 +370,7 @@ impl Solver {
     /// Multiply every regret by `k` (> 0). The strategy the regrets stand for
     /// does not change; how fast new rounds can move it does.
     pub fn scale_regrets(&mut self, k: f32) {
+        assert!(self.has_arenas(), "scale_regrets needs host arenas");
         for store in self.regrets.iter_mut() {
             store.scale_by(k);
         }
@@ -378,6 +379,7 @@ impl Solver {
     /// Multiply the sums behind every average strategy by `k` (> 0): the
     /// averages stay as they are, later rounds outweigh them sooner.
     pub fn scale_averages(&mut self, k: f32) {
+        assert!(self.has_arenas(), "scale_averages needs host arenas");
         let free = self.free_arenas.as_deref_mut().map(|f| &mut f.strat);
         for store in self.strat.iter_mut().chain(free) {
             store.scale_by(k);
@@ -475,6 +477,7 @@ impl Solver {
         let (a, b) = (&self.spot.config.tree, &next.config.tree);
         let depth = |t: &TreeConfig| t.effective_stack / t.starting_pot;
         self.algo == Algorithm::Dcfr
+            && self.has_arenas()
             && (self.iteration >= WARM_CLOCK || self.carried)
             && self.locks.is_empty()
             && !self.has_fits()
@@ -493,9 +496,7 @@ impl Solver {
     /// and the ranges may differ (a hand the old solve did not have starts
     /// cold).
     pub fn can_warm_start(&self, from: &WarmSource) -> Result<(), String> {
-        if !self.has_arenas() {
-            return Err("the solve keeps no host arenas (Solver::without_arenas)".into());
-        }
+        self.require_arenas()?;
         if self.iteration != 0 {
             return Err("the solve has already started".into());
         }

@@ -641,6 +641,7 @@ impl Solver {
         freqs: &[f32],
         label: String,
     ) -> Result<u32, String> {
+        self.require_arenas()?;
         let canon = self.canonical_path(path);
         let walk = self.walk_path(&canon)?;
         let node = &self.spot.tree.nodes[walk.node_idx as usize];

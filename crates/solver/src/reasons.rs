@@ -1571,6 +1571,7 @@ impl Solver {
     /// private copy (`fork`) that is then solved on so both players learn
     /// the lines after those actions.
     pub fn play_sometimes(&mut self, path: &[PathStep], actions: &[usize]) -> Result<(), String> {
+        self.require_arenas()?;
         // the branch the solver visits, as lock_node does
         let canon = self.canonical_path(path);
         let walk = self.walk_path(&canon)?;
