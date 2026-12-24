@@ -40,6 +40,9 @@ TARGET_CPU = "x86-64-v3"
 DEFAULT_CARDS = "G4,A100,L4,T4"
 NO_CARD = "NONE"
 CARDS = ("G4", "A100", "H100", "L4", "T4", NO_CARD)
+# A plain T4 machine has 2 processor threads, and many tests compare the card
+# with the processor. The bigger one has 8.
+ASK_FOR = {NO_CARD: [], "T4": ["--gpu", "T4", "--high-mem"]}
 MAX_MACHINES = 3
 # What the CLI says to HTTP 412, Colab's answer when the account has its card.
 ONE_CARD = "precondition failed"
@@ -485,7 +488,7 @@ def start_machine(colab: Colab, ledger: Ledger, name: str, cards: list[str], wai
 
     while True:
         for card in cards:
-            p = colab.run("new", "-s", name, *([] if card == NO_CARD else ["--gpu", card]), check=False)
+            p = colab.run("new", "-s", name, *ASK_FOR.get(card, ["--gpu", card]), check=False)
             if p.returncode == 0:
                 note(f"machine ready: {card}")
                 return card
