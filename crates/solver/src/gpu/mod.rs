@@ -6217,6 +6217,153 @@ mod tests {
         assert!(GpuSolver::new(&compact).is_err());
     }
 
+    /// The paging schedule played on the host, with a CPU solve's arenas for
+    /// data: whatever sweep runs, every node the kernels read there is on the
+    /// device at the plan's offset, whether it is resident or came through a
+    /// window; and what the sweeps write comes back to the right place in the
+    /// host images, which then read as the whole solve does.
+    #[test]
+    fn paged_layout_moves_every_block_to_where_the_plan_reads_it() {
+        for (board, iso) in [
+            ("KsQs2d", true),
+            ("Qs8s3s", true),
+            ("Qs7h2d", false),
+            ("7c7dAh", true),
+            ("KsQs2dJd", true),
+        ] {
+            let mut full = scratch_solver(board, 0.0);
+            full.use_isomorphism = iso;
+            full.iterate();
+            full.iterate();
+            let spot = full.spot.clone();
+            let mut cases = Vec::new();
+            for k in [1, 3] {
+                let all = HuGpuOptions {
+                    host_paging: Some(true),
+                    ..grouped(Some(k))
+                };
+                let resident = HuGpuOptions {
+                    host_paging: Some(false),
+                    ..grouped(Some(k))
+                };
+                let need = |o| estimate_compact_host_layout(&spot, iso, o).bytes.total();
+                let mixed = HuGpuOptions {
+                    budget_bytes: Some((need(&all) + need(&resident)) / 2),
+                    ..grouped(Some(k))
+                };
+                cases.extend([(k, "all", all), (k, "mixed", mixed)]);
+            }
+            for (k, what, o) in cases {
+                let label = format!("{board} iso={iso} k={k} {what}");
+                let options = PlanOptions {
+                    terminal_scratch: true,
+                    ..Default::default()
+                };
+                let mut plan = GpuPlan::build_with(&spot, iso, &options);
+                let (o, paging) = host_store_options(&o, true).unwrap();
+                let budget = o.budget_bytes.unwrap_or(u64::MAX);
+                let choice =
+                    choose_layout(&spot, &plan, &o, budget, true, false, None, None, 0, paging)
+                        .map_err(|n| n.msg)
+                        .unwrap();
+                let (layout, groups) = choice.groups.unwrap();
+                plan.regroup(&spot, &layout, &groups).unwrap();
+                let pl = plan.page(&spot, &layout, &choice.paged.unwrap().0).unwrap();
+                let a = pl.arenas;
+
+                // the sums as the compact host layout holds them
+                let block = |ni: usize| {
+                    let node = &spot.tree.nodes[ni];
+                    let p = node.player as usize;
+                    let len = node.num_children as usize * plan.nh[p];
+                    let mut data = vec![0f32; len];
+                    unsafe { full.strat[p].read_f32(ni as u32, node.data_offset, len, &mut data) };
+                    (p, data)
+                };
+                let mut host = [0, 1].map(|p| vec![f32::NAN; a.resident[p] + a.paged[p]]);
+                for (ni, &at) in pl.host_off.iter().enumerate() {
+                    if at != u64::MAX {
+                        let (p, data) = block(ni);
+                        host[p][at as usize..][..data.len()].copy_from_slice(&data);
+                    }
+                }
+                let mut dev = [0, 1].map(|p| vec![f32::NAN; plan.arena_elements[p]]);
+                for p in 0..2 {
+                    dev[p][..a.resident[p]].copy_from_slice(&host[p][..a.resident[p]]);
+                }
+                // (`Pager::upload`, `begin` and `after`)
+                let spans = |j: usize, p: usize| {
+                    let g = &pl.groups[j];
+                    let window = a.resident[p] + g.window * a.window[p];
+                    let image = a.resident[p] + g.host_start[p];
+                    (window..window + g.len[p], image..image + g.len[p])
+                };
+                let upload = |j: usize, dev: &mut [Vec<f32>; 2], host: &[Vec<f32>; 2]| {
+                    for p in 0..2 {
+                        let (window, image) = spans(j, p);
+                        dev[p][window].copy_from_slice(&host[p][image]);
+                    }
+                };
+                for j in 0..pl.groups.len().min(2) {
+                    upload(j, &mut dev, &host);
+                }
+                let mut read = 0;
+                for (s, sweep) in plan.sweeps.iter().enumerate() {
+                    for level in &sweep.levels {
+                        let sp = level.action;
+                        for &ni in &plan.action_nodes[sp.start as usize..][..sp.count as usize] {
+                            let (p, data) = block(ni as usize);
+                            let at = plan.node_data_off[ni as usize] as usize;
+                            let there = &mut dev[p][at..at + data.len()];
+                            assert_eq!(there, data.as_slice(), "{label}: sweep {s} node {ni}");
+                            // the sweep writes: twice the sums, the same play
+                            there.iter_mut().for_each(|x| *x *= 2.0);
+                            read += 1;
+                        }
+                    }
+                    if let Some(j) = pl.groups.iter().position(|g| g.sweep == s) {
+                        for p in 0..2 {
+                            let (window, image) = spans(j, p);
+                            host[p][image].copy_from_slice(&dev[p][window]);
+                        }
+                        if j + 2 < pl.groups.len() {
+                            upload(j + 2, &mut dev, &host);
+                        }
+                    }
+                }
+                let held = pl.host_off.iter().filter(|&&at| at != u64::MAX).count();
+                assert_eq!(read, held, "{label}: every block once");
+
+                // `finish_compact`: the resident part, then the images
+                let parts = [0, 1].map(|p| {
+                    let part = |start: usize, data: &[f32]| crate::compact::ArenaPart {
+                        start: start as u64,
+                        data: Box::new(data.to_vec()),
+                    };
+                    vec![
+                        part(0, &dev[p][..a.resident[p]]),
+                        part(a.resident[p], &host[p][a.resident[p]..]),
+                    ]
+                });
+                let c =
+                    crate::compact::CompactStrategy::new(&spot, iso, &pl.host_off, parts).unwrap();
+                let mut compact = compact_solver(&full);
+                compact.attach_compact(c);
+                let mut whole = full.fork().unwrap();
+                whole.ensure_symmetric();
+                for (i, n) in spot.tree.nodes.iter().enumerate() {
+                    if n.kind == crate::tree::KIND_ACTION {
+                        assert_eq!(
+                            whole.average_strategy(i as u32, n),
+                            compact.average_strategy(i as u32, n),
+                            "{label}: node {i}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// A paged sweep left open (copy streams forked, uploads queued, never
     /// joined: the state an error inside a sweep leaves behind) is settled
     /// by the next entry point, before the first iteration, between eager
