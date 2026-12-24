@@ -36,6 +36,12 @@ cargo test --release --features gpu --test gpu --test preflop_gpu -- --test-thre
 cargo test --release --features gpu -p solver --lib multiway -- --ignored --test-threads=1   # three-player GPU tests (ignored without a card)
 ```
 
+- No card in this machine, or the owner's card should stay free: put
+  `python3 tools/cloud-gpu/cloud_gpu.py run --` in front of either GPU line.
+  It builds here, runs on a rented Colab card, brings back the log and stops
+  the machine (`tools/cloud-gpu/README.md`). A speed given for a particular
+  card, and anything about Windows, is still measured on that computer.
+
 - Every build is for the processor of the machine that builds
   (`.cargo/config.toml`: `-C target-cpu=native`). GTOpen is compiled where it
   runs, so nothing is shipped that an older processor could not start. Results
