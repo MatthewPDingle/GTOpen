@@ -548,6 +548,25 @@ datagen, while `resume` keeps the values the save recorded. Batch rows report
 range-average root EVs weighted by reach × valid (the app's convention, so
 `ev_oop + ev_ip = pot`).
 
+**GPU memory layouts (command line only, off unless set).** The app picks its
+layout by itself and reads none of these. An invalid value, or a combination
+that cannot run, exits with status 2.
+
+| var | meaning |
+|---|---|
+| `SOLVER_GPU_MAX_CARDS_PER_GROUP=k\|auto` | sweep the turn cards (rivers from a turn) in groups of at most `k`; `auto`: only if the whole layout does not fit |
+| `SOLVER_GPU_BUDGET_MB=N` | VRAM budget of the two layouts here (default: free VRAM less 1024 MB, at most 88% of the card) |
+| `SOLVER_GPU_HOST_PAGING=auto\|all` | keep the regrets and strategy sums of the turn groups that do not fit the budget in page-locked host memory, and copy them in and out around their sweeps. `auto` pages only what does not fit, `all` every group (to measure what the copies cost) |
+| `SOLVER_GPU_HOST_BUDGET_MB=N` | page-locked host memory paging may take (default: 80% of the RAM available when the solve starts). Checked before anything is allocated; a solve that needs more is refused with the MB it needs |
+
+Host paging (`gpu/paging.rs`) is for a tree whose arenas are larger than the
+card. The arithmetic is f32 and the same bit for bit; the price is PCIe traffic,
+20 bytes per paged strategy entry and iteration. The solver is built without
+host arenas (`Solver::without_arenas`) and gets only the average strategy, at
+the end (`finish_compact`, `compact.rs`). So it is for one fresh solve with
+`SOLVER_GPU=1`: `resume`, `--save`, `batch`, `realization` and `datagen` refuse
+it, and small numbers, the first pass, locks, fits and warm starts do not go with it.
+
 **Saves and resume.** `--save` writes a `GTOSOLVE2` save after the run (an ICM
 tree writes `GTOSOLVE3`, which older binaries refuse rather than continue as a
 chip-EV game, a tree with a side game `GTOSOLVE4`, a solve with "trust the read" below 100%
