@@ -204,7 +204,11 @@ assert.equal(replayFrames(turn).at(-1).end, undefined);
   const f2 = replayFrames(turn);
   const shove = f2.find(f => f.step?.allin);
   assert.equal(stepBadge(shove), 'ALL-IN 60');
-  assert.match(stepWords(turn, shove), /bets 60, all-in$/);
+  // 60 into the 32 in the middle
+  assert.match(stepWords(turn, shove), /bets 60 \(188%\), all-in$/);
+  assert.ok(Math.abs(shove.share - 60 / 32) < 1e-9);
+  // nothing before the flop, and nothing for a call or a check
+  assert.ok(f2.every(f => (f.share != null) === (f.street !== 'pre' && ['bet', 'raise'].includes(f.step?.a))));
   assert.equal(shove.stacks[shove.step.p], 0);
   assert.ok(f2.every(f => f.stacks.every(x => x >= 0)));
 }

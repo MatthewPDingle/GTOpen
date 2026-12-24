@@ -78,7 +78,7 @@ const turn = (extra = {}) => ({
 // ----- the block's rows and words -----
 {
   const o = oddsOf(hand(), 2, turn());
-  assert.equal(o.head, 'BB bets 5.1 into 7.3');
+  assert.equal(o.head, 'BB bets 5.1 into 7.3 (70%)');
   assert.equal(o.held, 'A♦7♦');
   assert.deepEqual(o.rows.map(r => r.key), ['odds', 'eq', 'eqr', 'net', 'mdf']);
   const by = Object.fromEntries(o.rows.map(r => [r.key, r]));
@@ -134,7 +134,8 @@ const turn = (extra = {}) => ({
   assert.equal(m.raise, true); near(m.to, 10.5);
   const d = { street: 0, board: ['4c', '3s', '5d'], actions: [FCR[0], { kind: 'call', label: 'Call', amount: 10.5 }, { kind: 'raise', label: 'Raise 27', amount: 27 }], freqs: [0.3, 0.6, 0.1], mine: [0, 1, 0], chosen: 1, evs: [0, 2, 1], eq: 0.45, folds: [null, null, 0.5], whys: [] };
   const o = oddsOf(h, 2, d);
-  assert.equal(o.head, 'BB raises to 10.5');
+  // 7.5 over the call of 3, into 4.5 + 3 + 3
+  assert.equal(o.head, 'BB raises to 10.5 (71%)'); near(m.share, 7.5 / 10.5);
   assert.equal(o.rows[0].text, '7.5 to call ÷ (18 pot + 7.5 call) · 2.4:1');
   assert.match(o.rows.find(r => r.key === 'eq').text, /against what BB raises with/);
   assert.match(o.rows.find(r => r.key === 'mdf').text, /^7\.5 pot ÷ \(7\.5 \+ 10\.5 raise\)/);
@@ -232,18 +233,18 @@ const turn = (extra = {}) => ({
   const d = { street: 0, board: h.board, pot: 137.5, actions: [{ kind: 'fold', label: 'Fold', amount: 0 }, { kind: 'call', label: 'Call', amount: 76 }], freqs: [0.5, 0.5], mine: [0.77, 0.23], chosen: 0, evs: [0, -0.6], loss: 0, eq: 0.33, folds: [null, null], why: { none: 'fold' }, whys: [] };
   const o = oddsOf(h, k, d);
   // the raise is named as it was made, with what counts of it
-  assert.equal(o.head, 'CO raises to 96 (76 effective)');
+  assert.equal(o.head, 'CO raises to 96 (114%, 76 effective)');
   assert.equal(o.rows[0].text, '64 to call ÷ (138 pot + 64 call) · 2.1:1');
   assert.equal(o.rows[0].value, pct(64 / 201.5));
   assert.match(o.rows.find(r => r.key === 'mdf').text, /^61\.5 pot ÷ \(61\.5 \+ 76 raise\)/);
   // a stack that covers the raise: nothing is left out, and the head says nothing more
   const deep = hand({ ...h, seats: h.seats.map((x, i) => ({ ...x, stack: i === 1 ? 150 : x.stack })) });
   near(moneyAt(deep, k).over, 0); near(moneyAt(deep, k).call, 84); near(moneyAt(deep, k).pot, 157.5);
-  assert.equal(oddsOf(deep, k, d).head, 'CO raises to 96');
+  assert.equal(oddsOf(deep, k, d).head, 'CO raises to 96 (114%)');
   // a first bet for more than they have
   const lead = hand({ ...h, hero: 2, seats: h.seats.map((x, i) => ({ ...x, stack: [100, 120, 100, 100, 100, 100][i] })), flop: [{ p: 1, a: 'bet', to: 96, allin: true }, { p: 2, a: 'fold' }] });
   const kl = timeline(lead).length - 1;
-  assert.equal(oddsOf(lead, kl, d).head, 'HJ bets 96 into 49.5 (76 effective)');
+  assert.equal(oddsOf(lead, kl, d).head, 'HJ bets 96 into 49.5 (194%, 76 effective)');
   near(moneyAt(lead, kl).pot, timeline(lead)[kl].potNow);
 }
 
