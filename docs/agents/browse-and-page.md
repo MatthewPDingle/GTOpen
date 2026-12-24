@@ -60,6 +60,53 @@ refresh of the page keeps the tab it was on (kept in `sessionStorage`, read
 with the navigation type `reload`), and a `/#line=...` link opens Browse.
 Do not send a fresh open to another tab because a solve is finished.
 
+## Browse while a solve runs
+
+Browse opens by itself once per solve, when the solve is within 1.5% of the
+pot (`OPEN_AT`; at the solve's own target when that is coarser), and the solve
+goes on underneath. The rules are in `web/js/live_solve.js`
+(`node tools/test_live_solve.mjs`), `app.js` and `browse.js` only act on them.
+
+- Only from the Setup/Solve Postflop tab and only for a solve started there on
+  this page (`browseOpener`). On another tab when it gets close, or in Browse
+  already: never for that solve. Typing, a changed setup, or a click, key or
+  scroll in the last five seconds: it waits, and gives up when the solve ends.
+- `shown_pct` in the status of two and three players is the accuracy of the
+  strategies Browse READS: on the card that is the last check before the last
+  copy (`CopyPace`), so it can lag `exploit_pct`. It is null until a new solve
+  has something to show, and again once a lock or the trust level changes.
+  `exploit_pct` keeps the last solve's figure until the first check, so do not
+  go by it. No copy is made for the opening: a solve never pays for it.
+- Four players have no `shown_pct`, nor has a server before level 49. The page
+  is then as it was: nothing opens, nothing is read meanwhile, no line, and the
+  end of a solve is read with the grid dimmed.
+- The line over the grid (`liveNote`) names the accuracy of the numbers ON
+  SCREEN: `shown_pct` of the last status before they were read
+  (`live.shown`). Where the solve is by now stands beside it when that is far
+  ahead. After a lock change the line about the locks stands there instead,
+  except in EXPLOIT, which needs no solve.
+- `Browser.reread()` reads the decision on screen again after each new accuracy
+  check, at most a twentieth of the time, and once when the solve ends.
+  `refresh({ still: true })` keeps whose hands, the picked hand, filters, sort,
+  typed lock numbers and scroll, and waits while a button is held, or a box is
+  typed in or the keyboard is on a control in one of the parts that are drawn
+  anew (`handsFull`; the trust slider is not in one). `_refreshGen` moves only
+  when the new numbers are drawn: the lock box goes by it, and raised at the
+  start it would make LOCK do nothing while a decision is read. A plain
+  `refresh()` is for a new node.
+- Locks, EXPLOIT and the trust level work while a two-player solve runs. What
+  needs a finished one says so: WHY, the turn and river reports, Practice, SAVE
+  and a lock with three or four players.
+- A CPU solve holds the solver for a whole round and takes it again at once,
+  so handlers of the two-player session lock through `browse_lock` and the
+  solve gives way between rounds (`yield_to_browse`; three players and the
+  Preflop Lab have the same). A new handler must use it too: with a plain lock
+  a flop node was still not answered after five minutes. A lock can so arrive
+  during the last accuracy check: `cpu_solve_loop` looks for one before it says
+  `done`, else the answer would be the one without it.
+- Looking changes nothing in the solve, to the last bit, with locks too:
+  `browse_live_tests.rs` and `live_tests` in `multiway_api.rs`.
+
 ## The "find best size" box
 
 Browse's "find best size" box (`initBrowseBestSize` in `web/js/best_size.js`)

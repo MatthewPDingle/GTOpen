@@ -14,6 +14,7 @@ import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, gainsKey,
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
 import { rangeStats, compareRows } from './range_compare.js';
 import { evMode, evTip, NO_EQR } from './postflop_ev.js';
+import { liveNote, rereadDue, shownPct } from './live_solve.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
 
@@ -149,6 +150,11 @@ export class Browser {
     this.seats = null;     // seat names of a multiway spot, in the order they act
     this.positions = null; // [first, last] position names of a two-player spot, else null
     this.view = null;
+    // a solve that is running (followSolve): its last status and its aim; how
+    // accurate it was when what is on screen was read (`shown`), how many
+    // solves had ended by then, when that was and how long it took; the read
+    // under way and a wait for the next
+    this.live = { st: null, target: null, shown: null, ended: null, last: 0, took: 0, read: null, timer: null };
     this._refreshGen = 0;  // serializes overlapping /api/node refreshes (stale-response guard)
     this.lockHistory = null; // server's lock undo/redo stacks (labels), see setLockHistory
     this.lockStepBusy = false;
@@ -377,6 +383,11 @@ export class Browser {
   /** Browse-owned chrome: pending-lock bar, no-spot panel and the filtered-share
    *  line. Built here so every element the view reads has one owner. */
   buildBrowseChrome() {
+    // a button held down (a click, a drag over the grid): no repaint under it
+    window.addEventListener('pointerdown', () => { this._pressed = true; }, true);
+    for (const ev of ['pointerup', 'pointercancel', 'blur']) {
+      window.addEventListener(ev, () => { this._pressed = false; }, true);
+    }
     if (this.els.matrix?.after) {
       this.emptyEl = document.createElement('div');
       this.emptyEl.style.cssText =
@@ -405,6 +416,11 @@ export class Browser {
       this.staleNote.setAttribute('role', 'status');
       this.staleNote.style.display = 'none';
       this.els.matrix.before(this.staleNote);
+      // the same line while a solve is running (see followSolve)
+      this.liveNoteEl = document.createElement('div');
+      this.liveNoteEl.className = 'stale-note live';
+      this.liveNoteEl.style.display = 'none';
+      this.els.matrix.before(this.liveNoteEl);
     }
     const host = document.getElementById('view-browse');
     const top = host?.querySelector('.browse-top');
@@ -513,6 +529,9 @@ export class Browser {
    *  solve, and the list of locks says so until one has run. */
   noteLockEdit() {
     this.pendingLockEdits += 1;
+    // the last status is from before this lock and says nothing of what is read next
+    const st = this.live.st;
+    if (shownPct(st) != null) this.live.st = { ...st, shown_pct: null };
     if (this._pendingBase == null) {
       const gen = ++this._pendingGen;
       api.status().then(st => {
@@ -726,6 +745,7 @@ export class Browser {
    *  small note at the far end of the LOCKS row was easy to miss, and the old
    *  ranges read as the answer to the lock. */
   renderStaleNote() {
+    this.renderLiveNote();
     const note = this.staleNote;
     if (!note) return;
     const on = this.staleSolve();
@@ -937,27 +957,114 @@ export class Browser {
     else toast(e.message, true);
   }
 
-  async refresh() {
+  // ----- a solve that is running -----
+
+  /** Told of every status read: the line over the grid says how accurate the
+   *  numbers on it are, and they are read again as the solve gets better. */
+  followSolve(st, target) {
+    const live = this.live, pct = shownPct(st);
+    const running = st.state === 'running';
+    Object.assign(live, { st, target });
+    // nothing measured, or far worse than what was read: a lock or the trust
+    // level moved, and what is on screen is from before that
+    if (running && (pct == null || pct > 1.5 * live.shown)) live.shown = null;
+    // (the read that ends a solve can wait, see handsFull)
+    if (!running) this.clearPendingAfterSolve();
+    this.renderLiveNote();
+    const due = { pct, shown: live.shown, now: Date.now(), last: live.last, took: live.took };
+    if (running && this.onScreen() && rereadDue(due)) this.reread();
+  }
+
+  renderLiveNote() {
+    const el = this.liveNoteEl;
+    if (!el) return;
+    const { st, target, shown, ended } = this.live;
+    // after a lock change the line about the locks stands there (renderStaleNote)
+    const text = st && this.view && !this.staleSolve()
+      ? liveNote(st, target, shown, ended != null && solvesEnded(st) > ended) : '';
+    if (el._text === text) return;
+    el._text = text;
+    el.style.display = text ? 'flex' : 'none';
+    const tag = { running: 'SOLVING', done: 'SOLVED' }[st?.state] || 'STOPPED';
+    el.innerHTML = text ? `<b class="sn-tag">${tag}</b><span>${esc(text)}</span>` : '';
+  }
+
+  onScreen() {
+    return !!document.getElementById('view-browse')?.classList.contains('active');
+  }
+
+  /** In the middle of something a repaint would break: a button held down, a
+   *  decision on its way, or a box being typed in or a control the keyboard is
+   *  on in one of the parts that are drawn anew. */
+  handsFull() {
+    if (this.loadingNode || this._pickerBusy || this.dragPick || this._pressed) return true;
+    const at = document.activeElement;
+    return [this.els.actionList, this.els.cardPicker, this.els.handsContent, this.els.history]
+      .some(el => el?.contains?.(at)) && at.matches(':focus-visible');
+  }
+
+  /** Read the decision on screen again without moving anything: the line, whose
+   *  hands, the picked hand, filters, the tab, sort and scroll all stay. While
+   *  the user is in the middle of something it waits. */
+  reread() {
+    clearTimeout(this.live.timer);
+    this.live.timer = null;
+    if (!this.onScreen()) return; // opening the tab reads the decision anyway
+    // four players, and an older server: no line would say that what is on
+    // screen is from before, and with four one read can take minutes
+    if (this.live.st && !('shown_pct' in this.live.st)) this.refresh();
+    else if (this.handsFull()) this.live.timer = setTimeout(() => this.reread(), 700);
+    else this.refresh({ still: true });
+  }
+
+  /** `still`: the same decision again (reread). Nothing the user set is touched,
+   *  and the page goes on working on what it shows until the new numbers are
+   *  there: only then does `_refreshGen` move, by which a lock that is being
+   *  set knows whether the box it was typed in is still the one on screen. */
+  async refresh({ still = false } = {}) {
+    still = still && !!this.view;
+    const live = this.live, began = Date.now();
+    // what the last status says of the numbers that are read now
+    const known = { shown: shownPct(live.st), ended: live.st ? solvesEnded(live.st) : null };
+    clearTimeout(live.timer); // whatever is read now is the newest
+    live.timer = null;
     // loading feedback: node EV queries can take a couple of seconds on big trees
-    this.hideHandPop(); // stale combo popup would show the previous node
-    if (this.els.pot) this.els.pot.textContent = 'computing…';
-    if (this.els.matrix) this.els.matrix.style.opacity = '.55';
+    if (!still) {
+      this.hideHandPop(); // stale combo popup would show the previous node
+      if (this.els.pot) this.els.pot.textContent = 'computing…';
+      if (this.els.matrix) this.els.matrix.style.opacity = '.55';
+    }
     // Serialize overlapping navigations: the ribbon stays clickable during the
     // multi-second fetch, so only the LATEST refresh may apply its response
     // (same staleness idea as loadExploit, generation-counted).
-    const gen = ++this._refreshGen;
-    this.loadingNode = true;
-    // Prevent stale lock controls from acting while navigation is in flight.
-    this.els.actionList?.querySelectorAll?.('.lock-panel button')?.forEach(b => { b.disabled = true; });
+    let gen = still ? this._refreshGen : ++this._refreshGen;
+    const read = live.read = {};
+    const late = () => gen !== this._refreshGen || read !== live.read;
+    if (!still) {
+      this.loadingNode = true;
+      // Prevent stale lock controls from acting while navigation is in flight.
+      this.els.actionList?.querySelectorAll?.('.lock-panel button')?.forEach(b => { b.disabled = true; });
+    }
     this.renderEmptyState();
     const fetchPath = this.path.slice();
     const locksP = api.locks().catch(() => this.lockLabels || []);
     const listP = api.locksList().catch(() => null); // an older server has no list
-    let view;
+    let view, reply = null;
     try {
       view = await api.node(fetchPath);
+      // EXPLOIT: the best reply comes along, or the grid would go grey for it
+      if (still && !late() && this.mode === 'exploit' && !this.exploitUnavailable()) {
+        reply = await api.exploit(fetchPath, this.player);
+        reply._path = JSON.stringify(fetchPath);
+      }
     } catch (e) {
-      if (gen !== this._refreshGen) return; // superseded: a newer refresh owns the UI
+      if (late()) return; // superseded: a newer refresh owns the UI
+      if (still) {
+        // what is on screen stays; while the solve runs the next status asks again
+        live.last = Date.now();
+        if (live.st?.state !== 'running') this.fail(e, () => this.reread());
+        return;
+      }
       this.loadingNode = false;
       this.fail(e, () => this.refresh());
       if (this.path.length) { this.path = []; this.viewPath = []; this.line = []; this.lineHistory = null; return this.refresh(); }
@@ -969,15 +1076,26 @@ export class Browser {
       this.renderEmptyState();
       return;
     }
-    if (gen !== this._refreshGen) return; // stale response: user navigated again mid-flight
+    if (late()) return; // stale response: user navigated again mid-flight
     const [lockLabels, locksView] = await Promise.all([locksP, listP]);
-    if (gen !== this._refreshGen) return; // superseded while waiting for lock metadata
+    if (late()) return; // superseded while waiting for lock metadata
+    if (still) {
+      // busy by now, or EXPLOIT wants another best reply than this one: again in a moment
+      const other = this.mode === 'exploit' && !this.exploitUnavailable() && reply?.exploiter !== this.player;
+      if (this.handsFull() || other) {
+        live.timer = setTimeout(() => this.reread(), 700);
+        return;
+      }
+      gen = ++this._refreshGen;
+    }
+    Object.assign(live, known, { last: Date.now(), took: Date.now() - began });
     this.loadingNode = false;
     this.view = view;
     this.viewPath = fetchPath;
     this.lockLabels = lockLabels; // which nodes hold a lock
     this.locksView = locksView;
     this.pruneLockCells();
+    const kept = still ? this.keepPlace() : null;
     // lock undo/redo labels: cheap, and kept off the critical path
     api.lockHistory().then(h => {
       if (gen !== this._refreshGen) return;
@@ -988,7 +1106,7 @@ export class Browser {
       if (!this.villainLockTask && Array.isArray(h?.profile_players)) this.syncVillainLocked(h);
       if (was !== this.villainLocked) { this.renderLocksBar(); this.renderVillainLocks(); }
     }).catch(() => {});
-    this.exploit = null;        // stale for the new node/strategy state
+    this.exploit = reply;       // the old one is stale for the new node/strategy state
     this._exploitGen++;         // ...and so is any BR request still in flight
     this._exploitHands = null;
     this.dropWhy();
@@ -1019,15 +1137,17 @@ export class Browser {
         suits: suitTags(h.c1, h.c2),
       })));
     // auto-follow actor: matrix shows the player to act when at action node
-    if (this.view.node_type === 'action') this.player = this.view.player;
+    if (this.view.node_type === 'action' && !still) this.player = this.view.player;
     // WHY is for two players
     if (this.multiway) {
       if (this.mode === 'why') this.mode = 'strategy';
       if (this.handsTab === 'why') this.handsTab = 'hands';
     }
-    this.blockerSort = null; // action list may differ per node
-    this.filterPreview = null;
-    this.actionFilter = null; // action set differs per node
+    if (!still) {
+      this.blockerSort = null; // action list may differ per node
+      this.filterPreview = null;
+      this.actionFilter = null; // action set differs per node
+    }
     // path labels (for lock descriptions) reconstructed from server history
     this.pathLabels = (this.view.history || [])
       .slice(0, this.path.length)
@@ -1044,7 +1164,7 @@ export class Browser {
     this.renderHistory();
     this.renderVillainLocks();
     this.renderActions();
-    this.onNodeChange?.(this.view, this.path); // e.g. Browse "find best size"
+    if (!still) this.onNodeChange?.(this.view, this.path); // e.g. Browse "find best size"
     this.renderMatrix();
     this.renderLegend();
     this.renderHandsPanel();
@@ -1072,7 +1192,27 @@ export class Browser {
       this.els.pot.appendChild(dot);
     }
     this.renderEmptyState();
+    this.renderLiveNote();
+    kept?.();
     this.clearPendingAfterSolve();
+  }
+
+  /** Where everything that scrolls stands, as a function that puts it back. */
+  keepPlace() {
+    // (the list of BLOCKERS scrolls by itself, and is another one afterwards)
+    const parts = () => [document.scrollingElement, this.els.history, this.els.handsContent, this.els.actionList,
+      this.els.handsContent?.querySelector?.('.blocker-body')];
+    const at = parts().map(el => [el?.scrollTop, el?.scrollLeft]);
+    const pop = this.handPop && !this.handPop.classList.contains('hidden') ? this.hoverCell : null;
+    return () => {
+      parts().forEach((el, i) => {
+        const [top, left] = at[i];
+        if (!el || top == null) return;
+        if (el.scrollTop !== top) el.scrollTop = top;
+        if (el.scrollLeft !== left) el.scrollLeft = left;
+      });
+      if (pop && this.hoverCell) this.showHandPop(pop[0], pop[1], this.cells[pop[0] * 13 + pop[1]]);
+    };
   }
 
   actionColors() {
@@ -1101,6 +1241,7 @@ export class Browser {
     this.preflop = null; // build handler re-sets this after reset when applicable
     this.villainLocked = null; // player index whose postflop profile is locked in
     this.villainLockEvidence = null;
+    Object.assign(this.live, { st: null, shown: null, ended: null });
     this.lockHistory = null;   // server's lock undo/redo stacks (labels)
     this.lockLabels = [];      // a new session starts with no locks
     this.lockCells.clear();
@@ -1460,9 +1601,11 @@ export class Browser {
       rep.dataset.tip = `Opens POSTFLOP REPORTS with a report of every ${street} card: which hands bet which cards and with what size, hand grids per kind of card, who keeps barreling, and why. Read from this solve in a few seconds.`;
       const path = this.path.slice();
       rep.addEventListener('click', () => this.onStreetReport?.(path));
-      if (this.multiway) {
+      if (this.multiway || this.solveInfo?.().running) {
         rep.disabled = true;
-        rep.dataset.tip = `The ${street} report is for two players only for now.`;
+        // (a report of a solve that goes on meanwhile is thrown away at its end)
+        rep.dataset.tip = this.multiway ? `The ${street} report is for two players only for now.`
+          : `A solve is running. The ${street} report is read from a finished one, so it waits until the solve stops or finishes.`;
       }
       el.appendChild(rep);
     } else {
@@ -2169,11 +2312,13 @@ export class Browser {
     if (quiet) return quiet;
     // a lock changed and no solve has finished since: the reasons would be
     // read off the old solve, with the locked play pasted on top
+    const solve = this.solveInfo?.() || { label: 'RE-SOLVE', running: false };
     if (this.pendingLockEdits > 0) {
-      const solve = this.solveInfo?.() || { label: 'RE-SOLVE', running: false };
       return solve.running ? 'Solving again with your locks in place. WHY shows the reasons when it finishes.'
         : `A lock changed after this was solved, so the reasons would be read off the old solve. Press ${solve.label} first.`;
     }
+    // the server gives no reasons off a solve that runs, and the numbers here move
+    if (solve.running) return 'A solve is running. WHY shows when it stops or finishes.';
     return null;
   }
 

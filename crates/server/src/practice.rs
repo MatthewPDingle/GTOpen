@@ -75,7 +75,7 @@ async fn with_solve<T: Send + 'static>(
 ) -> Result<T, ApiError> {
     let solver = open_solve(state)?;
     tokio::task::spawn_blocking(move || {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = browse_lock(&solver);
         let name = format!(
             "{:x}-{}",
             Arc::as_ptr(&solver) as usize,

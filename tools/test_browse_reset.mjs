@@ -11,7 +11,7 @@ globalThis.fetch = async url => { await wait(5); return reply(200, String(url).e
 
 const b = Object.assign(Object.create(Browser.prototype), {
   els: { matrix: { style: {} }, pot: { textContent: '' } }, path: [], line: [], lineHistory: null, view: null, handIdx: [], player: 0,
-  _refreshGen: 0, _exploitGen: 0, lockSel: new Set(), lockLabels: [], lockCells: new Map(), filterCats: new Set(), filterSuits: new Set(),
+  _refreshGen: 0, _exploitGen: 0, lockSel: new Set(), lockLabels: [], lockCells: new Map(), filterCats: new Set(), filterSuits: new Set(), live: {},
 });
 // the painting needs a page
 for (const f of ['hideHandPop', 'renderEmptyState', 'renderLocksBar', 'saveLockCells', 'dropWhy', 'pruneLockCells', 'setLockHistory', 'fail']) b[f] = () => {};

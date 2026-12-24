@@ -1,0 +1,85 @@
+// Browse while a solve is still running.
+//
+// Once a solve is close enough to read, the Setup/Solve Postflop page gives
+// way to Browse and the solve goes on to its target underneath. The rules for
+// when that may happen, the line over the grid and when the numbers are read
+// again are here; app.js and browse.js only act on them.
+
+/** Close enough to read, in percent of the pot. */
+export const OPEN_AT = 1.5;
+/** Nobody is taken off the page while they are using it: this long after the
+ *  last click, key or scroll (ms). */
+export const HANDS_OFF = 5000;
+/** The page Browse may open from: the one the solve was started on. */
+export const OPENS_FROM = 'setup';
+
+/** How accurate what Browse would read now is (% of the pot): null when
+ *  nothing was measured for it yet, and where the server does not say (an older
+ *  one, and four players).
+ *  `exploit_pct` will not do: it keeps the last solve's figure until the first
+ *  check of a new one, and on a graphics card it is ahead of what can be read. */
+export function shownPct(st) {
+  return Number.isFinite(st?.shown_pct) ? st.shown_pct : null;
+}
+
+/**
+ * What to do about opening Browse for the solve that is running:
+ *  - 'open': now
+ *  - 'wait': ask again at the next status
+ *  - 'never': not for this solve any more
+ * `target` is the solve's own aim (a coarser aim than OPEN_AT opens Browse
+ * when it is met), `tab` the tab on screen, `busy` whether somebody is in the
+ * middle of something there.
+ */
+export function openBrowse({ st, target, tab, busy }) {
+  if (tab === 'browse') return 'never'; // there already: they know the way
+  const running = st?.state === 'running';
+  if (!running && st?.state !== 'done') return 'never'; // stopped or failed
+  const pct = shownPct(st);
+  const near = pct != null && pct <= Math.max(OPEN_AT, target > 0 ? target : 0);
+  if (!near) return running ? 'wait' : 'never';
+  if (tab !== OPENS_FROM) return 'never'; // they are somewhere else by choice
+  if (busy) return running ? 'wait' : 'never';
+  return 'open';
+}
+
+/** 0.84 as "0.84%", 3.27 as "3.3%", 41.8 as "42%". */
+export function pctText(pct) {
+  return `${pct.toFixed(pct < 1 ? 2 : pct < 10 ? 1 : 0)}%`;
+}
+
+/**
+ * The line over the grid while a solve runs: how accurate the numbers on
+ * screen are ('' when there is nothing to say). `shown` is how accurate the
+ * solve was when they were read, null when nothing had been measured by then;
+ * `old` says that a solve has ended since.
+ */
+export function liveNote(st, target, shown, old = false) {
+  if (!st || !('shown_pct' in st)) return ''; // nobody says (see shownPct)
+  if (st.state !== 'running') {
+    if (!old || (st.state !== 'done' && st.state !== 'stopped')) return '';
+    return `The solve has ended. These numbers are from ${shown == null ? 'before its first accuracy check'
+      : `when it was at ${pctText(shown)} of the pot`}; the final ones follow.`;
+  }
+  // where the solve is by now: its last check, else the answer it goes on from
+  const last = st.history?.length ? st.history[st.history.length - 1].exploit_pct : null;
+  const now = last ?? shownPct(st) ?? shown;
+  const to = target > 0 && target < now && pctText(target) !== pctText(now) ? ` to ${pctText(target)}` : '';
+  if (shown == null) {
+    if (now == null) return 'The accuracy is not measured yet, so these numbers can still change a lot.';
+    return 'These numbers are from before the first accuracy check and can still change a lot. ' +
+      `The solve is at ${pctText(now)} of the pot now and goes on${to}.`;
+  }
+  if (shown > 1.5 * now) {
+    return `These numbers are from when the solve was at ${pctText(shown)} of the pot. It is at ${pctText(now)} now and goes on${to}.`;
+  }
+  return `These numbers are accurate to ${pctText(shown)} of the pot and still move ${shown > OPEN_AT ? 'a lot' : 'a little'}. The solve goes on${to}.`;
+}
+
+/** Is it time to read the decision on screen again? Only when the solve has
+ *  been measured since (`pct` against `shown`), and reading may take no more
+ *  than about a twentieth of the time: on the processor it holds the solve up. */
+export function rereadDue({ pct, shown, now, last, took }) {
+  if (pct == null || pct === shown) return false;
+  return now - last >= Math.max(3000, 20 * (took || 0));
+}
