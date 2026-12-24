@@ -31,7 +31,7 @@ import { tableHtml, cardHtml as card, cardsHtml as cards } from './hand_table.js
 import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, chartWords } from './hand_leaks.js';
 import { textOn } from './cell_text.js';
 import { lacksWhy, oldRules } from './hand_why.js';
-import { lacksOdds } from './hand_odds.js';
+import { lacksOdds, bareOdds, lacksCutEq, CUT_EQ_LEVEL } from './hand_odds.js';
 import { WHO_LEVEL, lacksWho } from './hand_who.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
 import {
@@ -319,6 +319,13 @@ export function rowsOf(doc, results, running = false) {
     const before = pre?.decisions || [], after = (flop?.ok && flop.decisions) || [];
     let i = 0, j = 0;
     for (const e of entries) e.d = (e.street === 'pre' ? before[i++] : after[j++]) || null;
+    // the check ended at a bet of the other player that the solve hardly
+    // makes: the user's answer to it is the first decision left unchecked,
+    // and ODDS reads the cut's equity there (bareOdds)
+    if (flop?.ok && flop.cut?.who === 'other') {
+      const next = entries.find(e => e.street !== 'pre' && !e.d);
+      if (next && next.street === flop.cut.street) next.cut = flop.cut;
+    }
     let worst = null;
     for (const e of entries) if (e.d && counted(e.d) > 0 && (!worst || counted(e.d) > counted(worst.d))) worst = e;
     let tag = score?.tag || null, why = score?.why || null;
@@ -942,7 +949,17 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const head = v => `<div class="k">${STREET_NAME[f.street].toUpperCase()}</div><div class="wv"><span class="w">${what}</span>${v || ''}</div>`;
     const note = n => (n ? `<div class="dim sm-note">${esc(n)}</div>` : '');
     if (!e) return { say: head() + note(f.deal && f.street === 'pre' ? 'Step through the hand with the arrows. The bigger dots are your decisions: green as the solve, yellow a small loss, red a mistake.' : ''), under: '' };
-    if (!e.d) return { say: head(`<span class="v none">NOT CHECKED</span>`) + note(r.why || 'The check has not reached this decision.'), under: '' };
+    if (!e.d) {
+      // a bet faced has a price whether the decision was solved or not: the
+      // sums that need no solve (bareOdds)
+      const odds = bareOdds(h, f.mine, e);
+      const add = r.job && S.level >= CUT_EQ_LEVEL && lacksCutEq(h, f.mine, e);
+      return {
+        say: head(`<span class="v none">NOT CHECKED</span>`) + (odds ? panel.money(h, e) : '') + note(r.why || 'The check has not reached this decision.') +
+          (odds ? panel.odds(odds, h) : '') + note(add ? 'ODDS: your equity against this bet was not kept when this hand was checked. Press ODDS under the hand to add it.' : ''),
+        under: '',
+      };
+    }
     return panel.decision(h, f, e, { what });
   }
 
@@ -1083,7 +1100,10 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     // its WHY was split by older rules: checking it again puts its lines right
     const words = !why && S.level >= RULES_LEVEL && post.some(e => oldRules(e.d));
     const who = S.level >= WHO_LEVEL && post.some(e => lacksWho(e.d));
-    if (!r.job || !(why || odds || words || who)) return '';
+    // the check ended at a bet the solve hardly makes, before the equity
+    // against it was kept
+    const cut = S.level >= CUT_EQ_LEVEL && !!r.flop?.ok && r.entries.some((e, k) => lacksCutEq(r.hand, k, e));
+    if (!r.job || !(why || odds || words || who || cut)) return '';
     const mine = S.run?.one === r.hand.id;
     if (words) {
       const tip = 'WHY has better rules since this hand was checked: each line now says how the money comes about, and only names hands it is true of. This solves the hand’s flop again, which takes as long as one flop of a check, and works WHY out again.';
@@ -1091,7 +1111,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} data-tip="${tip}">` +
         `${mine ? 'WORKING OUT WHY…' : 'WHY'}</button></span>`;
     }
-    if (!why && !odds) {
+    if (!why && !odds && !cut) {
       return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. This can be worked out when that ends."' : ''}>` +
         `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
         `data-tip="This hand was checked before GTOpen kept which hands each line of WHY means. This solves its flop again, which takes as long as one flop of a check. After that, pointing at a WHY line shows a chart of the other player’s hands it is about, with how much of their range they are.">` +
@@ -1100,7 +1120,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     if (!why) {
       return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. This hand’s odds can be worked out when that ends."' : ''}>` +
         `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
-        `data-tip="This hand was checked before GTOpen kept your equity at each decision. This solves its flop again, which takes as long as one flop of a check, and adds your equity and EQR beside the pot odds, and how often the other player folds to a bluff.">` +
+        `data-tip="${odds ? 'This hand was checked before GTOpen kept your equity at each decision. This solves its flop again, which takes as long as one flop of a check, and adds your equity and EQR beside the pot odds, and how often the other player folds to a bluff.'
+          : 'This hand was checked before GTOpen kept your equity against a bet the solve hardly makes. This solves its flop again, which takes as long as one flop of a check, and adds your equity beside the pot odds of that bet.'}">` +
         `${mine ? 'WORKING OUT THE ODDS…' : 'ODDS'}</button></span>`;
     }
     return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. WHY for this hand can be worked out when that ends."' : ''}>` +

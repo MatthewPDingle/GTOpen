@@ -19,7 +19,9 @@
 //!   time, as WHY does (`Solver::play_sometimes`), and is solved on before
 //!   the values are read (`aside: true`);
 //! - after the other player's such action nothing is solved and nobody can
-//!   say what range takes it, so the walk ends there (`cut`).
+//!   say what range takes it, so the walk ends there (`cut`). The cut keeps
+//!   the user's equity against the whole range the other player had before
+//!   it (`eq`), for the pot odds of the user's answer.
 //!
 //! A session is two files in `saves/hands/`: `<name>.json`, a document the
 //! page owns (the hands, the check before the flop, a `summary` for the
@@ -843,9 +845,20 @@ fn walk_hand(
         };
         if who != job.hero {
             if freqs[chosen] < PLAYED as f64 {
+                // No solved range makes this play, so the user's answer to
+                // it has no check. Its pot odds still want an equity beside
+                // them, and one can be said honestly: the user's cards
+                // against everything the other player holds here, before
+                // the play (the page says that this is what it is).
+                let eq = view.players[job.hero]
+                    .hands
+                    .iter()
+                    .find(|h| same_combo((h.c1, h.c2), want))
+                    .and_then(|h| h.eq);
                 out.cut = serde_json::json!({
                     "street": view.street, "who": "other",
                     "action": view.actions[chosen].label, "freq": freqs[chosen],
+                    "eq": eq,
                 });
                 break;
             }
@@ -2075,6 +2088,41 @@ mod tests {
             let eq = last["eq"].as_f64().unwrap();
             assert!((share - eq).abs() < 0.01, "{share} vs {eq}: {last}");
         }
+    }
+
+    /// A play of the other player that their range does not make ends the
+    /// walk, and the cut keeps the user's equity against everything they
+    /// held before it: here a fold by a range that is top set alone.
+    #[test]
+    fn a_cut_by_the_other_player_keeps_the_users_equity() {
+        let stop = AtomicBool::new(false);
+        let steps = serde_json::json!([
+            {"kind": "action", "who": 0, "action": "bet", "to": 3.0},
+            {"kind": "action", "who": 1, "action": "fold"},
+        ]);
+        let mut job = job(steps, 0, "7h7c");
+        job.spot.range_ip = "KK".into();
+        let Ok(out) = run_job(
+            &stop,
+            &job,
+            200,
+            0.5,
+            4000.0,
+            false,
+            &share::ShareState::default(),
+        ) else {
+            panic!("the hand was not solved");
+        };
+        // the user's own bet is checked, the fold of a set is not a solved play
+        assert_eq!(out["decisions"].as_array().unwrap().len(), 1, "{out}");
+        let cut = &out["cut"];
+        assert_eq!(cut["who"], "other", "{out}");
+        assert_eq!(cut["action"], "Fold", "{out}");
+        assert!(cut["freq"].as_f64().unwrap() < PLAYED as f64, "{out}");
+        // a set of sevens against a set of kings wins with the last seven
+        // alone: one card of 43 on the turn or the river
+        let eq = cut["eq"].as_f64().unwrap();
+        assert!((0.03..0.06).contains(&eq), "{eq}: {out}");
     }
 
     /// The user's own bet is explained whatever the solve thinks of it: a

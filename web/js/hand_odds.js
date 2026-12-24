@@ -23,7 +23,11 @@
 // values from the decision the hands worker kept (`evs`, `freqs`, `eq`,
 // `folds`; hands.rs). A hand checked before the worker kept `eq` and `folds`
 // (server level 28) shows the sums that need neither. Two players, after the
-// flop. Pure: `node tools/test_hand_odds.mjs`.
+// flop. A decision the check did not reach still faces a bet with a price:
+// `bareOdds` gives the sums that need no solve, and where the check ended at
+// a bet the solve hardly makes, the user's equity against everything the
+// other player held before it (the cut's `eq`, server level 40).
+// Pure: `node tools/test_hand_odds.mjs`.
 
 import { replayFrames } from './hand_replay.js';
 import { num } from './hand_words.js';
@@ -61,6 +65,8 @@ const signed = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)
  *   over     the part of that bet the user has too few chips to call; it
  *            is in none of the amounts above (`to` + `over` is what the
  *            other player really raised to)
+ *   street   the street of the decision; `players` how many are still in,
+ *            the user among them
  * A bet bigger than the user can call counts as far as they can call it: the
  * rest goes back whatever they do (or, with a third player in who can call
  * it, is played for without the user).
@@ -91,7 +97,10 @@ export function moneyAt(hand, k) {
   const other = who >= 0 ? who : f.live.findIndex((on, i) => on && i !== me);
   const own = frames[at].step;
   const did = own && (own.a === 'bet' || own.a === 'raise') ? frames[at].added : 0;
-  return { pot, call, bet, before: pot - bet, mine, room, who, other, raise, to, did, share, over: who >= 0 && over > 0.005 ? over : 0 };
+  return {
+    pot, call, bet, before: pot - bet, mine, room, who, other, raise, to, did, share, over: who >= 0 && over > 0.005 ? over : 0,
+    street: f.street, players: f.live.filter(Boolean).length,
+  };
 }
 
 /** A decision after the flop that the worker priced. */
@@ -214,7 +223,33 @@ export function bluffsOf(d, m, cards) {
 /** The same price as betting odds: the pot to the call, as "4:1". */
 const toOne = x => `${Math.round(x * 10) / 10}:1`;
 
+/** The bet or raise the user faces, as the block's heading: "HJ bets 9 into
+ *  15 (60%)". A bet for more than the user has is told as it was made, with
+ *  its share of the pot as it was made and the part that counts: "(400%, 60
+ *  effective)". */
+function facedHead(m, they) {
+  const notes = [Number.isFinite(m.share) ? `${Math.round(m.share * 100)}%` : '', m.over > 0 ? `${num(m.raise ? m.to : m.bet)} effective` : ''].filter(Boolean);
+  const counts = notes.length ? ` (${notes.join(', ')})` : '';
+  return (m.raise ? `${they} raises to ${num(m.to + m.over)}` : `${they} bets ${num(m.bet + m.over)} into ${num(m.before)}`) + counts;
+}
+
+/** The server level whose check keeps, where it ends at a bet of the other
+ *  player that the solve hardly makes, the user's equity against everything
+ *  that player held before it (the cut's `eq`). */
+export const CUT_EQ_LEVEL = 40;
+
+/** The check ended at the bet this entry answers, before the worker kept the
+ *  user's equity there: solving the hand's flop again adds it. `e`: the k-th
+ *  entry of `timeline(hand)`, with the cut on it (`rowsOf`). */
+export function lacksCutEq(hand, k, e) {
+  if (!e || e.d || !e.cut || 'eq' in e.cut) return false;
+  const m = moneyAt(hand, k);
+  return !!m && m.call > 0 && m.who >= 0 && m.street === e.cut.street;
+}
+
 const TIPS = {
+  eqAll: 'The solve hardly ever makes this bet, so it cannot say which hands make it. This is how often your two cards win against every hand the solve’s other player gets to this point with, before the bet, if the rest of the board were dealt with no more betting. A tie counts as half. Against a player who only bets like this with strong hands you have less than this. Against one who also does it with draws and bluffs you can have more.',
+  mdfBare: 'Minimum defence frequency. If your whole range folded more often than this allows, the other player would profit by betting any two cards. It is about your range, not this one hand, and it is only the sum: this decision was not solved, so there is no solve to compare it with.',
   odds: 'What the call costs as a share of the pot with your call in it. The call pays when it gets you back more than this share of that pot. At the end of the line the same price as betting odds, the pot to your call: at 4:1 you win 4 for each 1 you put in.',
   eq: 'How often your two cards win against every hand the solve’s other player has here, if the rest of the board were dealt with no more betting. A tie counts as half.',
   eqr: 'Equity realization. The betting still to come changes what your equity is worth: you can be bet off the best hand, and you can win more when you hit. EQR is the share of your equity that calling turns into chips, by the solve’s play from here on. All-in or on the river after your call nothing is left to come, and it is 100% less rake. In a game with tournament payouts the prizes and bounties are in it as well, so it can be far from 100% even then.',
@@ -246,11 +281,7 @@ export function oddsOf(hand, k, d) {
   let head = '';
   const c = callOdds(d, m);
   if (c) {
-    // a bet for more than the user has is told as it was made, with the part that counts
-    // with its share of the pot, as the bet was made: "(60%)", "(400%, 60 effective)"
-    const notes = [Number.isFinite(m.share) ? `${Math.round(m.share * 100)}%` : '', m.over > 0 ? `${num(m.raise ? m.to : m.bet)} effective` : ''].filter(Boolean);
-    const counts = notes.length ? ` (${notes.join(', ')})` : '';
-    head = (m.raise ? `${they} raises to ${num(m.to + m.over)}` : `${they} bets ${num(m.bet + m.over)} into ${num(m.before)}`) + counts;
+    head = facedHead(m, they);
     rows.push({ key: 'odds', label: 'Pot odds', value: pct(c.odds), fill: c.odds, mark: null, over: null, tip: TIPS.odds,
       text: `${num(c.call)} to call ÷ (${num(c.pot)} pot + ${num(c.call)} call) · ${toOne(c.pot / c.call)}` });
     if (c.eq != null) {
@@ -282,6 +313,39 @@ export function oddsOf(hand, k, d) {
   if (!rows.length) return null;
   if (!head) head = `how often a bluff has to get a fold from ${they}`;
   return { head, rows, held };
+}
+
+/**
+ * ODDS of a decision after the flop that was NOT checked, or null when the
+ * user faces no bet there: the sums that need no solve, in the same shape as
+ * `oddsOf`. The pot odds always; MDF with two players in; and the equity
+ * only where the check ended at the very bet faced (`e.cut`, the other
+ * player's bet that the solve hardly makes): the user's cards against the
+ * whole range that player had BEFORE the bet, which the row says, since no
+ * solved range makes the bet. No EQR and no "call − fold": they need a solve
+ * of what comes after. `e`: the k-th entry of `timeline(hand)`.
+ */
+export function bareOdds(hand, k, e) {
+  if (!e || e.d || e.street === 'pre') return null;
+  const m = moneyAt(hand, k);
+  if (!m || !(m.call > 0) || m.who < 0) return null;
+  const they = hand.seats[m.who]?.pos || 'the other player';
+  const held = (hand.cards || []).map(x => x[0] + (SUIT_GLYPH[x[1]] || x[1])).join('');
+  const head = facedHead(m, they);
+  const odds = m.call / (m.pot + m.call);
+  const rows = [{ key: 'odds', label: 'Pot odds', value: pct(odds), fill: odds, mark: null, over: null, tip: TIPS.odds,
+    text: `${num(m.call)} to call ÷ (${num(m.pot)} pot + ${num(m.call)} call) · ${toOne(m.pot / m.call)}` }];
+  const cut = e.cut && e.cut.street === m.street && m.players === 2 ? e.cut : null;
+  if (cut && Number.isFinite(cut.eq)) {
+    rows.push({ key: 'eq', label: 'Equity', value: pct(cut.eq), fill: cut.eq, mark: odds, over: null, tip: TIPS.eqAll,
+      text: `${held} against every hand ${they} has here, not only those that ${m.raise ? 'raise' : 'bet'}` });
+  }
+  if (m.players === 2 && m.bet > 0 && m.before > 0) {
+    const mdf = m.before / (m.before + m.bet);
+    rows.push({ key: 'mdf', label: 'MDF', value: pct(mdf), fill: mdf, mark: null, over: null, tip: TIPS.mdfBare,
+      text: `${num(m.before)} pot ÷ (${num(m.before)} + ${num(m.bet)} ${m.raise ? 'raise' : 'bet'})` });
+  }
+  return { head, rows, held, bare: true };
 }
 
 /** A sentence for a decision whose ODDS lack the numbers the worker keeps

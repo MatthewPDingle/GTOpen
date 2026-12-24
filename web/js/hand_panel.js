@@ -176,13 +176,18 @@ export function handPanel({ level, fold }) {
     const whys = decisionWhys(d, h.cards).map(w => whyBlock(w, h.seats[other]?.pos || 'the other player', fix)).join('');
     return {
       say: head(`<span class="v ${cls}">${verdict}</span>`) +
-        `<div class="dim sm-note">pot ${num(e.potNow)} bb${e.facing > 0 ? ` · ${num(e.facing)} bb to call` : ''}${sideHtml(h, e)}</div>` +
+        moneyLine(h, e) +
         `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
         decisionNotes(d).map(note).join('') + (odds ? oddsBlock(odds, h) : '') +
         note(oddsNote(d, odds, { canAdd: can(ODDS_LEVEL), whyToo: lacksWhy(d) && can(WHY_LEVEL) })) + note(whyNote(d, can(WHY_LEVEL))) +
         note(oldNote(d, h.cards, can(RULES_LEVEL))),
       under: whys ? `<div class="mh-whys">${whys}</div>` : '',
     };
+  }
+
+  // The pot and the price at a decision, in one quiet line.
+  function moneyLine(h, e) {
+    return `<div class="dim sm-note">pot ${num(e.potNow)} bb${e.facing > 0 ? ` · ${num(e.facing)} bb to call` : ''}${sideHtml(h, e)}</div>`;
   }
 
   // A bet the user had too few chips to call in full: the pot and the call
@@ -208,7 +213,9 @@ export function handPanel({ level, fold }) {
       const bar = r.key === 'net' ? '' : `<span class="bar${r.over === true ? ' over' : ''}">${r.fill != null ? `<i style="width:${at(r.fill)}"></i>` : ''}${r.mark != null ? `<u style="left:${at(r.mark)}"></u>` : ''}</span>`;
       return `${sep}<span class="l${cls}" data-tip="${esc(r.tip)}">${esc(r.label)}</span><span class="n${cls}">${esc(r.value)}</span>${bar}<span class="t${cls}">${text(r.text)}</span>`;
     }).join('');
-    const tip = 'The sums behind this decision, with the hand’s own amounts: what a call costs against what your cards are worth, how much of your range has to continue, and how often a bluff has to get a fold. The line on a bar is the number the bar has to reach.';
+    const tip = o.bare
+      ? 'This decision was not solved, so these are the sums that need no solve, with the hand’s own amounts: what a call costs, and how much of your range has to continue. The line on a bar is the number the bar has to reach.'
+      : 'The sums behind this decision, with the hand’s own amounts: what a call costs against what your cards are worth, how much of your range has to continue, and how often a bluff has to get a fold. The line on a bar is the number the bar has to reach.';
     return blockHtml('odds', 'ODDS', tip, esc(o.head), '', o.rows.map(r => [r.label, r.value]), `<div class="rows">${rows}</div>`);
   }
 
@@ -300,5 +307,5 @@ export function handPanel({ level, fold }) {
       `${out ? ' · a cash-out is paid by the site, not from the pot' : ''}</div>`;
   }
 
-  return { decision, end: endPanel, odds: oddsBlock, why: whyBlock };
+  return { decision, end: endPanel, odds: oddsBlock, why: whyBlock, money: moneyLine };
 }
