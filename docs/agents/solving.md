@@ -143,6 +143,31 @@ judge a change: `examples/check_trace.rs` records a solve's gap at every grid
 point and replays a plan on it; `tools/research/check_timing.py app` runs
 two builds of the server on ten spots and compares rounds, times and strategies.
 
+## Three players on the processor
+
+Nearly all of a three-player solve goes into folds and showdowns
+(`multiway/eval.rs`). A showdown is one walk over all hands in strength order;
+`multiway/pairs.rs` keeps the weight of the other two's pairs of hands while
+hands are added, so each hand of the player is read in constant time. Do not go
+back to sums over 52 cards per hand: that was ten times the work.
+
+- A solve adds up in f32, as the card does. The numbers shown (`node_values`,
+  `compatible_mass`, `showdown_equity`) use f64. An f32 price is off by a
+  rounding error of the pot, but a hand that wins as much either way can then
+  play differently from its mirror image in another suit.
+- A player who folded is priced at the fold (`folded_cfv`), without walking what
+  the others still do. Not with ICM, where it matters who wins the chips.
+- The accuracy check prices the best response and the average strategy in one
+  walk per player (`EvalMode::Both`).
+- Threads share out the cards of a chance node and nothing smaller, as with two
+  players, so a river spot runs on one.
+
+`multiway_bench` with 3 threads on an M1 Max, wide ranges, billions of cycles
+before and after: a river spot, 60 rounds, 10.1 and 0.3; a turn spot, 24
+rounds, 168 and 13; a flop of 467M entries, 1 round and its check, 1,319 and
+110. `/usr/bin/time -l` counts cycles, which hold on a busy machine where
+seconds do not.
+
 ## Re-solves and edited spots
 
 Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
