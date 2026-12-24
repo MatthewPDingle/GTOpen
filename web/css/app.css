@@ -684,6 +684,8 @@ textarea {
 }
 .act-sumbar i { display: block; height: 100%; }
 
+.drill-here { margin-top: 8px; }
+
 /* exploit (max-exploit / best-response) mode */
 .exploit-banner {
   margin: 6px 0 8px; padding: 6px 8px; font-size: 11px; line-height: 1.5;

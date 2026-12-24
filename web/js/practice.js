@@ -22,7 +22,7 @@ import { seatNames } from './seat_names.js';
 import { PHONE } from './live_page.js';
 import {
   ROUND, leadTo, answered, graded, gradeOf, worstOf, buttonsOf, question, storyOf, plainOdds, streetKey,
-  solveHand, preflopHand, endingOf, leakRound, mixRound, roundSum, roundRecord, spotWords, didThen, stepOf,
+  solveHand, preflopHand, endingOf, leakRound, mixRound, roundSum, roundRecord, spotWords, didThen, stepOf, drillTitle,
 } from './practice_deck.js';
 
 /** The server level that deals hands from the solves and keeps the rounds. */
@@ -191,6 +191,34 @@ export function initPractice({ el, toast, openInMyHands, openLine, goTab }) {
       deal: () => dealSolve(form, names), again: startSolve, more: 'DEAL MORE',
     });
     dealMore();
+  }
+
+  // One decision of the open solve, over and over (Browse's DRILL HERE): the
+  // player to act there is the user, and every hand goes on to its end.
+  async function drill(path, history) {
+    if (!S.level) await readLevel();
+    const at = S.solve = await readSolve();
+    if (at.why) return toast(at.why, true);
+    const { names } = at, close = S.form.close;
+    const start = solve => {
+      const R = {
+        kind: 'solve', title: drillTitle(names, history), who: names[history.at(-1).player], more: 'DEAL MORE',
+        board: [...at.board, ...path.filter(s => s.type === 'card').map(s => s.card)],
+        sub: `One decision from Browse${close ? ', close ones only' : ''}`,
+        deal: async () => {
+          // the line means something else in another solve
+          const deal = await api.practiceDeal({ path, close, ...(solve ? { solve } : {}) });
+          solve = deal.solve;
+          deal.positions = names;
+          return { src: 'solve', deal, spot: at.spot, was: null, turns: [{ lead: solveHand(deal, deal.history, deal.decision.board), d: deal.decision }], grade: '' };
+        },
+        again: () => start(solve),
+      };
+      begin(R);
+      goTab('practice');
+      dealMore();
+    };
+    start(null);
   }
 
   async function dealGame(form, names) {
@@ -610,5 +638,5 @@ export function initPractice({ el, toast, openInMyHands, openLine, goTab }) {
     clearTimeout(readSolves.timer);
     document.body.classList.remove('lh-open');
   }
-  return { show, hide };
+  return { show, hide, drill };
 }

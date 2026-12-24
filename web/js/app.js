@@ -1993,6 +1993,9 @@ const practice = initPractice({
 // Browse's TURN REPORT / RIVER REPORT button at the card picker
 browser.onStreetReport = path => { showTab('reports'); reports.buildStreetReport(path, browser.pendingLockEdits > 0); };
 
+// Browse's DRILL HERE button at a decision
+browser.onDrill = (path, history) => practice.drill(path, history);
+
 // ---------------------------------------------------------------------------
 // State lines for controls this file does not drive
 // ---------------------------------------------------------------------------

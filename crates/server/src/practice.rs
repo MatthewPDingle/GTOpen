@@ -149,25 +149,39 @@ pub(crate) struct DealRequest {
     /// Only cards for which the two best actions are worth about the same.
     #[serde(default)]
     close: bool,
+    /// Deal to this decision and no other, for the player who acts there
+    /// (Browse's DRILL HERE); `seat` and `street` then do not count.
+    #[serde(default)]
+    path: Option<Vec<PathStep>>,
+    /// The solve `path` was dealt from before: it means something else in
+    /// another one.
+    #[serde(default)]
+    solve: Option<String>,
 }
 
 pub(crate) async fn deal(
     State(state): State<Arc<AppState>>,
     Json(req): Json<DealRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let out = with_solve(&state, None, move |s, name| {
+    let out = with_solve(&state, req.solve.clone(), move |s, name| {
         if req.street > 2 || req.seat.is_some_and(|p| p > 1) {
             return Err("no such seat or street".into());
         }
         let mut rng = fresh_rng();
-        // either seat: not the one that plays a player model
-        let any = rng.below(2) as usize;
-        let seat = req
-            .seat
-            .unwrap_or_else(|| if s.plays_a_model(any) { 1 - any } else { any });
-        // a spot that begins on the turn or river has no earlier street
-        let street = req.street.max(s.spot.tree.nodes[0].street);
-        let mut d = s.deal_hand(seat, street, &mut rng)?;
+        let mut d = match &req.path {
+            Some(path) => s.deal_at(path, &mut rng)?,
+            None => {
+                // either seat: not the one that plays a player model
+                let any = rng.below(2) as usize;
+                let seat = req
+                    .seat
+                    .unwrap_or_else(|| if s.plays_a_model(any) { 1 - any } else { any });
+                // a spot that begins on the turn or river has no earlier street
+                let street = req.street.max(s.spot.tree.nodes[0].street);
+                s.deal_hand(seat, street, &mut rng)?
+            }
+        };
+        let seat = d.hero;
         let view = s.node_view(&d.path)?;
         let worth: Vec<_> = s
             .exploit_view(&d.path, seat)?
