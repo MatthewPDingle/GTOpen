@@ -200,7 +200,7 @@ pub(crate) fn action_views(s: &MwSolver, node_idx: u32) -> Vec<ActionView> {
 
 /// One HistoryStep per node along the path, plus the current node, along with
 /// the browsed node index and dealt cards (structural tree walk only).
-fn build_history(
+pub(super) fn build_history(
     s: &MwSolver,
     path: &[PathStep],
 ) -> Result<(Vec<HistoryStep>, u32, Dealt), String> {
@@ -280,7 +280,7 @@ fn build_history(
     Ok((history, idx, dealt))
 }
 
-fn perm_index(spot: &super::game::MwSpot, perm: &[u8; 4]) -> Result<usize, String> {
+pub(super) fn perm_index(spot: &super::game::MwSpot, perm: &[u8; 4]) -> Result<usize, String> {
     spot.suit_perms
         .iter()
         .position(|pm| pm == perm)

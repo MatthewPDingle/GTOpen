@@ -20,9 +20,9 @@ use crate::reasons::PLAYED;
 use crate::tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, SENTINEL};
 
 /// Deals tried for one that reaches the user's decision on the street asked for.
-const TRIES: usize = 4_000;
+pub(crate) const TRIES: usize = 4_000;
 /// Two actions are close when their values are within this share of the pot.
-const CLOSE: f64 = 0.05;
+pub(crate) const CLOSE: f64 = 0.05;
 
 /// Where a dealt hand stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
