@@ -445,46 +445,7 @@ class Job:
 
 # ----------------------------------------------------------- one machine
 
-# The job is a cell of the machine's notebook, as in a browser: Colab takes back
-# a machine whose kernel is not running one. The runner is a process of its own
-# and the cell waits for it.
-CELL = """
-import glob, hashlib, json, os, subprocess, sys, tarfile, time
-job = {job!r}
-os.makedirs(job)
-try:
-    data = b"".join(open(p, "rb").read() for p in sorted(glob.glob("/content/gtopen-part.*")))
-    assert hashlib.sha256(data).hexdigest() == {sha!r}, "the job arrived damaged"
-    open(job + ".tar.xz", "wb").write(data)
-    with tarfile.open(job + ".tar.xz") as t:
-        t.extractall(job, filter="data")
-    runner = subprocess.Popen([sys.executable, job + "/vm_runner.py"], start_new_session=True,
-                              stdout=open(job + "/runner.log", "w"), stderr=subprocess.STDOUT)
-except Exception as e:
-    json.dump(dict(state="failed", steps=[], error=repr(e)), open(job + "/status.json", "w"))
-    raise
-while runner.poll() is None:
-    time.sleep(20)
-    print(".", end="", flush=True)
-"""
-# Running a cell from outside takes a websocket, which the proxy of a Claude
-# session does not carry; starting a kernel is plain HTTPS. So the kernel gets
-# a startup file with a small client that sends it the cell from the inside.
-STARTUP_FILE = """
-def gtopen():
-    import os, subprocess, sys
-    from ipykernel.connect import get_connection_file
-    if not os.path.exists({job!r}):
-        client = (
-            "import sys; from jupyter_client import BlockingKernelClient as C; "
-            "c = C(connection_file=sys.argv[1]); c.load_connection_file(); c.start_channels(); "
-            "c.wait_for_ready(timeout=120); c.execute_interactive(sys.argv[2], output_hook=lambda m: None)")
-        subprocess.Popen([sys.executable, "-c", client, get_connection_file(), {cell!r}],
-                         start_new_session=True, stdin=subprocess.DEVNULL,
-                         stdout=open("/content/gtopen-client.log", "w"), stderr=subprocess.STDOUT)
-gtopen()
-del gtopen
-"""
+# Read by every kernel that starts on the machine; vm_cell.py goes on from there.
 STARTUP = "etc/ipython/startup"
 
 
@@ -532,14 +493,19 @@ def launch(colab: Colab, name: str, parts: list[Path], sha: str, work: Path) -> 
                 if time.time() > until:
                     raise
                 time.sleep(5)
-    startup = STARTUP_FILE.format(job=VM_JOB, cell=CELL.format(job=VM_JOB, sha=sha))
+    colab.jupyter(name, "PUT", "contents/content/gtopen_cell.py",
+                  {"type": "file", "format": "text", "content": (HERE / "vm_cell.py").read_text()})
     for i in range(1, STARTUP.count("/") + 2):
         folder = "/".join(STARTUP.split("/")[:i])
         if colab.jupyter(name, "GET", f"contents/{folder}?content=0") is None:
             colab.jupyter(name, "PUT", f"contents/{folder}", {"type": "directory"})
+    startup = (f"import sys\nsys.path.append('/content')\n"
+               f"import gtopen_cell\ngtopen_cell.connect({VM_JOB!r}, {sha!r})\n")
     colab.jupyter(name, "PUT", f"contents/{STARTUP}/00-gtopen.py",
                   {"type": "file", "format": "text", "content": startup})
-    colab.jupyter(name, "POST", "kernels", {"name": "python3"})
+    colab.jupyter(name, "POST", "sessions", {
+        "path": "content/gtopen.ipynb", "name": "gtopen.ipynb", "type": "notebook",
+        "kernel": {"name": "python3"}})
     until = time.time() + 120
     while not fetch(colab, name, "status.json", work / "status.json"):
         if time.time() > until:
