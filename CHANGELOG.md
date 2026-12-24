@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.72.0 - 2026-12-25
+
+- My Hands: you can put a color tag and a note on a hand. Open the hand and both are at the bottom: five colors to pick from, and a box to write in. They save by themselves.
+- The list shows them in front of the spot: a dot for the tag and the start of the note. Point at it to read the whole note.
+- A new filter, **Tag and note**, shows only the hands with the tags you pick, or only the ones with a note. Like the other filters it also narrows the leaks, your numbers and the charts.
+- Tags and notes stay when you check the hands again, and when you change a hand you typed in. They are kept with your hands on this computer and are never shared. Deleting a session deletes them too.
+- Green, yellow and red are not among the tags: in My Hands those colors say how a decision compares with the solve.
+
 ## 1.71.1 - 2026-12-24
 
 - My Hands: raises before the flop now say how much of the pot they are too, in brackets after the amount: "SB raises to 24.2 (79%)", "Raise to 9 (83%)". After the flop this was added in 1.70.2. It is in the hand's story, the step's headline and the solve's list of actions.

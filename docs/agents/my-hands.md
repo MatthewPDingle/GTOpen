@@ -214,6 +214,22 @@ tiles and In short stay the whole session's; the line gives the count and the
 loss of what is left. Filters go back to empty when another session opens.
 Page only. `.mh-chip` is the replay table's chips: the picks are `.mh-pick`.
 
+## Tag and note
+
+A hand can carry the user's own color TAG and NOTE (issue 226; `web/js/hand_mark.js`
+the pure part, `node tools/test_hand_mark.mjs`): `hand.mark = { tag, note }`
+in the session's document, no `mark` when both are empty. `markBox` is under
+the open hand, `markHtml` in the row's THE SPOT cell (no column of its own: the
+phone's list places the cells by number), and the filter is the kind `mark`.
+The tags leave out green, yellow and red, which are verdicts against the solve.
+Saving (`saveMarks`) reads the session again, puts only the changed marks on it
+and writes it back, one write at a time (`inTurn`): writing the page's own copy
+would let a page left open on a phone undo a check made on the PC. While this
+page walks the hands before the flop nothing is written; the check's own copy
+(`S.run.doc`) gets the marks too. A note being typed is not drawn over by a
+running check, and any other redraw gives the cursor back (`keepingNote`). A
+changed typed hand keeps its mark under its new id. Page only.
+
 ## Leaks
 
 Under the tiles a switch picks the VIEW (`S.view`): HANDS (the list), LEAKS,

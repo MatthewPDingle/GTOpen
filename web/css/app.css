@@ -2323,6 +2323,24 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-tag { font: 10px var(--font-data); color: var(--ink-dim); border: 1px solid var(--line2); border-radius: 3px; padding: 1px 5px; white-space: nowrap; }
 .mh-tag[data-tip] { cursor: help; }
 .mh-more { margin-top: 8px; }
+/* the user's own tag and note: no green, yellow or red, which say how a decision compares with the solve */
+.mh-dot { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.mh-dot.blue { background: #5b9bff; }
+.mh-dot.purple { background: #b279d6; }
+.mh-dot.pink { background: #f07ab8; }
+.mh-dot.teal { background: #3cc9c9; }
+.mh-dot.white { background: #e6e6e6; }
+.mh-mark { display: inline-flex; align-items: center; gap: 5px; max-width: 190px; margin-right: 4px; vertical-align: middle; cursor: help; }
+.mh-mark span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; color: var(--ink-dim); }
+.mh-pick .mh-dot { margin-right: 6px; }
+.mh-own { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
+.mh-own .k { flex: none; font: 700 9.5px var(--font-disp); letter-spacing: .14em; color: var(--ink-dim); }
+.mh-own .tags { display: flex; flex: none; gap: 3px; margin-right: 8px; }
+.mh-own .tags button { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; background: none; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+.mh-own .tags button:hover { border-color: var(--line2); }
+.mh-own .tags button.on { border-color: var(--ink); background: var(--bg2); }
+.mh-own .tags button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.mh-own textarea { flex: 1; min-width: 0; min-height: 30px; margin: 0; font-family: var(--font-body); field-sizing: content; max-height: 220px; }
 /* the views under the session's numbers (the list of hands, the leaks) */
 .mh-views { display: flex; margin: 2px 0 8px; }
 .mh-views .seg button { padding: 5px 12px; font-size: 10.5px; }
@@ -3068,6 +3086,12 @@ button.lh-step:hover { border-color: var(--accent); }
   .mh-open .st.bad, .mh-open .st.now { margin: 0 -10px; padding: 9px 10px; }
   .mh-open .ft { flex-wrap: wrap; }
   .mh-open .ft .btn { height: 40px; border-radius: 10px; }
+  .mh-own { flex-wrap: wrap; }
+  .mh-own .tags { flex: 1; margin: 0; }
+  .mh-own label.k { flex: 1 0 100%; margin-bottom: -4px; }
+  .mh-own .tags button { width: 40px; height: 40px; border-radius: 10px; }
+  .mh-own .tags .mh-dot { width: 14px; height: 14px; }
+  .mh-own textarea { flex: 1 0 100%; font-size: 16px; }   /* under 16 px a phone zooms in on a field */
 }
 
 /* PRACTICE (practice.js): what to practice, the table with the user's move,
