@@ -127,19 +127,25 @@ fn off_by(seen: &HashMap<usize, f64>, want: &HashMap<usize, f64>, n: f64) -> f64
     worst
 }
 
-#[test]
-fn hands_come_as_often_as_the_ranges_and_the_other_hands_let_them() {
-    // Ranges that take a lot of cards from each other, at uneven weights
+/// Ranges that take a lot of cards from each other, at uneven weights.
+fn crowded() -> MwSolver {
     let ranges = ["AA,KK:0.5,AK", "AA:0.3,AK,AQs", "KK,AK:0.6,QQ"];
-    let s = solver("9d8c4h2s2d", ranges, [60.0; 3], 100);
-    // how often each player's hands belong in a deal: over all triples
+    solver("9d8c4h2s2d", ranges, [60.0; 3], 100)
+}
+
+/// Deals come up as often as the product of the three `reach`es says: each
+/// player's hands, counted over all triples that share no card.
+fn check_often(s: &MwSolver, reach: &[Vec<f32>; 3], n: usize, mut deal: impl FnMut() -> MwDealt) {
     let hands = &s.spot.hands;
     let mut want: [HashMap<usize, f64>; 3] = Default::default();
     for (i, a) in hands[0].iter().enumerate() {
         for (j, b) in hands[1].iter().enumerate() {
             for (k, c) in hands[2].iter().enumerate() {
                 if a.mask & b.mask == 0 && (a.mask | b.mask) & c.mask == 0 {
-                    let w = a.weight as f64 * b.weight as f64 * c.weight as f64;
+                    let w = reach[0][i] as f64 * reach[1][j] as f64 * reach[2][k] as f64;
+                    if w == 0.0 {
+                        continue;
+                    }
                     for (p, i) in [i, j, k].into_iter().enumerate() {
                         *want[p].entry(i).or_default() += w;
                     }
@@ -147,13 +153,9 @@ fn hands_come_as_often_as_the_ranges_and_the_other_hands_let_them() {
             }
         }
     }
-    // the first player acts at once, so none of these deals is thrown away
-    let n = 40_000;
-    let mut rng = Rng::new(17);
     let mut seen: [HashMap<usize, f64>; 3] = Default::default();
     for _ in 0..n {
-        let d = s.deal_hand(0, 0, &mut rng).unwrap();
-        assert!(d.path.is_empty());
+        let d = deal();
         for p in 0..3 {
             let is = |h: &crate::game::HandInfo| (h.c1, h.c2) == d.cards[p];
             let i = hands[p].iter().position(is).unwrap();
@@ -163,6 +165,141 @@ fn hands_come_as_often_as_the_ranges_and_the_other_hands_let_them() {
     for p in 0..3 {
         let worst = off_by(&seen[p], &want[p], n as f64);
         assert!(worst < 4.5, "player {p}: {worst} standard errors");
+    }
+}
+
+#[test]
+fn hands_come_as_often_as_the_ranges_and_the_other_hands_let_them() {
+    let s = crowded();
+    let mut rng = Rng::new(17);
+    // the first player acts at once, so none of these deals is thrown away
+    check_often(&s, &s.spot.weights, 40_000, || {
+        let d = s.deal_hand(0, 0, &mut rng).unwrap();
+        assert!(d.path.is_empty());
+        d
+    });
+}
+
+#[test]
+fn a_drill_deals_the_hands_that_get_to_its_decision() {
+    let s = crowded();
+    let mut rng = Rng::new(23);
+    // the root, after a check, a bet, a bet that was called and one that was
+    // folded to: those of them the solve gets to
+    let lines = [
+        vec![],
+        vec![act(0)],
+        vec![act(1)],
+        vec![act(1), act(0)],
+        vec![act(1), act(1)],
+        vec![act(0), act(1), act(0)],
+        vec![act(0), act(0), act(1), act(0)],
+    ];
+    let mut dealt = 0;
+    for line in &lines {
+        if !s.can_deal_at(line).unwrap() {
+            assert!(s.deal_at(line, &mut rng).is_err());
+            continue;
+        }
+        let (_, reach, _) = walk(&s, line).unwrap();
+        check_often(&s, &reach, 15_000, || s.deal_at(line, &mut rng).unwrap());
+        dealt += 1;
+    }
+    assert!(dealt >= 3, "{dealt}");
+
+    // with cards still to come and suit twins: on the line, no card twice,
+    // and it plays on from there
+    let s = turn();
+    for n in 0..12 {
+        let line = s.deal_hand(n % 3, 1 + n as u8 % 2, &mut rng).unwrap().path;
+        assert!(s.can_deal_at(&line).unwrap());
+        for _ in 0..20 {
+            let d = s.deal_at(&line, &mut rng).unwrap();
+            assert_eq!((d.hero, d.path.len()), (n % 3, line.len()));
+            check_deal(&s, &d, 1);
+            let (_, reach, _) = walk(&s, &line).unwrap();
+            for (p, cards) in d.cards.iter().enumerate() {
+                let is = |h: &crate::game::HandInfo| (h.c1, h.c2) == *cards;
+                let i = s.spot.hands[p].iter().position(is).unwrap();
+                assert!(reach[p][i] > 0.0, "a hand that never gets there");
+            }
+            let mut on = d.path.clone();
+            on.push(act(0));
+            s.play_on(&mut on, &d.cards, d.hero, 0, &mut rng).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_drill_needs_a_decision_the_solve_gets_to() {
+    let mut rng = Rng::new(5);
+    let mut s = river();
+    // a bet and two folds: nobody acts
+    let over = [act(1), act(0), act(0)];
+    assert!(!s.can_deal_at(&over).unwrap());
+    assert!(s.deal_at(&over, &mut rng).is_err());
+    assert!(s.can_deal_at(&[act(9)]).is_err());
+    // a bet the range is held to never making, and one it is held to
+    for (freqs, drills) in [([1.0, 0.0], false), ([0.0, 1.0], true)] {
+        let mode = LockMode::Range {
+            freqs: freqs.to_vec(),
+        };
+        s.lock_node(&[], mode, String::new()).unwrap();
+        s.iterate();
+        s.ensure_symmetric();
+        assert_eq!(s.can_deal_at(&[act(1)]).unwrap(), drills);
+        assert_eq!(s.deal_at(&[act(1)], &mut rng).is_ok(), drills);
+        assert_eq!(s.can_deal_at(&[act(0)]).unwrap(), !drills);
+    }
+    // not solved yet
+    let s = solver("Ks9d4c7h2s", RANGES, [60.0; 3], 0);
+    assert!(!s.can_deal_at(&[]).unwrap());
+}
+
+#[test]
+fn a_drill_on_a_suit_twin_goes_by_the_lock_on_the_other_card() {
+    let mut s = turn();
+    let mut rng = Rng::new(29);
+    let river = |c: &str| vec![act(0), act(0), act(0), PathStep::Card { card: c.into() }];
+    let bet = |c: &str| [river(c), vec![act(1)]].concat();
+    // on the 8h only the hands with the ace of hearts bet, always
+    let ace = |c: Card, suit: &str| c == parse_cards(suit).unwrap()[0];
+    let edits: Vec<_> = s.spot.hands[0]
+        .iter()
+        .filter(|h| h.mask & card_mask(parse_cards("8h").unwrap()[0]) == 0)
+        .map(|h| {
+            let with = ace(h.c1, "Ah") || ace(h.c2, "Ah");
+            HandEdit {
+                combo: combo_to_string(h.c1, h.c2),
+                freqs: if with { vec![0.0, 1.0] } else { vec![1.0, 0.0] },
+            }
+        })
+        .collect();
+    s.lock_node(&river("8h"), LockMode::Hands { edits }, String::new())
+        .unwrap();
+    s.iterate();
+    s.ensure_symmetric();
+    // on the 8s, its twin, those are the hands with the ace of spades
+    for (card, suit) in [("8h", "Ah"), ("8s", "As")] {
+        assert!(s.can_deal_at(&bet(card)).unwrap(), "{card}");
+        for _ in 0..50 {
+            let d = s.deal_at(&bet(card), &mut rng).unwrap();
+            let (a, b) = d.cards[0];
+            assert!(ace(a, suit) || ace(b, suit), "{card}");
+            check_deal(&s, &d, 2);
+        }
+    }
+    // held right at the least a line is solved for: both cards say the same
+    for bets in [0.049, 0.05, 0.051] {
+        let mode = LockMode::Range {
+            freqs: vec![1.0 - bets, bets],
+        };
+        s.lock_node(&river("8s"), mode, String::new()).unwrap();
+        s.iterate();
+        s.ensure_symmetric();
+        let says = ["8h", "8s"].map(|c| s.can_deal_at(&bet(c)).unwrap());
+        assert_eq!(says[0], says[1], "{bets}");
+        assert!(bets == 0.05 || says[0] == (bets > 0.05), "{bets}");
     }
 }
 
@@ -321,8 +458,20 @@ fn what_the_user_locked_is_played_and_never_asked() {
     // the first player's first decision: they are asked about later ones
     let mut s = river();
     assert!(s.deal_hand(0, 0, &mut rng).unwrap().path.is_empty());
+    assert!(s.can_deal_at(&[]).unwrap());
     s.lock_node(&[], halves(), String::new()).unwrap();
     s.ensure_symmetric();
+    // behind the lock the play is the one from before it until it is solved again
+    let check = [act(0)];
+    assert!(!s.can_deal_at(&check).unwrap());
+    let old = s.deal_at(&check, &mut rng).err().unwrap();
+    assert!(old.contains("solve again"), "{old}");
+    s.iterate();
+    s.ensure_symmetric();
+    assert!(s.can_deal_at(&check).unwrap());
+    assert!(!s.can_deal_at(&[]).unwrap());
+    let locked = s.deal_at(&[], &mut rng).err().unwrap();
+    assert!(locked.contains("locked"), "{locked}");
     for _ in 0..30 {
         let d = s.deal_hand(0, 0, &mut rng).unwrap();
         assert!(!d.path.is_empty());
@@ -332,9 +481,11 @@ fn what_the_user_locked_is_played_and_never_asked() {
     let mut s = turn();
     let river = |c: &str| vec![act(0), act(0), act(0), PathStep::Card { card: c.into() }];
     s.lock_node(&river("8h"), halves(), String::new()).unwrap();
+    s.iterate();
     s.ensure_symmetric();
     for (card, asked) in [("8h", false), ("8s", false), ("2c", true)] {
         let mut path = river(card);
+        assert_eq!(s.can_deal_at(&path).unwrap(), asked, "{card}");
         let hands = [two("AdKd"), two("JhJd"), two("TdTh")];
         let stand = s.play_on(&mut path, &hands, 0, 0, &mut rng).unwrap();
         let first = path.len() == 4 && stand == MwStand::Turn;

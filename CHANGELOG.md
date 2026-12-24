@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.116.0 - 2026-12-29
+
+- DRILL HERE works with three players. At a decision of a solved three-player spot in Browse, press it and PRACTICE deals you that decision again and again, each time with other cards, and the solve plays the other two. All three hands come as often as the solve brings them there, so your locks count too. As with two players, the button is missing at a decision you locked, where the solve hardly ever gets, while a solve is running, and after a change of your locks until you solve again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.111.2 - 2026-12-29
 
 - Preflop Lab on Apple silicon Macs: games with two players solve a little faster, about a tenth less time on an M1. The answers are the same to the last digit.

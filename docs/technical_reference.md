@@ -652,7 +652,8 @@ response + EV gain vs the current strategy), `POST /api/lock {path, mode}`,
 Three-player postflop spots use the same shapes under `/api/mw/`: `spot`,
 `solve` (also takes `engine` = `auto|gpu|cpu`), `stop`, `status`,
 `node {path}`, `exploit {path, exploiter}`, `save|load {name}`, `saves`,
-`practice/deal {seat, street, close}` and `practice/act {solve, path, hero,
+`practice/deal {seat, street, close}` (or `{path, solve, close}` for a hand at one
+decision, where the node reply says `drill`) and `practice/act {solve, path, hero,
 cards, chosen}`. The
 node reply has three `players` and `put`/`live` per seat; its per-hand `eq` is
 showdown equity against both other ranges, `next` says what each action leads
