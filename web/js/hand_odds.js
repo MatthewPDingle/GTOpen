@@ -58,6 +58,8 @@ const signed = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)
  *   who      the seat that bet, -1 when nothing is faced; `other` the
  *            other player still in, whoever bet
  *   raise    that bet was a raise, `to` what it raised to
+ *   share    that bet or raise as a share of the pot, as it was made
+ *            (`potShare`; null when nothing is faced)
  *   did      the chips the user's own bet or raise put in at this decision
  *            (0 for a fold, check or call)
  *   over     the part of that bet the user has too few chips to call; it
@@ -80,11 +82,11 @@ export function moneyAt(hand, k) {
   const call = Math.min(top - mine, f.stacks[me]);
   const over = top - mine - call;
   // the bet faced: the last bet or raise of the street by someone else
-  let who = -1, bet = 0, raise = false, to = 0;
+  let who = -1, bet = 0, raise = false, to = 0, share = null;
   for (let i = at - 1; i > 0 && frames[i].street === f.street && !frames[i].deal; i--) {
     const s = frames[i].step;
     if (s && (s.a === 'bet' || s.a === 'raise')) {
-      if (s.p !== me && call > 0) { who = s.p; bet = frames[i].added - over; raise = s.a === 'raise'; to = s.to - over; }
+      if (s.p !== me && call > 0) { who = s.p; bet = frames[i].added - over; raise = s.a === 'raise'; to = s.to - over; share = frames[i].share; }
       break;
     }
   }
@@ -96,7 +98,7 @@ export function moneyAt(hand, k) {
   const own = frames[at].step;
   const did = own && (own.a === 'bet' || own.a === 'raise') ? frames[at].added : 0;
   return {
-    pot, call, bet, before: pot - bet, mine, room, who, other, raise, to, did, over: who >= 0 && over > 0.005 ? over : 0,
+    pot, call, bet, before: pot - bet, mine, room, who, other, raise, to, did, share, over: who >= 0 && over > 0.005 ? over : 0,
     street: f.street, players: f.live.filter(Boolean).length,
   };
 }
@@ -221,6 +223,16 @@ export function bluffsOf(d, m, cards) {
 /** The same price as betting odds: the pot to the call, as "4:1". */
 const toOne = x => `${Math.round(x * 10) / 10}:1`;
 
+/** The bet or raise the user faces, as the block's heading: "HJ bets 9 into
+ *  15 (60%)". A bet for more than the user has is told as it was made, with
+ *  its share of the pot as it was made and the part that counts: "(400%, 60
+ *  effective)". */
+function facedHead(m, they) {
+  const notes = [Number.isFinite(m.share) ? `${Math.round(m.share * 100)}%` : '', m.over > 0 ? `${num(m.raise ? m.to : m.bet)} effective` : ''].filter(Boolean);
+  const counts = notes.length ? ` (${notes.join(', ')})` : '';
+  return (m.raise ? `${they} raises to ${num(m.to + m.over)}` : `${they} bets ${num(m.bet + m.over)} into ${num(m.before)}`) + counts;
+}
+
 /** The server level whose check keeps, where it ends at a bet of the other
  *  player that the solve hardly makes, the user's equity against everything
  *  that player held before it (the cut's `eq`). */
@@ -269,9 +281,7 @@ export function oddsOf(hand, k, d) {
   let head = '';
   const c = callOdds(d, m);
   if (c) {
-    // a bet for more than the user has is told as it was made, with the part that counts
-    const counts = m.over > 0 ? ` (${num(m.raise ? m.to : m.bet)} effective)` : '';
-    head = (m.raise ? `${they} raises to ${num(m.to + m.over)}` : `${they} bets ${num(m.bet + m.over)} into ${num(m.before)}`) + counts;
+    head = facedHead(m, they);
     rows.push({ key: 'odds', label: 'Pot odds', value: pct(c.odds), fill: c.odds, mark: null, over: null, tip: TIPS.odds,
       text: `${num(c.call)} to call ÷ (${num(c.pot)} pot + ${num(c.call)} call) · ${toOne(c.pot / c.call)}` });
     if (c.eq != null) {
@@ -321,8 +331,7 @@ export function bareOdds(hand, k, e) {
   if (!m || !(m.call > 0) || m.who < 0) return null;
   const they = hand.seats[m.who]?.pos || 'the other player';
   const held = (hand.cards || []).map(x => x[0] + (SUIT_GLYPH[x[1]] || x[1])).join('');
-  const counts = m.over > 0 ? ` (${num(m.raise ? m.to : m.bet)} effective)` : '';
-  const head = (m.raise ? `${they} raises to ${num(m.to + m.over)}` : `${they} bets ${num(m.bet + m.over)} into ${num(m.before)}`) + counts;
+  const head = facedHead(m, they);
   const odds = m.call / (m.pot + m.call);
   const rows = [{ key: 'odds', label: 'Pot odds', value: pct(odds), fill: odds, mark: null, over: null, tip: TIPS.odds,
     text: `${num(m.call)} to call ÷ (${num(m.pot)} pot + ${num(m.call)} call) · ${toOne(m.pot / m.call)}` }];

@@ -17,7 +17,7 @@
 //    the bottom, the others clockwise from there.
 //  - `stepWords(hand, frame)`: the frame in a few words ("BTN raises to 2.5").
 
-import { num } from './hand_words.js';
+import { num, potShare, shareText } from './hand_words.js';
 
 const r4 = x => Math.round(x * 1e4) / 1e4;
 
@@ -29,7 +29,8 @@ const r4 = x => Math.round(x * 1e4) / 1e4;
  *   each seat has in front of it on this street, `stacks` what it has behind;
  * - `live` who still has cards; `step` the action just made (`{ p, a, to,
  *   allin }`), null on a frame that only deals; `deal` true on such a frame;
- *   `added` the chips that action put in;
+ *   `added` the chips that action put in, `share` a bet or raise after the
+ *   flop as a share of the pot (`potShare`, else null);
  * - `mine` the user's decision this frame shows, or -1.
  * The last frame of a hand with an ending has `end: true` and, by seat, `won`
  * (taken from the pot), `out` (paid for a cash-out), `back` (the part of a bet
@@ -65,13 +66,15 @@ export function replayFrames(hand) {
     const board = street === 'pre' ? [] : hand.board.slice(0, 3 + street);
     for (const s of steps) {
       let added = 0;
+      const share = street !== 'pre' && (s.a === 'bet' || s.a === 'raise')
+        ? potShare(s.to, Math.max(...put), put[s.p], pot + put.reduce((a, b) => a + b, 0)) : null;
       if (s.a === 'fold') live[s.p] = false;
       else if (s.to != null) {
         added = Math.max(0, s.to - put[s.p]);
         stacks[s.p] = Math.max(0, stacks[s.p] - added);
         put[s.p] = s.to;
       }
-      keep({ street, board, step: s, added: r4(added), mine: s.p === hand.hero ? mine++ : -1 });
+      keep({ street, board, step: s, added: r4(added), share, mine: s.p === hand.hero ? mine++ : -1 });
     }
   }
   const end = hand.end;
@@ -222,7 +225,8 @@ export function stepWords(hand, frame) {
   const who = me ? 'You' : hand.seats[s.p]?.pos || 'A player';
   const verb = (me ? MY_VERB : VERB)[s.a] || s.a;
   const amount = s.a === 'bet' || s.a === 'raise' || s.a === 'call' ? ` ${num(s.a === 'call' ? frame.added : s.to)}` : '';
-  return `${who} ${verb}${amount}${s.allin && s.a !== 'fold' ? ', all-in' : ''}`;
+  const share = s.a === 'bet' || s.a === 'raise' ? shareText(frame.share) : '';
+  return `${who} ${verb}${amount}${share}${s.allin && s.a !== 'fold' ? ', all-in' : ''}`;
 }
 
 /** The short label on a seat for the action it just made: "RAISE 2.5", "FOLD". */

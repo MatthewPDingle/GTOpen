@@ -144,7 +144,7 @@ export function spotWords(hand) {
   // the pot the bet was made into, while nothing else was bet on the street
   const steps = hand[KEY[e.street]], bets = steps.slice(0, -1).filter(s => s.a === 'bet' || s.a === 'raise');
   const into = e.facing > 0 && bets.length === 1 && !e.side ? ` into ${num(e.potNow - e.facing)}` : '';
-  const said = e.before ? `${e.before}${into}` : e.first ? 'first to act' : 'your move';
+  const said = e.plain ? `${e.plain}${into}` : e.first ? 'first to act' : 'your move';
   const text = `${pot}${said}`;
   return text[0].toUpperCase() + text.slice(1);
 }
