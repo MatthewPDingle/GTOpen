@@ -40,7 +40,8 @@ on Windows; WSL works), Rust, and a Google account with Colab compute units.
   for `--hold` minutes (default 15) after the end, then they are gone.
 - **Which card:** `--gpu G4,A100,L4,T4` is the default, in that order of trying.
   G4 is an RTX PRO 6000 (96 GB), the RTX 5090's chip family. L4 costs the least.
-  `--gpu none` takes a machine without a card, for processor work.
+  `--gpu none` takes a machine without a card, for processor work. The large
+  cards are often all in use; the command keeps asking until it gets one.
 - `cloud_gpu.py status` shows the units left and what runs; `stop NAME` ends a
   job early.
 
@@ -51,6 +52,8 @@ is 0 when every step passed, 1 when one failed, 2 when the job could not run.
 ## What it costs, and what stops it
 
 A machine is paid for by the hour in compute units for as long as it exists.
+Rates seen in December 2026, in units an hour: T4 (with 8 processor threads)
+2.2, L4 2.7.
 
 - The command stops the machine when the results are in, also after an error.
 - The machine also ends itself, when its time is up or its results were not
@@ -94,5 +97,7 @@ fixed version. Programs are built where you are, for any Colab processor, and
 sent with your changed files; the machine takes the rest of the checkout from
 GitHub and puts it at the same path, because tests look for their data where
 they were compiled. `vm_runner.py` runs on the machine and does the rest there.
+A notebook cell waits for it, because Colab takes back a machine whose notebook
+is not running anything.
 
 Tests of the tool itself: `python -m unittest tools/cloud-gpu/test_cloud_gpu.py`.
