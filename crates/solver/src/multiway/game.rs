@@ -143,8 +143,49 @@ pub struct MwSpot {
     /// or trips on the board may swap its own suits) and fix all three ranges.
     pub suit_perms: Vec<[u8; 4]>,
     pub hand_perm: [Vec<Vec<u16>>; NP],
+    mirrors: Mirrors,
     /// Tournament payoff tables when the spot pays ICM.
     pub icm: Option<super::icm::MwIcm>,
+}
+
+/// The hands that `suit_perms` turn into one another.
+struct Mirrors {
+    /// Per card, a bit for each permutation that leaves it where it is.
+    keep: [u32; 52],
+    /// For each set of permutations that dealt cards can leave (but the
+    /// identity alone), by player: the first of every hand's mirror images.
+    first: Vec<(u32, [Vec<u16>; NP])>,
+}
+
+impl Mirrors {
+    fn new(perms: &[[u8; 4]], tables: &[Vec<Vec<u16>>; NP]) -> Mirrors {
+        let bits = |on: &dyn Fn(&[u8; 4]) -> bool| {
+            let set = perms.iter().enumerate().filter(|(_, pm)| on(pm));
+            set.fold(0u32, |set, (k, _)| set | 1 << k)
+        };
+        let keep: [u32; 52] =
+            std::array::from_fn(|c| bits(&|pm| permute_card(c as u8, pm) == c as u8));
+        let mut sets = vec![bits(&|_| true)];
+        for a in keep {
+            sets.extend(keep.map(|b| a & b));
+        }
+        sets.sort_unstable();
+        sets.dedup();
+        let first = |set: u32| {
+            tables.each_ref().map(|tables| {
+                let kept = |&(k, _): &(usize, _)| set & 1 << k != 0;
+                let image = |h: usize| tables.iter().enumerate().filter(kept).map(move |t| t.1[h]);
+                (0..tables[0].len())
+                    .map(|h| image(h).min().unwrap())
+                    .collect()
+            })
+        };
+        let more = sets.into_iter().filter(|set| set.count_ones() > 1);
+        Mirrors {
+            keep,
+            first: more.map(|set| (set, first(set))).collect(),
+        }
+    }
 }
 
 impl MwSpot {
@@ -244,6 +285,7 @@ impl MwSpot {
         };
         let river = build_river_table(&board, board_mask, &hands);
         let (suit_perms, hand_perm) = suit_symmetries(&board, &hands, &combo_hand);
+        let mirrors = Mirrors::new(&suit_perms, &hand_perm);
         Ok(MwSpot {
             config,
             board,
@@ -257,6 +299,7 @@ impl MwSpot {
             river,
             suit_perms,
             hand_perm,
+            mirrors,
             icm,
         })
     }
@@ -291,6 +334,16 @@ impl MwSpot {
             .filter(|(_, pm)| dealt.iter().all(|&c| permute_card(c, pm) == c))
             .map(|(k, _)| k)
             .collect()
+    }
+
+    /// Per hand of player p, the first of the hands it turns into when suits
+    /// swap that the board and the dealt cards leave alike. `None` when every
+    /// hand is its own.
+    pub fn mirrors(&self, p: usize, dealt: &[u8]) -> Option<&[u16]> {
+        let set = dealt.iter().map(|&c| self.mirrors.keep[c as usize]);
+        let set = set.fold(self.mirrors.first.last()?.0, |a, b| a & b);
+        let of_set = self.mirrors.first.iter().find(|m| m.0 == set)?;
+        Some(&of_set.1[p])
     }
 
     /// The card standing for `c` among its suit twins, and the index of the

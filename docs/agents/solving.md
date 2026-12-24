@@ -153,8 +153,12 @@ back to sums over 52 cards per hand: that was ten times the work.
 
 - A solve adds up in f32, as the card does. The numbers shown (`node_values`,
   `compatible_mass`, `showdown_equity`) use f64. An f32 price is off by a
-  rounding error of the pot, but a hand that wins as much either way can then
-  play differently from its mirror image in another suit.
+  rounding error of the pot. Where two actions win as much, that decides which
+  one a hand plays, so a solve is not the same to the last digit when things are
+  added up in another order (`use_isomorphism` off).
+- Hands that turn into one another when suits swap get one price (`mirrors` in
+  `game.rs`), so they play the same to the last bit, and so do cards that mirror
+  each other. A lock has to mirror too, which `locks.rs` sees to.
 - A player who folded is priced at the fold (`folded_cfv`), without walking what
   the others still do. Not with ICM, where it matters who wins the chips.
 - The accuracy check prices the best response and the average strategy in one

@@ -135,6 +135,56 @@ fn check_terminals(c: MwSpotConfig, seed: u64) {
     );
 }
 
+/// Hands that turn into one another when suits swap play the same, to the last
+/// bit, also below a card that leaves some of the suits alike.
+#[test]
+fn mirrored_hands_play_the_same() {
+    let r = "AA,KK,QQ,JJ,AKs,AKo,KQs,QJs";
+    for board in ["AhKhQh2h", "AhKhQh", "7c7dAh"] {
+        for storage in [Storage::F32, Storage::Compressed] {
+            let c = cfg(board, [r; 3], 20.0, [40.0; 3], "75", "a");
+            let (mut s, _) = solve(c, 12, storage, true, Algorithm::Dcfr);
+            s.ensure_symmetric();
+            let spot = s.spot.clone();
+            let mut seen = 0;
+            // (every node of the first street, and one below each card)
+            let mut at = vec![(0u32, vec![])];
+            while let Some((idx, dealt)) = at.pop() {
+                let n = &spot.tree.nodes[idx as usize];
+                if n.kind == super::tree::KIND_CHANCE {
+                    let child =
+                        |c: u8| (spot.tree.child(n, c as usize), [&dealt[..], &[c]].concat());
+                    let cards = (0..52).map(child).filter(|c| c.0 != crate::tree::SENTINEL);
+                    at.extend(cards.filter(|_| dealt.is_empty()));
+                } else if n.kind == KIND_ACTION {
+                    at.extend(
+                        (0..n.num_children as usize)
+                            .map(|a| (spot.tree.child(n, a), dealt.clone())),
+                    );
+                    let p = n.player as usize;
+                    let Some(first) = spot.mirrors(p, &dealt) else {
+                        continue;
+                    };
+                    let play = s.average_strategy(idx);
+                    for row in play.chunks_exact(first.len()) {
+                        for (h, &f) in first.iter().enumerate() {
+                            seen += (f as usize != h) as u32;
+                            assert_eq!(
+                                row[h].to_bits(),
+                                row[f as usize].to_bits(),
+                                "{board} {dealt:?} {idx}"
+                            );
+                        }
+                    }
+                }
+            }
+            assert!(seen > 0);
+        }
+    }
+    let one = MwSpot::new(cfg("Ks9d4c7h", [R0; 3], 20.0, [40.0; 3], "75", "a")).unwrap();
+    assert!(one.mirrors(0, &[]).is_none(), "every suit is on the board");
+}
+
 /// The sums a solve uses (f32) against the ones behind the numbers shown
 /// (f64): no hand is off by more than a rounding error of the whole pot.
 #[test]
@@ -349,23 +399,15 @@ fn isomorphism_matches_full_traversal() {
         ("9h9d9cQs", 6),
     ] {
         let c = cfg(board, [r, r, r], 20.0, [40.0; 3], "75", "a");
-        let (mut a, ea) = solve(c.clone(), 3, Storage::F32, true, Algorithm::Dcfr);
-        let (_, eb) = solve(c.clone(), 3, Storage::F32, false, Algorithm::Dcfr);
-        assert_eq!(a.spot.suit_perms.len(), swaps, "{board}");
-        assert!(
-            (ea - eb).abs() < 1e-3 * (1.0 + eb.abs()),
-            "{board}: {ea} vs {eb}"
-        );
         // What each action gained in the first round, against the whole pot.
         // (Later a hand that wins as much either way plays on the last digits,
         // as regret matching is discontinuous at zero, and those depend on the
-        // order in which mirrored hands are added up.) Root street nodes only:
-        // deeper nodes also hold (unused) values for hands blocked by the
-        // dealt cards.
-        let [x, y] = [true, false].map(|iso| {
-            let (s, _) = solve(c.clone(), 1, Storage::F32, iso, Algorithm::Dcfr);
-            s
-        });
+        // order in which things are added up.) Root street nodes only: deeper
+        // nodes also hold (unused) values for hands blocked by the dealt cards.
+        let [(x, ex), (y, ey)] =
+            [true, false].map(|iso| solve(c.clone(), 1, Storage::F32, iso, Algorithm::Dcfr));
+        assert_eq!(x.spot.suit_perms.len(), swaps, "{board}");
+        assert!((ex - ey).abs() < 1e-3 * (1.0 + ey), "{board}: {ex} vs {ey}");
         for (i, n) in x.spot.tree.nodes.iter().enumerate() {
             if n.kind != KIND_ACTION || n.street != x.spot.tree.root_street {
                 continue;
@@ -383,9 +425,10 @@ fn isomorphism_matches_full_traversal() {
                 assert!((u - v).abs() < 1e-6 * scale, "{board} node {i}: {u} vs {v}");
             }
         }
-        a.ensure_symmetric();
         // The branches filled in from their twins are the ones the full
-        // traversal walked: its accuracy check reads every one of them.
+        // traversal walks: its accuracy check reads every one of them.
+        let (mut a, _) = solve(c.clone(), 3, Storage::F32, true, Algorithm::Dcfr);
+        a.ensure_symmetric();
         let (_, gaps) = a.exploitability();
         a.use_isomorphism = false;
         let (_, all) = a.exploitability();

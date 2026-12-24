@@ -375,8 +375,19 @@ impl MwSolver {
     ) {
         let node = self.node(node_idx);
         let spot = &*self.spot;
+        // Mirror images of a hand get its very numbers. Added up in another
+        // order theirs could end in another digit, and where two actions win
+        // as much, regret matching makes a whole decision out of that.
+        let mirrors = spot.mirrors(p, dealt.as_slice());
+        let mirrors = mirrors.filter(|_| self.use_isomorphism);
+        let mirror = |out: &mut [f32]| {
+            for (h, &first) in mirrors.into_iter().flatten().enumerate() {
+                out[h] = out[first as usize];
+            }
+        };
         if self.is_out(node, p) {
-            return folded_cfv::<f32>(spot, node, p, reach, out);
+            folded_cfv::<f32>(spot, node, p, reach, out);
+            return mirror(out);
         }
         match node.kind {
             KIND_TERM_FOLD | KIND_TERM_SHOWDOWN => {
@@ -384,11 +395,13 @@ impl MwSolver {
                     return;
                 }
                 terminal_cfv::<f32>(spot, node, dealt.as_slice(), p, reach, out, None);
+                mirror(out);
             }
             KIND_CHANCE => {
                 self.chance_node(node, p, reach, dealt, out, &|s, c, r, d, o| {
                     s.cfr(c, p, r, d, disc, o)
                 });
+                mirror(out);
             }
             KIND_ACTION => {
                 let na = node.num_children as usize;
@@ -420,6 +433,8 @@ impl MwSolver {
                                 let m = mass.insert(Buf::for_overwrite(nh));
                                 let dealt = dealt.as_slice();
                                 terminal_cfv::<f32>(spot, child, dealt, p, reach, vals, Some(m));
+                                mirror(vals);
+                                mirror(m);
                             }
                             continue;
                         }
