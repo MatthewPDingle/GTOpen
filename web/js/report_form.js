@@ -7,7 +7,7 @@
 // fit on the graphics card (POST /api/reports/card) and, while a report runs,
 // adds the new one to a queue (POST /api/reports/queue).
 
-import { positionLabel } from './positions.js';
+import { positionLabel, spotSeats } from './positions.js';
 import { extraLabel } from './postflop_ev.js';
 
 const num = x => (Number.isFinite(+x) ? String(+(+x).toFixed(2)) : '?');
@@ -15,9 +15,13 @@ const num = x => (Number.isFinite(+x) ? String(+(+x).toFixed(2)) : '?');
 /** The spot a report would run, in one line: "BB vs BTN · pot 20.5 · stack 89.75 · 5% rake". */
 export function spotLine(spot) {
   if (!spot) return '';
-  const who = `${positionLabel(spot.positions, 0)} vs ${positionLabel(spot.positions, 1)}`;
   const rake = +spot.rake_pct > 0 ? ` · ${num(spot.rake_pct)}% rake` : '';
   const extra = extraLabel(spot) && ` · ${extraLabel(spot)}`;
+  if (Array.isArray(spot.ranges)) {
+    const stacks = [...new Set((spot.stacks || []).map(num))].join(' / ');
+    return `${spotSeats(spot).join(' · ')} · pot ${num(spot.starting_pot)} · stack${stacks.includes('/') ? 's' : ''} ${stacks}${rake}${extra}`;
+  }
+  const who = `${positionLabel(spot.positions, 0)} vs ${positionLabel(spot.positions, 1)}`;
   return `${who} · pot ${num(spot.starting_pot)} · stack ${num(spot.effective_stack)}${rake}${extra}`;
 }
 
@@ -39,10 +43,17 @@ export function durationWords(seconds) {
 
 /**
  * The form's time line from an estimate reply ({flops, estimate?: {seconds,
- * basis, from}}): {text, tip, rough}, or null when the server has nothing to go by.
- */
-export function estimateLine(reply) {
+ * basis, from}}): {text, tip, rough}, or null when the server has nothing to go by
+ * (with three players that is said, since two-player reports do not count).
+ */ */
+export function estimateLine(reply, { three = false } = {}) {
   const e = reply?.estimate;
+  if (three && reply && !e) {
+    return {
+      text: 'No earlier three-player report to judge the time by',
+      tip: 'Three players take much longer than two. Once a flop is finished, the line under this form says how much time is left; STOP keeps the finished flops.',
+    };
+  }
   if (!e || !(e.seconds >= 0)) return null;
   const words = durationWords(e.seconds);
   if (!words) return null;

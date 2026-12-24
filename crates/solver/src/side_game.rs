@@ -30,8 +30,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Both reprice every pot; tournaments have no side games.
-pub(crate) const NOT_WITH_ICM: &str =
-    "a side game cannot be combined with tournament payouts (ICM)";
+pub const NOT_WITH_ICM: &str = "a side game cannot be combined with tournament payouts (ICM)";
 /// The most squids one seat can hold, and pots a round can still have.
 const MAX_SQUIDS: u32 = 60;
 /// The most one payment can be, in bb.

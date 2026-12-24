@@ -97,6 +97,12 @@ impl MwTreeConfig {
             old_chip_limit: None,
         }
     }
+
+    /// Only these EVs can be divided by the chip pot for equity realization
+    /// (`tree::TreeConfig::chip_ev`).
+    pub fn chip_ev(&self) -> bool {
+        self.side_gains.is_none() && self.icm.as_ref().is_none_or(|icm| icm.winner_take_all())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

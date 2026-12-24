@@ -265,6 +265,30 @@ for (const p of [0, 1]) {
 }
 
 const REPORT_RUN_TIP = $('rep-run').dataset.tip || '';
+/** The server level that came with flop reports for three players; an older
+ *  one refuses them. */
+const THREE_REPORT_LEVEL = 73;
+let serverThreeReports = false;
+serverLevel.then(lv => { serverThreeReports = lv >= THREE_REPORT_LEVEL; gateReports(); });
+/** Whether the flop reports can run what SETUP holds, and if not why. */
+function gateReports() {
+  const why = setupPlayers > 3 ? 'Reports are for two and three players only for now. Set Players to 2 or 3 on the Setup/Solve Postflop page to run one.'
+    : setupPlayers === 3 && !serverThreeReports ? 'Restart GTOpen to run a report with three players.' : '';
+  $('rep-run').disabled = !!why;
+  $('rep-run').dataset.tip = why || REPORT_RUN_TIP;
+}
+/** The server level that came with flop reports for three players; an older
+ *  one refuses them. */
+const THREE_REPORT_LEVEL = 57;
+let serverThreeReports = false;
+serverLevel.then(lv => { serverThreeReports = lv >= THREE_REPORT_LEVEL; gateReports(); });
+/** Whether the flop reports can run what SETUP holds, and if not why. */
+function gateReports() {
+  const why = setupPlayers > 3 ? 'Reports are for two and three players only for now. Set Players to 2 or 3 on the Setup/Solve Postflop page to run one.'
+    : setupPlayers === 3 && !serverThreeReports ? 'Restart GTOpen to run a report with three players.' : '';
+  $('rep-run').disabled = !!why;
+  $('rep-run').dataset.tip = why || REPORT_RUN_TIP;
+}
 /** Switching the draft never changes the loaded solve. */
 function setSetupPlayers(n) {
   const refreshDeck = setupPlayers === 4 || n === 4;
@@ -280,11 +304,7 @@ function setSetupPlayers(n) {
   syncSeatNames();
   const first = firstSlot(setupPlayers);
   if (editor.player < first || editor.player >= first + setupPlayers) selectRangeTab(first);
-  // Reports solve many flops with the two-player solver
-  $('rep-run').disabled = setupPlayers > 2;
-  $('rep-run').dataset.tip = setupPlayers > 2
-    ? 'Flop reports are for two players only for now. Set Players to 2 on the Setup/Solve Postflop page to run one.'
-    : REPORT_RUN_TIP;
+  gateReports();
   try { localStorage.setItem('gtopen-setup-players', String(setupPlayers)); } catch { /* storage off */ }
 }
 $('seg-players').addEventListener('click', async e => {
@@ -2183,7 +2203,8 @@ const preflopLab = initPreflopLab({
 async function applySpot(spot, board, { ranges = true, from } = {}) {
   $('setup-preflop-preview')?.classList.add('hidden');
   pio.hideNotes();
-  setSetupPlayers(2); // reports and hands are two-player spots
+  if (isMultiway(spot)) return applySpotToSetup({ ...spot, board }, { ranges, from });
+  setSetupPlayers(2);
   setPositionFields(spot.positions);
   $('cfg-pot').value = spot.starting_pot;
   $('cfg-stack').value = spot.effective_stack;
@@ -2279,7 +2300,7 @@ const reports = initReports({
   },
   toast,
   onError: reportError,
-  currentSpot: opts => (setupPlayers > 2 ? null : currentSpotRequest(opts)),
+  currentSpot: opts => (setupPlayers > 3 ? null : currentSpotRequest(opts)),
   villains: () => {
     const pf = browser.preflop;
     // reports are for two players: the models of three belong to another spot

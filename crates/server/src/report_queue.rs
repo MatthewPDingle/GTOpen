@@ -69,14 +69,19 @@ pub(crate) struct Pace {
     /// Mean seconds per flop of the WHY part, when the report had one.
     why_per_flop: Option<f64>,
     villain: bool,
+    /// A three-player report: another solver, so its pace says nothing about
+    /// two players, nor theirs about it.
+    three: bool,
 }
 
 /// What decides a spot's solve time, as one comparable string: the spot
 /// without its board (a report sets one per flop) and seat names (labels).
+/// The key of a three-player spot is of its own kind by its fields.
 fn spot_key(spot: &serde_json::Value) -> Option<String> {
     let mut spot = spot.as_object()?.clone();
     spot.remove("board");
     spot.remove("positions");
+    spot.remove("seats");
     Some(serde_json::Value::Object(spot).to_string())
 }
 
@@ -84,12 +89,9 @@ impl Pace {
     /// The pace of a report file; `None` for size sweeps and their per-size
     /// reports (other trees, another target) and for files with no timed flop.
     pub(crate) fn of(report: &serde_json::Value) -> Option<Pace> {
-        if report
-            .get("kind")
-            .and_then(|k| k.as_str())
-            .unwrap_or("report")
-            != "report"
-        {
+        let three = is_three_report(report);
+        let kind = report.get("kind").and_then(|k| k.as_str());
+        if !three && kind.unwrap_or("report") != "report" {
             return None;
         }
         if report.get("sweep_parent").is_some_and(|p| !p.is_null()) {
@@ -137,11 +139,15 @@ impl Pace {
         let n = times.len() as f64;
         let why = times.iter().map(|t| t.1).sum::<f64>() / n;
         // read the spot the way a request is read, so both give the same key
-        let key = report
-            .get("spot")
-            .and_then(|spot| serde_json::from_value::<SpotRequest>(spot.clone()).ok())
-            .and_then(|spot| serde_json::to_value(spot).ok())
-            .and_then(|spot| spot_key(&spot));
+        let key = report.get("spot").cloned().and_then(|spot| {
+            let spot = if three {
+                let spot = serde_json::from_value::<multiway_api::MwSpotRequest>(spot);
+                serde_json::to_value(spot.ok()?)
+            } else {
+                serde_json::to_value(serde_json::from_value::<SpotRequest>(spot).ok()?)
+            };
+            spot_key(&spot.ok()?)
+        });
         Some(Pace {
             name: report.get("name")?.as_str()?.to_string(),
             created: report.get("created").and_then(|c| c.as_i64()).unwrap_or(0),
@@ -149,6 +155,7 @@ impl Pace {
             secs_per_flop: times.iter().map(|t| t.0 - t.1).sum::<f64>() / n,
             why_per_flop: had_why.then_some(why),
             villain: report.get("villain").is_some_and(|v| !v.is_null()),
+            three,
         })
     }
 }
@@ -164,18 +171,20 @@ fn estimate_for(paces: &[Pace], req: &ReportRequest, flops: usize) -> Option<Est
     if req.boards.iter().flatten().any(|b| !is_flop(b)) {
         return None;
     }
-    let key = serde_json::to_value(&req.spot)
-        .ok()
-        .and_then(|spot| spot_key(&spot));
+    let spot = match &req.three {
+        Some(spot) => serde_json::to_value(spot),
+        None => serde_json::to_value(&req.spot),
+    };
+    let key = spot.ok().and_then(|spot| spot_key(&spot));
+    let paces = || paces.iter().filter(|p| p.three == req.three.is_some());
     let villain = req.villain.is_some();
     // the newest report of this spot, one run the same way first
-    let same = paces
-        .iter()
+    let same = paces()
         .filter(|p| key.is_some() && p.key == key)
         .max_by_key(|p| (p.villain == villain, p.created));
     let (pace, mut basis) = match same {
         Some(p) => (p, "same"),
-        None => (paces.iter().max_by_key(|p| p.created)?, "other"),
+        None => (paces().max_by_key(|p| p.created)?, "other"),
     };
     let mut per_flop = pace.secs_per_flop;
     if villain && !pace.villain {
@@ -193,8 +202,7 @@ fn estimate_for(paces: &[Pace], req: &ReportRequest, flops: usize) -> Option<Est
     // the WHY part: going by a report of this spot that had one
     let wants_why = req.why && req.sweep.is_none();
     let why = if wants_why {
-        paces
-            .iter()
+        paces()
             .filter(|p| key.is_some() && p.key == key && p.why_per_flop.is_some())
             .max_by_key(|p| p.created)
             .and_then(|p| p.why_per_flop)

@@ -356,6 +356,9 @@ pub struct PlayerStat {
     pub eqr: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cats: Option<CatBreakdown>,
+    /// This player has folded (three players only): no numbers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub out: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -392,15 +395,16 @@ pub struct TurnStat {
     /// How many turn cards of this kind the node was reached on.
     pub cards: u32,
     /// Each player's pair mass on these cards (the weight for pooling).
-    pub w: [f32; 2],
-    pub ev: [f32; 2],
-    pub eq: [f32; 2],
+    pub w: Vec<f32>,
+    pub ev: Vec<f32>,
+    pub eq: Vec<f32>,
     /// The actor's action frequencies on these cards.
     pub freqs: Vec<f32>,
 }
 
 // ---------------------------------------------------------------------------
-// Accumulators (pooled over cards for turn/river shapes)
+// Accumulators (pooled over cards for turn/river shapes), for `N` players:
+// the three-player board is read by `multiway::report`
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Default)]
@@ -412,7 +416,8 @@ struct Acc1 {
 }
 
 #[derive(Clone, Default)]
-struct PAcc {
+pub(crate) struct PAcc {
+    pub(crate) out: bool,
     w: f64,
     wev: f64,
     weq: f64,
@@ -420,18 +425,18 @@ struct PAcc {
     cats: Option<[Vec<Acc1>; 3]>,
 }
 
-#[derive(Clone, Default)]
-struct TurnAcc {
+#[derive(Clone)]
+struct TurnAcc<const N: usize> {
     cards: u32,
     fsum: Vec<f64>,
     fw: f64,
-    w: [f64; 2],
-    wev: [f64; 2],
-    weq: [f64; 2],
+    w: [f64; N],
+    wev: [f64; N],
+    weq: [f64; N],
 }
 
 #[derive(Clone)]
-struct LineAcc {
+pub(crate) struct LineAcc<const N: usize> {
     kind: &'static str,
     street: u8,
     pot: f64,
@@ -440,9 +445,128 @@ struct LineAcc {
     kinds: Vec<String>,
     fsum: Vec<f64>,
     fw: f64,
-    players: [PAcc; 2],
+    pub(crate) players: [PAcc; N],
     /// Indexed like `TURN_KINDS`; empty where turn cards are not split.
-    turns: Vec<TurnAcc>,
+    turns: Vec<TurnAcc<N>>,
+}
+
+/// One player at a node, for `LineAcc::note`.
+pub(crate) struct Seat<'a> {
+    pub(crate) reach: &'a [f32],
+    /// Per hand, the opponents' mass it can meet.
+    pub(crate) valid: &'a [f64],
+    /// A hand's EV, as Browse shows it; asked where the hand can be here.
+    pub(crate) ev: &'a dyn Fn(usize) -> f64,
+    pub(crate) eq: Option<&'a [f32]>,
+    /// (made, draw) per hand, where the node keeps hand classes.
+    pub(crate) cats: Option<&'a [(u8, u8)]>,
+}
+
+impl<const N: usize> LineAcc<N> {
+    pub(crate) fn new(kind: &'static str, street: u8, pot: f64) -> Self {
+        LineAcc {
+            kind,
+            street,
+            pot,
+            actor: None,
+            actions: Vec::new(),
+            kinds: Vec::new(),
+            fsum: Vec::new(),
+            fw: 0.0,
+            players: std::array::from_fn(|_| PAcc::default()),
+            turns: Vec::new(),
+        }
+    }
+
+    pub(crate) fn deciding(mut self, actor: u8, actions: Vec<String>, kinds: Vec<String>) -> Self {
+        self.actor = Some(actor);
+        self.fsum = vec![0.0; actions.len()];
+        self.actions = actions;
+        self.kinds = kinds;
+        self
+    }
+
+    /// Adds player `p`'s range; `play` is the strategy (action-major) and its
+    /// number of actions, for the player to act.
+    pub(crate) fn note(&mut self, p: usize, seat: &Seat, play: Option<(&[f32], usize)>) {
+        let nh = seat.reach.len();
+        let na = play.map_or(0, |(_, na)| na);
+        let freq = |a: usize, i: usize| play.map_or(0.0, |(sigma, _)| sigma[a * nh + i] as f64);
+        let pa = &mut self.players[p];
+        pa.has_eq = seat.eq.is_some();
+        if seat.cats.is_some() {
+            let blank = |n: usize| -> Vec<Acc1> {
+                (0..n)
+                    .map(|_| Acc1 {
+                        fsum: vec![0.0; na],
+                        ..Default::default()
+                    })
+                    .collect()
+            };
+            pa.cats = Some([blank(MADE.len()), blank(DRAW.len()), blank(EQA.len())]);
+        }
+        for i in 0..nh {
+            if seat.valid[i] <= 1e-9 || seat.reach[i] <= 0.0 {
+                continue;
+            }
+            let w = seat.reach[i] as f64 * seat.valid[i];
+            let ev = (seat.ev)(i);
+            let e = seat.eq.map(|v| v[i]).filter(|x| !x.is_nan());
+            pa.w += w;
+            pa.wev += w * ev;
+            if let Some(e) = e {
+                pa.weq += w * e as f64;
+            }
+            if play.is_some() {
+                self.fw += w;
+                for (a, sum) in self.fsum.iter_mut().enumerate() {
+                    *sum += w * freq(a, i);
+                }
+            }
+            if let (Some(c), Some(cats)) = (pa.cats.as_mut(), seat.cats) {
+                let (mi, di) = cats[i];
+                let slots = [Some(mi as usize), Some(di as usize), e.map(eqa_bucket)];
+                for (d, slot) in slots.into_iter().enumerate() {
+                    let Some(k) = slot else { continue };
+                    let a1 = &mut c[d][k];
+                    a1.w += w;
+                    a1.wev += w * ev;
+                    if let Some(e) = e {
+                        a1.weq += w * e as f64;
+                    }
+                    for (a, sum) in a1.fsum.iter_mut().enumerate() {
+                        *sum += w * freq(a, i);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The node's numbers again under each thing the turn `card` did to the
+    /// `flop` (`TURN_KINDS`).
+    pub(crate) fn split_turn(&mut self, flop: &[Card], card: Card) {
+        let of = |f: fn(&PAcc) -> f64| std::array::from_fn(|p| f(&self.players[p]));
+        let one = TurnAcc {
+            cards: 1,
+            fsum: self.fsum.clone(),
+            fw: self.fw,
+            w: of(|p| p.w),
+            wev: of(|p| p.wev),
+            weq: of(|p| p.weq),
+        };
+        let none = TurnAcc {
+            cards: 0,
+            fsum: Vec::new(),
+            fw: 0.0,
+            w: [0.0; N],
+            wev: [0.0; N],
+            weq: [0.0; N],
+        };
+        self.turns = turn_kinds(flop, card)
+            .iter()
+            .map(|&on| if on { one.clone() } else { none.clone() })
+            .collect();
+    }
 }
 
 fn merge_acc1(a: &mut Acc1, b: &Acc1) {
@@ -457,7 +581,7 @@ fn merge_acc1(a: &mut Acc1, b: &Acc1) {
     }
 }
 
-fn merge_line(a: &mut LineAcc, b: &LineAcc) {
+fn merge_line<const N: usize>(a: &mut LineAcc<N>, b: &LineAcc<N>) {
     for (x, y) in a.fsum.iter_mut().zip(&b.fsum) {
         *x += y;
     }
@@ -474,15 +598,16 @@ fn merge_line(a: &mut LineAcc, b: &LineAcc) {
             for (f, g) in x.fsum.iter_mut().zip(&y.fsum) {
                 *f += g;
             }
-            for p in 0..2 {
+            for p in 0..N {
                 x.w[p] += y.w[p];
                 x.wev[p] += y.wev[p];
                 x.weq[p] += y.weq[p];
             }
         }
     }
-    for p in 0..2 {
+    for p in 0..N {
         let (pa, pb) = (&mut a.players[p], &b.players[p]);
+        pa.out |= pb.out;
         pa.w += pb.w;
         pa.wev += pb.wev;
         pa.weq += pb.weq;
@@ -501,14 +626,25 @@ fn merge_line(a: &mut LineAcc, b: &LineAcc) {
     }
 }
 
-fn merge_maps(into: &mut BTreeMap<String, LineAcc>, from: BTreeMap<String, LineAcc>) {
-    for (k, v) in from {
-        match into.get_mut(&k) {
-            Some(a) => merge_line(a, &v),
-            None => {
-                into.insert(k, v);
-            }
+pub(crate) fn merge_into<const N: usize>(
+    into: &mut BTreeMap<String, LineAcc<N>>,
+    key: &str,
+    line: LineAcc<N>,
+) {
+    match into.get_mut(key) {
+        Some(a) => merge_line(a, &line),
+        None => {
+            into.insert(key.to_string(), line);
         }
+    }
+}
+
+pub(crate) fn merge_maps<const N: usize>(
+    into: &mut BTreeMap<String, LineAcc<N>>,
+    from: BTreeMap<String, LineAcc<N>>,
+) {
+    for (k, v) in from {
+        merge_into(into, &k, v);
     }
 }
 
@@ -516,7 +652,7 @@ fn r4(x: f64) -> f32 {
     ((x * 1e4).round() / 1e4) as f32
 }
 
-fn finish(acc: LineAcc, chip_ev: bool) -> LineSummary {
+pub(crate) fn finish<const N: usize>(acc: LineAcc<N>, chip_ev: bool) -> LineSummary {
     let players = if acc.kind == "action" || acc.kind == "chance" {
         acc.players
             .iter()
@@ -557,6 +693,7 @@ fn finish(acc: LineAcc, chip_ev: bool) -> LineSummary {
                     eq: eq.map(r4),
                     eqr: eqr.map(r4),
                     cats,
+                    out: pa.out,
                 }
             })
             .collect()
@@ -582,11 +719,12 @@ fn finish(acc: LineAcc, chip_ev: bool) -> LineSummary {
             .iter()
             .map(|t| {
                 let mean = |sum: f64, w: f64| if w > 1e-12 { r4(sum / w) } else { 0.0 };
+                let means = |sum: &[f64; N]| (0..N).map(|p| mean(sum[p], t.w[p])).collect();
                 TurnStat {
                     cards: t.cards,
-                    w: [r4(t.w[0]), r4(t.w[1])],
-                    ev: [mean(t.wev[0], t.w[0]), mean(t.wev[1], t.w[1])],
-                    eq: [mean(t.weq[0], t.w[0]), mean(t.weq[1], t.w[1])],
+                    w: t.w.iter().map(|&w| r4(w)).collect(),
+                    ev: means(&t.wev),
+                    eq: means(&t.weq),
                     freqs: t.fsum.iter().map(|&f| mean(f, t.fw)).collect(),
                 }
             })
@@ -600,8 +738,8 @@ fn finish(acc: LineAcc, chip_ev: bool) -> LineSummary {
 /// (the expensive part: an equity pass + classification per player) go on
 /// every flop node, the turn's first decision + responses, and the river's
 /// first decision.
-const RECORD_DEPTH: [u8; 3] = [255, 255, 1];
-const FULL_DEPTH: [u8; 3] = [255, 1, 0];
+pub(crate) const RECORD_DEPTH: [u8; 3] = [255, 255, 1];
+pub(crate) const FULL_DEPTH: [u8; 3] = [255, 1, 0];
 
 /// Per-hand (made, draw) categories on one board, for both players.
 struct BoardCats {
@@ -686,7 +824,7 @@ impl Solver {
         since_chance: u8,
         cats: &BoardCats,
         cache: &[OnceLock<BoardCats>],
-        out: &mut BTreeMap<String, LineAcc>,
+        out: &mut BTreeMap<String, LineAcc<2>>,
     ) -> [Vec<f32>; 2] {
         let spot = &*self.spot;
         let node = &spot.tree.nodes[node_idx as usize];
@@ -718,18 +856,8 @@ impl Solver {
                     } else {
                         "terminal_showdown"
                     };
-                    out.entry(key.to_string()).or_insert_with(|| LineAcc {
-                        kind,
-                        street: node.street,
-                        pot,
-                        actor: None,
-                        actions: Vec::new(),
-                        kinds: Vec::new(),
-                        fsum: Vec::new(),
-                        fw: 0.0,
-                        players: [PAcc::default(), PAcc::default()],
-                        turns: Vec::new(),
-                    });
+                    out.entry(key.to_string())
+                        .or_insert_with(|| LineAcc::new(kind, node.street, pot));
                 }
                 cfv
             }
@@ -744,7 +872,7 @@ impl Solver {
                     }
                 }
                 let child_key = format!("{key}{}c", if key.is_empty() { "" } else { "," });
-                let run = |&c: &Card| -> ([Vec<f32>; 2], BTreeMap<String, LineAcc>) {
+                let run = |&c: &Card| -> ([Vec<f32>; 2], BTreeMap<String, LineAcc<2>>) {
                     let child = spot.tree.children[node.children_start as usize + c as usize];
                     let cm = 1u64 << c;
                     let r: [Vec<f32>; 2] = [0usize, 1].map(|p| {
@@ -784,7 +912,7 @@ impl Solver {
                     let child = spot.tree.children[node.children_start as usize + c as usize];
                     spot.tree.nodes[child as usize].kind == KIND_ACTION
                 });
-                type LineCfv = ([Vec<f32>; 2], BTreeMap<String, LineAcc>);
+                type LineCfv = ([Vec<f32>; 2], BTreeMap<String, LineAcc<2>>);
                 let results: Vec<LineCfv> = if parallel {
                     cards.par_iter().map(run).collect()
                 } else {
@@ -807,37 +935,23 @@ impl Solver {
                 }
                 if record {
                     // EV going INTO the street, for the ribbon
-                    let mut acc = LineAcc {
-                        kind: "chance",
-                        street: node.street,
-                        pot,
-                        actor: None,
-                        actions: Vec::new(),
-                        kinds: Vec::new(),
-                        fsum: Vec::new(),
-                        fw: 0.0,
-                        players: [PAcc::default(), PAcc::default()],
-                        turns: Vec::new(),
-                    };
+                    let mut acc = LineAcc::new("chance", node.street, pot);
                     for p in 0..2 {
                         let valid = self.valid_opp_sum(p, reach[1 - p]);
                         let display = self.display_ev(node_idx, p, reach[1 - p]);
-                        let pa = &mut acc.players[p];
-                        for i in 0..nh[p] {
-                            if valid[i] > 1e-9 && reach[p][i] > 0.0 {
-                                let w = reach[p][i] as f64 * valid[i];
-                                let ev = display(cfv[p][i], i, valid[i]);
-                                pa.w += w;
-                                pa.wev += w * ev;
-                            }
-                        }
+                        acc.note(
+                            p,
+                            &Seat {
+                                reach: reach[p],
+                                valid: &valid,
+                                ev: &|i| display(cfv[p][i], i, valid[i]),
+                                eq: None,
+                                cats: None,
+                            },
+                            None,
+                        );
                     }
-                    match out.get_mut(key) {
-                        Some(a) => merge_line(a, &acc),
-                        None => {
-                            out.insert(key.to_string(), acc);
-                        }
-                    }
+                    merge_into(out, key, acc);
                 }
                 cfv
             }
@@ -879,111 +993,33 @@ impl Solver {
                 }
                 if record {
                     let views = self.action_views(node_idx);
-                    let mut acc = LineAcc {
-                        kind: "action",
-                        street: node.street,
-                        pot,
-                        actor: Some(node.player),
-                        actions: views.iter().map(|v| v.label.clone()).collect(),
-                        kinds: views.iter().map(|v| v.kind.clone()).collect(),
-                        fsum: vec![0f64; na],
-                        fw: 0.0,
-                        players: [PAcc::default(), PAcc::default()],
-                        turns: Vec::new(),
-                    };
+                    let mut acc = LineAcc::new("action", node.street, pot).deciding(
+                        node.player,
+                        views.iter().map(|v| v.label.clone()).collect(),
+                        views.iter().map(|v| v.kind.clone()).collect(),
+                    );
                     for p in 0..2 {
                         let valid = self.valid_opp_sum(p, reach[1 - p]);
                         let display = self.display_ev(node_idx, p, reach[1 - p]);
-                        let eq = if full {
-                            Some(self.equity(p, reach[1 - p], dealt))
-                        } else {
-                            None
-                        };
-                        let pa = &mut acc.players[p];
-                        pa.has_eq = eq.is_some();
-                        if full {
-                            let mk = |n: usize, na: usize| -> Vec<Acc1> {
-                                (0..n)
-                                    .map(|_| Acc1 {
-                                        fsum: vec![0.0; na],
-                                        ..Default::default()
-                                    })
-                                    .collect()
-                            };
-                            let fna = if p == q { na } else { 0 };
-                            pa.cats = Some([
-                                mk(MADE.len(), fna),
-                                mk(DRAW.len(), fna),
-                                mk(EQA.len(), fna),
-                            ]);
-                        }
-                        for i in 0..nh[p] {
-                            if valid[i] <= 1e-9 || reach[p][i] <= 0.0 {
-                                continue;
-                            }
-                            let w = reach[p][i] as f64 * valid[i];
-                            let ev = display(cfv[p][i], i, valid[i]);
-                            let e = eq.as_ref().map(|v| v[i]).filter(|x| !x.is_nan());
-                            pa.w += w;
-                            pa.wev += w * ev;
-                            if let Some(e) = e {
-                                pa.weq += w * e as f64;
-                            }
-                            if p == q {
-                                acc.fw += w;
-                                for a in 0..na {
-                                    acc.fsum[a] += w * sigma[a * nh[q] + i] as f64;
-                                }
-                            }
-                            if let Some(c) = pa.cats.as_mut() {
-                                let (mi, di) = cats.cats[p][i];
-                                let ei = e.map(eqa_bucket);
-                                let slots: [Option<usize>; 3] =
-                                    [Some(mi as usize), Some(di as usize), ei];
-                                for d in 0..3 {
-                                    let Some(k) = slots[d] else { continue };
-                                    let a1 = &mut c[d][k];
-                                    a1.w += w;
-                                    a1.wev += w * ev;
-                                    if let Some(e) = e {
-                                        a1.weq += w * e as f64;
-                                    }
-                                    if p == q {
-                                        for a in 0..na {
-                                            a1.fsum[a] += w * sigma[a * nh[q] + i] as f64;
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        let eq = full.then(|| self.equity(p, reach[1 - p], dealt));
+                        acc.note(
+                            p,
+                            &Seat {
+                                reach: reach[p],
+                                valid: &valid,
+                                ev: &|i| display(cfv[p][i], i, valid[i]),
+                                eq: eq.as_deref(),
+                                cats: full.then_some(&cats.cats[p][..]),
+                            },
+                            (p == q).then_some((&sigma[..], na)),
+                        );
                     }
                     // a flop board's turn decision: the same numbers again
                     // under each thing this turn card did to the flop
                     if full && node.street == 1 && dealt.len == 1 && spot.board.len() == 3 {
-                        let is = turn_kinds(&spot.board, dealt.cards[0]);
-                        acc.turns = is
-                            .iter()
-                            .map(|&on| {
-                                if !on {
-                                    return TurnAcc::default();
-                                }
-                                TurnAcc {
-                                    cards: 1,
-                                    fsum: acc.fsum.clone(),
-                                    fw: acc.fw,
-                                    w: [acc.players[0].w, acc.players[1].w],
-                                    wev: [acc.players[0].wev, acc.players[1].wev],
-                                    weq: [acc.players[0].weq, acc.players[1].weq],
-                                }
-                            })
-                            .collect();
+                        acc.split_turn(&spot.board, dealt.cards[0]);
                     }
-                    match out.get_mut(key) {
-                        Some(a) => merge_line(a, &acc),
-                        None => {
-                            out.insert(key.to_string(), acc);
-                        }
-                    }
+                    merge_into(out, key, acc);
                 }
                 cfv
             }
