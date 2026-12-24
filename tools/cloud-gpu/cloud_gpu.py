@@ -49,6 +49,10 @@ ONE_CARD = "precondition failed"
 # Colab units left alone, for the data generator and the owner's own use.
 KEEP_UNITS = 200.0
 MAX_MINUTES = 360
+# Colab takes a machine with a card back 20 to 22 minutes after its start, busy
+# or not, when no browser is connected to it (four of four, 24 Dec 2026). This
+# leaves time to start and to bring the results back.
+CARD_MINUTES = 17
 VM_JOB = "/content/gtopen-job"
 PART_BYTES = 20_000_000
 SCOPES = [
@@ -286,14 +290,25 @@ def rust() -> list[str]:
     return ["cargo", f"+{FALLBACK_RUST}"]
 
 
+# The options of `cargo test` that are followed by a value.
+TAKES_VALUE = {"-p", "--package", "--exclude", "--test", "--bin", "--example", "--bench", "-F", "--features",
+               "--target", "--profile", "--manifest-path", "-j", "--jobs", "--color", "--config", "-Z"}
+
+
 def split_cargo(argv: list[str]) -> tuple[str, list[str], list[str]]:
-    """`cargo test A -- B` as ("test", A, B)."""
+    """`cargo test A NAME -- B` as ("test", A, [NAME, B]): cargo hands the
+    name filter to the program, so it is not part of the build."""
     cut = argv.index("--") if "--" in argv else len(argv)
     head, tail = argv[1:cut], argv[cut + 1:]
     if not head or head[0] not in ("test", "run", "build"):
         raise Trouble("only cargo test, cargo run and cargo build are understood; "
                       "anything else goes after `sh`")
-    return head[0], head[1:], tail
+    args = head[1:]
+    if head[0] == "test":
+        for i, word in enumerate(args):
+            if not word.startswith("-") and (i == 0 or args[i - 1] not in TAKES_VALUE):
+                return "test", args[:i] + args[i + 1:], [word, *tail]
+    return head[0], args, tail
 
 
 def build(kind: str, args: list[str], tree: Path, cargo: list[str]) -> list[dict]:
@@ -445,7 +460,34 @@ class Job:
 
 # ----------------------------------------------------------- one machine
 
-# Read by every kernel that starts on the machine; vm_cell.py goes on from there.
+# Runs as a startup file of the machine's notebook kernel: starting a kernel is
+# plain HTTPS, while running a cell needs a websocket, which the proxy of a
+# Claude session does not carry. The runner is a process of its own; the kernel
+# stays with it.
+BOOT = """
+def gtopen():
+    import glob, hashlib, json, os, subprocess, sys, tarfile, time
+    job = {job!r}
+    try:
+        os.makedirs(job)
+    except FileExistsError:
+        return
+    try:
+        data = b"".join(open(p, "rb").read() for p in sorted(glob.glob("/content/gtopen-part.*")))
+        assert hashlib.sha256(data).hexdigest() == {sha!r}, "the job arrived damaged"
+        open(job + ".tar.xz", "wb").write(data)
+        with tarfile.open(job + ".tar.xz") as t:
+            t.extractall(job, filter="data")
+        runner = subprocess.Popen([sys.executable, job + "/vm_runner.py"], start_new_session=True,
+                                  stdout=open(job + "/runner.log", "w"), stderr=subprocess.STDOUT)
+    except Exception as e:
+        json.dump(dict(state="failed", steps=[], error=repr(e)), open(job + "/status.json", "w"))
+        return
+    while runner.poll() is None:
+        time.sleep(5)
+gtopen()
+del gtopen
+"""
 STARTUP = "etc/ipython/startup"
 
 
@@ -493,19 +535,14 @@ def launch(colab: Colab, name: str, parts: list[Path], sha: str, work: Path) -> 
                 if time.time() > until:
                     raise
                 time.sleep(5)
-    colab.jupyter(name, "PUT", "contents/content/gtopen_cell.py",
-                  {"type": "file", "format": "text", "content": (HERE / "vm_cell.py").read_text()})
+    boot = BOOT.format(job=VM_JOB, sha=sha)
     for i in range(1, STARTUP.count("/") + 2):
         folder = "/".join(STARTUP.split("/")[:i])
         if colab.jupyter(name, "GET", f"contents/{folder}?content=0") is None:
             colab.jupyter(name, "PUT", f"contents/{folder}", {"type": "directory"})
-    startup = (f"import sys\nsys.path.append('/content')\n"
-               f"import gtopen_cell\ngtopen_cell.connect({VM_JOB!r}, {sha!r})\n")
     colab.jupyter(name, "PUT", f"contents/{STARTUP}/00-gtopen.py",
-                  {"type": "file", "format": "text", "content": startup})
-    colab.jupyter(name, "POST", "sessions", {
-        "path": "content/gtopen.ipynb", "name": "gtopen.ipynb", "type": "notebook",
-        "kernel": {"name": "python3"}})
+                  {"type": "file", "format": "text", "content": boot})
+    colab.jupyter(name, "POST", "kernels", {"name": "python3"})
     until = time.time() + 120
     while not fetch(colab, name, "status.json", work / "status.json"):
         if time.time() > until:
@@ -609,8 +646,10 @@ def cmd_run(a) -> int:
     cards = [c.strip().upper() for c in a.gpu.split(",") if c.strip()]
     if not cards or any(c not in CARDS for c in cards):
         raise Trouble(f"cards are {', '.join(CARDS)}")
-    if not 1 <= a.minutes <= MAX_MINUTES:
-        raise Trouble(f"--minutes goes from 1 to {MAX_MINUTES}")
+    most = MAX_MINUTES if cards == [NO_CARD] else CARD_MINUTES
+    if not 1 <= a.minutes <= most:
+        raise Trouble(f"--minutes goes from 1 to {most} here; Colab takes a machine with a card back "
+                      "after about 20, so share long work out over several runs")
 
     name = f"gtopen-{time.strftime('%m%d-%H%M', time.gmtime())}-{secrets.token_hex(2)}"
     work = CACHE / "work" / name
@@ -711,7 +750,8 @@ def main() -> int:
     r = sub.add_parser("run", help="build, start a machine, run, bring back, stop")
     r.add_argument("--gpu", default=DEFAULT_CARDS,
                    help=f"cards to try in order (default {DEFAULT_CARDS}); `none` for a machine without one")
-    r.add_argument("--minutes", type=int, default=30, help="the machine ends itself after this long (default 30)")
+    r.add_argument("--minutes", type=int, default=CARD_MINUTES,
+                   help=f"the job ends after this long (default {CARD_MINUTES}, the most with a card)")
     r.add_argument("--step", action="append", default=[], metavar="COMMAND",
                    help="one command as a single string; repeat for several on the same machine")
     r.add_argument("--send", action="append", default=[], metavar="PATH[=PLACE]",

@@ -19,6 +19,8 @@ on Windows; WSL works), Rust, and a Google account with Colab compute units.
   the same job (below).
 - Anything about Windows: the driver, memory spilling into shared memory, the
   launcher, the installed app.
+- A single solve or test that takes longer than about 15 minutes there. An L4
+  took 4 to 5 times as long as an RTX 5090 on a six-max preflop solve.
 
 ## Using it
 
@@ -35,11 +37,16 @@ on Windows; WSL works), Rust, and a Google account with Colab compute units.
   job wrote. `research/`, `web/research/` and `docs/` are left out; `--need
   research/some-folder` lays one out. A job runs under your own account, but
   think before sending private data.
-- **Long jobs:** `--minutes` (default 30, at most 360) with `--detach`, then
-  `cloud_gpu.py wait NAME`, from any session. Results are kept on the machine
-  for `--hold` minutes (default 15) after the end, then they are gone.
+- **At most 17 minutes with a card** (`--minutes`). Colab takes such a machine
+  back 20 to 22 minutes after its start when no browser is connected to it,
+  busy or not (four of four, December 2026). Share long work out over several
+  runs; what did not fit is listed at the end. A machine without a card may run
+  up to 360 minutes; one was still there after 26.
+- **Leaving before the end:** `--detach`, then `cloud_gpu.py wait NAME`, from
+  any session. `wait` also picks up a run whose terminal was closed. With a
+  card, come back before the 20 minutes are over.
 - **Which card:** `--gpu G4,A100,L4,T4` is the default, in that order of trying.
-  G4 is an RTX PRO 6000 (96 GB), the RTX 5090's chip family. L4 costs the least.
+  G4 is an RTX PRO 6000 (96 GB), the RTX 5090's chip family. T4 and L4 cost the least.
   `--gpu none` takes a machine without a card, for processor work. The large
   cards are often all in use; the command keeps asking until it gets one.
 - `cloud_gpu.py status` shows the units left and what runs; `stop NAME` ends a
@@ -97,7 +104,5 @@ fixed version. Programs are built where you are, for any Colab processor, and
 sent with your changed files; the machine takes the rest of the checkout from
 GitHub and puts it at the same path, because tests look for their data where
 they were compiled. `vm_runner.py` runs on the machine and does the rest there.
-A notebook cell waits for it, because Colab takes back a machine whose notebook
-is not running anything.
 
 Tests of the tool itself: `python -m unittest tools/cloud-gpu/test_cloud_gpu.py`.

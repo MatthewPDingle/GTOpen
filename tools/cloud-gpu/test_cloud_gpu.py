@@ -54,6 +54,9 @@ class Steps(unittest.TestCase):
         self.assertEqual(
             g.split_cargo("cargo test --release --test gpu -- --ignored a::b".split()),
             ("test", ["--release", "--test", "gpu"], ["--ignored", "a::b"]))
+        self.assertEqual(
+            g.split_cargo("cargo test --features gpu -p solver --lib multiway -- --ignored".split()),
+            ("test", ["--features", "gpu", "-p", "solver", "--lib"], ["multiway", "--ignored"]))
         with self.assertRaises(g.Trouble):
             g.split_cargo(["cargo", "bench"])
 
