@@ -1,0 +1,282 @@
+# My Hands: the opened hand
+
+The replay, WHY, ODDS, which hands a WHY line means, the layout and OPEN IN BROWSE. The check itself is in [my-hands.md](my-hands.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+
+## The replay
+
+The open hand is a REPLAY (`web/js/hand_replay.js` the pure part,
+`node tools/test_hand_replay.mjs`; the view is `replayHtml` in `my_hands.js`):
+`replayFrames(hand)` is the table after each action (frame 0 the deal, one
+frame for each later street's cards), and a frame of the user's own action
+carries `mine`, its index in `timeline(hand)`, where the checker's decision
+sits (`entries[k].d`), so the replay judges nothing itself. The seats are in
+preflop order, which is clockwise, and `seatSpots` puts the user at the
+bottom. Who is still in must be plain at a glance (Pan, 2026-12-17: "It's hard
+to see who is the villain"): a seat still in against the user is `.mh-seat.vs`
+(a lit box, bigger blue card backs), a folded one `.out` fades far back; keep
+that gap when restyling the table. It opens at the deal (`S.step` null; Pan, 2026-12-17: "start these
+from the beginning"), NEXT MISTAKE jumps to the next costly decision, it steps without
+drawing the list again (`stepTo`), and the arrow keys work while it is on
+screen. Green / yellow / red are `lossClass` of `counted(d)`, the same as the
+list's numbers.
+
+## How the hand ended
+
+The replay's last step is HOW THE HAND ENDED (Pan, 2026-12-17, at the last
+action of a river bet that was called: "Do I not get to see the outcome of my
+hands?"). The reader keeps it as `hand.end` (`endOf` in `hand_history.js`):
+`won` by seat from the "collected" lines, `shown` only from a "shows [..]"
+line (the SUMMARY says "showed" of the user even when nobody showed, so it is
+not read), `rank` the file's own words for a shown hand, `out` a CoinPoker
+cash-out ("cashed out the hand for", paid by the site and not from the pot),
+and `runs` for a hand run more than once (each board with its winners; the
+first board stays the hand's `board`). `replayFrames` adds one frame with
+`end: true`: the uncalled part of the last bet goes back, the pot is paid,
+`net` is the user's stack after less before, `rake` the pot less what was
+taken (null with a cash-out). `endWords` writes the panel (`endPanel` in
+`my_hands.js`), the table turns the shown cards over and puts WINS on the
+seat, the strip gets a RESULT dot. The result is plain ink, never green or
+red: those colours mean a decision against the solve, and losing a pot is
+not a mistake. A session read in before 1.48 has no `end`; the last step
+then says to drop the file again, and `addFiles` puts the endings on the
+hands the sessions already hold (`fillEnds`, saved without `fresh`, so no
+check is lost and no session is made). Checked on Pan's own export
+(16,290 hands): see the pull request. Page only.
+
+## WHY
+
+WHY IN THE OPENED HAND (Pan, 2026-12-17: "show the WHY for each of my
+decisions in the hand review"; server level 26, `WHY_LEVEL`): while a hand's
+flop is solved the worker also splits, for the user's own two cards, what the
+bet or raise gains over the check or call (`why_of` in `hands.rs`: one hand
+of `reasons_step` against the other player's whole range, about 0.2 s on a
+flop and a few thousandths on later streets, beside a solve of many
+seconds) and keeps it on the decision as `why: {base, target, river, gain,
+parts, who}`. The bet explained is the user's own when they made one, else
+the one the range makes most. `who` names the other player's kinds of hand on
+the board AT THE DECISION (`report::classify` with the turn and river cards,
+not `story_groups`, which knows the flop only). Where nothing can be said it
+is `why: {none}`: "fold", "plain" (nothing to compare), "range" (the range
+hardly ever checks and the user bet too: no solved check, and the worker does
+not run WHY's hidden solve, which would cost a second solve per hand; the page
+points to Browse) or "quiet" (the range hardly ever bets and the user did
+not). The user's own hardly played action was solved on already, so it always
+has its WHY. The page part is `web/js/hand_why.js` (pure, `node
+tools/test_hand_why.mjs`; rows and words come from `why.js`, so they read as
+Browse's popup does) and `whyBlock` in `hand_panel.js` (the answer panel of
+one decision, a page part of its own), under the solve's mix in
+the replay panel. EVERY CHOICE (Pan, 2026-12-18, of a call the solve folds:
+"it's comparing a raise to my call, but folding is the best action... I'd
+also like to see why folding is best"; server level 27, `WHY_LEVEL`): the
+worker also keeps `whys`, the user's action against every other choice at
+the decision (`whys_of`, `split_of`), each the same exact split. The engine
+compares any two actions as long as the one explained is the LOUDER (fold,
+then check or call, then bets and raises by size; `reasons_plan`), so a fold
+is explained by the call it is compared with. A call ends the betting, so
+the other player has no reply to it: it gets one stand-in reply that every
+hand takes (`closes`), and its split has six parts, read with their own
+words (`CALL_LABELS` in `why.js`: Ahead, Catches up, Bluffs later, Loses,
+Loses later, and Chops for the pot it splits with the same hand, the `split`
+part; kinds of call in `callType`). A fold is always "solved" (nothing follows it);
+a choice the range hardly makes has no solved line and is left out, and the
+hidden solve is still not run here. The page (`decisionWhys`) shows at most
+three blocks: where the user's action lost chips the solve's best action
+comes first with "X is best" in its heading, then the others by how often
+the solve takes them with these cards. Each split costs about what `why`
+does, so a decision with four actions adds about half a second on a flop. A
+hand checked before level 27 has no `whys` (`lacksWhy`; before 26 no `why`
+either): the page shows the one comparison it has, and a WHY button under
+the hand (`whyButton`, `whyOne`) runs that one job again through
+`/api/hands/run`, without its Lab export so SHARE SOLVES is not offered the
+flop twice, and the new result takes the old one's place. Only a result that
+is `ok` may do that (`keep_result` in `hands.rs`, level 39): an error or a
+flop left out for want of room on the card goes beside the kept check as
+`refresh_failed: {error, left?}`, the page says so under the hand
+(`refreshNote`, `node tools/test_hand_refresh.mjs`), and the next success
+takes it away. A kept split says
+which rules made it (`v`, `SPLIT_RULES` in `hands.rs`, `RULES` in
+`hand_why.js`; 3 since level 37, `RULES_LEVEL`): a hand with a split of older
+rules gets the same WHY button (`oldRules`), and where one of its lines may
+not mean what it says also a sentence under the decision (`oldNote`), since
+the kept numbers cannot be split again. Browse's WHY still
+explains bets and raises only; WHY for every action there is scoped, not
+built.
+
+## Odds
+
+ODDS IN THE OPENED HAND (Pan, 2026-12-18: "see my pot odds when facing a
+bet, how much equity I have, and what's my EQR. Seeing MDF would be helpful
+too. Show the equations intuitively. When it recommends making a bluff, I
+want to see how often that bluff needs to work"; server level 28,
+`ODDS_LEVEL`; `web/js/hand_odds.js`, pure, `node tools/test_hand_odds.mjs`;
+`oddsBlock` in `hand_panel.js`, on top of the WHY blocks): one block of rows at
+a decision after the flop, each a name with a tooltip, the number, a bar with
+a line at the number it is read against, and the sum written out in the
+hand's own amounts. The amounts come from the played hand (`moneyAt`, off
+`replayFrames`; a bet bigger than the user can call counts as far as they
+can call it), the values from the decision. Facing a bet: pot odds = call ÷
+(pot + call); equity = `d.eq`, the cards' showdown equity against the range
+the other player brings to the decision (`HandView::eq`, kept by the worker);
+EQR is defined so that the three close: the call is worth `got × (pot +
+call) − call`, so `got = (EV call − EV fold + call) ÷ (pot + call)` and EQR =
+`got ÷ equity`, and the net row's "you get less you need" times the pot is
+exactly the gap between call and fold in the list above it. This is NOT
+Browse's EQR (`rangeStats`: EV ÷ (equity × pot), which is 0 for a hand that
+is indifferent between calling and folding): the hand review's is the one
+that answers "is my equity enough for these pot odds". After a river or
+all-in call nothing is left to come, so it is 100% less rake (the worker's
+test holds that). MDF = pot before the bet ÷ (that pot + the bet), beside
+`1 − freqs[fold]`, what the solve continues of the user's RANGE. A bluff:
+for the user's own bet or raise, and for each one the solve makes with their
+cards (the best action, or 5% of the mix), when its WHY split against the
+quieter action is a bluff or semi-bluff (`betType`, read off `d.why` /
+`d.whys`; a size with no split of its own takes the kind of the user's own
+bet): folds needed = risk ÷ (risk + pot), beside `d.folds[a]`, how often the
+other player folds to action `a` as the solve replies to someone holding the
+user's two cards (`folds_of` in `hands.rs`, `Solver::action_shares`, which
+leaves out the hands those cards block; null for a bet the range hardly
+makes that the user did not make). A value bet gets no bluff row. A hand
+checked before level 28 has no `eq` and no `folds` (`lacksOdds`): the sums
+that need neither show at once, and the button under the hand (it reads ODDS
+when the hand has its WHY already) runs the one job again as WHY's does.
+Colours: the bars are grey-blue on purpose; green, yellow and red mean a
+decision against the solve in this panel. Not before the flop (no equity is
+kept there) and two players only.
+
+## Which hands a WHY line means
+
+WHICH HANDS A WHY LINE MEANS (Pan, 2026-12-21, of "Value: called by second
+pair, third pair and weaker top pair": "I'd like a more detailed breakdown
+of which of those are calling me. Any second pair? Just third pairs with a
+flush draw or backdoors? ... tooltips showing a mini hand grid with which
+hands are being referenced, and what percentage of their range it makes
+up"; server level 32, `WHO_LEVEL`; `web/js/hand_who.js`, pure, `node
+tools/test_hand_who.mjs`; `whoTip` in `hand_panel.js`). The worker gets a
+hand's split with `Solver::reasons_one`: the same single walk as
+`reasons_step` for one hand, the same numbers, and beside them one `Against`
+per holding of the other player (its share of the range as the user's cards
+meet it, whether the user is ahead of it, and per reply the part it went to,
+the amount and how often the holding gives the reply). A PIECE (a holding
+with its suit twins) stays the unit of the split: with shared card branches
+only the twins' sum is the hand's value against them, so a piece's amount is
+shared among its holdings by weight, never read per twin (the test
+`one_hand_at_a_time...` in `tests/reasons.rs` fails on a suit-symmetric
+board otherwise). `hands.rs` keeps that compactly, as flat lists of whole
+numbers, because a session holds thousands of decisions and the page reads
+the whole results file: `opp` on the decision (`opp_of`: per kind of hand,
+`8 * made + draw` of `report::classify`, the share of the range the user is
+ahead of and behind; per chart cell, `chart_cell`, its share) and `from` on
+each split of `whys` (`from_of`: per part, per kind an amount in thousandths
+of a bb and the share of the range that is hands of that kind GIVING THE
+REPLY, and that share per chart cell). Shares are hundredths of a percent.
+A holding level with the user's cards is the kind `SAME_HAND` ("The same
+hand" in the tip), on no side. A RAISE can feed a line named for a call (a
+weaker hand's raise is value): it counts like a call and the line then
+reads "call or raise" (`raises` in `from`); in a line about folds (the
+river bluff of raising back) its amount counts and its share does not.
+`why` (the one comparison older pages read) does not carry `from` a second
+time. The page: a WHY line is one tip target (`.wr`, `display: contents`,
+so `tooltip.js` takes its children's boxes; `data-tip-click` opens it on a
+tap), and its tip shows a 13 x 13 chart of the other player's range (a
+block as tall as the hand's weight in the range, its left part in the
+line's colour as wide as the share of that hand in the line; a cost has no
+colour of its own, its bar is grey, so its hands are lit in one blue,
+`WHO_COST`: a lighter grey on the range's grey could not be told apart,
+Matt, 2026-12-23) and a table:
+the kinds of hand that bring most (`WHO_ROWS`, the small ones as one last
+row), each with its amount, its share of the range and how many of that
+kind give the reply, counted against the hands of that kind on the line's
+side of the user's hand (weaker top pair against the top pair the user
+beats). A kind that comes with and without a draw gets a row for each
+(`EXTRAS`: flush draw, open-ender, gutshot, backdoor flush draw on the
+flop, no draw), which is what answers "only the third pairs with a flush
+draw?". A call against a fold has no reply to count, so that column is
+left out. The box is the chart with the table beside it and nothing else,
+at every place on the screen (Matt, 2026-12-23, twice: "look at all the
+empty space"): `#tip` has `width: max-content`, because a fixed box left to
+the browser is only as wide as the room right of its `left` and came out
+narrower at the window's edge than `position()` had measured it, and the
+room is the window LESS its scroll bar (`clientWidth`, not `innerWidth`: a
+bar takes 15 px on Windows and none in headless Chromium, so test tips with
+`--hide-scrollbars` off). Under 860 px of window the table goes under the
+chart. A hand checked before level 32 has no `from` (`lacksWho`): its
+lines say so in their tip and a WHICH HANDS button under the hand runs the
+one job again, as WHY's and ODDS's do. Browse's WHY does not have this yet.
+
+## Layout
+
+THE OPENED HAND'S LAYOUT (Pan, 2026-12-19, of ODDS and WHY in one long
+column beside the table: "it seems suboptimally arranged. The Odds & Why
+headers blend in a bit too much", then "I wonder if the odds and why
+sections would be better as collapsible sections"): `replayPanel` returns a
+step in two parts. `say` goes beside the table (the action with its verdict
+on the same line, the solve's mix, ODDS, the notes); `under` goes under the
+table across the whole width (`.mh-under`): the WHY blocks two side by
+side (`.mh-whys`). The top and the WHY blocks use ONE grid template
+(`--mh-cols` on `.mh-replay`: two columns of one width, one column under
+954 px of room), so the table stands over the first WHY block and the
+words and ODDS over the second, edge on edge (Pan, the same day: "align
+the top sections ... with the why boxes below"); keep the two on that one
+template, and the table no wider than its column. The arrows and street
+dots (`.mh-strip`) sit right under the table, inside its column
+(`.mh-left`), over the WHY blocks (Pan, the same day: "directly below the
+table, above the WHY sections ... I don't think it'll move"): nothing over
+them changes height, so they are in one place at every step of every
+hand. That line is ALWAYS one line (Pan, the same day: "Fit that all into
+a single line"): `.mh-left` is a size container, and a column under 780 px
+(his own is about 715 to 760) closes the gaps and shows the short street
+names (PRE, END; `STRIP_NAME`'s `.c` and `.s` parts), one under 640 px the
+first letters; after that the dots shrink (never wrap it). The table is
+300 px tall (Pan, the same day: "make the table less vertically tall so
+that the navigation line ... doesn't extend below the Odds box"): table
+plus arrows end at 341 px, ODDS when facing a bet at 344; 300 is the least
+that holds two seats with cards and badges, the board, the pot line and
+two rows of chips (`ry: 32.3` and `chip` of the 'wide' shape in
+`hand_table.js` go with that height, change them together). Only the step on screen is drawn
+(`.mh-say`, `.mh-under`); no room is kept for longer steps, so the table of
+streets comes right under what the step shows (Pan, the same day: "move
+the hand history section at the bottom up ... No need to leave blank space
+when Odds/Why aren't shown"). The arrows do not need that room, they are
+over it. One thing must hold: a shorter step makes the page shorter, and
+with the page scrolled further than it is then long the browser would
+slide the arrows down under the pointer; `drawOpen` keeps that much empty
+room at the very END of the page (a bottom margin on the panel, never
+inside the hand) and gives it back when it can. Step and fold through
+`drawOpen`, not `cell.innerHTML`. A
+block is `blockHtml`: a band (`.bh`, a button) with the name on a lit tag
+and what the block is about in plain ink, the rows under it. The band must
+not be called `.hd`: `.mh-open .hd` is the street table's header and its
+small spaced capitals were what made the headers blend in. A click on a
+band folds ODDS, or every WHY block, to the band alone with the block's
+main numbers on it (`S.fold`, `readFold`, kept in the browser under
+`gtopen-hands-fold`; open by default). Not tooltips: too much to read in
+a box that goes away, and two WHY blocks could not be compared. In ODDS a
+line (`.sep`) parts the call's rows, MDF and the bluffs. The user's own
+bluff bet counts the chips they put in (`moneyAt`'s `did`), not the tree's
+nearest size for it (a bet of 36.4% of the pot is solved as 36%, so a
+raise to 7.5 over it was 7.42 in the tree). Page only.
+
+## Open in Browse
+
+OPEN IN BROWSE in an open hand (`browse` in `my_hands.js`, `openHandSpot` in
+`app.js`) puts the hand's flop into Setup, builds, solves and opens Browse at
+the user's decision with their cards picked. Its Bet sizing is WIDER than the
+check's (Pan, 2026-12-17: the fields should match the hand "but also
+include/enable other common bet sizes and lines"): `browseMenus(hand)` gives
+`BROWSE_MENUS`, a ladder from 33 / 75 / 125 on every street with turn and
+river leads down to the flop's two sizes alone, each with the hand's real
+sizes on it (`handTree(…, wide)`: a real bet within 15% of a menu size takes
+its place, `SAME_BET`, any other is added; a real raise is added beside the
+menu's 60). The page builds them widest first and keeps the first one with
+room (`roomFor`: the tree solves whole on the graphics card as it is now,
+`vram_mb <= gpu_cap_mb`, or with no card has at most `CPU_ROOM` decision
+points); a build the server refuses for memory is passed over without an
+error (`buildTree({ quiet })`), and with room for none the check's own spot
+is built as before. This is automatic on purpose, with no setting (Pan wants
+none): a single-raised pot 100 bb deep with the whole top rung is over 70 GB
+on a card, a 3-bet pot 16 GB, and each build takes under a second. The tree
+is then not the check's, so a decision's stored `path` (action indices in the
+check's tree) is not used: `browsePath` walks the job's own steps down the
+tree that was built (an action by kind, a bet or raise by the nearest amount,
+as `pick_action` does). The check itself keeps its small menus: it solves a
+session's worth of flops.

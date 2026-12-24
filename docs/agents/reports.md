@@ -1,0 +1,126 @@
+# Reports
+
+In short, the queue and time estimate, overlapped flops, turn cards, WHY, turn and river reports. Size comparisons are in [solving.md](solving.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+
+## In short
+
+REPORTS "In short" (`web/js/report_short.js`, `node tools/test_report_short.mjs`):
+the block on top of an open report that says its main points in words at the
+ribbon's decision. It is page only and reads what the report already stores
+per flop (action frequencies, the actor's EV, the `made` hand classes), each
+flop weighted like the page's other aggregates, so it works on old reports
+and solves nothing. `inShort(rows, {names})` returns lines made of pieces
+(`t` text, `b` stressed, `tex` a kind of flop that is also a flop filter key,
+`board` a flop), and the page turns `tex` and `board` into links. A kind of
+flop needs three flops (and 5% of the report's) to be named, and a line shows
+only when its two extremes differ enough; keep the wording plain. Ordinary
+reports name the players with `posName` (the report's `spot.positions`, else
+OOP / IP): never write OOP or IP into a Reports label.
+
+## Queue and time estimate
+
+The report queue and time estimate (`crates/server/src/report_queue.rs`,
+`web/js/report_form.js`, `node tools/test_report_form.mjs`): one report runs
+at a time. `POST /api/reports/queue` takes the body of `/api/reports/run`; it
+starts the report when nothing runs and otherwise keeps it in line (`{ok,
+queued, position, id}`; 409 for a name that is running or waiting). A report
+worker starts the next one as its last step, `/api/reports/status` lists the
+line in `queue`, `POST /api/reports/queue/remove {id}` takes one out, and STOP
+stops only the running report. The line is in memory only. `/api/reports/run`
+itself still answers 409 while a report runs (Browse's best size box relies
+on it). `POST /api/reports/estimate` (same body, the name may be empty)
+answers `{flops, estimate?: {seconds, basis, from, why_unknown?}}`: the flops
+times the mean seconds per flop of the newest report of the same spot
+(`basis: "same"`; the spot without board and seat names), else of the newest
+report (`"other"`, rough; always for a sweep). The paces are taken when the
+library is listed. The New report form shows the spot it runs, the estimate,
+and ADD TO QUEUE while a report runs.
+
+## A batch's steps overlap (reports and My Hands)
+
+A batch's steps overlap (`crates/server/src/pipeline.rs`; reports and MY
+HANDS): a flop is set up (`board_set_up`, `set_up_job`), solved (`board_play`,
+`solve_job`) and read out (`board_read`, `read_job`), and with a usable card
+the next flop is set up and the last one read out while the card solves. Only
+when things run changes, never an answer: `Room` holds a flop back until it
+fits the memory cap one flop was judged against (it is not stored smaller
+instead), and `Card` lets one of the batch's solves on the card at a time and
+measures the card's budget while none is on it, so anything a read-out solves
+on the card must go through `Card::alone`. The set-up also works out the
+card's start (`GpuReady`: the plan, and arenas the card zeroes itself; only
+for a solver nothing has touched), and `KeepStaging` keeps the pinned buffer
+for the batch. Without a card the flops go one after the other. A row's
+`seconds` is the time spent on the flop, `wall_seconds` its share of the
+report's clock, which the estimate goes by. `tools/research/batch_timing.py`
+times two servers on the same reports and hands and says whether every answer
+is the same; `crates/solver/examples/report_phases.rs` times the steps of a
+flop on the card.
+
+## Turn cards
+
+Turn cards in reports (`TURN_KINDS` / `turn_kinds` in
+`crates/solver/src/report.rs`, `web/js/report_turns.js`,
+`node tools/test_report_turns.mjs`): at a flop board's first turn decision and
+the replies to it, a line summary also holds `turns`, the node's numbers once
+per kind of turn card (over, pair_top, pair_low, flush, straight, blank; a
+card can be several). The page pools them over flops in the Turn cards view
+and adds a line to In short. The JS test reads the Rust test's cases, so the
+two rules cannot drift apart. Reports from before 1.18 have no `turns`.
+
+## WHY in reports
+
+WHY in reports (`why_summary` / `STORY` in `crates/solver/src/reasons.rs`,
+`board_why` in the server, `web/js/report_why.js`,
+`node tools/test_report_why.mjs`): a run with `"why": true` also runs Browse's
+WHY at each player's first bet on every board (the root, and the reply to a
+root check) and keeps it by kind of hand as SUMS (`why` on those two line
+summaries), so the page pools flops by adding and reuses `why.js` for shares
+and words. `STORY` must match `GROUPS` in `web/js/why.js` (the test checks).
+The explained bet is each flop's most used size. It is skipped for sweeps and
+with a trust dial, costs run time (`why_seconds` per flop, which the estimate
+counts when a report of the spot has timed it), and STOP is heard between its
+steps.
+
+## Turn and river reports
+
+Turn and river reports (`web/js/street_report.js` the arithmetic and words,
+`web/js/street_report_view.js` the page, `node tools/test_street_report.mjs`):
+Browse's TURN REPORT / RIVER REPORT button at the card picker
+(`browser.onStreetReport`) hands its path to REPORTS, which reads ONE decision
+of the new street on every card over `/api/node` (four at a time, seconds) and
+keeps it as a "level" per line of the street (`''` the first to act, `'0'`
+after action 0, ...). It is PAGE ONLY: no endpoint, no file on the server; a
+report lives in the browser's IndexedDB (`gtopen-street-reports`, a small row
+for the library and a big one with the numbers) and the library lists it
+before the server's reports. Everything read later (another level, WHY per
+card for KIND OF BET and Compare, the rivers of Barrel paths, the size sweep)
+needs the same solve to be open still (`sameSolve`: the spot and the
+iteration), else the page says so in one sentence. Rules worth keeping: every
+card is exactly ONE kind (`cardKind`: pairs the board, flush, straight,
+overcard, high card T+, blank, in that order; the pair, flush and straight
+rules are `report_turns.js`'s and the test holds them together) so a grid per
+kind adds up to the whole; hand kinds are `handGroup` (coarser than WHY's
+list; a pocket pair under the top card is split at the board's second rank,
+"KK to 88" against "Low pairs (66 to 33)") as held BEFORE the new card by
+default, and the sentences of In short count a hand only on the cards that
+did not change its kind (55 on a 5 is a set); range numbers weight a hand by
+reach x valid like the rest of the app, the bar height of a grid cell is reach
+alone; WHY is asked only on cards where the range takes both actions at
+least 5% (`whyAsk`), never on the others, because the server would solve a
+private copy per card; bets are a ramp of reds by size (`actionColors`) and
+not Browse's four fixed shades, since two sizes side by side must be told
+apart. "Try sizes that are not in the solve" builds the street as a spot of
+its own (`streetSpot`: both ranges as their reach at the street's first
+decision, the pot and stack there, the same menus) and runs the ordinary
+size sweep on that one 4- or 5-card board, saved as "Best size <board>
+<seat>". Two players only. Layout rules Pan set
+while testing: the Chart is ONE CSS grid with a track per card, so columns
+cannot overlap at any width; every hand grid is the same box in every view
+(`.sr-grids`, four to a row, never under 330 px, text in a line that cannot
+widen it); Chart, Grids and Barrel paths share one grouping (`S.by`: kind of
+card, rank or suit); a river read keeps one sum per river card and its kind
+(`rivers[..].v === 2`) so it can be grouped any way when drawn; a card in a
+name or a menu is written in its suit colour (`cardsHtml`, `SUIT_COLOR` in
+cards.js). The hand filter of the Grids is a FILTERS panel beside them that reuses
+Browse's `.filter-row` look and rules (point to preview, click to keep,
+INCLUDE / EXCLUDE, `S.hands`), not a row of chips. Browse's old runouts report was removed for these reports.

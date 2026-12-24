@@ -1,0 +1,149 @@
+# WHY: why a hand bets
+
+How the split is worked out and which words the page uses. WHY in reports is in [reports.md](reports.md), in My Hands in [my-hands-replay.md](my-hands-replay.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+
+## How it works and what it says
+
+Browse's WHY view (why a hand bets; `crates/solver/src/reasons.rs`,
+`crates/server/src/why.rs`, `web/js/why.js`): with both strategies fixed a
+hand's value is linear in the other player's reach, so `POST /api/why {path,
+base?, target?, groups}` values every hand against each piece of that range (a
+combo with its suit twins) after the check and after each reply to the bet,
+and returns per hand the bet-minus-check EV split into `parts` (gains
+value / denial / bluff / draw / later / block; costs lost / pays / bloat /
+raised; `split` is a gain from hands level with the hand: a fold gives up
+their half of the pot, a call against a fold wins the other). What one kind of the other
+player's hands on one side of the hand brings by one reply goes WHOLE to one
+part, by the reply, its sign and who is ahead on the board AS IT LIES (not on
+equity). A gain from a better hand that stays in is `draw`, `later` or
+`block` by HOW THE POT ENDS (`traverse_ends_against`, `Ends` in
+`best_response.rs`: the value by showdown won, pot taken, split, fold,
+showdown lost): the hand gets there, the better hand folds to a later bet, or
+the hand only loses less. Until 1.67 all three were `draw`, and Matt's A4 on
+T55 read "Improves: called by quads, with a bigger pot for when it improves"
+(23 Dec 2026). `how` gives every part's amount by those five endings (a part
+of folds goes by the endings the fold saves the hand from), then how much of it
+the other player's raises bring, how often its hands meet the hand, and how
+often the hand then gives up (`HOW` in `why.js`). `kinds` says of every kind
+on every side how much of the range it is and how much of it folds, calls and
+raises. The page picks its words by them: "raised by worse: ace high" where the ace high that brings
+the value raises rather than calls, "folds out air before they can bluff or
+catch up" where a check would mostly end in a fold, "before a free card" where
+it would end in a lost showdown, "Wins less: called by top pair, which pays
+more after a check" where the pot is not what costs, "and has to fold" by how
+often it does, "most / half the / some" for a kind that folds on one line and
+stays in on another (`namesOf`), and a last line that says what they do and how
+much of what stays in the hand is ahead of (`factsText`). Read by two Opus 5.6
+agents over 100 flops, one of them blind (old words against new on 60 spots
+nobody had worked on: 59 for the new); what they found is what these rules
+are. THE WORDS ARE HELD AGAINST THE CARDS: `tools/why_check` solves flops
+of a list, keeps every holding's numbers, prints the page's words over all of
+them (`read.mjs`), tries rules without solving again (`rules.mjs`) and counts
+every name of a hand that is untrue where it stands (`check.mjs`): run it
+after any change to the rules or the words. The reply also has `who`: which of the
+caller's `groups` (one label per hand of the other player, in `/api/node`
+order; the page sends its own hand types) each part comes from. The other
+player's hands that are LEVEL with the hand (as strong on the board as it
+lies: AK against AK) are listed apart, as group 255 (`SAME_HAND`), whatever
+the caller's label, and the page names them "the same hand": raw equity
+alone put them "behind", and AK was told it was behind "better ace high"
+(Matt, 21 Dec 2026). The parts sum
+to the EV gap exactly (`cargo test --release -p solver --test reasons`). After
+each of the two actions the hand plays its BEST REPLY to the other player's
+solved strategy, worked out once against the whole range and held fixed
+(`ReplyPolicy`, `best_reply_policy` / `traverse_reply` in
+`best_response.rs`), not its average strategy: a hand that never checks has
+no solved play after a check (the average is weighted by the hand's own
+reach), and valuing the check by it made every such bet look too good
+(audit of 2026-12-04, `why-audit` in the project files). So the gap equals
+the one `/api/node` shows only for hands that take both actions. The best
+reply is right only where the other player's side of the line is solved: an
+action the range takes under 5% of the time (`PLAYED`; `ReasonsPlan::unsolved`)
+is a line nobody was trained on, and reasons read off it ARE WRONG, not just
+rough: the unsolved line plays badly against some hands, and that shows up
+as a reason to bet (KK on As9h5s read "draw +1.8" against aces, where the
+solved check says it pays them; 2026-12-05). So the server never splits on
+such a line as it stands. `why.rs` makes a PRIVATE COPY of the session's
+solver (`Solver::fork`), holds the play on the way to the decision as solved
+and makes every hand take the hardly played action half the time
+(`play_sometimes`, which also starts that line anew with `forget_below`),
+solves the copy on (`line_copy`, `report_solve_watch`, GPU when there is
+one), splits on the copy and shows the answer with the session's own
+frequencies and shares (`ReasonsView::show_as`, `aside: true`). The
+session's solver, strategy and locks are never touched, and nothing of this
+is a control on the page: the user asked for exactly that (2026-12-05, after
+a visible "SOLVE THE CHECK" button and its 10% lock confused him). Do not
+bring a lock, a button or a "rough" mark back. One copy is kept per session
+for the other bet sizes at the decision (`WhyState::aside`); it goes when a
+solve starts or the spot is replaced. A decision BEHIND a hardly taken step
+(`Solver::rare_step`) is refused with a plain sentence, and a bet the range
+hardly makes is not explained unless its size is picked on the tiles
+(`whyQuiet` in `browse.js`). Reports do the same per flop for a range bet
+(`board_why`; the summary's `aside`), and their page leaves out only flops
+whose bet is hardly made, or old reports' range-bet flops (`poolWhy`'s
+`left`). Do not "fix" an unsolved line with the best reply: it feeds on the
+other player's leftover play and reports about zero. `target` defaults to the bet or raise used most, `base` to
+the check or call. It is refused (409) while a solve runs. The work is done
+in short turns so Browse keeps answering; `GET /api/why/progress` is `{running,
+done, total, line, line_rounds}` (`line`: the private copy is being solved
+first); only the newest request is worked on, one in flight ends with a
+409 if the iteration, the locks or the loaded spot change, and the last eight
+answers are kept. Two players only. HOW IT IS WORKED OUT (2026-12-17, the
+user asked for speed): not one EV traversal per piece for all the player's
+hands (`traverse_reply`, the plain way: hundreds of walks of the whole tree
+on a flop, minutes), but the tree walked the other way round, up to 32 of the
+PLAYER'S hands at a time against every opponent hand at once
+(`traverse_reply_against` in `best_response.rs`; `reasons_step` takes a range
+of the player's hands, `ReasonsPlan::turn` says how many to give it at a
+time). A hand with a written-down best reply takes one action at each of its
+decisions, so it is only carried down that line, and the other player's
+strategy at a node is read once for all the hands carried there. Same
+numbers, about a fiftieth of the work: a wide single-raised flop (360 hands
+against 472) took 179 s the plain way and 3.3 s this way on 4 cloud threads,
+every gain and part equal to six decimals. The rows are summed in f64 on
+purpose: a row adds thousands of wins and losses that mostly cancel, and in
+f32 it drifted in the fourth digit. `tests/reasons.rs` keeps the plain way
+(`split_piece_by_piece`) and holds the two together on turns, rivers and
+flops with and without suit symmetry; keep that test when touching either.
+What is still slow is a RANGE BET: the private copy has to be solved first
+(next sentences), and that is a solve, not a split. The page's words, hand-type lines
+and colours are in `web/js/why.js` (`node tools/test_why.mjs`); the bars draw
+the gains in `GAINS`' order because red beside orange is hard to tell apart
+for colour-blind readers. The words the user asked for (2026-12-05): the part
+`denial` reads "Equity denial"; `draw` reads "Draw" for a hand that is drawing
+and "Improves" for any other (ace high that can pair up; the user, 2026-12-18:
+"is this draw WHY considering draws to two-pair or what?"; `partLabel`),
+`later` "Bluffs later" (either is "Wins later" when it is as much the one as
+the other), `block` "Loses less" ("called by" or "raised by ..., and loses less
+than after a check"; a top pair that bet the river and folded to a raise once
+read "folds out straights", the user, 2026-12-21: "I don't believe for a
+second"), `split` "Takes the chop". `denial` is "Stops bluffs" on the river,
+where no card comes, and a raise against a fold has all its folds in one line,
+"Wins the pot" (`withPot`): a fold denies nothing there. A kind of hand that is
+on lines of both sides gets its side said ("weaker flush draws", "better flush
+draws"), as the hand's own kind always does. A split shows five lines, six when
+the next weighs about as much, and the others as "The rest", so the lines add
+up to the total (`popRows`). Numbers from a server or a
+check of before 1.68 keep all three gains
+under `draw`: they read "Draw / block ... still does better than after a
+check" (`told`). Every hand that bets gets a KIND OF BET on top of the money
+split (`betType`, `typeLabel`: value bet, equity denial, bluff, semi-bluff, block
+bet, which only a small bet against a check can be); a range that hardly ever checks gets one "Range bet" line on top of the
+WHY tab (`rangeBet`), since a range bet describes the range and not a hand;
+and a hand that mixes is told that balance sets how often it bets
+(`popFoot`). In a solved strategy no hand bets at a loss "for balance", so
+balance is never a part of the split. The reason word in a cell sits bottom
+left (`.matrix.why`), which `cell_text.js` reads from the style sheet
+(`remeasureGridText`). The reply is per combo and the page shows it per combo
+too (the user's wish, 2026-12-04): the hover popup has the hand's combos
+together (`cellStory`, weighted by how often each bets), their total "bet −
+check" (`netOf`), and one line per combo (`comboStories`: bets, gains, costs,
+net); in the WHY view the HANDS tab shows each combo's own rows and words
+(`whyCombosHtml`). The popup's top rows are the combos TOGETHER, so a row
+that is true of half the combos or fewer says which (the user's wish,
+2026-12-07, after Q8s on a spade flop read "Value: called by top pair" when
+only Q♠8♠ bets for value): `partCombos` gives the combos a part comes from,
+`comboSubset` / `subsetWords` name them the shortest way ("Q♠8♠", "with a
+♠", "3 of 12 combos"), and the row starts "Only Q♠8♠:". The heading does the
+same for the kind of bet (`comboKinds`): "Bluff (Q♠8♠: value bet)". A reason
+most combos share is left untagged, to keep the popup short.
