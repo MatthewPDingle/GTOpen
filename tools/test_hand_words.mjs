@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readHistory } from '../web/js/hand_history.js';
-import { preWords, timeline, num, sideWords } from '../web/js/hand_words.js';
+import { preWords, timeline, num, sideWords, potShare, shareText, sizedDecision } from '../web/js/hand_words.js';
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
 const { hands } = readHistory(readFileSync(new URL('./fixtures/hands_sample.txt', import.meta.url), 'utf8'));
@@ -44,7 +44,12 @@ assert.equal(preWords(byId('9005')), 'Opened, everyone folded');
   assert.deepEqual(t.map(e => e.text), ['Call 1.5', 'Check', 'Call 1.8', 'Check', 'Call 6.8', 'Check', 'Fold']);
   assert.deepEqual(t.map(e => e.first), [true, true, false, true, false, true, false]);
   assert.equal(t[0].before, '3 players fold, BTN raises to 2.5, SB folds');
-  assert.equal(t[2].before, 'you check, BTN bets 1.8');
+  // a bet after the flop says its share of the pot: 1.8 into 5.5, 6.8 into 9.1
+  assert.equal(t[2].before, 'you check, BTN bets 1.8 (33%)');
+  assert.equal(t[4].before, 'you check, BTN bets 6.8 (75%)');
+  // `plain` is the same without the shares
+  assert.equal(t[2].plain, 'you check, BTN bets 1.8');
+  assert.equal(t[0].plain, t[0].before);
   // the pot each street begins with: blinds and calls, bets nobody called left out
   near(t[0].pot, 1.5);
   near(t[1].pot, 5.5);
@@ -58,9 +63,51 @@ assert.equal(preWords(byId('9005')), 'Opened, everyone folded');
 {
   const t = timeline(byId('9002'));
   assert.deepEqual(t.map(e => e.text), ['Call 2', 'Check', 'Bet 4 (67%)', 'Call 9', 'Check', 'Fold']);
-  assert.equal(t[3].before, 'you bet 4, CO raises to 13');
-  assert.equal(t[5].before, 'you check, CO bets 60 (all-in)');
+  // a raise's share: what it adds over the call (9) of the pot with the call in it (6 + 4 + 4)
+  assert.equal(t[3].before, 'you bet 4 (67%), CO raises to 13 (64%)');
+  assert.equal(t[5].before, 'you check, CO bets 60 (188%, all-in)');
+  assert.equal(t[5].plain, 'you check, CO bets 60 (all-in)');
   near(t[4].pot, 32);
+}
+// ----- a bet or raise as a share of the pot -----
+{
+  // a bet against the pot it goes into
+  near(potShare(9, 0, 0, 15), 0.6);
+  // a raise by what it adds over the call, against the pot with the call in
+  // it: to 28.72 over 9 into 14.9 is 19.72 of 32.9
+  near(potShare(28.72, 9, 0, 23.9), 19.72 / 32.9);
+  // the raiser's own chips on the street count: a bet of 6.105 raised to
+  // 21.46, raised again to 52.17, is 30.71 of 61.42
+  near(potShare(52.17, 21.46, 6.105, 46.065), 0.5);
+  assert.equal(potShare(9, 9, 0, 15), null);
+  assert.equal(potShare(9, 0, 0, 0), null);
+  assert.equal(shareText(0.5994), ' (60%)');
+  assert.equal(shareText(null), '');
+  // the user's own raise says it as their bet does, all-in or not
+  const h = JSON.parse(JSON.stringify(byId('9002')));
+  const k = h.turn.findIndex(s => s.p === h.hero && s.a === 'call');
+  h.turn = [...h.turn.slice(0, k), { p: h.hero, a: 'raise', to: 27, allin: true }];
+  h.river = []; h.board = h.board.slice(0, 4);
+  // 14 more than the call, of 6 + 4 + 13 + 9
+  assert.equal(timeline(h).at(-1).text, 'Raise to 27 (44%), all-in');
+  // before the flop sizes stay in bb alone
+  assert.ok(timeline(byId('9001')).every(e => e.street !== 'pre' || !/%/.test(e.text + e.before)));
+
+  // the solve's own choices: its label has the share for a bet, and a raise
+  // or an all-in gets it in the same words
+  const facing = { street: 0, pot: 46.065, actions: [{ kind: 'fold', label: 'Fold', amount: 0 }, { kind: 'call', label: 'Call', amount: 21.46 }, { kind: 'raise', label: 'Raise 52.17', amount: 52.17 }, { kind: 'raise', label: 'All-in 91', amount: 91 }] };
+  const sized = sizedDecision(facing, 6.1);
+  assert.deepEqual(sized.actions.map(a => a.label), ['Fold', 'Call', 'Raise 52.17 (50%)', 'All-in 91 (113%)']);
+  // the decision that was kept is left as it is
+  assert.equal(facing.actions[2].label, 'Raise 52.17');
+  const first = { street: 2, pot: 71.2472, actions: [{ kind: 'check', label: 'Check', amount: 0 }, { kind: 'bet', label: 'Bet 23.51 (33%)', amount: 23.51 }, { kind: 'bet', label: 'All-in 64.63', amount: 64.6264 }] };
+  assert.deepEqual(sizedDecision(first).actions.map(a => a.label), ['Check', 'Bet 23.51 (33%)', 'All-in 64.63 (91%)']);
+  // nothing to add: the same object comes back
+  const plain = { street: 0, pot: 18.5, actions: [{ kind: 'check', label: 'Check', amount: 0 }, { kind: 'bet', label: 'Bet 6.11 (33%)', amount: 6.105 }] };
+  assert.equal(sizedDecision(plain), plain);
+  const pre = { street: 'pre', pot: 4, actions: [{ kind: 'fold', label: 'Fold', to: 0 }, { kind: 'raise', label: 'Raise 11', to: 11 }] };
+  assert.equal(sizedDecision(pre), pre);
+  assert.equal(sizedDecision(null), null);
 }
 // a hand the user folded before the flop has one entry and no board
 assert.equal(timeline(byId('9003')).length, 1);
@@ -79,7 +126,8 @@ assert.equal(timeline(byId('9003')).length, 1);
   };
   const t = timeline(h);
   const e = t.at(-1);
-  assert.equal(e.before, 'you bet 12, CO raises to 96 (all-in)');   // told as it was played
+  assert.equal(e.before, 'you bet 12 (24%), CO raises to 96 (114%, all-in)');   // told as it was played, and sized as it was made
+  assert.equal(e.plain, 'you bet 12, CO raises to 96 (all-in)');
   near(e.facing, 64);                 // all they have left, not 84
   near(e.potNow, 49.5 + 12 + 76);     // 137.5, not 157.5
   near(e.side, 20); assert.equal(e.sideOf, 2); assert.equal(e.back, true);

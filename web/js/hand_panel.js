@@ -8,7 +8,7 @@
 // with its decision on it.
 
 import { counted, bestAction, mixOf, inTheMix, STREET_NAME, bbText, NOISE_BB } from './hand_check.js';
-import { num, sideWords } from './hand_words.js';
+import { num, sideWords, sizedDecision } from './hand_words.js';
 import { endWords } from './hand_replay.js';
 import { cardsHtml as cards } from './hand_table.js';
 import { RARE_STEP } from './preflop_reach.js';
@@ -126,11 +126,14 @@ export function decisionNotes(d) {
 // The formatted tooltip of one decision: every action with how often the
 // solve takes it (the user's cards, all hands) and what it gives up.
 export function decisionTip(hand, e) {
-  const d = e.d;
+  const d = sizedDecision(e.d, e.putNow);
   const where = `${STREET_NAME[d.street]}${e.facing > 0 ? `, ${num(e.facing)} bb to call` : ''}`;
   const rows = decisionRows(d);
   const side = sideWords(hand, e);
-  const notes = [...(side ? [side.tip] : []), ...decisionNotes(d)];
+  // what the percent on a raise is of: the one size that is not plain to read
+  const raise = d.actions.some(a => a.kind === 'raise' && /%\)/.test(a.label || ''))
+    ? ['The percent on a raise is what it adds on top of the call, as a share of the pot with the call in it.'] : [];
+  const notes = [...(side ? [side.tip] : []), ...decisionNotes(d), ...raise];
   const text = [`${where} · pot ${num(e.potNow)} bb`, ...rows.map(r => `${r[0]}: your hand ${r[1]}, all hands ${r[2]}, gives up ${r[3]}`), ...notes].join('\n');
   const html = `<div class="rep-tip-heading"><b>${cards(hand.cards)} ${esc(where)}</b><span class="dim">pot ${num(e.potNow)} bb · how often the solve takes each action, and what it gives up with your hand</span></div>` +
     `<div class="mh-tip"><span></span><b>YOUR HAND</b><b>ALL HANDS</b><b>GIVES UP</b>` +
@@ -160,7 +163,9 @@ export function handPanel({ level, fold }) {
     const note = n => (n ? `<div class="dim sm-note">${esc(n)}</div>` : '');
     const can = l => fix && level() >= l;
     // `off`: an answer in practice the solve has no price for
-    const d = e.d, cls = d.off ? 'sm' : verdictOf(e), loss = counted(d);
+    // every bet and raise with its share of the pot, in the list and in
+    // the headings of ODDS and WHY
+    const d = sizedDecision(e.d, e.putNow), cls = d.off ? 'sm' : verdictOf(e), loss = counted(d);
     const verdict = d.off ? 'THE SOLVE HARDLY DOES THIS' : cls === 'ok' ? 'AS THE SOLVE' : `${cls === 'bg' ? 'MISTAKE' : 'SMALL MISTAKE'} · LOST ${d.rough ? '~' : ''}${bbText(loss)} bb`;
     const rows = decisionRows(d).map(x =>
       `<span class="a${x[5] ? ' me' : ''}"><i class="rep-tip-swatch" style="background:${x[4]}"></i>${esc(x[0])}</span>` +

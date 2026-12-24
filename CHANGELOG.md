@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.70.2 - 2026-12-24
+
+- My Hands: in an opened hand every bet and raise after the flop now says how much of the pot it is, in brackets after the amount: "Raise 28.72 (60%)", "HJ bets 9 into 15 (60%)", "CO raises to 21.5 (50%)". Bets the solve offers had this already. Now raises and all-ins have it too, and so do the other players' bets and your own raises, in the hand's story, in ODDS and in the WHY headings.
+- A raise is counted the usual way: what it adds on top of the call, as a share of the pot with the call in it. The tip on the solve's list of actions says so.
+- Before the flop sizes stay in bb alone. This works on hands you checked before, after a refresh.
+
 ## 1.70.1 - 2026-12-24
 
 - My Hands: a hand you checked before keeps its result when solving it again does not work. The WHY button under an older hand solves its flop again, and if that failed, or the flop did not fit on the graphics card, the error took the place of the finished check. Now only a solve that succeeds replaces it.
