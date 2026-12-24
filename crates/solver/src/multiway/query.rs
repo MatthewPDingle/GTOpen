@@ -40,10 +40,14 @@ pub struct MwNodeView {
     pub ev_skipped: Option<&'static str>,
 }
 
-/// Arena entries above which root-street EVs are skipped while browsing
-/// (one CPU pass over a lean flop takes minutes). One pass gives one
-/// player's EVs, so all three players get theirs up to a third of this.
-const EV_MAX_ENTRIES: u64 = 400_000_000;
+/// Arena entries above which root-street EVs are skipped while browsing (one
+/// pass over this many takes several seconds). One pass gives one player's
+/// EVs, so all three players get theirs up to a third of this.
+const EV_MAX_ENTRIES: u64 = 1_200_000_000;
+
+/// The same with tournament prizes. There the order the others finish in counts
+/// too (`eval::icm_order_terms`), and a pass takes many times as long.
+const EV_MAX_ENTRIES_ICM: u64 = 400_000_000;
 
 /// Index 0..169 of a combo's hand class: pairs on the diagonal, suited above
 /// (row = higher rank), offsuit below; row 0 = aces.
@@ -244,10 +248,14 @@ fn ev_budget(s: &MwSolver, node: &MwNode) -> (bool, bool) {
     let first_street = node.street == tree.root_street
         || (node.kind == KIND_CHANCE && node.street == tree.root_street + 1);
     let entries: u64 = tree.data_size.iter().sum();
-    if !first_street || entries <= EV_MAX_ENTRIES / NP as u64 {
+    let most = match s.spot.icm {
+        Some(_) => EV_MAX_ENTRIES_ICM,
+        None => EV_MAX_ENTRIES,
+    };
+    if !first_street || entries <= most / NP as u64 {
         (true, true)
     } else {
-        (entries <= EV_MAX_ENTRIES, false)
+        (entries <= most, false)
     }
 }
 
