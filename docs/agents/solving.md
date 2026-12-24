@@ -1,0 +1,155 @@
+# How solves start, stop and compare sizes
+
+Size sweeps, warm starts, the quick first pass, accuracy checks, and re-solves after a change. Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+
+## Size sweeps
+
+Size sweeps ("dynamic sizing", `crates/server/src/sweep.rs`,
+`crates/solver/src/size_sweep.rs`): `/api/reports/run` with
+`"sweep": {"player": 0|1, "sizes": [25,33,50,75,125], "target": 0.15,
+"refine": 3, "max_iterations": 1000, "keep_variants": true}` solves one
+single-size tree per candidate size of that player's FIRST bet on the root
+street (IP's = the bet after a check), everything else keeps the Setup menu.
+Best = highest root EV for that player; up to `refine` golden-section solves
+(log-size, 0.5% steps) between the best grid size's neighbours; sizes TIE when
+the EV gap is within the two solves' summed exploitability. The sweep file has
+`"kind": "sweep"`, per-board `points` + `verdict` (`best`, `ties`, `band`,
+`edge` = best grid size is the smallest/largest, no refinement) and a
+`summary` (EV lost by always using each grid size). `keep_variants` also writes
+`<name> size <label>` ordinary reports (`sweep_parent` set); deleting the
+sweep deletes them. `"boards": [...]` replaces the canonical flop subset (any
+report; Browse uses it for one board). A villain lock works (`villain.player`
+must not be the swept player): the hero re-adapts on every size.
+
+## Warm starts
+
+Warm starts (`crates/solver/src/warm.rs`, `Carry` in `sweep.rs`): a size's solve
+does not start from nothing. `Carry` keeps the regrets of the latest solve and
+of the best-EV solve so far on the board (at most two, counted against the
+memory cap), and `Solver::warm_start` copies the nearest one's regrets into the
+new solver: trees walked together BY ACTION (fold/check/call alike, all-in with
+all-in, other bets in size order; where the trees part the new one is cold),
+average strategy empty, discount clock at `WARM_CLOCK` (20). The solver then
+runs as always to the same target, on the CPU or the GPU, so the result is a
+solve of the new tree to the usual accuracy, in fewer rounds. Measured: clock
+0 / 10 / 20 / 40 gave 1710 / 1330 / 1260 / 1270 rounds against 2240 cold;
+scaling the carried regrets up or down is worse than cold; a source more than
+twice or less than half the size (`WARM_REACH`) is about break-even, so it
+starts cold. With a villain lock the copy is taken before the lock goes on.
+Only the branches the new solve walks are filled (one card of each group its
+suit symmetries make alike, the same choice as `cfr.rs` and `gpu/plan.rs`);
+on the GPU a filled twin branch would count as held data and be snapshotted.
+On the 5090 (eight flops, grid + refine, 0.15%): warm-started solves 11,020 to
+6,280 rounds, 232 s to 170-177 s; whole run 289 s to 237-248 s; rounds repeat
+exactly run to run. About 2 s of each GPU report solve are not rounds (set-up,
+download, read-out), which is why seconds fall less than rounds. A solve that
+saves no rounds costs about 0.5 s more than cold (1 solve in 41).
+`"warm_from"` in a detail row says which size a solve started from (null =
+cold). `SOLVER_WARM=0` solves every size cold: a test switch for
+`tools/research/size_sweep_timing.py` (run it against a cold and a warm server,
+then `compare`), not a setting. Tests: `tests/warm.rs`, the `Carry` tests in
+`sweep.rs`, `tests/gpu.rs::gpu_warm_start_is_a_head_start`; manual bench
+`tests/warm_bench.rs`.
+
+## The quick first pass
+
+The quick first pass (`crates/solver/src/first_pass.rs`, card only; the idea is
+Thomas-MMJ's, #291): before a flop is solved from nothing, a much smaller game
+is, in which similar turn cards and similar river cards are one card
+(`clusters.rs`). Its regrets go to every card (each hand takes them from the
+hands that play alike on the card that was solved: suit for suit where that is
+the same hand, else the nearest equities), and the real game then starts as
+every warm start does, with an empty average and the clock at `WARM_CLOCK`.
+- The regrets keep the clock of the rounds they come from (`regrets_ahead`);
+  only the average starts at `WARM_CLOCK`. With both at 20, 6 of 16 flops
+  slipped back after 60 to 170 rounds, to as much as three times their gap: one
+  flop decision starts to swing, a little more each round. A plain solve can do
+  that too (Tc7c3d with rich sizes, after round 280, just past its target), so
+  a rise late in a solve is no proof of a fault in the pass.
+- `Plan::of` / `Plan::of_three` decide by themselves whether a solve gets one:
+  never a setting. Not with locks, fits, a player model or a saved solve, and
+  not in reports, My Hands or the pool generator. It goes by how many strategy
+  entries a round walks, suit twins left out (`walked_entries`): a smaller
+  solve is over before the pass pays. 5090, to 0.3%, 2026-12-23: two players
+  22 flops 65.6 to 58.3 s and four with rich sizes 60.5 to 57.6 s; three
+  players Ks9d4c 236 to 183 s, Td9d6h 129 to 92 s, 380 to 630 million entries
+  break even. A pass of 200 rounds or with 30:24 groups is no better.
+- The small game's own accuracy means little (it called itself 0.3% where the
+  real game stood at 2.2 and 2.9%): never show it. So the server shows no
+  accuracy before the real game is measured, and STOP during the pass still
+  plays and measures one round of the real game.
+- `iteration` in the status runs from 0 to 20 during the pass and goes on from
+  there; the time includes the pass. If anything about the pass fails, the
+  solve starts from nothing.
+- `SOLVER_FIRST_PASS=0` leaves it out and `1` gives one to every flop, however
+  small: a test switch, not a setting. Tests:
+  `tests/first_pass.rs` (card), those in `clusters.rs`; manual bench
+  `tests/first_pass_bench.rs`.
+
+## When a solve checks its accuracy
+
+When a solve checks its accuracy (`crates/solver/src/check_plan.rs`): a check
+changes nothing in the solve but costs as much as a few rounds, so
+`CheckPlan` leaves out those that cannot be the last one. Checks stay on the
+old grid (every 10 rounds after the flop, two or three players; every 50 in the
+Preflop Lab, where Leafnet refreshes). From the last checks it works out when
+the gap will reach the target (a straight line in log round / log gap), goes 85%
+of the way there, and never further than half the rounds done or four grid
+steps. So a solve ends at the round where a check at every grid point would end
+it. Preflop has a second mark, `SWITCH_GAP` (0.01 bb), where the card goes from
+rotating samples to all 1,024: missing that round would change the digits.
+Rounds and gaps are all it looks at, never the clock, so a solve ends at the
+same round on every machine; keep it that way. `check_every` in `/api/solve`,
+`/api/preflop/solve` and `/api/mw/solve` is a test switch: a number brings back
+fixed spacing. Reports, My Hands and size comparisons still check every 20
+rounds (the plan would save them 0.4%).
+
+## How often a running solve is copied off the card
+
+`CopyPace` (same file) says when a running solve is copied off the card so that
+Browse can show it: at least a second apart and at most about 5% of the time.
+This one does go by the clock, because a copy changes nothing. On a 5090 a copy
+of a big flop costs as much as 17 rounds, more than all the checks. To
+judge a change: `examples/check_trace.rs` records a solve's gap at every grid
+point and replays a plan on it; `tools/research/check_timing.py app` runs
+two builds of the server on ten spots and compares rounds, times and strategies.
+
+## Re-solves and edited spots
+
+Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
+
+- AFTER A LOCK. `Solver::locks_moved` is set by every change of the locks (and
+  by a fit) and cleared by the next round; saves keep it. The solve loops then
+  call `restart_after_locks`: the averages are scaled so that the old answer
+  counts as `WARM_CLOCK` (20) rounds and the clock goes back to 20
+  (`Solver::restart` in `rnr.rs`, `Kept`; the card does the same in
+  `GpuSolver::update_locks`). Going on with every old round, as before 1.62,
+  took two to three times the rounds, often more than a solve from nothing. A
+  solve that still meets its target with the lock goes on as it was (a restart
+  would cost it rounds). Scaling the regrets down is worse. So the iteration
+  count RESTARTS with a re-solve: use `solves` in `/api/status`, not
+  `iteration`, to tell whether a solve ran since (`solvesEnded` in
+  `web/js/browse.js`).
+- AGAINST A PLAYER MODEL (`read_villain`) only the hero learns. His regrets
+  start from nothing at clock 0 and the averages keep a thousandth, so a line
+  nobody plays still shows how it was played. On flops that takes 15 to 20
+  rounds in place of 500 to 800, and ends nearer to a long solve than a start
+  from his equilibrium regrets. `board_play` (reports) and WHY's private copy
+  (`play_sometimes`) restart through the same call. Putting the model on the
+  tree is a read-only walk over all cores (`ProfileWalk` in `query.rs`): on
+  one thread it took longer than the solve (16 s on a flop of 1.1M nodes).
+- AFTER AN EDIT of the spot. `build_spot` hands the regrets of the session it
+  replaces to the new solver (`last_answer`) when `Solver::is_near` says so:
+  same board, two thirds of both ranges in common, stack-to-pot ratio between
+  two thirds and twice the old one, DCFR, no locks, no prizes, and room in
+  memory for both. `carry_regrets` leaves the new solver at iteration 0
+  ("ready"); `begin_carried` in `start_solve` puts the clock at 20. Hands are matched by their cards (new
+  ones start cold), regrets scale with the pot, and when the number of sizes
+  differs each new size starts from the nearest old one, sharing its positive
+  regret. Very different ranges are WORSE than a cold start, hence the gate.
+- NOT for a tree with many sizes: starting it from a few rounds of the same
+  spot with fewer sizes gained nothing at 1.1M nodes, lost 15 to 30% on one of
+  two flops at 3.4M and won 4 to 16% at 5.6M (RTX 5090).
+- Tests: `tests/restart.rs`, `tests/warm.rs`, `resolve_tests.rs` in the server,
+  `tests/gpu.rs::gpu_lock_change_restarts_the_averages_in_place`. Manual bench,
+  old against new with a long solve as the judge: `tests/resolve_bench.rs`.
