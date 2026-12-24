@@ -37,10 +37,12 @@ FALLBACK_RUST = "1.100.1"
 # the machine that built it.
 TARGET_CPU = "x86-64-v3"
 # G4 is an RTX PRO 6000, the same chip family as an RTX 5090, with 96 GB.
-DEFAULT_CARDS = "G4,A100,L4"
+DEFAULT_CARDS = "G4,A100,L4,T4"
 NO_CARD = "NONE"
 CARDS = ("G4", "A100", "H100", "L4", "T4", NO_CARD)
 MAX_MACHINES = 3
+# What the CLI says to HTTP 412, Colab's answer when the account has its card.
+ONE_CARD = "precondition failed"
 # Colab units left alone, for the data generator and the owner's own use.
 KEEP_UNITS = 200.0
 MAX_MINUTES = 360
@@ -140,6 +142,8 @@ class Colab:
             raise Trouble(
                 "Colab did not accept the sign-in. Run sign_in.py on the owner's own computer "
                 f"and save what it copies (README.md, Setting up).\n{(p.stderr or p.stdout).strip()[-800:]}")
+        rate = re.search(r"Usage rate: ([\d.]+)", p.stdout)
+        self.rate = float(rate.group(1)) if rate else 0.0
         return float(m.group(1))
 
     def machines(self) -> set[str]:
@@ -469,25 +473,34 @@ del gtopen
 STARTUP = "etc/ipython/startup"
 
 
-def start_machine(colab: Colab, name: str, cards: list[str], wait_minutes: float) -> str:
+def start_machine(colab: Colab, ledger: Ledger, name: str, cards: list[str], wait_minutes: float) -> str:
     """The first card Colab has of those asked for."""
     until = time.time() + wait_minutes * 60
     told = set()
+
+    def tell(text: str) -> None:
+        if text not in told:
+            told.add(text)
+            note(text)
+
     while True:
         for card in cards:
             p = colab.run("new", "-s", name, *([] if card == NO_CARD else ["--gpu", card]), check=False)
             if p.returncode == 0:
                 note(f"machine ready: {card}")
                 return card
-            said = ((p.stderr or p.stdout).strip().splitlines()[-1:] or [""])[0][:200]
-            if (card, said) not in told:
-                told.add((card, said))
-                note(f"no {card} now, asking again every minute: {said}")
+            said = ((p.stderr or p.stdout).strip().splitlines()[-1:] or [""])[0]
+            if ONE_CARD in said and card != NO_CARD:
+                # Refused for the account, so another card gets the same answer.
+                with_card = [e["name"] for e in sweep(colab, ledger) if e["card"] != NO_CARD]
+                tell("Colab gives this account one card at a time; waiting for "
+                     + (", ".join(with_card) or "a machine that is not ours"))
+                break
+            tell(f"no {card} free, asking again every minute" if "HTTP 503" in said
+                 else f"no {card}: {said[:200]}")
         if time.time() > until:
-            others = colab.machines()
-            raise Trouble(f"Colab gave none of {', '.join(cards)} in {wait_minutes:.0f} minutes"
-                          + (f", with {len(others)} other machine(s) on the account" if others else ""))
-        time.sleep(60)
+            raise Trouble(f"no machine in {wait_minutes:.0f} minutes ({', '.join(cards)})")
+        time.sleep(60 if len(cards) == 1 else 30)
 
 
 def launch(colab: Colab, name: str, parts: list[Path], sha: str, work: Path) -> None:
@@ -602,8 +615,14 @@ def finish(colab: Colab, ledger: Ledger, entry: dict, work: Path) -> int:
 # -------------------------------------------------------------- commands
 
 
+def split_step(text: str) -> list[str]:
+    """The words of a step; what follows `sh` stays as it was written."""
+    m = re.match(r"((?:@\S+\s+)?(?:\w+=\S*\s+)*)sh\s+(.+)", text, re.S)
+    return [*shlex.split(m[1]), "sh", m[2]] if m else shlex.split(text)
+
+
 def cmd_run(a) -> int:
-    steps = [shlex.split(s) for s in a.step] + ([a.command] if a.command else [])
+    steps = [split_step(s) for s in a.step] + ([a.command] if a.command else [])
     if not steps:
         raise Trouble("nothing to run: put the command after `--`, or use --step")
     cards = [c.strip().upper() for c in a.gpu.split(",") if c.strip()]
@@ -638,7 +657,7 @@ def cmd_run(a) -> int:
         note(f"{len(busy)} machines of ours at work, waiting for one to end")
         time.sleep(30)
 
-    card = start_machine(colab, name, cards, a.wait_minutes)
+    card = start_machine(colab, ledger, name, cards, a.wait_minutes)
     # From here on the machine costs units, so whatever fails must stop it.
     entry = {"name": name, "label": a.label, "state": "running", "card": card,
              "endpoint": colab.endpoint(name), "started": time.time(),
@@ -682,7 +701,8 @@ def cmd_status(a) -> int:
     units = colab.units()
     ours = sweep(colab, ledger)
     others = colab.machines() - {e["endpoint"] for e in ours}
-    print(f"{units:.0f} Colab units left ({KEEP_UNITS:.0f} of them kept for other use)")
+    print(f"{units:.0f} Colab units left ({KEEP_UNITS:.0f} of them kept for other use), "
+          f"{colab.rate:.2f} an hour in use now")
     for e in ours:
         mins = (time.time() - e["started"]) / 60
         print(f"{e['name']}  {e['card']}  {mins:.0f} min  {e['label'] or e['steps'][0]}")
@@ -721,7 +741,7 @@ def main() -> int:
                    help="also lay out this folder of research/, web/research/ or docs/")
     r.add_argument("--label", default="", help="who or what this is for, shown by `status`")
     r.add_argument("--out", help="where results go (default output/cloud-gpu/NAME)")
-    r.add_argument("--wait-minutes", type=float, default=20, help="how long to wait for a free card (default 20)")
+    r.add_argument("--wait-minutes", type=float, default=60, help="how long to wait for a free card (default 60)")
     r.add_argument("--hold", type=int, default=15, metavar="MINUTES",
                    help="how long the machine keeps uncollected results (default 15)")
     r.add_argument("--detach", action="store_true", help="do not wait for the end; collect with `wait`")

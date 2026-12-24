@@ -38,7 +38,7 @@ on Windows; WSL works), Rust, and a Google account with Colab compute units.
 - **Long jobs:** `--minutes` (default 30, at most 360) with `--detach`, then
   `cloud_gpu.py wait NAME`, from any session. Results are kept on the machine
   for `--hold` minutes (default 15) after the end, then they are gone.
-- **Which card:** `--gpu G4,A100,L4` is the default, in that order of trying.
+- **Which card:** `--gpu G4,A100,L4,T4` is the default, in that order of trying.
   G4 is an RTX PRO 6000 (96 GB), the RTX 5090's chip family. L4 costs the least.
   `--gpu none` takes a machine without a card, for processor work.
 - `cloud_gpu.py status` shows the units left and what runs; `stop NAME` ends a
@@ -58,9 +58,11 @@ A machine is paid for by the hour in compute units for as long as it exists.
 - Every run first looks for machines of ours that should have ended and stops
   them. It never touches a machine it did not start.
 - At most 3 of ours run at once, and none starts with fewer than 200 units left.
-- Colab can refuse a second card while the account has one running, the owner's
-  own notebooks included. The command then keeps asking for `--wait-minutes`
-  (default 20).
+- Colab gives an account one card at a time, the owner's own notebooks included
+  (seen on a Google AI Ultra plan, December 2026). A run that finds the card
+  taken keeps asking for `--wait-minutes` (default 60), so keep jobs short and
+  put steps that belong together in one run. Machines without a card do not
+  count.
 
 Which machines are ours is kept in one small file each, in
 `$GTOPEN_CLOUD_LEDGER` (default `/mnt/project-files/cloud-gpu/jobs` where that

@@ -57,6 +57,12 @@ class Steps(unittest.TestCase):
         with self.assertRaises(g.Trouble):
             g.split_cargo(["cargo", "bench"])
 
+    def test_a_shell_step_keeps_its_quotes(self):
+        line = """python3 -c "print('a  b')" | tail -1"""
+        self.assertEqual(g.split_step("sh " + line), ["sh", line])
+        self.assertEqual(g.split_step("@HEAD~1 N=2 sh " + line), ["@HEAD~1", "N=2", "sh", line])
+        self.assertEqual(g.split_step("cargo test 'x y'"), ["cargo", "test", "x y"])
+
     def test_changed_new_and_deleted_files_travel(self):
         with tempfile.TemporaryDirectory() as d:
             repo = Path(d) / "repo"
