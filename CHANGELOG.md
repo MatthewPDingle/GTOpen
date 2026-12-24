@@ -2,6 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.111.0 - 2026-12-29
+
+- WHY works with three players. Open a decision of a solved three-player spot in Browse and press WHY: it shows what a bet earns each hand more than a check, split by what the other two do after it. Both fold, one of them stays in and you play heads-up, or both stay in. With one opponent left it is folds or stays. Facing a bet, it compares the raise with the call.
+- Point at a hand for the numbers. For each way it can go you see how often it happens, what the bet makes, what a check would have made against the same hands, and what that adds. Below that it says how often you are ahead, or how often a better hand folds, and what the others mostly have. The HANDS tab shows this for every combo, and the WHY tab has one line per kind of hand.
+- With three players a bet is not called value or a bluff. When one player folds and the other calls, both earned the bet its money together.
+- A bet or a check that is made less than 5% of the time has no WHY with three players, because the play after it was never solved. WHY then says who hardly ever does it. Give it some weight in NODE LOCKING and solve again to see it.
+- Turns and rivers take a second or two. A big flop can take up to a minute the first time, and coming back to it is instant. On the very biggest flops, where Browse has no EVs either, WHY works from the turn on.
+- My Hands has WHY for flops of two players only, as before. Four players have no WHY yet.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.107.0 - 2026-12-29
 
 - For people who write scripts: the solver can now be run line by line. A script sends one text command at a time (board, pot, ranges, bet sizes, solve, show a strategy or EVs, lock a decision, save) and reads the answer before it sends the next one. The command names follow PioSOLVER's.

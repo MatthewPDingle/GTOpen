@@ -20,7 +20,8 @@ pub struct MwSpotConfig {
     pub seats: Option<[String; NP]>,
 }
 
-/// Hand strengths on one complete five-card board.
+/// Hand strengths on one board: the five cards of a river, or for WHY the
+/// board as it lies.
 pub struct MwRiverEval {
     /// Strength by combo index (0 for combos touching the board).
     pub rank: Vec<u32>,
@@ -43,6 +44,7 @@ pub(super) struct Place {
 }
 
 impl MwRiverEval {
+    /// On a board of three to five cards.
     pub fn new(board: &[Card], hands: &[Vec<HandInfo>; NP]) -> MwRiverEval {
         let n = board.len();
         let mut full = [0u8; 7];

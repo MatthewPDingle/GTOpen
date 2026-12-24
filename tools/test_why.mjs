@@ -692,7 +692,8 @@ assert.equal(partLabel('later', { closes: true }), 'Bluffs later');
   assert.equal(mk({ player: 0 }).effMode(), 'strategy', "the other player's hands show as their range");
   assert.equal(mk({ mode: 'ev' }).effMode(), 'ev');
   // nothing to explain
-  assert.match(mk({ threeWay: true }).whyBlock(), /two-player/);
+  assert.equal(mk({ threeWay: true }).whyBlock(), null, 'three players have their own split (test_why_three.mjs)');
+  assert.match(mk({ np: 4 }).whyBlock(), /two and three players only/);
   assert.match(mk({ view: { node_type: 'chance', actions: [] } }).whyBlock(), /Nobody acts/);
   const facing = mk({ view: { node_type: 'action', player: 0, actions: [{ label: 'Fold', kind: 'fold' }, { label: 'Call', kind: 'call' }], players: [{ hands: [] }, { hands: [] }] } });
   assert.equal(facing.whyBlock(), 'BB cannot bet or raise here, so there is no bet to explain.');

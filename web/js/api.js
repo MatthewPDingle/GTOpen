@@ -167,9 +167,9 @@ export const api = {
   node: path => (players === 4 ? fourNode(path) : req('POST', postflop('node'), { path })),
   exploit: (path, exploiter) => req('POST', postflop('exploit'), { path, exploiter }),
   /** Why a bet (action `target`) gains over the check, hand by hand; `groups`
-   *  labels the other player's hands. Two-player spots only. */
-  why: (path, target, groups) => req('POST', '/api/why', { path, target, groups }),
-  whyProgress: () => req('GET', '/api/why/progress'),
+   *  labels the other player's hands, with three players every player's. Not for four. */
+  why: (path, target, groups) => req('POST', players === 3 ? '/api/mw/why' : '/api/why', { path, target, groups }),
+  whyProgress: () => req('GET', players === 3 ? '/api/mw/why/progress' : '/api/why/progress'),
   /** Solve on from a decision with other sizes, one solve per menu ("33 75"):
    *  { path, solve, menus, by_itself }. By itself only what takes a moment
    *  starts. Two-player spots only. */

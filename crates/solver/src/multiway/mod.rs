@@ -12,6 +12,9 @@ mod pairs;
 pub mod played;
 pub mod profile;
 pub mod query;
+pub mod reasons;
+#[cfg(test)]
+mod reasons_tests;
 pub mod save;
 pub mod solver;
 #[cfg(test)]

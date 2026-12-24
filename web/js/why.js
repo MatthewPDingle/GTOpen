@@ -202,6 +202,9 @@ export function readWhy(reply) {
     aside: !!reply?.aside,
     // the gains from better hands that stay in are told apart (partLabel)
     told: names.includes('block'),
+    // what the bars are made of, and its names (`own`: the hand's group)
+    parts: GAINS,
+    label(part, own) { return partLabel(part, { own, told: this.told, river: this.river }); },
   };
 }
 
@@ -242,7 +245,7 @@ function costsBy(by) {
 
 /** How much each hand counts when several are read as one: by how often it
  *  bets, or as it comes when the hands hardly ever bet. */
-function weighing(hands) {
+export function weighing(hands) {
   const live = hands.filter(h => h.parts && h.reach > 1e-9);
   let reach = 0, betting = 0;
   for (const h of live) { reach += h.reach; betting += h.reach * h.bet; }
@@ -479,6 +482,9 @@ export const nameWords = (names, plain = false) => names.map(({ g, side, some },
 /** The kinds one part names, in words. */
 export const whoNames = (who, part, opts = {}) => nameWords(namesOf({ who }, [part], opts)[part]);
 
+/** "+0.86", "−0.64": an amount with its sign. */
+export const signed = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(2)}`;
+
 export function listOf(words) {
   if (words.length <= 1) return words[0] || 'the range';
   return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
@@ -563,6 +569,14 @@ export function storyOf(agg, opts = {}) {
   return { gains: main.map(line), cost: worst ? line(worst) : null };
 }
 
+/** Shares as whole percents that add up to 100. */
+export function percents(shares) {
+  const x = shares.map(v => (100 * v) / shares.reduce((s, y) => s + y, 0)), n = x.map(Math.floor);
+  const left = 100 - n.reduce((s, y) => s + y, 0);
+  for (const k of [...n.keys()].sort((a, b) => (x[b] - n[b]) - (x[a] - n[a])).slice(0, left)) n[k]++;
+  return n;
+}
+
 /** What the other player does against the action and where that leaves the
  *  hand, in a sentence or two, or '' where the server did not say: "They fold
  *  47%, call 50% and raise 3%. You are ahead of 22% of the hands that stay
@@ -578,9 +592,7 @@ export function factsText(kinds, { closes = false, they = null, you = null } = {
     const s = sideShares(kinds, [0, 1, 2]);
     return `${am} ahead of ${pct(s.ahead)} of ${they ? `${they}’s` : 'their'} range here${s.level >= 0.1 ? ` and level with ${pct(s.level)}` : ''}.`;
   }
-  // whole percents that add up to 100
-  const x = does(kinds, () => true).map(v => (100 * v) / all), n = x.map(Math.floor);
-  for (const k of [0, 1, 2].sort((a, b) => (x[b] - n[b]) - (x[a] - n[a])).slice(0, 100 - n[0] - n[1] - n[2])) n[k]++;
+  const n = percents(does(kinds, () => true));
   const verbs = they ? ['folds', 'calls', 'raises'] : ['fold', 'call', 'raise'];
   const said = [0, 1, 2].filter(k => n[k] > 0).map(k => `${verbs[k]} ${n[k]}%`);
   const first = said.length === 1 ? `${they || 'They'} always ${verbs[n.indexOf(100)]}.` : `${they || 'They'} ${listOf(said)}.`;
@@ -593,8 +605,10 @@ export const MIN_COMBOS = 2;
 /** Betting less often than this, a kind of hand "mostly checks". */
 export const QUIET = 0.1;
 
-/** One line per kind of hand. `groupOf(hand, index)`: the hand's own group. */
-export function handTypeRows(hands, groupOf, opts = {}) {
+/** The kinds of hand that get a line, in GROUPS' order, with their `hands`
+ *  and the classes that make up most of them (`examples`).
+ *  `groupOf(hand, index)`: the hand's own group. */
+export function kindsOf(hands, groupOf) {
   const by = new Map();
   hands.forEach((h, i) => {
     if (!h.parts || h.reach <= 1e-9) return;
@@ -602,26 +616,30 @@ export function handTypeRows(hands, groupOf, opts = {}) {
     if (!by.has(g)) by.set(g, []);
     by.get(g).push(h);
   });
-  const rows = [];
-  GROUPS.forEach(([key, title], g) => {
-    const hs = by.get(g);
-    if (!hs) return;
-    const agg = combine(hs);
-    if (agg.combos < MIN_COMBOS) return;
-    // the hand classes that make up most of the group
+  return GROUPS.flatMap(([key, title], g) => {
+    const hs = by.get(g) || [];
+    const combos = hs.reduce((s, h) => s + h.reach, 0);
+    if (combos < MIN_COMBOS) return [];
     const cls = new Map();
     for (const h of hs) { const c = classLabel(h.c1, h.c2); cls.set(c, (cls.get(c) || 0) + h.reach); }
     const examples = [...cls].sort((a, b) => b[1] - a[1]).slice(0, 3).map(c => c[0]);
+    return [{ key, title, examples, combos, own: g, hands: hs }];
+  });
+}
+
+/** One line per kind of hand. `groupOf`: see kindsOf. */
+export function handTypeRows(hands, groupOf, opts = {}) {
+  return kindsOf(hands, groupOf).map(({ hands: hs, ...kind }) => {
+    const agg = combine(hs), own = kind.own;
     const quiet = agg.bet < QUIET;
-    rows.push({
-      key, title, examples, combos: agg.combos, bet: agg.bet, quiet, own: g,
+    return {
+      ...kind, bet: agg.bet, quiet,
       shares: sharesOf(agg.parts), main: mainOf(agg.parts), parts: agg.parts,
       // the kind of bet these hands make (none for hands that hardly make it)
-      type: quiet ? null : betType(agg.parts, { ...opts, own: g }),
-      ...storyOf(agg, { ...opts, own: g }),
-    });
+      type: quiet ? null : betType(agg.parts, { ...opts, own }),
+      ...storyOf(agg, { ...opts, own }),
+    };
   });
-  return rows;
 }
 
 /** All the bets of the range together: where the gain comes from. */
@@ -929,26 +947,32 @@ export function verbsOf(target, base) {
 export const MIXES = 0.03;
 
 /** The last line of the one-hand popup: which of the two earns more, and what
- *  the other player does (factsText). `verbs.other`: the other player's name.
- *  A hand that does both earns the same either way; how often it bets is what
- *  balance decides. */
+ *  the other player does (factsText). */
 export function popFoot(agg, hand, verbs) {
-  const gain = GAINS.reduce((s, n) => s + Math.max(0, agg.parts[n] || 0), 0);
-  const net = ALL_PARTS.reduce((s, n) => s + (agg.parts[n] || 0), 0);
-  const upper = t => t[0].toUpperCase() + t.slice(1);
   const facts = factsText(agg.kinds, { they: verbs.other || null, you: hand });
-  const with_ = text => (facts ? `${text} ${facts}` : text);
-  if (Math.abs(net) <= Math.max(0.01, 0.06 * gain)) {
-    return agg.bet > MIXES && agg.bet < 1 - MIXES
-      ? with_(`${upper(verbs.doing)} and ${verbs.basing} earn ${hand} the same, so it does both. ` +
-        `Balance sets how often: it ${verbs.does} just often enough that ${verbs.other || 'the other player'} cannot gain by answering differently.`)
-      : with_(`${upper(verbs.doing)} and ${verbs.basing} earn ${hand} about the same.`);
+  const text = balanceText(agg.bet, netOf(agg.parts), hand, verbs);
+  return facts ? `${text} ${facts}` : text;
+}
+
+/** Two actions that earn a hand the same, near enough. */
+export const evens = ({ gains, net }) => Math.abs(net) <= Math.max(0.01, 0.06 * gains);
+
+/** Which of the two earns more. `bet`: how often the hand bets; `verbs.other`:
+ *  the other player's name. A hand that does both earns the same either way;
+ *  how often it bets is what balance decides. */
+export function balanceText(bet, sums, hand, verbs) {
+  const upper = t => t[0].toUpperCase() + t.slice(1);
+  if (evens(sums)) {
+    return bet > MIXES && bet < 1 - MIXES
+      ? `${upper(verbs.doing)} and ${verbs.basing} earn ${hand} the same, so it does both. ` +
+        `Balance sets how often: it ${verbs.does} just often enough that ${verbs.other || 'the other player'} cannot gain by answering differently.`
+      : `${upper(verbs.doing)} and ${verbs.basing} earn ${hand} about the same.`;
   }
-  if (net > 0) {
-    return with_(agg.bet >= 1 - MIXES ? `${upper(verbs.doing)} is better, so ${hand} always ${verbs.does}.`
-      : `${upper(verbs.doing)} is better for the ${hand} combos that do it.`);
+  if (sums.net > 0) {
+    return bet >= 1 - MIXES ? `${upper(verbs.doing)} is better, so ${hand} always ${verbs.does}.`
+      : `${upper(verbs.doing)} is better for the ${hand} combos that do it.`;
   }
-  return with_(`${upper(verbs.basing)} is better, so ${hand} ${verbs.rest}.`);
+  return `${upper(verbs.basing)} is better, so ${hand} ${verbs.rest}.`;
 }
 
 /** At least this much of the range betting, with a check to compare with, is
