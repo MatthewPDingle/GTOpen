@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.79.2 - 2026-12-28
+
+- Solving on the processor is faster on Macs with Apple silicon and on other processors with one thread per core: GTOpen now uses every core there. It used to run on half of them. On an M1 Max (10 cores) 40 rounds of a flop took 31 to 32 seconds instead of 47, with the same result.
+- Processors with two threads per core, such as most Ryzen desktops, use one thread per core as before.
+
 ## 1.79.1 - 2026-12-28
 
 - My Hands and Practice, ODDS: when you face a bet on the river or an all-in, no betting is left after your call, so EQR is under 100% only because of rake. The EQR line now says so ("40% equity × 97% after rake = 39% of the pot") and the tip on EQR says about how many bb of the pot the rake takes.
