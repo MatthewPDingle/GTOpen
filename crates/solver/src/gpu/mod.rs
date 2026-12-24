@@ -1924,13 +1924,14 @@ impl GpuSolver {
                     .begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)
                     .map_err(e)?;
                 let res = self.paired_sweep(p, None, reuse, free_pass);
-                let graph = self
-                    .stream
-                    .end_capture(
-                        sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH,
-                    )
-                    .map_err(e)?;
-                res?; // surface sweep errors only after capture mode is exited
+                let graph = self.stream.end_capture(
+                    sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH,
+                );
+                // Surface sweep errors only after capture mode is exited, but
+                // before its own: ending the capture of a paged sweep that
+                // stopped half way fails too (its copy streams never joined).
+                res?;
+                let graph = graph.map_err(e)?;
                 captured.push(graph.ok_or_else(|| "graph capture failed".to_string())?);
             }
             self.graphs = Some(captured);
@@ -2084,8 +2085,9 @@ impl GpuSolver {
                 let result = self.queue_evaluation(raked);
                 let graph = self.stream.end_capture(
                     sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH,
-                ).map_err(e)?;
+                );
                 result?;
+                let graph = graph.map_err(e)?;
                 self.eval_graphs[key] =
                     Some(graph.ok_or_else(|| "evaluation graph capture failed".to_string())?);
             }

@@ -393,6 +393,8 @@ impl Pager {
             self.d2h.synchronize(),
         ];
         self.open.set(false);
+        // a timed iteration that stopped on an error left its timer running
+        self.timer.replace(None);
         r.into_iter()
             .collect::<Result<Vec<()>, _>>()
             .map(drop)
