@@ -185,14 +185,15 @@ fn a_player_model_finds_in_a_small_save_what_it_finds_in_the_solve() {
     }
 }
 
+/// How much longer it takes than going on without the file. One board says
+/// little about it: DCFR takes from 0.9 to 1.4 times as long.
 #[test]
 fn solving_goes_on_from_a_small_save() {
-    for algo in [Algorithm::Dcfr, Algorithm::CfrPlus, Algorithm::PcfrPlus] {
-        let mut s = Solver::with_storage(
-            Arc::new(Spot::new(config("KsQs2d7h")).unwrap()),
-            Storage::Compressed,
-        );
-        s.algo = algo;
+    for (algo, boards) in [
+        (Algorithm::Dcfr, &["KsQs2d7h", "8h7h3d2s", "Td9s6s4h"][..]),
+        (Algorithm::CfrPlus, &["KsQs2d7h"]),
+        (Algorithm::PcfrPlus, &["KsQs2d7h"]),
+    ] {
         let to = |s: &mut Solver, goal: f64| {
             let start = s.iteration;
             while pct(s) > goal && s.iteration < start + 2000 {
@@ -202,13 +203,23 @@ fn solving_goes_on_from_a_small_save() {
             }
             s.iteration - start
         };
-        let first = to(&mut s, 0.3);
-        let mut t = through_file(&s, &format!("on{algo:?}"), Storage::Compressed);
-        assert_eq!(t.algo, algo);
-        let (whole, small) = (to(&mut s, 0.1), to(&mut t, 0.1));
+        let (mut whole, mut small) = (0, 0);
+        for board in boards {
+            let mut s = Solver::with_storage(
+                Arc::new(Spot::new(config(board)).unwrap()),
+                Storage::Compressed,
+            );
+            s.algo = algo;
+            let first = to(&mut s, 0.3);
+            let mut t = through_file(&s, &format!("on{algo:?}{board}"), Storage::Compressed);
+            assert_eq!(t.algo, algo);
+            let (a, b) = (to(&mut s, 0.1), to(&mut t, 0.1));
+            println!("{algo:?} {board}: {first} rounds to 0.3%, then {a}, from the small save {b}");
+            (whole, small) = (whole + a, small + b);
+        }
         assert!(
             small as f64 <= whole as f64 * 1.35 + 10.0,
-            "{algo:?}: {first} rounds to 0.3%, then {whole}, from the small save {small}"
+            "{algo:?}: {whole} rounds from 0.3 to 0.1%, from the small saves {small}"
         );
     }
 }
