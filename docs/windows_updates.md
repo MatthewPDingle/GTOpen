@@ -28,6 +28,32 @@ The September 2026 performance changes need a rebuild and restart, but no
 new shortcut, graphics assets, CUDA runtime, or save-file conversion.
 The recorded validation includes resuming both compressed and f32 saves.
 
+## Filename too long
+
+Git on Windows refuses file names longer than 260 characters, counted from the
+drive letter, unless it is told to allow them. Some research records in this
+repository are longer than that, so a plain `git clone` ends with
+"Filename too long" and "Clone succeeded, but checkout failed", and a
+`git pull` can stop the same way.
+
+A new copy needs the setting in the clone command:
+
+```powershell
+git clone -c core.longpaths=true https://github.com/MatthewPDingle/GTOpen.git
+```
+
+To repair a copy that already stopped, there is no need to download it again.
+Open PowerShell in the `GTOpen` folder and run this one line, which finishes
+the checkout. It puts every file back as it is on GitHub, so do not use it on a
+copy with changes of your own that you want to keep:
+
+```powershell
+git config core.longpaths true; git reset --hard
+```
+
+The setting belongs to that one folder. It needs no administrator rights and
+no change to Windows itself.
+
 ## Shortcut settings
 
 For the desktop installation at `T:\Dev\GTOpen`:
