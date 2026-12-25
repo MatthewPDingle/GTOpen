@@ -889,7 +889,11 @@ fn fault(g: &PreflopGpu, stage: u32) -> Result<(), String> {
     ))
 }
 fn integrated_source() -> Result<String, String> {
-    let control = narrow_offsets::source(&exact_reuse::kernel_source(true)?, true)?;
+    integrated(&exact_reuse::kernel_source(true)?)
+}
+/// `integrated_source` from the exact-reuse program.
+pub(super) fn integrated(reuse: &str) -> Result<String, String> {
+    let control = narrow_offsets::source(reuse, true)?;
     let mut candidate = source(&control);
     let start = control
         .find("extern \"C\" __global__ void pf_exact_reuse_terminal(")

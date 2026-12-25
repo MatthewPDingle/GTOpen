@@ -2,9 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.71.3 - 2026-12-26
+
+- Browse, node locking: a "Least EV loss" lock now lands on the frequencies you ask for. With three or more actions it could stop a little short of them, and in a spot that was hardly solved yet by several points. Two actions were always right.
+- It is also worked out much quicker, from about a tenth of a second to a few thousandths with four actions. On one click you will not notice; programs that set many of these locks through the API will.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.71.2 - 2026-12-25
 
-- Locking a spot to a frequency with the least EV loss is worked out quicker. One lock was quick already; it helps programs that set many of them through the API. The answer is the same.
+- Windows: Preflop Lab solves on the graphics card no longer stop with "solve crashed" right at the start. It happened to copies of GTOpen downloaded with Git's usual Windows settings.
 
 ## 1.71.1 - 2026-12-24
 
