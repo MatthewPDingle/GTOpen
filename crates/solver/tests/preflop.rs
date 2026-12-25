@@ -3189,7 +3189,9 @@ fn limper_defends_at_its_after_limping_rate() {
     whale.flatten = 0.7;
     whale.cont_vs_raise = Some(45.0);
     whale.cont_vs_raise_limped = Some(65.0);
-    let (prof, _) = s.generate_profile(1, &whale, "whale").unwrap(); // HJ
+    let (mut prof, _) = s.generate_profile(1, &whale, "whale").unwrap(); // HJ
+                                                                         // (how the rate moves with the size of the raise is price.rs's own test)
+    prof.response.as_mut().unwrap().usual_prices.clear();
     assert!(
         prof.limp_defense.is_some(),
         "a limping player gets a limp-defence policy"
@@ -3341,7 +3343,9 @@ fn distinct_limp_entry_ranges_keep_their_conditional_defense() {
     st.iso_raise = Some(8.0);
     st.limp_behind = Some(55.0);
     st.cont_vs_raise_limped = Some(68.7);
-    let (p, _) = s.generate_profile(1, &st, "asymmetric limper").unwrap();
+    let (mut p, _) = s.generate_profile(1, &st, "asymmetric limper").unwrap();
+    // (at any size: how the rate moves with it is price.rs's own test)
+    p.response.as_mut().unwrap().usual_prices.clear();
     for (entry, defense) in [
         (
             BUCKET_UNOPENED,
@@ -3409,6 +3413,8 @@ fn adaptive_profiles_learn_large_responses_and_preserve_locks() {
     p.buckets = vec![Some(flat_policy(1.0, 0.0)); NUM_BUCKETS];
     p.response = Some(ProfileResponse {
         raise_tilts: Default::default(),
+        usual_prices: Default::default(),
+        painted_hands: Default::default(),
         contextual_reraise: None,
         limp_unopened: None,
         adaptive_from: Some(0.25),
@@ -3488,6 +3494,8 @@ fn adaptive_gap_respects_fixed_actions_instead_of_reporting_their_bleed() {
     let mut p = profile_with(BUCKET_UNOPENED, flat_policy(0.0, 0.0), "fold first in");
     p.response = Some(ProfileResponse {
         raise_tilts: Default::default(),
+        usual_prices: Default::default(),
+        painted_hands: Default::default(),
         contextual_reraise: None,
         limp_unopened: None,
         adaptive_from: Some(0.25),

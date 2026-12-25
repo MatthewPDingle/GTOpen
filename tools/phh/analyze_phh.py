@@ -149,6 +149,7 @@ def replay(h, per_player, pool, dealt_hist):
     raised_pf = [False] * n
     limped = [False] * n
     called_raise = [False] * n                      # called a raise (cold or after limp)
+    came = [None] * n                               # the last thing a seat put money in with
     folded = [False] * n
     allin = [False] * n
     cur_bet = float(bb)
@@ -201,6 +202,7 @@ def replay(h, per_player, pool, dealt_hist):
             else:
                 sit = 'vs_3bet' if raises == 2 else 'vs_4bet_plus'
             cold = not voluntary[seat]
+            by = came[seat]
             band = size_band(cur_bet / bb) if raises >= 1 else None
             if act == 'f':
                 out = 'fold'
@@ -214,9 +216,11 @@ def replay(h, per_player, pool, dealt_hist):
                     if raises == 0:
                         limped[seat] = True
                         limpers += 1
+                        came[seat] = 'limped'
                     else:
                         called_raise[seat] = True
                         callers += 1
+                        came[seat] = 'called'
                     contrib[seat] = cur_bet
                     voluntary[seat] = True
             elif act == 'cbr':
@@ -224,6 +228,7 @@ def replay(h, per_player, pool, dealt_hist):
                 out = 'raise'
                 raised_pf[seat] = True
                 voluntary[seat] = True
+                came[seat] = 'raised'
                 contrib[seat] = to
                 if to > cur_bet:
                     cur_bet = to
@@ -234,7 +239,7 @@ def replay(h, per_player, pool, dealt_hist):
                     allin[seat] = True
             else:
                 continue
-            pf_records.append((seat, sit, cold, band, out, posname(seat)))
+            pf_records.append((seat, sit, cold, band, out, posname(seat), by))
         else:
             facing = st_bet - contrib[seat]
             has_init = (initiative == seat)
@@ -267,9 +272,15 @@ def replay(h, per_player, pool, dealt_hist):
                 if pid: per_player[pid].add(('post', kind, street), out)
 
     # preflop records -> counters
-    for (seat, sit, cold, band, out, pos) in pf_records:
+    for (seat, sit, cold, band, out, pos, by) in pf_records:
         pid = names[seat]
         pool.add(('pre', sit, 'cold' if cold else 'inv', tsize), out)
+        # who is raised again: the raiser, a caller or a limper (a HUD's
+        # "fold to 3-bet" is the first of them)
+        if by and sit in ('vs_3bet', 'vs_4bet_plus'):
+            pool.add(('pre_came', sit, by, tsize), out)
+            if pid:
+                per_player[pid].add(('pre_came', sit, by), out)
         if band:
             pool.add(('pre_size', sit, 'cold' if cold else 'inv', band, tsize), out)
         pool.add(('pre_pos', sit, pos, tsize), out)

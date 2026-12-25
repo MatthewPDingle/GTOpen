@@ -762,6 +762,9 @@ fn inspect_profile(
     {
         e.details.push("This editor grid is the pooled vs-raise policy. Actual game nodes select the applicable size band or after-entry defense first.".into());
     }
+    if let Some(price) = response.and_then(|r| r.usual_prices.get(&policy_key)) {
+        e.details.push(format!("This is the answer to an ordinary raise, one whose call costs {:.0}% of the pot. In the game more hands fold to a bigger raise and fewer to a smaller one. Hands you painted do the same against every size.",100.0*price));
+    }
     if response.and_then(|r| r.adaptive_from).is_some() {
         e.details.push("At the configured adaptive threshold the game uses a solver response instead of forcing this range.".into());
     }
@@ -835,7 +838,7 @@ impl PreflopSolver {
             let profile = self.seat_profiles[self.nodes[node].actor as usize].as_ref()?;
             self.raise_tilt(node, profile, key)
         });
-        if let Some((_, spot)) = tilted {
+        if let Some((_, spot)) = &tilted {
             e.details.insert(
                 0,
                 format!(
@@ -843,6 +846,23 @@ impl PreflopSolver {
                     self.cfg.positions[self.nodes[node].aggressor as usize],
                     spot.faced,
                     spot.effective
+                ),
+            );
+        }
+        if let Some(moved) = e
+            .policy_key
+            .as_deref()
+            .filter(|_| tilted.is_none())
+            .and_then(|key| self.answer_at_price(node, key))
+        {
+            e.details.insert(
+                0,
+                format!(
+                    "A call costs {:.0}% of the pot here (what other callers put in left out), and {:.0}% of this seat's hands fold to that. The model's number, {:.0}%, is for a raise that costs {:.0}%.",
+                    100.0 * moved.price,
+                    100.0 * moved.fold,
+                    100.0 * moved.usual,
+                    100.0 * moved.about
                 ),
             );
         }

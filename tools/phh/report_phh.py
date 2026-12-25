@@ -27,8 +27,8 @@ def pool_report(pool, size):
     dealt = H.get('dealt', 0)
     out.append(f"**{ {'fr':'Full ring (7-9 dealt)','6m':'6-max (4-6 dealt)','hu':'Heads-up'}[size] }** — {dealt:,} player-hands")
     out.append(f"- VPIP {100*H.get('vpip',0)/max(dealt,1):.1f}% · PFR {100*H.get('pfr',0)/max(dealt,1):.1f}% · limp (open-limp or limp-behind) {100*H.get('limp',0)/max(dealt,1):.1f}%")
-    def sit(name, sit_key, cold):
-        c = pool.get(key('pre', sit_key, cold, size), {})
+    def sit(name, sit_key, cold, group='pre'):
+        c = pool.get(key(group, sit_key, cold, size), {})
         d = sum(c.values())
         if not d: return
         parts = ' · '.join(f"{k} {100*v/d:.1f}%" for k, v in sorted(c.items(), key=lambda kv: -kv[1]))
@@ -40,7 +40,9 @@ def pool_report(pool, size):
     sit('vs raise after LIMPING', 'vs_raise', 'inv')
     sit('squeeze spot, cold (raise + callers in front)', 'squeeze', 'cold')
     sit('vs squeeze / raise after calling', 'squeeze', 'inv')
-    sit('vs 3-bet as the RAISER', 'vs_3bet', 'inv')
+    sit('vs 3-bet as the RAISER', 'vs_3bet', 'raised', 'pre_came')
+    sit('vs 3-bet after calling the raise', 'vs_3bet', 'called', 'pre_came')
+    sit('vs 3-bet after limping', 'vs_3bet', 'limped', 'pre_came')
     sit('vs 3-bet COLD', 'vs_3bet', 'cold')
     sit('vs 4-bet+ (invested)', 'vs_4bet_plus', 'inv')
     # size bands
@@ -85,8 +87,10 @@ def player_stats(p):
     # after limping in himself, and those players fold far less
     s['fold_vs_squeeze_cold'], _ = frac(key('pre','squeeze','cold'), ['fold'], ['fold','call','raise'])
     s['fold_vs_squeeze'], _ = frac(key('pre','squeeze','inv'), ['fold'], ['fold','call','raise'])
-    s['fold_to_3bet'], s['n_vs_3bet'] = frac(key('pre','vs_3bet','inv'), ['fold'], ['fold','call','raise'])
-    s['fourbet'], _ = frac(key('pre','vs_3bet','inv'), ['raise'], ['fold','call','raise'])
+    # as the RAISER: who only called the raise or limped folds far more often
+    s['raiser_vs_3bet'] = p.get(key('pre_came','vs_3bet','raised'), {})
+    s['fold_to_3bet'], s['n_vs_3bet'] = frac(key('pre_came','vs_3bet','raised'), ['fold'], ['fold','call','raise'])
+    s['fourbet'], _ = frac(key('pre_came','vs_3bet','raised'), ['raise'], ['fold','call','raise'])
     s['fold_vs_3bet_cold'], _ = frac(key('pre','vs_3bet','cold'), ['fold'], ['fold','call','raise'])
     for band in ('le2.5','le3.5','le5','gt5'):
         s[f'fold_vs_raise_{band}'], _ = frac(key('pre_size','vs_raise','cold',band), ['fold'], ['fold','call','raise'], 15)
@@ -136,13 +140,22 @@ FIELDS = ['vpip','pfr','limp','open_raise','open_limp','limp_behind','iso_raise'
           'raise_vs_bet_flop','raise_vs_bet_turn','raise_vs_bet_river']
 
 def aggregate(members):
-    """Hand-weighted mean of every field over a list of player stats."""
+    """Hand-weighted mean of every field over a list of player stats. The
+    raiser's answers to a 3-bet are added up instead: few passive players raise
+    often enough to have a rate of their own, and those who do are not typical."""
     agg = {'players': len(members), 'hands': sum(m['hands'] for m in members)}
     for f in FIELDS:
         vals = [(m[f], m['hands']) for m in members if m.get(f) is not None and not (isinstance(m[f], float) and math.isnan(m[f]))]
         if not vals: agg[f] = None; continue
         w = sum(h for _, h in vals)
         agg[f] = sum(v * h for v, h in vals) / w
+    faced = collections.Counter()
+    for m in members:
+        faced.update(m['raiser_vs_3bet'])
+    n = sum(faced.values())
+    if n >= 25:
+        agg['fold_to_3bet'] = 100.0 * faced['fold'] / n
+        agg['fourbet'] = 100.0 * faced['raise'] / n
     return agg
 
 def type_tables(players, min_hands, size):

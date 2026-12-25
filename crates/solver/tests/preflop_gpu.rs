@@ -743,6 +743,8 @@ fn gpu_matches_cpu_with_adaptive_large_bet_responses() {
             limp_defense: Some(flat_policy(0.7, 0.0)),
             response: Some(ProfileResponse {
                 raise_tilts: Default::default(),
+                usual_prices: Default::default(),
+                painted_hands: Default::default(),
                 contextual_reraise: None,
                 limp_unopened: Some(flat_policy(0.6, 0.0)),
                 adaptive_from: Some(0.25),

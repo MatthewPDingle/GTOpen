@@ -272,6 +272,8 @@ impl PreflopSolver {
                 bucket: nd.bucket,
                 raises: nd.raises,
                 raised: nd.raised,
+                line: nd.line,
+                price: nd.price,
                 side_pots: nd.side_pots.clone(),
             });
             arena_len += nd.actions.len() * NUM_CLASSES;
@@ -315,6 +317,7 @@ impl PreflopSolver {
             leaf: None,
             leaf3: None,
             balanced_cache: Default::default(),
+            ranks: Default::default(),
         };
         let learning: std::collections::HashSet<usize> = plan["learning_node_indices"]
             .as_array()

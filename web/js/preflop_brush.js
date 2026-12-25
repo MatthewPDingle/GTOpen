@@ -128,6 +128,23 @@ export function pasteChart(chart, freeCheck = false) {
   return out;
 }
 
+/** The engine moves a model's answer to a raise with the size of the raise
+ *  (`response.usual_prices`, by situation). Hands changed by hand are kept out
+ *  of that: they do what was painted against every size. */
+export function holdHands(response, situation, hands) {
+  if (!response?.usual_prices?.[situation]) return;
+  const held = new Set([...(response.painted_hands?.[situation] || []), ...hands]);
+  setHeldHands(response, situation, [...held].sort((a, b) => a - b));
+}
+/** The hands held in one situation become `hands`, or none (undo). */
+export function setHeldHands(response, situation, hands) {
+  if (!response || !situation) return;
+  const { [situation]: _, ...rest } = response.painted_hands || {};
+  if (hands?.length) rest[situation] = hands;
+  if (Object.keys(rest).length) response.painted_hands = rest;
+  else delete response.painted_hands;
+}
+
 // ----- the mouse wheel on a hand, and the row of recent mixes -----
 
 const PARTS = ['raise', 'jam', 'call', 'fold'];

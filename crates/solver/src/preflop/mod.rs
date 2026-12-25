@@ -36,6 +36,8 @@ pub mod reference;
 pub use leaf_model::{FlopLeaf, FlopLeaf3, LeafRefresh, LeafTerminalSums};
 mod continuation;
 mod pairwise;
+pub mod price;
+pub use price::Prices;
 pub mod removal;
 pub mod rnr;
 mod seven_deuce;
@@ -677,6 +679,16 @@ pub struct ProfileResponse {
     /// size faced; they act on top of the policies above, edits included.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub raise_tilts: dataset::RaiseTilts,
+    /// What a call costs in the raises an answer above is about, as a share of
+    /// the pot with the call in it, by situation. An answer listed here moves
+    /// with the price (price.rs); one that is not is the same for every size,
+    /// as in profiles from before the prices.
+    #[serde(default, skip_serializing_if = "Prices::is_empty")]
+    pub usual_prices: Prices,
+    /// Hand classes the user painted in the editor, by situation: they do what
+    /// was painted at every price.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub painted_hands: std::collections::BTreeMap<String, Vec<u8>>,
 }
 
 impl ProfileResponse {
@@ -735,6 +747,11 @@ pub struct PNode {
     /// Exact prior raise depth and ever-raised seats, rebuilt from the action history.
     pub raises: u8,
     pub raised: u32,
+    /// Action nodes: how the actor came in, its calls and raises so far
+    /// (`price::step`, four bits each, the latest lowest). 0 = nothing by choice.
+    pub line: u32,
+    /// Action nodes facing a raise: what the call costs (`price::of_call`).
+    pub price: f32,
     /// POT_SHARE terminals with side pots: (amount in bb, eligible live-seat
     /// mask) per pot, main pot first, summing to `pot`. Empty when the
     /// terminal has a single pot (always the case with equal stacks).
@@ -750,11 +767,15 @@ struct BuildState {
     last_raise: f64,
     raises: u8,
     raised: u32,
+    /// Every seat's calls and raises so far (`PNode::line`).
+    lines: Vec<u32>,
     limpers: u8,
     callers: u8,
     /// What the callers of the current raise have put in between them (bb;
     /// a call all-in for less counts for what it is). Back to 0 at a raise.
     call_money: f64,
+    /// What they added to the pot with those calls.
+    called: f64,
     next_seat: usize,
     /// Last raiser/jammer so far (255 = nobody — limped or unopened pot).
     aggressor: u8,
@@ -824,6 +845,16 @@ pub(crate) fn validate_profiles(profiles: &[Option<SeatProfile>]) -> Result<(), 
             }
             if !dataset::valid_tilts(&response.raise_tilts) {
                 return Err("invalid raise tilts".into());
+            }
+            if !response.usual_prices.valid() {
+                return Err("invalid usual prices".into());
+            }
+            if response
+                .painted_hands
+                .iter()
+                .any(|(key, hands)| !Prices::known(key) || hands.iter().any(|&h| h >= 169))
+            {
+                return Err("invalid painted hands".into());
             }
             let mut contexts = std::collections::HashSet::new();
             for c in &response.limp_contexts {
@@ -1192,6 +1223,8 @@ pub struct PreflopSolver {
     pub(crate) leaf3: Option<Box<leaf3::Leaf3State>>,
     /// Pairwise balanced-model shares, filled on first use (see balanced_tables).
     balanced_cache: std::sync::OnceLock<Arc<BalancedTables>>,
+    /// The orders in which player models hold on to their hands (price.rs).
+    ranks: price::Ranks,
 }
 
 /// The balanced model's pairwise shares for every class pair: the
@@ -1295,6 +1328,8 @@ impl PreflopSolver {
             bucket: 0,
             raises: 0,
             raised: 0,
+            line: 0,
+            price: 0.0,
             side_pots: Vec::new(),
         };
         let mut reaches = vec![Vec::new(), Vec::new()];
@@ -1425,6 +1460,7 @@ impl PreflopSolver {
             leaf: None,
             leaf3: None,
             balanced_cache: Default::default(),
+            ranks: Default::default(),
         };
         let init = root_state(&s.cfg, n);
         // limits sampled once — reading /proc/meminfo per action node costs
@@ -1637,6 +1673,8 @@ impl PreflopSolver {
                 bucket: 0,
                 raises: st.raises,
                 raised: st.raised,
+                line: 0,
+                price: 0.0,
                 side_pots: Vec::new(),
             });
             return Ok(idx);
@@ -1670,6 +1708,8 @@ impl PreflopSolver {
                 bucket: 0,
                 raises: st.raises,
                 raised: st.raised,
+                line: 0,
+                price: 0.0,
                 side_pots,
             });
             return Ok(idx);
@@ -1699,6 +1739,8 @@ impl PreflopSolver {
             bucket: bucket_of(&st),
             raises: st.raises,
             raised: st.raised,
+            line: st.lines[actor],
+            price: price::of_call(&self.cfg, &st, actor) as f32,
             side_pots: Vec::new(),
         });
         self.arena_len += na * NUM_CLASSES;
@@ -1839,7 +1881,13 @@ impl PreflopSolver {
                         .find(|(max_to, _)| faced <= *max_to + 1e-9)
                         .map(|(_, p)| p)
                         .unwrap_or(&bands[bands.len() - 1].1);
-                    return Some(self.raise_sigma(node, prof, "raise", pol));
+                    // (a band is about its own sizes already)
+                    return Some(match self.raise_tilt(node, prof, "raise") {
+                        Some((table, spot)) => {
+                            self.policy_sigma(node, &dataset::tilt(pol, table, &spot))
+                        }
+                        None => self.policy_sigma(node, pol),
+                    });
                 }
             }
             if let Some(pol) = prof
@@ -1879,7 +1927,8 @@ impl PreflopSolver {
     }
 
     /// `policy_sigma` for an answer to a raise: a profile that measured how the
-    /// answer moves with the raiser's seat and the size plays the moved policy.
+    /// answer moves with the raiser's seat and the size plays the moved policy,
+    /// any other one moves with what the call costs.
     fn raise_sigma(
         &self,
         node: usize,
@@ -1887,8 +1936,11 @@ impl PreflopSolver {
         key: &str,
         pol: &BucketPolicy,
     ) -> Vec<f32> {
-        match self.raise_tilt(node, prof, key) {
-            Some((table, spot)) => self.policy_sigma(node, &dataset::tilt(pol, table, &spot)),
+        if let Some((table, spot)) = self.raise_tilt(node, prof, key) {
+            return self.policy_sigma(node, &dataset::tilt(pol, table, &spot));
+        }
+        match self.at_price(node, prof, key, pol) {
+            Some(moved) => self.policy_sigma(node, &moved.policy),
             None => self.policy_sigma(node, pol),
         }
     }
@@ -4851,6 +4903,28 @@ impl PreflopSolver {
                 cont_pct(BUCKET_VS_3BET)
             }
         };
+        // A number that was not measured size by size is about an ordinary raise,
+        // and moves with the price from there.
+        let sized = stats
+            .dataset
+            .as_ref()
+            .is_some_and(|d| !d.raise_tilts.is_empty());
+        let usual_prices = price::LAWS
+            .iter()
+            .filter(|law| {
+                !sized
+                    && match law.key {
+                        // (a measured answer to one raise is the seat's own,
+                        // at the price of that seat)
+                        "raise" => vs_raise_bands.is_none() && measured("raise").is_none(),
+                        "squeeze" => measured("squeeze").is_none(),
+                        "limp_defense" => limp_defense.is_some() || limp_unopened.is_some(),
+                        _ => true,
+                    }
+            })
+            .map(|law| (law.key.to_string(), law.usual))
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into();
         // Fit a separate range only on explicit request. Copying the fold
         // number into the opening-range fit would keep almost every 3-bet.
         // Use the existing re-raise rate for the strongest continuing hands,
@@ -4924,6 +4998,8 @@ impl PreflopSolver {
                         .filter(|_| stats.raise_size != "jam")
                         .map(|d| d.raise_tilts.clone())
                         .unwrap_or_default(),
+                    usual_prices,
+                    painted_hands: Default::default(),
                 }),
             },
             implied,
@@ -5239,9 +5315,11 @@ fn root_state(cfg: &PreflopConfig, n: usize) -> BuildState {
         last_raise: cfg.posts.iter().cloned().fold(0.0, f64::max).max(1.0),
         raises: 0,
         raised: 0,
+        lines: vec![0; n],
         limpers: 0,
         callers: 0,
         call_money: 0.0,
+        called: 0.0,
         next_seat: cfg.first_to_act(),
         aggressor: 255,
         acted: vec![-1.0; n],
@@ -5385,9 +5463,11 @@ fn next_state_of(
         last_raise: st.last_raise,
         raises: st.raises,
         raised: st.raised,
+        lines: st.lines.clone(),
         limpers: st.limpers,
         callers: st.callers,
         call_money: st.call_money,
+        called: st.called,
         next_seat: cfg.next_to_act(actor),
         aggressor: st.aggressor,
         acted: st.acted.clone(),
@@ -5405,11 +5485,13 @@ fn next_state_of(
                 ns.allin |= 1 << actor;
             }
             if a.kind == "call" {
+                ns.lines[actor] = st.lines[actor] << 4 | price::step(bucket_of(st), false);
                 if st.raises == 0 {
                     ns.limpers += 1;
                 } else {
                     ns.callers += 1;
                     ns.call_money += a.to;
+                    ns.called += ns.invested[actor] - st.invested[actor];
                 }
             }
         }
@@ -5424,8 +5506,10 @@ fn next_state_of(
             ns.to_call = a.to;
             ns.raises = st.raises + 1;
             ns.raised |= 1 << actor;
+            ns.lines[actor] = st.lines[actor] << 4 | price::step(bucket_of(st), true);
             ns.callers = 0; // a raise starts a fresh calling round
             ns.call_money = 0.0;
+            ns.called = 0.0;
             ns.acted[actor] = a.to;
             if all_in {
                 ns.allin |= 1 << actor;

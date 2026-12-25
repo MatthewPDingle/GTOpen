@@ -445,6 +445,17 @@ What the editor has to say goes to the dialog's own line (`managerStatus`), not
 to the first `role="status"`: the editor above it has hidden ones
 (`node tools/test_model_editor.mjs`).
 
+A model's answer to a raise moves with what the call costs
+(`crates/solver/src/preflop/price.rs`, counted in
+[raise_sizes.md](../raise_sizes.md)). The policies in a profile are for an
+ordinary raise. `ProfileResponse.usual_prices` says what that costs, by
+situation, and `generate_profile` writes it. A situation that is not listed
+answers every size alike: that is every profile saved before 1.90.0, so a
+saved game keeps the answers it was solved with. Bands by size
+(`cont_vs_raise_bands`), measured `raise_tilts` and `contextual_reraise` go
+first. `fold_to_3bet` is the raiser's own rate; callers and limpers get their
+extra folds from `CALLED` and `LIMPED`. Tests: `--test preflop_price`.
+
 ## Pre-solved GTO charts (Range Lab data)
 
 The Preflop Lab's "Ranges from" choice can walk ready-made charts instead of
