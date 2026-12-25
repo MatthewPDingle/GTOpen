@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.71.2 - 2026-12-25
+
+- Preflop Lab: after a spot is locked or unlocked (possible through the API so far), solving again reaches the new answer sooner. The old answer used to stay in the average for a long time.
+
 ## 1.71.1 - 2026-12-24
 
 - My Hands: raises before the flop now say how much of the pot they are too, in brackets after the amount: "SB raises to 24.2 (79%)", "Raise to 9 (83%)". After the flop this was added in 1.70.2. It is in the hand's story, the step's headline and the solve's list of actions.

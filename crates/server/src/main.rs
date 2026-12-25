@@ -2494,6 +2494,14 @@ async fn pf_solve(
             }
             let _clear_stop = ClearStop(solver.clone());
 
+            // point locks changed: the answer so far counts as a few rounds
+            {
+                let mut s = lock_unpoisoned(&solver);
+                if s.restart_after_locks() {
+                    status.lock().unwrap().invalidate_accuracy(s.iteration);
+                }
+            }
+
             // GPU when built with the feature, enabled, and the game fits the
             // VRAM budget; anything else — including a mid-solve CUDA error —
             // falls back to the CPU + system RAM without losing progress.

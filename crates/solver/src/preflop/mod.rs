@@ -71,6 +71,8 @@ use equity::{class_combos, class_prob, EquityTable, NUM_CLASSES};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::warm::WARM_CLOCK;
+
 const KIND_ACTION: u8 = 0;
 const KIND_FOLD_WIN: u8 = 1;
 const KIND_POT_SHARE: u8 = 2;
@@ -1002,6 +1004,9 @@ pub struct PreflopSolver {
     strat_sum: Arena,
     arena_len: usize,
     pub iteration: u32,
+    /// The point locks changed since the last solve: see
+    /// `restart_after_locks`.
+    pub(crate) locks_moved: bool,
     /// Regret-based pruning of zero-mass action subtrees (PREFLOP_PRUNE=0
     /// disables; tests that mirror traversals bit-for-bit turn it off, and
     /// so does the learned realization unless PREFLOP_PRUNE is set: see
@@ -1258,6 +1263,7 @@ impl PreflopSolver {
             strat_sum: Arena::new(0),
             arena_len: 0,
             iteration: 0,
+            locks_moved: false,
             prune: std::env::var("PREFLOP_PRUNE")
                 .map(|v| v != "0")
                 .unwrap_or(true),
@@ -2167,6 +2173,41 @@ impl PreflopSolver {
             }
         }
         self.iteration = 0;
+        self.locks_moved = false;
+    }
+
+    /// Have the point locks changed since the last solve?
+    pub fn locks_moved(&self) -> bool {
+        self.locks_moved
+    }
+
+    /// Go on after the point locks changed, as `Solver::restart_after_locks`
+    /// does after the flop: what was learned is a good start for the new
+    /// game, but the averages answer the old one, and the new answer would
+    /// have to outweigh every round of it. So they count as `WARM_CLOCK`
+    /// rounds from here on, the discount clock with them. Frozen seats keep
+    /// their sums: that average IS their play (see `reset_learning`).
+    ///
+    /// Leaves a solve alone that is too young to have much to outweigh, or
+    /// whose locks did not change. True when it restarted.
+    pub fn restart_after_locks(&mut self) -> bool {
+        if !std::mem::take(&mut self.locks_moved) || self.iteration <= WARM_CLOCK {
+            return false;
+        }
+        let keep = WARM_CLOCK as f32 / self.iteration as f32;
+        // SAFETY: &mut self, no traversal is running
+        let sums = unsafe { self.strat_sum.slice_mut() };
+        for node in &self.nodes {
+            if node.kind != KIND_ACTION || self.seat_frozen[node.actor as usize] {
+                continue;
+            }
+            let len = node.actions.len() * NUM_CLASSES;
+            for v in &mut sums[node.data_off..node.data_off + len] {
+                *v *= keep;
+            }
+        }
+        self.iteration = WARM_CLOCK;
+        true
     }
 
     /// Freeze everyone but `seat` (hero max-exploit mode). Entering hero
@@ -2406,13 +2447,16 @@ impl PreflopSolver {
                 self.average_strategy(node)
             }
         };
+        self.locks_moved |= self.point_locks.get(&(node as u32)) != Some(&sigma);
         self.point_locks.insert(node as u32, sigma);
         Ok(())
     }
 
     pub fn unlock_point(&mut self, path: &[usize]) -> Result<bool, String> {
         let (node, _) = self.walk(path)?;
-        Ok(self.point_locks.remove(&(node as u32)).is_some())
+        let removed = self.point_locks.remove(&(node as u32)).is_some();
+        self.locks_moved |= removed;
+        Ok(removed)
     }
 
     pub fn average_strategy(&self, node: usize) -> Vec<f32> {

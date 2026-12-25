@@ -3703,3 +3703,60 @@ fn raise_tilts_tell_raisers_and_sizes_apart() {
     stats.raise_size = "jam".into();
     assert_eq!(made(&stats), 0);
 }
+
+/// After a point lock the old answer counts as a few rounds, so the seat that
+/// can still adapt gets to its new answer sooner than by outweighing it.
+#[test]
+fn a_changed_point_lock_restarts_the_averages() {
+    let mut s = legacy_solver(hu_limp_config(), table()).unwrap();
+    for _ in 0..600 {
+        s.iterate();
+    }
+    assert!(!s.locks_moved());
+    assert!(!s.restart_after_locks(), "no lock changed");
+    assert_eq!(s.iteration, 600);
+
+    let raise = s.nodes[0]
+        .actions
+        .iter()
+        .position(|a| a.kind == "raise")
+        .unwrap();
+    s.lock_point(&[raise], Some(flat_policy(0.05, 0.02)))
+        .unwrap();
+    assert!(s.locks_moved());
+
+    // a save remembers it, and gives the game to go on with as before
+    let path = std::env::temp_dir().join(format!("gto-pf-restart-{}.bin", std::process::id()));
+    let path = path.to_str().unwrap();
+    s.save_game(path).unwrap();
+    let loaded = PreflopSolver::load_game(path, table());
+    std::fs::remove_file(path).ok();
+    let mut kept_on = loaded.unwrap();
+    assert!(kept_on.locks_moved());
+
+    let before = s.average_strategy(0);
+    assert!(s.restart_after_locks());
+    assert_eq!(s.iteration, solver::warm::WARM_CLOCK);
+    assert!(!s.locks_moved());
+    // the averages count for less and say the same
+    for (a, b) in before.iter().zip(s.average_strategy(0)) {
+        assert!((a - b).abs() < 1e-5);
+    }
+
+    // 80 rounds after the restart do more than 600 without it
+    for _ in 0..80 {
+        s.iterate();
+    }
+    for _ in 0..600 {
+        kept_on.iterate();
+    }
+    let (restarted, went_on) = (s.br_gaps()[0], kept_on.br_gaps()[0]);
+    println!("SB gap: restarted, 80 rounds {restarted:.4} bb; not, 600 rounds {went_on:.4} bb");
+    assert!(restarted < 0.25 * went_on);
+
+    // unlocking changes the game too, locking the same again does not
+    assert!(s.unlock_point(&[raise]).unwrap());
+    assert!(s.restart_after_locks());
+    assert!(!s.unlock_point(&[raise]).unwrap());
+    assert!(!s.locks_moved());
+}

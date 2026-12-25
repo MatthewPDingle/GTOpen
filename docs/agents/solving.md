@@ -130,6 +130,11 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   count RESTARTS with a re-solve: use `solves` in `/api/status`, not
   `iteration`, to tell whether a solve ran since (`solvesEnded` in
   `web/js/browse.js`).
+- AFTER A PREFLOP POINT LOCK the same happens in the Preflop Lab
+  (`PreflopSolver::restart_after_locks`, called when `/api/preflop/solve`
+  starts): its iteration count restarts at 20 too, and saves keep
+  `locks_moved`. A lock changed while hero mode is on restarts the hero's
+  solve only; the table's own answer goes on as it was.
 - AGAINST A PLAYER MODEL (`read_villain`) only the hero learns. His regrets
   start from nothing at clock 0 and the averages keep a thousandth, so a line
   nobody plays still shows how it was played. On flops that takes 15 to 20
