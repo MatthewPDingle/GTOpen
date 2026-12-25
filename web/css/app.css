@@ -2323,24 +2323,43 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-tag { font: 10px var(--font-data); color: var(--ink-dim); border: 1px solid var(--line2); border-radius: 3px; padding: 1px 5px; white-space: nowrap; }
 .mh-tag[data-tip] { cursor: help; }
 .mh-more { margin-top: 8px; }
-/* the user's own tag and note: no green, yellow or red, which say how a decision compares with the solve */
-.mh-dot { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; }
-.mh-dot.blue { background: #5b9bff; }
-.mh-dot.purple { background: #b279d6; }
-.mh-dot.pink { background: #f07ab8; }
-.mh-dot.teal { background: #3cc9c9; }
-.mh-dot.white { background: #e6e6e6; }
-.mh-mark { display: inline-flex; align-items: center; gap: 5px; max-width: 190px; margin-right: 4px; vertical-align: middle; cursor: help; }
-.mh-mark span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; color: var(--ink-dim); }
+/* the user's own tag and note: one mark in front of the hand's number, a dot
+   for a tag and a page for a note, in the tag's color. No green, yellow or
+   red: those say how a decision compares with the solve. */
+.mh-dot { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+.blue:is(.mh-dot, .mh-mk, .mh-mynote) { color: #5b9bff; }
+.purple:is(.mh-dot, .mh-mk, .mh-mynote) { color: #b279d6; }
+.pink:is(.mh-dot, .mh-mk, .mh-mynote) { color: #f07ab8; }
+.teal:is(.mh-dot, .mh-mk, .mh-mynote) { color: #3cc9c9; }
+.white:is(.mh-dot, .mh-mk, .mh-mynote) { color: #e6e6e6; }
+.plain:is(.mh-mk, .mh-mynote) { color: var(--ink-dim); }
+.mh-list.marks th:first-child, .mh-list.marks tr.mh-row > td.no { padding-left: 21px; }
+.mh-list.marks tr.mh-row > td.no { position: relative; }
+.mh-mk { position: absolute; left: 3px; top: 50%; width: 14px; height: 14px; margin-top: -7px; padding: 0; background: none; border: 0; border-radius: 3px; cursor: pointer; opacity: 0; }
+.mh-mk::after { content: ''; position: absolute; inset: -9px -5px; }   /* easier to hit than it is big */
+.mh-mk svg, .mh-mynote svg { display: block; flex: none; width: 14px; height: 14px; }
+.mh-mk .ln, .mh-mynote .ln { stroke: #1b1b1b; stroke-width: 1.1; }
+.mh-mk.has { opacity: 1; }
+.mh-row.sel .mh-mk:not(.has) { opacity: .7; }
+@media (hover: hover) { .mh-row:hover .mh-mk:not(.has) { opacity: .7; } .mh-row .mh-mk:not(.has):hover { opacity: 1; color: var(--ink); } }
+@media (hover: none) { .mh-row:not(.sel) .mh-mk:not(.has) { pointer-events: none; } }   /* not seen, so not hit */
+.mh-mk:focus-visible { opacity: 1; outline: 1px solid var(--accent); outline-offset: 2px; }
+.mh-markbox { position: absolute; z-index: 44; width: 330px; max-width: calc(100vw - 16px); padding: 9px 11px 11px; background: var(--panel); border: 1px solid var(--line2); border-radius: 6px; box-shadow: 0 10px 28px rgba(0, 0, 0, .55); }
+.mh-markbox .tags { display: flex; gap: 4px; margin: 0 0 8px -5px; }
+.mh-markbox .tags button { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; background: none; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+.mh-markbox .tags button:hover { border-color: var(--line2); }
+.mh-markbox .tags button.on { border-color: var(--ink); background: var(--bg2); }
+.mh-markbox .tags button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.mh-markbox .mh-dot { width: 10px; height: 10px; }
+.mh-markbox textarea { display: block; width: 100%; min-height: 52px; max-height: 220px; margin: 0; font: 400 12.5px/1.45 var(--font-body); field-sizing: content; resize: none; }
 .mh-pick .mh-dot { margin-right: 6px; }
-.mh-own { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
-.mh-own .k { flex: none; font: 700 9.5px var(--font-disp); letter-spacing: .14em; color: var(--ink-dim); }
-.mh-own .tags { display: flex; flex: none; gap: 3px; margin-right: 8px; }
-.mh-own .tags button { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; background: none; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
-.mh-own .tags button:hover { border-color: var(--line2); }
-.mh-own .tags button.on { border-color: var(--ink); background: var(--bg2); }
-.mh-own .tags button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
-.mh-own textarea { flex: 1; min-width: 0; min-height: 30px; margin: 0; font-family: var(--font-body); field-sizing: content; max-height: 220px; }
+/* the note of the open hand, beside the table; a click changes it */
+.mh-mynote { display: flex; align-items: flex-start; gap: 9px; align-self: flex-start; max-width: 620px; margin: 0 0 6px; padding: 0; background: none; border: 0; border-radius: 3px; text-align: left; cursor: pointer; }
+.mh-mynote[hidden] { display: none; }
+.mh-mynote svg { margin-top: 2px; }
+.mh-mynote span { font: 400 12.5px/1.45 var(--font-body); color: var(--ink); white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.mh-mynote:hover span { text-decoration: underline; text-decoration-color: var(--line2); text-underline-offset: 3px; }
+.mh-mynote:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
 /* the views under the session's numbers (the list of hands, the leaks) */
 .mh-views { display: flex; margin: 2px 0 8px; }
 .mh-views .seg button { padding: 5px 12px; font-size: 10.5px; }
@@ -3086,12 +3105,15 @@ button.lh-step:hover { border-color: var(--accent); }
   .mh-open .st.bad, .mh-open .st.now { margin: 0 -10px; padding: 9px 10px; }
   .mh-open .ft { flex-wrap: wrap; }
   .mh-open .ft .btn { height: 40px; border-radius: 10px; }
-  .mh-own { flex-wrap: wrap; }
-  .mh-own .tags { flex: 1; margin: 0; }
-  .mh-own label.k { flex: 1 0 100%; margin-bottom: -4px; }
-  .mh-own .tags button { width: 40px; height: 40px; border-radius: 10px; }
-  .mh-own .tags .mh-dot { width: 14px; height: 14px; }
-  .mh-own textarea { flex: 1 0 100%; font-size: 16px; }   /* under 16 px a phone zooms in on a field */
+  .mh-list.marks > tbody > tr.mh-row > td.no:has(.has), .mh-list.marks > tbody > tr.mh-row.sel > td.no { display: block; grid-area: 2 / 1; justify-self: end; padding: 0; }
+  .mh-list.marks > tbody > tr.mh-row > td.no > span { display: none; }
+  .mh-mk { position: relative; left: 0; top: 0; display: block; margin: 0; }
+  .mh-mk::after { inset: -16px -14px; }
+  .mh-markbox .tags { gap: 6px; }
+  .mh-markbox .tags button { width: 42px; height: 42px; border-radius: 10px; }
+  .mh-markbox .mh-dot { width: 16px; height: 16px; }
+  .mh-markbox textarea { font-size: 16px; }   /* under 16 px a phone zooms in on a field */
+  .mh-mynote { padding: 4px 0; }
 }
 
 /* PRACTICE (practice.js): what to practice, the table with the user's move,

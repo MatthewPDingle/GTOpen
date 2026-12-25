@@ -216,19 +216,33 @@ Page only. `.mh-chip` is the replay table's chips: the picks are `.mh-pick`.
 
 ## Tag and note
 
-A hand can carry the user's own color TAG and NOTE (issue 226; `web/js/hand_mark.js`
-the pure part, `node tools/test_hand_mark.mjs`): `hand.mark = { tag, note }`
-in the session's document, no `mark` when both are empty. `markBox` is under
-the open hand, `markHtml` in the row's THE SPOT cell (no column of its own: the
-phone's list places the cells by number), and the filter is the kind `mark`.
-The tags leave out green, yellow and red, which are verdicts against the solve.
-Saving (`saveMarks`) reads the session again, puts only the changed marks on it
-and writes it back, one write at a time (`inTurn`): writing the page's own copy
-would let a page left open on a phone undo a check made on the PC. While this
-page walks the hands before the flop nothing is written; the check's own copy
-(`S.run.doc`) gets the marks too. A note being typed is not drawn over by a
-running check, and any other redraw gives the cursor back (`keepingNote`). A
-changed typed hand keeps its mark under its new id. Page only.
+A hand can carry the user's own color TAG and NOTE (issue 226, PR 318;
+`web/js/hand_mark.js` the pure part, `node tools/test_hand_mark.mjs`). The
+place is the user's choice (Matt, 2026-12-26, "more elegantly and cleanly"):
+ONE mark in front of the hand's number (`markHtml`, a dot for a tag, a page for
+a note, in the tag's color; the note in its tooltip), and nothing in THE SPOT,
+so the rows stay slim and in line. A click on it opens a small box with the
+five colors and the note (`openMark`), without opening the hand. A hand with
+no mark shows a faint ring while the pointer is on its row or the hand is
+open; without a pointer that hovers only the open hand has it. The open hand
+shows its note beside the table (`noteHtml`) and nothing when there is none.
+The filter button (`mark`, "Tag") is there once a hand is marked. On a phone
+the mark stands beside the seat. The tags leave out green, yellow and red,
+which are verdicts against the solve.
+
+The marks are NOT in the session's document: the page writes that back whole
+(the end of a check, a typed hand), and a page open since before a phone's
+note would take the note away. They are in `saves/hands/<name>.notes.json` by
+hand id (server level 41, `NOTE_LEVEL`; hands.rs "tags and notes"), changed one
+hand at a time by `POST /api/hands/note {name, id, tag?, note?}` (a part left
+out stays, "" takes it off), and come as `notes` with every
+`/api/hands/get`, so a running check brings another window's marks along
+(`takeMarks`). Each row of the list has its hand's as `row.mark`. A change is
+sent 0.7 s after the last key, or at once when the box or the page closes
+(`keepalive`), and again every 5 s while GTOpen does not answer (`unsaved`).
+The box hangs on `document.body`, so a list drawn again under it leaves the
+typing alone (`placeMark`). A changed typed hand takes its mark along to its
+new id (`saveTyped`); deleting a session deletes the file.
 
 ## Leaks
 

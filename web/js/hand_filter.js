@@ -14,7 +14,7 @@
 //     tags, notes }      the user's own tag (keys of TAGS) and 'with' a note
 
 import { className, atTheFlop, NOISE_BB } from './hand_check.js';
-import { TAGS, markOf } from './hand_mark.js';
+import { TAGS } from './hand_mark.js';
 
 export const POTS = [['unraised', 'Limped or unraised'], ['raised', 'Single-raised'], ['3bet', '3-bet'], ['4bet', '4-bet or more']];
 export const PARTS = [['raiser', 'You made the last raise'], ['caller', 'You called or checked'], ['folded', 'You folded']];
@@ -108,8 +108,8 @@ export function keeps(f, row) {
   if (f.cards.size && !f.cards.has(cardsOf(h))) return false;
   if (f.lost > 0 && !(row.lost >= f.lost)) return false;
   if (f.streets.size && !(row.worst && f.streets.has(String(row.worst.street)))) return false;
-  if (f.tags.size && !f.tags.has(markOf(h).tag)) return false;
-  if (f.notes.size && !markOf(h).note) return false;
+  if (f.tags.size && !f.tags.has(row.mark?.tag)) return false;
+  if (f.notes.size && !row.mark?.note) return false;
   if (f.pots.size || f.parts.size || f.flops.size) {
     const k = spotOf(h);
     if (f.pots.size && !f.pots.has(k.pot)) return false;
@@ -169,9 +169,8 @@ export function pickCounts(rows) {
     add(n.seats, r.hand.seats[r.hand.hero]?.pos);
     if (r.worst) add(n.streets, String(r.worst.street));
     add(n.cards, cardsOf(r.hand));
-    const m = markOf(r.hand);
-    add(n.tags, m.tag);
-    if (m.note) add(n.notes, 'with');
+    add(n.tags, r.mark?.tag);
+    if (r.mark?.note) add(n.notes, 'with');
   }
   return n;
 }
