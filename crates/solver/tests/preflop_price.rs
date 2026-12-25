@@ -248,21 +248,58 @@ fn one_number_for_all_raises_moves_with_the_seat_and_the_size() {
     assert!(bb < sb - 0.03, "BB {bb}, SB {sb}");
     let (small, big) = (folds(1, &["2"], &one), folds(1, &["5"], &one));
     assert!(small < sb && sb < big, "{small} {sb} {big}");
-    // rates given size by size are for an ordinary raise of their sizes (2.4 and
-    // 3.6 here) and move around it in the same way
-    let mut banded = stats();
-    banded.cont_vs_raise_bands = Some(vec![(3.0, 45.0), (999.0, 20.0)]);
+    // rates given size by size are for an ordinary raise of their sizes and move
+    // around it in the same way: 3.6 for more than 3, and for the smallest 3, or
+    // less where they end before
+    let banded = |up_to: f64| {
+        let mut st = stats();
+        st.cont_vs_raise_bands = Some(vec![(up_to, 45.0), (999.0, 20.0)]);
+        st
+    };
     let s = game(serde_json::json!({"open_raises": [2.0, 3.0, 5.0]}));
-    for (seat, line, number, size) in [
-        (1, vec!["2"], 0.55, 2.4),
-        (1, vec!["3"], 0.55, 2.4),
-        (1, vec!["5"], 0.8, 3.6),
-        (2, vec!["2", "fold"], 0.55, 2.4),
+    for (seat, line, up_to, number, size) in [
+        (1, vec!["2"], 3.0, 0.55, 3.0),
+        (1, vec!["3"], 3.0, 0.55, 3.0),
+        (1, vec!["5"], 3.0, 0.8, 3.6),
+        (2, vec!["2", "fold"], 3.0, 0.55, 3.0),
+        (1, vec!["2"], 2.5, 0.55, 2.5),
+        (1, vec!["5"], 8.0, 0.55, 3.0),
     ] {
-        let got = folds(seat, &line, &banded);
+        let got = folds(seat, &line, &banded(up_to));
         let usual = 0.5 - 0.5 / size;
         let want = at(number, 7.5 * (price(&s, &line) - usual));
-        assert!((got - want).abs() < 0.01, "{line:?}: {got} for {want}");
+        assert!(
+            (got - want).abs() < 0.01,
+            "{line:?}, up to {up_to}: {got} for {want}"
+        );
+    }
+}
+
+/// Where the big raises start says nothing about the ordinary ones: an open to
+/// 2.5 is folded to as with one number for all sizes.
+#[test]
+fn the_first_number_by_size_is_for_an_ordinary_open() {
+    let mean = |st: &HudStats| {
+        let mut sum = 0.0;
+        for (k, seat) in [3, 4, 5].into_iter().enumerate() {
+            let mut s = six(serde_json::json!({"open_raises": [2.5, 4.0]}));
+            s.iterate();
+            let (p, _) = s.generate_profile(seat, st, "p").unwrap();
+            put_on(&mut s, seat, p);
+            let line = [&["fold", "fold", "2.5"][..], &["fold"; 2][..k]].concat();
+            sum += answer(&s, &line).0 / 3.0;
+        }
+        sum
+    };
+    let one = mean(&stats());
+    for from in [3.5, 5.0, 8.0, 15.0] {
+        let mut st = stats();
+        st.cont_vs_raise_bands = Some(vec![(from, 40.0), (999.0, 20.0)]);
+        let got = mean(&st);
+        assert!(
+            (got - one).abs() < 0.03,
+            "big from {from}: {got}, without {one}"
+        );
     }
 }
 

@@ -115,7 +115,8 @@ fn over_the_seats(size: f64, players: usize) -> f64 {
 /// size, in big blinds. The first has none below it, the last none above.
 fn usual_size(above: f64, up_to: f64) -> f64 {
     if above <= 0.0 {
-        0.8 * up_to
+        // most opens are to 2 to 3 big blinds, however far the numbers go
+        up_to.min(3.0)
     } else if up_to > 3.0 * above {
         1.2 * above
     } else {
