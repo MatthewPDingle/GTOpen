@@ -194,3 +194,68 @@ mossgarden collected $0.66 from pot
 Total pot $0.70 | Rake $0.04
 Board [Qc 8h 5s]
 Seat 3: mossgarden (big blind) collected ($0.66)
+
+
+
+PokerStars Hand #70010007: Tournament #500177, $2.50+$2.50+$0.50 USD Hold'em No Limit - Level IX (200/400) - 2026/11/02 22:31:08 ET
+Table '500177 14' 6-max Seat #2 is the button
+Seat 1: Quiet Heron (18650 in chips, $2.50 bounty)
+Seat 2: kettle_12 (9420 in chips, $3.50 bounty)
+Seat 3: mossgarden (21380 in chips, $2.50 bounty)
+Seat 4: T. Rook (15275 in chips, $4 bounty)
+Seat 5: paperboat (11940 in chips, $2.50 bounty)
+Seat 6: Quiet (8335 in chips, $2.50 bounty)
+Quiet Heron: posts the ante 50
+kettle_12: posts the ante 50
+mossgarden: posts the ante 50
+T. Rook: posts the ante 50
+paperboat: posts the ante 50
+Quiet: posts the ante 50
+mossgarden: posts small blind 200
+T. Rook: posts big blind 400
+*** HOLE CARDS ***
+Dealt to mossgarden [Kc Ks]
+paperboat: folds
+Quiet: folds
+Quiet Heron: folds
+kettle_12: raises 440 to 840
+mossgarden: raises 2360 to 3200
+T. Rook: folds
+kettle_12: raises 6170 to 9370 and is all-in
+mossgarden: calls 6170
+*** FLOP *** [Th 8s 4d]
+*** TURN *** [Th 8s 4d] [2c]
+*** RIVER *** [Th 8s 4d 2c] [Jd]
+*** SHOW DOWN ***
+kettle_12: shows [Ac Td] (a pair of Tens)
+mossgarden: shows [Kc Ks] (a pair of Kings)
+mossgarden collected 19440 from pot
+mossgarden wins $1.75 for eliminating kettle_12 and their own bounty increases by $1.75 to $4.25
+kettle_12 finished the tournament in 62nd place
+*** SUMMARY ***
+Total pot 19440 | Rake 0
+Board [Th 8s 4d 2c Jd]
+Seat 2: kettle_12 (button) showed [Ac Td] and lost with a pair of Tens
+Seat 3: mossgarden (small blind) showed [Kc Ks] and won (19440) with a pair of Kings
+
+
+
+PokerStars Hand #70010008: Tournament #500188, $5.00 USD Hold'em No Limit - Level II (15/30) - 2026/11/02 23:04:27 ET
+Table '500188 1' 3-max Seat #2 is the button
+Seat 1: mossgarden (610 in chips)
+Seat 2: Quiet (395 in chips) is sitting out
+Seat 3: T. Rook (495 in chips)
+T. Rook: posts small blind 15
+mossgarden: posts big blind 30
+*** HOLE CARDS ***
+Dealt to mossgarden [7d 4c]
+Quiet: folds
+T. Rook: folds
+Uncalled bet (15) returned to mossgarden
+mossgarden collected 30 from pot
+mossgarden: doesn't show hand
+*** SUMMARY ***
+Total pot 30 | Rake 0
+Seat 1: mossgarden (big blind) collected (30)
+Seat 2: Quiet (button) folded before Flop (didn't bet)
+Seat 3: T. Rook (small blind) folded before Flop

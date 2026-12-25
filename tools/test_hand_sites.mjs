@@ -64,14 +64,26 @@ const WANT = {
 };
 // the same with a dead small blind beside it: 0.70 less 0.04
 WANT.dead = { ...WANT.posted, posts: [1.4, 0, 0.4, 1], end: { won: { 3: 2.64 } } };
+// 200/400, ante 50, a knockout whose bounties start at 2.50: 3.50 and 4 are on two heads
+WANT.bounty = {
+  ...PLAIN, bb: 400, n: 6, seats: seats('UTG HJ CO BTN SB BB', 29.85, 20.8375, 46.625, 23.55, 53.45, 38.1875), hero: 4, cards: ['Kc', 'Ks'],
+  tour: '500177', ko: 'ko', heads: [1, 1, 1, 1.4, 1, 1.6],
+  ante: 0.125, posts: [0, 0, 0, 0, 0.5, 1], pre: [f(0), f(1), f(2), r(3, 2.1), r(4, 8), f(5), all(r(3, 23.425)), c(4, 23.425)],
+  board: ['Th', '8s', '4d', '2c', 'Jd'], end: { won: { 4: 48.6 }, shown: { 3: ['Ac', 'Td'], 4: ['Kc', 'Ks'] } },
+};
+// 15/30: the button is away, the small blind folds. What nobody called of the big blind comes back
+WANT.away = {
+  ...PLAIN, bb: 30, n: 3, seats: seats('BTN SB BB', 13.1667, 16.5, 20.3333), hero: 2, cards: ['7d', '4c'], tour: '500188',
+  posts: [0, 0.5, 1], pre: [f(0), f(1)], board: [], end: { won: { 2: 1 } },
+};
 
 // what differs by file: the number, the clock, and the words for a hand shown
 const facts = ({ id, date, end, ...hand }) => { const { rank, ...rest } = end || {}; return { ...hand, ...(end ? { end: rest } : {}) }; };
-const DAY = ['20:14:05', '20:31:40', '21:02:19', '21:40:12', '22:05:57', '22:05:57'];
+const DAY = ['20:14:05', '20:31:40', '21:02:19', '21:40:12', '22:05:57', '22:05:57', '22:31:08', '23:04:27'];
 const FIVE = ['shove', 'limped', 'headsUp', 'tour', 'posted'], DEAD = [...FIVE.slice(0, 4), 'dead'];
 const PLAYERS = ['Quiet Heron', 'Quiet', 'kettle_12', 'mossgarden', 'T. Rook', 'paperboat'];
 const FILES = [
-  ['hands_twins.txt', '2026-11-02', [...FIVE, 'dead'], '7001000', '', ['three of a kind, Queens', 'a pair of Kings']],
+  ['hands_twins.txt', '2026-11-02', [...FIVE, 'dead', 'bounty', 'away'], '7001000', '', ['three of a kind, Queens', 'a pair of Kings']],
   ['hands_winamax.txt', '2026-11-02', FIVE, null, 'winamax', ['Trips of Queens', 'One pair: Kings']],
   ['hands_ignition.txt', '2026-11-02', FIVE, '470001000', 'ignition', ['Three of a kind', 'One pair']],
   ['hands_888.txt', '2026-11-02', DEAD, '69001000', '888', null],
@@ -81,15 +93,21 @@ const FILES = [
   ['hands_acr_new.txt', '2026-11-02', DEAD, '189001000', 'acr', ['three of a kind, Set of Queens', 'a pair of Kings']],
   ['hands_ipoker_old.xml', '2016-11-02', ['shove', 'limped', 'headsUp', 'posted', 'tour'], '501001000', 'ipoker', null],
   ['hands_ipoker_new.xml', '2026-11-02', ['shove', 'limped', 'headsUp', 'dead'], '1267001000', 'ipoker', null],
+  // (the newest hand first, and one of Omaha at the end)
+  ['hands_betclic.txt', '2026-11-02', ['away', 'bounty', 'tour', 'headsUp', 'limped', 'shove'], null, 'betclic', ['three of a kind', 'pair']],
 ];
+// a tournament's number where it is another than the twin's: ACR's old files have none
+const TOUR = {
+  'hands_acr_old.txt': { tour: '' },
+  'hands_betclic.txt': { tour: '01M6EMZ4PKA4SN369X43RM8J3R', bounty: '01M6EPP2Q25YE642NZW9GTXVK1', away: '01M6F7YR74P4PZGQ9KMTHFYYWJ' },
+};
 for (const [name, day, kinds, number, site, rank] of FILES) {
   const read = readHistory(file(name));
-  assert.deepEqual([read.skipped, read.left], [0, { bomb: 0, other: 0 }], name);
+  assert.deepEqual([read.skipped, read.left], [0, { bomb: 0, other: site === 'betclic' ? 1 : 0 }], name);
   assert.equal(read.hands.length, kinds.length, name);
   read.hands.forEach((hand, i) => {
     const kind = kinds[i], at = Object.keys(WANT).indexOf(kind), what = `${name}, ${kind}`;
-    // (ACR's old files have no number for a tournament)
-    const want = kind === 'tour' && name === 'hands_acr_old.txt' ? { ...WANT.tour, tour: '' } : WANT[kind];
+    const tour = TOUR[name]?.[kind], want = tour == null ? WANT[kind] : { ...WANT[kind], tour };
     assert.deepEqual(facts(hand), want, what);
     assert.equal(hand.date, `${day} ${DAY[at]}`, what);
     if (number) assert.equal(siteNumber(hand.id), `${number}${name === 'hands_twins.txt' ? at + 1 : Math.min(at, 4) + 1}`, what);
@@ -100,6 +118,7 @@ for (const [name, day, kinds, number, site, rank] of FILES) {
 }
 assert.equal(readHistory(file('hands_winamax.txt')).hands[0].id, 'winamax-70021-1-1793650445');
 assert.equal(readHistory(file('hands_party_new.txt')).hands[0].id, 'party-1793650445001ab3c9d0e12fg4');
+assert.equal(readHistory(file('hands_betclic.txt')).hands[0].id, 'betclic-01M6F83HNPXTT7JH2ANGE9R7EF');
 // the number of a hand of a site that needs no name in front stays as it is
 assert.equal(siteNumber('RC123456789'), 'RC123456789');
 
@@ -118,7 +137,7 @@ assert.equal(siteNumber('RC123456789'), 'RC123456789');
 // ----- a wrong amount or a line gone missing is never read as a good hand -----
 const blocks = name => {
   const text = file(name);
-  if (!name.endsWith('.xml')) return text.split(/\n\s*\n+(?=\S)/).filter(t => t.trim());
+  if (!name.endsWith('.xml')) return text.split(/\n\s*\n+(?=\S)/).filter(t => /\w/.test(t));
   return text.split(/(?=<\?xml )/).flatMap(doc => {
     const [head, ...games] = doc.split(/(?=<game )/);
     return games.map(g => `${head}${g.slice(0, g.indexOf('</game>'))}</game>\n</session>`);
@@ -132,11 +151,13 @@ const SMALL = /small blind|type="1"/i;
 // "2.10" as "2.13", "1960" as "1963"; and as "21.0", "19600"
 const nudged = t => t.replace(/\d(?=(?:\.00)?$)/, d => (+d + 3) % 10);
 const tenfold = t => (/[.,]\d{1,2}$/.test(t) ? t.replace(/([.,])(\d)(\d?)$/, (_, dot, d, rest) => d + (rest && dot + rest)) : `${t}0`);
-const MOVE = /^(?:Player )?[^:*]*?(?: : )?\b(?:folds?|checks?|calls?|bets?|raises?|all-?in(?:\(raise\))?)\b(?! before| on)|<action /i;
+// the player a line starts with (Betclic has the clock in front)
+const WHO = new RegExp(`^(?:[\\d:]+ - )?(${PLAYERS.join('|')}):? `), who = line => line.match(WHO)?.[1];
+const MOVE = /^(?:[\d:]+ - )?(?:Player )?[^:*]*?(?: ?: )?\b(?:folds?|checks?|calls?|bets?|raises?|all-?in(?:\(raise\))?)\b(?! before| on)|<action /i;
 let changed = 0, cut = 0;
 for (const [name, , kinds] of FILES.slice(1)) {
   blocks(name).forEach((text, i) => {
-    if (WANT[kinds[i]].odd) return;
+    if (!kinds[i] || WANT[kinds[i]].odd) return;
     const good = one(text), lines = text.split('\n');
     const start = lines.findIndex(l => / posts | ante \(| has small blind| : (?:Small|Ante) |<round/i.test(l));
     assert.ok(start > 0);
@@ -146,10 +167,12 @@ for (const [name, , kinds] of FILES.slice(1)) {
       assert.deepEqual(facts(hand), facts(good), `${name}, ${kinds[i]}: ${what}`);
     };
     lines.forEach((line, k) => {
-      const money = k >= start || /<player /.test(line);
-      if (money && !/<cards|\bBoard|\*\*|^(?:Table|Seat|Hand|Game)/.test(line) && !(kinds[i] !== 'limped' && SMALL.test(line))) {
+      const money = k >= start || /<player |^(?:Total Pot|Rake): /.test(line);
+      // Betclic writes of a raise only what it comes to: what its player had in before is in no other line
+      const hidden = /: (?:Posts SB|Raises to) /.test(line) && lines.slice(k + 1).some(l => who(l) === who(line) && /: Raises to /.test(l));
+      if (money && !hidden && !/<cards|\bBoard|\*\*|^(?:Table|Seat|Hand|Game)/.test(line) && !(kinds[i] !== 'limped' && SMALL.test(line))) {
         // (a "9d" is a card)
-        const at = [...line.matchAll(/(?<![\w#-])[$€]?\d[\d,.]*(?!\w)/g)].filter(m => !/(?:no|seat|type|dealer|rebuy|addon|chips)="$/.test(line.slice(0, m.index)));
+        const at = [...line.matchAll(/(?<![\w#:-])[$€]?\d[\d,.]*(?![\w:])/g)].filter(m => !/(?:no|seat|type|dealer|rebuy|addon|chips)="$/.test(line.slice(0, m.index)));
         for (const m of at) {
           const was = m[0].replace(/[.,]$/, ''), cents = kinds[i] === 'tour' || !RAKED[name]?.test(line.slice(0, m.index));
           for (const now of cents ? [nudged(was), tenfold(was)] : [tenfold(was)]) {
@@ -159,8 +182,7 @@ for (const [name, , kinds] of FILES.slice(1)) {
         }
       }
       // (a player with no other line than a fold cannot be told from one who sits out)
-      const who = l => PLAYERS.find(p => l.startsWith(`${p} `));
-      const alone = / folds\s*$/.test(line) && who(line) && lines.filter(l => who(l) === who(line) && !/ balance | Forward /.test(l)).length === 1;
+      const alone = / folds\s*$/i.test(line) && who(line) && lines.filter(l => who(l) === who(line) && !/ balance | Forward /.test(l)).length === 1;
       if (k >= start && MOVE.test(line) && !alone && !/shows|Showdown|balance|Bets:|Uncalled|Return|is all-In\.|Forward|type="(?:1|2|15)"/.test(line)) {
         const hand = readHistory([...lines.slice(0, k), ...lines.slice(k + 1)].join('\n')).hands[0];
         assert.ok(!hand || hand.odd, `${name}, ${kinds[i]}: without "${line.trim()}"`);
@@ -335,6 +357,73 @@ mossgarden wins 1,060 chips from the main pot with a pair of Aces.`).odd, 'a mov
   assert.deepEqual([readHistory(shove.replace(/ €\S+(?=<\/gametype>)/, '')).hands.length, readHistory(shove.replace(/ €\S+(?=<\/gametype>)/, '')).skipped], [0, 1]);
   // XML of another network is no hand at all
   assert.deepEqual(readHistory('<game id="1-2" starttime="20120101120000" numholecards="2">\n<players dealer="1">\n</players>\n</game>'), { hands: [], skipped: 0, left: { bomb: 0, other: 0 } });
+}
+
+// ----- Betclic -----
+{
+  const text = file('hands_betclic.txt'), [away, bounty, tour, , limped, shove] = blocks('hands_betclic.txt');
+  assert.deepEqual(readHistory(text.replace(/\n-+\n/g, '')), readHistory(text));
+  // a name may have anything in it, and may be how another one starts
+  for (const name of ['Quiet: Folds 7 (€2) [BTN]', 'Quiet wins', '22:10:05 - Quiet']) assert.deepEqual(one(shove.replaceAll('Quiet Heron', name)), one(shove), name);
+  // the user is who has "Hero" behind the chips; with nobody there no cards are taken for theirs
+  const watched = one(swap(shove, '[BTN Hero]', '[BTN]'));
+  assert.deepEqual([watched.odd, watched.hero, watched.cards], ['your cards are not in the hand', -1, []]);
+  // what is won beside the pot: a prize (a bounty is in the fixture)
+  assert.deepEqual(one(`${away}\nmossgarden finished 1st and wins 10.00 EUR\nQuiet finished 2nd`), one(away));
+  // a part of a bet nobody called that is less than the rake: the file's pot tells that it is in there
+  const small = swap(swap(swap(limped, 'Raises to €6.30', 'Raises to €2.30'), '€12.60', '€8.60'), '€12.18', '€8.18');
+  assert.deepEqual([one(small).odd, one(small).end], [null, WANT.limped.end]);
+  // "all-in" with chips left is a stack or an amount that is wrong
+  assert.equal(one(swap(shove, '(€40.00)', '(€41.00)')).odd, 'the amounts do not add up');
+
+  // a knockout by the bounties alone, or by its name
+  assert.deepEqual(one(swap(bounty, 'Tournament Type: SKO\n', '')), one(bounty));
+  assert.equal(one(swap(tour, 'NIGHT OWL', 'NIGHT OWL KO')).ko, 'ko');
+  assert.equal(one(swap(tour, 'NIGHT OWL', 'MYSTERY KO')).ko, 'mystery');
+  // How large the bounties are is only read when the tournament's smallest one in the
+  // file is half of the buy-in: that is what they all were at the start
+  const later = bounty.replaceAll('€2.50 bounty', '€2.80 bounty').replace('01M6F66H5EG8Z94DQC36EZRZNW', '01M6F6DQ1TB4XZ7Y0N5VH3KC8E');
+  assert.deepEqual([one(later).ko, one(later).heads], ['ko', undefined]);
+  const both = [[1.12, 1.12, 1.12, 1.4, 1.12, 1.6], WANT.bounty.heads];
+  assert.deepEqual(readHistory(`${later}\n\n${bounty}`).hands.map(h => h.heads), both);
+  assert.deepEqual(readHistory(`${bounty}\n\n${later}`).hands.map(h => h.heads), [...both].reverse());
+  assert.equal(one(swap(bounty, 'Buy In: 5.00€', 'Buy In: 10.00€')).heads, undefined);
+  // the first files, of January 2025, have no line for the site and none for the buy-in
+  const first = readHistory(text.replace(/^(?:Site|Buy In): .*\n/gm, '')).hands;
+  assert.deepEqual(first, readHistory(text).hands.map(({ heads, ...hand }) => hand));
+
+  // the big blind all-in with less: the others call the whole blind, 20 of it are for the side pot
+  const short = one(`${swap(swap(swap(away, 'mossgarden (610)', 'mossgarden (20)'), 'BB 30', 'BB 20 and is all-in'), 'Total Pot: 45', 'Total Pot: 80').split('\n23:04:28')[0]}
+23:04:43 - Quiet: Calls 30
+23:04:47 - T. Rook: Calls 15
+*** FLOP *** [Kd 8h 3c]
+23:04:52 - T. Rook: Checks
+23:04:55 - Quiet: Checks
+*** TURN *** [Kd 8h 3c 7s]
+23:04:58 - T. Rook: Checks
+23:05:01 - Quiet: Checks
+*** RIVER *** [Kd 8h 3c 7s 2h]
+23:05:04 - T. Rook: Checks
+23:05:07 - Quiet: Checks
+*** SHOWDOWN ***
+T. Rook shows [Jd Ts] (High Card) [Kd Jd Ts 8h 7s]
+mossgarden shows [7d 4c] (Pair) [7s 7d Kd 8h 4c]
+Quiet shows [Qs 9s] (High Card) [Kd Qs 9s 8h 7s]
+*** SUMMARY ***
+mossgarden wins main pot of 60
+Quiet wins 1st side pot of 20`);
+  assert.deepEqual([short.odd, short.pre, short.end.won], ['the big blind was short', [c(0, 1), c(1, 1)], { 0: 0.6667, 2: 2 }]);
+
+  // Not seen in a file yet, so never read as a good hand: a blind from a player whose
+  // place it is not (a small one is dead), other posts, other parts, a player with no seat
+  const come = (text, ...posts) => one(swap(swap(text, '*** PRE-FLOP ***', ['*** PRE-FLOP ***', ...posts.map(p => `20:31:40 - paperboat: Posts ${p}`)].join('\n')), 'paperboat: Calls €0.25', 'paperboat: Checks'));
+  const back = come(limped, 'BB €0.25'), dead = come(limped.replace('€12.60', '€12.70').replace('€12.18', '€12.28'), 'SB €0.10', 'BB €0.25');
+  assert.deepEqual([back.odd, back.posts, back.end], ['an extra blind was posted', [0, 1, 0, 0, 0.4, 1], WANT.limped.end]);
+  assert.deepEqual([dead.odd, dead.posts, dead.end], ['an extra blind was posted', [0, 1.4, 0, 0, 0.4, 1], { won: { 5: 32.32 } }]);
+  assert.equal(come(limped, 'Straddle €0.50').odd, 'an unusual blind');
+  assert.equal(one(swap(shove, '*** TURN ***', '*** SECOND TURN ***')).odd, 'a part of the hand cannot be read');
+  assert.equal(one(limped.replace(/^Seat 6: .*\n/m, '')).odd, 'a player has no seat in the file');
+  for (const game of ["PL Texas Hold'em", 'PLO5 Omaha']) assert.equal(readHistory(swap(shove, "NL Texas Hold'em", game)).left.other, 1);
 }
 
 // ----- the bytes of a file -----

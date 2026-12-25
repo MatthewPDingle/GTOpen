@@ -52,6 +52,7 @@ class Deal {
       rake: NaN,        // what the house took, NaN when the file does not say
       pot: NaN,         // what went in as the file counts it, NaN likewise
       withBack: null,   // whether `won` holds the part of a bet nobody called; null: work it out
+      start: NaN,       // what a bounty was at the start; a player's own is `seat.bounty`
       why: '',          // what the reader itself found wrong
     });
   }
@@ -62,11 +63,11 @@ class Deal {
     this.names = null;
     return seat;
   }
-  /** The player a line starts with, and the rest of the line: the longest name that fits. */
-  who(line) {
+  /** The player a line starts with, and the rest of the line behind `mark`: the longest name that fits. */
+  who(line, mark = ' ') {
     this.names ||= [...this.seats].sort((a, b) => b.name.length - a.name.length);
     for (const seat of this.names) {
-      if (line.startsWith(seat.name) && line[seat.name.length] === ' ') return [seat, line.slice(seat.name.length + 1).trim()];
+      if (line.startsWith(seat.name + mark)) return [seat, line.slice(seat.name.length + mark.length).trim()];
     }
     return [null, ''];
   }
@@ -101,14 +102,15 @@ function writeOut(d) {
   const seats = d.seats.filter(s => s.plays).sort((a, b) => a.no - b.no);
   // without the big blind no amount means anything
   if (!(d.bb > 0)) return { id: '', date: '', lines: [''], why: d.why, off: '' };
-  const tour = d.tour == null ? '' : `Tournament ${d.ko ? `${d.ko} ` : ''}`;
+  // (a buy-in in three parts with the bounty in the middle, as PokerStars writes it)
+  const tour = d.tour == null ? '' : `Tournament ${d.ko ? `${d.ko} ` : ''}${d.start > 0 ? `0+${plain(d.start)}+0 ` : ''}`;
   const lines = [`Hand #1: ${tour}Hold'em No Limit (0/${plain(d.bb)})`];
   if (Number.isFinite(d.button)) lines.push(`Seat #${d.button} is the button`);
   if (new Set(seats.map(s => s.name)).size < seats.length) d.odd('two players share a name');
   seats.forEach((s, i) => {
     Object.assign(s, { p: `P${i + 1}`, left: s.chips, put: 0, all: 0, back: 0, folded: false });
     if (!(s.chips > 0)) d.odd('a stack cannot be read');
-    lines.push(`Seat ${s.no}: ${s.p} (${plain(s.chips || 0)} in chips)`);
+    lines.push(`Seat ${s.no}: ${s.p} (${plain(s.chips || 0)} in chips${s.bounty >= 0 ? `, ${plain(s.bounty)} bounty` : ''})`);
   });
 
   let off = '', high = 0, low = NaN, dealt = false, waits = [];
@@ -240,14 +242,15 @@ const NTH = ['', 'SECOND', 'THIRD', 'FOURTH'];
 
 // What the winners took against what went in. Some sites count the part of a
 // bet nobody called into the pot and into what its player collected; it is
-// taken out again here, since it was never won.
+// taken out again here, since it was never won. Whether it is in there is told by
+// the site, by the pot the file names, or by what was collected.
 function settle(d, seats, bad) {
   // tournament chips are whole numbers where a pot is paid out, not always where it is bet
   const eps = Math.max(d.eps, d.tour != null ? 0.51 * Math.max(1, d.won.length) : 0.011);
   const pot = seats.reduce((a, s) => a + s.all, 0);
   const back = seats.reduce((a, s) => a + s.back, 0);
   const took = () => d.won.reduce((a, w) => a + w.x, 0);
-  const withBack = back > d.eps && (d.withBack ?? took() > pot + eps);
+  const withBack = back > d.eps && (d.withBack ?? (Number.isFinite(d.pot) ? d.pot > pot + back / 2 : took() > pot + eps));
   if (Number.isFinite(d.pot) && !near(d.pot, withBack ? pot + back : pot, eps)) bad(SUMS);
   if (!d.won.length) return;
   if (d.won.some(w => w.seat.folded || !(w.x >= 0))) bad(SUMS);
@@ -323,9 +326,10 @@ function winamax(lines) {
   return d;
 }
 
-// A tournament with bounties, by its name. How large they are no site but
-// PokerStars writes so that it can be used.
-const koOf = text => (!/Bount(?:y|ies)|Knock-?out|\bP?KO\b/i.test(text) ? '' : /Mystery/i.test(text) ? 'Mystery Bounty' : 'Bounty');
+// A tournament with bounties, by its name (an "SKO" is one: a progressive
+// knockout that draws lots for how much of a bounty is paid, on average all of
+// it). How large they are only PokerStars and Betclic write so that it can be used.
+const koOf = text => (!/Bount(?:y|ies)|Knock-?out|\b[PS]?KO\b/i.test(text) ? '' : /Mystery/i.test(text) ? 'Mystery Bounty' : 'Bounty');
 
 // -------------------------------------------- Ignition, Bovada and Bodog --
 
@@ -834,6 +838,89 @@ export function xmlHands(text) {
   return { hands, rest };
 }
 
+// ------------------------------------------------------------- Betclic --
+
+// Betclic's own program, since December 2024 (the files before that are iPoker's).
+// A hand opens with "*** HEADER ***" and a line for each fact: "Game Mode: Spin",
+// "Blinds: 15/30", "Total Pot: 395". A player's place stands behind their chips,
+// "Seat 1: name (680) [BTN SB Hero]", where "Hero" is the user, and a move has the
+// clock in front, "22:53:09 - name: Raises to 680 and is all-in". The newest hand
+// comes first. "Total Pot" is before the rake. The part of a bet nobody called is
+// in it, and in what its player took, when nobody was left to call it, but not when
+// an all-in was called for less.
+function betclic(lines, notes) {
+  const head = betclicHead(lines), d = new Deal(`betclic-${head['Hand ID'] || ''}`), at = {};
+  d.date = dateOf(head['Date & Time']);
+  d.bb = chipsOf((head.Blinds || '').split('/')[1]);
+  d.pot = chipsOf(head['Total Pot']);
+  d.rake = chipsOf(head.Rake);
+  if (!/^Cash/i.test(head['Game Mode'])) {
+    d.tour = head['Game ID'] || '';
+    d.ko = koOf([head['Tournament Type'], head['Game Name']].join(' '));
+    const least = notes.least.get(d.tour);   // (see `betclicNotes`)
+    if (near(least, chipsOf(head['Buy In']) / 2)) d.start = least;
+  }
+  let part = '';
+  for (const line of lines.slice(1)) {
+    let m;
+    if ((m = line.match(/^\*{3} (.+?) \*{3}(.*)$/))) {
+      part = m[1];
+      if (/^(?:FLOP|TURN|RIVER)$/.test(part)) d.street(part.toLowerCase(), bracketed(m[2]));
+      // (no board run more than once has been seen)
+      else if (!/^(?:PLAYERS|HOLE CARDS|PRE-FLOP|SHOWDOWN|SUMMARY)$/.test(part)) d.odd('a part of the hand cannot be read');
+      continue;
+    }
+    if (part === 'PLAYERS') {
+      if (!(m = line.match(/^Seat (\d+): (.+) \(([^()]*)\)(?: \[([^\]]*)\])?$/))) continue;
+      const [chips, bounty] = m[3].split(', '), seat = d.sit(+m[1], m[2], chipsOf(chips));
+      if (bounty) seat.bounty = chipsOf(bounty);
+      for (const place of (m[4] || '').split(' ')) at[place] = seat;
+      if (at.BTN === seat) d.button = seat.no;
+    }
+    else if (part === 'HOLE CARDS') {
+      // the user's, and those of everybody who showed at the end
+      const [seat, said] = d.who(line, ': ');
+      if (seat) d.dealt(seat, seat === at.Hero ? bracketed(said) : null);
+    }
+    else if (part === 'SHOWDOWN') {
+      const [seat, said] = d.who(line);
+      if (seat && (m = said.match(/^shows \[([^\]]+)\](?: \(([^()]*)\))?/))) d.shows.push({ seat, cards: cardList(m[1]), rank: (m[2] || '').toLowerCase() });
+    }
+    else if (part === 'SUMMARY') {
+      // "wins main pot of 63", "wins 1st side pot of 78", and no other "wins": a bounty and a prize are not from the pot
+      const [seat, said] = d.who(line);
+      if (seat && (m = said.match(/^wins (?:main|\S+ side) pot of (.+)$/))) d.won.push({ seat, x: chipsOf(m[1]) });
+    }
+    else if (part) {
+      const [seat, said] = d.who(line.replace(/^\d+:\d+:\d+ - /, ''), ': ');
+      if (!seat) { if (/: (?:Posts|Folds|Checks|Calls|Bets|Raises)\b/.test(line)) d.odd(NO_SEAT); continue; }
+      const allin = / and is all-in$/.test(said);
+      // a blind from a player whose place it is not is posted to come in: a small one is dead
+      if ((m = said.match(/^Posts (Ante|SB|BB) (.+)$/))) d.move(seat, m[1] === 'Ante' ? 'ante' : at[m[1]] === seat ? m[1].toLowerCase() : m[1] === 'SB' ? 'dead' : 'extra', chipsOf(m[2]));
+      else if (/^Posts\b/.test(said)) d.odd('an unusual blind');
+      else if (/^Folds/.test(said)) d.move(seat, 'fold');
+      else if (/^Checks/.test(said)) d.move(seat, 'check');
+      else if ((m = said.match(/^(Calls|Bets) (.+)$/))) d.move(seat, m[1] === 'Calls' ? 'call' : 'bet', chipsOf(m[2]), NaN, allin);
+      else if ((m = said.match(/^Raises to (.+)$/))) d.move(seat, 'raise', NaN, chipsOf(m[1]), allin);
+      // the rest moves no chips: "Sits out" (a fold follows in a line of its own), "Disconnected"
+    }
+  }
+  return d;
+}
+/** What stands above the players, "Hand ID: 01KE..." as { 'Hand ID': '01KE...' }. */
+const betclicHead = lines => Object.fromEntries(lines.slice(1, lines.findIndex(l => /^\*{3} PLAYERS/.test(l))).map(l => l.split(/: (.*)/).slice(0, 2)));
+// A knockout has every player's bounty beside their chips, "(79307, €0.60
+// bounty)", and no line for what it was at the start. In an SKO that is half of the
+// buy-in. A bounty only grows, so the smallest one of the tournament in this file
+// has to be just that; where it is not, nobody's bounty is handed on.
+function betclicNotes(lines, notes) {
+  const tour = betclicHead(lines)['Game ID'];
+  for (const line of lines) {
+    const m = line.match(/^Seat \d+: .+ \([^(),]+, ([^()]+) bounty\)/);
+    if (m) notes.least.set(tour, Math.min(notes.least.get(tour) ?? Infinity, chipsOf(m[1])));
+  }
+}
+
 const dateOf = text => {
   const m = String(text ?? '').match(/(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:[ T]+(\d{1,2}:\d{1,2}(?::\d{1,2})?))?/);
   return m ? stamp(m[1], m[2], m[3], m[4]) : '';
@@ -853,9 +940,10 @@ const SITES = [
   { site: 'acr', first: /^(?:Game )?Hand #\d+ - /, read: acrNew, note: acrNotes, holdem: h => /- Holdem ?\(No Limit\) -/.test(h[0]) },
   { site: 'ipoker', first: /^<game\s[^>]*gamecode=/, read: ipoker, holdem: h => /<gametype>\s*Holdem (?:NL|SL|БЛ|No ?limit)(?=[\s<])/i.test(h[1]) },
   { site: 'winamax', first: /^Winamax Poker - (?!Tournament summary)/, read: winamax, holdem: h => /- Holdem no limit \(/i.test(h[0]) },
+  { site: 'betclic', first: /^\*{3} HEADER \*{3}/, read: betclic, note: betclicNotes, holdem: h => /^NL (?:Texas )?Hold.?em$/i.test(betclicHead(h)['Game Type']) },
 ];
 // (888's first line has the site's name in it, partypoker's has not)
-const FIRST = /^(?:Ignition|Bovada|Bodog|Winamax Poker - |\*{5} |Game started at: |(?:Game )?Hand #\d+ - |<game )/;
+const FIRST = /^(?:Ignition|Bovada|Bodog|Winamax Poker - |\*{5} |\*{3} HEADER |Game started at: |(?:Game )?Hand #\d+ - |<game )/;
 
 /** The reader for a hand whose first line this is, or null. */
 export const siteOf = line => (FIRST.test(line) && SITES.find(s => s.first.test(line))) || null;
@@ -863,12 +951,12 @@ export const siteOf = line => (FIRST.test(line) && SITES.find(s => s.first.test(
 export const siteGame = (site, lines) => (site.holdem(lines) ? 'holdem' : 'other');
 /** What only the file as a whole says about its hands, for `siteLines`. */
 export function siteNotes(blocks) {
-  const notes = { ko: new Set(), bb: new Map(), suits: false };
+  const notes = { ko: new Set(), bb: new Map(), least: new Map(), suits: false };
   for (const lines of blocks) siteOf(lines[0])?.note?.(lines, notes);
   return notes;
 }
 /** A hand's number as its site has it: a reader here puts the site in front, since two sites may use the same number. */
-export const siteNumber = id => String(id ?? '').replace(/^(?:winamax|ignition|888|party|acr|ipoker)-/, '');
+export const siteNumber = id => String(id ?? '').replace(/^(?:winamax|ignition|888|party|acr|ipoker|betclic)-/, '');
 /** One hand of a site as PokerStars-style lines (see `writeOut`). */
 export const siteLines = (site, lines, notes = siteNotes([lines])) => writeOut(site.read(lines, notes));
 

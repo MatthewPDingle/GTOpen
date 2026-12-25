@@ -6,12 +6,12 @@
 // game is "NLH", an all-in of any kind is "ALLIN <chips added>", a straddle
 // comes after the cards as "STRADDLE <chips>", a returned bet is "RETURN",
 // and a hand run twice calls its streets "FIRST FLOP", "SECOND TURN".
-// Sites that write in words of their own (Winamax, Ignition, Bovada, Bodog,
-// 888poker, partypoker, ACR, iPoker) have their readers in `hand_sites.js`:
-// they turn a hand into such PokerStars-style lines, and `readHand` reads
-// those. One file may hold hands of several sites; the `id` of a hand read
-// that way has its site in front ("winamax-..."), since two sites may use the
-// same number.
+// Sites that write in words of their own (Winamax, Betclic, Ignition, Bovada,
+// Bodog, 888poker, partypoker, ACR, iPoker) have their readers in
+// `hand_sites.js`: they turn a hand into such PokerStars-style lines, and
+// `readHand` reads those. One file may hold hands of several sites; the `id`
+// of a hand read that way has its site in front ("winamax-..."), since two
+// sites may use the same number.
 // Pure: no page, no server (`node tools/test_hand_history.mjs`).
 //
 // What comes out, per hand (amounts in big blinds, seats in the order they
@@ -28,8 +28,8 @@
 // ('' when it has none): whether it can be checked depends on its stacks and
 // the game (`gameFit` in hand_check.js). In a knockout tournament it also has
 // `ko`, 'ko' or 'mystery' (where the name says so), and `heads`, each seat's
-// bounty counted in starting bounties, when the file has both: PokerStars
-// writes every player's bounty beside their chips, GGPoker writes none.
+// bounty counted in starting bounties, when the file has both: PokerStars and
+// Betclic write every player's bounty beside their chips, GGPoker writes none.
 // `end` is how the hand ended, when the file says: `{ won: { seat: bb },
 // shown: { seat: ['Qs','Qc'] }, rank: { seat: 'Three Of A Kind' }, out:
 // { seat: bb }, runs: [{ board, won, rank }] }`. `won` is what a seat took
