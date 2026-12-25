@@ -45,8 +45,8 @@ export function normalizeError(e) {
   return new Error(summarize(String(e)) || 'unknown error');
 }
 
-async function req(method, url, body) {
-  const opts = { method, headers: {} };
+async function req(method, url, body, more = {}) {
+  const opts = { method, headers: {}, ...more };
   if (body !== undefined) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
@@ -146,6 +146,8 @@ export const api = {
   handsList: () => req('GET', '/api/hands'),
   handsGet: (name, resultsOnly = false) => req('POST', '/api/hands/get', resultsOnly ? { name, results_only: true } : { name }),
   handsSave: (name, doc, fresh = false) => req('POST', '/api/hands/save', { name, doc, fresh }),
+  // the user's tag or note on a hand: sent to the end even when the page is being closed
+  handsNote: (name, id, change) => req('POST', '/api/hands/note', { name, id, ...change }, { keepalive: true }),
   handsDelete: name => req('POST', '/api/hands/delete', { name }),
   handsRun: (name, jobs, opts = {}) => req('POST', '/api/hands/run', { name, jobs, ...opts }),
   handsStatus: () => req('GET', '/api/hands/status'),

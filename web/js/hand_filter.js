@@ -10,17 +10,20 @@
 //     seats,             set of seat names ('BTN')
 //     streets,           set of 'pre' | '0' | '1' | '2': the worst decision's street
 //     lost,              the least a hand must have lost, in bb (0 for any)
-//     cards }            set of hand classes ('AKs', '77', 'T9o')
+//     cards,             set of hand classes ('AKs', '77', 'T9o')
+//     tags, notes }      the user's own tag (keys of TAGS) and 'with' a note
 
 import { className, atTheFlop, NOISE_BB } from './hand_check.js';
+import { TAGS } from './hand_mark.js';
 
 export const POTS = [['unraised', 'Limped or unraised'], ['raised', 'Single-raised'], ['3bet', '3-bet'], ['4bet', '4-bet or more']];
 export const PARTS = [['raiser', 'You made the last raise'], ['caller', 'You called or checked'], ['folded', 'You folded']];
 export const FLOPS = [['two', 'Two players'], ['multi', 'Three or more'], ['none', 'You saw no flop']];
 export const STREETS = [['pre', 'Preflop'], ['0', 'Flop'], ['1', 'Turn'], ['2', 'River']];
+export const NOTES = [['with', 'With a note']];
 export const LOSSES = [[0, 'Any'], [NOISE_BB, 'Any mistake'], [1, '1 bb or more'], [5, '5 bb or more'], [10, '10 bb or more']];
 const SEAT_ORDER = ['UTG', 'UTG+1', 'UTG+2', 'MP', 'LJ', 'HJ', 'CO', 'BTN', 'SB', 'BB'];
-const SETS = ['pots', 'parts', 'flops', 'seats', 'streets', 'cards'];
+const SETS = ['pots', 'parts', 'flops', 'seats', 'streets', 'cards', 'tags', 'notes'];
 
 export const RANKS_HIGH = 'AKQJT98765432';
 /** The hand class at a cell of the 13 x 13 grid: pairs on the diagonal,
@@ -49,7 +52,7 @@ export function toggleShape(f, name) {
 }
 
 export function emptyFilter() {
-  return { from: '', to: '', pots: new Set(), parts: new Set(), flops: new Set(), seats: new Set(), streets: new Set(), lost: 0, cards: new Set() };
+  return { from: '', to: '', pots: new Set(), parts: new Set(), flops: new Set(), seats: new Set(), streets: new Set(), lost: 0, cards: new Set(), tags: new Set(), notes: new Set() };
 }
 
 /** What a filter button stands for: is its kind narrowing the list? */
@@ -57,9 +60,10 @@ export function isOn(f, kind) {
   if (kind === 'date') return !!(f.from || f.to);
   if (kind === 'spot') return f.pots.size + f.parts.size + f.flops.size > 0;
   if (kind === 'lost') return f.lost > 0;
+  if (kind === 'mark') return f.tags.size + f.notes.size > 0;
   return f[kind].size > 0;
 }
-export const KINDS = ['date', 'spot', 'seats', 'streets', 'cards', 'lost'];
+export const KINDS = ['date', 'spot', 'seats', 'streets', 'cards', 'lost', 'mark'];
 export const anyOn = f => KINDS.some(k => isOn(f, k));
 
 const spots = new WeakMap();
@@ -104,6 +108,8 @@ export function keeps(f, row) {
   if (f.cards.size && !f.cards.has(cardsOf(h))) return false;
   if (f.lost > 0 && !(row.lost >= f.lost)) return false;
   if (f.streets.size && !(row.worst && f.streets.has(String(row.worst.street)))) return false;
+  if (f.tags.size && !f.tags.has(row.mark?.tag)) return false;
+  if (f.notes.size && !row.mark?.note) return false;
   if (f.pots.size || f.parts.size || f.flops.size) {
     const k = spotOf(h);
     if (f.pots.size && !f.pots.has(k.pot)) return false;
@@ -152,9 +158,10 @@ export function cardsText(set) {
 }
 
 /** How many of the rows each pick of a kind would keep on its own:
- *  { pots: { raised: 12 }, parts, flops, seats: { BTN: 40 }, streets, cards }. */
+ *  { pots: { raised: 12 }, parts, flops, seats: { BTN: 40 }, streets, cards,
+ *  tags, notes }. */
 export function pickCounts(rows) {
-  const n = { pots: {}, parts: {}, flops: {}, seats: {}, streets: {}, cards: {} };
+  const n = { pots: {}, parts: {}, flops: {}, seats: {}, streets: {}, cards: {}, tags: {}, notes: {} };
   const add = (o, k) => { if (k !== '' && k != null) o[k] = (o[k] || 0) + 1; };
   for (const r of rows) {
     const k = spotOf(r.hand);
@@ -162,6 +169,8 @@ export function pickCounts(rows) {
     add(n.seats, r.hand.seats[r.hand.hero]?.pos);
     if (r.worst) add(n.streets, String(r.worst.street));
     add(n.cards, cardsOf(r.hand));
+    add(n.tags, r.mark?.tag);
+    if (r.mark?.note) add(n.notes, 'with');
   }
   return n;
 }
@@ -178,6 +187,7 @@ export function kindText(f, kind, dayWords = (a, b) => [a, b].filter(Boolean).jo
   if (kind === 'seats') return f.seats.size <= 3 ? SEAT_ORDER.filter(p => f.seats.has(p)).concat([...f.seats].filter(p => !SEAT_ORDER.includes(p))).join(', ') : `${f.seats.size} seats`;
   if (kind === 'streets') return names(STREETS, f.streets).join(', ').toLowerCase();
   if (kind === 'cards') return cardsText(f.cards);
+  if (kind === 'mark') return [...names(TAGS, f.tags), ...names(NOTES, f.notes)].join(', ').toLowerCase();
   return (LOSSES.find(([v]) => v === f.lost)?.[1] || `${f.lost} bb or more`).toLowerCase();
 }
 

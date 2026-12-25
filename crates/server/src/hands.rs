@@ -180,6 +180,13 @@ fn flops_path(doc: &std::path::Path) -> std::path::PathBuf {
     doc.with_extension("flops.json")
 }
 
+/// The user's own tags and notes on a session's hands. A file of its own: the
+/// page writes a session's document back whole, and a page that was open for
+/// long would take away what another window (a phone) had marked since.
+fn notes_path(doc: &std::path::Path) -> std::path::PathBuf {
+    doc.with_extension("notes.json")
+}
+
 pub(crate) fn write_atomic(path: &std::path::Path, v: &serde_json::Value) -> Result<(), String> {
     let text = serde_json::to_string(v).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("tmp");
@@ -222,6 +229,66 @@ fn keep_result(
     }
     results.insert(id.to_string(), result);
     false
+}
+
+// ------------------------------------------------------- tags and notes --
+
+/// The longest note, in characters; the page's box takes no more (`NOTE_MAX`
+/// in web/js/hand_mark.js).
+const NOTE_MAX: usize = 2000;
+
+/// The user's own tag (a color's name; the page knows which there are) and
+/// note on a hand, each empty when there is none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct HandNote {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    tag: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    note: String,
+}
+
+/// One change at a time: a change reads the file, changes one hand in it and
+/// writes it back, and two windows may do that at the same moment.
+static NOTES: Mutex<()> = Mutex::new(());
+
+/// A session's tags and notes by hand id. A file that is there and cannot be
+/// read is an error, so that a change never writes over it.
+fn read_notes(doc: &std::path::Path) -> Result<BTreeMap<String, HandNote>, String> {
+    match std::fs::read_to_string(notes_path(doc)) {
+        Ok(text) => serde_json::from_str(&text)
+            .map_err(|e| format!("the notes of this session cannot be read: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(format!("the notes of this session cannot be read: {e}")),
+    }
+}
+
+/// Changes one hand's tag, its note or both (`None` leaves a part as it is)
+/// and returns what the hand has now.
+fn change_note(
+    doc: &std::path::Path,
+    id: &str,
+    tag: Option<String>,
+    note: Option<String>,
+) -> Result<HandNote, String> {
+    let _one = lock_unpoisoned(&NOTES);
+    let mut all = read_notes(doc)?;
+    let mut now = all.remove(id).unwrap_or_default();
+    if let Some(tag) = tag {
+        now.tag = tag;
+    }
+    if let Some(note) = note {
+        now.note = if note.trim().is_empty() {
+            String::new()
+        } else {
+            note.chars().take(NOTE_MAX).collect()
+        };
+    }
+    if now != HandNote::default() {
+        all.insert(id.to_string(), now.clone());
+    }
+    let all = serde_json::to_value(&all).map_err(|e| e.to_string())?;
+    write_atomic(&notes_path(doc), &all)?;
+    Ok(now)
 }
 
 // ------------------------------------------------- two programs, one folder --
@@ -1496,7 +1563,10 @@ pub(crate) async fn list() -> Json<serde_json::Value> {
             let Some(file) = path.file_name().and_then(|f| f.to_str()) else {
                 continue;
             };
-            if !file.ends_with(".json") || file.ends_with(".flops.json") {
+            if !file.ends_with(".json")
+                || file.ends_with(".flops.json")
+                || file.ends_with(".notes.json")
+            {
                 continue;
             }
             let Some(doc) = read_json(&path) else {
@@ -1543,6 +1613,7 @@ pub(crate) async fn get(Json(req): Json<GetRequest>) -> Result<Json<serde_json::
         return Ok(Json(serde_json::json!({
             "name": req.name,
             "results": read_results(&path),
+            "notes": read_notes(&path).unwrap_or_default(),
         })));
     }
     let doc = read_json(&path).ok_or((
@@ -1553,6 +1624,7 @@ pub(crate) async fn get(Json(req): Json<GetRequest>) -> Result<Json<serde_json::
         "name": req.name,
         "doc": doc,
         "results": read_results(&path),
+        "notes": read_notes(&path).unwrap_or_default(),
     })))
 }
 
@@ -1588,6 +1660,37 @@ pub(crate) async fn save(
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NoteRequest {
+    name: String,
+    id: String,
+    /// Left out: the tag stays as it is ("" takes it off). `note` likewise.
+    #[serde(default)]
+    tag: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+/// The user's own tag and note on one hand.
+pub(crate) async fn note(
+    Json(req): Json<NoteRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let path = doc_path(&req.name).map_err(bad_request)?;
+    // a session deleted in another window does not leave a file of notes
+    if !path.exists() {
+        return Err((
+            StatusCode::NOT_FOUND,
+            "no such session of hands".to_string(),
+        ));
+    }
+    if req.id.is_empty() || req.tag.as_ref().is_some_and(|t| t.chars().count() > 20) {
+        return Err(bad_request("not a hand, or not a tag"));
+    }
+    let now = change_note(&path, &req.id, req.tag, req.note).map_err(bad_request)?;
+    Ok(Json(serde_json::json!({"ok": true, "note": now})))
+}
+
 pub(crate) async fn delete(
     State(state): State<Arc<AppState>>,
     Json(req): Json<NameRequest>,
@@ -1602,7 +1705,9 @@ pub(crate) async fn delete(
         }
     }
     let _ = std::fs::remove_file(flops_path(&path));
+    let _one = lock_unpoisoned(&NOTES);
     std::fs::remove_file(&path).map_err(|e| bad_request(e.to_string()))?;
+    let _ = std::fs::remove_file(notes_path(&path));
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
@@ -1709,6 +1814,45 @@ mod tests {
         assert!(elsewhere_in(&dir).is_none());
         std::fs::write(dir.join(MARK_FILE), "{ half a fi").unwrap();
         assert!(elsewhere_in(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tag_and_a_note_change_apart_and_stay_beside_the_session() {
+        let dir = std::env::temp_dir().join(format!("gtopen-hands-notes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc = dir.join("NL10 May.json");
+        let set = |id: &str, tag: Option<&str>, note: Option<&str>| {
+            change_note(&doc, id, tag.map(String::from), note.map(String::from)).unwrap()
+        };
+        assert!(read_notes(&doc).unwrap().is_empty());
+        assert_eq!(set("a", Some("blue"), None).tag, "blue");
+        let both = set("a", None, Some("he had it\nagain"));
+        assert_eq!(
+            (both.tag.as_str(), both.note.as_str()),
+            ("blue", "he had it\nagain")
+        );
+        set("b", None, Some(&"x".repeat(NOTE_MAX + 5)));
+        let all = read_notes(&doc).unwrap();
+        assert_eq!(all["a"], both);
+        assert_eq!(all["b"].note.len(), NOTE_MAX);
+        // nothing left of a hand: it is not in the file
+        set("b", None, Some("  \n"));
+        set("a", Some(""), None);
+        assert_eq!(set("a", None, Some("")), HandNote::default());
+        assert!(read_notes(&doc).unwrap().is_empty());
+        // changes made at the same moment all stay
+        std::thread::scope(|s| {
+            for i in 0..16 {
+                let set = &set;
+                s.spawn(move || set(&format!("h{i}"), Some("teal"), None));
+            }
+        });
+        assert_eq!(read_notes(&doc).unwrap().len(), 16);
+        // a file that cannot be read is left alone
+        std::fs::write(notes_path(&doc), "{ half").unwrap();
+        assert!(change_note(&doc, "a", Some("blue".into()), None).is_err());
+        assert_eq!(std::fs::read_to_string(notes_path(&doc)).unwrap(), "{ half");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
