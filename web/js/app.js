@@ -1618,7 +1618,8 @@ async function saveSolve() {
 }
 $('btn-save').addEventListener('click', saveSolve);
 
-async function loadSolve() {
+const loadSolve = () => whileBusy($('btn-load'), 'loading…', loadPicked);
+async function loadPicked() {
   const pick = savedSolves[+$('load-select').value];
   if ($('load-select').value === '' || !pick) return reportError(new Error('pick a save'));
   const name = pick.name;
@@ -1642,7 +1643,7 @@ async function loadSolve() {
     return;
   }
   try {
-    await whileBusy($('btn-load'), 'loading…', () => api.load(name, pick.players));
+    await api.load(name, pick.players);
     clearError();
     state.built = true; state.solved = true;
     state.running = false; // the loaded session is settled, not running
