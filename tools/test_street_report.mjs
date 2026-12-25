@@ -236,6 +236,32 @@ assert.equal(SR.sameSolve(rep, { spot_request: { board: 'As7h2d', positions: nul
 assert.equal(SR.sameSolve(rep, { spot_request: { board: 'As7h2d' }, iteration: 300 }), false);
 assert.equal(SR.sameSolve(rep, { spot_request: null, iteration: 290 }), false);
 
+// the same cards in another spot, or with play locked, are a report of their own
+{
+  const spot = { board: 'As7h2d', starting_pot: 6.5, positions: ['BB', 'BTN'] }, board = ['As', '7h', '2d'];
+  const list = { locks: [{ path: [{ type: 'action', index: 0 }], line: ['Check'], player: 1, label: 'x', freqs: [0.1, 0.9] }], profile: [0, 0] };
+  const locked = SR.settledOf(list), name = (s, x) => SR.reportName(board, path, 'turn', s, x);
+  assert.equal(SR.settledOf({ locks: [], profile: [0, 0] }), null);
+  assert.equal(SR.settledOf(null, 0.8), null, 'an older server has no list');
+  assert.equal(name(spot, null), name({ ...spot, positions: ['SB', 'CO'] }, null), 'the same spot again takes its place');
+  assert.ok(name(spot, null).startsWith('turn cards As7h2d a0,a1,a1 #'));
+  const other = SR.settledOf({ ...list, locks: [{ ...list.locks[0], freqs: [0.5, 0.5] }] });
+  assert.equal(new Set([name(spot, null), name({ ...spot, starting_pot: 20 }, null), name(spot, locked), name(spot, other), name(spot, SR.settledOf({ locks: [], profile: [0, 12] }))]).size, 5);
+  // what is read later has to come from the solve with the same play locked
+  const now = { spot_request: spot, iteration: 60 }, r = { spot, iteration: 60, settled: locked };
+  assert.equal(SR.sameSolve(r, now, SR.settledOf(list)), true);
+  assert.equal(SR.sameSolve(r, now, null), false); assert.equal(SR.sameSolve({ ...r, settled: null }, now, locked), false);
+  assert.equal(SR.sameSolve({ spot, iteration: 60 }, now, locked), true, 'a report from before says nothing about locks');
+  // and it says so
+  const pos = p => ['BB', 'BTN'][p], words = s => SR.settledTags(s, pos).map(t => t.word);
+  assert.deepEqual(words(null), []); assert.deepEqual(words(locked), ['locked play']);
+  assert.match(SR.settledTags(locked, pos)[0].tip, /^You locked play in this solve: BTN after Check\. /);
+  const four = SR.settledOf({ locks: [0, 1, 2, 3].map(() => ({ ...list.locks[0], line: [], player: 0 })), profile: [3, 4] }, 0.8);
+  assert.deepEqual(words(four), ['player model', 'locked play']);
+  assert.match(SR.settledTags(four, pos)[0].tip, /^BB and BTN play a player model in this solve, trusted 80%, /);
+  assert.match(SR.settledTags(four, pos)[1].tip, /BB first to act; BB first to act; BB first to act; and 1 more\./);
+}
+
 // cards inside a name are written in their suit colours; plain words are left alone
 assert.equal(cardsHtml('Best size As7h2dQs BTN'),
   'Best size A<span class="suit-s">♠</span>7<span class="suit-h">♥</span>2<span class="suit-d">♦</span>Q<span class="suit-s">♠</span> BTN');

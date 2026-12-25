@@ -106,8 +106,14 @@ report lives in the browser's IndexedDB (`gtopen-street-reports`, a small row
 for the library and a big one with the numbers) and the library lists it
 before the server's reports. Everything read later (another level, WHY per
 card for KIND OF BET and Compare, the rivers of Barrel paths, the size sweep)
-needs the same solve to be open still (`sameSolve`: the spot and the
-iteration), else the page says so in one sentence. Rules worth keeping: every
+needs the same solve to be open still (`sameSolve`: the spot, the iteration
+and what the user settled in it), else the page says so in one sentence. A
+report's key (`reportName`) is its line, its spot and what was settled
+(`settledOf`: the locks and the seats with a player model, from
+`/api/locks/list`): made again from the same it takes the old one's place, and
+the same cards in another pot or with play locked are a report of their own,
+with its pot and "locked play" or "player model" (`settledTags`) in the
+library and over the report. Rules worth keeping: every
 card is exactly ONE kind (`cardKind`: pairs the board, flush, straight,
 overcard, high card T+, blank, in that order; the pair, flush and straight
 rules are `report_turns.js`'s and the test holds them together) so a grid per

@@ -661,16 +661,51 @@ export function streetSpot(spot, view) {
 
 export const STREET_NAMES = ['flop', 'turn', 'river'];
 
-/** The report's key in the library and its title. The key holds the line,
- *  so building the same line again replaces the old report. */
-export function reportName(board, path, street) {
-  const steps = path.map(s => s.type === 'card' ? 'c' + s.card : 'a' + s.index).join(',');
-  return `${street} cards ${board.join('')} ${steps}`.trim();
+/** What the user settled in a solve instead of leaving it to be solved: the
+ *  locked decisions, the players who play a player model, and how far that read
+ *  is trusted. Null when there is nothing. `list`: the server's locks. */
+export function settledOf(list, trust = null) {
+  const locks = (list?.locks || []).map(l => ({ player: l.player, path: l.path, line: l.line || [], freqs: l.freqs }));
+  const models = (list?.profile || []).flatMap((n, p) => (n > 0 ? [p] : []));
+  return locks.length || models.length ? { locks, models, trust: trust ?? null } : null;
 }
 
-/** Two spots are the same solve for reading more of it later. */
-export function sameSolve(report, status) {
-  const strip = s => { if (!s) return null; const { positions, ...rest } = s; void positions; return JSON.stringify(rest); };
-  return !!status?.spot_request && strip(status.spot_request) === strip(report.spot)
-    && (status.iteration ?? 0) === (report.iteration ?? 0);
+/** The tags of a report read from such a solve: [{ word, tip }]. `pos(p)`: a
+ *  player's name. */
+export function settledTags(settled, pos) {
+  const tags = [];
+  if (settled?.models.length) {
+    const who = settled.models.map(pos), trust = settled.trust != null && settled.trust < 1 ? `, trusted ${Math.round(100 * settled.trust)}%` : '';
+    tags.push({ word: 'player model', tip: `${who.join(' and ')} ${who.length > 1 ? 'play' : 'plays'} a player model in this solve${trust}, so the report shows play against that, not GTO.` });
+  }
+  if (settled?.locks.length) {
+    const at = settled.locks.map(l => `${pos(l.player)} ${l.line.length ? `after ${l.line.join(', ')}` : 'first to act'}`), more = at.length - 3;
+    tags.push({ word: 'locked play', tip: `You locked play in this solve: ${at.slice(0, 3).join('; ')}${more > 0 ? `; and ${more} more` : ''}. So the report shows the answer to that, not GTO.` });
+  }
+  return tags;
+}
+
+// a spot without the players' names, which are labels only
+const spotOnly = spot => { if (!spot) return null; const { positions, ...rest } = spot; void positions; return rest; };
+// a short number for a text (FNV-1a)
+const numberOf = text => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+};
+
+/** The key a report is kept under. It holds the line, the spot and what the
+ *  user settled in the solve: building the same again replaces the old report,
+ *  and the same cards in another spot, or with play locked, are a new one. */
+export function reportName(board, path, street, spot = null, settled = null) {
+  const steps = path.map(s => s.type === 'card' ? 'c' + s.card : 'a' + s.index).join(',');
+  return `${street} cards ${board.join('')} ${steps}`.trim() + (spot ? ` #${numberOf(JSON.stringify([spotOnly(spot), settled]))}` : '');
+}
+
+/** Two spots are the same solve for reading more of it later. `settled`: of
+ *  the solve that is open now (an older report does not say). */
+export function sameSolve(report, status, settled = null) {
+  return !!status?.spot_request && JSON.stringify(spotOnly(status.spot_request)) === JSON.stringify(spotOnly(report.spot))
+    && (status.iteration ?? 0) === (report.iteration ?? 0)
+    && (report.settled === undefined || JSON.stringify(report.settled) === JSON.stringify(settled));
 }

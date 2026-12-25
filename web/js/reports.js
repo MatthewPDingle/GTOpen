@@ -29,7 +29,7 @@ import { poolWhy } from './report_why.js';
 import { GAINS, WHY_COLORS, gainsKey, partLabel, betType, typeLabel } from './why.js';
 import { initBestSizeView } from './best_size.js';
 import { cardHtml, cardsHtml } from './cards.js';
-import { initStreetReports } from './street_report_view.js';
+import { initStreetReports, tagsHtml } from './street_report_view.js';
 
 const EQA_ORDER = Object.keys(EQA_LABELS);
 
@@ -380,7 +380,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       return `${r.name} ${summaryOf(r).title || ''} ${r.villain || ''} ${reportTimestamp(r.created)} ${facts.context}`
         .toLowerCase().includes(query);
     });
-    const streets = street.list().filter(m => `${m.title} ${m.street} cards turn river`.toLowerCase().includes(query));
+    const streets = street.list().filter(m => `${m.title} ${m.street} cards turn river ${(m.tags || []).map(t => t.word).join(' ')}`.toLowerCase().includes(query));
     document.getElementById('rep-library-count').textContent = `${list.length + streets.length}`;
     els.library.innerHTML = '';
     for (const m of streets) {
@@ -393,7 +393,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       row.setAttribute('aria-pressed', String(isOpen));
       row.dataset.tip = `A ${m.street} report: one decision on every ${m.street} card, read from the solve that was open in Browse. Kept in this browser.`;
       const seats = [positionLabel(m.positions, 1), positionLabel(m.positions, 0)].join(' vs ');
-      row.innerHTML = `<b>${m.board.map(cardHtml).join(' ')} · ${esc(m.street)} cards</b><span class="report-context"><i class="sr-badge">${esc(m.street.toUpperCase())}</i>${esc(seats)} · ${m.cards} cards</span>` +
+      row.innerHTML = `<b>${m.board.map(cardHtml).join(' ')} · ${esc(m.street)} cards</b><span class="report-context"><i class="sr-badge">${esc(m.street.toUpperCase())}</i>${esc(seats)}${m.pot ? ` · pot ${esc(m.pot)}` : ''} · ${m.cards} cards${tagsHtml(m.tags)}</span>` +
         `<span class="report-stamp">${esc(reportTimestamp(m.created / 1000))}</span><span class="report-state">from the open solve</span>`;
       row.addEventListener('click', () => openStreet(m.name));
       const remove = document.createElement('button');
