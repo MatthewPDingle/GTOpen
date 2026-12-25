@@ -70,8 +70,9 @@ less than the player's own stack.
   memory of f32, and faster on big trees because CFR is memory-bandwidth
   bound. Accuracy regressions compare it with f32; this is not a universal
   error bound for every game. CPU updates use reproducible stochastic rounding
-  to retain small changes. Save files stay full-precision f32 and load into
-  either mode. [CPU convergence details](postflop_convergence.md).
+  to retain small changes. A full save is full-precision f32 whatever the mode,
+  and saves of both kinds load into either.
+  [CPU convergence details](postflop_convergence.md).
 - **Zero-allocation traversal**: all per-node-visit scratch vectors come from
   a thread-local buffer pool instead of malloc.
 - **CUDA GPU solver**: level-synchronous CFR with f32 working arenas in VRAM
@@ -191,7 +192,7 @@ never takes tells him he faces the free villain.
   - STOP ends the sweep with the levels it finished.
   - The curve stays through later plain solves, so you can pick a level and RE-SOLVE. A lock edit clears it.
   - While a sweep runs, `/api/trust` is refused.
-- **Saves.** A `.gto` keeps the level and, while it is below 1 with a profile locked, the free villain's two arenas, so a loaded solve goes on exactly as if it had never been closed. Such a file starts with `GTOSOLVE5` (`save.rs`), which older versions refuse: they would go on at full trust. The readout is not saved; the next solve measures it. Files from before 1.74.3 carry no level and load at full trust.
+- **Saves.** A `.gto` keeps the level and, while it is below 1 with a profile locked, the free villain too, so it is the same game that goes on. A full save has his two arenas and goes on exactly as if the solve had never been closed (`GTOSOLVE5`, `save.rs`); a [small save](#small-saves), which SAVE writes, has his play (`GTOSOLVEV`). Older versions refuse both: they would go on at full trust. The readout is not saved; the next solve measures it. Files from before 1.74.3 carry no level and load at full trust.
 - **Browse.** With a villain locked, the model's chip in the LOCKS list shows the trust level (also when this browser does not know the model by name, as with a save made elsewhere). A click on it drops the TRUST THE READ box down over the grid: the slider (5% steps), the last readout and SWEEP. The sweep curve plots the hero's EV against the read (solid) and his worst case (dashed) over trust, and clicking a point sets that level.
 - **After a refresh.** The preflop line and the models of a spot are page memory (`browser.preflop`). When the page has none for the spot the server holds, `restoreLabContext` (app.js) finds the export it was built from among the ones SEND TO POSTFLOP kept in this browser (`gtopen-pfl-spots`), comparing pot, stack and both ranges as SETUP writes them (`web/js/lab_context.js`). Which seat's model is on comes from the lock history's `profile_players` on every Browse refresh.
 - **Reports.** A vs-villain report takes `villain.trust`. The hero then re-adapts at that level, and each flop's `villain_lock.trust` holds the readout. The REPORTS form adds the level to the villain's name, so the library and Compare show it.
@@ -332,7 +333,7 @@ How it is priced:
 - **After the flop.** A flop sent to the postflop solver carries `side_gains`, the rows and columns of its players in the order they act (`TreeConfig.side_gains`, `MwTreeConfig.side_gains`, and `side_gains` in `/api/spot` and `/api/mw/spot`). What the folded seats gain or lose is left out: it does not depend on the play. Two players use the per-player payoffs of a postflop ICM spot, three the 3x3 tables of `multiway::icm`. Rake works as in any cash spot.
 - **Limits.** Not with `icm`. The game is no longer zero-sum between the two players of a pot (a third seat can gain or lose), so a gap is each player's own best response, as with rake. Sharing a solve with the pool is off for these spots.
 - **Preflop Lab.** The "Side game" list in the scenario form (`web/js/preflop_side_game.js`); a scenario keeps it by seat name under `sideGame`. `/api/preflop/estimate` answers with the whole table as `side_gains`, and the form says what winning is worth over not winning (`sideWorth`). The Setup/Solve Postflop page shows the side game of a flop that has one, with a box to leave it out (`web/js/postflop_side_game.js`).
-- **Saves.** `GTOPREFLOPF` (version 15), `GTOSOLVE4` for two players after the flop and `GTOMW3` for three, so older programs refuse them rather than drop the side game. Games without one save as before.
+- **Saves.** `GTOPREFLOPF` (version 15), `GTOSOLVE4` for two players after the flop and `GTOMW3` for three, so older programs refuse them rather than drop the side game. Games without one save as before. After the flop those are the lines of full saves; the app writes [small ones](#small-saves).
 
 ### Seven-deuce
 
@@ -362,7 +363,7 @@ The prize depends on the winner's cards, so there is no `gains` table and the IC
   - *GPU.* `seven_deuce_terminals` (`gpu/seven_deuce.cu`) runs after the kernels that price folds and showdowns. It is compiled only for a spot where a range holds 7-2. It adds up in a fixed order, so a solve repeats to the last digit.
   - *Limits.* Not with `icm`. A 7-2 spot is not shared with the pool, and a re-solve does not start from a solve with another prize.
 - **After the flop, three players.** The three-player solver does not have the prize: such a flop is solved without it. The export says so (`side_note`) and the Setup/Solve Postflop page shows it. My Hands solves its flops without the prize too.
-- **Saves.** `GTOPREFLOPF`, as the other side games. A program from before server level 42 refuses the format, one from level 42 to 44 does not know the kind and refuses the file; the page asks for level 45 before it builds such a game. After the flop a spot with the prize saves as `GTOSOLVE6`, which programs from before level 46 refuse.
+- **Saves.** `GTOPREFLOPF`, as the other side games. A program from before server level 42 refuses the format, one from level 42 to 44 does not know the kind and refuses the file; the page asks for level 45 before it builds such a game. After the flop a spot with the prize saves as `GTOSOLVE6`, which programs from before level 46 refuse, or [small](#small-saves) as `GTOSOLVEX`.
 
 Tests: `crates/solver/tests/seven_deuce.rs`, `gpu_seven_deuce_matches_cpu`, `preflop::side_game_tests::seven_deuce_*`, `preflop::seven_deuce::tests`, the seven-deuce cases of the GPU suites (`icm_tests`, `removal_tests`, `leaf_tests`, `leaf3_tests`) and `node tools/test_preflop_side_game.mjs`.
 
@@ -417,7 +418,7 @@ Heads-up and 3-way postflop spots take the same payouts: `TreeConfig.icm` / `MwT
 - **Heads-up.** Each player gets its own win, lose and tie value per terminal (`icm::postflop::HuIcmPayoffs`); the CPU evaluators and the GPU kernels read the traverser's values instead of the shared chip amounts.
 - **3-way.** The evaluator writes each terminal as a 3×3 table over how each opponent's hand compares with the traverser's, which fixes every player's chips but, under ICM, not every player's prize: when both opponents beat the traverser (or both lose to it while contesting a side pot it is not in), and when the traverser has folded and the other two show down, the prize also depends on which opponent wins. `multiway::icm` stores the table for one order and corrections for the other order and for a tie; `eval::order_masses` computes the exact reach of opponent hand pairs in each order (pairs above the traverser's hand, below it, or anywhere when it has folded) by inclusion-exclusion over the four cards of the hands involved, with strength-sorted running sums, and `mw_icm_order` (multiway/kernels.cu) does the same on the GPU after each showdown level. Tests check both against brute-force three-hand ICM.
 - **Bounties.** `icm.bounties` works as in the Preflop Lab ([Bounties](#bounties)), with `seats` for the players in the hand, first to act first. A two-player terminal gains the bounty in its win value (a split pays nothing, so ties are exact here). In a three-player one the taker is whoever wins the last pot the busted player was in, and because that depends on the order of the hands alone, the same tables hold it and the evaluators and kernels are unchanged. Who is out is all or nothing, for a bounty and for the order of two players who bust in the same hand (the one who started it with more chips finishes higher). Three-player pots add up in single precision, so there a player left with under a millionth of their own stack is out, with bounties or without. A fold never pays a bounty.
-- **Saves** of ICM spots use `GTOSOLVE3` and `GTOMW2`, so older binaries refuse them rather than continue them as chip-EV games. A spot with a [side game](#side-games) uses `GTOSOLVE4` or `GTOMW3`, one with the [seven-deuce](#seven-deuce) prize `GTOSOLVE6`.
+- **Saves** of ICM spots use `GTOSOLVE3` and `GTOMW2`, so older binaries refuse them rather than continue them as chip-EV games. A spot with a [side game](#side-games) uses `GTOSOLVE4` or `GTOMW3`, one with the [seven-deuce](#seven-deuce) prize `GTOSOLVE6`. [Small saves](#small-saves) have [lines of their own](#save-lines).
 - **Limits.** Postflop ICM needs rake 0. The 3-way order kernel runs after every showdown level and does more work per hand than the showdown itself, so 3-way ICM iterations run slower than chip EV.
 
 ## Performance
@@ -516,10 +517,74 @@ restarted from its last answer first, as the app does it (`restart_after_locks`)
 and says so; with 20 rounds or fewer it just goes on. PCFR+ prediction arenas are not part of a save,
 so resuming PCFR+ is a **warm start**, not an exact continuation. The CLI warns
 about this: restarting predictions can change the trajectory beyond the first
-resumed iteration. DCFR and CFR+ retain their continuation state; keep the same
-storage and engine settings when comparing an uninterrupted run. The server
+resumed iteration. DCFR and CFR+ retain their continuation state in this kind of
+save; keep the same storage and engine settings when comparing an uninterrupted run. The server
 checks the PCFR+ prediction-arena RAM budget even when the solve request keeps
 the algorithm inherited from a save.
+
+<a id="small-saves"></a>
+**Small saves.** For two and three players the app's SAVE writes another kind,
+20 to 50 times smaller, and `resume` and LOAD open both kinds. It holds how
+often each hand takes each action, in steps of 1/960 (coarser for hands that
+hardly get to the decision), packed with an arithmetic coder, and only for the
+branches the solver walks (`crates/solver/src/pack.rs`). Strategy sums are
+worked out again from the play and the number of rounds; regrets start as the
+shares times the usual size of the regrets at the decision. A loaded solve plays
+what was saved to within 0.05 points on average, its exploitability is the same
+to within 0.005% of the pot, and going on from it takes about a tenth more
+rounds than going on from a full save (with a model at 60% trust 50 instead of
+40 and 55 instead of 35, on two turns). Saving a loaded solve again gives the
+same file. Locks are kept to the last digit, as text in the header. A player
+model locks most decisions of its player, so with one the file is only 3 to 5
+times smaller. The header also has the accuracy the solve was measured at
+(`exploit_pct`) and the size of its tree (`shape`), and every block of the file
+has a checksum, so a damaged or cut file is refused before the loaded spot is
+dropped. The full kind is there for a run that must go on exactly: `--save` of
+the CLI and `Solver::save`.
+
+With "trust the read" below 100% the play of the free villain is packed behind
+that of the two players, and the header's `trust` is the level and whether he is
+there. Before the first round at that level he has no play of his own yet.
+
+A player model multiplies the shares it finds (`rake_to_target`), so it can raise
+an action a hand takes once in 50,000 times and not one it never takes. In steps
+of 1/960 both are 0. With two players the file therefore also says how rare such
+an action is: which of five octaves below half a step its share lies in, or that
+the hand never takes it. That is kept for hands that get to the decision at least
+a sixteenth as often as the most frequent one, and takes 1 to 4% more bytes. A
+model put on an opened save then misses its percentages by as much as on the
+solve itself, to within 0.4 points (three models on three turns and a river);
+without it they were up to 15 points further off. A solve in 16-bit storage has a
+limit of its own: under 1 in 65,535 is never. A model that was on when the solve
+was saved is kept exactly.
+
+Files for three players do not say it, because there are no models for three. A
+Scale lock put on an opened one cannot raise an action a hand takes less than
+about once in 2,000 times.
+
+<a id="save-lines"></a>
+**First lines of saves.** A program refuses a save whose first line it does not
+know, so what an older one would drop has a line of its own. Those of small saves
+end in a letter. The fork [gag0712/GTOpen](https://github.com/gag0712/GTOpen) had
+that kind first, and its files open here too.
+
+| Two players | Three players | What it is |
+| --- | --- | --- |
+| `GTOSOLVE2` | `GTOMW1` | full |
+| `GTOSOLVE3` | `GTOMW2` | full, tournament payouts |
+| `GTOSOLVE4` | `GTOMW3` | full, side game |
+| `GTOSOLVE5` | | full, "trust the read" below 100%, whatever else is in it |
+| `GTOSOLVE6` | | full, seven-deuce prize, whatever else is in it |
+| | `GTOMW4` | full, locks or no suit symmetry, whatever else is in it |
+| `GTOSOLVER` | `GTOMWP` | small |
+| | `GTOMWS` | small, side game |
+| `GTOSOLVEV` | | small, "trust the read" below 100% |
+| `GTOSOLVEW` | | small, "trust the read" below 100% and a side game |
+| `GTOSOLVEX` | | small, seven-deuce prize, whatever else is in it |
+| `GTOSOLVEP`, `GTOSOLVET`, `GTOSOLVES`, `GTOSOLVED` | | the same four from the fork, which do not say how rare a rare action is: opened, never written |
+
+Four players have one kind, `GTO4PF01` (`multiway4/save.rs`). It holds the whole
+solve.
 
 **Batch mode** solves the same ranges/tree across many boards (file with one
 board per line, or an inline `b1,b2,..` list), prints one row per board
@@ -527,7 +592,7 @@ board per line, or an inline `b1,b2,..` list), prints one row per board
 `batch_results.json` — the raw material for multi-flop aggregate analysis.
 Batch duration depends on each board, ranges, bet menu, target, and any
 CPU fallback; the current single-board measurements above are not a full-set ETA. `SOLVER_BATCH_SAVE=1` also
-writes `saves/batch_<board>.gto` per board.
+writes `saves/batch_<board>.gto` per board (small saves).
 
 When other programs hold the card memory a board needs, `batch` and
 `realization` wait for it and say so on stderr. A board that is too big for the

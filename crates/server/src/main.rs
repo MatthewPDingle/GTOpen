@@ -6898,13 +6898,21 @@ async fn save_solve(
     };
     let path = saves_dir().join(format!("{name}.gto"));
     let path_str = path.to_str().unwrap().to_string();
-    // the position names live with the session's spot request
-    let positions = (lock_unpoisoned(&state.status).spot_request.as_ref())
-        .and_then(|spot| spot.positions.clone());
+    // the position names and the measured accuracy live with the session
+    let (positions, measured) = {
+        let st = lock_unpoisoned(&state.status);
+        let names = (st.spot_request.as_ref()).and_then(|spot| spot.positions.clone());
+        (
+            names,
+            st.history.last().map(|h| (h.iteration, h.exploit_pct)),
+        )
+    };
     tokio::task::spawn_blocking(move || {
         let mut s = lock_unpoisoned(&solver);
         s.positions = positions;
-        s.save(&path_str)
+        // the accuracy only while it is true of what is saved
+        let measured = measured.filter(|m| m.0 == s.iteration && !s.locks_moved());
+        s.save_small(&path_str, measured.map(|m| m.1))
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
@@ -6933,16 +6941,24 @@ struct SaveHeaderPeek {
     #[serde(default)]
     lock_labels: Vec<(u32, String)>,
     #[serde(default)]
-    trust: Option<f32>,
+    trust: Option<solver::save::SavedTrust>,
     #[serde(default)]
     free_villain: Option<usize>,
+    /// Small saves only.
+    #[serde(default)]
+    exploit_pct: Option<f64>,
+    #[serde(default)]
+    shape: Option<[u64; 3]>,
 }
 
-/// A vetted save: its rebuilt spot, and the player whose free version
-/// ("trust the read") the file holds beside the four arenas.
+/// A vetted save: its rebuilt spot, the player whose free version ("trust the
+/// read") the file holds beside the play of the two, and what only a small one
+/// has: the accuracy it was saved with, percent of the pot.
 struct PeekedSave {
     spot: Spot,
     free_villain: Option<usize>,
+    small: bool,
+    exploit_pct: Option<f64>,
 }
 
 /// Validate a .gto save WITHOUT allocating solver arenas: file exists, magic
@@ -6951,8 +6967,9 @@ struct PeekedSave {
 /// pre-fix saves with a raise-only token in a bet list still pass), the lock
 /// section is well-formed for that tree, every arena section's recorded
 /// length matches the rebuilt tree, and the file actually contains all the
-/// bytes. Returns the rebuilt spot so the caller can size-check it against
-/// the memory cap. The real load re-reads the file afterwards.
+/// bytes (a small save: that every block is there and undamaged). Returns the
+/// rebuilt spot so the caller can size-check it against the memory cap. The
+/// real load re-reads the file afterwards.
 fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<PeekedSave, String> {
     use std::io::{Read, Seek, SeekFrom};
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
@@ -6997,15 +7014,23 @@ fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<PeekedSave, St
         .map_err(|e| format!("bad lock section: {e}"))?;
     solver::save::validate_lock_labels(&spot, &header.locks, &header.lock_labels)
         .map_err(|e| format!("bad lock_labels section: {e}"))?;
-    let free_villain = header.free_villain;
-    solver::save::validate_trust(
+    let free_villain = solver::save::validate_trust(
         &magic,
         &spot,
         &header.lock_labels,
         header.trust,
-        free_villain,
+        header.free_villain,
     )
     .map_err(|e| format!("bad header: {e}"))?;
+    if solver::save::is_small(&magic) {
+        solver::save::check_small(&spot, header.shape, free_villain.is_some(), &mut r)?;
+        return Ok(PeekedSave {
+            spot,
+            free_villain,
+            small: true,
+            exploit_pct: header.exploit_pct,
+        });
+    }
     // Four arena sections (regrets x2, strategy x2) and the free villain's two
     // if the file has him, each length-prefixed:
     // verify the recorded lengths and the total file size, so a truncated or
@@ -7031,7 +7056,12 @@ fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<PeekedSave, St
             "file truncated ({file_len} bytes, arenas need {pos})"
         ));
     }
-    Ok(PeekedSave { spot, free_villain })
+    Ok(PeekedSave {
+        spot,
+        free_villain,
+        small: false,
+        exploit_pct: None,
+    })
 }
 
 async fn load_solve(
@@ -7074,8 +7104,12 @@ async fn load_solve(
     // player's section as f32 (worst under Compressed, where one section's
     // staging is roughly half the whole arena footprint). Gating the steady
     // state alone admits saves that thrash into swap mid-load — after the old
-    // session is already gone.
-    let staging_mb = entries[0].max(entries[1]) as f64 * 4.0 / 1e6;
+    // session is already gone. (A small save is unpacked into the arenas.)
+    let staging_mb = match probe.small {
+        true => 0.0,
+        false => entries[0].max(entries[1]) as f64 * 4.0 / 1e6,
+    };
+    let exploit_pct = probe.exploit_pct;
     let peak_mb = probe_arena_mb + staging_mb;
     if peak_mb > cap_mb {
         return Err(bad_request(format!(
@@ -7097,6 +7131,7 @@ async fn load_solve(
         let info = tree_info(spot, solver.arena_bytes() as f64 / 1e6);
         let iteration = solver.iteration;
         let trust = solver.trust();
+        let spot_pot = spot.tree.config.starting_pot;
         let mut spot_request = spot_request_from_config(&spot.config);
         if let Some(req) = spot_request.as_mut() {
             req.positions = positions;
@@ -7110,6 +7145,14 @@ async fn load_solve(
         let status = StatusInfo {
             state: "done".to_string(),
             iteration,
+            exploit_pct: exploit_pct.unwrap_or(0.0),
+            exploit_chips: exploit_pct.unwrap_or(0.0) / 100.0 * spot_pot,
+            history: (exploit_pct.map(|exploit_pct| HistoryPoint {
+                iteration,
+                exploit_pct,
+            }))
+            .into_iter()
+            .collect(),
             tree: Some(info.clone()),
             spot_request,
             trust,

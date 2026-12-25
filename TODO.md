@@ -517,8 +517,6 @@ same exploitability, before keeping any of them.
   first" becomes a proposed lock the user can edit before locking. The
   model only writes a small description of the lock; the server checks
   it and does the arithmetic. Needs a model key, so it is optional.
-- **Smaller saves.** Save a solve without its rivers (or flop only) and
-  solve the missing streets again when they are browsed.
 - **Limit hold'em trees.** Bets in big blinds with a raise cap per
   street. Low priority.
 

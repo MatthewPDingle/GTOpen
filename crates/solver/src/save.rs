@@ -1,8 +1,14 @@
-//! Save/load of solved spots: a JSON header line followed by raw f32 arenas.
+//! Save/load of solved spots, in two kinds. Both start with a magic line and a
+//! JSON header line.
 //!
-//! The on-disk format is always full-precision f32 regardless of the in-RAM
-//! storage mode, so files written by compressed and uncompressed solvers are
-//! interchangeable (and older saves keep loading).
+//! * The full one (`Solver::save`) holds the raw f32 arenas and goes on to
+//!   the last bit. It is always full precision regardless of the in-RAM
+//!   storage mode, so files written by compressed and uncompressed solvers
+//!   are interchangeable (and older saves keep loading).
+//! * The small one (`Solver::save_small`) holds how often each hand takes
+//!   each action, packed (`pack.rs`): about a thirtieth of the size. The app
+//!   writes this kind. It answers everything the full one does; solving on
+//!   from it takes more rounds (docs/technical_reference.md, "Small saves").
 
 use std::{
     io::{BufReader, BufWriter, Read, Write},
@@ -12,11 +18,14 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    cards::permute_card,
     cfr::{Algorithm, Solver},
-    game::{Spot, SpotConfig},
+    game::{Dealt, HandInfo, Spot, SpotConfig},
+    pack::{self, PackedSolve, Step},
     query::PROFILE_LABEL,
+    rnr::FreeArenas,
     store::{Storage, Store},
-    tree::KIND_ACTION,
+    tree::{KIND_ACTION, KIND_CHANCE, SENTINEL},
 };
 
 const MAGIC: &[u8] = b"GTOSOLVE2\n";
@@ -32,17 +41,73 @@ const MAGIC_TRUST: &[u8] = b"GTOSOLVE5\n";
 /// Saves with the seven-deuce prize, whatever else they have: a program that
 /// does not know it would solve on without it.
 const MAGIC_SEVEN_DEUCE: &[u8] = b"GTOSOLVE6\n";
+/// Small saves, with payouts, a side game or neither. Letters, where the full
+/// ones count.
+const MAGIC_SMALL: &[u8] = b"GTOSOLVER\n";
+/// Small saves with "trust the read" below 100%: without and with a side game.
+const MAGIC_TRUST_SMALL: &[u8] = b"GTOSOLVEV\n";
+const MAGIC_TRUST_SIDE_GAME_SMALL: &[u8] = b"GTOSOLVEW\n";
+/// Small saves with the seven-deuce prize, whatever else they have.
+const MAGIC_SEVEN_DEUCE_SMALL: &[u8] = b"GTOSOLVEX\n";
+/// The same four as the fork gag0712/GTOpen wrote them first, without the
+/// traces of what a hand hardly ever does (`pack.rs`). Read, never written.
+const FORK_SMALL: &[u8] = b"GTOSOLVEP\n";
+const FORK_TRUST_SMALL: &[u8] = b"GTOSOLVET\n";
+const FORK_TRUST_SIDE_GAME_SMALL: &[u8] = b"GTOSOLVES\n";
+const FORK_SEVEN_DEUCE_SMALL: &[u8] = b"GTOSOLVED\n";
 
 /// Whether a file that starts with `magic` is a save this version reads.
 pub fn known_magic(magic: &[u8]) -> bool {
-    [
+    let full = [
         MAGIC,
         MAGIC_ICM,
         MAGIC_SIDE_GAME,
         MAGIC_TRUST,
         MAGIC_SEVEN_DEUCE,
+    ];
+    full.contains(&magic) || is_small(magic)
+}
+
+/// Whether a save that starts with `magic` is a small one.
+pub fn is_small(magic: &[u8]) -> bool {
+    let fork = [
+        FORK_SMALL,
+        FORK_TRUST_SMALL,
+        FORK_TRUST_SIDE_GAME_SMALL,
+        FORK_SEVEN_DEUCE_SMALL,
+    ];
+    has_traces(magic) || fork.contains(&magic)
+}
+
+/// Whether it is a small one that says how rare the rarest actions are.
+fn has_traces(magic: &[u8]) -> bool {
+    [
+        MAGIC_SMALL,
+        MAGIC_TRUST_SMALL,
+        MAGIC_TRUST_SIDE_GAME_SMALL,
+        MAGIC_SEVEN_DEUCE_SMALL,
     ]
     .contains(&magic)
+}
+
+/// The "trust the read" level in the header of a save.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SavedTrust {
+    /// The level alone: in a full save, and in a small one it does not shape.
+    Level(f32),
+    /// In a small save the level shapes. `free`: the free villain's own play
+    /// (rnr.rs) follows that of the two players. Before the first round he has
+    /// none, and the loaded solve makes him as this one would.
+    InForce { level: f32, free: bool },
+}
+
+impl SavedTrust {
+    pub fn level(self) -> f32 {
+        match self {
+            SavedTrust::Level(level) | SavedTrust::InForce { level, .. } => level,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -83,11 +148,45 @@ struct Header {
     // The "trust the read" level (`Solver::set_trust`), left out when it was
     // never set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    trust: Option<f32>,
+    trust: Option<SavedTrust>,
     // The player whose free version (rnr.rs) follows the four arenas with a
-    // regret and a strategy arena of his own.
+    // regret and a strategy arena of his own (full saves; see `SavedTrust`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     free_villain: Option<usize>,
+    // Small saves only: the measured accuracy in percent of the pot, and
+    // `shape` of the tree the shares belong to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exploit_pct: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shape: Option<[u64; 3]>,
+}
+
+/// Nodes of the tree and numbers held for each player.
+fn shape(spot: &Spot) -> [u64; 3] {
+    let [a, b] = spot.tree.data_size;
+    [spot.tree.nodes.len() as u64, a, b]
+}
+
+/// A small save says what each hand does decision by decision, so its tree
+/// must come out the same. `saved` is the header's `shape`.
+fn fits(spot: &Spot, saved: Option<[u64; 3]>) -> Result<(), String> {
+    match saved == Some(shape(spot)) {
+        true => Ok(()),
+        false => Err("the save does not fit its tree (tree config changed?)".into()),
+    }
+}
+
+/// See that the rest of a small save, from behind its header line, is whole
+/// and belongs to `spot`. `saved` is the header's `shape`; `free` says that the
+/// free villain's play is in it too (`validate_trust`).
+pub fn check_small(
+    spot: &Spot,
+    saved: Option<[u64; 3]>,
+    free: bool,
+    r: &mut impl Read,
+) -> Result<(), String> {
+    fits(spot, saved)?;
+    pack::check(r, 1 + free as usize)
 }
 
 /// Validate saved lock entries against the tree a [`Spot`] built.
@@ -165,35 +264,49 @@ pub fn validate_lock_labels(
 /// Validate a save's "trust the read" entries against `spot` and its validated
 /// lock labels: a level between 0 and 1, there at all when the file's `magic`
 /// says so, and a free villain only for the player whose profile locks that
-/// level is about.
+/// level is about. Returns the player whose free version is in the file.
 pub fn validate_trust(
     magic: &[u8],
     spot: &Spot,
     lock_labels: &[(u32, String)],
-    trust: Option<f32>,
+    trust: Option<SavedTrust>,
     free_villain: Option<usize>,
-) -> Result<(), String> {
-    if let Some(t) = trust {
+) -> Result<Option<usize>, String> {
+    let level = trust.map(SavedTrust::level);
+    if let Some(t) = level {
         if !t.is_finite() || !(0.0..=1.0).contains(&t) {
             return Err(format!("trust must be between 0 and 1, got {t}"));
         }
     }
-    if magic == MAGIC_TRUST && trust.is_none() {
+    let promised = [
+        MAGIC_TRUST,
+        MAGIC_TRUST_SMALL,
+        MAGIC_TRUST_SIDE_GAME_SMALL,
+        FORK_TRUST_SMALL,
+        FORK_TRUST_SIDE_GAME_SMALL,
+    ];
+    if promised.contains(&magic) && trust.is_none() {
         return Err("the trust level of this save is missing".into());
     }
-    if let Some(v) = free_villain {
-        let mut read = (lock_labels.iter())
-            .filter(|(_, label)| label.starts_with(PROFILE_LABEL))
-            .map(|(idx, _)| spot.tree.nodes[*idx as usize].player as usize)
-            .peekable();
-        let his = read.peek().is_some() && read.all(|p| p == v);
-        if !his || trust.is_none_or(|t| t >= 1.0) {
-            return Err(format!(
-                "a free villain is saved for player {v}, but the read trusted below 1 is not that player's"
-            ));
-        }
+    // the player all profile locks belong to, if the level is below 1
+    let mut read = (lock_labels.iter())
+        .filter(|(_, label)| label.starts_with(PROFILE_LABEL))
+        .map(|(idx, _)| spot.tree.nodes[*idx as usize].player as usize);
+    let villain = (read.next())
+        .filter(|&v| read.all(|p| p == v))
+        .filter(|_| level.is_some_and(|t| t < 1.0));
+    if let Some(v) = free_villain.filter(|_| free_villain != villain) {
+        return Err(format!(
+            "a free villain is saved for player {v}, but the read trusted below 1 is not that player's"
+        ));
     }
-    Ok(())
+    match trust {
+        Some(SavedTrust::InForce { .. }) if villain.is_none() => {
+            Err("a trust level is saved as in force, but there is no read to trust below 1".into())
+        }
+        Some(SavedTrust::InForce { free, .. }) => Ok(villain.filter(|_| free)),
+        _ => Ok(free_villain),
+    }
 }
 
 fn write_slice(w: &mut BufWriter<std::fs::File>, slice: &[f32]) -> Result<(), String> {
@@ -232,39 +345,60 @@ impl Solver {
     /// materialized (or disabled isomorphism) pay nothing.
     pub fn save(&mut self, path: &str) -> Result<(), String> {
         self.ensure_symmetric();
-        // Stage into `{path}.tmp`, then rename over the destination (the
-        // idiom the server's report writer uses): creating the destination
-        // directly truncates the previous valid save BEFORE the new bytes
-        // exist, so disk-full or a kill mid-write destroyed the only copy.
-        let tmp = format!("{path}.tmp");
-        let res = self
-            .write_save(&tmp)
-            .and_then(|()| std::fs::rename(&tmp, path).map_err(|e| e.to_string()));
-        if res.is_err() {
-            std::fs::remove_file(&tmp).ok();
-        }
-        res
+        replace_file(path, |w| self.write_full(w))
     }
 
-    fn write_save(&self, path: &str) -> Result<(), String> {
-        let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-        let mut w = BufWriter::new(file);
+    /// Write the solved spot to `path` in the small kind, with the accuracy
+    /// it was measured at (percent of the pot) if that is known.
+    ///
+    /// What each hand does is kept to about a tenth of a percent, and what it
+    /// hardly ever does to a factor of two or so, so the loaded solve answers
+    /// what this one does, also to a player model put on it. Its regrets are a
+    /// stand-in: solving on takes a little longer than from a full save.
+    ///
+    /// With "trust the read" below 100% the level and the free villain go
+    /// with it, so that it is the same game that goes on.
+    pub fn save_small(&self, path: &str, exploit_pct: Option<f64>) -> Result<(), String> {
+        let tree = &self.spot.config.tree;
         let rnr = self.rnr_active();
-        // the free villain in force; one the next round would drop stays out
-        let free =
-            (self.free_arenas.as_deref()).filter(|f| rnr.is_some_and(|r| r.villain == f.villain));
-        let magic = if self.spot.config.tree.seven_deuce.is_some() {
-            MAGIC_SEVEN_DEUCE
-        } else if rnr.is_some() {
-            MAGIC_TRUST
-        } else if self.spot.config.tree.icm.is_some() {
-            MAGIC_ICM
-        } else if self.spot.config.tree.side_gains.is_some() {
-            MAGIC_SIDE_GAME
+        let magic = if tree.seven_deuce.is_some() {
+            MAGIC_SEVEN_DEUCE_SMALL
+        } else if rnr.is_none() {
+            MAGIC_SMALL
+        } else if tree.side_gains.is_some() {
+            MAGIC_TRUST_SIDE_GAME_SMALL
         } else {
-            MAGIC
+            MAGIC_TRUST_SMALL
         };
-        w.write_all(magic).map_err(|e| e.to_string())?;
+        let mut header = Header {
+            free_villain: None,
+            exploit_pct,
+            shape: Some(shape(&self.spot)),
+            ..self.header()
+        };
+        if let Some(r) = rnr {
+            header.trust = Some(SavedTrust::InForce {
+                level: r.trust,
+                free: self.free_in_force().is_some(),
+            });
+        }
+        replace_file(path, |w| {
+            w.write_all(magic).map_err(|e| e.to_string())?;
+            write_header(w, &header)?;
+            let traces = has_traces(magic);
+            Played::all(self)
+                .try_for_each(|play| pack::write(&play, self.algo, self.iteration, traces, w))
+        })
+    }
+
+    /// The free villain a save holds: the one in force. One the next round
+    /// would drop stays out.
+    fn free_in_force(&self) -> Option<&FreeArenas> {
+        let villain = self.rnr_active()?.villain;
+        (self.free_arenas.as_deref()).filter(|f| f.villain == villain)
+    }
+
+    fn header(&self) -> Header {
         // Node-index order, not HashMap order: the header is part of the file
         // identity, and a load-then-save round trip must reproduce it byte for
         // byte even with several locks.
@@ -277,7 +411,7 @@ impl Solver {
             .map(|(k, v)| (*k, v.clone()))
             .collect();
         lock_labels.sort_unstable_by_key(|(idx, _)| *idx);
-        let header = Header {
+        Header {
             config: self.spot.config.clone(),
             iteration: self.iteration,
             algo: Some(self.algo.name().to_string()),
@@ -287,30 +421,43 @@ impl Solver {
             positions: self.positions.clone(),
             board_swaps: self.spot.symmetry_moves_board().then_some(true),
             locks_moved: self.locks_moved().then_some(true),
-            trust: self.trust(),
-            free_villain: free.map(|f| f.villain),
+            trust: self.trust().map(SavedTrust::Level),
+            free_villain: self.free_in_force().map(|f| f.villain),
+            exploit_pct: None,
+            shape: None,
+        }
+    }
+
+    fn write_full(&self, w: &mut BufWriter<std::fs::File>) -> Result<(), String> {
+        let magic = if self.spot.config.tree.seven_deuce.is_some() {
+            MAGIC_SEVEN_DEUCE
+        } else if self.rnr_active().is_some() {
+            MAGIC_TRUST
+        } else if self.spot.config.tree.icm.is_some() {
+            MAGIC_ICM
+        } else if self.spot.config.tree.side_gains.is_some() {
+            MAGIC_SIDE_GAME
+        } else {
+            MAGIC
         };
-        let hjson = serde_json::to_string(&header).map_err(|e| e.to_string())?;
-        w.write_all(hjson.as_bytes()).map_err(|e| e.to_string())?;
-        w.write_all(b"\n").map_err(|e| e.to_string())?;
+        w.write_all(magic).map_err(|e| e.to_string())?;
+        write_header(w, &self.header())?;
         let mut arenas = vec![
             (&self.regrets[0], 0usize),
             (&self.regrets[1], 1),
             (&self.strat[0], 0),
             (&self.strat[1], 1),
         ];
-        if let Some(f) = free {
+        if let Some(f) = self.free_in_force() {
             arenas.extend([(&f.regrets, f.villain), (&f.strat, f.villain)]);
         }
         for (store, p) in arenas {
             match store {
-                Store::F32(b) => write_slice(&mut w, b.as_slice())?,
-                _ => write_slice(&mut w, &self.arena_to_f32(store, p))?,
+                Store::F32(b) => write_slice(w, b.as_slice())?,
+                _ => write_slice(w, &self.arena_to_f32(store, p))?,
             }
         }
-        w.flush().map_err(|e| e.to_string())?;
-        // the data must be durable before the rename unlinks the old save
-        w.get_ref().sync_all().map_err(|e| e.to_string())
+        Ok(())
     }
 
     pub fn load(path: &str) -> Result<Solver, String> {
@@ -347,12 +494,16 @@ impl Solver {
             .carry_aggressor_through_checks
             .get_or_insert(true);
         let spot = Spot::new_lenient(config)?;
+        let small = is_small(&magic);
+        if small {
+            fits(&spot, header.shape)?;
+        }
         // Refuse malformed lock entries here, while no state depends on them:
         // installed unchecked they would panic at the first query instead.
         validate_locks(&spot, &header.locks).map_err(|e| format!("bad lock section: {e}"))?;
         validate_lock_labels(&spot, &header.locks, &header.lock_labels)
             .map_err(|e| format!("bad lock_labels section: {e}"))?;
-        validate_trust(
+        let free = validate_trust(
             &magic,
             &spot,
             &header.lock_labels,
@@ -389,13 +540,23 @@ impl Solver {
         solver.lock_labels = header.lock_labels.into_iter().collect();
         solver.positions = header.positions;
         solver.locks_moved = header.locks_moved.unwrap_or(false);
-        solver.trust = header.trust;
-        if header.free_villain.is_some() {
+        solver.trust = header.trust.map(SavedTrust::level);
+        if free.is_some() {
             solver.sync_free_arenas(solver.rnr_active());
         }
         if !solver.locks.is_empty() {
             // sibling branches must re-materialize the locked sigmas
             solver.mark_sym_dirty();
+        }
+        if small {
+            let traces = has_traces(&magic);
+            for play in Played::all(&solver) {
+                pack::read(&play, solver.algo, solver.iteration, traces, &mut r)?;
+            }
+            pack::at_end(&mut r)?;
+            // it holds the branches the solver walks and no others
+            solver.mark_sym_dirty();
+            return Ok(solver);
         }
         let mut arenas = vec![
             (&solver.regrets[0], 0usize),
@@ -454,5 +615,132 @@ impl Solver {
             }
         }
         Ok(())
+    }
+}
+
+fn write_header(w: &mut impl Write, header: &Header) -> Result<(), String> {
+    let line = serde_json::to_string(header).map_err(|e| e.to_string())?;
+    writeln!(w, "{line}").map_err(|e| e.to_string())
+}
+
+/// Write a file under a name that may be taken: into `{path}.tmp`, then
+/// renamed over the destination (the idiom the server's report writer uses).
+/// Creating the destination directly truncates the previous valid save BEFORE
+/// the new bytes exist, so disk-full or a kill mid-write destroyed the only
+/// copy.
+fn replace_file(
+    path: &str,
+    write: impl FnOnce(&mut BufWriter<std::fs::File>) -> Result<(), String>,
+) -> Result<(), String> {
+    let tmp = format!("{path}.tmp");
+    let all = || {
+        let file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        let mut w = BufWriter::new(file);
+        write(&mut w)?;
+        w.flush().map_err(|e| e.to_string())?;
+        // the data must be durable before the rename unlinks the old save
+        w.get_ref().sync_all().map_err(|e| e.to_string())?;
+        drop(w);
+        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    };
+    let res = all();
+    if res.is_err() {
+        std::fs::remove_file(&tmp).ok();
+    }
+    res
+}
+
+/// What a small save packs of a solve: the play of the two players, or that of
+/// the free villain.
+struct Played<'a> {
+    solver: &'a Solver,
+    /// The free villain. The other player's play is packed with the first.
+    free: Option<usize>,
+}
+
+impl Played<'_> {
+    /// All a small save holds of `solver`, in the order it is written.
+    fn all(solver: &Solver) -> impl Iterator<Item = Played<'_>> {
+        let free = solver.free_in_force().map(|f| Some(f.villain));
+        [None]
+            .into_iter()
+            .chain(free)
+            .map(move |free| Played { solver, free })
+    }
+}
+
+impl PackedSolve for Played<'_> {
+    fn hands(&self) -> &[Vec<HandInfo>] {
+        &self.solver.spot.hands
+    }
+
+    fn weights(&self) -> &[Vec<f32>] {
+        &self.solver.spot.weights
+    }
+
+    fn packs(&self, player: usize) -> bool {
+        self.free.is_none_or(|villain| villain == player)
+    }
+
+    fn step(&self, node: u32) -> Step {
+        let node = &self.solver.spot.tree.nodes[node as usize];
+        match node.kind {
+            KIND_ACTION => Step::Decision {
+                player: node.player as usize,
+                actions: node.num_children as usize,
+            },
+            KIND_CHANCE => Step::Deal,
+            _ => Step::End,
+        }
+    }
+
+    fn after(&self, node: u32, a: usize) -> u32 {
+        let tree = &self.solver.spot.tree;
+        tree.children[tree.nodes[node as usize].children_start as usize + a]
+    }
+
+    fn deals(&self, node: u32, dealt: &[u8]) -> Vec<(u8, u32)> {
+        let spot = &*self.solver.spot;
+        let at = (dealt.iter()).fold(Dealt::default(), |d, &c| d.push(c));
+        // the solver walks one card of each group that is alike by suit
+        let swaps = match self.solver.use_isomorphism {
+            true => spot.perms_fixing(&at),
+            false => Vec::new(),
+        };
+        (0..52u8)
+            .map(|c| (c, self.after(node, c as usize)))
+            .filter(|&(c, child)| {
+                child != SENTINEL
+                    && !dealt.contains(&c)
+                    && (swaps.iter()).all(|&k| permute_card(c, &spot.suit_perms[k]) >= c)
+            })
+            .collect()
+    }
+
+    fn to_come(&self) -> usize {
+        5 - self.solver.spot.board.len()
+    }
+
+    fn read(&self, node: u32, shares: &mut [f32], regrets: &mut [f32]) {
+        let n = &self.solver.spot.tree.nodes[node as usize];
+        let (store, sums, _) = (self.solver).arenas(n.player as usize, self.free.is_some());
+        self.solver.strategy_from(sums, n, shares);
+        // SAFETY: nothing writes the arenas while a save is made of them
+        unsafe { store.read_f32(node, n.data_offset, regrets.len(), regrets) };
+    }
+
+    fn write(&self, node: u32, sums: &[f32], regrets: &[f32]) {
+        let n = &self.solver.spot.tree.nodes[node as usize];
+        let (store, strat, _) = (self.solver).arenas(n.player as usize, self.free.is_some());
+        // SAFETY: every node is written once, and nodes share no entry
+        unsafe {
+            strat.write_f32(node, n.data_offset, sums.len(), sums);
+            store.write_f32(node, n.data_offset, regrets.len(), regrets);
+        }
+    }
+
+    fn lock(&self, node: u32) -> Option<&[f32]> {
+        let lock = self.solver.lock_view(node, self.free.is_some());
+        lock.map(Vec::as_slice)
     }
 }

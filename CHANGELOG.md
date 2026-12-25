@@ -2,6 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.82.0 - 2026-12-28
+
+- Saved solves after the flop are 20 to 50 times smaller now, for two players and for three. A flop that took 1.2 GB takes 23 MB. A solve with a player model gets 3 to 5 times smaller, because the model's plays are kept in full.
+- A save holds how often each hand takes each action, to about a tenth of a percent. Everything works as soon as you open it: every street, EVs, EXPLOIT, WHY, reports, your locks, and a player model you trust only in part. A new player model plays on an opened save as it would on the solve itself.
+- SOLVE on an opened save goes on from there. It takes about a tenth more rounds than without closing the solve, and more than that with a player model you trust only in part.
+- With two players an opened save now says how accurate the solve was, as it does with three. It used to show a dash.
+- Your old saves open as before and stay as they are. Open one and press SAVE to make it small. An older GTOpen cannot open the new files.
+- Four-player solves are saved as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.81.0 - 2026-12-28
 
 - My Hands checks flops that three players saw. Each one gets its own solve with the three ranges that reach it, the real pot and stacks and the bet sizes really used, and your decisions after the flop are graded: the solve's play with your cards, what you lost, and ODDS.

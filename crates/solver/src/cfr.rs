@@ -1076,7 +1076,7 @@ impl Solver {
     }
 
     /// Normalized cumulative strategy of `node` from the strategy arena `store`.
-    fn strategy_from(&self, store: &Store, node: &Node, sigma: &mut [f32]) {
+    pub(crate) fn strategy_from(&self, store: &Store, node: &Node, sigma: &mut [f32]) {
         let p = node.player as usize;
         let nh = self.spot.hands[p].len();
         let na = node.num_children as usize;
