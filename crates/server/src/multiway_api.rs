@@ -545,6 +545,21 @@ fn first_pass(
     Some(ready)
 }
 
+/// How long a stopped solve on the card may go on: for its last accuracy
+/// check, or for the round without which it has nothing to show. A card on
+/// which either takes longer is given back without.
+#[cfg(feature = "gpu")]
+const LAST_WORDS_SECS: f64 = 10.0;
+
+/// Show the round a solve is at between two accuracy checks.
+#[cfg(feature = "gpu")]
+fn count(status: &Mutex<MwStatus>, iteration: u32, elapsed: f64, base: u32) {
+    let mut st = lock_unpoisoned(status);
+    st.iteration = iteration;
+    st.elapsed_secs = elapsed;
+    st.iters_per_sec = (iteration - base) as f64 / elapsed.max(1e-9);
+}
+
 /// Solve worker: GPU when allowed and it fits, else CPU. Returns the final
 /// state name.
 fn run(
@@ -558,6 +573,7 @@ fn run(
     #[cfg(feature = "gpu")]
     if engine != "cpu" {
         use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
+        let _card = crate::card::take(&stop, || {});
         let started = Instant::now();
         let headstart = first_pass(&solver, &stop, &status, &req, started);
         let started = headstart.as_ref().map(|_| started);
@@ -579,6 +595,7 @@ fn run(
         };
         match gpu {
             Ok(mut g) => {
+                println!("solving three players: {}", g.describe());
                 {
                     let mut st = lock_unpoisoned(&status);
                     st.gpu = true;
@@ -587,27 +604,53 @@ fn run(
                 let base = g.iteration;
                 // the time shown is the user's wait, so a first pass counts
                 let start = started.unwrap_or_else(Instant::now);
+                let elapsed = || start.elapsed().as_secs_f64();
                 // Keeps the browsable copy fresh.
                 let mut copies = solver::check_plan::CopyPace::new();
                 let mut synced = true;
+                let mut measured = true;
                 let mut done = false;
                 let mut plan =
                     CheckPlan::postflop(base, req.target_exploit_pct).every(base, req.check_every);
+                let stopped = || stop.load(Ordering::Relaxed);
+                let stopped_at = std::cell::Cell::new(None);
+                // STOP, and the time for a last check or a first round is over
+                let hurry = || {
+                    if stopped() && stopped_at.get().is_none() {
+                        stopped_at.set(Some(Instant::now()));
+                    }
+                    let overdue = |at: Instant| at.elapsed().as_secs_f64() >= LAST_WORDS_SECS;
+                    discard.load(Ordering::Relaxed) || stopped_at.get().is_some_and(overdue)
+                };
                 while g.iteration < base + req.max_iterations {
                     // a warm start has no strategy to show before its first round
                     let bare = started.is_some() && g.iteration == base;
-                    if stop.load(Ordering::Relaxed) && !bare {
+                    if stopped() && !bare {
                         break;
                     }
-                    g.iterate()?;
-                    g.synchronize()?;
+                    let quit: &dyn Fn() -> bool = if bare { &hurry } else { &stopped };
+                    let whole = g.iterate_until(quit)?;
+                    measured = false;
+                    if !whole {
+                        if bare {
+                            // not one round: as if it had never been started
+                            let mut s = lock_unpoisoned(&solver);
+                            let (spot, storage) = (s.spot.clone(), s.storage);
+                            *s = MwSolver::new(spot, storage);
+                            count(&status, 0, elapsed(), 0);
+                        }
+                        break;
+                    }
                     synced = false;
+                    count(&status, g.iteration, elapsed(), base);
                     let k = g.iteration - base;
                     if plan.due(g.iteration) || k >= req.max_iterations {
-                        let pr = g.progress(start.elapsed().as_secs_f64())?;
-                        plan.measured(g.iteration, pr.exploit_pct_pot);
-                        record(&status, &pr, base, true);
-                        done = pr.exploit_pct_pot <= req.target_exploit_pct;
+                        if let Some(pr) = g.progress_until(elapsed(), Some(&hurry))? {
+                            measured = true;
+                            plan.measured(g.iteration, pr.exploit_pct_pot);
+                            record(&status, &pr, base, true);
+                            done = pr.exploit_pct_pot <= req.target_exploit_pct;
+                        }
                     }
                     if done || k >= req.max_iterations || copies.due() {
                         let s = copies.copied(|| g.to_cpu())?;
@@ -619,8 +662,11 @@ fn run(
                     }
                 }
                 if !synced && !discard.load(Ordering::Relaxed) {
-                    let pr = g.progress(start.elapsed().as_secs_f64())?;
-                    record(&status, &pr, base, true);
+                    if !measured {
+                        if let Some(pr) = g.progress_until(elapsed(), Some(&hurry))? {
+                            record(&status, &pr, base, true);
+                        }
+                    }
                     *lock_unpoisoned(&solver) = g.to_cpu()?;
                 }
                 return Ok(if done {

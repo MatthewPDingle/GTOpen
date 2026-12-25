@@ -167,7 +167,8 @@ config, seats, iteration, hero/frozen, state), `stop` (returns at once; the
 solve then ends with one last accuracy check, so `gaps` and
 `accuracy_iteration` belong to the strategies it leaves; until `state` leaves
 "running", `status` has `stopping: true` and, during that check, `phase:
-"final_check"`; a build or load over a running solve skips the check),
+"final_check"`; a build or load over a running solve skips the check; `phase:
+"waiting"` is a solve that waits for a stopped postflop solve to free the card),
 `node` `{"path":[i,j,...]}` (action indices; returns actor, actions+freqs,
 `strategy` as na×169 action-major flat array, per-class reach), `generate`
 `{"seat":i,"stats":{...},"name":"..."}` (stat-driven profile from the CURRENT

@@ -30,6 +30,8 @@ type ApiError = (StatusCode, String);
 #[cfg(any(feature = "gpu", test))]
 use solver::check_plan::CopyPace;
 
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+mod card;
 mod hands;
 mod multiway_api;
 mod pipeline;
@@ -214,7 +216,8 @@ impl PreflopSession {
 struct PreflopStatus {
     /// "idle" | "running" | "done" | "stopped"
     state: String,
-    /// While running: "iterating", "publishing", "measuring" (the
+    /// While running: "waiting" (for a stopped solve to give the graphics
+    /// card back), "iterating", "publishing", "measuring" (the
     /// best-response accuracy pass — long on big trees; the UI explains the
     /// pause) or "final_check" (that pass as the last act of a stopped solve).
     #[serde(default)]
@@ -1687,13 +1690,14 @@ fn cpu_solve_loop(
 #[cfg(feature = "gpu")]
 fn gpu_solve_loop(
     solver: &Arc<Mutex<Solver>>,
-    stop: &AtomicBool,
+    stop: &Arc<AtomicBool>,
     lock_gen: &std::sync::atomic::AtomicU64,
     app: &Arc<AppState>,
     req: &SolveRequest,
     base: u32,
 ) -> Result<(), String> {
     use solver::gpu::GpuSolver;
+    let _card = card::take(stop, || {});
     let started = std::time::Instant::now();
     let budget = gpu_budget().0 * 1_000_000;
     let headstart = first_pass(solver, stop, app, req, budget, started);
@@ -2497,6 +2501,20 @@ async fn pf_solve(
             // GPU when built with the feature, enabled, and the game fits the
             // VRAM budget; anything else — including a mid-solve CUDA error —
             // falls back to the CPU + system RAM without losing progress.
+            #[cfg(feature = "gpu")]
+            let _card = gpu_enabled().then(|| {
+                let waiting = std::cell::Cell::new(false);
+                let card = card::take(&stop, || {
+                    waiting.set(true);
+                    lock_unpoisoned(&status).phase = "waiting".into();
+                });
+                if waiting.get() {
+                    let mut st = lock_unpoisoned(&status);
+                    st.phase = "iterating".into();
+                    st.plan = st.size.map(|size| size.plan());
+                }
+                card
+            });
             #[cfg(feature = "gpu")]
             // no card (or no CUDA runtime) is the processor's job, not an error
             let mut gpu: Option<solver::preflop::gpu::PreflopGpu> =
