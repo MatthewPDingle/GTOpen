@@ -6,6 +6,12 @@
 // game is "NLH", an all-in of any kind is "ALLIN <chips added>", a straddle
 // comes after the cards as "STRADDLE <chips>", a returned bet is "RETURN",
 // and a hand run twice calls its streets "FIRST FLOP", "SECOND TURN".
+// Sites that write in words of their own (Winamax, Ignition, Bovada, Bodog,
+// 888poker, partypoker, ACR, iPoker) have their readers in `hand_sites.js`:
+// they turn a hand into such PokerStars-style lines, and `readHand` reads
+// those. One file may hold hands of several sites; the `id` of a hand read
+// that way has its site in front ("winamax-..."), since two sites may use the
+// same number.
 // Pure: no page, no server (`node tools/test_hand_history.mjs`).
 //
 // What comes out, per hand (amounts in big blinds, seats in the order they
@@ -37,6 +43,7 @@
 // Nobody's name is kept: the other players are only their seats.
 
 import { positionsFor } from './seat_names.js';
+import { siteOf, siteGame, siteLines, siteNotes, xmlHands, apart } from './hand_sites.js';
 
 const HEADER = /^(?:[A-Za-z]+ )*?(?:Hand|Game) #([A-Za-z0-9-]+)\s*:/;
 const TOURNAMENT = /Tournament|Tourney|Sit ?& ?Go|Spin/i;
@@ -72,12 +79,12 @@ const cardsIn = text => (text.match(/\[([^\]]*)\]/g) || [])
 
 /** The file cut into one block of lines per hand. */
 export function splitHands(text) {
-  const lines = String(text ?? '').replace(/^﻿/, '').split(/\r?\n/);
-  const hands = [];
+  const { hands, rest } = xmlHands(String(text ?? '').replace(/^﻿/, ''));
+  const lines = apart(rest).split(/\r?\n/);
   let now = null;
   for (const raw of lines) {
     const line = raw.trim();
-    if (HEADER.test(line)) { now = [line]; hands.push(now); }
+    if (siteOf(line) || HEADER.test(line)) { now = [line]; hands.push(now); }
     else if (now && line) now.push(line);
   }
   return hands;
@@ -305,6 +312,16 @@ export function readHand(lines) {
   return hand;
 }
 
+/** One hand in a site's own words (`hand_sites.js`), read by way of the lines above. */
+export function readSite(site, lines, notes) {
+  const said = siteLines(site, lines, notes);
+  const hand = Object.assign(readHand(said.lines), { id: said.id, date: said.date });
+  if (said.tour != null) hand.tour = said.tour;
+  // what the site's reader found, then what this one did, then the sums
+  hand.odd = said.why || hand.odd || said.off || null;
+  return hand;
+}
+
 const RUNS = { SECOND: 1, THIRD: 2, FOURTH: 3 };
 const some = o => Object.keys(o).length > 0;
 
@@ -352,10 +369,12 @@ export function readHistory(text) {
   const hands = [];
   const left = { bomb: 0, other: 0 };
   let skipped = 0;
-  for (const lines of splitHands(text)) {
-    const game = gameOf(lines[0]);
+  const blocks = splitHands(text), notes = siteNotes(blocks);
+  for (const lines of blocks) {
+    const site = siteOf(lines[0]);
+    const game = site ? siteGame(site, lines) : gameOf(lines[0]);
     if (game !== 'holdem') { left[game]++; continue; }
-    const hand = readHand(lines);
+    const hand = site ? readSite(site, lines, notes) : readHand(lines);
     if (hand.id && hand.n) hands.push(hand);
     else skipped++;
   }

@@ -1,0 +1,234 @@
+<?xml version="1.0" encoding="utf-8"?>
+<session sessioncode="5820011223">
+  <general>
+    <mode>real</mode>
+    <gametype>Holdem NL €0.10/€0.25</gametype>
+    <tablename>Lanterna, 754700001</tablename>
+    <duration>01:52</duration>
+    <gamecount>4</gamecount>
+    <startdate>2016-11-02 20:14:05</startdate>
+    <currency>EUR</currency>
+    <nickname>mossgarden</nickname>
+    <bets>€51.30</bets>
+    <wins>€70.19</wins>
+    <chipsin>€40</chipsin>
+    <chipsout>€58.89</chipsout>
+    <ipoints>0</ipoints>
+    <statuspoints>0</statuspoints>
+    <awardpoints>0</awardpoints>
+    <is_asian>0</is_asian>
+  </general>
+  <game gamecode="5010010001">
+    <general>
+      <startdate>2016-11-02 20:14:05</startdate>
+      <players>
+        <player seat="1" name="Quiet Heron" chips="€25" dealer="0" win="€0" bet="€0" rebuy="0" addon="0" />
+        <player seat="2" name="kettle_12" chips="€31.40" dealer="0" win="€0" bet="€0" rebuy="0" addon="0" />
+        <player seat="3" name="mossgarden" chips="€40" dealer="1" win="€52.29" bet="€40" rebuy="0" addon="0" />
+        <player seat="4" name="T. Rook" chips="€12.60" dealer="0" win="€0" bet="€12.60" rebuy="0" addon="0" />
+        <player seat="5" name="paperboat" chips="€25.35" dealer="0" win="€0" bet="€0.25" rebuy="0" addon="0" />
+        <player seat="6" name="Quiet" chips="€27.10" dealer="0" win="€0" bet="€0.75" rebuy="0" addon="0" />
+      </players>
+    </general>
+    <round no="0">
+      <action no="1" player="T. Rook" type="1" sum="€0.10" cards="[cards]" />
+      <action no="2" player="paperboat" type="2" sum="€0.25" cards="[cards]" />
+    </round>
+    <round no="1">
+      <cards type="Pocket" player="Quiet">X X</cards>
+      <action no="3" player="Quiet" type="23" sum="€0.75" cards="" />
+      <cards type="Pocket" player="Quiet Heron">X X</cards>
+      <action no="4" player="Quiet Heron" type="0" sum="€0" cards="" />
+      <cards type="Pocket" player="kettle_12">X X</cards>
+      <action no="5" player="kettle_12" type="0" sum="€0" cards="" />
+      <cards type="Pocket" player="mossgarden">HQ DQ</cards>
+      <action no="6" player="mossgarden" type="23" sum="€2.25" cards="" />
+      <cards type="Pocket" player="T. Rook">SK DK</cards>
+      <action no="7" player="T. Rook" type="23" sum="€5.50" cards="" />
+      <cards type="Pocket" player="paperboat">X X</cards>
+      <action no="8" player="paperboat" type="0" sum="€0" cards="" />
+      <action no="9" player="Quiet" type="0" sum="€0" cards="" />
+      <action no="10" player="mossgarden" type="7" sum="€37.75" cards="" />
+      <action no="11" player="T. Rook" type="7" sum="€7.10" cards="" />
+    </round>
+    <round no="2">
+      <cards type="Flop" player="">HJ C7 D2</cards>
+    </round>
+    <round no="3">
+      <cards type="Turn" player="">SQ</cards>
+    </round>
+    <round no="4">
+      <cards type="River" player="">H4</cards>
+    </round>
+  </game>
+  <game gamecode="5010010002">
+    <general>
+      <startdate>2016-11-02 20:31:40</startdate>
+      <players>
+        <player seat="1" name="Quiet Heron" chips="€26.10" dealer="1" win="€0" bet="€3.95" rebuy="0" addon="0" />
+        <player seat="2" name="kettle_12" chips="€31.15" dealer="0" win="€0" bet="€0.25" rebuy="0" addon="0" />
+        <player seat="3" name="mossgarden" chips="€52.65" dealer="0" win="€12.18" bet="€8.15" rebuy="0" addon="0" />
+        <player seat="4" name="T. Rook" chips="€25" dealer="0" win="€0" bet="€0" rebuy="0" addon="0" />
+        <player seat="5" name="paperboat" chips="€25.10" dealer="0" win="€0" bet="€0.25" rebuy="0" addon="0" />
+        <player seat="6" name="Quiet" chips="€24.35" dealer="0" win="€0" bet="€0" rebuy="0" addon="0" />
+      </players>
+    </general>
+    <round no="0">
+      <action no="1" player="kettle_12" type="1" sum="€0.10" cards="[cards]" />
+      <action no="2" player="mossgarden" type="2" sum="€0.25" cards="[cards]" />
+    </round>
+    <round no="1">
+      <cards type="Pocket" player="T. Rook">X X</cards>
+      <action no="3" player="T. Rook" type="0" sum="€0" cards="" />
+      <cards type="Pocket" player="paperboat">X X</cards>
+      <action no="4" player="paperboat" type="3" sum="€0.25" cards="" />
+      <cards type="Pocket" player="Quiet">X X</cards>
+      <action no="5" player="Quiet" type="0" sum="€0" cards="" />
+      <cards type="Pocket" player="Quiet Heron">X X</cards>
+      <action no="6" player="Quiet Heron" type="3" sum="€0.25" cards="" />
+      <cards type="Pocket" player="kettle_12">X X</cards>
+      <action no="7" player="kettle_12" type="3" sum="€0.15" cards="" />
+      <cards type="Pocket" player="mossgarden">H10 H7</cards>
+      <action no="8" player="mossgarden" type="4" sum="€0" cards="" />
+    </round>
+    <round no="2">
+      <cards type="Flop" player="">S9 C8 D3</cards>
+      <action no="9" player="kettle_12" type="4" sum="€0" cards="" />
+      <action no="13" player="kettle_12" type="0" sum="€0" cards="" />
+      <action no="10" player="mossgarden" type="5" sum="€0.50" cards="" />
+      <action no="14" player="mossgarden" type="3" sum="€1.10" cards="" />
+      <action no="11" player="paperboat" type="0" sum="€0" cards="" />
+      <action no="12" player="Quiet Heron" type="23" sum="€1.60" cards="" />
+    </round>
+    <round no="3">
+      <cards type="Turn" player="">HJ</cards>
+      <action no="15" player="mossgarden" type="4" sum="€0" cards="" />
+      <action no="17" player="mossgarden" type="23" sum="€6.30" cards="" />
+      <action no="16" player="Quiet Heron" type="5" sum="€2.10" cards="" />
+      <action no="18" player="Quiet Heron" type="0" sum="€0" cards="" />
+    </round>
+  </game>
+  <game gamecode="5010010003">
+    <general>
+      <startdate>2016-11-02 21:02:19</startdate>
+      <players>
+        <player seat="3" name="mossgarden" chips="€50" dealer="1" win="€4.75" bet="€2.50" rebuy="0" addon="0" />
+        <player seat="5" name="paperboat" chips="€24.60" dealer="0" win="€0" bet="€2.50" rebuy="0" addon="0" />
+      </players>
+    </general>
+    <round no="0">
+      <action no="1" player="mossgarden" type="1" sum="€0.10" cards="[cards]" />
+      <action no="2" player="paperboat" type="2" sum="€0.25" cards="[cards]" />
+    </round>
+    <round no="1">
+      <cards type="Pocket" player="mossgarden">DA D9</cards>
+      <action no="3" player="mossgarden" type="23" sum="€0.60" cards="" />
+      <cards type="Pocket" player="paperboat">CK CQ</cards>
+      <action no="4" player="paperboat" type="3" sum="€0.35" cards="" />
+    </round>
+    <round no="2">
+      <cards type="Flop" player="">DK C7 H2</cards>
+      <action no="5" player="paperboat" type="4" sum="€0" cards="" />
+      <action no="6" player="mossgarden" type="5" sum="€0.40" cards="" />
+      <action no="7" player="paperboat" type="3" sum="€0.40" cards="" />
+    </round>
+    <round no="3">
+      <cards type="Turn" player="">S7</cards>
+      <action no="8" player="paperboat" type="4" sum="€0" cards="" />
+      <action no="9" player="mossgarden" type="4" sum="€0" cards="" />
+    </round>
+    <round no="4">
+      <cards type="River" player="">SA</cards>
+      <action no="10" player="paperboat" type="5" sum="€1.50" cards="" />
+      <action no="11" player="mossgarden" type="3" sum="€1.50" cards="" />
+    </round>
+  </game>
+  <game gamecode="5010010005">
+    <general>
+      <startdate>2016-11-02 22:05:57</startdate>
+      <players>
+        <player seat="1" name="Quiet Heron" chips="€25" dealer="1" win="€0" bet="€0" rebuy="0" addon="0" />
+        <player seat="2" name="kettle_12" chips="€30" dealer="0" win="€0" bet="€0.10" rebuy="0" addon="0" />
+        <player seat="3" name="mossgarden" chips="€45.50" dealer="0" win="€0.97" bet="€0.65" rebuy="0" addon="0" />
+        <player seat="5" name="paperboat" chips="€10" dealer="0" win="€0" bet="€0.25" rebuy="0" addon="0" />
+      </players>
+    </general>
+    <round no="0">
+      <action no="1" player="kettle_12" type="1" sum="€0.10" cards="[cards]" />
+      <action no="2" player="mossgarden" type="2" sum="€0.25" cards="[cards]" />
+      <action no="3" player="paperboat" type="2" sum="€0.25" cards="[cards]" />
+    </round>
+    <round no="1">
+      <cards type="Pocket" player="paperboat">X X</cards>
+      <action no="4" player="paperboat" type="4" sum="€0" cards="" />
+      <cards type="Pocket" player="Quiet Heron">X X</cards>
+      <action no="5" player="Quiet Heron" type="0" sum="€0" cards="" />
+      <cards type="Pocket" player="kettle_12">X X</cards>
+      <action no="6" player="kettle_12" type="0" sum="€0" cards="" />
+      <cards type="Pocket" player="mossgarden">S8 D8</cards>
+      <action no="7" player="mossgarden" type="4" sum="€0" cards="" />
+    </round>
+    <round no="2">
+      <cards type="Flop" player="">CQ H8 S5</cards>
+      <action no="8" player="mossgarden" type="5" sum="€0.40" cards="" />
+      <action no="9" player="paperboat" type="0" sum="€0" cards="" />
+    </round>
+  </game>
+</session>
+<?xml version="1.0" encoding="utf-8"?>
+<session sessioncode="5820011987">
+  <general>
+    <mode>real</mode>
+    <gametype>Holdem NL</gametype>
+    <tablename>Night Owl, 500123</tablename>
+    <tournamentcurrency></tournamentcurrency>
+    <duration>00:31</duration>
+    <gamecount>1</gamecount>
+    <startdate>2016-11-02 21:09:44</startdate>
+    <currency>EUR</currency>
+    <nickname>mossgarden</nickname>
+    <bets>3,150</bets>
+    <wins>2,330</wins>
+    <chipsin>0</chipsin>
+    <chipsout>0</chipsout>
+    <tournamentname>Night Owl</tournamentname><place>N/A</place><buyin>€4.50+€0.50</buyin> <totalbuyin>€5</totalbuyin> <win>€0</win>
+  </general>
+  <game gamecode="5010010004">
+    <general>
+      <startdate>2016-11-02 21:40:12</startdate>
+      <players>
+        <player seat="1" name="mossgarden" chips="3,150" dealer="0" win="2,330" bet="3,150" rebuy="0" addon="0" />
+        <player seat="2" name="kettle_12" chips="12,480" dealer="0" win="0" bet="3,150" rebuy="0" addon="0" />
+        <player seat="4" name="T. Rook" chips="1,985" dealer="0" win="5,980" bet="1,985" rebuy="0" addon="0" />
+        <player seat="6" name="Quiet" chips="5,310" dealer="1" win="0" bet="25" rebuy="0" addon="0" />
+      </players>
+    </general>
+    <round no="0">
+      <action no="1" player="mossgarden" type="15" sum="25" cards="[cards]" />
+      <action no="2" player="kettle_12" type="15" sum="25" cards="[cards]" />
+      <action no="3" player="T. Rook" type="15" sum="25" cards="[cards]" />
+      <action no="4" player="Quiet" type="15" sum="25" cards="[cards]" />
+      <action no="5" player="mossgarden" type="1" sum="100" cards="[cards]" />
+      <action no="6" player="kettle_12" type="2" sum="200" cards="[cards]" />
+    </round>
+    <round no="1">
+      <cards type="Pocket" player="T. Rook">H6 S6</cards>
+      <action no="7" player="T. Rook" type="7" sum="1,960" cards="" />
+      <cards type="Pocket" player="Quiet">X X</cards>
+      <action no="8" player="Quiet" type="0" sum="0" cards="" />
+      <cards type="Pocket" player="mossgarden">HA DK</cards>
+      <action no="9" player="mossgarden" type="7" sum="3,025" cards="" />
+      <cards type="Pocket" player="kettle_12">CJ DJ</cards>
+      <action no="10" player="kettle_12" type="3" sum="2,925" cards="" />
+    </round>
+    <round no="2">
+      <cards type="Flop" player="">S10 D6 C2</cards>
+    </round>
+    <round no="3">
+      <cards type="Turn" player="">HK</cards>
+    </round>
+    <round no="4">
+      <cards type="River" player="">S3</cards>
+    </round>
+  </game>
+</session>
