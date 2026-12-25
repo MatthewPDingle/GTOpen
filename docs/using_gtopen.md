@@ -98,7 +98,7 @@ The players are named by seat (BB, BTN) when the report's spot knows the seats, 
 
 ## My Hands
 
-**Files it reads.** Drop in the hand history files as your poker site writes them, several at once if you like. My Hands reads PokerStars, GGPoker, CoinPoker, Winamax, Ignition, Bovada, Bodog, 888poker, partypoker, ACR and the other rooms of its network, and the iPoker rooms, whose files end in `.xml`. A file from another site works when a converter has turned it into PokerStars text.
+**Files it reads.** Drop in the hand history files as your poker site writes them, several at once if you like. My Hands reads PokerStars, GGPoker, CoinPoker, Winamax, Betclic, Ignition, Bovada, Bodog, 888poker, partypoker, ACR and the other rooms of its network, and the iPoker rooms, whose files end in `.xml`. Betclic sends your hands as a `.zip`: unpack it and drop the `.txt` files in it. A file from another site works when a converter has turned it into PokerStars text.
 
 **Hands that are left out.** Only no-limit hold'em with up to nine players is read. Omaha, limit hold'em and other games are counted and left out.
 
@@ -106,7 +106,7 @@ The players are named by seat (BB, BTN) when the report's spot knows the seats, 
 
 **Ignition, Bovada and Bodog.** Their files show everybody's cards. GTOpen keeps yours, and those of the players who were still in at the showdown.
 
-**Knockout tournaments.** Each player's own bounty is used only from PokerStars files. The other sites do not write what a bounty was at the start, so there the bounties of the game you have open count.
+**Knockout tournaments.** Each player's own bounty is used only from PokerStars and Betclic files. The other sites do not write what a bounty was at the start, so there the bounties of the game you have open count. In Betclic's Smash Knockout lots are drawn for how much of a bounty is paid. On average that is the whole bounty, so it counts like in any progressive knockout.
 
 ## Saving
 

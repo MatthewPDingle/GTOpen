@@ -490,7 +490,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         out.left.other += read.left.other;
         for (const h of read.hands) if (!seen.has(h.id)) { seen.add(h.id); all.push(h); }
       }
-      if (!all.length) throw say(leftOutText(out) ? `No hands to check in that file. ${leftOutText(out)}` : 'No hands found in that file. My Hands reads the hand histories of PokerStars, GGPoker, CoinPoker, Winamax, Ignition, Bovada, Bodog, 888poker, partypoker, ACR and iPoker rooms.');
+      if (!all.length) throw say(leftOutText(out) ? `No hands to check in that file. ${leftOutText(out)}` : 'No hands found in that file. My Hands reads the hand histories of PokerStars, GGPoker, CoinPoker, Winamax, Betclic, Ignition, Bovada, Bodog, 888poker, partypoker, ACR and iPoker rooms.');
       if (!all.some(h => h.cards.length === 2)) throw say('The file has hands, but none shows your own cards, so there is nothing to check.');
       // a hand another session holds is not taken twice: a newer export of the
       // same table brings only its new hands, and no flop is solved again
