@@ -3851,7 +3851,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       let lastAggr = null;
       steps.forEach(st => { if (st.kind === 'raise' || st.kind === 'jam') lastAggr = st.pos; });
       ex.aggressor = lastAggr === ex.oop_pos ? 0 : lastAggr === ex.ip_pos ? 1 : null;
-      onExport(ex, lineText);
+      await onExport(ex, lineText);
     } catch (e) { toast(e.message, true); }
   });
 
