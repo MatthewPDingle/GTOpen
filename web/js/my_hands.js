@@ -530,6 +530,13 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     } catch (e) { tell(plain(e)); }
     renderSide(); render();
     refreshGame();
+    // a check that ended while no page was open left its numbers out of the list
+    // (what is left to solve is counted with the flops of three, whatever the choice is now)
+    const was = S.doc?.summary, left = S.rows.filter(r => !r.flop && (r.job || r.of3)).length;
+    if (was?.checked && !S.run && (left < was.waiting || summaryOf(S.doc, S.rows).lost !== was.lost)) {
+      const st = await api.handsStatus().catch(() => null);
+      if (st && !st.running && S.name === name) await finish(name);
+    }
   }
 
   const runningHere = () => !!S.run && S.run.name === S.name;
@@ -1032,6 +1039,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         // (that took a while: hands that came in meanwhile are kept here too)
         if (named) await api.handsGet(name).then(now => api.handsSave(name, Object.assign(doc, { hands: now.doc.hands }))).catch(() => {});
       }
+      // the page shows what the check has: after a look at another session it has read a copy of its own
+      if (S.name === name) { S.doc = doc; S.results = results; }
       await api.handsRun(name, now.map(j => unpackJob(j, doc.ranges || [], namesLab())),
         canChoose() ? { order: S.opts.order, gpu_only: S.opts.gpuOnly } : {});
       S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now() };

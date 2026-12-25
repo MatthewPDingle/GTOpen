@@ -250,8 +250,11 @@ clear; the file itself stays and holds nothing. The page needs nothing for this:
 follows that check like any it did not start, and reads the session again
 when it ends (`finish`) instead of writing back its own copy. The same goes for
 the page's own check: a hand typed in on the phone while the PC checked the
-session was gone when that check ended, up to 1.72.4. It also reads it again
-before a check or a hand's WHY starts: CHECK THE REST on a page that had missed
+session was gone when that check ended, up to 1.72.4. `S.doc` and `S.results` are
+of the session SHOWN, not of the one checked: the user may look at another one
+and come back meanwhile. A check that ends with no page open leaves the numbers
+in the list as they were; `select` puts them right. The page also reads the
+session again before a check or a hand's WHY starts: CHECK THE REST on a page that had missed
 a newer check solved the older one's flops, with that game's ranges. The same
 before a typed hand is added, changed or deleted (`sessionNow`) and before the
 endings a dropped file brings are filled in: never write a session back from
