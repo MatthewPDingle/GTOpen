@@ -185,7 +185,7 @@ Drop a hand history file on the tab, open the game you play in the Preflop Lab, 
 
 ![My Hands: aces played back at a river shove that cost 7.7 bb, with the solve's play for the cards and why the bet loses to a check](docs/screenshots/my-hands-replay.png)
 
-The reader takes the PokerStars-style text most sites and converters write, and CoinPoker's own export. Your hands stay on your computer and no player names are kept.
+It reads the files as your poker site writes them: PokerStars, GGPoker, CoinPoker, Winamax, Ignition, Bovada, Bodog, 888poker, partypoker, ACR and the iPoker rooms, and the PokerStars-style text most converters write. A hand whose chips do not add up is listed but not checked. Your hands stay on your computer and no player names are kept.
 
 ### 5 · Practice
 

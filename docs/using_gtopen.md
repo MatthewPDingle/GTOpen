@@ -1,6 +1,6 @@
 # Using GTOpen
 
-The details behind the [README](../README.md)'s tour: units, preflop sizes and values, player models, reports, and how far to trust each kind of result.
+The details behind the [README](../README.md)'s tour: units, preflop sizes and values, player models, reports, your own hands, and how far to trust each kind of result.
 
 ## Units
 
@@ -95,6 +95,18 @@ Reports use the configuration in **Setup/Solve Postflop** and solve each flop in
 - **Open in Browse** rebuilds and solves the selected report spot; it does not load a stored full solve. Match the board, action line, sizes, and modeling assumptions when comparing frequencies. Different convergence targets can still produce differences.
 
 The players are named by seat (BB, BTN) when the report's spot knows the seats, otherwise OOP and IP. Sorted by board rank, the chart names each run of flops with the same high card under its bars. Use **Group by → High card** in Chart or Table, click column headings to sort, or switch to Hand classes and Textures. Hover a strategy bar for every action's frequency, including zeroes. Search and delete completed reports from the library.
+
+## My Hands
+
+**Files it reads.** Drop in the hand history files as your poker site writes them, several at once if you like. My Hands reads PokerStars, GGPoker, CoinPoker, Winamax, Ignition, Bovada, Bodog, 888poker, partypoker, ACR and the other rooms of its network, and the iPoker rooms, whose files end in `.xml`. A file from another site works when a converter has turned it into PokerStars text.
+
+**Hands that are left out.** Only no-limit hold'em with up to nine players is read. Omaha, limit hold'em and other games are counted and left out.
+
+**Hands that are listed but not checked.** Their row says **not checked**. Point at it to see why: somebody straddled or posted an extra blind, for example, or the file does not show your own cards. "The amounts do not add up" means GTOpen counted the chips of the hand, and they do not fit what the file says was bet or won. A wrong pot would give you a wrong answer, so the hand is not checked.
+
+**Ignition, Bovada and Bodog.** Their files show everybody's cards. GTOpen keeps yours, and those of the players who were still in at the showdown.
+
+**Knockout tournaments.** Each player's own bounty is used only from PokerStars files. The other sites do not write what a bounty was at the start, so there the bounties of the game you have open count.
 
 ## Saving
 
