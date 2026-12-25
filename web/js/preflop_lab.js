@@ -130,14 +130,14 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     splashBox.hold(payouts);
     sideGame.hold(payouts);
   };
-  const icmControls = createIcmControls(els, positionsFor, () => { syncCashOnly(); estSoon(); }, seatStacks);
+  const icmControls = createIcmControls(els, positionsFor, () => { syncCashOnly(); estSoon(); }, seatStacks, () => leafNets.three());
   syncCashOnly();
   const leafNets = createLeafNet();
   // a new game prices three-player flops with the three-player net only on a server that knows it
   // and has blockers in a tournament game only on one that takes the two together
   let serverLevel = 0;
   const legacyServer = () => serverLevel > 0 && serverLevel < LOCK_SERVER_LEVEL;
-  const onServer = info => { serverLevel = info?.server_level ?? 0; leafNets.server(info); };
+  const onServer = info => { serverLevel = info?.server_level ?? 0; leafNets.server(info); icmControls.server(info); };
   const versionReady = api.version().then(onServer).catch(() => onServer(null));
   // hero mode's trust dial, fed by every status poll
   const trustDial = els.trust ? initPreflopTrust(els.trust, {
