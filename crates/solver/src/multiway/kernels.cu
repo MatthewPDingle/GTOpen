@@ -283,6 +283,39 @@ __device__ __forceinline__ int count_below(const u32* pos, int n, u32 lim) {
     return lo;
 }
 
+__device__ __forceinline__ void card_sums(
+    int c, const u32* off, const u32* pos, const float* cpre, const float* tot,
+    bool n0, bool n1, int lb, int ub, float out[3])
+{
+    float t = tot[c];
+    out[2] = t;
+    if (t == 0.f) { out[0] = 0.f; out[1] = 0.f; return; }
+    u32 o0 = off[c], o1 = off[c + 1];
+    int len = (int)(o1 - o0);
+    const u32* ps = pos + o0;
+    if (n0) {
+        int m0 = count_below(ps, len, (u32)lb);
+        out[0] = m0 > 0 ? cpre[o0 + m0 - 1] : 0.f;
+        if (n1) {
+            int m1 = m0;
+            if (ub != lb) {
+                while (m1 < len && ps[m1] < (u32)ub) m1++;
+            }
+            out[1] = m1 > 0 ? cpre[o0 + m1 - 1] : 0.f;
+        } else {
+            out[1] = 0.f;
+        }
+    } else {
+        out[0] = 0.f;
+        if (n1) {
+            int m1 = count_below(ps, len, (u32)ub);
+            out[1] = m1 > 0 ? cpre[o0 + m1 - 1] : 0.f;
+        } else {
+            out[1] = 0.f;
+        }
+    }
+}
+
 // River showdowns. One block per terminal.
 // River slot data per player K: srt_offK[slot] .. srt_offK[slot+1] index
 // sorted (strength srt_strK, hand srt_idxK) entries; card lists
@@ -319,6 +352,9 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
     __shared__ float coefs[9];
     __shared__ u32 cqo[53], cro[53];
     __shared__ int need[6];
+    __shared__ float sq_tot[52], sr_tot[52];
+    __shared__ unsigned char act_c[52];
+    __shared__ int n_act;
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
@@ -378,20 +414,29 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
         if (w != 0.f) { u32 a = c1r[j], c = c2r[j]; Pr[a * 52 + c] = w; Pr[c * 52 + a] = w; }
     }
     __syncthreads();
-    // Per-card running sums in card-list order (deterministic, no atomics).
+    // Per-card running sums in card-list order (reading shared preq/prer).
     for (int t = threadIdx.x; t < 104; t += blockDim.x) {
         int c = t % 52;
         bool isq = t < 52;
         const u32* off = isq ? cqo : cro;
         const u32* pos = isq ? posq : posr;
-        const u32* idx = isq ? idxq : idxr;
-        const reach_t* rch = isq ? rq : rr;
+        const float* raw = isq ? preq : prer;
         float* dst = isq ? cpreq : cprer;
         float acc = 0.f;
         for (u32 e = off[c]; e < off[c + 1]; e++) {
-            acc += rch[idx[pos[e]]];
+            acc += raw[pos[e]];
             dst[e] = acc;
         }
+        if (isq) sq_tot[c] = acc;
+        else sr_tot[c] = acc;
+    }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        int na_c = 0;
+        for (int c = 0; c < 52; c++) {
+            if (sq_tot[c] != 0.f && sr_tot[c] != 0.f) act_c[na_c++] = (unsigned char)c;
+        }
+        n_act = na_c;
     }
     block_scan(preq, mq, chunk_sum);
     block_scan(kpre, mq, chunk_sum);
@@ -401,6 +446,7 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
     if (tq_all == 0.f || tr_all == 0.f) return;
     float k_all = kpre[mq - 1];
     bool nq0 = need[0], nq1 = need[1], nr0 = need[3], nr1 = need[4];
+    int act_n = n_act;
 
     for (int k = threadIdx.x; k < mp; k += blockDim.x) {
         u32 i = srt_idxp[op + k];
@@ -412,35 +458,25 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
         T[0][0] = lbq > 0 ? preq[lbq - 1] : 0.f; T[0][1] = ubq > 0 ? preq[ubq - 1] : 0.f; T[0][2] = tq_all;
         T[1][0] = lbr > 0 ? prer[lbr - 1] : 0.f; T[1][1] = ubr > 0 ? prer[ubr - 1] : 0.f; T[1][2] = tr_all;
         K[0] = lbq > 0 ? kpre[lbq - 1] : 0.f; K[1] = ubq > 0 ? kpre[ubq - 1] : 0.f; K[2] = k_all;
-        // Card sums of the opponents' sets at cards a and b (for T') are
-        // gathered inside the loop below as Sx[a], Sx[b].
         float Sa[2][3], Sb[2][3];
-        float dot[9], z[9];
-        for (int t = 0; t < 9; t++) { dot[t] = 0.f; z[t] = 0.f; }
+        card_sums((int)a, cqo, posq, cpreq, sq_tot, nq0, nq1, lbq, ubq, Sa[0]);
+        card_sums((int)a, cro, posr, cprer, sr_tot, nr0, nr1, lbr, ubr, Sa[1]);
+        card_sums((int)bb, cqo, posq, cpreq, sq_tot, nq0, nq1, lbq, ubq, Sb[0]);
+        card_sums((int)bb, cro, posr, cprer, sr_tot, nr0, nr1, lbr, ubr, Sb[1]);
+        float dz[9];
+        #pragma unroll
+        for (int t = 0; t < 9; t++) dz[t] = 0.f;
         const float* qa = Pq + a * 52; const float* qb = Pq + bb * 52;
         const float* ra = Pr + a * 52; const float* rb = Pr + bb * 52;
         const u32* ka = rks + a * 52; const u32* kb = rks + bb * 52;
-        for (int c = 0; c < 52; c++) {
-            // Opponent card sums for each kind at card c.
+        for (int ci = 0; ci < act_n; ci++) {
+            int c = (int)act_c[ci];
+            bool inh = (c == (int)a) || (c == (int)bb);
             float sq[3], sr[3];
-            {
-                u32 o0 = cqo[c], o1 = cqo[c + 1];
-                int len = o1 - o0;
-                const u32* ps = posq + o0;
-                sq[2] = len > 0 ? cpreq[o1 - 1] : 0.f;
-                if (nq0) { int m = count_below(ps, len, (u32)lbq); sq[0] = m > 0 ? cpreq[o0 + m - 1] : 0.f; } else sq[0] = 0.f;
-                if (nq1) { int m = count_below(ps, len, (u32)ubq); sq[1] = m > 0 ? cpreq[o0 + m - 1] : 0.f; } else sq[1] = 0.f;
+            if (!inh) {
+                card_sums(c, cqo, posq, cpreq, sq_tot, nq0, nq1, lbq, ubq, sq);
+                card_sums(c, cro, posr, cprer, sr_tot, nr0, nr1, lbr, ubr, sr);
             }
-            {
-                u32 o0 = cro[c], o1 = cro[c + 1];
-                int len = o1 - o0;
-                const u32* ps = posr + o0;
-                sr[2] = len > 0 ? cprer[o1 - 1] : 0.f;
-                if (nr0) { int m = count_below(ps, len, (u32)lbr); sr[0] = m > 0 ? cprer[o0 + m - 1] : 0.f; } else sr[0] = 0.f;
-                if (nr1) { int m = count_below(ps, len, (u32)ubr); sr[1] = m > 0 ? cprer[o0 + m - 1] : 0.f; } else sr[1] = 0.f;
-            }
-            if (c == (int)a) { for (int x = 0; x < 3; x++) { Sa[0][x] = sq[x]; Sa[1][x] = sr[x]; } }
-            if (c == (int)bb) { for (int x = 0; x < 3; x++) { Sb[0][x] = sq[x]; Sb[1][x] = sr[x]; } }
             float wqa = qa[c], wqb = qb[c], wra = ra[c], wrb = rb[c];
             u32 kca = ka[c], kcb = kb[c];
             float xa[3], xb[3], ya[3], yb[3];
@@ -448,32 +484,30 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
             xb[0] = kcb < s ? wqb : 0.f; xb[1] = kcb <= s ? wqb : 0.f; xb[2] = wqb;
             ya[0] = kca < s ? wra : 0.f; ya[1] = kca <= s ? wra : 0.f; ya[2] = wra;
             yb[0] = kcb < s ? wrb : 0.f; yb[1] = kcb <= s ? wrb : 0.f; yb[2] = wrb;
-            bool inh = (c == (int)a) || (c == (int)bb);
             #pragma unroll
             for (int x = 0; x < 3; x++) {
                 #pragma unroll
                 for (int y = 0; y < 3; y++) {
                     if (coefs[x * 3 + y] == 0.f) continue;
-                    z[x * 3 + y] += xa[x] * ya[y] + xb[x] * yb[y];
-                    if (!inh) dot[x * 3 + y] += (sq[x] - xa[x] - xb[x]) * (sr[y] - ya[y] - yb[y]);
+                    float d = inh ? 0.f : (sq[x] - xa[x] - xb[x]) * (sr[y] - ya[y] - yb[y]);
+                    dz[x * 3 + y] += d + xa[x] * ya[y] + xb[x] * yb[y];
                 }
             }
         }
         float v = 0.f;
+        u32 kab = ka[bb];
+        float pq_ab = qa[bb], pr_ab = ra[bb];
         #pragma unroll
         for (int x = 0; x < 3; x++) {
             #pragma unroll
             for (int y = 0; y < 3; y++) {
                 float cxy = coefs[x * 3 + y];
                 if (cxy == 0.f) continue;
-                // P_X[a][b] / P_Y[a][b]: the combo ab itself, filtered by kind.
-                u32 kab = ka[bb];
-                float pq_ab = qa[bb], pr_ab = ra[bb];
                 float pxab = x == 0 ? (kab < s ? pq_ab : 0.f) : (x == 1 ? (kab <= s ? pq_ab : 0.f) : pq_ab);
                 float pyab = y == 0 ? (kab < s ? pr_ab : 0.f) : (y == 1 ? (kab <= s ? pr_ab : 0.f) : pr_ab);
                 float tx = T[0][x] - Sa[0][x] - Sb[0][x] + pxab;
                 float ty = T[1][y] - Sa[1][y] - Sb[1][y] + pyab;
-                v += cxy * (tx * ty - dot[x * 3 + y] + K[x < y ? x : y] - z[x * 3 + y] + pxab * pyab);
+                v += cxy * (tx * ty - dz[x * 3 + y] + K[x < y ? x : y] + pxab * pyab);
             }
         }
         out[i] = v;
