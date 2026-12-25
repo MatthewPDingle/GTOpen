@@ -15,7 +15,9 @@ Mapping (data field -> engine field):
   cont_vs_raise_limped = 100 - fold % facing a raise AFTER LIMPING (the engine's
                    limp-defence policy; limpers fold far less than cold seats)
   cont_vs_raise_bands = size bands from the cold fold rates: TO <= 3.5bb vs > 5bb
-  cont_squeeze   = 100 - fold % after calling/limping, facing a squeeze
+  cont_squeeze   = 100 - fold % COLD in a squeeze spot, as `squeeze` (who has
+                   called or limped himself folds far less, and the engine
+                   answers for him elsewhere)
   flatten        = naivete by type (not measurable from stats): fish 0.55-0.75,
                    regs 0.15-0.2, nits 0.3
   postflop.cbet[F,T,R]        = bet % with the initiative
@@ -63,7 +65,7 @@ def entry(tname, t, mod=None):
     small = t.get('fold_vs_raise_le3.5'); big = t.get('fold_vs_raise_gt5')
     if small is not None and big is not None and big > small + 2:
         bands = [[3.5, r1(max(threebet, 100 - small))], [999.0, r1(max(threebet, 100 - big))]]
-    fsq = t.get('fold_vs_squeeze')
+    fsq = t.get('fold_vs_squeeze_cold')
     cont_squeeze = None if fsq is None else r1(max(squeeze, 100.0 - fsq))
     stats = {
         'vpip': vpip, 'pfr': pfr, 'threebet': threebet, 'fold_to_3bet': f3b, 'squeeze': squeeze,

@@ -81,6 +81,9 @@ def player_stats(p):
     s['fold_vs_raise_limped'], s['n_limp_raised'] = frac(key('pre','vs_raise','inv'), ['fold'], ['fold','call','raise'])
     s['limp_raise'], _ = frac(key('pre','vs_raise','inv'), ['raise'], ['fold','call','raise'])
     s['squeeze'], s['n_squeeze'] = frac(key('pre','squeeze','cold'), ['raise'], ['fold','call','raise'])
+    # nothing put in yet, facing a raise that was called; `fold_vs_squeeze` is
+    # after calling (or limping) himself, and those players fold far less
+    s['fold_vs_squeeze_cold'], _ = frac(key('pre','squeeze','cold'), ['fold'], ['fold','call','raise'])
     s['fold_vs_squeeze'], _ = frac(key('pre','squeeze','inv'), ['fold'], ['fold','call','raise'])
     s['fold_to_3bet'], s['n_vs_3bet'] = frac(key('pre','vs_3bet','inv'), ['fold'], ['fold','call','raise'])
     s['fourbet'], _ = frac(key('pre','vs_3bet','inv'), ['raise'], ['fold','call','raise'])
@@ -125,7 +128,7 @@ def classify(v, p):
     return 'other'
 
 FIELDS = ['vpip','pfr','limp','open_raise','open_limp','limp_behind','iso_raise','threebet',
-          'fold_vs_raise_cold','fold_vs_raise_limped','limp_raise','squeeze','fold_vs_squeeze',
+          'fold_vs_raise_cold','fold_vs_raise_limped','limp_raise','squeeze','fold_vs_squeeze_cold','fold_vs_squeeze',
           'fold_to_3bet','fourbet','fold_vs_3bet_cold',
           'fold_vs_raise_le2.5','fold_vs_raise_le3.5','fold_vs_raise_le5','fold_vs_raise_gt5',
           'cbet_flop','cbet_turn','cbet_river','stab_flop','stab_turn','stab_river',
@@ -169,7 +172,7 @@ def md_types(rows):
     order = [t[0] for t in TYPES] + ['other']
     cols = [('players','n'),('hands','hands'),('vpip','VPIP'),('pfr','PFR'),('open_limp','open-limp'),('limp_behind','limp-behind'),('iso_raise','iso'),
             ('threebet','3-bet'),('fold_vs_raise_cold','fold v raise (cold)'),('fold_vs_raise_limped','fold v raise (limped)'),('limp_raise','limp-raise'),
-            ('squeeze','squeeze'),('fold_vs_squeeze','fold v squeeze'),('fold_to_3bet','fold to 3-bet'),('fourbet','4-bet'),('fold_vs_3bet_cold','fold v 3-bet cold'),
+            ('squeeze','squeeze'),('fold_vs_squeeze_cold','fold v raise + callers (cold)'),('fold_vs_squeeze','fold v squeeze (called)'),('fold_to_3bet','fold to 3-bet'),('fourbet','4-bet'),('fold_vs_3bet_cold','fold v 3-bet cold'),
             ('fold_vs_raise_le2.5','fold v ≤2.5x'),('fold_vs_raise_le3.5','fold v ≤3.5x'),('fold_vs_raise_gt5','fold v >5x'),
             ('cbet_flop','c-bet F'),('cbet_turn','barrel T'),('cbet_river','barrel R'),('fold_vs_bet_flop','fold v bet F'),('fold_vs_bet_turn','T'),('fold_vs_bet_river','R'),
             ('raise_vs_bet_flop','raise v bet F'),('stab_flop','stab F')]

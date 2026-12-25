@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.79.2 - 2026-12-28
+
+- Preflop Lab: the measured player types ("Data · Nit", "Data · TAG" and so on) called far too often when someone had raised and another player had called in front of them. They were using the number of players who had already called or limped themselves. A nit went on with 59% of all hands there and now does with 9%, a TAG with 16% instead of 53%, a loose-passive fish with 29% instead of 61%. All 19 types were measured again over the same 8 million hands.
+- The types from CoinPoker and Ignition were right and stay as they are.
+- A player model you made from one of these types keeps its old numbers. Make it again from the type, or change "fold vs squeeze %" yourself: 91 for a nit, 84 for a TAG, 71 for a loose-passive fish.
+
 ## 1.79.1 - 2026-12-28
 
 - My Hands and Practice, ODDS: when you face a bet on the river or an all-in, no betting is left after your call, so EQR is under 100% only because of rake. The EQR line now says so ("40% equity × 97% after rake = 39% of the pot") and the tip on EQR says about how many bb of the pot the rake takes.

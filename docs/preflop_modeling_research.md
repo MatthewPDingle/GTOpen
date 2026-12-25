@@ -228,6 +228,23 @@ measurable from stats; it is set by type (whale 0.75, maniac 0.6, fish
 the analysis (the 1.9 GB dataset lives in `T:\Dev\poker-data\phh\`,
 outside the repo).
 
+*Correction (2026-12-25).* "fold v squeeze" in the tables above is the fold of
+a player who had already called or limped himself. The engine asks for the
+player who has put nothing in yet and faces a raise with callers in front, and
+the types were shipped with the other number, so a nit went on with 59% of all
+hands there. `report_phh.py` now gives both (`fold_vs_squeeze_cold`) and the
+types take the right one. How often each type goes on, in percent:
+
+| type | facing the raise alone | one or more callers | what the types held |
+|---|---|---|---|
+| Nit | 7 | 9 | 59 |
+| TAG | 13 | 16 | 53 |
+| Tight-passive | 13 | 17 | 57 |
+| LAG | 24 | 24 | 64 |
+| Loose-passive fish | 26 | 29 | 61 |
+| Whale | 48 | 51 | 68 |
+| Maniac | 52 | 45 | 60 |
+
 *Caveat that matters:* this is online play from July 2009. Live $2/2 in
 2026 is looser and stickier still (more limping, fewer 3-bets, less
 folding to small raises), so treat the fish/whale rows as a floor on
