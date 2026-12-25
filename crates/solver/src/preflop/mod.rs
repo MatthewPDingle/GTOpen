@@ -774,8 +774,6 @@ struct BuildState {
     /// What the callers of the current raise have put in between them (bb;
     /// a call all-in for less counts for what it is). Back to 0 at a raise.
     call_money: f64,
-    /// What they added to the pot with those calls.
-    called: f64,
     next_seat: usize,
     /// Last raiser/jammer so far (255 = nobody — limped or unopened pot).
     aggressor: u8,
@@ -1865,29 +1863,25 @@ impl PreflopSolver {
                         .or(prof.limp_defense.as_ref())
                 };
                 if let Some(ld) = ld {
-                    return Some(self.raise_sigma(node, prof, "limp_defense", ld));
+                    return Some(self.raise_sigma(node, prof, "limp_defense", None, ld));
                 }
             }
             // Size-banded VS_RAISE response: facing a single raise, the band
             // covering the CURRENT faced TO-amount supersedes the single
             // bucket policy (real pools tighten vs big opens; a size-blind
             // policy overvalues large hero sizes in max-exploit studies).
+            // Within the band it moves with the price and the raiser's seat.
             // Squeeze and re-raise buckets keep their single policies.
             if nd.bucket == BUCKET_VS_RAISE {
                 if let Some(bands) = prof.vs_raise_bands.as_ref().filter(|b| !b.is_empty()) {
                     let faced = self.faced_to(node);
-                    let pol = bands
+                    let k = bands
                         .iter()
-                        .find(|(max_to, _)| faced <= *max_to + 1e-9)
-                        .map(|(_, p)| p)
-                        .unwrap_or(&bands[bands.len() - 1].1);
-                    // (a band is about its own sizes already)
-                    return Some(match self.raise_tilt(node, prof, "raise") {
-                        Some((table, spot)) => {
-                            self.policy_sigma(node, &dataset::tilt(pol, table, &spot))
-                        }
-                        None => self.policy_sigma(node, pol),
-                    });
+                        .position(|(max_to, _)| faced <= *max_to + 1e-9)
+                        .unwrap_or(bands.len() - 1);
+                    let (max_to, pol) = &bands[k];
+                    let band = Some((k, *max_to));
+                    return Some(self.raise_sigma(node, prof, "raise", band, pol));
                 }
             }
             if let Some(pol) = prof
@@ -1904,7 +1898,7 @@ impl PreflopSolver {
                 // player cold-call 3-bets with 70% of all hands.
                 if nd.bucket == BUCKET_VS_3BET && self.is_cold(nd) {
                     if let Some(p) = prof.response.as_ref().and_then(|r| r.cold_reraise.as_ref()) {
-                        return Some(self.raise_sigma(node, prof, "cold_reraise", p));
+                        return Some(self.raise_sigma(node, prof, "cold_reraise", None, p));
                     }
                     if let Some(vr) = prof
                         .buckets
@@ -1920,7 +1914,7 @@ impl PreflopSolver {
                     BUCKET_VS_3BET => "reraise",
                     _ => "",
                 };
-                return Some(self.raise_sigma(node, prof, key, pol));
+                return Some(self.raise_sigma(node, prof, key, None, pol));
             }
         }
         None
@@ -1928,18 +1922,20 @@ impl PreflopSolver {
 
     /// `policy_sigma` for an answer to a raise: a profile that measured how the
     /// answer moves with the raiser's seat and the size plays the moved policy,
-    /// any other one moves with what the call costs.
+    /// any other one moves with what the call costs. `band`: which size band of
+    /// the profile the policy is, and its bound.
     fn raise_sigma(
         &self,
         node: usize,
         prof: &SeatProfile,
         key: &str,
+        band: Option<(usize, f64)>,
         pol: &BucketPolicy,
     ) -> Vec<f32> {
         if let Some((table, spot)) = self.raise_tilt(node, prof, key) {
             return self.policy_sigma(node, &dataset::tilt(pol, table, &spot));
         }
-        match self.at_price(node, prof, key, pol) {
+        match self.at_price(node, prof, key, band, pol) {
             Some(moved) => self.policy_sigma(node, &moved.policy),
             None => self.policy_sigma(node, pol),
         }
@@ -4903,8 +4899,8 @@ impl PreflopSolver {
                 cont_pct(BUCKET_VS_3BET)
             }
         };
-        // A number that was not measured size by size is about an ordinary raise,
-        // and moves with the price from there.
+        // A number is about an ordinary raise, or one of its size band, and
+        // moves with the price from there.
         let sized = stats
             .dataset
             .as_ref()
@@ -4914,15 +4910,20 @@ impl PreflopSolver {
             .filter(|law| {
                 !sized
                     && match law.key {
-                        // (a measured answer to one raise is the seat's own,
-                        // at the price of that seat)
-                        "raise" => vs_raise_bands.is_none() && measured("raise").is_none(),
-                        "squeeze" => measured("squeeze").is_none(),
                         "limp_defense" => limp_defense.is_some() || limp_unopened.is_some(),
-                        _ => true,
+                        // (an answer measured hand by hand is the seat's own)
+                        key => measured(key).is_none(),
                     }
             })
-            .map(|law| (law.key.to_string(), law.usual))
+            .flat_map(|law| {
+                let bands: Vec<f64> = (law.key == "raise")
+                    .then_some(vs_raise_bands.as_ref())
+                    .flatten()
+                    .map_or(vec![], |b| b.iter().map(|&(up_to, _)| up_to).collect());
+                let single = Prices::ordinary(law.key, self.n).unwrap_or(law.usual);
+                std::iter::once((law.key.to_string(), single))
+                    .chain(Prices::of_bands(&bands, self.n))
+            })
             .collect::<std::collections::BTreeMap<_, _>>()
             .into();
         // Fit a separate range only on explicit request. Copying the fold
@@ -5319,7 +5320,6 @@ fn root_state(cfg: &PreflopConfig, n: usize) -> BuildState {
         limpers: 0,
         callers: 0,
         call_money: 0.0,
-        called: 0.0,
         next_seat: cfg.first_to_act(),
         aggressor: 255,
         acted: vec![-1.0; n],
@@ -5467,7 +5467,6 @@ fn next_state_of(
         limpers: st.limpers,
         callers: st.callers,
         call_money: st.call_money,
-        called: st.called,
         next_seat: cfg.next_to_act(actor),
         aggressor: st.aggressor,
         acted: st.acted.clone(),
@@ -5491,7 +5490,6 @@ fn next_state_of(
                 } else {
                     ns.callers += 1;
                     ns.call_money += a.to;
-                    ns.called += ns.invested[actor] - st.invested[actor];
                 }
             }
         }
@@ -5509,7 +5507,6 @@ fn next_state_of(
             ns.lines[actor] = st.lines[actor] << 4 | price::step(bucket_of(st), true);
             ns.callers = 0; // a raise starts a fresh calling round
             ns.call_money = 0.0;
-            ns.called = 0.0;
             ns.acted[actor] = a.to;
             if all_in {
                 ns.allin |= 1 << actor;

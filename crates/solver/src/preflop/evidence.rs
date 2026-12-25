@@ -858,11 +858,13 @@ impl PreflopSolver {
             e.details.insert(
                 0,
                 format!(
-                    "A call costs {:.0}% of the pot here (what other callers put in left out), and {:.0}% of this seat's hands fold to that. The model's number, {:.0}%, is for a raise that costs {:.0}%.",
+                    "A call costs {:.0}% of the pot here (as if only the raiser and the blinds were in), and {:.0}% of this seat's hands fold to that. The model's number, {:.0}%, is for a raise that costs {:.0}%.{}{}",
                     100.0 * moved.price,
                     100.0 * moved.fold,
                     100.0 * moved.usual,
-                    100.0 * moved.about
+                    100.0 * moved.about,
+                    if moved.seats.is_some() { " " } else { "" },
+                    moved.seats.unwrap_or_default()
                 ),
             );
         }

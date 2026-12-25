@@ -369,8 +369,9 @@ in the memory file (SOLVER_THREADS).
   [docs/raise_sizes.md](docs/raise_sizes.md)). Still one rule for everyone:
   all-ins, which are folded to less than another raise of their price (it only
   shows with "Trust reads up to" above a quarter of the stack), and players
-  with no money in who face a 3-bet (94% fold). A profile with its own numbers
-  by size ("fold vs big raise") still jumps from one to the other at the border.
+  with no money in who face a 3-bet (94% fold). What the seats add is the same
+  for a whale and for a regular. A profile with its own numbers by size ("fold
+  vs big raise") still jumps from one to the other at the border.
   The re-raise number also skips `gated_cont`'s equilibrium/naiveté blending.
 
 ## 9. Player-pool archetypes -> live read training -> per-type counters (Matthew's roadmap, 2026-09-06)

@@ -99,11 +99,16 @@ fn at(number: f64, by: f64) -> f64 {
     1.0 / (1.0 + (-z).exp())
 }
 
-const RERAISE: (f64, f64) = (0.315, 15.0);
-const LIMPED: (f64, f64) = (0.325, 17.0);
+const RERAISE: (f64, f64) = (0.32, 15.0);
+const LIMPED: (f64, f64) = (0.34, 17.0);
+/// What the seats add to it: a button that raised and is 3-bet, and a raise
+/// that comes from the small blind or from an early seat.
+const BUTTON: f64 = 0.4;
+const FROM_BLIND: f64 = -0.7;
+const FROM_EARLY: f64 = 0.3;
 
 #[test]
-fn the_price_leaves_out_what_callers_added() {
+fn the_price_leaves_out_what_others_added() {
     let near = |s: &PreflopSolver, line: &[&str], want: f64| {
         let got = price(s, line);
         assert!((got - want).abs() < 1e-6, "{line:?}: {got} for {want}");
@@ -118,6 +123,9 @@ fn the_price_leaves_out_what_callers_added() {
     near(&s, &["3", "fold", "9"], 6.0 / (12.5 + 6.0));
     // a call in between does not make it cheaper
     near(&s, &["3", "9", "call"], 6.0 / (13.0 + 6.0));
+    // nor does a limper: the big blind against the small blind's raise
+    near(&s, &["call", "3"], 2.0 / (4.0 + 2.0));
+    near(&s, &["fold", "3"], 2.0 / (4.0 + 2.0));
     // nothing to pay without a raise
     near(&s, &["call"], 0.0);
     // and nobody pays more than he has: a 20 bb button is all in for 17 more
@@ -136,7 +144,7 @@ fn more_hands_fold_to_a_bigger_3bet() {
     for to in ["6", "9", "13.5"] {
         let line = ["3", "fold", to];
         let (folds, raises) = answer(&s, &line);
-        let want = at(0.5, pace * (price(&s, &line) - usual));
+        let want = at(0.5, pace * (price(&s, &line) - usual) + BUTTON);
         assert!((folds - want).abs() < 0.01, "to {to}: {folds} for {want}");
         assert!(folds > before + 0.05, "to {to}: {folds} after {before}");
         // the hands that raise do it against every size
@@ -159,7 +167,7 @@ fn more_hands_fold_to_a_bigger_3bet() {
     for to in ["6", "9", "13.5"] {
         let line = ["3", "fold", to];
         let (folds, _) = answer(&s, &line);
-        let want = at(0.5, pace * (price(&s, &line) - usual));
+        let want = at(0.5, pace * (price(&s, &line) - usual) + BUTTON);
         assert!((folds - want).abs() < 0.02, "to {to}: {folds} for {want}");
         let node = s.walk(&path(&s, &line)).unwrap().0;
         assert!(s.average_strategy(node)[hand] < 1e-6, "to {to}: it folds");
@@ -185,8 +193,8 @@ fn more_hands_fold_to_a_bigger_3bet() {
     }
 }
 
-/// Who 3-bet has a narrower range than who opened. As big a share of it folds
-/// to a 4-bet as of the opens to a 3-bet that costs the same; with the hands of
+/// Who 3-bet has a narrower range than who opened. A little less of it folds to
+/// a 4-bet than of the opens to a 3-bet that costs the same; with the hands of
 /// the opening range it was nobody.
 #[test]
 fn a_3bettor_folds_some_hands_to_a_4bet() {
@@ -194,11 +202,10 @@ fn a_3bettor_folds_some_hands_to_a_4bet() {
     s.iterate();
     let (profile, _) = s.generate_profile(2, &stats(), "p").unwrap();
     put_on(&mut s, 2, profile);
-    let (usual, pace) = RERAISE;
     for to in ["27", "33.75"] {
         let line = ["3", "fold", "13.5", to];
         let (folds, raises) = answer(&s, &line);
-        let want = at(0.5, pace * (price(&s, &line) - usual));
+        let want = at(0.5, 19.0 * (price(&s, &line) - RERAISE.0) - 0.4);
         assert!((folds - want).abs() < 0.02, "to {to}: {folds} for {want}");
         // (the third raise is the last this game allows)
         assert_eq!(raises, 0.0);
@@ -241,13 +248,105 @@ fn one_number_for_all_raises_moves_with_the_seat_and_the_size() {
     assert!(bb < sb - 0.03, "BB {bb}, SB {sb}");
     let (small, big) = (folds(1, &["2"], &one), folds(1, &["5"], &one));
     assert!(small < sb && sb < big, "{small} {sb} {big}");
-    // rates given size by size are left as they are
+    // rates given size by size are for an ordinary raise of their sizes (2.4 and
+    // 3.6 here) and move around it in the same way
     let mut banded = stats();
     banded.cont_vs_raise_bands = Some(vec![(3.0, 45.0), (999.0, 20.0)]);
-    for (line, want) in [(["2"], 0.55), (["3"], 0.55), (["5"], 0.8)] {
-        let got = folds(1, &line, &banded);
-        assert!((got - want).abs() < 0.01, "{line:?}: {got}");
+    let s = game(serde_json::json!({"open_raises": [2.0, 3.0, 5.0]}));
+    for (seat, line, number, size) in [
+        (1, vec!["2"], 0.55, 2.4),
+        (1, vec!["3"], 0.55, 2.4),
+        (1, vec!["5"], 0.8, 3.6),
+        (2, vec!["2", "fold"], 0.55, 2.4),
+    ] {
+        let got = folds(seat, &line, &banded);
+        let usual = 0.5 - 0.5 / size;
+        let want = at(number, 7.5 * (price(&s, &line) - usual));
+        assert!((got - want).abs() < 0.01, "{line:?}: {got} for {want}");
     }
+}
+
+/// Blinds, button and four more seats, one size to everything and no limps.
+fn six(extra: serde_json::Value) -> PreflopSolver {
+    let mut cfg = serde_json::json!({
+        "positions": ["UTG", "HJ", "CO", "BTN", "SB", "BB"],
+        "posts": [0.0, 0.0, 0.0, 0.0, 0.5, 1.0], "limp": false, "open_raises": [2.5],
+        "raise_mults": [3.0], "fourbet_mults": [2.2], "max_raises": 2
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        cfg[k] = v.clone();
+    }
+    game(cfg)
+}
+
+/// The same price is not the same fold from every seat.
+#[test]
+fn who_raised_and_from_where_counts() {
+    let fold = "fold";
+    let mut s = six(serde_json::json!({}));
+    s.iterate();
+    let (usual, pace) = (0.38, 7.5);
+    let made: Vec<_> = (0..6)
+        .map(|seat| s.generate_profile(seat, &stats(), "p").unwrap().0)
+        .collect();
+    put_on(&mut s, 5, made[5].clone());
+    let mut seen = vec![];
+    for (line, by_seat) in [
+        (vec![fold, fold, fold, fold, "2.5"], FROM_BLIND),
+        (vec![fold, fold, fold, "2.5", fold], 0.0),
+        (vec!["2.5", fold, fold, fold, fold], FROM_EARLY),
+    ] {
+        let want = at(0.6, pace * (price(&s, &line) - usual) + by_seat);
+        let got = answer(&s, &line).0;
+        assert!((got - want).abs() < 0.01, "{line:?}: {got} for {want}");
+        seen.push(got);
+    }
+    assert!(seen[0] < seen[1] - 0.1 && seen[1] < seen[2] - 0.05);
+    // the button folds more of what he opened to a 3-bet than the first seat,
+    // the small blind less than the button
+    let (usual, pace) = RERAISE;
+    for (seat, line, by_seat) in [
+        (0, vec!["2.5", fold, fold, fold, fold, "7.5"], -0.3),
+        (3, vec![fold, fold, fold, "2.5", fold, "7.5"], BUTTON),
+        (4, vec![fold, fold, fold, fold, "2.5", "7.5"], -0.15),
+    ] {
+        put_on(&mut s, seat, made[seat].clone());
+        let want = at(0.5, pace * (price(&s, &line) - usual) + by_seat);
+        let got = answer(&s, &line).0;
+        assert!((got - want).abs() < 0.015, "{line:?}: {got} for {want}");
+    }
+    // over a limper more hands fold than to the same raise without one
+    let mut s = six(serde_json::json!({"limp": true, "open_raises": [4.0]}));
+    s.iterate();
+    let (bb, _) = s.generate_profile(5, &stats(), "p").unwrap();
+    put_on(&mut s, 5, bb);
+    let line = ["call", fold, fold, "4", fold];
+    let want = at(0.6, 7.5 * (price(&s, &line) - 0.38) + 0.3);
+    let got = answer(&s, &line).0;
+    assert!((got - want).abs() < 0.01, "{got} for {want}");
+}
+
+/// Heads-up a number is about the only seat there is: what the big blind folds
+/// to an ordinary raise of the button is what was typed in.
+#[test]
+fn heads_up_the_number_is_the_big_blinds() {
+    let cfg = serde_json::json!({
+        "positions": ["SB", "BB"], "posts": [0.5, 1.0], "open_raises": [2.5, 4.0]
+    });
+    let mut s = game(cfg);
+    s.iterate();
+    let (sb, _) = s.generate_profile(0, &stats(), "p").unwrap();
+    let (bb, _) = s.generate_profile(1, &stats(), "p").unwrap();
+    put_on(&mut s, 1, bb);
+    let (usual, big) = (answer(&s, &["2.5"]).0, answer(&s, &["4"]).0);
+    assert!((usual - 0.6).abs() < 0.01, "{usual}");
+    assert!(big > usual + 0.1, "{big} after {usual}");
+    put_on(&mut s, 0, sb);
+    // (this model opens to the biggest size)
+    let line = ["4", "12"];
+    let want = at(0.5, RERAISE.1 * (price(&s, &line) - RERAISE.0));
+    let got = answer(&s, &line).0;
+    assert!((got - want).abs() < 0.01, "{got} for {want}");
 }
 
 /// What it is for: against a player who answers every size alike the small

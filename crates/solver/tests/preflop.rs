@@ -2283,7 +2283,9 @@ fn banded_vs_raise_tightens_vs_big_opens() {
         limp_behind: None,
         dataset: None,
     };
-    let (prof, implied) = s.generate_profile(1, &stats, "banded").unwrap();
+    let (mut prof, implied) = s.generate_profile(1, &stats, "banded").unwrap();
+    // (which band a size falls in; how it moves inside is in preflop_price.rs)
+    prof.response.as_mut().unwrap().usual_prices.clear();
     let bands = prof
         .vs_raise_bands
         .as_ref()
@@ -3189,8 +3191,8 @@ fn limper_defends_at_its_after_limping_rate() {
     whale.flatten = 0.7;
     whale.cont_vs_raise = Some(45.0);
     whale.cont_vs_raise_limped = Some(65.0);
-    let (mut prof, _) = s.generate_profile(1, &whale, "whale").unwrap(); // HJ
-                                                                         // (how the rate moves with the size of the raise is price.rs's own test)
+    // the HJ (how the rate moves with the size is tested in preflop_price.rs)
+    let (mut prof, _) = s.generate_profile(1, &whale, "whale").unwrap();
     prof.response.as_mut().unwrap().usual_prices.clear();
     assert!(
         prof.limp_defense.is_some(),
@@ -3344,7 +3346,7 @@ fn distinct_limp_entry_ranges_keep_their_conditional_defense() {
     st.limp_behind = Some(55.0);
     st.cont_vs_raise_limped = Some(68.7);
     let (mut p, _) = s.generate_profile(1, &st, "asymmetric limper").unwrap();
-    // (at any size: how the rate moves with it is price.rs's own test)
+    // (at any size: how the rate moves with it is tested in preflop_price.rs)
     p.response.as_mut().unwrap().usual_prices.clear();
     for (entry, defense) in [
         (

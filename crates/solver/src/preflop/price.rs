@@ -9,6 +9,10 @@
 //! 25/50NL (docs/raise_sizes.md). A model's own number is for an ordinary
 //! raise, whose price the profile keeps (`Prices`).
 //!
+//! The seats count too (`PreflopSolver::seats`): a raise from the small blind
+//! is made with many hands and folded to less, and a button that opened wide
+//! folds more of it to a 3-bet than who opened from an early seat.
+//!
 //! The hands follow the order the models are made with: the last hands to go
 //! on are the first to fold to a higher price, and the first that fold are the
 //! first to call a lower one. Hands that raise go on raising, and a hand the
@@ -22,9 +26,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    class_combos, class_prob, cold_vs_3bet_policy, pot_of, reference, BucketPolicy, BuildState,
-    EquityTable, PreflopConfig, PreflopSolver, SeatProfile, BUCKET_SQUEEZE, BUCKET_UNOPENED,
-    BUCKET_VS_3BET, BUCKET_VS_LIMPS, BUCKET_VS_RAISE, NUM_CLASSES,
+    class_combos, class_prob, cold_vs_3bet_policy, dataset::DatasetModel, reference, BucketPolicy,
+    BuildState, EquityTable, PreflopConfig, PreflopSolver, SeatProfile, BUCKET_SQUEEZE,
+    BUCKET_UNOPENED, BUCKET_VS_3BET, BUCKET_VS_LIMPS, BUCKET_VS_RAISE, NUM_CLASSES,
 };
 
 /// How the share of folds moves with the price of the call in one situation.
@@ -47,29 +51,77 @@ pub(super) const LAWS: [Law; 4] = [
     // the same with callers in between
     Law {
         key: "squeeze",
-        usual: 0.35,
+        usual: 0.355,
         pace: 8.0,
     },
     // a raise after limping
     Law {
         key: "limp_defense",
-        usual: 0.325,
+        usual: 0.34,
         pace: 17.0,
     },
-    // a raise after raising or calling one
+    // a raise after raising or calling one; the pace is that of a player who
+    // raised and is 3-bet, for the others see below
     Law {
         key: "reraise",
-        usual: 0.315,
+        usual: 0.32,
         pace: 15.0,
     },
 ];
-/// Who called the raise before folds more to the next one than who made it, in
-/// log odds: to a 3-bet, and to a 4-bet or more. So does who had only limped.
-const CALLED: [f64; 2] = [0.6, 2.0];
-const LIMPED: f64 = 1.3;
+
+/// Facing a re-raise, a model's number is that of the player who raised and is
+/// 3-bet. How he came in otherwise adds to the log odds of a fold and has a
+/// pace of its own: a 3-bettor who is 4-bet, who called the raise before, to a
+/// 3-bet and to a 4-bet or more, and who limped.
+const REBET: (f64, f64) = (-0.4, 19.0);
+const CALLED: [(f64, f64); 2] = [(-0.2, 22.0), (0.3, 22.0)];
+const LIMPED: (f64, f64) = (0.0, 19.0);
 /// Facing a 4-bet or more, a player raises this many times as often as facing
 /// a 3-bet, whatever hands of the re-raise range he still has.
 const DEEP_RAISES: f64 = 1.7;
+
+/// What the seat of the raiser adds to the log odds of a fold, with nobody else
+/// in: from the small blind, and from three or more seats before the button.
+/// Between those it makes no difference.
+const FROM_BLIND: f64 = -0.7;
+const FROM_EARLY: f64 = 0.3;
+/// The same for a raise over limpers, however many and whoever made it.
+const OVER_LIMPS: f64 = 0.3;
+
+/// What the seat a player raised from adds when he is 3-bet, by seats before
+/// the button (`DatasetModel::role_of`; the blinds are negative).
+fn opened_from(role: i32) -> f64 {
+    match role {
+        0 => 0.4,
+        1 => 0.25,
+        2 => 0.0,
+        -1 => -0.15,
+        -2 => -0.7,
+        _ => -0.3,
+    }
+}
+/// And what each limper he raised over does: such raises are made with better
+/// hands.
+const OVER_EACH: f64 = -0.3;
+
+/// What a call costs on average over the seats that face a raise to `size` big
+/// blinds with no money in or a blind. Where only the blinds can face one it
+/// costs them less.
+fn over_the_seats(size: f64, players: usize) -> f64 {
+    0.5 - if players > 3 { 0.375 } else { 0.5 } / size
+}
+
+/// The usual size of a raise between two bounds of a profile's own numbers by
+/// size, in big blinds. The first has none below it, the last none above.
+fn usual_size(above: f64, up_to: f64) -> f64 {
+    if above <= 0.0 {
+        0.8 * up_to
+    } else if up_to > 3.0 * above {
+        1.2 * above
+    } else {
+        (above + up_to) / 2.0
+    }
+}
 
 /// What a call costs in the raises a profile's answers are about, by situation
 /// (`Law::key`). An answer without a price here is the same for every size.
@@ -82,9 +134,10 @@ pub struct Prices {
     moved: RwLock<HashMap<Case, Option<Arc<AtPrice>>>>,
 }
 
-/// What a moved answer depends on: the situation, how the seat came in, the
-/// price and whether the raise is a 4-bet or more.
-type Case = (&'static str, u32, u32, bool);
+/// What a moved answer depends on: the situation, the size band of the
+/// profile, how the seat came in, the price, what the seats add (`by_seats`)
+/// and whether the raise is a 4-bet or more.
+type Case = (&'static str, Option<usize>, u32, u32, u32, bool);
 
 impl Prices {
     pub fn is_empty(&self) -> bool {
@@ -100,6 +153,33 @@ impl Prices {
         *self = Self::default();
     }
 
+    /// What an ordinary raise costs a player in the situation `key`, or in the
+    /// size band `raise_…` of a profile with numbers by size. `players`: how
+    /// many the table has.
+    pub(super) fn ordinary(key: &str, players: usize) -> Option<f64> {
+        let law = LAWS.iter().find(|l| l.key == key)?;
+        Some(match key {
+            // two or three players: everyone who faces a raise has a blind in
+            "raise" if players <= 3 => over_the_seats(2.5, players),
+            "squeeze" if players <= 3 => 0.27,
+            _ => law.usual,
+        })
+    }
+
+    /// The names of a profile's size bands and what a call costs on average in
+    /// each, for bands with these upper bounds.
+    pub(super) fn of_bands(bounds: &[f64], players: usize) -> Vec<(String, f64)> {
+        let mut above = 0.0;
+        bounds
+            .iter()
+            .map(|&up_to| {
+                let price = over_the_seats(usual_size(above, up_to), players);
+                above = up_to;
+                (band_key(up_to), price.clamp(0.05, 0.49))
+            })
+            .collect()
+    }
+
     /// Whether an answer called `key` can move with the price at all.
     pub(super) fn known(key: &str) -> bool {
         LAWS.iter().any(|l| l.key == key)
@@ -107,7 +187,10 @@ impl Prices {
 
     pub(super) fn valid(&self) -> bool {
         self.usual.iter().all(|(key, price)| {
-            Self::known(key) && price.is_finite() && *price > 0.0 && *price < 0.5
+            (Self::known(key) || key.starts_with("raise_"))
+                && price.is_finite()
+                && *price > 0.0
+                && *price < 0.5
         })
     }
 }
@@ -141,9 +224,10 @@ impl std::fmt::Debug for Prices {
 }
 
 /// What the actor's call costs: its share of the pot with the call in it, as
-/// if nobody had called the raise. Players look at the size of a raise, not at
-/// the better price its callers leave them: counted this way, pots with and
-/// without callers fall on one line. Nobody plays for more than he can lose.
+/// if the raiser, the actor and the blinds were alone. Players look at the size
+/// of a raise, not at the better price that callers and limpers leave them:
+/// only counted this way do pots with and without them fall on one line.
+/// Nobody plays for more than he can lose.
 pub(super) fn of_call(cfg: &PreflopConfig, st: &BuildState, actor: usize) -> f64 {
     if st.raises == 0 {
         return 0.0;
@@ -152,13 +236,27 @@ pub(super) fn of_call(cfg: &PreflopConfig, st: &BuildState, actor: usize) -> f64
     let to = st.to_call.min(cfg.stack_of(actor));
     let call = (to - put(actor)).max(0.0);
     let raiser = st.aggressor as usize;
-    let out_of_reach = (put(raiser) - to).max(0.0);
-    let pot = pot_of(cfg, &st.invested) - st.called - out_of_reach + call;
+    let theirs: f64 = (0..cfg.posts.len())
+        .map(|i| {
+            if i == actor || i == raiser {
+                put(i)
+            } else {
+                cfg.posts[i]
+            }
+        })
+        .map(|chips| chips.min(to))
+        .sum();
+    let pot = theirs + cfg.ante_total() + cfg.splash + call;
     if pot > 0.0 {
         call / pot
     } else {
         0.0
     }
+}
+
+/// The name of the size band up to `up_to` big blinds.
+pub(super) fn band_key(up_to: f64) -> String {
+    format!("raise_{up_to}")
 }
 
 /// The share that folds when the log odds of `usual` move by `by`. A model
@@ -318,6 +416,8 @@ pub(super) struct AtPrice {
     /// The share of the seat's hands that folds to those, and here.
     pub usual: f64,
     pub fold: f64,
+    /// What the seats have to do with it, if anything.
+    pub seats: Option<&'static str>,
 }
 
 /// One earlier decision of a seat in `PNode::line`: the situation and whether
@@ -392,24 +492,91 @@ impl PreflopSolver {
             .unwrap_or_else(|| vec![0.0; NUM_CLASSES])
     }
 
+    /// What the seats add to the log odds of a fold at `node`, and in words.
+    /// The numbers of a heads-up player are about the only two seats there are.
+    fn seats(&self, node: usize, key: &str) -> (f64, Option<&'static str>) {
+        let nd = &self.nodes[node];
+        let (actor, raiser) = (nd.actor as usize, nd.aggressor as usize);
+        if self.n < 3 || raiser >= self.n {
+            return (0.0, None);
+        }
+        let role = |seat| DatasetModel::role_of(&self.cfg, seat);
+        let put = |i: usize| nd.invested[i] - self.cfg.ante_of(i);
+        // who put chips in by choice, but not as many as a raise to `to`
+        let limpers = |to: f64| {
+            (0..self.n)
+                .filter(|&i| i != actor && i != raiser)
+                .filter(|&i| put(i) > self.cfg.posts[i] + 1e-9 && put(i) < to - 1e-9)
+                .count()
+        };
+        match key {
+            "raise" if limpers(put(raiser)) > 0 => {
+                (OVER_LIMPS, Some("More hands fold to a raise over limpers."))
+            }
+            "raise" if role(raiser) == -1 => (
+                FROM_BLIND,
+                Some("Fewer hands fold to a raise from the small blind."),
+            ),
+            "raise" if role(raiser) >= 3 => (
+                FROM_EARLY,
+                Some("More hands fold to a raise from an early seat."),
+            ),
+            "reraise" if nd.raises == 2 && matches!(steps(nd.line).last(), Some((_, true))) => {
+                let limped = limpers(put(actor)).min(3);
+                let by = opened_from(role(actor)) + OVER_EACH * limped as f64;
+                let why = if by == 0.0 {
+                    return (0.0, None);
+                } else if by > 0.0 {
+                    "Who raised from a late seat folds more of it to a 3-bet."
+                } else if limped > 0 {
+                    "Who raised over limpers folds less of it to a 3-bet."
+                } else if role(actor) < 0 {
+                    "Who raised from a blind folds less of it to a 3-bet."
+                } else {
+                    "Who raised from an early seat folds less of it to a 3-bet."
+                };
+                (by, Some(why))
+            }
+            _ => (0.0, None),
+        }
+    }
+
     /// The answer `pol` of the seat's model to the raise at `node`, moved from
     /// an ordinary raise to this one. None for an answer that does not move.
+    /// `band`: which of the profile's size bands `pol` is, and its bound.
     pub(super) fn at_price(
         &self,
         node: usize,
         prof: &SeatProfile,
         key: &str,
+        band: Option<(usize, f64)>,
         pol: &BucketPolicy,
     ) -> Option<Arc<AtPrice>> {
         let prices = &prof.response.as_ref()?.usual_prices;
-        let about = prices.get(key)?;
+        if prices.is_empty() {
+            return None;
+        }
         let law = LAWS.iter().find(|l| l.key == key)?;
         let nd = &self.nodes[node];
-        let case = (law.key, nd.line, nd.price.to_bits(), nd.raises > 2);
+        let seats = self.seats(node, key);
+        let case = (
+            law.key,
+            band.map(|b| b.0),
+            nd.line,
+            nd.price.to_bits(),
+            (seats.0 as f32).to_bits(),
+            nd.raises > 2,
+        );
         if let Some(known) = prices.moved.read().unwrap().get(&case) {
             return known.clone();
         }
-        let moved = self.move_answer(node, prof, law, about, pol).map(Arc::new);
+        let about = match band {
+            Some((_, up_to)) => prices.get(&band_key(up_to)),
+            None => prices.get(key),
+        };
+        let moved = about
+            .and_then(|about| self.move_answer(node, prof, law, about, seats, pol))
+            .map(Arc::new);
         prices.moved.write().unwrap().insert(case, moved.clone());
         moved
     }
@@ -420,21 +587,23 @@ impl PreflopSolver {
         prof: &SeatProfile,
         law: &Law,
         about: f64,
+        (by_seats, seats): (f64, Option<&'static str>),
         pol: &BucketPolicy,
     ) -> Option<AtPrice> {
         let nd = &self.nodes[node];
         let price = nd.price as f64;
         let range = self.range_after(prof, nd.line);
-        let mut by = law.pace * (price - about);
+        let (mut extra, mut pace) = (0.0, law.pace);
         let mut most_raises = None;
         let usual = if law.key == "reraise" {
             // the share of the hands he raised with, whatever he has here: as
             // many 3-bettors fold to a 4-bet as openers to a 3-bet of the price
             let opens = self.opens(prof, nd.actor as usize);
-            by += match steps(nd.line).last() {
-                Some((_, true)) | None => 0.0,
+            (extra, pace) = match steps(nd.line).last() {
                 Some((BUCKET_UNOPENED | BUCKET_VS_LIMPS, false)) => LIMPED,
                 Some((_, false)) => CALLED[(nd.raises > 2) as usize],
+                _ if nd.raises > 2 => REBET,
+                _ => (extra, pace),
             };
             if nd.raises > 2 {
                 let raises = share(&opens, |h| (pol.raise[h] + pol.jam[h]) as f64)?;
@@ -456,7 +625,7 @@ impl PreflopSolver {
         {
             order.retain(|&h| !painted.contains(&(h as u8)));
         }
-        let fold = moved(usual, by);
+        let fold = moved(usual, pace * (price - about) + extra + by_seats);
         let mut policy = with_fold(pol, &range, fold, &order);
         if let Some(most) = most_raises {
             cap_raises(&mut policy, &range, most, &order);
@@ -467,6 +636,7 @@ impl PreflopSolver {
             about,
             usual,
             fold,
+            seats,
         })
     }
 
@@ -475,6 +645,12 @@ impl PreflopSolver {
     pub(super) fn answer_at_price(&self, node: usize, key: &str) -> Option<Arc<AtPrice>> {
         let nd = &self.nodes[node];
         let prof = self.seat_profiles[nd.actor as usize].as_ref()?;
+        if let Some(bands) = prof.vs_raise_bands.as_ref() {
+            let named = |(_, (up_to, _)): &(usize, &(f64, _))| band_key(*up_to) == key;
+            if let Some((k, (up_to, pol))) = bands.iter().enumerate().find(named) {
+                return self.at_price(node, prof, "raise", Some((k, *up_to)), pol);
+            }
+        }
         let first = steps(nd.line).next();
         let pol = match key {
             "limp_defense" => prof
@@ -485,7 +661,7 @@ impl PreflopSolver {
                 .or(prof.limp_defense.as_ref()),
             _ => prof.buckets.get(nd.bucket as usize)?.as_ref(),
         }?;
-        self.at_price(node, prof, key, pol)
+        self.at_price(node, prof, key, None, pol)
     }
 }
 

@@ -7,9 +7,9 @@ Every decision that faces a raise before the flop is counted by
   - the level: how many raises there are so far (1 = facing an open, 2 = a 3-bet),
   - the seats: who faces it and who made it,
   - `q`, the price of a call: what it costs against the pot with the call in it,
-    without what callers of the same raise have added (players look at the size
-    of the raise, not at who called it: counted both ways, only this one puts
-    pots with and without callers on one line),
+    as if the raiser, the player and the blinds were alone. Players look at the
+    size of the raise, not at the chips others left there: only this way pots
+    with and without callers, and with one limper or three, fall on one line,
   - how much of the player's stack it asks for, and how many players called in between.
 Usage: python raise_sizes.py <zip> [--filter _25NLH,_50NLH] [--procs N] [--out FILE]
        python raise_sizes.py --report FILE
@@ -70,13 +70,19 @@ def replay(h, pool, players):
     names = h.get('players') or [None] * n
     if len(names) != n:
         names = [None] * n
+    if n == 2 and len(set(blinds)) == 2:
+        # heads-up the button posts the small blind and p2 is the button, but
+        # the files list the blinds small one first all the same
+        blinds = sorted(blinds, reverse=True)
+        posted = [(b, i) for i, b in enumerate(blinds)]
     bb_i, sb_i = max(posted)[1], min(posted)[1]
     if bb_i == sb_i:
         return False
     left = [float(s) - float(a) - float(b) for s, a, b in zip(stacks, antes, blinds)]
     start = [float(s) - float(a) for s, a in zip(stacks, antes)]
     put = [float(b) for b in blinds]
-    pot = sum(put) + sum(float(a) for a in antes)
+    # what is in the pot whoever plays
+    dead = sum(put) + sum(float(a) for a in antes)
     folded = [False] * n
     came = ['cold'] * n
     vol = [False] * n
@@ -85,7 +91,6 @@ def replay(h, pool, players):
     level = 0
     maker = -1
     callers = 0
-    added = 0.0
     limpers = 0
     for a in actions:
         parts = a.split()
@@ -105,7 +110,7 @@ def replay(h, pool, players):
             can = min(high, start[p])
             call = can - put[p]
             # nobody plays for more than the player can lose
-            there = pot - added - sum(max(0.0, w - can) for w in put)
+            there = put[p] + min(put[maker], can) + dead - sum(blinds[i] for i in (p, maker))
             if call > 0 and there > 0:
                 x = call / (there + call)
                 asks = 'all' if facing >= left[p] - 1e-9 else 'big' if high >= start[p] * 0.25 else 'small'
@@ -131,7 +136,6 @@ def replay(h, pool, players):
                     came[p] = 'limp'
                 else:
                     callers += 1
-                    added += add
                     came[p] = 'call'
         else:
             to = float(parts[2])
@@ -141,12 +145,10 @@ def replay(h, pool, players):
                 maker = p
                 level += 1
                 callers = 0
-                added = 0.0
             vol[p] = raised[p] = True
             came[p] = 'raise'
         put[p] += add
         left[p] -= add
-        pot += add
     for i in range(n):
         if names[i]:
             c = players[names[i]]
@@ -264,7 +266,35 @@ def report(path):
                 lo, hi = (mid, hi) if got < mean else (lo, mid)
             print(f"  pace {k:.2f} +- {se:.2f} over {len(groups)} groups; the average fold, {100 * mean:.1f}%, is at {100 * lo:.1f}%")
 
+    def seats(title, want, usual, pace, seat, level_of=None):
+        """What each seat adds to the log odds of a fold, once the price is in:
+        `usual` and `pace` as in price.rs, the level the average of these spots
+        or of `level_of`."""
+        def rows_of(want):
+            cells = collections.defaultdict(collections.Counter)
+            for k, c in pool.items():
+                if want(*k[:7]):
+                    cells[seat(k[2], k[3], k[5]), k[7]].update(c)
+            return [(s, c['lx'] / n, c['f'], n) for (s, _), c in cells.items() if (n := c['f'] + c['c'] + c['r'])]
+        rows, all_ = rows_of(want), rows_of(level_of or want)
+        level = sum(r[2] for r in all_) / sum(r[3] for r in all_)
+        out = []
+        for s in sorted({r[0] for r in rows}):
+            mine = [r for r in rows if r[0] == s]
+            lo, hi = -4.0, 4.0
+            for _ in range(50):
+                mid = (lo + hi) / 2
+                got = sum(n / (1 + (1 / level - 1) * math.exp(-pace * (x - usual) - mid)) for _, x, _, n in mine)
+                lo, hi = (mid, hi) if got < sum(r[2] for r in mine) else (lo, mid)
+            if sum(r[3] for r in mine) >= 1000:
+                out.append(f"{s} {lo:+.2f} ({sum(r[3] for r in mine):,})")
+        print(f"\n{title}: " + ' | '.join(out))
+
     rest = lambda own, by: (own, by)
+    first = lambda came, lv, own, by, cal, lim, asks: came == 'cold' and lv == 1 and cal == 0 and lim == 0 and asks == 'small'
+    seats('one raise, no money in, by who raised', first, 0.38, 7.5, lambda own, by, lim: by)
+    seats('the same over limpers, by how many', lambda came, lv, own, by, cal, lim, asks: came == 'cold' and lv == 1 and cal == 0 and lim > 0 and asks == 'small', 0.38, 7.5, lambda own, by, lim: lim, first)
+    seats('raised, facing a 3-bet, by the own seat', lambda came, lv, own, by, cal, lim, asks: came == 'raise' and lv == 2 and asks == 'small', 0.32, 15.0, lambda own, by, lim: own)
     say('facing an open, cold, no callers', lambda came, lv, own, by, cal, lim, asks: rest(own, by) if came == 'cold' and lv == 1 and cal == 0 and lim == 0 and asks == 'small' else None)
     for who in ('BB', 'SB', 'other'):
         say(f'  the same, {who}', lambda came, lv, own, by, cal, lim, asks: rest(own, by) if came == 'cold' and lv == 1 and cal == 0 and lim == 0 and asks == 'small' and (own == who or (who == 'other' and own not in ('BB', 'SB'))) else None)

@@ -451,10 +451,13 @@ A model's answer to a raise moves with what the call costs
 ordinary raise. `ProfileResponse.usual_prices` says what that costs, by
 situation, and `generate_profile` writes it. A situation that is not listed
 answers every size alike: that is every profile saved before 1.90.0, so a
-saved game keeps the answers it was solved with. Bands by size
-(`cont_vs_raise_bands`), measured `raise_tilts` and `contextual_reraise` go
-first. `fold_to_3bet` is the raiser's own rate; callers and limpers get their
-extra folds from `CALLED` and `LIMPED`. Tests: `--test preflop_price`.
+saved game keeps the answers it was solved with. A band by size
+(`cont_vs_raise_bands`) has a price of its own there (`raise_3.5`) and moves
+around it. Measured `raise_tilts` and `contextual_reraise` go first. The seats
+move the folds too (`PreflopSolver::seats`), not heads-up. `fold_to_3bet` is the
+raiser's own rate; who came in otherwise has `REBET`, `CALLED` or `LIMPED`.
+Hands painted in the editor are listed in `ProfileResponse.painted_hands` and
+stay as painted. Tests: `--test preflop_price`.
 
 ## Pre-solved GTO charts (Range Lab data)
 
