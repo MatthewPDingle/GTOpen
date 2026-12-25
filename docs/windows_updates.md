@@ -30,11 +30,12 @@ The recorded validation includes resuming both compressed and f32 saves.
 
 ## Filename too long
 
-Git on Windows refuses file names longer than 260 characters, counted from the
-drive letter, unless it is told to allow them. Some research records in this
-repository are longer than that, so a plain `git clone` ends with
-"Filename too long" and "Clone succeeded, but checkout failed", and a
-`git pull` can stop the same way.
+Git on Windows refuses file names past 260 characters, counted from the drive
+letter, unless it is told to allow them. Some research records in this
+repository are longer than that by themselves, so a shorter folder does not
+help, and neither does the long path switch in Windows. A plain `git clone`
+ends with "Filename too long" and "Clone succeeded, but checkout failed", and
+a `git pull` can stop the same way.
 
 A new copy needs the setting in the clone command:
 
@@ -42,14 +43,15 @@ A new copy needs the setting in the clone command:
 git clone -c core.longpaths=true https://github.com/MatthewPDingle/GTOpen.git
 ```
 
-To repair a copy that already stopped, there is no need to download it again.
-Open PowerShell in the `GTOpen` folder and run this one line, which finishes
-the checkout. It puts every file back as it is on GitHub, so do not use it on a
-copy with changes of your own that you want to keep:
+A copy that already stopped, in a clone or in a pull, does not have to be
+downloaded again. Open PowerShell in the `GTOpen` folder and run this one line:
 
 ```powershell
-git config core.longpaths true; git reset --hard
+git config core.longpaths true; git reset --hard origin/master
 ```
+
+It puts GTOpen's own files back as they are on GitHub, so any edits you made to
+them are lost. Your saves are not touched.
 
 The setting belongs to that one folder. It needs no administrator rights and
 no change to Windows itself.
