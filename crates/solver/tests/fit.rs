@@ -515,3 +515,162 @@ fn fit_below_a_chance_node_with_isomorphism() {
         );
     }
 }
+
+/// The Newton prices are the bisection's: same frequencies, same strategy, on
+/// random nodes of 2 to 6 actions with EVs 100 and 500 smoothing widths apart
+/// (as in a tree not solved yet, there with its even strategy), hands out of
+/// range, tiny and zero targets, and (`blind`) hands that meet no opponent
+/// hand. Where Newton gives up, the answer is the old search's bit for bit.
+/// Prints the time of both.
+#[test]
+fn newton_prices_match_the_old_search() {
+    std::thread::scope(|s| {
+        for (na, blind) in (2..=6usize).flat_map(|n| [(n, false), (n, true)]) {
+            s.spawn(move || newton_against_bisection(na, blind));
+        }
+    });
+}
+
+fn newton_against_bisection(na: usize, blind: bool) {
+    let mut z = 88172645463325252u64 + 7919 * na as u64;
+    let mut rnd = || {
+        z ^= z << 13;
+        z ^= z >> 7;
+        z ^= z << 17;
+        (z >> 11) as f64 / (1u64 << 53) as f64
+    };
+    {
+        let (mut slow_s, mut fast_s, mut unused, mut ds, mut dl, mut df, mut off, mut rough) =
+            (0f64, 0f64, 0, 0f64, 0f64, 0f64, 0f64, 0);
+        let n = 12; // more is slow: nearly all of it the old search
+        for round in 0..n {
+            let nh = 600;
+            let pot = 10.0 + 60.0 * rnd();
+            let reach: Vec<f32> = (0..nh)
+                .map(|_| if rnd() < 0.2 { 0.0 } else { rnd() as f32 })
+                .collect();
+            let valid: Vec<f64> = (0..nh)
+                .map(|_| {
+                    if blind && rnd() < 0.05 {
+                        0.0
+                    } else {
+                        20.0 + 80.0 * rnd()
+                    }
+                })
+                .collect();
+            let evs: Vec<f64> = (0..na * nh)
+                .map(|k| {
+                    if valid[k % nh] > 0.0 {
+                        pot * (rnd() - 0.3)
+                    } else {
+                        f64::NAN
+                    }
+                })
+                .collect();
+            let mut prior = vec![0f32; na * nh];
+            for i in 0..nh {
+                let v: Vec<f64> = (0..na)
+                    .map(|_| if rnd() < 0.4 { 0.0 } else { rnd() })
+                    .collect();
+                let v = if round % 2 == 0 { vec![1.0; na] } else { v };
+                let s: f64 = v.iter().sum::<f64>().max(1e-9);
+                (0..na).for_each(|a| prior[a * nh + i] = (v[a] / s) as f32);
+            }
+            let mut t: Vec<f64> = (0..na).map(|_| rnd() + 0.02).collect();
+            if na > 2 && round % 3 == 0 {
+                t[na - 1] = 0.0;
+            }
+            if round % 5 == 0 {
+                t[1] = 0.002;
+            }
+            let s: f64 = t.iter().sum();
+            let target: Vec<f32> = t.iter().map(|x| (x / s) as f32).collect();
+            let go = |fast| {
+                let c = std::time::Instant::now();
+                let r = solver::fit::fit_least_loss_by(
+                    &prior,
+                    &evs,
+                    &valid,
+                    &reach,
+                    &target,
+                    if round % 2 == 0 { 0.002 } else { 0.01 } * pot,
+                    na,
+                    nh,
+                    fast,
+                );
+                (r, c.elapsed().as_secs_f64())
+            };
+            let ((old, _), a) = go(false);
+            let ((new, used), b) = go(true);
+            slow_s += a;
+            fast_s += b;
+            unused += usize::from(!used);
+            let rs: f64 = reach.iter().map(|&r| r as f64).sum();
+            if !used {
+                assert_eq!(old, new);
+                continue;
+            }
+            let miss = |s: &[f32]| {
+                (0..na)
+                    .map(|a| {
+                        ((0..nh)
+                            .map(|i| reach[i] as f64 * s[a * nh + i] as f64)
+                            .sum::<f64>()
+                            / rs
+                            - target[a] as f64)
+                            .abs()
+                    })
+                    .fold(0f64, f64::max)
+            };
+            df = df.max(miss(&new.0));
+            off = off.max(miss(&old.0));
+            if miss(&old.0) > 1e-6 {
+                rough += 1; // the old search stopped short of the target: nothing exact to compare with
+                continue;
+            }
+            for k in 0..na * nh {
+                if reach[k % nh] > 0.0 && valid[k % nh] > 0.0 {
+                    ds = ds.max((old.0[k] - new.0[k]).abs() as f64);
+                }
+            }
+            for a in 0..na {
+                dl = dl.max((old.1[a] - new.1[a]).abs() / pot);
+            }
+        }
+        println!(
+            "{na} actions, blind {blind}: old {:.2} ms, new {:.3} ms a node; gave up {unused} of {n}; misses the target by at most: new {df:.1e}, old {off:.1e} (short of it {rough}x); largest gap: strategy {ds:.1e}, price {dl:.1e} pot",
+            1e3 * slow_s / n as f64,
+            1e3 * fast_s / n as f64
+        );
+        assert!(df < 1e-6, "frequency off by {df}");
+        assert!(ds < 1e-3, "strategy off by {ds}");
+        assert!(blind || unused == 0);
+    }
+}
+
+/// More actions at a node than the Newton steps take: the bisection does it.
+#[test]
+fn quick_fit_prices_many_actions() {
+    let (na, nh) = (20usize, 30usize);
+    let prior = vec![1.0 / na as f32; na * nh];
+    let evs: Vec<f64> = (0..na * nh)
+        .map(|k| ((k * 7919) % 101) as f64 / 10.0)
+        .collect();
+    let target = vec![1.0 / na as f32; na];
+    let ((sigma, _), newton) = solver::fit::fit_least_loss_by(
+        &prior,
+        &evs,
+        &vec![1.0; nh],
+        &vec![1.0; nh],
+        &target,
+        1.0,
+        na,
+        nh,
+        true,
+    );
+    assert!(!newton);
+    for a in 0..na {
+        let f: f32 = sigma[a * nh..(a + 1) * nh].iter().sum::<f32>() / nh as f32;
+        assert!((f - target[a]).abs() < 1e-4, "action {a}: {f}");
+    }
+}
