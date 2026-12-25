@@ -55,7 +55,7 @@ about 10% of the pot (RMS) of the default model's error.
 1. Get or update GTOpen:
 
    ```sh
-   git clone -c core.longpaths=true https://github.com/MatthewPDingle/GTOpen.git   # or: git pull
+   git clone --depth 1 https://github.com/MatthewPDingle/GTOpen.git   # or: git pull
    cd GTOpen
    ```
 

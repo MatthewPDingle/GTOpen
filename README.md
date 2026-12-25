@@ -24,11 +24,11 @@ It runs in your browser from a local server, on an NVIDIA GPU (CUDA) or on the C
 Install [Rust](https://www.rust-lang.org/tools/install) (1.98 or newer; `rustup update` brings an older install up to date) and Git, then get the code:
 
 ```sh
-git clone -c core.longpaths=true https://github.com/MatthewPDingle/GTOpen.git
+git clone --depth 1 https://github.com/MatthewPDingle/GTOpen.git
 cd GTOpen
 ```
 
-The `-c core.longpaths=true` part is for Windows, where the copy stops with "Filename too long" without it. It changes nothing on Linux. If your copy already stopped that way, see [Filename too long](docs/windows_updates.md#filename-too-long).
+`--depth 1` leaves out the project's history, which the app does not need: the download is about 140 MB instead of more than 1 GB. If an earlier copy stopped on Windows with "Filename too long", see [Filename too long](docs/windows_updates.md#filename-too-long).
 
 ### Windows
 
