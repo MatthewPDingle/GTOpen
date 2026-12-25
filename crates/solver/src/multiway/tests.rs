@@ -3139,6 +3139,15 @@ fn a_damaged_small_save_is_refused() {
         );
     }
     assert!(super::save::check(Cursor::new("not a save, and no line end"), None).is_err());
+    // for another tree the play would land on the wrong decisions
+    let head = String::from_utf8_lossy(&file[..head]);
+    let mut other = head
+        .replace("90.0,90.0,90.0", "50.0,90.0,90.0")
+        .into_bytes();
+    assert_ne!(other, head.as_bytes());
+    other.extend_from_slice(&file[head.len()..]);
+    let err = super::save::check(Cursor::new(&other), None).err().unwrap();
+    assert!(err.contains("does not fit its tree"), "{err}");
 }
 
 /// Locks come back to the last digit, with their names, and so does what else

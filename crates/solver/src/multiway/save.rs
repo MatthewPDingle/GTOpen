@@ -349,10 +349,10 @@ pub fn peek_summary(r: impl Read) -> Result<MwSaveSummary, String> {
     serde_json::from_str(&line).map_err(|e| format!("bad save header: {e}"))
 }
 
-/// Reads the header and sees that the rest is whole: a small save by its
-/// checksums, a full one by its length, for of a flop it is gigabytes. For the
-/// moment before the loaded spot is dropped for it, so it hands back that tree
-/// as well.
+/// Reads the header and sees that the rest is whole and fits its tree: a small
+/// save by its checksums and its `shape`, a full one by its length, for of a
+/// flop it is gigabytes. For the moment before the loaded spot is dropped for
+/// it, so it hands back the tree as well.
 pub fn check(
     r: impl Read + Seek,
     max_nodes: Option<usize>,
@@ -361,6 +361,7 @@ pub fn check(
     let mut r = BufReader::new(r);
     let (small, hdr) = read_head(&mut r)?;
     let spot = MwSpot::new_with_limit(hdr.config.clone(), max_nodes)?;
+    fits(small, &hdr, &spot)?;
     let use_iso = hdr.use_isomorphism.unwrap_or(true);
     validate_locks(&spot, &hdr.locks, use_iso).map_err(|e| format!("bad lock section: {e}"))?;
     validate_lock_labels(&spot, &hdr.locks, &hdr.lock_labels)
