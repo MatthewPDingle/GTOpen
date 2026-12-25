@@ -50,6 +50,7 @@ use rayon::prelude::*;
 use crate::{
     cfr::{Algorithm, Discounts},
     game::HandInfo,
+    warm::MODEL_KEEP,
 };
 
 /// Steps a share is counted in, by how rarely a hand gets to the decision.
@@ -794,9 +795,14 @@ fn regret_size(code: u8) -> f32 {
 impl<S: PackedSolve> Shared<'_, S> {
     fn new(solve: &S, algo: Algorithm, iteration: u32, traces: bool) -> Shared<'_, S> {
         let cards = 5 - solve.to_come();
-        let rounds = (1..=iteration).fold(0f64, |w, t| {
-            w * Discounts::for_solve(algo, cards, t).strat as f64 + 1.0
-        });
+        let rounds = match iteration {
+            // a solve that begins again against a player model still plays its
+            // old averages: they weigh what the restart left them
+            0 => MODEL_KEEP as f64,
+            n => (1..=n).fold(0f64, |w, t| {
+                w * Discounts::for_solve(algo, cards, t).strat as f64 + 1.0
+            }),
+        };
         Shared {
             solve,
             classes: solve.hands().iter().map(|h| classes(h)).collect(),

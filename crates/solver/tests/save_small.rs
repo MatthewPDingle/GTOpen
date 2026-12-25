@@ -229,12 +229,36 @@ fn a_solve_that_never_ran_can_be_saved() {
     let mut s = solved("KsQs2d7h", 0, Storage::Compressed);
     let mut t = through_file(&s, "zero", Storage::Compressed);
     assert_eq!(t.iteration, 0);
-    assert_eq!(apart(&mut s, &mut t).0, 0.0);
+    // (a third of a hand's play is written as a third of its weight)
+    assert!(apart(&mut s, &mut t).0 < 1e-6);
     for _ in 0..40 {
         s.iterate();
         t.iterate();
     }
-    assert_eq!(pct(&s), pct(&t), "it starts from nothing, as the original");
+    let (s, t) = (pct(&s), pct(&t));
+    assert!((s - t).abs() < 1e-5, "{s} from nothing, {t} from the file");
+}
+
+/// A player whose play is a model's, not the solver's.
+fn against_a_model(s: &mut Solver) {
+    let stats = serde_json::from_str(
+        r#"{"cbet":[80,60,40],"fold_to_bet":[65,60,55],"raise_bet":8,"donk":10}"#,
+    )
+    .unwrap();
+    s.lock_profile(1, &stats, Some(1)).unwrap();
+}
+
+/// Against a player model a solve begins again at round 0, but plays as before
+/// until the first round is over. Stopped before that, it is saved as it plays.
+#[test]
+fn a_solve_stopped_before_its_first_round_keeps_its_play() {
+    let mut s = solved("KsQs2d7h", 120, Storage::Compressed);
+    against_a_model(&mut s);
+    s.restart_after_locks(s.iteration);
+    assert_eq!(s.iteration, 0);
+    let mut t = through_file(&s, "restarted", Storage::Compressed);
+    let (most, _) = apart(&mut s, &mut t);
+    assert!(most < 0.02, "off by {most}");
 }
 
 /// Locks are kept to the last digit, and so is the play under them: taking

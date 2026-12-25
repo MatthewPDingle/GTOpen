@@ -54,7 +54,7 @@ const DEPTH_REACH: std::ops::RangeInclusive<f64> = 2.0 / 3.0..=2.0;
 
 /// What a restart against a player model keeps of the averages: next to
 /// nothing, but a line nobody plays any more still shows how it was played.
-const MODEL_KEEP: f32 = 1e-3;
+pub(crate) const MODEL_KEEP: f32 = 1e-3;
 
 /// What a finished solve leaves for the next one: its tree and its regrets.
 pub struct WarmSource {
