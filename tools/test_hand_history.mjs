@@ -296,7 +296,7 @@ assert.equal(gameOf("PokerStars Hand #1: Hold'em No Limit ($1/$2)"), 'holdem');
   // PokerStars text: "collected ... from pot" right after the last fold, no showdown
   assert.deepEqual(readHistory(text).hands[0].end, { won: { 3: 21.65 } });
   // a file that says nothing of the ending gives no `end`
-  assert.equal(readHistory(text).hands[1].end, undefined);
+  assert.equal(readHistory(text).hands[1].end, null);
 
   // read on their own, the other games say what they are
   const blocks = splitHands(readFileSync(new URL('./fixtures/hands_coinpoker.txt', import.meta.url), 'utf8'));

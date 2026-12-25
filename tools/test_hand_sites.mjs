@@ -197,7 +197,7 @@ assert.ok(changed > 700 && cut > 300, `${changed} amounts changed, ${cut} moves 
 {
   const [text] = blocks('hands_acr_new.txt'), hand = one(text.slice(0, text.indexOf('*** TURN')));
   assert.equal(hand.odd, 'the end of the hand is missing');
-  assert.equal(hand.end, undefined);
+  assert.equal(hand.end, null);
   assert.deepEqual(hand.cards, ['Qh', 'Qd']);
 }
 

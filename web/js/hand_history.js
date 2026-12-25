@@ -308,8 +308,8 @@ export function readHand(lines) {
     hand[street].push(step);
   }
   if (hand.hero < 0) odd('your cards are not in the hand');
-  const end = endOf(runs, shown, out, hand.board);
-  if (end) hand.end = end;
+  // null: read, and there is none (sessions from before 1.48 have no word of it)
+  hand.end = endOf(runs, shown, out, hand.board) || null;
   return hand;
 }
 
