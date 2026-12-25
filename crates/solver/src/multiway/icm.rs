@@ -11,7 +11,8 @@
 //! pot it is not in), and the traverser has folded while the other two show
 //! down. For those the table holds the value when the second opponent wins,
 //! and `order` the corrections when the first wins or they tie, which the
-//! evaluator weights with exact ordered pair masses (`eval::order_masses`).
+//! evaluator weights with the exact mass of the pairs in that order
+//! (`eval::side_in_order`).
 //!
 //! Bounties fit the same tables: who takes one depends on the order of the
 //! hands and nothing else. So does a side game (`MwTreeConfig.side_gains`):
