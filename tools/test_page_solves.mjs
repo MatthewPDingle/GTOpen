@@ -1,5 +1,5 @@
-// A turn report (web/js/street_report_view.js) that is read while another spot is opened, run as it is against a small
-// server made up here: what one solve answered is never kept as another's.
+// A turn report (web/js/street_report_view.js) that is read while another spot is opened or the user moves on, run as it
+// is against a small server made up here: what was read for one solve or decision is never kept as another's.
 // node tools/test_page_solves.mjs
 import assert from 'node:assert/strict';
 import { El, reply, until, wait, words } from './mini_dom.mjs';
@@ -186,6 +186,105 @@ for (const [pay, label] of [
   await wait(400);
   slow = 0; ask = null;
   assert.equal(busy(), '');
+}
+
+const at = path => path.map(s => s.card || s.index).join(' ');
+/** Clicks on "Check", the other player's decision, as soon as `r` asks for a line that `wanted` picks. */
+const checkAt = (r, wanted) => { ask = path => { if (wanted(at(path))) { ask = null; r.here()[0].click(); } }; };
+
+// ----- READ THE RIVERS, and on to another decision while it reads: it stops there, and reads the rest later -----
+{
+  const r = await report(), press = () => r.el.querySelector('#sr-rivers').click(), again = () => [...new Set(r.river().match(/again \d+%/g))];
+  await r.tab('paths');
+  await r.here()[0].click(); await wait(60);   // all there is to read of the other decision is read before
+  await r.back();
+  let rivers = 0, late = 0;
+  slow = 2;
+  checkAt(r, line => line.split(' ').length > 5 && ++rivers === 10);
+  press();
+  await until('the user has gone on', () => rivers === 10);
+  ask = () => { late += 1; };
+  await wait(100);
+  ask = null; slow = 0;
+  assert.equal(late, 0, 'no river is asked for any more');
+  assert.equal(words(r.el.querySelector('#sr-busy')), '', 'and the page does not say that it reads');
+  await r.back();
+  assert.deepEqual(again(), [], 'no rivers of the other decision under this one');
+  await press();
+  await until('the rivers are read', () => !r.el.querySelector('#sr-rivers') && !r.el.querySelector('#sr-busy-here'));
+  assert.deepEqual(again(), ['again 90%']);
+}
+
+// ----- why hands bet, and on to another decision while it is worked out -----
+{
+  const r = await report();
+  await r.tab('grids');
+  whys.length = 0;
+  checkAt(r, line => line === '0 0 Ks');
+  r.el.querySelector('#sr-mode [data-k="why"]').click();
+  await until('the other decision is worked out', () => whys.filter(x => x === '0 0 5d 0').length);
+  await wait(100);
+  await r.back();
+  await until('the first one is worked out to its end', () => whys.includes('0 0 5d'));
+  assert.deepEqual(whys.slice().sort(), ['0 0 5d', '0 0 5d 0', '0 0 Ks', '0 0 Ks 0'], 'each card of each decision once, and none in place of another');
+}
+
+// ----- a card of a report is opened in Browse only while its own spot is open -----
+{
+  const r = await report(), press = async what => { await r.el.querySelector(what).click(); await wait(20); };
+  await r.tab('chart');
+  await press('.sr-col');
+  assert.deepEqual(r.sent.map(at), ['0 0 Ks']);
+  open = ELSE;
+  await press('.sr-col');
+  await r.tab('table');
+  await press('tr[data-card="5d"]');
+  assert.equal(r.sent.length, 1, 'the line of this report means nothing in the other spot');
+  assert.match(r.said.join(), /Another spot is open/);
+  open = { ...SPOT, positions: ['SB', 'CO'] };
+  await press('tr[data-card="5d"]');
+  assert.deepEqual(r.sent.map(at), ['0 0 Ks', '0 0 5d'], 'other names for the seats are the same spot');
+  open = SPOT;
+}
+
+// ----- the table, sorted by an action the next decision does not have -----
+{
+  raises = true;
+  const r = await report();
+  const table = () => r.el.querySelectorAll('.sr-table tr[data-card]').length;
+  await r.here()[1].click(); await wait(60);   // "Bet 5": fold, call or raise
+  await r.tab('table');
+  await r.el.querySelector('th[data-sort="a2"]').click(); await wait(20);
+  assert.equal(table(), 2);
+  await r.back();
+  await r.tab('table');
+  assert.equal(table(), 2, 'every card is still in it');
+  assert.match(words(r.el.querySelector('th.on')), /CARD/);
+  raises = false;
+}
+
+// ----- a report that is left while it is still being read is not in the list: it could not be opened -----
+{
+  const r = await report();
+  await until('the first one is kept', () => r.view.list().length);
+  r.view.close();
+  ask = path => { if (at(path) === '1 1 5d') { ask = null; r.view.close(); } };
+  await r.view.build({ path: [1, 1].map(act) });
+  assert.equal(ask, null);
+  await wait(400);
+  assert.ok(r.view.list().length);
+  for (const { name } of r.view.list()) assert.ok(await r.view.open(name), `${name} opens from the list`);
+}
+
+// ----- the best size on one card, after two ways to play the flop: a report each, and the same spot again replaces its own -----
+{
+  for (const line of [[0, 0], [1, 1], [0, 0]]) {
+    const r = await report(line);
+    await r.tab('sizes');
+    await r.el.querySelector('#sr-sweep').click();
+    await until('the sizes are solved', () => r.el.querySelector('#sr-sweep-open'));
+  }
+  assert.deepEqual([...library].map(([name, x]) => [name, x.spot.starting_pot]), [['Best size 7h2c2dKs BB, pot 10', 10], ['Best size 7h2c2dKs BB, pot 20', 20]]);
 }
 
 assert.deepEqual(other, []);

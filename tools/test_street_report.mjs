@@ -227,6 +227,18 @@ assert.equal(spot.range_oop, '9c8c:0.5,9d8d'); assert.equal(spot.range_ip, 'JhTh
   assert.deepEqual(odd.icm.behind, [16.6234, 15.1234]);
   assert.equal(Math.min(...odd.icm.behind), odd.effective_stack);
 }
+// the name a street's spot is kept under: its own again, or the next free one
+{
+  const sorted = x => Object.fromEntries(Object.entries(x).sort());   // the server writes a report's fields in this order
+  const kept = { 'Best size X': { spot: sorted({ ...spot, positions: ['BB', 'BTN'] }) }, 'Best size X (2)': { spot: sorted({ ...spot, range_ip: 'QQ' }) }, 'Best size old': {} };
+  const read = async name => kept[name] || Promise.reject(new Error('none'));
+  assert.equal(await SR.freeName('Best size X', spot, read), 'Best size X', 'the same spot; the players\' names are labels');
+  assert.equal(await SR.freeName('Best size X', { ...spot, range_ip: 'QQ' }, read), 'Best size X (2)');
+  for (const other of [{ starting_pot: 20 }, { effective_stack: 40 }, { ip: [{ bet: '50' }] }, { icm: { payouts: [60, 40], others: [10] } }, { side_gains: [[3, -3], [-3, 3]] }, { add_allin: true }, { allin_threshold: 30 }])
+    assert.equal(await SR.freeName('Best size X', { ...spot, ...other }, read), 'Best size X (3)', JSON.stringify(other));
+  assert.equal(await SR.freeName('Best size Y', spot, read), 'Best size Y');
+  assert.equal(await SR.freeName('Best size old', spot, read), 'Best size old (2)', 'a report that does not say which spot it is of is kept');
+}
 
 // ---- names ----
 const path = [{ type: 'action', index: 0 }, { type: 'action', index: 1 }, { type: 'action', index: 1 }];
