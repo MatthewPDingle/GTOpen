@@ -118,7 +118,9 @@ same way: 56% fold at a price of 35% and 85% at 43%.
   the hands as against a 3-bet.
 - A profile with its own numbers by size ("fold vs big raise", the measured types of
   HandHQ and CoinPoker) keeps them. Each is then for an ordinary raise of its sizes,
-  and moves with price and seat in the same way.
+  and moves with price and seat in the same way. For the smallest sizes that is a
+  raise to 3 big blinds, or to where they end if that is less: most opens are no
+  bigger, however far the numbers go.
 - Where only the blinds can face a raise, at a table of two or three, an ordinary one
   costs 30%. Heads-up the seats add nothing: the number is about the only seat there
   is.
