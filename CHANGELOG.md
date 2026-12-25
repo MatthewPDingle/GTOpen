@@ -8,6 +8,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - A save holds how often each hand takes each action, to about a tenth of a percent. Everything works as soon as you open it: every street, EVs, EXPLOIT, WHY, reports, your locks, and a player model you trust only in part. A new player model plays on an opened save as it would on the solve itself.
 - SOLVE on an opened save goes on from there. It takes about a tenth more rounds than without closing the solve, and more than that with a player model you trust only in part.
 - With two players an opened save now says how accurate the solve was, as it does with three. It used to show a dash.
+- SAVE and LOAD now say so while they work, since a big flop takes some seconds. BUILD TREE and SOLVE wait until a save is open, and LOAD until a tree is built.
 - Your old saves open as before and stay as they are. Open one and press SAVE to make it small. An older GTOpen cannot open the new files.
 - Four-player solves are saved as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).

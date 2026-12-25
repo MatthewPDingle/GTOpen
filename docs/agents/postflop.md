@@ -155,6 +155,10 @@ holds the whole solve.
   whether it is there (`SavedTrust`).
 - `peek_save` and `multiway::save::check` read the whole file before the loaded
   spot is dropped: every block has a checksum.
+- On the page BUILD TREE and SOLVE wait for LOAD, and LOAD for BUILD TREE
+  (`state.loading`, `state.building`). The server's gate alone does not do it:
+  a big file is checked for seconds before the gate, and a tree built meanwhile
+  would be dropped.
 - Saving a loaded solve again must give the same bytes, or a solve would wear
   out by being opened and saved.
 - Tests: `cargo test --release -p solver --test save_small --test rnr

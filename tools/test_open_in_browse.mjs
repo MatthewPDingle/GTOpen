@@ -46,6 +46,44 @@ const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8');
     assert.equal(state.saved, next === 'this flop');
   }
 }
+// ----- a save being opened takes the place of what is open, as a build does: neither starts while the other is at work -----
+{
+  const cut = name => { const at = app.search(new RegExp(`(async )?function ${name}\\(`)); return app.slice(at, app.indexOf('\n}\n', at) + 3); };
+  const state = {}, button = { textContent: 'LOAD' };
+  let loads = 0, opened;
+  const page = {
+    state, $: () => button, syncRunState() {}, syncSolveActions() {},
+    loadPicked: () => { loads++; return new Promise(done => { opened = done; }); },
+  };
+  const names = ['whileBusy', 'loadSolve', 'buildTree', 'startSolve'];
+  const [, load, build, solve] = new Function('page', `with (page) { ${names.map(cut).join('')}; return [${names}]; }`)(page);
+  const opening = load();
+  assert.deepEqual([state.loading, button.disabled, button.textContent], [true, true, 'loading…']);
+  // (any of these would go on to what this page does not have)
+  assert.equal(await build(), false);
+  await solve();
+  await load();
+  opened();
+  await opening;
+  assert.deepEqual([state.loading, button.disabled, button.textContent], [false, false, 'LOAD']);
+  state.building = true;
+  await load();
+  assert.equal(loads, 1);
+  // four players: a spot too big for this computer keeps BUILD TREE shut as well, and SOLVE only when it would build
+  const off = (now, players = 4) => {
+    const buttons = {}, $ = id => (buttons[id] ??= { classList: { toggle() {} } });
+    new Function('state', 'setupPlayers', '$', `${cut('syncSolveActions')}; syncSolveActions();`)(now, players, $);
+    return Object.keys(buttons).filter(id => buttons[id].disabled && !id.startsWith('btn-stop')).join(' ');
+  };
+  const all = 'btn-build btn-load btn-solve btn-solve-top';
+  assert.equal(off({ built: true }), '');
+  assert.equal(off({ built: true, loading: true }), all);
+  assert.equal(off({ building: true }), all);
+  assert.equal(off({ built: true, loading: true, fourBlocked: true }), all);
+  assert.equal(off({ built: true, fourBlocked: true }), 'btn-build');
+  assert.equal(off({ built: true, drift: true, fourBlocked: true }), 'btn-build btn-solve btn-solve-top');
+  assert.equal(off({ built: true, drift: true, fourBlocked: true }, 2), '');
+}
 // ----- a solve from solve-cli can have a raise cap that SETUP does not show: untouched, it is not an edit -----
 {
   const from = app.indexOf('function currentSpotRequest('), to = app.indexOf('\n}\n', app.indexOf('function spotFingerprint(', from)) + 3;
