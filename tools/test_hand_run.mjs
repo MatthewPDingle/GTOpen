@@ -1,6 +1,6 @@
 // My Hands, a check on the real page code (web/js/my_hands.js) against a small
 // server that is made up here: what one session, one preflop game or one page
-// has is never taken for another's.
+// has is never taken for another's, and no page writes away another one's hands.
 // node tools/test_hand_run.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -41,6 +41,7 @@ const routes = {
   },
   '/api/hands/save': b => { const was = db.get(b.name); db.set(b.name, { ...was, doc: b.doc, results: b.fresh ? {} : was?.results || {} }); return { ok: true }; },
   '/api/hands/note': b => { const s = db.get(b.name); s.notes = { ...s.notes, [b.id]: { note: b.note } }; return { ok: true }; },
+  '/api/hands/delete': b => { db.delete(b.name); return { ok: true }; },
   '/api/hands/run': b => { running = b.name; ran = b; return { ok: true }; },
   '/api/hands/status': () => (running ? { running: true, name: running, done, total: 9, seconds: 0 } : { running: false }),
   '/api/share': () => ({ on: true, hands: true }),
@@ -59,12 +60,12 @@ globalThis.fetch = async (url, opt = {}) => {
 
 const { initMyHands } = await import('../web/js/my_hands.js');
 /** One open page, with the clicks the test needs. */
-async function page() {
+async function page(listed = true) {
   const els = Object.fromEntries(['main', 'sessions', 'drop', 'file', 'liveOpen', 'live', 'addNote', 'count'].map(k => [k, new El('div')]));
   document.body.append(...Object.values(els));
   const app = initMyHands({ els, toast: text => assert.fail(text), openHand() {}, namesLab: () => shares });
   await app.show();
-  await until('the sessions are listed', () => els.sessions.querySelector('.mh-lib'));
+  if (listed) await until('the sessions are listed', () => els.sessions.querySelector('.mh-lib'));
   return {
     app, els, text: () => words(els.main),
     open: async name => { await els.sessions.querySelector(`.mh-lib[data-name="${name}"]`).click(); await wait(30); },
@@ -110,6 +111,39 @@ const startA = () => db.set('A', { doc: { v: 1, name: 'A', bb: 1, hands: A, summ
   drop(file('table1.txt', text, 0));
   await until('the page has said something', () => /is not answering/.test(words(pc.els.addNote)));
   assert.deepEqual([db.get(name).results, db.size, listed()], [{ solved: 1 }, 2, 2]);
+
+  // it brings the endings a session from before 1.48 lacks. Another page has checked that session meanwhile: its check stays
+  db.get(name).doc.hands.forEach(h => { delete h.end; });
+  await pc.open('B'); await pc.open(name);
+  db.get(name).doc.game = { text: 'a newer game', positions: [] };
+  const result = () => words(pc.els.main.querySelector('.mh-row[data-id="9001"] .net'));
+  assert.equal(result(), '—');
+  drop(file('table1.txt', text, 0));
+  await until('the endings are in', () => db.get(name).doc.hands.some(h => h.end));
+  await wait(30);
+  assert.equal(db.get(name).doc.game.text, 'a newer game');
+  assert.match(result(), /^[+−]\d/, 'and on the page');
+}
+
+// ----- a second file is dropped while the first one is still being read in: two sessions, no hand lost -----
+{
+  db.clear();
+  const { els } = await page(false);
+  const text = readFileSync(new URL('./fixtures/hands_sample.txt', import.meta.url), 'utf8');
+  // another table of the same stakes on the same day: only the hands' numbers differ
+  const table2 = text.replace(/(Hand #\D*)(\d+)/g, (_, a, n) => a + String(9e12 + Number(n)));
+  const ids = t => readHistory(t).hands.map(h => h.id), kept = () => [...db.values()].map(s => [s.doc.file, s.doc.hands.map(h => h.id)]);
+  assert.equal(new Set([...ids(text), ...ids(table2)]).size, 2 * ids(text).length);
+  const drop = (name, t) => { els.drop.fire('drop', { dataTransfer: { files: [{ name, arrayBuffer: async () => new TextEncoder().encode(t).buffer }] } }); };
+  const quick = globalThis.fetch;
+  globalThis.fetch = async (...a) => { await wait(20); return quick(...a); };   // both ask for the sessions before either is saved
+  drop('table1.txt', text);
+  await wait(10);
+  drop('table2.txt', table2);
+  await until('the second one is read in', () => kept().some(([file]) => file === 'table2.txt'));
+  globalThis.fetch = quick;
+  assert.deepEqual(kept(), [['table1.txt', ids(text)], ['table2.txt', ids(table2)]]);
+  await wait(60);
 }
 
 // ----- a phone and a PC each begin a session with a typed hand -----
@@ -159,6 +193,37 @@ const startA = () => db.set('A', { doc: { v: 1, name: 'A', bb: 1, hands: A, summ
   await press('new');
   assert.deepEqual([checked().length, checked().filter(x => x.first).length], [4, 0], 'no hand keeps a check against the other game');
   config = lab;
+
+  // one session on three pages: none writes away a hand that came in on another one
+  const tablet = await page(), cards = () => db.get('Live').doc.hands.map(h => h.cards.join(''));
+  const del = async id => {
+    await pc.els.main.querySelector(`.mh-row[data-id="${id}"]`).click(); await wait(20);
+    await pc.els.main.querySelector('[data-act="tdel"]').click(); await wait(60);
+  };
+  await pc.open('Live');
+  await type(phone, ['Jc', 'Jd']);
+  await type(pc, ['Ts', '9s']);
+  assert.deepEqual(cards(), ['AhKh', 'QsQd', '7c7d', '6c6d', 'JcJd', 'Ts9s'], 'a hand typed on the PC keeps the one typed on the phone');
+  await type(tablet, ['8c', '8d']);
+  await pc.open('Live 2'); await pc.open('Live');
+  globalThis.confirm = () => { add('late', ['3c', '3d']); return true; };   // while the question stands there
+  await type(tablet, ['8h', '8s']);
+  await del('two');
+  assert.deepEqual(cards(), ['AhKh', '7c7d', '6c6d', 'JcJd', 'Ts9s', '8c8d', '8h8s', '3c3d'], 'and so does one deleted there');
+  assert.equal(db.get('Live').doc.summary.hands, 8);
+  assert.equal(pc.els.main.querySelectorAll('.mh-row').length, 8, 'the PC shows what is there now');
+  // the only hand the PC knows of: its session goes with it only when no other hand came in
+  globalThis.confirm = () => true;
+  db.get('Live').doc.hands.splice(1);
+  await pc.open('Live 2'); await pc.open('Live');
+  await type(phone, ['Ac', 'Ad']);
+  await del('one');
+  assert.deepEqual(cards(), ['AcAd']);
+  // a session that was deleted on the phone is not there again, and the page says so
+  db.delete('Live');
+  await type(pc, ['2c', '2d']);
+  assert.match(words(pc.els.live), /it was deleted on another page/);
+  assert.ok(!db.has('Live'));
 }
 
 // ----- another session is opened while the flops solved so far are on their way -----
