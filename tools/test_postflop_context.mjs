@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { editPostflopBoxes, editPostflopStats, hasContextualBetting, postflopBoxes, rootBettingEvidence } from '../web/js/postflop_context.js';
+import { readFileSync } from 'node:fs';
+import { editPostflopBoxes, editPostflopStats, hasContextualBetting, postflopBoxes, rootBettingEvidence, usualFoldToPot } from '../web/js/postflop_context.js';
 import { api } from '../web/js/api.js';
 
 const stats = {
@@ -19,7 +20,7 @@ assert.equal(hasContextualBetting({ donk: 25.25 }), false);
 
 // lead %, stab % and the usual bet: a profile from before those boxes
 const old = { cbet: [90, 80, 70], fold_to_bet: [18, 22, 28], raise_bet: 22, donk: 30, bet_size: 'max' };
-assert.deepEqual(postflopBoxes(old), { lead: 30, stab: 30, betPct: '', betEmpty: 'largest' });
+assert.deepEqual(postflopBoxes(old), { lead: 30, stab: 30, betPct: '', foldPot: '', betEmpty: 'largest' });
 assert.equal(postflopBoxes({ ...old, bet_size: 'min' }).betEmpty, 'smallest');
 // untouched boxes leave it exactly as it was (it keeps playing the same)
 const untouched = editPostflopBoxes(old, { raise_bet: 25 }, { lead: '30', stab: '30', betPct: '' });
@@ -30,11 +31,28 @@ assert.deepEqual([split.lead, split.stab, split.donk, split.bet_pct], [8, 30, 30
 // a usual bet takes over from smallest / largest; emptying the box goes back
 const sized = editPostflopBoxes(split, {}, { lead: '8', stab: '30', betPct: '75' });
 assert.deepEqual([sized.lead, sized.stab, sized.bet_pct, sized.bet_size], [8, 30, 75, 'max']);
-assert.deepEqual(postflopBoxes(sized), { lead: 8, stab: 30, betPct: 75, betEmpty: 'largest' });
+assert.deepEqual(postflopBoxes(sized), { lead: 8, stab: 30, betPct: 75, foldPot: '', betEmpty: 'largest' });
 assert.equal('bet_pct' in editPostflopBoxes(sized, {}, { lead: '8', stab: '30', betPct: '' }), false);
 // a split profile stays split, an emptied rate keeps its last value, rates clamp
 const kept = editPostflopBoxes(sized, {}, { lead: '', stab: '140', betPct: 'x' });
 assert.deepEqual([kept.lead, kept.stab, kept.bet_pct], [8, 100, 75]);
+// the fold to a pot-size bet: a number of its own, or empty for most players'
+const boxes = { lead: '30', stab: '30', betPct: '' };
+assert.equal(editPostflopBoxes(old, {}, { ...boxes, foldPot: '55' }).fold_to_pot, 55);
+assert.equal(editPostflopBoxes(old, {}, { ...boxes, foldPot: '130' }).fold_to_pot, 100);
+const measured = { ...old, fold_to_pot: 52.34 };
+assert.equal(postflopBoxes(measured).foldPot, 52.3);
+assert.equal(editPostflopBoxes(measured, {}, { ...boxes, foldPot: '52.3' }).fold_to_pot, 52.34, 'an untouched box keeps the measured number');
+assert.equal('fold_to_pot' in editPostflopBoxes(measured, {}, { ...boxes, foldPot: '' }), false);
+// what the empty box says is what the server plays: the same two numbers
+const rust = readFileSync(new URL('../crates/solver/src/query.rs', import.meta.url), 'utf8');
+const page = readFileSync(new URL('../web/js/postflop_context.js', import.meta.url), 'utf8');
+for (const name of ['USUAL_BET', 'SIZE_SENSE']) {
+  const there = rust.match(new RegExp(`const ${name}: [^=]+ = ([^;]+);`)), here = page.match(new RegExp(`const ${name} = ([^;]+);`));
+  assert.deepEqual(JSON.parse(here[1]), JSON.parse(there[1]), name);
+}
+assert.equal(Math.round(usualFoldToPot([45, 45, 45])), 60);
+assert.ok(usualFoldToPot([0, 0, 0]) < 2);
 // the measured evidence of a profile survives these edits too
 assert.deepEqual(editPostflopBoxes(stats, {}, { lead: '25.3', stab: '25.3', betPct: '50' }).contextual_betting, stats.contextual_betting);
 

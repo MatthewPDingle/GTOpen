@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.82.0 - 2026-12-28
+
+- Player models fold more to a big bet than to a small one after the flop. Until now one number per street stood for every bet, raise and all-in. A model that folds 45% to a flop bet now folds 31% to a third of the pot and 58% to a pot-size bet.
+- They fold less to an all-in than to another bet of that size, and much less to a raise of their own bet. How often they raise follows the hands they do not fold.
+- The three "fold vs bet" numbers of a model are now for the usual bet: 60% of the pot on the flop, 55% on the turn, half the pot on the river. How the other sizes follow was counted in 8.1 million hands of 25 and 50NL (docs/bet_sizes.md).
+- New in the model editor: "fold vs pot-size bet %". Leave it empty for a player who minds the size like most, or enter what you have seen. The same number as in the boxes beside it makes a player who does not look at the size.
+- The models you saved play differently too, from the next time you put one on a spot or run a report against it. A solve that has a model on it keeps it as it was, also after you load it.
+- Needs GTOpen restarted.
+
 ## 1.81.0 - 2026-12-28
 
 - My Hands checks flops that three players saw. Each one gets its own solve with the three ranges that reach it, the real pot and stacks and the bet sizes really used, and your decisions after the flop are graded: the solve's play with your cards, what you lost, and ODDS.
