@@ -653,6 +653,7 @@ pub struct GpuSolver {
     /// what each of them learns from.
     turn_branches: Vec<Branch>,
     river_branches: Vec<Branch>,
+    cluster_rivers: Option<clusters::Rivers>,
 
     pub iteration: u32,
     /// As `Solver::regrets_ahead`.
@@ -1282,6 +1283,7 @@ impl GpuSolver {
             budget: None, // set below, once the initial uploads are done
             turn_branches: plan.turn_branches,
             river_branches: plan.river_branches,
+            cluster_rivers: plan.cluster_rivers,
             iteration: solver.iteration,
             regrets_ahead: solver.regrets_ahead,
             algo: solver.algo,
@@ -2450,7 +2452,12 @@ impl GpuSolver {
             self.arena_layout[p].write(solver, p, 0, &self.h_staging.as_slice()[..len]);
         }
         // after a first pass: the turn and river cards it left out
-        clusters::hand_over(solver, &self.river_branches, &self.turn_branches);
+        clusters::hand_over(
+            solver,
+            &self.river_branches,
+            &self.turn_branches,
+            self.cluster_rivers.as_ref(),
+        );
         if self.d_free.is_some() {
             self.sync_free_to_cpu(solver, true)?;
         } else if let Some(r) = solver.rnr_active() {
