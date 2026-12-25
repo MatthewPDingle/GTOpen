@@ -554,7 +554,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       S.line = '';
       S.lineData = null;
       S.rows = [];
-      if (S.cmp && (S.cmp.name === name || S.mode !== 'lines')) { ++S.cmpSeq; S.cmp = null; }
+      // the report compared with the last one stays, unless it is this one or of other players
+      if (S.cmp && (S.cmp.name === name || S.mode !== 'lines' || isThree(S.cmp.report) !== three())) { ++S.cmpSeq; S.cmp = null; }
       // no flop finished yet: there is nothing to read at any point of the hand
       if (S.mode === 'lines' && rep.flops.length) await loadLine('');
       if (S.cmp) await loadCompareLine();
