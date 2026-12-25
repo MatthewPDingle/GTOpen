@@ -17,6 +17,7 @@ const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8');
     browser: { reset: () => did.push('reset'), setPositions() {}, refresh: () => did.push('read again') },
     isThreeWay: () => false, applySpotToSetup: async () => did.push('SETUP'), pollStatus: async () => did.push('status'),
     clearError() {}, toast() {}, reportError: e => { throw e; },
+    whileBusy: (button, words, work) => work(),
   };
   let clicked = 'setup';
   const loadSolve = new Function('page', `with (page) { ${app.slice(at, end)}; return loadSolve; }`)(page);
@@ -25,6 +26,26 @@ const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8');
   clicked = 'browse';
   await loadSolve();
   assert.deepEqual(did, ['a flop', 'reset', 'SETUP', 'status', 'read again']);
+}
+// ----- a spot built and solved while a big save is still being written is not saved by it -----
+{
+  const at = app.indexOf('async function saveSolve('), end = app.indexOf('\n}\n', at) + 3;
+  const state = { builtFingerprint: 'this flop' };
+  let written;
+  const page = {
+    state, $: () => ({ value: 'a flop' }), sanitizeSaveName: s => s, savedSolves: [], spotPlayers: () => 2,
+    api: { save: () => new Promise(done => { written = done; }) }, whileBusy: (button, words, work) => work(),
+    clearError() {}, toast() {}, refreshSaves() {}, reportError: e => { throw e; },
+  };
+  const saveSolve = new Function('page', `with (page) { ${app.slice(at, end)}; return saveSolve; }`)(page);
+  for (const next of ['this flop', 'another flop']) {
+    state.saved = false;
+    const saving = saveSolve();
+    state.builtFingerprint = next;
+    written();
+    await saving;
+    assert.equal(state.saved, next === 'this flop');
+  }
 }
 // ----- a solve from solve-cli can have a raise cap that SETUP does not show: untouched, it is not an edit -----
 {

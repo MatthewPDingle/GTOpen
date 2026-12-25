@@ -1291,6 +1291,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         if (!(await applyModel({ onTable: out => { expected = lockStamp(out.lock_state); } }))) return;
         if (!current() || pendingChanges().length) return toast('Game changed. Save canceled.', true);
       }
+      els.saveGame.textContent = 'SAVING…';
       const out = await api.pfSaveGame(name, expected || undefined);
       if (!current()) {
         toast(`Saved “${name}”. The game has changed since that copy.`);
@@ -1302,7 +1303,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       toast(`game saved — "${name}" (iter ${out.iteration})`);
       refreshSavedGames();
     } catch (e) { if (noGame(e)) gameChanged('gone'); else toast(e.message, true); }
-    finally { renderSaveState(); }
+    finally { els.saveGame.textContent = 'SAVE'; renderSaveState(); }
   });
 
   els.savedSel.addEventListener('change', async () => {
