@@ -194,7 +194,8 @@ export function readHand(lines) {
   let street = 'pre';
   const put = order.map(s => posted.get(s.name).blind);   // chips in on this street
   const left = order.map((s, i) => s.chips - antes[i] - put[i]);
-  let high = Math.max(...put);
+  // (a call is the whole big blind where that player was all-in with less)
+  let high = Math.max(bb, ...put);
   // how it ended: once the action is over only who showed and who took what
   // is read. `run` is the board those lines belong to (0 the first).
   const runs = [];
