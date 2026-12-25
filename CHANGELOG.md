@@ -2,6 +2,21 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.81.1 - 2026-12-28
+
+- My Hands loses no hands any more in two cases. With a session open in two windows, on the computer and on the phone for example, typing in or deleting a hand in one of them threw away what you had typed in the other. And of two files dropped one right after the other, of the same stakes and the same day, only the second one's hands were kept.
+- My Hands: look at another session while a check runs, come back, and you see what the check has found so far. Nothing of it was shown there until the check had ended. When you open a session, the list on the left also catches up with a check that ended while GTOpen was not open in any window.
+- Turn and river reports: when you go on to another decision while READ THE RIVERS or the reasons for a bet are still being worked out, the numbers of the two decisions no longer mix. The reading stops there, and what was read is kept: READ THE RIVERS again reads only the rest.
+- Turn and river reports: a click on a card opens Browse only while the report's own spot is open, and the page says so otherwise. It showed the same line in whatever spot was there. SHOW IN BROWSE in Practice does the same.
+- FIND BEST SIZE in a turn or river report: the saved report has the pot in its name, so the same card after another line no longer replaces it.
+- Practice: when another spot is opened during a round, the round says so and stops. It went on with hands of the new spot under the old players and board. Ending a round while a hand was being dealt no longer leaves the next one at "Dealing…", and TRY IT AGAIN no longer costs your first answer its WHY in the list at the end.
+- Practice: MDF against a raise counts the whole raise, as ODDS does. When you bet 5 into 10 and are raised to 20 it is 43%, not 57%.
+- Preflop Lab: SAVE PLAYER in the model editor says that the player was saved, or what is missing: a name, or a solved game. It looked as if nothing had happened. The editor also opens as it should while a size in the form cannot be read, "2.5x" for example.
+- Setup: when a range of the spot you open cannot be read, the page says so and leaves the ranges empty. The ones of the spot before stayed under the new pot and board. OPEN IN BROWSE from My Hands also says when something fails on the way, with a RETRY.
+- Reports: a double click on RUN REPORT runs one report, not two. A report without a name is named after the time on your own clock, not London's. Compare names a different all-in threshold or "add all-in" instead of calling the two spots the same.
+- Small ones: the table of a turn or river report is no longer empty after you sorted it by an action the next decision does not have, a report you left while it was still being read is not in the list, a hand that lost 6.35 bb reads −6.4 in My Hands' list too, and after OPEN IN BROWSE the range tab that is lit is the one on show.
+- Refresh the page to get this.
+
 ## 1.81.0 - 2026-12-28
 
 - My Hands checks flops that three players saw. Each one gets its own solve with the three ranges that reach it, the real pot and stacks and the bet sizes really used, and your decisions after the flop are graded: the solve's play with your cards, what you lost, and ODDS.
