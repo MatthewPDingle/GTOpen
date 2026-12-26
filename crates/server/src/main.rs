@@ -6929,6 +6929,7 @@ async fn main() {
             "/api/hands/save",
             post(hands::save).layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024)),
         )
+        .route("/api/hands/note", post(hands::note))
         .route("/api/hands/delete", post(hands::delete))
         .route(
             "/api/hands/run",

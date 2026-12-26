@@ -7,8 +7,22 @@ pub(super) struct ExactReuse {
     pub(super) table: CudaSlice<u32>,
     pub(super) aliases: CudaSlice<u32>,
 }
+/// A CUDA source with LF line endings. Git for Windows checks text files out
+/// with CRLF by default (`core.autocrlf`), `include_str!` keeps that, and the
+/// rewrites here and in `static_cdf` match several lines at once.
+pub(super) fn lf(source: &str) -> String {
+    source.replace("\r\n", "\n")
+}
 pub(super) fn kernel_source(unrolled: bool) -> Result<String, String> {
-    let base = include_str!("../kernels.cu");
+    rewritten(
+        include_str!("../kernels.cu"),
+        include_str!("exact_reuse.cu"),
+        unrolled,
+    )
+}
+/// `kernel_source` from the two files' text, whatever its line endings.
+pub(super) fn rewritten(kernels: &str, reuse: &str, unrolled: bool) -> Result<String, String> {
+    let base = &*lf(kernels);
     let original_cdf = base
         .split("extern \"C\" __global__ void pf_multiway_cdf(")
         .nth(1)
@@ -33,13 +47,7 @@ pub(super) fn kernel_source(unrolled: bool) -> Result<String, String> {
         return Err("source rewrite invariant".into());
     }
     let base = super::terminal_unroll::source(base, unrolled)?;
-    Ok([
-        base.as_str(),
-        &cdf,
-        &terminal,
-        include_str!("exact_reuse.cu"),
-    ]
-    .join("\n"))
+    Ok([base.as_str(), &cdf, &terminal, &lf(reuse)].join("\n"))
 }
 impl PreflopGpu {
     pub(super) fn exact_reuse_compatible(&self) -> bool {
@@ -375,3 +383,25 @@ impl PreflopGpu {
 }
 #[cfg(all(test, feature = "preflop-research"))]
 mod tests;
+
+#[cfg(test)]
+mod line_ending_tests {
+    use super::*;
+
+    /// A Windows checkout with CRLF gives the same program as an LF one.
+    #[test]
+    fn kernel_source_does_not_depend_on_line_endings() {
+        let kernels = lf(include_str!("../kernels.cu"));
+        let reuse = lf(include_str!("exact_reuse.cu"));
+        let crlf = |s: &str| s.replace('\n', "\r\n");
+        for unrolled in [false, true] {
+            let from_lf = rewritten(&kernels, &reuse, unrolled).unwrap();
+            let from_crlf = rewritten(&crlf(&kernels), &crlf(&reuse), unrolled).unwrap();
+            assert!(!from_crlf.contains('\r'));
+            assert!(from_lf == from_crlf);
+        }
+        // the rewrite that panicked on CRLF (issue 324)
+        let program = rewritten(&crlf(&kernels), &crlf(&reuse), true).unwrap();
+        static_cdf::integrated(&program).unwrap();
+    }
+}

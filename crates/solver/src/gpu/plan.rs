@@ -18,7 +18,7 @@
 //! tables degenerate to identity orbits.
 
 use crate::{
-    clusters::{Branch, CardGroups, Clusters},
+    clusters::{Branch, CardGroups, Clusters, Rivers},
     game::{Dealt, Spot},
     tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
@@ -168,6 +168,7 @@ pub struct GpuPlan {
     /// the branch each of them learns from.
     pub(crate) turn_branches: Vec<Branch>,
     pub(crate) river_branches: Vec<Branch>,
+    pub(crate) cluster_rivers: Option<Rivers>,
     pub node_children_start: Vec<u32>,
     pub node_twin: Vec<f32>,
     pub node_tlose: Vec<f32>,
@@ -694,6 +695,7 @@ impl GpuPlan {
             }),
             turn_branches,
             river_branches,
+            cluster_rivers: groups.map(CardGroups::into_rivers),
             node_children_start,
             node_twin,
             node_tlose,
