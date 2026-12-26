@@ -39,7 +39,7 @@ A copy that stopped this way does not have to be downloaded again. Open
 PowerShell in the `GTOpen` folder and run this one line:
 
 ```powershell
-git config core.longpaths true; git fetch; git reset --hard origin/master; git clean -fdq research web/research
+git config core.longpaths true; git fetch; git reset --hard origin/master; git clean -fdxq research web/research
 ```
 
 It puts GTOpen's own files back as they are on GitHub, so any edits you made to
