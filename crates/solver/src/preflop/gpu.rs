@@ -3422,6 +3422,43 @@ impl PreflopGpu {
         Ok(true)
     }
 
+    /// Scale the main arenas node by node: positive and negative regrets, and
+    /// the strategy sums of every seat but the frozen ones.
+    fn discount(&mut self, pos: f32, neg: f32, sd: f32) -> Result<(), String> {
+        let n_act = self.n_act as i32;
+        unsafe {
+            self.stream
+                .launch_builder(&self.f_discount)
+                .arg(&self.d_act_nodes)
+                .arg(&n_act)
+                .arg(&self.d_na)
+                .arg(&self.d_off)
+                .arg(&self.d_src)
+                .arg(&mut self.d_regrets)
+                .arg(&mut self.d_strat)
+                .arg(&pos)
+                .arg(&neg)
+                .arg(&sd)
+                .launch(Self::cfg(n_act as u32))
+                .map_err(e)?;
+        }
+        Ok(())
+    }
+
+    /// `PreflopSolver::restart_after_locks` for the averages on the card:
+    /// scale them by what it returned. The caller moves its round count back
+    /// (`WARM_CLOCK`), as the host's went.
+    pub fn scale_averages(&mut self, keep: f32) -> Result<(), String> {
+        self.discount(1.0, 1.0, keep)?;
+        if let Some(r) = self.rnr.take() {
+            let done = self.rnr_discount(&r, 1.0, 1.0, keep);
+            self.rnr = Some(r);
+            done?;
+        }
+        self.leaf_mark_moved();
+        self.stream.synchronize().map_err(e)
+    }
+
     /// Combine the last sweep's root values into a scalar EV.
     #[cfg(test)]
     fn root_ev(&self) -> Result<f64, String> {

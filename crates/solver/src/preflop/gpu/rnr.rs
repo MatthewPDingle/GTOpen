@@ -519,45 +519,43 @@ impl PreflopGpu {
         let pos = (t.powf(1.5) / (t.powf(1.5) + 1.0)) as f32;
         let neg = 0.5f32;
         let sd = ((t / (t + 1.0)).powi(2)) as f32;
-        let n_act = self.n_act as i32;
+        // main arenas, as try_iterate_counter (frozen sums kept)
+        self.discount(pos, neg, sd)?;
+        self.rnr_discount(r, pos, neg, sd)?;
+        self.stream.synchronize().map_err(e)?;
+        self.warmed = true;
+        Ok(true)
+    }
+
+    /// `discount` for the free types' arenas: regrets and sums.
+    pub(super) fn rnr_discount(
+        &mut self,
+        r: &GpuRnr,
+        pos: f32,
+        neg: f32,
+        sd: f32,
+    ) -> Result<(), String> {
         let n_free = r.n_nodes() as i32;
+        if n_free == 0 {
+            return Ok(());
+        }
         unsafe {
-            // main arenas, as try_iterate_counter (frozen sums kept)
             self.stream
                 .launch_builder(&self.f_discount)
-                .arg(&self.d_act_nodes)
-                .arg(&n_act)
+                .arg(&r.d_nodes)
+                .arg(&n_free)
                 .arg(&self.d_na)
-                .arg(&self.d_off)
-                .arg(&self.d_src)
+                .arg(&r.d_off_free)
+                .arg(&r.d_src_zero)
                 .arg(&mut self.d_regrets)
                 .arg(&mut self.d_strat)
                 .arg(&pos)
                 .arg(&neg)
                 .arg(&sd)
-                .launch(Self::cfg(n_act as u32))
+                .launch(Self::cfg(n_free as u32))
                 .map_err(e)?;
-            // free arenas: regrets and sums
-            if n_free > 0 {
-                self.stream
-                    .launch_builder(&self.f_discount)
-                    .arg(&r.d_nodes)
-                    .arg(&n_free)
-                    .arg(&self.d_na)
-                    .arg(&r.d_off_free)
-                    .arg(&r.d_src_zero)
-                    .arg(&mut self.d_regrets)
-                    .arg(&mut self.d_strat)
-                    .arg(&pos)
-                    .arg(&neg)
-                    .arg(&sd)
-                    .launch(Self::cfg(n_free as u32))
-                    .map_err(e)?;
-            }
         }
-        self.stream.synchronize().map_err(e)?;
-        self.warmed = true;
-        Ok(true)
+        Ok(())
     }
 
     fn root_dot(&self) -> Result<f64, String> {

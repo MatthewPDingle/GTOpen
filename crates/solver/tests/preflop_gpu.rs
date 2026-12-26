@@ -521,6 +521,49 @@ fn gpu_matches_cpu_frozen_hero() {
     run_equivalence(cpu, gs);
 }
 
+/// After a point lock the card scales the averages it holds exactly as the
+/// host does, goes on from there as an engine built from the host's would, and
+/// measures the locked seat as the host does.
+#[test]
+fn gpu_lock_change_restarts_the_averages_in_place() {
+    let game = || {
+        let mut s = legacy_solver(hu25(), table()).unwrap();
+        s.prune = false;
+        for _ in 0..200 {
+            s.iterate();
+        }
+        let raise = s.nodes[0].actions.iter().position(|a| a.kind == "raise");
+        s.lock_point(&[raise.unwrap()], Some(flat_policy(0.12, 0.03)))
+            .unwrap();
+        s
+    };
+    // in place: the card has the averages before the host restarts
+    let mut a = game();
+    let mut ga = PreflopGpu::new(&a, 8_000).expect("gpu init");
+    let keep = a.restart_after_locks().expect("the lock changed");
+    ga.scale_averages(keep).unwrap();
+    let host = a.arena_snapshot();
+    ga.sync_to_cpu(&mut a).unwrap();
+    assert!(host == a.arena_snapshot(), "host and card scale alike");
+    // built from the restarted host
+    let mut b = game();
+    b.restart_after_locks().expect("the lock changed");
+    let mut gb = PreflopGpu::new(&b, 8_000).expect("gpu init");
+    for _ in 0..300 {
+        ga.iterate(&mut a).unwrap();
+        gb.iterate(&mut b).unwrap();
+    }
+    ga.sync_to_cpu(&mut a).unwrap();
+    gb.sync_to_cpu(&mut b).unwrap();
+    assert_eq!((a.iteration, b.iteration), (320, 320));
+    assert!(a.arena_snapshot() == b.arena_snapshot());
+    let (on_card, on_host) = (ga.gaps_and_evs().unwrap().0, a.br_gaps());
+    for (x, y) in on_card.iter().zip(&on_host) {
+        assert!((x - y).abs() < 1e-3, "{on_card:?} vs {on_host:?}");
+    }
+    assert!(on_card.iter().sum::<f64>() < 0.02, "{on_card:?}");
+}
+
 fn run_equivalence(mut cpu: PreflopSolver, mut gs: PreflopSolver) {
     let mut g = PreflopGpu::new(&gs, 8_000).expect("gpu init");
 
