@@ -191,6 +191,10 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     return st.freqs.reduce((s, f, i) =>
       s + ((st.kinds[i] === 'bet' || st.kinds[i] === 'raise') ? f : 0), 0);
   };
+  // a report keeps no equity where a card is still to come, nor deep in the turn and river
+  const noEq = pl => pl.hasEq === false;
+  const eqText = (pl, unit = '%') => noEq(pl) ? '—' : (100 * pl.eq).toFixed(1) + unit;
+  const eqrText = pl => noEq(pl) ? '—' : `${(100 * pl.eqr).toFixed(0)}%`;
   const metric = (row, key) => {
     const P = row.players;
     switch (key) {
@@ -253,7 +257,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     }
     return {
       strat: st0 ? { ...st0, freqs: sums.map(s => fw > 0 ? s / fw : 0) } : null,
-      players: P.map(p => ({ ev: p.w > 0 ? p.ev / p.w : 0, eq: p.w > 0 ? p.eq / p.w : 0, eqr: p.w > 0 ? p.eqr / p.w : 0 })),
+      players: P.map((p, i) => ({ hasEq: rows.some(r => r.players[i].hasEq !== false),
+        ev: p.w > 0 ? p.ev / p.w : 0, eq: p.w > 0 ? p.eq / p.w : 0, eqr: p.w > 0 ? p.eqr / p.w : 0 })),
       n: rows.length,
     };
   }
@@ -1294,7 +1299,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     els.aggregate.innerHTML = `<div class="rep-overall"><label>${S.tex === 'all' ? 'Overall' : 'Filtered'} strategy · ${rows.length} / ${allRows().length} flops</label>` +
       `<div class="cbar">${bar}</div><div class="rep-frequencies">${freq || esc(nodeCaption())}</div></div>` +
       [[`${posName(0)} EV`, agg.players[0].ev.toFixed(2)], [`${posName(1)} EV`, agg.players[1].ev.toFixed(2)],
-       [`${posName(0)} equity`, (100 * agg.players[0].eq).toFixed(1) + '%'], [`${posName(0)} EQR`, (100 * agg.players[0].eqr).toFixed(0) + '%']]
+       [`${posName(0)} equity`, eqText(agg.players[0])], [`${posName(0)} EQR`, eqrText(agg.players[0])]]
       .map(([label, value]) => `<div class="rep-stat"><label>${esc(label)}</label><b>${rows.length ? value : '—'}</b></div>`).join('');
   }
 
@@ -1456,8 +1461,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const actions = strategyTooltipRows(st);
     const metrics = [
       ['EV', p => p.ev.toFixed(2)],
-      ['Equity', p => `${(100 * p.eq).toFixed(1)}%`],
-      ['EQR', p => `${(100 * p.eqr).toFixed(0)}%`],
+      ['Equity', p => eqText(p)],
+      ['EQR', eqrText],
     ];
     return {
       text: `${row.group ? `${row.label} · ${row.n} flops` : fmtBoard(row.board)} · ${nodeCaption()}\n` +
@@ -1499,7 +1504,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     if (!r) return;
     const st = stratOf(r);
     const colors = st ? stratColors(st) : [];
-    const player = p => `<span class="rep-detail-player"><b>${esc(posName(p))}</b> EV ${r.players[p].ev.toFixed(2)} · equity ${(100 * r.players[p].eq).toFixed(1)}% · EQR ${(100 * r.players[p].eqr).toFixed(0)}%</span>`;
+    const player = p => `<span class="rep-detail-player"><b>${esc(posName(p))}</b> EV ${r.players[p].ev.toFixed(2)} · equity ${eqText(r.players[p])} · EQR ${eqrText(r.players[p])}</span>`;
     els.detail.innerHTML =
       `<div class="rep-detail-head"><span class="rep-board">${boardTiles(r.board)}</span>` +
       (st ? `<span class="rep-frequencies">${revIdx(st.actions.length).map(i =>
@@ -1537,7 +1542,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       row.className = 'combo-row' + (r.board === S.selected ? ' sel' : '');
       row.innerHTML = `<span class="cname mono rep-board${r.group ? ' rep-group-label' : ''}">${r.group ? `<b>${esc(r.label)}</b><small>${r.n} flops</small>` : boardTiles(r.board)}</span><span class="cbar">${bar}</span>` +
         `<span class="cnum">${r.players[0].ev.toFixed(2)}</span><span class="cnum">${r.players[1].ev.toFixed(2)}</span>` +
-        `<span class="cnum">${(100 * r.players[0].eq).toFixed(1)}</span><span class="cnum">${(100 * r.players[0].eqr).toFixed(0)}%</span>`;
+        `<span class="cnum">${eqText(r.players[0], '')}</span><span class="cnum">${eqrText(r.players[0])}</span>`;
       const board = row.querySelector('.rep-board');
       const tip = flopTooltip(r);
       board.dataset.tip = tip.text;
@@ -1691,12 +1696,13 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       }).join('') + revIdx(hB.actions.length).filter(j => !used.has(j)).map(j =>
         `<span><i style="background:${colorsB[j]}"></i>${esc(hB.actions[j])} <b>${(100 * hB.freqs[j]).toFixed(1)}%</b> <span class="dim">(B only)</span></span>`).join('') + `</div>`;
     }
+    const eq = (agg, p, key) => noEq(agg.players[p]) ? null : agg.players[p][key];
     const metrics = [
       ['Bet / raise', aggrOf(aggA), aggrOf(aggB), x => `${(100 * x).toFixed(1)}%`, d => signed(100 * d, 1)],
       [`${posName(0)} ${evUnit}`, aggA.players[0].ev, aggB.players[0].ev, fmtEv, d => signed(d, pctEv ? 1 : 2)],
-      [`${posName(0)} equity`, aggA.players[0].eq, aggB.players[0].eq, x => `${(100 * x).toFixed(1)}%`, d => signed(100 * d, 1)],
-      [`${posName(0)} EQR`, aggA.players[0].eqr, aggB.players[0].eqr, x => `${(100 * x).toFixed(0)}%`, d => signed(100 * d, 0)],
-      [`${posName(1)} EQR`, aggA.players[1].eqr, aggB.players[1].eqr, x => `${(100 * x).toFixed(0)}%`, d => signed(100 * d, 0)],
+      [`${posName(0)} equity`, eq(aggA, 0, 'eq'), eq(aggB, 0, 'eq'), x => `${(100 * x).toFixed(1)}%`, d => signed(100 * d, 1)],
+      [`${posName(0)} EQR`, eq(aggA, 0, 'eqr'), eq(aggB, 0, 'eqr'), x => `${(100 * x).toFixed(0)}%`, d => signed(100 * d, 0)],
+      [`${posName(1)} EQR`, eq(aggA, 1, 'eqr'), eq(aggB, 1, 'eqr'), x => `${(100 * x).toFixed(0)}%`, d => signed(100 * d, 0)],
     ].filter(m => m[1] != null && m[2] != null);
     const overall = `<div class="rep-cmp-overall">` +
       `<div class="rep-cmp-bars"><span class="rep-cmp-tag">A</span>${bar(aggA)}<span class="rep-cmp-tag b">B</span>${bar(aggB)}</div>` +
@@ -1741,7 +1747,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
           `<span class="cname mono rep-board">${boardTiles(r.board)}</span>` +
           `<span class="cbar" ${tooltipAttributes(ta)}>${cellBar(r.a)}</span><span class="cbar" ${tooltipAttributes(tb)}>${cellBar(r.b)}</span>` +
           deltaCell(r) +
-          `<span class="cnum">${signed(r.dev0, pctEv ? 1 : 2)}</span><span class="cnum">${signed(100 * r.deqr0, 0)}</span></div>`;
+          `<span class="cnum">${signed(r.dev0, pctEv ? 1 : 2)}</span><span class="cnum">${noEq(r.a.players[0]) || noEq(r.b.players[0]) ? '—' : signed(100 * r.deqr0, 0)}</span></div>`;
       }).join('') +
       (rows.length > CAP ? `<div class="dim mono rep-cmp-more">showing ${CAP} of ${rows.length} flops — sort or filter to bring others up (the summary covers all ${rows.length})</div>` : '') +
       `</div>`;
@@ -1850,7 +1856,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
         `<div class="combo-row" ${tooltipAttributes(flopTooltip({ ...g.agg, group: true, label: g.l, n: g.n }))}><button type="button" class="cname rep-texture-link" style="min-width:90px" data-t="${g.k}" data-tip="Filter Table to ${g.l.toLowerCase()} (replaces the current filter)">${g.l}</button><span class="cnum" style="min-width:48px">${g.n}</span>` +
         `<span class="cbar">${stackedBar(g.agg)}</span><span class="cnum">${(100 * aggr(g)).toFixed(0)}%</span>` +
         `<span class="cnum">${g.agg.players[0].ev.toFixed(2)}</span><span class="cnum">${g.agg.players[1].ev.toFixed(2)}</span>` +
-        `<span class="cnum">${(100 * g.agg.players[0].eq).toFixed(1)}</span><span class="cnum">${(100 * g.agg.players[0].eqr).toFixed(0)}%</span></div>`).join('');
+        `<span class="cnum">${eqText(g.agg.players[0], '')}</span><span class="cnum">${eqrText(g.agg.players[0])}</span></div>`).join('');
     bindSortHeaders(el);
     el.querySelectorAll('[data-t]').forEach(r => r.addEventListener('click', () => {
       S.tex = r.dataset.t; S.display = 'table'; S.grouping = 'flops'; S.selected = null; render();
