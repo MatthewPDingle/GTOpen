@@ -111,3 +111,83 @@ async fn replacing_the_session_marks_the_solve_as_discarded() {
     assert!(state.discard_solve.load(Ordering::Relaxed));
     assert!(lock_unpoisoned(&state.session).is_none());
 }
+
+/// A solve that is at its last accuracy check until `end` is told, and its stop flag.
+fn last_check(
+    state: &AppState,
+    then: impl FnOnce() + Send + 'static,
+) -> (std::sync::mpsc::Sender<()>, Arc<AtomicBool>) {
+    let (end, ended) = std::sync::mpsc::channel::<()>();
+    let mut open = lock_unpoisoned(&state.session);
+    let session = open.as_mut().unwrap();
+    session.stop.store(false, Ordering::Relaxed);
+    session.worker = Some(std::thread::spawn(move || {
+        ended.recv().unwrap();
+        then();
+    }));
+    (end, session.stop.clone())
+}
+
+fn wait_for(stop: &AtomicBool) {
+    while !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// STOP waits for the solve to end, and so does what replaces the spot. Every
+/// request takes the session for a moment on one of the few threads that
+/// answer the page, so it has to be free all that time.
+#[test]
+fn the_session_is_free_while_a_solve_is_waited_for() {
+    let (state, _) = session();
+    for goes in [false, true] {
+        let (end, stop) = last_check(&state, || ());
+        std::thread::scope(|s| {
+            let stopping = s.spawn(|| stop_current(&state, goes).is_some());
+            wait_for(&stop);
+            let free = (0..500).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                state.session.try_lock().is_ok()
+            });
+            let waits = !stopping.is_finished();
+            end.send(()).unwrap();
+            assert!(free, "the session is held until the solve has ended");
+            assert!(waits, "the end of the solve was not waited for");
+            assert_eq!(stopping.join().unwrap(), goes);
+        });
+    }
+}
+
+/// A new spot waits for the end of a solve that somebody else is stopping: it
+/// still writes into the status they share.
+#[test]
+fn a_new_spot_waits_for_a_solve_that_is_being_stopped() {
+    let (state, solver) = session();
+    let its = state.clone();
+    let (end, stop) = last_check(&state, move || {
+        lock_unpoisoned(&its.status).state = "stopped".into();
+    });
+    let new = Session {
+        solver,
+        stop: Arc::new(AtomicBool::new(false)),
+        worker: None,
+        lock_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+    };
+    let ready = StatusInfo {
+        state: "ready".into(),
+        ..Default::default()
+    };
+    std::thread::scope(|s| {
+        s.spawn(|| stop_current(&state, false));
+        wait_for(&stop);
+        let opening = s.spawn(|| install_session(&state, new, ready));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let waits = !opening.is_finished();
+        end.send(()).unwrap();
+        assert!(
+            waits,
+            "the new spot moved in beside a solve that still runs"
+        );
+    });
+    assert_eq!(lock_unpoisoned(&state.status).state, "ready");
+}

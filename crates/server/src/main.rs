@@ -137,6 +137,12 @@ fn pf_yield_to_waiters() {
 #[derive(Default)]
 struct AppState {
     session: Mutex<Option<Session>>,
+    /// Held by whoever ends a postflop solve until it has ended: a new spot
+    /// waits for that, as the solve still writes into the status they share.
+    /// It can take many seconds (one more accuracy check), so it is not
+    /// `session`, which every request needs for a moment, on one of the few
+    /// threads that answer the page.
+    ending: Mutex<()>,
     /// Set while the postflop session is being replaced: a solve stopped for
     /// that skips its last exploitability measurement, which nobody would read.
     discard_solve: AtomicBool,
@@ -1982,43 +1988,56 @@ async fn stop_solve(State(state): State<Arc<AppState>>) -> Json<serde_json::Valu
 /// first. Otherwise that worker ran on as an orphan, writing iteration and
 /// history into the NEW session's status, unstoppable until max_iterations.
 fn install_session(state: &Arc<AppState>, session: Session, status: StatusInfo) {
-    let mut guard = lock_unpoisoned(&state.session);
-    if let Some(old) = guard.as_mut() {
-        state.discard_solve.store(true, Ordering::Relaxed);
-        old.stop.store(true, Ordering::Relaxed);
-        if let Some(handle) = old.worker.take() {
-            let _ = handle.join();
-        }
-    }
+    let _ending = lock_unpoisoned(&state.ending);
+    let mut guard = without_solve(state);
     *guard = Some(session);
     *lock_unpoisoned(&state.status) = status;
     // WHY's private copy belonged to the solve that is gone
     state.why.forget_aside();
 }
 
-/// Stop the running solve and wait for its end. With `drop_session` the
-/// session goes too: it is returned, to be dropped or learned from.
-fn stop_current(state: &Arc<AppState>, drop_session: bool) -> Option<Session> {
-    let mut guard = state.session.lock().unwrap();
-    if let Some(session) = guard.as_mut() {
-        if drop_session {
+/// The session with no solve in it, for a caller that holds `ending` and puts
+/// another one in its place. The session is free while this waits for a solve
+/// to end; one that begins in the meantime is ended too.
+fn without_solve(state: &AppState) -> std::sync::MutexGuard<'_, Option<Session>> {
+    loop {
+        let mut open = lock_unpoisoned(&state.session);
+        let worker = open.as_mut().and_then(|s| {
             state.discard_solve.store(true, Ordering::Relaxed);
-        }
-        session.stop.store(true, Ordering::Relaxed);
-        if let Some(handle) = session.worker.take() {
-            let _ = handle.join();
-        }
-        if drop_session {
-            let old = guard.take();
-            let mut status = state.status.lock().unwrap();
-            *status = StatusInfo {
-                state: "idle".to_string(),
-                ..Default::default()
-            };
-            return old;
-        }
+            s.stop.store(true, Ordering::Relaxed);
+            s.worker.take()
+        });
+        let Some(worker) = worker else { return open };
+        drop(open);
+        let _ = worker.join();
     }
-    None
+}
+
+/// Stop the running solve and wait for its end; Browse can read the session
+/// meanwhile. With `drop_session` the session goes too: it is returned, to be
+/// dropped or learned from.
+fn stop_current(state: &Arc<AppState>, drop_session: bool) -> Option<Session> {
+    if drop_session {
+        // (for a solve that somebody else is stopping, too)
+        state.discard_solve.store(true, Ordering::Relaxed);
+    }
+    let _ending = lock_unpoisoned(&state.ending);
+    if !drop_session {
+        let worker = lock_unpoisoned(&state.session).as_mut().and_then(|s| {
+            s.stop.store(true, Ordering::Relaxed);
+            s.worker.take()
+        });
+        if let Some(worker) = worker {
+            let _ = worker.join();
+        }
+        return None;
+    }
+    let old = without_solve(state).take()?;
+    *lock_unpoisoned(&state.status) = StatusInfo {
+        state: "idle".to_string(),
+        ..Default::default()
+    };
+    Some(old)
 }
 
 async fn get_status(State(state): State<Arc<AppState>>) -> Json<StatusInfo> {
@@ -6922,6 +6941,7 @@ async fn main() {
     init_rayon();
     let state = Arc::new(AppState {
         session: Mutex::new(None),
+        ending: Mutex::new(()),
         discard_solve: AtomicBool::new(false),
         status: Mutex::new(StatusInfo {
             state: "idle".to_string(),
