@@ -69,6 +69,10 @@ assert.ok(!due({ pct: 2 }), 'the same measurement');
 assert.ok(!due({ pct: null }));
 assert.ok(!due({ last: 98000 }), 'just read');
 assert.ok(!due({ took: 1000 }), 'a slow decision waits longer');
+assert.ok(!due({ reading: 1 }), 'one read at a time');
+// what is on screen is from the start, or was four times as far off: sooner
+assert.ok(due({ took: 1000, shown: 4 }) && due({ took: 1000, shown: null }));
+assert.ok(!due({ took: 1300, shown: null }));
 
 // ----- the page: a decision read again moves nothing the user set -----
 const node = freq => ({
@@ -100,7 +104,7 @@ const browser = (over = {}) => {
   Object.assign(b, {
     els: { matrix: { style: {} }, pot: { textContent: 'pot 6' }, history: { scrollTop: 0, scrollLeft: 90 },
       actionList: { contains: el => el?.box === 'lock', querySelectorAll: () => { b.greyed = true; return []; } } },
-    live: { st: { state: 'running', solves: 1, shown_pct: 1.2, history: [] }, target: 0.3, shown: 3, ended: 0, last: 0, took: 0, read: null, timer: null },
+    live: { st: { state: 'running', solves: 1, shown_pct: 1.2, history: [] }, target: 0.3, shown: 3, ended: 0, last: 0, took: 0, read: null, reading: 0, timer: null },
     path: [{ type: 'action', index: 0 }], line: [{ type: 'action', index: 0 }], lineHistory: [],
     view: node(0.2), _refreshGen: 0, _exploitGen: 0, lockSel: new Set(['0,0']), lockLabels: [], lockCells: new Map(),
     player: 0, mode: 'ev', actionFilter: 1, blockerSort: { col: 1, dir: 1 }, selectedCell: [0, 0],
@@ -181,8 +185,25 @@ const browser = (over = {}) => {
   assert.deepEqual([on(b), b.said()], [0.9, '']);
 }
 {
+  // a decision of a big flop takes longer than the next status: it is not asked for again meanwhile (every
+  // such read made the one before it worthless, so nothing new was shown and the solve hardly went on)
+  const b = browser();
+  let answer;
+  const slow = new Promise(done => { answer = done; });
+  server.node = async () => { await slow; return node(0.7); };
+  for (const pct of [1.2, 0.6, 0.35]) {
+    b.followSolve({ state: 'running', solves: 1, shown_pct: pct, history: [] }, 0.3);
+    await moment(0);
+  }
+  assert.deepEqual([reads(), b.live.reading], [1, 1]);
+  answer();
+  await moment();
+  assert.equal(on(b), 0.7);
+  assert.deepEqual([b.live.shown, b.live.reading], [1.2, 0], 'as accurate as the solve was when it was asked for');
+}
+{
   // a decision that was read while no solve ran has no line
-  const b = browser({ live: { st: null } });
+  const b = browser({ live: { st: null, reading: 0 } });
   await b.refresh();
   b.followSolve({ state: 'done', solves: 1, shown_pct: 0.29, history: [] }, null);
   assert.equal(b.said(), '');
@@ -190,7 +211,7 @@ const browser = (over = {}) => {
 {
   // an older server, and four players: nothing is read meanwhile and no line stands there. The end is read as ever:
   // the old numbers, of which nobody says how old they are, do not stand there as the answer meanwhile
-  const b = browser({ live: { st: null } });
+  const b = browser({ live: { st: null, reading: 0 } });
   for (const pct of [9, 1]) b.followSolve(older(pct), 0.3);
   b.followSolve({ ...older(0.2, 'done'), solves: 1 }, 0.3);
   assert.deepEqual([reads(), b.said()], [0, '']);
@@ -276,7 +297,7 @@ const browser = (over = {}) => {
   // a read that failed: silent while the solve goes on, with a way to try again after its end
   globalThis.fetch = async url => (url === '/api/node' ? { ok: false, status: 500, text: async () => 'gone' } : quick(url));
   await b.refresh({ still: true });
-  assert.equal(on(b), 0.2);
+  assert.deepEqual([on(b), b.live.reading], [0.2, 0]);
   b.live.st = { state: 'done', solves: 1, shown_pct: 0.29 };
   let again = null;
   b.fail = (e, retry) => { again = retry; };

@@ -152,9 +152,9 @@ export class Browser {
     this.view = null;
     // a solve that is running (followSolve): its last status and its aim; how
     // accurate it was when what is on screen was read (`shown`), how many
-    // solves had ended by then, when that was and how long it took; the read
-    // under way and a wait for the next
-    this.live = { st: null, target: null, shown: null, ended: null, last: 0, took: 0, read: null, timer: null };
+    // solves had ended by then, when that was and how long it took; the last
+    // read, how many are not answered yet and a wait for the next
+    this.live = { st: null, target: null, shown: null, ended: null, last: 0, took: 0, read: null, reading: 0, timer: null };
     this._refreshGen = 0;  // serializes overlapping /api/node refreshes (stale-response guard)
     this.lockHistory = null; // server's lock undo/redo stacks (labels), see setLockHistory
     this.lockStepBusy = false;
@@ -971,7 +971,7 @@ export class Browser {
     // (the read that ends a solve can wait, see handsFull)
     if (!running) this.clearPendingAfterSolve();
     this.renderLiveNote();
-    const due = { pct, shown: live.shown, now: Date.now(), last: live.last, took: live.took };
+    const due = { pct, shown: live.shown, now: Date.now(), last: live.last, took: live.took, reading: live.reading };
     if (running && this.onScreen() && rereadDue(due)) this.reread();
   }
 
@@ -1020,8 +1020,15 @@ export class Browser {
   /** `still`: the same decision again (reread). Nothing the user set is touched,
    *  and the page goes on working on what it shows until the new numbers are
    *  there: only then does `_refreshGen` move, by which a lock that is being
-   *  set knows whether the box it was typed in is still the one on screen. */
-  async refresh({ still = false } = {}) {
+   *  set knows whether the box it was typed in is still the one on screen.
+   *  Reads are counted until they are answered, also those nobody waits for any
+   *  more: they keep the server busy all the same (see rereadDue). */
+  async refresh(how) {
+    this.live.reading++;
+    try { return await this.readNode(how); } finally { this.live.reading--; }
+  }
+
+  async readNode({ still = false } = {}) {
     still = still && !!this.view;
     const live = this.live, began = Date.now();
     // what the last status says of the numbers that are read now

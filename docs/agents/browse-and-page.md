@@ -86,8 +86,14 @@ goes on underneath. The rules are in `web/js/live_solve.js`
   ahead. After a lock change the line about the locks stands there instead,
   except in EXPLOIT, which needs no solve.
 - `Browser.reread()` reads the decision on screen again after each new accuracy
-  check, at most a twentieth of the time, and once when the solve ends.
-  `refresh({ still: true })` keeps whose hands, the picked hand, filters, sort,
+  check, at most a twentieth of the time (a ninth while what is on screen is
+  from the start or was four times as far off), and once when the solve ends.
+  Never while a read is under way (`live.reading`): a node of a big flop takes
+  seconds, and asked for again at every status the reads piled up. Each made
+  the one before it worthless, so nothing new was shown until the end, and a
+  flop of 50 seconds took 90 (1.74.0, M1 Max), because a read holds the solver.
+  To look at it: a flop with wide ranges, Browse opened right after SOLVE.
+- `refresh({ still: true })` keeps whose hands, the picked hand, filters, sort,
   typed lock numbers and scroll, and waits while a button is held, or a box is
   typed in or the keyboard is on a control in one of the parts that are drawn
   anew (`handsFull`; the trust slider is not in one). `_refreshGen` moves only

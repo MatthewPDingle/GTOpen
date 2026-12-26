@@ -77,9 +77,13 @@ export function liveNote(st, target, shown, old = false) {
 }
 
 /** Is it time to read the decision on screen again? Only when the solve has
- *  been measured since (`pct` against `shown`), and reading may take no more
- *  than about a twentieth of the time: on the processor it holds the solve up. */
-export function rereadDue({ pct, shown, now, last, took }) {
-  if (pct == null || pct === shown) return false;
-  return now - last >= Math.max(3000, 20 * (took || 0));
+ *  been measured since (`pct` against `shown`), and never while a read is
+ *  under way (`reading`): on a big flop one takes seconds. Reading may take no
+ *  more than about a twentieth of the time, because it holds a solve on the
+ *  processor up; a ninth while what is on screen is from the start or was four
+ *  times as far off. */
+export function rereadDue({ pct, shown, now, last, took, reading }) {
+  if (reading || pct == null || pct === shown) return false;
+  const old = shown == null || shown >= 4 * pct;
+  return now - last >= Math.max(3000, (old ? 8 : 20) * (took || 0));
 }
