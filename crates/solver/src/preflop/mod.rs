@@ -71,6 +71,8 @@ use equity::{class_combos, class_prob, EquityTable, NUM_CLASSES};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::warm::WARM_CLOCK;
+
 const KIND_ACTION: u8 = 0;
 const KIND_FOLD_WIN: u8 = 1;
 const KIND_POT_SHARE: u8 = 2;
@@ -1002,6 +1004,9 @@ pub struct PreflopSolver {
     strat_sum: Arena,
     arena_len: usize,
     pub iteration: u32,
+    /// The point locks changed since the last solve: see
+    /// `restart_after_locks`.
+    pub(crate) locks_moved: bool,
     /// Regret-based pruning of zero-mass action subtrees (PREFLOP_PRUNE=0
     /// disables; tests that mirror traversals bit-for-bit turn it off, and
     /// so does the learned realization unless PREFLOP_PRUNE is set: see
@@ -1258,6 +1263,7 @@ impl PreflopSolver {
             strat_sum: Arena::new(0),
             arena_len: 0,
             iteration: 0,
+            locks_moved: false,
             prune: std::env::var("PREFLOP_PRUNE")
                 .map(|v| v != "0")
                 .unwrap_or(true),
@@ -2000,16 +2006,23 @@ impl PreflopSolver {
             || self.seat_profiles.iter().any(|p| p.is_some())
     }
 
-    /// Adaptive profiles converge within their fixed ordinary-action rules.
-    /// Legacy fixed/frozen seats still report unrestricted bleed.
+    /// Adaptive profiles converge within their fixed ordinary-action rules,
+    /// and a seat with a point lock within its lock: what the lock costs it is
+    /// not something the solve can win back, and counted as a gap it would keep
+    /// every such solve from its target. Legacy fixed/frozen seats still report
+    /// unrestricted bleed.
     pub(crate) fn constrained_br(&self, p: usize) -> bool {
+        let locked = |n: &u32| self.nodes[*n as usize].actor as usize == p;
+        let adaptive = || {
+            self.hero != Some(p)
+                && self.seat_profiles[p]
+                    .as_ref()
+                    .and_then(|p| p.response.as_ref())
+                    .and_then(|r| r.adaptive_from)
+                    .is_some()
+        };
         !self.seat_frozen[p]
-            && self.hero != Some(p)
-            && self.seat_profiles[p]
-                .as_ref()
-                .and_then(|p| p.response.as_ref())
-                .and_then(|r| r.adaptive_from)
-                .is_some()
+            && (adaptive() || (!self.seat_static(p) && self.point_locks.keys().any(locked)))
     }
 
     /// Seats with learning decisions, including adaptive profile responses.
@@ -2167,6 +2180,56 @@ impl PreflopSolver {
             }
         }
         self.iteration = 0;
+        self.locks_moved = false;
+    }
+
+    /// Have the point locks changed since the last solve?
+    pub fn locks_moved(&self) -> bool {
+        self.locks_moved
+    }
+
+    /// The change of the point locks needs no restart: the solve goes on as
+    /// it is.
+    pub fn accept_locks(&mut self) {
+        self.locks_moved = false;
+    }
+
+    /// Go on after the point locks changed, as `Solver::restart_after_locks`
+    /// does after the flop: what was learned is a good start for the new
+    /// game, but the averages answer the old one, and the new answer would
+    /// have to outweigh every round of it. So they count as `WARM_CLOCK`
+    /// rounds from here on, the discount clock with them. Frozen seats keep
+    /// their sums: that average IS their play (see `reset_learning`).
+    ///
+    /// Leaves a solve alone that is too young to have much to outweigh, or
+    /// whose locks did not change. Otherwise returns what the averages were
+    /// scaled by, for a card that holds them too (`PreflopGpu::scale_averages`).
+    pub fn restart_after_locks(&mut self) -> Option<f32> {
+        if !std::mem::take(&mut self.locks_moved) || self.iteration <= WARM_CLOCK {
+            return None;
+        }
+        let keep = WARM_CLOCK as f32 / self.iteration as f32;
+        // SAFETY: &mut self, no traversal is running
+        let sums = unsafe { self.strat_sum.slice_mut() };
+        for node in &self.nodes {
+            if node.kind != KIND_ACTION || self.seat_frozen[node.actor as usize] {
+                continue;
+            }
+            let len = node.actions.len() * NUM_CLASSES;
+            for v in &mut sums[node.data_off..node.data_off + len] {
+                *v *= keep;
+            }
+        }
+        // the trust dial's free types learn beside their frozen seats
+        if let Some(free) = self.pf_free.as_ref() {
+            // SAFETY: &mut self, no traversal is running
+            let sums = unsafe { free.strat.slice_mut() };
+            sums.iter_mut().for_each(|v| *v *= keep);
+        }
+        self.iteration = WARM_CLOCK;
+        // round numbers come round again: none of them names these averages
+        self.leaf_mark_moved();
+        Some(keep)
     }
 
     /// Freeze everyone but `seat` (hero max-exploit mode). Entering hero
@@ -2406,13 +2469,16 @@ impl PreflopSolver {
                 self.average_strategy(node)
             }
         };
+        self.locks_moved |= self.point_locks.get(&(node as u32)) != Some(&sigma);
         self.point_locks.insert(node as u32, sigma);
         Ok(())
     }
 
     pub fn unlock_point(&mut self, path: &[usize]) -> Result<bool, String> {
         let (node, _) = self.walk(path)?;
-        Ok(self.point_locks.remove(&(node as u32)).is_some())
+        let removed = self.point_locks.remove(&(node as u32)).is_some();
+        self.locks_moved |= removed;
+        Ok(removed)
     }
 
     pub fn average_strategy(&self, node: usize) -> Vec<f32> {
