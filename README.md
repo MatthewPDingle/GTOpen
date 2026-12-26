@@ -24,9 +24,11 @@ It runs in your browser from a local server, on an NVIDIA GPU (CUDA) or on the C
 Install [Rust](https://www.rust-lang.org/tools/install) (1.98 or newer; `rustup update` brings an older install up to date) and Git, then get the code:
 
 ```sh
-git clone https://github.com/MatthewPDingle/GTOpen.git
+git clone --depth 1 https://github.com/MatthewPDingle/GTOpen.git
 cd GTOpen
 ```
+
+`--depth 1` leaves out the project's history, which the app does not need: the download is about 140 MB instead of more than 1 GB. If an earlier copy stopped on Windows with "Filename too long", see [Filename too long](docs/windows_updates.md#filename-too-long).
 
 ### Windows
 
@@ -174,6 +176,7 @@ Drop a hand history file on the tab, open the game you play in the Preflop Lab, 
 ![My Hands, PREFLOP CHART: what the big blind did against an open beside the solve's play with the same cards](docs/screenshots/my-hands-chart.png)
 
 - **Filters.** Narrow the list, the leaks, the numbers and the charts by date, kind of spot (the pot before the flop, your part in it, players on the flop), seat, the street of your costliest decision, hole cards and big blinds lost.
+- **Tags and notes.** Put a color tag and your own note on any hand from the list, and filter by them.
 - **A replay of every hand.** Click a hand and a table plays it back from the deal, with your seat marked green, yellow or red by what the play cost. Step through it with the arrow keys, or jump to the next mistake. The last step shows how the hand ended: who took the pot, the cards that were shown, and what you won or lost.
 - **WHY, for your own cards.** At each decision after the flop the replay compares your action with every other choice the solve has there: a call with a fold, a bet with a check, a raise with a call, one bet size with another. Each comparison lists what the bigger action gains and what it costs, in big blinds, and which hands of the other player each part comes from. Where your play lost chips the solve's best action comes first, so a call that should have been a fold opens with why the fold is better.
 - **Street by street.** Under the table, every decision you made beside the solve's mix for your cards. **Open in Browse** solves that flop again with the hand's own bet sizes and the common ones beside them, and opens it at your decision with your hand picked.

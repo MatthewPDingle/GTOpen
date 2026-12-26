@@ -646,3 +646,8 @@ research/postflop-gpu-20261016/raw-evidence-locations.json -text
 # Research archives are not application language statistics.
 research/** linguist-detectable=false
 web/research/** linguist-detectable=false
+# The CUDA sources are compiled into the program as they are, and some are
+# rewritten by matching several lines at once: they need LF on Windows too.
+crates/solver/src/**/*.cu text eol=lf
+# This one is stored with CRLF; nothing rewrites it.
+crates/solver/src/gpu/continuation_storage_copy.cu -text

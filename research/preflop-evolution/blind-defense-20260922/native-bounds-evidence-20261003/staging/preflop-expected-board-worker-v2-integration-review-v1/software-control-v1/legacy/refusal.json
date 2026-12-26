@@ -1,7 +1,0 @@
-{
-  "expected": true,
-  "type": "ValueError",
-  "message": "Complete v2 native invocation result and string arguments required",
-  "reductions": 0,
-  "native_process_launched": false
-}

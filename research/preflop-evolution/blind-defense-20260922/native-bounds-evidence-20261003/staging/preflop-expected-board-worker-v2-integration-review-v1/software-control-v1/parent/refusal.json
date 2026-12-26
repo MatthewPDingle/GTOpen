@@ -1,7 +1,0 @@
-{
-  "expected": true,
-  "type": "ValueError",
-  "message": "Invalid owned native process identity or timing",
-  "reductions": 0,
-  "native_process_launched": false
-}

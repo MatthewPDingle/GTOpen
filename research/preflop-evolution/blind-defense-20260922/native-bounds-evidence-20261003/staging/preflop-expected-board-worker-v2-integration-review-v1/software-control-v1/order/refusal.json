@@ -1,7 +1,0 @@
-{
-  "expected": true,
-  "type": "ValueError",
-  "message": "Board differs from the declared ordered generation plan",
-  "reductions": 0,
-  "native_process_launched": false
-}

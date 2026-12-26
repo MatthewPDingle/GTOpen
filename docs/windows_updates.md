@@ -28,6 +28,27 @@ The September 2026 performance changes need a rebuild and restart, but no
 new shortcut, graphics assets, CUDA runtime, or save-file conversion.
 The recorded validation includes resuming both compressed and f32 saves.
 
+## Filename too long
+
+Until late December 2026 this repository held research records with file names
+longer than Git on Windows accepts, so a `git clone` or a `git pull` could stop
+with "Filename too long". Those records have left the current version, and a new
+copy no longer meets the problem.
+
+A copy that stopped this way does not have to be downloaded again. Open
+PowerShell in the `GTOpen` folder and run this one line:
+
+```powershell
+git config core.longpaths true; git fetch; git reset --hard origin/master; git clean -fdxq research web/research
+```
+
+It puts GTOpen's own files back as they are on GitHub, so any edits you made to
+them are lost. It also empties the two research folders of everything that is
+not GTOpen's, files of your own included. Your saves are not touched.
+
+An older commit still has the long names. To look at one on Windows, run
+`git config core.longpaths true` in the folder first.
+
 ## Shortcut settings
 
 For the desktop installation at `T:\Dev\GTOpen`:
