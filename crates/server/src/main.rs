@@ -1208,6 +1208,13 @@ async fn start_solve(
     State(state): State<Arc<AppState>>,
     Json(req): Json<SolveRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    if state.status.lock().unwrap().state != "running" {
+        // SAVE has the solver until its file is written. That is waited for
+        // here and not with the session in hand, which every request needs.
+        let (solver, _) = session_solver(&state)?;
+        let free = tokio::task::spawn_blocking(move || drop(lock_unpoisoned(&solver)));
+        free.await.map_err(|e| bad_request(e.to_string()))?;
+    }
     let mut session_guard = state.session.lock().unwrap();
     let session = session_guard
         .as_mut()

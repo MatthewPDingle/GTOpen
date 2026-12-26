@@ -431,6 +431,13 @@ pub(crate) fn running() -> bool {
 }
 
 async fn solve(Json(req): Json<SolveRequest>) -> Result<Json<serde_json::Value>, ApiError> {
+    if !running() {
+        // SAVE has the solver until its file is written. That is waited for
+        // here and not with the session in hand, which every request needs.
+        let solver = session_solver()?;
+        let free = tokio::task::spawn_blocking(move || drop(handler_lock(&solver)));
+        free.await.map_err(|e| bad_request(e.to_string()))?;
+    }
     let mut g = lock_unpoisoned(&MW.session);
     let sess = g
         .as_mut()
