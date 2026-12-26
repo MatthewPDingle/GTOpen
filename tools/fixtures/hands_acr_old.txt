@@ -1,0 +1,203 @@
+Game started at: 2017/3/5 20:14:5
+Game ID: 712340001 0.10/0.25 Lantern Bay - 3 (Hold'em)
+Seat 3 is the button
+Seat 1: Quiet Heron (25).
+Seat 2: kettle_12 (31.40).
+Seat 3: mossgarden (40).
+Seat 4: T. Rook (12.60).
+Seat 5: paperboat (25.35).
+Seat 6: Quiet (27.10).
+Player T. Rook has small blind (0.10)
+Player paperboat has big blind (0.25)
+Player mossgarden received card: [Qh]
+Player mossgarden received card: [Qd]
+Player T. Rook received a card.
+Player T. Rook received a card.
+Player paperboat received a card.
+Player paperboat received a card.
+Player Quiet received a card.
+Player Quiet received a card.
+Player Quiet Heron received a card.
+Player Quiet Heron received a card.
+Player kettle_12 received a card.
+Player kettle_12 received a card.
+Player Quiet raises (0.75)
+Player Quiet Heron folds
+Player kettle_12 folds
+Player mossgarden raises (2.25)
+Player T. Rook raises (5.40)
+Player paperboat folds
+Player Quiet folds
+Player mossgarden allin (37.75)
+Player T. Rook allin (7.10)
+Uncalled bet (27.40) returned to mossgarden
+*** FLOP ***: [Jh 7c 2d]
+*** TURN ***: [Jh 7c 2d] [Qs]
+*** RIVER ***: [Jh 7c 2d Qs] [4h]
+------ Summary ------
+Pot: 24.89. Rake 1.31
+Board: [Jh 7c 2d Qs 4h]
+Player Quiet Heron does not show cards.Bets: 0. Collects: 0. Wins: 0.
+Player kettle_12 does not show cards.Bets: 0. Collects: 0. Wins: 0.
+*Player mossgarden shows: Three Of A Kind of Qs [Qh Qd]. Bets: 12.60. Collects: 24.89. Wins: 12.29.
+Player T. Rook shows: One pair of Ks [Ks Kd]. Bets: 12.60. Collects: 0. Loses: 12.60.
+Player paperboat does not show cards.Bets: 0.25. Collects: 0. Loses: 0.25.
+Player Quiet does not show cards.Bets: 0.75. Collects: 0. Loses: 0.75.
+Game ended at: 2017/3/5 20:15:2
+
+Game started at: 2017/3/5 20:31:40
+Game ID: 712340002 0.10/0.25 Lantern Bay - 3 (Hold'em)
+Seat 1 is the button
+Seat 1: Quiet Heron (26.10).
+Seat 2: kettle_12 (31.15).
+Seat 3: mossgarden (52.65).
+Seat 4: T. Rook (25).
+Seat 5: paperboat (25.10).
+Seat 6: Quiet (24.35).
+Player kettle_12 has small blind (0.10)
+Player mossgarden has big blind (0.25)
+Player kettle_12 received a card.
+Player kettle_12 received a card.
+Player mossgarden received card: [Th]
+Player mossgarden received card: [7h]
+Player T. Rook received a card.
+Player T. Rook received a card.
+Player paperboat received a card.
+Player paperboat received a card.
+Player Quiet received a card.
+Player Quiet received a card.
+Player Quiet Heron received a card.
+Player Quiet Heron received a card.
+Player T. Rook folds
+Player paperboat calls (0.25)
+Player Quiet folds
+Player Quiet Heron calls (0.25)
+Player kettle_12 calls (0.15)
+Player mossgarden checks
+*** FLOP ***: [9s 8c 3d]
+Player kettle_12 checks
+Player mossgarden bets (0.50)
+Player paperboat folds
+Player Quiet Heron raises (1.60)
+Player kettle_12 folds
+Player mossgarden calls (1.10)
+*** TURN ***: [9s 8c 3d] [Jh]
+Player mossgarden checks
+Player Quiet Heron bets (2.10)
+Player mossgarden raises (6.30)
+Player Quiet Heron folds
+Uncalled bet (4.20) returned to mossgarden
+Player mossgarden mucks cards
+------ Summary ------
+Pot: 7.98. Rake 0.42
+Board: [9s 8c 3d Jh]
+Player Quiet Heron does not show cards.Bets: 3.95. Collects: 0. Loses: 3.95.
+Player kettle_12 does not show cards.Bets: 0.25. Collects: 0. Loses: 0.25.
+*Player mossgarden mucks (does not show cards). Bets: 3.95. Collects: 7.98. Wins: 4.03.
+Player T. Rook does not show cards.Bets: 0. Collects: 0. Wins: 0.
+Player paperboat does not show cards.Bets: 0.25. Collects: 0. Loses: 0.25.
+Player Quiet does not show cards.Bets: 0. Collects: 0. Wins: 0.
+Game ended at: 2017/3/5 20:32:31
+
+Game started at: 2017/3/5 21:2:19
+Game ID: 712340003 0.10/0.25 Lantern Bay - 3 (Hold'em)
+Seat 3 is the button
+Seat 3: mossgarden (50).
+Seat 5: paperboat (24.60).
+Player mossgarden has small blind (0.10)
+Player paperboat has big blind (0.25)
+Player paperboat received a card.
+Player paperboat received a card.
+Player mossgarden received card: [Ad]
+Player mossgarden received card: [9d]
+Player mossgarden raises (0.50)
+Player paperboat calls (0.35)
+*** FLOP ***: [Kd 7c 2h]
+Player paperboat checks
+Player mossgarden bets (0.40)
+Player paperboat calls (0.40)
+*** TURN ***: [Kd 7c 2h] [7s]
+Player paperboat checks
+Player mossgarden checks
+*** RIVER ***: [Kd 7c 2h 7s] [As]
+Player paperboat bets (1.50)
+Player mossgarden calls (1.50)
+------ Summary ------
+Pot: 4.75. Rake 0.25
+Board: [Kd 7c 2h 7s As]
+*Player mossgarden shows: Two pairs. As and 7s [Ad 9d]. Bets: 2.50. Collects: 4.75. Wins: 2.25.
+Player paperboat shows: Two pairs. Ks and 7s [Kc Qc]. Bets: 2.50. Collects: 0. Loses: 2.50.
+Game ended at: 2017/3/5 21:3:8
+
+Game started at: 2017/3/5 21:40:12
+Game ID: 712340004 100/200 $5.00 Night Owl, Table 7 (Hold'em)
+Seat 6 is the button
+Seat 1: mossgarden (3150).
+Seat 2: kettle_12 (12480).
+Seat 4: T. Rook (1985).
+Seat 6: Quiet (5310).
+Player mossgarden ante (25)
+Player kettle_12 ante (25)
+Player T. Rook ante (25)
+Player Quiet ante (25)
+Player mossgarden has small blind (100)
+Player kettle_12 has big blind (200)
+Player mossgarden received card: [Ah]
+Player mossgarden received card: [Kd]
+Player kettle_12 received a card.
+Player kettle_12 received a card.
+Player T. Rook received a card.
+Player T. Rook received a card.
+Player Quiet received a card.
+Player Quiet received a card.
+Player T. Rook allin (1960)
+Player Quiet folds
+Player mossgarden allin (3025)
+Player kettle_12 calls (2925)
+*** FLOP ***: [Ts 6d 2c]
+*** TURN ***: [Ts 6d 2c] [Kh]
+*** RIVER ***: [Ts 6d 2c Kh] [3s]
+------ Summary ------
+Pot: 8310
+Board: [Ts 6d 2c Kh 3s]
+*Player mossgarden shows: One pair of Ks [Ah Kd]. Bets: 3150. Collects: 2330. Loses: 820.
+Player kettle_12 shows: One pair of Js [Jc Jd]. Bets: 3150. Collects: 0. Loses: 3150.
+*Player T. Rook shows: Three Of A Kind of 6s [6h 6s]. Bets: 1985. Collects: 5980. Wins: 3995.
+Player Quiet does not show cards.Bets: 25. Collects: 0. Loses: 25.
+Game ended at: 2017/3/5 21:41:1
+
+Game started at: 2017/3/5 22:5:57
+Game ID: 712340005 0.10/0.25 Lantern Bay - 3 (Hold'em)
+Seat 1 is the button
+Seat 1: Quiet Heron (25).
+Seat 2: kettle_12 (30).
+Seat 3: mossgarden (45.50).
+Seat 5: paperboat (10).
+Player kettle_12 has small blind (0.10)
+Player mossgarden has big blind (0.25)
+Player paperboat posts (0.25)
+Player kettle_12 received a card.
+Player kettle_12 received a card.
+Player mossgarden received card: [8s]
+Player mossgarden received card: [8d]
+Player paperboat received a card.
+Player paperboat received a card.
+Player Quiet Heron received a card.
+Player Quiet Heron received a card.
+Player paperboat checks
+Player Quiet Heron folds
+Player kettle_12 folds
+Player mossgarden checks
+*** FLOP ***: [Qc 8h 5s]
+Player mossgarden bets (0.40)
+Player paperboat folds
+Uncalled bet (0.40) returned to mossgarden
+Player mossgarden mucks cards
+------ Summary ------
+Pot: 0.57. Rake 0.03
+Board: [Qc 8h 5s]
+Player Quiet Heron does not show cards.Bets: 0. Collects: 0. Wins: 0.
+Player kettle_12 does not show cards.Bets: 0.10. Collects: 0. Loses: 0.10.
+*Player mossgarden mucks (does not show cards). Bets: 0.25. Collects: 0.57. Wins: 0.32.
+Player paperboat does not show cards.Bets: 0.25. Collects: 0. Loses: 0.25.
+Game ended at: 2017/3/5 22:6:30

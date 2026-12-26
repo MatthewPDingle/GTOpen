@@ -5,9 +5,10 @@ Reading files, checking hands, typed-in hands, tournaments, filters, leaks and c
 ## Reading and checking hands
 
 MY HANDS, played hands checked against the solve (tab `hands`; reader
-`web/js/hand_history.js`, arithmetic `web/js/hand_check.js`, words
-`web/js/hand_words.js`, page `web/js/my_hands.js`, server
-`crates/server/src/hands.rs`; `node tools/test_hand_history.mjs`,
+`web/js/hand_history.js` with the sites of `web/js/hand_sites.js`, arithmetic
+`web/js/hand_check.js`, words `web/js/hand_words.js`, page
+`web/js/my_hands.js`, server `crates/server/src/hands.rs`;
+`node tools/test_hand_history.mjs`, `test_hand_sites.mjs`,
 `test_hand_check.mjs`, `test_hand_words.mjs`, `cargo test -p server hands`).
 A hand history file is read IN THE BROWSER into plain hands (amounts in bb,
 seats in preflop order, nobody's name kept) and stored as a session document
@@ -151,14 +152,15 @@ parts ("$4.60+$4.60+$0.80", the middle is the starting bounty) or the seat
 lines; `heads` is each seat's bounty in STARTING bounties and needs both the
 seat lines ("(1500 in chips, $6.90 bounty)", PokerStars) and the three parts.
 GGPoker writes no bounties: no `heads`, the game's are used, `gameNotes` says
-so. `bountyMisfit` is asked of EVERY hand in `gameFit`, not in `tourMisfit`:
-a typed or cash hand has no bounties and may not be graded in a game with
-them. With bounties `prizeMisfit` also takes the other player's side (a big
-bounty on the user's head changes who calls them, not their own price). In a
-stage preset a bounty of up to about 2.3 times the average stays within
+so. Betclic has the seat lines, and its start is worked out (site readers,
+below). `bountyMisfit` is asked of EVERY hand in `gameFit`, not in
+`tourMisfit`: a typed or cash hand has no bounties and may not be graded in a
+game with them. With bounties `prizeMisfit` also takes the other player's side
+(a big bounty on the user's head changes who calls them, not their own price).
+In a stage preset a bounty of up to about 2.3 times the average stays within
 `FAR_NEED`. `handIcm` sends the hand's own bounties; the shorter stack's
-`behind` must be `effective_stack` exactly, or an all-in leaves crumbs and
-no bounty is paid.
+`behind` must be `effective_stack` exactly, or an all-in leaves crumbs and no
+bounty is paid.
 
 ## The phone
 
@@ -357,3 +359,69 @@ boards part. One table has small blind = big blind = ante, where the small
 blind may check: `gameFit` does not check a hand whose ante or small blind
 is more than `FAR_BB` from the game's. One export holds every stake the user
 played, so a session is named by the usual one (`usualBb`).
+
+## Sites with a format of their own
+
+SITE READERS (`web/js/hand_sites.js`; `node tools/test_hand_sites.mjs`) for
+Winamax, Betclic (its own program; its files from before December 2024 are
+iPoker's), Ignition / Bovada / Bodog, 888poker, partypoker (the old client's
+text, and the one of today's client and of the histories sent by mail), ACR
+and its network (before and since 2019) and iPoker (XML). What each format
+looks like stands above its reader. `readHistory` stays the one way in: a
+hand's first line says whose it is (`siteOf`), so one file may hold hands of
+several sites, and the PokerStars and CoinPoker hands go the way they always
+went.
+
+A reader only says what happened (`Deal`: the seats, every chip put in, the
+cards, who was paid). `writeOut` goes through that once with the chips counted
+and writes it down as PokerStars-style lines for the players P1, P2 and so on;
+`readHand` reads those, and `readSite` puts the id, the date and the
+tournament back. So the rules of a hand stand in one place, and no name leaves
+the file. The id has the site in front (`winamax-`, `ignition-` for all three
+brands, `888-`, `party-`, `acr-`, `ipoker-`, `betclic-`), since two sites may
+use the same number; the page shows it without (`siteNumber`).
+
+A WRONG NUMBER IS WORSE THAN NO HAND. `writeOut` says "the amounts do not add
+up" when somebody puts in more than they have, a call is not what it had to
+be, the two amounts of a raise disagree, or the winners took something other
+than the pot less the rake; "a move is missing" when a player with chips was
+passed over; "the end of the hand is missing" when two are still in and the
+board is not full. After the first and the last the hand has no `end` either.
+Where a file names no rake (888poker, the old partypoker, some iPoker and
+Ignition hands) up to 10% of a cash pot is let go as rake. The part of a bet
+nobody called is in what the winner collected at some sites (`withBack`), at
+Betclic in some hands, which the pot it names tells apart; `settle` takes it
+out, so `won` never has it. What only the whole file knows (the full blind of
+a table where the big blind is all-in, that a tournament has bounties,
+888poker's cards in Spanish letters) is gathered first (`siteNotes`). A hand
+whose big blind stays unknown is counted as unread.
+
+Ignition's files show everybody's cards: `shown` keeps only those of players
+still in at the showdown. In a knockout tournament of these sites a hand has
+`ko` and no `heads`: none of them writes what a bounty was at the start.
+Betclic is the exception. Its seat lines have every bounty, and at the start
+of its knockouts that is half of the buy-in. A bounty only grows, so there are
+`heads` when the tournament's smallest one in the file is just that, and else
+only `ko` (`betclicNotes`). Its SKO ("Smash Knockout") draws lots for how much
+of a bounty is paid, on average all of it: 'ko', not 'mystery'.
+
+Not seen by the reader: a player whose only line was a fold, when that line
+is missing, looks like one who sits out (partypoker does not say who does).
+Betclic writes of a raise only what it comes to, so a wrong amount in one
+passes when the same player raises again on that street.
+
+They were tried on almost 12,000 real hold'em hands (December 2026). Thin:
+seven hands of ACR's format since 2019, few cash hands of Winamax and
+partypoker, of iPoker's clients since 2019 only Omaha hands and one made-up
+hold'em file, and of Betclic 4,416 hands of Spin & Rush but only 4 of cash
+games and 29 of one knockout, all from Betclic.fr, none with a straddle, a
+blind posted to come in or a board run twice. A user's file that is not read
+right is the best sample there is: ask for it, and keep it out of the repo.
+The files in `tools/fixtures/` are made up and tell the same few hands in
+every format. The test holds each against `hands_twins.txt`, the same in
+PokerStars' words; then it changes each amount and leaves out each move in
+turn, and the hand has to come out odd or unchanged. A new site is a reader in
+`SITES` and such a file. Then hold real samples against what their file names
+say (cash or tournament, stakes, seats): that found a cash hand read as a
+tournament's, because the euro sign stood behind the number, which adding up
+chips could not.

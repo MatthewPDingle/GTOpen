@@ -179,6 +179,18 @@ assert.equal(ante.ante, 0.1);
 assert.deepEqual(ante.seats.map(s => s.pos), ['BTN', 'SB', 'BB']);
 assert.deepEqual(ante.pre[2], { p: 2, a: 'raise', to: 79.9, allin: true });
 
+// a big blind who is all-in with less than the blind: the others call the whole of it
+const little = readHand([
+  "PokerStars Hand #8: Tournament #9, $5+$0.50 USD Hold'em No Limit - Level V (50/100) - 2026/12/01 10:00:00 ET",
+  "Table '9 1' 6-max Seat #1 is the button",
+  'Seat 1: Hero (1000 in chips)', 'Seat 2: v (2000 in chips)', 'Seat 3: w (40 in chips)',
+  'v: posts small blind 50', 'w: posts big blind 40 and is all-in',
+  '*** HOLE CARDS ***', 'Dealt to Hero [Ah Kd]', 'Hero: calls 100', 'v: calls 50',
+]);
+assert.equal(little.odd, 'the big blind was short');
+assert.deepEqual(little.posts, [0, 0.5, 0.4]);
+assert.deepEqual(little.pre, [{ p: 0, a: 'call', to: 1 }, { p: 1, a: 'call', to: 1 }]);
+
 // ----- CoinPoker's own export (tools/fixtures/hands_coinpoker.txt, made-up hands) -----
 assert.equal(gameOf('CoinPoker Hand #1: NLH (₮0.05/₮0.10) 2026/05/02 19:00:10 ACST'), 'holdem');
 assert.equal(gameOf('CoinPoker Hand #1: NLH BombPot (₮0.05/₮0.10/₮0.30) 2026/05/02 19:00:10 ACST'), 'bomb');
@@ -284,7 +296,7 @@ assert.equal(gameOf("PokerStars Hand #1: Hold'em No Limit ($1/$2)"), 'holdem');
   // PokerStars text: "collected ... from pot" right after the last fold, no showdown
   assert.deepEqual(readHistory(text).hands[0].end, { won: { 3: 21.65 } });
   // a file that says nothing of the ending gives no `end`
-  assert.equal(readHistory(text).hands[1].end, undefined);
+  assert.equal(readHistory(text).hands[1].end, null);
 
   // read on their own, the other games say what they are
   const blocks = splitHands(readFileSync(new URL('./fixtures/hands_coinpoker.txt', import.meta.url), 'utf8'));
