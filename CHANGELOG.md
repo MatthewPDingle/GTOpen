@@ -2,13 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.72.1 - 2026-12-26
+## 1.72.2 - 2026-12-26
 
 - After the flop, three players: STOP gives the graphics card back within seconds, also on a card where one round of a big flop takes a long time. It used to finish the round, then measure the accuracy, which takes as long as two more. Now it leaves the round where it is, and the last measurement gets ten seconds at most.
 - Where there was no time for that measurement, the line under SOLVE says which round the accuracy is from: "stopped · iter 57 · 1.32% at iter 50". STOP before the first round is over leaves the spot built and not solved.
 - The round count of a three-player solve now moves every round. It used to stand still for ten, so a slow solve looked stuck at 0.
 - A Preflop Lab solve started while a postflop solve is still stopping waits for the graphics card, and says so. It used to find the card full and solve on the processor instead. The same goes for a postflop solve started while the Preflop Lab is stopping.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu for the report (issue 326).
+
+## 1.72.1 - 2026-12-26
+
+- Three-player spots after the flop solve faster on your graphics card. Working out who wins at the end of a hand took most of the time, and that step now skips cards nobody can hold and looks up less. A round of a big flop takes about a third less time, measured on a rented NVIDIA L4 card.
+- The answers stay the same.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, who found and built it (pull request 321).
 
 ## 1.72.0 - 2026-12-26
 
