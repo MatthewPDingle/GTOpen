@@ -185,6 +185,26 @@ pub struct MwSpotRequest {
     seats: Option<[String; NP]>,
 }
 
+/// One seat name as it is kept: no markup characters, trimmed, capped to 12
+/// characters (matches `cleanName` in `web/js/positions.js`).
+fn clean_seat_name(name: &str) -> String {
+    let stripped: String = name
+        .chars()
+        .filter(|c| !matches!(c, '<' | '>' | '&' | '"' | '\'' | '`'))
+        .collect();
+    stripped
+        .trim()
+        .chars()
+        .take(12)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn clean_seats(seats: Option<[String; NP]>) -> Option<[String; NP]> {
+    seats.map(|s| s.map(|x| clean_seat_name(&x)))
+}
+
 /// The request that rebuilds `config` (a loaded save fills the form from it).
 fn spot_request_from_config(config: &MwSpotConfig) -> MwSpotRequest {
     let t = &config.tree;
@@ -206,7 +226,7 @@ fn spot_request_from_config(config: &MwSpotConfig) -> MwSpotRequest {
         allin_threshold: Some(t.allin_threshold * 100.0),
         add_allin: t.add_allin,
         icm: t.icm.clone(),
-        seats: config.seats.clone(),
+        seats: clean_seats(config.seats.clone()),
     }
 }
 
@@ -248,10 +268,7 @@ fn spot_config(req: &MwSpotRequest) -> Result<MwSpotConfig, String> {
     t.allin_threshold = a / 100.0;
     t.add_allin = req.add_allin;
     t.icm = req.icm.clone();
-    let seats = req
-        .seats
-        .as_ref()
-        .map(|s| s.clone().map(|x| x.trim().chars().take(12).collect()));
+    let seats = clean_seats(req.seats.clone());
     Ok(MwSpotConfig {
         board: req.board.clone(),
         ranges: req.ranges.clone(),
@@ -370,9 +387,10 @@ async fn drop_all(app: &Arc<AppState>) -> Result<(), ApiError> {
 
 async fn build(
     State(app): State<Arc<AppState>>,
-    Json(req): Json<MwSpotRequest>,
+    Json(mut req): Json<MwSpotRequest>,
 ) -> Result<Json<MwTreeInfo>, ApiError> {
     let cfg = spot_config(&req).map_err(bad_request)?;
+    req.seats = cfg.seats.clone();
     // Validate, then swap: the new spot is built and sized before the loaded
     // one is touched, so a refused build leaves an unsaved solve intact.
     let (spot, secs) = tokio::task::spawn_blocking(move || -> Result<(MwSpot, f64), String> {
@@ -962,6 +980,85 @@ async fn list_saves() -> Json<Vec<SaveEntry>> {
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Json(out)
+}
+
+#[cfg(test)]
+mod seat_tests {
+    use super::*;
+
+    fn sample_request(seats: Option<[String; NP]>) -> MwSpotRequest {
+        MwSpotRequest {
+            board: "Ks9d4c".into(),
+            ranges: ["AA", "KK", "QQ"].map(String::from),
+            starting_pot: 30.0,
+            stacks: [45.0, 45.0, 45.0],
+            sizes: vec![SizeRow {
+                bet: "50".into(),
+                raise: "60".into(),
+            }],
+            rake_pct: 0.0,
+            rake_cap: 0.0,
+            max_raises: Some(3),
+            allin_threshold: Some(67.0),
+            add_allin: true,
+            icm: None,
+            seats,
+        }
+    }
+
+    #[test]
+    fn seat_sanitization_strips_markup_and_caps_length_on_build_and_load() {
+        let dirty = [
+            "<img src=x onerror=alert(1)>".to_string(),
+            "  \"CO\" & 'x' `y`  ".to_string(),
+            "a-very-long-seat-name".to_string(),
+        ];
+        let expected = [
+            "img src=x on".to_string(),
+            "CO  x y".to_string(),
+            "a-very-long-".to_string(),
+        ];
+
+        // Build path (`spot_config`)
+        let cfg = spot_config(&sample_request(Some(dirty.clone()))).unwrap();
+        assert_eq!(cfg.seats, Some(expected.clone()));
+
+        // Load path (`spot_request_from_config`, e.g. crafted `.gtomw` save)
+        let raw_cfg = MwSpotConfig {
+            board: "Ks9d4c".into(),
+            ranges: ["AA", "KK", "QQ"].map(String::from),
+            tree: MwTreeConfig::uniform(30.0, 45.0, &[], &[]),
+            seats: Some(dirty),
+        };
+        let loaded = spot_request_from_config(&raw_cfg);
+        assert_eq!(loaded.seats, Some(expected));
+        for seat in loaded.seats.as_ref().unwrap() {
+            assert!(seat.chars().count() <= 12);
+            assert!(!seat.contains(['<', '>', '&', '"', '\'', '`']));
+        }
+
+        // Trailing space exposed by the 12-char cap is trimmed too
+        assert_eq!(clean_seat_name("hello world !"), "hello world");
+        assert_eq!(clean_seat_name("<b>BTN</b>"), "bBTN/b");
+        assert_eq!(clean_seat_name("<>&\"'`"), "");
+        assert_eq!(clean_seat_name("UTG+1"), "UTG+1");
+        // Multi-byte UTF-8 caps cleanly by Unicode scalar values (12 chars)
+        assert_eq!(clean_seat_name("ИгрокПервыйДваТри"), "ИгрокПервыйД");
+        assert_eq!(
+            clean_seat_name("プレイヤー名前テスト一二三四"),
+            "プレイヤー名前テスト一二"
+        );
+
+        // Valid seats and omitted seats pass through unchanged
+        let clean = ["BB", "CO", "BTN"].map(String::from);
+        let ok_cfg = spot_config(&sample_request(Some(clean.clone()))).unwrap();
+        assert_eq!(ok_cfg.seats, Some(clean.clone()));
+        assert_eq!(spot_request_from_config(&ok_cfg).seats, Some(clean));
+
+        let none_cfg = spot_config(&sample_request(None)).unwrap();
+        assert_eq!(none_cfg.seats, None);
+        assert_eq!(spot_request_from_config(&none_cfg).seats, None);
+    }
 }
 
 #[cfg(test)]

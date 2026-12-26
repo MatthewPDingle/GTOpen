@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.72.5 - 2026-12-27
+
+- Three players: a save somebody else gave you can no longer run hidden code in the page. The code could sit in a seat's name, and ran as soon as Browse showed it. Seat names now lose the characters `< > & " '` and the backtick, as the names of two players already did.
+- Reports: the progress of a new run shows also on a slow connection. A late reply from the moment before RUN REPORT could keep it off the page until a refresh.
+- Preflop Lab: on the pre-solved charts, a line you clicked right after opening the page stays. It jumped back to the start when the game from before was read in.
+- Browse, three players: EXPLOIT for a player who has folded no longer fills the grid with 0.00.
+- What is in the page works after a refresh, the rest arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and fixed these (pull request 351).
+
 ## 1.72.4 - 2026-12-26
 
 - Three-player flops of middle size solve faster on your graphics card. The quick first pass, which plays a much smaller version of the spot first and starts the real solve from what that learned, now helps these too. Until now only the biggest three-player flops got it.
