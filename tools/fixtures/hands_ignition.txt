@@ -1,0 +1,200 @@
+Ignition Hand #4700010001 TBL#21034567 HOLDEM No Limit - 2026-11-02 20:14:05
+Seat 1: UTG+1 ($25 in chips)
+Seat 2: UTG+2 ($31.40 in chips)
+Seat 3: Dealer [ME] ($40 in chips)
+Seat 4: Small Blind ($12.60 in chips)
+Seat 5: Big Blind ($25.35 in chips)
+Seat 6: UTG ($27.10 in chips)
+Dealer  [ME] : Set dealer [3] 
+Small Blind : Small Blind $0.10 
+Big Blind : Big blind $0.25 
+*** HOLE CARDS ***
+UTG+1 : Card dealt to a spot [9c 4s] 
+UTG+2 : Card dealt to a spot [Td 3d] 
+Dealer  [ME] : Card dealt to a spot [Qh Qd] 
+Small Blind : Card dealt to a spot [Ks Kd] 
+Big Blind : Card dealt to a spot [8h 5c] 
+UTG : Card dealt to a spot [As Js] 
+UTG : Raises $0.75 to $0.75
+UTG+1 : Folds
+UTG+1 : Leave(Auto)
+UTG+2 : Folds
+Dealer  [ME] : Raises $2.25 to $2.25
+Small Blind : Raises $5.40 to $5.50
+Big Blind : Folds
+UTG : Folds
+Dealer  [ME] : All-in(raise) $37.75 to $40
+Small Blind : All-in $7.10 
+Dealer  [ME] : Return uncalled portion of bet $27.40 
+*** FLOP *** [Jh 7c 2d]
+*** TURN *** [Jh 7c 2d] [Qs]
+*** RIVER *** [Jh 7c 2d Qs] [4h]
+Small Blind : Showdown [Ks Kd Qs Jh 7c] (One pair)
+Dealer  [ME] : Showdown [Qs Qh Qd Jh 7c] (Three of a kind)
+Dealer  [ME] : Hand result $24.89 
+Small Blind : Table deposit $25
+Enter(Auto)
+*** SUMMARY ***
+Total Pot($26.20)
+Board [Jh 7c 2d Qs 4h]
+Seat+1: UTG+1 Folded before the FLOP
+Seat+2: UTG+2 Folded before the FLOP
+Seat+3: Dealer $24.89  with Three of a kind [Qh Qd-Qs Qh Qd Jh 7c]  
+Seat+4: Small Blind lost with One pair [Ks Kd-Ks Kd Qs Jh 7c]  
+Seat+5: Big Blind Folded before the FLOP
+Seat+6: UTG Folded before the FLOP
+
+
+
+Ignition Hand #4700010002 TBL#21034567 HOLDEM No Limit - 2026-11-02 20:31:40
+Seat 1: Dealer ($26.10 in chips)
+Seat 2: Small Blind ($31.15 in chips)
+Seat 3: Big Blind [ME] ($52.65 in chips)
+Seat 4: UTG ($25 in chips)
+Seat 5: UTG+1 ($25.10 in chips)
+Seat 6: UTG+2 ($24.35 in chips)
+Dealer : Set dealer [1] 
+Small Blind : Small Blind $0.10 
+Big Blind  [ME] : Big blind $0.25 
+*** HOLE CARDS ***
+Dealer : Card dealt to a spot [As 9c] 
+Small Blind : Card dealt to a spot [Kc 3h] 
+Big Blind  [ME] : Card dealt to a spot [Th 7h] 
+UTG : Card dealt to a spot [Jd 2s] 
+UTG+1 : Card dealt to a spot [6c 5c] 
+UTG+2 : Card dealt to a spot [Qd 4c] 
+UTG : Folds
+UTG+1 : Calls $0.25 
+UTG+2 : Folds
+Dealer : Calls $0.25 
+Small Blind : Calls $0.15 
+Big Blind  [ME] : Checks
+*** FLOP *** [9s 8c 3d]
+Small Blind : Checks
+Big Blind  [ME] : Bets $0.50 
+UTG+1 : Folds
+Dealer : Raises $1.60 to $1.60
+Small Blind : Folds(timeout)
+Big Blind  [ME] : Calls $1.10 
+*** TURN *** [9s 8c 3d] [Jh]
+Big Blind  [ME] : Checks
+Dealer : Bets $2.10 
+Big Blind  [ME] : Raises $6.30 to $6.30
+Dealer : Folds
+Big Blind  [ME] : Return uncalled portion of bet $4.20 
+Big Blind  [ME] : Does not show [Jh Th 9s 8c 7h] (Straight)
+Big Blind  [ME] : Hand result $7.98 
+*** SUMMARY ***
+Total Pot($8.40)
+Board [9s 8c 3d Jh  ]
+Seat+1: Dealer Folded on the TURN
+Seat+2: Small Blind Folded on the FLOP
+Seat+3: Big Blind $7.98 [Does not show]  
+Seat+4: UTG Folded before the FLOP
+Seat+5: UTG+1 Folded on the FLOP
+Seat+6: UTG+2 Folded before the FLOP
+
+
+
+Ignition Hand #4700010003 TBL#21034599 HOLDEM No Limit - 2026-11-02 21:02:19
+Seat 3: Dealer [ME] ($50 in chips)
+Seat 5: Big Blind ($24.60 in chips)
+Dealer  [ME] : Set dealer [3] 
+Dealer  [ME] : Small Blind $0.10 
+Big Blind : Big blind $0.25 
+*** HOLE CARDS ***
+Dealer  [ME] : Card dealt to a spot [Ad 9d] 
+Big Blind : Card dealt to a spot [Kc Qc] 
+Dealer  [ME] : Raises $0.50 to $0.60
+Big Blind : Calls $0.35 
+*** FLOP *** [Kd 7c 2h]
+Big Blind : Checks
+Dealer  [ME] : Bets $0.40 
+Big Blind : Calls $0.40 
+*** TURN *** [Kd 7c 2h] [7s]
+Big Blind : Checks
+Dealer  [ME] : Checks
+*** RIVER *** [Kd 7c 2h 7s] [As]
+Big Blind : Bets $1.50 
+Dealer  [ME] : Calls $1.50 
+Big Blind : Showdown [Kd Kc 7s 7c As] (Two pair)
+Dealer  [ME] : Showdown [As Ad 7s 7c Kd] (Two pair)
+Dealer  [ME] : Hand result $4.75 
+*** SUMMARY ***
+Total Pot($5)
+Board [Kd 7c 2h 7s As]
+Seat+3: Dealer $4.75  with Two pair [Ad 9d-As Ad 7s 7c Kd]  
+Seat+5: Big Blind lost with Two pair [Kc Qc-Kd Kc 7s 7c As]  
+
+
+
+Ignition Hand #4700010004: HOLDEM Tournament #500123 TBL#7, Normal- Level 5 (100/200) - 2026-11-02 21:40:12
+Seat 1: Small Blind [ME] (3,150 in chips)
+Seat 2: Big Blind (12,480 in chips)
+Seat 4: UTG (1,985 in chips)
+Seat 6: Dealer (5,310 in chips)
+Small Blind [ME] : Ante chip 25
+Big Blind : Ante chip 25
+UTG : Ante chip 25
+Dealer : Ante chip 25
+Dealer : Set dealer [6]
+Small Blind [ME] : Small blind 100
+Big Blind : Big blind 200
+*** HOLE CARDS ***
+Small Blind [ME] : Card dealt to a spot [Ah Kd]
+Big Blind : Card dealt to a spot [Jc Jd]
+UTG : Card dealt to a spot [6h 6s]
+Dealer : Card dealt to a spot [Qc 8h]
+UTG : All-in(raise) 1,960 to 1,960
+Dealer : Folds
+Small Blind [ME] : All-in(raise) 3,025 to 3,125
+Big Blind : Call 2,925
+*** FLOP *** [Ts 6d 2c]
+*** TURN *** [Ts 6d 2c] [Kh]
+*** RIVER *** [Ts 6d 2c Kh] [3s]
+Small Blind [ME] : Showdown [Kh Kd Ah Ts 6d] (One pair)
+Big Blind : Mucks [Jd Jc Kh Ts 6d] (One pair)
+UTG : Showdown [6s 6h 6d Kh Ts] (Three of a kind)
+Small Blind [ME] : Hand Result-Side Pot 2,330
+UTG : Hand Result 5,980
+*** SUMMARY ***
+Total Pot(8,310)
+Board [Ts 6d 2c Kh 3s]
+Seat+1: Small Blind 2,330  with One pair [Ah Kd-Kh Kd Ah Ts 6d]
+Seat+2: Big Blind [Mucked] [Jc Jd]
+Seat+4: UTG 5,980  with Three of a kind [6h 6s-6s 6h 6d Kh Ts]
+Seat+6: Dealer Folded before the FLOP
+
+
+
+Ignition Hand #4700010005 TBL#21034567 HOLDEM No Limit - 2026-11-02 22:05:57
+Seat 1: Dealer ($25 in chips)
+Seat 2: Small Blind ($30 in chips)
+Seat 3: Big Blind [ME] ($45.50 in chips)
+Seat 5: UTG ($10 in chips)
+Dealer : Set dealer [1] 
+Small Blind : Small Blind $0.10 
+Big Blind  [ME] : Big blind $0.25 
+UTG : Posts chip $0.25 
+*** HOLE CARDS ***
+Dealer : Card dealt to a spot [Jc 4d] 
+Small Blind : Card dealt to a spot [9h 2c] 
+Big Blind  [ME] : Card dealt to a spot [8s 8d] 
+UTG : Card dealt to a spot [Kh 6c] 
+UTG : Checks
+Dealer : Folds
+Small Blind : Folds
+Big Blind  [ME] : Checks
+*** FLOP *** [Qc 8h 5s]
+Big Blind  [ME] : Bets $0.40 
+UTG : Folds
+Big Blind  [ME] : Return uncalled portion of bet $0.40 
+Big Blind  [ME] : Does not show [8s 8h 8d Qc 5s] (Three of a kind)
+Big Blind  [ME] : Hand result $0.57 
+*** SUMMARY ***
+Total Pot($0.60)
+Board [Qc 8h 5s  ]
+Seat+1: Dealer Folded before the FLOP
+Seat+2: Small Blind Folded before the FLOP
+Seat+3: Big Blind $0.57 [Does not show]  
+Seat+5: UTG Folded on the FLOP

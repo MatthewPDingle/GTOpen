@@ -1,0 +1,172 @@
+***** Hand History For Game 1793650445001ab3c9d0e12fg4 *****
+0.10/0.25 Texas Holdem Game Table (NL) - Mon Nov 02 20:14:05 EST 2026
+Table Table 8123456 (Real Money) -- Seat 3 is the button
+Total number of players : 6/6
+Seat 1: Quiet Heron ($25)
+Seat 2: kettle_12 ($31.40)
+Seat 3: mossgarden ($40)
+Seat 4: T. Rook ($12.60)
+Seat 5: paperboat ($25.35)
+Seat 6: Quiet ($27.10)
+T. Rook posts small blind (0.10)
+paperboat posts big blind (0.25)
+** Dealing down cards **
+Dealt to mossgarden [ Qh, Qd ]
+Quiet raises 0.75 to 0.75
+Quiet Heron folds 
+kettle_12 folds 
+mossgarden raises 2.25 to 2.25
+T. Rook raises 5.40 to 5.50
+paperboat folds 
+Quiet folds 
+mossgarden raises 37.75 to 40
+mossgarden is all-In.
+T. Rook calls (7.10)
+T. Rook is all-In.
+** Dealing Flop ** :  [ Jh, 7c, 2d ]
+** Dealing Turn ** :  [ Qs ]
+** Dealing River ** :  [ 4h ]
+Creating Main Pot with $ 24.89 with T. Rook, mossgarden
+** Summary **
+Main Pot: $24.89 Rake: $1.31
+Board: [ Jh, 7c, 2d, Qs, 4h ]
+Quiet Heron balance $25, didn't bet (folded)
+kettle_12 balance $31.40, didn't bet (folded)
+mossgarden balance $52.29, bet $40, collected $52.29, net +$12.29[ Qh, Qd ] [ three of a kind, queens -- Qh,Qd,Qs,Jh,7c ]
+T. Rook balance $0, lost $12.60[ Ks, Kd ] [ a pair of kings -- Ks,Kd,Qs,Jh,7c ]
+paperboat balance $25.10, lost $0.25 (folded)
+Quiet balance $26.35, lost $0.75 (folded)
+
+***** Hand History For Game 1793651500001ab3c9d0e12fg5 *****
+0.10/0.25 Texas Holdem Game Table (NL) - Mon Nov 02 20:31:40 EST 2026
+Table Table 8123456 (Real Money) -- Seat 1 is the button
+Total number of players : 6/6
+Seat 1: Quiet Heron ($26.10)
+Seat 2: kettle_12 ($31.15)
+Seat 3: mossgarden ($52.65)
+Seat 4: T. Rook ($25)
+Seat 5: paperboat ($25.10)
+Seat 6: Quiet ($24.35)
+kettle_12 posts small blind (0.10)
+mossgarden posts big blind (0.25)
+** Dealing down cards **
+Dealt to mossgarden [ Th, 7h ]
+Quiet Forward Folds
+T. Rook folds 
+paperboat calls (0.25)
+Quiet folds 
+Quiet Heron calls (0.25)
+kettle_12 calls (0.15)
+mossgarden checks 
+** Dealing Flop ** :  [ 9s, 8c, 3d ]
+kettle_12 checks 
+mossgarden bets (0.50)
+paperboat folds 
+Quiet Heron raises 1.60 to 1.60
+kettle_12 folds 
+mossgarden calls (1.10)
+** Dealing Turn ** :  [ Jh ]
+mossgarden checks 
+Quiet Heron bets (2.10)
+mossgarden raises 6.30 to 6.30
+Quiet Heron folds 
+** Summary **
+Main Pot: $7.98 Rake: $0.42
+Board: [ 9s, 8c, 3d, Jh ]
+Quiet Heron balance $22.15, lost $3.95 (folded)
+kettle_12 balance $30.90, lost $0.25 (folded)
+mossgarden balance $56.68, bet $8.15, collected $12.18, net +$4.03
+T. Rook balance $25, didn't bet (folded)
+paperboat balance $24.85, lost $0.25 (folded)
+Quiet balance $24.35, didn't bet (folded)
+
+***** Hand History For Game 1793653339001ab3c9d0e12fg6 *****
+0.10/0.25 Texas Holdem Game Table (NL) - Mon Nov 02 21:02:19 EST 2026
+Table Table 8123999 (Real Money) -- Seat 3 is the button
+Total number of players : 2/2
+Seat 3: mossgarden ($50)
+Seat 5: paperboat ($24.60)
+mossgarden posts small blind (0.10)
+paperboat posts big blind (0.25)
+** Dealing down cards **
+Dealt to mossgarden [ Ad, 9d ]
+mossgarden raises 0.50 to 0.60
+paperboat calls (0.35)
+** Dealing Flop ** :  [ Kd, 7c, 2h ]
+paperboat checks 
+mossgarden bets (0.40)
+paperboat calls (0.40)
+** Dealing Turn ** :  [ 7s ]
+paperboat checks 
+mossgarden checks 
+** Dealing River ** :  [ As ]
+paperboat bets (1.50)
+mossgarden calls (1.50)
+** Summary **
+Main Pot: $4.75 Rake: $0.25
+Board: [ Kd, 7c, 2h, 7s, As ]
+mossgarden balance $52.25, bet $2.50, collected $4.75, net +$2.25[ Ad, 9d ] [ two pairs, aces and sevens -- Ad,As,Kd,7c,7s ]
+paperboat balance $22.10, lost $2.50[ Kc, Qc ] [ two pairs, kings and sevens -- As,Kc,Kd,7c,7s ]
+
+***** Hand History For Game 1793655612001ab3c9d0e12fg7 *****
+100/200 Tourney Texas Holdem Game Table (NL) (MTT Tournament #500123) (Buyin $4.50 + $0.50) - Mon Nov 02 21:40:12 EST 2026
+Table (500123) Table #7 (Real Money) -- Seat 6 is the button
+Total number of players : 4/6
+Seat 1: mossgarden (3150)
+Seat 2: kettle_12 (12480)
+Seat 4: T. Rook (1985)
+Seat 6: Quiet (5310)
+mossgarden posts ante (25)
+kettle_12 posts ante (25)
+T. Rook posts ante (25)
+Quiet posts ante (25)
+mossgarden posts small blind (100)
+kettle_12 posts big blind (200)
+** Dealing down cards **
+Dealt to mossgarden [ Ah, Kd ]
+T. Rook raises 1960 to 1960
+T. Rook is all-In.
+Quiet folds 
+mossgarden raises 3025 to 3125
+mossgarden is all-In.
+kettle_12 calls (2925)
+** Dealing Flop ** :  [ Ts, 6d, 2c ]
+** Dealing Turn ** :  [ Kh ]
+** Dealing River ** :  [ 3s ]
+Creating Main Pot with  5980 with T. Rook, mossgarden, kettle_12
+Creating Side Pot 1 with  2330 with mossgarden, kettle_12
+** Summary **
+Main Pot: 5980 | Side Pot 1: 2330
+Board: [ Ts, 6d, 2c, Kh, 3s ]
+mossgarden balance 2330, bet 3150, collected 2330, net -820[ Ah, Kd ] [ a pair of kings -- Ah,Kd,Kh,Ts,6d ]
+kettle_12 balance 9330, lost 3150[ Jc, Jd ] [ a pair of jacks -- Kh,Jc,Jd,Ts,6d ]
+T. Rook balance 5980, bet 1985, collected 5980, net +3995[ 6h, 6s ] [ three of a kind, sixes -- Kh,Ts,6h,6s,6d ]
+Quiet balance 5285, lost 25 (folded)
+
+***** Hand History For Game 1793657157001ab3c9d0e12fg8 *****
+0.10/0.25 Texas Holdem Game Table (NL) - Mon Nov 02 22:05:57 EST 2026
+Table Table 8123456 (Real Money) -- Seat 1 is the button
+Total number of players : 4/6
+Seat 1: Quiet Heron ($25)
+Seat 2: kettle_12 ($30)
+Seat 3: mossgarden ($45.50)
+Seat 5: paperboat ($10)
+kettle_12 posts small blind (0.10)
+mossgarden posts big blind (0.25)
+paperboat posts big blind + dead (0.35)
+** Dealing down cards **
+Dealt to mossgarden [ 8s, 8d ]
+paperboat checks 
+Quiet Heron folds 
+kettle_12 folds 
+mossgarden checks 
+** Dealing Flop ** :  [ Qc, 8h, 5s ]
+mossgarden bets (0.40)
+paperboat folds 
+** Summary **
+Main Pot: $0.66 Rake: $0.04
+Board: [ Qc, 8h, 5s ]
+Quiet Heron balance $25, didn't bet (folded)
+kettle_12 balance $29.90, lost $0.10 (folded)
+mossgarden balance $45.91, bet $0.65, collected $1.06, net +$0.41
+paperboat balance $9.65, lost $0.35 (folded)
