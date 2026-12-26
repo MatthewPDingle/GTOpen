@@ -20,12 +20,13 @@ commit that had them:
 
 A report may name such a file without linking to it: look for the same path there.
 
-To put them back in a copy of your own, run these in its folder:
+To put them back in a copy of your own, run these in its folder. The first is
+only for a copy made with `--depth 1`, and downloads about 1 GB:
 
 ```sh
+git fetch --unshallow
 git config core.longpaths true
-git fetch --depth 1 origin 70c66b46c16e6feeca67e354e4b61f4b872fad4f
-git restore --source 70c66b46c16e6feeca67e354e4b61f4b872fad4f -- research web/research
+git restore --overlay --source 70c66b46c16e6feeca67e354e4b61f4b872fad4f -- research web/research
 ```
 
 Many scripts in `tools/research` read these records, so replaying an old study
