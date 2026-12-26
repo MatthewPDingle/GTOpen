@@ -22,7 +22,7 @@
 import { api } from './api.js';
 import { readHistory, sessionLabel, usualBb } from './hand_history.js';
 import {
-  walkPreflop, flopJob, handScore, sessionSummary, counted,
+  walkPreflop, flopJob, handScore, regraded, sessionSummary, counted,
   gameNotes, gameFit, STREET_NAME, bbText, NOISE_BB, browseMenus, browseCell,
 } from './hand_check.js';
 import { preWords, timeline, num } from './hand_words.js';
@@ -313,13 +313,14 @@ export function refreshNote(flop) {
  * checked). Pure: the page and the session list both use it.
  */
 export function rowsOf(doc, results, running = false) {
+  const now = part => (part?.decisions ? { ...part, decisions: part.decisions.map(regraded) } : part);
   return (doc.hands || []).map((hand, n) => {
-    const pre = doc.pre?.[hand.id] || null;
+    const pre = now(doc.pre?.[hand.id] || null);
     const job = doc.jobs?.[hand.id] || null;
     // a flop left out as too big for the graphics card is not solved yet:
     // the row says why, and CHECK THE REST tries it again
     const got = job ? results?.[hand.id] || null : null;
-    const flop = got?.left ? null : got;
+    const flop = got?.left ? null : now(got);
     const score = pre ? handScore(hand, pre, flop, doc.skips?.[hand.id]) : null;
     const entries = timeline(hand);
     const before = pre?.decisions || [], after = (flop?.ok && flop.decisions) || [];

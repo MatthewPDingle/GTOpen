@@ -192,6 +192,28 @@ assert.equal(timeline(byId('9003')).length, 1);
   assert.equal(sideWords(alone, timeline(alone).at(-1)).text, "5 bb of BB's raise goes back");
 }
 
+// ----- non-uniform antes (BB-ante): exact pot and per-seat stacks in timeline -----
+{
+  const bba = {
+    n: 3, hero: 0, ante: 1, antes: [0, 0, 1], posts: [0, 0.5, 1], cards: ['Ah', 'Kh'], board: ['Qh', '8s', '4d'],
+    seats: [{ pos: 'BTN', stack: 20 }, { pos: 'SB', stack: 20 }, { pos: 'BB', stack: 20 }],
+    pre: [{ p: 0, a: 'raise', to: 2.5 }, { p: 1, a: 'fold' }, { p: 2, a: 'call', to: 2.5 }],
+    flop: [{ p: 2, a: 'check' }, { p: 0, a: 'bet', to: 3 }], turn: [], river: [],
+  };
+  const t = timeline(bba);
+  // pot starts at 1 ante + 0.5 SB + 1 BB = 2.5 (not 3 antes + 1.5 = 4.5)
+  near(t[0].pot, 2.5);
+  near(t[0].potNow, 2.5);
+  // flop starts at 1 ante + 2.5 BTN + 0.5 SB + 2.5 BB = 6.5 (not 8.5)
+  near(t[1].pot, 6.5);
+  assert.equal(t[1].text, 'Bet 3 (46%)');
+  // BTN paid 0 ante so has all 20 bb behind; facing a 19 bb shove from BB leaves 0 side pot
+  const shove = { ...bba, board: [], flop: [], pre: [{ p: 0, a: 'raise', to: 2.5 }, { p: 1, a: 'fold' }, { p: 2, a: 'raise', to: 19, allin: true }, { p: 0, a: 'call', to: 19 }] };
+  const ts = timeline(shove);
+  near(ts[1].side, 0);
+  near(ts[1].facing, 16.5);
+}
+
 // ----- the page's rows: each decision the check priced sits on the user's action it is about -----
 {
   const { rowsOf, summaryOf, cleanName, timeLeft, daysText, dayText, whenText, dateKey, leftOutText, newHands, knownFrom, repeatsText, fillEnds, endsText, paceText, ranText, busyText, readOpts, readFold, secondsLeft, barShare, notePace, recentPace } = await import('../web/js/my_hands.js');

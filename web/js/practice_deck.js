@@ -85,7 +85,7 @@ export function graded(d, i) {
   const off = !same && !closes(d, i) && !((d.freqs[i] || 0) >= playedOf(d)) && !inTheMix(d, i);
   const out = {
     ...d, chosen: i, off,
-    loss: off ? null : lossOf(d.evs, d.freqs, i, playedOf(d)),
+    loss: off ? null : lossOf(d.evs, d.freqs, i, playedOf(d), d.actions),
     rough: same && !!d.rough, aside: same && !!d.aside,
   };
   if (!same) delete out.why;

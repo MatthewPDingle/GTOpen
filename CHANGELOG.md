@@ -2,13 +2,22 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.72.5 - 2026-12-27
+## 1.72.6 - 2026-12-27
 
 - Three players: a save somebody else gave you can no longer run hidden code in the page. The code could sit in a seat's name, and ran as soon as Browse showed it. Seat names now lose the characters `< > & " '` and the backtick, as the names of two players already did.
 - Reports: the progress of a new run shows also on a slow connection. A late reply from the moment before RUN REPORT could keep it off the page until a refresh.
 - Preflop Lab: on the pre-solved charts, a line you clicked right after opening the page stays. It jumped back to the start when the game from before was read in.
 - Browse, three players: EXPLOIT for a player who has folded no longer fills the grid with 0.00.
 - What is in the page works after a refresh, the rest arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and fixed these (pull request 351).
+
+## 1.72.5 - 2026-12-27
+
+- My Hands and Practice: your call or raise is now compared with folding every time. Where the solve's whole range folds less than 5% of the time, the fold was left out, so a call that was worse than folding could show as no loss at all.
+- Hands you checked before get the corrected grade too, with nothing solved again. Refresh the page.
+- Folding where the solve hardly ever folds no longer sets off an extra solve of the flop. And where a rare bet of yours does, WHY keeps the comparison with a check or a bet the range makes 5% to 10% of the time; it used to drop out.
+- The replay's pot, stacks and result are right where the big blind alone pays the ante and where a player posts a dead blind, in files you drop from now on. A hand where the all-in was cashed out and the file names no winner shows your result.
+- Hand histories with amounts such as "€1,50" are read, and so are those whose first line starts with a name such as "PokerStars.es".
+- The solver part of this arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and fixed all but the second point (pull request 350).
 
 ## 1.72.4 - 2026-12-26
 
