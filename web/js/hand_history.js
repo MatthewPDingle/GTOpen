@@ -18,6 +18,8 @@
 // once the action is made. `odd` says in a few words why a hand cannot be
 // checked (a straddle, a dead blind, a bomb pot); such a hand is still
 // listed. Hands of another game (Omaha, a bomb pot) are counted and left out.
+// `ante` is what every seat paid; where they paid different antes (a big blind
+// ante, a dead blind) it is the biggest, and `antes` has each seat's.
 // A tournament hand has `tour`, the tournament's number as the file has it
 // ('' when it has none): whether it can be checked depends on its stacks and
 // the game (`gameFit` in hand_check.js). In a knockout tournament it also has

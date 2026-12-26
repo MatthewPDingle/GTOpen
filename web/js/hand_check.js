@@ -18,6 +18,7 @@
 import { RARE_STEP, UNSOLVED_LINE } from './preflop_reach.js';
 import { straddleSeats } from './preflop_straddle.js';
 import { needToWin } from './icm.js';
+import { PLAYED } from './why.js';
 
 export const RANKS = '23456789TJQKA';
 /** Under this many bb a loss is noise of the solve, not a mistake. */
@@ -668,6 +669,20 @@ export const inTheMix = (d, a = d?.chosen) => (mixOf(d)?.[a] || 0) >= MIXED;
 /** A decision's loss as the list counts it: noise is nothing, and so is an
  *  action the solve itself takes with these cards. */
 export const counted = d => (Number.isFinite(d?.loss) && d.loss >= NOISE_BB && !inTheMix(d) ? d.loss : 0);
+
+/**
+ * A kept decision, graded as a check would grade it now. Until 1.72.4 a fold
+ * the range hardly takes did not count as solved, so a call that was worse
+ * than folding lost nothing, and such a fold before the flop had a rough
+ * price. All it takes is kept with the decision; one that is right already
+ * comes back as it is.
+ */
+export function regraded(d) {
+  const fold = d?.actions?.findIndex(a => a.kind === 'fold') ?? -1;
+  const played = d?.street === 'pre' ? RARE_STEP : PLAYED;
+  if (fold < 0 || !d.evs || !(d.freqs?.[fold] < played)) return d;
+  return { ...d, loss: lossOf(d.evs, d.freqs, d.chosen, played, d.actions), rough: !!d.rough && d.chosen !== fold };
+}
 
 /** The action the solve likes best for the user's cards among the solved ones. */
 export function bestAction(d, played = 0) {
