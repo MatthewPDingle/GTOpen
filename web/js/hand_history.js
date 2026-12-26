@@ -38,7 +38,7 @@
 
 import { positionsFor } from './seat_names.js';
 
-const HEADER = /^(?:[A-Za-z]+ )*?(?:Hand|Game) #([A-Za-z0-9-]+)\s*:/;
+const HEADER = /^(?:[A-Za-z0-9.-]+ )*?(?:Hand|Game) #([A-Za-z0-9-]+)\s*:/;
 const TOURNAMENT = /Tournament|Tourney|Sit ?& ?Go|Spin/i;
 // A tournament with bounties: the site's word for it, or a buy-in in three
 // parts ("$4.60+$4.60+$0.80": prize pool, bounty, fee), whose middle is what
@@ -54,10 +54,20 @@ export function gameOf(head) {
   return (/Hold'?em/i.test(text) && /No Limit/i.test(text)) || /\bNLH\b/.test(text) ? 'holdem' : 'other';
 }
 
-/** "$1,250.50", "₮0.25", "100" as a number; NaN when there is none. */
+/** "$1,250.50", "€1,50", "€1.250,50", "₮0.25", "100" as a number; NaN when there is none. */
 export function amount(text) {
-  const m = String(text ?? '').replace(/,/g, '').match(/\d+(?:\.\d+)?|\.\d+/);
-  return m ? parseFloat(m[0]) : NaN;
+  const m = String(text ?? '').match(/\d+(?:[.,]\d+)*|\.\d+/);
+  if (!m) return NaN;
+  let s = m[0];
+  const comma = s.lastIndexOf(','), dot = s.lastIndexOf('.');
+  if (comma >= 0 && dot >= 0) {
+    s = comma > dot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  } else if (comma >= 0) {
+    s = s.indexOf(',') === comma && s.length - comma - 1 <= 2 ? s.replace(',', '.') : s.replace(/,/g, '');
+  } else if (dot >= 0 && s.indexOf('.') !== dot) {
+    s = s.replace(/\./g, '');
+  }
+  return parseFloat(s);
 }
 
 /** "Ah", "10h" or "ah" as "Ah"; null for anything else. */
@@ -134,7 +144,7 @@ export function readHand(lines) {
   const names = seated.map(s => s.name);
 
   // what was posted
-  const posted = new Map(seated.map(s => [s.name, { ante: 0, blind: 0, kind: '' }]));
+  const posted = new Map(seated.map(s => [s.name, { ante: 0, blind: 0, both: 0, kind: '' }]));
   let bbPoster = null, sbPoster = null, bbChips = 0;
   for (const line of lines.slice(1, deal)) {
     // money the card room puts in the pot before the deal: "SPLASH dropped ₮0.40"
@@ -149,15 +159,22 @@ export function readHand(lines) {
     if (!m) { odd('an unusual blind'); continue; }
     const chips = amount(m[2]);
     if (/ante/.test(m[1])) p.ante += chips;
-    else if (m[1] === 'small blind' && !sbPoster) { sbPoster = who; p.blind += chips; p.kind = 'sb'; }
-    else if (m[1] === 'big blind' && !bbPoster) { bbPoster = who; p.blind += chips; p.kind = 'bb'; bbChips = chips; }
+    else if (m[1] === 'small blind' && !sbPoster && !/\bdead\b/i.test(rest)) { sbPoster = who; p.blind += chips; p.kind = 'sb'; }
+    else if (m[1] === 'big blind' && !bbPoster && !/\bdead\b/i.test(rest)) { bbPoster = who; p.blind += chips; p.kind = 'bb'; bbChips = chips; }
     else if (m[1] === 'straddle') { p.blind += chips; odd('a straddle'); }
+    else if (/small\s*(?:&|and)\s*big blinds/i.test(m[1])) { p.both += chips; odd('an extra blind was posted'); }
+    else if (/dead/i.test(m[1]) || /\bdead\b/i.test(rest)) { p.ante += chips; odd('an extra blind was posted'); }
     else { p.blind += chips; odd('an extra blind was posted'); }
   }
   // the stakes: "(0.50/1.00" in the header, else the big blind that was posted
   const stakes = head.match(/\(\D{0,3}([\d.,]+)\s*\/\s*\D{0,3}([\d.,]+)/);
   const bb = stakes ? amount(stakes[2]) : bbChips;
   if (!(bb > 0)) return odd('no big blind');
+  for (const p of posted.values()) {
+    if (!(p.both > 0)) continue;
+    if (p.both > bb) { p.ante += p.both - bb; p.blind += bb; }
+    else p.blind += p.both;
+  }
   hand.bb = bb;
   if (!bbPoster) return odd('no big blind was posted');
   if (bbChips < bb - 1e-9) odd('the big blind was short');
@@ -178,7 +195,10 @@ export function readHand(lines) {
   }
   const antes = order.map(s => posted.get(s.name).ante);
   hand.ante = r4(Math.max(...antes) / bb);
-  if (antes.some(a => Math.abs(a - antes[0]) > 1e-9)) odd('not everyone paid the same ante');
+  if (antes.some(a => Math.abs(a - antes[0]) > 1e-9)) {
+    hand.antes = antes.map(a => r4(a / bb));
+    odd('not everyone paid the same ante');
+  }
   hand.posts = order.map(s => r4(posted.get(s.name).blind / bb));
   hand.seats = order.map((s, i) => ({ pos: pos[i], stack: r4(s.chips / bb) }));
   if (hand.ko && start > 0 && order.every(s => s.bounty >= 0)) hand.heads = order.map(s => r4(s.bounty / start));
@@ -187,7 +207,7 @@ export function readHand(lines) {
   let street = 'pre';
   const put = order.map(s => posted.get(s.name).blind);   // chips in on this street
   const left = order.map((s, i) => s.chips - antes[i] - put[i]);
-  let high = Math.max(...put);
+  let high = Math.max(bb, ...put);
   // how it ended: once the action is over only who showed and who took what
   // is read. `run` is the board those lines belong to (0 the first).
   const runs = [];
@@ -235,18 +255,19 @@ export function readHand(lines) {
       continue;
     }
     const who = speaker(line, names);
-    if (!who) {
+    const got = taker(line, names);
+    if (got && (!who || got.name.length > who.length)) {
       // "<name> collected ₮5.70 from pot" (also "from side pot"), and CoinPoker's
       // "<name> cashed out the hand for ₮0.45 | Cash Out Fee ₮0.01"
-      const got = taker(line, names);
-      const chips = got ? amount(got.rest.replace(/^\D*/, '')) : NaN;
-      if (got && Number.isFinite(chips)) {
+      const chips = amount(got.rest.replace(/^\D*/, ''));
+      if (Number.isFinite(chips)) {
         const p = index.get(got.name);
         const to = got.cashed ? out : runAt(run).won;
         to[p] = r4((to[p] || 0) + chips / bb);
       }
       continue;
     }
+    if (!who) continue;
     const p = index.get(who);
     const rest = line.slice(who.length + 2);
     // "shows [Qs Qc] (Three Of A Kind)": the cards, and the file's words for the hand

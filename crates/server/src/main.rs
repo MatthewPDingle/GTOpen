@@ -4750,10 +4750,13 @@ fn board_why(
     };
     let from = copy.as_ref().unwrap_or(solver);
     let side = match &copy {
-        Some(c) => Some(
-            c.reasons_plan(path, Some(shown.base), Some(shown.target))
-                .map_err(BoardErr::Failed)?,
-        ),
+        Some(c) => {
+            let mut p = c
+                .reasons_plan(path, Some(shown.base), Some(shown.target))
+                .map_err(BoardErr::Failed)?;
+            p.mark_solved(true, true);
+            Some(p)
+        }
         None => None,
     };
     let plan = side.as_ref().unwrap_or(&shown);

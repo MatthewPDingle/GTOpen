@@ -295,5 +295,111 @@ assert.equal(gameOf("PokerStars Hand #1: Hold'em No Limit ($1/$2)"), 'holdem');
 // text that is not a hand history at all
 assert.deepEqual(readHistory('hello\nworld'), { hands: [], skipped: 0, left: { bomb: 0, other: 0 } });
 
+// ----- European decimals, site prefixes with digits/dots, taker prefix collision -----
+assert.equal(amount('€1,50'), 1.5);
+assert.equal(amount('€0,5'), 0.5);
+assert.equal(amount('€1.250,50'), 1250.5);
+assert.equal(amount('€1.000.000,50'), 1000000.5);
+assert.equal(amount('20,300'), 20300);
+assert.equal(amount('1,000,000'), 1000000);
+{
+  const euro = readHistory([
+    "888poker Hand #7788: Hold'em No Limit (€0,50/€1,00 EUR) - 2026/12/01 12:00:00",
+    "Table 'Madrid' 2-max Seat #1 is the button",
+    'Seat 1: Hero (€100,50 in chips)', 'Seat 2: Vill (€1.250,50 in chips)',
+    'Hero: posts small blind €0,50', 'Vill: posts big blind €1,00',
+    '*** HOLE CARDS ***', 'Dealt to Hero [Ah Ad]',
+    'Hero: raises €1,50 to €2,50', 'Vill: folds',
+    'Hero collected €2,00 from pot',
+  ].join('\n')).hands[0];
+  assert.equal(euro.id, '7788');
+  assert.equal(euro.odd, null);
+  assert.equal(euro.bb, 1);
+  assert.deepEqual(euro.seats.map(s => s.stack), [100.5, 1250.5]);
+  assert.deepEqual(euro.pre[0], { p: 0, a: 'raise', to: 2.5 });
+  assert.deepEqual(euro.end, { won: { 0: 2 } });
+  assert.equal(splitHands("PokerStars.es Hand #42: Hold'em No Limit (€0,50/€1,00)").length, 1);
+}
+{
+  // seated player "d" must not swallow "d: the great collected $5 from pot"
+  const col = readHand([
+    "PokerStars Hand #88: Hold'em No Limit ($0.50/$1.00 USD) - 2026/12/01 12:00:00",
+    "Table 'T' 3-max Seat #1 is the button",
+    'Seat 1: d: the great ($100 in chips)', 'Seat 2: d ($100 in chips)', 'Seat 3: Hero ($100 in chips)',
+    'd: posts small blind $0.50', 'Hero: posts big blind $1',
+    '*** HOLE CARDS ***', 'Dealt to Hero [Kh Qd]',
+    'd: the great: raises $2 to $3', 'd: folds', 'Hero: folds',
+    'd: the great collected $2.50 from pot',
+  ]);
+  assert.equal(col.odd, null);
+  assert.deepEqual(col.end, { won: { 0: 2.5 } });
+}
+
+// ----- non-uniform antes (BB-ante), dead SB + live BB, short all-in BB -----
+{
+  // uniform antes leave `antes` unset
+  assert.equal(anted.antes, undefined);
+  // BB-ante: only BB posts the ante
+  const bba = readHand([
+    "PokerStars Hand #91: Tournament #1, Hold'em No Limit - Level I (50/100)",
+    "Table '1 1' 3-max Seat #1 is the button",
+    'Seat 1: Hero (10000 in chips)', 'Seat 2: P2 (10000 in chips)', 'Seat 3: P3 (10000 in chips)',
+    'P3: posts the ante 100',
+    'P2: posts small blind 50', 'P3: posts big blind 100',
+    '*** HOLE CARDS ***', 'Dealt to Hero [7c 2d]',
+    'Hero: folds', 'P2: raises 200 to 250', 'P3: folds',
+    'P2 collected 300 from pot',
+  ]);
+  assert.equal(bba.odd, 'not everyone paid the same ante');
+  assert.equal(bba.ante, 1);
+  assert.deepEqual(bba.antes, [0, 0, 1]);
+
+  // returning player posts small & big blinds $1.50: $0.50 dead (ante), $1 live (blind)
+  const dead = readHand([
+    "PokerStars Hand #92: Hold'em No Limit ($0.50/$1.00 USD) - 2026/12/01 12:00:00",
+    "Table 'T' 4-max Seat #2 is the button",
+    'Seat 1: Hero ($100 in chips)', 'Seat 2: BTN ($100 in chips)',
+    'Seat 3: SB ($100 in chips)', 'Seat 4: BB ($100 in chips)',
+    'SB: posts small blind $0.50', 'BB: posts big blind $1.00',
+    'Hero: posts small & big blinds $1.50',
+    '*** HOLE CARDS ***', 'Dealt to Hero [As Kd]',
+    'Hero: checks', 'BTN: raises $2 to $3', 'SB: folds', 'BB: folds', 'Hero: calls $2',
+    'BTN collected $8.00 from pot',
+  ]);
+  assert.equal(dead.odd, 'an extra blind was posted');
+  assert.deepEqual(dead.posts, [1, 0, 0.5, 1]);
+  assert.deepEqual(dead.antes, [0.5, 0, 0, 0]);
+  assert.deepEqual(dead.pre.at(-1), { p: 0, a: 'call', to: 3 });
+
+  // dead blind alone goes into ante, not live blind
+  const deadOnly = readHand([
+    "PokerStars Hand #93: Hold'em No Limit ($0.50/$1.00 USD) - 2026/12/01 12:00:00",
+    "Table 'T' 4-max Seat #2 is the button",
+    'Seat 1: Hero ($100 in chips)', 'Seat 2: BTN ($100 in chips)',
+    'Seat 3: SB ($100 in chips)', 'Seat 4: BB ($100 in chips)',
+    'SB: posts small blind $0.50', 'BB: posts big blind $1.00',
+    'Hero: posts dead blind $0.50',
+    '*** HOLE CARDS ***', 'Dealt to Hero [As Kd]',
+    'Hero: folds', 'BTN: folds', 'SB: folds',
+    'BB collected $2.00 from pot',
+  ]);
+  assert.equal(deadOnly.odd, 'an extra blind was posted');
+  assert.deepEqual(deadOnly.posts, [0, 0, 0.5, 1]);
+  assert.deepEqual(deadOnly.antes, [0.5, 0, 0, 0]);
+
+  // short all-in BB (< SB): preflop limp is still to 1 bb, not clamped to 0.5 bb
+  const shortBb = readHand([
+    "PokerStars Hand #94: Hold'em No Limit ($0.50/$1.00 USD) - 2026/12/01 12:00:00",
+    "Table 'T' 3-max Seat #1 is the button",
+    'Seat 1: Hero ($100 in chips)', 'Seat 2: SB ($100 in chips)', 'Seat 3: BB ($0.30 in chips)',
+    'SB: posts small blind $0.50', 'BB: posts big blind $0.30 and is all-in',
+    '*** HOLE CARDS ***', 'Dealt to Hero [Ah Kh]',
+    'Hero: calls $1.00', 'SB: calls $0.50',
+    'Hero collected $2.30 from pot',
+  ]);
+  assert.equal(shortBb.odd, 'the big blind was short');
+  assert.deepEqual(shortBb.pre, [{ p: 0, a: 'call', to: 1 }, { p: 1, a: 'call', to: 1 }]);
+}
+
 function positionsOf(n) { return { 5: ['HJ', 'CO', 'BTN', 'SB', 'BB'] }[n]; }
 console.log('hand history reader: ok');

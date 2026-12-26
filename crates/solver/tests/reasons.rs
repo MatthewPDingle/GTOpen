@@ -955,7 +955,7 @@ fn split_piece_by_piece(
         .map(|(i, mut units)| {
             let v = hands[i].valid as f64;
             units.values_mut().for_each(|x| *x /= v);
-            (v > 1e-9).then(|| (gain[i] / v, units))
+            (v > 1e-9 && strong(&spot.hands[p][i]).is_some()).then(|| (gain[i] / v, units))
         })
         .collect()
 }
@@ -1375,4 +1375,320 @@ fn how_the_pot_ends_adds_up_and_never_says_what_the_cards_rule_out() {
     // twins in one piece
     let s = solve("Ks8s4s2d", 60);
     check_the_ends(&s, &[act(0)], None, None);
+}
+
+/// A combo that shares a card with the dealt turn or river card is dead:
+/// `reasons_one` must not panic and both `reasons_one` and `bet_reasons` must
+/// emit `gain: None, parts: None` with no `Against` entries.
+#[test]
+fn reasons_one_on_dead_turn_combo_returns_none_without_panicking() {
+    let s = solve_all_streets("Ks8s4d", 20);
+    let card9c = solver::cards::card_from_str("9c").unwrap();
+    let card9h = solver::cards::card_from_str("9h").unwrap();
+    // canonical turn 9c and isomorphic non-canonical turn 9h
+    for (card_name, dead_card, live_card) in [("9c", card9c, card9h), ("9h", card9h, card9c)] {
+        let turn = [
+            act(0),
+            act(0),
+            PathStep::Card {
+                card: card_name.into(),
+            },
+        ];
+        let plan = s.reasons_plan(&turn, None, None).unwrap();
+        assert_eq!(plan.player, 0);
+        let g = groups(&s, 1);
+        let dead = s.spot.hands[0]
+            .iter()
+            .position(|h| h.c1 == dead_card || h.c2 == dead_card)
+            .expect("range_oop contains 99/98s");
+        let (one, against) = s.reasons_one(&plan, dead, &g).unwrap();
+        assert!(one.gain.is_none() && one.parts.is_none(), "{}", one.combo);
+        assert!(against.is_empty(), "{}", one.combo);
+        let live = s.spot.hands[0]
+            .iter()
+            .position(|h| {
+                (h.c1 == live_card || h.c2 == live_card) && h.c1 != dead_card && h.c2 != dead_card
+            })
+            .expect("other 9x combo is live");
+        let (live_one, live_against) = s.reasons_one(&plan, live, &g).unwrap();
+        assert!(
+            live_one.gain.is_some() && !live_against.is_empty(),
+            "{}",
+            live_one.combo
+        );
+        // every hand (dead and live) agrees between bet_reasons and reasons_one
+        assert!(check_one_hand_at_a_time(&s, &turn, None, None) > 20);
+    }
+}
+
+/// `reasons_plan` canonicalizes card steps before walking so locks on a
+/// non-canonical turn/river branch take effect, while mapping groups, hands,
+/// and `Against` indices back to the browsed branch (including 3-cycles).
+#[test]
+fn canonical_reasons_plan_respects_locks_on_non_canonical_turn() {
+    use solver::query::{HandEdit, LockMode};
+    let mut s = solve_all_streets("Ks8s4d", 30);
+    assert_eq!(s.spot.suit_perms.len(), 2, "c and h are interchangeable");
+    let turn_c = [act(0), act(0), PathStep::Card { card: "9c".into() }];
+    let turn_h = [act(0), act(0), PathStep::Card { card: "9h".into() }];
+
+    // Lock OOP's turn decision on non-canonical 9h with distinct per-combo
+    // frequencies for AhQh vs AcQc, and lock IP's reply to fold 100%.
+    s.lock_node(
+        &turn_h,
+        LockMode::Hands {
+            edits: vec![
+                HandEdit {
+                    combo: "AhQh".into(),
+                    freqs: vec![0.05, 0.95],
+                },
+                HandEdit {
+                    combo: "AcQc".into(),
+                    freqs: vec![0.85, 0.15],
+                },
+            ],
+        },
+        "turn bet lock".into(),
+    )
+    .unwrap();
+    let reply_h = [act(0), act(0), PathStep::Card { card: "9h".into() }, act(1)];
+    let na = s.node_view(&reply_h).unwrap().actions.len();
+    let mut all_fold = vec![0.0; na];
+    all_fold[0] = 1.0;
+    s.lock_node(
+        &reply_h,
+        LockMode::Range { freqs: all_fold },
+        "ip folds all".into(),
+    )
+    .unwrap();
+    // Intentionally query BEFORE ensure_symmetric(): canonicalization must
+    // still see the locks on 9h's canonical representative 9c.
+    let mut groups_h = vec![0u16; s.spot.hands[1].len()];
+    let mut groups_c = vec![0u16; s.spot.hands[1].len()];
+    let has_suit = |c1: u8, c2: u8, suit: u8| c1 % 4 == suit && c2 % 4 == suit;
+    for (j, h) in s.spot.hands[1].iter().enumerate() {
+        // label hands suited in the turn's suit as 1, the swapped suit as 2
+        groups_h[j] = if has_suit(h.c1, h.c2, 2) {
+            1
+        } else if has_suit(h.c1, h.c2, 0) {
+            2
+        } else {
+            0
+        };
+        groups_c[j] = if has_suit(h.c1, h.c2, 0) {
+            1
+        } else if has_suit(h.c1, h.c2, 2) {
+            2
+        } else {
+            0
+        };
+    }
+
+    let view_h = s.bet_reasons(&turn_h, None, None, &groups_h).unwrap();
+    let view_c = s.bet_reasons(&turn_c, None, None, &groups_c).unwrap();
+    fn by<'a>(
+        v: &'a solver::reasons::ReasonsView,
+        combo: &str,
+    ) -> &'a solver::reasons::ReasonsHand {
+        v.hands.iter().find(|h| h.combo == combo).unwrap()
+    }
+    let ahqh_h = by(&view_h, "AhQh");
+    let acqc_h = by(&view_h, "AcQc");
+    let acqc_c = by(&view_c, "AcQc");
+    assert!((ahqh_h.freq - 0.95).abs() < 1e-4, "{}", ahqh_h.freq);
+    assert!((acqc_h.freq - 0.15).abs() < 1e-4, "{}", acqc_h.freq);
+    assert!(
+        (ahqh_h.gain.unwrap() - acqc_c.gain.unwrap()).abs() < 1e-5,
+        "{:?} vs {:?}",
+        ahqh_h.gain,
+        acqc_c.gain
+    );
+    let parts_h = ahqh_h.parts.unwrap();
+    let parts_c = acqc_c.parts.unwrap();
+    for (k, (a, b)) in parts_h.iter().zip(parts_c).enumerate() {
+        assert!((a - b).abs() < 1e-5, "part {k}");
+    }
+    // IP is locked to fold 100%, so call/raise parts must all be zero
+    let idx = |name: &str| PARTS.iter().position(|&p| p == name).unwrap();
+    for p in ["value", "draw", "later", "block", "pays", "bloat", "raised"] {
+        assert!(parts_h[idx(p)].abs() < 1e-5, "{p}: {}", parts_h[idx(p)]);
+    }
+    // `who` matches across suit-swapped groups
+    for (k, (wh, wc)) in ahqh_h.who.iter().zip(&acqc_c.who).enumerate() {
+        assert_eq!(wh.len(), wc.len(), "who {k}");
+        for (a, b) in wh.iter().zip(wc) {
+            assert_eq!(a.0, b.0);
+            assert!((a.1 - b.1).abs() < 1e-4);
+        }
+    }
+
+    // `reasons_one` maps hand index and `Against` holdings back to 9h
+    let plan_h = s.reasons_plan(&turn_h, None, None).unwrap();
+    let idx_ahqh = view_h.hands.iter().position(|h| h.combo == "AhQh").unwrap();
+    let (one_h, against_h) = s.reasons_one(&plan_h, idx_ahqh, &groups_h).unwrap();
+    assert_eq!(one_h.combo, "AhQh");
+    assert!((one_h.gain.unwrap() - ahqh_h.gain.unwrap()).abs() < 1e-5);
+    assert!(!against_h.is_empty());
+    let turn_h_card = solver::cards::card_from_str("9h").unwrap();
+    for a in &against_h {
+        let opp = &s.spot.hands[1][a.hand as usize];
+        assert!(
+            ![opp.c1, opp.c2].contains(&one_h.c1)
+                && ![opp.c1, opp.c2].contains(&one_h.c2)
+                && ![opp.c1, opp.c2].contains(&turn_h_card),
+            "holding {} conflicts with AhQh or 9h",
+            solver::combo_to_string(opp.c1, opp.c2)
+        );
+    }
+
+    // Non-involutive 3-cycle permutation on a monochrome flop (turn 9d, river 2h -> 9c, 2d)
+    let s3 = solve_all_streets("Ks8s4s", 15);
+    let river = [
+        act(0),
+        act(0),
+        PathStep::Card { card: "9d".into() },
+        act(0),
+        act(0),
+        PathStep::Card { card: "2h".into() },
+    ];
+    let (river_c, perm) = s3.canonical_path_with_perm(&river);
+    let sq: [u8; 4] = [0, 1, 2, 3].map(|x| perm[perm[x] as usize]);
+    assert_ne!(sq, [0, 1, 2, 3], "expected a 3-cycle perm, got {perm:?}");
+
+    // Suit-sensitive opponent groups: turn suit -> 1, river suit -> 2, third off-board suit -> 3.
+    // Swapping perm and inv_perm in permute_groups would scramble these three groups.
+    let suit_groups = |turn_s: u8, river_s: u8, third_s: u8| -> Vec<u16> {
+        s3.spot.hands[1]
+            .iter()
+            .map(|h| {
+                let (s1, s2) = (h.c1 % 4, h.c2 % 4);
+                if s1 != s2 {
+                    0
+                } else if s1 == turn_s {
+                    1
+                } else if s1 == river_s {
+                    2
+                } else if s1 == third_s {
+                    3
+                } else {
+                    0
+                }
+            })
+            .collect()
+    };
+    let g_b = suit_groups(1, 2, 0);
+    let g_c = suit_groups(0, 1, 2);
+    let v_b = s3.bet_reasons(&river, None, None, &g_b).unwrap();
+    let v_c = s3.bet_reasons(&river_c, None, None, &g_c).unwrap();
+    // Under perm (d->c, h->d, c->h): AdQd on (9d,2h) == AcQc on (9c,2d),
+    // and AhQh on (9d,2h) == AdQd on (9c,2d).
+    for (b_combo, c_combo) in [("AdQd", "AcQc"), ("AhQh", "AdQd")] {
+        let hb = by(&v_b, b_combo);
+        let hc = by(&v_c, c_combo);
+        assert!(
+            (hb.gain.unwrap() - hc.gain.unwrap()).abs() < 1e-5,
+            "{b_combo} vs {c_combo}"
+        );
+        for (k, (wb, wc)) in hb.who.iter().zip(&hc.who).enumerate() {
+            assert_eq!(wb.len(), wc.len(), "{b_combo} who {k}");
+            for (a, b) in wb.iter().zip(wc) {
+                assert_eq!(a.0, b.0, "{b_combo} who {k}");
+                assert!((a.1 - b.1).abs() < 1e-4, "{b_combo} who {k}");
+            }
+        }
+    }
+    // Dead 9d combo returns None without panicking, and live AdQd Against holdings
+    // never contain 9d, 2h, Ad, or Qd.
+    let plan_b = s3.reasons_plan(&river, None, None).unwrap();
+    let card9d = solver::cards::card_from_str("9d").unwrap();
+    let card2h = solver::cards::card_from_str("2h").unwrap();
+    let dead_9d = s3.spot.hands[0]
+        .iter()
+        .position(|h| h.c1 == card9d || h.c2 == card9d)
+        .expect("range_oop contains 99/98s");
+    assert!(v_b.hands[dead_9d].gain.is_none() && v_b.hands[dead_9d].parts.is_none());
+    let (one_dead, against_dead) = s3.reasons_one(&plan_b, dead_9d, &g_b).unwrap();
+    assert!(one_dead.gain.is_none() && against_dead.is_empty());
+
+    let idx_adqd = v_b.hands.iter().position(|h| h.combo == "AdQd").unwrap();
+    let (one_adqd, against_adqd) = s3.reasons_one(&plan_b, idx_adqd, &g_b).unwrap();
+    assert!(!against_adqd.is_empty());
+    for a in &against_adqd {
+        let opp = &s3.spot.hands[1][a.hand as usize];
+        assert!(
+            ![opp.c1, opp.c2].contains(&one_adqd.c1)
+                && ![opp.c1, opp.c2].contains(&one_adqd.c2)
+                && ![opp.c1, opp.c2].contains(&card9d)
+                && ![opp.c1, opp.c2].contains(&card2h),
+            "holding {} conflicts with AdQd or 9d/2h",
+            solver::combo_to_string(opp.c1, opp.c2)
+        );
+    }
+    assert!(check_one_hand_at_a_time(&s3, &river, None, None) > 20);
+}
+
+/// `play_sometimes` halves non-locked action shares, which drops an originally
+/// solved `[PLAYED, 2 * PLAYED)` action below `PLAYED`. `mark_solved` restores
+/// its solved status and best-reply root.
+#[test]
+fn mark_solved_preserves_solved_actions_halved_by_play_sometimes() {
+    use solver::query::{HandEdit, LockMode};
+    let mut s = solve_sized("Ks8s4d2c", 40, "33,100");
+    let path = [act(0)];
+    // Check = 1% (unsolved), Bet 33% = 91% (solved), Bet 100% = 8% (solved)
+    let edits = s.spot.hands[1]
+        .iter()
+        .map(|h| HandEdit {
+            combo: solver::combo_to_string(h.c1, h.c2),
+            freqs: vec![0.01, 0.91, 0.08],
+        })
+        .collect();
+    s.lock_node(&path, LockMode::Hands { edits }, "three-way".into())
+        .unwrap();
+    for _ in 0..20 {
+        s.iterate();
+    }
+    s.ensure_symmetric();
+
+    let orig = s.reasons_plan(&path, Some(0), Some(2)).unwrap();
+    assert!(!orig.base_solved && orig.target_solved);
+    assert_eq!(orig.unsolved(), vec![0]);
+
+    let mut copy = s.fork().unwrap();
+    copy.play_sometimes(&path, &orig.unsolved()).unwrap();
+    for _ in 0..40 {
+        copy.iterate();
+    }
+    copy.ensure_symmetric();
+
+    let mut side = copy.reasons_plan(&path, Some(0), Some(2)).unwrap();
+    // On the copy, Bet 100% was halved from 8% to ~4% < PLAYED
+    assert!(side.base_solved);
+    assert!(!side.target_solved, "target share {}", side.target_share);
+
+    side.mark_solved(true, true);
+    assert!(side.base_solved && side.target_solved && side.unsolved().is_empty());
+
+    let g = groups(&copy, 0);
+    let mut acc = copy.reasons_acc(&side, &g).unwrap();
+    copy.reasons_step(&side, 0..side.len(), &g, &mut acc);
+    let view = copy.reasons_finish(&side, &acc);
+    assert!(view.base_solved && view.target_solved);
+
+    let exploit = copy.exploit_view(&path, 1).unwrap();
+    let mut checked = 0;
+    for (h, e) in view.hands.iter().zip(&exploit.hands) {
+        let Some(gain) = h.gain else { continue };
+        let evs = e.evs.as_ref().unwrap();
+        let gap = evs[2].unwrap() - evs[0].unwrap();
+        assert!((gain - gap).abs() < 5e-3, "{}: {gain} vs {gap}", h.combo);
+        checked += 1;
+    }
+    assert!(checked > 20);
+
+    // Calling mark_solved(false, true) when base is fold keeps base_solved true
+    let facing = [act(0), act(1)];
+    let mut fold_plan = s.reasons_plan(&facing, Some(0), Some(1)).unwrap();
+    fold_plan.mark_solved(false, true);
+    assert!(fold_plan.base_solved && fold_plan.target_solved);
 }

@@ -469,13 +469,23 @@ pub(crate) fn same_combo(h: (u8, u8), want: (u8, u8)) -> bool {
 
 /// What the played action gave up: the best solved action's value less its
 /// own. Another action the range hardly takes is not solved, so it cannot be
-/// "the best"; the played one always counts (it was solved on if need be).
-fn loss_of(evs: &[Option<f32>], freqs: &[f64], chosen: usize) -> Option<f64> {
+/// "the best"; a fold has no line after it so it is always solved, and the
+/// played one always counts (it was solved on if need be).
+fn loss_of(
+    evs: &[Option<f32>],
+    freqs: &[f64],
+    actions: &[solver::query::ActionView],
+    chosen: usize,
+) -> Option<f64> {
     let mine = evs.get(chosen).copied().flatten()? as f64;
     let best = evs
         .iter()
         .enumerate()
-        .filter(|(a, _)| *a == chosen || freqs[*a] >= PLAYED as f64)
+        .filter(|(a, _)| {
+            *a == chosen
+                || actions.get(*a).is_some_and(|act| act.kind == "fold")
+                || freqs.get(*a).is_some_and(|&f| f >= PLAYED as f64)
+        })
         .filter_map(|(_, v)| v.map(|v| v as f64))
         .fold(f64::NEG_INFINITY, f64::max);
     Some((best - mine).max(0.0))
@@ -490,6 +500,11 @@ struct Decision<'a> {
     view: &'a solver::query::NodeView,
     who: usize,
     want: (u8, u8),
+    /// Pre-`play_sometimes` range frequencies (so actions originally in
+    /// `[PLAYED, 2 * PLAYED)` stay solved after `play_sometimes` halves them).
+    freqs: &'a [f64],
+    /// Action solved on via `play_sometimes`, if any.
+    aside: Option<usize>,
 }
 
 /// One split as the results keep it, or why there is none (`split_of`).
@@ -673,10 +688,21 @@ fn split_of(
         view,
         who,
         want,
+        freqs,
+        aside,
     } = *at;
-    let plan = solver
+    let mut plan = solver
         .reasons_plan(path, base, target)
         .map_err(|_| "plain")?;
+    if let Some(played) = aside {
+        let solved = |a: usize, already: bool| {
+            already || a == played || freqs.get(a).is_some_and(|&f| f >= PLAYED as f64)
+        };
+        plan.mark_solved(
+            solved(plan.base, plan.base_solved),
+            solved(plan.target, plan.target_solved),
+        );
+    }
     let key = (plan.base, plan.target);
     if let Some((_, known)) = seen.known.iter().find(|(k, _)| *k == key) {
         return known.clone();
@@ -845,6 +871,8 @@ pub(crate) fn answer_whys(
         view,
         who,
         want,
+        freqs: &[],
+        aside: None,
     };
     let mut seen = Splits::default();
     let why = why_of(&at, chosen, &mut seen);
@@ -950,7 +978,7 @@ fn walk_hand(
             }
         });
         let mut aside = false;
-        if freqs[chosen] < PLAYED as f64 {
+        if view.actions[chosen].kind != "fold" && freqs[chosen] < PLAYED as f64 {
             // nobody was trained behind this action: make the range take it
             // and solve on, so its value is read off solved play
             solver.play_sometimes(&path, &[chosen])?;
@@ -975,13 +1003,15 @@ fn walk_hand(
             .find(|h| same_combo((h.c1, h.c2), want))
             .and_then(|h| h.evs.clone())
             .unwrap_or_default();
-        let loss = loss_of(&evs, &freqs, chosen);
+        let loss = loss_of(&evs, &freqs, &view.actions, chosen);
         let at = Decision {
             solver,
             path: &path,
             view: &view,
             who,
             want,
+            freqs: &freqs,
+            aside: aside.then_some(chosen),
         };
         let mut seen = Splits::default();
         let why = why_of(&at, chosen, &mut seen);
@@ -1301,10 +1331,34 @@ fn check_job(job: &HandJob) -> Result<(), String> {
     if board.len() != 3 {
         return Err(at("the spot starts on the flop: three board cards".into()));
     }
+    let combo =
+        solver::cards::parse_cards(&job.combo).map_err(|e| at(format!("your cards: {e}")))?;
+    if combo.len() != 2 {
+        return Err(at("your cards must be two cards".into()));
+    }
+    let mut seen = 0u64;
+    for &c in &board {
+        seen |= solver::cards::card_mask(c);
+    }
+    for &c in &combo {
+        if seen & solver::cards::card_mask(c) != 0 {
+            return Err(at("your cards overlap the board".into()));
+        }
+        seen |= solver::cards::card_mask(c);
+    }
     for step in &job.steps {
-        if let Step::Action { who, .. } = step {
-            if *who > 1 {
-                return Err(at("a step's player must be 0 or 1".into()));
+        match step {
+            Step::Action { who, .. } => {
+                if *who > 1 {
+                    return Err(at("a step's player must be 0 or 1".into()));
+                }
+            }
+            Step::Card { card } => {
+                let c = solver::cards::card_from_str(card).map_err(at)?;
+                if seen & solver::cards::card_mask(c) != 0 {
+                    return Err(at("a dealt card overlaps the board or your cards".into()));
+                }
+                seen |= solver::cards::card_mask(c);
             }
         }
     }
@@ -1752,11 +1806,21 @@ mod tests {
         let evs = [Some(1.0), Some(3.0), Some(9.0)];
         // the third action is hardly played: its value is not solved play
         let freqs = [0.5, 0.48, 0.02];
-        assert_eq!(loss_of(&evs, &freqs, 0), Some(2.0));
-        assert_eq!(loss_of(&evs, &freqs, 1), Some(0.0));
+        let actions = [act("check", 0.0), act("bet", 3.0), act("bet", 6.0)];
+        assert_eq!(loss_of(&evs, &freqs, &actions, 0), Some(2.0));
+        assert_eq!(loss_of(&evs, &freqs, &actions, 1), Some(0.0));
         // played, it counts for itself and gave nothing up
-        assert_eq!(loss_of(&evs, &freqs, 2), Some(0.0));
-        assert_eq!(loss_of(&[None, Some(1.0)], &[0.5, 0.5], 0), None);
+        assert_eq!(loss_of(&evs, &freqs, &actions, 2), Some(0.0));
+        assert_eq!(
+            loss_of(&[None, Some(1.0)], &[0.5, 0.5], &actions[..2], 0),
+            None
+        );
+        // a fold has no line after it: it always counts even when freqs[fold] < PLAYED
+        let facing = [act("fold", 0.0), act("call", 4.0), act("raise", 12.0)];
+        let f_evs = [Some(0.0), Some(-2.5), Some(-3.0)];
+        let f_freqs = [0.02, 0.80, 0.18];
+        assert_eq!(loss_of(&f_evs, &f_freqs, &facing, 1), Some(2.5));
+        assert_eq!(loss_of(&f_evs, &f_freqs, &facing, 0), Some(0.0));
     }
 
     #[test]
@@ -2464,6 +2528,153 @@ mod tests {
         let mut turn = job(serde_json::json!([]), 0, "KhKd");
         turn.spot.board = "Ks7d2c5h".into();
         assert!(check_job(&turn).is_err());
+        // bad or overlapping combo / dealt cards
+        assert!(check_job(&job(serde_json::json!([]), 0, "")).is_err());
+        assert!(check_job(&job(serde_json::json!([]), 0, "Kh")).is_err());
+        assert!(check_job(&job(serde_json::json!([]), 0, "KhKh")).is_err());
+        assert!(check_job(&job(serde_json::json!([]), 0, "KsAh")).is_err());
+        let turn_overlap = serde_json::json!([{"kind": "card", "card": "5h"}]);
+        assert!(check_job(&job(turn_overlap, 0, "5hAh")).is_err());
+        let board_overlap = serde_json::json!([{"kind": "card", "card": "Ks"}]);
+        assert!(check_job(&job(board_overlap, 0, "KhKd")).is_err());
+        let dup_card = serde_json::json!([
+            {"kind": "card", "card": "5h"},
+            {"kind": "card", "card": "5h"},
+        ]);
+        assert!(check_job(&job(dup_card, 0, "KhKd")).is_err());
+    }
+
+    #[test]
+    fn fold_skips_aside_solve_and_play_sometimes_preserves_solved_check() {
+        use solver::query::{HandEdit, LockMode};
+        let spot_json = serde_json::json!({
+            "board": "Ks7d2c",
+            "range_oop": "AA,QQ",
+            "range_ip": "KK,JJ",
+            "starting_pot": 6.0,
+            "effective_stack": 12.0,
+            "oop": [
+                {"bet": "33 100", "raise": "", "donk": ""},
+                {"bet": "", "raise": "", "donk": ""},
+                {"bet": "", "raise": "", "donk": ""},
+            ],
+            "ip": [
+                {"bet": "", "raise": "", "donk": ""},
+                {"bet": "", "raise": "", "donk": ""},
+                {"bet": "", "raise": "", "donk": ""},
+            ],
+        });
+        let make_job = |steps: serde_json::Value, hero: usize, combo: &str| -> HandJob {
+            serde_json::from_value(serde_json::json!({
+                "id": "t",
+                "hero": hero,
+                "combo": combo,
+                "steps": steps,
+                "spot": &spot_json,
+            }))
+            .unwrap()
+        };
+        let cfg = make_job(serde_json::json!([]), 0, "AhAd")
+            .spot
+            .to_spot_config()
+            .unwrap();
+        let mut solver = Solver::new(Arc::new(Spot::new(cfg).unwrap()));
+        // Root: OOP has Check (8%, solved), Bet 33% (90%), Bet 100% (2%, unsolved)
+        assert_eq!(solver.node_view(&[]).unwrap().actions.len(), 3);
+        let root_edits = solver.spot.hands[0]
+            .iter()
+            .map(|h| HandEdit {
+                combo: solver::combo_to_string(h.c1, h.c2),
+                freqs: vec![0.08, 0.90, 0.02],
+            })
+            .collect();
+        solver
+            .lock_node(&[], LockMode::Hands { edits: root_edits }, "root".into())
+            .unwrap();
+        // Facing Bet 33%: IP has Fold (1% < PLAYED), Call (99%)
+        let facing = [PathStep::Action { index: 1 }];
+        assert_eq!(solver.node_view(&facing).unwrap().actions.len(), 2);
+        let ip_edits = solver.spot.hands[1]
+            .iter()
+            .map(|h| HandEdit {
+                combo: solver::combo_to_string(h.c1, h.c2),
+                freqs: vec![0.01, 0.99],
+            })
+            .collect();
+        solver
+            .lock_node(&facing, LockMode::Hands { edits: ip_edits }, "ip".into())
+            .unwrap();
+        for _ in 0..20 {
+            solver.iterate();
+        }
+        solver.ensure_symmetric();
+        let stop = AtomicBool::new(false);
+
+        // 1. Folding in a <5% range-fold spot skips play_sometimes completely
+        let fold_job = make_job(
+            serde_json::json!([
+                {"kind": "action", "who": 0, "action": "bet", "to": 2.0},
+                {"kind": "action", "who": 1, "action": "fold"},
+            ]),
+            1,
+            "JhJd",
+        );
+        let mut s_fold = solver.fork().unwrap();
+        let walked = walk_hand(&mut s_fold, &fold_job, 0.4, &stop, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(walked.aside_rounds, 0);
+        assert_eq!(walked.decisions.len(), 1);
+        assert_eq!(walked.decisions[0]["aside"], false);
+        assert!(walked.decisions[0]["freqs"][0].as_f64().unwrap() < PLAYED as f64);
+
+        // 2. Calling with JJ (behind AA/QQ) when fold is <5% still measures loss against fold
+        let call_job = make_job(
+            serde_json::json!([
+                {"kind": "action", "who": 0, "action": "bet", "to": 2.0},
+                {"kind": "action", "who": 1, "action": "call"},
+            ]),
+            1,
+            "JhJd",
+        );
+        let mut s_call = solver.fork().unwrap();
+        let walked = walk_hand(&mut s_call, &call_job, 0.4, &stop, None)
+            .unwrap()
+            .unwrap();
+        assert!(
+            walked.decisions[0]["loss"].as_f64().unwrap() > 0.5,
+            "{}",
+            walked.decisions[0]
+        );
+
+        // 3. play_sometimes on Bet 100% halves Check from 8% to 4% (< PLAYED),
+        //    yet Check stays solved for WHY and whys
+        let bet_job = make_job(
+            serde_json::json!([{"kind": "action", "who": 0, "action": "bet", "to": 6.0}]),
+            0,
+            "AhAd",
+        );
+        let mut s_bet = solver.fork().unwrap();
+        let walked = walk_hand(&mut s_bet, &bet_job, 0.4, &stop, None)
+            .unwrap()
+            .unwrap();
+        let d = &walked.decisions[0];
+        assert_eq!(d["aside"], true);
+        assert!(
+            d["why"]["parts"].is_array(),
+            "Check should stay solved: {d}"
+        );
+        assert_eq!(d["why"]["base"], 0);
+        assert_eq!(d["why"]["target"], 2);
+        let whys = d["whys"].as_array().unwrap();
+        assert!(
+            whys.iter().any(|w| w["base"] == 0 && w["target"] == 2),
+            "whys missing Check vs Bet 100%: {d}"
+        );
+        assert!(
+            whys.iter().any(|w| w["base"] == 1 && w["target"] == 2),
+            "whys missing Bet 33% vs Bet 100%: {d}"
+        );
     }
 
     /// Three hands one after the other and overlapped (pipeline.rs): the
