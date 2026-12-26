@@ -2,6 +2,25 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.72.0 - 2026-12-26
+
+- My Hands: you can put a color tag and a note on a hand. Point at a hand in the list and click the small ring in front of its number: a box opens with five colors and room to write, without opening the hand. On a phone, open the hand and tap the ring beside your seat. It saves by itself.
+- The ring becomes a dot in the tag's color, or a small page when there is a note. Point at it to read the note. In an opened hand the note is beside the table; click it to change it.
+- Once a hand has a tag or a note there is a new filter, **Tag**: only the tags you pick, or only the hands with a note. Like the other filters it also narrows the leaks, your numbers and the charts.
+- Tags and notes stay when you check the hands again and when you change a hand you typed in, and what you mark on your phone is on your PC too. They are kept with your hands on this computer and are never shared. Deleting a session deletes them too.
+- Green, yellow and red are not among the tags: in My Hands those colors say how a decision compares with the solve.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built the first version.
+
+## 1.71.3 - 2026-12-26
+
+- Browse, node locking: a "Least EV loss" lock now lands on the frequencies you ask for. With three or more actions it could stop a little short of them, and in a spot that was hardly solved yet by several points. Two actions were always right.
+- It is also worked out much quicker, from about a tenth of a second to a few thousandths with four actions. On one click you will not notice; programs that set many of these locks through the API will.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.71.2 - 2026-12-25
+
+- Windows: Preflop Lab solves on the graphics card no longer stop with "solve crashed" right at the start. It happened to copies of GTOpen downloaded with Git's usual Windows settings.
+
 ## 1.71.1 - 2026-12-24
 
 - My Hands: raises before the flop now say how much of the pot they are too, in brackets after the amount: "SB raises to 24.2 (79%)", "Raise to 9 (83%)". After the flop this was added in 1.70.2. It is in the hand's story, the step's headline and the solve's list of actions.
