@@ -190,7 +190,10 @@ and the worker gives it back when it ends. A program that crashes or is
 killed loses the lock with its process, so there is never a stale lock to
 clear; the file itself stays and holds nothing. The page needs nothing for this: it
 follows that check like any it did not start, and reads the session again
-when it ends (`finish(name, own)`) instead of writing back its own copy.
+when it ends (`finish(name, own)`) instead of writing back its own copy. It also
+reads it again before a check or a hand's WHY starts: CHECK THE REST on a page
+that had missed a newer check solved the older one's flops, with that game's
+ranges.
 Reports and solves are NOT told of each other across programs. The server's
 `seconds` only moves when a flop ends, so until the first one has the page
 counts the time itself.
