@@ -288,6 +288,9 @@ pub struct PreflopGpu {
     large: Option<Box<large_game::Device>>,
     /// Its CDFs shared between equal reaches, on the packed tables.
     large_sharing: Option<large_game::Sharing>,
+    /// Last field: synchronizes after every `CudaSlice` has enqueued
+    /// `cuMemFreeAsync` and before the final `Arc<CudaStream>` destroys it.
+    _sync_on_drop: crate::gpu::SyncStreamOnDrop,
 }
 
 // Terminal values remain live across BR/average passes. Action values are
@@ -1673,6 +1676,7 @@ impl PreflopGpu {
             ));
         }
 
+        crate::gpu::ensure_nvrtc()?;
         let ctx = CudaContext::new(0).map_err(e)?;
         let stream = ctx.new_stream().map_err(e)?;
         unsafe { ctx.disable_event_tracking() };
@@ -2517,6 +2521,7 @@ impl PreflopGpu {
             large: None,
             large_sharing: None,
             _ctx: ctx,
+            _sync_on_drop: crate::gpu::SyncStreamOnDrop(stream.clone()),
             stream,
         };
         let gpu = match large {
@@ -3659,6 +3664,12 @@ impl PreflopGpu {
     #[allow(dead_code)]
     fn _keep(&self) -> usize {
         self.d_kind.len() + self.d_winner.len() + self.arena_len
+    }
+}
+
+impl Drop for PreflopGpu {
+    fn drop(&mut self) {
+        let _ = self.stream.synchronize();
     }
 }
 
