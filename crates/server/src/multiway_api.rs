@@ -602,7 +602,11 @@ fn run(
     engine: String,
 ) -> Result<&'static str, String> {
     #[cfg(feature = "gpu")]
-    if engine != "cpu" {
+    if engine == "gpu" && !crate::gpu_enabled() {
+        return Err("GPU solve unavailable: it is switched off (SOLVER_GPU=0)".into());
+    }
+    #[cfg(feature = "gpu")]
+    if engine != "cpu" && crate::gpu_enabled() {
         use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
         let _card = crate::card::take(&stop, || {});
         let started = Instant::now();

@@ -126,6 +126,7 @@ impl Server {
         (code == 200).then(|| serde_json::from_str(&reply).unwrap())
     }
 
+    #[allow(dead_code)] // not every test program asks for what is refused
     pub fn refused(&self, path: &str, body: Value) -> (u16, String) {
         let (code, reply) = self.call("POST", path, &body);
         assert_ne!(code, 200, "{path} {body}: {reply}");
