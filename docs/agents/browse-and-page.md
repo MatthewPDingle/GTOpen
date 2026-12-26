@@ -75,10 +75,11 @@ goes on underneath. The rules are in `web/js/live_solve.js`
   strategies Browse READS: on the card that is the last check before the last
   copy (`CopyPace`), so it can lag `exploit_pct`. It is null until a new solve
   has something to show, and again once a lock or the trust level changes.
+  SOLVE once more starts with the figure of the answer it goes on from.
   `exploit_pct` keeps the last solve's figure until the first check, so do not
   go by it. For the opening one copy may come somewhat sooner
   (`CopyPace::due_to_read` in [solving.md](solving.md)).
-- Four players have no `shown_pct`, nor has a server before level 49. The page
+- Four players have no `shown_pct`, nor has a server before level 50. The page
   is then as it was: nothing opens, nothing is read meanwhile, no line, and the
   end of a solve is read with the grid dimmed.
 - The line over the grid (`liveNote`) names the accuracy of the numbers ON

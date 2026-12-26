@@ -165,6 +165,53 @@ async fn a_new_solve_does_not_show_the_last_ones_accuracy() {
     assert_eq!(st.shown_pct, st.history.last().map(|h| h.exploit_pct));
 }
 
+/// SOLVE once more for a finer answer: until something newer is measured,
+/// Browse reads the answer that is there, and the status says how good it is.
+#[tokio::test]
+async fn a_solve_that_goes_on_shows_the_accuracy_it_goes_on_from() {
+    let state = Arc::new(AppState::default());
+    let _ = build_spot(State(state.clone()), Json(spot()))
+        .await
+        .unwrap();
+    let status = || lock_unpoisoned(&state.status).clone();
+    // nothing is measured in this one until STOP
+    let unmeasured = || SolveRequest {
+        max_iterations: 100_000,
+        check_every: Some(100_000),
+        ..request(0.0)
+    };
+    let _ = start_solve(State(state.clone()), Json(request(5.0)))
+        .await
+        .unwrap();
+    while status().state == "running" {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let first = status();
+    assert!(first.exploit_pct > 0.0 && first.shown_pct == Some(first.exploit_pct));
+    let _ = start_solve(State(state.clone()), Json(unmeasured()))
+        .await
+        .unwrap();
+    assert_eq!(status().shown_pct, Some(first.exploit_pct));
+    assert!(status().history.is_empty());
+    let _ = stop_solve(State(state.clone())).await;
+
+    // with a lock it is another game, and the old figure says nothing of it
+    {
+        let session = lock_unpoisoned(&state.session);
+        let mut s = lock_unpoisoned(&session.as_ref().unwrap().solver);
+        let mode = LockMode::Range {
+            freqs: vec![1.0, 0.0],
+        };
+        let path = [PathStep::Action { index: 0 }];
+        s.lock_node(&path, mode, "x".into()).unwrap();
+    }
+    let _ = start_solve(State(state.clone()), Json(unmeasured()))
+        .await
+        .unwrap();
+    assert_eq!(status().shown_pct, None);
+    let _ = stop_solve(State(state.clone())).await;
+}
+
 /// Browse gets in between a round and the accuracy check after it, too. A lock
 /// that comes there while the last check is made is not left out: the solve
 /// goes on until its answer has it.

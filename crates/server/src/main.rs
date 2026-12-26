@@ -1383,7 +1383,8 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
     });
     let first_trust = sweep_levels.as_ref().map(|l| l[0]).or(req.trust);
 
-    {
+    // SOLVE once more goes on from the answer that is there
+    let goes_on = {
         let mut solver = lock_unpoisoned(&session.solver);
         // A loaded save can already select PCFR+ without prediction arenas.
         // Gate the effective algorithm even when the request omits it.
@@ -1462,7 +1463,8 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
         if let Some(t) = first_trust {
             solver.set_trust(Some(t)).map_err(bad_request)?;
         }
-    }
+        solver.iteration > 0 && !solver.locks_moved()
+    };
 
     session.stop.store(false, Ordering::Relaxed);
     state.discard_solve.store(false, Ordering::Relaxed);
@@ -1480,7 +1482,8 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
         status.gpu = false;
         status.gpu_note = String::new();
         status.error = String::new();
-        status.shown_pct = None;
+        // what Browse reads until there is something newer
+        status.shown_pct = (goes_on && status.exploit_pct > 0.0).then_some(status.exploit_pct);
         status.history.clear();
         status.fit_note = String::new();
         if let Some(t) = first_trust {

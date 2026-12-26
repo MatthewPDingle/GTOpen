@@ -516,6 +516,7 @@ fn install(
         solves: 0,
         locks_moved,
         exploit_pct: exploit.unwrap_or(0.0),
+        shown_pct: exploit,
         tree: Some(info),
         spot_request: Some(spot_request),
         ..Default::default()
@@ -680,7 +681,10 @@ async fn solve(
             st.gpu_note.clear();
             st.gpu = false;
             st.gpu_used_mb = 0.0;
-            st.shown_pct = None;
+            // SOLVE once more goes on from the answer that is there, and Browse
+            // reads that until there is something newer
+            let goes_on = st.iteration > 0 && !st.locks_moved;
+            st.shown_pct = (goes_on && st.exploit_pct > 0.0).then_some(st.exploit_pct);
             st.history.clear();
         }
         let solver = sess.solver.clone();
@@ -2717,6 +2721,24 @@ mod lock_api_tests {
         .0;
         let _ = std::fs::remove_file(&path);
         assert_eq!(loaded_st.iteration, 25);
+        // SOLVE once more goes on from that answer: until something newer is
+        // measured (here at STOP) the status says how good that one is
+        assert!(loaded_st.exploit_pct > 0.0);
+        assert_eq!(loaded_st.shown_pct, Some(loaded_st.exploit_pct));
+        let _ = solve(
+            State(app.clone()),
+            Json(SolveRequest {
+                max_iterations: 100_000,
+                target_exploit_pct: 0.0,
+                check_every: Some(100_000),
+                engine: Some("cpu".into()),
+                algorithm: None,
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status().await.0.shown_pct, loaded_st.shown_pct);
+        let _ = stop().await;
         let Json(loaded_labels) = list_locks().await.unwrap();
         assert_eq!(loaded_labels.len(), 2);
 
