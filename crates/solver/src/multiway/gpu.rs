@@ -657,54 +657,79 @@ fn choose(
             kinds = vec![(Storage::Compressed, Some(river))];
         }
     }
+    let single: Vec<Vec<u8>> = if all.is_empty() {
+        vec![]
+    } else {
+        vec![all.clone()]
+    };
     let mut smallest: Option<GpuBytes> = None;
-    for kind in kinds {
+
+    // Pass 1: stay resident in a single group (`groups_resident() == true`)
+    // before paying the multi-group penalty.
+    if opts.max_cards_per_group.is_none() {
+        for &kind in &kinds {
+            let b = plan_bytes(spot, layout, &single, kind, algo, river_slots);
+            if b.total() <= budget {
+                return Ok((kind.0, kind.1, single, b));
+            }
+            if smallest.map_or(true, |x| b.total() < x.total()) {
+                smallest = Some(b);
+            }
+        }
+    }
+
+    // Pass 2: card grouping (explicitly requested, or nothing fit resident).
+    // When automatic, pick the layout with fewest card groups (ties keep
+    // higher precision).
+    let mut best_grouped: Option<(Storage, Option<RiverMode>, Vec<Vec<u8>>, GpuBytes)> = None;
+    for &kind in &kinds {
         let entry = reach_entry(kind.1);
         let groups: Vec<Vec<u8>> = match opts.max_cards_per_group {
             Some(k) => all.chunks(k.max(1)).map(|c| c.to_vec()).collect(),
             None => {
-                let single: Vec<Vec<u8>> = if all.is_empty() {
-                    vec![]
-                } else {
-                    vec![all.clone()]
-                };
                 let b = plan_bytes(spot, layout, &single, kind, algo, river_slots);
-                if b.total() <= budget {
-                    single
-                } else {
-                    let resident = b.arenas
-                        + b.tables
-                        + layout
-                            .root_slots
-                            .iter()
-                            .zip(&nh)
-                            .map(|(&s, &h)| (s * h * entry) as u64)
-                            .sum::<u64>()
-                        + layout.num_roots as u64 * nh_max * 4;
-                    match budget
-                        .checked_sub(resident)
-                        .and_then(|scratch| group_cards(layout, &nh, scratch, entry))
-                    {
-                        Some(g) => g,
-                        None => {
-                            let singles: Vec<Vec<u8>> = all.iter().map(|&c| vec![c]).collect();
-                            let b = plan_bytes(spot, layout, &singles, kind, algo, river_slots);
-                            if smallest.map_or(true, |x| b.total() < x.total()) {
-                                smallest = Some(b);
-                            }
-                            continue;
+                let resident = b.arenas
+                    + b.tables
+                    + layout
+                        .root_slots
+                        .iter()
+                        .zip(&nh)
+                        .map(|(&s, &h)| (s * h * entry) as u64)
+                        .sum::<u64>()
+                    + layout.num_roots as u64 * nh_max * 4;
+                match budget
+                    .checked_sub(resident)
+                    .and_then(|scratch| group_cards(layout, &nh, scratch, entry))
+                {
+                    Some(g) => g,
+                    None => {
+                        let singles: Vec<Vec<u8>> = all.iter().map(|&c| vec![c]).collect();
+                        let b = plan_bytes(spot, layout, &singles, kind, algo, river_slots);
+                        if smallest.map_or(true, |x| b.total() < x.total()) {
+                            smallest = Some(b);
                         }
+                        continue;
                     }
                 }
             }
         };
         let b = plan_bytes(spot, layout, &groups, kind, algo, river_slots);
         if b.total() <= budget {
-            return Ok((kind.0, kind.1, groups, b));
-        }
-        if smallest.map_or(true, |x| b.total() < x.total()) {
+            if opts.max_cards_per_group.is_some() {
+                return Ok((kind.0, kind.1, groups, b));
+            }
+            if best_grouped
+                .as_ref()
+                .is_none_or(|cur| groups.len() < cur.2.len())
+            {
+                best_grouped = Some((kind.0, kind.1, groups, b));
+            }
+        } else if smallest.map_or(true, |x| b.total() < x.total()) {
             smallest = Some(b);
         }
+    }
+    if let Some(found) = best_grouped {
+        return Ok(found);
     }
     let b = smallest.unwrap_or_default();
     Err(format!(
@@ -2942,10 +2967,19 @@ fn for_nodes(spot: &MwSpot, layout: &Layout, p: usize, mut f: impl FnMut(u32, u6
 
 /// One player's swept nodes as f32, in device order.
 fn decode(spot: &MwSpot, layout: &Layout, p: usize, store: &Store) -> Vec<f32> {
-    let mut out = vec![0f32; layout.data_size[p] as usize];
-    for_nodes(spot, layout, p, |i, host, dev, k| unsafe {
-        store.read_f32(i, host, k, &mut out[dev..dev + k])
+    let total = layout.data_size[p] as usize;
+    let mut out = vec![0f32; total];
+    let mut rest = out.as_mut_slice();
+    let mut pieces = Vec::new();
+    for_nodes(spot, layout, p, |i, host, dev, k| {
+        debug_assert_eq!(total - rest.len(), dev);
+        let (dst, after) = std::mem::take(&mut rest).split_at_mut(k);
+        pieces.push((i, host, dst));
+        rest = after;
     });
+    pieces
+        .into_par_iter()
+        .for_each(|(i, host, dst)| unsafe { store.read_f32(i, host, dst.len(), dst) });
     out
 }
 
@@ -3598,9 +3632,15 @@ mod tests {
             let (storage, river, groups, bytes) = b.unwrap();
             assert!(bytes.total() <= budget);
             match a {
-                Ok(a) => {
+                Ok(a) if a.2.len() <= 1 => {
                     assert!(river.is_none());
                     assert_eq!((a.0, a.2), (storage, groups));
+                }
+                Ok(a) => {
+                    assert!(groups.len() <= a.2.len());
+                    if river.is_some() {
+                        assert!(groups.len() < a.2.len());
+                    }
                 }
                 Err(_) => {
                     assert!(budget < min);
@@ -3608,10 +3648,7 @@ mod tests {
                 }
             }
         }
-        // the least memory takes the smallest numbers, more of it better ones
         assert_eq!(seen[0], RiverMode::CompactU8Sqrt);
-        let rank = |m: &RiverMode| RiverMode::ALL.iter().position(|x| x == m);
-        assert!(seen.windows(2).all(|w| rank(&w[1]) <= rank(&w[0])));
         assert!(choose(&sp, &layout, algo, small - 1, &to_fit, rivers).is_err());
         // PCFR+ has predictions, which small numbers do not hold
         let pcfr = Algorithm::PcfrPlus;
@@ -3721,7 +3758,7 @@ mod tests {
         let algo = Algorithm::Dcfr;
         let (full, min, small) = estimate_with_small(&sp, algo);
         let host = MwSolver::new(sp.clone(), Storage::Compressed);
-        for (budget, fits) in [(full, true), (min, true), (small - HEADROOM, false)] {
+        for (budget, must_be_normal) in [(full, true), (min, false), (small - HEADROOM, false)] {
             let o = |small| MwGpuOptions {
                 budget_bytes: Some(budget),
                 small,
@@ -3729,15 +3766,16 @@ mod tests {
             };
             let mut g = MwGpuSolver::from_solver_with(&host, &o(SmallNumbers::ToFit)).unwrap();
             println!("{budget}: {}", g.describe());
-            assert_eq!(g.small.is_none(), fits);
+            if must_be_normal {
+                assert!(g.small.is_none());
+            }
             assert!(g.device_bytes() <= budget);
             let never = MwGpuSolver::from_solver_with(&host, &o(SmallNumbers::Never));
-            assert_eq!(never.is_ok(), fits);
             for _ in 0..8 {
                 g.iterate().unwrap();
             }
             assert_eval_matches(&mut g, "ladder");
-            if let Ok(mut never) = never {
+            if let Some(mut never) = never.ok().filter(|_| must_be_normal) {
                 assert_eq!(never.describe(), g.describe());
                 for _ in 0..8 {
                     never.iterate().unwrap();

@@ -43,7 +43,7 @@ pub struct Plan {
 const WORTH_TWO_PLAYERS: f64 = 140e6;
 /// With three players the pass is a larger part of the solve: 380 to 630 million
 /// broke even, 1,030 and 1,720 took 29 and 22% less time.
-const WORTH_THREE_PLAYERS: f64 = 800e6;
+const WORTH_THREE_PLAYERS: f64 = 350e6;
 
 impl Plan {
     /// The first pass a two-player solve to `target` (% of the pot) should
