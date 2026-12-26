@@ -161,16 +161,22 @@ back to sums over 52 cards per hand: that was ten times the work.
   each other. A lock has to mirror too, which `locks.rs` sees to.
 - A player who folded is priced at the fold (`folded_cfv`), without walking what
   the others still do. Not with ICM, where it matters who wins the chips.
+- With tournament prizes a showdown also prices the order the others finish in
+  (`icm_order_terms`), still with sums over the cards for each hand. That is now
+  most of the work of such a spot, so it takes half of what it did and not a
+  tenth, and Browse keeps the old limit for the EVs on its first street
+  (`EV_MAX_ENTRIES_ICM`).
 - The accuracy check prices the best response and the average strategy in one
   walk per player (`EvalMode::Both`).
 - Threads share out the cards of a chance node and nothing smaller, as with two
   players, so a river spot runs on one.
 
-`multiway_bench` with 3 threads on an M1 Max, wide ranges, billions of cycles
-before and after: a river spot, 60 rounds, 10.1 and 0.3; a turn spot, 24
-rounds, 168 and 13; a flop of 467M entries, 1 round and its check, 1,319 and
-110. `/usr/bin/time -l` counts cycles, which hold on a busy machine where
-seconds do not.
+`multiway_bench` on an M1 Max with the spots in `bench/multiway/`, billions of
+cycles before and after: `river_srp.json`, 100 rounds, 84 and 0.9;
+`turn_srp.json`, 30 rounds, 771 and 56, and 5 rounds with prizes of 50, 30 and
+20, 379 and 195; `flop_srp_lean.json` with stacks of 160 (904M entries), 1
+round, 3,450 and 258. Each with the check at its end. `/usr/bin/time -l` counts
+cycles, which hold on a busy machine where seconds do not.
 
 ## Re-solves and edited spots
 

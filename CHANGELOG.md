@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.72.5 - 2026-12-27
+
+- Three players after the flop solve about ten times faster on the processor. This is for three-player spots that are not solved on an NVIDIA card, because there is none or the spot does not fit on it. On an M1 Max a turn went from 40 seconds to 3.4 for 30 rounds, a flop from four minutes to 24 seconds for one round and its accuracy check, and river spots are done almost at once.
+- A solve takes as many rounds as before to the same accuracy.
+- With tournament prizes such a spot is about twice as fast, not ten times.
+- Reading EV and equity of a three-player spot in Browse is faster too, also after a solve on the card. So flops up to three times as big as before show them on the flop (with tournament prizes the limit stays). Above that the first street has no EVs, as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.72.4 - 2026-12-26
 
 - Three-player flops of middle size solve faster on your graphics card. The quick first pass, which plays a much smaller version of the spot first and starts the real solve from what that learned, now helps these too. Until now only the biggest three-player flops got it.
