@@ -39,12 +39,11 @@ const r4 = x => Math.round(x * 1e4) / 1e4;
  * cannot be told). Its `stacks` are the ones the hand ended with.
  */
 export function replayFrames(hand) {
-  const n = hand.n;
-  const ante = hand.ante || 0;
-  const stacks = hand.seats.map((s, i) => Math.max(0, s.stack - ante - (hand.posts[i] || 0)));
+  const anteOf = i => (hand.antes ? (hand.antes[i] || 0) : (hand.ante || 0));
+  const stacks = hand.seats.map((s, i) => Math.max(0, s.stack - anteOf(i) - (hand.posts[i] || 0)));
   const live = hand.seats.map(() => true);
   let put = hand.seats.map((_, i) => hand.posts[i] || 0);
-  let pot = ante * n;
+  let pot = hand.seats.reduce((s, _, i) => s + anteOf(i), 0);
   const frames = [];
   const keep = extra => frames.push({
     pot: r4(pot), put: put.map(r4), stacks: stacks.map(r4), live: [...live], step: null, deal: false, mine: -1, ...extra,
@@ -90,6 +89,7 @@ export function replayFrames(hand) {
     const out = hand.seats.map((_, i) => r4(end.out?.[i] || 0));
     won.forEach((x, i) => { stacks[i] += x + out[i]; });
     const paid = won.some(x => x > 0);
+    const settled = paid || out.some(x => x > 0);
     // what the pot lost on the way (rake and fees); a cash-out is paid by the
     // house, not from the pot, so with one the difference says nothing
     const rake = paid && !end.out ? r4(pot - won.reduce((a, b) => a + b, 0)) : null;
@@ -97,7 +97,7 @@ export function replayFrames(hand) {
       street: last.street, board: last.board, end: true, won, out, back,
       shown: hand.seats.map((_, i) => end.shown?.[i] || null),
       // a player who folded has made what they put in, whoever took the pot
-      net: hand.hero >= 0 && (paid || !live[hand.hero]) ? r4(stacks[hand.hero] - hand.seats[hand.hero].stack) : null,
+      net: hand.hero >= 0 && (settled || !live[hand.hero]) ? r4(stacks[hand.hero] - hand.seats[hand.hero].stack) : null,
       // a few files leave part of a pot unexplained (30 of 16,290 hands in one
       // real export): more than rake can be is not called rake
       rake: rake != null && rake > 0.005 && rake <= Math.max(1, 0.15 * pot) ? rake : null,

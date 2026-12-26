@@ -159,9 +159,11 @@ export function told(steps, hand) {
  */
 export function timeline(hand) {
   const out = [];
-  let pot = hand.ante * hand.n + hand.posts.reduce((a, b) => a + b, 0);
+  const anteOf = i => (hand.antes ? (hand.antes[i] || 0) : (hand.ante || 0));
+  const antes = hand.seats.reduce((s, _, i) => s + anteOf(i), 0);
+  let pot = antes + hand.posts.reduce((a, b) => a + b, 0);
   // what each seat has behind (a seat with no stack read counts as deep), and who still has cards
-  const stacks = hand.seats.map((s, i) => (Number.isFinite(s?.stack) ? Math.max(0, s.stack - (hand.ante || 0) - (hand.posts[i] || 0)) : Infinity));
+  const stacks = hand.seats.map((s, i) => (Number.isFinite(s?.stack) ? Math.max(0, s.stack - anteOf(i) - (hand.posts[i] || 0)) : Infinity));
   const live = hand.seats.map(() => true);
   const streets = [['pre', hand.pre, []], [0, hand.flop, hand.board.slice(0, 3)], [1, hand.turn, hand.board.slice(3, 4)], [2, hand.river, hand.board.slice(4, 5)]];
   for (const [street, steps, cards] of streets) {
@@ -216,7 +218,7 @@ export function timeline(hand) {
     put.forEach((x, i) => { stacks[i] += Math.max(0, x - second); });
     // the pot the next street begins with
     pot = street === 'pre'
-      ? hand.ante * hand.n + matched(put)
+      ? antes + matched(put)
       : start + matched(put);
   }
   return out;

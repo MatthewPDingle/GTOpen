@@ -23,6 +23,14 @@ assert.equal(className(['7h', '7c']), '77');
 assert.equal(lossOf([1, 3, 9], [0.5, 0.48, 0.02], 0, 0.05), 2);
 assert.equal(lossOf([1, 3, 9], [0.5, 0.48, 0.02], 2, 0.05), 0);
 assert.equal(lossOf([null, 3], [0.5, 0.5], 0, 0.05), null);
+// fold is always solved even when freqs[fold] < played
+{
+  const facing = [{ kind: 'fold' }, { kind: 'call' }, { kind: 'raise' }];
+  assert.equal(lossOf([0, -2.5, -3], [0.02, 0.8, 0.18], 1, 0.05, facing), 2.5);
+  assert.equal(lossOf([0, -2.5, -3], [0.02, 0.8, 0.18], 0, 0.05, facing), 0);
+  assert.equal(bestAction({ chosen: 1, evs: [0, -2.5, -3], freqs: [0.02, 0.8, 0.18], actions: facing }, 0.05), 0);
+  assert.equal(bestAction({ chosen: 0, evs: [1, 3, 9], freqs: [0.5, 0.48, 0.02], actions: [{ kind: 'check' }, { kind: 'bet' }, { kind: 'bet' }] }, 0.05), 1);
+}
 
 // ----- a tiny game tree to walk: a six-seat game where a seat folds, calls or raises -----
 // A node is found by its path; every seat has fold / call / raise to 2.5 first in,
@@ -311,6 +319,26 @@ const [river, turn, fold, limped, tourney] = hands;
   const row = handScore(river, pre, null, null);
   assert.equal(row.tag, 'off the solve');
   assert.equal(row.lost, 1);
+}
+
+// ----- folding in a <RARE_STEP range-fold spot is exact, not rough, and still eligible as best -----
+{
+  // Hero folds on BTN (path 0,0,0) when the range folds 0% of the time: not rough
+  const rareFold = fakeGame({ rare: { '0,0,0:fold': 0 } });
+  const preFold = await walkPreflop(fold, rareFold.config, rareFold.io);
+  assert.equal(preFold.cut, null);
+  assert.equal(preFold.end.kind, 'folded');
+  assert.equal(preFold.decisions.length, 1);
+  assert.equal(preFold.decisions[0].rough, false);
+  // Hero calls in BB (path 0,0,0,2,0) where range folds 0%, and fold is best (0 vs -2 vs -3)
+  const rareBbFold = fakeGame({ rare: { '0,0,0,2,0:fold': 0 } });
+  const io = {
+    node: rareBbFold.io.node,
+    evs: async () => ({ evs: [...Array(169).fill(0), ...Array(169).fill(-2), ...Array(169).fill(-3)] }),
+  };
+  const preCall = await walkPreflop(river, rareBbFold.config, io);
+  assert.equal(preCall.cut, null);
+  assert.equal(preCall.decisions[0].loss, 2);
 }
 
 // ----- a tournament hand is checked when its stacks are near the game's -----
