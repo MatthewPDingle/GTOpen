@@ -3703,3 +3703,86 @@ fn raise_tilts_tell_raisers_and_sizes_apart() {
     stats.raise_size = "jam".into();
     assert_eq!(made(&stats), 0);
 }
+
+/// After a point lock the old answer counts as a few rounds, so the seat that
+/// can still adapt gets to its new answer sooner than by outweighing it.
+#[test]
+fn a_changed_point_lock_restarts_the_averages() {
+    let mut s = legacy_solver(hu_limp_config(), table()).unwrap();
+    for _ in 0..600 {
+        s.iterate();
+    }
+    assert!(!s.locks_moved());
+    assert_eq!(s.restart_after_locks(), None, "no lock changed");
+    assert_eq!(s.iteration, 600);
+
+    let raise = s.nodes[0]
+        .actions
+        .iter()
+        .position(|a| a.kind == "raise")
+        .unwrap();
+    s.lock_point(&[raise], Some(flat_policy(0.05, 0.02)))
+        .unwrap();
+    assert!(s.locks_moved());
+
+    // a save remembers it, and gives the game to go on with as before
+    let path = std::env::temp_dir().join(format!("gto-pf-restart-{}.bin", std::process::id()));
+    let path = path.to_str().unwrap();
+    s.save_game(path).unwrap();
+    let loaded = PreflopSolver::load_game(path, table());
+    std::fs::remove_file(path).ok();
+    let mut kept_on = loaded.unwrap();
+    assert!(kept_on.locks_moved());
+
+    let before = s.average_strategy(0);
+    assert_eq!(s.restart_after_locks(), Some(20.0 / 600.0));
+    assert_eq!(s.iteration, solver::warm::WARM_CLOCK);
+    assert!(!s.locks_moved());
+    // the averages count for less and say the same
+    for (a, b) in before.iter().zip(s.average_strategy(0)) {
+        assert!((a - b).abs() < 1e-5);
+    }
+
+    // 80 rounds after the restart do more than 600 without it
+    for _ in 0..80 {
+        s.iterate();
+    }
+    for _ in 0..600 {
+        kept_on.iterate();
+    }
+    let (restarted, went_on) = (s.br_gaps()[0], kept_on.br_gaps()[0]);
+    println!("SB gap: restarted, 80 rounds {restarted:.4} bb; not, 600 rounds {went_on:.4} bb");
+    assert!(restarted < 0.25 * went_on);
+
+    // unlocking changes the game too, locking the same again does not
+    assert!(s.unlock_point(&[raise]).unwrap());
+    assert!(s.restart_after_locks().is_some());
+    assert!(!s.unlock_point(&[raise]).unwrap());
+    assert!(!s.locks_moved());
+}
+
+/// What a lock costs the seat it binds is not a gap the solve could close:
+/// counted as one, it kept every game with a lock from its target.
+#[test]
+fn a_locked_seat_is_measured_where_it_can_still_choose() {
+    let mut s = legacy_solver(hu_limp_config(), table()).unwrap();
+    for _ in 0..60 {
+        s.iterate();
+    }
+    let raise = s.nodes[0]
+        .actions
+        .iter()
+        .position(|a| a.kind == "raise")
+        .unwrap();
+    // the big blind folds most hands it should defend
+    s.lock_point(&[raise], Some(flat_policy(0.12, 0.03)))
+        .unwrap();
+    assert!(s.br_gaps()[0] > 0.1, "the small blind has not adapted yet");
+    s.restart_after_locks();
+    for _ in 0..160 {
+        s.iterate();
+    }
+    // the lock costs the big blind about 1.4 bb; counted, no solve would end
+    let gaps = s.br_gaps();
+    assert!(gaps.iter().sum::<f64>() < 0.005, "still open: {gaps:?}");
+}

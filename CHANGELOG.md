@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.71.4 - 2026-12-26
+
+- Preflop Lab: after a spot is locked or unlocked (possible through the API so far), solving again reaches the new answer in a quarter to a third of the rounds. The old answer used to stay in the average for a long time. After a change so small that the old answer still holds, the solve goes on from it as before.
+- A game with a locked spot now stops when it reaches its target. What the locked player loses by the lock used to count as "not solved yet", so such a solve always ran to its last round.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.71.3 - 2026-12-26
 
 - Browse, node locking: a "Least EV loss" lock now lands on the frequencies you ask for. With three or more actions it could stop a little short of them, and in a spot that was hardly solved yet by several points. Two actions were always right.
