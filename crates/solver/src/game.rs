@@ -153,7 +153,14 @@ impl Spot {
             .tree
             .carry_aggressor_through_checks
             .get_or_insert(false);
-        // fraction-vs-percent confusion charges the full cap on every pot
+        // fraction-vs-percent confusion charges the full cap on every pot;
+        // NaN/inf fail finiteness before any range comparison
+        if !config.tree.rake_pct.is_finite() {
+            return Err(format!(
+                "rake_pct must be finite and in [0, 1), got {}",
+                config.tree.rake_pct
+            ));
+        }
         if config.tree.rake_pct >= 1.0 {
             return Err(format!(
                 "rake_pct is a FRACTION of the pot (0.05 = 5%), got {} — did you pass a percent?",
@@ -168,9 +175,9 @@ impl Spot {
                 config.tree.rake_pct
             ));
         }
-        if config.tree.rake_cap < 0.0 {
+        if !config.tree.rake_cap.is_finite() || config.tree.rake_cap < 0.0 {
             return Err(format!(
-                "rake_cap must be >= 0, got {}",
+                "rake_cap must be finite and >= 0, got {}",
                 config.tree.rake_cap
             ));
         }

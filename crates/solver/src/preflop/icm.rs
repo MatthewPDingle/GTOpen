@@ -759,12 +759,19 @@ impl PreflopSolver {
         if nd.side_pots.is_empty() {
             // One pot: b is the chip-EV share, which carries the game's
             // showdown or continuation model (the pot lottery at flop leaves).
-            let mut chip = vec![0f32; NUM_CLASSES];
-            self.chip_terminal_value(node, p, reaches, &mut chip);
-            let inv = nd.invested[p];
-            let c = c.max(0.0);
-            for h in 0..NUM_CLASSES {
-                out[h] = (prob[h] * base + (chip[h] as f64 + prob[h] * inv) * c / nd.pot) as f32;
+            if nd.pot > 0.0 {
+                let mut chip = vec![0f32; NUM_CLASSES];
+                self.chip_terminal_value(node, p, reaches, &mut chip);
+                let inv = nd.invested[p];
+                let c = c.max(0.0);
+                for h in 0..NUM_CLASSES {
+                    out[h] =
+                        (prob[h] * base + (chip[h] as f64 + prob[h] * inv) * c / nd.pot) as f32;
+                }
+            } else {
+                for (x, pr) in out.iter_mut().zip(prob) {
+                    *x = (pr * base) as f32;
+                }
             }
             self.icm_add_split(term, p, nd.live, reaches, prob, out);
             return;
