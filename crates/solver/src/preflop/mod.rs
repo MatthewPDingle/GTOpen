@@ -1364,13 +1364,13 @@ impl PreflopSolver {
     }
 
     /// Showdown shares against normalized opponents in a pot with 3+ seats.
-    fn multiway_shares(
+    fn multiway_shares<T: AsRef<[f32]>>(
         &self,
         model: &multiway::CoupledDeck,
-        opponents: &[Vec<f32>],
+        opponents: &[T],
     ) -> [f64; NUM_CLASSES] {
         match (&self.three_way, opponents) {
-            (Some(table), [a, b]) => table.shares(a, b),
+            (Some(table), [a, b]) => table.shares(a.as_ref(), b.as_ref()),
             _ => model.equities(opponents),
         }
     }
@@ -2622,17 +2622,23 @@ impl PreflopSolver {
                     return;
                 }
                 // normalized opponent class distributions
-                let mut dists: Vec<Vec<f32>> = Vec::new();
+                let mut dist_buf = [[0f32; NUM_CLASSES]; MAX_SEATS - 1];
+                let mut n_dists = 0usize;
                 for (q, reach_q) in reaches.iter().enumerate() {
                     if q != p && nd.live & (1 << q) != 0 {
                         let s: f32 = reach_q.iter().sum();
                         if s > 0.0 {
-                            dists.push(reach_q.iter().map(|&x| x / s).collect());
+                            let dst = &mut dist_buf[n_dists];
+                            for (d, &x) in dst.iter_mut().zip(reach_q) {
+                                *d = x / s;
+                            }
+                            n_dists += 1;
                         }
                     }
                 }
+                let dists = &dist_buf[..n_dists];
                 if let (Some(model), true) = (&self.multiway, nd.live.count_ones() >= 3) {
-                    let equities = self.multiway_shares(model, &dists);
+                    let equities = self.multiway_shares(model, dists);
                     // a flop three players see: the three-player net's correction, when it is on
                     let corr = self.leaf3_correction(node, p);
                     for h in 0..NUM_CLASSES {
@@ -2659,14 +2665,11 @@ impl PreflopSolver {
                     }
                     return;
                 }
-                let equities: Vec<[f32; NUM_CLASSES]> = dists
-                    .iter()
-                    .map(|dist| {
-                        let mut values = [0.0; NUM_CLASSES];
-                        self.eq.eqs_vs_dist(dist, &mut values);
-                        values
-                    })
-                    .collect();
+                let mut eq_buf = [[0.0f32; NUM_CLASSES]; MAX_SEATS - 1];
+                for (values, dist) in eq_buf[..n_dists].iter_mut().zip(dists) {
+                    self.eq.eqs_vs_dist(dist, values);
+                }
+                let equities = &eq_buf[..n_dists];
                 // spr at this terminal (0 = everyone effectively all-in:
                 // no postflop play; no realization adjustment)
                 let mut min_left = f64::MAX;
@@ -2691,7 +2694,7 @@ impl PreflopSolver {
                     let posw = nd.r[p] as f64; // static positional weight
                     for h in 0..NUM_CLASSES {
                         let mut eqp = 1f64;
-                        for values in &equities {
+                        for values in equities {
                             eqp *= values[h] as f64;
                         }
                         let r = fit.class_r(h, posw);
@@ -2703,7 +2706,7 @@ impl PreflopSolver {
                 let rp = nd.r[p] as f64;
                 for h in 0..NUM_CLASSES {
                     let mut eqp = 1f64;
-                    for values in &equities {
+                    for values in equities {
                         eqp *= values[h] as f64;
                     }
                     let share = (pot_eff * eqp * rp).min(pot_eff);
@@ -2734,18 +2737,23 @@ impl PreflopSolver {
             0.0
         };
         let mut won = [0f64; NUM_CLASSES];
+        let mut opp_buf = [[0f32; NUM_CLASSES]; MAX_SEATS - 1];
         for &(amount, mask) in &nd.side_pots {
             if mask & (1 << p) == 0 {
                 continue;
             }
-            let opponents: Vec<Vec<f32>> = (0..self.n)
-                .filter(|&q| q != p && mask & (1 << q) != 0)
-                .map(|q| {
-                    let s: f32 = reaches[q].iter().sum();
-                    reaches[q].iter().map(|&x| x / s).collect()
-                })
-                .collect();
-            let shares = self.showdown_shares(&opponents);
+            let mut n_opp = 0usize;
+            for (q, reach_q) in reaches[..self.n].iter().enumerate() {
+                if q != p && mask & (1 << q) != 0 {
+                    let s: f32 = reach_q.iter().sum();
+                    let dst = &mut opp_buf[n_opp];
+                    for (d, &x) in dst.iter_mut().zip(reach_q) {
+                        *d = x / s;
+                    }
+                    n_opp += 1;
+                }
+            }
+            let shares = self.showdown_shares(&opp_buf[..n_opp]);
             for h in 0..NUM_CLASSES {
                 won[h] += amount * scale * shares[h];
             }
@@ -2758,7 +2766,7 @@ impl PreflopSolver {
     /// Each hero class's expected share of one pot against normalized
     /// opponent class distributions: the symmetrized pairwise table heads-up, the game's
     /// multiway model (coupled deck, or the legacy pairwise product) 3+ way.
-    fn showdown_shares(&self, opponents: &[Vec<f32>]) -> [f64; NUM_CLASSES] {
+    fn showdown_shares<T: AsRef<[f32]>>(&self, opponents: &[T]) -> [f64; NUM_CLASSES] {
         let mut out = [1.0f64; NUM_CLASSES];
         if opponents.is_empty() {
             return out;
@@ -2769,6 +2777,7 @@ impl PreflopSolver {
             }
         }
         if let [dist] = opponents {
+            let dist = dist.as_ref();
             // Symmetrized so a two-way pot pays out exactly what is in it
             // despite sampling noise in the equity table.
             for (h, slot) in out.iter_mut().enumerate() {
@@ -2780,7 +2789,7 @@ impl PreflopSolver {
         }
         let mut values = [0.0f32; NUM_CLASSES];
         for dist in opponents {
-            self.eq.eqs_vs_dist(dist, &mut values);
+            self.eq.eqs_vs_dist(dist.as_ref(), &mut values);
             for h in 0..NUM_CLASSES {
                 out[h] *= values[h] as f64;
             }

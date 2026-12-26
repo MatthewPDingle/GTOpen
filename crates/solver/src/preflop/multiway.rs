@@ -130,10 +130,13 @@ impl CoupledDeck {
     /// Integrating product(less + t*equal) splits any tied pot exactly.
     /// Use the smallest Gauss rule exact for the number of opponents. This
     /// preserves the latent game and f64 arithmetic, not bitwise rounding.
-    pub fn equities(&self, opponents: &[Vec<f32>]) -> [f64; NUM_CLASSES] {
+    pub fn equities<T: AsRef<[f32]>>(&self, opponents: &[T]) -> [f64; NUM_CLASSES] {
         assert!(opponents.len() <= 8);
+        if opponents.is_empty() {
+            return [1.0; NUM_CLASSES];
+        }
         match opponents.len() {
-            0..=1 => self.equities_with_rule(opponents, QUAD_T1, QUAD_W1),
+            1 => self.equities_with_rule(opponents, QUAD_T1, QUAD_W1),
             2..=3 => self.equities_with_rule(opponents, QUAD_T2, QUAD_W2),
             4..=5 => self.equities_with_rule(opponents, QUAD_T3, QUAD_W3),
             6..=7 => self.equities_with_rule(opponents, QUAD_T4, QUAD_W4),
@@ -141,33 +144,80 @@ impl CoupledDeck {
         }
     }
 
-    fn equities_with_rule<const Q: usize>(
+    fn equities_with_rule<const Q: usize, T: AsRef<[f32]>>(
         &self,
-        opponents: &[Vec<f32>],
+        opponents: &[T],
         points: [f64; Q],
         weights: [f64; Q],
     ) -> [f64; NUM_CLASSES] {
         let mut sums = [0.0; NUM_CLASSES];
         let mut cdfs = [[0.0f64; NUM_CLASSES + 1]; 8];
+        let n_opp = opponents.len();
+        let mut dists: [&[f32]; 8] = [&[]; 8];
+        for (slot, opp) in dists[..n_opp].iter_mut().zip(opponents) {
+            *slot = &opp.as_ref()[..NUM_CLASSES];
+        }
         for sample in 0..SAMPLES {
             let base = sample * NUM_CLASSES;
-            for (q, dist) in opponents.iter().enumerate() {
-                for i in 0..NUM_CLASSES {
-                    cdfs[q][i + 1] = cdfs[q][i] + dist[self.order[base + i] as usize] as f64;
+            let order = &self.order[base..base + NUM_CLASSES];
+            let upper = &self.upper[base..base + NUM_CLASSES];
+            for (cdf, &dist) in cdfs[..n_opp].iter_mut().zip(&dists[..n_opp]) {
+                let mut acc = 0.0f64;
+                for (slot, &h) in cdf[1..].iter_mut().zip(order) {
+                    acc += dist[h as usize] as f64;
+                    *slot = acc;
                 }
             }
-            for h in 0..NUM_CLASSES {
-                let lo = self.lower[base + h] as usize;
-                let hi = self.upper[base + h] as usize;
-                let mut values = [1.0; Q];
-                for cdf in &cdfs[..opponents.len()] {
+            let mut lo = 0usize;
+            while lo < NUM_CLASSES {
+                let h0 = order[lo] as usize;
+                let hi = upper[h0] as usize;
+                assert!(hi > lo && hi <= NUM_CLASSES);
+                let mut prod = 1.0f64;
+                let mut zero = false;
+                let mut tie_count = 0usize;
+                let mut tie_less = [0.0f64; 8];
+                let mut tie_equal = [0.0f64; 8];
+                for cdf in &cdfs[..n_opp] {
                     let less = cdf[lo];
                     let equal = cdf[hi] - less;
-                    for k in 0..Q {
-                        values[k] *= less + points[k] * equal;
+                    if less == 0.0 && equal == 0.0 {
+                        zero = true;
+                        break;
+                    }
+                    if equal == 0.0 {
+                        prod *= less;
+                    } else {
+                        tie_less[tie_count] = less;
+                        tie_equal[tie_count] = equal;
+                        tie_count += 1;
                     }
                 }
-                sums[h] += values.iter().zip(weights).map(|(v, w)| v * w).sum::<f64>();
+                if !zero {
+                    let share = match tie_count {
+                        0 => prod,
+                        1 => prod * (tie_less[0] + 0.5 * tie_equal[0]),
+                        _ => {
+                            let mut values = [prod; Q];
+                            for (&less, &equal) in
+                                tie_less[..tie_count].iter().zip(&tie_equal[..tie_count])
+                            {
+                                for (v, &t) in values.iter_mut().zip(&points) {
+                                    *v *= less + t * equal;
+                                }
+                            }
+                            let mut acc = 0.0f64;
+                            for (v, w) in values.into_iter().zip(weights) {
+                                acc += v * w;
+                            }
+                            acc
+                        }
+                    };
+                    for &h in &order[lo..hi] {
+                        sums[h as usize] += share;
+                    }
+                }
+                lo = hi;
             }
         }
         for x in &mut sums {
@@ -427,6 +477,75 @@ mod tests {
             let mut same = vec![0.0; NUM_CLASSES];
             same[168] = 1.0;
             assert!((table.equities(&vec![same; n - 1])[168] - 1.0 / n as f64).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn equities_group_fast_paths_and_stack_arrays_match_five_point_rule() {
+        // Synthetic grouped table with 13-class tied groups lets us trigger
+        // zero-equity early exit, scalar (tie_count == 0), single-tie
+        // (tie_count == 1), and multi-tie (tie_count >= 2) paths deterministically.
+        let mut table = CoupledDeck {
+            order: vec![],
+            lower: vec![],
+            upper: vec![],
+        };
+        for _ in 0..SAMPLES {
+            for h in 0..NUM_CLASSES {
+                table.order.push(h as u32);
+                table.lower.push((h / 13 * 13) as u32);
+                table
+                    .upper
+                    .push(((h / 13 + 1) * 13).min(NUM_CLASSES) as u32);
+            }
+        }
+        // Build opponent ranges occupying distinct and partially overlapping groups:
+        // q=0..2 share group 2 (26..39), q=3 occupies group 4 (52..65), q=4..7 span
+        // groups 0, 2, 6, 12.
+        let mut opp_vecs: Vec<Vec<f32>> = Vec::new();
+        for q in 0..8usize {
+            let mut v = vec![0.0f32; NUM_CLASSES];
+            match q {
+                0..=2 => {
+                    v[26 + q] = 0.5;
+                    v[104 + q] = 0.5;
+                }
+                3 => {
+                    v[52] = 0.25;
+                    v[78] = 0.75;
+                }
+                _ => {
+                    v[q] = 0.25;
+                    v[26 + q] = 0.25;
+                    v[78 + q] = 0.25;
+                    v[156 + q] = 0.25;
+                }
+            }
+            opp_vecs.push(v);
+        }
+        for n in 0..=8 {
+            assert_rule_matches_old(&table, &opp_vecs[..n], "mixed tie counts");
+            let mut stack_buf = [[0.0f32; NUM_CLASSES]; 8];
+            for (dst, src) in stack_buf[..n].iter_mut().zip(&opp_vecs[..n]) {
+                dst.copy_from_slice(src);
+            }
+            assert_eq!(
+                table.equities(&stack_buf[..n]),
+                table.equities(&opp_vecs[..n]),
+                "stack array vs Vec mismatch for n={n}"
+            );
+        }
+        // Real CoupledDeck with stack arrays vs Vecs across sparse & dense ranges.
+        let deck = CoupledDeck::shared();
+        for n in 1..=8 {
+            let opp_vecs: Vec<Vec<f32>> = (0..n)
+                .map(|q| quadrature_test_range(q, q % 2 == 0))
+                .collect();
+            let mut stack_buf = [[0.0f32; NUM_CLASSES]; 8];
+            for (dst, src) in stack_buf[..n].iter_mut().zip(&opp_vecs) {
+                dst.copy_from_slice(src);
+            }
+            assert_eq!(deck.equities(&stack_buf[..n]), deck.equities(&opp_vecs));
         }
     }
 }
