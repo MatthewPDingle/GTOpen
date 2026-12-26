@@ -6,6 +6,12 @@
 // game is "NLH", an all-in of any kind is "ALLIN <chips added>", a straddle
 // comes after the cards as "STRADDLE <chips>", a returned bet is "RETURN",
 // and a hand run twice calls its streets "FIRST FLOP", "SECOND TURN".
+// Sites that write in words of their own (Winamax, Betclic, Ignition, Bovada,
+// Bodog, 888poker, partypoker, ACR, iPoker) have their readers in
+// `hand_sites.js`: they turn a hand into such PokerStars-style lines, and
+// `readHand` reads those. One file may hold hands of several sites; the `id`
+// of a hand read that way has its site in front ("winamax-..."), since two
+// sites may use the same number.
 // Pure: no page, no server (`node tools/test_hand_history.mjs`).
 //
 // What comes out, per hand (amounts in big blinds, seats in the order they
@@ -18,12 +24,14 @@
 // once the action is made. `odd` says in a few words why a hand cannot be
 // checked (a straddle, a dead blind, a bomb pot); such a hand is still
 // listed. Hands of another game (Omaha, a bomb pot) are counted and left out.
+// `ante` is what every seat paid; where they paid different antes (a big blind
+// ante, a dead blind) it is the biggest, and `antes` has each seat's.
 // A tournament hand has `tour`, the tournament's number as the file has it
 // ('' when it has none): whether it can be checked depends on its stacks and
 // the game (`gameFit` in hand_check.js). In a knockout tournament it also has
 // `ko`, 'ko' or 'mystery' (where the name says so), and `heads`, each seat's
-// bounty counted in starting bounties, when the file has both: PokerStars
-// writes every player's bounty beside their chips, GGPoker writes none.
+// bounty counted in starting bounties, when the file has both: PokerStars and
+// Betclic write every player's bounty beside their chips, GGPoker writes none.
 // `end` is how the hand ended, when the file says: `{ won: { seat: bb },
 // shown: { seat: ['Qs','Qc'] }, rank: { seat: 'Three Of A Kind' }, out:
 // { seat: bb }, runs: [{ board, won, rank }] }`. `won` is what a seat took
@@ -37,8 +45,9 @@
 // Nobody's name is kept: the other players are only their seats.
 
 import { positionsFor } from './seat_names.js';
+import { siteOf, siteGame, siteLines, siteNotes, xmlHands, apart } from './hand_sites.js';
 
-const HEADER = /^(?:[A-Za-z]+ )*?(?:Hand|Game) #([A-Za-z0-9-]+)\s*:/;
+const HEADER = /^(?:[A-Za-z0-9.-]+ )*?(?:Hand|Game) #([A-Za-z0-9-]+)\s*:/;
 const TOURNAMENT = /Tournament|Tourney|Sit ?& ?Go|Spin/i;
 // A tournament with bounties: the site's word for it, or a buy-in in three
 // parts ("$4.60+$4.60+$0.80": prize pool, bounty, fee), whose middle is what
@@ -54,10 +63,20 @@ export function gameOf(head) {
   return (/Hold'?em/i.test(text) && /No Limit/i.test(text)) || /\bNLH\b/.test(text) ? 'holdem' : 'other';
 }
 
-/** "$1,250.50", "₮0.25", "100" as a number; NaN when there is none. */
+/** "$1,250.50", "€1,50", "€1.250,50", "₮0.25", "100" as a number; NaN when there is none. */
 export function amount(text) {
-  const m = String(text ?? '').replace(/,/g, '').match(/\d+(?:\.\d+)?|\.\d+/);
-  return m ? parseFloat(m[0]) : NaN;
+  const m = String(text ?? '').match(/\d+(?:[.,]\d+)*|\.\d+/);
+  if (!m) return NaN;
+  let s = m[0];
+  const comma = s.lastIndexOf(','), dot = s.lastIndexOf('.');
+  if (comma >= 0 && dot >= 0) {
+    s = comma > dot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  } else if (comma >= 0) {
+    s = s.indexOf(',') === comma && s.length - comma - 1 <= 2 ? s.replace(',', '.') : s.replace(/,/g, '');
+  } else if (dot >= 0 && s.indexOf('.') !== dot) {
+    s = s.replace(/\./g, '');
+  }
+  return parseFloat(s);
 }
 
 /** "Ah", "10h" or "ah" as "Ah"; null for anything else. */
@@ -72,12 +91,12 @@ const cardsIn = text => (text.match(/\[([^\]]*)\]/g) || [])
 
 /** The file cut into one block of lines per hand. */
 export function splitHands(text) {
-  const lines = String(text ?? '').replace(/^﻿/, '').split(/\r?\n/);
-  const hands = [];
+  const { hands, rest } = xmlHands(String(text ?? '').replace(/^﻿/, ''));
+  const lines = apart(rest).split(/\r?\n/);
   let now = null;
   for (const raw of lines) {
     const line = raw.trim();
-    if (HEADER.test(line)) { now = [line]; hands.push(now); }
+    if (siteOf(line) || HEADER.test(line)) { now = [line]; hands.push(now); }
     else if (now && line) now.push(line);
   }
   return hands;
@@ -134,7 +153,7 @@ export function readHand(lines) {
   const names = seated.map(s => s.name);
 
   // what was posted
-  const posted = new Map(seated.map(s => [s.name, { ante: 0, blind: 0, kind: '' }]));
+  const posted = new Map(seated.map(s => [s.name, { ante: 0, blind: 0, both: 0, kind: '' }]));
   let bbPoster = null, sbPoster = null, bbChips = 0;
   for (const line of lines.slice(1, deal)) {
     // money the card room puts in the pot before the deal: "SPLASH dropped ₮0.40"
@@ -149,15 +168,22 @@ export function readHand(lines) {
     if (!m) { odd('an unusual blind'); continue; }
     const chips = amount(m[2]);
     if (/ante/.test(m[1])) p.ante += chips;
-    else if (m[1] === 'small blind' && !sbPoster) { sbPoster = who; p.blind += chips; p.kind = 'sb'; }
-    else if (m[1] === 'big blind' && !bbPoster) { bbPoster = who; p.blind += chips; p.kind = 'bb'; bbChips = chips; }
+    else if (m[1] === 'small blind' && !sbPoster && !/\bdead\b/i.test(rest)) { sbPoster = who; p.blind += chips; p.kind = 'sb'; }
+    else if (m[1] === 'big blind' && !bbPoster && !/\bdead\b/i.test(rest)) { bbPoster = who; p.blind += chips; p.kind = 'bb'; bbChips = chips; }
     else if (m[1] === 'straddle') { p.blind += chips; odd('a straddle'); }
+    else if (/small\s*(?:&|and)\s*big blinds/i.test(m[1])) { p.both += chips; odd('an extra blind was posted'); }
+    else if (/dead/i.test(m[1]) || /\bdead\b/i.test(rest)) { p.ante += chips; odd('an extra blind was posted'); }
     else { p.blind += chips; odd('an extra blind was posted'); }
   }
   // the stakes: "(0.50/1.00" in the header, else the big blind that was posted
   const stakes = head.match(/\(\D{0,3}([\d.,]+)\s*\/\s*\D{0,3}([\d.,]+)/);
   const bb = stakes ? amount(stakes[2]) : bbChips;
   if (!(bb > 0)) return odd('no big blind');
+  for (const p of posted.values()) {
+    if (!(p.both > 0)) continue;
+    if (p.both > bb) { p.ante += p.both - bb; p.blind += bb; }
+    else p.blind += p.both;
+  }
   hand.bb = bb;
   if (!bbPoster) return odd('no big blind was posted');
   if (bbChips < bb - 1e-9) odd('the big blind was short');
@@ -178,7 +204,10 @@ export function readHand(lines) {
   }
   const antes = order.map(s => posted.get(s.name).ante);
   hand.ante = r4(Math.max(...antes) / bb);
-  if (antes.some(a => Math.abs(a - antes[0]) > 1e-9)) odd('not everyone paid the same ante');
+  if (antes.some(a => Math.abs(a - antes[0]) > 1e-9)) {
+    hand.antes = antes.map(a => r4(a / bb));
+    odd('not everyone paid the same ante');
+  }
   hand.posts = order.map(s => r4(posted.get(s.name).blind / bb));
   hand.seats = order.map((s, i) => ({ pos: pos[i], stack: r4(s.chips / bb) }));
   if (hand.ko && start > 0 && order.every(s => s.bounty >= 0)) hand.heads = order.map(s => r4(s.bounty / start));
@@ -187,7 +216,8 @@ export function readHand(lines) {
   let street = 'pre';
   const put = order.map(s => posted.get(s.name).blind);   // chips in on this street
   const left = order.map((s, i) => s.chips - antes[i] - put[i]);
-  let high = Math.max(...put);
+  // (a call is the whole big blind where that player was all-in with less)
+  let high = Math.max(bb, ...put);
   // how it ended: once the action is over only who showed and who took what
   // is read. `run` is the board those lines belong to (0 the first).
   const runs = [];
@@ -235,18 +265,19 @@ export function readHand(lines) {
       continue;
     }
     const who = speaker(line, names);
-    if (!who) {
+    const got = taker(line, names);
+    if (got && (!who || got.name.length > who.length)) {
       // "<name> collected ₮5.70 from pot" (also "from side pot"), and CoinPoker's
       // "<name> cashed out the hand for ₮0.45 | Cash Out Fee ₮0.01"
-      const got = taker(line, names);
-      const chips = got ? amount(got.rest.replace(/^\D*/, '')) : NaN;
-      if (got && Number.isFinite(chips)) {
+      const chips = amount(got.rest.replace(/^\D*/, ''));
+      if (Number.isFinite(chips)) {
         const p = index.get(got.name);
         const to = got.cashed ? out : runAt(run).won;
         to[p] = r4((to[p] || 0) + chips / bb);
       }
       continue;
     }
+    if (!who) continue;
     const p = index.get(who);
     const rest = line.slice(who.length + 2);
     // "shows [Qs Qc] (Three Of A Kind)": the cards, and the file's words for the hand
@@ -300,8 +331,18 @@ export function readHand(lines) {
     hand[street].push(step);
   }
   if (hand.hero < 0) odd('your cards are not in the hand');
-  const end = endOf(runs, shown, out, hand.board);
-  if (end) hand.end = end;
+  // null: read, and there is none (sessions from before 1.48 have no word of it)
+  hand.end = endOf(runs, shown, out, hand.board) || null;
+  return hand;
+}
+
+/** One hand in a site's own words (`hand_sites.js`), read by way of the lines above. */
+export function readSite(site, lines, notes) {
+  const said = siteLines(site, lines, notes);
+  const hand = Object.assign(readHand(said.lines), { id: said.id, date: said.date });
+  if (said.tour != null) hand.tour = said.tour;
+  // what the site's reader found, then what this one did, then the sums
+  hand.odd = said.why || hand.odd || said.off || null;
   return hand;
 }
 
@@ -352,10 +393,12 @@ export function readHistory(text) {
   const hands = [];
   const left = { bomb: 0, other: 0 };
   let skipped = 0;
-  for (const lines of splitHands(text)) {
-    const game = gameOf(lines[0]);
+  const blocks = splitHands(text), notes = siteNotes(blocks);
+  for (const lines of blocks) {
+    const site = siteOf(lines[0]);
+    const game = site ? siteGame(site, lines) : gameOf(lines[0]);
     if (game !== 'holdem') { left[game]++; continue; }
-    const hand = readHand(lines);
+    const hand = site ? readSite(site, lines, notes) : readHand(lines);
     if (hand.id && hand.n) hands.push(hand);
     else skipped++;
   }

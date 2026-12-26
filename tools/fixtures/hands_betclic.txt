@@ -1,0 +1,298 @@
+*** HEADER ***
+Site: Betclic.fr
+Game Mode: Spin
+Game Type: NL Texas Hold'em
+Game Name: Spin & Rush 5€
+Game ID: 01M6F7YR74P4PZGQ9KMTHFYYWJ
+Prize pool: 10.00€
+Multiplier: x2
+Buy In: 5.00€
+Hand ID: 01M6F83HNPXTT7JH2ANGE9R7EF
+Date & Time: 2026-11-02 23:04:27 (UTC)
+Table ID: 01M6F7YR23E2GGMHBHAVH101R6
+Blinds: 15/30
+Total Pot: 45
+Rake: 0
+*** PLAYERS ***
+Seat 1: mossgarden (610) [BB Hero]
+Seat 2: Quiet (395) [BTN]
+Seat 3: T. Rook (495) [SB]
+*** HOLE CARDS ***
+mossgarden: [7d 4c]
+*** PRE-FLOP ***
+23:04:27 - T. Rook: Posts SB 15
+23:04:27 - mossgarden: Posts BB 30
+23:04:28 - Quiet: Disconnected
+23:04:43 - Quiet: Sits out
+23:04:43 - Quiet: Folds
+23:04:47 - T. Rook: Folds
+*** SUMMARY ***
+mossgarden wins main pot of 45
+
+------------
+
+*** HEADER ***
+Site: Betclic.fr
+Game Mode: Tournament
+Game Type: NL Texas Hold'em
+Tournament Type: SKO
+Game Name: PAPER LANTERN
+Game ID: 01M6EPP2Q25YE642NZW9GTXVK1
+Buy In: 5.00€
+Hand ID: 01M6F66H5EG8Z94DQC36EZRZNW
+Date & Time: 2026-11-02 22:31:08 (UTC)
+Table ID: 01M6F0PTE01CCB3DPG9QX2EBWG
+Ante: 50
+Blinds: 200/400
+Total Pot: 19440
+Rake: 0
+*** PLAYERS ***
+Seat 1: Quiet Heron (18650, €2.50 bounty)
+Seat 2: kettle_12 (9420, €3.50 bounty) [BTN]
+Seat 3: mossgarden (21380, €2.50 bounty) [SB Hero]
+Seat 4: T. Rook (15275, €4.00 bounty) [BB]
+Seat 5: paperboat (11940, €2.50 bounty)
+Seat 6: Quiet (8335, €2.50 bounty)
+*** HOLE CARDS ***
+kettle_12: [Ac Td]
+mossgarden: [Kc Ks]
+*** PRE-FLOP ***
+22:31:08 - Quiet Heron: Posts Ante 50
+22:31:08 - kettle_12: Posts Ante 50
+22:31:08 - mossgarden: Posts Ante 50
+22:31:08 - T. Rook: Posts Ante 50
+22:31:08 - paperboat: Posts Ante 50
+22:31:08 - Quiet: Posts Ante 50
+22:31:08 - mossgarden: Posts SB 200
+22:31:08 - T. Rook: Posts BB 400
+22:31:13 - paperboat: Folds
+22:31:15 - Quiet: Folds
+22:31:18 - Quiet Heron: Folds
+22:31:24 - kettle_12: Raises to 840
+22:31:33 - mossgarden: Raises to 3200
+22:31:36 - T. Rook: Folds
+22:31:44 - kettle_12: Raises to 9370 and is all-in
+22:31:46 - mossgarden: Calls 6170
+*** FLOP *** [Th 8s 4d]
+*** TURN *** [Th 8s 4d 2c]
+*** RIVER *** [Th 8s 4d 2c Jd]
+*** SHOWDOWN ***
+kettle_12 shows [Ac Td] (Pair) [Th Td Ac Jd 8s]
+mossgarden shows [Kc Ks] (Pair) [Ks Kc Jd Th 8s]
+*** SUMMARY ***
+mossgarden wins main pot of 19440
+kettle_12 finished 62nd
+mossgarden wins €0.70 for eliminating kettle_12 (x0.4), mossgarden own bounty increases from €2.50 to €3.20
+
+------------
+
+*** HEADER ***
+Site: Betclic.fr
+Game Mode: Tournament
+Game Type: NL Texas Hold'em
+Game Name: NIGHT OWL
+Game ID: 01M6EMZ4PKA4SN369X43RM8J3R
+Buy In: 5.00€
+Hand ID: 01M6F398XRNH93FAVRP7A1RW6G
+Date & Time: 2026-11-02 21:40:12 (UTC)
+Table ID: 01M6EXFCG8VVVQERH76XVQTFHT
+Ante: 25
+Blinds: 100/200
+Total Pot: 8310
+Rake: 0
+*** PLAYERS ***
+Seat 1: mossgarden (3150) [SB Hero]
+Seat 2: kettle_12 (12480) [BB]
+Seat 4: T. Rook (1985)
+Seat 6: Quiet (5310) [BTN]
+*** HOLE CARDS ***
+mossgarden: [Ah Kd]
+kettle_12: [Jc Jd]
+T. Rook: [6h 6s]
+*** PRE-FLOP ***
+21:40:12 - mossgarden: Posts Ante 25
+21:40:12 - kettle_12: Posts Ante 25
+21:40:12 - T. Rook: Posts Ante 25
+21:40:12 - Quiet: Posts Ante 25
+21:40:12 - mossgarden: Posts SB 100
+21:40:12 - kettle_12: Posts BB 200
+21:40:17 - T. Rook: Raises to 1960 and is all-in
+21:40:20 - Quiet: Folds
+21:40:31 - mossgarden: Raises to 3125 and is all-in
+21:40:39 - kettle_12: Calls 2925
+*** FLOP *** [Ts 6d 2c]
+*** TURN *** [Ts 6d 2c Kh]
+*** RIVER *** [Ts 6d 2c Kh 3s]
+*** SHOWDOWN ***
+mossgarden shows [Ah Kd] (Pair) [Kh Kd Ah Ts 6d]
+kettle_12 shows [Jc Jd] (Pair) [Jd Jc Kh Ts 6d]
+T. Rook shows [6h 6s] (Three of a Kind) [6s 6h 6d Kh Ts]
+*** SUMMARY ***
+T. Rook wins main pot of 5980
+mossgarden wins 1st side pot of 2330
+
+------------
+
+*** HEADER ***
+Site: Betclic.fr
+Game Mode: Cash Game
+Game Type: NL Texas Hold'em
+Game Name: NLHE 0.10/0.25 6 Max
+Game ID: 01M6EGGY42JPR6JJWBM1SK5KKG
+Hand ID: 01M6F13X0REEZ192VPAYTES26X
+Date & Time: 2026-11-02 21:02:19 (UTC)
+Table ID: 01M6EGGYB8Y0KPTP2WVPRPHNZ1
+Blinds: €0.10/€0.25
+Total Pot: €5.00
+Rake: €0.25
+*** PLAYERS ***
+Seat 3: mossgarden (€50.00) [BTN SB Hero]
+Seat 5: paperboat (€24.60) [BB]
+*** HOLE CARDS ***
+mossgarden: [Ad 9d]
+paperboat: [Kc Qc]
+*** PRE-FLOP ***
+21:02:19 - mossgarden: Posts SB €0.10
+21:02:19 - paperboat: Posts BB €0.25
+21:02:24 - mossgarden: Raises to €0.60
+21:02:29 - paperboat: Calls €0.35
+*** FLOP *** [Kd 7c 2h]
+21:02:34 - paperboat: Checks
+21:02:38 - mossgarden: Bets €0.40
+21:02:44 - paperboat: Calls €0.40
+*** TURN *** [Kd 7c 2h 7s]
+21:02:49 - paperboat: Checks
+21:02:53 - mossgarden: Checks
+*** RIVER *** [Kd 7c 2h 7s As]
+21:03:02 - paperboat: Bets €1.50
+21:03:11 - mossgarden: Calls €1.50
+*** SHOWDOWN ***
+paperboat shows [Kc Qc] (Two Pair) [Kd Kc 7s 7c As]
+mossgarden shows [Ad 9d] (Two Pair) [As Ad 7s 7c Kd]
+*** SUMMARY ***
+mossgarden wins main pot of €4.75
+
+------------
+
+*** HEADER ***
+Site: Betclic.fr
+Game Mode: Cash Game
+Game Type: NL Texas Hold'em
+Game Name: NLHE 0.10/0.25 6 Max
+Game ID: 01M6EGGY42JPR6JJWBM1SK5KKG
+Hand ID: 01M6EZBSJCDSRRKBJ8WWT321H8
+Date & Time: 2026-11-02 20:31:40 (UTC)
+Table ID: 01M6EGGYB8Y0KPTP2WVPRPHNZ1
+Blinds: €0.10/€0.25
+Total Pot: €12.60
+Rake: €0.42
+*** PLAYERS ***
+Seat 1: Quiet Heron (€26.10) [BTN]
+Seat 2: kettle_12 (€31.15) [SB]
+Seat 3: mossgarden (€52.65) [BB Hero]
+Seat 4: T. Rook (€25.00)
+Seat 5: paperboat (€25.10)
+Seat 6: Quiet (€24.35)
+*** HOLE CARDS ***
+mossgarden: [Th 7h]
+*** PRE-FLOP ***
+20:31:40 - kettle_12: Posts SB €0.10
+20:31:40 - mossgarden: Posts BB €0.25
+20:31:44 - T. Rook: Folds
+20:31:48 - paperboat: Calls €0.25
+20:31:50 - Quiet: Folds
+20:31:55 - Quiet Heron: Calls €0.25
+20:31:58 - kettle_12: Calls €0.15
+20:32:01 - mossgarden: Checks
+*** FLOP *** [9s 8c 3d]
+20:32:06 - kettle_12: Checks
+20:32:11 - mossgarden: Bets €0.50
+20:32:14 - paperboat: Folds
+20:32:20 - Quiet Heron: Raises to €1.60
+20:32:22 - kettle_12: Folds
+20:32:30 - mossgarden: Calls €1.10
+*** TURN *** [9s 8c 3d Jh]
+20:32:37 - mossgarden: Checks
+20:32:45 - Quiet Heron: Bets €2.10
+20:33:02 - mossgarden: Raises to €6.30
+20:33:09 - Quiet Heron: Folds
+*** SUMMARY ***
+mossgarden wins main pot of €12.18
+
+------------
+
+*** HEADER ***
+Site: Betclic.fr
+Game Mode: Cash Game
+Game Type: NL Texas Hold'em
+Game Name: NLHE 0.10/0.25 6 Max
+Game ID: 01M6EGGY42JPR6JJWBM1SK5KKG
+Hand ID: 01M6EYBK09FC5T8E4982N4EWSN
+Date & Time: 2026-11-02 20:14:05 (UTC)
+Table ID: 01M6EGGYB8Y0KPTP2WVPRPHNZ1
+Blinds: €0.10/€0.25
+Total Pot: €26.20
+Rake: €1.31
+*** PLAYERS ***
+Seat 1: Quiet Heron (€25.00)
+Seat 2: kettle_12 (€31.40)
+Seat 3: mossgarden (€40.00) [BTN Hero]
+Seat 4: T. Rook (€12.60) [SB]
+Seat 5: paperboat (€25.35) [BB]
+Seat 6: Quiet (€27.10)
+*** HOLE CARDS ***
+mossgarden: [Qh Qd]
+T. Rook: [Ks Kd]
+*** PRE-FLOP ***
+20:14:05 - T. Rook: Posts SB €0.10
+20:14:05 - paperboat: Posts BB €0.25
+20:14:09 - Quiet: Raises to €0.75
+20:14:11 - Quiet Heron: Folds
+20:14:13 - kettle_12: Folds
+20:14:19 - mossgarden: Raises to €2.25
+20:14:26 - T. Rook: Raises to €5.50
+20:14:28 - paperboat: Folds
+20:14:31 - Quiet: Folds
+20:14:40 - mossgarden: Raises to €40.00 and is all-in
+20:14:47 - T. Rook: Calls €7.10 and is all-in
+*** FLOP *** [Jh 7c 2d]
+*** TURN *** [Jh 7c 2d Qs]
+*** RIVER *** [Jh 7c 2d Qs 4h]
+*** SHOWDOWN ***
+mossgarden shows [Qh Qd] (Three of a Kind) [Qs Qh Qd Jh 7c]
+T. Rook shows [Ks Kd] (Pair) [Ks Kd Qs Jh 7c]
+*** SUMMARY ***
+mossgarden wins main pot of €24.89
+
+------------
+
+*** HEADER ***
+Site: Betclic.fr
+Game Mode: Cash Game
+Game Type: PLO Omaha
+Game Name: PLO 0.10/0.25 6 Max
+Game ID: 01M6EGH2Y5DM0D8GW8QHF9XXCT
+Hand ID: 01M6EXVYWP3RM6GH3S0HX6HRK9
+Date & Time: 2026-11-02 20:05:33 (UTC)
+Table ID: 01M6EGH2WQ7BM00C88WCBK635J
+Blinds: €0.10/€0.25
+Total Pot: €1.10
+Rake: €0.03
+*** PLAYERS ***
+Seat 1: Quiet Heron (€25.00) [SB]
+Seat 3: mossgarden (€25.00) [BB Hero]
+Seat 4: T. Rook (€18.20) [BTN]
+*** HOLE CARDS ***
+mossgarden: [Jh Tc 9h 4s]
+*** PRE-FLOP ***
+20:05:33 - Quiet Heron: Posts SB €0.10
+20:05:33 - mossgarden: Posts BB €0.25
+20:05:38 - T. Rook: Calls €0.25
+20:05:41 - Quiet Heron: Folds
+20:05:45 - mossgarden: Checks
+*** FLOP *** [Kd 8h 3c]
+20:05:50 - mossgarden: Checks
+20:05:54 - T. Rook: Bets €0.50
+20:06:02 - mossgarden: Folds
+*** SUMMARY ***
+T. Rook wins main pot of €1.07

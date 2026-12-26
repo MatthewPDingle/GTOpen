@@ -2,13 +2,34 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.72.5 - 2026-12-27
+## 1.73.1 - 2026-12-27
 
-- Three players after the flop solve about ten times faster on the processor. This is for three-player spots that are not solved on an NVIDIA card, because there is none or the spot does not fit on it. On an M1 Max a turn went from 40 seconds to 3.4 for 30 rounds, a flop from four minutes to 24 seconds for one round and its accuracy check, and river spots are done almost at once.
+- Three players after the flop solve about ten times faster on the processor. This is for three-player spots that are not solved on an NVIDIA card, because there is none or the spot does not fit on it. On an M1 Max a turn went from 40 seconds to 3.4 for 30 rounds, a flop from four minutes to 24 seconds for one round and its accuracy check, and river spots are done almost at once. On four threads of an Intel server rivers took a thirteenth of the time, turns an eighth and a flop a seventh.
 - A solve takes as many rounds as before to the same accuracy.
 - With tournament prizes such a spot is about twice as fast, not ten times.
 - Reading EV and equity of a three-player spot in Browse is faster too, also after a solve on the card. So flops up to three times as big as before show them on the flop (with tournament prizes the limit stays). Above that the first street has no EVs, as before.
-- This arrives the next time GTOpen is restarted (it rebuilds itself).
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found and built it (pull request 341).
+
+## 1.73.0 - 2026-12-27
+
+- My Hands now reads the hand history files of more poker sites, just as the site writes them: Winamax, Betclic, Ignition, Bovada, Bodog, 888poker, partypoker, ACR and the other rooms of its network, and the iPoker rooms. Cash games and tournaments both work, and you no longer need a converter. PokerStars, GGPoker and CoinPoker files are read as before.
+- You can drop files of several sites at once. iPoker's files end in .xml, and the file picker shows those now too. Betclic sends your hands as a .zip: unpack it and drop the .txt files in it.
+- GTOpen counts the chips of every hand from these sites: what each player put in, and what the winners took. When that does not fit the file, the hand is listed but not checked, and its note says "the amounts do not add up". A wrong pot would give you a wrong answer.
+- Only no-limit hold'em with up to nine players is read. Omaha and other games are counted and left out. Hands with a straddle or an extra blind are listed but not checked, as before.
+- Ignition, Bovada and Bodog files show everybody's cards. My Hands keeps yours, and those of players who were still in at the showdown. Nobody's name is kept, from any site.
+- In knockout tournaments of these sites the bounties of the game you have open are used, because the files do not say what a bounty was at the start. Betclic is the exception: from its files it can be worked out, so each player's own bounty is used.
+- When the big blind was all-in with less than a full blind, calling the blind was counted too small, and so the result of the hand was off. That is right now for hands of every site you add from now on. These hands are listed but not checked, as before.
+- Tried on almost 12,000 real hands from these sites. Only a few of them were from ACR's files since 2019, and none from the newest iPoker programs. Betclic's were nearly all Spin & Rush, with a few from cash tables and one Smash Knockout. If a file of yours is not read right, please tell us.
+- This works after a refresh of the page. Thanks to gag0712, who built it (pull request 340).
+
+## 1.72.5 - 2026-12-27
+
+- My Hands and Practice: your call or raise is now compared with folding every time. Where the solve's whole range folds less than 5% of the time, the fold was left out, so a call that was worse than folding could show as no loss at all.
+- Hands you checked before get the corrected grade too, with nothing solved again. Refresh the page.
+- Folding where the solve hardly ever folds no longer sets off an extra solve of the flop. And where a rare bet of yours does, WHY keeps the comparison with a check or a bet the range makes 5% to 10% of the time; it used to drop out.
+- The replay's pot, stacks and result are right where the big blind alone pays the ante and where a player posts a dead blind, in files you drop from now on. A hand where the all-in was cashed out and the file names no winner shows your result.
+- Hand histories with amounts such as "€1,50" are read, and so are those whose first line starts with a name such as "PokerStars.es".
+- The solver part of this arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and fixed all but the second point (pull request 350).
 
 ## 1.72.4 - 2026-12-26
 
