@@ -1119,6 +1119,7 @@ async function buildTree({ quiet = false, sure = false } = {}) {
     // solve nothing polls any more, so they kept describing the previous solve
     state.building = false;
     refreshSession();
+    updateIps({ state: 'ready' }); // not left to the status: SOLVE can start before it is back, and it is dropped then
     pollStatus();
     if (!quiet) toast('tree built');
     // building used to jump to the Solve tab; SOLVE is now on this page, so
