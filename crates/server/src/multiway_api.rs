@@ -13,6 +13,9 @@ use std::{
     time::Instant,
 };
 
+#[cfg(any(feature = "gpu", test))]
+use std::time::Duration;
+
 use axum::{
     extract::State,
     http::StatusCode,
@@ -545,6 +548,49 @@ fn first_pass(
     Some(ready)
 }
 
+/// How long a stopped solve on the card may go on: for its last accuracy
+/// check, or for the round without which it has nothing to show. A card on
+/// which either takes longer is given back without.
+#[cfg(any(feature = "gpu", test))]
+const LAST_WORDS: Duration = Duration::from_secs(10);
+
+/// When a solve on the card has to come to its end.
+#[cfg(any(feature = "gpu", test))]
+struct LastWords<'a> {
+    stop: &'a AtomicBool,
+    /// Nobody wants its last words: another spot takes its place.
+    discard: &'a AtomicBool,
+    /// When STOP was first seen.
+    stopped: std::cell::Cell<Option<Instant>>,
+}
+
+#[cfg(any(feature = "gpu", test))]
+impl LastWords<'_> {
+    /// Whether to give up on work that began at `began` and takes `whole`:
+    /// after STOP, as soon as it cannot be done in time any more.
+    fn too_late(&self, began: Instant, whole: Duration) -> bool {
+        if self.discard.load(Ordering::Relaxed) {
+            return true;
+        }
+        if !self.stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        let now = Instant::now();
+        let stopped = self.stopped.get().unwrap_or(now);
+        self.stopped.set(Some(stopped));
+        now.max(began + whole) >= stopped + LAST_WORDS
+    }
+}
+
+/// Show the round a solve is at between two accuracy checks.
+#[cfg(feature = "gpu")]
+fn count(status: &Mutex<MwStatus>, iteration: u32, elapsed: f64, base: u32) {
+    let mut st = lock_unpoisoned(status);
+    st.iteration = iteration;
+    st.elapsed_secs = elapsed;
+    st.iters_per_sec = (iteration - base) as f64 / elapsed.max(1e-9);
+}
+
 /// Solve worker: GPU when allowed and it fits, else CPU. Returns the final
 /// state name.
 fn run(
@@ -558,10 +604,17 @@ fn run(
     #[cfg(feature = "gpu")]
     if engine != "cpu" {
         use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
+        let _card = crate::card::take(&stop, || {});
         let started = Instant::now();
         let headstart = first_pass(&solver, &stop, &status, &req, started);
         let started = headstart.as_ref().map(|_| started);
-        if discard.load(Ordering::Relaxed) {
+        let last_words = LastWords {
+            stop: &stop,
+            discard: &discard,
+            stopped: Default::default(),
+        };
+        // (after STOP in the first pass, its time runs from here on)
+        if last_words.too_late(Instant::now(), Duration::ZERO) {
             return Ok("stopped"); // another spot takes its place
         }
         let gpu = {
@@ -579,6 +632,7 @@ fn run(
         };
         match gpu {
             Ok(mut g) => {
+                println!("solving three players: {}", g.describe());
                 {
                     let mut st = lock_unpoisoned(&status);
                     st.gpu = true;
@@ -587,27 +641,55 @@ fn run(
                 let base = g.iteration;
                 // the time shown is the user's wait, so a first pass counts
                 let start = started.unwrap_or_else(Instant::now);
+                let elapsed = || start.elapsed().as_secs_f64();
                 // Keeps the browsable copy fresh.
                 let mut copies = solver::check_plan::CopyPace::new();
                 let mut synced = true;
+                let mut measured = true;
                 let mut done = false;
                 let mut plan =
                     CheckPlan::postflop(base, req.target_exploit_pct).every(base, req.check_every);
+                let stopped = || stop.load(Ordering::Relaxed);
+                // What an accuracy check takes at least: as much as two rounds.
+                // Not known from the first one, which also loads the kernels.
+                let mut check = Duration::ZERO;
                 while g.iteration < base + req.max_iterations {
                     // a warm start has no strategy to show before its first round
                     let bare = started.is_some() && g.iteration == base;
-                    if stop.load(Ordering::Relaxed) && !bare {
+                    if stopped() && !bare {
                         break;
                     }
-                    g.iterate()?;
-                    g.synchronize()?;
+                    let began = Instant::now();
+                    let first = || last_words.too_late(began, Duration::ZERO);
+                    let quit: &dyn Fn() -> bool = if bare { &first } else { &stopped };
+                    let whole = g.iterate_until(quit)?;
+                    measured = false;
+                    if !whole {
+                        if bare {
+                            // not one round: as if it had never been started
+                            let mut s = lock_unpoisoned(&solver);
+                            let (spot, storage) = (s.spot.clone(), s.storage);
+                            *s = MwSolver::new(spot, storage);
+                            count(&status, 0, elapsed(), 0);
+                        }
+                        break;
+                    }
                     synced = false;
+                    count(&status, g.iteration, elapsed(), base);
                     let k = g.iteration - base;
+                    if k > 1 {
+                        let two = 2 * began.elapsed();
+                        check = if k == 2 { two } else { check.min(two) };
+                    }
                     if plan.due(g.iteration) || k >= req.max_iterations {
-                        let pr = g.progress(start.elapsed().as_secs_f64())?;
-                        plan.measured(g.iteration, pr.exploit_pct_pot);
-                        record(&status, &pr, base, true);
-                        done = pr.exploit_pct_pot <= req.target_exploit_pct;
+                        let began = Instant::now();
+                        let quit = || last_words.too_late(began, check);
+                        if let Some(pr) = g.progress_until(elapsed(), Some(&quit))? {
+                            measured = true;
+                            plan.measured(g.iteration, pr.exploit_pct_pot);
+                            record(&status, &pr, base, true);
+                            done = pr.exploit_pct_pot <= req.target_exploit_pct;
+                        }
                     }
                     if done || k >= req.max_iterations || copies.due() {
                         let s = copies.copied(|| g.to_cpu())?;
@@ -619,8 +701,13 @@ fn run(
                     }
                 }
                 if !synced && !discard.load(Ordering::Relaxed) {
-                    let pr = g.progress(start.elapsed().as_secs_f64())?;
-                    record(&status, &pr, base, true);
+                    if !measured {
+                        let began = Instant::now();
+                        let quit = || last_words.too_late(began, check);
+                        if let Some(pr) = g.progress_until(elapsed(), Some(&quit))? {
+                            record(&status, &pr, base, true);
+                        }
+                    }
                     *lock_unpoisoned(&solver) = g.to_cpu()?;
                 }
                 return Ok(if done {
@@ -875,6 +962,40 @@ async fn list_saves() -> Json<Vec<SaveEntry>> {
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Json(out)
+}
+
+#[cfg(test)]
+mod last_words_tests {
+    use super::*;
+
+    #[test]
+    fn a_stopped_solve_starts_nothing_it_cannot_end_in_time() {
+        let [stop, discard] = [(); 2].map(|_| AtomicBool::new(false));
+        let last_words = LastWords {
+            stop: &stop,
+            discard: &discard,
+            stopped: Default::default(),
+        };
+        let secs = Duration::from_secs;
+        let now = Instant::now();
+        assert!(!last_words.too_late(now, secs(3600)));
+
+        stop.store(true, Ordering::Relaxed);
+        assert!(!last_words.too_late(now, Duration::ZERO));
+        assert!(!last_words.too_late(now, secs(8)));
+        assert!(last_words.too_late(now, secs(12)));
+        // most of it was done when STOP came
+        let before = now.checked_sub(secs(8)).unwrap();
+        assert!(!last_words.too_late(before, secs(12)));
+
+        // the time runs from STOP on, however little the next step takes
+        last_words.stopped.set(now.checked_sub(secs(11)));
+        assert!(last_words.too_late(now, Duration::ZERO));
+
+        stop.store(false, Ordering::Relaxed);
+        discard.store(true, Ordering::Relaxed);
+        assert!(last_words.too_late(now, Duration::ZERO));
+    }
 }
 
 #[cfg(all(test, feature = "gpu"))]

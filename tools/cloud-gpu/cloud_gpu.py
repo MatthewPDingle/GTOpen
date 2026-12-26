@@ -313,8 +313,11 @@ def split_cargo(argv: list[str]) -> tuple[str, list[str], list[str]]:
 
 def build(kind: str, args: list[str], tree: Path, cargo: list[str]) -> list[dict]:
     """Build without running; the programs cargo made, in its order."""
+    # A folder for each version: in a shared one cargo takes the program it
+    # just built from one checkout as up to date for the other.
+    out = REPO / "target" / "cloud-gpu" / ("here" if tree == REPO else tree.name)
     cmd = [*cargo, "build" if kind == "run" else kind, *args, "--message-format=json-render-diagnostics",
-           "--target-dir", str(REPO / "target" / "cloud-gpu")]
+           "--target-dir", str(out)]
     if kind == "test":
         cmd.append("--no-run")
     env = dict(os.environ, RUSTFLAGS=f"-C target-cpu={TARGET_CPU} -A warnings",

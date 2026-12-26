@@ -882,6 +882,16 @@ function renderStrip() {
   }
 }
 
+/** " · 1.32%", the accuracy as it follows the round count, or nothing before
+ *  the first check. A solve that ended without a last check (STOP on a game too
+ *  slow for one) says which round the number is from. */
+function accuracyText(st) {
+  if (!(st?.exploit_pct > 0)) return '';
+  const at = st.history?.at(-1)?.iteration;
+  const earlier = st.state !== 'running' && at != null && at !== st.iteration;
+  return ` · ${st.exploit_pct.toFixed(2)}%${earlier ? ` at iter ${at.toLocaleString()}` : ''}`;
+}
+
 function engineToken(st) {
   if (!st?.tree) return '';
   if (st.gpu) return 'GPU · ';
@@ -899,7 +909,7 @@ function stripStateInfo() {
   if (state.drift) return { text: 'SETUP changed', tone: 'warn', target: 'setup', phase: 'drift' };
   if (!state.built) return { text: 'not built', tone: '', target: 'setup', phase: 'unbuilt' };
   const iter = st?.iteration || 0;
-  const pct = st?.exploit_pct > 0 ? ` · ${st.exploit_pct.toFixed(2)}%` : '';
+  const pct = accuracyText(st);
   const fits = st?.fits?.length ? ` · fitting ${st.fits.length}` : '';
   if (st?.state === 'running') {
     if (state.stopping) return { text: `stopping · iter ${iter.toLocaleString()}${pct}`, tone: 'live', target: 'solve', phase: 'stopping' };
@@ -958,11 +968,11 @@ function syncRunState() {
   else if (state.drift) { text = 'SETUP changed'; tone = 'warn'; tip = RUN_TIPS.drift; }
   else if (!state.built) { text = 'not built'; tone = 'warn'; tip = RUN_TIPS.unbuilt; }
   else if (running) {
-    const pct = st.exploit_pct > 0 ? ` · ${st.exploit_pct.toFixed(2)}%` : '';
+    const pct = accuracyText(st);
     text = `${state.stopping ? 'stopping · ' : engineToken(st)}iter ${st.iteration.toLocaleString()}${pct}`;
     tone = 'live'; tip = RUN_TIPS.running;
   } else if ((st?.iteration || 0) > 0) {
-    const pct = st.exploit_pct > 0 ? ` · ${st.exploit_pct.toFixed(2)}%` : '';
+    const pct = accuracyText(st);
     const fits = st.fits?.length
       ? ` · fitting ${st.fits.length} (off ${(Math.max(...st.fits.map(f => f.max_error)) * 100).toFixed(1)} pts)`
       : '';
@@ -1324,7 +1334,8 @@ async function pollStatus(epoch = statusPollEpoch) {
   if (st.state === 'done' || st.state === 'stopped') {
     if (!state.solved && st.iteration > 0) {
       state.solved = true;
-      toast(`solve ${st.state} — exploitability ${st.exploit_pct.toFixed(3)}% pot${st.fit_note ? ` · ${st.fit_note}` : ''}`);
+      const measured = st.exploit_pct > 0 || st.history?.length ? `exploitability ${st.exploit_pct.toFixed(3)}% pot` : 'accuracy not measured yet';
+      toast(`solve ${st.state} — ${measured}${st.fit_note ? ` · ${st.fit_note}` : ''}`);
       if ($('view-browse').classList.contains('active')) browser.refresh();
     }
     if (state.polling !== null) stopPolling(epoch);

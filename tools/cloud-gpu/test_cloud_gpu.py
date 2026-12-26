@@ -66,6 +66,17 @@ class Steps(unittest.TestCase):
         self.assertEqual(g.split_step("@HEAD~1 N=2 sh " + line), ["@HEAD~1", "N=2", "sh", line])
         self.assertEqual(g.split_step("cargo test 'x y'"), ["cargo", "test", "x y"])
 
+    def test_two_versions_are_never_built_in_one_folder(self):
+        made = json.dumps({"reason": "compiler-artifact", "executable": "/x/gto-server", "manifest_path": "/x/Cargo.toml",
+                           "target": {"name": "gto-server", "kind": ["bin"]}, "profile": {"test": False}})
+        with mock.patch.object(g.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, made, "")
+            for tree in (g.REPO, g.CACHE / "trees" / "0123456789ab"):
+                g.build("build", [], tree, ["cargo"])
+        here, other = [Path(c.args[0][c.args[0].index("--target-dir") + 1]) for c in run.call_args_list]
+        self.assertNotEqual(here, other)
+        self.assertFalse(here in other.parents or other in here.parents)
+
     def test_changed_new_and_deleted_files_travel(self):
         with tempfile.TemporaryDirectory() as d:
             repo = Path(d) / "repo"
