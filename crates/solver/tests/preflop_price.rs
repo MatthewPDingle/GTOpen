@@ -212,6 +212,32 @@ fn a_3bettor_folds_some_hands_to_a_4bet() {
     }
 }
 
+/// Who called a small raise has more hands left than who called a big one, and
+/// the price of the next raise says how many of those fold.
+#[test]
+fn a_caller_folds_some_of_the_hands_he_called_with() {
+    let sizes = serde_json::json!({"open_raises": [2.0, 3.0, 5.0], "raise_mults": [3.0, 4.0]});
+    for (seat, line, by) in [
+        // the small blind called and the big blind 3-bets
+        (1, vec!["2", "call", "6", "fold"], -0.2),
+        (1, vec!["2", "call", "8", "fold"], -0.2),
+        (1, vec!["3", "call", "12", "fold"], -0.2),
+        (1, vec!["5", "call", "15", "fold"], -0.2),
+        (1, vec!["5", "call", "20", "fold"], -0.2),
+        // the button raised, called a 3-bet and is raised again
+        (0, vec!["5", "call", "15", "call", "30", "fold"], 0.3),
+        (0, vec!["5", "call", "20", "call", "40", "fold"], 0.3),
+    ] {
+        let mut s = game(sizes.clone());
+        s.iterate();
+        let (profile, _) = s.generate_profile(seat, &stats(), "p").unwrap();
+        put_on(&mut s, seat, profile);
+        let want = at(0.5, 22.0 * (price(&s, &line) - RERAISE.0) + by);
+        let (folds, _) = answer(&s, &line);
+        assert!((folds - want).abs() < 0.01, "{line:?}: {folds} for {want}");
+    }
+}
+
 #[test]
 fn limpers_fold_more_to_a_big_raise() {
     let mut s = game(serde_json::json!({"open_raises": [2.5, 4.0, 7.0]}));

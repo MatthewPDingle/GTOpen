@@ -20,15 +20,16 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    hash::{DefaultHasher, Hash, Hasher},
     sync::{Arc, OnceLock, RwLock},
 };
 
 use serde::{Deserialize, Serialize};
 
 use super::{
-    class_combos, class_prob, cold_vs_3bet_policy, dataset::DatasetModel, reference, BucketPolicy,
-    BuildState, EquityTable, PreflopConfig, PreflopSolver, SeatProfile, BUCKET_SQUEEZE,
-    BUCKET_UNOPENED, BUCKET_VS_3BET, BUCKET_VS_LIMPS, BUCKET_VS_RAISE, NUM_CLASSES,
+    class_combos, class_prob, dataset::DatasetModel, reference, BucketPolicy, BuildState,
+    EquityTable, PAction, PreflopConfig, PreflopSolver, SeatProfile, BUCKET_UNOPENED,
+    BUCKET_VS_LIMPS, BUCKET_VS_RAISE, NUM_CLASSES,
 };
 
 /// How the share of folds moves with the price of the call in one situation.
@@ -136,9 +137,9 @@ pub struct Prices {
 }
 
 /// What a moved answer depends on: the situation, the size band of the
-/// profile, how the seat came in, the price, what the seats add (`by_seats`)
-/// and whether the raise is a 4-bet or more.
-type Case = (&'static str, Option<usize>, u32, u32, u32, bool);
+/// profile, how the seat came in (`past`), the price, what the seats add
+/// (`by_seats`) and whether the raise is a 4-bet or more.
+type Case = (&'static str, Option<usize>, u64, u32, u32, bool);
 
 impl Prices {
     pub fn is_empty(&self) -> bool {
@@ -152,6 +153,19 @@ impl Prices {
     /// No answer of the profile moves with the price any more.
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// As if no answer had been moved yet.
+    #[cfg(test)]
+    fn forget(&self) {
+        self.moved.write().unwrap().clear();
+    }
+
+    /// Start from the answers worked out for `other`, the same profile in a
+    /// larger tree.
+    #[cfg(feature = "preflop-research")]
+    pub(super) fn go_on_from(&self, other: &Self) {
+        *self.moved.write().unwrap() = other.moved.read().unwrap().clone();
     }
 
     /// What an ordinary raise costs a player in the situation `key`, or in the
@@ -427,7 +441,7 @@ pub(super) fn step(bucket: u8, raised: bool) -> u32 {
     1 + bucket as u32 * 2 + raised as u32
 }
 
-fn steps(line: u32) -> impl Iterator<Item = (u8, bool)> {
+pub(super) fn steps(line: u32) -> impl Iterator<Item = (u8, bool)> {
     (0..8)
         .rev()
         .map(move |i| (line >> (4 * i)) & 15)
@@ -436,46 +450,55 @@ fn steps(line: u32) -> impl Iterator<Item = (u8, bool)> {
 }
 
 impl PreflopSolver {
-    /// The combos of each hand class a seat still has after `line` when it
-    /// plays by its model. A situation the model leaves to the solver takes
-    /// nothing away.
-    fn range_after(&self, prof: &SeatProfile, line: u32) -> Vec<f64> {
+    /// How the seat to act at `node` came to where it is once it takes `action`,
+    /// as one number: what it did at each of its decisions so far, and all that
+    /// its model looked at there (`profile_sigma`). Nodes with the same number
+    /// leave it the same hands (`range_at`) and share their answers, so nothing
+    /// that moves an answer may be missing here.
+    pub(super) fn past(&self, node: usize, action: usize) -> u64 {
+        let nd = &self.nodes[node];
+        let seat = nd.actor as usize;
+        let put = |i: usize| nd.invested[i] - self.cfg.ante_of(i);
+        // limpers, callers and raisers count by what they put in, whoever they are
+        let mut chips: Vec<u64> = (0..self.n)
+            .filter(|&i| i != seat && put(i) > self.cfg.posts[i] + 1e-9)
+            .map(|i| put(i).to_bits())
+            .collect();
+        chips.sort_unstable();
+        let raises = |a: &PAction| matches!(a.kind.as_str(), "raise" | "jam");
+        let mut hash = DefaultHasher::new();
+        (nd.past, raises(&nd.actions[action])).hash(&mut hash);
+        // (without a raise on offer the hands that would raise call)
+        (nd.bucket, nd.raises, nd.actions.iter().any(raises)).hash(&mut hash);
+        (nd.aggressor, chips).hash(&mut hash);
+        let amounts = [put(seat), self.faced_to(node), self.plays_for(node), nd.pot];
+        amounts.map(f64::to_bits).hash(&mut hash);
+        hash.finish()
+    }
+
+    /// The combos of each hand class the seat to act at `node` still has when
+    /// it plays by its model: those that did what it did at each of its
+    /// decisions on the way, at the price it had there. A decision the model
+    /// leaves to the solver takes nothing away.
+    fn range_at(&self, node: usize) -> Vec<f64> {
         let mut range: Vec<f64> = (0..NUM_CLASSES).map(|h| class_combos(h) as f64).collect();
-        let bucket = |b: u8| prof.buckets.get(b as usize).and_then(|p| p.as_ref());
-        let response = prof.response.as_ref();
-        let mut before: Option<u8> = None;
-        for (b, raised) in steps(line) {
-            let cold;
-            let policy = match (b, before) {
-                (BUCKET_VS_RAISE | BUCKET_SQUEEZE, Some(entry)) => response
-                    .and_then(|r| r.limp_unopened.as_ref())
-                    .filter(|_| entry == BUCKET_UNOPENED)
-                    .or(prof.limp_defense.as_ref())
-                    .or(bucket(b)),
-                (BUCKET_VS_3BET, None) => {
-                    cold = match (
-                        response.and_then(|r| r.cold_reraise.as_ref()),
-                        bucket(BUCKET_VS_RAISE),
-                        bucket(b),
-                    ) {
-                        (Some(p), _, _) => Some(p.clone()),
-                        (None, Some(raise), Some(p)) => Some(cold_vs_3bet_policy(raise, p)),
-                        (None, _, p) => p.cloned(),
-                    };
-                    cold.as_ref()
+        let mut at = 0;
+        let path = self.path_to_node(node).expect("every node has a path");
+        for a in path {
+            let nd = &self.nodes[at];
+            let own = nd.actor == self.nodes[node].actor;
+            if let Some(sigma) = own.then(|| self.profile_sigma(at)).flatten() {
+                // (a raise to any size: the model raises the same hands to all)
+                let raises = |a: usize| matches!(nd.actions[a].kind.as_str(), "raise" | "jam");
+                let alike: Vec<usize> = (0..nd.actions.len())
+                    .filter(|&b| nd.actions[b].kind != "fold" && raises(a) == raises(b))
+                    .collect();
+                for (h, combos) in range.iter_mut().enumerate() {
+                    let share: f32 = alike.iter().map(|b| sigma[b * NUM_CLASSES + h]).sum();
+                    *combos *= share.clamp(0.0, 1.0) as f64;
                 }
-                _ => bucket(b),
-            };
-            before = before.or(Some(b));
-            let Some(p) = policy else { continue };
-            for (h, combos) in range.iter_mut().enumerate() {
-                let share = if raised {
-                    p.raise[h] + p.jam[h]
-                } else {
-                    p.call[h]
-                };
-                *combos *= share.clamp(0.0, 1.0) as f64;
             }
+            at = self.child(at, a);
         }
         range
     }
@@ -483,12 +506,18 @@ impl PreflopSolver {
     /// The hands a seat makes the first raise with: what its "fold to 3-bet" is
     /// a share of.
     fn opens(&self, prof: &SeatProfile, seat: usize) -> Vec<f64> {
-        let first_in = [BUCKET_UNOPENED, BUCKET_VS_LIMPS, BUCKET_VS_RAISE];
-        first_in
-            .iter()
+        let raised = |b: u8| -> Vec<f64> {
+            let policy = prof.buckets.get(b as usize).and_then(|p| p.as_ref());
+            let share = |h: usize| policy.map_or(1.0, |p| (p.raise[h] + p.jam[h]).clamp(0.0, 1.0));
+            (0..NUM_CLASSES)
+                .map(|h| class_combos(h) as f64 * share(h) as f64)
+                .collect()
+        };
+        [BUCKET_UNOPENED, BUCKET_VS_LIMPS, BUCKET_VS_RAISE]
+            .into_iter()
             // the last blind never opens first in
             .skip((self.cfg.unraised_winner() == Some(seat)) as usize)
-            .map(|&b| self.range_after(prof, step(b, true)))
+            .map(raised)
             .find(|range| range.iter().sum::<f64>() >= 1.0)
             .unwrap_or_else(|| vec![0.0; NUM_CLASSES])
     }
@@ -542,6 +571,18 @@ impl PreflopSolver {
         }
     }
 
+    fn case(&self, node: usize, law: &Law, band: Option<usize>, by_seats: f64) -> Case {
+        let nd = &self.nodes[node];
+        (
+            law.key,
+            band,
+            nd.past,
+            nd.price.to_bits(),
+            (by_seats as f32).to_bits(),
+            nd.raises > 2,
+        )
+    }
+
     /// The answer `pol` of the seat's model to the raise at `node`, moved from
     /// an ordinary raise to this one. None for an answer that does not move.
     /// `band`: which of the profile's size bands `pol` is, and its bound.
@@ -558,16 +599,8 @@ impl PreflopSolver {
             return None;
         }
         let law = LAWS.iter().find(|l| l.key == key)?;
-        let nd = &self.nodes[node];
         let seats = self.seats(node, key);
-        let case = (
-            law.key,
-            band.map(|b| b.0),
-            nd.line,
-            nd.price.to_bits(),
-            (seats.0 as f32).to_bits(),
-            nd.raises > 2,
-        );
+        let case = self.case(node, law, band.map(|b| b.0), seats.0);
         if let Some(known) = prices.moved.read().unwrap().get(&case) {
             return known.clone();
         }
@@ -593,7 +626,7 @@ impl PreflopSolver {
     ) -> Option<AtPrice> {
         let nd = &self.nodes[node];
         let price = nd.price as f64;
-        let range = self.range_after(prof, nd.line);
+        let range = self.range_at(node);
         let (mut extra, mut pace) = (0.0, law.pace);
         let mut most_raises = None;
         let usual = if law.key == "reraise" {
@@ -652,13 +685,12 @@ impl PreflopSolver {
                 return self.at_price(node, prof, "raise", Some((k, *up_to)), pol);
             }
         }
-        let first = steps(nd.line).next();
         let pol = match key {
             "limp_defense" => prof
                 .response
                 .as_ref()
                 .and_then(|r| r.limp_unopened.as_ref())
-                .filter(|_| matches!(first, Some((BUCKET_UNOPENED, _))))
+                .filter(|_| self.first_in(nd))
                 .or(prof.limp_defense.as_ref()),
             _ => prof.buckets.get(nd.bucket as usize)?.as_ref(),
         }?;
@@ -668,7 +700,10 @@ impl PreflopSolver {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        super::{contextual, dataset, HudStats, PfHistoryStep, BUCKET_VS_3BET},
+        *,
+    };
 
     fn flat(call: f32, raise: f32) -> BucketPolicy {
         BucketPolicy {
@@ -751,6 +786,105 @@ mod tests {
         let mut p = flat(0.2, 0.4);
         cap_raises(&mut p, &range, 0.7, &order);
         assert!(p.raise.iter().all(|&r| (r - 0.4).abs() < 1e-6));
+    }
+
+    /// A game with a model on every seat, in turn: numbers of a tracker, the same
+    /// with numbers of its own by size of the raise, and answers that were
+    /// measured by raiser, size, pot and stacks.
+    fn full_of_models(cfg: serde_json::Value) -> PreflopSolver {
+        let mut cfg: PreflopConfig = serde_json::from_value(cfg).unwrap();
+        cfg.realization = "raw".into();
+        let mut s = PreflopSolver::new(cfg, Arc::new(EquityTable::build(64))).unwrap();
+        s.iteration = 1; // models are made from a solved game: any will do
+        let seats = (0..s.n)
+            .map(|seat| {
+                let mut stats: HudStats = serde_json::from_value(serde_json::json!({
+                    "vpip": 55.0, "pfr": 30.0, "threebet": 9.0, "fold_to_3bet": 75.0,
+                    "squeeze": 7.0, "fourbet": 14.0, "flatten": 0.3, "raise_size": "max",
+                    "cont_vs_raise": 45.0, "cont_vs_raise_limped": 55.0, "open_limp": 25.0
+                }))
+                .unwrap();
+                if seat % 3 == 1 {
+                    stats.cont_vs_raise_bands = Some(vec![(3.5, 50.0), (999.0, 25.0)]);
+                }
+                let (mut p, _) = s.generate_profile(seat, &stats, "p").unwrap();
+                if seat % 3 == 2 {
+                    let r = p.response.as_mut().unwrap();
+                    let table = |k: usize| (k * 37 % 11) as f32 * 0.06 - 0.3;
+                    for key in ["raise", "squeeze", "limp_defense"] {
+                        let table = (0..dataset::TILT_LEN).map(table).collect();
+                        r.raise_tilts.insert(key.into(), table);
+                    }
+                    r.contextual_reraise = Some(contextual::MODEL_ID.into());
+                }
+                Some(p)
+            })
+            .collect();
+        s.set_table(vec![false; s.n], seats).unwrap();
+        s
+    }
+
+    /// An answer is worked out once for all the nodes with its key, for whichever
+    /// of them is asked first. So the seat must have the same hands at all of
+    /// them, and play each as it would if nobody had asked before.
+    fn one_answer_fits_all(cfg: serde_json::Value) {
+        let (s, alone) = (full_of_models(cfg.clone()), full_of_models(cfg));
+        let line = |node: usize| {
+            let path = s.path_to_node(node).unwrap();
+            let steps = s.node_view(&path).unwrap().history;
+            let step =
+                |h: &PfHistoryStep| Some(format!("{} {}", h.actor_pos, h.actions[h.chosen?].label));
+            steps.iter().filter_map(step).collect::<Vec<_>>().join(", ")
+        };
+        let mut seen: HashMap<(u8, Case), (usize, Vec<f64>)> = HashMap::new();
+        for node in 0..s.nodes.len() {
+            let nd = &s.nodes[node];
+            if nd.actions.is_empty() || nd.raises == 0 {
+                continue;
+            }
+            let range = s.range_at(node);
+            for law in &LAWS {
+                let case = s.case(node, law, None, s.seats(node, law.key).0);
+                let (first, hands) = seen
+                    .entry((nd.actor, case))
+                    .or_insert_with(|| (node, range.clone()));
+                let off: f64 = range.iter().zip(&*hands).map(|(a, b)| (a - b).abs()).sum();
+                assert!(
+                    off < 1e-3,
+                    "one key, but {off:.1} combos apart:\n  {}\n  {}",
+                    line(*first),
+                    line(node)
+                );
+            }
+            let prof = alone.seat_profiles[nd.actor as usize].as_ref().unwrap();
+            prof.response.as_ref().unwrap().usual_prices.forget();
+            let (kept, own) = (s.profile_sigma(node), alone.profile_sigma(node));
+            assert_eq!(kept, own, "not its own answer: {}", line(node));
+        }
+    }
+
+    #[test]
+    fn nodes_with_one_key_have_the_same_hands() {
+        one_answer_fits_all(serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0], "stack": 100.0,
+            "limp": true, "open_raises": [3.0, 5.0], "raise_mults": [3.0, 5.0],
+            "fourbet_mults": [2.0, 2.5], "max_raises": 4, "add_allin": true
+        }));
+    }
+
+    #[test]
+    fn nodes_with_one_key_have_the_same_hands_with_other_stacks() {
+        one_answer_fits_all(serde_json::json!({
+            "positions": ["CO", "BTN", "SB", "BB"], "posts": [0.0, 0.0, 0.5, 1.0], "stack": 100.0,
+            "stacks": [100.0, 25.0, 60.0, 14.0],
+            "limp": true, "open_raises": [2.5, 5.0], "raise_mults": [2.0, 3.0],
+            "fourbet_mults": [2.0], "max_raises": 4, "add_allin": true
+        }));
+        one_answer_fits_all(serde_json::json!({
+            "positions": ["HJ", "CO", "BTN", "SB", "BB"], "posts": [0.0, 0.0, 0.0, 0.5, 1.0], "stack": 100.0,
+            "stacks": [100.0, 40.0, 20.0, 100.0, 60.0],
+            "limp": true, "open_raises": [3.0], "raise_mults": [3.0], "max_raises": 3, "add_allin": true
+        }));
     }
 
     #[test]

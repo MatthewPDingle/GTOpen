@@ -958,16 +958,10 @@ impl PreflopSolver {
             }
         }
         if (nd.bucket == BUCKET_VS_RAISE || nd.bucket == BUCKET_SQUEEZE) && !self.is_cold(nd) {
-            let behind = (0..self.n)
-                .filter(|&i| self.cfg.acts_before(i, seat))
-                .any(|i| nd.invested[i] > self.cfg.posts[i] + self.cfg.ante_of(i) + 1e-9);
-            let p = if behind {
-                profile.limp_defense.as_ref()
-            } else {
-                response
-                    .and_then(|r| r.limp_unopened.as_ref())
-                    .or(profile.limp_defense.as_ref())
-            };
+            let p = response
+                .and_then(|r| r.limp_unopened.as_ref())
+                .filter(|_| self.first_in(nd))
+                .or(profile.limp_defense.as_ref());
             if let Some(p) = p {
                 return Some(fixed(&self.cfg, seat, profile, p, "limp_defense", false));
             }

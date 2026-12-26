@@ -273,6 +273,7 @@ impl PreflopSolver {
                 raises: nd.raises,
                 raised: nd.raised,
                 line: nd.line,
+                past: nd.past,
                 price: nd.price,
                 side_pots: nd.side_pots.clone(),
             });
@@ -340,6 +341,23 @@ impl PreflopSolver {
                     .copy_from_slice(&self.regrets.slice()[src.data_off..src.data_off + len]);
                 compact.strat_sum.slice_mut()[dst.data_off..dst.data_off + len]
                     .copy_from_slice(&self.strat_sum.slice()[src.data_off..src.data_off + len]);
+            }
+        }
+        // (a model's answers rest on what its seat did above the branch too,
+        // which only the whole tree knows)
+        for &node in &original {
+            if self.nodes[node].kind == KIND_ACTION {
+                self.forced_sigma(node);
+            }
+        }
+        for (part, whole) in compact.seat_profiles.iter().zip(&self.seat_profiles) {
+            let of = |p: &'_ Option<SeatProfile>| {
+                p.as_ref()
+                    .and_then(|p| p.response.as_ref())
+                    .map(|r| &r.usual_prices)
+            };
+            if let (Some(part), Some(whole)) = (of(part), of(whole)) {
+                part.go_on_from(whole);
             }
         }
         for (local, &node) in original.iter().enumerate() {

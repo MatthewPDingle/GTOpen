@@ -124,6 +124,8 @@ same way: 56% fold at a price of 35% and 85% at 43%.
 - Where only the blinds can face a raise, at a table of two or three, an ordinary one
   costs 30%. Heads-up the seats add nothing: the number is about the only seat there
   is.
+- What folds is a share of the hands the player still has. Who called a small raise has
+  more of them left against the next one than who called a big raise.
 - The hands follow the order the model's ranges are made in. The last hands to go on
   are the first to fold to a bigger raise. Hands that raise keep raising.
 - Hands painted in the editor do what was painted at every price. The others make up

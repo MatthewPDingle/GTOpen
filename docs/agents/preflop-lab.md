@@ -456,6 +456,11 @@ saved game keeps the answers it was solved with. A band by size
 around it. Measured `raise_tilts` and `contextual_reraise` go first. The seats
 move the folds too (`PreflopSolver::seats`), not heads-up. `fold_to_3bet` is the
 raiser's own rate; who came in otherwise has `REBET`, `CALLED` or `LIMPED`.
+The share is one of the hands the seat has left there: `range_at` plays the
+model through the line, every earlier decision at the price it had. Answers are
+kept by `PNode::past`, one number for all the model looked at on the way, so a
+new input of `profile_sigma` goes into `past` too (a test asks every node alone
+and after all others: `--lib preflop::price`).
 Hands painted in the editor are listed in `ProfileResponse.painted_hands` and
 stay as painted. Tests: `--test preflop_price`.
 

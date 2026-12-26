@@ -425,16 +425,6 @@ impl PreflopConfig {
     fn posted_blind(&self, seat: usize) -> bool {
         self.posts[seat] > 0.0 && !self.straddle_seats().contains(&seat)
     }
-    fn acts_before(&self, a: usize, b: usize) -> bool {
-        if self.late_seat().is_some() {
-            let order = self.preflop_order();
-            let rank = |s: usize| order.iter().position(|&x| x == s);
-            return rank(a) < rank(b);
-        }
-        let n = self.positions.len();
-        let start = self.first_to_act();
-        (a + n - start) % n < (b + n - start) % n
-    }
     fn opens_of(&self, actor: usize) -> &[f64] {
         match &self.open_raises_by_seat {
             Some(per) if !per[actor].is_empty() => &per[actor],
@@ -750,6 +740,8 @@ pub struct PNode {
     /// Action nodes: how the actor came in, its calls and raises so far
     /// (`price::step`, four bits each, the latest lowest). 0 = nothing by choice.
     pub line: u32,
+    /// The same with all it faced each time, as one number (`past`).
+    pub past: u64,
     /// Action nodes facing a raise: what the call costs (`price::of_call`).
     pub price: f32,
     /// POT_SHARE terminals with side pots: (amount in bb, eligible live-seat
@@ -767,8 +759,10 @@ struct BuildState {
     last_raise: f64,
     raises: u8,
     raised: u32,
-    /// Every seat's calls and raises so far (`PNode::line`).
+    /// Every seat's calls and raises so far (`PNode::line`, `PNode::past`; the
+    /// second is filled in by `build` alone).
     lines: Vec<u32>,
+    pasts: Vec<u64>,
     limpers: u8,
     callers: u8,
     /// What the callers of the current raise have put in between them (bb;
@@ -1327,6 +1321,7 @@ impl PreflopSolver {
             raises: 0,
             raised: 0,
             line: 0,
+            past: 0,
             price: 0.0,
             side_pots: Vec::new(),
         };
@@ -1672,6 +1667,7 @@ impl PreflopSolver {
                 raises: st.raises,
                 raised: st.raised,
                 line: 0,
+                past: 0,
                 price: 0.0,
                 side_pots: Vec::new(),
             });
@@ -1707,6 +1703,7 @@ impl PreflopSolver {
                 raises: st.raises,
                 raised: st.raised,
                 line: 0,
+                past: 0,
                 price: 0.0,
                 side_pots,
             });
@@ -1738,6 +1735,7 @@ impl PreflopSolver {
             raises: st.raises,
             raised: st.raised,
             line: st.lines[actor],
+            past: st.pasts[actor],
             price: price::of_call(&self.cfg, &st, actor) as f32,
             side_pots: Vec::new(),
         });
@@ -1749,13 +1747,14 @@ impl PreflopSolver {
         let mut kids: Vec<u32> = Vec::with_capacity(na);
         for a in 0..na {
             // This borrow ends before recursive build can reallocate nodes.
-            let ns = next_state_of(
+            let mut ns = next_state_of(
                 &self.cfg,
                 self.n,
                 &st,
                 actor,
                 &self.nodes[idx as usize].actions[a],
             );
+            ns.pasts[actor] = self.past(idx as usize, a);
             kids.push(self.build(ns, lim_nodes, lim_mb)?);
         }
         let cs = self.children.len() as u32;
@@ -1783,6 +1782,11 @@ impl PreflopSolver {
         if let Some(l) = self.point_locks.get(&(node as u32)) {
             return Some(l.clone());
         }
+        self.profile_sigma(node)
+    }
+
+    /// What the acting seat's profile plays at a node it covers.
+    fn profile_sigma(&self, node: usize) -> Option<Vec<f32>> {
         let nd = &self.nodes[node];
         if self.hero == Some(nd.actor as usize) {
             return None;
@@ -1850,18 +1854,12 @@ impl PreflopSolver {
             // limp-defence policy — built over its limp range at the
             // after-limping continue rate — not the cold VS RAISE policy.
             if (nd.bucket == BUCKET_VS_RAISE || nd.bucket == BUCKET_SQUEEZE) && !self.is_cold(nd) {
-                // Earlier limpers retain their investment even after folding.
-                let behind = (0..self.n)
-                    .filter(|&i| self.cfg.acts_before(i, nd.actor as usize))
-                    .any(|i| nd.invested[i] > self.cfg.posts[i] + self.cfg.ante_of(i) + 1e-9);
-                let ld = if behind {
-                    prof.limp_defense.as_ref()
-                } else {
-                    prof.response
-                        .as_ref()
-                        .and_then(|r| r.limp_unopened.as_ref())
-                        .or(prof.limp_defense.as_ref())
-                };
+                let ld = prof
+                    .response
+                    .as_ref()
+                    .and_then(|r| r.limp_unopened.as_ref())
+                    .filter(|_| self.first_in(nd))
+                    .or(prof.limp_defense.as_ref());
                 if let Some(ld) = ld {
                     return Some(self.raise_sigma(node, prof, "limp_defense", None, ld));
                 }
@@ -1953,19 +1951,30 @@ impl PreflopSolver {
         if raiser >= self.n {
             return None;
         }
-        let own = self.cfg.stack_of(seat);
-        let covers = (0..self.n)
-            .filter(|&i| i != seat && nd.live & (1 << i) != 0)
-            .map(|i| self.cfg.stack_of(i))
-            .fold(0.0, f64::max);
         let spot = dataset::RaiseSpot {
             heads_up: self.n == 2,
             role: dataset::DatasetModel::role_of(&self.cfg, seat),
             raiser: dataset::DatasetModel::role_of(&self.cfg, raiser),
-            faced: self.faced_to(node).min(own),
-            effective: own.min(covers),
+            faced: self.faced_to(node).min(self.cfg.stack_of(seat)),
+            effective: self.plays_for(node),
         };
         Some((table, spot))
+    }
+
+    /// The smaller of the actor's stack and the biggest other live one.
+    fn plays_for(&self, node: usize) -> f64 {
+        let nd = &self.nodes[node];
+        let covers = (0..self.n)
+            .filter(|&i| i != nd.actor as usize && nd.live & (1 << i) != 0)
+            .map(|i| self.cfg.stack_of(i))
+            .fold(0.0, f64::max);
+        self.cfg.stack_of(nd.actor as usize).min(covers)
+    }
+
+    /// Whether the actor's first chips went in with nobody else in: a limper who
+    /// is raised plays another range than one who limped behind.
+    fn first_in(&self, nd: &PNode) -> bool {
+        matches!(price::steps(nd.line).next(), Some((BUCKET_UNOPENED, _)))
     }
 
     /// The actor has put nothing in voluntarily yet (blind/ante only).
@@ -5317,6 +5326,7 @@ fn root_state(cfg: &PreflopConfig, n: usize) -> BuildState {
         raises: 0,
         raised: 0,
         lines: vec![0; n],
+        pasts: vec![0; n],
         limpers: 0,
         callers: 0,
         call_money: 0.0,
@@ -5464,6 +5474,7 @@ fn next_state_of(
         raises: st.raises,
         raised: st.raised,
         lines: st.lines.clone(),
+        pasts: st.pasts.clone(),
         limpers: st.limpers,
         callers: st.callers,
         call_money: st.call_money,
