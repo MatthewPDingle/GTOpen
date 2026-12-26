@@ -4365,7 +4365,7 @@ fn board_play<'a>(
             #[cfg(feature = "gpu")]
             {
                 if gpu_enabled() {
-                    match card.go(&solver) {
+                    match card.go(&solver, gpu_budget().0.saturating_mul(1_000_000)) {
                         Ok(mut gpu) => {
                             let base = solver.iteration;
                             match gpu_run_loop(
@@ -4997,11 +4997,8 @@ impl CardStart {
     }
 
     #[cfg(feature = "gpu")]
-    fn go(self, solver: &Solver) -> Result<solver::gpu::GpuSolver, String> {
-        match self.ready {
-            Some(ready) => solver::gpu::GpuSolver::from_ready(solver, ready),
-            None => solver::gpu::GpuSolver::new(solver),
-        }
+    fn go(self, solver: &Solver, budget_bytes: u64) -> Result<solver::gpu::GpuSolver, String> {
+        solver::gpu::GpuSolver::new_auto_from(solver, budget_bytes, self.ready)
     }
 }
 
@@ -5108,7 +5105,7 @@ fn gpu_solve_with_sync(
     let base = solver.iteration;
     // Both fresh and profile-adaptation solves can run on the GPU. New
     // devices upload the current arenas and locks, preserving the baseline.
-    let mut gpu = match card.go(solver) {
+    let mut gpu = match card.go(solver, gpu_budget().0.saturating_mul(1_000_000)) {
         Ok(gpu) => gpu,
         Err(e) => return GpuRun::Failed(format!("it does not fit the card: {e}")),
     };

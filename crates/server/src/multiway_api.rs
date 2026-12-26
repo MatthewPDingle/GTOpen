@@ -521,13 +521,14 @@ fn first_pass(
     stop: &AtomicBool,
     status: &Mutex<MwStatus>,
     req: &SolveRequest,
+    budget_bytes: Option<u64>,
     started: Instant,
 ) -> Option<solver::multiway::gpu::MwGpuReady> {
     use solver::first_pass::{MwFirstPass, Plan};
     let (plan, mut pass) = {
         let s = lock_unpoisoned(solver);
         let plan = Plan::of_three(&s, req.target_exploit_pct)?;
-        (plan, MwFirstPass::new(&s, plan).ok()?)
+        (plan, MwFirstPass::new(&s, plan, budget_bytes).ok()?)
     };
     lock_unpoisoned(status).gpu = true;
     let mut rounds = 0;
@@ -602,11 +603,23 @@ fn run(
     engine: String,
 ) -> Result<&'static str, String> {
     #[cfg(feature = "gpu")]
-    if engine != "cpu" {
+    if engine == "gpu" && !crate::gpu_enabled() {
+        return Err(
+            "GPU solve unavailable: the graphics card is switched off (SOLVER_GPU=0)".into(),
+        );
+    }
+    #[cfg(feature = "gpu")]
+    if engine != "cpu" && crate::gpu_enabled() {
         use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
         let _card = crate::card::take(&stop, || {});
         let started = Instant::now();
-        let headstart = first_pass(&solver, &stop, &status, &req, started);
+        let budget_bytes = Some(crate::gpu_budget().0.saturating_mul(1_000_000));
+        let nvrtc = solver::gpu::ensure_nvrtc();
+        let headstart = if nvrtc.is_ok() {
+            first_pass(&solver, &stop, &status, &req, budget_bytes, started)
+        } else {
+            None
+        };
         let started = headstart.as_ref().map(|_| started);
         let last_words = LastWords {
             stop: &stop,
@@ -617,7 +630,7 @@ fn run(
         if last_words.too_late(Instant::now(), Duration::ZERO) {
             return Ok("stopped"); // another spot takes its place
         }
-        let gpu = {
+        let gpu = nvrtc.and_then(|()| {
             let mut s = lock_unpoisoned(&solver);
             // (the card reads none of the branches this fills)
             if headstart.is_none() {
@@ -625,11 +638,12 @@ fn run(
             }
             // what does not fit otherwise is solved in smaller numbers
             let options = MwGpuOptions {
+                budget_bytes,
                 small: SmallNumbers::ToFit,
                 ..Default::default()
             };
             MwGpuSolver::from_solver_ready(&s, &options, headstart)
-        };
+        });
         match gpu {
             Ok(mut g) => {
                 println!("solving three players: {}", g.describe());
