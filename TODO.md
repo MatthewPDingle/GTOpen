@@ -346,12 +346,6 @@ solver: warn before a CPU fallback") and the memory file (SOLVER_THREADS).
 
 ## 8. Smaller items
 
-- **Blind-seat generation wart**: in buckets where checking is free (BB
-  unopened / BB vs limps), "continue" = 1.0 for every class because there
-  is no fold action, which inflates the baseline continue% used for
-  tightening ratios when GENERATING a profile from a blind seat (fine
-  from UTG, the common case). Fix idea: treat free-check nodes as
-  no-signal (exclude from bucket summaries) rather than 100%-continue.
 - **EV heatmap mode for the lab grid**: per-class EVs fall out of
   `PreflopSolver::traverse(mode=1)`; wire into `paintGrid` like Browse's EV
   mode.

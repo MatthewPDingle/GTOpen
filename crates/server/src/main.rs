@@ -1211,46 +1211,19 @@ async fn start_solve(
         }
     }
 
-    // Validate the dial and sweep plan before the PCFR+ RAM gate so we know
-    // whether this solve will use RNR, and a bad request mutates nothing.
-    let sweep_levels = match &req.sweep {
-        None => None,
-        Some(levels) => {
-            let levels = if levels.is_empty() {
-                DEFAULT_SWEEP.to_vec()
-            } else {
-                levels.clone()
-            };
-            if levels.len() > 21 {
-                return Err(bad_request("a trust sweep takes at most 21 levels"));
-            }
-            if let Some(t) = levels
-                .iter()
-                .find(|t| !t.is_finite() || !(0.0..=1.0).contains(*t))
-            {
-                return Err(bad_request(format!(
-                    "trust must be between 0 and 1, got {t}"
-                )));
-            }
-            Some(levels)
+    // The dial and the sweep plan come first: the RAM gate below has to know
+    // whether this solve keeps a second, free villain.
+    let sweep_levels = req.sweep.as_ref().map(|levels| {
+        if levels.is_empty() {
+            DEFAULT_SWEEP.to_vec()
+        } else {
+            levels.clone()
         }
-    };
+    });
     let first_trust = sweep_levels.as_ref().map(|l| l[0]).or(req.trust);
-    if let Some(t) = first_trust {
-        if !t.is_finite() || !(0.0..=1.0).contains(&t) {
-            return Err(bad_request(format!(
-                "trust must be between 0 and 1, got {t}"
-            )));
-        }
-    }
 
     {
         let mut solver = lock_unpoisoned(&session.solver);
-        if sweep_levels.is_some() && solver.read_villain().is_none() {
-            return Err(bad_request(
-                "a trust sweep needs a villain profile lock: lock a villain first",
-            ));
-        }
         // A loaded save can already select PCFR+ without prediction arenas.
         // Gate the effective algorithm even when the request omits it.
         let algo = req
@@ -1301,6 +1274,26 @@ async fn start_solve(
                 t.arena_mb = t.arena_mb.max(have_mb + extra_mb);
             }
             solver = lock_unpoisoned(&session.solver);
+        }
+        // everything that can refuse the request comes before the first change
+        // to the solver
+        if let Some(levels) = &sweep_levels {
+            if levels.len() > 21 {
+                return Err(bad_request("a trust sweep takes at most 21 levels"));
+            }
+            if solver.read_villain().is_none() {
+                return Err(bad_request(
+                    "a trust sweep needs a villain profile lock: lock a villain first",
+                ));
+            }
+        }
+        if let Some(t) = (sweep_levels.iter().flatten())
+            .chain(&first_trust)
+            .find(|t| !t.is_finite() || !(0.0..=1.0).contains(*t))
+        {
+            return Err(bad_request(format!(
+                "trust must be between 0 and 1, got {t}"
+            )));
         }
         solver.algo = algo;
         // an edited spot starts from the last answer (see `last_answer`)
@@ -1865,7 +1858,10 @@ fn gpu_solve_inner(
             }
             let prev_epoch = gpu.average_epoch();
             if let Err(err) = gpu.update_locks(&s) {
-                if moved {
+                // the last sync brings the card's old averages back: whatever
+                // restarted them here, a lock or a new trust level, has to
+                // restart them again on the processor
+                if moved || s.average_epoch != prev_epoch {
                     s.mark_locks_moved();
                 }
                 return Err(err);
@@ -1922,7 +1918,10 @@ fn gpu_solve_inner(
                         run_it,
                         level_start.elapsed().as_secs_f64(),
                     ) {
-                        gpu.update_locks(&s)?;
+                        if let Err(err) = gpu.update_locks(&s) {
+                            s.mark_locks_moved(); // see above
+                            return Err(err);
+                        }
                         base = gpu.iteration;
                         plan.restart(base);
                         level_start = std::time::Instant::now();
