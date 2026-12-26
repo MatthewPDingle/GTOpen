@@ -81,9 +81,10 @@ export function liveNote(st, target, shown, old = false) {
  *  under way (`reading`): on a big flop one takes seconds. Reading may take no
  *  more than about a twentieth of the time, because it holds a solve on the
  *  processor up; a ninth while what is on screen is from the start or was four
- *  times as far off. */
-export function rereadDue({ pct, shown, now, last, took, reading }) {
+ *  times as far off. A graphics card (`gpu`) plays on meanwhile, so there it is
+ *  a third, and from twice as far off. */
+export function rereadDue({ pct, shown, now, last, took, reading, gpu }) {
   if (reading || pct == null || pct === shown) return false;
-  const old = shown == null || shown >= 4 * pct;
-  return now - last >= Math.max(3000, (old ? 8 : 20) * (took || 0));
+  const old = shown == null || shown >= (gpu ? 2 : 4) * pct;
+  return now - last >= Math.max(3000, (!old ? 20 : gpu ? 2 : 8) * (took || 0));
 }

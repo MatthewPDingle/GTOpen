@@ -971,7 +971,7 @@ export class Browser {
     // (the read that ends a solve can wait, see handsFull)
     if (!running) this.clearPendingAfterSolve();
     this.renderLiveNote();
-    const due = { pct, shown: live.shown, now: Date.now(), last: live.last, took: live.took, reading: live.reading };
+    const due = { pct, shown: live.shown, now: Date.now(), last: live.last, took: live.took, reading: live.reading, gpu: st.gpu };
     if (running && this.onScreen() && rereadDue(due)) this.reread();
   }
 

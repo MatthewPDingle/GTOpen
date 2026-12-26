@@ -78,6 +78,10 @@ assert.ok(!due({ reading: 1 }), 'one read at a time');
 // what is on screen is from the start, or was four times as far off: sooner
 assert.ok(due({ took: 1000, shown: 4 }) && due({ took: 1000, shown: null }));
 assert.ok(!due({ took: 1300, shown: null }));
+// a graphics card plays on while a decision is read
+assert.ok(due({ took: 4900, shown: 2, gpu: true }) && due({ took: 4900, shown: null, gpu: true }));
+assert.ok(!due({ took: 5100, shown: null, gpu: true }));
+assert.ok(!due({ took: 1000, shown: 1.9, gpu: true }), 'not much better: a twentieth again');
 
 // ----- the page: a decision read again moves nothing the user set -----
 const node = freq => ({
@@ -205,6 +209,14 @@ const browser = (over = {}) => {
   await moment();
   assert.equal(on(b), 0.7);
   assert.deepEqual([b.live.shown, b.live.reading], [1.2, 0], 'as accurate as the solve was when it was asked for');
+}
+for (const gpu of [false, true]) {
+  // a graphics card plays on meanwhile, so numbers twice as good are fetched sooner there
+  const b = browser();
+  Object.assign(b.live, { shown: 2.4, took: 2000, last: Date.now() - 5000 });
+  b.followSolve({ state: 'running', solves: 1, shown_pct: 1.2, history: [], gpu }, 0.3);
+  assert.equal(reads(), gpu ? 1 : 0);
+  await moment();
 }
 {
   // a decision that was read while no solve ran has no line
