@@ -75,18 +75,32 @@ pub fn save(s: &MwSolver, exploit_pct_pot: Option<f64>, w: impl Write) -> Result
 
 /// Reads just the header (cheap; for listings and pre-load checks).
 pub fn peek(r: impl Read) -> Result<MwSaveHeader, String> {
+    peek_with_len(r).map(|(hdr, _)| hdr)
+}
+
+/// Reads just the header and returns `(header, byte_offset_after_header)`.
+pub fn peek_with_len(r: impl Read) -> Result<(MwSaveHeader, u64), String> {
     let mut r = BufReader::new(r);
     let mut line = String::new();
-    r.read_line(&mut line).map_err(|e| e.to_string())?;
+    let n1 = r.read_line(&mut line).map_err(|e| e.to_string())?;
     if line.trim_end() != MAGIC && line.trim_end() != MAGIC_ICM {
         return Err("not a three-player save".into());
     }
     line.clear();
-    r.read_line(&mut line).map_err(|e| e.to_string())?;
-    serde_json::from_str(&line).map_err(|e| format!("bad save header: {e}"))
+    let n2 = r.read_line(&mut line).map_err(|e| e.to_string())?;
+    let hdr = serde_json::from_str(&line).map_err(|e| format!("bad save header: {e}"))?;
+    Ok((hdr, (n1 + n2) as u64))
 }
 
 pub fn load(r: impl Read, storage: Storage) -> Result<(MwSolver, MwSaveHeader), String> {
+    load_with_limit(r, storage, None)
+}
+
+pub fn load_with_limit(
+    r: impl Read,
+    storage: Storage,
+    max_nodes: Option<usize>,
+) -> Result<(MwSolver, MwSaveHeader), String> {
     let mut r = BufReader::new(r);
     let mut line = String::new();
     r.read_line(&mut line).map_err(|e| e.to_string())?;
@@ -97,12 +111,14 @@ pub fn load(r: impl Read, storage: Storage) -> Result<(MwSolver, MwSaveHeader), 
     r.read_line(&mut line).map_err(|e| e.to_string())?;
     let hdr: MwSaveHeader =
         serde_json::from_str(&line).map_err(|e| format!("bad save header: {e}"))?;
-    let spot = Arc::new(MwSpot::new(hdr.config.clone())?);
+    let algo = match &hdr.algo {
+        Some(a) => Algorithm::parse(a)?,
+        None => Algorithm::Dcfr,
+    };
+    let spot = Arc::new(MwSpot::new_with_limit(hdr.config.clone(), max_nodes)?);
     let mut s = MwSolver::new(spot.clone(), storage);
     s.iteration = hdr.iteration;
-    if let Some(a) = &hdr.algo {
-        s.algo = Algorithm::parse(a)?;
-    }
+    s.algo = algo;
     let mut bytes = Vec::new();
     let mut buf = Vec::new();
     for p in 0..NP {
@@ -132,6 +148,10 @@ pub fn load(r: impl Read, storage: Storage) -> Result<(MwSolver, MwSaveHeader), 
                 unsafe { store.write_f32(i as u32, n.data_offset, k, &buf) };
             }
         }
+    }
+    let mut extra = [0u8; 1];
+    if r.read(&mut extra).map_err(|e| e.to_string())? != 0 {
+        return Err("corrupt save: trailing bytes after arena data".into());
     }
     // The file holds every branch, so no symmetrization is pending.
     Ok((s, hdr))

@@ -494,6 +494,43 @@ fn save_load_round_trip_and_browse() {
     assert!((total - 30.0).abs() < 0.02, "river EVs sum to {total}");
 }
 
+#[test]
+fn save_load_rejects_trailing_bytes_and_enforces_node_limit() {
+    let c = cfg("Ks9d4c7h2s", [R0, R1, R2], 30.0, [90.0; 3], "66", "a");
+    let (mut s, e) = solve(c, 5, Storage::Compressed, true, Algorithm::Dcfr);
+    s.ensure_symmetric();
+    let mut bytes = Vec::new();
+    super::save::save(&s, Some(e), &mut bytes).unwrap();
+    let (hdr, hdr_len) = super::save::peek_with_len(&bytes[..]).unwrap();
+    assert_eq!(hdr.iteration, 5);
+    let expected_payload = s.spot.tree.data_size.iter().sum::<u64>() * 8;
+    assert_eq!(bytes.len() as u64, hdr_len + expected_payload);
+
+    // Valid load within node budget succeeds.
+    let n_nodes = s.spot.tree.nodes.len();
+    assert!(
+        super::save::load_with_limit(&bytes[..], Storage::Compressed, Some(n_nodes + 1)).is_ok()
+    );
+
+    // Node budget below tree size is refused cleanly.
+    let err = super::save::load_with_limit(&bytes[..], Storage::Compressed, Some(1))
+        .err()
+        .expect("should reject over-limit tree");
+    assert!(err.contains("too large"), "{err}");
+
+    // Trailing bytes after the arenas are rejected.
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    let err = super::save::load(&trailing[..], Storage::Compressed)
+        .err()
+        .expect("should reject trailing bytes");
+    assert!(err.contains("trailing"), "{err}");
+
+    // Truncated arena payload is rejected.
+    let truncated = &bytes[..bytes.len() - 1];
+    assert!(super::save::load(truncated, Storage::Compressed).is_err());
+}
+
 /// Equity by brute force: every opponent hand pair, every runout.
 fn equity_brute(spot: &MwSpot, live: u8, dealt: &[u8], p: usize, reach: [&[f32]; NP]) -> Vec<f64> {
     use crate::cards::combo_index;

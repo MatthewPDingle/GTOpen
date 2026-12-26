@@ -79,6 +79,16 @@ impl HandsState {
     pub(crate) fn running(&self) -> bool {
         lock_unpoisoned(&self.status).running
     }
+
+    pub(crate) fn with_running<R>(&self, f: impl FnOnce(bool) -> R) -> R {
+        let st = lock_unpoisoned(&self.status);
+        f(st.running)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_running_for_test(&self, running: bool) {
+        lock_unpoisoned(&self.status).running = running;
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -172,6 +182,9 @@ fn doc_path(name: &str) -> Result<std::path::PathBuf, String> {
     }
     if clean.chars().count() > 80 {
         return Err("the session name is too long (80 characters at most)".into());
+    }
+    if is_windows_reserved(clean) {
+        return Err("that name is reserved on Windows".into());
     }
     Ok(hands_dir().join(format!("{clean}.json")))
 }
@@ -1373,7 +1386,6 @@ pub(crate) async fn run(
         }
         lock = held;
         state.hands.stop.store(false, Ordering::Relaxed);
-        state.share.stand_down();
         *st = HandsStatus {
             running: true,
             name: req.name.clone(),
@@ -1393,6 +1405,7 @@ pub(crate) async fn run(
         let marking = Arc::new(AtomicBool::new(true));
         let mark = keep_mark(app.clone(), marking.clone());
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            app.share.stand_down();
             let out = flops_path(&doc);
             let mut results = read_results(&doc);
             let cap_mb = mem_cap_mb();
@@ -1532,6 +1545,8 @@ pub(crate) async fn run(
         // a report that asked for the slot meanwhile starts now
         report_queue::start_next(&app);
     });
+    let app = state.clone();
+    let _ = tokio::task::spawn_blocking(move || app.share.stand_down()).await;
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
@@ -1952,6 +1967,13 @@ mod tests {
             hands_dir().join("etcpasswd.json")
         );
         assert!(doc_path("  ..  ").is_err());
+        for bad in [
+            "CON", "con", "PRN", "AUX", "NUL", "COM1", "COM9", "LPT1", "LPT9",
+        ] {
+            assert!(doc_path(bad).is_err(), "{bad}");
+        }
+        assert!(doc_path(&"a".repeat(81)).is_err());
+        assert!(doc_path(&"a".repeat(80)).is_ok());
         assert_eq!(
             flops_path(&doc_path("a").unwrap()),
             hands_dir().join("a.flops.json")

@@ -413,17 +413,24 @@ pub(crate) fn start(
             });
         }
     }
-    if state.report.lock().unwrap().running {
-        return Err((StatusCode::CONFLICT, "a report is already running".into()));
-    }
+    let own_lines_dir = report_lines_dir(&req.name).map_err(bad_request)?;
+    let variant_names: Vec<String> = variants.iter().map(|v| v.req.name.clone()).collect();
+    claim_report_with_variants(&state, &req.name, flops.len(), variant_names)?;
     // a sweep's own name holds no line summaries; a re-run must not inherit
     // boards from an older run of any of its variants
-    let _ = std::fs::remove_dir_all(report_lines_dir(&req.name).map_err(bad_request)?);
+    let _ = std::fs::remove_dir_all(&own_lines_dir);
     for v in &variants {
         let _ = std::fs::remove_dir_all(&v.lines_dir);
-        std::fs::create_dir_all(&v.lines_dir).map_err(|e| bad_request(e.to_string()))?;
+        if let Err(e) = std::fs::create_dir_all(&v.lines_dir) {
+            {
+                let mut r = lock_unpoisoned(&state.report);
+                r.running = false;
+                r.variants.clear();
+            }
+            crate::report_queue::start_next(&state);
+            return Err(bad_request(e.to_string()));
+        }
     }
-    claim_report(&state, &req.name, flops.len())?;
     let solves_per_board = grid.len() + spec.refine;
     let app = state.clone();
     std::thread::spawn(move || {
@@ -435,6 +442,7 @@ pub(crate) fn start(
         }));
         let mut r = lock_unpoisoned(&app.report);
         r.running = false;
+        r.variants.clear();
         r.step.clear();
         r.seconds = t0.elapsed().as_secs_f64();
         match outcome {
@@ -495,7 +503,7 @@ fn run(
     let mut carry = Carry::default();
     let stop = &app.report_stop;
     let status = |i: usize, board: &str, step: String| {
-        let mut r = app.report.lock().unwrap();
+        let mut r = lock_unpoisoned(&app.report);
         r.done = i;
         r.board = board.to_string();
         r.step = step;
@@ -593,7 +601,7 @@ fn run(
         for (v, row) in variants.iter_mut().zip(vrows) {
             v.rows.push(row);
         }
-        app.report_cache.lock().unwrap().clear();
+        lock_unpoisoned(&app.report_cache).clear();
         let _ = write_all(&rows, &boards, variants, false);
     }
     let done = rows.len();

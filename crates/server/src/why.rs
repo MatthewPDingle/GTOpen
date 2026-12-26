@@ -404,6 +404,10 @@ fn line_copy(
         })
     };
     progress(0);
+    if !newest() {
+        return Err(conflict(SUPERSEDED));
+    }
+    app.share.stand_down();
     let (stop, over) = (AtomicBool::new(false), AtomicBool::new(false));
     std::thread::scope(|sc| {
         // the solve only looks at the flag: something has to raise it

@@ -207,6 +207,12 @@ impl Solver {
         self.trust
     }
 
+    /// The player whose regrets were cleared by the latest restart (e.g. the
+    /// hero during villain-profile adaptation), if any.
+    pub fn forgot_regrets(&self) -> Option<usize> {
+        self.kept.forgot
+    }
+
     /// Whether the lock at `idx` is part of the read (a profile lock).
     #[inline]
     pub(crate) fn is_read_lock(&self, idx: u32) -> bool {
