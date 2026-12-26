@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.71.2 - 2026-12-26
+
+- Three-player spots after the flop solve faster on your graphics card. Working out who wins at the end of a hand took most of the time, and that step now skips cards nobody can hold and looks up less. A round of a big flop takes about a third less time, measured on a rented NVIDIA L4 card.
+- The answers stay the same.
+- Thanks to Thomas-MMJ, who found and built it (pull request 321).
+
 ## 1.71.1 - 2026-12-24
 
 - My Hands: raises before the flop now say how much of the pot they are too, in brackets after the amount: "SB raises to 24.2 (79%)", "Raise to 9 (83%)". After the flop this was added in 1.70.2. It is in the hand's story, the step's headline and the solve's list of actions.

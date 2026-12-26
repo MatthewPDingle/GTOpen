@@ -283,6 +283,11 @@ __device__ __forceinline__ int count_below(const u32* pos, int n, u32 lim) {
     return lo;
 }
 
+// One opponent's reach on hands that hold card c, for the sets L (positions
+// below lb), Q (below ub) and A (all): out[0], out[1], out[2]. n0 and n1 say
+// whether L and Q are asked for. The hands from lb to ub tie with the hero's,
+// usually a few, so Q's end is walked to from L's (a second search is no
+// faster, not even on boards where almost everyone ties).
 __device__ __forceinline__ void card_sums(
     int c, const u32* off, const u32* pos, const float* cpre, const float* tot,
     bool n0, bool n1, int lb, int ub, float out[3])
@@ -324,7 +329,8 @@ __device__ __forceinline__ void card_sums(
 // Shared: Pq[2704], Pr[2704], rank[2704], preq[mq], kpre[mq], cpreq[2mq],
 // prer[mr], cprer[2mr], posq[2mq], posr[2mr]. Launched with up to 256
 // threads (occupancy hides the card-list searches' latency; 256 measured
-// fastest on lean-flop ranges).
+// fastest on lean-flop ranges). A card that no hand of one opponent holds adds
+// nothing to the sum over shared cards, so act_c lists only the others.
 // lean != 0: for cards whose shared memory cannot hold all of that (64 KB a
 // block against up to 80 KB on wide ranges). rank, posq and posr are only
 // copies of device arrays, so they are read where they lie and shared holds
