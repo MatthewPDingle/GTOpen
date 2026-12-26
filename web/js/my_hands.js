@@ -21,6 +21,7 @@
 
 import { api } from './api.js';
 import { readHistory, sessionLabel, usualBb } from './hand_history.js';
+import { siteNumber, textOf } from './hand_sites.js';
 import {
   walkPreflop, flopJob, handScore, regraded, sessionSummary, counted,
   gameNotes, gameFit, STREET_NAME, bbText, NOISE_BB, browseMenus, browseCell,
@@ -46,8 +47,10 @@ import { TAGS, NOTE_MAX, markOf, changed, isMarked, markWords } from './hand_mar
 
 /** Said where a hand typed in has no ending. */
 const NO_END_TYPED = 'You did not say who won this hand. CHANGE THIS HAND adds it.';
-/** Said where a hand read in before 1.48 has no ending. */
+/** Said where a hand has no ending: one read in before 1.48 gets it from its file (`fillEnds`), one
+ *  whose file does not tell (`end` null: cut off, or sums that do not add up) never does. */
 const NO_END = 'How this hand ended is not stored yet. Drop your hand history file on My Hands again and it is added. Nothing is checked again.';
+export const noEnd = h => (h.typed ? NO_END_TYPED : h.end === null ? `How this hand ended cannot be read from its file${h.odd ? `: ${h.odd}` : ''}.` : NO_END);
 /** The RESULT column's heading tip. */
 const NET_TIP = 'What you won or lost in the hand, in big blinds: what you took from the pot less what you put in. Click to sort by it, biggest loss first.';
 /** How long after the last key a note is saved, and after how long a save
@@ -484,13 +487,13 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       const all = [], seen = new Set();
       const out = { skipped: 0, left: { bomb: 0, other: 0 } };
       for (const file of list) {
-        const read = readHistory(await file.text());
+        const read = readHistory(textOf(await file.arrayBuffer()));
         out.skipped += read.skipped;
         out.left.bomb += read.left.bomb;
         out.left.other += read.left.other;
         for (const h of read.hands) if (!seen.has(h.id)) { seen.add(h.id); all.push(h); }
       }
-      if (!all.length) throw say(leftOutText(out) ? `No hands to check in that file. ${leftOutText(out)}` : 'No hands found in that file. My Hands reads the hand history text that poker sites write.');
+      if (!all.length) throw say(leftOutText(out) ? `No hands to check in that file. ${leftOutText(out)}` : 'No hands found in that file. My Hands reads the hand histories of PokerStars, GGPoker, CoinPoker, Winamax, Betclic, Ignition, Bovada, Bodog, 888poker, partypoker, ACR and iPoker rooms.');
       if (!all.some(h => h.cards.length === 2)) throw say('The file has hands, but none shows your own cards, so there is nothing to check.');
       // a hand another session holds is not taken twice: a newer export of the
       // same table brings only its new hands, and no flop is solved again
@@ -1165,7 +1168,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const f = frames[at];
     // a session read in before the ending was kept: say at the last step how to get it
     const more = !r.hand.end && at === frames.length - 1
-      ? `<div class="dim sm-note">${r.hand.typed ? NO_END_TYPED : NO_END}</div>` : '';
+      ? `<div class="dim sm-note">${esc(noEnd(r.hand))}</div>` : '';
     // Only this step's words and blocks are there: the arrows are over them,
     // under the table, so nothing has to keep room for the longer steps, and
     // the table of streets comes right under what the step shows.
@@ -1301,10 +1304,10 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     // what the hand did to their stack: plain ink, as in the replay (green
     // and red are for decisions against the solve)
     const net = r.net == null
-      ? `<span class="dim" data-tip="${esc(h.typed ? NO_END_TYPED : h.end ? 'The file does not say who took this pot.' : NO_END)}">—</span>`
+      ? `<span class="dim" data-tip="${esc(h.end ? 'The file does not say who took this pot.' : noEnd(h))}">—</span>`
       : Math.abs(r.net) < 0.05 ? '<span class="dim">0.0</span>' : netText(r.net);
     // where the hand sits in the file, and when it was played
-    const no = `Hand ${many(r.n + 1)} of ${many(S.rows.length)}, in the order ${h.typed ? 'you typed them in' : 'of your file'}.${h.id && !h.typed ? ` The site’s number for it is ${h.id}.` : ''}`;
+    const no = `Hand ${many(r.n + 1)} of ${many(S.rows.length)}, in the order ${h.typed ? 'you typed them in' : 'of your file'}.${h.id && !h.typed ? ` The site’s number for it is ${siteNumber(h.id)}.` : ''}`;
     const day = dayText(h.date);
     return `<tr class="mh-row${S.open === h.id ? ' sel' : ''}${r.any ? '' : ' off'}" data-id="${esc(h.id)}" tabindex="0">` +
       `<td class="no" data-tip="${esc(no)}">${markHtml(r)}<span>${many(r.n + 1)}</span></td>` +

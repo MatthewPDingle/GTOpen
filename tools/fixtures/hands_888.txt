@@ -1,0 +1,160 @@
+***** 888poker Hand History for Game 690010001 *****
+$0.10/$0.25 Blinds No Limit Holdem - *** 02 11 2026 20:14:05
+Table Lantern 6 Max (Real Money)
+Seat 3 is the button
+Total number of players : 6
+Seat 1: Quiet Heron ( $25 )
+Seat 2: kettle_12 ( $31.40 )
+Seat 3: mossgarden ( $40 )
+Seat 4: T. Rook ( $12.60 )
+Seat 5: paperboat ( $25.35 )
+Seat 6: Quiet ( $27.10 )
+T. Rook posts small blind [$0.10]
+paperboat posts big blind [$0.25]
+** Dealing down cards **
+Dealt to mossgarden [ Qh, Qd ]
+Quiet raises [$0.75]
+Quiet Heron folds
+kettle_12 folds
+mossgarden raises [$2.25]
+T. Rook raises [$5.40]
+paperboat folds
+Quiet folds
+mossgarden raises [$37.75]
+T. Rook calls [$7.10]
+** Dealing flop ** [ Jh, 7c, 2d ]
+** Dealing turn ** [ Qs ]
+** Dealing river ** [ 4h ]
+** Summary **
+T. Rook shows [ Ks, Kd ]
+mossgarden shows [ Qh, Qd ]
+mossgarden collected [ $24.89 ]
+
+
+
+***** 888poker Hand History for Game 690010002 *****
+$0.10/$0.25 Blinds No Limit Holdem - *** 02 11 2026 20:31:40
+Table Lantern 6 Max (Real Money)
+Seat 1 is the button
+Total number of players : 6
+Seat 1: Quiet Heron ( $26.10 )
+Seat 2: kettle_12 ( $31.15 )
+Seat 3: mossgarden ( $52.65 )
+Seat 4: T. Rook ( $25 )
+Seat 5: paperboat ( $25.10 )
+Seat 6: Quiet ( $24.35 )
+kettle_12 posts small blind [$0.10]
+mossgarden posts big blind [$0.25]
+** Dealing down cards **
+Dealt to mossgarden [ Th, 7h ]
+T. Rook folds
+paperboat calls [$0.25]
+Quiet folds
+Quiet Heron calls [$0.25]
+kettle_12 calls [$0.15]
+mossgarden checks
+** Dealing flop ** [ 9s, 8c, 3d ]
+kettle_12 checks
+mossgarden bets [$0.50]
+paperboat folds
+Quiet Heron raises [$1.60]
+kettle_12 folds
+mossgarden calls [$1.10]
+** Dealing turn ** [ Jh ]
+mossgarden checks
+Quiet Heron bets [$2.10]
+mossgarden raises [$6.30]
+Quiet Heron folds
+** Summary **
+mossgarden did not show his hand
+mossgarden collected [ $7.98 ]
+
+
+
+***** 888.es Hand History for Game 690010003 *****
+0,10 $/0,25 $ Blinds No Limit Holdem - *** 02 11 2026 21:02:19
+Table Faro 6 Max (Real Money)
+Seat 3 is the button
+Total number of players : 2
+Seat 3: mossgarden ( 50 $ )
+Seat 5: paperboat ( 24,60 $ )
+mossgarden posts small blind [0,10 $]
+paperboat posts big blind [0,25 $]
+** Dealing down cards **
+Dealt to mossgarden [ Ad, 9d ]
+mossgarden raises [0,50 $]
+paperboat calls [0,35 $]
+** Dealing flop ** [ Kd, 7c, 2h ]
+paperboat checks
+mossgarden bets [0,40 $]
+paperboat calls [0,40 $]
+** Dealing turn ** [ 7s ]
+paperboat checks
+mossgarden checks
+** Dealing river ** [ As ]
+paperboat bets [1,50 $]
+mossgarden calls [1,50 $]
+** Summary **
+paperboat shows [ Kc, Qc ]
+mossgarden shows [ Ad, 9d ]
+mossgarden collected [ 4,75 $ ]
+
+
+
+***** 888poker Hand History for Game 690010004 *****
+100/200 Blinds No Limit Holdem - *** 02 11 2026 21:40:12
+Tournament #500123 $4.50 + $0.50 - Table #7 6 Max (Real Money)
+Seat 6 is the button
+Total number of players : 4
+Seat 1: mossgarden ( 3,150 )
+Seat 2: kettle_12 ( 12,480 )
+Seat 4: T. Rook ( 1,985 )
+Seat 6: Quiet ( 5,310 )
+Quiet posts ante [25]
+mossgarden posts ante [25]
+kettle_12 posts ante [25]
+T. Rook posts ante [25]
+mossgarden posts small blind [100]
+kettle_12 posts big blind [200]
+** Dealing down cards **
+Dealt to mossgarden [ Ah, Kd ]
+T. Rook raises [1,960]
+Quiet folds
+mossgarden raises [3,025]
+kettle_12 calls [2,925]
+** Dealing flop ** [ Ts, 6d, 2c ]
+** Dealing turn ** [ Kh ]
+** Dealing river ** [ 3s ]
+** Summary **
+mossgarden shows [ Ah, Kd ]
+kettle_12 shows [ Jc, Jd ]
+T. Rook shows [ 6h, 6s ]
+mossgarden collected [ 2,330 ]
+T. Rook collected [ 5,980 ]
+
+
+
+***** 888poker Hand History for Game 690010005 *****
+$0.10/$0.25 Blinds No Limit Holdem - *** 02 11 2026 22:05:57
+Table Lantern 6 Max (Real Money)
+Seat 1 is the button
+Total number of players : 4
+Seat 1: Quiet Heron ( $25 )
+Seat 2: kettle_12 ( $30 )
+Seat 3: mossgarden ( $45.50 )
+Seat 5: paperboat ( $10 )
+kettle_12 posts small blind [$0.10]
+mossgarden posts big blind [$0.25]
+paperboat posts dead blind [$0.10 + $0.25]
+** Dealing down cards **
+Dealt to mossgarden [ 8s, 8d ]
+paperboat checks
+Quiet Heron folds
+kettle_12 folds
+mossgarden checks
+** Dealing flop ** [ Qc, 8h, 5s ]
+mossgarden bets [$0.40]
+paperboat folds
+** Summary **
+mossgarden did not show his hand
+mossgarden collected [ $0.66 ]
