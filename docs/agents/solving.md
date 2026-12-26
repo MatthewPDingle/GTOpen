@@ -78,8 +78,8 @@ every warm start does, with an empty average and the clock at `WARM_CLOCK`.
   real game stood at 2.2 and 2.9%): never show it. So the server shows no
   accuracy before the real game is measured, and STOP during the pass still
   plays and measures one round of the real game.
-- With three players that round is given up after 10 seconds, and the spot is
-  back to unsolved (see STOP below).
+- With three players that round is given up 10 seconds after STOP, and the spot
+  is back to unsolved (see STOP below).
 - `iteration` in the status runs from 0 to 20 during the pass and goes on from
   there; the time includes the pass. If anything about the pass fails, the
   solve starts from nothing.
@@ -97,9 +97,10 @@ every warm start does, with an empty average and the clock at `WARM_CLOCK`.
   its parts and asks for STOP there (`MwGpuSolver::iterate_until`); a shorter
   one is played to its end, because the waiting would cost it time. The last
   check, and the one round a warm start needs before it has anything to show,
-  get 10 seconds (`LAST_WORDS_SECS`); then the solve ends without. What part of
-  a round had changed stays changed and does not count as a round. Where the
-  time ran out, `exploit_pct` is still the one of the last check in `history`.
+  have to be over 10 seconds after STOP (`LastWords`); a check that cannot be,
+  going by the quickest round so far, is not even begun. What part of a round
+  had changed stays changed and does not count as a round. Without a last
+  check, `exploit_pct` is still the one of the last check in `history`.
 - A SOLVE THAT STARTS WHILE ANOTHER IS STOPPING waits until that one has given
   back its graphics memory (`crates/server/src/card.rs`; the Preflop Lab says
   so, `phase: "waiting"`). Before, it found the card full and stayed on the
