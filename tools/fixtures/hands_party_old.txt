@@ -1,0 +1,156 @@
+***** Hand History for Game 15200010001 *****
+$25 USD NL Texas Hold'em - Sunday, March 05, 20:14:05 EST 2017
+Table Lantern (Real Money)
+Seat 3 is the button
+Total number of players : 6/6 
+Seat 1: Quiet Heron ( $25 USD )
+Seat 4: T. Rook ( $12.60 USD )
+Seat 3: mossgarden ( $40 USD )
+Seat 2: kettle_12 ( $31.40 USD )
+Seat 5: paperboat ( $25.35 USD )
+Seat 6: Quiet ( $27.10 USD )
+T. Rook posts small blind [$0.10 USD].
+paperboat posts big blind [$0.25 USD].
+** Dealing down cards **
+Dealt to mossgarden [  Qh Qd ]
+Quiet raises [$0.75 USD]
+Quiet Heron folds
+kettle_12 folds
+mossgarden raises [$2.25 USD]
+T. Rook raises [$5.40 USD]
+paperboat folds
+Quiet folds
+mossgarden is all-In  [$37.75 USD]
+T. Rook is all-In  [$7.10 USD]
+** Dealing Flop ** [ Jh, 7c, 2d ]
+** Dealing Turn ** [ Qs ]
+** Dealing River ** [ 4h ]
+T. Rook shows [ Ks, Kd ]a pair of Kings.
+mossgarden shows [ Qh, Qd ]three of a kind, Queens.
+mossgarden wins $27.40 USD from the side pot 1 with three of a kind, Queens.
+mossgarden wins $24.89 USD from the main pot with three of a kind, Queens.
+
+
+
+***** Hand History for Game 15200010002 *****
+$25 USD NL Texas Hold'em - Sunday, March 05, 20:31:40 EST 2017
+Table Lantern (Real Money)
+Seat 1 is the button
+Total number of players : 6/6 
+Seat 1: Quiet Heron ( $26.10 USD )
+Seat 2: kettle_12 ( $31.15 USD )
+Seat 3: mossgarden ( $52.65 USD )
+Seat 4: T. Rook ( $25 USD )
+Seat 5: paperboat ( $25.10 USD )
+Seat 6: Quiet ( $24.35 USD )
+kettle_12 posts small blind [$0.10 USD].
+mossgarden posts big blind [$0.25 USD].
+** Dealing down cards **
+Dealt to mossgarden [  Th 7h ]
+T. Rook folds
+paperboat calls [$0.25 USD]
+Quiet folds
+Quiet Heron calls [$0.25 USD]
+kettle_12 calls [$0.15 USD]
+mossgarden checks
+** Dealing Flop ** [ 9s, 8c, 3d ]
+kettle_12 checks
+mossgarden bets [$0.50 USD]
+paperboat folds
+Quiet Heron raises [$1.60 USD]
+kettle_12 folds
+mossgarden calls [$1.10 USD]
+** Dealing Turn ** [ Jh ]
+mossgarden checks
+Quiet Heron bets [$2.10 USD]
+mossgarden raises [$6.30 USD]
+Quiet Heron folds
+mossgarden does not show cards.
+mossgarden wins $12.18 USD
+
+
+
+***** Hand History for Game 15200010003 *****
+$25 USD NL Texas Hold'em - Sunday, March 05, 21:02:19 EST 2017
+Table Lantern HU (Real Money)
+Seat 3 is the button
+Total number of players : 2/2 
+Seat 5: paperboat ( $24.60 USD )
+Seat 3: mossgarden ( $50 USD )
+mossgarden posts small blind [$0.10 USD].
+paperboat posts big blind [$0.25 USD].
+** Dealing down cards **
+Dealt to mossgarden [  Ad 9d ]
+mossgarden raises [$0.50 USD]
+paperboat calls [$0.35 USD]
+** Dealing Flop ** [ Kd, 7c, 2h ]
+paperboat checks
+mossgarden bets [$0.40 USD]
+paperboat calls [$0.40 USD]
+** Dealing Turn ** [ 7s ]
+paperboat checks
+mossgarden checks
+** Dealing River ** [ As ]
+paperboat bets [$1.50 USD]
+mossgarden calls [$1.50 USD]
+paperboat shows [ Kc, Qc ]two pairs, Kings and Sevens.
+mossgarden shows [ Ad, 9d ]two pairs, Aces and Sevens.
+mossgarden wins $4.75 USD from the main pot with two pairs, Aces and Sevens.
+
+
+
+***** Hand History for Game 15200010004 *****
+NL Texas Hold'em $5 USD Buy-in Trny:500123 Level:5  Blinds-Antes(100/200 -25) - Sunday, March 05, 21:40:12 EST 2017
+Table Night Owl $5 #7 (Real Money)
+Seat 6 is the button
+Total number of players : 4/6 
+Seat 4: T. Rook ( 1,985 )
+Seat 1: mossgarden ( 3,150 )
+Seat 2: kettle_12 ( 12,480 )
+Seat 6: Quiet ( 5,310 )
+Trny:500123 Level:5
+Blinds-Antes(100/200 -25)
+mossgarden posts ante [25]
+kettle_12 posts ante [25]
+T. Rook posts ante [25]
+Quiet posts ante [25]
+** Dealing down cards **
+Dealt to mossgarden [  Ah Kd ]
+T. Rook is all-In  [1,960]
+Quiet folds
+mossgarden is all-In  [3,025]
+kettle_12 calls [2,925]
+** Dealing Flop ** [ Ts, 6d, 2c ]
+** Dealing Turn ** [ Kh ]
+** Dealing River ** [ 3s ]
+mossgarden shows [ Ah, Kd ]a pair of Kings.
+kettle_12 shows [ Jc, Jd ]a pair of Jacks.
+T. Rook shows [ 6h, 6s ]three of a kind, Sixes.
+mossgarden wins 2,330 chips from the side pot 1 with a pair of Kings.
+T. Rook wins 5,980 chips from the main pot with three of a kind, Sixes.
+
+
+
+***** Hand History for Game 15200010005 *****
+$25 USD NL Texas Hold'em - Sunday, March 05, 22:05:57 EST 2017
+Table Lantern (Real Money)
+Seat 1 is the button
+Total number of players : 4/6 
+Seat 1: Quiet Heron ( $25 USD )
+Seat 3: mossgarden ( $45.50 USD )
+Seat 2: kettle_12 ( $30 USD )
+Seat 5: paperboat ( $10 USD )
+kettle_12 posts small blind [$0.10 USD].
+mossgarden posts big blind [$0.25 USD].
+paperboat posts big blind [$0.25 USD].
+** Dealing down cards **
+Dealt to mossgarden [  8s 8d ]
+paperboat checks
+Quiet Heron folds
+kettle_12 folds
+mossgarden checks
+** Dealing Flop ** [ Qc, 8h, 5s ]
+mossgarden bets [$0.40 USD]
+paperboat folds
+mossgarden does not show cards.
+mossgarden wins $0.97 USD

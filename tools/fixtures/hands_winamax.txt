@@ -1,0 +1,166 @@
+Winamax Poker - CashGame - HandId: #70021-1-1793650445 - Holdem no limit (0.10€/0.25€) - 2026/11/02 20:14:05 UTC
+Table: 'Lantern 04' 6-max (real money) Seat #3 is the button
+Seat 1: Quiet Heron (25€)
+Seat 2: kettle_12 (31.40€)
+Seat 3: mossgarden (40€)
+Seat 4: T. Rook (12.60€)
+Seat 5: paperboat (25.35€)
+Seat 6: Quiet (27.10€)
+*** ANTE/BLINDS ***
+T. Rook posts small blind 0.10€
+paperboat posts big blind 0.25€
+Dealt to mossgarden [Qh Qd]
+*** PRE-FLOP *** 
+Quiet raises 0.50€ to 0.75€
+Quiet Heron folds
+kettle_12 folds
+mossgarden raises 1.50€ to 2.25€
+T. Rook raises 3.25€ to 5.50€
+paperboat folds
+Quiet folds
+mossgarden raises 34.50€ to 40€ and is all-in
+T. Rook calls 7.10€ and is all-in
+*** FLOP *** [Jh 7c 2d]
+*** TURN *** [Jh 7c 2d][Qs]
+*** RIVER *** [Jh 7c 2d Qs][4h]
+*** SHOW DOWN ***
+T. Rook shows [Ks Kd] (One pair : Kings)
+mossgarden shows [Qh Qd] (Trips of Queens)
+mossgarden collected 52.29€ from pot
+*** SUMMARY ***
+Total pot 52.29€ | Rake 1.31€
+Board: [Jh 7c 2d Qs 4h]
+Seat 3: mossgarden (button) showed [Qh Qd] and won 52.29€ with Trips of Queens
+Seat 4: T. Rook (small blind) showed [Ks Kd] and lost with One pair : Kings
+
+
+Winamax Poker - CashGame - HandId: #70021-7-1793651500 - Holdem no limit (0.10€/0.25€) - 2026/11/02 20:31:40 UTC
+Table: 'Lantern 04' 6-max (real money) Seat #1 is the button
+Seat 1: Quiet Heron (26.10€)
+Seat 2: kettle_12 (31.15€)
+Seat 3: mossgarden (52.65€)
+Seat 4: T. Rook (25€)
+Seat 5: paperboat (25.10€)
+Seat 6: Quiet (24.35€)
+*** ANTE/BLINDS ***
+kettle_12 posts small blind 0.10€
+mossgarden posts big blind 0.25€
+Dealt to mossgarden [Th 7h]
+*** PRE-FLOP *** 
+T. Rook folds
+paperboat calls 0.25€
+Quiet folds
+Quiet Heron calls 0.25€
+kettle_12 calls 0.15€
+mossgarden checks
+*** FLOP *** [9s 8c 3d]
+kettle_12 checks
+mossgarden bets 0.50€
+paperboat folds
+Quiet Heron raises 1.10€ to 1.60€
+kettle_12 folds
+mossgarden calls 1.10€
+*** TURN *** [9s 8c 3d][Jh]
+mossgarden checks
+Quiet Heron bets 2.10€
+mossgarden raises 4.20€ to 6.30€
+Quiet Heron folds
+mossgarden collected 12.18€ from pot
+*** SUMMARY ***
+Total pot 12.18€ | Rake 0.42€
+Board: [9s 8c 3d Jh]
+Seat 3: mossgarden (big blind) won 12.18€
+
+
+Winamax Poker - CashGame - HandId: #70022-3-1793653339 - Holdem no limit (0.10€/0.25€) - 2026/11/02 21:02:19 UTC
+Table: 'Lantern 09' 6-max (real money) Seat #3 is the button
+Seat 3: mossgarden (50€)
+Seat 5: paperboat (24.60€)
+*** ANTE/BLINDS ***
+mossgarden posts small blind 0.10€
+paperboat posts big blind 0.25€
+Dealt to mossgarden [Ad 9d]
+*** PRE-FLOP *** 
+mossgarden raises 0.35€ to 0.60€
+paperboat calls 0.35€
+*** FLOP *** [Kd 7c 2h]
+paperboat checks
+mossgarden bets 0.40€
+paperboat calls 0.40€
+*** TURN *** [Kd 7c 2h][7s]
+paperboat checks
+mossgarden checks
+*** RIVER *** [Kd 7c 2h 7s][As]
+paperboat bets 1.50€
+mossgarden calls 1.50€
+*** SHOW DOWN ***
+paperboat shows [Kc Qc] (Two pairs : Kings and 7)
+mossgarden shows [Ad 9d] (Two pairs : Aces and 7)
+mossgarden collected 4.75€ from pot
+*** SUMMARY ***
+Total pot 4.75€ | Rake 0.25€
+Board: [Kd 7c 2h 7s As]
+Seat 3: mossgarden (small blind) (button) showed [Ad 9d] and won 4.75€ with Two pairs : Aces and 7
+Seat 5: paperboat (big blind) showed [Kc Qc] and lost with Two pairs : Kings and 7
+
+
+Winamax Poker - Tournament "Night Owl" buyIn: 4.50€ + 0.50€ level: 5 - HandId: #2148011900000071-12-1793655612 - Holdem no limit (25/100/200) - 2026/11/02 21:40:12 UTC
+Table: 'Night Owl(500123)#007' 6-max (real money) Seat #6 is the button
+Seat 1: mossgarden (3150)
+Seat 2: kettle_12 (12480)
+Seat 4: T. Rook (1985)
+Seat 6: Quiet (5310)
+*** ANTE/BLINDS ***
+mossgarden posts ante 25
+kettle_12 posts ante 25
+T. Rook posts ante 25
+Quiet posts ante 25
+mossgarden posts small blind 100
+kettle_12 posts big blind 200
+Dealt to mossgarden [Ah Kd]
+*** PRE-FLOP *** 
+T. Rook raises 1760 to 1960 and is all-in
+Quiet folds
+mossgarden raises 1165 to 3125 and is all-in
+kettle_12 calls 2925
+*** FLOP *** [Ts 6d 2c]
+*** TURN *** [Ts 6d 2c][Kh]
+*** RIVER *** [Ts 6d 2c Kh][3s]
+*** SHOW DOWN ***
+mossgarden shows [Ah Kd] (One pair : Kings)
+kettle_12 shows [Jc Jd] (One pair : Jacks)
+T. Rook shows [6h 6s] (Trips of 6)
+mossgarden collected 2330 from side pot 1
+T. Rook collected 5980 from main pot
+*** SUMMARY ***
+Total pot 8310 | No rake
+Board: [Ts 6d 2c Kh 3s]
+Seat 1: mossgarden (small blind) showed [Ah Kd] and won 2330 with One pair : Kings
+Seat 2: kettle_12 (big blind) showed [Jc Jd] and lost with One pair : Jacks
+Seat 4: T. Rook showed [6h 6s] and won 5980 with Trips of 6
+
+
+Winamax Poker - CashGame - HandId: #70021-31-1793657157 - Holdem no limit (0.10€/0.25€) - 2026/11/02 22:05:57 UTC
+Table: 'Lantern 04' 6-max (real money) Seat #1 is the button
+Seat 1: Quiet Heron (25€)
+Seat 2: kettle_12 (30€)
+Seat 3: mossgarden (45.50€)
+Seat 5: paperboat (10€)
+*** ANTE/BLINDS ***
+kettle_12 posts small blind 0.10€
+mossgarden posts big blind 0.25€
+paperboat posts big blind 0.25€ out of position
+Dealt to mossgarden [8s 8d]
+*** PRE-FLOP *** 
+paperboat checks
+Quiet Heron folds
+kettle_12 folds
+mossgarden checks
+*** FLOP *** [Qc 8h 5s]
+mossgarden bets 0.40€
+paperboat folds
+mossgarden collected 0.97€ from pot
+*** SUMMARY ***
+Total pot 0.97€ | Rake 0.03€
+Board: [Qc 8h 5s]
+Seat 3: mossgarden (big blind) won 0.97€
