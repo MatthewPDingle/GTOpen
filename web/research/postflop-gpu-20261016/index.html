@@ -50,7 +50,10 @@
     const gainText = value => value == null ? 'Pending' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
     const accepted = record => record && record.status === 'validated' && record.scope === 'complete_run' && record.correctness === 'pass' && measured(record.baseline_ms) && measured(record.best_ms);
     const items = value => Array.isArray(value) ? value.filter(item => item && typeof item === 'object') : [];
-    const safeURL = value => { try { const u = new URL(String(value || ''), location.href); return value && ['http:','https:'].includes(u.protocol) ? u.href : null; } catch { return null; } };
+    // The evidence files are not in the current copy; the last commit that had them still shows each one.
+    const EVIDENCE = 'https://github.com/MatthewPDingle/GTOpen/blob/70c66b46c16e6feeca67e354e4b61f4b872fad4f/web/research/postflop-gpu-20261016/';
+    const archived = value => /^(\.\/)?evidence\//.test(String(value)) ? EVIDENCE + String(value).replace(/^\.\//, '') : value;
+    const safeURL = given => { const value = archived(given); try { const u = new URL(String(value || ''), location.href); return value && ['http:','https:'].includes(u.protocol) ? u.href : null; } catch { return null; } };
     const links = value => items(value).map(item => { const url = safeURL(item.url); return url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(item.label || 'Evidence')} ↗</a>` : ''; }).join('');
     const fp = value => value == null ? 'Not recorded' : typeof value === 'string' ? value : JSON.stringify(value, null, 2);
     let data = null, fetching = false, fetchError = '', lastPayload = '';

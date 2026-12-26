@@ -2,11 +2,20 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.71.4 - 2026-12-26
+## 1.72.1 - 2026-12-26
 
 - Preflop Lab: after a spot is locked or unlocked (possible through the API so far), solving again reaches the new answer in a quarter to a third of the rounds. The old answer used to stay in the average for a long time. After a change so small that the old answer still holds, the solve goes on from it as before.
 - A game with a locked spot now stops when it reaches its target. What the locked player loses by the lock used to count as "not solved yet", so such a solve always ran to its last round.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.72.0 - 2026-12-26
+
+- My Hands: you can put a color tag and a note on a hand. Point at a hand in the list and click the small ring in front of its number: a box opens with five colors and room to write, without opening the hand. On a phone, open the hand and tap the ring beside your seat. It saves by itself.
+- The ring becomes a dot in the tag's color, or a small page when there is a note. Point at it to read the note. In an opened hand the note is beside the table; click it to change it.
+- Once a hand has a tag or a note there is a new filter, **Tag**: only the tags you pick, or only the hands with a note. Like the other filters it also narrows the leaks, your numbers and the charts.
+- Tags and notes stay when you check the hands again and when you change a hand you typed in, and what you mark on your phone is on your PC too. They are kept with your hands on this computer and are never shared. Deleting a session deletes them too.
+- Green, yellow and red are not among the tags: in My Hands those colors say how a decision compares with the solve.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built the first version.
 
 ## 1.71.3 - 2026-12-26
 
