@@ -1119,7 +1119,7 @@ async function buildTree({ quiet = false, sure = false } = {}) {
     // below looks the spot up among the exports this browser kept.)
     browser.preflop = !three && state.pendingPreflop ? labBrowseContext(state.pendingPreflop) : null;
     labCheckedFor = null;
-    localStorage.setItem(three ? 'gtopen-last-spot-3' : 'gtopen-last-spot', JSON.stringify(cfg));
+    try { localStorage.setItem(three ? 'gtopen-last-spot-3' : 'gtopen-last-spot', JSON.stringify(cfg)); } catch { /* storage full: the tree is built all the same */ }
     // the server reset its status to "ready" (iteration 0, no history): resync
     // the pill, strip, readouts, chart and header solve bar — after a finished
     // solve nothing polls any more, so they kept describing the previous solve
@@ -1516,8 +1516,10 @@ async function loadSolve() {
         // a page refresh restores SETUP from this key: left on the last BUILT
         // spot, the refreshed page would call the loaded solve "SETUP changed"
         // and offer to rebuild it
-        localStorage.setItem(isThreeWay(st.spot_request) ? 'gtopen-last-spot-3' : 'gtopen-last-spot',
-          JSON.stringify(st.spot_request));
+        try {
+          localStorage.setItem(isThreeWay(st.spot_request) ? 'gtopen-last-spot-3' : 'gtopen-last-spot',
+            JSON.stringify(st.spot_request));
+        } catch { /* storage full */ }
       }
     } catch (e) { reportError(e, null, 'SETUP not updated'); }
     toast('loaded — go to BROWSE');
@@ -1697,7 +1699,7 @@ initPreflopLab({
     ex.name = `${ex.positions.join(' vs ')} \u00b7 ${+(+ex.pot_bb).toFixed(2)}bb pot \u00b7 3 players`;
     const spots = pflSpots().filter(sp => sp.name !== ex.name);
     spots.unshift(ex);
-    localStorage.setItem('gtopen-pfl-spots', JSON.stringify(spots.slice(0, 20)));
+    try { localStorage.setItem('gtopen-pfl-spots', JSON.stringify(spots.slice(0, 20))); } catch { /* storage full: SETUP gets it all the same */ }
     refreshPresetDropdown();
     await applyExportedThreeWay(ex);
     toast('3-player spot loaded: pick a board, then SOLVE');
@@ -1706,7 +1708,7 @@ initPreflopLab({
     ex.name = `${ex.oop_pos} vs ${ex.ip_pos} \u00b7 ${ex.pot_bb}bb pot \u00b7 ${lineText}`;
     const spots = pflSpots().filter(sp => sp.name !== ex.name);
     spots.unshift(ex);
-    localStorage.setItem('gtopen-pfl-spots', JSON.stringify(spots.slice(0, 20)));
+    try { localStorage.setItem('gtopen-pfl-spots', JSON.stringify(spots.slice(0, 20))); } catch { /* storage full: SETUP gets it all the same */ }
     refreshPresetDropdown();
     await applyExportedSpot(ex);
   },
