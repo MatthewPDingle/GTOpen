@@ -280,5 +280,27 @@ const startA = () => db.set('A', { doc: { v: 1, name: 'A', bb: 1, hands: A, summ
   await until('the check has ended', () => !pc.app.busy());
 }
 
+// ----- a hand is typed in on the phone while the PC checks that session -----
+{
+  db.clear(); asked.length = 0;
+  startA();
+  const pc = await page(), ids = () => db.get('A').doc.hands.slice(A.length).map(h => h.id);
+  const phone = id => { const more = structuredClone(db.get('A')); more.doc.hands.push({ ...B[0], id }); db.set('A', more); };
+  await pc.open('A');
+  let steps = 0;
+  walked = () => { if (++steps === 7) phone('while they are walked'); };
+  pc.check();
+  await until('the flops are being solved', () => asked.includes('/api/hands/run'));
+  walked = () => {};
+  assert.deepEqual(ids(), ['while they are walked']);
+  phone('while the flops are solved');
+  solveAll('A');
+  await until('the check has ended', () => !pc.app.busy());
+  await wait(60);
+  assert.deepEqual(ids(), ['while they are walked', 'while the flops are solved'], 'both are still there');
+  assert.equal(saved('A').checked, A.length, 'and wait for their check');
+  assert.ok(saved('A').lost > 0);
+}
+
 console.log('hand run: ok');
 process.exit(0);

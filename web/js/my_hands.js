@@ -877,7 +877,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const name = S.name;
     stopAsked = false;
     S.note = '';
-    S.run = { name, phase: 'pre', done: 0, total: S.doc.hands.length, own: true };
+    S.run = { name, phase: 'pre', done: 0, total: S.doc.hands.length };
     render();
     // with hands added to a checked session, the flops of those hands alone
     let only = null;
@@ -939,7 +939,9 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         // another game opened there meanwhile has answered for some of the hands
         const now = await api.pfSession().catch(e => (e?.status === 400 ? null : game));
         if (!sameGame(game, now)) throw say('The game in the Preflop Lab changed while your hands were checked against it. Nothing was changed here. Check them again.');
-        Object.assign(doc, { game: info, pre, skips, jobs, ranges, noEvs });
+        // hands typed in on another device meanwhile stay, and wait for their check
+        const { hands: held } = (await api.handsGet(name)).doc;
+        Object.assign(doc, { hands: held, game: info, pre, skips, jobs, ranges, noEvs });
         if (!adds) { results = {}; if (S.name === name) S.results = results; }
         rebuild();
         doc.summary = summaryOf(doc, rowsOf(doc, results, false));
@@ -959,7 +961,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       }
       await api.handsRun(name, now.map(j => unpackJob(j, doc.ranges || [], namesLab())),
         canChoose() ? { order: S.opts.order, gpu_only: S.opts.gpuOnly } : {});
-      S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now(), own: true };
+      S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now() };
       rebuild(); render(); renderSide();
       poll();
     } catch (e) {
@@ -978,7 +980,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const name = S.name;
     stopAsked = false;
     S.note = '';
-    S.run = { name, phase: 'flop', done: 0, total: 1, seconds: 0, seen: 0, since: Date.now(), own: true, one: id };
+    S.run = { name, phase: 'flop', done: 0, total: 1, seconds: 0, seen: 0, since: Date.now(), one: id };
     try {
       // (as in `check`: the flop of the check the session has now)
       const { doc, results } = await api.handsGet(name), job = doc.jobs?.[id];
@@ -1021,7 +1023,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       }
       S.run = null;
       if (st.error && st.name === run.name) S.note = st.error;
-      await finish(run.name, run.own);
+      await finish(run.name);
     }, 1500);
   }
 
@@ -1053,13 +1055,13 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   }
 
   // A check ended (or was stopped): read what it left and keep the summary.
-  // A check this page only followed may have been started from a newer copy
-  // of the session (CHECK AGAIN in another window), so the session is read
-  // again before anything is written back.
-  async function finish(name, own = true) {
+  // The session is read again before anything is written back: a check this
+  // page only followed may have been started from a newer copy of it (CHECK
+  // AGAIN in another window), and a hand may have been typed in on the phone
+  // while this page's own check ran.
+  async function finish(name) {
     try {
-      const here = S.name === name && own, asked = performance.now();
-      const got = here ? { doc: S.doc, ...(await api.handsGet(name, true)) } : await api.handsGet(name);
+      const asked = performance.now(), got = await api.handsGet(name);
       got.results = got.results || {};
       const rows = rowsOf(got.doc, got.results, false);
       got.doc.summary = summaryOf(got.doc, rows);
