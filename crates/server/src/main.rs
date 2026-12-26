@@ -34,6 +34,7 @@ use solver::check_plan::CopyPace;
 mod card;
 mod hands;
 mod multiway_api;
+mod other_sites;
 mod pipeline;
 mod practice;
 mod rangelab;
@@ -7112,6 +7113,7 @@ async fn main() {
         .merge(multiway_api::routes())
         .fallback_service(serve_dir)
         .layer(axum::middleware::map_response(no_cache))
+        .layer(axum::middleware::from_fn(other_sites::refuse))
         .with_state(state);
 
     let port: u16 = std::env::var("PORT")
