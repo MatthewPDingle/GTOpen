@@ -1173,9 +1173,13 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     S.builtCfg = JSON.stringify(cfg);
     S.formCfg = JSON.stringify(config());
     S.positions = cfg.positions;
-    S.cursor = [];
-    S.lineP = [];
-    S.lineHist = null;
+    if (canon.on) {
+      canon.lines.solve = { cursor: [], lineP: [] };
+    } else {
+      S.cursor = [];
+      S.lineP = [];
+      S.lineHist = null;
+    }
     // A game saved in HERO mode stores the hero frozen mask (everyone but
     // the hero), not the user's table model — materializing that mask as
     // explicit Frozen seat models would diverge from the engine the moment
@@ -1220,7 +1224,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     els.buildInfo.textContent = `loaded “${name}”`;
     updateEstimate();
     startPolling();
-    refresh();
+    if (!canon.on) refresh();
     if (!opts.quiet) toast(`loaded “${name}” — iter ${out.iteration}; RE-SOLVE continues converging`);
   }
 
@@ -1367,7 +1371,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       lastPublicationKey = nextPublicationKey;
       lastIter = shown;
       renderSaveState();
-      refresh(); // only a coherent published snapshot changed
+      if (!canon.on) refresh(); // only a coherent published snapshot changed
     }
     if (st.state !== 'running' && S.polling !== null && shown === lastIter) stopPolling(epoch);
   }

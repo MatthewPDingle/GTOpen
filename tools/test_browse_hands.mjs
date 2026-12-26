@@ -36,6 +36,13 @@ assert.equal(freqPct(undefined), '0%');
   const odd = Browser.prototype.handTile.call({ miniLabel: a => a.label }, { strategy: [1], evs: [0], eq: 0.5, reach: 1 }, 0, 5, true, ['#00f'],
     [{ label: 'A<b>"x', kind: 'fold' }], false, false);
   assert.doesNotMatch(odd, /data-tip(-html)?="[^"]*[<>]/, 'a label cannot break out of the tip');
+  assert.match(odd, /class="hl-lab">A&lt;b&gt;&quot;x<\/span>/, 'action label is escaped in strategy tile');
+  const oddEv = Browser.prototype.handTile.call({ miniLabel: a => a.label }, { strategy: [1], evs: [0], ev: 0, eq: 0.5, reach: 1 }, 0, 5, true, ['#00f'],
+    [{ label: 'A<b>"x', kind: 'fold' }], false, false, false, false, evView);
+  assert.match(oddEv, /class="hl-lab">A&lt;b&gt;&quot;x<\/span>/, 'action label is escaped in EV tile');
+  const oddSum = Browser.prototype.summaryHtml.call({}, [[{ reach: 1, weight: 1, ev: 0, eq: 0.5, strategy: [1], evs: [0] }]],
+    true, ['#00f'], [{ label: 'A<b>"x', kind: 'fold' }]);
+  assert.match(oddSum, /class="lab">A&lt;b&gt;&quot;x<\/span>/, 'action label is escaped in summary');
 
   const eq = tile(h, true, eqView);
   assert.match(eq, /background:eq\(0\.473\)/, 'the tile has the EQ colour');

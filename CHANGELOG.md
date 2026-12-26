@@ -10,6 +10,14 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - For programs that use GTOpen's API: a locked preflop spot can have its own mix of raise sizes for every hand, there is a list of the locks, and one call removes them all. A solve that is continued no longer starts its averages again because of a lock it has already answered, and the table does so after hero mode when it has not. The page has no control for preflop locks yet.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu (pull request 344).
 
+## 1.73.1 - 2026-12-27
+
+- Three players: a save somebody else gave you can no longer run hidden code in the page. The code could sit in a seat's name, and ran as soon as Browse showed it. Seat names now lose the characters `< > & " '` and the backtick, as the names of two players already did.
+- Reports: the progress of a new run shows also on a slow connection. A late reply from the moment before RUN REPORT could keep it off the page until a refresh.
+- Preflop Lab: on the pre-solved charts, a line you clicked right after opening the page stays. It jumped back to the start when the game from before was read in.
+- Browse, three players: EXPLOIT for a player who has folded no longer fills the grid with 0.00.
+- What is in the page works after a refresh, the rest arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and fixed these (pull request 351).
+
 ## 1.73.0 - 2026-12-27
 
 - My Hands now reads the hand history files of more poker sites, just as the site writes them: Winamax, Betclic, Ignition, Bovada, Bodog, 888poker, partypoker, ACR and the other rooms of its network, and the iPoker rooms. Cash games and tournaments both work, and you no longer need a converter. PokerStars, GGPoker and CoinPoker files are read as before.
