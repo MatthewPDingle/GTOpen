@@ -3759,6 +3759,23 @@ fn a_changed_point_lock_restarts_the_averages() {
     assert!(s.restart_after_locks().is_some());
     assert!(!s.unlock_point(&[raise]).unwrap());
     assert!(!s.locks_moved());
+
+    // in hero mode the hero answers a new lock now and the table later, also
+    // when the game is saved and loaded in between
+    s.set_hero(Some(0)).unwrap();
+    s.lock_point(&[raise], Some(flat_policy(0.05, 0.02)))
+        .unwrap();
+    for _ in 0..30 {
+        s.iterate();
+    }
+    assert!(!s.locks_moved(), "the hero's solve has seen it");
+    s.save_game(path).unwrap();
+    let loaded = PreflopSolver::load_game(path, table());
+    std::fs::remove_file(path).ok();
+    for mut game in [s, loaded.unwrap()] {
+        game.set_hero(None).unwrap();
+        assert!(game.locks_moved(), "the table's has not");
+    }
 }
 
 /// What a lock costs the seat it binds is not a gap the solve could close:

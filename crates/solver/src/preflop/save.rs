@@ -101,6 +101,9 @@ struct Header {
     /// go on as they are).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     locks_moved: Option<bool>,
+    /// Hero mode: they changed since the TABLE's last solve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    table_locks_moved: Option<bool>,
 }
 
 fn write_slice(w: &mut BufWriter<std::fs::File>, slice: &[f32]) -> Result<(), String> {
@@ -267,6 +270,7 @@ impl PreflopSolver {
             pre_hero_frozen: self.pre_hero_frozen.clone(),
             hero_backup: self.hero_backup_meta(),
             locks_moved: self.locks_moved.then_some(true),
+            table_locks_moved: self.table_locks_moved.then_some(true),
         };
         let hjson = serde_json::to_string(&header).map_err(|e| e.to_string())?;
         w.write_all(hjson.as_bytes()).map_err(|e| e.to_string())?;
@@ -424,6 +428,7 @@ impl PreflopSolver {
         s.seat_profiles = header.seat_profiles;
         s.point_locks = header.point_locks.into_iter().collect();
         s.locks_moved = header.locks_moved.unwrap_or(false);
+        s.table_locks_moved = header.table_locks_moved.unwrap_or(false);
         s.hero = header.hero;
         s.pre_hero_frozen = header.pre_hero_frozen;
         if let Some((seat, iteration)) = header.hero_backup {

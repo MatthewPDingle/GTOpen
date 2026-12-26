@@ -1051,6 +1051,9 @@ pub struct PreflopSolver {
     /// The point locks changed since the last solve: see
     /// `restart_after_locks`.
     pub(crate) locks_moved: bool,
+    /// The same for the TABLE while hero mode is on, where `locks_moved` is
+    /// about the hero's own solve: leaving hero mode puts it back.
+    pub(crate) table_locks_moved: bool,
     /// Regret-based pruning of zero-mass action subtrees (PREFLOP_PRUNE=0
     /// disables; tests that mirror traversals bit-for-bit turn it off, and
     /// so does the learned realization unless PREFLOP_PRUNE is set: see
@@ -1308,6 +1311,7 @@ impl PreflopSolver {
             arena_len: 0,
             iteration: 0,
             locks_moved: false,
+            table_locks_moved: false,
             prune: std::env::var("PREFLOP_PRUNE")
                 .map(|v| v != "0")
                 .unwrap_or(true),
@@ -2191,6 +2195,7 @@ impl PreflopSolver {
         if reset {
             self.reset_learning();
         } else {
+            self.locks_moved |= std::mem::take(&mut self.table_locks_moved);
             self.leaf_mark_moved();
         }
         Ok(())
@@ -2229,6 +2234,7 @@ impl PreflopSolver {
         }
         self.iteration = 0;
         self.locks_moved = false;
+        self.table_locks_moved = false;
         self.leaf_reset();
     }
 
@@ -2341,6 +2347,8 @@ impl PreflopSolver {
                 }
                 if self.hero.is_none() {
                     self.pre_hero_frozen = Some(self.seat_frozen.clone());
+                    // the table has not been solved with these locks yet
+                    self.table_locks_moved = self.locks_moved;
                 } else {
                     // hero switch: the outgoing hero goes back on its solved
                     // table strategy before it is frozen for the new hero
@@ -2366,7 +2374,9 @@ impl PreflopSolver {
                         .take()
                         .unwrap_or_else(|| vec![false; self.n]);
                     self.hero = None;
-                    self.locks_moved = false;
+                    // locks bind the table too: it still has to answer the
+                    // ones that changed since its own last solve
+                    self.locks_moved = std::mem::take(&mut self.table_locks_moved);
                     self.leaf_mark_moved();
                 }
                 Ok(())
@@ -2515,6 +2525,15 @@ impl PreflopSolver {
         Ok(node)
     }
 
+    /// A point lock was set, changed or removed: the next solve weighs it
+    /// (in hero mode the hero's now, the table's after it), and the flop
+    /// values belong to the play before it.
+    fn note_locks_moved(&mut self) {
+        self.locks_moved = true;
+        self.table_locks_moved = self.hero.is_some();
+        self.leaf_mark_moved();
+    }
+
     /// The active point-lock sigma at `path`, if any.
     pub fn point_lock(&self, path: &[usize]) -> Result<Option<&[f32]>, String> {
         let node = self.node_at(path)?;
@@ -2550,9 +2569,8 @@ impl PreflopSolver {
         };
         let changed = self.point_locks.get(&(node as u32)) != Some(&sigma);
         self.point_locks.insert(node as u32, sigma);
-        self.locks_moved |= changed;
         if changed {
-            self.leaf_mark_moved();
+            self.note_locks_moved();
         }
         Ok(())
     }
@@ -2603,9 +2621,8 @@ impl PreflopSolver {
         }
         let changed = self.point_locks.get(&(node as u32)) != Some(&sigma);
         self.point_locks.insert(node as u32, sigma);
-        self.locks_moved |= changed;
         if changed {
-            self.leaf_mark_moved();
+            self.note_locks_moved();
         }
         Ok(())
     }
@@ -2613,9 +2630,8 @@ impl PreflopSolver {
     pub fn unlock_point(&mut self, path: &[usize]) -> Result<bool, String> {
         let node = self.node_at(path)?;
         let removed = self.point_locks.remove(&(node as u32)).is_some();
-        self.locks_moved |= removed;
         if removed {
-            self.leaf_mark_moved();
+            self.note_locks_moved();
         }
         Ok(removed)
     }
@@ -2625,8 +2641,7 @@ impl PreflopSolver {
         let removed = self.point_locks.len();
         if removed > 0 {
             self.point_locks.clear();
-            self.locks_moved = true;
-            self.leaf_mark_moved();
+            self.note_locks_moved();
         }
         removed
     }

@@ -278,86 +278,56 @@ async fn lock_at_iter_zero_and_young_solve_does_not_restart_next_solve() {
     }
 }
 
-/// A lock changed just before or during hero mode restarts the hero's solve
-/// only; the table's own answer goes on as it was (docs/agents/solving.md).
+/// A lock binds the table as well as the hero: one that changes just before or
+/// during hero mode restarts the hero's solve, and the table's own once hero
+/// mode is off (docs/agents/solving.md).
 #[tokio::test]
-async fn hero_mode_lock_restarts_hero_only_and_leaves_table_unrestarted() {
+async fn a_lock_changed_around_hero_mode_restarts_the_hero_and_then_the_table() {
     let flat = |v: f32| vec![v; 169];
     let tight = serde_json::json!({
         "call": flat(0.12), "raise": flat(0.03), "jam": flat(0.0), "raise_size": "max"
     });
-
-    // Part A: lock changed just before entering hero mode.
-    let (state, answer) = solved_session();
-    post_json(
-        &state,
-        "/api/preflop/lock",
-        serde_json::json!({"path": &answer, "policy": &tight}),
-    )
-    .await;
-    post_json(&state, "/api/preflop/hero", serde_json::json!({"seat": 0})).await;
-    {
-        let (solver, _, _) = pf_session(&state).unwrap();
+    let hero = |seat: Option<usize>| serde_json::json!({ "seat": seat });
+    let clock = |state: &Arc<AppState>| {
+        let (solver, _, _) = pf_session(state).unwrap();
         let s = solver.lock().unwrap();
-        assert_eq!(s.iteration, 0);
-        assert!(!s.locks_moved());
-    }
-    let hero_st = solve_for(&state, 50, 0.0).await;
-    assert_eq!(hero_st.iteration, 50);
-    post_json(
-        &state,
-        "/api/preflop/hero",
-        serde_json::json!({"seat": null}),
-    )
-    .await;
-    {
-        let (solver, _, _) = pf_session(&state).unwrap();
-        let s = solver.lock().unwrap();
-        assert_eq!(s.iteration, BEFORE);
-        assert!(!s.locks_moved());
-    }
-    let table_st = solve_for(&state, 50, 0.0).await;
-    assert_eq!(
-        table_st.iteration,
-        BEFORE + 50,
-        "table solve must continue from {BEFORE}"
-    );
+        (s.iteration, s.locks_moved())
+    };
+    let restarted = solver::warm::WARM_CLOCK + 50;
 
-    // Part B: lock changed during hero mode restarts hero, not the table.
+    // changed just before: the hero starts from nothing anyway
     let (state, answer) = solved_session();
-    post_json(&state, "/api/preflop/hero", serde_json::json!({"seat": 0})).await;
-    let hero_st = solve_for(&state, 100, 0.0).await;
-    assert_eq!(hero_st.iteration, 100);
-    post_json(
-        &state,
-        "/api/preflop/lock",
-        serde_json::json!({"path": &answer, "policy": &tight}),
-    )
-    .await;
-    let hero_restarted = solve_for(&state, 50, TARGET).await;
+    let lock = serde_json::json!({"path": &answer, "policy": &tight});
+    post_json(&state, "/api/preflop/lock", lock.clone()).await;
+    post_json(&state, "/api/preflop/hero", hero(Some(0))).await;
+    assert_eq!(clock(&state), (0, false));
+    assert_eq!(solve_for(&state, 50, 0.0).await.iteration, 50);
+    post_json(&state, "/api/preflop/hero", hero(None)).await;
     assert_eq!(
-        hero_restarted.iteration,
-        solver::warm::WARM_CLOCK + 50,
-        "hero solve should restart from WARM_CLOCK"
+        clock(&state),
+        (BEFORE, true),
+        "the table was not solved since"
     );
+    assert_eq!(solve_for(&state, 50, TARGET).await.iteration, restarted);
 
-    // Another lock change in hero mode followed by exiting hero before solving:
-    // the table's own solve still continues from BEFORE.
-    post_json(
-        &state,
-        "/api/preflop/unlock",
-        serde_json::json!({"path": &answer}),
-    )
-    .await;
-    post_json(
-        &state,
-        "/api/preflop/hero",
-        serde_json::json!({"seat": null}),
-    )
-    .await;
-    assert!(!pf_session(&state).unwrap().0.lock().unwrap().locks_moved());
-    let table_st = solve_for(&state, 50, 0.0).await;
-    assert_eq!(table_st.iteration, BEFORE + 50);
+    // changed during hero mode
+    let (state, _) = solved_session();
+    post_json(&state, "/api/preflop/hero", hero(Some(0))).await;
+    assert_eq!(solve_for(&state, 100, 0.0).await.iteration, 100);
+    post_json(&state, "/api/preflop/lock", lock.clone()).await;
+    assert_eq!(solve_for(&state, 50, TARGET).await.iteration, restarted);
+    // another hero: the table is still behind
+    post_json(&state, "/api/preflop/hero", hero(Some(1))).await;
+    assert_eq!(clock(&state), (0, false));
+    post_json(&state, "/api/preflop/hero", hero(None)).await;
+    assert_eq!(clock(&state), (BEFORE, true));
+    assert_eq!(solve_for(&state, 50, TARGET).await.iteration, restarted);
+
+    // no change: hero mode leaves the table's answer as it was
+    post_json(&state, "/api/preflop/hero", hero(Some(0))).await;
+    post_json(&state, "/api/preflop/lock", lock).await;
+    post_json(&state, "/api/preflop/hero", hero(None)).await;
+    assert_eq!(clock(&state), (restarted, false));
 }
 
 /// HTTP E2E for per-hand raise-size `strategy` locks, mutual exclusion,
