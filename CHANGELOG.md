@@ -8,6 +8,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - It opens once per solve, and only from Setup/Solve Postflop. If you are on another tab, you stay there. If you are typing, have changed the setup or have just clicked or scrolled, it waits.
 - While the solve runs, a line over the grid says how accurate the numbers you see are. They refresh by themselves as the solve gets better. Your line, the hand you picked, your filters and your place on the page stay as they are.
 - With two players you can set locks meanwhile, and the solve starts again with them. WHY and the turn and river reports wait for the end of the solve and say so.
+- With a graphics card, the first numbers of a big flop now wait until they say something, and much better ones follow sooner. Before, the first ones could stay on screen for a long time.
 - Without a graphics card, Browse now answers while a two-player solve runs. Before, a decision could stay empty until the solve was over.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 

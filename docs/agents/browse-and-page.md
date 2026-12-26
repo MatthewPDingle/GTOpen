@@ -76,7 +76,8 @@ goes on underneath. The rules are in `web/js/live_solve.js`
   copy (`CopyPace`), so it can lag `exploit_pct`. It is null until a new solve
   has something to show, and again once a lock or the trust level changes.
   `exploit_pct` keeps the last solve's figure until the first check, so do not
-  go by it. No copy is made for the opening: a solve never pays for it.
+  go by it. For the opening one copy may come somewhat sooner
+  (`CopyPace::due_to_read` in [solving.md](solving.md)).
 - Four players have no `shown_pct`, nor has a server before level 49. The page
   is then as it was: nothing opens, nothing is read meanwhile, no line, and the
   end of a solve is read with the grid dimmed.

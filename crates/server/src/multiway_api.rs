@@ -1105,11 +1105,12 @@ fn run(
                         if let Some(pr) = g.progress_until(elapsed(), Some(&quit))? {
                             measured = true;
                             plan.measured(g.iteration, pr.exploit_pct_pot);
+                            copies.measured(pr.exploit_pct_pot);
                             record(&status, sess_gen, &pr, base, true);
                             done = pr.exploit_pct_pot <= req.target_exploit_pct;
                         }
                     }
-                    if done || k >= req.max_iterations || copies.due() {
+                    if done || k >= req.max_iterations || copies.due_to_read() {
                         let fresh = copies.copied(|| g.to_cpu())?;
                         lock_unpoisoned(&solver).adopt_from_gpu(fresh)?;
                         shown(&status, sess_gen);

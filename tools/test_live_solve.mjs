@@ -54,6 +54,11 @@ assert.equal(at(0.304, 0.304), 'These numbers are accurate to 0.30% of the pot a
 assert.equal(at(1.1, 17), 'These numbers are from when the solve was at 17% of the pot. It is at 1.1% now and goes on to 0.30%.');
 assert.equal(at(5.5, null), 'These numbers are from before the first accuracy check and can still change a lot. The solve is at 5.5% of the pot now and goes on to 0.30%.');
 assert.equal(liveNote(run(null), 0.3, null), 'The accuracy is not measured yet, so these numbers can still change a lot.');
+// on a graphics card the solve is ahead of the last copy there is to read
+const ahead = (copied, shown) => liveNote({ state: 'running', shown_pct: copied, history: [{ exploit_pct: 45 }, { exploit_pct: 1.9 }] }, 0.5, shown);
+assert.equal(ahead(7, 7), 'These numbers are from when the solve was at 7.0% of the pot. It is at 1.9% now and goes on to 0.50%.');
+assert.equal(ahead(null, null), 'These numbers are from before the first accuracy check and can still change a lot. The solve is at 1.9% of the pot now and goes on to 0.50%.');
+assert.equal(ahead(7, null), ahead(null, null), 'copied since, and read again soon');
 // SOLVE once more: until its first check the solve is where the last one left it
 assert.equal(liveNote(run(0.42), 0.1, 0.42), 'These numbers are accurate to 0.42% of the pot and still move a little. The solve goes on to 0.10%.');
 // it has ended: only as long as what is on screen is from before that
