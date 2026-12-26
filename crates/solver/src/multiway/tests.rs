@@ -810,6 +810,30 @@ fn icm_river_solve_converges() {
     assert!(evs.iter().sum::<f64>() < 1e-3, "{evs:?}");
 }
 
+/// The money in is kept as f32, which is a little off for most amounts. An
+/// all-in is called one all the same, in big blinds and in chips.
+#[test]
+fn an_all_in_has_its_name_at_any_amount() {
+    for (pot, stack) in [
+        (20.0, 97.5),
+        (18.0, 96.0),
+        (36.4, 44.6),
+        (7_875_217.0, 5_867_037.0),
+    ] {
+        let c = cfg("Ks9d4c7h2s", [R0, R1, R2], pot, [stack; 3], "50 a", "a");
+        let s = MwSolver::new(Arc::new(MwSpot::new(c).unwrap()), Storage::F32);
+        let labels = |path: &[crate::query::PathStep]| {
+            let views = super::query::node_view(&s, path).unwrap().actions;
+            views.into_iter().map(|a| a.label).collect::<Vec<_>>()
+        };
+        let first = labels(&[]);
+        assert!(!first[1].starts_with("All-in"), "{first:?}");
+        assert!(first[2].starts_with("All-in"), "{first:?}");
+        let answer = labels(&[crate::query::PathStep::Action { index: 1 }]);
+        assert!(answer[2].starts_with("All-in"), "{answer:?}");
+    }
+}
+
 /// Three players, side pots and every order of the hands: each player's price
 /// against prizes and bounties counted by hand, with the pots settled here in
 /// their own way. At a final table nothing is made or lost.

@@ -148,8 +148,9 @@ fn action_views(s: &MwSolver, node_idx: u32) -> Vec<ActionView> {
         .map(|a| {
             let action = spot.tree.node_actions(node)[a];
             let child = &spot.tree.nodes[spot.tree.child(node, a) as usize];
-            let all_in = action.is_aggressive()
-                && child.put[k] as f64 >= spot.tree.root_put() + cfg.stacks[k] - 1e-6;
+            // (nodes keep the money in as f32: nearer to all of it is not told)
+            let all = spot.tree.root_put() + cfg.stacks[k];
+            let all_in = action.is_aggressive() && child.put[k] as f64 >= all * (1.0 - 1e-6);
             ActionView {
                 label: action.label(pot, all_in),
                 kind: match action {
