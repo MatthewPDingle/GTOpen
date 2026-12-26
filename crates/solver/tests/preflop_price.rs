@@ -193,6 +193,27 @@ fn more_hands_fold_to_a_bigger_3bet() {
     }
 }
 
+/// A chart pasted into the editor counts as painted, every hand of it, and is
+/// played alike against every size. The words beside the chart say so too.
+#[test]
+fn the_words_beside_the_chart_say_what_folds() {
+    let mut s = game(serde_json::json!({}));
+    s.iterate();
+    let (mut profile, _) = s.generate_profile(0, &stats(), "p").unwrap();
+    profile.response.as_mut().unwrap().painted_hands =
+        [("reraise".to_string(), (0..NUM_CLASSES as u8).collect())].into();
+    put_on(&mut s, 0, profile);
+    for to in ["6", "9", "13.5"] {
+        let line = ["3", "fold", to];
+        let (folds, _) = answer(&s, &line);
+        assert!((folds - 0.5).abs() < 0.01, "to {to}: {folds}");
+        let view = s.node_view(&path(&s, &line)).unwrap();
+        let words = &view.model_evidence.unwrap().details[0];
+        let want = format!("and {:.0}% of this seat's hands fold", 100.0 * folds);
+        assert!(words.contains(&want), "to {to}: {want}, not {words}");
+    }
+}
+
 /// Who 3-bet has a narrower range than who opened. A little less of it folds to
 /// a 4-bet than of the opens to a 3-bet that costs the same; with the hands of
 /// the opening range it was nobody.

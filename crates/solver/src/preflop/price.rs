@@ -664,6 +664,8 @@ impl PreflopSolver {
         if let Some(most) = most_raises {
             cap_raises(&mut policy, &range, most, &order);
         }
+        // (the others cannot always make up for the painted hands)
+        let fold = 1.0 - share(&range, |h| goes_on(&policy, h))?;
         Some(AtPrice {
             policy,
             price,
