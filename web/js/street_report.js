@@ -640,8 +640,14 @@ export function streetSpot(spot, view) {
   const here = (view.history || []).filter(s => s.kind === 'action').pop();
   const paid = Math.max(...(view.put || [0, 0])) - (spot.starting_pot || 0) / 2;
   const stack = here && here.stack > 0 ? here.stack : (spot.effective_stack || 0) - paid;
-  return { ...spot, board: view.board.join(''), range_oop: ranges[0], range_ip: ranges[1],
-    starting_pot: +(+view.pot).toFixed(4), effective_stack: +(+stack).toFixed(4) };
+  const eff = +(+stack).toFixed(4);
+  const out = { ...spot, board: view.board.join(''), range_oop: ranges[0], range_ip: ranges[1],
+    starting_pot: +(+view.pot).toFixed(4), effective_stack: eff };
+  if (Array.isArray(spot.icm?.behind)) {
+    const spent = Math.max(0, (spot.effective_stack || 0) - eff);
+    out.icm = { ...spot.icm, behind: spot.icm.behind.map(b => Math.max(eff, +(b - spent).toFixed(4))) };
+  }
+  return out;
 }
 
 // --------------------------------------------------------------- names ----

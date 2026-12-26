@@ -30,13 +30,16 @@ pub struct Group {
 /// Number of states [`malmuth_harville_groups`] would use, or None past
 /// [`MAX_STATES`].
 pub fn state_count(table: usize, groups: &[Group], payouts: usize) -> Option<usize> {
-    let players = table + groups.iter().map(|g| g.count).sum::<usize>();
+    let players = groups
+        .iter()
+        .try_fold(table, |acc, g| acc.checked_add(g.count))?;
     let places = payouts.min(players);
-    let mut states = 1usize
-        .checked_shl(table as u32)
-        .filter(|&s| s <= MAX_STATES)?;
+    let shift = u32::try_from(table).ok()?;
+    let mut states = 1usize.checked_shl(shift).filter(|&s| s <= MAX_STATES)?;
+    let max_placed = places.saturating_sub(1);
     for g in groups {
-        states = states.checked_mul(g.count.min(places.saturating_sub(1)) + 1)?;
+        let radix = g.count.min(max_placed).checked_add(1)?;
+        states = states.checked_mul(radix)?;
         if states > MAX_STATES {
             return None;
         }
@@ -53,74 +56,148 @@ pub fn malmuth_harville_groups(
     payouts: &[f64],
 ) -> (Vec<f64>, Vec<f64>) {
     let n = stacks.len();
-    let groups: Vec<Group> = groups.iter().copied().filter(|g| g.count > 0).collect();
     let mut table = vec![0.0; n];
     let mut field = vec![0.0; groups.len()];
-    let players = n + groups.iter().map(|g| g.count).sum::<usize>();
-    let places = payouts.len().min(players);
-    let total: f64 =
-        stacks.iter().sum::<f64>() + groups.iter().map(|g| g.stack * g.count as f64).sum::<f64>();
-    if places == 0 || total <= 0.0 {
+    let active_idx: Vec<usize> = groups
+        .iter()
+        .enumerate()
+        .filter_map(|(i, g)| (g.count > 0).then_some(i))
+        .collect();
+    let active_groups: Vec<Group> = active_idx.iter().map(|&i| groups[i]).collect();
+    let players = active_groups
+        .iter()
+        .try_fold(n, |acc, g| acc.checked_add(g.count))
+        .expect("ICM player count overflow");
+    let total: f64 = stacks.iter().sum::<f64>()
+        + active_groups
+            .iter()
+            .map(|g| g.stack * g.count as f64)
+            .sum::<f64>();
+    if players == 0 || total <= 0.0 || !total.is_finite() {
         return (table, field);
     }
-    let states = state_count(n, &groups, payouts.len()).expect("ICM state space too large");
-    let radix: Vec<usize> = groups.iter().map(|g| g.count.min(places - 1) + 1).collect();
-    let mut mult = vec![1usize << n; groups.len()];
-    for g in 1..groups.len() {
-        mult[g] = mult[g - 1] * radix[g - 1];
+    let mut pay: Vec<f64> = payouts.iter().copied().take(players).collect();
+    while pay.last() == Some(&0.0) {
+        pay.pop();
     }
-    let full = 1usize << n;
-    let mut sum = vec![0.0f64; full];
-    for mask in 1..full {
-        let low = mask.trailing_zeros() as usize;
-        sum[mask] = sum[mask & (mask - 1)] + stacks[low];
+    if pay.is_empty() {
+        return (table, field);
     }
-    // f[state]: probability that exactly this placement fills the top places.
-    let mut f = vec![0.0f64; states];
-    f[0] = 1.0;
-    let mut placed_of = vec![0usize; groups.len()];
-    for idx in 0..states {
-        let pm = f[idx];
-        if pm == 0.0 {
-            continue;
+    // When every player still in finishes in the money, everyone is guaranteed
+    // the bottom prize; subtracting it shrinks the DP by at least one place.
+    let floor = if pay.len() == players && pay[players - 1] > 0.0 {
+        let f = pay[players - 1];
+        for p in &mut pay {
+            *p -= f;
         }
-        let mask = idx & (full - 1);
-        let mut placed = mask.count_ones() as usize;
-        let mut rest = total - sum[mask];
-        for g in 0..groups.len() {
-            placed_of[g] = (idx / mult[g]) % radix[g];
-            placed += placed_of[g];
-            rest -= placed_of[g] as f64 * groups[g].stack;
+        while pay.last() == Some(&0.0) {
+            pay.pop();
         }
-        if placed >= places || rest <= 0.0 {
-            continue;
+        f
+    } else {
+        0.0
+    };
+    let mut active_field = vec![0.0; active_groups.len()];
+    let places = pay.len();
+    if places > 0 {
+        let states = state_count(n, &active_groups, places).expect("ICM state space too large");
+        let ng = active_groups.len();
+        let radix: Vec<usize> = active_groups
+            .iter()
+            .map(|g| g.count.min(places - 1) + 1)
+            .collect();
+        let full = 1usize << n;
+        let mut mult = vec![full; ng];
+        for g in 1..ng {
+            mult[g] = mult[g - 1] * radix[g - 1];
         }
-        let pay = payouts[placed];
-        let more = placed + 1 < places;
-        for i in 0..n {
-            if mask & (1 << i) != 0 {
-                continue;
-            }
-            let p = pm * stacks[i] / rest;
-            table[i] += p * pay;
-            if more {
-                f[idx | (1 << i)] += p;
-            }
+        let mut sum = vec![0.0f64; full];
+        for mask in 1..full {
+            let low = mask.trailing_zeros() as usize;
+            sum[mask] = sum[mask & (mask - 1)] + stacks[low];
         }
-        for g in 0..groups.len() {
-            let left = groups[g].count - placed_of[g];
-            if left == 0 {
-                continue;
+        // f[state]: probability that exactly this placement fills the top places.
+        let mut f = vec![0.0f64; states];
+        f[0] = 1.0;
+        let mut placed_of = vec![0usize; ng];
+        let mut group_base = 0usize;
+        loop {
+            let mut group_placed = 0usize;
+            let mut group_rest = 0.0f64;
+            for (g, &c) in active_groups.iter().zip(&placed_of) {
+                group_placed += c;
+                group_rest += (g.count - c) as f64 * g.stack;
             }
-            let p = pm * left as f64 * groups[g].stack / rest;
-            field[g] += p * pay;
-            if more {
-                f[idx + mult[g]] += p;
+            if group_placed < places {
+                for mask in 0..full {
+                    let idx = group_base | mask;
+                    let pm = f[idx];
+                    if pm == 0.0 {
+                        continue;
+                    }
+                    let placed = group_placed + mask.count_ones() as usize;
+                    if placed >= places {
+                        continue;
+                    }
+                    // Sum unplaced chips directly so extreme stack ratios never
+                    // suffer catastrophic cancellation.
+                    let rest = sum[(full - 1) ^ mask] + group_rest;
+                    if rest <= 0.0 {
+                        continue;
+                    }
+                    let prize = pay[placed];
+                    let more = placed + 1 < places;
+                    for i in 0..n {
+                        if mask & (1 << i) != 0 {
+                            continue;
+                        }
+                        let p = pm * stacks[i] / rest;
+                        table[i] += p * prize;
+                        if more {
+                            f[idx | (1 << i)] += p;
+                        }
+                    }
+                    for g in 0..ng {
+                        let left = active_groups[g].count - placed_of[g];
+                        if left == 0 {
+                            continue;
+                        }
+                        let p = pm * left as f64 * active_groups[g].stack / rest;
+                        active_field[g] += p * prize;
+                        if more {
+                            f[idx + mult[g]] += p;
+                        }
+                    }
+                }
             }
+            let mut carry = true;
+            for (p, &r) in placed_of.iter_mut().zip(&radix) {
+                *p += 1;
+                if *p < r {
+                    carry = false;
+                    break;
+                }
+                *p = 0;
+            }
+            if carry {
+                break;
+            }
+            group_base += full;
+        }
+        for (e, g) in active_field.iter_mut().zip(&active_groups) {
+            *e /= g.count as f64;
         }
     }
-    for (e, g) in field.iter_mut().zip(&groups) {
-        *e /= g.count as f64;
+    if floor > 0.0 {
+        for e in &mut table {
+            *e += floor;
+        }
+        for e in &mut active_field {
+            *e += floor;
+        }
+    }
+    for (&orig_i, &e) in active_idx.iter().zip(&active_field) {
+        field[orig_i] = e;
     }
     (table, field)
 }
@@ -331,5 +408,147 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn extreme_stack_ratios_avoid_catastrophic_cancellation() {
+        // 3p ITM: tiny stack must still receive the 3rd-place prize of 20.
+        let v = malmuth_harville(&[1e8, 1e8, 1e-8], &[50.0, 30.0, 20.0]);
+        assert!((v.iter().sum::<f64>() - 100.0).abs() < 1e-9, "{v:?}");
+        assert!((v[2] - 20.0).abs() < 1e-9, "{v:?}");
+        assert!(
+            (v[0] - 40.0).abs() < 1e-6 && (v[1] - 40.0).abs() < 1e-6,
+            "{v:?}"
+        );
+
+        // 4p bubble (no ITM floor subtraction): two tiny stacks must split 3rd place.
+        let v = malmuth_harville(&[1e8, 1e8, 1e-8, 1e-8], &[50.0, 30.0, 20.0]);
+        assert!((v.iter().sum::<f64>() - 100.0).abs() < 1e-9, "{v:?}");
+        assert!(
+            (v[2] - 10.0).abs() < 1e-9 && (v[3] - 10.0).abs() < 1e-9,
+            "{v:?}"
+        );
+
+        // No phantom prize money when three large stacks dwarf a 1e-12 stack.
+        let v = malmuth_harville(&[500.0, 500.0, 500.0, 1e-12], &[40.0, 30.0, 20.0, 10.0]);
+        assert!((v.iter().sum::<f64>() - 100.0).abs() < 1e-9, "{v:?}");
+        assert!((v[3] - 10.0).abs() < 1e-9, "{v:?}");
+
+        // Same on a 5p bubble (no ITM floor subtraction).
+        let v = malmuth_harville(
+            &[500.0, 500.0, 500.0, 1e-12, 1e-12],
+            &[40.0, 30.0, 20.0, 10.0],
+        );
+        assert!((v.iter().sum::<f64>() - 100.0).abs() < 1e-9, "{v:?}");
+        assert!(
+            (v[3] - 5.0).abs() < 1e-9 && (v[4] - 5.0).abs() < 1e-9,
+            "{v:?}"
+        );
+
+        // Grouped extreme stack ratios on a bubble.
+        let (t, f) = malmuth_harville_groups(
+            &[1e8, 1e8],
+            &[Group {
+                stack: 1e-8,
+                count: 2,
+            }],
+            &[50.0, 30.0, 20.0],
+        );
+        assert!((t.iter().sum::<f64>() + 2.0 * f[0] - 100.0).abs() < 1e-9);
+        assert!((f[0] - 10.0).abs() < 1e-9, "{t:?} {f:?}");
+    }
+
+    #[test]
+    fn zero_count_groups_preserve_output_length() {
+        let groups = [
+            Group {
+                stack: 15.0,
+                count: 0,
+            },
+            Group {
+                stack: 20.0,
+                count: 2,
+            },
+            Group {
+                stack: 5.0,
+                count: 0,
+            },
+        ];
+        for payouts in [&[50.0, 30.0][..], &[50.0, 30.0, 20.0, 10.0][..]] {
+            let (t, f) = malmuth_harville_groups(&[10.0, 30.0], &groups, payouts);
+            let want = malmuth_harville(&[10.0, 30.0, 20.0, 20.0], payouts);
+            assert_eq!(f.len(), groups.len());
+            assert_eq!(f[0], 0.0);
+            assert_eq!(f[2], 0.0);
+            assert!((t[0] - want[0]).abs() < 1e-12 && (t[1] - want[1]).abs() < 1e-12);
+            assert!((f[1] - want[2]).abs() < 1e-12);
+        }
+        let (t, f) = malmuth_harville_groups(
+            &[],
+            &[Group {
+                stack: 10.0,
+                count: 0,
+            }],
+            &[50.0],
+        );
+        assert!(t.is_empty() && f == [0.0]);
+    }
+
+    #[test]
+    fn trailing_zeros_and_itm_floor_match_brute_force() {
+        let cases: Vec<(Vec<f64>, Vec<f64>)> = vec![
+            (vec![12.0, 30.0, 7.5, 22.0], vec![50.0, 30.0, 20.0, 10.0]),
+            (vec![12.0, 30.0, 7.5], vec![25.0, 25.0, 25.0]),
+            (vec![12.0, 30.0, 7.5, 22.0], vec![50.0, 20.0, 20.0, 20.0]),
+            (vec![12.0, 30.0, 7.5], vec![50.0, 30.0, 20.0, 10.0, 5.0]),
+            (vec![12.0, 30.0, 7.5, 22.0], vec![50.0, 30.0, 0.0, 0.0]),
+            (vec![15.0], vec![100.0, 50.0]),
+            (vec![12.0, 30.0], vec![0.0, 0.0]),
+        ];
+        for (stacks, payouts) in cases {
+            let got = malmuth_harville(&stacks, &payouts);
+            let want = brute(&stacks, &payouts);
+            for (a, b) in got.iter().zip(&want) {
+                assert!(
+                    (a - b).abs() < 1e-12,
+                    "{stacks:?} {payouts:?}: {got:?} vs {want:?}"
+                );
+            }
+        }
+        // Grouped ITM with floor subtraction and multi-digit mixed-radix odometer.
+        let groups = [
+            Group {
+                stack: 20.0,
+                count: 2,
+            },
+            Group {
+                stack: 10.0,
+                count: 2,
+            },
+        ];
+        let payouts = [40.0, 25.0, 15.0, 10.0, 5.0, 5.0];
+        let (t, f) = malmuth_harville_groups(&[12.0, 30.0], &groups, &payouts);
+        let want = brute(&[12.0, 30.0, 20.0, 20.0, 10.0, 10.0], &payouts);
+        assert!((t[0] - want[0]).abs() < 1e-12 && (t[1] - want[1]).abs() < 1e-12);
+        assert!((f[0] - want[2]).abs() < 1e-12 && (f[1] - want[4]).abs() < 1e-12);
+    }
+
+    #[test]
+    fn state_count_rejects_overflow() {
+        assert_eq!(
+            state_count(
+                2,
+                &[Group {
+                    stack: 10.0,
+                    count: usize::MAX,
+                }],
+                3
+            ),
+            None
+        );
+        assert_eq!(state_count(usize::MAX, &[], 3), None);
+        assert_eq!(state_count(64, &[], 3), None);
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(state_count(1usize << 32, &[], 3), None);
     }
 }

@@ -113,9 +113,75 @@ fn bad_icm_configs_are_rejected() {
     assert!(negative.validate(2, 20.0, 0.0).is_err());
     let empty = PostflopIcm {
         others: vec![0.0],
-        ..base
+        ..base.clone()
     };
     assert!(empty.validate(2, 20.0, 0.0).is_err());
+    // Shorter behind stack strictly above effective leaves chips behind on all-in.
+    let too_deep = PostflopIcm {
+        behind: Some(vec![25.0, 40.0]),
+        ..base.clone()
+    };
+    assert!(too_deep.validate(2, 20.0, 0.0).is_err());
+    // Must match `IcmPricer::is_busted` tolerance (1e-9 / 1e-12 relative), not 1e-6.
+    let slightly_above = PostflopIcm {
+        behind: Some(vec![20.0 + 5e-7, 40.0]),
+        ..base.clone()
+    };
+    assert!(slightly_above.validate(2, 20.0, 0.0).is_err());
+    let micro_mismatch = PostflopIcm {
+        behind: Some(vec![1e-6, 10.0]),
+        ..base.clone()
+    };
+    assert!(micro_mismatch.validate(2, 5e-7, 0.0).is_err());
+    let matched = PostflopIcm {
+        behind: Some(vec![20.0, 40.0]),
+        ..base.clone()
+    };
+    assert!(matched.validate(2, 20.0, 0.0).is_ok());
+    // Overflowing sums and group counts must be rejected cleanly.
+    let huge_payouts = PostflopIcm {
+        payouts: vec![1e308, 1e308],
+        ..base.clone()
+    };
+    assert!(huge_payouts.validate(2, 20.0, 0.0).is_err());
+    let huge_chips = PostflopIcm {
+        others: vec![1e308, 1e308],
+        ..base.clone()
+    };
+    assert!(huge_chips.validate(2, 20.0, 0.0).is_err());
+    let huge_prize_plus_bounty = PostflopIcm {
+        payouts: vec![1e308],
+        bounties: Some(Bounties {
+            start: 0.0,
+            seats: vec![1e308, 0.0],
+            elsewhere: 0.0,
+            paid: 0.5,
+        }),
+        ..base.clone()
+    };
+    assert!(huge_prize_plus_bounty.validate(2, 20.0, 0.0).is_err());
+    let huge_count = PostflopIcm {
+        field_groups: vec![FieldGroup {
+            stack: 10.0,
+            count: usize::MAX,
+        }],
+        ..base.clone()
+    };
+    assert!(huge_count.validate(2, 20.0, 0.0).is_err());
+    let overflow_merge = PostflopIcm {
+        field_groups: vec![
+            FieldGroup {
+                stack: 10.0,
+                count: usize::MAX,
+            },
+            FieldGroup {
+                stack: 10.0,
+                count: 1,
+            },
+        ],
+        ..base
+    };
+    assert!(overflow_merge.validate(2, 20.0, 0.0).is_err());
 }
 
 /// IP's chance of calling OOP's river jam with its range, and the solve's
@@ -399,4 +465,218 @@ fn flop_prices_are_chips_for_one_prize_and_show_the_bounty() {
         "the bounty, less its share by chips: {}",
         jump(deep)
     );
+}
+
+#[test]
+fn hu_pko_fold_never_pays_bounty_for_micro_stack() {
+    let (pot, short, deep, field) = (10.0, 0.005, 10_000.0, 500.0);
+    let payouts = vec![50.0, 30.0, 20.0];
+    let bounties = Bounties {
+        start: 0.0,
+        seats: vec![30.0, 10.0],
+        elsewhere: 10.0,
+        paid: 1.0,
+    };
+    let s = spot(
+        "AsKd7c4h2s",
+        "AA,KK,QJs",
+        "AQ,KQ",
+        TreeConfig {
+            starting_pot: pot,
+            effective_stack: short,
+            oop: sizing(&[], &[]),
+            ip: sizing(&[], &[]),
+            add_allin: true,
+            icm: Some(PostflopIcm {
+                payouts: payouts.clone(),
+                behind: Some(vec![short, deep]),
+                others: vec![field],
+                field_groups: vec![],
+                bounties: Some(bounties),
+            }),
+            ..TreeConfig::default()
+        },
+    );
+    let root = [short + pot / 2.0, deep + pot / 2.0];
+    let chips = pot + short + deep + field;
+    let pool = 50.0;
+    let scale = chips / (100.0 + pool);
+    let group = [Group {
+        stack: field,
+        count: 1,
+    }];
+    let start = malmuth_harville_groups(&root, &group, &payouts).0;
+    let start_worth = |p: usize| start[p] + pool * root[p] / chips;
+    let (mut oop_folds, mut folds, mut allins) = (0, 0, 0);
+    for (ni, node) in s.tree.nodes.iter().enumerate() {
+        let put = node.put;
+        let won = |w: usize| {
+            let mut x = [root[0] - put[0], root[1] - put[1]];
+            x[w] += put[0] + put[1];
+            x
+        };
+        match node.kind {
+            KIND_TERM_FOLD => {
+                folds += 1;
+                if node.player == 0 {
+                    oop_folds += 1;
+                }
+                let w = 1 - node.player as usize;
+                let stacks = won(w);
+                let eq = icm_after_hand(&root, &stacks, &group, &payouts).0;
+                for p in 0..2 {
+                    // A fold never awards a bounty; the full pool is shared by chips.
+                    let want = (eq[p] + pool * stacks[p] / chips - start_worth(p)) * scale;
+                    let got = s.fold_payoff(ni as u32, node, p) as f64;
+                    assert!(
+                        (got - want).abs() < 1e-2,
+                        "fold node {ni} p{p}: got {got} want {want}"
+                    );
+                }
+            }
+            KIND_TERM_SHOWDOWN if put[0] > root[0] - 1e-9 => {
+                allins += 1;
+                let stacks = won(1);
+                let eq = icm_after_hand(&root, &stacks, &group, &payouts).0;
+                let left = pool - 30.0;
+                let want_ip = (eq[1] + 30.0 + left * stacks[1] / chips - start_worth(1)) * scale;
+                let (win_ip, _, _) = s.showdown_payoffs(ni as u32, node, 1);
+                assert!(
+                    (win_ip as f64 - want_ip).abs() < 1e-2,
+                    "all-in node {ni} IP win: got {win_ip} want {want_ip}"
+                );
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        oop_folds > 0 && folds > 0 && allins > 0,
+        "{oop_folds} oop folds, {folds} folds, {allins} allins"
+    );
+}
+
+#[test]
+fn flop_prices_shallow_pko_behind_preserves_bounty_jump() {
+    let (pot, deep_behind, short_behind, field) = (20.0, 60.0, 0.05, 40.0);
+    let icm = PostflopIcm {
+        payouts: vec![50.0, 30.0, 20.0],
+        behind: Some(vec![deep_behind, short_behind]),
+        others: vec![field],
+        field_groups: vec![],
+        bounties: Some(Bounties {
+            start: 0.0,
+            seats: vec![10.0, 10.0],
+            elsewhere: 10.0,
+            paid: 0.5,
+        }),
+    };
+    let chips = pot + deep_behind + short_behind + field;
+    let scale = chips / (100.0 + 30.0);
+    let [deep, short] = icm.flop_prices(pot, short_behind);
+    assert!(
+        deep[2] > deep[4],
+        "expected positive bounty jump: win_all {} vs before {}",
+        deep[2],
+        deep[4]
+    );
+    let jump_deep = (deep[2] - deep[4]) / scale;
+    let expected_jump = 5.0 * (1.0 - (deep_behind + pot + short_behind) / chips);
+    assert!(
+        (jump_deep - expected_jump).abs() < 0.05,
+        "deep bounty jump {jump_deep} vs expected {expected_jump}"
+    );
+    let jump_short = (short[2] - short[4]) / scale;
+    assert!(
+        jump_short.abs() < 0.05,
+        "short player cannot bust deep stack: {jump_short}"
+    );
+}
+
+#[test]
+fn repeating_decimal_stack_busts_and_pays_bounty() {
+    // 5000 chips at 150/300 blinds after a 2 bb open: 14.666666666666668 bb.
+    let (pot, short, deep, field) = (6.5, 5000.0 / 300.0 - 2.0, 30.0, 20.0);
+    let payouts = vec![50.0, 30.0, 20.0];
+    let bounties = Bounties {
+        start: 0.0,
+        seats: vec![12.0, 6.0],
+        elsewhere: 4.0,
+        paid: 0.5,
+    };
+    let s = spot(
+        "AsKd7c4h2s",
+        "AA,KK,QJs",
+        "AQ,KQ",
+        TreeConfig {
+            starting_pot: pot,
+            effective_stack: short,
+            oop: sizing(&[], &[]),
+            ip: sizing(&[], &[]),
+            add_allin: true,
+            icm: Some(PostflopIcm {
+                payouts: payouts.clone(),
+                behind: Some(vec![short, deep]),
+                others: vec![field],
+                field_groups: vec![],
+                bounties: Some(bounties),
+            }),
+            ..TreeConfig::default()
+        },
+    );
+    let root = [short + pot / 2.0, deep + pot / 2.0];
+    let chips = pot + short + deep + field;
+    let pool = 22.0;
+    let scale = chips / (100.0 + pool);
+    let group = [Group {
+        stack: field,
+        count: 1,
+    }];
+    let start = malmuth_harville_groups(&root, &group, &payouts).0;
+    let start_worth_ip = start[1] + pool * root[1] / chips;
+    let (ni, node) = s
+        .tree
+        .nodes
+        .iter()
+        .enumerate()
+        .find(|(_, n)| n.kind == KIND_TERM_SHOWDOWN && n.put[0] > root[0] - 1e-9)
+        .expect("all-in showdown node");
+    let after = [0.0, deep + pot + short];
+    let eq = icm_after_hand(&root, &after, &group, &payouts).0;
+    let want_with = (eq[1] + 6.0 + (pool - 6.0) * after[1] / chips - start_worth_ip) * scale;
+    let want_without = (eq[1] + pool * after[1] / chips - start_worth_ip) * scale;
+    let (win_ip, _, _) = s.showdown_payoffs(ni as u32, node, 1);
+    assert!(
+        (win_ip as f64 - want_with).abs() < 1e-4,
+        "repeating-decimal all-in IP win: got {win_ip} want {want_with}"
+    );
+    assert!(
+        (win_ip as f64 - want_without).abs() > 0.5,
+        "bounty must not be dropped: {win_ip} vs no-bounty {want_without}"
+    );
+}
+
+#[test]
+fn lenient_load_accepts_pre_fix_mismatched_behind_while_strict_rejects() {
+    let cfg = SpotConfig {
+        board: "AsKd7c4h2s".into(),
+        range_oop: "AA,KK".into(),
+        range_ip: "AQ,KQ".into(),
+        tree: TreeConfig {
+            starting_pot: 10.0,
+            effective_stack: 20.0,
+            oop: sizing(&[], &[]),
+            ip: sizing(&[], &[]),
+            add_allin: true,
+            icm: Some(PostflopIcm {
+                payouts: vec![50.0, 30.0, 20.0],
+                behind: Some(vec![25.0, 40.0]),
+                others: vec![15.0],
+                field_groups: vec![],
+                bounties: None,
+            }),
+            ..TreeConfig::default()
+        },
+    };
+    assert!(Spot::new(cfg.clone()).is_err());
+    assert!(Spot::new_lenient_with_limit(cfg, None).is_ok());
 }
