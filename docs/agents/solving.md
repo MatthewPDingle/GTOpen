@@ -152,6 +152,16 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   count RESTARTS with a re-solve: use `solves` in `/api/status`, not
   `iteration`, to tell whether a solve ran since (`solvesEnded` in
   `web/js/browse.js`).
+- AFTER A PREFLOP POINT LOCK the same happens in the Preflop Lab
+  (`PreflopSolver::restart_after_locks`): `/api/preflop/solve` checks the
+  accuracy before its first round (`pf_restart_for_locks`) and restarts only
+  when the old answer misses the target, on the card in place
+  (`PreflopGpu::scale_averages`). The iteration count restarts at 20 too, and
+  saves keep `locks_moved`. Three seats, Leafnet, target 0.005 bb: a big lock
+  580 rounds in place of 2,550; a spot locked as solved 50 rounds, and about
+  500 if it restarted too, hence the check. 50 rounds in place of 20 do about
+  as well, 100 and 200 worse. A lock changed just before or during hero mode
+  restarts the hero's solve only; the table's own answer goes on as it was.
 - AGAINST A PLAYER MODEL (`read_villain`) only the hero learns. His regrets
   start from nothing at clock 0 and the averages keep a thousandth, so a line
   nobody plays still shows how it was played. On flops that takes 15 to 20
@@ -173,5 +183,7 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   spot with fewer sizes gained nothing at 1.1M nodes, lost 15 to 30% on one of
   two flops at 3.4M and won 4 to 16% at 5.6M (RTX 5090).
 - Tests: `tests/restart.rs`, `tests/warm.rs`, `resolve_tests.rs` in the server,
-  `tests/gpu.rs::gpu_lock_change_restarts_the_averages_in_place`. Manual bench,
+  `tests/gpu.rs::gpu_lock_change_restarts_the_averages_in_place`; before the
+  flop `preflop_lock_tests.rs` in the server and the tests with `lock` in their
+  name in `tests/preflop.rs`, `preflop_gpu.rs`, `preflop_gpu_rnr.rs`. Manual bench,
   old against new with a long solve as the judge: `tests/resolve_bench.rs`.

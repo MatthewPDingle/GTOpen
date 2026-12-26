@@ -54,6 +54,8 @@ mod preflop_preview_tests;
 #[cfg(test)]
 mod postflop_context_tests;
 #[cfg(test)]
+mod preflop_lock_tests;
+#[cfg(test)]
 mod preflop_memory_tests;
 #[cfg(test)]
 mod preflop_stop_tests;
@@ -2293,6 +2295,22 @@ fn pf_measured_gaps(s: &mut solver::preflop::PreflopSolver) -> (Vec<f64>, Vec<f6
     out
 }
 
+/// A preflop solve is about to go on after its point locks changed: restart
+/// it from its last answer, unless that still meets the target as it stands
+/// (`gap`) and there is next to nothing to relearn; a restart would cost it
+/// some 500 rounds. Returns what `PreflopSolver::restart_after_locks` does.
+fn pf_restart_for_locks(
+    s: &mut solver::preflop::PreflopSolver,
+    gap: f64,
+    target: f64,
+) -> Option<f32> {
+    if gap < target {
+        s.accept_locks();
+        return None;
+    }
+    s.restart_after_locks()
+}
+
 /// How a preflop solve ended.
 #[derive(Clone, Copy, PartialEq)]
 enum PfEnd {
@@ -2612,12 +2630,18 @@ async fn pf_solve(
 
             // The solve's own round count plans the checks, so they fall on the
             // rounds Leafnet refreshes at, also when a stopped solve goes on.
-            let (start_round, mut plan) = {
+            let (mut start_round, mut plan) = {
                 let s = lock_unpoisoned(&solver);
                 let slow = s.leaf_terminals().is_some() && s.live_seats().iter().all(|l| *l);
                 let plan = CheckPlan::preflop(s.iteration, req.target_gap, slow)
                     .every(s.iteration, req.check_every);
                 (s.iteration, plan)
+            };
+            // The point locks changed: a check before the first round says
+            // whether the answer so far still holds (`pf_restart_for_locks`).
+            let mut weigh_locks = {
+                let s = lock_unpoisoned(&solver);
+                s.locks_moved() && s.iteration > solver::warm::WARM_CLOCK
             };
 
             loop {
@@ -2681,7 +2705,7 @@ async fn pf_solve(
                 let mut s = lock_unpoisoned(&solver);
                 // an accuracy check answers to `abandon` alone (see below)
                 s.set_stop_flag(Some(stop.clone()));
-                if !stopping {
+                if !stopping && !weigh_locks {
                     // false: the pass was cut short by STOP, some seats swept
                     #[cfg(feature = "gpu")]
                     let completed = {
@@ -3125,6 +3149,31 @@ async fn pf_solve(
                             }
                         }
                         copies.fresh();
+                    }
+                    // (a STOP here leaves the question to the next solve)
+                    if weigh_locks && !stopping {
+                        weigh_locks = false;
+                        if let Some(keep) = pf_restart_for_locks(&mut s, total, req.target_gap) {
+                            start_round = s.iteration;
+                            plan.restart(start_round);
+                            status.lock().unwrap().invalidate_accuracy(start_round);
+                            #[cfg(feature = "gpu")]
+                            if let Some(g) = gpu.as_mut() {
+                                gpu_iteration = start_round;
+                                // the check left host and card with the same averages
+                                gpu_synced_iter = Some(gpu_iteration);
+                                if let Err(err) = g.scale_averages(keep) {
+                                    println!("preflop gpu: restart after the locks failed ({err}); continuing on CPU");
+                                    gpu = None;
+                                    let mut st = status.lock().unwrap();
+                                    st.gpu = false;
+                                    st.gpu_note = format!("GPU failed: {err} — continuing on CPU");
+                                }
+                            }
+                            #[cfg(not(feature = "gpu"))]
+                            let _ = keep;
+                        }
+                        continue;
                     }
                     plan.measured(start_round + done, total);
                     let mut st = status.lock().unwrap();

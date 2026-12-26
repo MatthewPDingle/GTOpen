@@ -204,3 +204,34 @@ fn gpu_trust_dial_takes_the_normal_plan_and_full_trust_anchors() {
     let mut g = PreflopGpu::new(&plain, 8_000).unwrap();
     assert!(g.trust_readout().is_none());
 }
+
+/// A lock changed with the dial on: hero and free types restart alike on the
+/// host and on the card.
+#[test]
+fn gpu_trust_dial_restarts_after_a_lock_as_the_host_does() {
+    let mut s = hero_vs(base(), 0.6);
+    let mut g = PreflopGpu::new(&s, 8_000).expect("gpu init");
+    for _ in 0..100 {
+        g.iterate(&mut s).unwrap();
+    }
+    g.sync_to_cpu(&mut s).unwrap();
+    s.lock_point(&[], None).unwrap();
+    let mut g = PreflopGpu::new(&s, 8_000).expect("gpu init");
+    let keep = s.restart_after_locks().expect("the lock changed");
+    g.scale_averages(keep).unwrap();
+    let play = |s: &PreflopSolver| -> Vec<(Vec<f32>, Option<Vec<f32>>)> {
+        (0..s.nodes.len())
+            .filter(|&i| s.nodes[i].kind == 0)
+            .map(|i| (s.average_strategy(i), s.free_strategy(i)))
+            .collect()
+    };
+    let host = play(&s);
+    g.sync_to_cpu(&mut s).unwrap();
+    for ((a, fa), (b, fb)) in host.iter().zip(&play(&s)) {
+        assert!(worst(a, b) < 1e-6);
+        assert_eq!(fa.is_some(), fb.is_some());
+        if let (Some(fa), Some(fb)) = (fa, fb) {
+            assert!(worst(fa, fb) < 1e-6);
+        }
+    }
+}

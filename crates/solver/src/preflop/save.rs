@@ -97,6 +97,10 @@ struct Header {
     /// older readers simply never read past the arenas).
     #[serde(default)]
     hero_backup: Option<(usize, u32)>,
+    /// The point locks changed since the last solve (defaulted: older saves
+    /// go on as they are).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    locks_moved: Option<bool>,
 }
 
 fn write_slice(w: &mut BufWriter<std::fs::File>, slice: &[f32]) -> Result<(), String> {
@@ -253,6 +257,7 @@ impl PreflopSolver {
             hero: self.hero,
             pre_hero_frozen: self.pre_hero_frozen.clone(),
             hero_backup: self.hero_backup_meta(),
+            locks_moved: self.locks_moved.then_some(true),
         };
         let hjson = serde_json::to_string(&header).map_err(|e| e.to_string())?;
         w.write_all(hjson.as_bytes()).map_err(|e| e.to_string())?;
@@ -409,6 +414,7 @@ impl PreflopSolver {
         s.seat_frozen = header.seat_frozen;
         s.seat_profiles = header.seat_profiles;
         s.point_locks = header.point_locks.into_iter().collect();
+        s.locks_moved = header.locks_moved.unwrap_or(false);
         s.hero = header.hero;
         s.pre_hero_frozen = header.pre_hero_frozen;
         if let Some((seat, iteration)) = header.hero_backup {

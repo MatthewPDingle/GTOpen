@@ -2,13 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.72.2 - 2026-12-26
+## 1.72.3 - 2026-12-26
 
 - After the flop, three players: STOP gives the graphics card back within seconds, also on a card where one round of a big flop takes a long time. It used to finish the round, then measure the accuracy, which takes as long as two more. Now it leaves the round where it is, and measures only where that is done within ten seconds.
 - Where there was no time for that measurement, the line under SOLVE says which round the accuracy is from: "stopped · iter 57 · 1.32% at iter 50". STOP before the first round is over leaves the spot built and not solved.
 - The round count of a three-player solve now moves every round. It used to stand still for ten, so a slow solve looked stuck at 0.
 - A Preflop Lab solve started while a postflop solve is still stopping waits for the graphics card, and says so. It used to find the card full and solve on the processor instead. The same goes for a postflop solve started while the Preflop Lab is stopping.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu for the report (issue 326).
+
+## 1.72.2 - 2026-12-26
+
+- Preflop Lab: after a spot is locked or unlocked (possible through the API so far), solving again reaches the new answer in a quarter to a third of the rounds. The old answer used to stay in the average for a long time. After a change so small that the old answer still holds, the solve goes on from it as before.
+- A game with a locked spot now stops when it reaches its target. What the locked player loses by the lock used to count as "not solved yet", so such a solve always ran to its last round.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Alergenic, who found and built the restart (pull request 328).
 
 ## 1.72.1 - 2026-12-26
 
