@@ -138,6 +138,27 @@ const startA = () => db.set('A', { doc: { v: 1, name: 'A', bb: 1, hands: A, summ
   await type(pc, ['4c', '4d'], null);
   assert.deepEqual([...db].slice(1).map(([name, s]) => [name, s.doc.title, s.doc.hands.map(h => h.cards.join(''))]),
     [['Live 2', 'Live (2)', ['5c5d']], ['Live 3', 'Live (3)', ['4c4d']]], 'the PC takes a name that is free now');
+
+  // CHECK THE NEW HAND: the others keep their check, unless the Lab holds another game by then
+  const press = async act => {
+    const p = await page();
+    await p.open('Live');
+    await p.els.main.querySelector(`[data-act="${act}"]`).click();
+    await until('the hands are checked', () => !p.app.busy());
+    await wait(60);
+  };
+  const add = (id, cards) => db.get('Live').doc.hands.push(typed(id, cards));
+  const checked = () => Object.values(db.get('Live').doc.pre), lab = config;
+  await press('check');
+  for (const x of checked()) x.first = true;
+  add('three', ['7c', '7d']);
+  await press('new');
+  assert.deepEqual([checked().length, checked().filter(x => x.first).length], [3, 2]);
+  add('four', ['6c', '6d']);
+  config = { ...lab, open_raises: [3] };   // as many seats and as deep, but another raise size
+  await press('new');
+  assert.deepEqual([checked().length, checked().filter(x => x.first).length], [4, 0], 'no hand keeps a check against the other game');
+  config = lab;
 }
 
 // ----- another session is opened while the flops solved so far are on their way -----

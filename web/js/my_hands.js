@@ -361,6 +361,15 @@ export function summaryOf(doc, rows) {
   return { ...base, checked: true, lost: sum.lost, per100: sum.per100, counted: sum.checked + sum.partly, waiting };
 }
 
+/** What makes the Lab's game the one it is: its rules and player models. A short
+ *  number (FNV-1a), because it is kept with every session. */
+const rulesOf = game => {
+  const text = JSON.stringify([game.config, game.seats]);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+};
+
 // The game a check ran against, in a few words.
 function gameInfo(game) {
   const cfg = game.config || {};
@@ -368,15 +377,20 @@ function gameInfo(game) {
   const ante = (+cfg.ante || 0) + (+cfg.bb_ante || 0);
   const models = (game.seats || []).some(s => s.profile || s.frozen);
   return {
-    seats, positions: cfg.positions || [], stack: cfg.stack, ante: +cfg.ante || 0, bb_ante: +cfg.bb_ante || 0, iteration: game.iteration, models, payouts: !!cfg.icm,
+    seats, positions: cfg.positions || [], stack: cfg.stack, ante: +cfg.ante || 0, bb_ante: +cfg.bb_ante || 0, iteration: game.iteration, models, payouts: !!cfg.icm, rules: rulesOf(game),
     text: `${seats} seats, ${num(cfg.stack)} bb${ante ? `, ante ${num(ante)}` : ''}${cfg.icm ? `, tournament payouts${cfg.icm.bounties ? ' and bounties' : ''}` : ''}`,
   };
 }
 
-/** The Lab still holds the game `was`: the same rules and player models, and not
- *  solved from the start again (it may have gone on). */
-const sameGame = (was, now) => !!now && now.iteration >= was.iteration
-  && ['config', 'seats'].every(k => JSON.stringify(now[k]) === JSON.stringify(was[k]));
+/** The Lab still holds the game `was`, and did not solve it from the start
+ *  again (it may have gone on). */
+const sameGame = (was, now) => !!now && now.iteration >= was.iteration && rulesOf(now) === rulesOf(was);
+
+/** The game `now` (gameInfo) is the one a session was checked against, `was`.
+ *  A session checked before `rules` was kept knows its seats and depth alone,
+ *  which a game with other raise sizes or another rake has too. */
+const isGameOf = (was, now) => !!was && was.text === now.text && String(was.positions) === String(now.positions)
+  && (was.rules === undefined || was.rules === now.rules);
 
 /** A plain sentence for something that went wrong. */
 function plain(e) {
@@ -825,8 +839,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     if (!sh?.on || !sh.hands) return 0;
     const game = await api.pfSession().catch(() => null);
     if (!game || game.state === 'running' || !(game.iteration > 0)) return 0;
-    const now = gameInfo(game), was = doc.game || {};
-    if (now.text !== was.text || (now.positions || []).join() !== (was.positions || []).join()) return 0;
+    if (!isGameOf(doc.game, gameInfo(game))) return 0;
     const cfg = game.config;
     const memo = fn => { const kept = new Map(); return path => { const k = path.join(','); if (!kept.has(k)) kept.set(k, fn(path)); return kept.get(k); }; };
     const io = {
@@ -880,7 +893,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         if (game.state === 'running') throw say('The Preflop Lab is solving. Check the hands when it has stopped.');
         if (!(game.iteration > 0)) throw say('The game in the Preflop Lab is not solved yet. Solve it there first.');
         const cfg = game.config, info = gameInfo(game);
-        const adds = mode === 'new' && !!doc.pre && doc.game?.text === info.text && String(doc.game?.positions) === String(info.positions);
+        const adds = mode === 'new' && !!doc.pre && isGameOf(doc.game, info);
         const hands = adds ? fresh : doc.hands;
         if (adds) only = new Set(fresh.map(h => h.id));
         S.run.total = hands.length;
