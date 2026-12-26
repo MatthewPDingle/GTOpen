@@ -27,7 +27,8 @@ function node(path) {
   };
 }
 const db = new Map(), asked = [], failing = new Set();   // `failing`: paths whose next request does not get through
-let running = null, done = 0, slow = 0, ran = null, shares = false;
+let running = null, done = 0, ran = null, shares = false;
+let walked = () => {};   // told of every decision of the Lab that is asked for
 let late = null;   // the results of a running check are on their way until this promise is kept
 let config = { positions: SEATS, stack: 100, posts: [0, 0, 0, 0, 0.5, 1], ante: 0 };
 const routes = {
@@ -44,7 +45,7 @@ const routes = {
   '/api/hands/status': () => (running ? { running: true, name: running, done, total: 9, seconds: 0 } : { running: false }),
   '/api/share': () => ({ on: true, hands: true }),
   '/api/preflop/session': () => ({ config, state: 'done', iteration: 500, seats: [] }),
-  '/api/preflop/node': async b => { await wait(slow); return node(b.path || []); },
+  '/api/preflop/node': async b => { walked(); await wait(0); return node(b.path || []); },
   '/api/preflop/action-evs': () => ({ evs: Array.from({ length: 3 * 169 }, (_, i) => Math.floor(i / 169)) }),
   '/api/preflop/export': () => ({ range_oop: 'AA,AQo,KJo', range_ip: 'AA,AQo,KJo', pot_bb: 5.5, eff_stack_bb: 97.5, positions: ['BB', 'BTN'] }),
 };
@@ -182,6 +183,29 @@ const startA = () => db.set('A', { doc: { v: 1, name: 'A', bb: 1, hands: A, summ
 
   running = null; done = 0;
   await until('the check has ended', () => !pc.app.busy());
+}
+
+// ----- another game is opened in the Preflop Lab while the hands are walked: no session of two games -----
+{
+  db.clear(); asked.length = 0;
+  startA();
+  const pc = await page(), lab = config;
+  await pc.open('A');
+  let steps = 0;
+  walked = () => { if (++steps === 7) config = { ...lab, stack: 40 }; };   // in the middle of it, however busy this computer is
+  pc.check();
+  await until('some hands are walked', () => steps > 6);
+  walked = () => {};
+  await until('the check has ended', () => !pc.app.busy());
+  assert.match(pc.text(), /The game in the Preflop Lab changed/);
+  assert.deepEqual(saved('A'), { hands: A.length, checked: 0, flops: 0, solved: 0, lost: undefined });
+  assert.ok(!asked.includes('/api/hands/run'));
+  pc.check();
+  await until('the flops are being solved', () => asked.includes('/api/hands/run'));
+  assert.equal(db.get('A').doc.game.stack, 40, 'the next check is against that game');
+  solveAll('A');
+  await until('the second check has ended', () => !pc.app.busy());
+  config = lab;
 }
 
 console.log('hand run: ok');
