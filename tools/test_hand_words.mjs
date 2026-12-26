@@ -192,9 +192,31 @@ assert.equal(timeline(byId('9003')).length, 1);
   assert.equal(sideWords(alone, timeline(alone).at(-1)).text, "5 bb of BB's raise goes back");
 }
 
+// ----- non-uniform antes (BB-ante): exact pot and per-seat stacks in timeline -----
+{
+  const bba = {
+    n: 3, hero: 0, ante: 1, antes: [0, 0, 1], posts: [0, 0.5, 1], cards: ['Ah', 'Kh'], board: ['Qh', '8s', '4d'],
+    seats: [{ pos: 'BTN', stack: 20 }, { pos: 'SB', stack: 20 }, { pos: 'BB', stack: 20 }],
+    pre: [{ p: 0, a: 'raise', to: 2.5 }, { p: 1, a: 'fold' }, { p: 2, a: 'call', to: 2.5 }],
+    flop: [{ p: 2, a: 'check' }, { p: 0, a: 'bet', to: 3 }], turn: [], river: [],
+  };
+  const t = timeline(bba);
+  // pot starts at 1 ante + 0.5 SB + 1 BB = 2.5 (not 3 antes + 1.5 = 4.5)
+  near(t[0].pot, 2.5);
+  near(t[0].potNow, 2.5);
+  // flop starts at 1 ante + 2.5 BTN + 0.5 SB + 2.5 BB = 6.5 (not 8.5)
+  near(t[1].pot, 6.5);
+  assert.equal(t[1].text, 'Bet 3 (46%)');
+  // BTN paid 0 ante so has all 20 bb behind; facing a 19 bb shove from BB leaves 0 side pot
+  const shove = { ...bba, board: [], flop: [], pre: [{ p: 0, a: 'raise', to: 2.5 }, { p: 1, a: 'fold' }, { p: 2, a: 'raise', to: 19, allin: true }, { p: 0, a: 'call', to: 19 }] };
+  const ts = timeline(shove);
+  near(ts[1].side, 0);
+  near(ts[1].facing, 16.5);
+}
+
 // ----- the page's rows: each decision the check priced sits on the user's action it is about -----
 {
-  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, dayText, whenText, dateKey, leftOutText, newHands, knownFrom, repeatsText, fillEnds, endsText, paceText, ranText, busyText, readOpts, readFold, secondsLeft, barShare, notePace, recentPace } = await import('../web/js/my_hands.js');
+  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, dayText, whenText, dateKey, leftOutText, newHands, knownFrom, repeatsText, fillEnds, endsText, paceText, ranText, busyText, readOpts, readFold, secondsLeft, barShare, notePace, recentPace, noEnd } = await import('../web/js/my_hands.js');
   const dec = (street, loss) => ({ street, loss, chosen: 0, actions: [{ kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call' }], freqs: [0.5, 0.5], evs: [0, loss], mine: [0, 1], held: 1 });
   const h = byId('9001');
   const doc = {
@@ -356,6 +378,11 @@ assert.equal(timeline(byId('9003')).length, 1);
     assert.deepEqual(mine, [{ id: '1', pre: ['kept'], end: { won: { 1: 2 } } }, { id: '2', end: { won: { 0: 9 } } }, { id: '3' }]);
     assert.equal(fillEnds(mine, read), 0);
     assert.equal(fillEnds(undefined, read), 0);
+    // dropping the file again helps an old session, and nobody else
+    assert.match(noEnd({}), /Drop your hand history file/);
+    assert.match(noEnd({ typed: true }), /CHANGE THIS HAND/);
+    assert.equal(noEnd({ end: null, odd: 'the amounts do not add up' }), 'How this hand ended cannot be read from its file: the amounts do not add up.');
+    assert.equal(noEnd({ end: null }), 'How this hand ended cannot be read from its file.');
     assert.equal(endsText(0, []), '');
     assert.equal(endsText(1, ['A']), 'The hand in “A” now shows how it ended, at the last step of the replay. What was checked is kept.');
     assert.equal(endsText(16290, ['NL10 3 Mar to 10 Dec 2026']), '16,290 hands in “NL10 3 Mar to 10 Dec 2026” now show how they ended, at the last step of the replay. What was checked is kept.');

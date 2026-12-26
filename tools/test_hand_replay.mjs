@@ -1,7 +1,7 @@
 // My Hands, the replay (web/js/hand_replay.js): a hand as one frame per action.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { readHistory } from '../web/js/hand_history.js';
+import { readHistory, readHand } from '../web/js/hand_history.js';
 import { timeline } from '../web/js/hand_words.js';
 import { replayFrames, seatSpots, buttonSeat, stepWords, stepBadge, frameOfMine, endWords, rankWords, handNet, netText, uncalled } from '../web/js/hand_replay.js';
 
@@ -285,5 +285,59 @@ assert.equal(replayFrames(turn).at(-1).end, undefined);
   assert.equal(buttonSeat(6), 3);
   assert.equal(buttonSeat(3), 0);
   assert.equal(buttonSeat(2), 0);
+}
+
+// ----- BB-ante, posted dead SB + live BB, and all-in cash-out accounting -----
+{
+  // BB-ante: only BB paid 1 bb ante; BTN folds with 0 in -> net === 0, pot === 1
+  const bba = readHand([
+    "PokerStars Hand #101: Tournament #1, Hold'em No Limit - Level I (50/100)",
+    "Table '1 1' 3-max Seat #1 is the button",
+    'Seat 1: Hero (10000 in chips)', 'Seat 2: P2 (10000 in chips)', 'Seat 3: P3 (10000 in chips)',
+    'P3: posts the ante 100',
+    'P2: posts small blind 50', 'P3: posts big blind 100',
+    '*** HOLE CARDS ***', 'Dealt to Hero [7c 2d]',
+    'Hero: folds', 'P2: raises 200 to 250', 'P3: folds',
+    'P2 collected 300 from pot',
+  ]);
+  const f = replayFrames(bba);
+  assert.equal(f[0].pot, 1);
+  assert.deepEqual(f[0].stacks, [100, 99.5, 98]);
+  assert.equal(f.at(-1).pot, 3);
+  assert.equal(f.at(-1).net, 0);
+  assert.equal(handNet(bba), 0);
+
+  // posted small & big blinds $1.50: $0.50 dead in pot, $1 live in front; fold loses 1.5 bb
+  const dead = readHand([
+    "PokerStars Hand #102: Hold'em No Limit ($0.50/$1.00 USD) - 2026/12/01 12:00:00",
+    "Table 'T' 4-max Seat #2 is the button",
+    'Seat 1: Hero ($100 in chips)', 'Seat 2: BTN ($100 in chips)',
+    'Seat 3: SB ($100 in chips)', 'Seat 4: BB ($100 in chips)',
+    'SB: posts small blind $0.50', 'BB: posts big blind $1.00',
+    'Hero: posts small & big blinds $1.50',
+    '*** HOLE CARDS ***', 'Dealt to Hero [7c 2d]',
+    'Hero: checks', 'BTN: raises $2 to $3', 'SB: folds', 'BB: folds', 'Hero: folds',
+    'BTN collected $4.00 from pot',
+  ]);
+  const df = replayFrames(dead);
+  assert.equal(df[0].pot, 0.5);
+  assert.deepEqual(df[0].put, [1, 0, 0.5, 1]);
+  assert.equal(df[0].stacks[0], 98.5);
+  assert.equal(df.at(-1).pot, 4);
+  assert.equal(handNet(dead), -1.5);
+
+  // all-in cash-out with no pot winner (`won: {}`, `out: { 0: 60 }`): net !== null, rake === null
+  const cashout = {
+    n: 2, ante: 0, hero: 0, seats: [{ pos: 'SB', stack: 100 }, { pos: 'BB', stack: 100 }], posts: [0.5, 1],
+    pre: [{ p: 0, a: 'raise', to: 50, allin: true }, { p: 1, a: 'call', to: 50, allin: true }],
+    flop: [], turn: [], river: [], board: ['Ah', 'Kd', '2c', '7s', '7d'],
+    end: { won: {}, out: { 0: 60 } },
+  };
+  const cf = replayFrames(cashout).at(-1);
+  assert.equal(cf.net, 10);
+  assert.equal(cf.rake, null);
+  assert.equal(handNet(cashout), 10);
+  const lostOut = { ...cashout, end: { won: {}, out: { 1: 60 } } };
+  assert.equal(handNet(lostOut), -50);
 }
 console.log('hand replay: ok');

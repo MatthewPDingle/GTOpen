@@ -323,6 +323,12 @@ pub struct ReasonsPlan {
     pub river: bool,
     node_idx: u32,
     base_child: u32,
+    target_child: u32,
+    base_folds: bool,
+    /// Index into `spot.suit_perms` mapping browsed-branch hands onto
+    /// canonical-branch hands (0 = identity), and its inverse.
+    perm: usize,
+    inv_perm: usize,
     reply_children: Vec<u32>,
     reply_kind: Vec<Reply>,
     /// What the acting player gets by folding here and now, on the scale of
@@ -335,8 +341,9 @@ pub struct ReasonsPlan {
     /// Opponent's average strategy at the target's child (replies x hands).
     sigma_o: Vec<f32>,
     reach_o: Vec<f32>,
+    /// Acting player's reach and average strategy in browsed-branch hand order
+    /// (so `hand_view` and `ReasonsView::show_as` read them directly).
     reach_p: Vec<f32>,
-    /// The acting player's average strategy at the decision (actions x hands).
     sigma_p: Vec<f32>,
     dealt: Dealt,
     /// How much of the acting player's range takes the base / the target
@@ -374,6 +381,24 @@ impl ReasonsPlan {
             out.push(self.target);
         }
         out
+    }
+
+    /// Override whether the lines after `base` and `target` count as solved.
+    /// After `play_sometimes` halves the other actions' shares, an action that
+    /// was played in `[PLAYED, 2 * PLAYED)` drops below `PLAYED` on the copy
+    /// even though its line is solved. A fold has no line after it, so it
+    /// stays solved without adding a best-reply root.
+    pub fn mark_solved(&mut self, base: bool, target: bool) {
+        self.base_solved = self.base_folds || base;
+        self.target_solved = target;
+        self.reply_roots.clear();
+        if self.base_solved && !self.base_folds {
+            self.reply_roots.push(self.base_child);
+        }
+        if self.target_solved {
+            self.reply_roots.push(self.target_child);
+        }
+        self.policy = std::sync::OnceLock::new();
     }
 
     /// What the opponent's replies to the explained action are, in order:
@@ -766,11 +791,26 @@ impl Solver {
         target: Option<usize>,
     ) -> Result<ReasonsPlan, String> {
         let spot = &*self.spot;
-        let walk = self.walk_path(path)?;
+        let (canon, perm) = self.canonical_path_with_perm(path);
+        let walk = self.walk_path(&canon)?;
         let node = &spot.tree.nodes[walk.node_idx as usize];
         if node.kind != KIND_ACTION {
             return Err("nobody acts here".to_string());
         }
+        let perm_idx = spot
+            .suit_perms
+            .iter()
+            .position(|pm| *pm == perm)
+            .unwrap_or(0);
+        let mut inv = [0u8; 4];
+        for (s, &to) in perm.iter().enumerate() {
+            inv[to as usize] = s as u8;
+        }
+        let inv_perm_idx = spot
+            .suit_perms
+            .iter()
+            .position(|pm| *pm == inv)
+            .unwrap_or(0);
         let p = node.player as usize;
         let o = 1 - p;
         let na = node.num_children as usize;
@@ -899,6 +939,20 @@ impl Solver {
             orbits.push(members);
         }
 
+        let (reach_p, sigma_p) = if perm_idx == 0 {
+            (walk.reach[p].clone(), sigma_p)
+        } else {
+            let tbl_p = &spot.hand_perm[p][perm_idx];
+            let reach_p = (0..nh).map(|i| walk.reach[p][tbl_p[i] as usize]).collect();
+            let mut browsed_sigma = vec![0f32; na * nh];
+            for a in 0..na {
+                for i in 0..nh {
+                    browsed_sigma[a * nh + i] = sigma_p[a * nh + tbl_p[i] as usize];
+                }
+            }
+            (reach_p, browsed_sigma)
+        };
+
         Ok(ReasonsPlan {
             player: p,
             base,
@@ -907,6 +961,10 @@ impl Solver {
             river: node.street == 2,
             node_idx: walk.node_idx,
             base_child: child(base),
+            target_child,
+            base_folds: folds,
+            perm: perm_idx,
+            inv_perm: inv_perm_idx,
             reply_children,
             reply_kind,
             given_up: self.given_up(node, p),
@@ -917,7 +975,7 @@ impl Solver {
             sigma_o,
             valid: self.valid_opp_sum(p, &reach_o),
             reach_o,
-            reach_p: walk.reach[p].clone(),
+            reach_p,
             sigma_p,
             dealt: walk.dealt,
             base_share,
@@ -1000,6 +1058,20 @@ impl Solver {
         })
     }
 
+    /// Map caller's opponent `groups` (in browsed-branch hand order) onto the
+    /// canonical branch's hand order.
+    fn permute_groups<'a>(
+        &self,
+        plan: &ReasonsPlan,
+        groups: &'a [u16],
+    ) -> std::borrow::Cow<'a, [u16]> {
+        if plan.perm == 0 {
+            return std::borrow::Cow::Borrowed(groups);
+        }
+        let inv_o = &self.spot.hand_perm[1 - plan.player][plan.inv_perm];
+        std::borrow::Cow::Owned(inv_o.iter().map(|&j| groups[j as usize]).collect())
+    }
+
     /// Work through the acting player's hands `range` (indexes below
     /// `plan.len()`), in parallel, and write their sums to `acc`.
     ///
@@ -1014,6 +1086,7 @@ impl Solver {
         acc: &mut ReasonsAcc,
     ) {
         let ng = acc.ng;
+        let canon_groups = self.permute_groups(plan, groups);
         // before the walks share it out
         self.reply_policy(plan);
         let all: Vec<u32> = range.clone().map(|i| i as u32).collect();
@@ -1023,7 +1096,17 @@ impl Solver {
         let together = all.len().div_ceil(walks).clamp(TOGETHER / 4, TOGETHER);
         let rows: Vec<HandRow> = all
             .par_chunks(together)
-            .flat_map_iter(|hands| self.reasons_hands(plan, hands, Labels { groups, ng }, None))
+            .flat_map_iter(|hands| {
+                self.reasons_hands(
+                    plan,
+                    hands,
+                    Labels {
+                        groups: &canon_groups,
+                        ng,
+                    },
+                    None,
+                )
+            })
             .collect();
         for (i, row) in range.zip(rows) {
             acc.cfv_base[i] = row.base;
@@ -1107,11 +1190,23 @@ impl Solver {
             return Err(format!("no hand {hand}: the range has {}", plan.len()));
         }
         let ng = acc.ng;
+        let canon_hand = self.spot.hand_perm[plan.player][plan.perm][hand] as usize;
+        let canon_groups = self.permute_groups(plan, groups);
         let mut against = Vec::new();
-        let labels = Labels { groups, ng };
-        let rows = self.reasons_hands(plan, &[hand as u32], labels, Some(&mut against));
+        let labels = Labels {
+            groups: &canon_groups,
+            ng,
+        };
+        let rows = self.reasons_hands(plan, &[canon_hand as u32], labels, Some(&mut against));
+        if plan.perm != 0 {
+            let inv_o = &self.spot.hand_perm[1 - plan.player][plan.inv_perm];
+            for a in &mut against {
+                a.hand = inv_o[a.hand as usize] as u32;
+                a.piece = inv_o[a.piece as usize] as u32;
+            }
+        }
         let row = &rows[0];
-        Ok((self.hand_view(plan, hand, row, ng), against))
+        Ok((self.hand_view(plan, hand, canon_hand, row, ng), against))
     }
 
     /// One hand's sums over the pieces, from what it earns against each
@@ -1127,16 +1222,6 @@ impl Solver {
         mut detail: Option<&mut Vec<Against>>,
     ) -> HandRow {
         let Labels { groups, ng } = labels;
-        let spot = &*self.spot;
-        let p = plan.player;
-        let nh_o = spot.hands[1 - p].len();
-        let nr = after.len();
-        let mask = spot.hands[p][i].mask;
-        let all = plan.valid[i];
-        // run-outs won and tied, only for a caller that wants the holdings
-        let meets = detail
-            .is_some()
-            .then(|| crate::best_response::showdowns_against(spot, p, i, plan.dealt));
         let mut row = HandRow {
             base: 0.0,
             target: 0.0,
@@ -1145,6 +1230,19 @@ impl Solver {
             how: [[0.0; HOW]; NP],
             kinds: vec![0.0; ng * KINDS],
         };
+        let all = plan.valid[i];
+        if plan.strong[0][i] == 0 || all <= 1e-9 {
+            return row;
+        }
+        let spot = &*self.spot;
+        let p = plan.player;
+        let nh_o = spot.hands[1 - p].len();
+        let nr = after.len();
+        let mask = spot.hands[p][i].mask;
+        // run-outs won and tied, only for a caller that wants the holdings
+        let meets = detail
+            .is_some()
+            .then(|| crate::best_response::showdowns_against(spot, p, i, plan.dealt));
         // The units: what each kind of the opponent's hands, on each side of
         // this one, brings by each reply (level hands have a kind of their
         // own, the last). Every unit goes to one part whole.
@@ -1236,6 +1334,11 @@ impl Solver {
                     tie += r * m[1] as f64;
                     valid += r * m[2] as f64;
                 }
+                let (wins, ties) = if valid > 0.0 {
+                    ((win / valid) as f32, (tie / valid) as f32)
+                } else {
+                    (0.0, 0.0)
+                };
                 for &j in members {
                     if meets[j as usize][2] > 0 {
                         detail.push(Against {
@@ -1245,8 +1348,8 @@ impl Solver {
                             level: side == Side::Level,
                             replies: Vec::new(),
                             piece: members[0],
-                            wins: (win / valid) as f32,
-                            ties: (tie / valid) as f32,
+                            wins,
+                            ties,
                             base: base.map(|x| x.map(|x| x / all)),
                             after: afters.clone(),
                         });
@@ -1294,15 +1397,18 @@ impl Solver {
             return row;
         };
         for (first, end, side, gains) in held {
-            let group = match side {
-                Side::Level => ng - 1,
-                _ => groups[detail[first].piece as usize] as usize,
-            };
             // The piece's amount goes to its holdings by how much of the
             // range each is. A piece is the unit of the walk: with shared
             // card branches only the twins' sum is the hand's value against
             // them, not each twin's number.
             let shares: f64 = detail[first..end].iter().map(|a| a.share as f64).sum();
+            if first == end || shares <= 0.0 {
+                continue;
+            }
+            let group = match side {
+                Side::Level => ng - 1,
+                _ => groups[detail[first].piece as usize] as usize,
+            };
             for (k, g) in gains.into_iter().enumerate() {
                 if g == 0.0 {
                     continue;
@@ -1323,13 +1429,20 @@ impl Solver {
     }
 
     /// One hand's finished sums as the view shows them, in EV units.
-    fn hand_view(&self, plan: &ReasonsPlan, i: usize, row: &HandRow, ng: usize) -> ReasonsHand {
+    fn hand_view(
+        &self,
+        plan: &ReasonsPlan,
+        browsed: usize,
+        canon: usize,
+        row: &HandRow,
+        ng: usize,
+    ) -> ReasonsHand {
         let spot = &*self.spot;
         let p = plan.player;
         let nh = spot.hands[p].len();
-        let h = &spot.hands[p][i];
-        let v = plan.valid[i];
-        let live = v > 1e-9;
+        let h = &spot.hands[p][browsed];
+        let v = plan.valid[canon];
+        let live = v > 1e-9 && plan.strong[0][canon] > 0;
         let mut parts = [0f32; NP];
         let mut who: Vec<Vec<(u16, f32)>> = vec![Vec::new(); NP];
         let mut how: Vec<Vec<f32>> = vec![Vec::new(); NP];
@@ -1367,9 +1480,9 @@ impl Solver {
             combo: combo_to_string(h.c1, h.c2),
             c1: h.c1,
             c2: h.c2,
-            reach: plan.reach_p[i],
-            freq: plan.sigma_p[plan.target * nh + i],
-            base_freq: plan.sigma_p[plan.base * nh + i],
+            reach: plan.reach_p[browsed],
+            freq: plan.sigma_p[plan.target * nh + browsed],
+            base_freq: plan.sigma_p[plan.base * nh + browsed],
             gain: live.then(|| ((row.target - row.base) / v) as f32),
             parts: live.then_some(parts),
             who,
@@ -1385,8 +1498,10 @@ impl Solver {
         let spot = &*self.spot;
         let p = plan.player;
         let nh = spot.hands[p].len();
+        let tbl_p = &spot.hand_perm[p][plan.perm];
         let hands = (0..nh)
-            .map(|i| {
+            .map(|browsed| {
+                let i = tbl_p[browsed] as usize;
                 let mut parts = [0f64; NP];
                 parts.copy_from_slice(&acc.parts[i * NP..(i + 1) * NP]);
                 let mut how = [[0f64; HOW]; NP];
@@ -1399,7 +1514,7 @@ impl Solver {
                     how,
                     kinds: acc.kinds[i * acc.ng * KINDS..(i + 1) * acc.ng * KINDS].to_vec(),
                 };
-                self.hand_view(plan, i, &row, acc.ng)
+                self.hand_view(plan, browsed, i, &row, acc.ng)
             })
             .collect();
         ReasonsView {
@@ -1428,11 +1543,12 @@ impl Solver {
     /// (strategies, EVs, reasons) is solved play.
     pub fn rare_step(&self, path: &[PathStep]) -> Result<Option<RareStep>, String> {
         let spot = &*self.spot;
-        for (at, step) in path.iter().enumerate() {
+        let canon = self.canonical_path(path);
+        for (at, step) in canon.iter().enumerate() {
             let PathStep::Action { index } = step else {
                 continue;
             };
-            let walk = self.walk_path(&path[..at])?;
+            let walk = self.walk_path(&canon[..at])?;
             let node = &spot.tree.nodes[walk.node_idx as usize];
             if node.kind != KIND_ACTION || *index >= node.num_children as usize {
                 return Err("path step does not match node type".to_string());

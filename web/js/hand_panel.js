@@ -102,7 +102,7 @@ export function decisionRows(d) {
   const top = best >= 0 ? d.evs[best] : null;
   return d.actions.map((a, i) => i).reverse().map(i => {
     const a = d.actions[i];
-    const solved = (i === d.chosen && !d.off) || d.freqs[i] >= played(d);
+    const solved = (i === d.chosen && !d.off) || a.kind === 'fold' || d.freqs[i] >= played(d);
     const ev = d.evs?.[i];
     const gives = !solved || !Number.isFinite(ev) || top == null ? '—' : top - ev < NOISE_BB ? 'best' : inTheMix(d, i) ? '0.0 bb' : `${(top - ev).toFixed(1)} bb`;
     return [a.label + (i === d.chosen ? ' · you' : ''), mix ? pc(mix[i]) : '—', pc(d.freqs[i]), gives, colors[i], i === d.chosen, mix ? mix[i] || 0 : 0];
