@@ -438,7 +438,7 @@ export function sweepProgress({ step, grid, total, ms = 0, stepMs = 0 }) {
  *  openReport(name) }.
  *  Returns { update(view, path) }. */
 export function initBrowseBestSize(el, ctx) {
-  const S = { key: null, player: null, board: null, running: false, rep: null, poll: null, error: '', progress: 0 };
+  const S = { key: null, player: null, board: null, starting: false, running: false, rep: null, poll: null, pollGen: 0, error: '', progress: 0 };
 
   function decisionAt(view, path) {
     if (!view || view.node_type !== 'action') return null;
@@ -461,7 +461,7 @@ export function initBrowseBestSize(el, ctx) {
   }
 
   /** The saved sweep is named after the board and the bettor's seat. */
-  const reportName = spot => `Find best size ${S.board} ${posName({ spot }, S.player)}`;
+  const reportName = (spot, board = S.board, player = S.player) => `Find best size ${board} ${posName({ spot }, player)}`;
   const pct = () => Math.round(1000 * (S.progress || 0)) / 10;
 
   function render() {
@@ -510,20 +510,28 @@ export function initBrowseBestSize(el, ctx) {
   }
 
   async function run() {
+    if (S.key == null || S.running || S.starting) return;
     const spot = ctx.currentSpot();
     if (!spot) return ctx.toast('build a tree first', true);
     const sizes = (el.querySelector('#bsb-sizes').value.match(/[\d.]+/g) || []).map(Number).filter(x => x > 0);
     if (!sizes.length) return ctx.toast('give at least one size, % pot', true);
     const uniq = [...new Set(sizes.map(s => +s.toFixed(3)))].sort((a, b) => a - b);
-    spot.board = S.board;
-    const name = reportName(spot);
+    const runKey = S.key, runPlayer = S.player, runBoard = S.board;
+    spot.board = runBoard;
+    const name = reportName(spot, runBoard, runPlayer);
     let started;
+    S.starting = true;
     try {
       started = await api.reportsRun({
-        name, spot, boards: [S.board],
-        sweep: { player: S.player, sizes: uniq, keep_variants: false },
+        name, spot, boards: [runBoard],
+        sweep: { player: runPlayer, sizes: uniq, keep_variants: false },
       });
-    } catch (e) { S.error = e.message; render(); return; }
+    } catch (e) {
+      if (S.key === runKey && !S.running) { S.error = e.message; render(); }
+      return;
+    } finally {
+      S.starting = false;
+    }
     S.running = true; S.rep = null; S.error = ''; S.status = 'starting…';
     // the progress bar: every solve the sweep may run, and when each began
     const grid = uniq.length, total = started?.solves_per_board || grid + 3;
@@ -531,11 +539,18 @@ export function initBrowseBestSize(el, ctx) {
     let stepIndex = -1, stepT0 = t0;
     S.progress = 0;
     render();
-    clearInterval(S.poll);
-    S.poll = setInterval(async () => {
+    clearTimeout(S.poll);
+    const gen = ++S.pollGen;
+    const poll = async () => {
+      if (gen !== S.pollGen) return;
+      S.poll = null;
       let st;
-      try { st = await api.reportsStatus(); } catch { return; }
-      if (st.running) {
+      try { st = await api.reportsStatus(); } catch {
+        if (gen === S.pollGen) S.poll = setTimeout(poll, 2000);
+        return;
+      }
+      if (gen !== S.pollGen) return;
+      if (st.running && st.name === name) {
         // the server's clock only moves when a new solve starts: count here
         const now = Date.now();
         S.status = `${st.step || 'starting'} · ${(Math.max(st.seconds || 0, (now - t0) / 1000) / 60).toFixed(1)} min`;
@@ -550,17 +565,29 @@ export function initBrowseBestSize(el, ctx) {
           bar.setAttribute('aria-valuenow', pct());
           bar.firstElementChild.style.width = `${pct()}%`;
         }
+        if (gen === S.pollGen) S.poll = setTimeout(poll, 2000);
         return;
       }
-      clearInterval(S.poll); S.poll = null; S.running = false;
-      if (st.error) S.error = st.error;
+      S.running = false;
+      const err = st.error && st.name === name ? st.error : '';
+      if (err && S.key === runKey) S.error = err;
       try {
         const rep = await api.reportsGet(name);
-        if (rep.flops?.length) S.rep = rep;
-        else if (!S.error) S.error = 'stopped before the sweep finished';
-      } catch (e) { S.error = S.error || e.message; }
+        if (gen !== S.pollGen) return;
+        if (rep.flops?.length) {
+          if (S.key === runKey) S.rep = rep;
+          else ctx.toast?.(`"${name}" finished — open it in Reports`);
+        } else if (S.key === runKey && !S.error) {
+          S.error = rep.error || 'stopped before the sweep finished';
+        }
+      } catch (e) {
+        if (gen !== S.pollGen) return;
+        if (S.key === runKey) S.error = S.error || e.message;
+      }
+      Promise.resolve(ctx.refreshReports?.()).catch(() => {});
       render();
-    }, 2000);
+    };
+    S.poll = setTimeout(poll, 2000);
   }
 
   return { update };

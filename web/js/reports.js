@@ -934,12 +934,21 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       queueEl.append(row);
     });
   }
+  let pollEpoch = 0;
   function pollStatus(fromRun = false) {
-    if (S.polling) clearInterval(S.polling);
+    if (S.polling) clearTimeout(S.polling);
+    S.polling = null;
+    const epoch = ++pollEpoch;
     let active = fromRun;
-    S.polling = setInterval(async () => {
+    const tick = async () => {
+      if (epoch !== pollEpoch) return;
+      S.polling = null;
       let st;
-      try { st = await api.reportsStatus(); } catch { return; }
+      try { st = await api.reportsStatus(); } catch {
+        if (epoch === pollEpoch) S.polling = setTimeout(tick, 2000);
+        return;
+      }
+      if (epoch !== pollEpoch) return;
       els.stop.classList.toggle('hidden', !st.running);
       // with a queue the button stays: a click adds the report behind the running one
       els.run.classList.toggle('hidden', st.running && !canQueue(st));
@@ -961,6 +970,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
         const step = Math.floor(st.done / 8);
         if (S.report?.name === st.name && step !== runStep) refreshRunning();
         runStep = step;
+        if (epoch === pollEpoch) S.polling = setTimeout(tick, 2000);
       } else {
         S.running = null;
         if (active || els.progress.textContent) {
@@ -970,11 +980,14 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
         }
         paintRunning();
         // a waiting report may still start (the slot went to Browse's best size box)
-        if (st.queue?.length) { active = false; return; }
-        clearInterval(S.polling);
-        S.polling = null;
+        if (st.queue?.length) {
+          active = false;
+          if (epoch === pollEpoch) S.polling = setTimeout(tick, 2000);
+          return;
+        }
       }
-    }, 2000);
+    };
+    S.polling = setTimeout(tick, 2000);
   }
 
   // ----------------------------------------------------------- viewer ----

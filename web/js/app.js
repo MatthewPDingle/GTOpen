@@ -19,7 +19,7 @@ import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
 import { initPixelGrids } from './pixel_grid.js';
 import { initVersion } from './version.js';
 import { initShare, SHARE_LEVEL } from './share.js';
-import { cleanPositions, tabLabel, withPositions } from './positions.js';
+import { cleanName, cleanPositions, tabLabel, withPositions } from './positions.js';
 import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
 
 const $ = id => document.getElementById(id);
@@ -148,7 +148,8 @@ const THREE_RANGES = [
   '22-JJ,A2s-AJs,K9s+,Q9s+,J9s+,T8s+,97s+,87s,76s,65s,ATo-AJo,KJo+,QJo',
   '22-QQ,A2s-AQs,K7s+,Q8s+,J8s+,T8s+,97s+,86s+,75s+,65s,54s,A9o-AQo,KTo+,QTo+,JTo',
 ];
-const seatName = i => $(`cfg-seat-${i}`).value.trim() || SEAT_DEFAULTS[i];
+const seatName = i => cleanName($(`cfg-seat-${i}`).value) || SEAT_DEFAULTS[i];
+const cleanSeats = s => [0, 1, 2].map(i => cleanName(s?.[i]) || SEAT_DEFAULTS[i]);
 const seatNames = () => [0, 1, 2].map(seatName);
 
 /** The three range tabs carry the seat names typed beside the stacks. */
@@ -366,7 +367,7 @@ async function applyExportedThreeWay(ex) {
   const num = x => +(+x).toFixed(2);
   $('cfg-pot').value = num(ex.pot_bb);
   ex.positions.forEach((pos, i) => {
-    $(`cfg-seat-${i}`).value = pos;
+    $(`cfg-seat-${i}`).value = cleanName(pos) || SEAT_DEFAULTS[i];
     $(`cfg-stack-${i}`).value = num(ex.stacks_bb[i]);
   });
   if (ex.rake_pct != null) $('cfg-rake').value = ex.rake_pct;
@@ -384,7 +385,7 @@ async function applyExportedThreeWay(ex) {
 async function fillThreeWayForm(spot, { ranges = true } = {}) {
   if (spot.starting_pot != null) $('cfg-pot').value = spot.starting_pot;
   (spot.stacks || []).forEach((x, i) => { if ($(`cfg-stack-${i}`)) $(`cfg-stack-${i}`).value = x; });
-  (spot.seats || SEAT_DEFAULTS).forEach((x, i) => { if ($(`cfg-seat-${i}`)) $(`cfg-seat-${i}`).value = x; });
+  cleanSeats(spot.seats).forEach((x, i) => { if ($(`cfg-seat-${i}`)) $(`cfg-seat-${i}`).value = x; });
   if (spot.rake_pct != null) $('cfg-rake').value = spot.rake_pct;
   if (spot.rake_cap != null) $('cfg-rakecap').value = spot.rake_cap;
   if (spot.allin_threshold != null) $('cfg-allinthr').value = +spot.allin_threshold;
@@ -697,7 +698,7 @@ function spotFingerprint(req) {
       num(req.starting_pot), (req.stacks || []).map(num),
       num(req.rake_pct || 0), num(req.rake_cap || 0),
       num(req.allin_threshold), !!req.add_allin, +req.max_raises,
-      sizes(req.sizes), req.seats || SEAT_DEFAULTS,
+      sizes(req.sizes), cleanSeats(req.seats),
       icmFingerprint(req.icm),
     ]);
   }
@@ -850,7 +851,7 @@ function renderStrip() {
   renderStripBoard(spot.board);
   const three = isThreeWay(spot);
   const pos = three
-    ? (spot.seats || SEAT_DEFAULTS).join(' · ')
+    ? cleanSeats(spot.seats).join(' · ')
     : [posLabel(0), posLabel(1)].filter(Boolean).join(' · ');
   $('ss-pos').textContent = pos;
   const amount = x => Number.isFinite(+x) ? +x : '—';
@@ -1312,7 +1313,7 @@ async function pollStatus(epoch = statusPollEpoch) {
   state.running = st.state === 'running';
   $('mem-info').textContent = st.tree ? detailLine(st.tree, st) : '';
   // Browse names three players by their seats (also after a page reload)
-  browser.seats = isThreeWay(st.spot_request) ? (st.spot_request.seats || SEAT_DEFAULTS).slice() : null;
+  browser.seats = isThreeWay(st.spot_request) ? cleanSeats(st.spot_request.seats) : null;
   // ... and two players by their positions; the server keeps those with the
   // spot, so they are there after a reload and on a loaded save. (An older
   // server does not: the names set at BUILD then stay as they are.)

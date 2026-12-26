@@ -386,6 +386,19 @@ const say = text => Object.assign(new Error(text), { plain: true });
 const OPTS_KEY = 'gtopen-hands-opts';
 const FOLD_KEY = 'gtopen-hands-fold';
 
+/** Fetch and apply incremental results for `runName`, re-checking `S.name`
+ *  after the await so switching sessions while `handsGet` is in flight cannot
+ *  overwrite the newly selected session's results or marks. */
+export async function syncRunningResults(S, runName, { fetchResults, canMark = () => false, takeMarks, rebuild, renderList }) {
+  const got = await fetchResults(runName);
+  if (S.name !== runName) return false;
+  S.results = got.results || {};
+  if (canMark()) takeMarks(got.notes);
+  rebuild();
+  renderList();
+  return true;
+}
+
 export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   const store = typeof localStorage === 'undefined' ? null : localStorage;
   const S = {
@@ -961,14 +974,19 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         // the list fills in while the flops are solved (the worker saves every few hands)
         if (S.name === run.name && !run.sizing && st.done >= run.seen + 4) {
           run.seen = st.done;
-          try { const got = await api.handsGet(run.name, true); S.results = got.results || {}; if (canMark()) takeMarks(got.notes); rebuild(); renderList(); } catch { /* next round */ }
+          try {
+            await syncRunningResults(S, run.name, {
+              fetchResults: name => api.handsGet(name, true),
+              canMark, takeMarks, rebuild, renderList,
+            });
+          } catch { /* next round */ }
         }
         renderRun();
         poll();
         return;
       }
       S.run = null;
-      if (st.error && st.name === run.name) S.note = st.error;
+      if (st.error && st.name === run.name && S.name === run.name) S.note = st.error;
       await finish(run.name, run.own);
     }, 1500);
   }

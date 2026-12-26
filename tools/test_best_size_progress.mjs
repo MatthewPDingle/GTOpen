@@ -60,4 +60,198 @@ assert.ok(sweepProgress({ step: 'refine 40% (3/3)', grid: 5, total: 6 }).value <
 close(sweepProgress({ step: 'size 50% (1/1)', grid: 1, total: 1, ms: 5000, stepMs: 5000 }).value,
   0.9 * (1 - Math.exp(-5000 / 20000)));
 
+// Browse "find best size" polling: chained setTimeout (never setInterval),
+// exits when a different queued report starts running, and refuses to attach
+// an old node's sweep under a new node/player after navigation.
+{
+  const { initBrowseBestSize } = await import('../web/js/best_size.js');
+  const prevFetch = globalThis.fetch;
+  const prevSetInterval = globalThis.setInterval;
+  const prevClearInterval = globalThis.clearInterval;
+  const prevSetTimeout = globalThis.setTimeout;
+  const prevClearTimeout = globalThis.clearTimeout;
+
+  let intervalCalls = 0;
+  let nextTimerId = 1;
+  const timers = new Map();
+  globalThis.setInterval = () => { intervalCalls++; return 0; };
+  globalThis.clearInterval = () => {};
+  globalThis.setTimeout = (fn) => { const id = nextTimerId++; timers.set(id, fn); return id; };
+  globalThis.clearTimeout = (id) => { timers.delete(id); };
+
+  const fireNextTimer = async () => {
+    const entry = timers.entries().next().value;
+    assert.ok(entry, 'expected a scheduled poll timer');
+    const [id, fn] = entry;
+    timers.delete(id);
+    await fn();
+  };
+
+  let statusReplies = [];
+  let getReplies = {};
+  let getCalls = [];
+  let runCalls = 0;
+  let runHandler = null;
+  globalThis.fetch = async (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    if (url === '/api/reports/run') {
+      runCalls++;
+      if (runHandler) return runHandler(body);
+      return { ok: true, status: 200, json: async () => ({ solves_per_board: 5 }) };
+    }
+    if (url === '/api/reports/status') {
+      const st = statusReplies.shift() ?? { running: false };
+      return { ok: true, status: 200, json: async () => st };
+    }
+    if (url === '/api/reports/get') {
+      getCalls.push(body?.name);
+      return { ok: true, status: 200, json: async () => getReplies[body?.name] || {} };
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+
+  const makeEl = () => {
+    const handlers = {};
+    const statusEl = { textContent: '' };
+    const barFill = { style: { width: '' } };
+    const barEl = { setAttribute() {}, firstElementChild: barFill };
+    const sizesEl = { value: '25 50' };
+    const classes = new Set();
+    return {
+      innerHTML: '',
+      classList: {
+        add(c) { classes.add(c); },
+        remove(c) { classes.delete(c); },
+        contains(c) { return classes.has(c); },
+      },
+      querySelector(sel) {
+        if (sel === '#bsb-sizes') return sizesEl;
+        if (sel === '#bsb-status') return statusEl;
+        if (sel === '#bsb-bar') return barEl;
+        if (sel === '#bsb-run' || sel === '#bsb-stop' || sel === '#bsb-report' || sel === '#bsb-use') {
+          return { addEventListener(_ev, fn) { handlers[sel] = fn; } };
+        }
+        return null;
+      },
+      clickRun: () => handlers['#bsb-run'](),
+      statusEl,
+    };
+  };
+
+  const mkView = (player) => ({
+    node_type: 'action',
+    player,
+    board: ['Ks', '7h', '2d'],
+    actions: [{ kind: 'check', label: 'Check' }, { kind: 'bet', label: 'Bet 50%' }],
+  });
+  const sweepName = 'Find best size Ks7h2d OOP';
+  const sweepRep = {
+    name: sweepName,
+    grid: [25, 50],
+    sweep: { player: 0, sizes: [25, 50] },
+    spot: { board: 'Ks7h2d' },
+    flops: [{
+      board: 'Ks7h2d',
+      points: [
+        { size: 25, ev_pct: 48.2, refined: false },
+        { size: 50, ev_pct: 49.5, refined: false },
+      ],
+      verdict: { best: 50, best_grid: 50, band: [50, 50], edge: false },
+    }],
+  };
+
+  try {
+    // 1. Queue hijack: another report starts immediately after our sweep finishes
+    const el1 = makeEl();
+    const toasts1 = [];
+    const ctrl1 = initBrowseBestSize(el1, {
+      toast: (m, err) => toasts1.push([m, !!err]),
+      currentSpot: () => ({ board: 'Ks7h2d' }),
+      posLabel: p => (p === 0 ? 'OOP' : 'IP'),
+      openInBrowse() {},
+      refreshReports() {},
+    });
+    ctrl1.update(mkView(0), []);
+    statusReplies = [
+      { running: true, name: sweepName, step: 'size 50% (2/2)', seconds: 4 },
+      // our sweep finished and a queued report from Reports took the worker slot
+      { running: true, name: 'Queued Flop Report', step: 'size 25% (1/5)', seconds: 1 },
+    ];
+    getReplies = { [sweepName]: sweepRep };
+    getCalls = [];
+    await el1.clickRun();
+    assert.equal(intervalCalls, 0, 'uses chained setTimeout, never setInterval');
+    assert.equal(timers.size, 1, 'schedules next poll');
+
+    await fireNextTimer(); // still our sweep running
+    assert.equal(timers.size, 1, 'continues polling while our sweep runs');
+    assert.match(el1.statusEl.textContent, /size 50% \(2\/2\)/);
+
+    await fireNextTimer(); // queued report now running: must stop polling & load our sweep
+    assert.equal(timers.size, 0, 'exits polling when another report starts running');
+    assert.deepEqual(getCalls, [sweepName]);
+    assert.match(el1.innerHTML, /Best 50%/, 'renders our finished sweep inline');
+    assert.equal(toasts1.length, 0);
+
+    // 2. Node-switch guard: user moves to IP after starting OOP's sweep
+    const el2 = makeEl();
+    const toasts2 = [];
+    const ctrl2 = initBrowseBestSize(el2, {
+      toast: (m, err) => toasts2.push([m, !!err]),
+      currentSpot: () => ({ board: 'Ks7h2d' }),
+      posLabel: p => (p === 0 ? 'OOP' : 'IP'),
+      openInBrowse() {},
+      refreshReports() {},
+    });
+    ctrl2.update(mkView(0), []);
+    statusReplies = [{ running: false, name: sweepName }];
+    getReplies = { [sweepName]: sweepRep };
+    getCalls = [];
+    await el2.clickRun();
+    // navigate to IP's decision while OOP's sweep is still running
+    ctrl2.update(mkView(1), [{ type: 'action', index: 0 }]);
+    await fireNextTimer();
+    assert.equal(timers.size, 0);
+    assert.deepEqual(getCalls, [sweepName]);
+    assert.doesNotMatch(el2.innerHTML, /bs-browse-result/,
+      'must not attach OOP sweep result under IP heading');
+    assert.match(el2.innerHTML, /IP's bet here/);
+    assert.equal(toasts2.length, 1, 'notifies user via toast that the sweep finished in Reports');
+    assert.match(toasts2[0][0], /Reports/);
+    assert.equal(toasts2[0][1], false);
+    assert.equal(intervalCalls, 0);
+
+    // 3. Double-click guard & pre-reportsRun error isolation across node switch
+    const el3 = makeEl();
+    const ctrl3 = initBrowseBestSize(el3, {
+      toast() {},
+      currentSpot: () => ({ board: 'Ks7h2d' }),
+      posLabel: p => (p === 0 ? 'OOP' : 'IP'),
+      openInBrowse() {},
+      refreshReports() {},
+    });
+    ctrl3.update(mkView(0), []);
+    runCalls = 0;
+    let resolveRun;
+    runHandler = () => new Promise(res => { resolveRun = res; });
+    const firstClick = el3.clickRun();
+    const secondClick = el3.clickRun(); // ignored while S.starting is true
+    assert.equal(runCalls, 1, 'double-click while starting sends only one reportsRun');
+    // navigate to IP before OOP's reportsRun rejects with 409
+    ctrl3.update(mkView(1), [{ type: 'action', index: 0 }]);
+    resolveRun({ ok: false, status: 409, text: async () => 'already running' });
+    await Promise.all([firstClick, secondClick]);
+    assert.doesNotMatch(el3.innerHTML, /bs-error/,
+      'error from prior node must not bleed onto new node');
+    assert.match(el3.innerHTML, /IP's bet here/);
+    runHandler = null;
+  } finally {
+    globalThis.fetch = prevFetch;
+    globalThis.setInterval = prevSetInterval;
+    globalThis.clearInterval = prevClearInterval;
+    globalThis.setTimeout = prevSetTimeout;
+    globalThis.clearTimeout = prevClearTimeout;
+  }
+}
+
 console.log('ok: find best size progress');

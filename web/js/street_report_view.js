@@ -1171,26 +1171,40 @@ export function initStreetReports(el, ctx) {
     render();
     try {
       if (!await stillOpen()) throw new Error(GONE);
+      if (seq !== S.seq) return;
       const view = await readNode([...r.path, { type: 'card', card }]);
+      if (seq !== S.seq) return;
       const spot = SR.streetSpot(r.spot, view);
       const name = `Best size ${spot.board} ${pos(player)}`;
       await api.reportsRun({ name, spot, boards: [spot.board], sweep: { player, sizes, keep_variants: false } });
       const t0 = Date.now();
+      let fails = 0;
       for (;;) {
+        if (seq !== S.seq) return;
         await new Promise(res => setTimeout(res, 1500));
-        const st = await api.reportsStatus();
+        if (seq !== S.seq) return;
+        let st;
+        try {
+          st = await api.reportsStatus();
+          fails = 0;
+        } catch (e) {
+          if (++fails >= 5) throw e;
+          continue;
+        }
+        if (seq !== S.seq) return;
         if (!st.running || st.name !== name) {
-          if (st.error) throw new Error(st.error);
+          if (st.error && st.name === name) throw new Error(st.error);
           break;
         }
-        if (seq === S.seq && S.sweep) {
+        if (S.sweep) {
           S.sweep.status = `${st.step || 'starting'} · ${((Date.now() - t0) / 60000).toFixed(1)} min`;
           const s = el.querySelector('#sr-sweep-status');
           if (s) s.textContent = S.sweep.status;
         }
       }
+      if (seq !== S.seq) return;
       const out = await api.reportsGet(name);
-      if (!out.flops?.length) throw new Error('Stopped before the sizes were solved.');
+      if (!out.flops?.length) throw new Error(out.error || 'Stopped before the sizes were solved.');
       if (seq === S.seq) S.sweep = { name, card, sizesText, row: out.flops[0] };
       ctx.refreshReports?.();
     } catch (e) { if (seq === S.seq) S.sweep = { sizesText, card, error: e.message || String(e) }; }
