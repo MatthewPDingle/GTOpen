@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.72.3 - 2026-12-26
+
+- Three-player flops of middle size solve faster on your graphics card. The quick first pass, which plays a much smaller version of the spot first and starts the real solve from what that learned, now helps these too. Until now only the biggest three-player flops got it.
+- Measured on an RTX 5090, to 0.3% of the pot: K♠9♠4♣ with 20 bb in the pot and 90 behind went from 24.3 to 22.5 seconds, T♦9♦6♥ from 24.2 to 22.2, and K♠9♦4♣ with 30 bb in the pot and 85 behind from 40.4 to 34.5. Smaller flops are solved as before.
+- As with the big flops, no accuracy is shown while the first pass runs, here about 6 seconds.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, who proposed it (pull request 322).
+
 ## 1.72.2 - 2026-12-26
 
 - Preflop Lab: after a spot is locked or unlocked (possible through the API so far), solving again reaches the new answer in a quarter to a third of the rounds. The old answer used to stay in the average for a long time. After a change so small that the old answer still holds, the solve goes on from it as before.

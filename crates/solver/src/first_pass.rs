@@ -41,8 +41,9 @@ pub struct Plan {
 /// players (2 s and more with many bet sizes), and a solve of a smaller game
 /// to 0.3% is over in about one.
 const WORTH_TWO_PLAYERS: f64 = 140e6;
-/// With three players the pass is a larger part of the solve: 380 to 630 million
-/// broke even, 1,030 and 1,720 took 29 and 22% less time.
+/// With three players the pass is a larger part of the solve. On an RTX 5090
+/// 420 million (the smallest timed) took 7 and 8% less time, 630 million 15%,
+/// 1,030 and 1,720 million 29 and 22% (before the kernel of 1.72.1).
 const WORTH_THREE_PLAYERS: f64 = 400e6;
 
 impl Plan {
