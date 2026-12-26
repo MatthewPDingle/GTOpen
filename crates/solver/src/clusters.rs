@@ -194,7 +194,7 @@ impl River {
 }
 
 /// The river boards of a spot, one `River` per player.
-struct Rivers(HashMap<(u8, u8), Vec<River>>);
+pub(crate) struct Rivers(HashMap<(u8, u8), Vec<River>>);
 
 impl Rivers {
     /// The same board whichever of its cards came first.
@@ -347,7 +347,10 @@ fn turn_distance<S: Ranges>(spot: &S, a: &[Turn], b: &[Turn]) -> f32 {
 }
 
 /// Which card is solved for each card, by the cards dealt before.
-pub(crate) struct CardGroups(HashMap<(u8, u8), [u8; 52]>);
+pub(crate) struct CardGroups {
+    map: HashMap<(u8, u8), [u8; 52]>,
+    rivers: Rivers,
+}
 
 impl CardGroups {
     /// `cards(dealt)`: the cards that would be solved after `dealt` without
@@ -369,7 +372,10 @@ impl CardGroups {
             (Self::key(&dealt), groups(&cards, size.rivers, far))
         };
         if !flop {
-            return CardGroups([river_groups(before)].into());
+            return CardGroups {
+                map: [river_groups(before)].into(),
+                rivers,
+            };
         }
         let turns = cards(&before);
         let views: Vec<Vec<Turn>> = (turns.par_iter())
@@ -388,7 +394,7 @@ impl CardGroups {
             .map(|&(t, _)| river_groups(before.push(t)))
             .collect();
         all.insert(Self::key(&before), of_turn);
-        CardGroups(all)
+        CardGroups { map: all, rivers }
     }
 
     fn key(dealt: &Dealt) -> (u8, u8) {
@@ -397,7 +403,12 @@ impl CardGroups {
 
     /// Card -> the card solved for it, after `dealt`.
     pub fn after(&self, dealt: &Dealt) -> &[u8; 52] {
-        &self.0[&Self::key(dealt)]
+        &self.map[&Self::key(dealt)]
+    }
+
+    /// Reuse the precomputed river equity tables during `hand_over`.
+    pub fn into_rivers(self) -> Rivers {
+        self.rivers
     }
 }
 
@@ -648,13 +659,25 @@ fn hand_street<L: Learner>(
 
 /// Give the branches a first pass left out what it learned: `rivers` behind
 /// the turn cards it solved (or on a turn board), then whole `turns`.
-pub(crate) fn hand_over<L: Learner>(solve: &L, rivers: &[Branch], turns: &[Branch]) {
+pub(crate) fn hand_over<L: Learner>(
+    solve: &L,
+    rivers: &[Branch],
+    turns: &[Branch],
+    cached_rivers: Option<&Rivers>,
+) {
     let spot = solve.spot();
     let Some(any) = rivers.iter().chain(turns).next() else {
         return;
     };
     let flop = !turns.is_empty() || any.to_dealt.len == 2;
-    let boards = Rivers::new(spot, flop);
+    let owned_boards;
+    let boards = match cached_rivers {
+        Some(r) => r,
+        None => {
+            owned_boards = Rivers::new(spot, flop);
+            &owned_boards
+        }
+    };
     let seats = || 0..spot.players();
     type Pair = ((u8, [u8; 2]), (u8, [u8; 2]));
     let pair = |b: &Branch| -> Pair {
@@ -672,7 +695,7 @@ pub(crate) fn hand_over<L: Learner>(solve: &L, rivers: &[Branch], turns: &[Branc
 
     let maps: HashMap<Pair, Vec<HandMap>> = (firsts(rivers).par_iter())
         .map(|b| {
-            let map = |p| river_map(spot, &boards, &b.from_dealt, &b.to_dealt, p);
+            let map = |p| river_map(spot, boards, &b.from_dealt, &b.to_dealt, p);
             (pair(b), seats().map(map).collect())
         })
         .collect();
@@ -686,17 +709,28 @@ pub(crate) fn hand_over<L: Learner>(solve: &L, rivers: &[Branch], turns: &[Branc
         /// By river card: the card it learns from, and how its hands map.
         rivers: Vec<Option<(u8, Vec<HandMap>)>>,
     }
-    let turn_pairs: HashMap<Pair, TurnPair> = (firsts(turns).par_iter())
+    let unique_turns = firsts(turns);
+    let mut turn_cards: Vec<u8> = unique_turns
+        .iter()
+        .flat_map(|b| [b.from_dealt.cards[0], b.to_dealt.cards[0]])
+        .collect();
+    turn_cards.sort_unstable();
+    turn_cards.dedup();
+    let turn_views: HashMap<u8, Vec<Turn>> = turn_cards
+        .par_iter()
+        .map(|&c| (c, seats().map(|p| Turn::new(spot, boards, c, p)).collect()))
+        .collect();
+    let turn_pairs: HashMap<Pair, TurnPair> = (unique_turns.par_iter())
         .map(|b| {
             let (from, to) = (b.from_dealt.cards[0], b.to_dealt.cards[0]);
-            let view = |card: u8, p| Turn::new(spot, &boards, card, p);
-            let hands = seats().map(|p| turn_map(&view(from, p), &view(to, p)));
+            let (from_v, to_v) = (&turn_views[&from], &turn_views[&to]);
+            let hands = seats().map(|p| turn_map(&from_v[p], &to_v[p]));
             let river = |card: u8| {
                 let dealt = b.to_dealt.push(card);
-                let like = most_like(spot, &boards, from, &dealt);
+                let like = most_like(spot, boards, from, &dealt);
                 let from_dealt = b.from_dealt.push(like);
                 let mut maps: Vec<HandMap> = seats()
-                    .map(|p| river_map(spot, &boards, &from_dealt, &dealt, p))
+                    .map(|p| river_map(spot, boards, &from_dealt, &dealt, p))
                     .collect();
                 // what a suit twin learned is in the branch that was walked
                 let (walked, swap) = solve.walked(&b.from_dealt, like);
@@ -989,7 +1023,12 @@ mod tests {
                     }
                 }
                 if hand {
-                    hand_over(&s, &plan.river_branches, &plan.turn_branches);
+                    hand_over(
+                        &s,
+                        &plan.river_branches,
+                        &plan.turn_branches,
+                        plan.cluster_rivers.as_ref(),
+                    );
                 }
                 s.iteration = WARM_CLOCK;
                 for _ in 0..5 {
