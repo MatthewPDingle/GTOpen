@@ -618,7 +618,9 @@ fn plan_bytes(
 
 /// How a spot runs within `budget` device bytes: storage, first-layer card
 /// groups and memory. Prefers f32 arenas, then as few groups as fit, and
-/// small numbers (when `opts` allows them) only after all of those.
+/// small numbers (when `opts` allows them) only after all of those: groups
+/// cost next to nothing (on a T4 a round of 3.6M nodes took 3.2 to 3.4 s whole
+/// and in up to 18 groups, in f32 and in every smaller format).
 fn choose(
     spot: &MwSpot,
     layout: &Layout,
@@ -3033,10 +3035,19 @@ fn for_nodes(spot: &MwSpot, layout: &Layout, p: usize, mut f: impl FnMut(u32, u6
 
 /// One player's swept nodes as f32, in device order.
 fn decode(spot: &MwSpot, layout: &Layout, p: usize, store: &Store) -> Vec<f32> {
-    let mut out = vec![0f32; layout.data_size[p] as usize];
-    for_nodes(spot, layout, p, |i, host, dev, k| unsafe {
-        store.read_f32(i, host, k, &mut out[dev..dev + k])
+    let total = layout.data_size[p] as usize;
+    let mut out = vec![0f32; total];
+    let mut rest = out.as_mut_slice();
+    let mut pieces = Vec::new();
+    for_nodes(spot, layout, p, |i, host, dev, k| {
+        debug_assert_eq!(total - rest.len(), dev);
+        let (dst, after) = std::mem::take(&mut rest).split_at_mut(k);
+        pieces.push((i, host, dst));
+        rest = after;
     });
+    pieces
+        .into_par_iter()
+        .for_each(|(i, host, dst)| unsafe { store.read_f32(i, host, dst.len(), dst) });
     out
 }
 
@@ -3745,6 +3756,29 @@ mod tests {
         // PCFR+ has predictions, which small numbers do not hold
         let pcfr = Algorithm::PcfrPlus;
         assert!(choose(&sp, &layout, pcfr, small, &to_fit, rivers).is_err());
+    }
+
+    /// The arenas sent to the card in f32 are the host's numbers, node by node.
+    #[test]
+    fn decode_reads_every_swept_node() {
+        let sp = spot("9h9d8c8s", [60.0; 3], "50", "a", 0.0);
+        let layout = Layout::build(&sp, true, None).unwrap();
+        let mut s = MwSolver::new(sp.clone(), Storage::Compressed);
+        (0..3).for_each(|_| s.iterate());
+        for p in 0..NP {
+            for store in [&s.regrets[p], &s.strat[p]] {
+                let all = decode(&sp, &layout, p, store);
+                assert!(all.iter().any(|&x| x != 0.0));
+                let mut seen = 0;
+                for_nodes(&sp, &layout, p, |i, host, dev, k| {
+                    let mut one = vec![0f32; k];
+                    unsafe { store.read_f32(i, host, k, &mut one) };
+                    assert_eq!(one, all[dev..dev + k], "node {i}");
+                    seen += k;
+                });
+                assert_eq!(seen, all.len());
+            }
+        }
     }
 
     /// The river's own arenas and the 16-bit ones hold every swept node once,
