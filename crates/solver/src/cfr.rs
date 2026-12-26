@@ -154,6 +154,10 @@ pub struct Solver {
     /// a GPU solve holding its own arenas can restart too
     /// (`GpuSolver::update_locks`).
     pub average_epoch: u32,
+    /// Per-player counter bumped whenever `Solver::restart` clears that
+    /// player's regrets, so a GPU solve that misses an intermediate restart
+    /// still zeroes `d_regrets[p]` in `GpuSolver::update_locks`.
+    pub(crate) regret_epoch: [u32; 2],
     /// What the latest restart left of the solve.
     pub(crate) kept: crate::rnr::Kept,
     /// A lock was set, changed or removed since the last solve step: what the
@@ -276,6 +280,7 @@ impl Solver {
             trust: None,
             free_arenas: None,
             average_epoch: 0,
+            regret_epoch: [0; 2],
             kept: Default::default(),
             locks_moved: false,
             carried: false,
@@ -318,6 +323,7 @@ impl Solver {
             trust: None,
             free_arenas: None,
             average_epoch: self.average_epoch,
+            regret_epoch: self.regret_epoch,
             kept: self.kept,
             locks_moved: self.locks_moved,
             carried: self.carried,

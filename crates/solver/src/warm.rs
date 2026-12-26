@@ -367,6 +367,12 @@ impl Solver {
         self.locks_moved = false;
     }
 
+    /// Mark locks as pending a restart (used if a device update refuses them
+    /// and the solve falls back to the CPU).
+    pub fn mark_locks_moved(&mut self) {
+        self.locks_moved = true;
+    }
+
     /// Go on after the locks changed. What the solve learned is a good start
     /// for the new game, but its averages answer the old one and by now hold
     /// `rounds` rounds of it (this solve's own count, or that of the card

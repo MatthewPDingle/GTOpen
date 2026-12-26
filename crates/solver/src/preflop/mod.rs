@@ -3572,62 +3572,108 @@ impl PreflopSolver {
         })
     }
 
-    /// Reach-weighted per-seat, per-bucket, per-class propensities under the
-    /// current average strategies: (weight, continue-mass, raise-mass). One
-    /// full-tree pass; the raw material for equilibrium-distortion profiles.
+    /// Reach-weighted per-seat, per-bucket propensities under the current
+    /// average strategies:
+    /// - `(w, c)`: per-class weight and continue-mass over paid fold/continue
+    ///   decisions (`has_fold`), so free-check nodes never inflate continue%.
+    /// - `w_open`: per-(seat, bucket) reachable mass where raising/jamming is
+    ///   legal (including free-check nodes like equal-blinds SB or BB vs
+    ///   limps), used to weight `BUCKET_VS_3BET`'s opening/re-raising tiers.
     fn bucket_summaries(&self) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
         let sz = self.n * NUM_BUCKETS * NUM_CLASSES;
         let mut w = vec![0f64; sz];
         let mut c = vec![0f64; sz];
-        let mut r = vec![0f64; sz];
+        let mut w_open = vec![0f64; self.n * NUM_BUCKETS];
         let mut reaches = self.root_reaches();
-        self.sum_walk(0, &mut reaches, &mut w, &mut c, &mut r);
-        (w, c, r)
+        let mut reach_sums = vec![1.0f64; self.n];
+        self.sum_walk(
+            0,
+            &mut reaches,
+            &mut reach_sums,
+            &mut w,
+            &mut c,
+            &mut w_open,
+        );
+        (w, c, w_open)
     }
 
     fn sum_walk(
         &self,
         node: usize,
         reaches: &mut [Vec<f32>],
+        reach_sums: &mut [f64],
         w: &mut [f64],
         c: &mut [f64],
-        r: &mut [f64],
+        w_open: &mut [f64],
     ) {
         let nd = &self.nodes[node];
         if nd.kind != KIND_ACTION {
             return;
         }
         let actor = nd.actor as usize;
+        if reach_sums[actor] <= 1e-15 {
+            return;
+        }
+        let mut opp_reach = 1.0f64;
+        for (q, &rs) in reach_sums.iter().enumerate() {
+            if q != actor {
+                opp_reach *= rs;
+            }
+        }
+        if opp_reach <= 1e-15 {
+            return;
+        }
         let na = nd.actions.len();
         let sigma = self.average_strategy(node);
-        let base = (actor * NUM_BUCKETS + nd.bucket as usize) * NUM_CLASSES;
-        for h in 0..NUM_CLASSES {
-            let wt = reaches[actor][h] as f64;
-            if wt <= 0.0 {
-                continue;
-            }
-            let mut fold = 0f64;
-            let mut aggr = 0f64;
-            for (a, act) in nd.actions.iter().enumerate() {
-                let s = sigma[a * NUM_CLASSES + h] as f64;
-                match act.kind.as_str() {
-                    "fold" => fold += s,
-                    "raise" | "jam" => aggr += s,
-                    _ => {}
+        let has_raise = nd
+            .actions
+            .iter()
+            .any(|a| matches!(a.kind.as_str(), "raise" | "jam"));
+        if has_raise {
+            w_open[actor * NUM_BUCKETS + nd.bucket as usize] += opp_reach * reach_sums[actor];
+        }
+        // Free-check nodes (no fold action, e.g. BB vs limps or equal-blinds
+        // SB) have fold = 0 by rule, which would count as 100% continue and
+        // distort UNOPENED / VS_LIMPS ratios; still recurse through them so
+        // downstream raises and re-raises carry their true reach.
+        // Dead branches (`opp_reach <= 1e-15`) already returned above; live
+        // branches keep actor-reach weighting on `(w, c)` to preserve the
+        // existing `cont_share` ratio calibration across live raise sizes.
+        let has_fold = nd.actions.iter().any(|a| a.kind == "fold");
+        if has_fold {
+            let base = (actor * NUM_BUCKETS + nd.bucket as usize) * NUM_CLASSES;
+            for h in 0..NUM_CLASSES {
+                let wt = reaches[actor][h] as f64;
+                if wt <= 0.0 {
+                    continue;
                 }
+                let mut fold = 0f64;
+                for (a, act) in nd.actions.iter().enumerate() {
+                    if act.kind == "fold" {
+                        fold += sigma[a * NUM_CLASSES + h] as f64;
+                    }
+                }
+                w[base + h] += wt;
+                c[base + h] += wt * (1.0 - fold);
             }
-            w[base + h] += wt;
-            c[base + h] += wt * (1.0 - fold);
-            r[base + h] += wt * aggr;
         }
         let saved = reaches[actor].clone();
+        let saved_sum = reach_sums[actor];
         for a in 0..na {
+            let mut child_sum = 0.0f64;
             for h in 0..NUM_CLASSES {
-                reaches[actor][h] = saved[h] * sigma[a * NUM_CLASSES + h];
+                let v = saved[h] * sigma[a * NUM_CLASSES + h];
+                reaches[actor][h] = v;
+                child_sum += v as f64;
             }
-            self.sum_walk(self.child(node, a), reaches, w, c, r);
+            if child_sum <= 1e-15 {
+                continue;
+            }
+            reach_sums[actor] = child_sum;
+            self.sum_walk(self.child(node, a), reaches, reach_sums, w, c, w_open);
         }
         reaches[actor].copy_from_slice(&saved);
+        reach_sums[actor] = saved_sum;
     }
 
     /// Generate a seat profile from measured or custom targets. Generic ranges
@@ -3656,7 +3702,7 @@ impl PreflopSolver {
         if self.iteration == 0 {
             return Err("solve the unlocked game first — profiles distort that equilibrium".into());
         }
-        let (w, c, _r) = self.bucket_summaries();
+        let (w, c, w_open) = self.bucket_summaries();
         let idx = |s: usize, b: usize, h: usize| (s * NUM_BUCKETS + b) * NUM_CLASSES + h;
         // Per-bucket reach mass for this seat and for the table average: how
         // much the baseline actually visits each bucket. Two failure modes
@@ -3759,7 +3805,8 @@ impl PreflopSolver {
             let ratio = cont_share(bi, ms) / cont_share(BUCKET_UNOPENED as usize, ms).max(0.01);
             let obs = (ratio * stats.vpip / 100.0).min(1.0);
             let dflt = stats.vpip / 100.0 * dflt_frac;
-            let w_eq = bucket_conf[bi] * (1.0 - stats.flatten);
+            let w_eq =
+                bucket_conf[bi].min(bucket_conf[BUCKET_UNOPENED as usize]) * (1.0 - stats.flatten);
             (w_eq * obs + (1.0 - w_eq) * dflt).clamp(floor, 1.0)
         };
         targets[BUCKET_VS_RAISE as usize] = (
@@ -4105,7 +4152,7 @@ impl PreflopSolver {
                 for tier in tiers {
                     let mass: Vec<f64> = tier
                         .iter()
-                        .map(|&eb| m_mine[eb as usize].max(0.0))
+                        .map(|&eb| w_open[seat * NUM_BUCKETS + eb as usize].max(0.0))
                         .collect();
                     let tot: f64 = mass.iter().sum();
                     if tot <= 1e-9 {

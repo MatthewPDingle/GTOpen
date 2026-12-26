@@ -1211,8 +1211,46 @@ async fn start_solve(
         }
     }
 
+    // Validate the dial and sweep plan before the PCFR+ RAM gate so we know
+    // whether this solve will use RNR, and a bad request mutates nothing.
+    let sweep_levels = match &req.sweep {
+        None => None,
+        Some(levels) => {
+            let levels = if levels.is_empty() {
+                DEFAULT_SWEEP.to_vec()
+            } else {
+                levels.clone()
+            };
+            if levels.len() > 21 {
+                return Err(bad_request("a trust sweep takes at most 21 levels"));
+            }
+            if let Some(t) = levels
+                .iter()
+                .find(|t| !t.is_finite() || !(0.0..=1.0).contains(*t))
+            {
+                return Err(bad_request(format!(
+                    "trust must be between 0 and 1, got {t}"
+                )));
+            }
+            Some(levels)
+        }
+    };
+    let first_trust = sweep_levels.as_ref().map(|l| l[0]).or(req.trust);
+    if let Some(t) = first_trust {
+        if !t.is_finite() || !(0.0..=1.0).contains(&t) {
+            return Err(bad_request(format!(
+                "trust must be between 0 and 1, got {t}"
+            )));
+        }
+    }
+
     {
         let mut solver = lock_unpoisoned(&session.solver);
+        if sweep_levels.is_some() && solver.read_villain().is_none() {
+            return Err(bad_request(
+                "a trust sweep needs a villain profile lock: lock a villain first",
+            ));
+        }
         // A loaded save can already select PCFR+ without prediction arenas.
         // Gate the effective algorithm even when the request omits it.
         let algo = req
@@ -1228,7 +1266,16 @@ async fn start_solve(
         // grow 50% past it on the worker thread and take the server down.
         if algo == Algorithm::PcfrPlus && !solver.has_preds() {
             let storage = solver.storage;
-            let extra_mb = solver.spot.pred_bytes_for(storage, algo) as f64 / 1e6;
+            let will_use_rnr = sweep_levels
+                .as_ref()
+                .is_some_and(|ls| ls.iter().any(|&t| t < 1.0))
+                || first_trust.or(solver.trust()).is_some_and(|t| t < 1.0);
+            let free_pred_bytes = solver
+                .read_villain()
+                .filter(|_| will_use_rnr)
+                .map_or(0, |v| solver.regrets[v].bytes());
+            let extra_mb =
+                (solver.spot.pred_bytes_for(storage, algo) + free_pred_bytes) as f64 / 1e6;
             let have_mb = solver.arena_bytes() as f64 / 1e6;
             let tree_mb = solver.spot.tree_bytes() as f64 / 1e6;
             let cap_mb = mem_cap_mb();
@@ -1258,42 +1305,6 @@ async fn start_solve(
         solver.algo = algo;
         // an edited spot starts from the last answer (see `last_answer`)
         solver.begin_carried();
-    }
-
-    // the dial and the sweep plan, set before the worker reads its base
-    // iteration (a new trust level restarts the solver's count)
-    let sweep_levels = match &req.sweep {
-        None => None,
-        Some(levels) => {
-            let levels = if levels.is_empty() {
-                DEFAULT_SWEEP.to_vec()
-            } else {
-                levels.clone()
-            };
-            if levels.len() > 21 {
-                return Err(bad_request("a trust sweep takes at most 21 levels"));
-            }
-            Some(levels)
-        }
-    };
-    let first_trust = sweep_levels.as_ref().map(|l| l[0]).or(req.trust);
-    {
-        let mut solver = lock_unpoisoned(&session.solver);
-        if sweep_levels.is_some() && solver.read_villain().is_none() {
-            return Err(bad_request(
-                "a trust sweep needs a villain profile lock: lock a villain first",
-            ));
-        }
-        if let Some(levels) = &sweep_levels {
-            if let Some(t) = levels
-                .iter()
-                .find(|t| !t.is_finite() || !(0.0..=1.0).contains(*t))
-            {
-                return Err(bad_request(format!(
-                    "trust must be between 0 and 1, got {t}"
-                )));
-            }
-        }
         if let Some(t) = first_trust {
             solver.set_trust(Some(t)).map_err(bad_request)?;
         }
@@ -1846,15 +1857,22 @@ fn gpu_solve_inner(
             // added mid-solve restarts its node's average on both sides
             gpu.download_fits(&mut s)?;
             let fresh = s.prepare_fits();
-            if s.locks_moved() {
-                if gpu.groups().is_empty() {
-                    // counted on the card: the copy here is of the last sync
-                    s.restart_after_locks(gpu.iteration);
-                }
-                s.accept_locks();
+            let moved = s.locks_moved();
+            let grouped = !gpu.groups().is_empty();
+            if moved && !grouped {
+                // counted on the card: the copy here is of the last sync
+                s.restart_after_locks(gpu.iteration);
             }
             let prev_epoch = gpu.average_epoch();
-            gpu.update_locks(&s)?;
+            if let Err(err) = gpu.update_locks(&s) {
+                if moved {
+                    s.mark_locks_moved();
+                }
+                return Err(err);
+            }
+            if moved && grouped {
+                s.accept_locks();
+            }
             gpu.update_fits(&s, &fresh)?;
             if gpu.average_epoch() != prev_epoch || gpu.iteration < base {
                 // a new trust level (POST /api/trust) or a lock restarted the
