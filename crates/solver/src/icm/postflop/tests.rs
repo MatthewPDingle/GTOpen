@@ -122,17 +122,17 @@ fn bad_icm_configs_are_rejected() {
         ..base.clone()
     };
     assert!(too_deep.validate(2, 20.0, 0.0).is_err());
-    // Must match `IcmPricer::is_busted` tolerance (1e-9 / 1e-12 relative), not 1e-6.
-    let slightly_above = PostflopIcm {
+    // Six places are rounding, not chips left behind; more than that is not.
+    let rounded = PostflopIcm {
         behind: Some(vec![20.0 + 5e-7, 40.0]),
         ..base.clone()
     };
-    assert!(slightly_above.validate(2, 20.0, 0.0).is_err());
-    let micro_mismatch = PostflopIcm {
-        behind: Some(vec![1e-6, 10.0]),
+    assert!(rounded.validate(2, 20.0, 0.0).is_ok());
+    let crumbs = PostflopIcm {
+        behind: Some(vec![20.001, 40.0]),
         ..base.clone()
     };
-    assert!(micro_mismatch.validate(2, 5e-7, 0.0).is_err());
+    assert!(crumbs.validate(2, 20.0, 0.0).is_err());
     let matched = PostflopIcm {
         behind: Some(vec![20.0, 40.0]),
         ..base.clone()
@@ -679,4 +679,48 @@ fn lenient_load_accepts_pre_fix_mismatched_behind_while_strict_rejects() {
     };
     assert!(Spot::new(cfg.clone()).is_err());
     assert!(Spot::new_lenient_with_limit(cfg, None).is_ok());
+}
+
+/// The page used to round `behind` to six places. A save written then, and a
+/// spot it filled in, must price an all-in as the exact stacks do.
+#[test]
+fn a_stack_rounded_to_six_places_still_pays_the_bounty() {
+    for short in [14.0 + 2.0 / 3.0, 14.0 + 1.0 / 3.0] {
+        let spot_of = |behind: f64| SpotConfig {
+            board: "AsKd7c4h2s".into(),
+            range_oop: "AA,KK".into(),
+            range_ip: "AQ,KQ".into(),
+            tree: TreeConfig {
+                starting_pot: 6.5,
+                effective_stack: short,
+                oop: sizing(&[], &[]),
+                ip: sizing(&[], &[]),
+                add_allin: true,
+                icm: Some(PostflopIcm {
+                    payouts: vec![50.0, 30.0, 20.0],
+                    behind: Some(vec![behind, 30.0]),
+                    others: vec![20.0],
+                    field_groups: vec![],
+                    bounties: Some(Bounties {
+                        start: 0.0,
+                        seats: vec![12.0, 6.0],
+                        elsewhere: 4.0,
+                        paid: 0.5,
+                    }),
+                }),
+                ..TreeConfig::default()
+            },
+        };
+        let rounded = (short * 1e6).round() / 1e6;
+        assert_ne!(rounded, short);
+        let exact = Spot::new(spot_of(short)).unwrap();
+        for other in [
+            Spot::new_lenient_with_limit(spot_of(rounded), None).unwrap(),
+            Spot::new(spot_of(rounded)).unwrap(),
+        ] {
+            let (a, b) = (exact.icm.as_ref().unwrap(), other.icm.as_ref().unwrap());
+            assert_eq!(a.win, b.win);
+            assert_eq!(a.lose, b.lose);
+        }
+    }
 }

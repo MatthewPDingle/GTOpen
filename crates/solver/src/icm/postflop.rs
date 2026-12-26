@@ -63,11 +63,21 @@ impl PostflopIcm {
         out
     }
 
-    /// Each hand player's chips behind at the root.
+    /// Each hand player's chips behind at the root. A stack that differs from
+    /// the effective stack by no more than rounding IS the effective stack: the
+    /// page used to send `behind` with six places (14.666667 for 14.6666...),
+    /// saves hold it so, and a player who is all in must have nothing left or
+    /// their bounty is not paid.
     pub fn behind_for(&self, players: usize, effective: f64) -> Vec<f64> {
-        self.behind
-            .clone()
-            .unwrap_or_else(|| vec![effective; players])
+        let Some(behind) = &self.behind else {
+            return vec![effective; players];
+        };
+        let rounding = 1e-6 * effective.max(1.0);
+        let same = |b: f64| (b - effective).abs() <= rounding;
+        behind
+            .iter()
+            .map(|&b| if same(b) { effective } else { b })
+            .collect()
     }
 
     /// What the money of a heads-up flop comes down to for each player, in
@@ -145,7 +155,7 @@ impl PostflopIcm {
             && self.behind.is_some()
             && behind[0].min(behind[1]) > effective + tol
         {
-            return Err("ICM shorter behind stack must equal the effective stack".into());
+            return Err("with payouts, the shorter player's chips behind must be the effective stack: change both together".into());
         }
         let mut total = players
             .checked_add(self.others.len())
