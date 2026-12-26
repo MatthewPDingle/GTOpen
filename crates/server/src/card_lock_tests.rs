@@ -1,0 +1,157 @@
+//! A lock that is set while a graphics card solves: the accuracy on show
+//! counts it, however late it comes. (Needs a card.)
+use super::*;
+use solver::{warm::WARM_CLOCK, LockMode};
+
+const OOP: &str = "TT,99,88,77,AKs,AQs,AJs,KQs,QJs,JTs,T9s,98s,87s,AKo,AQo,KQo";
+const IP: &str = "QQ,JJ,TT,99,88,AKs,AQs,AJs,KQs,QJs,JTs,T9s,98s,87s,AKo,AQo,KQo";
+
+fn request(board: &str) -> SpotRequest {
+    let street = || SizesRequest {
+        bet: "50".into(),
+        raise: "60".into(),
+        donk: String::new(),
+    };
+    SpotRequest {
+        board: board.into(),
+        range_oop: OOP.into(),
+        range_ip: IP.into(),
+        starting_pot: 60.0,
+        effective_stack: 200.0,
+        rake_pct: 0.0,
+        rake_cap: 0.0,
+        allin_threshold: 67.0,
+        add_allin: false,
+        max_raises: 2,
+        oop: (0..3).map(|_| street()).collect(),
+        ip: (0..3).map(|_| street()).collect(),
+        icm: None,
+        positions: None,
+    }
+}
+
+async fn build(state: &Arc<AppState>, board: &str) -> Arc<Mutex<Solver>> {
+    let req = request(board);
+    let _ = build_spot(State(state.clone()), Json(req)).await.unwrap();
+    let guard = lock_unpoisoned(&state.session);
+    guard.as_ref().unwrap().solver.clone()
+}
+
+async fn start(state: &Arc<AppState>, target: f64, rounds: u32) {
+    let req = SolveRequest {
+        max_iterations: rounds,
+        target_exploit_pct: target,
+        check_every: None,
+        algorithm: None,
+        trust: None,
+        sweep: None,
+    };
+    let _ = start_solve(State(state.clone()), Json(req)).await.unwrap();
+}
+
+fn status(state: &Arc<AppState>) -> StatusInfo {
+    lock_unpoisoned(&state.status).clone()
+}
+
+async fn pause() {
+    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+}
+
+async fn end(state: &Arc<AppState>) -> StatusInfo {
+    while status(state).state == "running" {
+        pause().await;
+    }
+    status(state)
+}
+
+/// The accuracy on show is that of the strategies the solve left.
+fn assert_shown_is_real(solver: &Arc<Mutex<Solver>>, st: &StatusInfo) {
+    let s = lock_unpoisoned(solver);
+    assert_eq!(s.iteration, st.iteration);
+    let real = s.exploitability() / 60.0 * 100.0;
+    assert!(
+        (real - st.exploit_pct).abs() < 0.02,
+        "{} shown, really {real}",
+        st.exploit_pct
+    );
+}
+
+fn bets_little(solver: &Arc<Mutex<Solver>>) {
+    let freqs = vec![0.9, 0.1];
+    lock_unpoisoned(solver)
+        .lock_node(&[], LockMode::Range { freqs }, "x".into())
+        .unwrap();
+}
+
+/// A lock and STOP within the same round: the accuracy on show is that of the
+/// spot with the lock.
+#[tokio::test]
+async fn a_lock_right_before_stop_counts() {
+    let state = Arc::new(AppState::default());
+    let solver = build(&state, "KsQs2d").await;
+    start(&state, 0.0, 1_000_000).await;
+    while status(&state).iteration < WARM_CLOCK + 10 {
+        pause().await;
+    }
+    let (_, lock_gen) = session_solver(&state).unwrap();
+    let stop = lock_unpoisoned(&state.session)
+        .as_ref()
+        .unwrap()
+        .stop
+        .clone();
+    bets_little(&solver);
+    lock_gen.fetch_add(1, Ordering::Relaxed);
+    stop.store(true, Ordering::Relaxed);
+    let st = end(&state).await;
+    assert!(st.gpu && st.state == "stopped", "{}", st.gpu_note);
+    assert_shown_is_real(&solver, &st);
+}
+
+/// A lock set in the last round: the solve does not end without it.
+#[tokio::test]
+async fn a_lock_in_the_last_round_counts() {
+    let state = Arc::new(AppState::default());
+    let solver = build(&state, "KsQs2d").await;
+    let rounds = WARM_CLOCK + 10;
+    let req = SolveRequest {
+        max_iterations: rounds,
+        target_exploit_pct: 0.0,
+        check_every: Some(rounds),
+        algorithm: None,
+        trust: None,
+        sweep: None,
+    };
+    let _ = start_solve(State(state.clone()), Json(req)).await.unwrap();
+    let (_, lock_gen) = session_solver(&state).unwrap();
+    // The only check, after the last round, waits for the solver, which is held
+    // here from the first rounds on. A solve that has run for a second is also
+    // copied now and then: that is let by with the status held, without which
+    // the loop does not get past the round it is in.
+    let (mut held, mut seen, mut looks) = (None, 0, 0);
+    loop {
+        let st = lock_unpoisoned(&state.status);
+        if st.iteration + 1 >= rounds {
+            break;
+        }
+        looks = if st.iteration == seen { looks + 1 } else { 0 };
+        seen = st.iteration;
+        if seen > 0 && (held.is_none() || looks == 50) {
+            drop(held.take());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            held = Some(lock_unpoisoned(&solver));
+            looks = 0;
+        }
+        drop(st);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let mut s = held.expect("held before the last round");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let freqs = vec![0.9, 0.1];
+    s.lock_node(&[], LockMode::Range { freqs }, "x".into())
+        .unwrap();
+    lock_gen.fetch_add(1, Ordering::Relaxed);
+    drop(s);
+    let st = end(&state).await;
+    assert!(st.gpu && st.state == "done", "{}", st.gpu_note);
+    assert_shown_is_real(&solver, &st);
+}
