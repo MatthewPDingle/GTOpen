@@ -19,7 +19,7 @@ import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
 import { initPixelGrids } from './pixel_grid.js';
 import { initVersion } from './version.js';
 import { initShare, SHARE_LEVEL } from './share.js';
-import { cleanPositions, tabLabel, withPositions } from './positions.js';
+import { cleanPositions, sidesText, tabLabel, withPositions } from './positions.js';
 import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
 
 const $ = id => document.getElementById(id);
@@ -197,6 +197,7 @@ async function pushPositions() {
     const names = positionNames();
     browser.setPositions(names);
     state.builtSpot = withPositions(state.builtSpot, names);
+    renderStrip();
     try { localStorage.setItem('gtopen-last-spot', JSON.stringify(withPositions(cfg, names))); } catch { /* storage off */ }
     if (serverKeepsPositions) await api.setPositions(names);
   } catch (e) {
@@ -823,12 +824,6 @@ function sizeSummary(spot) {
   return parts.join(' · ');
 }
 
-function posLabel(i) {
-  const text = (document.querySelectorAll('.rtab')[i]?.textContent || '').trim();
-  const [pos, side] = text.split(' · ');
-  return pos && side ? `${side} ${pos}` : (pos || side || '');
-}
-
 function renderStripBoard(board) {
   const el = $('ss-board');
   el.replaceChildren();
@@ -849,10 +844,9 @@ function renderStrip() {
   const spot = stripSource();
   renderStripBoard(spot.board);
   const three = isThreeWay(spot);
-  const pos = three
-    ? (spot.seats || SEAT_DEFAULTS).join(' · ')
-    : [posLabel(0), posLabel(1)].filter(Boolean).join(' · ');
-  $('ss-pos').textContent = pos;
+  // two players as Browse names them; SETUP's own names are those of the next spot, once it has changed
+  $('ss-pos').textContent = three ? (spot.seats || SEAT_DEFAULTS).join(' · ')
+    : sidesText(state.built && state.builtSpot ? browser.positions : positionNames());
   const amount = x => Number.isFinite(+x) ? +x : '—';
   const stacks = spot.stacks || [];
   const money = [`pot ${amount(spot.starting_pot)}`, !three
