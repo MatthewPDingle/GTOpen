@@ -208,7 +208,7 @@ export function initStreetReports(el, ctx) {
   }
   const GONE = 'This part is read from the solve itself, and that solve has changed or is no longer open. Open it in Browse and press the report button again.';
 
-  async function readLevel(line, what) {
+  async function readLevel(line, what, seq) {
     const r = S.rep, out = {};
     let meta = null, done = 0;
     await inParallel(r.cards, async card => {
@@ -216,16 +216,17 @@ export function initStreetReports(el, ctx) {
       if (v.node_type !== 'action') throw new Error('The hand has no decision there.');
       meta = meta || { actor: v.player, actions: v.actions, pot: v.pot };
       out[card] = SR.packNode(v);
-      setBusy(`${what} ${++done} of ${r.cards.length}`, done / r.cards.length);
+      done += 1;
+      if (seq === S.seq) setBusy(`${what} ${done} of ${r.cards.length}`, done / r.cards.length);   // else the user went on
     });
     return { ...meta, cards: out };
   }
 
   async function ensureLevel(line) {
-    const key = lineKey(line), r = S.rep;
+    const key = lineKey(line), r = S.rep, seq = S.seq;
     if (!r.levels[key]) {
       if (Object.keys(r.levels).length && !await stillOpen(r)) throw new Error(GONE);
-      const lvl = await readLevel(line, `Reading the ${r.street} cards…`);
+      const lvl = await readLevel(line, `Reading the ${r.street} cards…`, seq);
       if (!await stillOpen(r)) throw new Error(GONE);
       r.levels[key] = lvl;
       if (r === S.rep) save();

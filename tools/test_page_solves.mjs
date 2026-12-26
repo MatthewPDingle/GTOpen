@@ -148,6 +148,22 @@ async function report(line = [0, 0]) {
   await wait(60);
 }
 
+// ----- back to a decision while the next one's cards are read: "Reading the turn cards…" goes with it -----
+{
+  const r = await report();
+  await r.here()[0].click(); await wait(60);
+  const first = what => r.el.querySelectorAll('.hist-seg').at(-2).querySelectorAll('.hist-chip').find(c => what.test(words(c)));
+  const busy = () => { const e = r.el.querySelector('#sr-busy'); return e.classList.contains('hidden') ? '' : words(e); };
+  let read = 0;
+  slow = 60; ask = () => { read += 1; };
+  first(/Bet/).click();
+  await until('its cards are asked for', () => read === 2);
+  await first(/Check/).click();
+  await wait(400);
+  slow = 0; ask = null;
+  assert.equal(busy(), '');
+}
+
 assert.deepEqual(other, []);
 console.log('page solves: ok');
 process.exit(0);
