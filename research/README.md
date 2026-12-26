@@ -7,7 +7,7 @@ app and the tests read. The overview is in [Notes for developers](../docs/develo
 ## Where the raw records are
 
 The raw records behind the reports (measurements, logs, compiler output and
-snapshots of old source, 86,684 files and 4.2 GB) are not in the current version. The
+snapshots of old source, 86,660 files and 4.2 GB) are not in the current version. The
 app does not use them, they made up nine tenths of every download, and their
 long file names stopped `git clone` on Windows
 ([issue 325](https://github.com/MatthewPDingle/GTOpen/issues/325)).

@@ -43,8 +43,8 @@ git config core.longpaths true; git fetch; git reset --hard origin/master; git c
 ```
 
 It puts GTOpen's own files back as they are on GitHub, so any edits you made to
-them are lost, and it clears what the stopped copy left in the two research
-folders. Your saves are not touched.
+them are lost. It also empties the two research folders of everything that is
+not GTOpen's, files of your own included. Your saves are not touched.
 
 An older commit still has the long names. To look at one on Windows, run
 `git config core.longpaths true` in the folder first.

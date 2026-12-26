@@ -50,7 +50,7 @@ How the engine works is in `docs/technical_reference.md`, the data pool in
   Raw dumps, saved research fixtures, build outputs and preserved checkout files
   stay in the research data folder. Do not upload raw dumps or commit runtime caches.
 - `research/` and `web/research/` hold reports, scripts, figures and the files they
-  link to. The raw records that used to be there (86,684 files, 4.2 GB) left on
+  link to. The raw records that used to be there (86,660 files, 4.2 GB) left on
   2026-12-26 because every new user downloaded them and their long names stopped
   `git clone` on Windows (issue 325). `research/README.md` says how to get them
   back. Keep new paths under 150 characters.
