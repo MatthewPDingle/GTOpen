@@ -1521,7 +1521,9 @@ async function loadSolve() {
       }
     } catch (e) { reportError(e, null, 'SETUP not updated'); }
     toast('loaded — go to BROWSE');
-    pollStatus(); // also refreshes the memory line under SOLVE from the new session
+    await pollStatus(); // also refreshes the memory line under SOLVE from the new session
+    // gone to BROWSE before the save was open: the page still shows a decision of the solve that is gone
+    if ($('view-browse').classList.contains('active')) browser.refresh();
   } catch (e) { reportError(e, loadSolve); }
 }
 $('btn-load').addEventListener('click', loadSolve);
