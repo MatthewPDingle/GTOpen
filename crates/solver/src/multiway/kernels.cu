@@ -469,9 +469,12 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
         card_sums((int)a, cro, posr, cprer, sr_tot, nr0, nr1, lbr, ubr, Sa[1]);
         card_sums((int)bb, cqo, posq, cpreq, sq_tot, nq0, nq1, lbq, ubq, Sb[0]);
         card_sums((int)bb, cro, posr, cprer, sr_tot, nr0, nr1, lbr, ubr, Sb[1]);
-        float dz[9];
+        // Two sums, not one: every value is then rounded as it was when this loop
+        // walked all 52 cards. One sum is no faster, and with it
+        // gpu_isomorphism_matches_full_tree fails.
+        float dot[9], z[9];
         #pragma unroll
-        for (int t = 0; t < 9; t++) dz[t] = 0.f;
+        for (int t = 0; t < 9; t++) { dot[t] = 0.f; z[t] = 0.f; }
         const float* qa = Pq + a * 52; const float* qb = Pq + bb * 52;
         const float* ra = Pr + a * 52; const float* rb = Pr + bb * 52;
         const u32* ka = rks + a * 52; const u32* kb = rks + bb * 52;
@@ -495,8 +498,8 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
                 #pragma unroll
                 for (int y = 0; y < 3; y++) {
                     if (coefs[x * 3 + y] == 0.f) continue;
-                    float d = inh ? 0.f : (sq[x] - xa[x] - xb[x]) * (sr[y] - ya[y] - yb[y]);
-                    dz[x * 3 + y] += d + xa[x] * ya[y] + xb[x] * yb[y];
+                    z[x * 3 + y] += xa[x] * ya[y] + xb[x] * yb[y];
+                    if (!inh) dot[x * 3 + y] += (sq[x] - xa[x] - xb[x]) * (sr[y] - ya[y] - yb[y]);
                 }
             }
         }
@@ -513,7 +516,7 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
                 float pyab = y == 0 ? (kab < s ? pr_ab : 0.f) : (y == 1 ? (kab <= s ? pr_ab : 0.f) : pr_ab);
                 float tx = T[0][x] - Sa[0][x] - Sb[0][x] + pxab;
                 float ty = T[1][y] - Sa[1][y] - Sb[1][y] + pyab;
-                v += cxy * (tx * ty - dz[x * 3 + y] + K[x < y ? x : y] + pxab * pyab);
+                v += cxy * (tx * ty - dot[x * 3 + y] + K[x < y ? x : y] - z[x * 3 + y] + pxab * pyab);
             }
         }
         out[i] = v;
