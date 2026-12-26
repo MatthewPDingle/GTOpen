@@ -522,6 +522,50 @@ impl BucketPolicy {
                 .sum::<f64>()
                 .is_finite()
     }
+
+    /// Validate a bucket policy sent for a point lock: valid raise-size choice
+    /// and distribution, 169 finite non-negative entries per action slice, and
+    /// bounded per-class totals.
+    pub fn validate_for_lock(&self) -> Result<(), String> {
+        if !self.valid_sizing() {
+            return Err("invalid or conflicting raise size distributions".into());
+        }
+        if !matches!(self.raise_size.as_str(), "min" | "max") {
+            return Err(format!(
+                "raise_size must be \"min\" or \"max\", got {:?}",
+                self.raise_size
+            ));
+        }
+        if self.call.len() != NUM_CLASSES
+            || self.raise.len() != NUM_CLASSES
+            || self.jam.len() != NUM_CLASSES
+        {
+            return Err(format!(
+                "bucket policy needs {NUM_CLASSES}-class call, raise, and jam vectors"
+            ));
+        }
+        if let Some(v) = self
+            .call
+            .iter()
+            .chain(&self.raise)
+            .chain(&self.jam)
+            .find(|v| !v.is_finite() || **v < 0.0)
+        {
+            return Err(format!(
+                "bucket policy weight must be finite and >= 0, got {v}"
+            ));
+        }
+        for h in 0..NUM_CLASSES {
+            let sum = self.call[h] as f64 + self.raise[h] as f64 + self.jam[h] as f64;
+            if !sum.is_finite() || sum > 1e9 {
+                return Err(format!(
+                    "bucket policy weights for {} sum to {sum} (must be finite and <= 1e9)",
+                    equity::class_label(h)
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A seat's behavioral model: one optional policy per situation bucket
@@ -1959,9 +2003,9 @@ impl PreflopSolver {
         let fold_t = i_fold.or(i_pass); // free check: fold mass checks
         let mut sigma = vec![0f32; na * NUM_CLASSES];
         for h in 0..NUM_CLASSES {
-            let mut r = pol.raise.get(h).copied().unwrap_or(0.0).max(0.0);
-            let mut j = pol.jam.get(h).copied().unwrap_or(0.0).max(0.0);
-            let mut c = pol.call.get(h).copied().unwrap_or(0.0).max(0.0);
+            let mut r = pol.raise.get(h).copied().unwrap_or(0.0).max(0.0) as f64;
+            let mut j = pol.jam.get(h).copied().unwrap_or(0.0).max(0.0) as f64;
+            let mut c = pol.call.get(h).copied().unwrap_or(0.0).max(0.0) as f64;
             let sum = r + j + c;
             if sum > 1.0 {
                 r /= sum;
@@ -1971,7 +2015,7 @@ impl PreflopSolver {
             let f = (1.0 - (r + j + c)).max(0.0);
             if distributed_raise {
                 for a in 0..na {
-                    sigma[a * NUM_CLASSES + h] += (r as f64 * raise_weights[a]) as f32;
+                    sigma[a * NUM_CLASSES + h] += (r * raise_weights[a]) as f32;
                 }
             }
             for (target, mass) in [
@@ -1982,14 +2026,14 @@ impl PreflopSolver {
             ] {
                 if let Some(a) = target {
                     if mass > 0.0 {
-                        sigma[a * NUM_CLASSES + h] += mass;
+                        sigma[a * NUM_CLASSES + h] += mass as f32;
                     }
                 }
             }
-            let tot: f32 = (0..na).map(|a| sigma[a * NUM_CLASSES + h]).sum();
+            let tot: f64 = (0..na).map(|a| sigma[a * NUM_CLASSES + h] as f64).sum();
             if tot > 1e-9 {
                 for a in 0..na {
-                    sigma[a * NUM_CLASSES + h] /= tot;
+                    sigma[a * NUM_CLASSES + h] = (sigma[a * NUM_CLASSES + h] as f64 / tot) as f32;
                 }
             } else {
                 let a = i_fold.or(i_pass).unwrap_or(0);
@@ -2083,19 +2127,16 @@ impl PreflopSolver {
         // a profile ruled never accumulated strategy mass at its forced nodes
         // (forced nodes are not learned), so "Frozen (as solved)" used to pin
         // such a seat to average_strategy's uniform fallback — silently, and
-        // every other seat then exploited a random opponent. Pin its forced
-        // nodes to what the profile actually played first; a seat with no
-        // mass anywhere (never solved as a live seat) is refused, as before.
-        for i in 0..self.n {
-            if frozen[i] && !table_frozen[i] && self.seat_profiles[i].is_some() {
-                self.pin_forced_nodes(i);
-            }
-        }
+        // every other seat then exploited a random opponent. Validate every
+        // seat BEFORE pinning forced nodes so a rejected call leaves strat_sum
+        // untouched; a seat with no mass anywhere and no forced node to pin
+        // (never solved as a live seat) is refused, as before.
         for i in 0..self.n {
             if frozen[i]
                 && !table_frozen[i]
                 && !fully_ruled(&profiles[i])
                 && !self.seat_has_average(i)
+                && !(self.seat_profiles[i].is_some() && self.seat_has_forced_node(i))
             {
                 return Err(format!(
                     "solve first — seat {} has no solved strategy to freeze (freezing it now would pin a uniform random strategy)",
@@ -2135,6 +2176,11 @@ impl PreflopSolver {
             self.seat_profiles = profiles;
             return Ok(());
         }
+        for i in 0..self.n {
+            if frozen[i] && !table_frozen[i] && self.seat_profiles[i].is_some() {
+                self.pin_forced_nodes(i);
+            }
+        }
         // A changed table supersedes hero mode. It is left WITHOUT restoring
         // the hero's pre-hero blocks: everything resets below anyway.
         self.hero = None;
@@ -2144,6 +2190,8 @@ impl PreflopSolver {
         self.seat_profiles = profiles;
         if reset {
             self.reset_learning();
+        } else {
+            self.leaf_mark_moved();
         }
         Ok(())
     }
@@ -2181,6 +2229,7 @@ impl PreflopSolver {
         }
         self.iteration = 0;
         self.locks_moved = false;
+        self.leaf_reset();
     }
 
     /// Have the point locks changed since the last solve?
@@ -2302,6 +2351,8 @@ impl PreflopSolver {
                 self.hero = Some(h);
                 self.zero_seat_blocks(h);
                 self.iteration = 0;
+                self.locks_moved = false;
+                self.leaf_mark_moved();
                 Ok(())
             }
             None => {
@@ -2315,6 +2366,8 @@ impl PreflopSolver {
                         .take()
                         .unwrap_or_else(|| vec![false; self.n]);
                     self.hero = None;
+                    self.locks_moved = false;
+                    self.leaf_mark_moved();
                 }
                 Ok(())
             }
@@ -2332,6 +2385,16 @@ impl PreflopSolver {
                 .iter()
                 .any(|&(off, len)| ss[off..off + len].iter().any(|v| *v > 0.0))
         }
+    }
+
+    /// True when `pin_forced_nodes(seat)` would write at least one forced sigma
+    /// into the seat's strategy sums (read-only check for atomic validation).
+    fn seat_has_forced_node(&self, seat: usize) -> bool {
+        (0..self.nodes.len()).any(|i| {
+            self.nodes[i].kind == KIND_ACTION
+                && self.nodes[i].actor as usize == seat
+                && self.forced_sigma(i).is_some()
+        })
     }
 
     /// Before a ruled seat is frozen "as solved": copy the forced sigma into
@@ -2440,6 +2503,24 @@ impl PreflopSolver {
         self.hero_backup = b;
     }
 
+    fn node_at(&self, path: &[usize]) -> Result<usize, String> {
+        let mut node = 0usize;
+        for &a in path {
+            let nd = &self.nodes[node];
+            if nd.kind != KIND_ACTION || a >= nd.actions.len() {
+                return Err("bad path".into());
+            }
+            node = self.child(node, a);
+        }
+        Ok(node)
+    }
+
+    /// The active point-lock sigma at `path`, if any.
+    pub fn point_lock(&self, path: &[usize]) -> Result<Option<&[f32]>, String> {
+        let node = self.node_at(path)?;
+        Ok(self.point_locks.get(&(node as u32)).map(Vec::as_slice))
+    }
+
     /// Spot-specific lock at the node a path leads to. `policy` None freezes
     /// the node exactly as currently solved.
     pub fn lock_point(
@@ -2447,15 +2528,13 @@ impl PreflopSolver {
         path: &[usize],
         policy: Option<BucketPolicy>,
     ) -> Result<(), String> {
-        let (node, _) = self.walk(path)?;
+        let node = self.node_at(path)?;
         if self.nodes[node].kind != KIND_ACTION {
             return Err("only action nodes can be locked".into());
         }
         let sigma = match policy {
             Some(pol) => {
-                if !pol.valid_sizing() {
-                    return Err("invalid or conflicting raise size distributions".into());
-                }
+                pol.validate_for_lock()?;
                 self.policy_sigma(node, &pol)
             }
             None => {
@@ -2469,16 +2548,87 @@ impl PreflopSolver {
                 self.average_strategy(node)
             }
         };
-        self.locks_moved |= self.point_locks.get(&(node as u32)) != Some(&sigma);
+        let changed = self.point_locks.get(&(node as u32)) != Some(&sigma);
         self.point_locks.insert(node as u32, sigma);
+        self.locks_moved |= changed;
+        if changed {
+            self.leaf_mark_moved();
+        }
+        Ok(())
+    }
+
+    /// Spot-specific lock with explicit per-action, per-class weights
+    /// (`na * 169`, action-major as `PreflopNodeView::strategy`). Lets each
+    /// hand class carry its own mix across individual raise sizes. Works at
+    /// any iteration, including 0.
+    pub fn lock_point_strategy(
+        &mut self,
+        path: &[usize],
+        strategy: Vec<f32>,
+    ) -> Result<(), String> {
+        let node = self.node_at(path)?;
+        if self.nodes[node].kind != KIND_ACTION {
+            return Err("only action nodes can be locked".into());
+        }
+        let na = self.nodes[node].actions.len();
+        let expected = na * NUM_CLASSES;
+        if strategy.len() != expected {
+            return Err(format!(
+                "strategy has {} entries, expected {na} actions x {NUM_CLASSES} classes = {expected}",
+                strategy.len()
+            ));
+        }
+        if let Some(v) = strategy.iter().find(|v| !v.is_finite() || **v < 0.0) {
+            return Err(format!(
+                "strategy frequency must be finite and >= 0, got {v}"
+            ));
+        }
+        let mut sigma = vec![0f32; expected];
+        for h in 0..NUM_CLASSES {
+            let sum: f64 = (0..na).map(|a| strategy[a * NUM_CLASSES + h] as f64).sum();
+            if !sum.is_finite() || sum > 1e9 || sum <= 1e-9 {
+                return Err(format!(
+                    "strategy for {} must sum to a positive finite weight <= 1e9, got {sum}",
+                    equity::class_label(h)
+                ));
+            }
+            for a in 0..na {
+                let v = strategy[a * NUM_CLASSES + h];
+                sigma[a * NUM_CLASSES + h] = if v == 0.0 {
+                    0.0
+                } else {
+                    (v as f64 / sum) as f32
+                };
+            }
+        }
+        let changed = self.point_locks.get(&(node as u32)) != Some(&sigma);
+        self.point_locks.insert(node as u32, sigma);
+        self.locks_moved |= changed;
+        if changed {
+            self.leaf_mark_moved();
+        }
         Ok(())
     }
 
     pub fn unlock_point(&mut self, path: &[usize]) -> Result<bool, String> {
-        let (node, _) = self.walk(path)?;
+        let node = self.node_at(path)?;
         let removed = self.point_locks.remove(&(node as u32)).is_some();
         self.locks_moved |= removed;
+        if removed {
+            self.leaf_mark_moved();
+        }
         Ok(removed)
+    }
+
+    /// Remove every active point lock; returns how many were cleared.
+    pub fn clear_point_locks(&mut self) -> usize {
+        let removed = self.point_locks.len();
+        if removed > 0 {
+            self.point_locks.clear();
+            self.locks_moved = true;
+            self.leaf_mark_moved();
+        }
+        removed
     }
 
     pub fn average_strategy(&self, node: usize) -> Vec<f32> {
@@ -3021,6 +3171,7 @@ impl PreflopSolver {
             return false;
         }
         self.iteration += 1;
+        self.locks_moved = false;
         // DCFR discounting
         let t = self.iteration as f64;
         let pos = (t.powf(DCFR_ALPHA) / (t.powf(DCFR_ALPHA) + 1.0)) as f32;
@@ -3085,6 +3236,38 @@ impl PreflopSolver {
         self.children[self.nodes[node].child_start as usize + a] as usize
     }
 
+    /// Action-index path from the root to `target` in O(depth) time.
+    /// `build()` assigns node indices in strict DFS preorder, so each child's
+    /// subtree occupies a contiguous range and binary search selects the
+    /// unique child containing `target`.
+    pub fn path_to_node(&self, target: usize) -> Option<Vec<usize>> {
+        if target >= self.nodes.len() {
+            return None;
+        }
+        let mut idx = 0usize;
+        let mut path = Vec::new();
+        while idx != target {
+            let nd = &self.nodes[idx];
+            if nd.kind != KIND_ACTION || nd.actions.is_empty() {
+                return None;
+            }
+            let cs = nd.child_start as usize;
+            let kids = &self.children[cs..cs + nd.actions.len()];
+            let pos = kids.partition_point(|&c| (c as usize) <= target);
+            if pos == 0 {
+                return None;
+            }
+            let a = pos - 1;
+            let child = kids[a] as usize;
+            if child <= idx {
+                return None;
+            }
+            path.push(a);
+            idx = child;
+        }
+        Some(path)
+    }
+
     /// Walk a path of action indices, tracking every player's reach under the
     /// average strategies. Returns (node, reaches).
     pub fn walk(&self, path: &[usize]) -> Result<(usize, Vec<Vec<f32>>), String> {
@@ -3128,6 +3311,39 @@ pub struct PfHistoryStep {
     pub chosen: Option<usize>,
 }
 
+/// One action along the line to a point-locked preflop decision.
+#[derive(Debug, Clone, Serialize)]
+pub struct PfLockLineStep {
+    pub actor: usize,
+    pub actor_pos: String,
+    pub label: String,
+    pub kind: String,
+    pub to: f64,
+}
+
+/// Summary of one active point lock, for listing locked spots in the UI.
+#[derive(Debug, Clone, Serialize)]
+pub struct PreflopLockView {
+    /// Action-index path from the root to this node (matches `/api/preflop/node`).
+    pub path: Vec<usize>,
+    /// Actions taken along `path` to reach this decision.
+    pub line: Vec<PfLockLineStep>,
+    /// Seat index of the player acting at the locked node.
+    pub actor: usize,
+    /// Seat name (`positions[actor]`).
+    pub actor_pos: String,
+    /// Pot size in bb at this decision.
+    pub pot: f64,
+    /// Situation bucket at this node (see `BUCKET_*`).
+    pub bucket: u8,
+    /// Actions and their aggregate frequencies under the lock, weighted by
+    /// the actor's arriving reach (falling back to starting-range `class_prob`
+    /// when the actor has zero arriving reach here).
+    pub actions: Vec<PActionFreq>,
+    /// True when every player along the line reaches this node with positive mass.
+    pub reachable: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PreflopNodeView {
     /// Independent-class model probability, not a card-removal-adjusted deal probability.
@@ -3162,6 +3378,8 @@ pub struct PreflopNodeView {
     pub exportable: bool,
     /// pot_share with exactly three live players: exportable to the 3-way solver.
     pub exportable3: bool,
+    /// True when this node currently holds an explicit point lock.
+    pub point_locked: bool,
     /// One entry per node along the path, plus the current node (chosen=None).
     pub history: Vec<PfHistoryStep>,
     /// Per-seat arriving range (fraction of each class's combos still held),
@@ -3460,6 +3678,7 @@ impl PreflopSolver {
             reach,
             exportable,
             exportable3,
+            point_locked: self.point_locks.contains_key(&(node as u32)),
             spr,
             history,
             reaches_all,
@@ -3475,6 +3694,92 @@ impl PreflopSolver {
                 })
                 .collect(),
         })
+    }
+
+    /// Every active point lock in tree order (sorted by DFS-preorder node index),
+    /// with its path, line of actions, reach-weighted action frequencies (falling
+    /// back to starting-range `class_prob` when the actor's arriving reach is
+    /// empty), and whether the branch is reachable under the current strategies.
+    pub fn point_locks_view(&self) -> Vec<PreflopLockView> {
+        if self.point_locks.is_empty() {
+            return Vec::new();
+        }
+        let mut idxs: Vec<u32> = self.point_locks.keys().copied().collect();
+        idxs.sort_unstable();
+        let mut out = Vec::with_capacity(idxs.len());
+        for idx in idxs {
+            let Some(path) = self.path_to_node(idx as usize) else {
+                continue;
+            };
+            let mut cur = 0usize;
+            let mut reaches = self.root_reaches();
+            let mut line = Vec::with_capacity(path.len());
+            for &a in &path {
+                let nd = &self.nodes[cur];
+                let step_actor = nd.actor as usize;
+                let act = &nd.actions[a];
+                line.push(PfLockLineStep {
+                    actor: step_actor,
+                    actor_pos: self.cfg.positions[step_actor].clone(),
+                    label: act.label.clone(),
+                    kind: act.kind.clone(),
+                    to: act.to,
+                });
+                let step_sigma = self.average_strategy(cur);
+                for h in 0..NUM_CLASSES {
+                    reaches[step_actor][h] *= step_sigma[a * NUM_CLASSES + h];
+                }
+                cur = self.child(cur, a);
+            }
+            let nd = &self.nodes[cur];
+            let actor = nd.actor as usize;
+            let na = nd.actions.len();
+            let sigma = &self.point_locks[&idx];
+            let actor_tot: f64 = reaches[actor].iter().map(|&w| w as f64).sum();
+            let use_reach = actor_tot > 1e-12;
+            let reachable = reaches
+                .iter()
+                .all(|r| r.iter().map(|&w| w as f64).sum::<f64>() > 1e-12);
+            let mut tot = 0f64;
+            let mut freqs = vec![0f64; na];
+            for h in 0..NUM_CLASSES {
+                let w = if use_reach {
+                    reaches[actor][h] as f64
+                } else {
+                    class_prob(h) as f64
+                };
+                tot += w;
+                for (a, freq) in freqs.iter_mut().enumerate() {
+                    *freq += w * sigma[a * NUM_CLASSES + h] as f64;
+                }
+            }
+            let actions = nd
+                .actions
+                .iter()
+                .enumerate()
+                .map(|(a, act)| PActionFreq {
+                    label: act.label.clone(),
+                    kind: act.kind.clone(),
+                    to: act.to,
+                    freq: if tot > 1e-12 {
+                        (freqs[a] / tot) as f32
+                    } else {
+                        0.0
+                    },
+                })
+                .collect();
+            out.push(PreflopLockView {
+                path,
+                line,
+                actor,
+                actor_pos: self.cfg.positions[actor].clone(),
+                pot: nd.pot,
+                bucket: nd.bucket,
+                actions,
+                reachable,
+            });
+        }
+        out
     }
 
     /// Conditional ranges + pot/stack for a heads-up flop terminal, in the

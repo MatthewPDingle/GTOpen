@@ -13,6 +13,8 @@ fn app(state: &Arc<AppState>) -> Router {
         .route("/api/preflop/solve", post(pf_solve))
         .route("/api/preflop/hero", post(pf_hero))
         .route("/api/preflop/trust", post(pf_trust))
+        .route("/api/preflop/save", post(pf_save_game))
+        .route("/api/preflop/load", post(pf_load_game))
         .with_state(state.clone())
 }
 
@@ -207,4 +209,43 @@ async fn preflop_trust_dial_is_refused_mid_solve() {
     .await;
     assert_eq!(code, StatusCode::CONFLICT);
     assert!(status(&state).trust.is_none());
+}
+
+#[tokio::test]
+async fn pf_load_game_restores_trust_seats_for_hero_mode_save() {
+    struct RemoveFile(std::path::PathBuf);
+    impl Drop for RemoveFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_dir("saves/preflop");
+            let _ = std::fs::remove_dir("saves");
+        }
+    }
+    let state = hero_session();
+    let _save_guard = crate::PF_SAVE_TEST_LOCK.lock().await;
+    let save_name = format!("pf-trust-load-{}", std::process::id());
+    let _cleanup = RemoveFile(pf_game_path(&save_name).unwrap());
+    let (code, out) = post_json(
+        &state,
+        "/api/preflop/save",
+        serde_json::json!({"name": &save_name}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{out}");
+
+    let fresh = Arc::new(AppState::default());
+    let (code, out) = post_json(
+        &fresh,
+        "/api/preflop/load",
+        serde_json::json!({"name": &save_name}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{out}");
+    let st = status(&fresh);
+    assert_eq!(st.hero, Some(0));
+    assert_eq!(
+        st.trust_seats,
+        vec![1, 2],
+        "loaded hero-mode game with profiled opponents must populate trust_seats"
+    );
 }

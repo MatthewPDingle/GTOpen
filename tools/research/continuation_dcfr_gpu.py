@@ -175,8 +175,9 @@ class GPU(Layout):
                                self.slots, self.val)
 
     def discount(self, t):
-        self.driver.launch('pf_discount_nodes', len(self.order), self.nodes, len(self.order), self.na,
-                           self.off, self.src, self.regrets_gpu, self.sums_gpu, *discounts(t))
+        self.driver.launch('pf_discount_nodes', len(self.order), self.nodes, len(self.order),
+                           self.actor, self.na, self.off, self.src, 0,
+                           self.regrets_gpu, self.sums_gpu, *discounts(t))
 
     def average(self):
         avg = np.full((6, 3, 2), .5)

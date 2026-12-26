@@ -187,6 +187,15 @@ fn validate_header(s: &PreflopSolver, header: &Header) -> Result<(), String> {
                 "point lock at node {idx}: invalid frequency {v} (must be finite and >= 0)"
             ));
         }
+        for h in 0..NUM_CLASSES {
+            let sum: f64 = (0..na).map(|a| sigma[a * NUM_CLASSES + h] as f64).sum();
+            if (sum - 1.0).abs() > 1e-2 {
+                return Err(format!(
+                    "point lock at node {idx}: class {} frequencies sum to {sum} (expected 1.0)",
+                    super::equity::class_label(h)
+                ));
+            }
+        }
     }
     Ok(())
 }
