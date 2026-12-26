@@ -1,7 +1,0 @@
-{
-  "expected": true,
-  "type": "ValueError",
-  "message": "Native receipt lacks this successful launch or expected operational bounds",
-  "reductions": 0,
-  "native_process_launched": false
-}

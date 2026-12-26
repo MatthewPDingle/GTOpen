@@ -1,7 +1,0 @@
-{
-  "expected": true,
-  "type": "ValueError",
-  "message": "Direct output must match a unique actual argv destination in the owned folder",
-  "reductions": 0,
-  "native_process_launched": false
-}

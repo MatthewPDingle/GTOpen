@@ -30,31 +30,24 @@ The recorded validation includes resuming both compressed and f32 saves.
 
 ## Filename too long
 
-Git on Windows refuses file names past 260 characters, counted from the drive
-letter, unless it is told to allow them. Some research records in this
-repository are longer than that by themselves, so a shorter folder does not
-help, and neither does the long path switch in Windows. A plain `git clone`
-ends with "Filename too long" and "Clone succeeded, but checkout failed", and
-a `git pull` can stop the same way.
+Until late December 2026 this repository held research records with file names
+longer than Git on Windows accepts, so a `git clone` or a `git pull` could stop
+with "Filename too long". Those records have left the current version, and a new
+copy no longer meets the problem.
 
-A new copy needs the setting in the clone command:
-
-```powershell
-git clone -c core.longpaths=true https://github.com/MatthewPDingle/GTOpen.git
-```
-
-A copy that already stopped, in a clone or in a pull, does not have to be
-downloaded again. Open PowerShell in the `GTOpen` folder and run this one line:
+A copy that stopped this way does not have to be downloaded again. Open
+PowerShell in the `GTOpen` folder and run this one line:
 
 ```powershell
-git config core.longpaths true; git reset --hard origin/master
+git config core.longpaths true; git fetch; git reset --hard origin/master; git clean -fdxq research web/research
 ```
 
 It puts GTOpen's own files back as they are on GitHub, so any edits you made to
-them are lost. Your saves are not touched.
+them are lost. It also empties the two research folders of everything that is
+not GTOpen's, files of your own included. Your saves are not touched.
 
-The setting belongs to that one folder. It needs no administrator rights and
-no change to Windows itself.
+An older commit still has the long names. To look at one on Windows, run
+`git config core.longpaths true` in the folder first.
 
 ## Shortcut settings
 
