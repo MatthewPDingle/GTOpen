@@ -27,11 +27,15 @@ on Windows; WSL works), Rust, and a Google account with Colab compute units.
 - **Several commands on one machine:** repeat `--step`. Starting a machine
   takes longer than most tests, so put them together.
 - **Compare with another version:** start a step with `@` and any git name.
-  Both versions run on the same card, one after the other:
+  Each is built in a folder of its own, and both run on the same card, one
+  after the other:
   ```sh
   python3 tools/cloud-gpu/cloud_gpu.py run --step '@origin/master cargo test --release --features gpu -p solver --test gpu_bench -- --ignored --nocapture' --step 'cargo test --release --features gpu -p solver --test gpu_bench -- --ignored --nocapture'
   ```
 - **Something that is not cargo:** `--step 'cargo build --release --features gpu -p solver' --step 'sh ./target/release/solve-cli ...'`
+  `sh` only marks the step: bash runs what follows it, so a script is
+  `sh python3 my.py`. A step with `@` starts in that version's own folder: give
+  it a file you sent by its full path.
 - **Files:** what git knows and what you changed travel by themselves.
   `--send PATH` adds a file git ignores, `--get 'PATTERN'` brings back files the
   job wrote. `research/`, `web/research/` and `docs/` are left out; `--need

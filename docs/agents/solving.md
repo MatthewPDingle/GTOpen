@@ -73,7 +73,7 @@ every warm start does, with an empty average and the clock at `WARM_CLOCK`.
   solve is over before the pass pays. 5090, to 0.3%, 2026-12-23: two players
   22 flops 65.6 to 58.3 s and four with rich sizes 60.5 to 57.6 s; three
   players Ks9d4c 236 to 183 s, Td9d6h 129 to 92 s. Three players from 400
-  million entries since 1.72.3 (800 before; #322): 5090, 2026-12-26, mean of
+  million entries since 1.72.4 (800 before; #322): 5090, 2026-12-26, mean of
   two, Ks9s4c and Td9d6h with 20 bb in the pot and 90 behind (420 million) 24.3
   to 22.5 and 24.2 to 22.2 s, Ks9d4c 30:85 (630 million) 40.4 to 34.5 s.
   Smaller ones are not timed. A pass of 200 rounds or with 30:24 groups is no
@@ -82,6 +82,8 @@ every warm start does, with an empty average and the clock at `WARM_CLOCK`.
   real game stood at 2.2 and 2.9%): never show it. So the server shows no
   accuracy before the real game is measured, and STOP during the pass still
   plays and measures one round of the real game.
+- With three players that round is given up 10 seconds after STOP, and the spot
+  is back to unsolved (see STOP below).
 - `iteration` in the status runs from 0 to 20 during the pass and goes on from
   there; the time includes the pass. If anything about the pass fails, the
   solve starts from nothing.
@@ -89,6 +91,29 @@ every warm start does, with an empty average and the clock at `WARM_CLOCK`.
   small: a test switch, not a setting. Tests:
   `tests/first_pass.rs` (card), those in `clusters.rs`; manual bench
   `tests/first_pass_bench.rs`.
+
+## STOP on the card, and the solve after it
+
+- THREE PLAYERS ON A SMALL CARD. A big flop is solved a few turn cards at a
+  time there, and one round can take ten seconds and more. STOP used to wait
+  for the round, then for the last accuracy check (two rounds of work at least,
+  much longer where the turn cards take turns) and the copy (#326): 116 s on a
+  rented T4 with 7.4 GB free, where a round took 7 to 15 s. It takes 3 now, 15
+  during the first pass. Now a round of half a second or more waits for the
+  card between its parts and asks for STOP there
+  (`MwGpuSolver::iterate_until`); a shorter one is played to its end, because
+  the waiting would cost it time. The last check, and the one round a warm
+  start needs before it has anything to show, have to be over 10 seconds after
+  STOP (`LastWords`); a check that cannot be, going by the quickest round so
+  far, is not even begun. What part of a round had changed stays changed and
+  does not count as a round. Without a last check, `exploit_pct` is still the
+  one of the last check in `history`.
+- A SOLVE THAT STARTS WHILE ANOTHER IS STOPPING waits until that one has given
+  back its graphics memory (`crates/server/src/card.rs`; the Preflop Lab says
+  so, `phase: "waiting"`). Before, it could find the card full and stay on the
+  processor. It does not wait for a solve that simply runs: on a card with
+  room for both, they share it. Whatever takes graphics memory for a solve the
+  user starts takes a `CardUse` first, and drops it last.
 
 ## When a solve checks its accuracy
 

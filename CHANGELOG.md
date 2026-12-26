@@ -2,12 +2,20 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.72.3 - 2026-12-26
+## 1.72.4 - 2026-12-26
 
 - Three-player flops of middle size solve faster on your graphics card. The quick first pass, which plays a much smaller version of the spot first and starts the real solve from what that learned, now helps these too. Until now only the biggest three-player flops got it.
 - Measured on an RTX 5090, to 0.3% of the pot: K♠9♠4♣ with 20 bb in the pot and 90 behind went from 24.3 to 22.5 seconds, T♦9♦6♥ from 24.2 to 22.2, and K♠9♦4♣ with 30 bb in the pot and 85 behind from 40.4 to 34.5. Smaller flops are solved as before.
 - As with the big flops, no accuracy is shown while the first pass runs, here about 6 seconds.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, who proposed it (pull request 322).
+
+## 1.72.3 - 2026-12-26
+
+- After the flop, three players: STOP gives the graphics card back within seconds, also on a card where one round of a big flop takes a long time. It used to finish the round, then measure the accuracy, which could take more than a minute there. Now it leaves the round where it is, and measures only where that is done within ten seconds.
+- Where there was no time for that measurement, the line under SOLVE says which round the accuracy is from: "stopped · iter 57 · 1.32% at iter 50". STOP before the first round is over leaves the spot built and not solved.
+- The round count of a three-player solve now moves every round. It used to stand still for ten, so a slow solve looked stuck at 0.
+- A Preflop Lab solve started while a postflop solve is still stopping waits for the graphics card, and says so. It could find the card full before, and solve on the processor instead. The same goes for a postflop solve started while the Preflop Lab is stopping.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu for the report (issue 326).
 
 ## 1.72.2 - 2026-12-26
 

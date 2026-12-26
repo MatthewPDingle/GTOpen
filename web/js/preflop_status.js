@@ -25,6 +25,8 @@ export function runningLabel(st, { clock, shown = 0, earlyPreviews = true, stopp
     const checking = st.phase === 'final_check' || st.phase === 'measuring';
     return `stopping · ${head}${checking ? ' · checking final accuracy…' : ''}`;
   }
+  // the postflop solve just stopped still holds the graphics card
+  if (st.phase === 'waiting') return `waiting for the stopped solve to free the GPU · ${clock}`;
   if (st.phase === 'publishing') return `solving · ${head} · publishing preview…`;
   if (st.phase === 'measuring') return `solving · ${head} · measuring accuracy…`;
   if (st.gap_total > 0) return `solving · ${head} · gap ${st.gap_total.toFixed(4)} \u2192 ${TARGET}`;
