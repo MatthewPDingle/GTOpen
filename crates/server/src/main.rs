@@ -1831,6 +1831,8 @@ fn gpu_solve_inner(
     loop {
         // locks that changed come before STOP: the accuracy on show for a
         // stopped solve is that of the spot with them
+        let stopping = stop.load(Ordering::Relaxed);
+        let mut restarted = false;
         let g = lock_gen.load(Ordering::Relaxed);
         if g != seen_gen {
             seen_gen = g;
@@ -1838,8 +1840,14 @@ fn gpu_solve_inner(
             // keep the device's dual progress for fits that stay, then a fit
             // added mid-solve restarts its node's average on both sides
             gpu.download_fits(&mut s)?;
-            let fresh = s.prepare_fits();
-            if s.locks_moved() {
+            // (a solve that stops here keeps what it has learned: the next
+            // SOLVE restarts it, as on the processor)
+            let fresh = if stopping {
+                Vec::new()
+            } else {
+                s.prepare_fits()
+            };
+            if s.locks_moved() && !stopping {
                 if gpu.groups().is_empty() {
                     // counted on the card: the copy here is of the last sync
                     s.restart_after_locks(gpu.iteration);
@@ -1856,11 +1864,17 @@ fn gpu_solve_inner(
                 plan.restart(base);
                 level_start = std::time::Instant::now();
                 app.status.lock().unwrap().history.clear();
+                restarted = true;
+            } else if stopping {
+                // an accuracy measured in this very round is without the locks
+                let mut st = app.status.lock().unwrap();
+                st.history.pop_if(|h| h.iteration == gpu.iteration);
             }
         }
-        // a warm start has no strategy to show before its first round
-        let bare = base == solver::warm::WARM_CLOCK && gpu.iteration == base;
-        if stop.load(Ordering::Relaxed) && !bare {
+        // a warm start has no strategy to show before its first round, nor has
+        // a solve whose averages were just restarted
+        let bare = restarted || (base == solver::warm::WARM_CLOCK && gpu.iteration == base);
+        if stopping && !bare {
             let mut s = lock_unpoisoned(&solver);
             // the number shown for a stopped solve belongs to what it leaves
             // (best response on the device, as at every check)

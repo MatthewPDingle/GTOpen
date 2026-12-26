@@ -155,3 +155,91 @@ async fn a_lock_in_the_last_round_counts() {
     assert!(st.gpu && st.state == "done", "{}", st.gpu_note);
     assert_shown_is_real(&solver, &st);
 }
+
+fn station() -> solver::query::PostflopStats {
+    solver::query::PostflopStats {
+        contextual_betting: None,
+        cbet: [40.0; 3],
+        fold_to_bet: [15.0; 3],
+        raise_bet: 2.0,
+        donk: 10.0,
+        bet_size: "min".into(),
+        lead: None,
+        stab: None,
+        bet_pct: None,
+    }
+}
+
+/// How far the first decision's play is from "every action as often", which is
+/// what a solve shows that has learned nothing.
+fn learned(solver: &Arc<Mutex<Solver>>) -> f32 {
+    let mut s = lock_unpoisoned(solver);
+    s.ensure_symmetric();
+    let view = s.node_view(&[]).unwrap();
+    let hands = &view.players[view.player.unwrap() as usize].hands;
+    let plays = hands.iter().filter_map(|h| h.strategy.as_ref());
+    plays
+        .flat_map(|play| play.iter().map(|x| (x - 1.0 / play.len() as f32).abs()))
+        .fold(0.0, f32::max)
+}
+
+/// `change` and STOP come within the same round of a solve, with the last
+/// player a calling station from the start if `station_first`. The solve keeps
+/// what it has learned.
+async fn stop_right_after(
+    station_first: bool,
+    change: impl Fn(&mut Solver),
+) -> (Arc<Mutex<Solver>>, StatusInfo) {
+    let state = Arc::new(AppState::default());
+    let solver = build(&state, "KsQs2d").await;
+    if station_first {
+        let mut s = lock_unpoisoned(&solver);
+        s.lock_profile(1, &station(), Some(1)).unwrap();
+    }
+    start(&state, 0.0, 1_000_000).await;
+    while status(&state).iteration < WARM_CLOCK + 10 {
+        pause().await;
+    }
+    let (_, lock_gen) = session_solver(&state).unwrap();
+    let stop = lock_unpoisoned(&state.session)
+        .as_ref()
+        .unwrap()
+        .stop
+        .clone();
+    {
+        let mut s = lock_unpoisoned(&solver);
+        change(&mut s);
+        lock_gen.fetch_add(1, Ordering::Relaxed);
+        stop.store(true, Ordering::Relaxed);
+    }
+    let st = end(&state).await;
+    assert!(st.gpu && st.state == "stopped", "{}", st.gpu_note);
+    let far = learned(&solver);
+    assert!(far > 0.3, "the first decision is played at random ({far})");
+    assert!(lock_unpoisoned(&solver).iteration > 0);
+    (solver, st)
+}
+
+#[tokio::test]
+async fn a_player_model_right_before_stop_keeps_the_solve() {
+    let (solver, st) = stop_right_after(false, |s| {
+        s.lock_profile(1, &station(), Some(1)).unwrap();
+    })
+    .await;
+    assert_shown_is_real(&solver, &st);
+}
+
+#[tokio::test]
+async fn a_trust_level_right_before_stop_keeps_the_solve() {
+    let (solver, st) = stop_right_after(true, |s| s.set_trust(Some(0.5)).unwrap()).await;
+    assert_shown_is_real(&solver, &st);
+}
+
+/// (The accuracy is measured before the fit becomes a lock.)
+#[tokio::test]
+async fn a_least_ev_loss_lock_right_before_stop_keeps_the_solve() {
+    let _ = stop_right_after(false, |s| {
+        s.add_fit(&[], &[0.6, 0.4], "fit".into()).unwrap();
+    })
+    .await;
+}
