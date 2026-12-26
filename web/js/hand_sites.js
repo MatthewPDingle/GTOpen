@@ -591,7 +591,7 @@ function partyNotes(lines, notes) {
 // with no move to write down) makes this wrong, and then the sums say so.
 function blindsFromButton(d, sb, bb) {
   const seats = d.seats.filter(s => s.plays).sort((a, b) => a.no - b.no);
-  if (seats.length < 2) return;
+  if (seats.length < 2 || !Number.isFinite(d.button)) return;
   const from = [...seats.filter(s => s.no > d.button), ...seats.filter(s => s.no <= d.button)];
   if (seats.length === 2) from.reverse();
   const paid = s => d.moves.reduce((a, o) => a + (o.seat === s && o.a === 'ante' ? o.x : 0), 0);

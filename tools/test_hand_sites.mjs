@@ -297,6 +297,9 @@ Quiet checks
 Quiet shows [ Kc, Qc ]high card, Ace.
 mossgarden shows [ Ah, Kd ]a pair of Aces.
 mossgarden wins 1,060 chips from the main pot with a pair of Aces.`).odd, 'a move is missing');
+  // without its button line nobody can say who had them: that hand is left out, the others are read
+  const { hands, skipped } = readHistory(`${swap(tour, 'Seat 6 is the button\n', '')}\n\n${limped}`);
+  assert.deepEqual([hands, skipped], [[one(limped)], 1]);
   // a player who sat down as the hand began has no seat in the file
   assert.equal(one(limped.replace(/^Seat 6: .*\n/m, '')).odd, 'a player has no seat in the file');
   assert.equal(readHistory(shove.replace("NL Texas Hold'em", "PL Omaha")).left.other, 1);
