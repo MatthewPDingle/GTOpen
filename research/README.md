@@ -20,11 +20,12 @@ commit that had them:
 
 A report may name such a file without linking to it: look for the same path there.
 
-To put them back in a copy of your own, run these in its folder. The first is
-only for a copy made with `--depth 1`, and downloads about 1 GB:
+To put them back in a copy of your own, run these in its folder. The first brings
+the whole history, more than 1 GB; leave it out in a copy that has it. In a copy
+made with `--depth 1` it is `git fetch --unshallow` instead:
 
 ```sh
-git fetch --unshallow
+git fetch --refetch --no-filter
 git config core.longpaths true
 git restore --overlay --source 70c66b46c16e6feeca67e354e4b61f4b872fad4f -- research web/research
 ```
