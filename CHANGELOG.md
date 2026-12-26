@@ -2,10 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.72.5 - 2026-12-27
+## 1.72.6 - 2026-12-27
 
 - This version puts right what went wrong in earlier ones. What could lose your work or show a wrong number comes first.
-- My Hands keeps what you saved. Two windows that saved one session at the same moment lost it. A file dropped while GTOpen did not answer replaced a session you had checked, and a session begun with a typed hand replaced the one another device began that evening. With a full disk, CHECK ALL AGAIN also lost the results of the check before.
+- My Hands keeps what you saved. Two windows that saved one session at the same moment lost it. A file dropped while GTOpen did not answer replaced a session you had checked, and a session begun with a typed hand replaced the one another device began that evening. With a full disk, CHECK ALL AGAIN also lost the results of the check before. And a hand typed in on your phone while your PC checked that session was gone when the check ended.
 - My Hands: a check no longer mixes two preflop games. It did when another game was opened in the Preflop Lab while the check ran, and when CHECK THE NEW HAND found a game there with as many seats and chips but other raise sizes or another rake. CHECK THE REST and WHY work on the session as it is now, also when another window changed it.
 - My Hands: a note you write during a check stays on the page, a session you open during a check shows its own flops and notes, and hands PokerStars dealt before ten in the morning keep their time of day.
 - STOP no longer leaves the whole page without an answer. While the last accuracy check of a wide flop ran, 15 seconds and more, a few clicks in Browse were enough for that. SOLVE during a SAVE of a big solve did the same.
@@ -22,7 +22,16 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Setup: the line at the top keeps the position names of the open spot while you prepare another one, and SPEED no longer shows the number of the solve before. The right mouse button no longer paints in the range grid. SOLVE works in a browser whose storage is full.
 - Another website can no longer stop a solve or throw your locks away through your browser.
 - Linux: `start.sh` finds an NVIDIA card's driver also on a computer with a long list of libraries and without `nvidia-smi`. It could say that there is none and build GTOpen without the card.
-- What is in the page works after a refresh, the rest arrives the next time GTOpen is restarted (it rebuilds itself).
+- What is in the page works after a refresh, the rest arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found and fixed all but one of these (pull request 339).
+
+## 1.72.5 - 2026-12-27
+
+- My Hands and Practice: your call or raise is now compared with folding every time. Where the solve's whole range folds less than 5% of the time, the fold was left out, so a call that was worse than folding could show as no loss at all.
+- Hands you checked before get the corrected grade too, with nothing solved again. Refresh the page.
+- Folding where the solve hardly ever folds no longer sets off an extra solve of the flop. And where a rare bet of yours does, WHY keeps the comparison with a check or a bet the range makes 5% to 10% of the time; it used to drop out.
+- The replay's pot, stacks and result are right where the big blind alone pays the ante and where a player posts a dead blind, in files you drop from now on. A hand where the all-in was cashed out and the file names no winner shows your result.
+- Hand histories with amounts such as "€1,50" are read, and so are those whose first line starts with a name such as "PokerStars.es".
+- The solver part of this arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and fixed all but the second point (pull request 350).
 
 ## 1.72.4 - 2026-12-26
 
