@@ -1,5 +1,6 @@
 /target
 /saves
+/crates/server/saves
 /screenshots
 *.gto
 node_modules
