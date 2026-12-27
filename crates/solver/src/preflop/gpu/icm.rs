@@ -1,9 +1,10 @@
 //! ICM payoffs on the GPU. Before each traverser's terminal pass,
 //! `pf_icm_prepare` (icm.cu) rewrites that traverser's pot amounts and
 //! investments so the chip-EV terminal kernels return ICM values; see
-//! `IcmTables` in preflop/icm.rs for the model and the CPU reference. With
-//! bounties or a side game `pf_icm_split` then adds what split all-ins are
-//! worth.
+//! `IcmTables` in preflop/icm.rs for the model and the CPU reference. When
+//! two-player all-ins have a non-zero split-pot correction (non-linear ICM
+//! payouts, bounties, or a side game), `pf_icm_split` then adds what split
+//! all-ins are worth.
 use super::*;
 
 pub(super) struct IcmGpu {
@@ -31,9 +32,9 @@ pub(super) struct IcmGpu {
     d_commit: CudaSlice<f32>,
     d_wins: CudaSlice<f32>,
     d_needs_odds: CudaSlice<u32>,
-    /// All-ins between two players in a game with bounties or a side game
-    /// (none in others).
-    split_count: u32,
+    /// All-ins between two players with a non-zero split-pot correction
+    /// (none in affine ICM without bounties).
+    pub(super) split_count: u32,
     d_split_terms: CudaSlice<u32>,
     d_split: CudaSlice<f32>,
     /// Chance of a split per pair of classes, the blockers' weights and the
@@ -219,8 +220,8 @@ impl PreflopGpu {
         Ok(())
     }
 
-    /// Add what split all-ins are worth to traverser p, in a game with
-    /// bounties or a side game. Runs after the showdown kernels, before
+    /// Add what split all-ins are worth to traverser p, when split-pot
+    /// corrections are active. Runs after the showdown kernels, before
     /// blockers rescale.
     pub(super) fn icm_split(&mut self, p: i32) -> Result<(), String> {
         let Some(icm) = &self.icm else { return Ok(()) };

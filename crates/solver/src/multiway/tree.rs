@@ -48,7 +48,7 @@ pub struct MwTreeConfig {
     /// three players in the order of the tree. The main pot decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side_gains: Option<crate::side_game::Gains>,
-    /// Tree shape switch for old saves. Until 1.74.0 a player with chips the
+    /// Tree shape switch for old saves. Until 1.74.1 a player with chips the
     /// others cannot match had the all-in threshold measured on the whole
     /// stack, and an all-in for less than a full raise let a player who had
     /// already acted raise again. Unset builds the tree without either;
