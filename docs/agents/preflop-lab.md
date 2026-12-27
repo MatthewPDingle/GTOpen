@@ -197,6 +197,17 @@ max-exploit; 409 while running), `hero`, `lock`/`unlock`, `save`/`load`/`saves`
 (named baselines — save solved baselines, reloading beats re-solving),
 `export` (send a HU flop node to the postflop solver).
 
+A hero with a dial set and at least one profiled opponent saves as
+`GTOPREFLOPG` (v16). Even at 100% the free opponents learn for the EV
+readout. The header records the level, the profiled opponents in seat
+order and the pruning setting. Two compact free blocks follow the table
+and any hero backup. The loader rebuilds their offsets and counts both
+the backup and the free seats against `PREFLOP_MAX_ARENA_MB`. Other
+games keep their previous formats. Server level 43 returns `hero`,
+`trust` and `trust_seats` on load and session adoption. The page falls
+back to status with older servers. See `crates/solver/tests/rnr_save.rs`,
+`preflop_trust_tests` and `node tools/test_trust_load.mjs`.
+
 `HudStats` for `generate`: `vpip, pfr, threebet, fold_to_3bet, squeeze,
 fourbet?, flatten` (naiveté 0..1), `raise_size` ("min"/"max"), and measured
 overrides `cont_vs_raise?` / `cont_squeeze?` (use these — the VPIP-derived

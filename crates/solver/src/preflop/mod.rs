@@ -1275,6 +1275,17 @@ impl PreflopSolver {
     }
 
     pub fn new(cfg: PreflopConfig, eq: Arc<EquityTable>) -> Result<Self, String> {
+        Self::new_with_saved_arenas(cfg, eq, None, &[])
+    }
+
+    /// Loading also needs the hero's table backup and, for RNR, the free
+    /// types. Budget them in the usual size walk, before allocating the tree.
+    fn new_with_saved_arenas(
+        cfg: PreflopConfig,
+        eq: Arc<EquityTable>,
+        backup: Option<usize>,
+        free: &[usize],
+    ) -> Result<Self, String> {
         let mut realization_note = String::new();
         let fit = if cfg.realization == "calibrated" || balanced_family(&cfg.realization) {
             match RealizationFit::load_default() {
@@ -1291,8 +1302,14 @@ impl PreflopSolver {
         };
         let n = validate(&cfg)?;
         // size pre-check with full numbers (build() re-guards as a backstop)
-        let est = estimate_tree(&cfg)?;
-        let mb = est.arena_len as f64 * 8.0 / 1e6;
+        let (est, seat_len) = estimate_by_seat(&cfg)?;
+        let extra = backup
+            .into_iter()
+            .chain(free.iter().copied())
+            .map(|seat| seat_len.get(seat).copied().ok_or("invalid saved seat"))
+            .sum::<Result<u64, _>>()?;
+        let offsets = if free.is_empty() { 0 } else { est.nodes * 4 };
+        let mb = ((est.arena_len + extra) * 8 + offsets) as f64 / 1e6;
         let (lim_n, lim_mb) = (limit_nodes(), limit_arena_mb());
         if est.truncated || est.nodes > lim_n || mb > lim_mb {
             // name the limit that was actually hit and how to raise it
@@ -4695,9 +4712,14 @@ impl PreflopSolver {
         ))
     }
 
-    /// Estimated arena memory in MB (regrets + strategy sums).
+    /// Arena memory in MB, including the hero backup and free types.
     pub fn arena_mb(&self) -> f64 {
-        (self.arena_len * 2 * 4) as f64 / 1e6
+        let backup = self.hero_backup.as_ref().map_or(0, |b| b.regrets.len() * 8);
+        let free = self
+            .pf_free
+            .as_ref()
+            .map_or(0, |f| f.len * 8 + f.off.len() * 4);
+        (self.arena_len * 8 + backup + free) as f64 / 1e6
     }
 }
 
@@ -5359,6 +5381,10 @@ pub struct GpuCounts {
 /// included), so `truncated` always means "over the real limit" — absurd
 /// configs still return quickly because counting stops there.
 pub fn estimate_tree(cfg: &PreflopConfig) -> Result<TreeEstimate, String> {
+    estimate_by_seat(cfg).map(|(est, _)| est)
+}
+
+fn estimate_by_seat(cfg: &PreflopConfig) -> Result<(TreeEstimate, [u64; MAX_SEATS]), String> {
     let n = validate(cfg)?;
     let cap = limit_nodes()
         .saturating_add(limit_nodes() / 10)
@@ -5367,6 +5393,7 @@ pub fn estimate_tree(cfg: &PreflopConfig) -> Result<TreeEstimate, String> {
         cfg,
         n,
         cap,
+        seat_len: [0; MAX_SEATS],
         est: TreeEstimate {
             nodes: 0,
             action_nodes: 0,
@@ -5402,7 +5429,7 @@ pub fn estimate_tree(cfg: &PreflopConfig) -> Result<TreeEstimate, String> {
         est.gpu.multiway_seat_tables += count;
         est.gpu.multiway_max_seat_tables = est.gpu.multiway_max_seat_tables.max(count);
     }
-    Ok(est)
+    Ok((est, walk.seat_len))
 }
 
 /// validate() allows 2..9 seats.
@@ -5412,6 +5439,7 @@ struct CountWalk<'a> {
     cfg: &'a PreflopConfig,
     n: usize,
     cap: u64,
+    seat_len: [u64; MAX_SEATS],
     est: TreeEstimate,
     /// Action nodes per depth.
     levels: Vec<u64>,
@@ -5442,6 +5470,7 @@ impl CountWalk<'_> {
         let acts = legal_actions_of(self.cfg, &st, actor);
         self.est.action_nodes += 1;
         self.est.arena_len += (acts.len() * NUM_CLASSES) as u64;
+        self.seat_len[actor] += (acts.len() * NUM_CLASSES) as u64;
         if self.levels.len() <= depth {
             self.levels.resize(depth + 1, 0);
         }

@@ -65,6 +65,24 @@ Where those hands leave no room, the model misses its percentage and
 target mix instead: on K72 rainbow a model folding 70% folded such hands in one
 river spot out of four.
 
+## Trust the read in saved solves
+
+With a profile lock and trust below 100%, `.gto` uses `GTOSOLVE5` for
+cash, ICM and side games. The header records the player and probability.
+The free player's regrets and strategy sums follow the four usual blocks.
+PCFR+ also saves all three prediction blocks. Other solves keep their old
+formats. A legacy save contains no evidence of an earlier trust level.
+
+`SavedSolve::open` checks the file and rebuilds the tree before the server
+releases the current session. Restore the dial directly since setting it
+as an edit would restart the averages. Browse gets the level from `/api/status` and the player from the profile locks even without a local
+Lab export; `/api/status` also reports the session's `algorithm` as read-only metadata (HU RE-SOLVE
+omits `algorithm` so the server preserves the loaded solver's method). Keep the saved spelling of unchanged ranges and the
+heads-up raise cap when comparing SETUP to the file. A false difference
+here rebuilds the tree and loses all the locks. See
+`crates/solver/tests/rnr_save.rs`, the server's `trust_tests`,
+`node tools/test_trust_load.mjs` and `node tools/test_open_in_browse.mjs`.
+
 ## Position names
 
 Position names of a two-player spot (BB, BTN; `web/js/positions.js`,

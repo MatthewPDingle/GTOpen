@@ -650,6 +650,10 @@ struct StatusInfo {
     /// What happened to the fits when the last solve ended.
     #[serde(default)]
     fit_note: String,
+    /// Read-only session metadata reporting the solver's active CFR algorithm
+    /// ("dcfr", "cfr+", "pcfr+") for status inspection and resumed saves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    algorithm: Option<&'static str>,
     /// "Trust the read" dial of the session (None = unset, plays as 1).
     #[serde(default)]
     trust: Option<f32>,
@@ -1333,7 +1337,7 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
     });
     let first_trust = sweep_levels.as_ref().map(|l| l[0]).or(req.trust);
 
-    {
+    let algorithm = {
         let mut solver = lock_unpoisoned(&session.solver);
         // A loaded save can already select PCFR+ without prediction arenas.
         // Gate the effective algorithm even when the request omits it.
@@ -1412,7 +1416,8 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
         if let Some(t) = first_trust {
             solver.set_trust(Some(t)).map_err(bad_request)?;
         }
-    }
+        algo.name()
+    };
 
     session.stop.store(false, Ordering::Relaxed);
     state.discard_solve.store(false, Ordering::Relaxed);
@@ -1432,6 +1437,7 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
         status.error = String::new();
         status.history.clear();
         status.fit_note = String::new();
+        status.algorithm = Some(algorithm);
         if let Some(t) = first_trust {
             status.trust = Some(t);
         }
@@ -2304,8 +2310,9 @@ async fn pf_stop_and_join(state: &Arc<AppState>) -> Result<(), ApiError> {
 }
 
 /// Install a freshly built/loaded preflop session, reaping any worker that
-/// raced in against the OLD session first. `pf_stop_and_join` runs before the
-/// long build/load, but the preflop mutex is free WHILE it runs, so a
+/// is running against the OLD session first. A load leaves the current solve
+/// alone until its file is fully validated. A build calls `pf_stop_and_join`
+/// first, but the preflop mutex is free while the tree is built, so a
 /// concurrent pf_solve can pass its 409 check (the old worker was just
 /// joined, status is no longer "running") and legitimately spawn a worker
 /// against the session about to be replaced. pf_solve holds the mutex for its
@@ -3861,13 +3868,13 @@ async fn pf_load_game(
     State(state): State<Arc<AppState>>,
     Json(req): Json<PfGameName>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    // Validate the name and file existence before stopping a running solve so
-    // a typo or missing save never kills active work.
+    // Let pf_install_session halt and join the previous worker only once
+    // the whole save (including the free blocks) has passed validation.
     let path = pf_game_path(&req.name).map_err(bad_request)?;
     std::fs::File::open(&path).map_err(|e| bad_request(format!("{}: {e}", path.display())))?;
-    // stop AND join a running preflop solve before replacing the session
-    pf_stop_and_join(&state).await?;
     let loaded = tokio::task::spawn_blocking(move || {
+        // load_game checks PREFLOP_MAX_ARENA_MB against the table,
+        // hero backup, and the profiled seats' free arenas before allocation.
         let loaded =
             solver::preflop::PreflopSolver::load_game(path.to_str().unwrap(), preflop_equity())?;
         let size = PfSize::of(&loaded);
@@ -3894,6 +3901,9 @@ async fn pf_load_game(
         "action_nodes": loaded.nodes.iter().filter(|n| n.kind == 0).count(),
         "arena_mb": loaded.arena_mb(),
         "iteration": loaded.iteration,
+        "hero": loaded.hero,
+        "trust": loaded.trust(),
+        "trust_seats": loaded.trust_seats(),
         "seats": seats,
         "locks": locks,
         "plan": size.plan(),
@@ -3954,6 +3964,8 @@ async fn pf_session_info(
             "seats": seats,
             "locks": s.point_locks_view(),
             "hero": s.hero,
+            "trust": s.trust(),
+            "trust_seats": s.trust_seats(),
             "frozen": s.seat_frozen,
             "realization_note": s.realization_note,
             "multiway_equity_model": s.multiway_equity_model(),
@@ -6934,114 +6946,30 @@ async fn save_solve(
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
-/// Mirrors solver::save's on-disk magic so a save can be validated without
-/// loading it (the full loader stays in solver::save and remains the single
-/// authority on the format).
-const SAVE_MAGIC: &[u8] = b"GTOSOLVE2\n";
-/// Tournament (ICM) saves.
-const SAVE_MAGIC_ICM: &[u8] = b"GTOSOLVE3\n";
-/// Saves of a cash game with a side game.
-const SAVE_MAGIC_SIDE_GAME: &[u8] = b"GTOSOLVE4\n";
-
-/// Match the loader's known header fields before replacing a live session;
-/// unknown future fields are still ignored.
-#[derive(Deserialize)]
-struct SaveHeaderPeek {
-    config: SpotConfig,
-    #[allow(dead_code)]
-    iteration: u32,
-    /// Typed here only so peek rejects a malformed value; `Solver::load`
-    /// applies it. Anything load can refuse must fail in the peek, or the
-    /// validate-then-swap path drops the current session for a bad file.
-    #[serde(default)]
-    #[allow(dead_code)]
-    algo: Option<String>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    use_isomorphism: Option<bool>,
-    #[serde(default)]
-    locks: Vec<(u32, Vec<f32>)>,
-    #[serde(default)]
-    lock_labels: Vec<(u32, String)>,
-}
-
-/// Validate a .gto save WITHOUT allocating solver arenas: file exists, magic
-/// matches, header JSON and config parse, the spot rebuilds (LENIENT, under
-/// the tree node budget — vetting must match the real lenient load path so
-/// pre-fix saves with a raise-only token in a bet list still pass), the lock
-/// section is well-formed for that tree, every arena section's recorded
-/// length matches the rebuilt tree, and the file actually contains all the
-/// bytes. Returns the rebuilt spot so the caller can size-check it against
-/// the memory cap. The real load re-reads the file afterwards.
-fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<Spot, String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let file_len = file.metadata().map_err(|e| e.to_string())?.len();
-    let mut r = std::io::BufReader::new(file);
-    let mut magic = [0u8; 10];
-    r.read_exact(&mut magic).map_err(|e| e.to_string())?;
-    if magic != SAVE_MAGIC && magic != SAVE_MAGIC_ICM && magic != SAVE_MAGIC_SIDE_GAME {
-        return Err("not a solver save file".to_string());
-    }
-    let mut header_line = Vec::new();
-    loop {
-        let mut b = [0u8; 1];
-        r.read_exact(&mut b)
-            .map_err(|_| "file truncated (unterminated header)".to_string())?;
-        if b[0] == b'\n' {
-            break;
-        }
-        header_line.push(b[0]);
-    }
-    let header: SaveHeaderPeek =
-        serde_json::from_slice(&header_line).map_err(|e| format!("bad header: {e}"))?;
-    // The real loader refuses an unknown engine tag; do it here, while the
-    // current session still exists.
-    if let Some(tag) = &header.algo {
-        Algorithm::parse(tag).map_err(|e| format!("bad header: {e}"))?;
-    }
-    let node_cap = node_budget(cap_mb, &header.config, storage);
-    // a save without the shape switch predates the check-through fix (the
-    // loader in solver::save does the same): rebuild it the way it was built
-    let mut config = header.config;
-    config
-        .tree
-        .carry_aggressor_through_checks
-        .get_or_insert(true);
-    let spot = Spot::new_lenient_with_limit(config, Some(node_cap))?;
-    // Malformed lock entries would panic at the first query once installed:
-    // refuse them HERE, while the current session (and its unsaved solve)
-    // still exists — load_with_storage validates too, but by then the old
-    // session is already gone.
-    solver::save::validate_locks(&spot, &header.locks)
-        .map_err(|e| format!("bad lock section: {e}"))?;
-    solver::save::validate_lock_labels(&spot, &header.locks, &header.lock_labels)
-        .map_err(|e| format!("bad lock_labels section: {e}"))?;
-    // Four arena sections (regrets x2, strategy x2), each length-prefixed:
-    // verify the recorded lengths and the total file size, so a truncated or
-    // config-mismatched save is refused BEFORE the current session is lost.
-    let mut pos = r.stream_position().map_err(|e| e.to_string())?;
-    for arena in 0..4usize {
-        let p = arena % 2;
-        let mut len_bytes = [0u8; 8];
-        r.read_exact(&mut len_bytes)
-            .map_err(|_| "file truncated (missing arena)".to_string())?;
-        let len = u64::from_le_bytes(len_bytes);
-        let expected = spot.tree.data_size[p];
-        if len != expected {
-            return Err(format!(
-                "arena size mismatch: file {len}, expected {expected} (tree config changed?)"
-            ));
-        }
-        pos += 8 + len * 4;
-        r.seek(SeekFrom::Start(pos)).map_err(|e| e.to_string())?;
-    }
-    if pos > file_len {
+/// Validate the entire layout and budget the peak before stopping a live
+/// solve. Full-precision arenas are read in place. Compressed ones share
+/// one f32 staging buffer, even for the free villain and PCFR+ predictions.
+fn peek_save(
+    path: &str,
+    cap_mb: f64,
+    storage: Storage,
+) -> Result<solver::save::SavedSolve, String> {
+    let save = solver::save::SavedSolve::open(path, |cfg| Some(node_budget(cap_mb, cfg, storage)))?;
+    let arenas = save.arena_bytes_for(storage);
+    let staging = save.staging_bytes_for(storage);
+    let tree = save.tree_bytes();
+    let peak_mb = (arenas + staging + tree) as f64 / 1e6;
+    if peak_mb > cap_mb {
         return Err(format!(
-            "file truncated ({file_len} bytes, arenas need {pos})"
+            "save too large to load ({:.0} MB of solver data + {:.0} MB of tree \
+             + {:.0} MB load staging = {peak_mb:.0} MB peak, cap {cap_mb:.0} MB); \
+             set SOLVER_MEM_MB to override",
+            arenas as f64 / 1e6,
+            tree as f64 / 1e6,
+            staging as f64 / 1e6
         ));
     }
-    Ok(spot)
+    Ok(save)
 }
 
 async fn load_solve(
@@ -7062,53 +6990,29 @@ async fn load_solve(
     // arenas are allocated after the old ones are freed.
     let storage = storage_from_env();
     let cap_mb = mem_cap_mb() + old_arena_credit_mb(&state) + multiway_api::arena_credit_mb();
-    let probe_path = path_str.clone();
-    let probe = tokio::task::spawn_blocking(move || peek_save(&probe_path, cap_mb, storage))
+    let save = tokio::task::spawn_blocking(move || peek_save(&path_str, cap_mb, storage))
         .await
         .map_err(|e| bad_request(e.to_string()))?
         .map_err(bad_request)?;
-    let probe_arena_mb = probe.arena_bytes_for(storage) as f64 / 1e6;
-    // Gate on the loader's true PEAK, not the steady-state arena size:
-    // load_with_storage allocates all four arenas up front, then decodes each
-    // section through a transient vec![0f32; data_size[p]] staging buffer
-    // while the arenas are fully resident, so the peak is arenas + the larger
-    // player's section as f32 (worst under Compressed, where one section's
-    // staging is roughly half the whole arena footprint). Gating the steady
-    // state alone admits saves that thrash into swap mid-load — after the old
-    // session is already gone.
-    let staging_mb = probe.tree.data_size[0].max(probe.tree.data_size[1]) as f64 * 4.0 / 1e6;
-    let peak_mb = probe_arena_mb + staging_mb;
-    if peak_mb > cap_mb {
-        return Err(bad_request(format!(
-            "save too large to load ({probe_arena_mb:.0} MB of solver data \
-             + {staging_mb:.0} MB load staging = {peak_mb:.0} MB peak, cap {cap_mb:.0} MB); \
-             set SOLVER_MEM_MB to override"
-        )));
-    }
-    drop(probe); // free the probe tree before the real load rebuilds it
 
-    // The save is vetted: now stop any running solve and drop the old
-    // session (a disk race between the peek and this load remains possible
-    // but the cheap failure modes are all caught above).
+    // Only now release the previous arenas. Load from the vetted file.
     let st = state.clone();
-    tokio::task::spawn_blocking(move || {
+    let mut solver = tokio::task::spawn_blocking(move || {
         stop_current(&st, true);
-        // One postflop spot at a time: a loaded 3-way spot goes too.
         multiway_api::drop_session_from_hu();
+        save.load(storage)
     })
     .await
-    .map_err(|e| bad_request(e.to_string()))?;
-    let mut solver =
-        tokio::task::spawn_blocking(move || Solver::load_with_storage(&path_str, storage))
-            .await
-            .map_err(|e| bad_request(e.to_string()))?
-            .map_err(bad_request)?;
+    .map_err(|e| bad_request(e.to_string()))?
+    .map_err(bad_request)?;
 
     let positions = clean_positions(solver.positions.clone());
     solver.positions = positions.clone();
     let spot = &solver.spot;
     let info = tree_info(spot, solver.arena_bytes() as f64 / 1e6);
     let iteration = solver.iteration;
+    let trust = solver.trust();
+    let algorithm = solver.algo.name();
     let mut spot_request = spot_request_from_config(&spot.config);
     if let Some(req) = spot_request.as_mut() {
         req.positions = positions;
@@ -7122,6 +7026,8 @@ async fn load_solve(
     let status = StatusInfo {
         state: "done".to_string(),
         iteration,
+        trust,
+        algorithm: Some(algorithm),
         tree: Some(info.clone()),
         spot_request,
         ..Default::default()

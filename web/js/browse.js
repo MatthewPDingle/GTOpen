@@ -141,6 +141,7 @@ export class Browser {
     this.line = [];        // the full navigated line (cursor can sit anywhere on it)
     this.lineHistory = null; // cached node history for the whole line (ribbon source)
     this.preflop = null;   // {oop, ip, potBb, effStackBb, segments} from preflop study setup, else null
+    this.villainLocked = null;
     this.seats = null;     // seat names of a three-player spot, in the order they act
     this.positions = null; // [first, last] position names of a two-player spot, else null
     this.view = null;
@@ -556,9 +557,10 @@ export class Browser {
     const shown = !!this.view && (count > 0 || pending);
     // the line stays in view while the page scrolls, as long as it carries locks
     this.browseTop?.classList.toggle('has-locks', shown);
-    // a model that is on is the chip here, not a second button beside it
-    const modelChip = shown && lv && this.villainLocked !== null && profile[this.villainLocked] &&
-      this.preflop?.villains?.[this.villainLocked === 0 ? 'oop' : 'ip'] ? this.villainLocked : null;
+    // The locks in a .gto are sufficient to operate the dial. The original
+    // Lab export (and hence the model's name) may be on another computer.
+    const modelChip = shown && profile[this.villainLocked] ? this.villainLocked : null;
+    const modelName = this.preflop?.villains?.[modelChip === 0 ? 'oop' : 'ip']?.name || 'player model';
     if (modelChip !== this._modelChipFor) {
       this._modelChipFor = modelChip;
       this.renderVillainLocks();
@@ -573,7 +575,7 @@ export class Browser {
     // repaint only on a real change: this runs on every status poll, and a
     // rebuilt bar would drop the tooltip or the focus the user has on it
     const key = JSON.stringify([lv, lv ? null : labels, pending, solve, this.path, this.player,
-      this.villainLocked, dial?.label, [...this.lockCells].map(([at, cells]) => [at, cells.size])]);
+      this.villainLocked, modelName, dial?.label, [...this.lockCells].map(([at, cells]) => [at, cells.size])]);
     // open or closed is set on the chip as it stands: a chip rebuilt under
     // the pointer would leave its tooltip behind
     const syncModelChip = () => {
@@ -623,9 +625,8 @@ export class Browser {
         const remove = () => (v && this.villainLocked === p ? this.toggleVillainLock(p, v) : this.clearProfileLocks());
         const removeTip = `Remove the player model from ${who}. Your own locks stay.`;
         if (modelChip === p) {
-          // the model this page turned on: its chip also opens trust the read
-          chip(`\u{1F512} ${who} = ${v.name}${dial ? ` \u00b7 ${dial.label} \u25be` : ''}`,
-            `Every ${who} decision after the flop is locked to ${v.name}: ${n} decisions, at the model's bet, fold and raise rates.` +
+          chip(`\u{1F512} ${who} = ${modelName}${dial ? ` \u00b7 ${dial.label} \u25be` : ''}`,
+            `Every ${who} decision after the flop is locked to ${modelName}: ${n} decisions, at the model's bet, fold and raise rates.` +
             (dial ? ' Click for trust the read and SWEEP.' : ''), {
               model: true, go: dial ? () => this.onModelChip?.() : null, remove, removeTip,
             });
@@ -923,13 +924,16 @@ export class Browser {
       this.renderEmptyState();
       return;
     }
+    const [labels, list] = await Promise.all([locksP, listP]);
     if (gen !== this._refreshGen) return; // stale response: user navigated again mid-flight
     this.loadingNode = false;
     this.view = view;
-    this.lockLabels = await locksP; // which nodes hold a lock
-    this.locksView = await listP;
+    this.lockLabels = labels;
+    this.locksView = list;
+    if (!this.villainLockTask && Array.isArray(list?.profile)) {
+      this.syncVillainLocked({ profile_players: [0, 1].filter(p => list.profile[p]) });
+    }
     this.pruneLockCells();
-    if (gen !== this._refreshGen) return;
     // lock undo/redo labels: cheap, and kept off the critical path
     api.lockHistory().then(h => {
       if (gen !== this._refreshGen) return;
@@ -1879,11 +1883,8 @@ export class Browser {
    *  villain-lock toggle in step with what the server holds. */
   syncVillainLocked(h) {
     const players = h?.profile_players || [];
-    if (this.villainLocked !== null && !players.includes(this.villainLocked)) {
-      this.villainLocked = null;
-      this.villainLockEvidence = null;
-    } else if (this.villainLocked === null && players.length) {
-      this.villainLocked = players[0];
+    if (!players.includes(this.villainLocked)) {
+      this.villainLocked = players[0] ?? null;
       this.villainLockEvidence = null;
     }
   }

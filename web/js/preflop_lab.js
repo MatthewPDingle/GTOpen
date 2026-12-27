@@ -1152,6 +1152,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   /** Restore the whole lab session from a loaded game: config form, built
    *  state, seat models (profiles/frozen), and the solved tree view. */
   async function applyLoadedGame(name, out, opts = {}) {
+    stopPolling(pollEpoch); // an in-flight reply belongs to the previous game
     const cfg = out.config;
     els.players.value = cfg.positions.length;
     els.stack.value = cfg.stack;
@@ -1200,14 +1201,14 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     // the hero), not the user's table model — materializing that mask as
     // explicit Frozen seat models would diverge from the engine the moment
     // hero turns off (the engine restores its pre-hero flags; the client
-    // would keep phantom Frozen rows). pf_load_game seeds /status with the
-    // loaded hero, so read it first: with hero ON, frozen flags are
-    // hero-induced, not seat models.
-    let hero = null;
-    try {
-      const hst = await api.pfStatus();
-      if (hst && hst.hero !== undefined) hero = hst.hero == null ? null : +hst.hero;
-    } catch { /* older server: no hero on /status — flags stay explicit */ }
+    // would keep phantom Frozen rows). Older servers provide this and
+    // the dial only on /status. Preserve seat zero and a 0% read.
+    let hst = out;
+    if (out.hero === undefined || !Array.isArray(out.trust_seats)) {
+      try { hst = { ...out, ...await api.pfStatus() }; } catch { /* use the available fields */ }
+    }
+    const hero = hst.hero == null ? null : +hst.hero;
+    trustDial?.restore(hst);
     S.model = {
       seats: (out.seats || []).map(st => st.profile
         // painted: any paint in a loaded profile happened in an earlier

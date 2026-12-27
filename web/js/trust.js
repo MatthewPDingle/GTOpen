@@ -21,7 +21,27 @@ import { api } from './api.js';
 
 const esc = s => String(s).replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const pct = t => `${Math.round(t * 100)}%`;
+// A file can contain any f32 level, including fractional percentages.
+// Use the shortest percentage that represents the same level. This also
+// keeps a widened f32 such as 0.3700000047683716 looking like 37%.
+export function trustPercent(t) {
+  const saved = Math.fround(t);
+  for (let digits = 1; digits <= 9; digits++) {
+    const value = Number((saved * 100).toPrecision(digits));
+    if (Math.fround(value / 100) === saved) return value;
+  }
+  return saved * 100;
+}
+
+export function trustSlider(t, disabled) {
+  const value = trustPercent(t);
+  // A range input rounds its initial value to the nearest allowed step.
+  const step = value % 5 === 0 ? 5 : Number.isInteger(value) ? 1 : 'any';
+  return `<input type="range" class="trust-slider" min="0" max="100" step="${step}" value="${value}"
+    aria-label="Trust the read, percent" ${disabled ? 'disabled' : ''}>`;
+}
+
+const pct = t => `${trustPercent(t)}%`;
 const chips = x => (x == null ? '—' : (+x).toFixed(1));
 
 // series colors: validated (dataviz validate_palette.js, dark, on --panel)
@@ -47,6 +67,7 @@ export function trustChipLabel(trust, sweep) {
  * @param {() => void} [o.onChange]  the chip's label or open state changed
  */
 export function initTrust(panel, { toast, villain, posLabel, startSweep, anchor, evidence, onChange }) {
+  let session = 0;
   const S = {
     trust: null,      // server's dial (null = unset, plays as 100%)
     readout: null,    // status.trust_readout
@@ -90,17 +111,21 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep, anchor,
 
   async function setTrust(t) {
     if (S.busy) return;
+    const current = session;
     S.busy = true;
     try {
       await api.trust(t);
+      if (current !== session) return;
       S.trust = t;
       S.readout = null;
       toast(`trust the read: ${pct(t)}`);
     } catch (e) {
-      toast(e.message, true);
+      if (current === session) toast(e.message, true);
     } finally {
-      S.busy = false;
-      render(true);
+      if (current === session) {
+        S.busy = false;
+        render(true);
+      }
     }
   }
 
@@ -136,8 +161,7 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep, anchor,
     panel.innerHTML = `
       <div class="trust-row">
         <span class="trust-head">TRUST THE READ <button type="button" class="info-dot" aria-label="How the trust level works" data-tip="At p% ${esc(vill)} plays the profile p% of the time and otherwise adapts to ${esc(hero)}. Manual node locks stay facts at every level.">?</button></span>
-        <input type="range" class="trust-slider" min="0" max="100" step="5" value="${Math.round(t * 100)}"
-          aria-label="Trust the read, percent" ${sweeping || S.busy ? 'disabled' : ''}>
+        ${trustSlider(t, sweeping || S.busy)}
         <span class="trust-val mono">${pct(t)}</span>
         <span class="dim">100% max exploit · 0% GTO</span>
         <button class="btn ghost sm trust-sweep" ${S.running ? 'disabled' : ''}
@@ -150,10 +174,17 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep, anchor,
     panel.querySelector('.trust-table')?.addEventListener('toggle', e => { S.showTable = e.target.open; });
     panel.querySelector('.trust-close').addEventListener('click', () => setOpen(false));
     place();
+    const rendered = session;
     const slider = panel.querySelector('.trust-slider');
     const val = panel.querySelector('.trust-val');
-    slider.addEventListener('input', () => { val.textContent = `${slider.value}%`; });
-    slider.addEventListener('change', () => setTrust(+slider.value / 100));
+    slider.addEventListener('input', () => {
+      if (rendered !== session) return;
+      val.textContent = pct(+slider.value / 100);
+    });
+    slider.addEventListener('change', () => {
+      if (rendered !== session) return;
+      setTrust(+slider.value / 100);
+    });
     panel.querySelector('.trust-sweep').addEventListener('click', async () => {
       try { await startSweep(); } catch (e) { toast(e.message, true); }
     });
@@ -253,6 +284,12 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep, anchor,
   }
 
   return {
+    /** Forget pending edits and readouts belonging to the previous solve. */
+    reset() {
+      session++;
+      Object.assign(S, { trust: null, readout: null, sweep: null, running: false, pot: null, busy: false, open: false });
+      render(true);
+    },
     /** Fold in a /api/status poll. */
     update(st) {
       S.trust = st.trust ?? null;

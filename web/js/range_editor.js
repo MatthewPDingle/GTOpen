@@ -16,6 +16,7 @@ export class RangeEditor {
     this.brushValEl = opts.brushValEl;
     // one weights array of 1326 per range tab (two unless `slots` says more)
     this.ranges = Array.from({ length: opts.slots || 2 }, () => new Float32Array(1326));
+    this.savedRanges = [];
     this.player = 0;
     this.painting = false;
     this.paintValue = 1.0;
@@ -135,13 +136,15 @@ export class RangeEditor {
     this.syncText();
   }
 
-  async applyText() {
+  async applyText({ saved = false } = {}) {
     // capture the target: switching the OOP/IP tab while the parse is in
     // flight must not land these weights on the newly selected player
     const player = this.player;
     try {
-      const res = await api.parseRange(this.textEl.value);
+      const text = this.textEl.value;
+      const res = await api.parseRange(text);
       this.ranges[player] = Float32Array.from(res.weights);
+      if (saved) this.savedRanges[player] = { text, weights: this.ranges[player].slice() };
       this.errorEl.hidden = true;
       this.render();
     } catch (e) {
@@ -150,9 +153,9 @@ export class RangeEditor {
     }
   }
 
-  setWeightsFromText(text) {
+  setWeightsFromText(text, options) {
     this.textEl.value = text;
-    return this.applyText();
+    return this.applyText(options);
   }
 
   /** Set one tab's range from text without showing that tab (a parse
@@ -177,6 +180,11 @@ export class RangeEditor {
 
   // Range text for sending to the server.
   textFor(p) {
+    // A file can use a different class order, shorthand or more precise
+    // weights than the editor displays. Reformatting it would make SETUP
+    // look edited and make RE-SOLVE discard the loaded tree and its locks.
+    const saved = this.savedRanges[p];
+    if (saved && this.ranges[p].every((w, i) => w === saved.weights[i])) return saved.text;
     return weightsToText(Array.from(this.ranges[p]));
   }
 }

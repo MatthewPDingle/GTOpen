@@ -43,6 +43,8 @@ fn app(state: &Arc<AppState>) -> Router {
         .route("/api/spot", post(build_spot))
         .route("/api/solve", post(start_solve))
         .route("/api/trust", post(set_trust))
+        .route("/api/save", post(save_solve))
+        .route("/api/load", post(load_solve))
         .route(
             "/api/profile_locks",
             post(profile_locks).delete(profile_locks_clear),
@@ -110,6 +112,86 @@ async fn locked_session() -> Arc<AppState> {
     assert_eq!(status, StatusCode::OK, "{out}");
     assert!(out["locked"].as_u64().unwrap() > 0, "{out}");
     state
+}
+
+#[tokio::test]
+async fn load_restores_trust_and_continues_the_same_solve() {
+    use serde_json::json;
+    let original = locked_session().await;
+    let before = solve(
+        &original,
+        json!({
+            "max_iterations": 17, "target_exploit_pct": 0.0, "trust": 0.5, "algorithm": "pcfr+"
+        }),
+    )
+    .await;
+    assert_eq!(before.trust, Some(0.5));
+    struct RemoveFile(std::path::PathBuf);
+    impl Drop for RemoveFile {
+        fn drop(&mut self) {
+            std::fs::remove_file(&self.0).ok();
+        }
+    }
+    let name = format!("rnr-resume-{}", std::process::id());
+    let path = saves_dir().join(format!("{name}.gto"));
+    let _cleanup = RemoveFile(path.clone());
+    let req = json!({"name": name});
+    let (code, out) = post_json(app(&original), "/api/save", req.clone()).await;
+    assert_eq!(code, StatusCode::OK, "{out}");
+
+    // Both storage modes must budget the extra player and their actual
+    // transient memory. A cap even one byte below the peak must fail.
+    for storage in [Storage::F32, Storage::Compressed] {
+        let file = path.to_str().unwrap();
+        let s = Solver::load_with_storage(file, storage).unwrap();
+        let staging = if storage == Storage::Compressed {
+            s.spot.tree.data_size.into_iter().max().unwrap() * 4
+        } else {
+            0
+        };
+        assert!(s.arena_bytes() > s.spot.arena_bytes_for(storage));
+        let peak = s.spot.tree_bytes() + s.arena_bytes() + staging;
+        peek_save(file, peak as f64 / 1e6, storage).unwrap();
+        let low = peek_save(file, (peak - 1) as f64 / 1e6, storage);
+        assert!(matches!(low, Err(e) if e.contains("save too large")));
+    }
+
+    let restored = Arc::new(AppState::default());
+    let (code, out) = post_json(app(&restored), "/api/load", req.clone()).await;
+    assert_eq!(code, StatusCode::OK, "{out}");
+    let st = get_status(State(restored.clone())).await.0;
+    assert_eq!(st.trust, before.trust);
+    assert_eq!(st.algorithm, Some("pcfr+"));
+    assert_eq!(st.algorithm, before.algorithm);
+    assert_eq!(st.iteration, before.iteration);
+    let live = session_solver(&restored).unwrap().0;
+    assert_eq!(
+        st.tree.unwrap().arena_mb,
+        lock_unpoisoned(&live).arena_bytes() as f64 / 1e6
+    );
+
+    // The failed load must leave that exact session available to RE-SOLVE.
+    let mut bad = std::fs::read(&path).unwrap();
+    bad.pop();
+    std::fs::write(&path, bad).unwrap();
+    let (code, _) = post_json(app(&restored), "/api/load", req).await;
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert!(Arc::ptr_eq(&live, &session_solver(&restored).unwrap().0));
+    let resume = json!({"max_iterations": 7, "target_exploit_pct": 0.0});
+    let a = solve(&original, resume.clone()).await;
+    let b = solve(&restored, resume).await;
+    assert_eq!(b.iteration, before.iteration + 7);
+    assert_eq!(a.iteration, b.iteration);
+    assert_eq!(b.trust, Some(0.5));
+    assert_eq!(b.algorithm, Some("pcfr+"));
+    let a = a.trust_readout.unwrap();
+    let b = b.trust_readout.unwrap();
+    assert_eq!(a.exploitability.to_bits(), b.exploitability.to_bits());
+    assert_eq!(
+        a.hero_ev_vs_mixture.to_bits(),
+        b.hero_ev_vs_mixture.to_bits()
+    );
 }
 
 #[tokio::test]

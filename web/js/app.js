@@ -460,9 +460,9 @@ async function applySpotToSetup(spot, { ranges = true } = {}) {
   }
   if (ranges) {
     editor.setPlayer(1);
-    await editor.setWeightsFromText(spot.range_ip || '');
+    await editor.setWeightsFromText(spot.range_ip || '', { saved: true });
     editor.setPlayer(0);
-    await editor.setWeightsFromText(spot.range_oop || '');
+    await editor.setWeightsFromText(spot.range_oop || '', { saved: true });
     selectRangeTab(0);
   }
   refreshSession();
@@ -482,13 +482,15 @@ if (isThreeWay(lastSpot)) lastSpot = null;
 // reload must solve what the user configured, not the demo — else demo
 // defaults so the app is usable immediately
 const rangesReady = editor.setWeightsFromText(lastSpot && lastSpot.range_oop ? lastSpot.range_oop :
-  '55-22,A8s-A2s,K9s-K6s,Q9s-Q6s,J9s-J7s,T8s+,97s+,86s+,75s+,64s+,54s,AJo-A8o,KTo-K9o,QTo+,JTo,T9o,98o'
+  '55-22,A8s-A2s,K9s-K6s,Q9s-Q6s,J9s-J7s,T8s+,97s+,86s+,75s+,64s+,54s,AJo-A8o,KTo-K9o,QTo+,JTo,T9o,98o',
+  { saved: !!lastSpot?.range_oop }
 ).then(() => {
   editor.setPlayer(1);
   document.querySelectorAll('.rtab').forEach(x =>
     x.classList.toggle('active', x.dataset.player === '1'));
   return editor.setWeightsFromText(lastSpot && lastSpot.range_ip ? lastSpot.range_ip :
-    '22+,A2s+,K6s+,Q8s+,J8s+,T8s+,97s+,87s,76s,65s,A8o+,KTo+,QTo+,JTo');
+    '22+,A2s+,K6s+,Q8s+,J8s+,T8s+,97s+,87s,76s,65s,A8o+,KTo+,QTo+,JTo',
+    { saved: !!lastSpot?.range_ip });
 }).then(() => {
   editor.setPlayer(0);
   document.querySelectorAll('.rtab').forEach(x =>
@@ -679,7 +681,7 @@ function currentSpotRequest({ quiet = false } = {}) {
       ...(sideGains ? { side_gains: sideGains } : {}),
     };
   }
-  return {
+  const request = {
     board: state.board.join(''),
     range_oop: editor.textFor(0),
     range_ip: editor.textFor(1),
@@ -697,6 +699,14 @@ function currentSpotRequest({ quiet = false } = {}) {
     // labels only (not part of the fingerprint below): BB, BTN, …
     ...(serverKeepsPositions && positionNames() ? { positions: positionNames() } : {}),
   };
+  // Heads-up SETUP has no raise-cap field. Keep a file's cap while
+  // resuming that exact spot, without carrying it into a new build.
+  const held = state.builtSpot;
+  if (state.built && held && !isThreeWay(held) && held.max_raises != null && held.max_raises !== request.max_raises) {
+    const sameCap = { ...request, max_raises: held.max_raises };
+    if (spotFingerprint(sameCap) === state.builtFingerprint) return sameCap;
+  }
+  return request;
 }
 
 /** Canonical fingerprint of a SpotRequest: fixed field order + normalized
@@ -1283,10 +1293,16 @@ function startPolling() {
   state.polling = setTimeout(tick, 0);
 }
 
-async function pollStatus(epoch = statusPollEpoch) {
+async function pollStatus(epoch = statusPollEpoch, loaded = null) {
   let st;
-  try { st = await api.status(); } catch { return; }
+  try { st = loaded ?? await api.status(); } catch { return; }
   if (epoch !== statusPollEpoch) return;
+  // #run-algo is a 3-player-only control (api.solve strips algorithm for HU
+  // and the server preserves solver.algo on HU RE-SOLVE). Never overwrite it
+  // from a 2-player status response.
+  if ((firstPoll || loaded) && isThreeWay(st.spot_request) && ['dcfr', 'cfr+', 'pcfr+'].includes(st.algorithm)) {
+    $('run-algo').value = st.algorithm;
+  }
   state.status = st;
   if (st.state !== 'running') state.stopping = false;
   const pill = $('status-pill');
@@ -1509,22 +1525,31 @@ async function loadSolve() {
     }
   }
   try {
+    // An early LOAD can race the page's starting ranges and initial
+    // poll. Let them finish before replacing the spot they describe.
+    await Promise.all([rangesReady, initialSession]);
     await api.load(name, pick.players);
+    stopPolling(statusPollEpoch); // discard replies from the previous solve
+    const epoch = statusPollEpoch;
     clearError();
     state.built = true; state.solved = true;
     state.running = false; // the loaded session is settled, not running
     state.saved = true; // it IS the on-disk copy
     browser.reset(); // different solve: drop any stale browse line
+    trustDial.reset();
     labCheckedFor = null; // ... and look its Preflop Lab hand up again
     // SETUP must describe the loaded solve: SOLVE compares SETUP's
     // fingerprint against the session's and rebuilds on a mismatch. Left
     // holding the previous spot, that would throw the loaded solve (and its
     // node locks) away and re-solve a different spot from scratch.
+    let st;
     try {
-      const st = await api.status();
+      st = await api.status();
+      if (epoch !== statusPollEpoch) return;
       if (st && st.spot_request) {
         browser.setPositions(isThreeWay(st.spot_request) ? null : st.spot_request.positions);
         await applySpotToSetup(st.spot_request);
+        if (epoch !== statusPollEpoch) return;
         // a page refresh restores SETUP from this key: left on the last BUILT
         // spot, the refreshed page would call the loaded solve "SETUP changed"
         // and offer to rebuild it
@@ -1534,8 +1559,10 @@ async function loadSolve() {
         } catch { /* storage full */ }
       }
     } catch (e) { reportError(e, null, 'SETUP not updated'); }
+    if (epoch !== statusPollEpoch) return;
     toast('loaded — go to BROWSE');
-    await pollStatus(); // also refreshes the memory line under SOLVE from the new session
+    // The dial and SETUP must describe the same loaded session.
+    await pollStatus(epoch, st);
     // gone to BROWSE before the save was open: the page still shows a decision of the solve that is gone
     if ($('view-browse').classList.contains('active')) browser.refresh();
   } catch (e) { reportError(e, loadSolve); }
@@ -1902,7 +1929,7 @@ try {
 
 // Which spot does the server hold (after a page reload, maybe mid-solve)? The
 // form follows it; with nothing loaded it reopens on the count used last.
-(async () => {
+const initialSession = (async () => {
   let want = await api.detectSpot();
   const st = await api.status().catch(() => null);
   if (want === 2 && !st?.tree) want = lastPlayers;

@@ -44,8 +44,7 @@ pub(crate) struct PfFree {
     pub off: Vec<u32>,
     pub regrets: Arena,
     pub strat: Arena,
-    /// The free arenas' total length; read by the GPU engine only.
-    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    /// Entries in each free arena.
     pub len: usize,
 }
 
@@ -75,9 +74,7 @@ impl PreflopSolver {
     /// current regrets, like hero entry.
     pub fn set_trust(&mut self, trust: Option<f32>) -> Result<(), String> {
         if let Some(t) = trust {
-            if !t.is_finite() || !(0.0..=1.0).contains(&t) {
-                return Err(format!("trust must be between 0 and 1, got {t}"));
-            }
+            crate::rnr::validate_trust(t)?;
         }
         let changed = self.trust.unwrap_or(1.0) != trust.unwrap_or(1.0);
         self.trust = trust;
@@ -146,6 +143,12 @@ impl PreflopSolver {
         {
             return;
         }
+        self.pf_free = Some(self.new_pf_free(hero, seats));
+    }
+
+    /// The initial state also goes into a save made before the first
+    /// trust round. Rebuild offsets from the tree, never from file data.
+    pub(super) fn new_pf_free(&self, hero: usize, seats: Vec<usize>) -> Box<PfFree> {
         let mut slot_of = vec![None; self.n];
         for (j, &q) in seats.iter().enumerate() {
             slot_of[q] = Some(j);
@@ -159,7 +162,7 @@ impl PreflopSolver {
             }
         }
         let regrets = Arena::new(len);
-        // SAFETY: fresh arenas; &mut self, no traversal running
+        // SAFETY: fresh destination and no traversal running.
         unsafe {
             let src = self.regrets.slice();
             let dst = regrets.slice_mut();
@@ -171,7 +174,7 @@ impl PreflopSolver {
                 }
             }
         }
-        self.pf_free = Some(Box::new(PfFree {
+        Box::new(PfFree {
             hero,
             seats,
             slot_of,
@@ -179,7 +182,7 @@ impl PreflopSolver {
             regrets,
             strat: Arena::new(len),
             len,
-        }));
+        })
     }
 
     /// The seat a traverser index belongs to (n + j: slot j's free type).

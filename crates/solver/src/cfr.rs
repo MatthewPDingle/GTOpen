@@ -420,7 +420,7 @@ impl Solver {
         self.preds.is_some()
     }
 
-    fn ensure_preds(&mut self) {
+    pub(crate) fn ensure_preds(&mut self) {
         if self.preds.is_some() {
             return;
         }

@@ -32,7 +32,7 @@
 //! - p = 1 is today's solve (the dial is inactive); p = 0 is the unlocked
 //!   solve, bit for bit. One iteration costs an extra villain pass.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     cfr::{Discounts, Solver},
@@ -58,12 +58,22 @@ impl FreeArenas {
 }
 
 /// The dial in force for one solve step.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Trust {
     /// Probability that the villain plays the read (profile locks).
     pub trust: f32,
     /// The profiled player (0 = OOP, 1 = IP); the hero is the other one.
     pub villain: usize,
+}
+
+/// Shared by the two dials and their save readers. Loading must not call
+/// `set_trust`: changing a live dial restarts the averages and the clock.
+pub(crate) fn validate_trust(t: f32) -> Result<(), String> {
+    if !t.is_finite() || !(0.0..=1.0).contains(&t) {
+        return Err(format!("trust must be between 0 and 1, got {t}"));
+    }
+    Ok(())
 }
 
 /// What a trust level buys and costs, in chips (pot-share EVs at the root,
@@ -110,9 +120,7 @@ impl Solver {
     /// sweep stalls far from the new equilibrium.
     pub fn set_trust(&mut self, trust: Option<f32>) -> Result<(), String> {
         if let Some(t) = trust {
-            if !t.is_finite() || !(0.0..=1.0).contains(&t) {
-                return Err(format!("trust must be between 0 and 1, got {t}"));
-            }
+            validate_trust(t)?;
         }
         let changed = self.trust.unwrap_or(1.0) != trust.unwrap_or(1.0);
         self.trust = trust;

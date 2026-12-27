@@ -3,10 +3,9 @@
 //! Usage: solve-cli <config.json> [max_iterations] [target_exploit_pct] [--save PATH]
 //!        solve-cli resume <save.gto> [iteration_delta] [target_exploit_pct] [--save PATH]
 //!
-//! `--save` writes a GTOpen save after the run (magic `GTOSOLVE2`, or
-//! `GTOSOLVE3` for an ICM tree and `GTOSOLVE4` for one with a side game,
-//! which older binaries refuse rather than continue as a chip-EV game);
-//! `resume` continues one. On resume the
+//! `--save` writes a GTOpen save after the run. An active trust game uses
+//! `GTOSOLVE5`. Other games keep `GTOSOLVE2`, `GTOSOLVE3` for ICM, or
+//! `GTOSOLVE4` for a side game. `resume` continues one. On resume the
 //! iteration positional is a DELTA added to the save's iteration count
 //! (default 300, zero rejected). The save header carries the algorithm and the
 //! isomorphism switch, which a resume adopts; SOLVER_ALGO/SOLVER_ISO override
@@ -235,7 +234,7 @@ fn main() {
             resume_settings(&mut solver, &env);
             if solver.algo == Algorithm::PcfrPlus && solver.iteration > 0 && !solver.has_preds() {
                 eprintln!(
-                    "warning: PCFR+ prediction state is not stored in saves; this is a warm start and may differ from an uninterrupted run, including after the first resumed iteration"
+                    "warning: PCFR+ prediction state is not stored in this save. This is a warm start and may differ from an uninterrupted run, including after the first resumed iteration"
                 );
             }
             print_stats(

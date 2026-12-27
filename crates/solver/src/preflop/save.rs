@@ -11,6 +11,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::save::{read_slice, validate_rnr_values, write_slice};
+
 use super::{
     equity::{EquityTable, NUM_CLASSES},
     PreflopConfig, PreflopSolver, SeatProfile, KIND_ACTION,
@@ -77,6 +79,9 @@ pub(super) const MAGIC_LEAF_ICM: &[u8] = b"GTOPREFLOPE\n";
 // game without it, so it must refuse. Version 15, written "F". A superset of
 // v14 (each earlier feature may be present or not).
 pub(super) const MAGIC_SIDE_GAME: &[u8] = b"GTOPREFLOPF\n";
+// Version 16: hero mode with the dial on, including 100% (the free types
+// still learn for the readout). All earlier game settings are optional.
+const MAGIC_RNR: &[u8] = b"GTOPREFLOPG\n";
 
 fn legacy_multiway_equity_model() -> String {
     "legacy_product".into()
@@ -109,30 +114,41 @@ struct Header {
     /// Hero mode: they changed since the TABLE's last solve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     table_locks_moved: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rnr: Option<SavedRnr>,
 }
 
-fn write_slice(w: &mut BufWriter<std::fs::File>, slice: &[f32]) -> Result<(), String> {
-    w.write_all(&(slice.len() as u64).to_le_bytes())
-        .map_err(|e| e.to_string())?;
-    // f32 slice as raw little-endian bytes (same convention as postflop saves)
-    let bytes: &[u8] =
-        unsafe { std::slice::from_raw_parts(slice.as_ptr() as *const u8, slice.len() * 4) };
-    w.write_all(bytes).map_err(|e| e.to_string())
+/// The seat list binds the compact free blocks to the profiles that
+/// produced them. Two different groups of seats can have the same size.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedRnr {
+    trust: f32,
+    seats: Vec<usize>,
+    prune: bool,
 }
 
-fn read_slice(r: &mut BufReader<std::fs::File>, into: &mut [f32]) -> Result<(), String> {
-    let mut lenb = [0u8; 8];
-    r.read_exact(&mut lenb).map_err(|e| e.to_string())?;
-    let len = u64::from_le_bytes(lenb) as usize;
-    if len != into.len() {
-        return Err(format!(
-            "arena size mismatch: file has {len} entries, rebuilt tree needs {}",
-            into.len()
-        ));
+impl SavedRnr {
+    fn validate(&self, header: &Header) -> Result<(), String> {
+        crate::rnr::validate_trust(self.trust)?;
+        let hero = header.hero.ok_or("preflop RNR requires hero mode")?;
+        let n = header.config.positions.len();
+        if hero >= n
+            || header.seat_profiles.len() != n
+            || !header
+                .seat_frozen
+                .iter()
+                .copied()
+                .eq((0..n).map(|p| p != hero))
+        {
+            return Err("preflop RNR requires a valid hero and every other seat frozen".into());
+        }
+        let ruled = (0..n).filter(|&p| p != hero && header.seat_profiles[p].is_some());
+        if self.seats.is_empty() || !self.seats.iter().copied().eq(ruled) {
+            return Err("preflop RNR seats do not match the opponent profiles".into());
+        }
+        Ok(())
     }
-    let bytes: &mut [u8] =
-        unsafe { std::slice::from_raw_parts_mut(into.as_mut_ptr() as *mut u8, len * 4) };
-    r.read_exact(bytes).map_err(|e| e.to_string())
 }
 
 /// Validate a header's session state against the rebuilt tree BEFORE any of
@@ -227,7 +243,14 @@ impl PreflopSolver {
     fn write_game(&self, path: &str) -> Result<(), String> {
         let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
         let mut w = BufWriter::new(file);
-        let magic = if self.cfg.side_game.is_some() {
+        let rnr = self.rnr_active().map(|(trust, _)| SavedRnr {
+            trust,
+            seats: self.trust_seats(),
+            prune: self.prune,
+        });
+        let magic = if rnr.is_some() {
+            MAGIC_RNR
+        } else if self.cfg.side_game.is_some() {
             MAGIC_SIDE_GAME
         } else if self.cfg.leaf_net_icm.is_some() {
             MAGIC_LEAF_ICM
@@ -278,6 +301,7 @@ impl PreflopSolver {
             hero_backup: self.hero_backup_meta(),
             locks_moved: self.locks_moved.then_some(true),
             table_locks_moved: self.table_locks_moved.then_some(true),
+            rnr,
         };
         let hjson = serde_json::to_string(&header).map_err(|e| e.to_string())?;
         w.write_all(hjson.as_bytes()).map_err(|e| e.to_string())?;
@@ -291,6 +315,23 @@ impl PreflopSolver {
         if let Some(b) = &self.hero_backup {
             write_slice(&mut w, &b.regrets)?;
             write_slice(&mut w, &b.sums)?;
+        }
+        if let Some(read) = header.rnr {
+            let hero = self.hero.expect("RNR has a hero");
+            let initial;
+            let free = match self.pf_free.as_ref() {
+                Some(f) if f.hero == hero && f.seats == read.seats => f,
+                _ => {
+                    // The dial or hero changed before the first round.
+                    initial = self.new_pf_free(hero, read.seats);
+                    &initial
+                }
+            };
+            // SAFETY: as for the table arenas, no traversal is running.
+            unsafe {
+                write_slice(&mut w, free.regrets.slice())?;
+                write_slice(&mut w, free.strat.slice())?;
+            }
         }
         w.flush().map_err(|e| e.to_string())?;
         // the data must be durable before the rename unlinks the old save
@@ -317,10 +358,12 @@ impl PreflopSolver {
             && magic != MAGIC_BOUNTIES
             && magic != MAGIC_LEAF_ICM
             && magic != MAGIC_SIDE_GAME
+            && magic != MAGIC_RNR
         {
             return Err("not a preflop game save".to_string());
         }
-        let side_game = magic == MAGIC_SIDE_GAME;
+        let rnr = magic == MAGIC_RNR;
+        let side_game = magic == MAGIC_SIDE_GAME || rnr;
         // from v15 on the payout net is present or not, like the rest
         let leaf_icm = magic == MAGIC_LEAF_ICM || side_game;
         // from v14 on bounties are present or not, like the rest
@@ -367,8 +410,23 @@ impl PreflopSolver {
         {
             return Err("preflop v4 save is missing its heads-up realization model".into());
         }
-        let header: Header = serde_json::from_value(raw_header).map_err(|e| e.to_string())?;
-        if side_game != header.config.side_game.is_some() {
+        // A JSON map only retains the last occurrence of a key. Decode
+        // v16 from the original bytes so conflicting trust, seat or hero
+        // fields are rejected, even when the last value looks valid.
+        let header: Header = if rnr {
+            drop(raw_header);
+            serde_json::from_slice(&line)
+        } else {
+            serde_json::from_value(raw_header)
+        }
+        .map_err(|e| e.to_string())?;
+        if rnr != header.rnr.is_some() {
+            return Err("preflop RNR requires v16 format and the read settings".into());
+        }
+        if let Some(read) = &header.rnr {
+            read.validate(&header)?;
+        }
+        if !rnr && side_game != header.config.side_game.is_some() {
             return Err(
                 "saves of a game with a side game require preflop v15 format and its settings"
                     .into(),
@@ -429,7 +487,15 @@ impl PreflopSolver {
                     .into(),
             );
         }
-        let mut s = PreflopSolver::new(header.config.clone(), eq)?;
+        let mut s = PreflopSolver::new_with_saved_arenas(
+            header.config.clone(),
+            eq,
+            header.hero_backup.map(|(seat, _)| seat),
+            header
+                .rnr
+                .as_ref()
+                .map_or(&[], |read| read.seats.as_slice()),
+        )?;
         s.set_multiway_equity_model(&header.multiway_equity_model)?;
         // Refuse malformed session state here, while nothing depends on it:
         // installed unchecked it would panic at the first query instead.
@@ -459,6 +525,26 @@ impl PreflopSolver {
                 regrets,
                 sums,
             }));
+        }
+        if let Some(read) = header.rnr {
+            // Restore directly: set_trust would clear the hero's average
+            // and reset the iteration we just read.
+            s.trust = Some(read.trust);
+            s.prune = read.prune;
+            s.sync_pf_free();
+            let free = s.pf_free.as_ref().ok_or("missing preflop RNR seats")?;
+            // SAFETY: like the table above, the loader owns the whole solver.
+            unsafe {
+                let regrets = free.regrets.slice_mut();
+                read_slice(&mut r, regrets)?;
+                validate_rnr_values(regrets, false)?;
+                let strategy = free.strat.slice_mut();
+                read_slice(&mut r, strategy)?;
+                validate_rnr_values(strategy, true)?;
+            }
+            if r.read(&mut [0]).map_err(|e| e.to_string())? != 0 {
+                return Err("unexpected trailing data in preflop RNR save".into());
+            }
         }
         // The learned correction is not saved: recompute it from the loaded
         // averages. A solve measures against exactly these values and is

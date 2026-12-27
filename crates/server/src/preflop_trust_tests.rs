@@ -224,7 +224,7 @@ async fn pf_load_game_restores_trust_seats_for_hero_mode_save() {
     let state = hero_session();
     let _save_guard = crate::PF_SAVE_TEST_LOCK.lock().await;
     let save_name = format!("pf-trust-load-{}", std::process::id());
-    let _cleanup = RemoveFile(pf_game_path(&save_name).unwrap());
+    let cleanup = RemoveFile(pf_game_path(&save_name).unwrap());
     let (code, out) = post_json(
         &state,
         "/api/preflop/save",
@@ -247,5 +247,60 @@ async fn pf_load_game_restores_trust_seats_for_hero_mode_save() {
         st.trust_seats,
         vec![1, 2],
         "loaded hero-mode game with profiled opponents must populate trust_seats"
+    );
+    assert!(st.trust.is_none());
+    assert_eq!(out["hero"], 0);
+    assert!(out["trust"].is_null());
+
+    // Use the ordinary server equity table for both continuations. The
+    // first load above has already replaced the fixture's sampled table.
+    let (code, out) = post_json(
+        &fresh,
+        "/api/preflop/trust",
+        serde_json::json!({"trust": 0.5}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{out}");
+    let before = solve(&fresh).await;
+    let req = serde_json::json!({"name": &save_name});
+    let (code, out) = post_json(&fresh, "/api/preflop/save", req.clone()).await;
+    assert_eq!(code, StatusCode::OK, "{out}");
+    let restored = Arc::new(AppState::default());
+    let (code, out) = post_json(&restored, "/api/preflop/load", req.clone()).await;
+    assert_eq!(code, StatusCode::OK, "{out}");
+    let live = pf_session_info(State(restored.clone())).await.unwrap().0;
+    for response in [&out, &live] {
+        assert_eq!(response["hero"], 0);
+        assert_eq!(response["trust"], 0.5);
+        assert_eq!(response["trust_seats"], serde_json::json!([1, 2]));
+        assert_eq!(response["iteration"], before.iteration);
+    }
+    let st = status(&restored);
+    assert_eq!(st.trust, Some(0.5));
+    assert_eq!(st.trust_seats, [1, 2]);
+    assert_eq!(st.iteration, before.iteration);
+    assert_eq!(st.published_iteration, before.iteration);
+    let (solver, stop, _) = pf_session(&restored).unwrap();
+    let mut bad = std::fs::read(&cleanup.0).unwrap();
+    bad.pop();
+    std::fs::write(&cleanup.0, bad).unwrap();
+    let (code, _) = post_json(&restored, "/api/preflop/load", req).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert!(!stop.load(Ordering::Relaxed));
+    assert!(Arc::ptr_eq(&solver, &pf_session(&restored).unwrap().0));
+    let a = solve(&fresh).await;
+    let b = solve(&restored).await;
+    assert_eq!(b.iteration, before.iteration + 300);
+    assert_eq!(a.iteration, b.iteration);
+    assert_eq!(b.trust, Some(0.5));
+    let a = a.trust_readout.unwrap();
+    let b = b.trust_readout.unwrap();
+    assert_eq!(
+        a.hero_ev_vs_mixture.to_bits(),
+        b.hero_ev_vs_mixture.to_bits()
+    );
+    assert_eq!(
+        a.hero_ev_vs_adapting.to_bits(),
+        b.hero_ev_vs_adapting.to_bits()
     );
 }

@@ -2,7 +2,7 @@
 // and a stroke whose end went to a menu stops when the mouse comes back with no button down.
 // node tools/test_range_editor.mjs
 import assert from 'node:assert/strict';
-import { El } from './mini_dom.mjs';
+import { El, reply } from './mini_dom.mjs';
 import { RangeEditor } from '../web/js/range_editor.js';
 
 let release;
@@ -21,5 +21,21 @@ assert.deepEqual([ed.textEl.value, ed.painting], ['AA,AKs', false]);
 mouse('mousedown', 2, 1);
 release();
 assert.deepEqual([ed.textEl.value, ed.painting], ['AA,AKs,AQs', false]);
+
+// The same weights in a .gto can have a different order. Keeping that
+// spelling avoids a false SETUP edit, but a real edit must still be seen.
+const original = 'AQs,AKs,AA';
+const weights = Array.from(ed.weights);
+globalThis.fetch = async () => reply(200, { weights });
+await ed.setWeightsFromText(original, { saved: true });
+ed.syncText();
+assert.equal(ed.textEl.value, 'AA,AKs,AQs');
+assert.equal(ed.textFor(0), original);
+mouse('mousedown', 0, 1);
+release();
+assert.equal(ed.textFor(0), 'AKs,AQs');
+mouse('mousedown', 0, 1);
+release();
+assert.equal(ed.textFor(0), original);
 
 console.log('range editor ok');
