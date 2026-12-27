@@ -334,7 +334,14 @@ impl Spot {
 
         let icm = match &config.tree.icm {
             Some(icm) => {
-                icm.validate(2, config.tree.effective_stack, config.tree.rake_pct)?;
+                match strictness {
+                    Strictness::Strict => {
+                        icm.validate(2, config.tree.effective_stack, config.tree.rake_pct)?
+                    }
+                    Strictness::LenientLoad => {
+                        icm.validate_lenient(2, config.tree.effective_stack, config.tree.rake_pct)?
+                    }
+                }
                 Some(std::sync::Arc::new(
                     crate::icm::postflop::HuIcmPayoffs::build(&tree, icm),
                 ))
