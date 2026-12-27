@@ -26,7 +26,8 @@ to run, which choices are the owner's and what went wrong before.
 
 How the engine works is in `docs/technical_reference.md`, the data pool in
 `docs/contribute-compute.md`, the leaf nets in `tools/leafnet/README.md` and
-`tools/leafnet3/README.md`.
+`tools/leafnet3/README.md`, the turn net (not in the solver yet) in
+`tools/turnnet/README.md`.
 
 ## Rules that hold everywhere
 
