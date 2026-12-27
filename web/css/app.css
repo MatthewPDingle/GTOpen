@@ -1586,7 +1586,67 @@ button.lb-go:hover { background: var(--panel2); }
 .pfl-seat.dead { opacity: .35; text-decoration: line-through; }
 .pfl-seat.cur { border-color: var(--accent); color: var(--ink); }
 /* sized like the Browse matrix panel (cells ~70px on a 1600px window) */
-#pfl-grid { max-width: 940px; }
+.pfl-chart {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px;
+  container-type: inline-size;
+}
+/* pixel_grid.js fits the 13 columns to their parent's width. Give it
+   the space left by the editor, including after a resize or source swap. */
+.pfl-grid-wrap { flex: 1 1 408px; max-width: 940px; min-width: 0; }
+#pfl-grid {
+  max-width: 940px;
+  grid-template-columns: repeat(13, minmax(0, 1fr));
+  container-type: inline-size;
+}
+/* The bars can cover an inset outline. Draw over them, including at the
+   outside edges of the grid. A keyboard pick keeps both rings. */
+#pfl-grid .cell.picked, #pfl-grid.pfl-pickable .cell:focus-visible { outline: none; }
+#pfl-grid .cell.picked::before, #pfl-grid.pfl-pickable .cell:focus-visible::before {
+  content: ''; pointer-events: none; position: absolute; inset: 0; z-index: 1;
+  border: 2px solid #f5c542;
+}
+#pfl-grid.pfl-pickable .cell:focus-visible:not(.picked)::before { border-color: white; }
+#pfl-grid.pfl-pickable .cell.picked:focus-visible::before { box-shadow: inset 0 0 0 1px white; }
+#pfl-grid .cell.pfl-hand-locked::after {
+  content: ''; position: absolute; top: 0; right: 0;
+  border-top: 9px solid #f5c542; border-left: 9px solid transparent;
+}
+@container (max-width: 580px) {
+  #pfl-grid .cell .tag { font-size: clamp(8px, 2.45cqw, 12px); padding: 2px; }
+  #pfl-grid .cell .sub { font-size: clamp(7px, 2cqw, 10px); padding: 1px 2px; }
+}
+#pfl-lock-panel {
+  flex: 0 1 314px; min-width: 0; margin: 0; padding: 12px;
+  border: 1px solid var(--line2); border-radius: 6px; background: var(--panel2);
+}
+#pfl-lock-panel .lock-head { flex-wrap: wrap; cursor: default; }
+#pfl-lock-panel .lk-how, #pfl-lock-panel .lk-sumrow { flex-wrap: wrap; gap: 6px; color: var(--ink-dim); }
+#pfl-lock-panel .lk-how { justify-content: space-between; line-height: 1.4; }
+#pfl-lock-panel .lk-pct { width: 61px; background: var(--bg); }
+#pfl-lock-panel .lk-lab { white-space: normal; overflow-wrap: anywhere; }
+#pfl-lock-panel .btn-row > button { flex: 1 1 0; min-width: 0; padding: 7px 4px; font-size: 11px; }
+#pfl-lock-panel[aria-busy]::after {
+  content: 'Updating locks…'; font-size: 12px; color: #f5c542; display: block; margin-top: 8px;
+}
+#pfl-lock-panel[inert], #pfl-locks[inert] { opacity: .65; }
+#pfl-locks { display: flex; justify-content: flex-end; }
+#pfl-locks .lb-chip { max-width: 100%; }
+#pfl-locks .lb-go { overflow-wrap: anywhere; }
+#pfl-locks .lb-x:disabled { opacity: .45; cursor: default; }
+#pfl-stale { display: flex; flex-wrap: wrap; align-items: center; }
+#pfl-stale > span + span { flex: 1 1 230px; }
+#pfl-stale .btn { font-size: 10px; padding: 4px 8px; }
+#pfl-ribbon .hist-seg.pfl-point-lock { border-color: #f5c542; }
+#pfl-ribbon .hist-seg.pfl-point-lock.current { box-shadow: inset 0 0 0 1px #f5c542; }
+#pfl-ribbon .hist-lock { margin: 0 5px 0 0; }
+#pfl-ribbon .hist-frequency b { color: #f5c542; font-weight: 500; }
+/* Keep the editor beside the bottom rows of a tall chart. */
+@container (min-width: 734px) {
+  #pfl-lock-panel { position: sticky; top: 54px; }
+}
+@container (max-width: 733px) {
+  #pfl-lock-panel { flex: 1 1 100%; }
+}
 .pfl-gridbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 6px; }
 .pfl-model-manager-open { margin-bottom: 8px; }
 .pfl-model-manager { width: min(540px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; padding: 18px; box-sizing: border-box;

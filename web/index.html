@@ -487,7 +487,8 @@
         <div class="pfl-step">5 · SET UP THE PREFLOP ACTION</div>
         <p id="pfl-step5" class="dim" style="font-size:11px;line-height:1.5;margin:2px 0 0">
           Click an action in the strip above the chart to follow the hand, or an earlier one to
-          try another line. A line that reaches the flop with two or three players can be sent postflop.
+          try another line. Use NODE LOCKING beside the chart to change a decision, then RE-SOLVE.
+          A line that reaches the flop with two or three players can be sent postflop.
         </p>
         <div class="pfl-step">6 · SEND IT POSTFLOP</div>
         <button id="pfl-export" class="btn primary" disabled>
@@ -496,7 +497,7 @@
         <div id="pfl-solve-saved">
         <div class="pfl-step" style="margin-top:14px" tabindex="0" data-tip="A saved game keeps its setup, the players at each seat and the solution.">SAVED GAMES</div>
         <div class="btn-row">
-          <select id="pfl-savedsel" style="flex:1" data-tip="Loads a saved game with its solution and players. The HERO choice is not saved, so pick it again."><option value="">load a saved game…</option></select>
+          <select id="pfl-savedsel" style="flex:1" data-tip="Loads a saved game with its solution, players and node locks."><option value="">load a saved game…</option></select>
           <button id="pfl-savegame" class="btn ghost" data-tip="Saves to the saves/preflop folder. A big game with many players can take hundreds of MB to a few GB of disk.">SAVE</button>
         </div>
         </div>
@@ -509,12 +510,17 @@
         </div>
         <div class="pfl-nodehead">
           <span id="pfl-nodetitle"></span>
+          <div id="pfl-locks" class="locks-bar hidden" role="group" aria-label="Preflop locks"></div>
         </div>
         <div id="pfl-seats"></div>
         <div class="pfl-gridbar hidden" id="pfl-fillseg">
           <div class="seg" id="pfl-rangeseg"></div>
         </div>
-        <div id="pfl-grid" class="matrix browse hidden"></div>
+        <div id="pfl-stale" class="stale-note hidden" role="status"></div>
+        <div class="pfl-chart">
+          <div class="pfl-grid-wrap"><div id="pfl-grid" class="matrix browse hidden"></div></div>
+          <aside id="pfl-lock-panel" class="lock-panel hidden" aria-label="Node locking"></aside>
+        </div>
         <div id="pfl-gridcap" class="dim" style="font-size:10px;line-height:1.5;margin-top:6px;max-width:720px"></div>
         <div id="pfl-legend" class="legend"></div>
       </section>

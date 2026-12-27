@@ -92,6 +92,9 @@ struct Header {
     seat_frozen: Vec<bool>,
     seat_profiles: Vec<Option<SeatProfile>>,
     point_locks: Vec<(u32, Vec<f32>)>,
+    /// Grid marks only. The full strategies above are all a solver needs.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    point_hands: std::collections::BTreeMap<u32, Vec<usize>>,
     /// Hero-mode state (defaulted so pre-2026-07-16 saves keep loading).
     #[serde(default)]
     hero: Option<usize>,
@@ -133,6 +136,14 @@ fn read_slice(r: &mut BufReader<std::fs::File>, into: &mut [f32]) -> Result<(), 
     let bytes: &mut [u8] =
         unsafe { std::slice::from_raw_parts_mut(into.as_mut_ptr() as *mut u8, len * 4) };
     r.read_exact(bytes).map_err(|e| e.to_string())
+}
+
+fn read_strategy_sums(r: &mut BufReader<std::fs::File>, sums: &mut [f32]) -> Result<(), String> {
+    read_slice(r, sums)?;
+    if sums.iter().any(|x| !x.is_finite() || *x < 0.0) {
+        return Err("invalid strategy sums in preflop save".into());
+    }
+    Ok(())
 }
 
 /// Validate a header's session state against the rebuilt tree BEFORE any of
@@ -183,27 +194,7 @@ fn validate_header(s: &PreflopSolver, header: &Header) -> Result<(), String> {
             return Err(format!("point lock at node {idx}: not an action node"));
         }
         let na = node.actions.len();
-        if sigma.len() != na * NUM_CLASSES {
-            return Err(format!(
-                "point lock at node {idx}: sigma has {} entries, expected {na} actions x {NUM_CLASSES} classes = {}",
-                sigma.len(),
-                na * NUM_CLASSES
-            ));
-        }
-        if let Some(v) = sigma.iter().find(|v| !v.is_finite() || **v < 0.0) {
-            return Err(format!(
-                "point lock at node {idx}: invalid frequency {v} (must be finite and >= 0)"
-            ));
-        }
-        for h in 0..NUM_CLASSES {
-            let sum: f64 = (0..na).map(|a| sigma[a * NUM_CLASSES + h] as f64).sum();
-            if (sum - 1.0).abs() > 1e-2 {
-                return Err(format!(
-                    "point lock at node {idx}: class {} frequencies sum to {sum} (expected 1.0)",
-                    super::equity::class_label(h)
-                ));
-            }
-        }
+        super::locks::validate_point_sigma(*idx, na, sigma)?;
     }
     Ok(())
 }
@@ -268,6 +259,7 @@ impl PreflopSolver {
             iteration: self.iteration,
             seat_frozen: self.seat_frozen.clone(),
             seat_profiles: self.seat_profiles.clone(),
+            point_hands: self.point_edits.hands.clone(),
             point_locks: self
                 .point_locks
                 .iter()
@@ -437,12 +429,22 @@ impl PreflopSolver {
         // SAFETY: `s` is exclusively ours; nothing else touches its arenas
         unsafe {
             read_slice(&mut r, s.regrets.slice_mut())?;
-            read_slice(&mut r, s.strat_sum.slice_mut())?;
+            read_strategy_sums(&mut r, s.strat_sum.slice_mut())?;
         }
         s.iteration = header.iteration;
         s.seat_frozen = header.seat_frozen;
         s.seat_profiles = header.seat_profiles;
         s.point_locks = header.point_locks.into_iter().collect();
+        for (idx, hands) in &header.point_hands {
+            if !s.point_locks.contains_key(idx)
+                || hands.is_empty()
+                || hands.iter().any(|&h| h >= NUM_CLASSES)
+                || hands.windows(2).any(|w| w[0] >= w[1])
+            {
+                return Err(format!("invalid picked hands for point lock at node {idx}"));
+            }
+        }
+        s.point_edits.hands = header.point_hands;
         s.locks_moved = header.locks_moved.unwrap_or(false);
         s.table_locks_moved = header.table_locks_moved.unwrap_or(false);
         s.hero = header.hero;
@@ -452,7 +454,7 @@ impl PreflopSolver {
             let mut regrets = vec![0f32; total];
             let mut sums = vec![0f32; total];
             read_slice(&mut r, &mut regrets)?;
-            read_slice(&mut r, &mut sums)?;
+            read_strategy_sums(&mut r, &mut sums)?;
             s.set_hero_backup(Some(super::HeroBackup {
                 seat,
                 iteration,
@@ -522,6 +524,34 @@ mod tests {
             EQ.get_or_init(|| Arc::new(EquityTable::build(8))).clone(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn corrupt_binary_strategy_sums_are_rejected_on_load() {
+        let s = fixture();
+        let dir = std::env::temp_dir().join(format!(
+            "gtopen-sums-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("corrupt.gtop");
+        let path = path.to_str().unwrap();
+        s.save_game(path).unwrap();
+        let mut bytes = std::fs::read(path).unwrap();
+        // Without a hero backup the last block is strat_sum.
+        let start = bytes.len() - s.arena_len * 4;
+        for bad in [-0.1f32, f32::NAN, f32::INFINITY] {
+            bytes[start..start + 4].copy_from_slice(&bad.to_le_bytes());
+            std::fs::write(path, &bytes).unwrap();
+            let err = PreflopSolver::load_game(path, s.eq.clone()).err().unwrap();
+            assert!(err.contains("strategy sums"), "{err}");
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     fn rewrite_model(path: &str, model: Option<&str>) {

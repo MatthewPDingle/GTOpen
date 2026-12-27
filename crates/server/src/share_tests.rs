@@ -1240,6 +1240,7 @@ async fn stand_down_with_concurrent_busy_does_not_deadlock() {
             })),
             worker: None,
         },
+        None,
     )
     .await
     .unwrap();
@@ -1297,7 +1298,7 @@ async fn stand_down_with_concurrent_busy_does_not_deadlock() {
     );
     assert!(!app.share.on_solver.load(Ordering::SeqCst));
     pool.join().unwrap();
-    pf_stop_and_join(&app).await.unwrap();
+    pf_stop_and_join(&app, None).await.unwrap();
 
     // 3) My Hands hands::run
     let pool = spawn_fake_pool(&app);

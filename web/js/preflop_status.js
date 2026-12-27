@@ -37,6 +37,7 @@ export function runningLabel(st, { clock, shown = 0, earlyPreviews = true, stopp
 
 /** The progress bar's last label when a run ends without an error. The gap is in the chips. */
 export function endedLabel(st, clock) {
+  if (st.locks_moved) return `stopped · old solve · ${clock}`;
   if (st.stop_reason === 'stopped') return `stopped · iter ${st.iteration} · ${clock}`;
   return `done · ${solveCompletionLabel(st)} · ${clock}`;
 }
@@ -67,11 +68,12 @@ export function statusChips(st, { positions = [], formEngine = null } = {}) {
     const stoppedEarly = st.state === 'stopped' && st.stop_reason === 'stopped';
     if (iteration > 0) {
       chips.push({
-        label: `${st.state} · iter ${iteration}`,
-        tip: `${solveCompletionLabel(st)}. The iteration count carries over resumes and loads.`,
+        label: `${st.locks_moved ? 'OLD SOLVE' : st.state} · iter ${iteration}`,
+        tip: st.locks_moved ? 'Node locks changed. Re-solve to update the other decisions.'
+          : `${solveCompletionLabel(st)}. The iteration count carries over resumes and loads.`,
       });
     }
-    if (st.gaps && st.gaps.length) {
+    if (!st.locks_moved && st.gaps && st.gaps.length) {
       const measured = st.accuracy_iteration;
       const stale = measured != null && measured !== iteration;
       chips.push({
