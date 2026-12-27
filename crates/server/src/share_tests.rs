@@ -1083,3 +1083,262 @@ fn an_own_solve_is_sealed_and_passes_the_check() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A file sealed before the public name changed goes out under the name of now,
+/// in its first line as in the request: the relay would refuse it for good
+/// otherwise, and a name that was taken back is not published any more.
+#[test]
+fn a_waiting_file_goes_out_under_the_name_of_now() {
+    let s = situation();
+    for (before, now) in [
+        ("alice", ""),
+        ("", "alice-v2"),
+        ("alice", "bob"),
+        ("al", "al"),
+    ] {
+        let (url, got) = fake_relay(200, r#"{"ok":true}"#);
+        let share = ShareState::at(temp(&format!("rename-{before}-{now}")), url);
+        let mut settings = switched_on(&share);
+        settings.name = before.to_string();
+        share.save_settings(&settings).unwrap();
+        let mut w = worker();
+        share
+            .store(&mut w, &example(&s, "AsKd7c", "report"))
+            .unwrap();
+        w.open_since = Some(Instant::now() - BATCH_WAIT);
+        share.seal(&mut w, &settings, true);
+        let sealed = std::fs::read_to_string(&files_of(&share.dir.join("outbox"), "jsonl")[0]);
+        let sealed = sealed.unwrap();
+
+        settings.name = now.into();
+        share.save_settings(&settings).unwrap();
+        share.send(&mut w, &settings);
+
+        let (head, body) = got.recv_timeout(Duration::from_secs(20)).unwrap();
+        let name = if now.is_empty() { "anon" } else { now };
+        assert!(
+            head.contains(&format!("x-gtopen-name: {name}\r\n")),
+            "{head}"
+        );
+        let (first, rest) = body.split_once('\n').unwrap();
+        let header: UserHeader = serde_json::from_str(first).unwrap();
+        assert_eq!(header.contributor, settings.sender());
+        assert!(header.contributor.starts_with(&format!("{name}-")));
+        // nothing else of the file changed
+        let (was, solves) = sealed.split_once('\n').unwrap();
+        assert_eq!(rest, solves);
+        let mut was: UserHeader = serde_json::from_str(was).unwrap();
+        was.contributor = header.contributor.clone();
+        assert_eq!(serde_json::to_string(&was).unwrap(), first);
+        assert_eq!(share.status().sent_files, 1);
+        assert!(files_of(&share.dir.join("refused"), "jsonl").is_empty());
+        let _ = std::fs::remove_dir_all(&share.dir);
+    }
+}
+
+#[test]
+fn write_atomic_avoids_same_pid_temp_collisions() {
+    let dir = temp("atomic");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::thread::scope(|sc| {
+        for t in 0..8usize {
+            let path = dir.join(format!("shared.ext{t}"));
+            sc.spawn(move || {
+                for i in 0..20usize {
+                    write_atomic(&path, &format!("t{t}-{i}")).unwrap();
+                }
+            });
+        }
+    });
+    for t in 0..8usize {
+        assert_eq!(
+            std::fs::read_to_string(dir.join(format!("shared.ext{t}"))).unwrap(),
+            format!("t{t}-19")
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn sent_file_rejects_windows_reserved_names() {
+    let dir = temp("sent-reserved");
+    let app = Arc::new(AppState {
+        share: ShareState::at(dir.clone(), "http://127.0.0.1:9".into()),
+        ..Default::default()
+    });
+    for bad in [
+        "CON", "con", "PRN", "AUX", "NUL", "COM1", "COM9", "LPT1", "LPT9", "CON.test",
+    ] {
+        let err = sent_file(State(app.clone()), Query(SentQuery { name: bad.into() }))
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn stand_down_with_concurrent_busy_does_not_deadlock() {
+    let dir = temp("deadlock");
+    let app = Arc::new(AppState {
+        share: ShareState::at(dir.clone(), "http://127.0.0.1:9".into()),
+        ..Default::default()
+    });
+
+    // Install a tiny river postflop session.
+    let pf_cfg: SpotConfig = serde_json::from_str(
+        r#"{
+            "board": "Ks9h5d3c2s",
+            "range_oop": "AA",
+            "range_ip": "KK",
+            "tree": {
+                "starting_pot": 10.0,
+                "effective_stack": 20.0,
+                "oop": [{},{},{"bet":[{"PotPct":50.0}]}],
+                "ip": [{},{},{"bet":[{"PotPct":50.0}]}]
+            }
+        }"#,
+    )
+    .unwrap();
+    install_session(
+        &app,
+        Session {
+            solver: Arc::new(Mutex::new(Solver::new(Arc::new(
+                Spot::new(pf_cfg).unwrap(),
+            )))),
+            stop: Arc::new(AtomicBool::new(false)),
+            worker: None,
+            lock_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        },
+        StatusInfo {
+            state: "ready".into(),
+            ..Default::default()
+        },
+    );
+
+    // Install a tiny 2-seat preflop session.
+    let lab_cfg: solver::preflop::PreflopConfig = serde_json::from_value(serde_json::json!({
+        "positions": ["SB", "BB"],
+        "posts": [0.5, 1.0],
+        "stack": 10.0,
+        "open_raises": [2.5],
+        "raise_mults": [],
+        "max_raises": 1,
+        "realization": "raw"
+    }))
+    .unwrap();
+    let lab_solver = solver::preflop::PreflopSolver::new(lab_cfg, preflop_equity()).unwrap();
+    pf_install_session(
+        &app,
+        PreflopSession {
+            solver: Arc::new(Mutex::new(lab_solver)),
+            stop: Arc::new(AtomicBool::new(false)),
+            abandon: Arc::new(AtomicBool::new(false)),
+            status: Arc::new(Mutex::new(PreflopStatus {
+                state: "idle".into(),
+                ..Default::default()
+            })),
+            worker: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // Emulates `share::tick` actively holding `on_solver = true` while polling
+    // `busy(&app)` (which acquires app.status, app.report, app.preflop,
+    // app.hands.status, app.why.progress, MW.status).
+    let spawn_fake_pool = |app: &Arc<AppState>| {
+        app.share.stop.store(false, Ordering::SeqCst);
+        app.share.on_solver.store(true, Ordering::SeqCst);
+        let app2 = app.clone();
+        std::thread::spawn(move || {
+            let t0 = Instant::now();
+            while t0.elapsed() < Duration::from_secs(5) {
+                if busy(&app2) && app2.share.stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            app2.share.on_solver.store(false, Ordering::SeqCst);
+        })
+    };
+
+    // 1) Postflop start_solve
+    let pool = spawn_fake_pool(&app);
+    let t0 = Instant::now();
+    let solve_req: SolveRequest = serde_json::from_value(serde_json::json!({
+        "max_iterations": 1, "target_exploit_pct": 100.0
+    }))
+    .unwrap();
+    let _ = start_solve(State(app.clone()), Json(solve_req))
+        .await
+        .unwrap();
+    assert!(
+        t0.elapsed() < Duration::from_secs(2),
+        "start_solve deadlocked on stand_down: {:?}",
+        t0.elapsed()
+    );
+    assert!(!app.share.on_solver.load(Ordering::SeqCst));
+    pool.join().unwrap();
+    stop_current(&app, true);
+
+    // 2) Preflop pf_solve
+    let pool = spawn_fake_pool(&app);
+    let t0 = Instant::now();
+    let pf_req: PfSolveRequest = serde_json::from_value(serde_json::json!({
+        "iterations": 1, "target_gap": 100.0
+    }))
+    .unwrap();
+    let _ = pf_solve(State(app.clone()), Json(pf_req)).await.unwrap();
+    assert!(
+        t0.elapsed() < Duration::from_secs(2),
+        "pf_solve deadlocked on stand_down: {:?}",
+        t0.elapsed()
+    );
+    assert!(!app.share.on_solver.load(Ordering::SeqCst));
+    pool.join().unwrap();
+    pf_stop_and_join(&app).await.unwrap();
+
+    // 3) My Hands hands::run
+    let pool = spawn_fake_pool(&app);
+    let hands_name = format!("pr7_deadlock_{}", std::process::id());
+    let hands_req: hands::RunRequest = serde_json::from_value(serde_json::json!({
+        "name": hands_name,
+        "max_iterations": 1,
+        "target": 100.0,
+        "jobs": [{
+            "id": "h1",
+            "hero": 0,
+            "combo": "AsAd",
+            "steps": [],
+            "spot": {
+                "board": "AhKs2d",
+                "range_oop": "AA",
+                "range_ip": "KK",
+                "starting_pot": 10.0,
+                "effective_stack": 20.0,
+                "oop": [{"bet":"","raise":"","donk":""},{"bet":"","raise":"","donk":""},{"bet":"","raise":"","donk":""}],
+                "ip": [{"bet":"","raise":"","donk":""},{"bet":"","raise":"","donk":""},{"bet":"","raise":"","donk":""}]
+            }
+        }]
+    }))
+    .unwrap();
+    let t0 = Instant::now();
+    let _ = hands::run(State(app.clone()), Json(hands_req))
+        .await
+        .unwrap();
+    assert!(
+        t0.elapsed() < Duration::from_secs(2),
+        "hands::run deadlocked on stand_down: {:?}",
+        t0.elapsed()
+    );
+    assert!(!app.share.on_solver.load(Ordering::SeqCst));
+    pool.join().unwrap();
+    let _ = hands::stop(State(app.clone())).await;
+    let wait = Instant::now();
+    while app.hands.running() && wait.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = std::fs::remove_file(format!("saves/hands/{hands_name}.flops.json"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

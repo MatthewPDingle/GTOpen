@@ -27,7 +27,10 @@ The report queue and time estimate (`crates/server/src/report_queue.rs`,
 `web/js/report_form.js`, `node tools/test_report_form.mjs`): one report runs
 at a time. `POST /api/reports/queue` takes the body of `/api/reports/run`; it
 starts the report when nothing runs and otherwise keeps it in line (`{ok,
-queued, position, id}`; 409 for a name that is running or waiting). A report
+queued, position, id, behind_hands}`; 409 for a name that is running or
+waiting). A My Hands check holds the line up in the same way
+(`behind_hands`): the status then says that nothing runs, which ends no
+report. A report's old files go only after it has claimed the slot. A report
 worker starts the next one as its last step, `/api/reports/status` lists the
 line in `queue`, `POST /api/reports/queue/remove {id}` takes one out, and STOP
 stops only the running report. The line is in memory only. `/api/reports/run`
