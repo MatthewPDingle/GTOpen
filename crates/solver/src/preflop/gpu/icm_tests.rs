@@ -233,6 +233,66 @@ fn icm_games_take_the_normal_plan_and_solve() {
     }
 }
 
+/// The packed sample tables (static_cdf/ordinary.rs) read the same money as
+/// the plain ones: a game with payouts, bounties or a side game takes them
+/// and keeps every digit, on a share of the samples, on all of them and in
+/// checks. Side pots have no packed kernel and stay on the plain tables.
+#[test]
+fn icm_games_without_side_pots_take_the_packed_tables() {
+    let mut packed_games = 0;
+    for cfg in configs().into_iter().chain(side_games()) {
+        for blockers in [false, true] {
+            let mut cfg = cfg.clone();
+            cfg.card_removal = blockers;
+            let side_pots = PreflopSolver::new(cfg.clone(), table())
+                .unwrap()
+                .nodes
+                .iter()
+                .any(|nd| !nd.side_pots.is_empty());
+            let solve = |packed: bool| {
+                let mut s = PreflopSolver::new(cfg.clone(), table()).unwrap();
+                let mut gpu = if packed {
+                    let (gpu, selection) = PreflopGpu::new_throughput(&s, 4000).unwrap();
+                    assert_eq!(selection.mode, "normal_gpu");
+                    assert_eq!(selection.static_cdf, !side_pots);
+                    assert!(selection.static_cdf_fallback_reason.is_none());
+                    gpu
+                } else {
+                    PreflopGpu::new(&s, 4000).unwrap()
+                };
+                assert_eq!(gpu.static_cdf.is_some(), packed && !side_pots);
+                gpu.learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED).unwrap();
+                let mut checks = Vec::new();
+                for share in [true, false, true] {
+                    gpu.set_rotating(share).unwrap();
+                    for _ in 0..5 {
+                        gpu.iterate(&mut s).unwrap();
+                    }
+                    let (gaps, evs) = gpu.gaps_and_evs().unwrap();
+                    checks.extend(gaps.iter().chain(&evs).map(|x| x.to_bits()));
+                }
+                gpu.sync_to_cpu(&mut s).unwrap();
+                let (regrets, strategy) = s.arena_snapshot();
+                let arenas: Vec<u32> = regrets
+                    .iter()
+                    .chain(&strategy)
+                    .map(|x| x.to_bits())
+                    .collect();
+                (checks, arenas)
+            };
+            if !side_pots {
+                packed_games += 1;
+            }
+            assert!(
+                solve(true) == solve(false),
+                "{} seats, blockers {blockers}",
+                cfg.positions.len()
+            );
+        }
+    }
+    assert!(packed_games >= 4);
+}
+
 /// Zero-reach blocks (`prob == 0` for some traversers and `> 0` for others)
 /// must leave downstream terminal values identical to the CPU across passes,
 /// exercising both the `prob <= 0` early-out and `needs_odds == 0` fast path

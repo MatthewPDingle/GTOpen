@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.74.2 - 2026-12-28
+
+- Preflop Lab, on the graphics card: tournament games and side games where everyone has the same stack check their accuracy faster. On a small NVIDIA card (a T4) a check of an eight-player bubble game at 20 bb takes 9 seconds instead of 13, and the solve holds about 1.2 GB less of the card's memory. Rounds take about as long as before.
+- The answers are the same to the last digit. Games with different stacks solve as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who suggested it (issue 353).
+
 ## 1.74.1 - 2026-12-28
 
 - Tournament games in the Preflop Lab price split pots right. When two players are all-in and split, nobody busts, and with payouts that is worth more than half a win and half a loss. GTOpen counted this in games with bounties, but not in games with payouts alone.
