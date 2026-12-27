@@ -366,6 +366,15 @@ export function summaryOf(doc, rows) {
   return { ...base, checked: true, lost: sum.lost, per100: sum.per100, counted: sum.checked + sum.partly, waiting };
 }
 
+/** What makes the Lab's game the one it is: its rules and player models. A short
+ *  number (FNV-1a), because it is kept with every session. */
+const rulesOf = game => {
+  const text = JSON.stringify([game.config, game.seats]);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+};
+
 // The game a check ran against, in a few words.
 function gameInfo(game) {
   const cfg = game.config || {};
@@ -373,10 +382,20 @@ function gameInfo(game) {
   const ante = (+cfg.ante || 0) + (+cfg.bb_ante || 0);
   const models = (game.seats || []).some(s => s.profile || s.frozen);
   return {
-    seats, positions: cfg.positions || [], stack: cfg.stack, ante: +cfg.ante || 0, bb_ante: +cfg.bb_ante || 0, iteration: game.iteration, models, payouts: !!cfg.icm,
+    seats, positions: cfg.positions || [], stack: cfg.stack, ante: +cfg.ante || 0, bb_ante: +cfg.bb_ante || 0, iteration: game.iteration, models, payouts: !!cfg.icm, rules: rulesOf(game),
     text: `${seats} seats, ${num(cfg.stack)} bb${ante ? `, ante ${num(ante)}` : ''}${cfg.icm ? `, tournament payouts${cfg.icm.bounties ? ' and bounties' : ''}` : ''}${sideGameName(cfg) ? `, ${sideGameName(cfg)}` : ''}`,
   };
 }
+
+/** The Lab still holds the game `was`, and did not solve it from the start
+ *  again (it may have gone on). */
+const sameGame = (was, now) => !!now && now.iteration >= was.iteration && rulesOf(now) === rulesOf(was);
+
+/** The game `now` (gameInfo) is the one a session was checked against, `was`.
+ *  A session checked before `rules` was kept knows its seats and depth alone,
+ *  which a game with other raise sizes or another rake has too. */
+const isGameOf = (was, now) => !!was && was.text === now.text && String(was.positions) === String(now.positions)
+  && (was.rules === undefined || was.rules === now.rules);
 
 /** A plain sentence for something that went wrong. */
 function plain(e) {
@@ -430,15 +449,20 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   /** What a session is called on the page. */
   const titleOf = name => S.sessions.find(s => s.name === name)?.summary?.title || (S.doc?.name === name && S.doc.title) || name;
 
+  /** Reads the list. Returns what went wrong, null when nothing did: a request
+   *  that fails leaves the list as it was. */
   async function loadSessions() {
+    let wrong = null;
     try {
       S.sessions = (await api.handsList()).sessions || [];
       S.old = false;
     } catch (e) {
+      wrong = e;
       S.old = e?.status === 404 || e?.status === 405;
-      S.sessions = [];
+      if (S.old) S.sessions = [];
     }
     renderSide();
+    return wrong;
   }
 
   async function select(name) {
@@ -448,10 +472,10 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     renderSide(); render();
     if (!name) return;
     try {
-      const got = await api.handsGet(name);
+      const asked = performance.now(), got = await api.handsGet(name);
       if (S.name !== name) return;
       S.doc = got.doc; S.results = got.results || {};
-      takeMarks(got.notes);
+      takeMarks(got.notes, asked);
       rebuild();
     } catch (e) { S.note = plain(e); }
     render();
@@ -498,7 +522,10 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       if (!all.some(h => h.cards.length === 2)) throw say('The file has hands, but none shows your own cards, so there is nothing to check.');
       // a hand another session holds is not taken twice: a newer export of the
       // same table brings only its new hands, and no flop is solved again
-      await loadSessions();
+      const wrong = await loadSessions();
+      // without the list nobody knows which hands and names are taken: the
+      // file would be written over the session it became before, check and all
+      if (wrong) throw wrong;
       const docs = await sessionDocs();
       const known = new Map();
       for (const [name, doc] of docs) knownFrom(known, name, doc.hands);
@@ -559,7 +586,10 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       const at = replaces ? doc.hands.findIndex(h => h.id === replaces) : -1;
       if (at >= 0) { doc.hands[at] = hand; dropChecked(doc, replaces); } else doc.hands.push(hand);
     } else {
-      const base = cleanName(title.replace(/\//g, '-')) || 'Live hands', taken = new Set(S.sessions.map(s => s.name));
+      // the names as they are now: another page (a phone) may have begun this
+      // evening's session since this one read the list, and would lose it here
+      const list = await api.handsList().catch(e => { throw say(plain(e)); });
+      const base = cleanName(title.replace(/\//g, '-')) || 'Live hands', taken = new Set((list.sessions || []).map(s => s.name));
       name = base;
       let k = 2;
       for (; taken.has(name); k++) name = cleanName(`${base} ${k}`);
@@ -613,11 +643,14 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   const canMark = () => S.level >= NOTE_LEVEL;
   const withMarks = rows => { for (const r of rows) r.mark = markOf(S.marks[r.hand.id]); return rows; };
   const unsaved = new Map();   // session and hand id -> { name, id, change, timer, told }
+  let sent = [];               // the same, gone out: `at`, when the server had it
   let writing = Promise.resolve();
-  // what the server has, under what this page has not sent yet
-  function takeMarks(notes) {
+  // What the server had, under what this page has changed. `asked`: when the
+  // request for it went out. A change sent after that may not be in the reply.
+  function takeMarks(notes, asked) {
     S.marks = { ...notes };
-    for (const u of unsaved.values()) if (u.name === S.name) S.marks[u.id] = changed(S.marks[u.id], u.change);
+    sent = sent.filter(u => !(u.at < asked));
+    for (const u of [...sent, ...unsaved.values()]) if (u.name === S.name) S.marks[u.id] = changed(S.marks[u.id], u.change);
   }
   function mark(id, change, wait = 0) {
     const key = JSON.stringify([S.name, id]), was = unsaved.get(key);
@@ -634,7 +667,10 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     if (!u) return;
     clearTimeout(u.timer);
     unsaved.delete(key);
-    try { await api.handsNote(u.name, u.id, u.change); } catch (e) {
+    const out = { ...u, at: Infinity };
+    sent.push(out);
+    try { await api.handsNote(u.name, u.id, u.change); out.at = performance.now(); } catch (e) {
+      sent = sent.filter(x => x !== out);
       // GTOpen is not answering (it is being restarted): kept, and tried again
       const again = !e?.status, now = unsaved.get(key);
       if (again) {
@@ -808,8 +844,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     if (!sh?.on || !sh.hands) return 0;
     const game = await api.pfSession().catch(() => null);
     if (!game || game.state === 'running' || !(game.iteration > 0)) return 0;
-    const now = gameInfo(game), was = doc.game || {};
-    if (now.text !== was.text || (now.positions || []).join() !== (was.positions || []).join()) return 0;
+    if (!isGameOf(doc.game, gameInfo(game))) return 0;
     const cfg = game.config;
     const memo = fn => { const kept = new Map(); return path => { const k = path.join(','); if (!kept.has(k)) kept.set(k, fn(path)); return kept.get(k); }; };
     const io = {
@@ -844,21 +879,26 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
    *  another game open now, which checks every hand against that one). */
   async function check(mode) {
     if (S.run || !S.doc) return;
-    const name = S.name, doc = S.doc;
+    const name = S.name;
     stopAsked = false;
     S.note = '';
-    const fresh = doc.hands.filter(h => !doc.pre?.[h.id]);
-    S.run = { name, phase: 'pre', done: 0, total: (mode === 'new' ? fresh : doc.hands).length, own: true };
+    S.run = { name, phase: 'pre', done: 0, total: S.doc.hands.length };
     render();
     // with hands added to a checked session, the flops of those hands alone
     let only = null;
     try {
+      // the session as it is now: since this page read it, another one may have
+      // added hands, or checked it against another game, whose flops are others
+      const { doc, results: solved } = await api.handsGet(name);
+      let results = solved || {};   // of this session: the user may open another one meanwhile
+      if (S.name === name) { S.doc = doc; S.results = results; rebuild(); }
+      const fresh = doc.hands.filter(h => !doc.pre?.[h.id]);
       if (mode !== 'rest') {
         const game = await api.pfSession().catch(e => { throw e?.status === 400 ? say('No game is open in the Preflop Lab. Open or solve the game you play there first.') : e; });
         if (game.state === 'running') throw say('The Preflop Lab is solving. Check the hands when it has stopped.');
         if (!(game.iteration > 0)) throw say('The game in the Preflop Lab is not solved yet. Solve it there first.');
         const cfg = game.config, info = gameInfo(game);
-        const adds = mode === 'new' && !!doc.pre && doc.game?.text === info.text && String(doc.game?.positions) === String(info.positions);
+        const adds = mode === 'new' && !!doc.pre && isGameOf(doc.game, info);
         const hands = adds ? fresh : doc.hands;
         if (adds) only = new Set(fresh.map(h => h.id));
         S.run.total = hands.length;
@@ -901,14 +941,19 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
           S.run.done = i + 1;
           if (i % 5 === 4) renderRun();
         }
-        Object.assign(doc, { game: info, pre, skips, jobs, ranges, noEvs });
-        if (!adds) S.results = {};
+        // another game opened there meanwhile has answered for some of the hands
+        const now = await api.pfSession().catch(e => (e?.status === 400 ? null : game));
+        if (!sameGame(game, now)) throw say('The game in the Preflop Lab changed while your hands were checked against it. Nothing was changed here. Check them again.');
+        // hands typed in on another device meanwhile stay, and wait for their check
+        const { hands: held } = (await api.handsGet(name)).doc;
+        Object.assign(doc, { hands: held, game: info, pre, skips, jobs, ranges, noEvs });
+        if (!adds) { results = {}; if (S.name === name) S.results = results; }
         rebuild();
-        doc.summary = summaryOf(doc, S.rows);
+        doc.summary = summaryOf(doc, rowsOf(doc, results, false));
         await api.handsSave(name, doc, !adds);
       }
       // not solved yet, or left out as too big for the card the last time
-      const todo = Object.values(doc.jobs || {}).filter(j => (!S.results[j.id] || S.results[j.id].left) && (!only || only.has(j.id)));
+      const todo = Object.values(doc.jobs || {}).filter(j => (!results[j.id] || results[j.id].left) && (!only || only.has(j.id)));
       if (!todo.length) { S.run = null; await finish(name); return; }
       // the server takes 5,000 flops a run; CHECK THE REST goes on with the others
       const now = todo.slice(0, 5000);
@@ -916,11 +961,12 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       if (namesLab() && now.some(j => !j.lab)) {
         const named = await nameLab(doc, now.filter(j => !j.lab)).catch(() => 0);
         if (stopAsked) throw say('Stopped. Nothing was changed.');
-        if (named) await api.handsSave(name, doc).catch(() => {});
+        // (that took a while: hands that came in meanwhile are kept here too)
+        if (named) await api.handsGet(name).then(now => api.handsSave(name, Object.assign(doc, { hands: now.doc.hands }))).catch(() => {});
       }
       await api.handsRun(name, now.map(j => unpackJob(j, doc.ranges || [], namesLab())),
         canChoose() ? { order: S.opts.order, gpu_only: S.opts.gpuOnly } : {});
-      S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now(), own: true };
+      S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now() };
       rebuild(); render(); renderSide();
       poll();
     } catch (e) {
@@ -935,17 +981,21 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
    *  that fails the old one stays and the hand says so (refreshNote). It is
    *  not offered to SHARE SOLVES a second time (no Lab export named). */
   async function whyOne(id) {
-    const job = S.doc?.jobs?.[id];
-    if (S.run || !job) return;
+    if (S.run || !S.doc?.jobs?.[id]) return;
     const name = S.name;
     stopAsked = false;
     S.note = '';
+    S.run = { name, phase: 'flop', done: 0, total: 1, seconds: 0, seen: 0, since: Date.now(), one: id };
     try {
-      await api.handsRun(name, [unpackJob(job, S.doc.ranges || [], false)], canChoose() ? { order: 'file', gpu_only: S.opts.gpuOnly } : {});
-      S.run = { name, phase: 'flop', done: 0, total: 1, seconds: 0, seen: 0, since: Date.now(), own: true, one: id };
+      // (as in `check`: the flop of the check the session has now)
+      const { doc, results } = await api.handsGet(name), job = doc.jobs?.[id];
+      if (S.name === name) { S.doc = doc; S.results = results || {}; }
+      if (!job) { S.run = null; return void await finish(name); }
+      await api.handsRun(name, [unpackJob(job, doc.ranges || [], false)], canChoose() ? { order: 'file', gpu_only: S.opts.gpuOnly } : {});
       rebuild(); render(); renderSide();
       poll();
     } catch (e) {
+      S.run = null;
       S.note = plain(e);
       render();
     }
@@ -966,7 +1016,11 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         // the list fills in while the flops are solved (the worker saves every few hands)
         if (S.name === run.name && !run.sizing && st.done >= run.seen + 4) {
           run.seen = st.done;
-          try { const got = await api.handsGet(run.name, true); S.results = got.results || {}; if (canMark()) takeMarks(got.notes); rebuild(); renderList(); } catch { /* next round */ }
+          try {
+            const asked = performance.now(), got = await api.handsGet(run.name, true);
+            // (the user may have gone to another session while they were on their way)
+            if (S.name === run.name) { S.results = got.results || {}; if (canMark()) takeMarks(got.notes, asked); rebuild(); renderList(); }
+          } catch { /* next round */ }
         }
         renderRun();
         poll();
@@ -974,7 +1028,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       }
       S.run = null;
       if (st.error && st.name === run.name) S.note = st.error;
-      await finish(run.name, run.own);
+      await finish(run.name);
     }, 1500);
   }
 
@@ -1006,18 +1060,18 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   }
 
   // A check ended (or was stopped): read what it left and keep the summary.
-  // A check this page only followed may have been started from a newer copy
-  // of the session (CHECK AGAIN in another window), so the session is read
-  // again before anything is written back.
-  async function finish(name, own = true) {
+  // The session is read again before anything is written back: a check this
+  // page only followed may have been started from a newer copy of it (CHECK
+  // AGAIN in another window), and a hand may have been typed in on the phone
+  // while this page's own check ran.
+  async function finish(name) {
     try {
-      const here = S.name === name && own;
-      const got = here ? { doc: S.doc, ...(await api.handsGet(name, true)) } : await api.handsGet(name);
+      const asked = performance.now(), got = await api.handsGet(name);
       got.results = got.results || {};
       const rows = rowsOf(got.doc, got.results, false);
       got.doc.summary = summaryOf(got.doc, rows);
       await api.handsSave(name, got.doc, false);
-      if (S.name === name) { S.doc = got.doc; S.results = got.results; takeMarks(got.notes); S.rows = withMarks(rows); S.counts = null; }
+      if (S.name === name) { S.doc = got.doc; S.results = got.results; takeMarks(got.notes, asked); S.rows = withMarks(rows); S.counts = null; }
     } catch (e) { if (S.name === name) S.note = plain(e); }
     await loadSessions();
     render();

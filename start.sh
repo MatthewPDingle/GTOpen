@@ -16,10 +16,12 @@ done
 # Build with the GPU feature only when an NVIDIA CUDA runtime is actually
 # present (nvidia-smi, or a libcuda the loader can find — WSL puts it in
 # /usr/lib/wsl/lib). On a GPU-less machine this builds and runs CPU-only.
+# (No pipe into `grep -q`: that ends at the first find, ldconfig is then cut
+# off in the middle of its list, and pipefail takes that for "not found".)
 # Cargo is incremental, so rebuilding is a fast no-op when nothing changed.
 FEATURES="--features gpu"
 if ! command -v nvidia-smi >/dev/null 2>&1 \
-   && ! ldconfig -p 2>/dev/null | grep -q libcuda \
+   && [[ "$(ldconfig -p 2>/dev/null)" != *libcuda* ]] \
    && [ ! -e /usr/lib/wsl/lib/libcuda.so.1 ]; then
   FEATURES=""
   echo "no NVIDIA CUDA runtime found — building CPU-only"

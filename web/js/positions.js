@@ -36,6 +36,10 @@ export function tabLabel(positions, p) {
   return name ? `${name} · ${SIDES[p]}` : SIDES[p];
 }
 
+/** Both players on the SPOT line: "OOP BB · IP BTN", or "OOP · IP" without names. */
+export const sidesText = positions =>
+  SIDES.map((side, p) => [side, cleanName(positions?.[p])].filter(Boolean).join(' ')).join(' · ');
+
 export function samePositions(a, b) {
   const x = cleanPositions(a), y = cleanPositions(b);
   return (x?.[0] || '') === (y?.[0] || '') && (x?.[1] || '') === (y?.[1] || '');
