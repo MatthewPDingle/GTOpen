@@ -27,6 +27,7 @@ pub(super) struct IcmGpu {
     d_pot: CudaSlice<f32>,
     d_commit: CudaSlice<f32>,
     d_wins: CudaSlice<f32>,
+    d_needs_odds: CudaSlice<u32>,
     /// All-ins between two players in a game with bounties (none without).
     split_count: u32,
     d_split_terms: CudaSlice<u32>,
@@ -44,7 +45,7 @@ impl IcmGpu {
         let Some(t) = s.icm.as_ref() else { return 0 };
         let summary = s.icm_summary().map_or(0, |x| x.outcomes);
         let terms = t.terminal_count();
-        terms * (36 + 8 * s.n)
+        terms * (40 + 8 * s.n)
             + summary * (4 + 4 * s.n)
             + terms * 16 * 4
             + NUM_CLASSES * NUM_CLASSES * 4
@@ -154,6 +155,7 @@ impl IcmGpu {
             d_pot: stream.clone_htod(&nonempty_f(&flat.pot)).map_err(e)?,
             d_commit: stream.clone_htod(&nonempty_f(&flat.commit)).map_err(e)?,
             d_wins: stream.clone_htod(&nonempty_f(&flat.wins)).map_err(e)?,
+            d_needs_odds: stream.clone_htod(&nonempty(&flat.needs_odds)).map_err(e)?,
         }))
     }
 }
@@ -197,6 +199,7 @@ impl PreflopGpu {
                 .arg(&has_split)
                 .arg(&icm.d_split)
                 .arg(&icm.d_ties)
+                .arg(&icm.d_needs_odds)
                 .arg(&mut self.d_pots)
                 .arg(&mut self.d_potg)
                 .arg(&mut self.d_inv)
