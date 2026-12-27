@@ -407,3 +407,149 @@ fn pcfr_plus_after_dcfr_rnr_matches_unlocked_pcfr_plus() {
         );
     }
 }
+
+/// The JSON header of a save, and the version digit of its first line.
+fn header(path: &str) -> (u8, serde_json::Value) {
+    let bytes = std::fs::read(path).unwrap();
+    let end = 10 + bytes[10..].iter().position(|&b| b == b'\n').unwrap();
+    (bytes[8], serde_json::from_slice(&bytes[10..end]).unwrap())
+}
+
+/// A save keeps the trust level and what the free villain has learned: the
+/// loaded solve reads the same and goes on as if it had never been closed
+/// (issue 348: it came back at full trust, with the rounds played at the old
+/// level still in its averages).
+#[test]
+fn a_save_keeps_the_trust_level_and_the_free_villain() {
+    let path = std::env::temp_dir().join(format!("gto_rnr_save_{}.gto", std::process::id()));
+    let path = path.to_str().unwrap();
+    // the second turn has two suits alike: the runouts are solved once and copied
+    let two_suits = || {
+        let mut config = turn().config.clone();
+        config.board = "Kh9h5h2c".to_string();
+        Spot::new(config).unwrap()
+    };
+    for (spot, storage) in [
+        (turn as fn() -> Spot, Storage::F32),
+        (turn, Storage::Compressed),
+        (two_suits, Storage::F32),
+    ] {
+        let mut s = Solver::with_storage(Arc::new(spot()), storage);
+        for _ in 0..40 {
+            s.iterate();
+        }
+        s.lock_profile(1, &folder(), None).unwrap();
+        s.set_trust(Some(0.5)).unwrap();
+        for _ in 0..60 {
+            s.iterate();
+        }
+        s.save(path).unwrap();
+        assert_eq!(header(path).0, b'5', "an older version has to refuse it");
+        let mut back = Solver::load_with_storage(path, storage).unwrap();
+        assert_eq!((back.trust(), back.iteration), (Some(0.5), 60));
+        assert_eq!(back.arena_bytes(), s.arena_bytes());
+        for _ in 0..2 {
+            assert_eq!(root_strategies(&s), root_strategies(&back));
+            assert_eq!(
+                s.exploitability().to_bits(),
+                back.exploitability().to_bits()
+            );
+            assert_eq!(
+                serde_json::to_string(&s.trust_readout().unwrap()).unwrap(),
+                serde_json::to_string(&back.trust_readout().unwrap()).unwrap()
+            );
+            for _ in 0..25 {
+                s.iterate();
+                back.iterate();
+            }
+        }
+        // saved again it is the same file
+        s.save(path).unwrap();
+        let first = std::fs::read(path).unwrap();
+        Solver::load_with_storage(path, storage)
+            .unwrap()
+            .save(path)
+            .unwrap();
+        assert!(first == std::fs::read(path).unwrap(), "{storage:?}");
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Where the level does not shape the solve the file stays one that every
+/// version reads; the level rides along for a player model set later.
+#[test]
+fn a_save_where_the_dial_does_nothing_keeps_its_old_format() {
+    let path = std::env::temp_dir().join(format!("gto_rnr_plain_{}.gto", std::process::id()));
+    let path = path.to_str().unwrap();
+    let mut s = locked(river, 20);
+    s.iterate();
+    s.save(path).unwrap();
+    let (version, plain) = header(path);
+    assert_eq!(version, b'2');
+    assert!(plain.get("trust").is_none() && plain.get("free_villain").is_none());
+    // a level without a model to trust
+    s.clear_profile_locks();
+    s.set_trust(Some(0.4)).unwrap();
+    s.iterate();
+    s.save(path).unwrap();
+    let (version, waiting) = header(path);
+    assert_eq!(version, b'2');
+    assert!(waiting.get("free_villain").is_none());
+    let mut back = Solver::load(path).unwrap();
+    assert_eq!(back.trust(), Some(0.4));
+    // the model comes after the level: saved before its first round there is
+    // no free villain yet, and the loaded solve makes him as this one does
+    for solver in [&mut s, &mut back] {
+        solver.lock_profile(1, &folder(), None).unwrap();
+    }
+    s.save(path).unwrap();
+    let (version, unsolved) = header(path);
+    assert_eq!(version, b'5');
+    assert!(unsolved.get("free_villain").is_none());
+    let mut again = Solver::load(path).unwrap();
+    for solver in [&mut s, &mut back, &mut again] {
+        for _ in 0..20 {
+            solver.iterate();
+        }
+    }
+    assert_eq!(root_strategies(&s), root_strategies(&back));
+    assert_eq!(root_strategies(&s), root_strategies(&again));
+    assert_eq!(
+        s.exploitability().to_bits(),
+        again.exploitability().to_bits()
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+/// A level that cannot be, or a free villain without a read, is refused.
+#[test]
+fn a_damaged_trust_level_is_a_load_error() {
+    let path = std::env::temp_dir().join(format!("gto_rnr_damaged_{}.gto", std::process::id()));
+    let path = path.to_str().unwrap();
+    let mut s = locked(river, 20);
+    s.set_trust(Some(0.5)).unwrap();
+    s.iterate();
+    s.save(path).unwrap();
+    let good = std::fs::read(path).unwrap();
+    let end = 10 + good[10..].iter().position(|&b| b == b'\n').unwrap();
+    for (field, value) in [
+        ("trust", serde_json::json!(1.5)),
+        ("trust", serde_json::json!(1.0)),
+        ("trust", serde_json::Value::Null),
+        ("free_villain", serde_json::json!(0)),
+        ("free_villain", serde_json::json!(7)),
+    ] {
+        let mut header: serde_json::Value = serde_json::from_slice(&good[10..end]).unwrap();
+        header[field] = value;
+        let mut bad = good[..10].to_vec();
+        bad.extend(serde_json::to_vec(&header).unwrap());
+        bad.extend_from_slice(&good[end..]);
+        std::fs::write(path, bad).unwrap();
+        let err = Solver::load(path).err().expect("load must fail");
+        assert!(err.starts_with("bad header:"), "{field}: {err}");
+    }
+    // cut off inside the free villain's arenas
+    std::fs::write(path, &good[..good.len() - 4]).unwrap();
+    assert!(Solver::load(path).is_err());
+    std::fs::remove_file(path).unwrap();
+}

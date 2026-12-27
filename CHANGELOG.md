@@ -2,11 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.74.3 - 2026-12-28
+## 1.74.4 - 2026-12-28
 
 - Preflop Lab, on the graphics card: tournament games and side games where everyone has the same stack check their accuracy faster. On a small NVIDIA card (a T4) a check of an eight-player bubble game at 20 bb takes 9 seconds instead of 13, and the solve holds about 1.2 GB less of the card's memory. Rounds take about as long as before.
 - The answers are the same to the last digit. Games with different stacks solve as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who suggested it (issue 353).
+
+## 1.74.3 - 2026-12-28
+
+- A saved solve keeps its "trust the read" level, after the flop and in the Preflop Lab. It used to come back at 100%: the strategy on show was still the one for your level, but the next RE-SOLVE moved it to the full exploit without a word. Now it comes back as you left it, and RE-SOLVE goes on from there.
+- Browse shows the trust level and its slider for every solve with a player model on, also when you open the save in another browser or on your phone.
+- A solve you saved below 100% with an older version still opens at 100%, because the level is not in the file. Set it again and press RE-SOLVE.
+- A solve saved below 100% from now on does not open in an older GTOpen.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found it (issue 348).
 
 ## 1.74.2 - 2026-12-28
 
