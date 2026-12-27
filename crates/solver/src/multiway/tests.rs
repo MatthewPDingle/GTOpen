@@ -607,6 +607,138 @@ fn save_load_round_trip_and_browse() {
     assert!((total - 30.0).abs() < 0.02, "river EVs sum to {total}");
 }
 
+/// What each player may do along `line` (actions named by how their `Debug`
+/// text starts), the decision it ends at last.
+fn menus(tree: &MwTree, line: &[&str]) -> Vec<Vec<Action>> {
+    let mut at = 0;
+    let mut out = vec![tree.node_actions(&tree.nodes[0]).to_vec()];
+    for want in line {
+        let node = &tree.nodes[at as usize];
+        let named = |a: &Action| format!("{a:?}").starts_with(want);
+        let i = tree.node_actions(node).iter().position(named).unwrap();
+        at = tree.child(node, i);
+        out.push(tree.node_actions(&tree.nodes[at as usize]).to_vec());
+    }
+    out
+}
+
+fn river_tree(stacks: [f64; 3], bets: &str, raises: &str, old: Option<bool>) -> MwTree {
+    let mut c = cfg("Ks9d4c7h2s", ["AA", "KK", "QQ"], 10.0, stacks, bets, raises).tree;
+    c.allin_threshold = 0.67;
+    c.max_raises = 4;
+    c.old_unequal_stacks = old;
+    MwTreeBuilder::build(&c, 0b11111, 2, [1; 3], None).unwrap()
+}
+
+fn can_raise(menu: &[Action]) -> bool {
+    menu.iter().any(|a| matches!(a, Action::Raise(_)))
+}
+
+/// Issue 347: 100 behind against 20 and 20 has only 20 to play for, so that is
+/// what the all-in threshold is a share of.
+#[test]
+fn the_all_in_threshold_is_a_share_of_what_can_be_won() {
+    let sizes = |old| {
+        menus(
+            &river_tree([100.0, 20.0, 20.0], "33 135 195", "60", old),
+            &[],
+        )
+        .remove(0)
+    };
+    let bets = |menu: Vec<Action>| -> Vec<f64> {
+        let to = |a: &Action| match a {
+            Action::Bet(to) => Some((to * 1e6).round() / 1e6),
+            _ => None,
+        };
+        menu.iter().filter_map(to).collect()
+    };
+    assert_eq!(bets(sizes(None)), [3.3, 20.0]);
+    assert_eq!(bets(sizes(Some(true))), [3.3, 13.5, 19.5]);
+}
+
+/// Issue 347: an all-in for less than a full raise does not let a player who
+/// already acted raise again; one who has yet to act may.
+#[test]
+fn a_short_all_in_does_not_reopen_the_betting() {
+    let short = ["Bet(10", "Raise(12", "Call(12"];
+    let tree = river_tree([100.0, 12.0, 100.0], "100", "60", None);
+    let seen = menus(&tree, &short);
+    assert!(can_raise(&seen[2]), "the third player has not acted yet");
+    assert_eq!(seen[3], [Action::Fold, Action::Call(12.0)]);
+    // ... and a full raise by the third player opens it again
+    let raised = menus(&tree, &["Bet(10", "Raise(12", "Raise("]);
+    assert!(can_raise(&raised[3]));
+    // an all-in that is a full raise does as well
+    let full = river_tree([100.0, 20.0, 100.0], "100", "60", None);
+    let seen = menus(&full, &["Bet(10", "Raise(20", "Call(20"]);
+    assert!(can_raise(&seen[3]));
+    // two short ones count together: 10, all-in 16, all-in 21
+    let two = river_tree([100.0, 16.0, 21.0], "100", "a", None);
+    let seen = menus(&two, &["Bet(10", "Raise(16", "Raise(21"]);
+    assert_eq!(
+        seen[3],
+        [Action::Fold, Action::Call(21.0)],
+        "nobody left to raise"
+    );
+
+    let old = river_tree([100.0, 12.0, 100.0], "100", "60", Some(true));
+    assert!(
+        can_raise(&menus(&old, &short)[3]),
+        "how old saves were built"
+    );
+}
+
+/// The switch for old saves changes nothing where the stacks are equal, so the
+/// pool's games and most saves have one tree.
+#[test]
+fn equal_stacks_build_the_same_tree_either_way() {
+    for (bets, raises) in [("33 75 150", "60 a"), ("50 100", "2.5x")] {
+        let build = |old| river_tree([60.0; 3], bets, raises, old);
+        let (new, old) = (build(None), build(Some(true)));
+        let text = |t: &MwTree| format!("{:?} {:?} {:?}", t.nodes, t.children, t.actions);
+        assert_eq!(text(&new), text(&old));
+    }
+}
+
+/// A save from before the fix says nothing about its tree: it opens with the
+/// one it was solved on, and stays on it when it is saved again.
+#[test]
+fn a_save_from_before_keeps_its_tree() {
+    let mut c = cfg(
+        "Ks9d4c7h2s",
+        [R0, R1, R2],
+        10.0,
+        [100.0, 12.0, 100.0],
+        "100",
+        "60",
+    );
+    let (new, _) = solve(c.clone(), 3, Storage::Compressed, true, Algorithm::Dcfr);
+    c.tree.old_unequal_stacks = Some(true);
+    let (mut old, _) = solve(c, 3, Storage::Compressed, true, Algorithm::Dcfr);
+    old.ensure_symmetric();
+    assert_ne!(old.spot.tree.nodes.len(), new.spot.tree.nodes.len());
+
+    let saved = |s: &MwSolver| {
+        let mut bytes = Vec::new();
+        super::save::save(s, None, &mut bytes).unwrap();
+        bytes
+    };
+    let field = b",\"old_unequal_stacks\":true";
+    let mut before = saved(&old);
+    let at = before
+        .windows(field.len())
+        .position(|w| w == field)
+        .unwrap();
+    before.drain(at..at + field.len());
+    let (opened, _) = super::save::load(&before[..], Storage::Compressed).unwrap();
+    assert_eq!(opened.spot.tree.nodes.len(), old.spot.tree.nodes.len());
+    assert_eq!(opened.average_strategy(0), old.average_strategy(0));
+    assert_eq!(saved(&opened), saved(&old));
+
+    let (again, _) = super::save::load(&saved(&new)[..], Storage::Compressed).unwrap();
+    assert_eq!(again.spot.tree.nodes.len(), new.spot.tree.nodes.len());
+}
+
 #[test]
 fn save_load_rejects_trailing_bytes_and_enforces_node_limit() {
     let c = cfg("Ks9d4c7h2s", [R0, R1, R2], 30.0, [90.0; 3], "66", "a");

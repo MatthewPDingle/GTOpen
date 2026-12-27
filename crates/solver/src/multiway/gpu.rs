@@ -1393,15 +1393,22 @@ impl Small {
     }
 
     /// The river's part of a download.
-    fn download_river(&self, stream: &Arc<CudaStream>, s: &mut MwSolver) -> Result<(), String> {
+    fn download_river(
+        &self,
+        stream: &Arc<CudaStream>,
+        s: &mut MwSolver,
+        include_strat: bool,
+    ) -> Result<(), String> {
         let Some(arenas) = &self.arenas else {
             return Ok(());
         };
         for p in 0..NP {
             let runs = &self.split.parts[1][p].runs;
-            for (which, store) in [&mut s.regrets[p], &mut s.strat[p]].into_iter().enumerate() {
-                let host = small::numbers_of(store);
-                unpack_river(stream, self.river, &arenas[which][p], which, runs, host)?;
+            let host = small::numbers_of(&mut s.regrets[p]);
+            unpack_river(stream, self.river, &arenas[0][p], 0, runs, host)?;
+            if include_strat {
+                let host = small::numbers_of(&mut s.strat[p]);
+                unpack_river(stream, self.river, &arenas[1][p], 1, runs, host)?;
             }
         }
         Ok(())
@@ -3031,7 +3038,7 @@ impl MwGpuSolver {
                     }
                 }
                 if let Some(small) = &self.small {
-                    small.download_river(st, &mut s)?;
+                    small.download_river(st, &mut s, include_strat)?;
                 }
                 if let (Some(pr), Some(ps)) = (prd, psc) {
                     let mut host: [Store; NP] = std::array::from_fn(|p| Store::i16(ds[p], nn));
@@ -4290,6 +4297,60 @@ mod tests {
                     back.iterate().unwrap();
                     assert_eval_matches(&mut back, &format!("{label} taken up again"));
                 }
+            }
+        }
+    }
+
+    /// `to_cpu_regrets()` must leave the entire strategy-sum arena (including
+    /// river nodes under small-number storage) zeroed, with matching zero scales.
+    #[test]
+    #[ignore = "needs a CUDA device"]
+    fn gpu_to_cpu_regrets_leaves_river_strat_empty() {
+        let sp = spot("Ks9d4c7h", [60.0; 3], "50", "a", 0.0);
+        for river in RiverMode::ALL {
+            let o = small_opts(river, None);
+            let mut g = MwGpuSolver::with_options(sp.clone(), Algorithm::Dcfr, &o).unwrap();
+            assert!(g.small.is_some());
+            for _ in 0..8 {
+                g.iterate().unwrap();
+            }
+            let cpu = g.to_cpu_regrets().unwrap();
+            let full = g.to_cpu().unwrap();
+            for p in 0..NP {
+                let (Store::I16 { q: rq, scale: rs }, Store::I16 { q: fq, scale: fs }) =
+                    (&cpu.regrets[p], &full.regrets[p])
+                else {
+                    panic!("expected compressed regrets");
+                };
+                assert_eq!(
+                    rq.as_slice(),
+                    fq.as_slice(),
+                    "{river:?} player {p}: regrets q mismatch"
+                );
+                assert_eq!(
+                    rs.as_slice(),
+                    fs.as_slice(),
+                    "{river:?} player {p}: regrets scale mismatch"
+                );
+                assert!(rq.as_slice().iter().any(|&x| x != 0));
+                let Store::U16 { q: full_sq, .. } = &full.strat[p] else {
+                    panic!("expected compressed full strat");
+                };
+                assert!(
+                    full_sq.as_slice().iter().any(|&x| x != 0),
+                    "{river:?} player {p}: expected non-empty strat in to_cpu()"
+                );
+                let Store::U16 { q, scale } = &cpu.strat[p] else {
+                    panic!("expected compressed strat");
+                };
+                assert!(
+                    q.as_slice().iter().all(|&x| x == 0),
+                    "{river:?} player {p}: river strat codes leaked into to_cpu_regrets"
+                );
+                assert!(
+                    scale.as_slice().iter().all(|&x| x == 0.0),
+                    "{river:?} player {p}: strat scales must stay zero"
+                );
             }
         }
     }

@@ -40,6 +40,12 @@ without rake. On big trees EVs at root-street nodes are cut back (`ev_skipped`:
 same calls by which kind is loaded; the Players switch on Setup/Solve Postflop picks
 the kind to build (`node tools/test_three_players.mjs`).
 
+Anything that changes which actions `multiway/tree.rs` offers breaks saves: a
+`.gtomw` file holds numbers in the order of its tree and builds that tree again
+from its settings. So such a change needs a switch in `MwTreeConfig` that
+`save::read_head` sets for files that do not have it, as `old_unequal_stacks`
+does (issue 347: the all-in threshold and short all-ins with different stacks).
+
 ## Player models after the flop
 
 Player models after the flop (`PostflopStats`, `crates/solver/src/query.rs`;

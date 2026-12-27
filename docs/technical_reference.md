@@ -56,7 +56,9 @@ field still gets the fraction `0.85`, so it builds the tree it always did.
 What the threshold is measured against: the stack the player had when the
 street began. A bet or raise whose total for the street reaches that share of
 it is offered as all-in instead. With 76 behind on the flop and a threshold of
-67, any bet of 50.92 or more is all-in.
+67, any bet of 50.92 or more is all-in. With three players and different
+stacks it is the most another player in the hand can still match, if that is
+less than the player's own stack.
 
 ## Engine
 
