@@ -2,11 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.73.3 - 2026-12-27
+## 1.73.4 - 2026-12-27
 
-- Three-player spots after the flop take a little less graphics card memory when the board has two or more cards of one suit. K♠9♠4♠ with 20 bb in the pot and 90 behind needs at least 1.1 GB instead of 1.4, K♠9♠4♣ 1.7 instead of 1.8, and at full precision they take 5% and 1% less. That matters on cards with little memory, where a spot that just missed can now fit. Flops of three suits need what they did.
+- Three-player spots after the flop take a little less graphics card memory on boards where some suits are interchangeable, such as those with two or more cards of one suit. K♠9♠4♠ with 20 bb in the pot and 90 behind needs at least 1.1 GB instead of 1.4, K♠9♠4♣ 1.7 instead of 1.8, and at full precision they take 5% and 1% less. That matters on cards with little memory, where a spot that just missed can now fit. Unpaired flops of three suits need what they did.
 - Speed stays the same.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, who found and built it (pull request 338).
+
+## 1.73.3 - 2026-12-27
+
+- Preflop Lab: solving again after you change a seat's model starts with fresh flop values. It used to begin with the ones from the game before. Putting a modeled big blind back to Solver took 850 rounds in place of 1,050 in a three-seat game, and gives the answer a new game gives.
+- After HERO is switched on or off, the next accuracy check works out the flop values again for the ranges as they are now.
+- A game saved with HERO on shows the "trust the read" dial as soon as it is loaded.
+- For programs that use GTOpen's API: a locked preflop spot can have its own mix of raise sizes for every hand, there is a list of the locks, and one call removes them all. A solve that is continued no longer starts its averages again because of a lock it has already answered, and the table does so after hero mode when it has not. The page has no control for preflop locks yet.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu (pull request 344).
 
 ## 1.73.2 - 2026-12-27
 
