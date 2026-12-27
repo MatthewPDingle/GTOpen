@@ -102,7 +102,7 @@ impl IcmConfig {
             .chain(self.field_groups.iter().map(|g| (g.stack, g.count)));
         for (stack, count) in all {
             match out.iter_mut().find(|g| g.stack == stack) {
-                Some(g) => g.count += count,
+                Some(g) => g.count = g.count.saturating_add(count),
                 None => out.push(Group { stack, count }),
             }
         }
@@ -112,7 +112,9 @@ impl IcmConfig {
 
     /// Players still in the tournament: the table plus every field player.
     pub fn players(&self, table: usize) -> usize {
-        table + self.groups().iter().map(|g| g.count).sum::<usize>()
+        self.groups()
+            .iter()
+            .fold(table, |acc, g| acc.saturating_add(g.count))
     }
 
     pub(super) fn validate(&self, cfg: &PreflopConfig, n: usize) -> Result<(), String> {
@@ -130,14 +132,32 @@ impl IcmConfig {
         {
             return Err("ICM field stacks must be positive bb amounts".into());
         }
-        let players = self.players(n);
-        if self.payouts.iter().take(players).sum::<f64>() <= 0.0 {
-            return Err("ICM payouts must pay something to the players still in".into());
+        let mut players = n
+            .checked_add(self.field.len())
+            .ok_or_else(|| "this ICM field has too many players".to_string())?;
+        for g in &self.field_groups {
+            players = players
+                .checked_add(g.count)
+                .ok_or_else(|| "this ICM field has too many players".to_string())?;
         }
-        if state_count(n, &self.groups(), self.payouts.len()).is_none() {
+        let groups = self.groups();
+        let chips: f64 = (0..n)
+            .map(|i| cfg.stack_of(i) + cfg.ante_of(i))
+            .sum::<f64>()
+            + groups.iter().map(|g| g.stack * g.count as f64).sum::<f64>();
+        if !chips.is_finite() || chips <= 0.0 {
+            return Err("ICM total chips must be positive and finite".into());
+        }
+        let prizes: f64 = self.payouts.iter().take(players).sum();
+        if !prizes.is_finite() || prizes <= 0.0 {
+            return Err(
+                "ICM payouts must pay a finite positive amount to the players still in".into(),
+            );
+        }
+        if state_count(n, &groups, self.payouts.len()).is_none() {
             return Err(format!(
                 "this ICM field is too large to price exactly: give the players at other tables fewer distinct stacks ({} distinct now)",
-                self.groups().len()
+                groups.len()
             ));
         }
         if !self.stack_off.is_finite() || self.stack_off < 0.0 {
@@ -146,8 +166,15 @@ impl IcmConfig {
         if cfg.rake_pct != 0.0 {
             return Err("ICM games have no rake: set rake_pct to 0".into());
         }
-        if let Some(b) = &self.bounties {
-            b.validate(n)?;
+        let pool = match &self.bounties {
+            Some(b) => {
+                b.validate(n)?;
+                b.pool()
+            }
+            None => 0.0,
+        };
+        if !(prizes + pool).is_finite() {
+            return Err("ICM payouts and bounties must have a finite total".into());
         }
         Ok(())
     }

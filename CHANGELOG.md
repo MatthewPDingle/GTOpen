@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.73.2 - 2026-12-27
+## 1.73.3 - 2026-12-27
 
 - This version puts right what went wrong in earlier ones. What could lose your work or show a wrong number comes first.
 - My Hands keeps what you saved. Two windows that saved one session at the same moment lost it. A file dropped while GTOpen did not answer replaced a session you had checked, and a session begun with a typed hand replaced the one another device began that evening. With a full disk, CHECK ALL AGAIN also lost the results of the check before. And a hand typed in on your phone while your PC checked that session was gone when the check ended.
@@ -12,7 +12,6 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - A lock set right before STOP, or in the last round of a solve on an NVIDIA graphics card, counts for the accuracy on show. One solve said 1.96% of the pot and was at 2.48%.
 - Three players on an NVIDIA graphics card: STOP measures the accuracy once more wherever ten seconds are enough for it. Where a round takes a second or longer it mostly did not, and the page showed the accuracy of an earlier round, or none.
 - Practice no longer deals you the seat of a player model, or a decision you locked yourself. It called that play right even when it lost a lot.
-- Three players with tournament prizes: when two bust in the same hand, the one who had more chips finishes higher. With some stacks it was the other one.
 - Three players: opening a save that was cut off no longer closes the solve that is open. A hand that cannot be there, because the others' ranges need its cards, shows no EV. An all-in is called one at any amount; some were shown as "Bet 97.50 (488%)".
 - Preflop Lab: after HERO is switched off, the EVs on the chart are the table's again at once. Until the next solve they were up to 0.4 bb off.
 - A player model or a scenario saved over an older one is no longer lost when the disk is full.
@@ -23,6 +22,14 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Another website can no longer stop a solve or throw your locks away through your browser.
 - Linux: `start.sh` finds an NVIDIA card's driver also on a computer with a long list of libraries and without `nvidia-smi`. It could say that there is none and build GTOpen without the card.
 - What is in the page works after a refresh, the rest arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found and fixed all but one of these (pull request 339).
+
+## 1.73.2 - 2026-12-27
+
+- Three-player pots in tournaments: when two players went out in the same hand, each could get the other's prize. The player who started the hand with more chips finishes higher, and is now always paid that way. In a test on 400 spots with payouts and no bounties about one in five was touched, the worst by many big blinds. Solve such a spot again to get the right play.
+- Turn and river reports: the best bet size on one card, in a spot with payouts, counted the chips both players had on the flop. It counts what they have left on that card now.
+- A flop with payouts from the Preflop Lab could be refused when a stack had many decimals, such as 14.3333 big blinds. It solves now, and pays the bounty when that stack is all-in.
+- With payouts on, the shorter player's chips behind and the effective stack must be the same. If you change only one of them, GTOpen now tells you, where it used to solve a game in which nobody could go out.
+- Thanks to Atatapupu, who found and repaired most of this (pull request 343).
 
 ## 1.73.1 - 2026-12-27
 

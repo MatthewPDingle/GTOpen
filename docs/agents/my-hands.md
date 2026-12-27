@@ -162,8 +162,9 @@ game with them. With bounties `prizeMisfit` also takes the other player's side
 (a big bounty on the user's head changes who calls them, not their own price).
 In a stage preset a bounty of up to about 2.3 times the average stays within
 `FAR_NEED`. `handIcm` sends the hand's own bounties; the shorter stack's
-`behind` must be `effective_stack` exactly, or an all-in leaves crumbs and no
-bounty is paid.
+`behind` must be `effective_stack`, or an all-in leaves crumbs and no bounty
+is paid: the server takes a difference in the sixth decimal as rounding and
+refuses anything more.
 
 ## The phone
 
