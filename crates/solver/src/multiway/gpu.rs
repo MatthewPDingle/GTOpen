@@ -4080,11 +4080,31 @@ mod tests {
                 g.iterate().unwrap();
             }
             let cpu = g.to_cpu_regrets().unwrap();
+            let full = g.to_cpu().unwrap();
             for p in 0..NP {
-                let Store::I16 { q: rq, .. } = &cpu.regrets[p] else {
+                let (Store::I16 { q: rq, scale: rs }, Store::I16 { q: fq, scale: fs }) =
+                    (&cpu.regrets[p], &full.regrets[p])
+                else {
                     panic!("expected compressed regrets");
                 };
+                assert_eq!(
+                    rq.as_slice(),
+                    fq.as_slice(),
+                    "{river:?} player {p}: regrets q mismatch"
+                );
+                assert_eq!(
+                    rs.as_slice(),
+                    fs.as_slice(),
+                    "{river:?} player {p}: regrets scale mismatch"
+                );
                 assert!(rq.as_slice().iter().any(|&x| x != 0));
+                let Store::U16 { q: full_sq, .. } = &full.strat[p] else {
+                    panic!("expected compressed full strat");
+                };
+                assert!(
+                    full_sq.as_slice().iter().any(|&x| x != 0),
+                    "{river:?} player {p}: expected non-empty strat in to_cpu()"
+                );
                 let Store::U16 { q, scale } = &cpu.strat[p] else {
                     panic!("expected compressed strat");
                 };
