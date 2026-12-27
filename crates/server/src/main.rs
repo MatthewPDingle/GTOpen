@@ -37,6 +37,8 @@ mod multiway_api;
 mod other_sites;
 mod pipeline;
 mod practice;
+mod preflop_locks;
+use preflop_locks::*;
 mod rangelab;
 mod report_queue;
 mod share;
@@ -72,12 +74,6 @@ mod save_resume_tests;
 mod stop_tests;
 #[cfg(test)]
 mod trust_tests;
-
-/// Serializes tests that write and clean up the shared `saves/preflop`
-/// directory so concurrent `RemoveFile::drop` calls cannot race with
-/// `create_dir_all` / `File::create`.
-#[cfg(test)]
-pub(crate) static PF_SAVE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn bad_request(msg: impl Into<String>) -> ApiError {
     (StatusCode::BAD_REQUEST, msg.into())
@@ -211,6 +207,8 @@ struct AppState {
     discard_solve: AtomicBool,
     status: Mutex<StatusInfo>,
     preflop: Mutex<Option<PreflopSession>>,
+    #[cfg(test)]
+    pf_test_dir: std::sync::OnceLock<Arc<PfTestDir>>,
     report: Mutex<ReportStatus>,
     report_stop: Arc<AtomicBool>,
     /// The most recently queried reports' per-board line summaries, parsed
@@ -296,6 +294,11 @@ impl PreflopSession {
 
 #[derive(Clone, Serialize, Default)]
 struct PreflopStatus {
+    #[serde(flatten)]
+    locks: PfLockState,
+    /// A pending lock edit or save reserves the current game.
+    #[serde(skip)]
+    writing: bool,
     /// "idle" | "running" | "done" | "stopped"
     state: String,
     /// While running: "waiting" (for a stopped solve to give the graphics
@@ -2285,9 +2288,10 @@ fn preflop_equity() -> Arc<solver::preflop::equity::EquityTable> {
 /// current (possibly long) measuring pass, burning the shared rayon pool and
 /// holding its VRAM into the next session's build/solve. `halt` also skips
 /// the last accuracy check a plain STOP ends with.
-async fn pf_stop_and_join(state: &Arc<AppState>) -> Result<(), ApiError> {
+async fn pf_stop_and_join(state: &Arc<AppState>, expected: Option<&str>) -> Result<(), ApiError> {
     let old_worker = {
         let mut guard = lock_unpoisoned(&state.preflop);
+        pf_check_replace(&guard, expected)?;
         guard.as_mut().and_then(|s| {
             s.halt();
             s.worker.take()
@@ -2319,11 +2323,13 @@ async fn pf_stop_and_join(state: &Arc<AppState>) -> Result<(), ApiError> {
 async fn pf_install_session(
     state: &Arc<AppState>,
     session: PreflopSession,
+    expected: Option<&str>,
 ) -> Result<(), ApiError> {
     let mut session = Some(session);
     loop {
         let old_worker = {
             let mut guard = lock_unpoisoned(&state.preflop);
+            pf_check_replace(&guard, expected)?;
             let worker = guard.as_mut().and_then(|s| {
                 s.halt();
                 s.worker.take()
@@ -2349,6 +2355,7 @@ async fn pf_install_session(
 struct PfBuildOptions {
     #[serde(default)]
     multiway_model: Option<String>,
+    expected: Option<String>,
 }
 impl PfBuildOptions {
     fn model(&self) -> Result<&str, ApiError> {
@@ -2371,7 +2378,7 @@ async fn pf_build(
     let model = options.model()?.to_string();
     solver::preflop::validate_config(&cfg).map_err(bad_request)?;
     // stop AND join a running preflop solve before replacing the session
-    pf_stop_and_join(&state).await?;
+    pf_stop_and_join(&state, options.expected.as_deref()).await?;
     let built = tokio::task::spawn_blocking(move || {
         let eq = preflop_equity();
         let mut built = solver::preflop::PreflopSolver::new(cfg, eq)?;
@@ -2397,6 +2404,7 @@ async fn pf_build(
         multiway_equity_model: multiway_equity_model.into(),
         ..Default::default()
     };
+    let lock_state = status.locks.clone();
     pf_install_session(
         &state,
         PreflopSession {
@@ -2406,10 +2414,12 @@ async fn pf_build(
             status: Arc::new(Mutex::new(status)),
             worker: None,
         },
+        options.expected.as_deref(),
     )
     .await?;
     Ok(Json(serde_json::json!({
         "nodes": nodes, "action_nodes": action_nodes, "arena_mb": arena_mb,
+        "lock_state": lock_state,
         "multiway_equity_model": multiway_equity_model, "icm": icm,
         "plan": size.plan()
     })))
@@ -2461,6 +2471,7 @@ async fn pf_estimate(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PfSolveRequest {
+    expected: Option<String>,
     #[serde(default = "pf_default_iterations")]
     iterations: u32,
     /// Measure the accuracy every so many rounds. Left out (the page does),
@@ -2558,6 +2569,12 @@ fn pf_finish_preflop(
 ) {
     s.set_stop_flag(None);
     let mut st = lock_unpoisoned(status);
+    // The restart check may consume the solver's flag before the first
+    // round. Keep OLD SOLVE through that check and all running previews.
+    if end == PfEnd::Interrupted && st.locks.locks_moved {
+        s.defer_lock_check();
+    }
+    st.locks.locks_moved = s.locks_moved();
     if end == PfEnd::Interrupted {
         st.invalidate_accuracy(s.iteration);
         st.preview_note = "Snapshot may include an interrupted player sweep; accuracy has not been measured for this snapshot.".into();
@@ -2579,6 +2596,8 @@ fn pf_finish_preflop(
 
 #[derive(Clone, Serialize)]
 struct PfPublication {
+    #[serde(flatten)]
+    locks: PfLockState,
     multiway_model: String,
     published_iteration: u32,
     accuracy_iteration: Option<u32>,
@@ -2589,12 +2608,14 @@ struct PfPublication {
 impl PreflopStatus {
     fn publication(&self) -> PfPublication {
         PfPublication {
+            locks: self.locks.clone(),
             multiway_model: self.multiway_equity_model.clone(),
             published_iteration: self.published_iteration,
             accuracy_iteration: self.accuracy_iteration,
             gap_total: self.accuracy_iteration.map(|_| self.gap_total),
             target_gap: self.target_gap,
-            converged: self.stop_reason == "target_reached"
+            converged: !self.locks.locks_moved
+                && self.stop_reason == "target_reached"
                 && self.accuracy_iteration == Some(self.published_iteration),
         }
     }
@@ -2612,8 +2633,10 @@ impl PreflopStatus {
 
     /// Mirror the dial's engine state (hero, profiles and trust shape it).
     fn mirror_trust(&mut self, s: &solver::preflop::PreflopSolver) {
+        self.locks.locks_moved = s.locks_moved();
         self.trust = s.trust();
         self.trust_seats = s.trust_seats();
+        self.locks.rnr_active = self.trust.is_some() && !self.trust_seats.is_empty();
         self.refresh_gpu_policy_size(s);
     }
 
@@ -2650,26 +2673,10 @@ fn pf_session(state: &AppState) -> Result<PfSessionHandles, ApiError> {
         .ok_or_else(|| bad_request("no preflop game built yet"))
 }
 
-/// Guard for solver mutations (table/hero/point locks): 409 while a preflop
-/// solve is RUNNING — a GPU solve snapshots the game at engine construction,
-/// so a mid-solve mutation would be silently ignored and then clobbered by
-/// the next checkpoint sync; a CPU solve would half-apply it mid-run.
-///
-/// Call with the SOLVER lock held (the worker's lock order is also
-/// solver → status): the check is then atomic with the mutation — the worker
-/// can't be mid-iteration, and a solve that flipped to "running" before we
-/// got the solver lock is seen. The worker leaves "running" only AFTER its
-/// final sync_to_cpu, right before exiting, so there is no spurious-409
-/// window during post-run bookkeeping (the frontend re-POSTs /hero as soon
-/// as status leaves "running").
+/// Read-only queries need an idle solver. Mutations reserve it with PfWrite
+/// before waiting, so a solve cannot start with the pre-edit stamp.
 fn pf_reject_if_running(status: &Mutex<PreflopStatus>) -> Result<(), ApiError> {
-    if lock_unpoisoned(status).state == "running" {
-        return Err((
-            StatusCode::CONFLICT,
-            "a solve is running — STOP it or let it finish before changing the table".to_string(),
-        ));
-    }
-    Ok(())
+    lock_unpoisoned(status).check_idle(None)
 }
 
 async fn pf_solve(
@@ -2700,6 +2707,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
         // check-and-set in ONE lock scope: a second POST while a solve runs
         // gets 409 instead of spawning a second thread over the same solver
         let mut st = lock_unpoisoned(&status);
+        st.check_edit(req.expected.as_deref())?;
         if st.state == "running" {
             return Err((
                 StatusCode::CONFLICT,
@@ -2710,6 +2718,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
         abandon.store(false, Ordering::Relaxed);
         st.plan = st.size.map(|size| size.plan());
         st.state = "running".into();
+        st.locks.revision += 1;
         st.stop_reason.clear();
         st.preview_note.clear();
         st.target_gap = Some(req.target_gap);
@@ -2873,16 +2882,11 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
             };
             // The point locks changed: a check before the first round says
             // whether the answer so far still holds (`pf_restart_for_locks`).
-            // A young solve (`<= WARM_CLOCK`) never needs a restart, so clear
-            // the flag now instead of letting it linger onto a later `/solve`.
+            // A young solve never needs a restart. Its first completed
+            // iteration accepts the locks, so a STOP before it keeps them due.
             let mut weigh_locks = {
-                let mut s = lock_unpoisoned(&solver);
-                if s.locks_moved() && s.iteration <= solver::warm::WARM_CLOCK {
-                    s.accept_locks();
-                    false
-                } else {
-                    s.locks_moved()
-                }
+                let s = lock_unpoisoned(&solver);
+                s.locks_moved() && s.iteration > solver::warm::WARM_CLOCK
             };
 
             loop {
@@ -3430,7 +3434,10 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                     st.evs = evs;
                     st.trust_readout = trust_readout;
                     if total < req.target_gap || done >= max || stopping {
-                        let (reason, end) = if total < req.target_gap {
+                        let (reason, end) = if stopping && done == 0 && st.locks.locks_moved {
+                            s.defer_lock_check();
+                            ("stopped", PfEnd::Stopped)
+                        } else if total < req.target_gap {
                             ("target_reached", PfEnd::Done)
                         } else if done >= max {
                             ("iteration_limit", PfEnd::Done)
@@ -3471,9 +3478,18 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
     Ok(())
 }
 
-async fn pf_stop(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
-    let (_, stop, _) = pf_session(&state)?;
-    stop.store(true, Ordering::Relaxed);
+async fn pf_stop(
+    State(state): State<Arc<AppState>>,
+    Query(guard): Query<PfExpected>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    // Check and signal the same run under the locks used by pf_solve_start.
+    let session = lock_unpoisoned(&state.preflop);
+    let game = session
+        .as_ref()
+        .ok_or_else(|| bad_request("no preflop game built yet"))?;
+    let st = lock_unpoisoned(&game.status);
+    st.check_edit(guard.expected.as_deref())?;
+    game.stop.store(true, Ordering::Relaxed);
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
@@ -3513,6 +3529,7 @@ struct PfSeatModel {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PfTableRequest {
+    expected: Option<String>,
     seats: Vec<PfSeatModel>,
     /// Keep the learned strategy sums (evaluate a strategy solved against
     /// one table against another). Default false: a changed table resets.
@@ -3547,10 +3564,9 @@ async fn pf_table(
     State(state): State<Arc<AppState>>,
     Json(req): Json<PfTableRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (solver, _, status) = pf_session(&state)?;
-    let overrides = tokio::task::spawn_blocking(move || {
-        let mut s = pf_solver_lock(&solver);
-        pf_reject_if_running(&status)?;
+    let write = PfWrite::begin(&state, req.expected.as_deref())?;
+    let out = tokio::task::spawn_blocking(move || {
+        let mut s = write.solver()?;
         let frozen = req.seats.iter().map(|x| x.frozen).collect();
         let profiles = req.seats.into_iter().map(|x| x.profile).collect();
         if req.keep_learned {
@@ -3559,18 +3575,19 @@ async fn pf_table(
             s.set_table(frozen, profiles).map_err(bad_request)?;
         }
         // mirror engine truth (set_table clears hero and may reset learning)
-        let mut st = lock_unpoisoned(&status);
+        let mut st = lock_unpoisoned(&write.status);
         st.hero = s.hero;
         st.frozen = s.seat_frozen.clone();
         st.invalidate_accuracy(s.iteration);
+        st.locks.revision += 1;
         st.mirror_trust(&s);
-        Ok::<bool, ApiError>(s.has_overrides())
+        Ok::<_, ApiError>(serde_json::json!({
+            "ok": true, "overrides": s.has_overrides(), "hero": s.hero, "lock_state": st.locks,
+        }))
     })
     .await
     .map_err(|e| bad_request(e.to_string()))??;
-    Ok(Json(
-        serde_json::json!({"ok": true, "overrides": overrides}),
-    ))
+    Ok(Json(out))
 }
 
 #[derive(Deserialize)]
@@ -3813,7 +3830,49 @@ fn clear_trust_readout(state: &AppState) {
     }
 }
 
-fn pf_game_path(name: &str) -> Result<std::path::PathBuf, String> {
+// Each test state owns its saves. Tests that simulate a restart can share
+// the directory explicitly, and the last owner cleans it up.
+#[cfg(test)]
+#[derive(Debug)]
+struct PfTestDir(std::path::PathBuf);
+
+#[cfg(test)]
+impl PfTestDir {
+    fn new() -> Arc<Self> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("gtopen-pf-{}-{id}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Arc::new(Self(dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot create test save directory: {e}"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for PfTestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl AppState {
+    fn pf_games_dir(&self) -> &std::path::Path {
+        #[cfg(not(test))]
+        {
+            std::path::Path::new("saves/preflop")
+        }
+        #[cfg(test)]
+        {
+            &self.pf_test_dir.get_or_init(PfTestDir::new).0
+        }
+    }
+}
+
+fn pf_game_path(dir: &std::path::Path, name: &str) -> Result<std::path::PathBuf, String> {
     let clean: String = name
         .chars()
         .filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-' || *c == '_')
@@ -3822,36 +3881,30 @@ fn pf_game_path(name: &str) -> Result<std::path::PathBuf, String> {
     if clean.is_empty() {
         return Err("give the save a name".into());
     }
-    named_file("saves/preflop", clean, "gtop")
+    named_file(dir, clean, "gtop")
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PfGameName {
     name: String,
+    expected: Option<String>,
 }
 
 async fn pf_save_game(
     State(state): State<Arc<AppState>>,
     Json(req): Json<PfGameName>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (solver, _, status) = pf_session(&state)?;
-    if lock_unpoisoned(&status).state == "running" {
-        return Err(bad_request("stop the solve first, then save"));
-    }
-    let path = pf_game_path(&req.name).map_err(bad_request)?;
-    std::fs::create_dir_all("saves/preflop").map_err(|e| bad_request(e.to_string()))?;
+    let write = PfWrite::begin(&state, req.expected.as_deref())?;
+    let path = pf_game_path(state.pf_games_dir(), &req.name).map_err(bad_request)?;
     let iteration = tokio::task::spawn_blocking(move || {
-        let s = pf_solver_lock(&solver);
-        if lock_unpoisoned(&status).state == "running" {
-            return Err("stop the solve first, then save".to_string());
-        }
-        s.save_game(path.to_str().unwrap())?;
-        Ok::<u32, String>(s.iteration)
+        let s = write.solver()?;
+        std::fs::create_dir_all(state.pf_games_dir()).map_err(|e| bad_request(e.to_string()))?;
+        s.save_game(path.to_str().unwrap()).map_err(bad_request)?;
+        Ok::<u32, ApiError>(s.iteration)
     })
     .await
-    .map_err(|e| bad_request(e.to_string()))?
-    .map_err(bad_request)?;
+    .map_err(|e| bad_request(e.to_string()))??;
     Ok(Json(
         serde_json::json!({ "ok": true, "iteration": iteration }),
     ))
@@ -3863,10 +3916,10 @@ async fn pf_load_game(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     // Validate the name and file existence before stopping a running solve so
     // a typo or missing save never kills active work.
-    let path = pf_game_path(&req.name).map_err(bad_request)?;
+    let path = pf_game_path(state.pf_games_dir(), &req.name).map_err(bad_request)?;
     std::fs::File::open(&path).map_err(|e| bad_request(format!("{}: {e}", path.display())))?;
     // stop AND join a running preflop solve before replacing the session
-    pf_stop_and_join(&state).await?;
+    pf_stop_and_join(&state, req.expected.as_deref()).await?;
     let loaded = tokio::task::spawn_blocking(move || {
         let loaded =
             solver::preflop::PreflopSolver::load_game(path.to_str().unwrap(), preflop_equity())?;
@@ -3886,7 +3939,7 @@ async fn pf_load_game(
             })
         })
         .collect();
-    let out = serde_json::json!({
+    let mut out = serde_json::json!({
         "config": loaded.cfg,
         "multiway_equity_model": loaded.multiway_equity_model(),
         "icm": loaded.icm_summary(),
@@ -3894,6 +3947,8 @@ async fn pf_load_game(
         "action_nodes": loaded.nodes.iter().filter(|n| n.kind == 0).count(),
         "arena_mb": loaded.arena_mb(),
         "iteration": loaded.iteration,
+        "hero": loaded.hero,
+        "table_frozen": loaded.table_frozen(),
         "seats": seats,
         "locks": locks,
         "plan": size.plan(),
@@ -3910,6 +3965,8 @@ async fn pf_load_game(
         ..Default::default()
     };
     status.mirror_trust(&loaded);
+    status.locks.lock_count = locks.len();
+    out["lock_state"] = serde_json::json!(status.locks);
     pf_install_session(
         &state,
         PreflopSession {
@@ -3919,6 +3976,7 @@ async fn pf_load_game(
             status: Arc::new(Mutex::new(status)),
             worker: None,
         },
+        req.expected.as_deref(),
     )
     .await?;
     Ok(Json(out))
@@ -3953,7 +4011,9 @@ async fn pf_session_info(
             "publication": st.publication(),
             "seats": seats,
             "locks": s.point_locks_view(),
+            "lock_state": st.locks,
             "hero": s.hero,
+            "table_frozen": s.table_frozen(),
             "frozen": s.seat_frozen,
             "realization_note": s.realization_note,
             "multiway_equity_model": s.multiway_equity_model(),
@@ -3966,9 +4026,9 @@ async fn pf_session_info(
     Ok(Json(out))
 }
 
-async fn pf_list_games() -> Json<serde_json::Value> {
+async fn pf_list_games(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let mut entries: Vec<(String, std::time::SystemTime)> = Vec::new();
-    if let Ok(rd) = std::fs::read_dir("saves/preflop") {
+    if let Ok(rd) = std::fs::read_dir(state.pf_games_dir()) {
         for e in rd.flatten() {
             let p = e.path();
             if p.extension().and_then(|x| x.to_str()) == Some("gtop") {
@@ -6026,6 +6086,7 @@ async fn pf_archetypes() -> Json<serde_json::Value> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PfHeroRequest {
+    expected: Option<String>,
     seat: Option<usize>,
 }
 
@@ -6033,10 +6094,9 @@ async fn pf_hero(
     State(state): State<Arc<AppState>>,
     Json(req): Json<PfHeroRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (solver, _, status) = pf_session(&state)?;
-    tokio::task::spawn_blocking(move || {
-        let mut s = pf_solver_lock(&solver);
-        pf_reject_if_running(&status)?;
+    let write = PfWrite::begin(&state, req.expected.as_deref())?;
+    let locks = tokio::task::spawn_blocking(move || {
+        let mut s = write.solver()?;
         let back_to_table = s.hero.is_some() && req.seat.is_none();
         s.set_hero(req.seat).map_err(bad_request)?;
         // learned realization: the table's play is back, but the flop
@@ -6045,20 +6105,23 @@ async fn pf_hero(
             s.leaf_settle(true);
         }
         // mirror engine truth (hero mode rewrites the frozen mask)
-        let mut st = lock_unpoisoned(&status);
+        let mut st = lock_unpoisoned(&write.status);
         st.hero = s.hero;
         st.frozen = s.seat_frozen.clone();
         st.invalidate_accuracy(s.iteration);
+        st.locks.revision += 1;
         st.mirror_trust(&s);
-        Ok::<(), ApiError>(())
+        Ok::<_, ApiError>(st.locks.clone())
     })
     .await
     .map_err(|e| bad_request(e.to_string()))??;
-    Ok(Json(serde_json::json!({"ok": true})))
+    Ok(Json(serde_json::json!({"ok": true, "lock_state": locks})))
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PfTrustRequest {
+    expected: Option<String>,
     /// 0..1, or null to unset the dial (plain hero mode).
     trust: Option<f32>,
 }
@@ -6070,21 +6133,22 @@ async fn pf_trust(
     State(state): State<Arc<AppState>>,
     Json(req): Json<PfTrustRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (solver, _, status) = pf_session(&state)?;
+    let write = PfWrite::begin(&state, req.expected.as_deref())?;
     let out = tokio::task::spawn_blocking(move || {
-        let mut s = pf_solver_lock(&solver);
-        pf_reject_if_running(&status)?;
-        let before = s.trust().unwrap_or(1.0);
+        let mut s = write.solver()?;
+        let before = s.trust();
         s.set_trust(req.trust).map_err(bad_request)?;
-        let mut st = lock_unpoisoned(&status);
-        // a new level restarts the hero's average (iteration 0)
-        if s.trust().unwrap_or(1.0) != before {
+        let mut st = lock_unpoisoned(&write.status);
+        // Even None <-> 100% changes which seats learn and contribute to
+        // the gap, though the hero's average and iteration survive it.
+        if s.trust() != before {
             st.invalidate_accuracy(s.iteration);
+            st.locks.revision += 1;
         }
         st.trust_readout = None;
         st.mirror_trust(&s);
         Ok::<_, ApiError>(serde_json::json!({
-            "ok": true, "trust": s.trust(), "seats": s.trust_seats(), "hero": s.hero,
+            "ok": true, "trust": s.trust(), "seats": s.trust_seats(), "hero": s.hero, "lock_state": st.locks,
         }))
     })
     .await
@@ -6239,109 +6303,6 @@ async fn pf_scenario_delete(
     let path = scenario_path(&req.name).map_err(bad_request)?;
     std::fs::remove_file(&path).map_err(|e| bad_request(e.to_string()))?;
     Ok(Json(serde_json::json!({"ok": true})))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PfPointLockRequest {
-    path: Vec<usize>,
-    #[serde(default)]
-    policy: Option<solver::preflop::BucketPolicy>,
-    #[serde(default)]
-    strategy: Option<Vec<f32>>,
-}
-
-async fn pf_lock(
-    State(state): State<Arc<AppState>>,
-    Json(req): Json<PfPointLockRequest>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    if req.policy.is_some() && req.strategy.is_some() {
-        return Err(bad_request("send either policy or strategy, not both"));
-    }
-    let (solver, _, status) = pf_session(&state)?;
-    let locks = tokio::task::spawn_blocking(move || {
-        let mut s = pf_solver_lock(&solver);
-        pf_reject_if_running(&status)?;
-        let before = s
-            .point_lock(&req.path)
-            .map_err(bad_request)?
-            .map(|v| v.to_vec());
-        match (req.policy, req.strategy) {
-            (None, Some(strategy)) => {
-                s.lock_point_strategy(&req.path, strategy)
-                    .map_err(bad_request)?;
-            }
-            (policy, None) => {
-                s.lock_point(&req.path, policy).map_err(bad_request)?;
-            }
-            (Some(_), Some(_)) => unreachable!(),
-        }
-        let changed = s.point_lock(&req.path).map_err(bad_request)? != before.as_deref();
-        let mut st = lock_unpoisoned(&status);
-        if changed {
-            st.invalidate_accuracy(s.iteration);
-        }
-        st.refresh_gpu_policy_size(&s);
-        drop(st);
-        Ok::<_, ApiError>(s.point_locks_view())
-    })
-    .await
-    .map_err(|e| bad_request(e.to_string()))??;
-    Ok(Json(serde_json::json!({"ok": true, "locks": locks})))
-}
-
-async fn pf_unlock(
-    State(state): State<Arc<AppState>>,
-    Json(req): Json<PfPathRequest>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let (solver, _, status) = pf_session(&state)?;
-    let (removed, locks) = tokio::task::spawn_blocking(move || {
-        let mut s = pf_solver_lock(&solver);
-        pf_reject_if_running(&status)?;
-        let removed = s.unlock_point(&req.path).map_err(bad_request)?;
-        let mut st = lock_unpoisoned(&status);
-        if removed {
-            st.invalidate_accuracy(s.iteration);
-        }
-        st.refresh_gpu_policy_size(&s);
-        drop(st);
-        Ok::<_, ApiError>((removed, s.point_locks_view()))
-    })
-    .await
-    .map_err(|e| bad_request(e.to_string()))??;
-    Ok(Json(
-        serde_json::json!({"ok": true, "removed": removed, "locks": locks}),
-    ))
-}
-
-async fn pf_locks(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, ApiError> {
-    let (solver, _, _) = pf_session(&state)?;
-    let locks = tokio::task::spawn_blocking(move || pf_solver_lock(&solver).point_locks_view())
-        .await
-        .map_err(|e| bad_request(e.to_string()))?;
-    Ok(Json(serde_json::json!({"locks": locks})))
-}
-
-async fn pf_locks_clear(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let (solver, _, status) = pf_session(&state)?;
-    let removed = tokio::task::spawn_blocking(move || {
-        let mut s = pf_solver_lock(&solver);
-        pf_reject_if_running(&status)?;
-        let removed = s.clear_point_locks();
-        let mut st = lock_unpoisoned(&status);
-        if removed > 0 {
-            st.invalidate_accuracy(s.iteration);
-        }
-        st.refresh_gpu_policy_size(&s);
-        Ok::<_, ApiError>(removed)
-    })
-    .await
-    .map_err(|e| bad_request(e.to_string()))??;
-    Ok(Json(
-        serde_json::json!({"ok": true, "removed": removed, "locks": []}),
-    ))
 }
 
 async fn pf_node(
@@ -7301,6 +7262,8 @@ async fn main() {
             ..Default::default()
         }),
         preflop: Mutex::new(None),
+        #[cfg(test)]
+        pf_test_dir: Default::default(),
         report: Mutex::new(ReportStatus::default()),
         report_stop: Arc::new(AtomicBool::new(false)),
         report_cache: Mutex::new(Vec::new()),
@@ -7450,6 +7413,8 @@ async fn main() {
         .route("/api/preflop/unlock", post(pf_unlock))
         .route("/api/preflop/locks", get(pf_locks))
         .route("/api/preflop/locks/clear", post(pf_locks_clear))
+        .route("/api/preflop/locks/undo", post(pf_locks_undo))
+        .route("/api/preflop/locks/redo", post(pf_locks_redo))
         // Aggregate research artifacts share the app's local-only listener.
         .nest_service(
             "/research/preflop-evolution",
@@ -8445,7 +8410,10 @@ mod server_stability_tests {
             "CON", "con", "PRN", "AUX", "NUL", "COM1", "COM9", "LPT1", "LPT9", "CON.",
         ] {
             assert!(sanitize_name(bad).is_err(), "sanitize_name({bad})");
-            assert!(pf_game_path(bad).is_err(), "pf_game_path({bad})");
+            assert!(
+                pf_game_path(std::path::Path::new("."), bad).is_err(),
+                "pf_game_path({bad})"
+            );
             assert!(report_path(bad).is_err(), "report_path({bad})");
             assert!(profile_path(bad).is_err(), "profile_path({bad})");
             assert!(scenario_path(bad).is_err(), "scenario_path({bad})");
@@ -8458,13 +8426,13 @@ mod server_stability_tests {
         let too_long = "a".repeat(MAX_SAVE_NAME_CHARS + 1);
         let at_limit = "a".repeat(MAX_SAVE_NAME_CHARS);
         assert!(sanitize_name(&too_long).is_err());
-        assert!(pf_game_path(&too_long).is_err());
+        assert!(pf_game_path(std::path::Path::new("."), &too_long).is_err());
         assert!(report_path(&too_long).is_err());
         assert!(profile_path(&too_long).is_err());
         assert!(scenario_path(&too_long).is_err());
 
         assert!(sanitize_name(&at_limit).is_ok());
-        assert!(pf_game_path(&at_limit).is_ok());
+        assert!(pf_game_path(std::path::Path::new("."), &at_limit).is_ok());
         assert!(report_path(&at_limit).is_ok());
         assert!(profile_path(&at_limit).is_ok());
         assert!(scenario_path(&at_limit).is_ok());
@@ -8746,6 +8714,7 @@ mod server_stability_tests {
                 })),
                 worker: None,
             },
+            None,
         )
         .await
         .unwrap();
@@ -8778,6 +8747,7 @@ mod server_stability_tests {
                 State(state.clone()),
                 Json(PfGameName {
                     name: bad_name.into(),
+                    expected: None,
                 }),
             )
             .await

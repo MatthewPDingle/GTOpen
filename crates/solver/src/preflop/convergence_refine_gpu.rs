@@ -213,6 +213,17 @@ impl PreflopSolver {
         if self.multiway_equity_model() != "coupled_deck_v1" {
             return Err("compact GPU research requires the canonical coupled model".into());
         }
+        // Terminal tables and learned leaf state are indexed by the original
+        // tree. The compact copy cannot reuse them or the free-type arenas.
+        if self.icm.is_some()
+            || self.side.is_some()
+            || self.trust.is_some()
+            || self.pf_free.is_some()
+            || self.leaf.is_some()
+            || self.leaf3.is_some()
+        {
+            return Err("compact GPU refinement does not support payouts, side games, Trust the read or learned leaves".into());
+        }
         let plan = self.research_refinement_plan(path)?;
         let (root, mut reaches) = self.walk(path)?;
         for range in &mut reaches {
@@ -286,10 +297,15 @@ impl PreflopSolver {
             pre_hero_frozen: None,
             hero_backup: None,
             point_locks: locks,
+            // Copied strategies are the starting game of this fresh subtree.
+            point_edits: Default::default(),
+            locks_moved: false,
+            table_locks_moved: false,
             realization_note: self.realization_note.clone(),
             multiway: self.multiway.clone(),
             three_way: self.three_way.clone(),
             icm: None,
+            side: None,
             stop_flag: self.stop_flag.clone(),
             contextual_cache: Default::default(),
             trust: None,

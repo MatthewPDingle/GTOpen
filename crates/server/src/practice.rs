@@ -615,6 +615,7 @@ mod tests {
                 status,
                 worker: None,
             },
+            None,
         )
         .await
         .unwrap();

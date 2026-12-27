@@ -220,7 +220,7 @@ async fn a_replaced_session_ends_without_the_last_check() {
     let state = session(serde_json::json!({"realization": "raw"}));
     solve_until(&state, 1_000_000, 5).await;
     let (_, _, status) = pf_session(&state).unwrap();
-    pf_stop_and_join(&state).await.unwrap();
+    pf_stop_and_join(&state, None).await.unwrap();
     let st = status.lock().unwrap().clone();
     assert_eq!(
         (st.state.as_str(), st.stop_reason.as_str()),

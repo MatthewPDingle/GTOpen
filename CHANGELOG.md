@@ -2,11 +2,24 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.74.4 - 2026-12-28
+## 1.75.1 - 2026-12-28
 
 - Preflop Lab, on the graphics card: tournament games and side games where everyone has the same stack check their accuracy faster. On a small NVIDIA card (a T4) a check of an eight-player bubble game at 20 bb takes 9 seconds instead of 13, and the solve holds about 1.2 GB less of the card's memory. Rounds take about as long as before.
 - The answers are the same to the last digit. Games with different stacks solve as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who suggested it (issue 353).
+
+## 1.75.0 - 2026-12-28
+
+- Node locking in the Preflop Lab. Follow the strip to any decision, open NODE LOCKING and type how often that player folds, calls and raises. RE-SOLVE then shows how everyone else adjusts.
+  - Lock the whole range, or click hands in the chart and lock only those. "Freeze" keeps the decision exactly as it is played now.
+  - For a whole range you choose which hands move: "Least EV loss" (the hands that lose least by it) or "Scale" (every hand in proportion).
+  - After RE-SOLVE the strip shows each percentage before and after the lock.
+  - Your locks are listed above the chart. Click one to go there, × to take it off, or use undo, redo and clear all. A saved game keeps them.
+  - OLD SOLVE shows while the numbers on screen are from before your last change.
+- The box is beside the chart in a wide window. In a narrower one it is a single line above the chart, so the chart keeps its size. GTOpen remembers if you fold or open it.
+- If GTOpen was restarted while the Preflop Lab was open, the page now says so and keeps the form as you filled it in. SOLVE builds the game again.
+- "How to study this line" now starts with NODE LOCKING. The steps with a player model are still there, folded under it.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 377), and to mainpok, who asked for it (issue 312).
 
 ## 1.74.3 - 2026-12-28
 
