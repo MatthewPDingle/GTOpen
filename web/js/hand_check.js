@@ -602,6 +602,7 @@ export function flopJob(hand, exp, { held = [], offset = 0, menu = DEFAULT_MENU,
       oop: sizes[0],
       ip: sizes[1],
       ...(exp.icm ? { icm: handIcm(exp.icm, hand, tree, offset, game) } : {}),
+      ...(exp.side_gains ? { side_gains: exp.side_gains } : {}),
       positions: [hand.seats[first].pos, hand.seats[last].pos],
     },
   };
