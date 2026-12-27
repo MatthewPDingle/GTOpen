@@ -2,10 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.73.6 - 2026-12-27
+## 1.73.7 - 2026-12-27
 
 - After the flop, two-player spots solved on the processor are about a tenth faster, or about a twentieth with rake. The answers are the same to the last digit.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu (pull request 360).
+
+## 1.73.6 - 2026-12-27
+
+- On Windows, GTOpen now sees how much graphics card memory is really free. The figure it used left out what your browser, the desktop and other programs hold, so a big solve could be planned too large and spill into normal memory, where it crawls. Such a solve now runs in the memory there is: in smaller numbers, or a part at a time. Closing other programs before you press SOLVE gives it more room.
+- Reports, My Hands and size comparisons do the same when a flop does not fit the card whole. They used to go to the processor.
+- When NVIDIA's NVRTC library is not installed, solves run on the processor and the Preflop Lab says what is missing. They used to stop with an error.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and built most of this (pull request 342).
 
 ## 1.73.5 - 2026-12-27
 

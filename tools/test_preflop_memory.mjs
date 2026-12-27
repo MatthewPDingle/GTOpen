@@ -26,6 +26,7 @@ assert.equal(cardText(busy), 'GPU memory: needs 20.0 GB, only 8.0 GB free now â€
 assert.equal(cardText(noCard('none')), 'GPU: no NVIDIA GPU found');
 assert.equal(cardText(noCard('off')), 'GPU: switched off for GTOpen (SOLVER_GPU=0)');
 assert.equal(cardText(noCard('unsupported')), 'GPU: this copy of GTOpen cannot use one');
+assert.equal(cardText(noCard('no_library')), 'GPU: one NVIDIA library is still missing â€” see Quick start in the README');
 // a server from before `card` and `gpu_limit_mb`: the same lines, read from the rest of its plan
 assert.equal(cardState(gpu), 'fits');
 assert.equal(cardState(cpu), 'too_big');
