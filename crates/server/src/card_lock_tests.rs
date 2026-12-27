@@ -183,21 +183,25 @@ fn learned(solver: &Arc<Mutex<Solver>>) -> f32 {
         .fold(0.0, f32::max)
 }
 
-/// `change` and STOP come within the same round of a solve, with the last
-/// player a calling station from the start if `station_first`. The solve keeps
-/// what it has learned.
+/// `change` and STOP come within the same round of a solve that goes on from an
+/// earlier one (a player model needs one), with the last player a calling
+/// station if `station_first`. The solve keeps what it has learned.
 async fn stop_right_after(
     station_first: bool,
     change: impl Fn(&mut Solver),
 ) -> (Arc<Mutex<Solver>>, StatusInfo) {
     let state = Arc::new(AppState::default());
     let solver = build(&state, "KsQs2d").await;
+    let earlier = WARM_CLOCK + 10;
+    start(&state, 0.0, earlier).await;
+    end(&state).await;
     if station_first {
         let mut s = lock_unpoisoned(&solver);
         s.lock_profile(1, &station(), Some(1)).unwrap();
     }
     start(&state, 0.0, 1_000_000).await;
-    while status(&state).iteration < WARM_CLOCK + 10 {
+    // (the count goes on from the earlier solve, or a lock sent it back)
+    while status(&state).iteration < earlier + 10 {
         pause().await;
     }
     let (_, lock_gen) = session_solver(&state).unwrap();

@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.73.8 - 2026-12-27
+## 1.73.9 - 2026-12-27
 
 - Reports: a report asked for while My Hands checks your hands waits in the queue and starts when the check ends. It was refused, and when a report of that name was there already, it also lost its flops' lines.
 - Preflop Lab: a setup with a mistake in it, or a save that is not there, no longer stops the solve that is running.
@@ -14,7 +14,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - After an error inside one part of GTOpen the other parts still answer. Until now each of them could fail until a restart.
 - What is in the page works after a refresh, the rest arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and fixed these (pull request 354).
 
-## 1.73.7 - 2026-12-27
+## 1.73.8 - 2026-12-27
 
 - This version puts right what went wrong in earlier ones. What could lose your work or show a wrong number comes first.
 - My Hands keeps what you saved. Two windows that saved one session at the same moment lost it. A file dropped while GTOpen did not answer replaced a session you had checked, and a session begun with a typed hand replaced the one another device began that evening. With a full disk, CHECK ALL AGAIN also lost the results of the check before. And a hand typed in on your phone while your PC checked that session was gone when the check ended.
@@ -34,6 +34,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Another website can no longer stop a solve or throw your locks away through your browser.
 - Linux: `start.sh` finds an NVIDIA card's driver also on a computer with a long list of libraries and without `nvidia-smi`. It could say that there is none and build GTOpen without the card.
 - What is in the page works after a refresh, the rest arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found and fixed all but one of these (pull request 339).
+
+## 1.73.7 - 2026-12-27
+
+- Three-player spots after the flop take a little less graphics card memory on boards where some suits are interchangeable, such as those with two or more cards of one suit. K♠9♠4♠ with 20 bb in the pot and 90 behind needs at least 1.1 GB instead of 1.4, K♠9♠4♣ 1.7 instead of 1.8, and at full precision they take 5% and 1% less. That matters on cards with little memory, where a spot that just missed can now fit. Unpaired flops of three suits need what they did.
+- Speed stays the same.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, who found and built it (pull request 338).
 
 ## 1.73.6 - 2026-12-27
 

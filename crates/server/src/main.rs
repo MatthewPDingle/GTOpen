@@ -8441,7 +8441,7 @@ mod server_stability_tests {
         assert!(scenario_path(&at_limit).is_ok());
     }
 
-    /// There was no limit before 1.73.8: what was saved under a longer name can
+    /// There was no limit once: what was saved under a longer name can
     /// still be opened, saved over and deleted.
     #[test]
     fn a_file_with_a_longer_name_stays_within_reach() {
