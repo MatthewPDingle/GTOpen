@@ -2,11 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.73.11 - 2026-12-27
+## 1.73.12 - 2026-12-27
 
 - Tournament games in the Preflop Lab solve faster. On the processor a round of an eight-player final table takes about an eighth less time. The answers stay the same.
 - Three players after the flop with tournament payouts: a round on the processor takes about a sixth less time on the turn, and a quarter less on the river.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and built it (pull request 366).
+
+## 1.73.11 - 2026-12-27
+
+- After the flop, two-player spots solved on the processor are about a tenth faster, or about a twentieth with rake. The answers are the same to the last digit.
+- On a graphics card, two-player flops too big for its memory solve about 4% faster (measured on a Tesla T4), with the same answers. Spots that fit take as long as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu (pull request 360).
 
 ## 1.73.10 - 2026-12-27
 
