@@ -592,8 +592,7 @@ impl Book {
             .turn
             .clone()
             .ok_or_else(|| format!("mix {mix_id} is not a turn mix"))?;
-        let mut rng =
-            Rng::new(attempt_seed(MIX_SEED_VERSION, job, DEAL_INDEX + d, 0) ^ DEAL_SALT);
+        let mut rng = Rng::new(attempt_seed(MIX_SEED_VERSION, job, DEAL_INDEX + d, 0) ^ DEAL_SALT);
         let first = d * plan.spots;
         if rng.f64() >= plan.reached {
             return (first..first + plan.spots)
@@ -667,12 +666,7 @@ fn reached_spots(
 ) -> Result<Vec<(TurnInputs, Vec<usize>)>, String> {
     let cards = parse_cards(&flop.board)?;
     let board = cards.iter().fold(0u64, |m, &c| m | card_mask(c));
-    let config = datagen::menu_tree(
-        flop.pot_bb,
-        flop.stack_bb,
-        flop.rake_pct,
-        flop.rake_cap_bb,
-    );
+    let config = datagen::menu_tree(flop.pot_bb, flop.stack_bb, flop.rake_pct, flop.rake_cap_bb);
     let lines = flop_lines(&flop_betting(&config, &cards)?);
     let chance: Vec<f64> = lines
         .iter()
@@ -816,7 +810,11 @@ impl TurnValues {
         let value = [0, 1].map(|p: usize| {
             values[p]
                 .iter()
-                .map(|v| v.map_or(NO_VALUE, |v| (v / scale[p] * i16::MAX as f64).round() as i16))
+                .map(|v| {
+                    v.map_or(NO_VALUE, |v| {
+                        (v / scale[p] * i16::MAX as f64).round() as i16
+                    })
+                })
                 .collect()
         });
         TurnValues { value, scale }
@@ -856,8 +854,8 @@ pub struct TurnRecord {
 /// at least 5% of their range's largest weight.
 pub fn compare_turn_values(range: &[Vec<u16>; 2], a: &TurnValues, b: &TurnValues) -> (f64, f64) {
     let (mut sum, mut mass, mut max) = (0f64, 0f64, 0f64);
-    for p in 0..2 {
-        for (i, &w) in range[p].iter().enumerate() {
+    for (p, range) in range.iter().enumerate() {
+        for (i, &w) in range.iter().enumerate() {
             if let (Some(x), Some(y)) = (a.get(p, i), b.get(p, i)) {
                 let d = (x - y).abs();
                 sum += w as f64 * d;
@@ -924,13 +922,12 @@ pub fn sanity_turn(r: &TurnRecord) -> Option<String> {
         if ex.range[p].iter().max() != Some(&FULL) {
             return Some(format!("player {p}: the largest weight is not {FULL}"));
         }
-        for i in 0..NUM_COMBOS {
+        for (i, &w) in ex.range[p].iter().enumerate() {
             let (c1, c2) = combo_from_index(i);
             let live = (card_mask(c1) | card_mask(c2)) & board == 0;
-            if (ex.range[p][i] > 0) != live {
-                return Some(format!("player {p}: {} has the wrong weight", {
-                    combo_to_string(c1, c2)
-                }));
+            if (w > 0) != live {
+                let hand = combo_to_string(c1, c2);
+                return Some(format!("player {p}: {hand} has the wrong weight"));
             }
             let v = r.values.get(p, i);
             if v.is_some() != live {
@@ -982,7 +979,13 @@ mod tests {
             vec![0f32; crate::preflop::equity::NUM_CLASSES],
             vec![0f32; crate::preflop::equity::NUM_CLASSES],
         ];
-        for (p, text) in ["AA,QQ,TT,88,AKs,KQs,JTs,87s,65s", "KK,JJ,99,77,AQs,KJs,T9s,98s,A5s"].iter().enumerate() {
+        for (p, text) in [
+            "AA,QQ,TT,88,AKs,KQs,JTs,87s,65s",
+            "KK,JJ,99,77,AQs,KJs,T9s,98s,A5s",
+        ]
+        .iter()
+        .enumerate()
+        {
             for (i, &w) in crate::range::Range::parse(text)
                 .unwrap()
                 .weights
@@ -1106,7 +1109,11 @@ mod tests {
         let config = datagen::menu_tree(ex.pot_bb, ex.stack_bb, ex.rake_pct, ex.rake_cap_bb);
         let whole = TreeBuilder::build(&config, &cards, [1, 1]).unwrap();
         let lines = flop_lines(&flop_betting(&config, &cards).unwrap());
-        assert_eq!(lines, flop_lines(&whole), "the short tree has the same lines");
+        assert_eq!(
+            lines,
+            flop_lines(&whole),
+            "the short tree has the same lines"
+        );
         let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
         assert!(texts.contains(&"xx") && texts.contains(&"xbc") && texts.contains(&"brc"));
         // who may bet the turn: nobody checks to a player who gave up the lead
@@ -1121,7 +1128,8 @@ mod tests {
             for &a in &l.actions {
                 at = whole.children[whole.nodes[at as usize].children_start as usize + a];
             }
-            let below = whole.children[whole.nodes[at as usize].children_start as usize + turn as usize];
+            let below =
+                whole.children[whole.nodes[at as usize].children_start as usize + turn as usize];
             let mut four = cards.clone();
             four.push(turn);
             let t = turn_tree(l.pot_bb, l.stack_bb, ex.rake_pct, ex.rake_cap_bb, l.lead);
@@ -1205,7 +1213,11 @@ mod tests {
             .swap_remove(0);
         fill_ranges(&mut spot, &actions, &s).unwrap();
         for r in &spot.range {
-            assert_eq!(r.iter().filter(|&&w| w > 0).count(), 1128, "every hand is priced");
+            assert_eq!(
+                r.iter().filter(|&&w| w > 0).count(),
+                1128,
+                "every hand is priced"
+            );
             assert_eq!(*r.iter().max().unwrap(), FULL);
         }
         let t = solved(spot.spot_config(), 400);
@@ -1219,15 +1231,19 @@ mod tests {
         };
         assert_eq!(sanity_turn(&rec), None);
         let total = total_value(&rec.inputs.range, &rec.values);
-        assert!(total < 1.0 && total > 0.85, "the rake takes a little: {total}");
-        let back: TurnRecord =
-            serde_json::from_str(&serde_json::to_string(&rec).unwrap()).unwrap();
+        assert!(
+            total < 1.0 && total > 0.85,
+            "the rake takes a little: {total}"
+        );
+        let back: TurnRecord = serde_json::from_str(&serde_json::to_string(&rec).unwrap()).unwrap();
         assert_eq!(back.inputs, rec.inputs);
         assert_eq!(
             compare_turn_values(&rec.inputs.range, &back.values, &rec.values),
             (0.0, 0.0)
         );
-        let live = (0..NUM_COMBOS).find(|&i| rec.inputs.range[0][i] > 0).unwrap();
+        let live = (0..NUM_COMBOS)
+            .find(|&i| rec.inputs.range[0][i] > 0)
+            .unwrap();
         let wrong = |change: &dyn Fn(&mut TurnRecord)| {
             let mut r = rec.clone();
             change(&mut r);
@@ -1272,7 +1288,10 @@ mod tests {
         let mut only = vec![0f32; crate::preflop::equity::NUM_CLASSES];
         only[class_of(combo_index(cards[0], cards[0] ^ 1))] = 0.0;
         assert_eq!(
-            random_range(&mut Rng::new(8), &only, &s, board).iter().filter(|&&x| x > 0).count(),
+            random_range(&mut Rng::new(8), &only, &s, board)
+                .iter()
+                .filter(|&&x| x > 0)
+                .count(),
             1128
         );
     }

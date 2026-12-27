@@ -3,7 +3,7 @@
   "current_generator": 8,
   "real_contributors": ["MatthewPDingle"],
   "go_no_go_examples": 50000,
-  "goal_examples": 300000,
+  "goal_examples": 900000,
   "stages": [
     {
       "since": "2026-11-06",
@@ -32,6 +32,49 @@
       "title": "Game mix 4: three-player flops",
       "for": "What a flop is worth with three players in the hand, which Preflop Lab only estimates today.",
       "target": {"list": "three-player", "solves": 3000}
+    },
+    {
+      "since": "2026-12-27",
+      "title": "Game mixes 5 and 6: turn spots, solved to the river",
+      "for": "Data for a net that lets a flop solve stop at the turn: far faster solves, on small cards too.",
+      "target": {"lists": ["turn-random", "turn-reached"], "solves": 500000}
+    }
+  ],
+  "types": [
+    {
+      "name": "Turn spots, random ranges",
+      "for": "Teaches the next net what a hand is worth on any turn, whatever the ranges.",
+      "lists": ["turn-random"], "goal": 250000, "now": true
+    },
+    {
+      "name": "Turn spots reached in flop solves",
+      "for": "Teaches it the ranges a flop solve really arrives with. Needs a graphics card.",
+      "lists": ["turn-reached"], "goal": 250000, "now": true
+    },
+    {
+      "name": "Flops, random ranges",
+      "for": "Taught the Preflop Lab what a flop is worth to every hand.",
+      "rest": true, "goal": 300000
+    },
+    {
+      "name": "Flops, ranges from our own preflop solves",
+      "for": "Taught it the hands just outside each range, so calling ranges come out right.",
+      "lists": ["outside-hands-1"], "goal": 15000
+    },
+    {
+      "name": "Three-player flops",
+      "for": "Taught it what a flop is worth with three players in the hand.",
+      "lists": ["three-player"], "goal": 3000
+    },
+    {
+      "name": "Flops from whole solved games",
+      "for": "The flops that matter most in a solved game. Some are kept back to check every new net.",
+      "kind": "real"
+    },
+    {
+      "name": "Flops shared from the app",
+      "for": "Spots people studied themselves, added with the SHARE SOLVES switch.",
+      "kind": "user"
     }
   ]
 }

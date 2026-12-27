@@ -1179,7 +1179,9 @@ fn run_loop(o: &Opts, env: &EnvOpts) {
         o.worker,
         o.workers,
         if use_gpu() { "GPU" } else { "CPU" },
-        vram_cap(o).map(|c| format!("{c} GB")).unwrap_or_else(|| "any size".into()),
+        vram_cap(o)
+            .map(|c| format!("{c} GB"))
+            .unwrap_or_else(|| "any size".into()),
         o.out.join(&login).display()
     );
     let mut done = 0u64;

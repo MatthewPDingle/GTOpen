@@ -299,9 +299,7 @@ fn check_reached(
         .iter()
         .zip(&records[d * spots..])
         .flat_map(|(a, b)| {
-            [0, 1].map(|p: usize| {
-                datagen_turn::range_distance(&a.range[p], &b.inputs.range[p])
-            })
+            [0, 1].map(|p: usize| datagen_turn::range_distance(&a.range[p], &b.inputs.range[p]))
         })
         .collect();
     apart.sort_by(f64::total_cmp);

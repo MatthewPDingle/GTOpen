@@ -28,7 +28,7 @@ Turnkey runner for generating verified GTOpen pooled training data (**Mix 6 turn
 | **A100** | 40–80 GB | ~12.5 CCU/hr | `mix4` (3-player) | Solves deep 3-way SRP/limped trees that 24–32 GB desktop GPUs skip |
 | **H100** | 80 GB | ~20 CCU/hr | `mix4` (3-player) | Fastest per-solve speed + 80 GB VRAM for the largest 3-way spots |
 | **L4** | 24 GB | ~3.8 CCU/hr | `auto` (turn spots) or `mix3` (HU big-card) | Crosses Mix 3's `cap_from_gb: 19` big-card threshold at the best solves/CCU |
-| **T4** | 16 GB | ~1.4 CCU/hr | `auto` (turn spots) | About 500 turn spots in 5 to 10 minutes; lowest hourly CCU burn |
+| **T4** | 16 GB | ~1.4 CCU/hr | `auto` (turn spots) | About 500 turn spots in 10 minutes; lowest hourly CCU burn |
 
 ## How it works
 

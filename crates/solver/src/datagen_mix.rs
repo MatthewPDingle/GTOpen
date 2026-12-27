@@ -503,18 +503,17 @@ impl Mix {
         } else {
             String::new()
         };
-        who
-            + &self
-                .parts
-                .iter()
-                .map(|p| match p {
-                    Part::Random { share, .. } => format!("{:.0}% random ranges", share * 100.0),
-                    Part::Situations { share, list, .. } => {
-                        format!("{:.0}% situations from the list {list}", share * 100.0)
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
+        who + &self
+            .parts
+            .iter()
+            .map(|p| match p {
+                Part::Random { share, .. } => format!("{:.0}% random ranges", share * 100.0),
+                Part::Situations { share, list, .. } => {
+                    format!("{:.0}% situations from the list {list}", share * 100.0)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
@@ -1987,7 +1986,10 @@ mod tests {
         assert!(book.mixes[&3].summary().starts_with("turn spots, 50%"));
         let job = |id| datagen::mix_job("me", id, 0);
         // its jobs are not flop jobs
-        assert!(book.inputs(2, job(2), 0, None).unwrap_err().contains("turn"));
+        assert!(book
+            .inputs(2, job(2), 0, None)
+            .unwrap_err()
+            .contains("turn"));
         let mut boards = BTreeSet::new();
         for d in 0..4 {
             let Deal::Random(spots) = book.turn_deal(2, job(2), d, Some(6.0)).unwrap() else {
@@ -2007,7 +2009,10 @@ mod tests {
             };
             assert_eq!(spots, again);
         }
-        assert!(boards.len() > 20, "every random spot has a board of its own");
+        assert!(
+            boards.len() > 20,
+            "every random spot has a board of its own"
+        );
         // half the deals of the other mix are played from a solved flop, all six spots from the same one
         let mut reached = 0;
         for d in 0..12 {
@@ -2032,11 +2037,26 @@ mod tests {
         assert!((2..=10).contains(&reached), "{reached} of 12");
         // what a turn plan may not say
         for (bad, why) in [
-            (serde_json::json!({"reached": 1.5, "spots": 6, "rounds": [20, 300]}), "reached"),
-            (serde_json::json!({"reached": 0, "spots": 0, "rounds": [20, 300]}), "spots"),
-            (serde_json::json!({"reached": 0, "spots": 49, "rounds": [20, 300]}), "spots"),
-            (serde_json::json!({"reached": 0, "spots": 6, "rounds": [300, 20]}), "rounds"),
-            (serde_json::json!({"reached": 0, "spots": 6, "rounds": [0, 20]}), "rounds"),
+            (
+                serde_json::json!({"reached": 1.5, "spots": 6, "rounds": [20, 300]}),
+                "reached",
+            ),
+            (
+                serde_json::json!({"reached": 0, "spots": 0, "rounds": [20, 300]}),
+                "spots",
+            ),
+            (
+                serde_json::json!({"reached": 0, "spots": 49, "rounds": [20, 300]}),
+                "spots",
+            ),
+            (
+                serde_json::json!({"reached": 0, "spots": 6, "rounds": [300, 20]}),
+                "rounds",
+            ),
+            (
+                serde_json::json!({"reached": 0, "spots": 6, "rounds": [0, 20]}),
+                "rounds",
+            ),
         ] {
             let mut m = turn(4, 0.0);
             m["turn"] = bad;

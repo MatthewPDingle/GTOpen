@@ -15,7 +15,7 @@ pool was given to solve from when, and what that data is for. A stage is
 marked on the graph by its number where it began. A stage with a "target"
 ({"list": NAME, "solves": N}) gets a bar: how many validated examples were
 drawn from that published situation list so far (the events' "spots", which
-validate.py counts as it merges).
+validate.py counts as it merges); "lists": [NAME, ...] counts several.
 
 A target can also say how many solves it needs of each pot type
 ("by_pot_type": {"limped": N, "srp": N, ...}, adding up to "solves"). The big
@@ -49,7 +49,7 @@ STAGE_H, BAR_H = 42, 24       # a stage's row under the graph, and the extra roo
 TYPE_H = 17                   # a pot type's row under a target bar
 SIZES_H = 26                  # the line of game sizes under the stages
 POT_TYPES = (("limped", "Limped pots"), ("srp", "Single-raised pots"), ("3bet", "3-bet pots"), ("4bet", "4-bet pots"))
-SHORT = {"limped": "limped", "srp": "raised", "3bet": "3-bet", "4bet": "4-bet"}
+SHORT = {"limped": "limped", "srp": "single-raised", "3bet": "3-bet", "4bet": "4-bet"}
 SIZE_BANDS = (("0-6", "under 6 GB"), ("6-12", "6 to 12 GB"), ("12-19", "12 to 19 GB"), ("19+", "over 19 GB"))
 
 STYLE = """<style>
@@ -166,8 +166,12 @@ def target_rows(target, done, done_by_type):
     counts only up to what the target needs of it, so extra solves of a kind
     that is full do not stand in for a kind that is short. Otherwise the
     list's examples count in one lump, as before."""
-    want, lump = int(target["solves"]), done.get(target["list"], 0)
-    needs, by = target.get("by_pot_type"), done_by_type.get(target["list"])
+    names = target.get("lists") or [target["list"]]
+    want, lump = int(target["solves"]), sum(done.get(name, 0) for name in names)
+    needs, by = target.get("by_pot_type"), {}
+    for name in names:
+        for pot_type, n in done_by_type.get(name, {}).items():
+            by[pot_type] = by.get(pot_type, 0) + n
     if not needs or not by:
         return lump, want, []
     rows = [(label, by.get(key, 0), int(needs[key])) for key, label in POT_TYPES if key in needs]
@@ -192,7 +196,7 @@ def render_types_svg(progress, cfg):
     top, row = 82, 66
     full = top + row * len(rows) + 6
     updated = progress.get("updated", "never")[:16].replace("T", " ")
-    title = f"What the {total:,} training examples are"
+    title = f"The {total:,} training examples by type"
     told = " ".join(f"{t['name']}: {n:,}" + (f" of {int(t['goal']):,}" if t.get("goal") else "")
                     + (", being solved now." if t.get("now") else ".") for t, n in rows)
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {full}" width="{W}" height="{full}" '
@@ -224,7 +228,7 @@ def render_types_svg(progress, cfg):
         if by:
             whole = sum(by.values())
             parts = " · ".join(f"{SHORT[key]} {100 * by.get(key, 0) / whole:.0f}%" for key, _ in POT_TYPES)
-            o.append(f'<text class="t2" x="{W - left}" y="{y + 41}" font-size="11.5" text-anchor="end">{escape(parts)}</text>')
+            o.append(f'<text class="t2" x="{W - left}" y="{y + 5}" font-size="12" text-anchor="end">{escape(parts)}</text>')
         y += row
     o.append("</svg>")
     return "\n".join(o) + "\n"

@@ -472,8 +472,10 @@ produces the pooled value-net training data: seeded random heads-up flop
 spots on the lean `lean-v2` menu, sized to the GPU (`--max-vram`), solved to
 0.5% pot, written as JSONL job files with per-class values.
 Datagen solves on the GPU by default in gpu-feature builds (`SOLVER_GPU=0`
-forces the CPU). See [Contribute compute](contribute-compute.md); the
-sampling and file format live in `crates/solver/src/datagen.rs`.
+forces the CPU). A game mix can also ask for three-player flops
+(`datagen3.rs`) or for turn spots with a value per hand (`datagen_turn.rs`).
+See [Contribute compute](contribute-compute.md); the sampling and file
+format live in `crates/solver/src/datagen.rs`.
 
 ## API
 

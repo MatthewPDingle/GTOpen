@@ -1,49 +1,57 @@
 # Contribute compute: value-net training data
 
-GTOpen is pooling GPU time to build the first public dataset of solved
-heads-up flop values. The goal is a small neural network that gives the
-Preflop Lab real postflop-solved values at every heads-up flop, instead of
-today's realization model. Each example is one full flop solve, so the
-dataset is far more than one desktop can produce quickly. Every GPU helps.
+GTOpen pools computing time from many people to build a public dataset of
+solved poker spots. Small neural nets learn from it what a hand is worth in
+a spot, so that a solve does not have to play every spot out to the river.
+One desktop cannot solve enough of them in reasonable time. Every computer
+helps.
 
-![Validated examples](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FGTOpen%2Fgtopen-leaf-values%2Fresolve%2Fmain%2Fprogress.json&query=%24.total_examples&label=validated%20examples&suffix=%20of%20300%2C000&color=2f81f7&cacheSeconds=600)
+![Validated examples](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FGTOpen%2Fgtopen-leaf-values%2Fresolve%2Fmain%2Fprogress.json&query=%24.total_examples&label=validated%20examples&suffix=%20of%20900%2C000&color=2f81f7&cacheSeconds=600)
+
+![Training data by type](https://raw.githubusercontent.com/MatthewPDingle/GTOpen/datagen-progress/types.svg)
 
 ![Training data progress](https://raw.githubusercontent.com/MatthewPDingle/GTOpen/datagen-progress/progress.svg)
 
 [Contributors](https://github.com/MatthewPDingle/GTOpen/blob/datagen-progress/contributors.md) ·
 [Dataset on Hugging Face](https://huggingface.co/datasets/GTOpen/gtopen-leaf-values) ·
-the count and the graph update as soon as uploads are validated.
+the counts and both graphs update as soon as uploads are validated.
 
-**Status (2026-11-21): close to the 300,000 goal, and solving for the next net.**
-The graph shows every validated example. Under it is what the pool has been
-given to solve since when, and what that data is for.
+## What the pool is solving now
 
-| Since | What contributors solve | What it is for |
+**Now: turn spots with two players** ([game mixes](#game-mixes) 5 and 6, from
+27 December 2026). A flop solve spends nearly all of its time and memory on
+the turns and rivers below the flop. The next net is meant to know what every
+hand is worth the moment the turn is dealt, so that a solve can work out the
+flop and stop there. That should make big solves many times faster and let
+them fit small graphics cards. To learn it, the net needs a great many turn
+spots that were solved to the end. How they are made is under
+[Turn spots](#turn-spots).
+
+**First goal: 500,000 turn spots.** Half have random ranges, half have ranges
+that a real flop solve arrived at. At 50,000 a first net is trained and
+checked against exact solves, which shows whether 500,000 is enough.
+
+**Before: flops.** These are done, and the Preflop Lab uses what was learned
+from them:
+
+| From | What was solved | What it is for |
 | --- | --- | --- |
-| 6 Nov | Random ranges in a first set of games | The first check (below) and leaf nets v1 and v2 |
-| 16 Nov | Random ranges in common live and online games ([game mix](#game-mixes) 1) | Leaf net v3, the learned flop values Preflop Lab uses today |
-| 21 Nov | Game mix 2: half as mix 1, half spots from GTOpen's own preflop solves | Leaf net v4. **Target: 15,000 of these spots solved** |
+| 6 Nov | Random ranges in a first set of games | The first check and leaf nets v1 and v2 |
+| 16 Nov | Random ranges in common live and online games (mix 1) | Leaf net v3, the first learned flop values with live rake, straddles and deep stacks |
+| 21 Nov | Half as mix 1, half spots from GTOpen's own preflop solves (mixes 2 and 3) | Leaf net v4: what the hands just outside each range are worth. Target of 15,000 reached |
+| 26 Nov | Three-player flops (mix 4) | The net that prices flops three players see. Target of 3,000 reached |
 
-Mix 2's spots are the ranges our own preflop solves reach a flop with, and
-every hand a range does not hold is given a trace of weight so that the flop
-solve prices it too. Today's net never saw a value for those hands and prices
-them too low, which makes Preflop Lab call raises too rarely. A generator of
-version 5 moved to mix 2 by itself; an older one needs one last `git pull`
-and restart.
-
-The first check, on 2026-11-09: at 57,400 examples a first net was trained and
-scored on 56 held-out jobs it never saw. It beat every realization model
-Preflop Lab had then, at both the hand-class and whole-range level, removing
-about 10% of the pot (RMS) of the default model's error.
+**If your generator was set up before 27 December,** its window shows `PLEASE
+UPDATE`: stop it, run `git pull` and start it again, once. Until then it
+keeps solving three-player flops, which still count.
 
 ## What you need
 
-- An NVIDIA GPU, ideally with 12 GB or more of VRAM. The generator sizes
-  its spots to your card (trees up to 80% of its memory), so an 8 GB card
-  works but gets the smaller spots. That is fine: big cards are handed the
-  big spots (see [Cards of different sizes](#cards-of-different-sizes)), and
-  training weighs every card's work so the pool counts as one. It also runs
-  on a CPU, but each example takes minutes instead of seconds.
+- An NVIDIA GPU with 6 GB or more of VRAM solves both kinds of turn spots.
+  The turn solves themselves are small; a bigger card also takes the bigger
+  flops that half of them start from (trees up to 80% of its memory).
+- Without a graphics card it works too: the generator then solves the turn
+  spots with random ranges, a few seconds each on an ordinary processor.
 - [Rust](https://www.rust-lang.org/tools/install) and Git, set up as in the
   [README](../README.md#get-started). On Windows, also install the CUDA
   runtime compiler as described there (`python -m pip install --target .cuda-nvrtc nvidia-cuda-nvrtc-cu12`).
@@ -99,9 +107,9 @@ page links each name to `github.com/NAME`, so if you have no GitHub account,
 pick a handle that no one uses on GitHub, or the link will point to a
 stranger's profile.
 
-### Just trying it: 100 solves
+### Just trying it: one job
 
-To test with a single job (100 examples) and stop:
+To test with a single job (500 turn spots) and stop:
 
 ```powershell
 tools\datagen\contribute.cmd YOUR_NAME --jobs 1       # Windows
@@ -112,8 +120,8 @@ tools/datagen/contribute.sh YOUR_NAME --jobs 1         # Linux / WSL
 ```
 
 It builds the solver (a few minutes the first time), solves one job, uploads
-it, and exits. A job takes about 7 minutes on an RTX 5090; expect roughly 10
-to 20 on an RTX 5070 Ti or 4080-class card (an estimate, not measured yet).
+it, and exits. A job takes about 10 minutes on a Tesla T4, a slow card from
+2018; newer cards are faster. A processor with 8 threads needs about 15.
 The upload needs the free Hugging Face account from step 2. Without one, the
 finished job is saved as `datagen_out/YOUR_NAME/job-NUMBER.jsonl`, and you
 can send that file to the maintainer instead.
@@ -121,10 +129,6 @@ can send that file to the maintainer instead.
 Stopping is safe at any time (Ctrl+C or closing the window). The job in
 progress restarts from its beginning next time; finished jobs are kept in
 `datagen_out/` until they are uploaded.
-
-A job is 100 examples. On an RTX 5090 a job takes about 7 minutes: most
-examples solve in 1 to 8 seconds, wide limped spots in up to 20. Slower
-cards take proportionally longer.
 
 ### Using Claude Code or Codex
 
@@ -136,7 +140,7 @@ An agent can do the setup for you. A prompt like this works:
 > `solve-cli datagen run --contributor YOUR_NAME --jobs 1`, then start
 > `tools/datagen/contribute` in the background and stop watching it.
 
-For a one-off test of 100 solves, end the prompt with this instead: "then
+For a one-off test of a single job, end the prompt with this instead: "then
 run `tools/datagen/contribute YOUR_NAME --jobs 1` (the .cmd on Windows) and
 tell me when it has uploaded."
 
@@ -268,6 +272,43 @@ things keep the pool balanced:
   every card can hold counts for less. What no contributor's card can hold
   stays missing, so big cards remain the most valuable.
 
+### Turn spots
+
+From generator v8 a mix can be of **turn spots** (`"turn"`): two players, a
+flop and a turn card, both ranges, the pot, the stack behind and the rake,
+solved to the end of the river. Mixes 5 and 6 are the first. They are the
+training data for a net that a flop solve can ask "what is each hand worth
+here?" when the turn is dealt, instead of solving every turn and river.
+
+- **Every hand, not every hand class.** After the turn, A♠K♠ and A♥K♥ can be
+  worth very different amounts, so a spot stores a value for each of the
+  1,128 hands the board leaves, for both players. A hand a range does not hold gets a
+  trace of weight (one part in 10,000), so its value is solved too: a flop
+  solve needs to know what a hand would earn if it did get there.
+- **Half with random ranges** (`"source": "random"`). A range is drawn as for
+  a flop and thinned out once or twice the way betting thins a range, or it
+  is made up from the strength of the hands on that board. The pot has grown
+  by the flop's bets. This half teaches the net to cope with any range. No
+  flop is solved, so a computer without a graphics card can do it (mix 5).
+- **Half with ranges a flop solve arrived at** (`"source": "reached"`). A
+  flop is solved for somewhere between 20 and 300 rounds, some of its lines
+  are followed to the turn, and the ranges found there are solved on a few
+  turn cards. The number of rounds varies on purpose: a solve that uses the
+  net asks it about early, unfinished ranges as well as late ones. These need
+  the flop on a card that holds it (mix 6, trees of 4 GB and more).
+- **The bet sizes are the pool's own** for the turn and river, which are also
+  the ones the app starts with: bet 75% of the pot, raise 60%, at most a bet
+  and a raise per street. When the first player to act called a bet on the
+  flop, they do not lead into the turn; `lead` says whether they may.
+- **More accurate than the flops**: each is solved to 0.2% of the pot (flops
+  to 0.5%).
+- **A job is 500 spots** in 50 groups of ten. A job that is stopped starts
+  again from its beginning.
+- **Files.** `datagen_out/<login>/jobt-<n>.jsonl` on your machine and
+  `turn/<login>/job-<n>.jsonl.gz` in the dataset.
+
+Three-player turn spots are a later step.
+
 ### Three-player flops
 
 From generator v7 a mix can be of **three-player flops** (`"players": 3`):
@@ -305,10 +346,10 @@ flop is really worth to each player. Game mix 4 is the first.
 
 ## What runs on your machine and what is uploaded
 
-`solve-cli datagen` solves heads-up flop spots and nothing else. Each
-uploaded job file holds the spot inputs (board, pot, stack, rake, both
-ranges), the solved per-class values, equities and reach for both players,
-the solve's accuracy and time, your contributor name, the GTOpen version and
+`solve-cli datagen` solves poker spots and nothing else. Each uploaded job
+file holds the spots (board, pot, stack, rake and the ranges, all drawn by
+the program), the solved values for every player, the solve's accuracy and
+time, your contributor name, the GTOpen version and
 whether it ran on GPU or CPU. Nothing else from your computer is read or
 sent. The only things it fetches are the list of game mixes from this
 repository and the situation lists a mix names from the dataset. Uploads go to a public dataset under the
@@ -329,15 +370,16 @@ Anyone can upload, so every upload is checked before it is merged:
   [solves shared from the app](#sharing-solves-from-the-app), whose ranges
   come from the sender's own Preflop Lab solve.)
 - **A sample is re-solved.** The maintainer's machine re-solves three
-  examples of every job and compares the values. A failed check rejects
+  examples of every job and compares the values. For a job of turn spots it
+  also solves one of the flops again and checks that the ranges come out the
+  same. A failed check rejects
   the upload, and a contributor caught sending bad data has all of their
   data removed.
 - **Versions are pinned.** Each file records the generator version, the
-  game mix and the bet menu. The validator accepts the current generator
-  version and the two before it, so jobs finished before an update
-  still count; their merge note then asks you to update when it suits you.
-  Anything older is rejected with a note asking you to `git pull` and
-  rebuild. Jobs of an earlier mix are accepted too, unless that mix was
+  game mix and the bet menu. The validator accepts every generator version
+  from 3 on, so jobs finished before an update still count; their merge note
+  then asks you to update when it suits you. Anything older is rejected with
+  a note asking you to `git pull` and rebuild. Jobs of an earlier mix are accepted too, unless that mix was
   withdrawn.
 
 Rejected uploads get a comment on their Hugging Face pull request saying why.
@@ -487,8 +529,9 @@ program: it is a published [game mix](#game-mixes), and
 [`tools/datagen/mixes.json`](../tools/datagen/mixes.json) lists every mix
 there has been, with its shares. Mix 1 draws the same games as generator v4.
 Generator v6 (2026-11-23) adds card rules to mixes and `tree_bytes` to
-examples; it draws the jobs of mixes 1 and 2 exactly as v5 did, and uploads
-of v3 to v6 are all accepted.
+examples, v7 (2026-11-26) three-player flops and v8 (2026-12-27) turn spots.
+Each draws the jobs of earlier mixes exactly as before, and uploads of v3 to
+v8 are all accepted.
 
 Generator v4 (from 2026-11-16) adds the games people commonly play live
 and online. Pot types are 10% limped, 55% single-raised, 20% 3-bet and 15%
@@ -525,6 +568,29 @@ core, cached per file). `train.py` uses the weights with `CONFIG["balance"]`
 (off by default). The report gives, per mix, each card size's share and how
 often it took a draw, the share of big trees before and after weighing, and
 the effective number of rows.
+
+### Turn job files
+
+Files under `turn/` hold turn spots (format `gtopen-turn-values`, menu
+`lean-turn-v1`): a header line, 500 examples and a done line.
+
+| Field | Meaning |
+| --- | --- |
+| `board` | Flop and turn, `"AcTd3h5s"`: the fourth card is the turn |
+| `source` | `random` or `reached`, see [Turn spots](#turn-spots) |
+| `pot_type` | The preflop pot it started as: `limped`, `srp`, `3bet` or `4bet` |
+| `pot_bb`, `stack_bb` | The pot at the start of the turn and the stack each player has behind |
+| `rake_pct`, `rake_cap_bb` | As for a flop |
+| `lead` | Whether the first player may bet the turn before the other has acted |
+| `situation` | The entry of a situation list the preflop ranges came from, if any |
+| `flop` | Only for `reached`: pot, stack and tree size of the flop that was solved, its betting line (`x` check, `b` bet, `c` call, `r` raise) and how many rounds it ran |
+| `range` | Two texts, first to act first: each is 1,326 whole numbers of 16 bits (low byte first) in base64, a hand's weight from 0 to 10,000. Hands the board blocks are 0 |
+| `value`, `scale` | What each hand earns from here on, as a share of the pot: the same packing with signed numbers, times `scale` of that player, divided by 32,767. The lowest number, -32,768, stands for no value |
+| `iterations`, `exploit_pct_pot`, `seconds` | Rounds, accuracy (percent of the pot) and time of the solve |
+
+Hands are in the solver's order. The cards are numbered 0 to 51: 2c, 2d, 2h,
+2s, 3c and so on up to As. The hand of cards a and b, with a the higher
+number, is hand number a × (a − 1) / 2 + b.
 
 ### Three-player job files
 
@@ -731,6 +797,14 @@ datagen_mix` checks the file.
   then counts a pot type only up to its share and shows a row for each, so
   extra small spots cannot fill the bar while big ones are short. Use the
   list's own shares (entries by pot type, times the target).
+- **A mix of turn spots** has `"turn": {"reached": R, "spots": N, "rounds":
+  [A, B]}`: the share of groups that start from a solved flop, the spots in a
+  group, and the fewest and most rounds a flop is solved for. Its parts say
+  which games and ranges the spots start from. Publish one with `"reached": 0`
+  under it for computers without a card.
+- **What the data is made of**: `"types"` in `config.json` are the rows of the
+  second graph (`types.svg`), each with its first goal; `"now": true` marks
+  what is being solved. Keep both in step when a mix changes.
 
 To have contributors solve the situations of solved games (ranges from GTOpen
 solves only, never from charts or other tools):
@@ -755,5 +829,5 @@ they are worth; the hands the range does hold keep their values.
 After a merge it redraws the progress graph and force-pushes it to the
 `datagen-progress` branch with your git credentials (at most every ten
 minutes during a long pass, and once at its end; `--no-graph` skips this). `.github/workflows/datagen-progress.yml` does the same on a schedule
-as a fallback, but GitHub often skips scheduled runs for hours. The dataset name, the go/no-go point and the goal live in
+as a fallback, but GitHub often skips scheduled runs for hours. The dataset name, the go/no-go point and the goals live in
 `tools/datagen/config.json`.
