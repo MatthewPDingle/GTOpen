@@ -421,7 +421,9 @@ reuse reduce device allocation by different amounts on different trees.
 `spot.json` matches the `SpotConfig` JSON schema (see `bench_spot.json`).
 Env: `SOLVER_STORAGE=f32|i16` (default i16), `SOLVER_ALGO=dcfr|cfr+|pcfr+`
 (default dcfr), `SOLVER_ISO=0`, `SOLVER_THREADS=N`, `SOLVER_GPU=1`
-(gpu-feature builds). Storage and threads apply to every mode; the algorithm
+(gpu-feature builds), `SOLVER_GPU_BUDGET_MB=N` (the most card memory a solve may
+take). Every solve on a card takes its turn there (`gpu_turn.rs`;
+`GTOPEN_GPU_TURN=0` switches that off). Storage and threads apply to every mode; the algorithm
 and isomorphism switch apply to a fresh solve and to batch, realization and
 datagen, while `resume` keeps the values the save recorded. Batch rows report
 range-average root EVs weighted by reach × valid (the app's convention, so
@@ -440,7 +442,9 @@ extends a saved solve, or a locked variant the app saved, without re-solving it
 from iteration 0. Saves written before the header carried
 `algo`/`use_isomorphism` resume as dcfr with isomorphism on;
 `SOLVER_ALGO`/`SOLVER_ISO` override the recorded values only when explicitly
-set, and warn when they do. PCFR+ prediction arenas are not part of a save,
+set, and warn when they do. A save whose locks changed after its last round is
+restarted from its last answer first, as the app does it (`restart_after_locks`),
+and says so; with 20 rounds or fewer it just goes on. PCFR+ prediction arenas are not part of a save,
 so resuming PCFR+ is a **warm start**, not an exact continuation. The CLI warns
 about this: restarting predictions can change the trajectory beyond the first
 resumed iteration. DCFR and CFR+ retain their continuation state; keep the same

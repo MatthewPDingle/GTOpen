@@ -482,10 +482,18 @@ pub fn showdown_equity(
     let (q, r) = others(p);
     let in_q = live & (1 << q) != 0;
     let in_r = live & (1 << r) != 0;
+    let dead = dealt.iter().fold(spot.board_mask, |m, &c| m | (1u64 << c));
     if !in_q && !in_r {
-        return mass
+        return spot.hands[p]
             .iter()
-            .map(|&m| if m > 0.0 { 1.0 } else { f32::NAN })
+            .zip(mass)
+            .map(|(h, &m)| {
+                if h.mask & dead == 0 && m > 0.0 {
+                    1.0
+                } else {
+                    f32::NAN
+                }
+            })
             .collect();
     }
     // pay[cq][cr]: p's share given how each opponent compares (0 weaker,
@@ -509,7 +517,6 @@ pub fn showdown_equity(
     }
     let coef = basis_coeffs(&pay);
     let board_len = spot.board.len() + dealt.len();
-    let dead = dealt.iter().fold(spot.board_mask, |m, &c| m | (1u64 << c));
     let free: Vec<u8> = (0..52u8).filter(|&c| dead & (1u64 << c) == 0).collect();
     let mut runouts: Vec<Vec<u8>> = Vec::new();
     match 5 - board_len {
@@ -568,10 +575,11 @@ pub fn showdown_equity(
                 a
             },
         );
-    won.iter()
-        .zip(mass)
-        .map(|(&w, &m)| {
-            if m > 0.0 {
+    spot.hands[p]
+        .iter()
+        .zip(won.iter().zip(mass))
+        .map(|(h, (&w, &m))| {
+            if h.mask & dead == 0 && m > 0.0 {
                 (w / (m as f64 * count)).clamp(0.0, 1.0) as f32
             } else {
                 f32::NAN

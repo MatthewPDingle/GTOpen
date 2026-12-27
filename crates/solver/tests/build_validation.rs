@@ -357,3 +357,192 @@ fn overflowing_lock_frequencies_are_rejected() {
         .lock_node(&[], LockMode::Range { freqs }, "all first".into())
         .expect("valid frequencies must still lock");
 }
+
+#[test]
+fn non_finite_rake_is_rejected() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut config = flop_config();
+        config.tree.rake_pct = bad;
+        let err = Spot::new(config).err().expect("non-finite rake_pct");
+        assert!(err.contains("rake_pct"), "got: {err}");
+
+        let mut config = flop_config();
+        config.tree.rake_cap = bad;
+        let err = Spot::new(config).err().expect("non-finite rake_cap");
+        assert!(err.contains("rake_cap"), "got: {err}");
+    }
+}
+
+#[test]
+fn invalid_allin_threshold_is_rejected_in_strict_mode() {
+    for bad in [0.0, -0.5, 67.0, f64::NAN, f64::INFINITY] {
+        let mut config = flop_config();
+        config.tree.allin_threshold = bad;
+        let err = Spot::new(config)
+            .err()
+            .unwrap_or_else(|| panic!("allin_threshold={bad} unexpectedly accepted"));
+        assert!(err.contains("allin_threshold"), "got: {err}");
+    }
+    for ok in [0.01, 0.67, 1.0] {
+        let mut config = flop_config();
+        config.tree.allin_threshold = ok;
+        Spot::new(config).unwrap_or_else(|e| panic!("allin_threshold={ok} failed: {e}"));
+    }
+    // Lenient load stays permissive for legacy saves.
+    let mut legacy = flop_config();
+    legacy.tree.allin_threshold = 0.0;
+    Spot::new_lenient(legacy).expect("lenient load must accept legacy allin_threshold");
+}
+
+#[test]
+fn non_positive_bet_and_sub_one_raise_sizes_are_rejected_in_strict_mode() {
+    for bad in [BetSize::PotPct(0.0), BetSize::PotPct(-10.0)] {
+        let mut config = flop_config();
+        config.tree.oop[0].bet = vec![bad];
+        assert!(
+            Spot::new(config).is_err(),
+            "bet {bad:?} must be rejected in strict mode"
+        );
+    }
+    for bad in [
+        BetSize::PrevMult(1.0),
+        BetSize::PrevMult(0.5),
+        BetSize::PrevMult(-2.0),
+    ] {
+        let mut config = flop_config();
+        config.tree.ip[0].raise = vec![bad];
+        assert!(
+            Spot::new(config).is_err(),
+            "raise {bad:?} must be rejected in strict mode"
+        );
+    }
+    let mut ok = flop_config();
+    ok.tree.ip[0].raise = vec![BetSize::PrevMult(1.5)];
+    Spot::new(ok).expect("PrevMult > 1 must build");
+
+    // Lenient load stays permissive for legacy saves.
+    let mut legacy = flop_config();
+    legacy.tree.oop[0].bet = vec![BetSize::PotPct(0.0), BetSize::PotPct(50.0)];
+    Spot::new_lenient(legacy).expect("lenient load must accept legacy sizes");
+}
+
+/// With allin_threshold = 1.0, a bet within dedupe tolerance (< 1e-6) of the
+/// stack used to win dedupe over the real all-in and create phantom next-street
+/// action nodes with < 1e-6 chips behind.
+#[test]
+fn near_allin_bet_snaps_instead_of_building_phantom_streets() {
+    use solver::tree::{Action, KIND_ACTION, KIND_CHANCE, SENTINEL};
+
+    let mut config = flop_config();
+    config.tree.starting_pot = 100.0;
+    config.tree.effective_stack = 100.0;
+    config.tree.allin_threshold = 1.0;
+    config.tree.add_allin = true;
+    config.tree.oop = [
+        StreetSizing {
+            bet: vec![BetSize::PotPct(99.9999995)],
+            raise: vec![],
+            donk: vec![],
+        },
+        sizing("50", ""),
+        sizing("50", ""),
+    ];
+    config.tree.ip = [sizing("50", ""), sizing("50", ""), sizing("50", "")];
+
+    let spot = Spot::new(config).unwrap();
+    let root = &spot.tree.nodes[0];
+    let acts = &spot.tree.actions
+        [root.actions_start as usize..root.actions_start as usize + root.num_children as usize];
+    let bets: Vec<(usize, f64)> = acts
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| match *a {
+            Action::Bet(x) => Some((i, x)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        bets.len(),
+        1,
+        "near-all-in and add_allin must dedupe: {bets:?}"
+    );
+    assert!(
+        (bets[0].1 - 100.0).abs() < 1e-9,
+        "bet should snap to exact all-in 100.0, got {}",
+        bets[0].1
+    );
+
+    // Calling the snapped bet must lead to a pure runout with no later action nodes.
+    let after_bet = spot.tree.children[root.children_start as usize + bets[0].0];
+    let ip_node = &spot.tree.nodes[after_bet as usize];
+    let call_idx = (0..ip_node.num_children as usize)
+        .find(|&i| {
+            matches!(
+                spot.tree.actions[ip_node.actions_start as usize + i],
+                Action::Call(_)
+            )
+        })
+        .expect("IP must have Call");
+    let after_call = spot.tree.children[ip_node.children_start as usize + call_idx];
+    let mut stack = vec![after_call];
+    while let Some(idx) = stack.pop() {
+        let node = &spot.tree.nodes[idx as usize];
+        assert_ne!(
+            node.kind, KIND_ACTION,
+            "found phantom post-all-in action node {idx} on street {}",
+            node.street
+        );
+        if node.kind == KIND_CHANCE {
+            for c in 0..node.num_children as usize {
+                let ch = spot.tree.children[node.children_start as usize + c];
+                if ch != SENTINEL {
+                    stack.push(ch);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn multiway_validation_rejects_bad_rake_cap_and_allin_threshold() {
+    use solver::multiway::{MwSpot, MwSpotConfig, MwTreeConfig};
+
+    let base = || MwSpotConfig {
+        board: "Ks9d4c7h2s".into(),
+        ranges: ["AA,KK".into(), "QQ,JJ".into(), "TT,99".into()],
+        tree: MwTreeConfig::uniform(
+            30.0,
+            100.0,
+            &parse_sizes("50").unwrap(),
+            &parse_sizes("100").unwrap(),
+        ),
+        seats: None,
+    };
+    MwSpot::new(base()).expect("valid 3-way spot must build");
+
+    for bad in [f64::NAN, f64::INFINITY, -1.0] {
+        let mut c = base();
+        c.tree.rake_cap = bad;
+        let err = MwSpot::new(c)
+            .err()
+            .unwrap_or_else(|| panic!("mw rake_cap={bad} unexpectedly accepted"));
+        assert!(err.contains("rake_cap"), "got: {err}");
+    }
+    for bad in [0.0, -0.5, 67.0, f64::NAN, f64::INFINITY] {
+        let mut c = base();
+        c.tree.allin_threshold = bad;
+        let err = MwSpot::new(c)
+            .err()
+            .unwrap_or_else(|| panic!("mw allin_threshold={bad} unexpectedly accepted"));
+        assert!(err.contains("allin_threshold"), "got: {err}");
+    }
+    for bad in [
+        BetSize::PrevMult(1.0),
+        BetSize::PrevMult(0.5),
+        BetSize::PrevMult(f64::NAN),
+    ] {
+        let mut c = base();
+        c.tree.sizing[0][2].raise = vec![bad];
+        assert!(MwSpot::new(c).is_err(), "mw raise {bad:?} must be rejected");
+    }
+}
