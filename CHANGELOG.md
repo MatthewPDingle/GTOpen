@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.73.4 - 2026-12-27
+## 1.73.6 - 2026-12-27
 
 - Preflop Lab: a player whose whole stack is exactly one big blind (or one straddle) can call all-in when limps are switched off. That player could only fold, aces included. Build such a game again: one saved before this version does not open.
 - Preflop Lab: "What this flop is worth (estimate)" counts blockers, as the solve does. On most flops it moves by a few hundredths of a big blind, in big raised pots by up to a few percent of the pot.
@@ -12,6 +12,23 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - A damaged save gets a plain message before the open solve is closed.
 - For programs that use GTOpen's API and for solve-cli: settings that cannot be solved, such as a pot of nothing, get a plain message. `solve-cli resume` answers locks that changed since the last round, a mistyped number is an error where it was ignored, and a single spot on the graphics card waits for its turn like the others.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu (pull request 352).
+
+## 1.73.5 - 2026-12-27
+
+- Three players after the flop solve about ten times faster on the processor. This is for three-player spots that are not solved on an NVIDIA card, because there is none or the spot does not fit on it. On an M1 Max a turn went from 40 seconds to 3.4 for 30 rounds, a flop from four minutes to 24 seconds for one round and its accuracy check, and river spots are done almost at once. On four threads of an Intel server rivers took a thirteenth of the time, turns an eighth and a flop a seventh.
+- A solve takes as many rounds as before to the same accuracy.
+- With tournament prizes such a spot is about twice as fast, not ten times.
+- Reading EV and equity of a three-player spot in Browse is faster too, also after a solve on the card. So flops up to three times as big as before show them on the flop (with tournament prizes the limit stays). Above that the first street has no EVs, as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found and built it (pull request 341).
+
+## 1.73.4 - 2026-12-27
+
+- After the flop, playing against a player model: the model keeps its strong hands. A type that folds a lot could fold even top set on the river, because the app reached the fold percentage by giving hands that never fold in the solve the same mix as all the others. That made such players look easier to beat than they are. Lock such a player again and solve to get the new answer.
+- The price: where a player's hands all have one clear play, the model can miss its percentage by some points. The line that appears when you put the model on names the worst miss, as before.
+- "Scale" in Node locking after the flop works the same way: hands the solve always plays one way stay as they are.
+- On deep stacks, a player model now also covers river spots that are rarely reached. Those used to be left to the solver.
+- Preflop Lab: in games where both blinds post the same (such as $2/$2), the generated player types gave up their blinds far too often against a raise. They now defend like a player with a full blind in the pot. In games with limping, how often a type folds to a 3-bet is closer to the percentage you set.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and fixed all of this (pull request 349).
 
 ## 1.73.3 - 2026-12-27
 

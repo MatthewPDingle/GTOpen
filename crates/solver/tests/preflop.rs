@@ -4476,3 +4476,162 @@ fn continuation_and_diagnostic_evs_respect_card_removal() {
         }
     }
 }
+
+/// Equal-blinds 6-max (e.g. $2/$2): SB's unopened decision is a free check
+/// (no fold action). Excluding free-check nodes from `bucket_summaries` keeps
+/// SB/BB from counting 100% continue in `UNOPENED` and crushing `cont_vs_raise`.
+#[test]
+fn six_max_equal_blinds_profile_sanity() {
+    let mut cfg = six_max_cfg();
+    cfg.posts = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0];
+    cfg.limp = false;
+    cfg.realization = "static".into();
+    let mut s = legacy_solver(cfg, table()).unwrap();
+    for _ in 0..60 {
+        s.iterate();
+    }
+    let tag = solver::preflop::archetypes()
+        .into_iter()
+        .find(|(n, _)| *n == "TAG")
+        .unwrap()
+        .1;
+    let (_, utg) = s.generate_profile(0, &tag, "tag").unwrap();
+    let (sb_prof, sb) = s.generate_profile(4, &tag, "tag").unwrap();
+    let (_, bb) = s.generate_profile(5, &tag, "tag").unwrap();
+    for (label, imp) in [("UTG", &utg), ("SB", &sb), ("BB", &bb)] {
+        assert!(
+            imp.cont_vs_raise > 12.0 && imp.cont_vs_raise < 50.0,
+            "{label} TAG cont_vs_raise out of sane range: {:.1}%",
+            imp.cont_vs_raise
+        );
+    }
+    assert!(
+        (sb.cont_vs_raise - utg.cont_vs_raise).abs() < 1e-6,
+        "equal-blinds SB ({:.2}%) should match UTG ({:.2}%) without free-check inflation",
+        sb.cont_vs_raise,
+        utg.cont_vs_raise
+    );
+    assert!(
+        (bb.cont_vs_raise - utg.cont_vs_raise).abs() < 1e-6,
+        "equal-blinds BB ({:.2}%) should match UTG ({:.2}%)",
+        bb.cont_vs_raise,
+        utg.cont_vs_raise
+    );
+    // SB's free-check UNOPENED still allows raising, so VS_3BET must be filled
+    // over SB's opening range (~45% continue for fold_to_3bet=55) rather than
+    // falling back to VS_RAISE (whose narrow 7% 3-bet range folds ~89% of RFI).
+    let expected_c3 = 100.0 - tag.fold_to_3bet;
+    assert!(
+        (sb.cont_vs_3bet - expected_c3).abs() < 3.0,
+        "equal-blinds SB implied cont_vs_3bet should be ~{expected_c3:.1}%, got {:.1}%",
+        sb.cont_vs_3bet
+    );
+    let sb_un = sb_prof.buckets[BUCKET_UNOPENED as usize].as_ref().unwrap();
+    let sb_v3 = sb_prof.buckets[BUCKET_VS_3BET as usize].as_ref().unwrap();
+    let (mut sb_rfi, mut sb_c3) = (0f64, 0f64);
+    for h in 0..NUM_CLASSES {
+        let open = class_prob(h) as f64 * (sb_un.raise[h] + sb_un.jam[h]) as f64;
+        sb_rfi += open;
+        sb_c3 += open * (sb_v3.call[h] + sb_v3.raise[h] + sb_v3.jam[h]) as f64;
+    }
+    let sb_share = sb_c3 / sb_rfi * 100.0;
+    assert!(
+        (sb_share - expected_c3).abs() < 5.0,
+        "equal-blinds SB VS_3BET should continue ~{expected_c3:.1}% of its RFI, got {sb_share:.1}%"
+    );
+}
+
+/// Equal-blinds HU (`posts = [1.0, 1.0]`): after excluding free-check nodes,
+/// `m_table[BUCKET_UNOPENED] == 0.0`. `gated_cont` must gate on
+/// `bucket_conf[BUCKET_UNOPENED]` instead of dividing by `.max(0.01)` and
+/// saturating `cont_vs_raise` near 100%, while SB's `VS_3BET` still conditions
+/// on SB's `BUCKET_UNOPENED` raising range via `w_open`.
+#[test]
+fn hu_equal_blinds_no_unopened_blowup() {
+    let mut cfg = hu_limp_config();
+    cfg.posts = vec![1.0, 1.0];
+    let mut s = legacy_solver(cfg, table()).unwrap();
+    for _ in 0..60 {
+        s.iterate();
+    }
+    let tag = solver::preflop::archetypes()
+        .into_iter()
+        .find(|(n, _)| *n == "TAG")
+        .unwrap()
+        .1;
+    let expected = tag.vpip * 0.65;
+    let expected_c3 = 100.0 - tag.fold_to_3bet;
+    for seat in [0usize, 1] {
+        let (prof, imp) = s.generate_profile(seat, &tag, "tag").unwrap();
+        assert!(
+            (imp.cont_vs_raise - expected).abs() < 1.0,
+            "seat {seat}: HU equal-blinds should fall back to default {expected:.1}%, got {:.1}%",
+            imp.cont_vs_raise
+        );
+        assert!(
+            (imp.cont_vs_3bet - expected_c3).abs() < 3.0,
+            "seat {seat}: HU equal-blinds cont_vs_3bet should be ~{expected_c3:.1}%, got {:.1}%",
+            imp.cont_vs_3bet
+        );
+        if seat == 0 {
+            let un = prof.buckets[BUCKET_UNOPENED as usize].as_ref().unwrap();
+            let v3 = prof.buckets[BUCKET_VS_3BET as usize].as_ref().unwrap();
+            let (mut rfi, mut c3) = (0f64, 0f64);
+            for h in 0..NUM_CLASSES {
+                let open = class_prob(h) as f64 * (un.raise[h] + un.jam[h]) as f64;
+                rfi += open;
+                c3 += open * (v3.call[h] + v3.raise[h] + v3.jam[h]) as f64;
+            }
+            let share = c3 / rfi * 100.0;
+            assert!(
+                (share - expected_c3).abs() < 5.0,
+                "HU equal-blinds SB VS_3BET must continue ~{expected_c3:.1}% of its opens (not 100% deck fallback), got {share:.1}%"
+            );
+        }
+    }
+}
+
+/// In a 6-max limped tree where nobody limps, the 2^3 - 1 = 7 dead limped
+/// subtrees arriving at BTN have zero opponent reach and must not swamp BTN's
+/// `VS_3BET` `raise_range` with `BUCKET_VS_LIMPS`.
+#[test]
+fn six_max_dead_limps_do_not_swamp_btn_vs_3bet_range() {
+    let mut s = legacy_solver(six_max_cfg(), table()).unwrap();
+    let no_limp = profile_with(BUCKET_UNOPENED, flat_policy(0.0, 0.2), "no-limp");
+    s.set_table(
+        vec![false; 6],
+        vec![
+            Some(no_limp.clone()),
+            Some(no_limp.clone()),
+            Some(no_limp),
+            None,
+            None,
+            None,
+        ],
+    )
+    .unwrap();
+    s.iterate();
+
+    let mut st = tag_stats();
+    st.flatten = 1.0;
+    st.open_raise = Some(40.0);
+    st.open_limp = Some(0.0);
+    st.iso_raise = Some(5.0);
+    st.limp_behind = Some(0.0);
+    st.fold_to_3bet = 50.0;
+    let (prof, _) = s.generate_profile(3, &st, "btn").unwrap();
+    let un = prof.buckets[BUCKET_UNOPENED as usize].as_ref().unwrap();
+    let v3 = prof.buckets[BUCKET_VS_3BET as usize].as_ref().unwrap();
+    let (mut rfi_tot, mut rfi_cont) = (0f64, 0f64);
+    for h in 0..NUM_CLASSES {
+        let open = class_prob(h) as f64 * (un.raise[h] + un.jam[h]) as f64;
+        rfi_tot += open;
+        rfi_cont += open * (v3.call[h] + v3.raise[h] + v3.jam[h]) as f64;
+    }
+    let share = rfi_cont / rfi_tot;
+    assert!(
+        (share - 0.50).abs() < 0.03,
+        "BTN VS_3BET should continue ~50% of its 40% RFI (not swamped by dead limps), got {:.1}%",
+        share * 100.0
+    );
+}

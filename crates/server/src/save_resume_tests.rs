@@ -115,7 +115,8 @@ async fn loaded_pcfr_cap_child() {
         .await
         .unwrap_err();
     assert!(err.1.contains("trust must be between"), "{}", err.1);
-    assert_eq!(lock_unpoisoned(&solver).algo, Algorithm::Dcfr);
+    // a refused request changes nothing, the algorithm included
+    assert_eq!(lock_unpoisoned(&solver).algo, Algorithm::PcfrPlus);
     assert!(!lock_unpoisoned(&solver).has_preds());
 }
 

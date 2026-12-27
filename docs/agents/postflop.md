@@ -56,6 +56,14 @@ do not. Page logic: `web/js/postflop_context.js`,
 `node tools/test_postflop_context.mjs`; solver tests in
 `crates/solver/tests/postflop_profile.rs`.
 
+A model, like the Scale way of locking a node, only moves hands the solve
+mixes (`rake_to_target`). A hand the solve plays one way every time keeps doing
+so: in the 16-bit numbers Browse solves in, that is any share under 1 in 65,535.
+Where those hands leave no room, the model misses its percentage and
+`ProfileLockSummary` says by how much. Until 1.73.3 such a hand was given the
+target mix instead: on K72 rainbow a model folding 70% folded such hands in one
+river spot out of four.
+
 ## Position names
 
 Position names of a two-player spot (BB, BTN; `web/js/positions.js`,
