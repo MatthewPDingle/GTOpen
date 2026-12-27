@@ -233,11 +233,12 @@ The calibrated realization model also runs on the GPU since 2026-09-06.
 
 **Remaining:**
 - Point-lock UI for spot-specific reads (issue 312, mock-ups in pull request
-  314). The engine and the API (`/api/preflop/lock|unlock`, precedence
-  point-lock > profile > solver) exist and are tested: a lock holds call,
-  raise and jam shares per hand class. Two things are missing in the server:
-  shares per raise size for each hand (a lock has one size mix for all
-  hands), and a list of the locks, which the page needs after loading a save.
+  314). The engine and the API are ready and tested (precedence point-lock >
+  profile > solver): `/api/preflop/lock` takes a `policy` (call, raise and jam
+  shares per hand class) or a `strategy` (a share per action and hand class,
+  so each hand has its own mix of raise sizes), `/api/preflop/locks` lists the
+  locks with the line to each, `/api/preflop/locks/clear` removes them all.
+  Only the page is missing.
 
 ## 2b. Postflop player profiles — DONE (2026-07-05)
 
