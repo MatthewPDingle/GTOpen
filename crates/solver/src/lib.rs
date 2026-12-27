@@ -26,6 +26,9 @@ pub mod game;
 #[cfg(feature = "gpu")]
 pub mod gpu;
 pub mod gpu_turn;
+#[cfg(all(test, not(feature = "gpu")))]
+#[path = "gpu/wddm.rs"]
+mod gpu_wddm_tests;
 pub mod icm;
 pub mod lock_history;
 pub mod multiway;
