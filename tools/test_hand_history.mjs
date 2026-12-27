@@ -26,6 +26,8 @@ const [river, turn, fold, limped, tourney] = hands;
 // ----- hand 1: big blind against the button, folded on the river -----
 assert.equal(river.id, '9001');
 assert.equal(river.date, '2026-12-06 20:15:01');
+// PokerStars writes the hours before ten with one digit
+assert.equal(readHistory(text.replace('20:15:01', '4:05:09')).hands[0].date, '2026-12-06 04:05:09');
 assert.equal(river.odd, null);
 assert.equal(river.bb, 1);
 assert.equal(river.n, 6);

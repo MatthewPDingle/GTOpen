@@ -1,0 +1,90 @@
+// Browse's "Find best size" box (web/js/best_size.js) against a small server
+// made up here: it follows its own run and no other, and shows an answer only
+// where it was asked for.
+// node tools/test_best_size_box.mjs
+import assert from 'node:assert/strict';
+import { El, reply, until, wait, words } from './mini_dom.mjs';
+
+// the box looks at its run every two seconds: a hundred times as often here
+const every = globalThis.setInterval;
+globalThis.setInterval = (f, ms) => every(f, ms / 100);
+
+let status = { running: false, name: '' };
+const files = {}, stopped = [], told = [];
+const routes = {
+  '/api/reports/run': b => { status = { running: true, name: b.name, step: 'size 33% (1/2)' }; return { ok: true, solves_per_board: 2 }; },
+  '/api/reports/status': () => status,
+  '/api/reports/get': b => files[b.name],
+  '/api/reports/stop': b => { stopped.push(b.name); return { ok: true }; },
+};
+globalThis.fetch = async (url, opt = {}) => {
+  const got = routes[String(url)]?.(opt.body ? JSON.parse(opt.body) : {});
+  return got ? reply(200, got) : reply(400, { error: 'not there any more' });
+};
+
+const { initBrowseBestSize } = await import('../web/js/best_size.js');
+const el = document.body.appendChild(new El('div'));
+let spot = { board: 'AhKs2d', starting_pot: 20, effective_stack: 60, oop: [], ip: [], positions: ['BB', 'BTN'] };
+const box = initBrowseBestSize(el, { toast: text => told.push(text), currentSpot: () => JSON.parse(JSON.stringify(spot)), tree: () => `pot ${spot.starting_pot}`, posLabel: p => ['BB', 'BTN'][p], openInBrowse() {}, refreshReports() {}, openReport() {} });
+const at = (path = []) => box.update({ node_type: 'action', player: path.length, board: ['Ah', 'Ks', '2d'], actions: [{ kind: 'check' }, { kind: 'bet' }] }, path);
+const check = { type: 'action', index: 0 };
+const shown = () => words(el);
+const find = async sizes => { el.querySelector('#bsb-sizes').value = sizes; await el.querySelector('#bsb-run').click(); await until('it runs', () => /STOP/.test(shown())); };
+const saved = (name, best, more = {}) => {
+  files[name] = { name, complete: true, spot, sweep: { player: 0, sizes: [33, 75] }, flops: [{ board: 'AhKs2d', points: [33, 75].map(size => ({ size, ev_pct: size === best ? 52 : 47 })), verdict: { best, best_grid: best, band: [best, best], ties: [best] } }], ...more };
+};
+const NAME = 'Find best size AhKs2d BB';
+
+// ----- a report waits behind it: the box ends with its own run -----
+at();
+await find('33 75');
+await until('the first solve', () => /size 33% \(1\/2\)/.test(shown()));
+saved(NAME, 33);
+status = { running: true, name: 'a long one', step: '', done: 0, total: 95 };
+await until('its own answer', () => /Best 33%/.test(shown()));
+assert.doesNotMatch(shown(), /STOP|starting/);
+
+// STOP is for its own run, whatever has begun since
+await find('33 75');
+status = { running: true, name: 'a long one', step: '' };
+await el.querySelector('#bsb-stop').click();
+assert.deepEqual(stopped, [NAME]);
+await until('the end', () => !/STOP/.test(shown()));
+
+// a run that failed says why, also when the next one is running by then; the
+// next one's own fault is not told here
+await find('33 75');
+files[NAME] = { name: NAME, complete: false, error: 'AhKs2d: tree too large', flops: [] };
+status = { running: true, name: 'a long one', step: '' };
+await until('the reason', () => /AhKs2d: tree too large/.test(shown()));
+await find('33 75');
+saved(NAME, 75);
+status = { running: false, name: 'a long one', error: 'QcJd3c: no room on the disk' };
+await until('its own answer again', () => /Best 75%/.test(shown()));
+assert.doesNotMatch(shown(), /no room/);
+
+// ----- the answer stands at the decision it was asked for, and only there -----
+await find('33 75');
+at([check]);   // the button's bet after a check, with the big blind's sizes still solving
+saved(NAME, 33);
+status = { running: false, name: NAME, error: '' };
+await until('the end again', () => /FIND/.test(shown()));
+assert.match(shown(), /BTN's bet here/);
+assert.doesNotMatch(shown(), /Best \d/, 'the big blind\'s answer is not the button\'s');
+assert.deepEqual(told.splice(0), [`${NAME}: done`]);
+at();
+assert.match(shown(), /BB's bet here.*Best 33%/, 'it is there again on the way back');
+spot = { ...spot, starting_pot: 60 };
+at();
+assert.doesNotMatch(shown(), /Best \d/, 'nor is it the answer for another pot on the same board');
+// what went wrong is told where it did
+routes['/api/reports/run'] = () => null;
+await el.querySelector('#bsb-run').click();
+await until('the refusal', () => /not there any more/.test(shown()));
+at([check]);
+assert.doesNotMatch(shown(), /not there any more/);
+
+await wait(40);
+assert.deepEqual(told, []);
+console.log('best size box: ok');
+process.exit(0);

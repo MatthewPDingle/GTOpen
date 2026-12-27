@@ -2,6 +2,27 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.73.8 - 2026-12-27
+
+- This version puts right what went wrong in earlier ones. What could lose your work or show a wrong number comes first.
+- My Hands keeps what you saved. Two windows that saved one session at the same moment lost it. A file dropped while GTOpen did not answer replaced a session you had checked, and a session begun with a typed hand replaced the one another device began that evening. With a full disk, CHECK ALL AGAIN also lost the results of the check before. And a hand typed in on your phone while your PC checked that session was gone when the check ended.
+- My Hands: a check no longer mixes two preflop games. It did when another game was opened in the Preflop Lab while the check ran, and when CHECK THE NEW HAND found a game there with as many seats and chips but other raise sizes or another rake. CHECK THE REST and WHY work on the session as it is now, also when another window changed it.
+- My Hands: a note you write during a check stays on the page, a session you open during a check shows its own flops and notes, and hands PokerStars dealt before ten in the morning keep their time of day.
+- STOP no longer leaves the whole page without an answer. While the last accuracy check of a wide flop ran, 15 seconds and more, a few clicks in Browse were enough for that. SOLVE during a SAVE of a big solve did the same.
+- A lock set right before STOP, or in the last round of a solve on an NVIDIA graphics card, counts for the accuracy on show. One solve said 1.96% of the pot and was at 2.48%.
+- Three players on an NVIDIA graphics card: STOP measures the accuracy once more wherever ten seconds are enough for it. Where a round takes a second or longer it mostly did not, and the page showed the accuracy of an earlier round, or none.
+- Practice no longer deals you the seat of a player model, or a decision you locked yourself. It called that play right even when it lost a lot.
+- Three players: opening a save that was cut off no longer closes the solve that is open. A hand that cannot be there, because the others' ranges need its cards, shows no EV. An all-in is called one at any amount; some were shown as "Bet 97.50 (488%)".
+- Preflop Lab: after HERO is switched off, the EVs on the chart are the table's again at once. Until the next solve they were up to 0.4 bb off.
+- A player model or a scenario saved over an older one is no longer lost when the disk is full.
+- Reports: equity and EQR show "—" where a report keeps none, not 0%. A turn or river report no longer keeps cards of another solve that was opened while it was being read. A report in the queue that failed says so and why, instead of "done". Deleting one size's report no longer ends the size run that writes it, a report saved over a size run replaces all of it, and two reports whose names differ only in capital letters no longer replace each other.
+- Find best size shows its answer as soon as its own run is done, and only at the decision and in the solve it was asked for. Its STOP no longer stops the report behind it.
+- Browse: a save shows as soon as it is open, and the boxes above the grid are always those of the solve that is open.
+- Setup: the line at the top keeps the position names of the open spot while you prepare another one, and SPEED no longer shows the number of the solve before. The right mouse button no longer paints in the range grid. SOLVE works in a browser whose storage is full.
+- Another website can no longer stop a solve or throw your locks away through your browser.
+- Linux: `start.sh` finds an NVIDIA card's driver also on a computer with a long list of libraries and without `nvidia-smi`. It could say that there is none and build GTOpen without the card.
+- What is in the page works after a refresh, the rest arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found and fixed all but one of these (pull request 339).
+
 ## 1.73.7 - 2026-12-27
 
 - Three-player spots after the flop take a little less graphics card memory on boards where some suits are interchangeable, such as those with two or more cards of one suit. K♠9♠4♠ with 20 bb in the pot and 90 behind needs at least 1.1 GB instead of 1.4, K♠9♠4♣ 1.7 instead of 1.8, and at full precision they take 5% and 1% less. That matters on cards with little memory, where a spot that just missed can now fit. Unpaired flops of three suits need what they did.
