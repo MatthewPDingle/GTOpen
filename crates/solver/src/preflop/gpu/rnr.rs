@@ -624,7 +624,7 @@ impl PreflopGpu {
             }
             for j in 0..k {
                 let q = r.seats[j];
-                let read = self.rnr_eval_role(&mut r, 1 + k + j, &[(q as i32, br_mode(q))])?[0];
+                let read = self.rnr_eval_role(&mut r, 1 + k + j, &[(q as i32, 0)])?[0];
                 let free = self.rnr_eval_role(&mut r, 1 + j, &[(q as i32, 3)])?[0];
                 gaps[q] = free.0 - free.1;
                 evs[q] = t as f64 * read.1 + (1.0 - t as f64) * free.1;

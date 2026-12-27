@@ -70,7 +70,7 @@ __device__ __forceinline__ float icm_odds(const float (*pr)[ICM_SEATS], u32 cand
 // pots at `masks` (tt = j: wins nothing), as icm_v() on the CPU.
 __device__ float icm_v(int tt, int j, int p, int np, const u32* __restrict__ masks, int m,
     const u32* __restrict__ winners, const float* __restrict__ values, u32 o0, u32 o1,
-    const float (*pr)[ICM_SEATS])
+    const float (*pr)[ICM_SEATS], int use_odds)
 {
     u32 me = 1u << p;
     float num = 0.f, den = 0.f;
@@ -100,9 +100,10 @@ __device__ float icm_v(int tt, int j, int p, int np, const u32* __restrict__ mas
                 cand = mask;
             }
             if (!((cand >> wk) & 1)) { q = 0.f; break; }
-            if (__popc(cand) > 1) q *= icm_odds(pr, cand, wk, np);
+            if (use_odds && __popc(cand) > 1) q *= icm_odds(pr, cand, wk, np);
         }
         if (q > 0.f) {
+            if (!use_odds) return values[(size_t)o * np + p];
             num += q * values[(size_t)o * np + p];
             den += q;
         }
@@ -129,6 +130,7 @@ extern "C" __global__ void pf_icm_prepare(
     const float* __restrict__ wins,
     int has_split, const float* __restrict__ split, const float* __restrict__ ties,
     const float* __restrict__ gross,
+    const u32* __restrict__ needs_odds,
     float* pots, float* potg, float* invested, float* sp_amount)
 {
     u32 t = blockIdx.x;
@@ -142,6 +144,14 @@ extern "C" __global__ void pf_icm_prepare(
         if (threadIdx.x == 0) invested[ip] = -values[(size_t)o0 * np + p];
         return;
     }
+    // Every downstream terminal kernel zeroes val when prob <= 0 without
+    // reading pots, potg, invested or sp_amount.
+    float prob = 1.f;
+    for (int q = 0; q < np; q++) {
+        if (q == p) continue;
+        prob *= reach_mass[reach_src[(size_t)nd * np + q]];
+    }
+    if (prob <= 0.f) return;
     __shared__ float dist[ICM_SEATS][NC];
     __shared__ float pr[ICM_SEATS][ICM_SEATS];
     __shared__ int has[ICM_SEATS];
@@ -149,7 +159,11 @@ extern "C" __global__ void pf_icm_prepare(
     __shared__ float vt[ICM_SEATS];
     __shared__ float va[2];
     u32 others = (u32)live[nd] & ~(1u << p);
-    if (__popc(others) >= 2) {
+    int use_odds = (int)((needs_odds[t] >> p) & 1u);
+    int need_pr = use_odds && __popc(others) >= 2;
+    int need_split = has_split && __popc(others) == 2 && !(((u32)live[nd] >> p) & 1)
+        && split[(size_t)t * np + p] != 0.f;
+    if (need_pr || need_split) {
         for (int q = 0; q < np; q++) {
             if (!((others >> q) & 1)) continue;
             u32 block = reach_src[(size_t)nd * np + q];
@@ -159,45 +173,49 @@ extern "C" __global__ void pf_icm_prepare(
             for (int h = threadIdx.x; h < NC; h += blockDim.x) dist[q][h] = m > 0.f ? r[h] / m : 0.f;
         }
         __syncthreads();
-        for (int w = 0; w < np; w++) {
-            if (!((others >> w) & 1)) continue;
-            for (int x = w + 1; x < np; x++) {
-                if (!((others >> x) & 1)) continue;
-                if (!has[w] || !has[x]) {
-                    if (threadIdx.x == 0) { pr[w][x] = 0.5f; pr[x][w] = 0.5f; }
-                    continue;
+        if (need_pr) {
+            for (int w = 0; w < np; w++) {
+                if (!((others >> w) & 1)) continue;
+                for (int x = w + 1; x < np; x++) {
+                    if (!((others >> x) & 1)) continue;
+                    if (!has[w] || !has[x]) {
+                        if (threadIdx.x == 0) { pr[w][x] = 0.5f; pr[x][w] = 0.5f; }
+                        continue;
+                    }
+                    // P(w beats x) = sum_j d_x[j] sum_h bal[j][h] d_w[h].
+                    float part = 0.f;
+                    for (int j = threadIdx.x; j < NC; j += blockDim.x) {
+                        float db = dist[x][j];
+                        if (db == 0.f) continue;
+                        const float* row = bal + (size_t)j * NC;
+                        float s = 0.f;
+                        for (int h = 0; h < NC; h++) s += row[h] * dist[w][h];
+                        part += db * s;
+                    }
+                    float total = icm_block_sum(part, scratch);
+                    if (threadIdx.x == 0) { pr[w][x] = total; pr[x][w] = 1.f - total; }
                 }
-                // P(w beats x) = sum_j d_x[j] sum_h bal[j][h] d_w[h].
-                float part = 0.f;
-                for (int j = threadIdx.x; j < NC; j += blockDim.x) {
-                    float db = dist[x][j];
-                    if (db == 0.f) continue;
-                    const float* row = bal + (size_t)j * NC;
-                    float s = 0.f;
-                    for (int h = 0; h < NC; h++) s += row[h] * dist[w][h];
-                    part += db * s;
-                }
-                float total = icm_block_sum(part, scratch);
-                if (threadIdx.x == 0) { pr[w][x] = total; pr[x][w] = 1.f - total; }
             }
         }
     }
     // A folded seat while the other two are all in: how often they split.
     float tied = 0.f; // valid in thread 0 only
-    if (has_split && __popc(others) == 2 && !(((u32)live[nd] >> p) & 1) && split[(size_t)t * np + p] != 0.f) {
+    if (need_split) {
         int a = __ffs((int)others) - 1, b = 31 - __clz((int)others);
         if (has[a] && has[b]) {
             float part = 0.f;
             for (int j = threadIdx.x; j < NC; j += blockDim.x) {
+                float db = dist[b][j];
+                if (db == 0.f) continue;
                 const float* row = ties + (size_t)j * NC;
                 float s = 0.f;
                 for (int h = 0; h < NC; h++) s += row[h] * dist[a][h];
-                part += dist[b][j] * s;
+                part += db * s;
             }
             tied = icm_block_sum(part, scratch);
         }
     }
-    __syncthreads();
+    if (need_pr) __syncthreads();
 
     u32 first = pot_start[t];
     int m = (int)(pot_start[t + 1] - first);
@@ -213,11 +231,11 @@ extern "C" __global__ void pf_icm_prepare(
     // win-all and lose-all values on threads 32 and 33.
     int tt = threadIdx.x;
     if (tt <= j) {
-        vt[tt] = icm_v(tt, j, p, np, masks + first, m, winners, values, out_start[t], out_start[t + 1], pr);
+        vt[tt] = icm_v(tt, j, p, np, masks + first, m, winners, values, out_start[t], out_start[t + 1], pr, need_pr);
     } else if (am > 0 && (tt == 32 || tt == 33)) {
         int at = tt == 32 ? 0 : ja;
         va[tt - 32] = icm_v(at, ja, p, np, a_masks + afirst, am, a_winners, a_values,
-            a_out_start[t], a_out_start[t + 1], pr);
+            a_out_start[t], a_out_start[t + 1], pr, need_pr);
     }
     __syncthreads();
     if (threadIdx.x != 0) return;
