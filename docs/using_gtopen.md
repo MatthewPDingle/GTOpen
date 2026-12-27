@@ -24,6 +24,18 @@ The details behind the [README](../README.md)'s tour: units, preflop sizes and v
 
 **Straddle.** Pick one in the **Straddle** list and enter its size (default **2 bb**, tables of 3 to 9 players): the first seat (UTG), two or three straddles in a row from UTG, the button with the small blind acting first, the button with UTG acting first, or another seat. The line under the list says who posts, who acts first and the smallest legal open, and opens to change who posts, who acts first and each amount. The last straddler acts last before the flop and keeps the final check/raise option. All sizes stay in the original big blind: a 2 bb straddle needs an ordinary opening raise of at least 4 bb. [Straddle types, rules and limits](straddles.md).
 
+### Node locking
+
+Follow the strip to a decision and open **NODE LOCKING**, beside the chart in a wide window and above it in a narrower one. Type how often the player takes each action and press **LOCK RANGE**, then **RE-SOLVE**. Everyone else adjusts to the lock, and the strip shows each percentage before and after.
+
+- **Whole range or single hands.** Click hands in the chart to lock only those. `Esc` drops the picks.
+- **Which hands move.** **Least EV loss** moves the hands that lose least by it. **Scale** changes every hand in proportion, and does little where most hands always play the same way.
+- **Freeze** keeps a decision exactly as it is played now.
+- The locks are listed above the chart: click one to go there, × to take it off. Undo, redo and clear all are there too, and a saved game keeps its locks.
+- **OLD SOLVE** means the numbers on screen are from before the last change. Press RE-SOLVE.
+
+A lock holds at that one decision, on that exact line. For a player who is off everywhere, use a player model.
+
 ### How hands are valued
 
 The Preflop Lab does not play out the flop, turn and river. It estimates what each hand is worth once the flop comes:

@@ -1479,9 +1479,9 @@ export class Browser {
     el.appendChild(row);
   }
 
-  /** Three-player node locking requires server level 43. */
+  /** Three-player node locking requires server level 44. */
   threeWayLocksSupported() {
-    return !this.threeWay || (this.serverLevel ?? 0) >= 43;
+    return !this.threeWay || (this.serverLevel ?? 0) >= 44;
   }
 
   /** True when a click in the grid picks hands for the lock box: the grid

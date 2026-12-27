@@ -285,13 +285,13 @@ assert.deepEqual(await api.status(), replies['/api/mw/status']);
     });
     assert.equal(hu.exploitUnavailable(), false);
 
-    // 3-way canPickHands() requires serverLevel >= 43 and viewing the acting player
-    const picker3 = mkBrowser({ player: 0, serverLevel: 43 });
-    assert.equal(picker3.canPickHands(), true, '3-way acting player can pick hands on server level 43');
-    const oldServer3 = mkBrowser({ player: 0, serverLevel: 42 });
-    assert.equal(oldServer3.threeWayLocksSupported(), false, 'server level 42 disables 3-way lock editing');
-    assert.equal(oldServer3.canPickHands(), false, 'server level 42 disables 3-way hand picking');
-    const nonActor3 = mkBrowser({ player: 2, serverLevel: 43 });
+    // 3-way canPickHands() requires serverLevel >= 44 and viewing the acting player
+    const picker3 = mkBrowser({ player: 0, serverLevel: 44 });
+    assert.equal(picker3.canPickHands(), true, '3-way acting player can pick hands on server level 44');
+    const oldServer3 = mkBrowser({ player: 0, serverLevel: 43 });
+    assert.equal(oldServer3.threeWayLocksSupported(), false, 'server level 43 disables 3-way lock editing');
+    assert.equal(oldServer3.canPickHands(), false, 'server level 43 disables 3-way hand picking');
+    const nonActor3 = mkBrowser({ player: 2, serverLevel: 44 });
     assert.equal(nonActor3.canPickHands(), false, '3-way non-acting player cannot pick hands');
 
     // 3-way keepsOwnOnly() stays true even before /api/version resolves (null/0)
@@ -379,7 +379,7 @@ assert.deepEqual(await api.status(), replies['/api/mw/status']);
         const footNav = mkEl('div');
         const navBrowser = mkBrowser({
           player: 0,
-          serverLevel: 43,
+          serverLevel: 44,
           path: [{ type: 'action', index: 0 }], // user already started navigating to P1
           viewPath: [], // rendered view is still P0 at root
           loadingNode: true,
@@ -445,7 +445,7 @@ assert.deepEqual(await api.status(), replies['/api/mw/status']);
     ]);
     const blkCombos = mkBrowser({
       player: 0,
-      serverLevel: 43,
+      serverLevel: 44,
       boardSet: new Set([ks]),
       handIdx: [map0, new Map(), new Map()],
     });
@@ -459,7 +459,7 @@ assert.deepEqual(await api.status(), replies['/api/mw/status']);
     globalThis.document.createTextNode = text => ({ text });
     const footerBrowser = mkBrowser({
       player: 2,
-      serverLevel: 43,
+      serverLevel: 44,
       freezeLine: true,
       path: [{ type: 'action', index: 0 }, { type: 'action', index: 0 }, { type: 'action', index: 0 }],
       pathLabels: ['Check', 'Check', 'Check'],
