@@ -161,13 +161,16 @@ const EPS: f64 = 1e-9;
 
 fn validate_sizes(list: &[BetSize], what: &str) -> Result<(), String> {
     for s in list {
-        let v = match s {
-            BetSize::PotPct(p) => *p,
-            BetSize::PrevMult(m) => *m,
-            BetSize::AllIn => continue,
-        };
-        if !v.is_finite() || v <= 0.0 {
-            return Err(format!("{what}: size {v} must be a positive finite number"));
+        match s {
+            BetSize::PotPct(p) if !p.is_finite() || *p <= 0.0 => {
+                return Err(format!("{what}: size {p} must be a positive finite number"));
+            }
+            BetSize::PrevMult(m) if !m.is_finite() || *m <= 1.0 => {
+                return Err(format!(
+                    "{what}: raise multiple '{m}x' must be finite and > 1"
+                ));
+            }
+            BetSize::PotPct(_) | BetSize::PrevMult(_) | BetSize::AllIn => {}
         }
     }
     Ok(())
@@ -191,8 +194,23 @@ impl<'a> MwTreeBuilder<'a> {
                 ));
             }
         }
-        if !(0.0..1.0).contains(&cfg.rake_pct) || cfg.rake_cap < 0.0 {
-            return Err("rake_pct must be a fraction in [0, 1) and rake_cap >= 0".into());
+        if !cfg.rake_pct.is_finite()
+            || !(0.0..1.0).contains(&cfg.rake_pct)
+            || !cfg.rake_cap.is_finite()
+            || cfg.rake_cap < 0.0
+        {
+            return Err(
+                "rake_pct must be a finite fraction in [0, 1) and rake_cap finite and >= 0".into(),
+            );
+        }
+        if !cfg.allin_threshold.is_finite()
+            || cfg.allin_threshold <= 0.0
+            || cfg.allin_threshold > 1.0
+        {
+            return Err(format!(
+                "allin_threshold must be a finite fraction in (0, 1], got {}",
+                cfg.allin_threshold
+            ));
         }
         for (p, streets) in cfg.sizing.iter().enumerate() {
             for (st, s) in streets.iter().enumerate() {

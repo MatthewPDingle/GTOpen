@@ -6962,7 +6962,6 @@ struct SaveHeaderPeek {
     #[serde(default)]
     locks: Vec<(u32, Vec<f32>)>,
     #[serde(default)]
-    #[allow(dead_code)]
     lock_labels: Vec<(u32, String)>,
 }
 
@@ -7016,6 +7015,8 @@ fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<Spot, String> 
     // session is already gone.
     solver::save::validate_locks(&spot, &header.locks)
         .map_err(|e| format!("bad lock section: {e}"))?;
+    solver::save::validate_lock_labels(&spot, &header.locks, &header.lock_labels)
+        .map_err(|e| format!("bad lock_labels section: {e}"))?;
     // Four arena sections (regrets x2, strategy x2), each length-prefixed:
     // verify the recorded lengths and the total file size, so a truncated or
     // config-mismatched save is refused BEFORE the current session is lost.

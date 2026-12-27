@@ -106,6 +106,34 @@ pub fn validate_locks(spot: &Spot, locks: &[(u32, Vec<f32>)]) -> Result<(), Stri
     Ok(())
 }
 
+/// Validate saved `lock_labels` entries against `spot` and the validated
+/// `locks` slice: every labeled node index must be in range and present in
+/// `locks` (consumers index `tree.nodes[idx]` and `locks[&idx]` directly).
+pub fn validate_lock_labels(
+    spot: &Spot,
+    locks: &[(u32, Vec<f32>)],
+    lock_labels: &[(u32, String)],
+) -> Result<(), String> {
+    if lock_labels.is_empty() {
+        return Ok(());
+    }
+    let locked: std::collections::HashSet<u32> = locks.iter().map(|(idx, _)| *idx).collect();
+    for (idx, _) in lock_labels {
+        if (*idx as usize) >= spot.tree.nodes.len() {
+            return Err(format!(
+                "lock label at node {idx}: index out of range (tree has {} nodes)",
+                spot.tree.nodes.len()
+            ));
+        }
+        if !locked.contains(idx) {
+            return Err(format!(
+                "lock label at node {idx}: node is not present in locks"
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Solver {
     /// Decode one whole arena (player `p`'s action-node blocks) to f32.
     pub(crate) fn arena_to_f32(&self, store: &Store, p: usize) -> Vec<f32> {
@@ -246,6 +274,8 @@ impl Solver {
         // Refuse malformed lock entries here, while no state depends on them:
         // installed unchecked they would panic at the first query instead.
         validate_locks(&spot, &header.locks).map_err(|e| format!("bad lock section: {e}"))?;
+        validate_lock_labels(&spot, &header.locks, &header.lock_labels)
+            .map_err(|e| format!("bad lock_labels section: {e}"))?;
         let mut solver = Solver::with_storage(Arc::new(spot), storage);
         solver.iteration = header.iteration;
         // A save without these fields predates them and was solved with the

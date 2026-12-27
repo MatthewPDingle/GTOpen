@@ -4245,6 +4245,247 @@ fn failed_set_table_leaves_strat_sum_untouched() {
     assert!(s.seat_profiles[0].is_some());
 }
 
+#[test]
+fn zero_starting_pot_is_rejected_while_ante_or_splash_only_builds() {
+    let eq = table();
+    let mut zero = hu_limp_config();
+    zero.posts = vec![0.0, 0.0];
+    zero.ante = 0.0;
+    zero.bb_ante = 0.0;
+    zero.splash = 0.0;
+    let err = match PreflopSolver::new(zero.clone(), eq.clone()) {
+        Ok(_) => panic!("all-zero starting pot unexpectedly accepted"),
+        Err(e) => e,
+    };
+    assert!(err.contains("starting pot"), "unexpected error: {err}");
+
+    let mut ante_only = zero.clone();
+    ante_only.ante = 0.5;
+    let mut s = PreflopSolver::new(ante_only, eq.clone()).expect("ante-only pot must build");
+    for _ in 0..5 {
+        s.iterate();
+    }
+    let (gaps, evs) = s.gaps_and_evs();
+    assert!(gaps.iter().chain(&evs).all(|v| v.is_finite()));
+
+    let mut splash_only = zero;
+    splash_only.splash = 1.0;
+    let mut s = PreflopSolver::new(splash_only, eq).expect("splash-only pot must build");
+    for _ in 0..5 {
+        s.iterate();
+    }
+    let (gaps, evs) = s.gaps_and_evs();
+    assert!(gaps.iter().chain(&evs).all(|v| v.is_finite()));
+}
+
+#[test]
+fn open_raises_by_seat_validation_checks_effective_per_seat_opens() {
+    let eq = table();
+    let mut by_seat_only = hu_limp_config();
+    by_seat_only.limp = false;
+    by_seat_only.add_allin = false;
+    by_seat_only.open_raises = vec![];
+    by_seat_only.open_raises_by_seat = Some(vec![vec![2.5], vec![]]);
+    let s = PreflopSolver::new(by_seat_only, eq.clone())
+        .expect("empty open_raises with valid open_raises_by_seat must build");
+    assert!(s.nodes[0]
+        .actions
+        .iter()
+        .any(|a| a.kind == "raise" && (a.to - 2.5).abs() < 1e-9));
+
+    let mut all_invalid_override = hu_limp_config();
+    all_invalid_override.limp = false;
+    all_invalid_override.add_allin = false;
+    all_invalid_override.open_raises = vec![2.5];
+    all_invalid_override.open_raises_by_seat = Some(vec![vec![1.0], vec![1.0]]);
+    match PreflopSolver::new(all_invalid_override, eq.clone()) {
+        Ok(_) => panic!("all-dropped open_raises_by_seat unexpectedly accepted"),
+        Err(e) => assert!(e.contains("opening"), "unexpected error: {e}"),
+    }
+
+    let mut only_call_only_opens = hu_limp_config();
+    only_call_only_opens.limp = false;
+    only_call_only_opens.add_allin = false;
+    only_call_only_opens.open_raises = vec![2.5];
+    only_call_only_opens.open_raises_by_seat = Some(vec![vec![2.5], vec![1.0]]);
+    only_call_only_opens.call_only_seats = vec![0];
+    match PreflopSolver::new(only_call_only_opens, eq) {
+        Ok(_) => panic!("config where only call-only seat had a valid open unexpectedly accepted"),
+        Err(e) => assert!(e.contains("opening"), "unexpected error: {e}"),
+    }
+}
+
+#[test]
+fn export_spot_and_3way_reject_side_pots_and_zero_behind() {
+    let eq = table();
+    let cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
+        "positions": ["BTN", "SB", "BB"],
+        "posts": [0.0, 0.5, 1.0],
+        "stack": 50.0,
+        "stacks": [50.0, 10.0, 50.0],
+        "limp": false,
+        "open_raises": [20.0],
+        "raise_mults": [3.0],
+        "max_raises": 3,
+        "add_allin": true,
+        "realization": "raw"
+    }))
+    .unwrap();
+    let mut s = PreflopSolver::new(cfg, eq.clone()).unwrap();
+    for _ in 0..3 {
+        s.iterate();
+    }
+    let path_by_labels = |s: &PreflopSolver, wanted: &[&str]| -> Vec<usize> {
+        let mut node = 0usize;
+        let mut path = Vec::new();
+        for &lbl in wanted {
+            let a = s.nodes[node]
+                .actions
+                .iter()
+                .position(|a| a.label.starts_with(lbl))
+                .unwrap_or_else(|| panic!("missing {lbl:?}"));
+            path.push(a);
+            node = s.child(node, a);
+        }
+        path
+    };
+
+    // 2 live players with a side pot from BTN's folded dead money above SB's 10 bb stack.
+    let hu_side = path_by_labels(&s, &["Raise 20", "Call all-in 10", "All-in 50", "Fold"]);
+    let view = s.node_view(&hu_side).unwrap();
+    assert!(view.strategy_note.is_none());
+    assert!(!view.exportable);
+    assert!(s.export_spot(&hu_side).unwrap_err().contains("side pots"));
+
+    // 3 live players with a side pot (main 30 for all three, side 80 for BTN/BB).
+    let mw_side = path_by_labels(&s, &["All-in 50", "Call all-in 10", "Call 50"]);
+    let view3 = s.node_view(&mw_side).unwrap();
+    assert!(view3.strategy_note.is_none());
+    assert!(!view3.exportable3);
+    assert!(s
+        .export_spot_3way(&mw_side)
+        .unwrap_err()
+        .contains("side pots"));
+
+    // 3 live players all-in with equal stacks: one pot, zero chips behind.
+    let equal_allin: PreflopConfig = serde_json::from_value(serde_json::json!({
+        "positions": ["BTN", "SB", "BB"],
+        "posts": [0.0, 0.5, 1.0],
+        "stack": 10.0,
+        "limp": false,
+        "open_raises": [],
+        "raise_mults": [],
+        "max_raises": 1,
+        "add_allin": true,
+        "realization": "raw"
+    }))
+    .unwrap();
+    let mut s_eq = PreflopSolver::new(equal_allin, eq).unwrap();
+    for _ in 0..3 {
+        s_eq.iterate();
+    }
+    let allin3 = path_by_labels(&s_eq, &["All-in 10", "Call 10", "Call 10"]);
+    let view_eq = s_eq.node_view(&allin3).unwrap();
+    assert!(view_eq.strategy_note.is_none());
+    assert!(!view_eq.exportable3);
+    assert!(s_eq
+        .export_spot_3way(&allin3)
+        .unwrap_err()
+        .contains("chips behind"));
+}
+
+#[test]
+fn continuation_and_diagnostic_evs_respect_card_removal() {
+    use solver::preflop::{equity::class_index, BucketPolicy};
+    let eq = table();
+    let cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
+        "positions": ["SB", "BB"],
+        "posts": [0.5, 1.0],
+        "stack": 10.0,
+        "limp": false,
+        "open_raises": [2.0],
+        "raise_mults": [],
+        "max_raises": 1,
+        "add_allin": false,
+        "realization": "raw",
+        "rake_pct": 0.0,
+        "card_removal": true
+    }))
+    .unwrap();
+    let mut s = PreflopSolver::new(cfg, eq).unwrap();
+    let aa = class_index(12, 12, false);
+    let kk = class_index(11, 11, false);
+    let mut sb_open = BucketPolicy {
+        call: vec![0.0; NUM_CLASSES],
+        raise: vec![0.0; NUM_CLASSES],
+        jam: vec![0.0; NUM_CLASSES],
+        raise_size: "min".into(),
+        raise_sizes: vec![],
+        raise_multiples: vec![],
+    };
+    sb_open.raise[aa] = 1.0;
+    sb_open.raise[kk] = 1.0;
+    let mut bb_call = BucketPolicy {
+        call: vec![0.0; NUM_CLASSES],
+        raise: vec![0.0; NUM_CLASSES],
+        jam: vec![0.0; NUM_CLASSES],
+        raise_size: "min".into(),
+        raise_sizes: vec![],
+        raise_multiples: vec![],
+    };
+    bb_call.call[aa] = 1.0;
+
+    let raise = s.nodes[0]
+        .actions
+        .iter()
+        .position(|a| a.kind == "raise")
+        .unwrap();
+    let call = s.nodes[s.child(0, raise)]
+        .actions
+        .iter()
+        .position(|a| a.kind == "call")
+        .unwrap();
+    s.lock_point(&[], Some(sb_open)).unwrap();
+    s.lock_point(&[raise], Some(bb_call)).unwrap();
+
+    // At the flop terminal: SB has {AA, KK} (6 + 6 combos) and BB has {AA} (6 combos).
+    // Card removal leaves 6 compatible (AA, AA) pairs and 36 compatible (KK, AA) pairs,
+    // so both players' modeled shares must conserve the 4 bb pot exactly.
+    let flop = s.node_view(&[raise, call]).unwrap();
+    let cont = flop.continuation.expect("HU flop continuation");
+    assert!((cont.pot_bb - 4.0).abs() < 1e-6);
+    assert!(
+        cont.unallocated_bb.abs() < 1e-3,
+        "card-removal continuation must conserve the pot: {cont:?}"
+    );
+    assert!(
+        cont.players[0].value_bb < 1.1 && cont.players[1].value_bb > 2.9,
+        "SB holds KK 6x as often as AA vs BB=AA: {cont:?}"
+    );
+
+    // diagnostic_action_evs must scale each class by its blocker-adjusted opponent mass:
+    // folding is always 0.0 relative to folding here, and BR action EVs match action_values.
+    let diag = s.diagnostic_action_evs(&[raise], true).unwrap();
+    let av = s.action_values(&[raise]).unwrap();
+    for h in 0..NUM_CLASSES {
+        assert!(
+            diag[0][h].abs() < 1e-5,
+            "fold EV for class {h} should be 0.0, got {}",
+            diag[0][h]
+        );
+        for (a, row) in diag.iter().enumerate() {
+            if let Some(v) = av[a * NUM_CLASSES + h] {
+                assert!(
+                    (row[h] - (v as f64 + 1.0)).abs() < 1e-4,
+                    "action {a} class {h}: diag {} vs action_values {}",
+                    row[h],
+                    v as f64 + 1.0
+                );
+            }
+        }
+    }
+}
+
 /// Equal-blinds 6-max (e.g. $2/$2): SB's unopened decision is a free check
 /// (no fold action). Excluding free-check nodes from `bucket_summaries` keeps
 /// SB/BB from counting 100% continue in `UNOPENED` and crushing `cont_vs_raise`.

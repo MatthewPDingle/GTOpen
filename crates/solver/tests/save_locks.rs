@@ -58,18 +58,22 @@ fn load_err(path: &str, what: &str) -> String {
     }
 }
 
-/// Rewrite the save header's "locks" field in place (the header is a JSON
+/// Rewrite one field of the save header in place (the header is a JSON
 /// line between the magic and the arenas; the arenas are kept verbatim).
-fn doctor_locks(path: &str, locks: serde_json::Value) {
+fn doctor_header_field(path: &str, field: &str, value: serde_json::Value) {
     let bytes = std::fs::read(path).unwrap();
     const MAGIC_LEN: usize = 10; // b"GTOSOLVE2\n"
     let nl = MAGIC_LEN + bytes[MAGIC_LEN..].iter().position(|&b| b == b'\n').unwrap();
     let mut header: serde_json::Value = serde_json::from_slice(&bytes[MAGIC_LEN..nl]).unwrap();
-    header["locks"] = locks;
+    header[field] = value;
     let mut out = bytes[..MAGIC_LEN].to_vec();
     out.extend_from_slice(serde_json::to_string(&header).unwrap().as_bytes());
     out.extend_from_slice(&bytes[nl..]); // '\n' + arenas, untouched
     std::fs::write(path, out).unwrap();
+}
+
+fn doctor_locks(path: &str, locks: serde_json::Value) {
+    doctor_header_field(path, "locks", locks);
 }
 
 /// Well-formed locks still round-trip, and the loaded solver serves queries.
@@ -177,4 +181,45 @@ fn validate_locks_rejects_non_finite() {
     assert!(validate_locks(&spot, &[(0, vec![0.5f32; n])]).is_ok());
     assert!(validate_locks(&spot, &[(0, vec![f32::NAN; n])]).is_err());
     assert!(validate_locks(&spot, &[(0, vec![f32::INFINITY; n])]).is_err());
+}
+
+/// Stray out-of-bounds or unlocked keys in `lock_labels` used to pass load
+/// and panic later in `lock_history`, `read_villain`, or `profile_locks`.
+#[test]
+fn load_rejects_corrupted_lock_labels() {
+    let (_solver, path) = solved_save("gto_test_lock_label_oob.gto");
+    doctor_header_field(&path, "lock_labels", serde_json::json!([[999_999, "bad"]]));
+    let err = load_err(&path, "out-of-range lock label");
+    assert!(
+        err.contains("lock_labels") && err.contains("out of range"),
+        "unexpected error: {err}"
+    );
+    std::fs::remove_file(&path).ok();
+
+    let (_solver, path) = solved_save("gto_test_lock_label_unlocked.gto");
+    doctor_header_field(
+        &path,
+        "lock_labels",
+        serde_json::json!([[0, "profile:nit"]]),
+    );
+    let err = load_err(&path, "unlocked lock label");
+    assert!(
+        err.contains("lock_labels") && err.contains("not present in locks"),
+        "unexpected error: {err}"
+    );
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn validate_lock_labels_checks_bounds_and_membership() {
+    use solver::save::validate_lock_labels;
+
+    let spot = Spot::new(tiny_config()).unwrap();
+    let root = &spot.tree.nodes[0];
+    let n = root.num_children as usize * spot.hands[root.player as usize].len();
+    let locks = vec![(0u32, vec![0.5f32; n])];
+    assert!(validate_lock_labels(&spot, &locks, &[(0, "root".into())]).is_ok());
+    assert!(validate_lock_labels(&spot, &locks, &[]).is_ok());
+    assert!(validate_lock_labels(&spot, &[], &[(0, "stray".into())]).is_err());
+    assert!(validate_lock_labels(&spot, &locks, &[(999_999, "oob".into())]).is_err());
 }

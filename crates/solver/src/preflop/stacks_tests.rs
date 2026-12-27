@@ -350,3 +350,52 @@ fn unequal_stack_saves_use_v5_and_round_trip() {
         .contains("v5"));
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn short_stack_matching_the_blind_can_call_all_in_without_limp() {
+    // BTN has 1 bb facing a 1 bb BB with limp: false. Previously this fell
+    // into the dead zone between `own < to_call - 1e-9` and `cap > to_call + 1e-9`,
+    // leaving only `[Fold]` and forcing AA to fold preflop.
+    let mut c = three([1.0, 20.0, 20.0], &[2.5]);
+    c.limp = false;
+    let mut s = PreflopSolver::new(c, table()).unwrap();
+    assert_eq!(labels(&s, 0), ["Fold", "Call all-in 1"]);
+    for _ in 0..40 {
+        s.iterate();
+    }
+    let aa = class_index(12, 12, false);
+    let sigma = s.average_strategy(0);
+    assert!(
+        sigma[NUM_CLASSES + aa] > 0.99,
+        "AA should call all-in, got call freq {}",
+        sigma[NUM_CLASSES + aa]
+    );
+
+    // Same dead zone with a 2 bb stack facing a 2 bb UTG straddle.
+    let straddle_cfg = cfg(serde_json::json!({
+        "positions": ["UTG", "CO", "BTN", "SB", "BB"],
+        "posts": [2.0, 0.0, 0.0, 0.5, 1.0],
+        "utg_straddle": true,
+        "stack": 20.0,
+        "stacks": [20.0, 2.0, 20.0, 20.0, 20.0],
+        "limp": false,
+        "open_raises": [4.0],
+        "raise_mults": [3.0],
+        "max_raises": 3,
+        "add_allin": true,
+        "realization": "raw"
+    }));
+    let straddle_solver = PreflopSolver::new(straddle_cfg, table()).unwrap();
+    assert_eq!(labels(&straddle_solver, 0), ["Fold", "Call all-in 2"]);
+
+    // Existing labels for limp: true and equal-stack games stay unchanged.
+    let mut limp_cfg = three([1.0, 20.0, 20.0], &[2.5]);
+    limp_cfg.limp = true;
+    let limp_solver = PreflopSolver::new(limp_cfg, table()).unwrap();
+    assert_eq!(labels(&limp_solver, 0), ["Fold", "Limp 1"]);
+
+    let mut equal_cfg = three([20.0, 20.0, 20.0], &[2.5]);
+    equal_cfg.limp = false;
+    let equal_solver = PreflopSolver::new(equal_cfg, table()).unwrap();
+    assert_eq!(labels(&equal_solver, 0), ["Fold", "Raise 2.5", "All-in 20"]);
+}
