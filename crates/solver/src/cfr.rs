@@ -329,6 +329,26 @@ impl Solver {
         })
     }
 
+    /// Reset a fresh solve back to iteration 0 (e.g. if a first-pass warm
+    /// start cannot be uploaded to the card and the solve must fall back to
+    /// starting from nothing).
+    pub fn reset_cold(&mut self) {
+        self.regrets[0].clear();
+        self.regrets[1].clear();
+        self.strat[0].clear();
+        self.strat[1].clear();
+        if let Some(p) = &mut self.preds {
+            for s in p.iter_mut() {
+                s.clear();
+            }
+        }
+        self.free_arenas = None;
+        self.iteration = 0;
+        self.carried = false;
+        self.regrets_ahead = 0;
+        self.sym_dirty = false;
+    }
+
     /// Forget what was learned at every decision from `node_idx` down (the
     /// sums behind the average strategies, and with `regrets` the regrets
     /// too), as if those decisions had never been visited. Locked decisions
