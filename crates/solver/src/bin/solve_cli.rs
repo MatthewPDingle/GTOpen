@@ -33,10 +33,10 @@
 //!                            budget, else the resident layout with terminal
 //!                            cfvs in the scratch, else the fewest groups
 //!                            that fit. Unset: the resident layout, unchanged.
-//!   SOLVER_GPU_BUDGET_MB=N   VRAM budget of the grouped layout in MB (default:
-//!                            free VRAM - 1024 MB, capped at 88% of the card).
-//!                            An invalid or out-of-range value of either
-//!                            variable is an error (exit 2).
+//!   SOLVER_GPU_BUDGET_MB=N   VRAM budget in MB for both resident and grouped
+//!                            GPU layouts (default: free VRAM - 1024 MB, capped
+//!                            at 88% of the card). An invalid or out-of-range
+//!                            value of either variable is an error (exit 2).
 
 use std::{
     sync::{atomic::AtomicBool, Arc},
@@ -208,11 +208,12 @@ fn main() {
     // save recorded unless the env was set explicitly (see `resume_settings`).
     let mut solver = match &opts.mode {
         Mode::Config(path) => {
-            let config_text = std::fs::read_to_string(path).expect("cannot read config");
-            let config: SpotConfig =
-                serde_json::from_str(&config_text).expect("invalid config JSON");
+            let config = load_spot_config(path);
             let t0 = std::time::Instant::now();
-            let spot = Spot::new(config).expect("failed to build spot");
+            let spot = Spot::new(config).unwrap_or_else(|err| {
+                eprintln!("failed to build spot: {err}");
+                std::process::exit(1);
+            });
             let mut solver = Solver::with_storage(Arc::new(spot), storage);
             solver.algo = env.algo;
             solver.use_isomorphism = env.iso;
@@ -240,6 +241,7 @@ fn main() {
                 &solver,
                 storage,
             );
+            resume_locks(&mut solver);
             solver
         }
     };
@@ -389,31 +391,17 @@ fn parse(rest: &[String]) -> Result<Opts, String> {
     };
     let iterations: u32 = match positional.get(next) {
         None => 300,
-        Some(text) => count(text, iters_label)?,
+        Some(text) => parse_iterations(text, iters_label).map_err(|err| {
+            if resuming && err.contains("at least 1") {
+                format!("resume: {err}")
+            } else {
+                err
+            }
+        })?,
     };
-    if iterations == 0 {
-        // `Solver::run`'s loop is `iteration < max_iterations`, so zero would
-        // run nothing and report the NaN fallback as if it were a result.
-        return Err(if resuming {
-            "resume: iteration delta must be at least 1".into()
-        } else {
-            "max_iterations must be at least 1".into()
-        });
-    }
     let target_exploit_pct = match positional.get(next + 1) {
         None => 0.3,
-        Some(text) => {
-            let target: f64 = num(text, "target_exploit_pct")?;
-            // f64 parsing accepts "nan"/"inf"; NaN silently disables the
-            // early stop and infinity stops at the first check, so refuse
-            // both rather than run something other than what was asked.
-            if !target.is_finite() || target < 0.0 {
-                return Err(format!(
-                    "target_exploit_pct {text:?} must be a finite percentage >= 0"
-                ));
-            }
-            target
-        }
+        Some(text) => parse_target(text)?,
     };
     let extra = positional.get(next + 2..).unwrap_or_default();
     if !extra.is_empty() {
@@ -467,6 +455,76 @@ fn count(text: &str, name: &str) -> Result<u32, String> {
     u32::try_from(n).map_err(|_| format!("{name} {text} is too large (max {})", u32::MAX))
 }
 
+fn parse_iterations(text: &str, name: &str) -> Result<u32, String> {
+    let n = count(text, name)?;
+    if n == 0 {
+        // `Solver::run`'s loop is `iteration < max_iterations`, so zero would
+        // run nothing and report the NaN fallback as if it were a result.
+        return Err(format!("{name} must be at least 1"));
+    }
+    Ok(n)
+}
+
+fn parse_target(text: &str) -> Result<f64, String> {
+    let target: f64 = num(text, "target_exploit_pct")?;
+    // f64 parsing accepts "nan"/"inf"; NaN silently disables the early stop
+    // and infinity stops at the first check, so refuse both rather than run
+    // something other than what was asked.
+    if !target.is_finite() || target < 0.0 {
+        return Err(format!(
+            "target_exploit_pct {text:?} must be a finite percentage >= 0"
+        ));
+    }
+    Ok(target)
+}
+
+fn load_spot_config(path: &str) -> SpotConfig {
+    let config_text = std::fs::read_to_string(path).unwrap_or_else(|err| {
+        eprintln!("cannot read config {path}: {err}");
+        std::process::exit(1);
+    });
+    serde_json::from_str(&config_text).unwrap_or_else(|err| {
+        eprintln!("invalid config JSON {path}: {err}");
+        std::process::exit(1);
+    })
+}
+
+fn load_boards(spec: &str) -> Vec<String> {
+    match std::fs::read_to_string(spec) {
+        Ok(text) => text
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect(),
+        Err(_) => spec
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect(),
+    }
+}
+
+/// Restart averages if a resumed save has lock edits newer than its last
+/// solve step, matching the server's post-lock restart behavior.
+fn resume_locks(solver: &mut Solver) {
+    if !solver.locks_moved() {
+        return;
+    }
+    if solver.iteration > solver::warm::WARM_CLOCK {
+        let prev = solver.iteration;
+        solver.restart_after_locks(prev);
+        if solver.iteration != prev {
+            println!(
+                "resume: locks changed since last solve; restarted averages from iter {prev} to {}",
+                solver.iteration
+            );
+        }
+    } else {
+        solver.accept_locks();
+    }
+}
+
 /// Keep the save header's algorithm/isomorphism unless the user opted in via
 /// an explicitly set env var; a defaulted env value must not silently re-price
 /// a resumed game.
@@ -503,20 +561,56 @@ fn print_stats(prefix: &str, elapsed: f64, solver: &Solver, storage: Storage) {
     );
 }
 
+#[derive(Debug, PartialEq)]
+struct BatchArgs {
+    config: String,
+    boards: String,
+    max_iterations: u32,
+    target: f64,
+}
+
+fn parse_batch_args(rest: &[String]) -> Result<BatchArgs, String> {
+    if let Some(flag) = rest.iter().find(|a| a.starts_with("--")) {
+        return Err(format!(
+            "{flag}: options are not accepted in batch mode; --save applies only to single-spot or resume mode (batch writes batch_results.json; use SOLVER_BATCH_SAVE=1 for per-board saves)"
+        ));
+    }
+    if rest.len() < 2 {
+        return Err(
+            "usage: solve-cli batch <config.json> <boards-file|b1,b2,..> [max_iterations] [target]"
+                .into(),
+        );
+    }
+    if rest.len() > 4 {
+        return Err(format!(
+            "batch: too many positional arguments: {:?}\nusage: solve-cli batch <config.json> <boards-file|b1,b2,..> [max_iterations] [target]",
+            &rest[4..]
+        ));
+    }
+    let max_iterations = match rest.get(2) {
+        None => 300,
+        Some(s) => parse_iterations(s, "max_iterations")?,
+    };
+    let target = match rest.get(3) {
+        None => 0.3,
+        Some(s) => parse_target(s)?,
+    };
+    Ok(BatchArgs {
+        config: rest[0].clone(),
+        boards: rest[1].clone(),
+        max_iterations,
+        target,
+    })
+}
+
 /// Batch mode: solve the same tree/range config across many boards, printing
 /// one row per board and writing batch_results.json. The basis for
 /// multi-flop aggregate analysis.
 fn run_batch(rest: &[String], env: &EnvOpts) {
-    if let Some(flag) = rest.iter().find(|a| a.starts_with("--")) {
-        eprintln!("{flag}: options are not accepted in batch mode; --save applies only to single-spot or resume mode (batch writes batch_results.json; use SOLVER_BATCH_SAVE=1 for per-board saves)");
+    let args = parse_batch_args(rest).unwrap_or_else(|err| {
+        eprintln!("{err}");
         std::process::exit(1);
-    }
-    if rest.len() < 2 {
-        eprintln!(
-            "usage: solve-cli batch <config.json> <boards-file|b1,b2,..> [max_iterations] [target]"
-        );
-        std::process::exit(1);
-    }
+    });
     let use_gpu = cfg!(feature = "gpu")
         && std::env::var("SOLVER_GPU")
             .map(|v| v == "1")
@@ -524,18 +618,13 @@ fn run_batch(rest: &[String], env: &EnvOpts) {
     let save_each = std::env::var("SOLVER_BATCH_SAVE")
         .map(|v| v == "1")
         .unwrap_or(false);
-    let config_text = std::fs::read_to_string(&rest[0]).expect("cannot read config");
-    let base: SpotConfig = serde_json::from_str(&config_text).expect("invalid config JSON");
-    let boards: Vec<String> = match std::fs::read_to_string(&rest[1]) {
-        Ok(text) => text
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect(),
-        Err(_) => rest[1].split(',').map(str::to_string).collect(),
-    };
-    let max_iterations: u32 = rest.get(2).and_then(|s| s.parse().ok()).unwrap_or(300);
-    let target: f64 = rest.get(3).and_then(|s| s.parse().ok()).unwrap_or(0.3);
+    let base = load_spot_config(&args.config);
+    let boards = load_boards(&args.boards);
+    if boards.is_empty() {
+        eprintln!("batch: no boards specified");
+        std::process::exit(1);
+    }
+    let (max_iterations, target) = (args.max_iterations, args.target);
     println!(
         "batch: {} boards, target {target}% pot, max {max_iterations} iters, {}",
         boards.len(),
@@ -570,7 +659,10 @@ fn run_batch(rest: &[String], env: &EnvOpts) {
         // reach-only average over-weights blocked hands and breaks
         // EV_OOP + EV_IP = pot.
         solver.ensure_symmetric();
-        let view = solver.node_view(&[]).unwrap();
+        let view = solver.node_view(&[]).unwrap_or_else(|err| {
+            eprintln!("batch: node_view failed on {board}: {err}");
+            std::process::exit(1);
+        });
         let avg_ev = |p: usize| -> f64 {
             let (mut n, mut d) = (0f64, 0f64);
             for h in &view.players[p].hands {
@@ -580,7 +672,11 @@ fn run_batch(rest: &[String], env: &EnvOpts) {
                     d += w;
                 }
             }
-            n / d
+            if d > 0.0 {
+                n / d
+            } else {
+                0.0
+            }
         };
         let (ev_oop, ev_ip) = (avg_ev(0), avg_ev(1));
         println!(
@@ -599,11 +695,14 @@ fn run_batch(rest: &[String], env: &EnvOpts) {
             }
         }
     }
-    std::fs::write(
-        "batch_results.json",
-        serde_json::to_string_pretty(&rows).unwrap(),
-    )
-    .expect("cannot write batch_results.json");
+    let json = serde_json::to_string_pretty(&rows).unwrap_or_else(|err| {
+        eprintln!("cannot serialize batch_results.json: {err}");
+        std::process::exit(1);
+    });
+    if let Err(err) = std::fs::write("batch_results.json", json) {
+        eprintln!("cannot write batch_results.json: {err}");
+        std::process::exit(1);
+    }
     println!(
         "batch done: {} boards in {:.1}s -> batch_results.json",
         boards.len(),
@@ -624,7 +723,10 @@ fn run_flops(rest: &[String]) {
             eprintln!("{} strategically distinct flops", all.len());
         }
         Some(n) => {
-            let n: usize = n.parse().expect("flops: n must be a number or 'all'");
+            let n: usize = n.parse().unwrap_or_else(|_| {
+                eprintln!("flops: {n:?} must be a non-negative integer or 'all'");
+                std::process::exit(1);
+            });
             for (b, _) in solver::cards::canonical_flops_subset(n) {
                 println!("{b}");
             }
@@ -632,54 +734,94 @@ fn run_flops(rest: &[String]) {
     }
 }
 
+#[derive(Debug, PartialEq)]
+struct RealizationArgs {
+    config: String,
+    boards: String,
+    max_iterations: u32,
+    target: f64,
+    out_path: String,
+}
+
+fn parse_realization_args(rest: &[String]) -> Result<RealizationArgs, String> {
+    if let Some(flag) = rest.iter().find(|a| a.starts_with("--")) {
+        return Err(format!(
+            "{flag}: options are not accepted in realization mode; --save applies only to single-spot or resume mode (realization writes observations to realization_obs.jsonl)"
+        ));
+    }
+    if rest.len() < 2 {
+        return Err(
+            "usage: solve-cli realization <config.json> <boards-file|b1,b2,..> [max_iterations] [target] [out.jsonl]"
+                .into(),
+        );
+    }
+    if rest.len() > 5 {
+        return Err(format!(
+            "realization: too many positional arguments: {:?}\nusage: solve-cli realization <config.json> <boards-file|b1,b2,..> [max_iterations] [target] [out.jsonl]",
+            &rest[5..]
+        ));
+    }
+    let max_iterations = match rest.get(2) {
+        None => 1000,
+        Some(s) => parse_iterations(s, "max_iterations")?,
+    };
+    let target = match rest.get(3) {
+        None => 0.3,
+        Some(s) => parse_target(s)?,
+    };
+    let out_path = rest
+        .get(4)
+        .cloned()
+        .unwrap_or_else(|| "realization_obs.jsonl".to_string());
+    Ok(RealizationArgs {
+        config: rest[0].clone(),
+        boards: rest[1].clone(),
+        max_iterations,
+        target,
+        out_path,
+    })
+}
+
 /// M5 Phase A: solve each board and append per-class realization
 /// observations (JSONL) — a header line, then per board one meta line and
 /// its class rows. R is conditional on the bet-size menu, so the header
 /// carries the full config.
 fn run_realization(rest: &[String], env: &EnvOpts) {
-    if let Some(flag) = rest.iter().find(|a| a.starts_with("--")) {
-        eprintln!("{flag}: options are not accepted in realization mode; --save applies only to single-spot or resume mode (realization writes observations to realization_obs.jsonl)");
+    let args = parse_realization_args(rest).unwrap_or_else(|err| {
+        eprintln!("{err}");
         std::process::exit(1);
-    }
-    if rest.len() < 2 {
-        eprintln!("usage: solve-cli realization <config.json> <boards-file|b1,b2,..> [max_iterations] [target] [out.jsonl]");
-        std::process::exit(1);
-    }
+    });
     use std::io::Write;
     let use_gpu = cfg!(feature = "gpu")
         && std::env::var("SOLVER_GPU")
             .map(|v| v == "1")
             .unwrap_or(true);
-    let config_text = std::fs::read_to_string(&rest[0]).expect("cannot read config");
-    let base: SpotConfig = serde_json::from_str(&config_text).expect("invalid config JSON");
-    let boards: Vec<String> = match std::fs::read_to_string(&rest[1]) {
-        Ok(text) => text
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect(),
-        Err(_) => rest[1].split(',').map(str::to_string).collect(),
-    };
-    let max_iterations: u32 = rest.get(2).and_then(|s| s.parse().ok()).unwrap_or(1000);
-    let target: f64 = rest.get(3).and_then(|s| s.parse().ok()).unwrap_or(0.3);
-    let out_path = rest
-        .get(4)
-        .cloned()
-        .unwrap_or_else(|| "realization_obs.jsonl".to_string());
+    let base = load_spot_config(&args.config);
+    let boards = load_boards(&args.boards);
+    if boards.is_empty() {
+        eprintln!("realization: no boards specified");
+        std::process::exit(1);
+    }
+    let (max_iterations, target, out_path) = (args.max_iterations, args.target, args.out_path);
     let mut out = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&out_path)
-        .expect("cannot open output");
-    writeln!(
+        .unwrap_or_else(|err| {
+            eprintln!("cannot open output {out_path}: {err}");
+            std::process::exit(1);
+        });
+    if let Err(err) = writeln!(
         out,
         "{}",
         serde_json::json!({
             "type": "header", "spot_config": &base, "n_boards": boards.len(),
             "max_iterations": max_iterations, "target_pct": target,
         })
-    )
-    .unwrap();
+    ) {
+        eprintln!("cannot write {out_path}: {err}");
+        std::process::exit(1);
+    }
     println!(
         "realization: {} boards, target {target}% pot, max {max_iterations} iters, {} -> {out_path}",
         boards.len(),
@@ -705,22 +847,34 @@ fn run_realization(rest: &[String], env: &EnvOpts) {
             solve_quiet(&mut solver, max_iterations, target, use_gpu, WhenFull::Wait);
         let secs = t0.elapsed().as_secs_f64();
         solver.ensure_symmetric();
-        let obs = solver
-            .realization_observations()
-            .expect("observation extraction failed");
-        writeln!(
+        let obs = match solver.realization_observations() {
+            Ok(obs) => obs,
+            Err(err) => {
+                eprintln!("realization: observation extraction failed on {board}: {err}");
+                std::process::exit(1);
+            }
+        };
+        if let Err(err) = writeln!(
             out,
             "{}",
             serde_json::json!({
                 "type": "board", "board": board, "iterations": iters,
                 "exploit_pct_pot": pct, "seconds": secs, "n_obs": obs.len(),
             })
-        )
-        .unwrap();
+        ) {
+            eprintln!("cannot write {out_path}: {err}");
+            std::process::exit(1);
+        }
         for o in &obs {
-            let mut v = serde_json::to_value(o).unwrap();
+            let mut v = serde_json::to_value(o).unwrap_or_else(|err| {
+                eprintln!("realization: cannot serialize observation: {err}");
+                std::process::exit(1);
+            });
             v["type"] = serde_json::json!("obs");
-            writeln!(out, "{v}").unwrap();
+            if let Err(err) = writeln!(out, "{v}") {
+                eprintln!("cannot write {out_path}: {err}");
+                std::process::exit(1);
+            }
         }
         wrote += obs.len();
         println!(
@@ -763,7 +917,7 @@ fn solve_quiet(
             // share one): the free memory read below is only true while no
             // other solve is about to allocate. Held until `gpu` is dropped.
             let turn = solver::gpu_turn::take();
-            let budget = gpu_budget_bytes();
+            let budget = gpu_budget_or_exit();
             let grouped = grouped_gpu_options_or_exit(budget);
             let built = match &grouped {
                 Some(o) => build_grouped(solver, o),
@@ -782,15 +936,13 @@ fn solve_quiet(
             return solve_quiet(solver, max_iterations, target, false, when_full);
         };
         loop {
-            gpu.iterate().expect("gpu iterate failed");
+            gpu_ok(gpu.iterate(), "gpu iterate failed");
             let check = gpu.iteration % 20 == 0 || gpu.iteration >= max_iterations;
             if check {
-                let e = gpu
-                    .exploitability(solver)
-                    .expect("gpu exploitability failed");
+                let e = gpu_ok(gpu.exploitability(solver), "gpu exploitability failed");
                 let pct = e / pot * 100.0;
                 if pct <= target || gpu.iteration >= max_iterations {
-                    gpu.sync_to_cpu(solver).expect("gpu sync failed");
+                    gpu_ok(gpu.sync_to_cpu(solver), "gpu sync failed");
                     return (gpu.iteration, pct);
                 }
             }
@@ -853,7 +1005,7 @@ fn waited_for_card(
         return false;
     }
     // a budget set by hand stays what it is, whatever comes free
-    if grouped.is_some() && std::env::var("SOLVER_GPU_BUDGET_MB").is_ok() {
+    if std::env::var("SOLVER_GPU_BUDGET_MB").is_ok() {
         return false;
     }
     let (spot, iso) = (&solver.spot, solver.use_isomorphism);
@@ -958,19 +1110,36 @@ fn parse_budget_mb(v: &str) -> Result<u64, String> {
     })
 }
 
+/// VRAM budget in bytes: `SOLVER_GPU_BUDGET_MB` when set (exiting 2 on an
+/// invalid or out-of-range value), else the card's free memory rule.
+#[cfg(feature = "gpu")]
+fn gpu_budget_or_exit() -> u64 {
+    match std::env::var("SOLVER_GPU_BUDGET_MB") {
+        Ok(b) => parse_budget_mb(&b).unwrap_or_else(|err| {
+            eprintln!("error: {err}");
+            std::process::exit(2);
+        }),
+        Err(_) => gpu_budget_bytes(),
+    }
+}
+
+#[cfg(feature = "gpu")]
+fn gpu_ok<T>(res: Result<T, String>, what: &str) -> T {
+    res.unwrap_or_else(|err| {
+        eprintln!("{what}: {err}");
+        std::process::exit(1);
+    })
+}
+
 /// The opt-in turn-grouped layout (SOLVER_GPU_MAX_CARDS_PER_GROUP, see the
 /// header). Ok(None) when unset: callers then use the resident constructors
 /// exactly as before. An invalid value is an error, never a silent fallback.
 #[cfg(feature = "gpu")]
-fn grouped_gpu_options(default_budget: u64) -> Result<Option<solver::gpu::HuGpuOptions>, String> {
+fn grouped_gpu_options(budget_bytes: u64) -> Result<Option<solver::gpu::HuGpuOptions>, String> {
     let Ok(v) = std::env::var("SOLVER_GPU_MAX_CARDS_PER_GROUP") else {
         return Ok(None);
     };
     let max_cards_per_group = parse_max_cards(&v)?;
-    let budget_bytes = match std::env::var("SOLVER_GPU_BUDGET_MB") {
-        Ok(b) => parse_budget_mb(&b)?,
-        Err(_) => default_budget,
-    };
     Ok(Some(solver::gpu::HuGpuOptions {
         budget_bytes: Some(budget_bytes),
         terminal_scratch: None,
@@ -1036,12 +1205,15 @@ fn build_grouped(
 #[cfg(feature = "gpu")]
 fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
     let pot = solver.spot.tree.config.starting_pot;
+    // `_turn` comes first so that `gpu` is dropped before the turn ends.
+    let _turn = solver::gpu_turn::take();
+    let budget = gpu_budget_or_exit();
     // A save can record an algorithm the GPU engine cannot run (pcfr+) or a
     // tree the device cannot hold; report that instead of panicking through
     // `expect`.
-    let built = match grouped_gpu_options_or_exit(gpu_budget_bytes()) {
+    let built = match grouped_gpu_options_or_exit(budget) {
         Some(o) => build_grouped(solver, &o),
-        None => solver::gpu::GpuSolver::new(solver),
+        None => solver::gpu::GpuSolver::new_with_budget(solver, budget),
     };
     let mut gpu = match built {
         Ok(gpu) => gpu,
@@ -1058,12 +1230,12 @@ fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
     {
         // warm up (JIT + caches), then profile a few iterations
         for _ in 0..3 {
-            gpu.iterate().expect("gpu iterate failed");
+            gpu_ok(gpu.iterate(), "gpu iterate failed");
         }
-        gpu.synchronize().unwrap();
+        gpu_ok(gpu.synchronize(), "gpu sync failed");
         let mut total = solver::gpu::Profile::default();
         for _ in 0..5 {
-            let p = gpu.iterate_profiled().expect("profile failed");
+            let p = gpu_ok(gpu.iterate_profiled(), "gpu profile failed");
             for k in 0..7 {
                 total.ms[k] += p.ms[k];
                 total.launches[k] += p.launches[k];
@@ -1072,12 +1244,14 @@ fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
         let sum: f64 = total.ms.iter().sum();
         println!("--- kernel profile (5 iterations, sync-per-launch) ---");
         for (k, name) in solver::gpu::KERNEL_NAMES.iter().enumerate() {
+            let pct = if sum > 0.0 {
+                total.ms[k] / sum * 100.0
+            } else {
+                0.0
+            };
             println!(
                 "{:>12}: {:8.1} ms ({:4.1}%)  {:5} launches",
-                name,
-                total.ms[k],
-                total.ms[k] / sum * 100.0,
-                total.launches[k]
+                name, total.ms[k], pct, total.launches[k]
             );
         }
         println!("{:>12}: {:8.1} ms", "TOTAL", sum);
@@ -1085,24 +1259,22 @@ fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
         // `--save`): without this the save would write the iteration-0
         // arenas that are still on the host while the device holds the
         // profiled ones.
-        gpu.sync_to_cpu(solver).expect("gpu sync failed");
+        gpu_ok(gpu.sync_to_cpu(solver), "gpu sync failed");
         return;
     }
     let start = std::time::Instant::now();
     let mut gpu_secs = 0f64;
     loop {
         let t = std::time::Instant::now();
-        gpu.iterate().expect("gpu iterate failed");
-        gpu.synchronize().expect("gpu sync failed");
+        gpu_ok(gpu.iterate(), "gpu iterate failed");
+        gpu_ok(gpu.synchronize(), "gpu sync failed");
         gpu_secs += t.elapsed().as_secs_f64();
         let check =
             gpu.iteration % opts.check_every.max(1) == 0 || gpu.iteration >= opts.max_iterations;
         if check {
             // best response runs on the GPU too — no arena download needed
             let tchk = std::time::Instant::now();
-            let e = gpu
-                .exploitability(solver)
-                .expect("gpu exploitability failed");
+            let e = gpu_ok(gpu.exploitability(solver), "gpu exploitability failed");
             let chk_ms = tchk.elapsed().as_secs_f64() * 1e3;
             if std::env::var("SOLVER_GPU_TIMECHK").is_ok() {
                 println!("   check took {chk_ms:.0} ms");
@@ -1117,7 +1289,7 @@ fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
                 gpu_secs,
             );
             if pct <= opts.target_exploit_pct || gpu.iteration >= opts.max_iterations {
-                gpu.sync_to_cpu(solver).expect("gpu sync failed");
+                gpu_ok(gpu.sync_to_cpu(solver), "gpu sync failed");
                 // A resumed solve starts at the saved iteration, so divide by
                 // the iterations THIS invocation ran, not the cumulative count.
                 let ran = gpu.iteration.saturating_sub(start_iteration).max(1);
@@ -1440,5 +1612,108 @@ mod tests {
         assert!(err.contains("target_exploit_pct"), "{err}");
         let err = parse_args(&["resume", "base.gto", "many"]).unwrap_err();
         assert!(err.contains("iteration delta"), "{err}");
+    }
+
+    fn strs(args: &[&str]) -> Vec<String> {
+        args.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn batch_args_validate_iterations_and_target() {
+        let ok = parse_batch_args(&strs(&["spot.json", "Th9h2c"])).unwrap();
+        assert_eq!((ok.max_iterations, ok.target), (300, 0.3));
+        let ok = parse_batch_args(&strs(&["spot.json", "Th9h2c", "50", "0"])).unwrap();
+        assert_eq!((ok.max_iterations, ok.target), (50, 0.0));
+        assert!(parse_batch_args(&strs(&["spot.json", "Th9h2c", "0"]))
+            .unwrap_err()
+            .contains("max_iterations must be at least 1"));
+        assert!(parse_batch_args(&strs(&["spot.json", "Th9h2c", "bad"]))
+            .unwrap_err()
+            .contains("max_iterations"));
+        for bad in ["nan", "inf", "-0.5", "soon"] {
+            assert!(
+                parse_batch_args(&strs(&["spot.json", "Th9h2c", "10", bad]))
+                    .unwrap_err()
+                    .contains("target_exploit_pct"),
+                "{bad}"
+            );
+        }
+        assert!(
+            parse_batch_args(&strs(&["spot.json", "Th9h2c", "10", "0.3", "extra"]))
+                .unwrap_err()
+                .contains("too many positional arguments")
+        );
+    }
+
+    #[test]
+    fn realization_args_validate_iterations_and_target() {
+        let ok = parse_realization_args(&strs(&["spot.json", "Th9h2c"])).unwrap();
+        assert_eq!(
+            (ok.max_iterations, ok.target, ok.out_path.as_str()),
+            (1000, 0.3, "realization_obs.jsonl")
+        );
+        let ok = parse_realization_args(&strs(&["spot.json", "Th9h2c", "200", "0.5", "o.jsonl"]))
+            .unwrap();
+        assert_eq!(
+            (ok.max_iterations, ok.target, ok.out_path.as_str()),
+            (200, 0.5, "o.jsonl")
+        );
+        assert!(parse_realization_args(&strs(&["spot.json", "Th9h2c", "0"]))
+            .unwrap_err()
+            .contains("max_iterations must be at least 1"));
+        assert!(
+            parse_realization_args(&strs(&["spot.json", "Th9h2c", "10", "nan"]))
+                .unwrap_err()
+                .contains("target_exploit_pct")
+        );
+        assert!(parse_realization_args(&strs(&[
+            "spot.json",
+            "Th9h2c",
+            "10",
+            "0.3",
+            "o.jsonl",
+            "extra"
+        ]))
+        .unwrap_err()
+        .contains("too many positional arguments"));
+    }
+
+    #[test]
+    fn resume_locks_restarts_past_warm_clock_and_accepts_earlier() {
+        let cfg: SpotConfig = serde_json::from_str(
+            r#"{
+              "board": "QcJc9c3d2d",
+              "range_oop": "AcKc,8h7h",
+              "range_ip": "QdQh",
+              "tree": {
+                "starting_pot": 100.0,
+                "effective_stack": 100.0,
+                "oop": [{}, {}, {"bet": [{"PotPct": 100}], "raise": [], "donk": []}],
+                "ip": [{}, {}, {"bet": [], "raise": [], "donk": []}]
+              }
+            }"#,
+        )
+        .unwrap();
+        let spot = Arc::new(Spot::new(cfg).unwrap());
+        let mut solver = Solver::new(spot);
+        for _ in 0..5 {
+            solver.iterate();
+        }
+        solver
+            .lock_node(&[], solver::LockMode::Freeze, "root".into())
+            .unwrap();
+        assert!(solver.locks_moved());
+        resume_locks(&mut solver);
+        assert!(!solver.locks_moved());
+        assert_eq!(solver.iteration, 5);
+
+        while solver.iteration <= solver::warm::WARM_CLOCK + 5 {
+            solver.iterate();
+        }
+        solver.unlock_node(&[]).unwrap();
+        assert!(solver.locks_moved());
+        resume_locks(&mut solver);
+        assert!(!solver.locks_moved());
+        assert_eq!(solver.iteration, solver::warm::WARM_CLOCK);
     }
 }
