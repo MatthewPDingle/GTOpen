@@ -2,11 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.74.2 - 2026-12-28
+## 1.74.3 - 2026-12-28
 
 - Preflop Lab, on the graphics card: tournament games and side games where everyone has the same stack check their accuracy faster. On a small NVIDIA card (a T4) a check of an eight-player bubble game at 20 bb takes 9 seconds instead of 13, and the solve holds about 1.2 GB less of the card's memory. Rounds take about as long as before.
 - The answers are the same to the last digit. Games with different stacks solve as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who suggested it (issue 353).
+
+## 1.74.2 - 2026-12-28
+
+- Three players after the flop with different stacks:
+  - A bet close to the biggest stack that can still call it is now an all-in, as the "All-in threshold %" says. A player who covered both others was measured on their whole stack, so with 100 against 20 and 20 a bet of 19.5 stayed a bet of its own. Such spots get smaller and solve faster.
+  - An all-in for less than a full raise no longer lets a player who has already bet or called raise again, as at the table. They can call or fold.
+- Spots with equal stacks are the same as before. Saved solves open as they were solved; build a spot again to get the new rules.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found both (issue 347).
 
 ## 1.74.1 - 2026-12-28
 
