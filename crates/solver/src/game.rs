@@ -1,6 +1,8 @@
 //! A `Spot` bundles everything needed to solve one postflop scenario:
 //! the built tree, both players' hand lists, and precomputed river strengths.
 
+use std::cell::RefCell;
+
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -693,6 +695,10 @@ pub fn fold_cfv(
     }
 }
 
+thread_local! {
+    static LOWER: RefCell<[f64; NUM_COMBOS]> = const { RefCell::new([0.0; NUM_COMBOS]) };
+}
+
 /// Counterfactual value at a showdown. `out` must be zeroed by the caller;
 /// only hands valid on this river board are written.
 #[allow(clippy::too_many_arguments)]
@@ -710,69 +716,91 @@ pub fn showdown_cfv(
 ) {
     let mine = &eval.sorted[me];
     let opps = &eval.sorted[1 - me];
+    let win = win as f64;
+    let lose = lose as f64;
+    let tie = tie as f64;
+    let need_tie = tie != 0.0;
 
-    let mut t_all = 0f64;
-    let mut s_all = [0f64; 52];
-    for &(_, j) in opps {
-        let r = reach_opp[j as usize] as f64;
-        let h = &hands_opp[j as usize];
-        t_all += r;
-        s_all[h.c1 as usize] += r;
-        s_all[h.c2 as usize] += r;
-    }
+    LOWER.with(|cell| {
+        let mut lower_buf = cell.borrow_mut();
+        let lower = &mut lower_buf[..mine.len()];
 
-    // Pass 1 (ascending): strictly weaker opponent reach for each of my hands.
-    // Keep both sweeps in f64 until the tie mass and payoff are complete.
-    let mut lower = [0f64; NUM_COMBOS];
-    {
-        let mut t = 0f64;
-        let mut s = [0f64; 52];
-        let mut j = 0usize;
-        for &(stren, i) in mine {
-            while j < opps.len() && opps[j].0 < stren {
-                let jj = opps[j].1 as usize;
-                let r = reach_opp[jj] as f64;
-                let h = &hands_opp[jj];
-                t += r;
-                s[h.c1 as usize] += r;
-                s[h.c2 as usize] += r;
-                j += 1;
+        // Pass 1 (ascending): strictly weaker opponent reach for each of my hands.
+        // Keep both sweeps in f64 until the tie mass and payoff are complete.
+        {
+            let mut t = 0f64;
+            let mut s = [0f64; 52];
+            let mut j = 0usize;
+            for (lo, &(stren, i)) in lower.iter_mut().zip(mine) {
+                while j < opps.len() && opps[j].0 < stren {
+                    let jj = opps[j].1 as usize;
+                    let r = reach_opp[jj] as f64;
+                    let h = &hands_opp[jj];
+                    t += r;
+                    s[h.c1 as usize] += r;
+                    s[h.c2 as usize] += r;
+                    j += 1;
+                }
+                let h = &hands_me[i as usize];
+                *lo = t - s[h.c1 as usize] - s[h.c2 as usize];
             }
-            let h = &hands_me[i as usize];
-            lower[i as usize] = t - s[h.c1 as usize] - s[h.c2 as usize];
         }
-    }
 
-    // Pass 2 (descending): strictly stronger opponent reach, then finalize.
-    {
-        let mut t = 0f64;
-        let mut s = [0f64; 52];
-        let mut j = opps.len();
-        for k in (0..mine.len()).rev() {
-            let (stren, i) = mine[k];
-            while j > 0 && opps[j - 1].0 > stren {
-                j -= 1;
-                let jj = opps[j].1 as usize;
-                let r = reach_opp[jj] as f64;
-                let h = &hands_opp[jj];
-                t += r;
-                s[h.c1 as usize] += r;
-                s[h.c2 as usize] += r;
-            }
-            let h = &hands_me[i as usize];
-            let higher = t - s[h.c1 as usize] - s[h.c2 as usize];
-            let same = same_combo_me[i as usize];
-            let same_r = if same != SENTINEL {
-                reach_opp[same as usize]
+        // Pass 2 (descending): strictly stronger opponent reach, then finalize.
+        {
+            let mut t = 0f64;
+            let mut s = [0f64; 52];
+            let mut j = opps.len();
+            if need_tie {
+                let mut t_all = 0f64;
+                let mut s_all = [0f64; 52];
+                for &(_, jj) in opps {
+                    let r = reach_opp[jj as usize] as f64;
+                    let h = &hands_opp[jj as usize];
+                    t_all += r;
+                    s_all[h.c1 as usize] += r;
+                    s_all[h.c2 as usize] += r;
+                }
+                for (&lo, &(stren, i)) in lower.iter().zip(mine).rev() {
+                    while j > 0 && opps[j - 1].0 > stren {
+                        j -= 1;
+                        let jj = opps[j].1 as usize;
+                        let r = reach_opp[jj] as f64;
+                        let h = &hands_opp[jj];
+                        t += r;
+                        s[h.c1 as usize] += r;
+                        s[h.c2 as usize] += r;
+                    }
+                    let h = &hands_me[i as usize];
+                    let higher = t - s[h.c1 as usize] - s[h.c2 as usize];
+                    let same = same_combo_me[i as usize];
+                    let same_r = if same != SENTINEL {
+                        reach_opp[same as usize]
+                    } else {
+                        0.0
+                    };
+                    let valid = t_all - s_all[h.c1 as usize] - s_all[h.c2 as usize] + same_r as f64;
+                    let ti = valid - lo - higher;
+                    out[i as usize] = (win * lo + lose * higher + tie * ti) as f32;
+                }
             } else {
-                0.0
-            };
-            let valid = t_all - s_all[h.c1 as usize] - s_all[h.c2 as usize] + same_r as f64;
-            let lo = lower[i as usize];
-            let ti = valid - lo - higher;
-            out[i as usize] = (win as f64 * lo + lose as f64 * higher + tie as f64 * ti) as f32;
+                for (&lo, &(stren, i)) in lower.iter().zip(mine).rev() {
+                    while j > 0 && opps[j - 1].0 > stren {
+                        j -= 1;
+                        let jj = opps[j].1 as usize;
+                        let r = reach_opp[jj] as f64;
+                        let h = &hands_opp[jj];
+                        t += r;
+                        s[h.c1 as usize] += r;
+                        s[h.c2 as usize] += r;
+                    }
+                    let h = &hands_me[i as usize];
+                    let higher = t - s[h.c1 as usize] - s[h.c2 as usize];
+                    out[i as usize] = (win * lo + lose * higher) as f32;
+                }
+            }
         }
-    }
+    });
 }
 
 /// Accumulate win/tie/valid opponent reach per hand for equity calculation.

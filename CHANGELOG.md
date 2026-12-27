@@ -14,6 +14,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Games without a side game give the same results as before, at the same speed.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
+## 1.73.11 - 2026-12-27
+
+- After the flop, two-player spots solved on the processor are about a tenth faster, or about a twentieth with rake. The answers are the same to the last digit.
+- On a graphics card, two-player flops too big for its memory solve about 4% faster (measured on a Tesla T4), with the same answers. Spots that fit take as long as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu (pull request 360).
+
 ## 1.73.10 - 2026-12-27
 
 - Preflop Lab: a player whose whole stack is exactly one big blind (or one straddle) can call all-in when limps are switched off. That player could only fold, aces included. Build such a game again: one saved before this version does not open.

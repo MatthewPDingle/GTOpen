@@ -153,3 +153,88 @@ fn scales_and_collisions() {
         }
     }
 }
+
+#[test]
+fn showdown_cfv_reuses_thread_local_across_sizes_and_threads() {
+    use rayon::prelude::*;
+
+    // Exact dyadic weights keep both sorted prefix sweeps and direct disjoint
+    // enumeration free of f64 rounding noise so outputs match bit-for-bit.
+    let check_all = |s: &Spot, p: usize, payouts: [f32; 3]| {
+        let (own, opp) = (&s.hands[p], &s.hands[1 - p]);
+        let reach: Vec<f32> = (0..opp.len())
+            .map(|j| (((j * 5 + 3) % 7) + 1) as f32 / 8.0)
+            .collect();
+        let [win, lose, tie] = payouts;
+        let mut got = vec![0f32; own.len()];
+        showdown_cfv(
+            s.river.get(&Dealt::default()),
+            p,
+            own,
+            opp,
+            &reach,
+            &s.same_combo[p],
+            win,
+            lose,
+            tie,
+            &mut got,
+        );
+        let rank = |h: &HandInfo| {
+            let mut cards = s.board.clone();
+            cards.extend([h.c1, h.c2]);
+            evaluate7(&cards)
+        };
+        let opp_ranks: Vec<u32> = opp.iter().map(rank).collect();
+        for (i, h) in own.iter().enumerate() {
+            let hr = rank(h);
+            let mut exact = 0f64;
+            for ((oh, &or), &w) in opp.iter().zip(&opp_ranks).zip(&reach) {
+                if h.mask & oh.mask == 0 {
+                    let v = if hr > or {
+                        win
+                    } else if hr < or {
+                        lose
+                    } else {
+                        tie
+                    };
+                    exact += w as f64 * v as f64;
+                }
+            }
+            assert_eq!(got[i], exact as f32, "hand {i} payouts={payouts:?}");
+        }
+    };
+
+    let wide = spot(
+        "AsKdQcJh2s",
+        "AA-88,AK-AT,KQ-KT,QJ-QT,JT,98s,87s",
+        "AA-88,AK-AT,KQ-KT,QJ-QT,JT,98s,87s",
+        0.0,
+    );
+    let tiny = spot("2s3d5h8cTs", "AhKh,AsKs", "AhKh,AsKs,QdJd", 0.0);
+    assert!(wide.hands[0].len() > 100 && tiny.hands[0].len() == 2);
+
+    // Same thread: large -> tiny -> large with both tie == 0 and tie != 0.
+    for payouts in [[7., -7., 0.], [6.5, -7., -0.25]] {
+        check_all(&wide, 0, payouts);
+        check_all(&tiny, 0, payouts);
+        check_all(&wide, 1, payouts);
+        check_all(&tiny, 1, payouts);
+    }
+
+    // Parallel threads share no state through the thread-local scratch buffer.
+    let jobs: Vec<(bool, usize, [f32; 3])> = (0..16)
+        .map(|k| {
+            let is_wide = k % 2 == 0;
+            let p = (k / 2) % 2;
+            let payouts = if k % 4 < 2 {
+                [7., -7., 0.]
+            } else {
+                [6.5, -7., -0.25]
+            };
+            (is_wide, p, payouts)
+        })
+        .collect();
+    jobs.into_par_iter().for_each(|(is_wide, p, payouts)| {
+        check_all(if is_wide { &wide } else { &tiny }, p, payouts);
+    });
+}
