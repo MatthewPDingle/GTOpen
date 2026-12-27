@@ -544,6 +544,26 @@ impl PreflopSolver {
         }
     }
 
+    /// Clear learned flop corrections when learning starts over from
+    /// iteration 0 (`reset_learning`), so the fresh solve starts from
+    /// balanced / check-down and never collides with the old `fresh_at` round.
+    pub(crate) fn leaf_reset(&mut self) {
+        if let Some(st) = self.leaf.as_mut() {
+            st.corr.clear();
+            st.latest.clear();
+            st.aside = None;
+            st.refreshes = 0;
+            st.fresh_at = None;
+            st.version = st.version.wrapping_add(1);
+        }
+        if let Some(st) = self.leaf3.as_mut() {
+            st.corr.clear();
+            st.refreshes = 0;
+            st.fresh_at = None;
+            st.version = st.version.wrapping_add(1);
+        }
+    }
+
     /// Run the net on the current average strategies if it has not been
     /// (the corrections the solve prices with are left as they are).
     fn leaf_bring_latest(&mut self) {

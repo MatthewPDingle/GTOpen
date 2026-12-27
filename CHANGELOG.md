@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.73.3 - 2026-12-27
+
+- Preflop Lab: solving again after you change a seat's model starts with fresh flop values. It used to begin with the ones from the game before. Putting a modeled big blind back to Solver took 850 rounds in place of 1,050 in a three-seat game, and gives the answer a new game gives.
+- After HERO is switched on or off, the next accuracy check works out the flop values again for the ranges as they are now.
+- A game saved with HERO on shows the "trust the read" dial as soon as it is loaded.
+- For programs that use GTOpen's API: a locked preflop spot can have its own mix of raise sizes for every hand, there is a list of the locks, and one call removes them all. A solve that is continued no longer starts its averages again because of a lock it has already answered, and the table does so after hero mode when it has not. The page has no control for preflop locks yet.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu (pull request 344).
+
 ## 1.73.2 - 2026-12-27
 
 - Three-player pots in tournaments: when two players went out in the same hand, each could get the other's prize. The player who started the hand with more chips finishes higher, and is now always paid that way. In a test on 400 spots with payouts and no bounties about one in five was touched, the worst by many big blinds. Solve such a spot again to get the right play.
