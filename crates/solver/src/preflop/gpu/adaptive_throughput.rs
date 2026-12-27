@@ -75,6 +75,7 @@ impl PreflopGpu {
         s: &PreflopSolver,
         budget_mb: u64,
     ) -> Result<(Self, ThroughputSelection), String> {
+        crate::gpu::ensure_nvrtc()?;
         // ICM games keep the normal plan, whose terminal kernels read the
         // per-traverser ICM coefficients; so does the trust dial, whose
         // passes swap the seat modes those kernels read.
@@ -104,7 +105,9 @@ impl PreflopGpu {
         // Dropping the probe first tears it down and repeats CUDA initialization.
         let probe = CudaContext::new(0);
         let free = match &probe {
-            Ok(ctx) => ctx.mem_get_info().map(|(free, _)| free).map_err(e),
+            Ok(ctx) => crate::gpu::wddm::vram_info_bytes_for(ctx)
+                .map(|(free, _)| usize::try_from(free).unwrap_or(usize::MAX))
+                .ok_or_else(|| "CUDA memory info unavailable".to_string()),
             Err(error) => Err(e(error)),
         };
         let result = Self::in_one_piece_or_parts(s, budget_mb, free, probe.is_ok());
@@ -119,8 +122,11 @@ impl PreflopGpu {
         s: &PreflopSolver,
         budget_mb: u64,
     ) -> Result<(Self, ThroughputSelection), String> {
+        crate::gpu::ensure_nvrtc()?;
         let probe = CudaContext::new(0).map_err(e)?;
-        let free = probe.mem_get_info().map(|(free, _)| free).map_err(e);
+        let free = crate::gpu::wddm::vram_info_bytes_for(&probe)
+            .map(|(free, _)| usize::try_from(free).unwrap_or(usize::MAX))
+            .ok_or_else(|| "CUDA memory info unavailable".to_string());
         Self::adaptive_with_offsets(s, budget_mb, free, true, false)
     }
 

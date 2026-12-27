@@ -25,7 +25,8 @@ export function sizeText(mb) {
 const CARD_MARGIN_MB = 512;
 
 /** The card's side of a plan: 'fits' | 'too_big' (even for an empty card) |
- *  'busy' (too little free right now) | 'none' | 'off' | 'unsupported'.
+ *  'busy' (too little free right now) | 'none' | 'no_library' (NVIDIA's NVRTC
+ *  is not installed) | 'off' | 'unsupported'.
  *  A server from before `card` is read from the rest of its plan. */
 export function cardState(plan) {
   if (plan.card) return plan.card;
@@ -49,6 +50,7 @@ export function cardText(plan) {
     case 'busy': return `GPU memory: needs ${need}, only ${sizeText(plan.gpu_free_mb)} free now \u2014 no room\u00a0\u2717`;
     case 'off': return 'GPU: switched off for GTOpen (SOLVER_GPU=0)';
     case 'unsupported': return 'GPU: this copy of GTOpen cannot use one';
+    case 'no_library': return 'GPU: one NVIDIA library is still missing \u2014 see Quick start in the README';
     default: return 'GPU: no NVIDIA GPU found';
   }
 }
