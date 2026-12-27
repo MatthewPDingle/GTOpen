@@ -56,6 +56,8 @@ jobs:
 
           ![Progress](progress.svg)
 
+          ![Types of data](types.svg)
+
           [Contributors](contributors.md)
           MD
           git init -q -b datagen-progress

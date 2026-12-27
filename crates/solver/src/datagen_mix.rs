@@ -21,6 +21,10 @@
 //!   pot, stack and rake, taken from a GTOpen preflop solve) on a random
 //!   flop. The list is a file in the public dataset, pinned by its SHA-256.
 //!
+//! A mix of flops has a job hold flop solves. One with a turn plan
+//! ([`TurnPlan`], generator v8 on) has it hold turn spots instead, made from
+//! the flop spots its parts draw (`crate::datagen_turn`).
+//!
 //! A mix can also carry card rules ([`CardRule`], generator v6 on). A card
 //! only solves trees that fit its memory, so small cards fill the pool with
 //! small trees while the big ones depend on the few big cards. A card rule
@@ -149,6 +153,26 @@ pub const MAX_CARD_RULES: usize = 8;
 /// The first generator that reads card rules.
 pub const CARD_RULES_GENERATOR: u32 = 6;
 
+/// How a mix of turn spots is made (`crate::datagen_turn`). A job is a number
+/// of deals of `spots` examples each. A deal is either `reached`: one flop of
+/// the mix is solved for a random number of `rounds`, and its spots are the
+/// ends of some of its lines on some turn cards; or random: every spot is a
+/// turn of its own with random ranges, and no flop is solved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnPlan {
+    /// The chance of a deal to be `reached` (0: random spots only, which
+    /// even a computer without a graphics card makes quickly).
+    pub reached: f64,
+    /// Turn spots per deal.
+    pub spots: u32,
+    /// Fewest and most rounds a flop is solved for (drawn log-uniform).
+    pub rounds: [u32; 2],
+}
+
+/// Most turn spots a deal may hold: fewer than a flop line has turn cards.
+pub const MAX_TURN_SPOTS: u32 = 40;
+
 /// One published game mix.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -176,6 +200,9 @@ pub struct Mix {
     /// passes the mix over and solves the one before it, which still counts.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub min_card_gb: f64,
+    /// Turn spots instead of flops (generator v8 on, two players).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<TurnPlan>,
 }
 
 fn two() -> u32 {
@@ -231,7 +258,7 @@ fn is_sha256(s: &str) -> bool {
 
 impl Mix {
     /// Bounds on everything a mix can say. A mix that passes can only make a
-    /// generator solve heads-up flop spots of ordinary size.
+    /// generator solve flop and turn spots of ordinary size.
     pub fn check(&self) -> Result<(), String> {
         let what = format!("mix {}", self.id);
         if self.id == 0 || self.id > datagen::MAX_MIX_ID {
@@ -287,6 +314,32 @@ impl Mix {
                 "{what}: min_card_gb needs generator v{} (needs_generator)",
                 crate::datagen3::PLAYERS3_GENERATOR
             ));
+        }
+        if let Some(t) = &self.turn {
+            let needs = crate::datagen_turn::TURN_GENERATOR;
+            if self.needs_generator < needs {
+                return Err(format!(
+                    "{what}: turn spots need generator v{needs} (needs_generator)"
+                ));
+            }
+            if self.players != 2 {
+                return Err(format!("{what}: turn spots are of two players"));
+            }
+            if !(t.reached.is_finite() && (0.0..=1.0).contains(&t.reached)) {
+                return Err(format!("{what}: turn reached {} (0 to 1)", t.reached));
+            }
+            if !(1..=MAX_TURN_SPOTS).contains(&t.spots) {
+                return Err(format!(
+                    "{what}: {} turn spots a deal (1 to {MAX_TURN_SPOTS})",
+                    t.spots
+                ));
+            }
+            if !(1 <= t.rounds[0] && t.rounds[0] <= t.rounds[1] && t.rounds[1] <= 2000) {
+                return Err(format!(
+                    "{what}: turn rounds {:?} is not a range within 1 to 2000",
+                    t.rounds
+                ));
+            }
         }
         let mut last_cap = 0.0;
         for r in &self.card_rules {
@@ -369,10 +422,20 @@ impl Mix {
         Ok(())
     }
 
-    /// A short fingerprint of what the mix draws (its id, parts and card
-    /// rules; not the note). Written in every job header.
+    /// A short fingerprint of what the mix draws (its id, parts, card rules
+    /// and turn plan; not the note). Written in every job header.
     pub fn key(&self) -> String {
-        let text = if self.players != 2 || self.min_card_gb != 0.0 {
+        let text = if let Some(turn) = &self.turn {
+            serde_json::to_string(&(
+                self.id,
+                &self.parts,
+                &self.card_rules,
+                self.players,
+                self.min_card_gb,
+                turn,
+            ))
+            .expect("mix json")
+        } else if self.players != 2 || self.min_card_gb != 0.0 {
             serde_json::to_string(&(
                 self.id,
                 &self.parts,
@@ -387,6 +450,17 @@ impl Mix {
             serde_json::to_string(&(self.id, &self.parts, &self.card_rules)).expect("mix json")
         };
         format!("{:016x}", datagen::fnv1a(text.as_bytes()))
+    }
+
+    /// Fails unless the mix's jobs hold two-player flop solves.
+    fn is_heads_up_flops(&self) -> Result<(), String> {
+        if self.players != 2 {
+            Err(format!("mix {} is a {}-player mix", self.id, self.players))
+        } else if self.turn.is_some() {
+            Err(format!("mix {} is a mix of turn spots", self.id))
+        } else {
+            Ok(())
+        }
     }
 
     /// The card rule a card with memory cap `cap_gb` follows (None: no cap,
@@ -420,11 +494,16 @@ impl Mix {
     /// The mix in a few plain words per part, for the generator's window.
     pub fn summary(&self) -> String {
         let who = if self.players == 3 {
-            "three-player flops: "
+            "three-player flops: ".to_string()
+        } else if let Some(t) = &self.turn {
+            format!(
+                "turn spots, {:.0}% of them from solved flops: ",
+                t.reached * 100.0
+            )
         } else {
-            ""
+            String::new()
         };
-        who.to_string()
+        who
             + &self
                 .parts
                 .iter()
@@ -686,9 +765,7 @@ impl Book {
         cap_gb: Option<f64>,
     ) -> Result<ExampleInputs, String> {
         let mix = self.ready_mix(mix_id)?;
-        if mix.players != 2 {
-            return Err(format!("mix {mix_id} is a {}-player mix", mix.players));
-        }
+        mix.is_heads_up_flops()?;
         if cap_gb.is_none() && mix.rule_for(None).is_none() {
             return Ok(self.draw(mix, job, index, 0)); // nothing to choose by size: no tree is built
         }
@@ -704,16 +781,38 @@ impl Book {
         index: u32,
         cap_gb: Option<f64>,
     ) -> Result<(ExampleInputs, u64), String> {
+        self.ready_mix(mix_id)?.is_heads_up_flops()?;
+        self.flop_of_mix(mix_id, job, index, cap_gb)
+    }
+
+    /// The two-player flop spot number `index` of job `job`, one whose tree
+    /// fits `cap_gb`, and the estimated size of that tree: an example of a
+    /// mix of flops, or the flop a deal of a turn mix is played on.
+    pub(crate) fn flop_of_mix(
+        &self,
+        mix_id: u32,
+        job: u64,
+        index: u32,
+        cap_gb: Option<f64>,
+    ) -> Result<(ExampleInputs, u64), String> {
         let mix = self.ready_mix(mix_id)?;
-        if mix.players != 2 {
-            return Err(format!("mix {mix_id} is a {}-player mix", mix.players));
-        }
         Ok(choose(
             cap_gb,
             mix.rule_for(cap_gb),
             |attempt| self.draw(mix, job, index, attempt),
             |attempt| datagen::attempt_coin(datagen::MIX_SEED_VERSION, job, index, attempt),
         ))
+    }
+
+    /// [`Book::flop_of_mix`] for a flop that nobody will solve: its first
+    /// draw, however big its tree would be (no tree is built).
+    pub(crate) fn flop_of_mix_any_size(
+        &self,
+        mix_id: u32,
+        job: u64,
+        index: u32,
+    ) -> Result<ExampleInputs, String> {
+        Ok(self.draw(self.ready_mix(mix_id)?, job, index, 0))
     }
 
     /// [`Book::sized_inputs`] for a three-player mix: the inputs of example
@@ -1863,5 +1962,91 @@ mod tests {
             "the earlier answer, without reading the file again"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_turn_mix_makes_deals_of_turn_spots() {
+        use crate::datagen_turn::{Deal, TURN_GENERATOR};
+        let turn = |id: u32, reached: f64| {
+            let mut m = mix(serde_json::json!([random_part(1.0)]));
+            m["id"] = id.into();
+            m["needs_generator"] = TURN_GENERATOR.into();
+            m["turn"] = serde_json::json!({"reached": reached, "spots": 6, "rounds": [20, 300]});
+            m
+        };
+        let mut book = Book::default();
+        assert!(book
+            .add_text(&file(vec![turn(2, 0.0), turn(3, 0.5)]))
+            .unwrap()
+            .is_empty());
+        assert_ne!(book.mixes[&2].key(), {
+            let mut m = book.mixes[&2].clone();
+            m.turn.as_mut().unwrap().rounds = [20, 301];
+            m.key()
+        });
+        assert!(book.mixes[&3].summary().starts_with("turn spots, 50%"));
+        let job = |id| datagen::mix_job("me", id, 0);
+        // its jobs are not flop jobs
+        assert!(book.inputs(2, job(2), 0, None).unwrap_err().contains("turn"));
+        let mut boards = BTreeSet::new();
+        for d in 0..4 {
+            let Deal::Random(spots) = book.turn_deal(2, job(2), d, Some(6.0)).unwrap() else {
+                panic!("a mix without solved flops made one");
+            };
+            assert_eq!(spots.len(), 6);
+            for (i, s) in spots.iter().enumerate() {
+                assert_eq!((s.job, s.index), (job(2), d * 6 + i as u32));
+                assert_eq!((s.source.as_str(), &s.flop), ("random", &None));
+                assert!(s.stack_bb > 0.0 && s.pot_bb >= 4.5);
+                assert_eq!(s.board.len(), 8);
+                boards.insert(s.board.clone());
+            }
+            // the same whatever card it is drawn for: nothing here depends on a tree's size
+            let Deal::Random(again) = book.turn_deal(2, job(2), d, None).unwrap() else {
+                panic!()
+            };
+            assert_eq!(spots, again);
+        }
+        assert!(boards.len() > 20, "every random spot has a board of its own");
+        // half the deals of the other mix are played from a solved flop, all six spots from the same one
+        let mut reached = 0;
+        for d in 0..12 {
+            if let Deal::Reached {
+                flop,
+                rounds,
+                spots,
+            } = book.turn_deal(3, job(3), d, Some(6.0)).unwrap()
+            {
+                reached += 1;
+                assert!((20..=300).contains(&rounds));
+                for (s, actions) in &spots {
+                    let from = s.flop.as_ref().unwrap();
+                    assert_eq!(s.board[..6], flop.board);
+                    assert_eq!((from.rounds, from.pot_bb), (rounds, flop.pot_bb));
+                    assert_eq!(from.line.len(), actions.len());
+                    assert!(from.tree_bytes <= 6_000_000_000);
+                    assert!(s.range[0].is_empty(), "read off the solve later");
+                }
+            }
+        }
+        assert!((2..=10).contains(&reached), "{reached} of 12");
+        // what a turn plan may not say
+        for (bad, why) in [
+            (serde_json::json!({"reached": 1.5, "spots": 6, "rounds": [20, 300]}), "reached"),
+            (serde_json::json!({"reached": 0, "spots": 0, "rounds": [20, 300]}), "spots"),
+            (serde_json::json!({"reached": 0, "spots": 49, "rounds": [20, 300]}), "spots"),
+            (serde_json::json!({"reached": 0, "spots": 6, "rounds": [300, 20]}), "rounds"),
+            (serde_json::json!({"reached": 0, "spots": 6, "rounds": [0, 20]}), "rounds"),
+        ] {
+            let mut m = turn(4, 0.0);
+            m["turn"] = bad;
+            let said = book.add_text(&file(vec![m])).unwrap();
+            assert!(said[0].contains(why), "{said:?}");
+        }
+        for (key, value) in [("needs_generator", 7), ("players", 3)] {
+            let mut m = turn(4, 0.0);
+            m[key] = value.into();
+            assert_eq!(book.add_text(&file(vec![m])).unwrap().len(), 1, "{key}");
+        }
     }
 }

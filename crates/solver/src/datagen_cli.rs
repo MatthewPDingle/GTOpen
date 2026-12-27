@@ -17,6 +17,8 @@ use super::{solve_quiet, EnvOpts, WhenFull};
 
 #[path = "datagen3_cli.rs"]
 mod three;
+#[path = "datagen_turn_cli.rs"]
+mod turn;
 
 const USAGE: &str = "usage:
   solve-cli datagen run --contributor LOGIN [--out DIR] [--jobs N] [--hours H]
@@ -34,6 +36,7 @@ const USAGE: &str = "usage:
   solve-cli datagen solve3 DIR [--max-vram GB] [--reserve-gb G] [--target PCT] [--max-iters N] [--max-minutes M]
                         (solve DIR/inputs3.jsonl into DIR/job3-leaves.jsonl; carries on where it stopped)
   solve-cli datagen job JOB [--contributor LOGIN] [--out DIR] [--max-vram GB] [--per-job N] [--target PCT] [--max-iters N]
+                        (one job by its number, which also names its game mix: flops, three-player flops or turn spots)
   solve-cli datagen sizes JOB [--per-job N]   (estimated GPU memory per example)
   solve-cli datagen inputs JOB [INDEX] [--per-job N] [--max-vram GB]
   solve-cli datagen spot JOB INDEX          (the example as a solve-cli spot config)
@@ -66,6 +69,8 @@ struct Opts {
     workers: u64,
     per_job: u32,
     target: f64,
+    /// --target was given (a turn job has its own default).
+    target_set: bool,
     max_iters: u32,
     sample: usize,
     max_mean: f64,
@@ -97,6 +102,7 @@ fn parse(rest: &[String]) -> Opts {
         workers: 1,
         per_job: datagen::DEFAULT_PER_JOB,
         target: 0.5,
+        target_set: false,
         max_iters: 1000,
         sample: 3,
         max_mean: 0.01,
@@ -166,6 +172,7 @@ fn parse(rest: &[String]) -> Opts {
             }
             "--target" => {
                 o.target = num(need(i), a);
+                o.target_set = true;
                 i += 1;
             }
             "--max-iters" => {
@@ -533,7 +540,12 @@ pub fn run(rest: &[String], env: &EnvOpts) {
             let sync = mix_for(&o, mix).unwrap_or_else(|e| match e {
                 MixProblem::Unknown(msg) | MixProblem::Later(msg) => fail(msg),
             });
-            match run_job(job, &who, &o, env, &sync.book, mix) {
+            let ran = if sync.book.mixes[&mix].turn.is_some() {
+                turn::run_job_turn(job, &who, &o, env, &sync.book, mix)
+            } else {
+                run_job(job, &who, &o, env, &sync.book, mix)
+            };
+            match ran {
                 Ok(p) => println!("wrote {}", p.display()),
                 Err(e) => {
                     eprintln!("job {job} failed: {e}");
@@ -1163,11 +1175,9 @@ fn run_loop(o: &Opts, env: &EnvOpts) {
     }
     let t0 = std::time::Instant::now();
     println!(
-        "datagen: contributor {login}, worker {}/{}, {} examples per job, target {}% pot, {}, trees up to {} -> {}",
+        "datagen: contributor {login}, worker {}/{}, {}, trees up to {} -> {}",
         o.worker,
         o.workers,
-        o.per_job,
-        o.target,
         if use_gpu() { "GPU" } else { "CPU" },
         vram_cap(o).map(|c| format!("{c} GB")).unwrap_or_else(|| "any size".into()),
         o.out.join(&login).display()
@@ -1242,13 +1252,18 @@ fn run_loop(o: &Opts, env: &EnvOpts) {
         let job = datagen::mix_job(&login, id, k);
         k += o.workers;
         let three = sync.book.mixes[&id].players == 3;
-        if job_path(&o.out, &login, job).exists() || three::job_path3(&o.out, &login, job).exists()
+        let turns = sync.book.mixes[&id].turn.is_some();
+        if job_path(&o.out, &login, job).exists()
+            || three::job_path3(&o.out, &login, job).exists()
+            || turn::job_path_turn(&o.out, &login, job).exists()
         {
             continue; // finished in an earlier run
         }
         let tj = std::time::Instant::now();
         let ran = if three {
             three::run_job3(job, &login, o, &sync.book, id, vram_cap3(o))
+        } else if turns {
+            turn::run_job_turn(job, &login, o, env, &sync.book, id)
         } else {
             run_job(job, &login, o, env, &sync.book, id)
         };
@@ -1338,6 +1353,12 @@ fn verify(o: &Opts, env: &EnvOpts) {
         .is_ok_and(|v| v["format"] == solver::datagen3::FORMAT3)
     {
         three::verify3(file, o);
+    }
+    // so has a job file of turn spots
+    if serde_json::from_str::<serde_json::Value>(&first)
+        .is_ok_and(|v| v["format"] == solver::datagen_turn::FORMAT_TURN)
+    {
+        turn::verify_turn(file, o, env);
     }
     // a file of solves shared from the app: its own header, tags and limits
     if serde_json::from_str::<serde_json::Value>(&first)

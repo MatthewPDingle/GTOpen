@@ -5,7 +5,8 @@
     python tools/datagen/progress_chart.py --out site/   # fetch from the dataset
 
 Writes progress.svg (cumulative validated examples over time, with the
-go/no-go and goal marks) and contributors.md. Standard library only, so the
+go/no-go and goal marks), types.svg (what those examples are) and
+contributors.md. Standard library only, so the
 GitHub Action needs no installs. A missing progress.json renders an empty
 "not started" chart.
 
@@ -24,6 +25,12 @@ ones were still short. With "by_pot_type" the bar counts a pot type only up
 to what it needs, and a row per pot type shows which ones are short (the
 events' "spot_types"). Under the stages one line gives the pool's examples by
 game size, for the examples that record it (the events' "sizes").
+
+A second picture, types.svg, shows what the data is made of: a row for each
+type in config.json's "types", with how many the pool holds, how many it
+should hold first ("goal") and whether it is what contributors solve now
+("now"). A type counts the lists it names ("lists"), the merges of a kind
+("kind": "real" or "user"), or, with "rest", everything no other type counts.
 """
 
 import argparse
@@ -42,7 +49,21 @@ STAGE_H, BAR_H = 42, 24       # a stage's row under the graph, and the extra roo
 TYPE_H = 17                   # a pot type's row under a target bar
 SIZES_H = 26                  # the line of game sizes under the stages
 POT_TYPES = (("limped", "Limped pots"), ("srp", "Single-raised pots"), ("3bet", "3-bet pots"), ("4bet", "4-bet pots"))
+SHORT = {"limped": "limped", "srp": "raised", "3bet": "3-bet", "4bet": "4-bet"}
 SIZE_BANDS = (("0-6", "under 6 GB"), ("6-12", "6 to 12 GB"), ("12-19", "12 to 19 GB"), ("19+", "over 19 GB"))
+
+STYLE = """<style>
+  .bg{fill:#fcfcfb}.t1{fill:#0b0b0b}.t2{fill:#52514e}.grid{stroke:#e4e3df}.axis{stroke:#b9b8b2}
+  .mark{stroke:#8a8983;stroke-dasharray:5 4}.line{stroke:#2a78d6;fill:none}.area{fill:#2a78d6;fill-opacity:.12}
+  .dot{fill:#2a78d6;stroke:#fcfcfb}.stage{stroke:#8a8983;stroke-dasharray:2 4}.num{fill:#52514e}.numt{fill:#fcfcfb}
+  .rule{stroke:#e4e3df}.track{fill:#e4e3df}.fill{fill:#2a78d6}.now{fill:#1f66bd}
+  text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+  @media (prefers-color-scheme: dark){
+    .bg{fill:#1a1a19}.t1{fill:#f0efec}.t2{fill:#c3c2b7}.grid{stroke:#33332f}.axis{stroke:#5a5953}
+    .mark{stroke:#8f8e87}.line{stroke:#3987e5}.area{fill:#3987e5;fill-opacity:.18}.dot{fill:#3987e5;stroke:#1a1a19}
+    .stage{stroke:#8f8e87}.num{fill:#c3c2b7}.numt{fill:#1a1a19}.rule{stroke:#33332f}.track{fill:#33332f}.fill{fill:#3987e5}.now{fill:#6fabf2}
+  }
+</style>"""
 
 
 def load_config():
@@ -153,6 +174,62 @@ def target_rows(target, done, done_by_type):
     return sum(min(have, need) for _, have, need in rows), want, rows
 
 
+def type_rows(progress, types):
+    """config.json's "types" with what the pool holds of each: [(type, have)]."""
+    done, events = spots(progress), progress.get("events", [])
+    total = sum(int(e["examples"]) for e in events)
+    have = [sum(done.get(name, 0) for name in t.get("lists", []))
+            + sum(int(e["examples"]) for e in events if t.get("kind") and e.get("kind") == t["kind"]) for t in types]
+    rest = max(total - sum(have), 0)
+    return [(t, rest if t.get("rest") else n) for t, n in zip(types, have)]
+
+
+def render_types_svg(progress, cfg):
+    """What the data is made of: a row for each type, with what the pool holds of it and its first goal."""
+    rows, by_type = type_rows(progress, cfg["types"]), spot_types(progress)
+    total = sum(n for _, n in rows)
+    left, bar = 24, 300                 # the bars' start and length
+    top, row = 82, 66
+    full = top + row * len(rows) + 6
+    updated = progress.get("updated", "never")[:16].replace("T", " ")
+    title = f"What the {total:,} training examples are"
+    told = " ".join(f"{t['name']}: {n:,}" + (f" of {int(t['goal']):,}" if t.get("goal") else "")
+                    + (", being solved now." if t.get("now") else ".") for t, n in rows)
+    o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {full}" width="{W}" height="{full}" '
+         f'role="img" aria-labelledby="t d">',
+         f'<title id="t">GTOpen value-net training data by type</title>', f'<desc id="d">{escape(told)}</desc>', STYLE,
+         f'<rect class="bg" width="{W}" height="{full}" rx="8"/>',
+         f'<text class="t1" x="{left}" y="30" font-size="17" font-weight="600">{escape(title)}</text>',
+         f'<text class="t2" x="{left}" y="50" font-size="12.5">Each bar fills up to the first goal for that type · '
+         f'updated {updated}{" UTC" if updated != "never" else ""}</text>']
+    y = top
+    for t, n in rows:
+        goal = int(t.get("goal") or 0)
+        o.append(f'<line class="rule" x1="{left}" x2="{W - left}" y1="{y - 14}" y2="{y - 14}" stroke-width="1"/>')
+        now = '<tspan class="now" font-weight="600"> · solving now</tspan>' if t.get("now") else ""
+        o.append(f'<text class="t1" x="{left}" y="{y + 5}" font-size="13"><tspan font-weight="600">{escape(t["name"])}</tspan>{now}</text>')
+        o.append(f'<text class="t2" x="{left}" y="{y + 22}" font-size="12">{escape(t["for"])}</text>')
+        if goal:
+            o.append(f'<rect class="track" x="{left}" y="{y + 32}" width="{bar}" height="9" rx="4.5"/>')
+            if n:
+                o.append(f'<rect class="fill" x="{left}" y="{y + 32}" width="{max(bar * min(n / goal, 1), 9):.1f}" '
+                         f'height="9" rx="4.5"/>')
+        said = f"of {goal:,}{' · goal reached' if n >= goal else ''}" if goal else "solved, no goal set"
+        o.append(f'<text class="t2" x="{left + bar + 12 if goal else left}" y="{y + 41}" font-size="12.5">'
+                 f'<tspan class="t1" font-weight="600">{n:,}</tspan> {said}</text>')
+        by = {}
+        for name in t.get("lists", []):
+            for pot_type, k in by_type.get(name, {}).items():
+                by[pot_type] = by.get(pot_type, 0) + k
+        if by:
+            whole = sum(by.values())
+            parts = " · ".join(f"{SHORT[key]} {100 * by.get(key, 0) / whole:.0f}%" for key, _ in POT_TYPES)
+            o.append(f'<text class="t2" x="{W - left}" y="{y + 41}" font-size="11.5" text-anchor="end">{escape(parts)}</text>')
+        y += row
+    o.append("</svg>")
+    return "\n".join(o) + "\n"
+
+
 def time_label(t, span_s):
     if span_s <= 2 * 86400:
         return t.strftime("%b %d %H:%M UTC").replace(" 0", " ")
@@ -197,18 +274,7 @@ def render_svg(progress, cfg, now=None):
                     for i, s in enumerate(stages, 1))
     o.append(f'<desc id="d">Cumulative validated examples over time. Go/no-go check at {gate:,}, '
              f'goal {goal:,}. {pct:.1f}% of goal. {escape(told)}</desc>')
-    o.append("""<style>
-  .bg{fill:#fcfcfb}.t1{fill:#0b0b0b}.t2{fill:#52514e}.grid{stroke:#e4e3df}.axis{stroke:#b9b8b2}
-  .mark{stroke:#8a8983;stroke-dasharray:5 4}.line{stroke:#2a78d6;fill:none}.area{fill:#2a78d6;fill-opacity:.12}
-  .dot{fill:#2a78d6;stroke:#fcfcfb}.stage{stroke:#8a8983;stroke-dasharray:2 4}.num{fill:#52514e}.numt{fill:#fcfcfb}
-  .rule{stroke:#e4e3df}.track{fill:#e4e3df}.fill{fill:#2a78d6}
-  text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
-  @media (prefers-color-scheme: dark){
-    .bg{fill:#1a1a19}.t1{fill:#f0efec}.t2{fill:#c3c2b7}.grid{stroke:#33332f}.axis{stroke:#5a5953}
-    .mark{stroke:#8f8e87}.line{stroke:#3987e5}.area{fill:#3987e5;fill-opacity:.18}.dot{fill:#3987e5;stroke:#1a1a19}
-    .stage{stroke:#8f8e87}.num{fill:#c3c2b7}.numt{fill:#1a1a19}.rule{stroke:#33332f}.track{fill:#33332f}.fill{fill:#3987e5}
-  }
-</style>""")
+    o.append(STYLE)
     o.append(f'<rect class="bg" width="{W}" height="{full}" rx="8"/>')
     o.append(f'<text class="t1" x="{L}" y="28" font-size="17" font-weight="600">{escape(title)}</text>')
     updated = progress.get("updated", "never")[:16].replace("T", " ")
@@ -346,11 +412,13 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "progress.svg"), "w", encoding="utf-8") as f:
         f.write(render_svg(progress, cfg))
+    with open(os.path.join(args.out, "types.svg"), "w", encoding="utf-8") as f:
+        f.write(render_types_svg(progress, cfg))
     with open(os.path.join(args.out, "contributors.md"), "w", encoding="utf-8") as f:
         f.write(render_table(progress))
     with open(os.path.join(args.out, "progress.json"), "w") as f:
         json.dump(progress, f, indent=1)
-    print(f"wrote {args.out}/progress.svg, contributors.md, progress.json")
+    print(f"wrote {args.out}/progress.svg, types.svg, contributors.md, progress.json")
 
 
 if __name__ == "__main__":
