@@ -1,5 +1,6 @@
 // The report queue (web/js/reports.js) on the page's own index.html against a
-// small server made up here: a report that failed is not called done.
+// small server made up here: a report that failed is not called done, and one
+// that waits for a My Hands check says so.
 // node tools/test_report_run.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -14,6 +15,7 @@ document.body.innerHTML = web('index.html').replace(/^[\s\S]*<body[^>]*>|<\/body
 El.prototype.insertAdjacentElement = function (where, e) { if (where === 'beforebegin') this.before(e); else this.after(e); return e; };
 
 const told = [], files = {};
+let queued = null;   // the answer to RUN REPORT
 let status = { running: false, name: '', done: 0, total: 25, queue: [] };
 // the page looks at a running report two seconds after the last look: twenty times as soon here
 const later = globalThis.setTimeout;
@@ -21,6 +23,8 @@ globalThis.setTimeout = (f, ms, ...more) => later(f, ms === 2000 ? 100 : ms, ...
 globalThis.fetch = async (url, opt = {}) => {
   const path = String(url).split('?')[0];
   if (path === '/api/reports/get') { const file = files[JSON.parse(opt.body).name]; return file ? reply(200, file) : reply(400, { error: 'not there any more' }); }
+  if (path === '/api/reports/queue') return reply(200, queued);
+  if (path === '/api/reports/queue/remove') { status = { ...status, queue: status.queue.filter(q => q.id !== JSON.parse(opt.body).id) }; return reply(200, { ok: true }); }
   if (path === '/api/reports/status') return reply(200, status);
   if (path === '/api/reports') return reply(200, []);
   if (path === '/api/version') return reply(200, { version: '1', server_level: 99 });
@@ -58,6 +62,33 @@ assert.deepEqual(says(), ['“four” failed: no room on the disk', '“three”
 status = { ...line(''), name: 'five', error: '' };
 await wait(300);
 assert.deepEqual(says(), ['“five” done OPEN']);
+
+// ----- RUN REPORT during a My Hands check: the report waits, and the one before it did not end now -----
+queued = { ok: true, queued: true, position: 1, id: 6, behind_hands: true };
+status = { ...line('', ['six']), name: 'five', error: '' };
+els.name.value = 'six';
+els.run.click();
+await wait(300);
+assert.deepEqual(says(), ['report "six" added to the queue, place 1; it starts when the My Hands check ends']);
+assert.equal(els.run.textContent, 'RUN REPORT');
+assert.match(words(document.getElementById('rep-queue')), /Waiting 1 · six · 25 flops/);
+// taken out of the queue during the check: that ends no report either
+document.querySelector('#rep-queue .report-delete').click();
+await wait(300);
+assert.deepEqual(says(), []);
+assert.equal(words(document.getElementById('rep-queue')), '');
+// the check ended: the report runs, and its end is told
+els.name.value = 'six';
+els.run.click();
+await wait(60);
+says();
+status = line('six');
+file('six');
+await wait(250);
+assert.match(els.progress.textContent, /six: 1\/25/);
+status = { ...line(''), name: 'six', error: '' };
+await wait(300);
+assert.deepEqual(says(), ['“six” done OPEN']);
 
 assert.deepEqual(lost, []);
 console.log('report run: ok');

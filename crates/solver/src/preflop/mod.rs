@@ -4688,6 +4688,11 @@ impl PreflopSolver {
     }
 }
 
+/// Validate a preflop config without allocating or traversing the game tree.
+pub fn validate_config(cfg: &PreflopConfig) -> Result<(), String> {
+    validate(cfg).map(|_| ())
+}
+
 /// Structural checks plus the hard ECONOMIC invariants: every number finite,
 /// no chip-minting rake, no over-stack sizes, a sane jam threshold.
 ///

@@ -33,13 +33,14 @@ fn spot(players: usize) -> Value {
 #[test]
 fn the_page_is_answered_while_a_solve_waits_for_a_save() {
     let s = Server::start_with("solve-after-save", &[("TOKIO_WORKER_THREADS", "2")]);
-    // (what is wrong with these is seen after the wait, so nothing is solved)
-    let (no_engine, no_model) = (
-        json!({"algorithm": "dcfr", "engine": "none"}),
+    // (next to nothing is solved: one round, and what is wrong with the other is
+    // seen after the wait)
+    let (one_round, no_model) = (
+        json!({"algorithm": "dcfr", "engine": "cpu", "max_iterations": 1}),
         json!({"sweep": []}),
     );
     for (api, players, file, solve) in [
-        ("/api/mw", 3, "saves/3way/big.tmp", no_engine),
+        ("/api/mw", 3, "saves/3way/big.tmp", one_round),
         ("/api", 2, "saves/big.gto.tmp", no_model),
     ] {
         let at = |call: &str| format!("{api}/{call}");
@@ -56,7 +57,7 @@ fn the_page_is_answered_while_a_solve_waits_for_a_save() {
                 OpenOptions::new().write(true).open(&pipe).ok();
             });
             let mut written = File::open(&pipe).unwrap(); // (waits until the save is there)
-            scope.spawn(|| s.refused(&at("solve"), solve));
+            scope.spawn(|| s.try_post(&at("solve"), solve));
             std::thread::sleep(Duration::from_millis(200));
             for _ in 0..3 {
                 scope.spawn(|| s.post(&at("node"), json!({"path": []})));

@@ -89,18 +89,18 @@ pub fn peek(r: impl Read) -> Result<MwSaveHeader, String> {
 
 /// Reads the header and sees by the length of the file that all the numbers of
 /// its tree are there: of a flop they are gigabytes. For the moment before the
-/// loaded spot is dropped for it.
-pub fn check(file: &File) -> Result<MwSaveHeader, String> {
+/// loaded spot is dropped for it, so it hands back that tree as well.
+pub fn check(file: &File, max_nodes: Option<usize>) -> Result<(MwSaveHeader, MwSpot), String> {
     let io = |e: std::io::Error| e.to_string();
     let mut r = BufReader::new(file);
     let hdr = read_head(&mut r)?;
-    let spot = MwSpot::new(hdr.config.clone())?;
+    let spot = MwSpot::new_with_limit(hdr.config.clone(), max_nodes)?;
     let end = file.metadata().map_err(io)?.len();
     let rest = end.saturating_sub(r.stream_position().map_err(io)?);
     // regrets and strategy sums, four bytes each
     match rest.cmp(&(8 * spot.tree.data_size.iter().sum::<u64>())) {
         std::cmp::Ordering::Less => Err("the save is cut short".into()),
-        std::cmp::Ordering::Equal => Ok(hdr),
+        std::cmp::Ordering::Equal => Ok((hdr, spot)),
         std::cmp::Ordering::Greater => {
             Err("the save does not fit its tree (tree config changed?)".into())
         }
@@ -119,14 +119,24 @@ fn read_head(r: &mut impl BufRead) -> Result<MwSaveHeader, String> {
 }
 
 pub fn load(r: impl Read, storage: Storage) -> Result<(MwSolver, MwSaveHeader), String> {
+    load_with_limit(r, storage, None)
+}
+
+pub fn load_with_limit(
+    r: impl Read,
+    storage: Storage,
+    max_nodes: Option<usize>,
+) -> Result<(MwSolver, MwSaveHeader), String> {
     let mut r = BufReader::new(r);
     let hdr = read_head(&mut r)?;
-    let spot = Arc::new(MwSpot::new(hdr.config.clone())?);
+    let algo = match &hdr.algo {
+        Some(a) => Algorithm::parse(a)?,
+        None => Algorithm::Dcfr,
+    };
+    let spot = Arc::new(MwSpot::new_with_limit(hdr.config.clone(), max_nodes)?);
     let mut s = MwSolver::new(spot.clone(), storage);
     s.iteration = hdr.iteration;
-    if let Some(a) = &hdr.algo {
-        s.algo = Algorithm::parse(a)?;
-    }
+    s.algo = algo;
     let mut bytes = Vec::new();
     let mut buf = Vec::new();
     for p in 0..NP {
@@ -156,6 +166,10 @@ pub fn load(r: impl Read, storage: Storage) -> Result<(MwSolver, MwSaveHeader), 
                 unsafe { store.write_f32(i as u32, n.data_offset, k, &buf) };
             }
         }
+    }
+    let mut extra = [0u8; 1];
+    if r.read(&mut extra).map_err(|e| e.to_string())? != 0 {
+        return Err("corrupt save: trailing bytes after arena data".into());
     }
     // The file holds every branch, so no symmetrization is pending.
     Ok((s, hdr))
