@@ -54,7 +54,9 @@ pool's menu (`offer`, `offer_hand` on a new random flop, `pool_solve`) by
 the worker, only while nothing else wants the solver (`busy`), eight quiet
 seconds after it; every job entry point calls `share.stand_down()`, which
 ends such a solve at once. A new kind of job must call it too and be added
-to `busy`. With a GPU build it uses the GPU only (takes `gpu_turn`), without
+to `busy`, and calls it with NO lock held that `busy` takes (status, report,
+preflop, hands): the worker asks `busy` before it lets go, so each would wait
+for the other. With a GPU build it uses the GPU only (takes `gpu_turn`), without
 one only small trees. Unticked, whatever waited is forgotten (`drop_queue`).
 Hooks write small files into `saves/share/inbox/` (`.ex` a finished example,
 `.json` flops for the pool solve); the one program holding `worker.lock`
@@ -62,7 +64,9 @@ takes them in (each solve once, `seen.txt`), seals files of up to 200
 examples (25 when nothing more is coming; while a hands check or a report
 runs the file fills up) and sends them to the relay with the system's
 `curl`; a refused file moves to `saves/share/refused/`, anything else is
-retried. Everything is in `saves/share/` (gitignored). The top-bar item
+retried. The first line of a file that waited gets the name of now
+(`under_name`): the relay refuses for good what names another sender, and a
+name the user took back is not to be published. Everything is in `saves/share/` (gitignored). The top-bar item
 reads SHARE SOLVES on and off (the user's wording) and says on every tab
 when a pool solve is on the solver (the lesson of "my gpu is pegged"). The
 relay (Render's free plan, `render.yaml` at the root, deployed by hand

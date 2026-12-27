@@ -881,14 +881,17 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       }
       const what = `${body.sweep ? 'best size run' : 'report'} "${name}"`;
       if (reply?.queued) {
-        toast(`${what} added to the queue, place ${reply.position}`);
+        toast(`${what} added to the queue, place ${reply.position}` +
+          `${reply.behind_hands ? '; it starts when the My Hands check ends' : ''}`);
       } else {
         els.progress.textContent = 'starting…';
         toast(`${what} running — ${body.flops} flops` +
           `${body.sweep ? ` × ${body.sweep.sizes.length + body.sweep.refine} solves` : ''}${body.villain ? ' vs ' + body.villain.name : ''}`);
       }
       els.name.value = '';   // the next report needs a name of its own
-      pollStatus(true);
+      // a report that waits for a My Hands check: "nothing runs" is not its end,
+      // nor that of the report before it
+      pollStatus(!reply?.queued);
     } catch (e) {
       if (!S.running) els.progress.textContent = '';
       fail(e, () => els.run.click());
@@ -941,7 +944,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       remove.setAttribute('aria-label', `Take ${entry.name} out of the queue`);
       remove.addEventListener('click', async () => {
         try { await api.reportsQueueRemove(entry.id); awaited = awaited.filter(name => name !== entry.name); } catch (e) { fail(e); }
-        pollStatus(true);
+        pollStatus(!!S.running);   // it may wait for a My Hands check
       });
       row.append(text, remove);
       queueEl.append(row);
