@@ -7,7 +7,7 @@ import { reply, wait } from './mini_dom.mjs';
 
 const lost = [];   // rejections nobody caught
 process.on('unhandledRejection', e => lost.push(e));
-const web = f => readFileSync(new URL(`../web/${f}`, import.meta.url), 'utf8');
+const web = f => readFileSync(new URL(`../web/${f}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 document.body.innerHTML = web('index.html').replace(/^[\s\S]*<body[^>]*>|<\/body>[\s\S]*$|<script[\s\S]*?<\/script>/g, '');
 
 const SEATS = ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'];
@@ -25,9 +25,10 @@ const lists = ['archetypes', 'profiles', 'scenarios', 'saves'].map(x => `/api/pr
 globalThis.fetch = async (url, opt = {}) => {
   const path = String(url).split('?')[0];
   if (path === '/api/version') return reply(200, { version: '1', server_level: 99 });
+  if (path === '/api/preflop/session') return { ok: false, status: 400, text: async () => 'no preflop game built yet' };
   if (path === '/api/preflop/status') return reply(200, status);
   if (path === '/api/preflop/estimate') return reply(200, { ok: true, nodes: 1000, mem_bytes: 1e6 });
-  if (path.startsWith('/api/preflop/spot')) return reply(200, { nodes: 1000 });
+  if (path.startsWith('/api/preflop/spot')) return reply(200, { nodes: 1000, lock_state: { session_id: 's', revision: 0, lock_count: 0, locks_moved: false } });
   if (path === '/api/preflop/node') return reply(200, node(JSON.parse(opt.body).path));
   if (path === '/api/preflop/solve') return reply(200, { ok: true });
   if (path === '/api/preflop/capabilities') return reply(200, {});

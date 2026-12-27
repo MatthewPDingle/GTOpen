@@ -5,6 +5,7 @@ use axum::{
     body::{to_bytes, Body},
     http::Request,
 };
+use serde_json::{json, Value};
 use tower::ServiceExt;
 
 use super::*;
@@ -15,12 +16,20 @@ const BEFORE: u32 = 600;
 
 fn app(state: &Arc<AppState>) -> Router {
     Router::new()
+        .route("/api/preflop/spot", post(pf_build))
+        .route("/api/preflop/status", get(pf_status))
         .route("/api/preflop/solve", post(pf_solve))
         .route("/api/preflop/lock", post(pf_lock))
         .route("/api/preflop/unlock", post(pf_unlock))
         .route("/api/preflop/locks", get(pf_locks))
         .route("/api/preflop/locks/clear", post(pf_locks_clear))
+        .route("/api/preflop/locks/undo", post(pf_locks_undo))
+        .route("/api/preflop/locks/redo", post(pf_locks_redo))
         .route("/api/preflop/hero", post(pf_hero))
+        .route("/api/preflop/table", post(pf_table))
+        .route("/api/preflop/trust", post(pf_trust))
+        .route("/api/preflop/stop", post(pf_stop))
+        .route("/api/preflop/saves", get(pf_list_games))
         .route("/api/preflop/session", get(pf_session_info))
         .route("/api/preflop/node", post(pf_node))
         .route("/api/preflop/save", post(pf_save_game))
@@ -241,15 +250,6 @@ async fn solve_for(state: &Arc<AppState>, iterations: u32, target_gap: f64) -> P
     st
 }
 
-struct RemoveFile(std::path::PathBuf);
-impl Drop for RemoveFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-        let _ = std::fs::remove_dir("saves/preflop");
-        let _ = std::fs::remove_dir("saves");
-    }
-}
-
 /// Locking at iteration 0 or during a young solve (`<= WARM_CLOCK`) must clear
 /// `locks_moved` on the next solve so a subsequent solve continues instead of
 /// restarting back to `WARM_CLOCK`.
@@ -456,9 +456,7 @@ async fn http_point_locks_strategy_list_clear_and_load_roundtrip() {
 
     // Save + unlock + load restores locks in the /load response.
     {
-        let _save_guard = crate::PF_SAVE_TEST_LOCK.lock().await;
-        let save_name = format!("pf-locks-e2e-{}", std::process::id());
-        let _cleanup = RemoveFile(pf_game_path(&save_name).unwrap());
+        let save_name = "locks";
         post_json(
             &state,
             "/api/preflop/save",
@@ -504,10 +502,10 @@ async fn http_point_locks_strategy_list_clear_and_load_roundtrip() {
     let (code, cleared) =
         post_raw(&state, "/api/preflop/locks/clear", serde_json::json!(null)).await;
     assert_eq!(code, StatusCode::OK, "{cleared}");
-    assert_eq!(
-        cleared,
-        serde_json::json!({"ok": true, "removed": 2, "locks": []})
-    );
+    assert_eq!(cleared["ok"], true);
+    assert_eq!(cleared["removed"], 2);
+    assert_eq!(cleared["locks"], json!([]));
+    assert_eq!(cleared["lock_state"]["can_undo"], true);
     let (_, listed) = get_json(&state, "/api/preflop/locks").await;
     assert_eq!(listed["locks"], serde_json::json!([]));
 }
@@ -586,4 +584,588 @@ async fn unsolved_three_way_flop_is_not_exportable_and_export3_rejects_it() {
     )
     .await;
     assert_eq!(code, StatusCode::OK, "{exported}");
+}
+
+async fn node_at(state: &Arc<AppState>, path: &[usize]) -> Value {
+    let (code, node) = post_raw(state, "/api/preflop/node", json!({"path":path})).await;
+    assert_eq!(code, StatusCode::OK, "{node}");
+    node
+}
+
+fn expected(st: &Value) -> String {
+    format!(
+        "{}.{}",
+        st["session_id"].as_str().unwrap(),
+        st["revision"].as_u64().unwrap()
+    )
+}
+
+fn action(node: &Value, kind: &str) -> usize {
+    node["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|a| a["kind"] == kind)
+        .unwrap()
+}
+
+fn freq(node: &Value, kind: &str) -> f64 {
+    node["actions"][action(node, kind)]["freq"]
+        .as_f64()
+        .unwrap()
+}
+
+/// The decision in #312. Walk the actual menus instead of assuming action
+/// indices. The frequencies in the mock-up are illustrative, not fixtures.
+#[tokio::test]
+async fn six_max_bb_folds_seventy_percent_to_btn_and_the_table_adapts() {
+    let state = Arc::new(AppState::default());
+    post_json(
+        &state,
+        "/api/preflop/spot?expected=empty",
+        json!({
+            "positions":["UTG","HJ","CO","BTN","SB","BB"],"posts":[0,0,0,0,0.5,1],
+            "stack":100,"open_raises":[2.5],"raise_mults":[3],"max_raises":2,
+            "limp":false,"add_allin":false,"card_removal":true,"rake_pct":5,"rake_cap":3,
+            "no_flop_no_drop":true,"realization":"balanced"
+        }),
+    )
+    .await;
+    let base = solve(&state).await;
+    assert_eq!(base.stop_reason, "target_reached", "gap {}", base.gap_total);
+    let mut path = vec![];
+    for kind in ["fold", "fold", "fold", "raise", "fold"] {
+        let v = node_at(&state, &path).await;
+        path.push(action(&v, kind));
+    }
+    let before = node_at(&state, &path).await;
+    assert_eq!(before["actor_pos"], "BB");
+    assert_eq!(before["history"][3]["actor_pos"], "BTN");
+    assert_eq!(before["history"][3]["actions"][path[3]]["to"], 2.5);
+    assert_eq!(before["actions"][action(&before, "raise")]["to"], 7.5);
+    let mut freqs = vec![0.0; before["actions"].as_array().unwrap().len()];
+    let goals = [("fold", 0.7), ("call", 0.2), ("raise", 0.1)];
+    for (kind, f) in goals {
+        freqs[action(&before, kind)] = f;
+    }
+    let url = format!(
+        "/api/preflop/lock?expected={}",
+        expected(&before["publication"])
+    );
+    let (code, edit) = post_raw(
+        &state,
+        &url,
+        json!({
+            "path":path,"target":{"method":"least_loss","freqs":freqs}
+        }),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{edit}");
+    let locked = &edit["locks"][0];
+    assert_eq!(locked["actor_pos"], "BB");
+    assert_eq!(locked["line"][3]["actor_pos"], "BTN");
+    assert_eq!(locked["path"], json!(path));
+    let (_, stale) = get_json(&state, "/api/preflop/status").await;
+    assert_eq!(stale["locks_moved"], true);
+    assert_eq!(stale["lock_count"], 1);
+    assert!(stale["accuracy_iteration"].is_null());
+    assert_eq!(stale["evs"], json!([]));
+    let changed = solve(&state).await;
+    let after = node_at(&state, &path).await;
+    let btn = |n: &Value| freq(&n["history"][3], "raise");
+    let sb = |n: &Value| freq(&n["history"][4], "fold");
+    println!("6-max (balanced): rounds {} -> {}, gap {:.7} -> {:.7} bb; BTN open {:.4}% -> {:.4}%, SB fold {:.4}% -> {:.4}%",
+        base.iteration,changed.iteration,base.gap_total,changed.gap_total,
+        100.*btn(&before),100.*btn(&after),100.*sb(&before),100.*sb(&after));
+    for (kind, goal) in goals {
+        println!(
+            "BB {kind} {:.5}% -> {:.5}%",
+            100. * freq(&before, kind),
+            100. * freq(&after, kind)
+        );
+        assert!((freq(locked, kind) - goal).abs() < 1e-6);
+        assert!((freq(&after, kind) - goal).abs() < 1e-6);
+    }
+    assert_eq!(changed.stop_reason, "target_reached");
+    assert!(changed.gap_total < TARGET);
+    assert!((btn(&before) - btn(&after)).abs() > 0.01);
+    assert_eq!(after["publication"]["locks_moved"], false);
+    assert_eq!(after["publication"]["converged"], true);
+    assert_eq!(after["point_locked"], true);
+}
+
+async fn change(state: &Arc<AppState>, route: &str, body: Value) -> Value {
+    let (_, current) = get_json(state, "/api/preflop/locks").await;
+    let uri = format!(
+        "/api/preflop/{route}?expected={}",
+        expected(&current["lock_state"])
+    );
+    let (code, response) = post_raw(state, &uri, body).await;
+    assert_eq!(code, StatusCode::OK, "{uri}: {response}");
+    let (_, listed) = get_json(state, "/api/preflop/locks").await;
+    assert_eq!(listed["locks"], response["locks"]);
+    assert_eq!(listed["lock_state"], response["lock_state"]);
+    assert_eq!(
+        listed["lock_state"]["lock_count"],
+        listed["locks"].as_array().unwrap().len()
+    );
+    response
+}
+
+#[tokio::test]
+async fn scale_validates_before_editing_and_matches_each_raise_size() {
+    let (state, _) = session_with_iters(80, &[2., 2.5]);
+    let root = node_at(&state, &[]).await;
+    assert_eq!(root["actions"].as_array().unwrap().len(), 4);
+    let initial = get_json(&state, "/api/preflop/locks").await.1;
+    let target = json!({"method":"scale","freqs":[0.7,0.2,0.06,0.04]});
+    let policy = json!({"call":vec![0.4;169], "raise":vec![0.2;169], "jam":vec![0.;169], "raise_size":"max"});
+    let terminal = action(&root, "fold");
+    for invalid in [
+        json!({"path":[],"target":target,"strategy":[]}),
+        json!({"path":[],"target":target,"policy":policy}),
+        json!({"path":[terminal],"target":target}),
+        json!({"path":[99],"target":target}),
+        json!({"path":[],"target":{"method":"least_loss","freqs":[1,2]}}),
+        json!({"path":[],"target":{"method":"scale","freqs":[0,0,0,0]}}),
+        json!({"path":[],"target":{"method":"scale","freqs":[1,1,-1,0]}}),
+        json!({"path":[],"target":{"method":"hands","freqs":[1,0,0,0],"hands":[]}}),
+        json!({"path":[],"target":{"method":"hands","freqs":[1,0,0,0],"hands":[168,169]}}),
+        json!({"path":[],"target":{"method":"hands","freqs":[1,0,0,0],"hands":vec![0;170]}}),
+    ] {
+        let (code, reply) = post_raw(&state, "/api/preflop/lock", invalid).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{reply}");
+    }
+    for bad in [
+        Value::Null,
+        json!({"method":"hands","freqs":[1,0,0,0]}),
+        json!({"method":"scale","freqs":[1,0,0,0],"hands":[0]}),
+        json!({"method":"unknown","freqs":[1,0,0,0]}),
+    ] {
+        let (code, _) =
+            post_raw(&state, "/api/preflop/lock", json!({"path":[],"target":bad})).await;
+        assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    assert_eq!(get_json(&state, "/api/preflop/locks").await.1, initial);
+    assert_eq!(node_at(&state, &[]).await["strategy"], root["strategy"]);
+    let body = json!({"path":[],"target":target});
+    let edit = change(&state, "lock", body.clone()).await;
+    assert_eq!(edit["changed"], true);
+    let live = node_at(&state, &[]).await;
+    for (i, want) in [0.7, 0.2, 0.06, 0.04].into_iter().enumerate() {
+        for v in [&live, &edit["locks"][0]] {
+            let got = v["actions"][i]["freq"].as_f64().unwrap();
+            assert!((got - want).abs() < 1e-6, "{i}: {got} vs {want}");
+        }
+    }
+    let repeat = change(&state, "lock", body).await;
+    assert_eq!(repeat["changed"], false);
+    assert_eq!(repeat["lock_state"], edit["lock_state"]);
+    let pure = change(
+        &state,
+        "lock",
+        json!({"path":[],"target":{"method":"scale","freqs":[0,0,1,0]}}),
+    )
+    .await;
+    assert_eq!(pure["locks"][0]["actions"][2]["freq"], 1.0);
+    let snap = node_at(&state, &[]).await;
+    for (i, weight) in snap["strategy"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(
+            weight.as_f64().unwrap(),
+            if i / 169 == 2 { 1.0 } else { 0.0 }
+        );
+    }
+}
+
+#[tokio::test]
+async fn picked_columns_freeze_multi_node_history_and_saved_edits() {
+    let (state, answer) = session_with_iters(80, &[2., 2.5]);
+    let root = node_at(&state, &[]).await;
+    let values = [0.05, 0.15, 0.3, 0.5];
+    let hands = [168, 167, 155]; // AA, AKs, AKo
+    let edit = change(
+        &state,
+        "lock",
+        json!({"path":[],"target":{"method":"hands","freqs":values,"hands":hands}}),
+    )
+    .await;
+    let picked = node_at(&state, &[]).await;
+    assert_eq!(edit["locks"][0]["hands"], json!([155, 167, 168]));
+    for (i, &f) in values.iter().enumerate() {
+        assert!((edit["locks"][0]["hand_freqs"][i].as_f64().unwrap() - f).abs() < 1e-7);
+    }
+    for (i, v) in picked["strategy"].as_array().unwrap().iter().enumerate() {
+        if hands.contains(&(i % 169)) {
+            assert!((v.as_f64().unwrap() - values[i / 169]).abs() < 1e-7);
+        } else {
+            assert_eq!(v, &root["strategy"][i], "unpicked column {}", i % 169);
+        }
+    }
+    let additional = change(
+        &state,
+        "lock",
+        json!({"path":[],"target":{"method":"hands","freqs":[1,0,0,0],"hands":[0]}}),
+    )
+    .await;
+    assert_eq!(additional["locks"][0]["hands"], json!([0, 155, 167, 168]));
+    assert!(additional["locks"][0].get("hand_freqs").is_none());
+    let sigma = node_at(&state, &answer).await["strategy"].clone();
+    let both = change(&state, "lock", json!({"path":answer})).await; // Freeze, with no rounding
+    assert_eq!(both["locks"].as_array().unwrap().len(), 2);
+    assert_eq!(node_at(&state, &answer).await["strategy"], sigma);
+    let clear = change(&state, "locks/clear", Value::Null).await;
+    assert_eq!(clear["removed"], 2);
+    assert_eq!(clear["locks"], json!([]));
+    let restored = change(&state, "locks/undo", Value::Null).await;
+    assert_eq!(restored["locks"], both["locks"]);
+    assert_eq!(restored["lock_state"]["can_redo"], true);
+    let noop = change(&state, "lock", json!({"path":answer})).await;
+    assert_eq!(noop["changed"], false);
+    assert_eq!(noop["lock_state"], restored["lock_state"]);
+    let redone = change(&state, "locks/redo", Value::Null).await;
+    assert_eq!(redone["locks"], json!([]));
+    assert_eq!(redone["lock_state"]["can_redo"], false);
+    change(&state, "locks/undo", Value::Null).await;
+    let remove = change(&state, "unlock", json!({"path":answer})).await;
+    assert_eq!(remove["locks"], additional["locks"]);
+    assert_eq!(remove["lock_state"]["can_redo"], false);
+    assert_eq!(
+        change(&state, "locks/redo", Value::Null).await["changed"],
+        false
+    );
+
+    let name = "picked";
+    for stale in [true, false] {
+        let current = get_json(&state, "/api/preflop/locks").await.1;
+        let old = expected(&current["lock_state"]);
+        post_json(
+            &state,
+            "/api/preflop/save",
+            json!({"name":name,"expected":old}),
+        )
+        .await;
+        let cleared = change(&state, "locks/clear", Value::Null).await;
+        let (code, _) = post_raw(
+            &state,
+            "/api/preflop/load",
+            json!({"name":name,"expected":old}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::CONFLICT);
+        let (code, loaded) = post_raw(
+            &state,
+            "/api/preflop/load",
+            json!({"name":name,"expected":expected(&cleared["lock_state"])}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{loaded}");
+        assert_eq!(loaded["locks"], current["locks"]);
+        assert_eq!(loaded["lock_state"]["lock_count"], 1);
+        assert_eq!(loaded["lock_state"]["locks_moved"], stale);
+        assert_eq!(loaded["lock_state"]["can_undo"], false);
+        assert_eq!(loaded["lock_state"]["can_redo"], false);
+        assert_ne!(
+            loaded["lock_state"]["session_id"],
+            current["lock_state"]["session_id"]
+        );
+        assert_eq!(
+            get_json(&state, "/api/preflop/status").await.1["locks_moved"],
+            stale
+        );
+        assert_eq!(
+            get_json(&state, "/api/preflop/session").await.1["locks"],
+            current["locks"]
+        );
+        assert_eq!(
+            post_raw(
+                &state,
+                &format!("/api/preflop/locks/clear?expected={old}"),
+                Value::Null
+            )
+            .await
+            .0,
+            StatusCode::CONFLICT
+        );
+        if stale {
+            solve_for(&state, 50, 0.0).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn stale_requests_cannot_change_or_replace_the_game_and_running_edits_do_not_queue() {
+    let (state, _) = session_with_iters(50, &[2.5]);
+    let (solver, stop, status) = pf_session(&state).unwrap();
+    let v = node_at(&state, &[]).await;
+    let stamp = expected(&v["publication"]);
+    let locked = change(&state, "lock", json!({"path":[]})).await;
+    let mutations = [
+        ("lock", json!({"path":[]})),
+        ("unlock", json!({"path":[]})),
+        ("locks/undo", Value::Null),
+        ("locks/redo", Value::Null),
+        ("locks/clear", Value::Null),
+    ];
+    for (route, body) in &mutations {
+        let uri = format!("/api/preflop/{route}?expected={stamp}");
+        let (code, err) = post_raw(&state, &uri, body.clone()).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{route}: {err}");
+    }
+    let (code, err) = post_raw(
+        &state,
+        "/api/preflop/solve",
+        json!({"expected":stamp,"iterations":5}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CONFLICT, "{err}");
+    let (code, err) = post_raw(
+        &state,
+        "/api/preflop/save",
+        json!({"expected":stamp,"name":"pf-stale"}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CONFLICT, "{err}");
+    let cfg = json!({"positions":["SB","BB"],"posts":[0.5,1],"stack":10,"open_raises":[],
+        "raise_mults":[3.0],"max_raises":1,"add_allin":true,"limp":false,"realization":"raw"});
+    for token in [&stamp, "empty"] {
+        let uri = format!("/api/preflop/spot?expected={token}");
+        let (code, err) = post_raw(&state, &uri, cfg.clone()).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{err}");
+    }
+
+    // An edit that raced the build invalidates the second check at the swap.
+    let other = session_with_iters(0, &[2.5])
+        .0
+        .preflop
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap();
+    let err = pf_install_session(&state, other, Some(&stamp))
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, StatusCode::CONFLICT);
+    assert!(!stop.load(Ordering::Relaxed));
+
+    // Hold the real solver mutex, as the worker does during a long sweep.
+    // 409 should come from the status without waiting for that mutex.
+    status.lock().unwrap().state = "running".into();
+    let (ready, held) = std::sync::mpsc::channel();
+    let (done, release) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _solver = solver.lock().unwrap();
+        ready.send(()).unwrap();
+        release
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .is_ok()
+    });
+    held.recv().unwrap();
+    for (route, body) in mutations {
+        let (code, err) = post_raw(&state, &format!("/api/preflop/{route}"), body).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{route}: {err}");
+    }
+    let (_, active) = get_json(&state, "/api/preflop/status").await;
+    assert_eq!(active["locks_moved"], true);
+    done.send(()).unwrap();
+    assert!(worker.join().unwrap());
+    status.lock().unwrap().state = "idle".into();
+    assert_eq!(
+        get_json(&state, "/api/preflop/locks").await.1["locks"],
+        locked["locks"]
+    );
+
+    let old = expected(&locked["lock_state"]);
+    let (code, replacement) =
+        post_raw(&state, &format!("/api/preflop/spot?expected={old}"), cfg).await;
+    assert_eq!(code, StatusCode::OK, "{replacement}");
+    assert_ne!(
+        replacement["lock_state"]["session_id"],
+        locked["lock_state"]["session_id"]
+    );
+    assert_eq!(replacement["lock_state"]["can_undo"], false);
+    let stale = format!("/api/preflop/lock?expected={old}");
+    assert_eq!(
+        post_raw(&state, &stale, json!({"path":[]})).await.0,
+        StatusCode::CONFLICT
+    );
+    let (_, list) = get_json(&state, "/api/preflop/locks").await;
+    assert_eq!(list["locks"], json!([]));
+}
+
+#[tokio::test]
+async fn stale_through_the_restart_check_and_interruption_until_an_answer_is_published() {
+    let (state, _) = session_with_iters(80, &[2.5]);
+    change(&state, "lock", json!({"path":[]})).await;
+    let (solver, _, status) = pf_session(&state).unwrap();
+    {
+        let mut s = solver.lock().unwrap();
+        status.lock().unwrap().state = "running".into();
+        assert!(pf_restart_for_locks(&mut s, 0.1, TARGET).is_some());
+        assert!(!s.locks_moved()); // the solver consumed the flag
+        let st = status.lock().unwrap();
+        assert!(st.publication().locks.locks_moved); // the page has not
+        assert!(!st.publication().converged);
+        assert!(st.check_edit(None).is_ok());
+    }
+    let (_, active) = get_json(&state, "/api/preflop/status").await;
+    assert_eq!(active["locks_moved"], true);
+    pf_finish_preflop(
+        &mut solver.lock().unwrap(),
+        &status,
+        "stopped",
+        PfEnd::Interrupted,
+        None,
+    );
+    assert!(
+        solver.lock().unwrap().locks_moved(),
+        "a saved interrupted game must remember the edit"
+    );
+    assert_eq!(
+        node_at(&state, &[]).await["publication"]["locks_moved"],
+        true
+    );
+    let st = solve_for(&state, 50, 0.).await;
+    assert!(!st.locks.locks_moved);
+    assert_eq!(
+        node_at(&state, &[]).await["publication"]["locks_moved"],
+        false
+    );
+}
+
+#[tokio::test]
+async fn model_writes_reserve_the_game_before_waiting_and_reject_stale_requests() {
+    for (route, mut body) in [
+        ("table", json!({"seats":[{"frozen":true},{}]})),
+        ("hero", json!({"seat":1})),
+        ("trust", json!({"trust":1.0})),
+    ] {
+        let (state, _) = session_with_iters(5, &[2.5]);
+        let (solver, stop, status) = pf_session(&state).unwrap();
+        let initial = get_json(&state, "/api/preflop/status").await.1;
+        let stamp = expected(&initial);
+        let uri = format!("/api/preflop/{route}");
+        body["expected"] = json!("another-session.0");
+        assert_eq!(
+            post_raw(&state, &uri, body.clone()).await.0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(get_json(&state, "/api/preflop/status").await.1, initial);
+
+        // Delay the real handler at the solver mutex, then start a solve
+        // with the still-published revision. Neither request can slip past.
+        let (ready, held) = std::sync::mpsc::channel();
+        let (done, release) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let _guard = solver.lock().unwrap();
+            ready.send(()).unwrap();
+            release
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+        });
+        held.recv().unwrap();
+        body["expected"] = json!(stamp);
+        let request = post_raw(&state, &uri, body.clone());
+        tokio::pin!(request);
+        tokio::select! {
+            biased;
+            result = &mut request => panic!("write returned before acquiring solver: {result:?}"),
+            _ = std::future::ready(()) => {}
+        }
+        assert!(status.lock().unwrap().writing, "{route}");
+        let solve = json!({"iterations":2, "expected":stamp});
+        assert_eq!(
+            post_raw(&state, "/api/preflop/solve", solve.clone())
+                .await
+                .0,
+            StatusCode::CONFLICT
+        );
+        done.send(()).unwrap();
+        worker.join().unwrap();
+        let (code, out) = request.await;
+        assert_eq!(code, StatusCode::OK, "{route}: {out}");
+        assert_eq!(out["lock_state"]["revision"], 1);
+        assert!(!status.lock().unwrap().writing);
+        assert_eq!(
+            post_raw(&state, "/api/preflop/solve", solve).await.0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(post_raw(&state, &uri, body).await.0, StatusCode::CONFLICT);
+        let stop_uri = |s: &str| format!("/api/preflop/stop?expected={s}");
+        assert_eq!(
+            post_raw(&state, &stop_uri(&stamp), Value::Null).await.0,
+            StatusCode::CONFLICT
+        );
+        assert!(!stop.load(Ordering::Relaxed));
+        post_json(
+            &state,
+            &stop_uri(&expected(&out["lock_state"])),
+            Value::Null,
+        )
+        .await;
+        assert!(stop.load(Ordering::Relaxed));
+    }
+}
+
+#[tokio::test]
+async fn default_state_can_list_and_reject_missing_saves_without_setup() {
+    let state = Arc::new(AppState::default());
+    assert_eq!(get_json(&state, "/api/preflop/saves").await.1, json!([]));
+    let dir = state.pf_games_dir().to_owned();
+    assert!(dir.starts_with(std::env::temp_dir()) && dir.is_dir());
+    let (code, _) = post_raw(&state, "/api/preflop/load", json!({"name":"missing"})).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(state.pf_games_dir(), dir);
+    drop(state);
+    assert!(!dir.exists());
+}
+
+#[tokio::test]
+async fn same_name_saves_are_exclusive_to_their_test_directory() {
+    let (a, _) = session_with_iters(3, &[2.5]);
+    let (b, _) = session_with_iters(7, &[2.5]);
+    let first = pf_game_path(a.pf_games_dir(), "same").unwrap();
+    let second = pf_game_path(b.pf_games_dir(), "same").unwrap();
+    assert_ne!(a.pf_games_dir(), b.pf_games_dir());
+    assert!(a.pf_games_dir().starts_with(std::env::temp_dir()));
+    let name = json!({"name":"same"});
+    post_json(&a, "/api/preflop/save", name.clone()).await;
+    assert_eq!(get_json(&b, "/api/preflop/saves").await.1, json!([]));
+    let bytes = std::fs::read(&first).unwrap();
+    post_json(&b, "/api/preflop/save", name).await;
+    assert_ne!(std::fs::read(&second).unwrap(), bytes);
+    drop(b);
+    assert_eq!(std::fs::read(first).unwrap(), bytes);
+    assert!(!second.parent().unwrap().exists());
+}
+
+#[tokio::test]
+async fn write_reservation_excludes_solves_and_swaps_and_rechecks_after_waiting() {
+    let (state, _) = session_with_iters(40, &[2.5]);
+    let (_, _, status) = pf_session(&state).unwrap();
+    let first = get_json(&state, "/api/preflop/status").await.1;
+    let token = expected(&first);
+    let write = PfWrite::begin(&state, Some(&token)).unwrap();
+    assert_eq!(get_json(&state, "/api/preflop/status").await.1, first);
+    for (endpoint, body) in [
+        ("solve", json!({"iterations":2})),
+        ("lock", json!({"path":[]})),
+        ("hero", json!({"seat":0})),
+        ("locks/clear", Value::Null),
+    ] {
+        let uri = format!("/api/preflop/{endpoint}");
+        let (code, err) = post_raw(&state, &uri, body).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{uri}: {err}");
+    }
+    assert_eq!(
+        pf_stop_and_join(&state, None).await.unwrap_err().0,
+        StatusCode::CONFLICT
+    );
+    // Model change already holding the solver when the reservation began.
+    status.lock().unwrap().locks.revision += 1;
+    assert!(matches!(write.solver(), Err((StatusCode::CONFLICT, _))));
+    drop(write);
+    assert_eq!(
+        change(&state, "lock", json!({"path":[]})).await["changed"],
+        true
+    );
 }

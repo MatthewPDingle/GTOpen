@@ -206,6 +206,81 @@ blend can't express sticky pools). Class order for 169-vectors: index
 `= hi*13+lo` for suited, `lo*13+hi` for offsuit, and `rank*14` for pairs; see
 `class_parts()` in `crates/solver/src/preflop/equity.rs`.
 
+### Node locking beside the chart (issue 312)
+
+The box sits beside the chart only where a full-size chart leaves room (the
+chart area is at least `BESIDE_WIDTH` in web/js/preflop_locks.js, 1200 px, the
+same number as the container rule in app.css). Narrower, it goes above the
+chart, so the chart never shrinks for it. Until the player folds or opens it,
+it is open beside the chart and folded above it. Their choice is kept in
+localStorage (`gtopen.pflLockOpen`). A pick in the chart never opens a folded
+box; its heading names the pick.
+
+In the solver tree, follow the strip to a decision. Leave the hands unpicked
+to set frequencies for the arriving range. Click cells or use arrows and
+Space/Enter to pick hand classes. Esc drops the picks. Freeze keeps every
+hand's exact strategy. Click a lock to go there, × to remove it, or use Undo
+(Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y) and Clear all. RE-SOLVE in
+this box solves the game on screen, even if the setup form has been edited.
+HERO, frozen seats and player models still constrain who can adjust. The
+pre-solved GTO charts and decisions with no strategy have no lock editor.
+
+- Under `/api/preflop`, POST `lock` with `{"path":[0,0,0,1,0],"target":{"method":"least_loss","freqs":[0.7,0.2,0.1]}}`
+  for BB facing a BTN raise when the menus are fold/open and fold/call/3-bet.
+  Follow the indices in `node.actions`, even when the box shows raises first.
+  Each size is a separate action. The box requires 100% and sends fractions.
+  The API normalizes finite nonnegative weights only when their sum is
+  greater than 1e-9 and at most 1e9 (after reading each weight as f32).
+  A path alone freezes a reachable decision. Unless the strategy is forced,
+  every arriving class needs accumulated play. Re-solve after widening an
+  earlier range if a newly arriving hand has none. The existing `policy` and
+  flat, action-major `strategy` forms still work. Send at most one of
+  `target`, `policy` and `strategy`.
+- `scale` rescales the current mix. Pure hands can make the target impossible
+  with multipliers alone, so excess mass then moves proportionally to actions
+  that are short. `least_loss` uses Browse's quick fit at current action EVs.
+  It respects downstream point locks, frozen seats and profile rules even
+  where the seat's reported bleed allows a free best response. It refuses
+  a fit without finite action values. With Trust the read active
+  (`rnr_active`, including a dial explicitly set to 100%), use Scale or Hands.
+  The adapting opponents and HERO both train in that mode.
+  Scale and Least EV loss use the acting seat's reach including 6/4/12 combos per class. These
+  are point strategies. If earlier play changes the arriving range, the
+  displayed percentages can move. `{"method":"hands","hands":[168,167],"freqs":[0,0,1]}`
+  edits AA and AKs. Like Browse, the decision holds every other hand at its
+  current play. Suits within a class share a strategy.
+- GET `locks` lists each path, line, actor, reachability, edited `hands` (when
+  present) and whole-range action frequencies. `hand_freqs` is the mix of the
+  edited hands if all of them play alike. POST `unlock` with a path, or
+  POST `locks/clear`, `locks/undo` or `locks/redo` with no body. A clear counts as
+  one edit. The game keeps up to 100 edits and 2,048 changed nodes, always
+  retaining the latest edit. Saves keep strategies, picks and pending changes.
+  A build or load starts a new history. Confirm before replacing locks.
+- The box requires server level 43 and a game stamp. `spot`, `load`, `session`,
+  `locks` and lock writes return `lock_state`. The same fields appear directly in
+  `status` and `node.publication`. Use `lock_count` at that revision for the
+  discard prompt while the list loads. Send `?expected=<session_id>.<revision>` on
+  lock edits, `stop` and `spot` (`empty` for the first build), or `expected` in the JSON
+  body of `solve`, `load`, `save`, `table`, `hero` and `trust`. The last three return
+  `lock_state` for the next operation. A stale stamp or an edit during a solve
+  gets 409. Older clients may omit the stamp. Only the explicit no-game
+  response means empty. A page that outlives its game (GTOpen restarted, or
+  another tab built one) says which it was and keeps the form, SOLVE, BUILD and
+  LOAD working. Each asks `status` first. Recheck a failed session read before
+  replacing a game. When another tab advances the revision, get the matching
+  `session` before sending the whole table again. `session` and `load` return
+  `table_frozen` for the table's own freezes. The effective `frozen` mask
+  includes HERO's temporary freezes. The save indicator and the lock list
+  each belong to their own revision, even when a model reset leaves zero
+  iterations.
+  `locks_moved` keeps OLD SOLVE
+  visible until a new answer is published. Strip comparisons use the line
+  visible before the first pending edit and last only on this page.
+- Checks include `node tools/test_preflop_locks.mjs`,
+  `cargo test -p solver --lib --release --locked -- preflop` and
+  `cargo test -p server --bin gto-server --release --locked` (includes the
+  session replacement and save isolation tests).
+
 Archetypes (GET `/api/preflop/archetypes`) include the built-in generated
 ones and the measured "Data · <type>" entries from `cache/archetypes.json`
 (seven preflop types × optional `· station` / `· folder` postflop
@@ -272,12 +347,10 @@ often the line comes up) and each `history` step's action frequencies. Behind a
 step taken under 0.1% of the time, or below a `branch_probability` of 1e-6, the
 ranges are not solved (two solves of one game differ by tens of points there);
 below 1e-4 they are rough. The UI marks these spots (`web/js/preflop_reach.js`,
-`node tools/test_preflop_reach.mjs`). To study such a line, rule the seat with
-a profile or lock that takes the action and solve again. The UI has no control
-for point locks (issue 312), so its "How to study this line" steps (beside the title of a
-spot that is not solved; `web/js/preflop_study.js`, `node tools/test_preflop_study.mjs`)
-use a player model only: they name the editor tab, brush and stat for the
-step, and the user does them.
+`node tools/test_preflop_reach.mjs`). "How to study this line" takes the player
+back to the earlier decision. Give the rare action a higher frequency, lock it
+and re-solve. The player model guide still names the editor tab, brush and
+stat for that step (`web/js/preflop_study.js`, `node tools/test_preflop_study.mjs`).
 
 Caveats to carry into any writeup: EVs vs frozen profiles are ceilings;
 calibrated HU realization is pessimistic on no-initiative flatting (call ranges

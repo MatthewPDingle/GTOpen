@@ -358,6 +358,7 @@ async fn rejected_model_does_not_even_access_session_or_stop_path() {
             ..Default::default()
         }),
         preflop: Mutex::new(None),
+        pf_test_dir: Default::default(),
         report: Mutex::new(ReportStatus::default()),
         report_stop: Arc::new(AtomicBool::new(false)),
         report_cache: Mutex::new(Vec::new()),
@@ -386,6 +387,7 @@ async fn rejected_model_does_not_even_access_session_or_stop_path() {
             State(state.clone()),
             Query(PfBuildOptions {
                 multiway_model: Some(model.into()),
+                expected: None,
             }),
             Json(cfg.clone()),
         )

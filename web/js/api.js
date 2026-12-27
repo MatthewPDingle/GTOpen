@@ -34,6 +34,7 @@ export class ApiError extends Error {
   constructor(status, detail, url) {
     super(status ? `${status} — ${detail || 'request failed'}` : (detail || 'server unreachable'));
     this.name = 'ApiError';
+    this.detail = detail;
     this.status = status;
     this.url = url;
   }
@@ -66,6 +67,12 @@ async function req(method, url, body, more = {}) {
   } catch {
     throw new ApiError(res.status, 'invalid JSON response', url);
   }
+}
+
+// Never let an old control address the same path in a different game.
+function pfEdit(route, expected, body) {
+  if (!expected) throw new Error('Refresh the preflop tree before editing locks.');
+  return req('POST', `/api/preflop/${route}?expected=${encodeURIComponent(expected)}`, body);
 }
 
 /** The request fields for "also keep the earlier play on this line". */
@@ -129,15 +136,26 @@ export const api = {
    *  labels the other player's hands. Two-player spots only. */
   why: (path, target, groups) => req('POST', '/api/why', { path, target, groups }),
   whyProgress: () => req('GET', '/api/why/progress'),
-  pfBuild: (cfg, model) => req('POST', '/api/preflop/spot' + (model ? `?multiway_model=${encodeURIComponent(model)}` : ''), cfg),
+  pfBuild: (cfg, model, expected) => {
+    const q = new URLSearchParams();
+    if (model) q.set('multiway_model', model);
+    if (expected) q.set('expected', expected);
+    return req('POST', '/api/preflop/spot' + (q.size ? `?${q}` : ''), cfg);
+  },
   pfEstimate: cfg => req('POST', '/api/preflop/estimate', cfg),
   pfSolve: opts => req('POST', '/api/preflop/solve', opts || {}),
-  pfStop: () => req('POST', '/api/preflop/stop'),
+  pfStop: expected => expected ? pfEdit('stop', expected) : req('POST', '/api/preflop/stop'),
   pfCapabilities: () => req('GET', '/api/preflop/capabilities'),
   pfLeafNets: () => req('GET', '/api/preflop/leafnets'),
   pfStatus: () => req('GET', '/api/preflop/status'),
   pfSession: () => req('GET', '/api/preflop/session').then(readSeatGame),
   pfNode: path => req('POST', '/api/preflop/node', { path }).then(readSeatView),
+  pfLocks: () => req('GET', '/api/preflop/locks'),
+  pfLock: (body, expected) => pfEdit('lock', expected, body),
+  pfUnlock: (path, expected) => pfEdit('unlock', expected, { path }),
+  pfLocksClear: expected => pfEdit('locks/clear', expected),
+  pfLockUndo: expected => pfEdit('locks/undo', expected),
+  pfLockRedo: expected => pfEdit('locks/redo', expected),
   pfExport: path => req('POST', '/api/preflop/export', { path }),
   pfExport3: path => req('POST', '/api/preflop/export3', { path }),
   // what each action is worth to each hand class (My Hands)
@@ -162,7 +180,7 @@ export const api = {
   share: () => req('GET', '/api/share'),
   shareSet: body => req('POST', '/api/share', body),
   shareSent: () => req('GET', '/api/share/sent'),
-  pfTable: seats => req('POST', '/api/preflop/table', { seats }),
+  pfTable: (seats, expected) => req('POST', '/api/preflop/table', { seats, expected }),
   pfGenerate: (seat, stats, name, adaptive_from = 0.25) => req('POST', '/api/preflop/generate', { seat, stats, name, adaptive_from }),
   pfContextualPreview: (version, cfg, seat, context) => req('POST', '/api/preflop/contextual-preview', { version, cfg, seat, context }),
   pfModelEvidence: body => req('POST', '/api/preflop/model-evidence', body),
@@ -170,16 +188,16 @@ export const api = {
   rangeLab: () => req('GET', '/api/preflop/rangelab').then(readSeatLibrary),
   rangeLabNode: request => req('POST', '/api/preflop/rangelab/node', request).then(readSeatView),
   rangeLabExport: request => req('POST', '/api/preflop/rangelab/export', request),
-  pfHero: seat => req('POST', '/api/preflop/hero', { seat }),
-  pfTrust: trust => req('POST', '/api/preflop/trust', { trust }),
+  pfHero: (seat, expected) => req('POST', '/api/preflop/hero', { seat, expected }),
+  pfTrust: (trust, expected) => req('POST', '/api/preflop/trust', { trust, expected }),
   pfProfiles: () => req('GET', '/api/preflop/profiles'),
   pfProfileSave: (name, profile) => req('POST', '/api/preflop/profiles/save', { name, profile }),
   pfProfileGet: name => req('POST', '/api/preflop/profiles/get', { name }),
   pfScenarios: () => req('GET', '/api/preflop/scenarios').then(list => Array.isArray(list) ? list.map(readSeatScenario) : list),
   pfScenarioSave: (name, scenario) => req('POST', '/api/preflop/scenarios/save', { name, scenario }),
   pfScenarioDelete: name => req('POST', '/api/preflop/scenarios/delete', { name }),
-  pfSaveGame: name => req('POST', '/api/preflop/save', { name }),
-  pfLoadGame: name => req('POST', '/api/preflop/load', { name }).then(readSeatGame),
+  pfSaveGame: (name, expected) => req('POST', '/api/preflop/save', { name, expected }),
+  pfLoadGame: (name, expected) => req('POST', '/api/preflop/load', { name, expected }).then(readSeatGame),
   pfSavedGames: () => req('GET', '/api/preflop/saves'),
   // keep: false = lock this decision only; 'own' = also keep the locked
   // player's earlier decisions on the line as solved; 'all' = both players'
