@@ -235,3 +235,40 @@ fn gpu_trust_dial_restarts_after_a_lock_as_the_host_does() {
         }
     }
 }
+
+/// A trust game solved on the card, saved, loaded and solved on goes on with
+/// the players that adapt as it left them (issue 348).
+#[test]
+fn gpu_goes_on_from_a_saved_trust_game() {
+    let path = std::env::temp_dir().join(format!("gtopen-gpu-rnr-{}.gtop", std::process::id()));
+    let name = path.to_str().unwrap();
+    let mut s = hero_vs(base(), 0.6);
+    let mut g = PreflopGpu::new(&s, 8_000).expect("gpu init");
+    for _ in 0..200 {
+        g.iterate(&mut s).unwrap();
+    }
+    g.sync_to_cpu(&mut s).unwrap();
+    s.save_game(name).unwrap();
+    let mut back = PreflopSolver::load_game(name, table()).unwrap();
+    assert_eq!((back.trust(), back.iteration), (Some(0.6), 200));
+    let mut h = PreflopGpu::new(&back, 8_000).expect("gpu init");
+    for _ in 0..2 {
+        let (a, b) = (
+            g.trust_readout().unwrap().unwrap(),
+            h.trust_readout().unwrap().unwrap(),
+        );
+        println!("left open {a:?}\nloaded    {b:?}");
+        for (x, y) in [
+            (a.hero_ev_vs_read, b.hero_ev_vs_read),
+            (a.hero_ev_vs_mixture, b.hero_ev_vs_mixture),
+            (a.hero_ev_vs_adapting, b.hero_ev_vs_adapting),
+        ] {
+            assert!((x - y).abs() < 1e-4, "{a:?} vs {b:?}");
+        }
+        for _ in 0..50 {
+            g.iterate(&mut s).unwrap();
+            h.iterate(&mut back).unwrap();
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
