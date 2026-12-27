@@ -160,7 +160,11 @@ pub(crate) async fn deal(
             return Err("no such seat or street".into());
         }
         let mut rng = fresh_rng();
-        let seat = req.seat.unwrap_or_else(|| rng.below(2) as usize);
+        // either seat: not the one that plays a player model
+        let any = rng.below(2) as usize;
+        let seat = req
+            .seat
+            .unwrap_or_else(|| if s.plays_a_model(any) { 1 - any } else { any });
         // a spot that begins on the turn or river has no earlier street
         let street = req.street.max(s.spot.tree.nodes[0].street);
         let mut d = s.deal_hand(seat, street, &mut rng)?;

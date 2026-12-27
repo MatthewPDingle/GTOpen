@@ -244,3 +244,41 @@ async fn status_says_a_stop_is_on_its_way_while_the_solve_is_still_running() {
     stop.store(true, Ordering::Relaxed);
     assert_eq!(http_status(&state).await["stopping"], true);
 }
+
+/// HERO off brings the table's play back, so every EV on the chart is what it
+/// was before HERO: none may keep the flop values of the hero's solve.
+#[tokio::test]
+async fn action_values_are_the_tables_again_once_hero_is_off() {
+    let state = session(serde_json::json!({"realization": "leafnet", "leaf_net": "v1"}));
+    let solve = || async {
+        let body = serde_json::json!({"iterations": 60, "check_every": 60, "target_gap": 0.0});
+        let (code, out) = post_json(&state, "/api/preflop/solve", body).await;
+        assert_eq!(code, StatusCode::OK, "{out}");
+        assert_eq!(join(&state).await.state, "done");
+    };
+    let hero = |seat: Option<usize>| {
+        let request = serde_json::from_value(serde_json::json!({ "seat": seat })).unwrap();
+        pf_hero(State(state.clone()), Json(request))
+    };
+    // the small blind facing the button's raise
+    let evs = || async {
+        let request = serde_json::from_value(serde_json::json!({"path": [1]})).unwrap();
+        let Json(out) = pf_action_evs(State(state.clone()), Json(request))
+            .await
+            .unwrap();
+        serde_json::from_value::<Vec<f64>>(out["evs"].clone()).unwrap()
+    };
+    let apart = |a: &[f64], b: &[f64]| {
+        let gaps = a.iter().zip(b).map(|(x, y)| (x - y).abs());
+        gaps.fold(0f64, f64::max)
+    };
+    solve().await;
+    let table = evs().await;
+    let _ = hero(Some(0)).await.unwrap();
+    solve().await;
+    let against_hero = apart(&evs().await, &table);
+    assert!(against_hero > 0.05, "only {against_hero} bb apart");
+    let _ = hero(None).await.unwrap();
+    let after = apart(&evs().await, &table);
+    assert!(after < 1e-4, "{after} bb from what the table had");
+}

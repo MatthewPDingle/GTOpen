@@ -211,10 +211,19 @@ fn dense(spot: &MwSpot, o: usize, reach: &[f32], list: &[(u32, u16)]) -> Vec<f64
 }
 
 /// Reach mass of the opponents' compatible hand pairs for each of p's hands
-/// (the normalizer that turns counterfactual values into per-hand EVs).
+/// (the normalizer that turns counterfactual values into per-hand EVs). 0 for
+/// a hand that no pair fits beside: the sums can leave a crumb there, and a
+/// value divided by it is any number.
 pub fn compatible_mass(spot: &MwSpot, p: usize, reach: [&[f32]; NP], out: &mut [f32]) {
     let (q, r) = others(p);
     all_mass::<f64>(spot, p, q, r, reach[q], reach[r], 1.0, out);
+    let all = |o: usize| reach[o].iter().map(|&w| w as f64).sum::<f64>();
+    let crumb = 1e-12 * all(q) * all(r);
+    for mass in out {
+        if (*mass as f64) < crumb {
+            *mass = 0.0;
+        }
+    }
 }
 
 /// Values for a player who has folded: whatever the others still do, the chips

@@ -122,8 +122,9 @@ export function readHand(lines) {
     ante: 0, posts: [], pre: [], flop: [], turn: [], river: [], board: [], odd: null,
   };
   const odd = why => { if (!hand.odd) hand.odd = why; return hand; };
-  const date = head.match(/(\d{4})[/-](\d{2})[/-](\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2})?))?/);
-  if (date) hand.date = `${date[1]}-${date[2]}-${date[3]}${date[4] ? ' ' + date[4] : ''}`;
+  // (PokerStars writes the hours before ten with one digit)
+  const date = head.match(/(\d{4})[/-](\d{2})[/-](\d{2})(?:[ T](\d{1,2}:\d{2}(?::\d{2})?))?/);
+  if (date) hand.date = `${date[1]}-${date[2]}-${date[3]}${date[4] ? ' ' + date[4].replace(/^\d:/, '0$&') : ''}`;
   const tour = TOURNAMENT.test(head);
   if (tour) hand.tour = (head.match(/(?:Tournament|Tourney) #(\w+)/i) || [])[1] || '';
   const game = gameOf(head);

@@ -17,6 +17,10 @@ only when its two extremes differ enough; keep the wording plain. Ordinary
 reports name the players with `posName` (the report's `spot.positions`, else
 OOP / IP): never write OOP or IP into a Reports label.
 
+A report keeps equity and EQR at every flop decision, on the turn only for the
+first decision and the replies to it, on the river only for the first, and never
+where a card is still to come. The page shows "—" there, never a 0 (`hasEq`).
+
 ## Queue and time estimate
 
 The report queue and time estimate (`crates/server/src/report_queue.rs`,

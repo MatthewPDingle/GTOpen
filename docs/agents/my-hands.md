@@ -113,11 +113,14 @@ only) and `live` (the table it was played at), and its summary `typed`. A
 changed hand gets a NEW id in the old one's place, so nothing kept for the
 old hand is read for it. `check('new')` checks only the hands without a
 `pre` and keeps the others' results, unless the Lab has another game open
-now: then it checks everything. `gameFit` compares straddles: a hand with
-one needs a game with the same one, and the other way round. It takes the
-game's own config, never `gameInfo`'s summary: that one has no `posts` and
-no straddle, and up to 1.64.1 CHECK THIS HAND refused every straddle hand
-and every game with a big blind ante. A hand has ONE ante, from each player;
+now: then it checks everything. `rules` in the session's `game` tells the
+games apart, a number made from the config and the player models: as many seats
+and chips has a game with other raise sizes or another rake too. `gameFit`
+compares straddles: a hand with one needs a game with the same one, and the
+other way round. It takes the game's own config, never `gameInfo`'s summary:
+that one has no `posts` and no straddle, and up to 1.64.1 CHECK THIS HAND
+refused every straddle hand and every game with a big blind ante. A hand has
+ONE ante, from each player;
 a game's `bb_ante` is compared as each player's share of it.
 
 ## Tournament hands
@@ -197,7 +200,11 @@ and the worker gives it back when it ends. A program that crashes or is
 killed loses the lock with its process, so there is never a stale lock to
 clear; the file itself stays and holds nothing. The page needs nothing for this: it
 follows that check like any it did not start, and reads the session again
-when it ends (`finish(name, own)`) instead of writing back its own copy.
+when it ends (`finish`) instead of writing back its own copy. The same goes for
+the page's own check: a hand typed in on the phone while the PC checked the
+session was gone when that check ended, up to 1.72.4. It also reads it again
+before a check or a hand's WHY starts: CHECK THE REST on a page that had missed
+a newer check solved the older one's flops, with that game's ranges.
 Reports and solves are NOT told of each other across programs. The server's
 `seconds` only moves when a flop ends, so until the first one has the page
 counts the time itself.
