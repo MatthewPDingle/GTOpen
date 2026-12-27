@@ -12,7 +12,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use solver::{Algorithm, Solver};
+use solver::{warm::WARM_CLOCK, Algorithm, LockMode, Solver};
 
 const CONFIG: &str = r#"{
   "board": "Th9h2c",
@@ -432,4 +432,71 @@ fn pcfr_resume_warns_about_missing_predictions() {
     );
     assert_ok(&out);
     assert!(!String::from_utf8_lossy(&out.stderr).contains("prediction state"));
+}
+
+#[test]
+fn resume_restarts_averages_and_clears_locks_moved() {
+    let dir = workdir("resume-locks");
+    let initial = WARM_CLOCK + 10;
+    let cfg: solver::SpotConfig = serde_json::from_str(CONFIG).unwrap();
+    let mut locked = Solver::new(std::sync::Arc::new(solver::Spot::new(cfg).unwrap()));
+    for _ in 0..initial {
+        locked.iterate();
+    }
+    assert_eq!(locked.iteration, initial);
+    locked
+        .lock_node(&[], LockMode::Freeze, "root".into())
+        .unwrap();
+    assert!(locked.locks_moved());
+    let locked_path = dir.join("locked.gto");
+    locked.save(locked_path.to_str().unwrap()).unwrap();
+    assert!(load(&locked_path).locks_moved());
+
+    let out = solve_cli(
+        &dir,
+        &["resume", "locked.gto", "5", "0", "--save", "resumed.gto"],
+    );
+    assert_ok(&out);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains(&format!(
+            "restarted averages from iter {initial} to {WARM_CLOCK}"
+        )),
+        "expected restart message:\n{stdout}"
+    );
+    let resumed = load(&dir.join("resumed.gto"));
+    assert_eq!(resumed.iteration, WARM_CLOCK + 5);
+    assert!(
+        !resumed.locks_moved(),
+        "locks_moved must be cleared after resume"
+    );
+}
+
+#[test]
+fn batch_and_flops_reject_invalid_args_cleanly() {
+    let dir = workdir("bad-args");
+    for (args, needle) in [
+        (&["batch", "spot.json", "Th9h2c", "0"][..], "max_iterations"),
+        (
+            &["batch", "spot.json", "Th9h2c", "oops"][..],
+            "max_iterations",
+        ),
+        (
+            &["batch", "spot.json", "Th9h2c", "5", "nan"][..],
+            "target_exploit_pct",
+        ),
+        (
+            &["batch", "spot.json", "Th9h2c", "5", "-1"][..],
+            "target_exploit_pct",
+        ),
+        (&["flops", "nope"][..], "flops:"),
+    ] {
+        let out = solve_cli(&dir, args);
+        assert!(!out.status.success(), "{args:?} unexpectedly succeeded");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(needle) && !stderr.contains("panicked"),
+            "{args:?}: unexpected stderr:\n{stderr}"
+        );
+    }
 }

@@ -259,9 +259,26 @@ fn pooled_turn_matches_per_card_views() {
         );
     }
     // river lines are capped at the first response; deeper river shapes are absent
-    let deep_river = lines.keys().filter(|k| k.matches('c').count() == 2).count();
-    assert!(deep_river > 0, "river nodes recorded");
-    assert!(lines
-        .values()
-        .all(|v| v.street < 2 || v.kind != "action" || true));
+    let river_lines: Vec<(&String, &solver::report::LineSummary)> = lines
+        .iter()
+        .filter(|(k, _)| k.matches('c').count() == 2)
+        .collect();
+    assert!(!river_lines.is_empty(), "river nodes recorded");
+    let mut saw_response = false;
+    for (k, v) in &river_lines {
+        assert_eq!(v.street, 2, "key {k} should be on the river");
+        let (_, tail) = k.rsplit_once('c').unwrap();
+        let river_actions = tail.split(',').filter(|s| s.starts_with('a')).count();
+        assert!(
+            river_actions <= 1,
+            "river line {k} exceeded first-response cap ({river_actions} river actions)"
+        );
+        if river_actions == 1 {
+            saw_response = true;
+        }
+    }
+    assert!(
+        saw_response,
+        "first-response river nodes should be recorded"
+    );
 }

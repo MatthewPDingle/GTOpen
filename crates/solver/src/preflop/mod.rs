@@ -194,8 +194,8 @@ pub struct PreflopConfig {
     /// payouts and bounties (leaf_icm.rs), by its shipped name ("v1"): None
     /// is none, the formula alone of every game built before that net
     /// shipped. Only under realization "leafnet" and with tournament
-    /// payouts; at another `icm.stack_off` than the default, which it was
-    /// trained with, it stays out. Kept in saves like `leaf_net_3p`.
+    /// payouts at the default `icm.stack_off` (which it was trained with).
+    /// Kept in saves like `leaf_net_3p`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaf_net_icm: Option<String>,
     /// Seats that may never raise: their action menus keep fold/limp/call/check
@@ -3810,11 +3810,20 @@ impl PreflopSolver {
         if nd.kind != KIND_POT_SHARE || nd.live.count_ones() != 3 {
             return Err("3-way export needs a flop node with exactly three live players".into());
         }
+        if !nd.side_pots.is_empty() {
+            return Err("3-way export does not support side pots".into());
+        }
         let seats: Vec<usize> = self
             .postflop_order()
             .into_iter()
             .filter(|&i| nd.live & (1 << i) != 0)
             .collect();
+        if seats
+            .iter()
+            .any(|&i| self.cfg.left(i, nd.invested[i]) <= 1e-9)
+        {
+            return Err("3-way export needs chips behind every live player".into());
+        }
         let range_of = |seat: usize| -> String {
             let mut parts: Vec<String> = Vec::new();
             for (h, &rw) in reaches[seat].iter().enumerate() {
@@ -3852,6 +3861,9 @@ impl PreflopSolver {
         let nd = &self.nodes[node];
         if nd.kind != KIND_POT_SHARE || nd.live.count_ones() != 2 {
             return Err("export needs a flop node with exactly two live players".into());
+        }
+        if !nd.side_pots.is_empty() {
+            return Err("export does not support side pots".into());
         }
         let order = self.postflop_order();
         let live_seats: Vec<usize> = order
@@ -4634,6 +4646,11 @@ impl PreflopSolver {
     }
 }
 
+/// Validate a preflop config without allocating or traversing the game tree.
+pub fn validate_config(cfg: &PreflopConfig) -> Result<(), String> {
+    validate(cfg).map(|_| ())
+}
+
 /// Structural checks plus the hard ECONOMIC invariants: every number finite,
 /// no chip-minting rake, no over-stack sizes, a sane jam threshold.
 ///
@@ -4671,6 +4688,16 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
                 "the payout net (leaf_net_icm) needs realization \"leafnet\" and tournament payouts"
                     .into(),
             );
+        }
+        if cfg
+            .icm
+            .as_ref()
+            .is_none_or(|i| i.stack_off != icm::default_stack_off())
+        {
+            return Err(format!(
+                "the payout net (leaf_net_icm) requires the default icm.stack_off ({})",
+                icm::default_stack_off()
+            ));
         }
     }
     if cfg.utg_straddle && cfg.straddle.is_some() {
@@ -4780,6 +4807,9 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
     if cfg.splash != 0.0 && cfg.icm.is_some() {
         // chips from outside the table would change every prize equity
         return Err("a splash pot cannot be combined with tournament payouts (ICM)".into());
+    }
+    if cfg.posts.iter().sum::<f64>() + cfg.ante_total() + cfg.splash <= 1e-9 {
+        return Err("starting pot must be positive (set blinds, antes or splash)".into());
     }
     let biggest_post = cfg.posts.iter().cloned().fold(0.0, f64::max);
     if let Some(stacks) = &cfg.stacks {
@@ -4892,7 +4922,10 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
     // is ever offered); without a limp such a config would build a
     // fold-only root instead of anything the user meant.
     let has_open = cfg.max_raises > 0
-        && (cfg.add_allin || cfg.open_raises.iter().any(|&o| o > biggest_post + 1e-9));
+        && (0..n).any(|seat| {
+            !cfg.call_only_seats.contains(&seat)
+                && (cfg.add_allin || cfg.opens_of(seat).iter().any(|&o| o > biggest_post + 1e-9))
+        });
     if !cfg.limp && !has_open {
         return Err(
             "no legal opening actions: enable limp, all-in or an open raise above the biggest blind"
@@ -4957,12 +4990,13 @@ fn legal_actions_of(cfg: &PreflopConfig, st: &BuildState, actor: usize) -> Vec<P
             to: 0.0,
             label: "Fold".into(),
         });
-        // call (limp when no raise yet). A seat too short to cover the
-        // blind can always call all-in: it has no raise to make instead.
+        // call (limp when no raise yet). A seat whose stack cannot top the
+        // bet can always call all-in: it has no raise to make instead.
         let short = own < st.to_call - 1e-9;
-        if st.raises > 0 || cfg.limp || short {
+        let allin_call = own <= st.to_call + 1e-9;
+        if st.raises > 0 || cfg.limp || allin_call {
             let to = st.to_call.min(own);
-            let label = if short {
+            let label = if short || (st.raises == 0 && !cfg.limp) {
                 format!("Call all-in {}", trim(to))
             } else if st.raises == 0 {
                 format!("Limp {}", trim(to))
