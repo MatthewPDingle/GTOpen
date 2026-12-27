@@ -126,7 +126,9 @@ fn rake_to_target_impl<const N: usize>(
             }
         }
     }
+    const MIN_MULT: f64 = 1e-100;
     let mut agg = vec![0f64; na];
+    let mut prev_m = vec![0f64; na];
     for _ in 0..400 {
         agg.fill(0.0);
         let mut total = 0f64;
@@ -139,7 +141,7 @@ fn rake_to_target_impl<const N: usize>(
             for a in 0..na {
                 denom += m[a] * sigma[a * nh + i] as f64;
             }
-            if denom <= 1e-12 {
+            if denom <= 0.0 {
                 continue;
             }
             total += w;
@@ -150,6 +152,7 @@ fn rake_to_target_impl<const N: usize>(
         if total <= 1e-12 {
             break;
         }
+        prev_m.copy_from_slice(&m);
         let mut max_err = 0f64;
         for a in 0..na {
             if target[a] <= 1e-9 {
@@ -161,28 +164,36 @@ fn rake_to_target_impl<const N: usize>(
                 m[a] *= target[a] as f64 / f;
             }
         }
-        // keep multipliers bounded
+        // keep multipliers bounded away from underflow so pure hands on
+        // infeasible targets are never evicted
         let msum: f64 = m.iter().sum();
-        if msum > 1e-12 {
+        if msum > 0.0 {
             let scale = na as f64 / msum;
-            for x in m.iter_mut() {
-                *x *= scale;
+            for (a, x) in m.iter_mut().enumerate() {
+                if target[a] > 1e-9 {
+                    *x = (*x * scale).max(MIN_MULT);
+                }
             }
         }
         if max_err < 1e-4 {
+            break;
+        }
+        if m.iter()
+            .zip(&prev_m)
+            .all(|(&cur, &old)| (cur - old).abs() <= 1e-12 * old.max(MIN_MULT))
+        {
             break;
         }
     }
     for i in 0..nh {
         let mut s = 0f64;
         for a in 0..na {
-            let v = m[a] * sigma[a * nh + i] as f64;
-            sigma[a * nh + i] = v as f32;
-            s += v;
+            s += m[a] * sigma[a * nh + i] as f64;
         }
-        if s > 1e-12 {
+        if s > 0.0 {
             for a in 0..na {
-                sigma[a * nh + i] = (sigma[a * nh + i] as f64 / s) as f32;
+                let v = m[a] * sigma[a * nh + i] as f64;
+                sigma[a * nh + i] = (v / s) as f32;
             }
         } else {
             // unreachable after the pre-pass above, but keep the fallback
@@ -996,7 +1007,15 @@ impl Solver {
         } else {
             0
         };
-        let lock = self.locks.get(&walk.node_idx);
+        let fitted = if is_actor && !self.fits.is_empty() && self.fits.contains_key(&walk.node_idx)
+        {
+            let mut s = vec![0f32; na * nh];
+            self.solved_strategy_into(node, &mut s);
+            Some(s)
+        } else {
+            None
+        };
+        let lock = self.locks.get(&walk.node_idx).or(fitted.as_ref());
 
         // Per-action BR continuation values at actor nodes, then the per-hand
         // BR value here (argmax, or the lock-weighted sum when constrained).
@@ -1115,7 +1134,8 @@ impl Solver {
                 None
             },
             actions: self.action_views(walk.node_idx),
-            locked: self.locks.contains_key(&walk.node_idx),
+            locked: self.locks.contains_key(&walk.node_idx)
+                || self.fits.contains_key(&walk.node_idx),
             hands,
             avg_br_ev,
             avg_cur_ev,
@@ -1272,6 +1292,138 @@ mod tests {
                 sigma[3 + i]
             );
         }
+    }
+
+    /// Pure hands on an infeasible target (where non-pure mass cannot reach
+    /// `target`) must stay pure: IPF multipliers must not underflow and
+    /// overwrite pure hands with `target`.
+    #[test]
+    fn rake_preserves_pure_hands_on_infeasible_target() {
+        for target in [[0.8f32, 0.2], [0.2, 0.8]] {
+            // 2 actions (0 = Fold, 1 = Call) x 2 pure hands:
+            // hand 0 is pure Fold [1, 0], hand 1 is pure Call [0, 1].
+            let mut sigma = vec![
+                1.0, 0.0, // action 0 (Fold)
+                0.0, 1.0, // action 1 (Call)
+            ];
+            let reach = [1.0f32, 1.0];
+            rake_to_target(&mut sigma, 2, 2, &reach, &target);
+            assert!(
+                (sigma[0] - 1.0).abs() < 1e-6 && sigma[2].abs() < 1e-6,
+                "target {target:?}: pure Fold must never Call, got [{}, {}]",
+                sigma[0],
+                sigma[2]
+            );
+            assert!(
+                sigma[1].abs() < 1e-6 && (sigma[3] - 1.0).abs() < 1e-6,
+                "target {target:?}: pure Call must never Fold, got [{}, {}]",
+                sigma[1],
+                sigma[3]
+            );
+
+            // With a mixed hand whose mass still cannot satisfy 0.8:
+            // pure hands stay pure while the mixed hand shifts toward target.
+            let mut sigma3 = vec![
+                1.0, 0.5, 0.0, // action 0
+                0.0, 0.5, 1.0, // action 1
+            ];
+            let reach3 = [1.0f32, 1.0, 1.0];
+            rake_to_target(&mut sigma3, 2, 3, &reach3, &target);
+            assert!(
+                (sigma3[0] - 1.0).abs() < 1e-6 && sigma3[3].abs() < 1e-6,
+                "target {target:?}: pure hand 0 corrupted to [{}, {}]",
+                sigma3[0],
+                sigma3[3]
+            );
+            assert!(
+                sigma3[2].abs() < 1e-6 && (sigma3[5] - 1.0).abs() < 1e-6,
+                "target {target:?}: pure hand 2 corrupted to [{}, {}]",
+                sigma3[2],
+                sigma3[5]
+            );
+            if target[0] > target[1] {
+                assert!(
+                    sigma3[1] > 0.99,
+                    "target {target:?}: mixed hand should shift to action 0, got {}",
+                    sigma3[1]
+                );
+            } else {
+                assert!(
+                    sigma3[4] > 0.99,
+                    "target {target:?}: mixed hand should shift to action 1, got {}",
+                    sigma3[4]
+                );
+            }
+        }
+
+        // Tiny surviving mass on a pushed-down action must normalize cleanly in
+        // f64 instead of underflowing to target or zeroing via f32 truncation.
+        let mut sigma = vec![1.0, 0.0, 0.0, 1e-5, 0.0, 1.0 - 1e-5];
+        let reach = [1.0f32, 1.0];
+        let target = [0.8f32, 0.2, 0.0];
+        rake_to_target(&mut sigma, 3, 2, &reach, &target);
+        assert!(
+            (sigma[0] - 1.0).abs() < 1e-6 && sigma[2].abs() < 1e-6 && sigma[4].abs() < 1e-6,
+            "hand 0 should stay pure on action 0, got [{}, {}, {}]",
+            sigma[0],
+            sigma[2],
+            sigma[4]
+        );
+        assert!(
+            sigma[1].abs() < 1e-6 && (sigma[3] - 1.0).abs() < 1e-6 && sigma[5].abs() < 1e-6,
+            "hand 1 should stay pure on action 1, got [{}, {}, {}]",
+            sigma[1],
+            sigma[3],
+            sigma[5]
+        );
+    }
+
+    /// A feasible target starting from a tiny (1e-8) action probability needs
+    /// a ~1e10 multiplier ratio and must still converge instead of hitting an
+    /// overly high multiplier floor.
+    #[test]
+    fn rake_converges_on_feasible_small_probability_target() {
+        let mut sigma = vec![1e-8f32, 1.0 - 1e-8];
+        let reach = [1.0f32];
+        let target = [0.99f32, 0.01];
+        rake_to_target(&mut sigma, 2, 1, &reach, &target);
+        assert!(
+            (sigma[0] - 0.99).abs() < 1e-3 && (sigma[1] - 0.01).abs() < 1e-3,
+            "expected [0.99, 0.01], got {sigma:?}"
+        );
+    }
+
+    /// When a feasible target requires ramping a tiny-mass mixed hand past
+    /// dominant pure hands, `max_err` barely changes during early multiplier
+    /// growth; stopping only when normalized `m` stops moving lets IPF reach
+    /// the feasible target instead of aborting early.
+    #[test]
+    fn rake_converges_on_feasible_ramping_target_without_stalling() {
+        // 2 actions x 3 hands: pure [1, 0] (0.5), pure [0, 1] (0.4), mixed [1e-7, 1-1e-7] (0.1).
+        let mut sigma = vec![1.0f32, 0.0, 1e-7, 0.0, 1.0, 1.0 - 1e-7];
+        let reach = [0.5f32, 0.4, 0.1];
+        let target = [0.55f32, 0.45];
+        rake_to_target(&mut sigma, 2, 3, &reach, &target);
+        assert!(
+            (sigma[0] - 1.0).abs() < 1e-6 && sigma[3].abs() < 1e-6,
+            "pure hand 0 must stay [1, 0], got [{}, {}]",
+            sigma[0],
+            sigma[3]
+        );
+        assert!(
+            sigma[1].abs() < 1e-6 && (sigma[4] - 1.0).abs() < 1e-6,
+            "pure hand 1 must stay [0, 1], got [{}, {}]",
+            sigma[1],
+            sigma[4]
+        );
+        let agg0: f64 = (0..3).map(|i| reach[i] as f64 * sigma[i] as f64).sum();
+        let agg1: f64 = (0..3).map(|i| reach[i] as f64 * sigma[3 + i] as f64).sum();
+        assert!(
+            (agg0 - 0.55).abs() < 1e-3 && (agg1 - 0.45).abs() < 1e-3,
+            "expected aggregate [0.55, 0.45], got [{agg0:.5}, {agg1:.5}] (mixed hand [{}, {}])",
+            sigma[2],
+            sigma[5]
+        );
     }
 }
 
@@ -1469,7 +1621,7 @@ impl Solver {
         };
         let history = BettingHistory::new(pf_aggressor, self.spot.tree.nodes[0].street);
         let mut found = ProfileLocks::default();
-        walk.node(0, &reach, Dealt::default(), history, &mut found);
+        walk.node(0, &reach, 1.0, Dealt::default(), history, &mut found);
         let mut acc = [(0f64, 0f64); PROFILE_ROWS];
         for (slot, mass, done) in found.played {
             acc[slot].0 += mass;
@@ -1578,12 +1730,15 @@ impl ProfileLocks {
 
 impl ProfileWalk<'_> {
     /// Every lock from node `node_idx` down, where the villain arrives with
-    /// `reach`. The cards of a street are walked side by side, and what they
-    /// give is put together in the order of the cards.
+    /// conditional reach `reach` (on the dealt board) and `chance_weight` is
+    /// the accumulated orbit-weighted runout probability for summary readback.
+    /// The cards of a street are walked side by side, and what they give is
+    /// put together in the order of the cards.
     fn node(
         &self,
         node_idx: u32,
         reach: &[f32],
+        chance_weight: f64,
         dealt: Dealt,
         history: BettingHistory,
         found: &mut ProfileLocks,
@@ -1599,13 +1754,12 @@ impl ProfileWalk<'_> {
             KIND_CHANCE => {
                 // Orbit representatives only, mirroring chance_node(): those
                 // are the branches CFR visits (siblings are synthesized).
-                // Reach is scaled by orbit_size/divisor so downstream masses
-                // are probability-weighted — otherwise every runout branch
-                // counts at full weight and the cross-street summary rows
-                // drown the flop. (A per-node scalar cancels inside the rake
-                // itself, but the eps skip and the readback need real mass.)
+                // Keep `reach` conditional on the dealt board so card
+                // probabilities (up to 1 / (45 * 44) on rainbow flops) don't
+                // eat the `eps` skip budget and leave deep river lines
+                // unlocked; carry `chance_weight` separately for summary rows.
                 let cs = node.children_start as usize;
-                let divisor = (46 - node.street as i32) as f32;
+                let divisor = (46 - node.street as i32) as f64;
                 let mut rep_of = [255u8; 52];
                 let use_iso = self.solver.use_isomorphism && spot.suit_perms.len() > 1;
                 let valid = if use_iso {
@@ -1634,18 +1788,25 @@ impl ProfileWalk<'_> {
                 let below: Vec<ProfileLocks> = cards
                     .into_par_iter()
                     .map(|c| {
-                        let orbit = rep_of.iter().filter(|&&r| r == c).count() as f32;
+                        let orbit = rep_of.iter().filter(|&&r| r == c).count() as f64;
                         let child = spot.tree.children[cs + c as usize];
                         let cm = 1u64 << c;
-                        let scale = orbit / divisor;
+                        let child_weight = chance_weight * (orbit / divisor);
                         let mut r = vec![0f32; hands.len()];
                         for (i, hand) in hands.iter().enumerate() {
                             if hand.mask & cm == 0 {
-                                r[i] = reach[i] * scale;
+                                r[i] = reach[i];
                             }
                         }
                         let mut part = ProfileLocks::default();
-                        self.node(child, &r, dealt.push(c), history.next_street(), &mut part);
+                        self.node(
+                            child,
+                            &r,
+                            child_weight,
+                            dealt.push(c),
+                            history.next_street(),
+                            &mut part,
+                        );
                         part
                     })
                     .collect();
@@ -1659,8 +1820,9 @@ impl ProfileWalk<'_> {
                 let acts = &spot.tree.actions[a0..a0 + na];
                 let actor = node.player as usize;
                 let nh = spot.hands[actor].len();
-                let sigma = (actor == self.villain)
-                    .then(|| self.lock_node(node_idx, node, acts, reach, history, found));
+                let sigma = (actor == self.villain).then(|| {
+                    self.lock_node(node_idx, node, acts, reach, chance_weight, history, found)
+                });
                 for (a, act) in acts.iter().enumerate() {
                     let child = spot.tree.children[node.children_start as usize + a];
                     let next = history.after(actor, act);
@@ -1669,9 +1831,9 @@ impl ProfileWalk<'_> {
                             let played = &sig[a * nh..(a + 1) * nh];
                             let r: Vec<f32> =
                                 reach.iter().zip(played).map(|(r, s)| r * s).collect();
-                            self.node(child, &r, dealt, next, found);
+                            self.node(child, &r, chance_weight, dealt, next, found);
                         }
-                        None => self.node(child, reach, dealt, next, found),
+                        None => self.node(child, reach, chance_weight, dealt, next, found),
                     }
                 }
             }
@@ -1681,12 +1843,14 @@ impl ProfileWalk<'_> {
 
     /// Build the lock for one villain node; returns the sigma the villain
     /// plays there (the fresh lock, or a pre-existing manual lock).
+    #[allow(clippy::too_many_arguments)]
     fn lock_node(
         &self,
         node_idx: u32,
         node: &crate::tree::Node,
         acts: &[Action],
         reach: &[f32],
+        chance_weight: f64,
         history: BettingHistory,
         found: &mut ProfileLocks,
     ) -> Vec<f32> {
@@ -1750,7 +1914,7 @@ impl ProfileWalk<'_> {
                     node.street,
                     self.pot_type,
                 );
-                let mass: f64 = reach.iter().map(|&w| w as f64).sum();
+                let mass: f64 = reach.iter().map(|&w| w as f64).sum::<f64>() * chance_weight;
                 if !aggro.is_empty() {
                     let done = mass * evidence.achieved as f64 / 100.0;
                     found.played.push((7, mass, done));
@@ -1845,7 +2009,7 @@ impl ProfileWalk<'_> {
         found.locks.push((node_idx, sigma.clone(), label));
 
         // achieved-frequency accounting (reach-weighted)
-        let mass: f64 = reach.iter().map(|&x| x as f64).sum();
+        let raw_mass: f64 = reach.iter().map(|&x| x as f64).sum();
         let freq_of = |set: &dyn Fn(usize) -> bool| -> f64 {
             let mut s = 0f64;
             for a in 0..na {
@@ -1855,8 +2019,9 @@ impl ProfileWalk<'_> {
                     }
                 }
             }
-            s / mass.max(1e-12)
+            s / raw_mass.max(1e-12)
         };
+        let mass = raw_mass * chance_weight;
         // aggro rows only count nodes where an aggressive action EXISTS —
         // a street with no raise size configured can't meet any raise
         // target, and folding that impossibility into the average misleads
