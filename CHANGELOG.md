@@ -10,6 +10,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
   - Prize for one seat: money only that seat can win, by winning the pot, such as a prize for the small blind.
 - GTOpen works out what winning the pot is worth to each player as the round stands, shows it on the form, and counts it in every pot of the solve. It works with rake, antes, straddles and different stacks, on the graphics card and on the processor.
 - A flop you send to Setup/Solve Postflop takes the side game along, for two and three players. A box there solves the flop without it.
+- With a big side game the weakest hands of a range are close to break-even, and GTOpen's flop values are a little too kind to them. Read the bottom of those ranges as somewhat too loose.
 - One simplification: every player is taken to win the later pots of the round equally often. Not for tournaments, and the seven-deuce game is not in it yet.
 - Games without a side game give the same results as before, at the same speed.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
