@@ -745,18 +745,20 @@ extern "C" __global__ void pf_up(
 // DCFR discounting, one block per action node (matches iterate() on the
 // CPU): regrets always; strategy sums except at a frozen actor's nodes,
 // whose sums receive no additions and ARE its play — decaying them would
-// underflow the average to uniform.
+// underflow the average to uniform. A frozen seat's forced node (point
+// lock or profile bucket) has src == 2 rather than 1, so check frozen_mask too.
 extern "C" __global__ void pf_discount_nodes(
     const u32* __restrict__ nodes, int count,
-    const int* __restrict__ na_arr, const u32* __restrict__ off_arr,
-    const int* __restrict__ src_arr,
+    const int* __restrict__ actor_arr, const int* __restrict__ na_arr,
+    const u32* __restrict__ off_arr, const int* __restrict__ src_arr,
+    u32 frozen_mask,
     float* regrets, float* strat, float pos, float neg, float sd)
 {
     if (blockIdx.x >= (u32)count) return;
     u32 nd = nodes[blockIdx.x];
     int len = na_arr[nd] * NC;
     u32 off = off_arr[nd];
-    int frozen = src_arr[nd] == 1;
+    int frozen = (src_arr[nd] == 1) || (((frozen_mask >> actor_arr[nd]) & 1u) != 0);
     for (int k = threadIdx.x; k < len; k += blockDim.x) {
         float r = regrets[off + k];
         regrets[off + k] = r * (r > 0.f ? pos : neg);

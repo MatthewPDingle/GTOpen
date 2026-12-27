@@ -30,7 +30,7 @@ pub(super) struct Leaf3Gpu {
     /// Corrections, [terminal][seat in flop order][169], fractions of the pot.
     d_corr: CudaSlice<f32>,
     count: u32,
-    /// The host refresh (`Leaf3State::refreshes`) the device started from or
+    /// The host version (`Leaf3State::version`) the device started from or
     /// was last matched with.
     version: u32,
     /// The net, when a refresh can run here.
@@ -126,7 +126,7 @@ impl Leaf3Gpu {
             d_seats: stream.clone_htod(&seats).map_err(e)?,
             d_corr,
             count: st.nodes.len() as u32,
-            version: st.refreshes,
+            version: st.version,
             net: None,
             fresh_at: st.fresh_at,
             host_dirty: false,
@@ -347,7 +347,7 @@ impl PreflopGpu {
         l.check_terminals(s)?;
         let corr = self.stream.clone_dtoh(&l.d_corr).map_err(e)?;
         s.leaf3_apply_gpu_snapshot(corr, l.fresh_at);
-        l.version = s.leaf3.as_ref().map_or(l.version, |st| st.refreshes);
+        l.version = s.leaf3.as_ref().map_or(l.version, |st| st.version);
         l.host_dirty = false;
         Ok(())
     }
@@ -378,7 +378,7 @@ impl PreflopGpu {
         let (Some(l), Some(st)) = (self.leaf3.as_mut(), s.leaf3.as_ref()) else {
             return Ok(());
         };
-        if st.refreshes == l.version || st.corr.is_empty() {
+        if st.version == l.version || st.corr.is_empty() {
             return Ok(());
         }
         l.check_terminals(s)?;
@@ -389,7 +389,7 @@ impl PreflopGpu {
             .memcpy_htod(&st.corr, &mut l.d_corr)
             .map_err(e)?;
         self.stream.synchronize().map_err(e)?;
-        l.version = st.refreshes;
+        l.version = st.version;
         l.fresh_at = st.fresh_at;
         l.host_dirty = false;
         Ok(())
