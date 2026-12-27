@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.89.1 - 2026-12-28
+
+- Setup/Solve convergence chart now plots a dot for each accuracy check (starting from the first check), shows the check's iteration and exact exploitability when you hover a dot, and adds halfway log-scale markers (0.3%, 3%, 30%, …) between the 0.1%, 1%, 10% lines.
+
 ## 1.89.0 - 2026-12-28
 
 - Preflop Lab, tournaments: flops three players see are now valued by the net trained on solved three-player flops, as in cash games since 1.56.0. Until now a game with payouts counted them as checked down to the river, so weak offsuit hands looked too good there, and strong hands and small pairs not good enough. The prizes also took too much from every hand on such a flop, as if three players put their stacks in as often as two do. That now counts half as often.
