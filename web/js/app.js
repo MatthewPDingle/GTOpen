@@ -19,7 +19,7 @@ import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
 import { initPixelGrids } from './pixel_grid.js';
 import { initVersion } from './version.js';
 import { initShare, SHARE_LEVEL } from './share.js';
-import { cleanName, cleanPositions, tabLabel, withPositions } from './positions.js';
+import { cleanName, cleanPositions, sidesText, tabLabel, withPositions } from './positions.js';
 import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
 
 const $ = id => document.getElementById(id);
@@ -198,6 +198,7 @@ async function pushPositions() {
     const names = positionNames();
     browser.setPositions(names);
     state.builtSpot = withPositions(state.builtSpot, names);
+    renderStrip();
     try { localStorage.setItem('gtopen-last-spot', JSON.stringify(withPositions(cfg, names))); } catch { /* storage off */ }
     if (serverKeepsPositions) await api.setPositions(names);
   } catch (e) {
@@ -824,12 +825,6 @@ function sizeSummary(spot) {
   return parts.join(' · ');
 }
 
-function posLabel(i) {
-  const text = (document.querySelectorAll('.rtab')[i]?.textContent || '').trim();
-  const [pos, side] = text.split(' · ');
-  return pos && side ? `${side} ${pos}` : (pos || side || '');
-}
-
 function renderStripBoard(board) {
   const el = $('ss-board');
   el.replaceChildren();
@@ -850,10 +845,9 @@ function renderStrip() {
   const spot = stripSource();
   renderStripBoard(spot.board);
   const three = isThreeWay(spot);
-  const pos = three
-    ? (spot.seats || SEAT_DEFAULTS).join(' · ')
-    : [posLabel(0), posLabel(1)].filter(Boolean).join(' · ');
-  $('ss-pos').textContent = pos;
+  // two players as Browse names them; SETUP's own names are those of the next spot, once it has changed
+  $('ss-pos').textContent = three ? (spot.seats || SEAT_DEFAULTS).join(' · ')
+    : sidesText(state.built && state.builtSpot ? browser.positions : positionNames());
   const amount = x => Number.isFinite(+x) ? +x : '—';
   const stacks = spot.stacks || [];
   const money = [`pot ${amount(spot.starting_pot)}`, !three
@@ -1120,12 +1114,13 @@ async function buildTree({ quiet = false, sure = false } = {}) {
     // below looks the spot up among the exports this browser kept.)
     browser.preflop = !three && state.pendingPreflop ? labBrowseContext(state.pendingPreflop) : null;
     labCheckedFor = null;
-    localStorage.setItem(three ? 'gtopen-last-spot-3' : 'gtopen-last-spot', JSON.stringify(cfg));
+    try { localStorage.setItem(three ? 'gtopen-last-spot-3' : 'gtopen-last-spot', JSON.stringify(cfg)); } catch { /* storage full: the tree is built all the same */ }
     // the server reset its status to "ready" (iteration 0, no history): resync
     // the pill, strip, readouts, chart and header solve bar — after a finished
     // solve nothing polls any more, so they kept describing the previous solve
     state.building = false;
     refreshSession();
+    updateIps({ state: 'ready' }); // not left to the status: SOLVE can start before it is back, and it is dropped then
     pollStatus();
     if (!quiet) toast('tree built');
     // building used to jump to the Solve tab; SOLVE is now on this page, so
@@ -1517,12 +1512,16 @@ async function loadSolve() {
         // a page refresh restores SETUP from this key: left on the last BUILT
         // spot, the refreshed page would call the loaded solve "SETUP changed"
         // and offer to rebuild it
-        localStorage.setItem(isThreeWay(st.spot_request) ? 'gtopen-last-spot-3' : 'gtopen-last-spot',
-          JSON.stringify(st.spot_request));
+        try {
+          localStorage.setItem(isThreeWay(st.spot_request) ? 'gtopen-last-spot-3' : 'gtopen-last-spot',
+            JSON.stringify(st.spot_request));
+        } catch { /* storage full */ }
       }
     } catch (e) { reportError(e, null, 'SETUP not updated'); }
     toast('loaded — go to BROWSE');
-    pollStatus(); // also refreshes the memory line under SOLVE from the new session
+    await pollStatus(); // also refreshes the memory line under SOLVE from the new session
+    // gone to BROWSE before the save was open: the page still shows a decision of the solve that is gone
+    if ($('view-browse').classList.contains('active')) browser.refresh();
   } catch (e) { reportError(e, loadSolve); }
 }
 $('btn-load').addEventListener('click', loadSolve);
@@ -1596,6 +1595,7 @@ const browseBestSize = initBrowseBestSize($('bestsize-browse'), {
   toast,
   // the tree being browsed (not SETUP, which may have been edited since)
   currentSpot: () => state.builtSpot ? JSON.parse(JSON.stringify(state.builtSpot)) : currentSpotRequest(),
+  tree: () => state.builtFingerprint,
   // the bettor's name in the box: its seat (BB, BTN) when the spot has one
   posLabel: p => browser.posLabel(p),
   openInBrowse: (spot, board) => openReportSpot(spot, board, []),
@@ -1695,7 +1695,7 @@ initPreflopLab({
     ex.name = `${ex.positions.join(' vs ')} \u00b7 ${+(+ex.pot_bb).toFixed(2)}bb pot \u00b7 3 players`;
     const spots = pflSpots().filter(sp => sp.name !== ex.name);
     spots.unshift(ex);
-    localStorage.setItem('gtopen-pfl-spots', JSON.stringify(spots.slice(0, 20)));
+    try { localStorage.setItem('gtopen-pfl-spots', JSON.stringify(spots.slice(0, 20))); } catch { /* storage full: SETUP gets it all the same */ }
     refreshPresetDropdown();
     await applyExportedThreeWay(ex);
     toast('3-player spot loaded: pick a board, then SOLVE');
@@ -1704,7 +1704,7 @@ initPreflopLab({
     ex.name = `${ex.oop_pos} vs ${ex.ip_pos} \u00b7 ${ex.pot_bb}bb pot \u00b7 ${lineText}`;
     const spots = pflSpots().filter(sp => sp.name !== ex.name);
     spots.unshift(ex);
-    localStorage.setItem('gtopen-pfl-spots', JSON.stringify(spots.slice(0, 20)));
+    try { localStorage.setItem('gtopen-pfl-spots', JSON.stringify(spots.slice(0, 20))); } catch { /* storage full: SETUP gets it all the same */ }
     refreshPresetDropdown();
     await applyExportedSpot(ex);
   },

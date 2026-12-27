@@ -60,7 +60,7 @@ export class RangeEditor {
 
     this.el.addEventListener('mousedown', e => {
       const cell = e.target.closest('.cell');
-      if (!cell) return;
+      if (!cell || e.button !== 0) return;
       e.preventDefault();
       // toggle: if cell already at brush weight, erase; else paint
       const { i, j } = cell.dataset;
@@ -69,14 +69,17 @@ export class RangeEditor {
       this.painting = true;
       this.paintCell(+i, +j);
     });
+    const end = () => {
+      if (this.painting) { this.painting = false; this.syncText(); }
+    };
     this.el.addEventListener('mouseover', e => {
       if (!this.painting) return;
+      // the button came up where this page does not hear it (over a menu)
+      if (!(e.buttons & 1)) { end(); return; }
       const cell = e.target.closest('.cell');
       if (cell) this.paintCell(+cell.dataset.i, +cell.dataset.j);
     });
-    window.addEventListener('mouseup', () => {
-      if (this.painting) { this.painting = false; this.syncText(); }
-    });
+    window.addEventListener('mouseup', end);
   }
 
   cellWeight(i, j) {

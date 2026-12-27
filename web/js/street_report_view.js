@@ -200,13 +200,15 @@ export function initStreetReports(el, ctx) {
     if (bad) throw bad.reason;
   }
 
-  /** The solve the report was read from is still the one that is open. */
-  async function stillOpen() {
-    try { return SR.sameSolve(S.rep, await api.status()); } catch { return false; }
+  /** The solve the report was read from is still the one that is open. Asked
+   *  before something is read, and again before it is kept: another spot opened
+   *  meanwhile answers the same line with hands of its own. */
+  async function stillOpen(r = S.rep) {
+    try { return SR.sameSolve(r, await SR.retry(() => api.status(), { tries: 2 })); } catch { return false; }
   }
   const GONE = 'This part is read from the solve itself, and that solve has changed or is no longer open. Open it in Browse and press the report button again.';
 
-  async function readLevel(line, what) {
+  async function readLevel(line, what, seq) {
     const r = S.rep, out = {};
     let meta = null, done = 0;
     await inParallel(r.cards, async card => {
@@ -214,19 +216,22 @@ export function initStreetReports(el, ctx) {
       if (v.node_type !== 'action') throw new Error('The hand has no decision there.');
       meta = meta || { actor: v.player, actions: v.actions, pot: v.pot };
       out[card] = SR.packNode(v);
-      setBusy(`${what} ${++done} of ${r.cards.length}`, done / r.cards.length);
+      done += 1;
+      if (seq === S.seq) setBusy(`${what} ${done} of ${r.cards.length}`, done / r.cards.length);   // else the user went on
     });
     return { ...meta, cards: out };
   }
 
   async function ensureLevel(line) {
-    const key = lineKey(line);
-    if (!S.rep.levels[key]) {
-      if (Object.keys(S.rep.levels).length && !await stillOpen()) throw new Error(GONE);
-      S.rep.levels[key] = await readLevel(line, `Reading the ${S.rep.street} cards…`);
-      save();
+    const key = lineKey(line), r = S.rep, seq = S.seq;
+    if (!r.levels[key]) {
+      if (Object.keys(r.levels).length && !await stillOpen(r)) throw new Error(GONE);
+      const lvl = await readLevel(line, `Reading the ${r.street} cards…`, seq);
+      if (!await stillOpen(r)) throw new Error(GONE);
+      r.levels[key] = lvl;
+      if (r === S.rep) save();
     }
-    return S.rep.levels[key];
+    return r.levels[key];
   }
 
   /** Go to a decision of the street; `auto` walks past a step with no choice
@@ -305,8 +310,8 @@ export function initStreetReports(el, ctx) {
 
   /** WHY of bet `target` against the check on `cards`: kept per card. */
   async function ensureWhy(target, cards) {
-    const lvl = level(), key = lineKey() + '|' + target;
-    const kept = S.rep.why[key] || (S.rep.why[key] = {});
+    const r = S.rep, lvl = level(), key = lineKey() + '|' + target;
+    const kept = r.why[key] || (r.why[key] = {});
     const todo = cards.filter(c => !(c in kept));
     if (!todo.length) return kept;
     if (!await stillOpen()) throw new Error(GONE);
@@ -319,7 +324,9 @@ export function initStreetReports(el, ctx) {
       const v = await readNode(path);
       const b = v.board.map(cardFromString);
       const groups = v.players[1 - v.player].hands.map(h => storyGroup(classify(b, h.c1, h.c2, h.eq)));
-      kept[card] = SR.packWhy(await readWhy(path, target, groups));
+      const why = SR.packWhy(await readWhy(path, target, groups));
+      if (!await stillOpen(r)) throw new Error(GONE);
+      kept[card] = why;
     }
     save();
     return kept;
@@ -327,15 +334,15 @@ export function initStreetReports(el, ctx) {
 
   /** The acting player's last decision on each earlier street, for the paths. */
   async function ensurePrior() {
-    const actor = level().actor;
-    if (S.rep.prior[actor]) return S.rep.prior[actor];
+    const r = S.rep, actor = level().actor;
+    if (r.prior[actor]) return r.prior[actor];
     const last = new Map();
-    S.rep.history.forEach((h, i) => { if (h.kind === 'action' && h.player === actor && h.chosen != null) last.set(h.street, i); });
+    r.history.forEach((h, i) => { if (h.kind === 'action' && h.player === actor && h.chosen != null) last.set(h.street, i); });
     const out = [];
     if (last.size && !await stillOpen()) throw new Error(GONE);
     for (const [street, i] of [...last].sort((a, b) => a[0] - b[0])) {
-      const v = await readNode(S.rep.path.slice(0, i));
-      const k = S.rep.history[i].chosen;
+      const v = await readNode(r.path.slice(0, i));
+      const k = r.history[i].chosen;
       const hands = [];
       for (const h of v.players[actor].hands) {
         if (!h.strategy || !(h.reach > 1e-4)) continue;
@@ -343,8 +350,9 @@ export function initStreetReports(el, ctx) {
       }
       out.push({ street, board: v.board, label: SR.nameAllIn(v.actions, v.pot)[k].label, kind: v.actions[k].kind, hands });
     }
-    S.rep.prior[actor] = out;
-    save();
+    if (last.size && !await stillOpen(r)) throw new Error(GONE);
+    r.prior[actor] = out;
+    if (r === S.rep) save();
     return out;
   }
 
@@ -363,12 +371,13 @@ export function initStreetReports(el, ctx) {
     const key = [lineKey(), group.key, bet].join('|');
     if (S.rep.rivers[key]?.v === 4 && (!withCombos || comboRivers.has(S.rep.name + '|' + key))) return S.rep.rivers[key];
     if (!await stillOpen()) throw new Error(GONE);
-    const lvl = level(), actor = lvl.actor;
+    const r = S.rep, lvl = level(), actor = lvl.actor;
+    const ours = async () => { if (!await stillOpen(r)) throw new Error(GONE); };
     const reply = await readNode([...pathOf(group.cards[0]), act(bet)]);
     const call = reply.node_type === 'action' ? reply.actions.findIndex(a => a.kind === 'call') : -1;
     // v 4 (v 3 before the kinds of hand were split finer): one sum per river card and its kind ("over|Ks"), grouped when drawn,
     // for every kind of hand (`groups`) and for every hand of the grid (`hands`)
-    const workKey = S.rep.name + '|' + key;
+    const workKey = r.name + '|' + key;
     const work = riverWork.get(workKey) || { out: { v: 4, none: true }, acc: {}, hacc: {}, cacc: {}, read: new Set(), via: null, first: null };
     riverWork.set(workKey, work);
     const out = work.out;
@@ -376,7 +385,7 @@ export function initStreetReports(el, ctx) {
       const deck = [];
       for (let r = 12; r >= 0; r--) for (const s of 'shdc') deck.push(RANKS[r] + s);
       const jobs = [];
-      for (const card of group.cards) for (const rv of deck) if (rv !== card && !S.rep.board.includes(rv)) jobs.push([card, rv]);
+      for (const card of group.cards) for (const rv of deck) if (rv !== card && !r.board.includes(rv)) jobs.push([card, rv]);
       // who acts first on the river, and the check that brings the bettor up
       let { via, first } = work;
       const { acc, hacc, cacc, read } = work;
@@ -399,7 +408,7 @@ export function initStreetReports(el, ctx) {
         setBusy(`Reading the rivers… ${++done} of ${all}`, done / all);
         if (v.node_type !== 'action' || v.player !== actor) return;
         out.actions = out.actions || v.actions; out.pot = out.pot || v.pot; out.none = false;
-        const rk = SR.cardKind([...S.rep.board, card], rv) + '|' + rv;
+        const rk = SR.cardKind([...r.board, card], rv) + '|' + rv;
         for (const h of v.players[actor].hands) {
           if (!h.strategy || !(h.reach > 1e-4)) continue;
           const w = h.reach * (h.valid ?? 1);
@@ -410,15 +419,25 @@ export function initStreetReports(el, ctx) {
           }
         }
       };
-      if (left.length) await readOne(left[0]);   // settles `via` before the rest run side by side
-      await inParallel(left.slice(1), readOne);
+      try {
+        if (left.length) await readOne(left[0]);   // settles `via` before the rest run side by side
+        await inParallel(left.slice(1), readOne);
+        await ours();
+      } catch (e) {
+        // rivers of another spot are not kept for the next press
+        if (!SR.passing(e) && !await stillOpen(r)) riverWork.delete(workKey);
+        throw e;
+      }
       for (const sums of [acc, hacc, cacc]) for (const g in sums) for (const rk in sums[g]) { const a = sums[g][rk]; a.f = a.f.map(x => +(x / a.w).toFixed(4)); a.w = +a.w.toPrecision(5); }
       out.groups = acc; out.hands = hacc; out.via = via != null && via >= 0; out.call = reply.actions[call].label;
-      comboRivers.set(S.rep.name + '|' + key, cacc);
-    } else comboRivers.set(S.rep.name + '|' + key, {});
+      comboRivers.set(r.name + '|' + key, cacc);
+    } else {
+      await ours();
+      comboRivers.set(r.name + '|' + key, {});
+    }
     riverWork.delete(workKey);
-    S.rep.rivers[key] = out;
-    save();
+    r.rivers[key] = out;
+    if (r === S.rep) save();
     return out;
   }
 
@@ -1158,7 +1177,7 @@ export function initStreetReports(el, ctx) {
       }
     });
     body.querySelector('#sr-sweep')?.addEventListener('click', () => runSweep(player, body.querySelector('#sr-sizes').value));
-    body.querySelector('#sr-sweep-stop')?.addEventListener('click', () => api.reportsStop().catch(() => {}));
+    body.querySelector('#sr-sweep-stop')?.addEventListener('click', () => { if (S.sweep.name) api.reportsStop(S.sweep.name).catch(() => {}); });
     body.querySelector('#sr-sweep-open')?.addEventListener('click', () => ctx.openReport?.(S.sweep.name));
   }
 
@@ -1175,12 +1194,13 @@ export function initStreetReports(el, ctx) {
       const spot = SR.streetSpot(r.spot, view);
       const name = `Best size ${spot.board} ${pos(player)}`;
       await api.reportsRun({ name, spot, boards: [spot.board], sweep: { player, sizes, keep_variants: false } });
+      if (seq === S.seq && S.sweep) S.sweep.name = name;
       const t0 = Date.now();
       for (;;) {
         await new Promise(res => setTimeout(res, 1500));
         const st = await api.reportsStatus();
         if (!st.running || st.name !== name) {
-          if (st.error) throw new Error(st.error);
+          if (st.error && st.name === name) throw new Error(st.error);
           break;
         }
         if (seq === S.seq && S.sweep) {
@@ -1190,7 +1210,7 @@ export function initStreetReports(el, ctx) {
         }
       }
       const out = await api.reportsGet(name);
-      if (!out.flops?.length) throw new Error('Stopped before the sizes were solved.');
+      if (!out.flops?.length) throw new Error(out.error || 'Stopped before the sizes were solved.');
       if (seq === S.seq) S.sweep = { name, card, sizesText, row: out.flops[0] };
       ctx.refreshReports?.();
     } catch (e) { if (seq === S.seq) S.sweep = { sizesText, card, error: e.message || String(e) }; }

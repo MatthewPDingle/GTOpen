@@ -951,11 +951,13 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       S.multiwayModel = info.multiway_equity_model || S.multiwayModel;
       renderModelStrip();
       icmControls.showSummary(info.icm, cfg.positions);
-      if (!eqCold && expected > 0) {
-        const took = performance.now() - t0;
-        localStorage.setItem(BUILD_RATE_STORE, String(took / expected * 1e6));
-      }
-      localStorage.setItem('pfl-eq-built', '1');
+      try {
+        if (!eqCold && expected > 0) {
+          const took = performance.now() - t0;
+          localStorage.setItem(BUILD_RATE_STORE, String(took / expected * 1e6));
+        }
+        localStorage.setItem('pfl-eq-built', '1');
+      } catch { /* storage full: the game is built all the same */ }
       S.built = true;
       S.activeModel = cfg.realization;
       S.gameSaved = false; // fresh tree: nothing of it is on disk

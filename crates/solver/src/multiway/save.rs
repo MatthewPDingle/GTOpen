@@ -3,7 +3,8 @@
 //! full precision, whatever the in-RAM storage).
 
 use std::{
-    io::{BufRead, BufReader, BufWriter, Read, Write},
+    fs::File,
+    io::{BufRead, BufReader, BufWriter, Read, Seek, Write},
     sync::Arc,
 };
 
@@ -73,9 +74,32 @@ pub fn save(s: &MwSolver, exploit_pct_pot: Option<f64>, w: impl Write) -> Result
     w.flush().map_err(io)
 }
 
-/// Reads just the header (cheap; for listings and pre-load checks).
+/// Reads just the header (cheap; for listings).
 pub fn peek(r: impl Read) -> Result<MwSaveHeader, String> {
-    let mut r = BufReader::new(r);
+    read_head(&mut BufReader::new(r))
+}
+
+/// Reads the header and sees by the length of the file that all the numbers of
+/// its tree are there: of a flop they are gigabytes. For the moment before the
+/// loaded spot is dropped for it.
+pub fn check(file: &File) -> Result<MwSaveHeader, String> {
+    let io = |e: std::io::Error| e.to_string();
+    let mut r = BufReader::new(file);
+    let hdr = read_head(&mut r)?;
+    let spot = MwSpot::new(hdr.config.clone())?;
+    let end = file.metadata().map_err(io)?.len();
+    let rest = end.saturating_sub(r.stream_position().map_err(io)?);
+    // regrets and strategy sums, four bytes each
+    match rest.cmp(&(8 * spot.tree.data_size.iter().sum::<u64>())) {
+        std::cmp::Ordering::Less => Err("the save is cut short".into()),
+        std::cmp::Ordering::Equal => Ok(hdr),
+        std::cmp::Ordering::Greater => {
+            Err("the save does not fit its tree (tree config changed?)".into())
+        }
+    }
+}
+
+fn read_head(r: &mut impl BufRead) -> Result<MwSaveHeader, String> {
     let mut line = String::new();
     r.read_line(&mut line).map_err(|e| e.to_string())?;
     if line.trim_end() != MAGIC && line.trim_end() != MAGIC_ICM {
@@ -88,15 +112,7 @@ pub fn peek(r: impl Read) -> Result<MwSaveHeader, String> {
 
 pub fn load(r: impl Read, storage: Storage) -> Result<(MwSolver, MwSaveHeader), String> {
     let mut r = BufReader::new(r);
-    let mut line = String::new();
-    r.read_line(&mut line).map_err(|e| e.to_string())?;
-    if line.trim_end() != MAGIC && line.trim_end() != MAGIC_ICM {
-        return Err("not a three-player save".into());
-    }
-    line.clear();
-    r.read_line(&mut line).map_err(|e| e.to_string())?;
-    let hdr: MwSaveHeader =
-        serde_json::from_str(&line).map_err(|e| format!("bad save header: {e}"))?;
+    let hdr = read_head(&mut r)?;
     let spot = Arc::new(MwSpot::new(hdr.config.clone())?);
     let mut s = MwSolver::new(spot.clone(), storage);
     s.iteration = hdr.iteration;
