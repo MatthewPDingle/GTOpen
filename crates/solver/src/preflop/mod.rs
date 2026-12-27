@@ -1412,14 +1412,14 @@ impl PreflopSolver {
     }
 
     /// Showdown shares against normalized opponents in a pot with 3+ seats.
-    fn multiway_shares(
+    fn multiway_shares<D: AsRef<[f32]>>(
         &self,
         model: &multiway::CoupledDeck,
-        opponents: &[Vec<f32>],
+        opponents: &[D],
     ) -> [f64; NUM_CLASSES] {
         match (&self.three_way, opponents) {
-            (Some(table), [a, b]) => table.shares(a, b),
-            _ => model.equities(opponents),
+            (Some(table), [a, b]) => table.shares(a.as_ref(), b.as_ref()),
+            _ => model.equities_ref(opponents),
         }
     }
 
@@ -2923,7 +2923,7 @@ impl PreflopSolver {
     /// Each hero class's expected share of one pot against normalized
     /// opponent class distributions: the symmetrized pairwise table heads-up, the game's
     /// multiway model (coupled deck, or the legacy pairwise product) 3+ way.
-    fn showdown_shares(&self, opponents: &[Vec<f32>]) -> [f64; NUM_CLASSES] {
+    fn showdown_shares<D: AsRef<[f32]>>(&self, opponents: &[D]) -> [f64; NUM_CLASSES] {
         let mut out = [1.0f64; NUM_CLASSES];
         if opponents.is_empty() {
             return out;
@@ -2934,6 +2934,7 @@ impl PreflopSolver {
             }
         }
         if let [dist] = opponents {
+            let dist = dist.as_ref();
             // Symmetrized so a two-way pot pays out exactly what is in it
             // despite sampling noise in the equity table.
             for (h, slot) in out.iter_mut().enumerate() {
@@ -2945,7 +2946,7 @@ impl PreflopSolver {
         }
         let mut values = [0.0f32; NUM_CLASSES];
         for dist in opponents {
-            self.eq.eqs_vs_dist(dist, &mut values);
+            self.eq.eqs_vs_dist(dist.as_ref(), &mut values);
             for h in 0..NUM_CLASSES {
                 out[h] *= values[h] as f64;
             }

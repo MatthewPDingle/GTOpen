@@ -2079,6 +2079,30 @@ impl PreflopGpu {
                 }
             }
         }
+        let (tw_ew, tw_w) = match tw_table {
+            Some(t) => {
+                // Transpose (h*169 + a)*169 + b -> (a*169 + b)*169 + h so
+                // consecutive warp threads evaluating hero classes read
+                // coalesced memory, matching d_eq above.
+                let transpose_tw = |src: &[f32]| -> Vec<f32> {
+                    let n = NUM_CLASSES;
+                    let mut dst = vec![0f32; n * n * n];
+                    for a in 0..n {
+                        let dst_a = a * n * n;
+                        for h in 0..n {
+                            let src_row = &src[(h * n + a) * n..(h * n + a + 1) * n];
+                            for (b, &v) in src_row.iter().enumerate() {
+                                dst[dst_a + b * n + h] = v;
+                            }
+                        }
+                    }
+                    dst
+                };
+                let (ew, w) = t.arrays();
+                (transpose_tw(ew), transpose_tw(w))
+            }
+            None => (vec![0f32], vec![0f32]),
+        };
         let removal_gpu = removal::RemovalGpu::new(&ctx, &stream, s, arch, reach_blocks, &eq)?;
         let mut leaf3_gpu = leaf3::Leaf3Gpu::new(&ctx, &stream, s, arch)?;
         let cprob: Vec<f32> = (0..NUM_CLASSES).map(class_prob).collect();
@@ -2477,12 +2501,8 @@ impl PreflopGpu {
                     tw_terms.as_slice()
                 })
                 .map_err(e)?,
-            d_tw_ew: stream
-                .clone_htod(tw_table.map_or(&[0f32][..], |t| t.arrays().0))
-                .map_err(e)?,
-            d_tw_w: stream
-                .clone_htod(tw_table.map_or(&[0f32][..], |t| t.arrays().1))
-                .map_err(e)?,
+            d_tw_ew: stream.clone_htod(&tw_ew).map_err(e)?,
+            d_tw_w: stream.clone_htod(&tw_w).map_err(e)?,
             tw_nterms: tw_terms.len() as u32,
             use_tw: tw_table.is_some() as i32,
             use_multiway: use_multiway as i32,
@@ -2897,7 +2917,9 @@ impl PreflopGpu {
         #[cfg(test)]
         self.phase_mark("ordinary_terminals", p)?;
         let tcount = self.nterms as i32;
-        let term_flags = self.use_multiway | if self.removal.is_some() { 2 } else { 0 };
+        let term_flags = self.use_multiway
+            | if self.removal.is_some() { 2 } else { 0 }
+            | if self.use_tw != 0 { 4 } else { 0 };
         unsafe {
             self.stream
                 .launch_builder(&self.f_terminal)

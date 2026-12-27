@@ -204,3 +204,98 @@ fn icm_games_take_the_normal_plan_and_solve() {
         assert!(g.is_finite() && g <= 1.5 * c + 0.02, "gpu {g} vs cpu {c}");
     }
 }
+
+/// Zero-reach blocks (`prob == 0` for some traversers and `> 0` for others)
+/// must leave downstream terminal values identical to the CPU across passes,
+/// exercising both the `prob <= 0` early-out and `needs_odds == 0` fast path
+/// (including equal-stack bounty splits).
+#[test]
+fn icm_zero_reach_blocks_match_cpu() {
+    let mut equal_bounty: PreflopConfig = serde_json::from_value(serde_json::json!({
+        "positions": ["HJ", "CO", "BTN", "SB", "BB"], "posts": [0, 0, 0, 0.5, 1],
+        "stack": 20.0, "ante": 0.125, "open_raises": [2.0], "raise_mults": [2.5],
+        "max_raises": 2, "add_allin": true, "limp": true, "realization": "balanced",
+        "card_removal": true
+    }))
+    .unwrap();
+    equal_bounty = icm(equal_bounty, &[30.0, 20.0, 14.0, 10.0, 8.0], &[]);
+    equal_bounty.icm.as_mut().unwrap().bounties = Some(crate::preflop::Bounties {
+        start: 0.0,
+        seats: vec![10.0; 5],
+        elsewhere: 0.0,
+        paid: 0.5,
+    });
+    for cfg in [configs().remove(1), equal_bounty] {
+        let mut s = PreflopSolver::new(cfg, table()).unwrap();
+        s.set_three_way_table(small()).unwrap();
+        let mut gpu = PreflopGpu::new(&s, 4000).unwrap();
+        let terms: Vec<usize> = (0..s.nodes.len())
+            .filter(|&i| s.nodes[i].kind != KIND_ACTION)
+            .collect();
+        let sources = gpu.stream.clone_dtoh(&gpu.d_reach_src).unwrap();
+        let slots = gpu.stream.clone_dtoh(&gpu.d_val_slot).unwrap();
+        gpu.down(1, 0).unwrap();
+        let mut reaches = gpu.stream.clone_dtoh(&gpu.d_reach).unwrap();
+        for (block, r) in reaches.chunks_exact_mut(NUM_CLASSES).enumerate() {
+            if block % 3 == 1 {
+                r.fill(0.0);
+                continue;
+            }
+            for (h, x) in r.iter_mut().enumerate() {
+                *x *= if (h + block) % 4 == 0 {
+                    0.0
+                } else {
+                    1.0 + ((h * 7 + block) % 5) as f32
+                };
+            }
+            let mass: f32 = r.iter().sum();
+            if mass > 0.0 {
+                for x in r {
+                    *x /= mass;
+                }
+            }
+        }
+        gpu.d_reach = gpu.stream.clone_htod(&reaches).unwrap();
+        unsafe {
+            gpu.stream
+                .launch_builder(&gpu.f_reach_mass)
+                .arg(&gpu.d_reach)
+                .arg(&mut gpu.d_reach_mass)
+                .launch(LaunchConfig {
+                    block_dim: (128, 1, 1),
+                    ..PreflopGpu::cfg((reaches.len() / NUM_CLASSES) as u32)
+                })
+                .unwrap();
+        }
+        gpu.removal_rank_mass().unwrap();
+        gpu.refresh_eq_cache(s.n).unwrap();
+        for p in (0..s.n).chain(0..s.n) {
+            gpu.terminals(p as i32).unwrap();
+            let actual = gpu.stream.clone_dtoh(&gpu.d_val).unwrap();
+            for &t in &terms {
+                let local: Vec<Vec<f32>> = (0..s.n)
+                    .map(|q| {
+                        let base = sources[t * s.n + q] as usize * NUM_CLASSES;
+                        reaches[base..base + NUM_CLASSES].to_vec()
+                    })
+                    .collect();
+                let mut expected = vec![0f32; NUM_CLASSES];
+                s.terminal_value(t, p, &local, &mut expected);
+                let base = slots[t] as usize * NUM_CLASSES;
+                let tolerance = 1e-4 * (1.0 + s.nodes[t].pot as f32);
+                for h in 0..NUM_CLASSES {
+                    let err = (actual[base + h] - expected[h]).abs();
+                    assert!(
+                        err <= tolerance,
+                        "zero-reach {} seats, terminal {t} (live {:b}, {} pots), p {p}, h {h}: gpu {} vs cpu {}",
+                        s.n,
+                        s.nodes[t].live,
+                        s.nodes[t].side_pots.len(),
+                        actual[base + h],
+                        expected[h]
+                    );
+                }
+            }
+        }
+    }
+}

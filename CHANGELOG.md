@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.73.12 - 2026-12-27
+
+- Tournament games in the Preflop Lab solve much faster. On a small NVIDIA graphics card (a T4) a round of an eight-player final table with bounties at 20 bb takes half the time, and of a mystery bounty game a quarter. On the processor it takes about an eighth less. The answers stay the same.
+- Preflop Lab: games with "exact 3-way equity" switched on solve four to thirteen times faster on that card, with the same answers.
+- Three players after the flop with tournament payouts: a round on the processor takes about a sixth less time on the turn, and a quarter less on the river.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and built it (pull request 366).
+
 ## 1.73.11 - 2026-12-27
 
 - After the flop, two-player spots solved on the processor are about a tenth faster, or about a twentieth with rake. The answers are the same to the last digit.
