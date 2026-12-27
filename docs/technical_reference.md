@@ -56,7 +56,9 @@ field still gets the fraction `0.85`, so it builds the tree it always did.
 What the threshold is measured against: the stack the player had when the
 street began. A bet or raise whose total for the street reaches that share of
 it is offered as all-in instead. With 76 behind on the flop and a threshold of
-67, any bet of 50.92 or more is all-in.
+67, any bet of 50.92 or more is all-in. With three players and different
+stacks it is the most another player in the hand can still match, if that is
+less than the player's own stack.
 
 ## Engine
 
@@ -187,7 +189,8 @@ never takes tells him he faces the free villain.
   - STOP ends the sweep with the levels it finished.
   - The curve stays through later plain solves, so you can pick a level and RE-SOLVE. A lock edit clears it.
   - While a sweep runs, `/api/trust` is refused.
-- **Browse.** With a villain locked, the model's chip in the LOCKS list shows the trust level. A click on it drops the TRUST THE READ box down over the grid: the slider (5% steps), the last readout and SWEEP. The sweep curve plots the hero's EV against the read (solid) and his worst case (dashed) over trust, and clicking a point sets that level.
+- **Saves.** A `.gto` keeps the level and, while it is below 1 with a profile locked, the free villain's two arenas, so a loaded solve goes on exactly as if it had never been closed. Such a file starts with `GTOSOLVE5` (`save.rs`), which older versions refuse: they would go on at full trust. The readout is not saved; the next solve measures it. Files from before 1.74.3 carry no level and load at full trust.
+- **Browse.** With a villain locked, the model's chip in the LOCKS list shows the trust level (also when this browser does not know the model by name, as with a save made elsewhere). A click on it drops the TRUST THE READ box down over the grid: the slider (5% steps), the last readout and SWEEP. The sweep curve plots the hero's EV against the read (solid) and his worst case (dashed) over trust, and clicking a point sets that level.
 - **After a refresh.** The preflop line and the models of a spot are page memory (`browser.preflop`). When the page has none for the spot the server holds, `restoreLabContext` (app.js) finds the export it was built from among the ones SEND TO POSTFLOP kept in this browser (`gtopen-pfl-spots`), comparing pot, stack and both ranges as SETUP writes them (`web/js/lab_context.js`). Which seat's model is on comes from the lock history's `profile_players` on every Browse refresh.
 - **Reports.** A vs-villain report takes `villain.trust`. The hero then re-adapts at that level, and each flop's `villain_lock.trust` holds the readout. The REPORTS form adds the level to the villain's name, so the library and Compare show it.
 
@@ -220,6 +223,7 @@ In Preflop Lab hero mode every other seat is frozen, and a seat with a profile p
   - `POST /api/preflop/trust {"trust": p|null}` sets the dial; it is refused while a solve runs.
   - `/api/preflop/status` mirrors `trust` and `trust_seats` (the seats it acts on), and `trust_readout` is measured at each accuracy check.
   - Table, hero or lock changes clear the readout.
+  - A `.gtop` keeps the level and the free types' arenas (`GTOPREFLOPG`, preflop v16, only where the dial acts), so a loaded game goes on as it was left. Games saved before 1.74.3 with the dial on load as plain hero mode.
 - **UI.**
   - Below HERO, the TRUST THE READ row appears in hero mode when another seat has a profile.
   - It has a 5% slider, OFF, the seats it applies to, and the last readout.
@@ -454,8 +458,10 @@ range-average root EVs weighted by reach × valid (the app's convention, so
 
 **Saves and resume.** `--save` writes a `GTOSOLVE2` save after the run (an ICM
 tree writes `GTOSOLVE3`, which older binaries refuse rather than continue as a
-chip-EV game, and a tree with a side game `GTOSOLVE4`). The header records the spot config, the iteration count, any
-locks and labels, and the algorithm and isomorphism switch; the four arenas
+chip-EV game, a tree with a side game `GTOSOLVE4`, and a solve with "trust the read"
+below 100% `GTOSOLVE5`, a superset of the others). The header records the spot config, the iteration count, any
+locks and labels, the trust level, and the algorithm and isomorphism switch; the four arenas
+(six with a free villain, see [Trust the read](#trust-the-read-postflop))
 are full-precision f32 on disk whatever the in-RAM storage. `save`
 materializes the isomorphic sibling branches first, so the file is
 self-contained and reads correctly with isomorphism either on or off.
@@ -532,8 +538,8 @@ locks it as solved), `POST /api/preflop/unlock {path}`,
 `GET /api/preflop/locks` (every lock with the line to it; also in the answers
 of lock, unlock, load and session), `POST /api/preflop/locks/clear`,
 `POST /api/preflop/save|load {name}` + `GET /api/preflop/saves` (whole-session
-snapshots: config, seat models, point locks, full solver state — loading
-resumes mid-convergence).
+snapshots: config, seat models, point locks, hero, trust level, full solver
+state — loading resumes mid-convergence).
 
 **Lock history.** `/api/lock` (with optional `"lock_path": true`), `/api/unlock`
 and `/api/profile_locks` (POST and DELETE) each record one undoable edit and

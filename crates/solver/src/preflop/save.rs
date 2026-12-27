@@ -77,6 +77,12 @@ pub(super) const MAGIC_LEAF_ICM: &[u8] = b"GTOPREFLOPE\n";
 // game without it, so it must refuse. Version 15, written "F". A superset of
 // v14 (each earlier feature may be present or not).
 pub(super) const MAGIC_SIDE_GAME: &[u8] = b"GTOPREFLOPF\n";
+// "Trust the read" in hero mode (rnr.rs) is not part of the game, but it
+// decides what the hero solves against: an older binary would drop the level
+// and the adapting players' own arenas and continue as if the reads were
+// certain, so it must refuse. Version 16, written "G". A superset of v15
+// (each earlier feature may be present or not).
+const MAGIC_TRUST: &[u8] = b"GTOPREFLOPG\n";
 
 fn legacy_multiway_equity_model() -> String {
     "legacy_product".into()
@@ -112,6 +118,13 @@ struct Header {
     /// Hero mode: they changed since the TABLE's last solve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     table_locks_moved: Option<bool>,
+    /// The "trust the read" level, left out when it was never set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trust: Option<f32>,
+    /// The seats whose adapting players (`PfFree`) follow at the end of the
+    /// file with a regret and a strategy arena of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    free_seats: Option<Vec<usize>>,
 }
 
 fn write_slice(w: &mut BufWriter<std::fs::File>, slice: &[f32]) -> Result<(), String> {
@@ -183,6 +196,24 @@ fn validate_header(s: &PreflopSolver, header: &Header) -> Result<(), String> {
             ));
         }
     }
+    if let Some(t) = header.trust {
+        if !t.is_finite() || !(0.0..=1.0).contains(&t) {
+            return Err(format!(
+                "save is inconsistent (trust must be between 0 and 1, got {t})"
+            ));
+        }
+    }
+    if let Some(seats) = &header.free_seats {
+        let ruled: Vec<usize> = (0..s.n)
+            .filter(|&i| header.hero != Some(i) && header.seat_profiles[i].is_some())
+            .collect();
+        if header.trust.is_none() || header.hero.is_none() || *seats != ruled || ruled.is_empty() {
+            return Err(format!(
+                "save is inconsistent (adapting players for seats {seats:?}, but hero is {:?} and the seats with a profile are {ruled:?})",
+                header.hero
+            ));
+        }
+    }
     for (idx, sigma) in &header.point_locks {
         let node = s.nodes.get(*idx as usize).ok_or_else(|| {
             format!(
@@ -218,7 +249,13 @@ impl PreflopSolver {
     fn write_game(&self, path: &str) -> Result<(), String> {
         let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
         let mut w = BufWriter::new(file);
-        let magic = if self.cfg.side_game.is_some() {
+        let rnr = self.rnr_active();
+        // the adapting players in force; those the next round would drop stay out
+        let free = (self.pf_free.as_deref())
+            .filter(|f| rnr.is_some_and(|(_, h)| h == f.hero) && f.seats == self.trust_seats());
+        let magic = if rnr.is_some() {
+            MAGIC_TRUST
+        } else if self.cfg.side_game.is_some() {
             MAGIC_SIDE_GAME
         } else if self.cfg.leaf_net_icm.is_some() {
             MAGIC_LEAF_ICM
@@ -270,6 +307,8 @@ impl PreflopSolver {
             hero_backup: self.hero_backup_meta(),
             locks_moved: self.locks_moved.then_some(true),
             table_locks_moved: self.table_locks_moved.then_some(true),
+            trust: self.trust(),
+            free_seats: free.map(|f| f.seats.clone()),
         };
         let hjson = serde_json::to_string(&header).map_err(|e| e.to_string())?;
         w.write_all(hjson.as_bytes()).map_err(|e| e.to_string())?;
@@ -283,6 +322,13 @@ impl PreflopSolver {
         if let Some(b) = &self.hero_backup {
             write_slice(&mut w, &b.regrets)?;
             write_slice(&mut w, &b.sums)?;
+        }
+        if let Some(f) = free {
+            // SAFETY: as above
+            unsafe {
+                write_slice(&mut w, f.regrets.slice())?;
+                write_slice(&mut w, f.strat.slice())?;
+            }
         }
         w.flush().map_err(|e| e.to_string())?;
         // the data must be durable before the rename unlinks the old save
@@ -309,10 +355,13 @@ impl PreflopSolver {
             && magic != MAGIC_BOUNTIES
             && magic != MAGIC_LEAF_ICM
             && magic != MAGIC_SIDE_GAME
+            && magic != MAGIC_TRUST
         {
             return Err("not a preflop game save".to_string());
         }
-        let side_game = magic == MAGIC_SIDE_GAME;
+        let trust = magic == MAGIC_TRUST;
+        // from v16 on a side game is present or not, like the rest
+        let side_game = magic == MAGIC_SIDE_GAME || trust;
         // from v15 on the payout net is present or not, like the rest
         let leaf_icm = magic == MAGIC_LEAF_ICM || side_game;
         // from v14 on bounties are present or not, like the rest
@@ -360,7 +409,10 @@ impl PreflopSolver {
             return Err("preflop v4 save is missing its heads-up realization model".into());
         }
         let header: Header = serde_json::from_value(raw_header).map_err(|e| e.to_string())?;
-        if side_game != header.config.side_game.is_some() {
+        if trust && header.trust.is_none() {
+            return Err("preflop v16 save is missing its trust level".into());
+        }
+        if !trust && side_game != header.config.side_game.is_some() {
             return Err(
                 "saves of a game with a side game require preflop v15 format and its settings"
                     .into(),
@@ -461,6 +513,17 @@ impl PreflopSolver {
                 regrets,
                 sums,
             }));
+        }
+        s.trust = header.trust;
+        if header.free_seats.is_some() {
+            s.sync_pf_free();
+            let f = (s.pf_free.as_deref())
+                .ok_or("save is inconsistent (its adapting players have no seat)")?;
+            // SAFETY: `s` is exclusively ours; nothing else touches its arenas
+            unsafe {
+                read_slice(&mut r, f.regrets.slice_mut())?;
+                read_strategy_sums(&mut r, f.strat.slice_mut())?;
+            }
         }
         // The learned correction is not saved: recompute it from the loaded
         // averages. A solve measures against exactly these values and is

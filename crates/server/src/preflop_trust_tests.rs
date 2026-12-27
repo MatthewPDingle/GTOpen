@@ -249,8 +249,16 @@ async fn preflop_trust_dial_is_refused_mid_solve() {
 }
 
 #[tokio::test]
-async fn pf_load_game_restores_trust_seats_for_hero_mode_save() {
+async fn pf_load_game_restores_the_trust_level_and_its_seats() {
     let state = hero_session();
+    let (code, out) = post_json(
+        &state,
+        "/api/preflop/trust",
+        serde_json::json!({"trust": 0.5}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{out}");
+    let solved = solve(&state).await;
     let save_name = "trust-load";
     let (code, out) = post_json(
         &state,
@@ -282,5 +290,18 @@ async fn pf_load_game_restores_trust_seats_for_hero_mode_save() {
         st.trust_seats,
         vec![1, 2],
         "loaded hero-mode game with profiled opponents must populate trust_seats"
+    );
+    // the level comes back too, and the next solve goes on with it (issue 348)
+    assert_eq!((st.trust, st.iteration), (Some(0.5), solved.iteration));
+    let again = solve(&fresh).await;
+    assert!(again.iteration > solved.iteration, "no new start");
+    let (a, b) = (
+        solved.trust_readout.unwrap(),
+        again.trust_readout.expect("the readout is back"),
+    );
+    assert_eq!(b.trust, 0.5);
+    assert!(
+        (a.hero_ev_vs_read - b.hero_ev_vs_read).abs() < 0.01,
+        "{a:?} vs {b:?}"
     );
 }

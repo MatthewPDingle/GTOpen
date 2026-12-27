@@ -15,6 +15,22 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - "How to study this line" now starts with NODE LOCKING. The steps with a player model are still there, folded under it.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 377), and to mainpok, who asked for it (issue 312).
 
+## 1.74.3 - 2026-12-28
+
+- A saved solve keeps its "trust the read" level, after the flop and in the Preflop Lab. It used to come back at 100%: the strategy on show was still the one for your level, but the next RE-SOLVE moved it to the full exploit without a word. Now it comes back as you left it, and RE-SOLVE goes on from there.
+- Browse shows the trust level and its slider for every solve with a player model on, also when you open the save in another browser or on your phone.
+- A solve you saved below 100% with an older version still opens at 100%, because the level is not in the file. Set it again and press RE-SOLVE.
+- A solve saved below 100% from now on does not open in an older GTOpen.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found it (issue 348).
+
+## 1.74.2 - 2026-12-28
+
+- Three players after the flop with different stacks:
+  - A bet close to the biggest stack that can still call it is now an all-in, as the "All-in threshold %" says. A player who covered both others was measured on their whole stack, so with 100 against 20 and 20 a bet of 19.5 stayed a bet of its own. Such spots get smaller and solve faster.
+  - An all-in for less than a full raise no longer lets a player who has already bet or called raise again, as at the table. They can call or fold.
+- Spots with equal stacks are the same as before. Saved solves open as they were solved; build a spot again to get the new rules.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found both (issue 347).
+
 ## 1.74.1 - 2026-12-28
 
 - Tournament games in the Preflop Lab price split pots right. When two players are all-in and split, nobody busts, and with payouts that is worth more than half a win and half a loss. GTOpen counted this in games with bounties, but not in games with payouts alone.

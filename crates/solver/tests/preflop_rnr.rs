@@ -247,3 +247,146 @@ fn side_pot_and_icm_games_still_solve_with_the_dial() {
         println!("{label}: {r:?}");
     }
 }
+
+/// A save keeps the trust level and the players that adapt: the loaded game
+/// reads the same and goes on as if it had never been closed (issue 348: it
+/// came back as plain hero mode, with the rounds played at the old level still
+/// in the hero's averages).
+#[test]
+fn a_save_keeps_the_trust_level_and_the_adapting_players() {
+    let path = std::env::temp_dir().join(format!("gtopen-rnr-{}.gtop", std::process::id()));
+    let name = path.to_str().unwrap();
+    // a saved game prunes when it is loaded, as a new one does
+    let play = |s: &mut PreflopSolver, iterations| {
+        s.prune = false;
+        solve(s, iterations);
+    };
+    let view = |s: &PreflopSolver| {
+        let play: Vec<_> = hero_nodes(s)
+            .iter()
+            .map(|&node| s.average_strategy(node))
+            .collect();
+        let readout = s.trust_readout().ok();
+        (
+            play,
+            s.gaps_and_evs(),
+            serde_json::to_string(&readout).unwrap(),
+        )
+    };
+    for level in [0.5, 1.0] {
+        let mut s = hero_vs(&[(1, "Maniac"), (2, "Calling station")]);
+        s.set_trust(Some(level)).unwrap();
+        play(&mut s, 100);
+        s.save_game(name).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(
+            bytes.starts_with(b"GTOPREFLOPG\n"),
+            "an older version has to refuse it"
+        );
+        let mut back = PreflopSolver::load_game(name, table()).unwrap();
+        assert_eq!((back.trust(), back.iteration), (Some(level), 100));
+        assert_eq!(back.trust_seats(), vec![1, 2]);
+        for _ in 0..2 {
+            assert_eq!(view(&s), view(&back));
+            play(&mut s, 60);
+            play(&mut back, 60);
+        }
+        // saved again it is the same file
+        s.save_game(name).unwrap();
+        let first = std::fs::read(&path).unwrap();
+        let again = PreflopSolver::load_game(name, table()).unwrap();
+        again.save_game(name).unwrap();
+        assert!(first == std::fs::read(&path).unwrap());
+        // hero off: both are back at the same table
+        s.set_hero(None).unwrap();
+        back.set_hero(None).unwrap();
+        assert_eq!(view(&s), view(&back));
+        // cut off inside the adapting players' arenas
+        std::fs::write(&path, &bytes[..bytes.len() - 4]).unwrap();
+        assert!(PreflopSolver::load_game(name, table()).is_err());
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Where the level does not shape the solve the file stays one that every
+/// version reads. A game's own format still counts below the level's.
+#[test]
+fn a_save_where_the_dial_does_nothing_keeps_its_old_format() {
+    let path = std::env::temp_dir().join(format!("gtopen-rnr-plain-{}.gtop", std::process::id()));
+    let name = path.to_str().unwrap();
+    let saved = |s: &PreflopSolver| {
+        s.save_game(name).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let end = 12 + bytes[12..].iter().position(|&b| b == b'\n').unwrap();
+        let header: serde_json::Value = serde_json::from_slice(&bytes[12..end]).unwrap();
+        (bytes[10], header, bytes[end..].to_vec())
+    };
+    let write = |version: u8, header: &serde_json::Value, rest: &[u8]| {
+        let mut bytes = b"GTOPREFLOP".to_vec();
+        bytes.extend([version, b'\n']);
+        bytes.extend(serde_json::to_vec(header).unwrap());
+        bytes.extend_from_slice(rest);
+        std::fs::write(&path, bytes).unwrap();
+        PreflopSolver::load_game(name, table()).err()
+    };
+    let mut s = hero_vs(&[(2, "Calling station")]);
+    let (version, header, _) = saved(&s);
+    assert_eq!(version, b'2');
+    assert!(header.get("trust").is_none() && header.get("free_seats").is_none());
+    // a level without a hero waits for one
+    s.set_hero(None).unwrap();
+    s.set_trust(Some(0.4)).unwrap();
+    let (version, header, _) = saved(&s);
+    assert_eq!(version, b'2');
+    assert!(header.get("free_seats").is_none());
+    let back = PreflopSolver::load_game(name, table()).unwrap();
+    assert_eq!(back.trust(), Some(0.4));
+    // with one, saved before its first round, nobody has adapted yet
+    s.set_hero(Some(0)).unwrap();
+    let (version, header, _) = saved(&s);
+    assert_eq!(version, b'G');
+    assert!(header.get("free_seats").is_none());
+    let mut back = PreflopSolver::load_game(name, table()).unwrap();
+    back.prune = false;
+    solve(&mut s, 30);
+    solve(&mut back, 30);
+    assert_eq!(s.average_strategy(0), back.average_strategy(0));
+    // a damaged level or list of players is refused
+    let (_, good, rest) = saved(&s);
+    assert_eq!(good["free_seats"], serde_json::json!([2]));
+    assert_eq!(write(b'G', &good, &rest), None);
+    for (field, value) in [
+        ("trust", serde_json::json!(1.5)),
+        ("trust", serde_json::Value::Null),
+        ("free_seats", serde_json::json!([1])),
+        ("free_seats", serde_json::json!([])),
+        ("hero", serde_json::Value::Null),
+    ] {
+        let mut bad = good.clone();
+        bad[field] = value;
+        assert!(write(b'G', &bad, &rest).is_some(), "{field}");
+    }
+    // a side game and a straddle ride along under the level's format
+    let mut cfg = config();
+    cfg.side_game = serde_json::from_value(
+        serde_json::json!({"kind": "stand_up", "amount": 1.0, "standing": [true, true, false]}),
+    )
+    .unwrap();
+    let mut s = PreflopSolver::new(cfg.clone(), table()).unwrap();
+    solve(&mut s, 20);
+    let stats = archetypes().into_iter().find(|(n, _)| *n == "Maniac");
+    let profile = s.generate_profile(2, &stats.unwrap().1, "Maniac").unwrap();
+    s.set_table(vec![false; 3], vec![None, None, Some(profile.0)])
+        .unwrap();
+    solve(&mut s, 20);
+    s.set_hero(Some(0)).unwrap();
+    s.set_trust(Some(0.6)).unwrap();
+    solve(&mut s, 20);
+    assert_eq!(saved(&s).0, b'G');
+    let mut back = PreflopSolver::load_game(name, table()).unwrap();
+    assert_eq!(back.cfg.side_game, cfg.side_game);
+    solve(&mut s, 20);
+    solve(&mut back, 20);
+    assert_eq!(s.average_strategy(0), back.average_strategy(0));
+    std::fs::remove_file(path).unwrap();
+}
