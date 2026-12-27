@@ -26,6 +26,7 @@ fn request(board: &str) -> SpotRequest {
         oop: (0..3).map(|_| street()).collect(),
         ip: (0..3).map(|_| street()).collect(),
         icm: None,
+        side_gains: None,
         positions: None,
     }
 }

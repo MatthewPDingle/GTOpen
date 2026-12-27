@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     cfr::{Algorithm, Solver},
     game::{Spot, SpotConfig},
+    query::PROFILE_LABEL,
     store::{Storage, Store},
     tree::KIND_ACTION,
 };
@@ -24,6 +25,15 @@ const MAGIC: &[u8] = b"GTOSOLVE2\n";
 const MAGIC_ICM: &[u8] = b"GTOSOLVE3\n";
 /// Saves of a cash game with a side game: older binaries would drop it.
 const MAGIC_SIDE_GAME: &[u8] = b"GTOSOLVE4\n";
+/// Saves of a solve with "trust the read" below 100% (rnr.rs): older binaries
+/// would drop the level and go on as if the read were certain. A superset of
+/// the others (ICM and a side game may each be present or not).
+const MAGIC_TRUST: &[u8] = b"GTOSOLVE5\n";
+
+/// Whether a file that starts with `magic` is a save this version reads.
+pub fn known_magic(magic: &[u8]) -> bool {
+    [MAGIC, MAGIC_ICM, MAGIC_SIDE_GAME, MAGIC_TRUST].contains(&magic)
+}
 
 #[derive(Serialize, Deserialize)]
 struct Header {
@@ -60,6 +70,14 @@ struct Header {
     // step, so that the next solve of the loaded spot restarts for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     locks_moved: Option<bool>,
+    // The "trust the read" level (`Solver::set_trust`), left out when it was
+    // never set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trust: Option<f32>,
+    // The player whose free version (rnr.rs) follows the four arenas with a
+    // regret and a strategy arena of his own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    free_villain: Option<usize>,
 }
 
 /// Validate saved lock entries against the tree a [`Spot`] built.
@@ -134,6 +152,44 @@ pub fn validate_lock_labels(
     Ok(())
 }
 
+/// Validate a save's "trust the read" entries against `spot` and its validated
+/// lock labels: a level between 0 and 1, and a free villain only for the
+/// player whose profile locks that level is about.
+pub fn validate_trust(
+    spot: &Spot,
+    lock_labels: &[(u32, String)],
+    trust: Option<f32>,
+    free_villain: Option<usize>,
+) -> Result<(), String> {
+    if let Some(t) = trust {
+        if !t.is_finite() || !(0.0..=1.0).contains(&t) {
+            return Err(format!("trust must be between 0 and 1, got {t}"));
+        }
+    }
+    if let Some(v) = free_villain {
+        let mut read = (lock_labels.iter())
+            .filter(|(_, label)| label.starts_with(PROFILE_LABEL))
+            .map(|(idx, _)| spot.tree.nodes[*idx as usize].player as usize)
+            .peekable();
+        let his = read.peek().is_some() && read.all(|p| p == v);
+        if !his || trust.is_none_or(|t| t >= 1.0) {
+            return Err(format!(
+                "a free villain is saved for player {v}, but the read trusted below 1 is not that player's"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn write_slice(w: &mut BufWriter<std::fs::File>, slice: &[f32]) -> Result<(), String> {
+    w.write_all(&(slice.len() as u64).to_le_bytes())
+        .map_err(|e| e.to_string())?;
+    // f32 slice as raw little-endian bytes
+    let bytes: &[u8] =
+        unsafe { std::slice::from_raw_parts(slice.as_ptr() as *const u8, slice.len() * 4) };
+    w.write_all(bytes).map_err(|e| e.to_string())
+}
+
 impl Solver {
     /// Decode one whole arena (player `p`'s action-node blocks) to f32.
     pub(crate) fn arena_to_f32(&self, store: &Store, p: usize) -> Vec<f32> {
@@ -178,7 +234,13 @@ impl Solver {
     fn write_save(&self, path: &str) -> Result<(), String> {
         let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
         let mut w = BufWriter::new(file);
-        let magic = if self.spot.config.tree.icm.is_some() {
+        let rnr = self.rnr_active();
+        // the free villain in force; one the next round would drop stays out
+        let free =
+            (self.free_arenas.as_deref()).filter(|f| rnr.is_some_and(|r| r.villain == f.villain));
+        let magic = if rnr.is_some() {
+            MAGIC_TRUST
+        } else if self.spot.config.tree.icm.is_some() {
             MAGIC_ICM
         } else if self.spot.config.tree.side_gains.is_some() {
             MAGIC_SIDE_GAME
@@ -208,25 +270,22 @@ impl Solver {
             positions: self.positions.clone(),
             board_swaps: self.spot.symmetry_moves_board().then_some(true),
             locks_moved: self.locks_moved().then_some(true),
+            trust: self.trust(),
+            free_villain: free.map(|f| f.villain),
         };
         let hjson = serde_json::to_string(&header).map_err(|e| e.to_string())?;
         w.write_all(hjson.as_bytes()).map_err(|e| e.to_string())?;
         w.write_all(b"\n").map_err(|e| e.to_string())?;
-        for (store, p) in [
+        let mut arenas = vec![
             (&self.regrets[0], 0usize),
             (&self.regrets[1], 1),
             (&self.strat[0], 0),
             (&self.strat[1], 1),
-        ] {
-            let write_slice = |w: &mut BufWriter<std::fs::File>, slice: &[f32]| {
-                w.write_all(&(slice.len() as u64).to_le_bytes())
-                    .map_err(|e| e.to_string())?;
-                // f32 slice as raw little-endian bytes
-                let bytes: &[u8] = unsafe {
-                    std::slice::from_raw_parts(slice.as_ptr() as *const u8, slice.len() * 4)
-                };
-                w.write_all(bytes).map_err(|e| e.to_string())
-            };
+        ];
+        if let Some(f) = free {
+            arenas.extend([(&f.regrets, f.villain), (&f.strat, f.villain)]);
+        }
+        for (store, p) in arenas {
             match store {
                 Store::F32(b) => write_slice(&mut w, b.as_slice())?,
                 _ => write_slice(&mut w, &self.arena_to_f32(store, p))?,
@@ -246,7 +305,7 @@ impl Solver {
         let mut r = BufReader::new(file);
         let mut magic = [0u8; 10];
         r.read_exact(&mut magic).map_err(|e| e.to_string())?;
-        if magic != MAGIC && magic != MAGIC_ICM && magic != MAGIC_SIDE_GAME {
+        if !known_magic(&magic) {
             return Err("not a solver save file".to_string());
         }
         let mut header_line = Vec::new();
@@ -276,6 +335,13 @@ impl Solver {
         validate_locks(&spot, &header.locks).map_err(|e| format!("bad lock section: {e}"))?;
         validate_lock_labels(&spot, &header.locks, &header.lock_labels)
             .map_err(|e| format!("bad lock_labels section: {e}"))?;
+        validate_trust(
+            &spot,
+            &header.lock_labels,
+            header.trust,
+            header.free_villain,
+        )
+        .map_err(|e| format!("bad header: {e}"))?;
         let mut solver = Solver::with_storage(Arc::new(spot), storage);
         solver.iteration = header.iteration;
         // A save without these fields predates them and was solved with the
@@ -305,52 +371,70 @@ impl Solver {
         solver.lock_labels = header.lock_labels.into_iter().collect();
         solver.positions = header.positions;
         solver.locks_moved = header.locks_moved.unwrap_or(false);
+        solver.trust = header.trust;
+        if header.free_villain.is_some() {
+            solver.sync_free_arenas(solver.rnr_active());
+        }
         if !solver.locks.is_empty() {
             // sibling branches must re-materialize the locked sigmas
             solver.mark_sym_dirty();
         }
-        for arena in [0usize, 1, 2, 3] {
-            let p = arena % 2;
-            let mut len_bytes = [0u8; 8];
-            r.read_exact(&mut len_bytes).map_err(|e| e.to_string())?;
-            let len = u64::from_le_bytes(len_bytes) as usize;
-            let expected = solver.spot.tree.data_size[p] as usize;
-            if len != expected {
-                return Err(format!(
-                    "arena size mismatch: file {len}, expected {expected} (tree config changed?)"
-                ));
-            }
-            let store = match arena {
-                0 | 1 => &solver.regrets[p],
-                _ => &solver.strat[p],
+        let mut arenas = vec![
+            (&solver.regrets[0], 0usize),
+            (&solver.regrets[1], 1),
+            (&solver.strat[0], 0),
+            (&solver.strat[1], 1),
+        ];
+        if let Some(f) = solver.free_arenas.as_deref() {
+            arenas.extend([(&f.regrets, f.villain), (&f.strat, f.villain)]);
+        }
+        for (store, p) in arenas {
+            solver.read_arena(&mut r, store, p)?;
+        }
+        Ok(solver)
+    }
+
+    /// Read one arena section into `store`, an arena of player `p`.
+    fn read_arena(
+        &self,
+        r: &mut BufReader<std::fs::File>,
+        store: &Store,
+        p: usize,
+    ) -> Result<(), String> {
+        let mut len_bytes = [0u8; 8];
+        r.read_exact(&mut len_bytes).map_err(|e| e.to_string())?;
+        let len = u64::from_le_bytes(len_bytes) as usize;
+        let expected = self.spot.tree.data_size[p] as usize;
+        if len != expected {
+            return Err(format!(
+                "arena size mismatch: file {len}, expected {expected} (tree config changed?)"
+            ));
+        }
+        if let Store::F32(b) = store {
+            // This solver is still private to the loader. Read directly
+            // into its arena; an incomplete read drops the whole solver.
+            // No extra full-size allocation or copy is needed for f32.
+            let bytes: &mut [u8] = unsafe {
+                std::slice::from_raw_parts_mut(b.slice(0, len).as_mut_ptr() as *mut u8, len * 4)
             };
-            if let Store::F32(b) = store {
-                // This solver is still private to the loader. Read directly
-                // into its arena; an incomplete read drops the whole solver.
-                // No extra full-size allocation or copy is needed for f32.
-                let bytes: &mut [u8] = unsafe {
-                    std::slice::from_raw_parts_mut(b.slice(0, len).as_mut_ptr() as *mut u8, len * 4)
-                };
-                r.read_exact(bytes).map_err(|e| e.to_string())?;
-                continue;
-            }
-            let mut buf = vec![0f32; len];
-            {
-                let bytes: &mut [u8] =
-                    unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, len * 4) };
-                r.read_exact(bytes).map_err(|e| e.to_string())?;
-            }
-            let nh = solver.spot.hands[p].len();
-            for (idx, node) in solver.spot.tree.nodes.iter().enumerate() {
-                if node.kind == KIND_ACTION && node.player as usize == p {
-                    let n = node.num_children as usize * nh;
-                    let off = node.data_offset as usize;
-                    unsafe {
-                        store.write_f32(idx as u32, node.data_offset, n, &buf[off..off + n]);
-                    }
+            return r.read_exact(bytes).map_err(|e| e.to_string());
+        }
+        let mut buf = vec![0f32; len];
+        {
+            let bytes: &mut [u8] =
+                unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, len * 4) };
+            r.read_exact(bytes).map_err(|e| e.to_string())?;
+        }
+        let nh = self.spot.hands[p].len();
+        for (idx, node) in self.spot.tree.nodes.iter().enumerate() {
+            if node.kind == KIND_ACTION && node.player as usize == p {
+                let n = node.num_children as usize * nh;
+                let off = node.data_offset as usize;
+                unsafe {
+                    store.write_f32(idx as u32, node.data_offset, n, &buf[off..off + n]);
                 }
             }
         }
-        Ok(solver)
+        Ok(())
     }
 }
