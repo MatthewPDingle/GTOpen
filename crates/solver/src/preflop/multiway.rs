@@ -131,6 +131,10 @@ impl CoupledDeck {
     /// Use the smallest Gauss rule exact for the number of opponents. This
     /// preserves the latent game and f64 arithmetic, not bitwise rounding.
     pub fn equities(&self, opponents: &[Vec<f32>]) -> [f64; NUM_CLASSES] {
+        self.equities_ref(opponents)
+    }
+
+    pub(super) fn equities_ref<D: AsRef<[f32]>>(&self, opponents: &[D]) -> [f64; NUM_CLASSES] {
         assert!(opponents.len() <= 8);
         match opponents.len() {
             0..=1 => self.equities_with_rule(opponents, QUAD_T1, QUAD_W1),
@@ -141,9 +145,9 @@ impl CoupledDeck {
         }
     }
 
-    fn equities_with_rule<const Q: usize>(
+    fn equities_with_rule<const Q: usize, D: AsRef<[f32]>>(
         &self,
-        opponents: &[Vec<f32>],
+        opponents: &[D],
         points: [f64; Q],
         weights: [f64; Q],
     ) -> [f64; NUM_CLASSES] {
@@ -152,6 +156,7 @@ impl CoupledDeck {
         for sample in 0..SAMPLES {
             let base = sample * NUM_CLASSES;
             for (q, dist) in opponents.iter().enumerate() {
+                let dist = dist.as_ref();
                 for i in 0..NUM_CLASSES {
                     cdfs[q][i + 1] = cdfs[q][i] + dist[self.order[base + i] as usize] as f64;
                 }

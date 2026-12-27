@@ -831,3 +831,190 @@ fn bounty_settings_are_checked_and_saved() {
     assert_eq!(loaded.arena_snapshot(), s.arena_snapshot());
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn icm_pair_odds_sparse_side_matches_direct() {
+    let c = with_icm(
+        cfg(serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0], "stack": 15.0,
+            "open_raises": [2.0], "raise_mults": [], "max_raises": 1, "add_allin": true,
+            "realization": "raw"
+        })),
+        &[50.0, 30.0, 20.0],
+        &[],
+    );
+    let s = PreflopSolver::new(c, table()).unwrap();
+    let tables = s.icm.as_ref().unwrap();
+    // Verify exact 0.5 diagonal and anti-symmetry on tables.bal.
+    for h in 0..NUM_CLASSES {
+        assert_eq!(tables.bal[h * NUM_CLASSES + h], 0.5);
+        for j in 0..NUM_CLASSES {
+            let sum = tables.bal[j * NUM_CLASSES + h] + tables.bal[h * NUM_CLASSES + j];
+            assert!(
+                (sum - 1.0).abs() <= 1e-6,
+                "bal[{j},{h}] + bal[{h},{j}] = {sum}"
+            );
+        }
+    }
+    let direct = |a: &[f32], b: &[f32]| -> f64 {
+        let mut total = 0f32;
+        for (j, &db) in b.iter().enumerate() {
+            if db == 0.0 {
+                continue;
+            }
+            total += db * super::dot(&tables.bal[j * NUM_CLASSES..(j + 1) * NUM_CLASSES], a);
+        }
+        total as f64
+    };
+    let normalize = |mut v: Vec<f32>| -> Vec<f32> {
+        let sum: f32 = v.iter().sum();
+        if sum > 0.0 {
+            for x in &mut v {
+                *x /= sum;
+            }
+        }
+        v
+    };
+    let dense_a = normalize(
+        (0..NUM_CLASSES)
+            .map(|h| ((h * 7 + 1) % 19 + 1) as f32)
+            .collect(),
+    );
+    let dense_b = normalize(
+        (0..NUM_CLASSES)
+            .map(|h| ((h * 11 + 3) % 17 + 1) as f32)
+            .collect(),
+    );
+    let sparse_a = normalize(
+        (0..NUM_CLASSES)
+            .map(|h| if h % 37 == 0 { (h + 1) as f32 } else { 0.0 })
+            .collect(),
+    );
+    let sparse_b = normalize(
+        (0..NUM_CLASSES)
+            .map(|h| if h % 29 == 3 { (h + 2) as f32 } else { 0.0 })
+            .collect(),
+    );
+    let single = |h: usize| {
+        let mut v = vec![0f32; NUM_CLASSES];
+        v[h] = 1.0;
+        v
+    };
+    let s0 = single(0);
+    let s168 = single(168);
+    let zeros = vec![0f32; NUM_CLASSES];
+    let cases = [
+        (&sparse_a, &dense_b),
+        (&dense_a, &sparse_b),
+        (&sparse_a, &sparse_b),
+        (&dense_a, &dense_b),
+        (&s0, &s0),
+        (&s0, &s168),
+        (&s168, &dense_b),
+        (&zeros, &dense_b),
+        (&dense_a, &zeros),
+    ];
+    for (i, (a, b)) in cases.iter().enumerate() {
+        let got = PreflopSolver::icm_pair_odds(tables, a, b);
+        let want = direct(a, b);
+        assert!(
+            (got - want).abs() <= 2e-6,
+            "case {i}: got {got} vs direct {want}"
+        );
+    }
+}
+
+#[test]
+fn needs_odds_bitmask_matches_full_evaluation() {
+    let equal = with_icm(
+        cfg(serde_json::json!({
+            "positions": ["HJ", "CO", "BTN", "SB", "BB"], "posts": [0.0, 0.0, 0.0, 0.5, 1.0],
+            "stack": 20.0, "ante": 0.125, "open_raises": [2.0], "raise_mults": [2.5],
+            "max_raises": 2, "add_allin": true, "limp": true, "realization": "balanced"
+        })),
+        &[40.0, 25.0, 15.0, 10.0, 10.0],
+        &[],
+    );
+    let equal_bounty = with_bounties(equal.clone(), &[10.0; 5], 0.0, 0.5);
+    let unequal = with_bounties(
+        with_icm(
+            cfg(serde_json::json!({
+                "positions": ["CO", "BTN", "SB", "BB"], "posts": [0.0, 0.0, 0.5, 1.0],
+                "stack": 25.0, "stacks": [25.0, 8.0, 14.0, 20.0], "ante": 0.125,
+                "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 2,
+                "add_allin": true, "limp": true, "realization": "raw"
+            })),
+            &[40.0, 25.0, 15.0, 10.0, 10.0],
+            &[12.0],
+        ),
+        &[15.0, 5.0, 8.0, 12.0],
+        10.0,
+        0.5,
+    );
+    for (idx, c) in [equal, equal_bounty, unequal].into_iter().enumerate() {
+        let n = c.positions.len();
+        let mut s = PreflopSolver::new(c, table()).unwrap();
+        let w = weights(n);
+        let saved_masks: Vec<u16> = s
+            .icm
+            .as_ref()
+            .unwrap()
+            .terms
+            .iter()
+            .map(|t| t.needs_odds)
+            .collect();
+        let mut skipped_multi = 0usize;
+        for (node, nd) in s.nodes.iter().enumerate() {
+            if nd.kind != KIND_POT_SHARE {
+                continue;
+            }
+            let ti = s.icm.as_ref().unwrap().index[node] as usize;
+            let mask = saved_masks[ti];
+            for p in 0..n {
+                let others = nd.live & !(1 << p);
+                if others.count_ones() >= 2 && (mask & (1u16 << p)) == 0 {
+                    skipped_multi += 1;
+                }
+            }
+        }
+        if idx < 2 {
+            assert!(
+                skipped_multi > 0,
+                "case {idx}: expected invariant multi-opponent seats with needs_odds == 0"
+            );
+        }
+        let mut fast = vec![[0f32; NUM_CLASSES]; s.nodes.len() * n];
+        for (node, nd) in s.nodes.iter().enumerate() {
+            if nd.kind == KIND_ACTION {
+                continue;
+            }
+            for p in 0..n {
+                s.terminal_value(node, p, &w, &mut fast[node * n + p]);
+            }
+        }
+        for t in &mut std::sync::Arc::get_mut(s.icm.as_mut().unwrap())
+            .unwrap()
+            .terms
+        {
+            t.needs_odds = u16::MAX;
+        }
+        let mut full = [0f32; NUM_CLASSES];
+        for (node, nd) in s.nodes.iter().enumerate() {
+            if nd.kind == KIND_ACTION {
+                continue;
+            }
+            for p in 0..n {
+                s.terminal_value(node, p, &w, &mut full);
+                let got = &fast[node * n + p];
+                for h in 0..NUM_CLASSES {
+                    assert!(
+                        (got[h] - full[h]).abs() <= 1e-5 * (1.0 + full[h].abs()),
+                        "case {idx} node {node} seat {p} class {h}: fast {} vs full {}",
+                        got[h],
+                        full[h]
+                    );
+                }
+            }
+        }
+    }
+}

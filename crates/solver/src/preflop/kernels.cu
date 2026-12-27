@@ -492,6 +492,14 @@ __device__ __forceinline__ void pf_terminal_impl(
     const int np = NP == 0 ? runtime_np : NP;
     if (blockIdx.x >= (u32)count) return;
     u32 nd = terms[blockIdx.x];
+    int k = kind_arr[nd];
+    int lv = live_arr[nd];
+    // Bit 0: coupled multiway kernel fills live 3+ way terminals.
+    // Bit 1: card removal (or side-pot) kernel immediately overwrites live HU pot-share terminals.
+    // Bit 2: exact 3-way table (or side-pot) kernel immediately overwrites live 3-way pot-share terminals.
+    if ((use_multiway & 1) && k == 2 && __popc((u32)lv) >= 3 && ((lv >> p) & 1)) return;
+    if ((use_multiway & 2) && k == 2 && __popc((u32)lv) == 2 && ((lv >> p) & 1)) return;
+    if ((use_multiway & 4) && k == 2 && __popc((u32)lv) == 3 && ((lv >> p) & 1)) return;
     // Generic seat counts otherwise spill dynamically indexed masses.
     // Keep the faster direct-register path for the specialized 2/6/8 kernels.
     __shared__ float block_mass[10];
@@ -517,13 +525,7 @@ __device__ __forceinline__ void pf_terminal_impl(
         for (int q = 0; q < np; q++)
             if (q != p) prob *= mass[q];
     }
-    int k = kind_arr[nd];
-    int lv = live_arr[nd];
     float invp = inv[(size_t)nd * np + p];
-    // Bit 0: coupled multiway kernel fills live 3+ way terminals.
-    // Bit 1: card removal (or side-pot) kernel immediately overwrites live HU pot-share terminals.
-    if ((use_multiway & 1) && k == 2 && __popc((u32)lv) >= 3 && ((lv >> p) & 1)) return;
-    if ((use_multiway & 2) && k == 2 && __popc((u32)lv) == 2 && ((lv >> p) & 1)) return;
     for (int h = threadIdx.x; h < NC; h += blockDim.x) {
         float v;
         if (prob <= 0.f) {
@@ -765,23 +767,59 @@ extern "C" __global__ void pf_discount_nodes(
 }
 
 // ---- Exact 3-way table (three_way_table_v1) --------------------------------
-// Hero class h's share against opponent reach blocks qa, qb, as
-// ThreeWayTable::shares() on the CPU: sum_ab A[a] B[b] ew[h,a,b] over the same
-// sum with the compatible fractions w. ew/w are 169^3, index (h*169 + a)*169 + b.
+// Stage normalized opponent ranges and their nonzero class indices once per
+// block in shared memory. Caller must ensure all threads in the block enter.
+__device__ __forceinline__ void pf_three_way_stage(
+    const float* __restrict__ ra, float ma, const float* __restrict__ rb, float mb,
+    float* s_da, float* s_db, unsigned short* nz_a, unsigned short* nz_b,
+    int* na_nz, int* nb_nz)
+{
+    for (int i = threadIdx.x; i < NC; i += blockDim.x) {
+        s_da[i] = ra[i] / ma;
+        s_db[i] = rb[i] / mb;
+    }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        int ca = 0, cb = 0;
+        for (int i = 0; i < NC; i++) {
+            float va = s_da[i];
+            if (va != 0.f) {
+                nz_a[ca] = (unsigned short)i;
+                s_da[ca] = va;
+                ca++;
+            }
+            float vb = s_db[i];
+            if (vb != 0.f) {
+                nz_b[cb] = (unsigned short)i;
+                s_db[cb] = vb;
+                cb++;
+            }
+        }
+        *na_nz = ca;
+        *nb_nz = cb;
+    }
+    __syncthreads();
+}
+
+// Hero class h's share against staged nonzero opponent distributions, as
+// ThreeWayTable::shares() on the CPU: sum_ab A[a] B[b] ew[a,b,h] over the same
+// sum with the compatible fractions w. ew/w are 169^3, transposed on upload to
+// index (a*169 + b)*169 + h so consecutive warp threads read coalesced memory.
 __device__ __forceinline__ float pf_three_way_share(
     int h, const float* __restrict__ ew, const float* __restrict__ w,
-    const float* __restrict__ ra, float ma, const float* __restrict__ rb, float mb)
+    const unsigned short* __restrict__ nz_a, const float* __restrict__ da_arr, int na_nz,
+    const unsigned short* __restrict__ nz_b, const float* __restrict__ db_arr, int nb_nz)
 {
     float num = 0.f, den = 0.f;
-    for (int a = 0; a < NC; a++) {
-        float da = ra[a] / ma;
-        if (da == 0.f) continue;
-        size_t row = ((size_t)h * NC + a) * NC;
+    for (int ia = 0; ia < na_nz; ia++) {
+        float da = da_arr[ia];
+        size_t plane = (size_t)nz_a[ia] * NC * NC + h;
         float n = 0.f, d = 0.f;
-        for (int b = 0; b < NC; b++) {
-            float db = rb[b] / mb;
-            n += ew[row + b] * db;
-            d += w[row + b] * db;
+        for (int ib = 0; ib < nb_nz; ib++) {
+            float db = db_arr[ib];
+            size_t idx = plane + (size_t)nz_b[ib] * NC;
+            n += ew[idx] * db;
+            d += w[idx] * db;
         }
         num += da * n;
         den += da * d;
@@ -835,6 +873,10 @@ extern "C" __global__ void pf_side_pot_terminal(
 {
     u32 nd = terms[blockIdx.x];
     __shared__ float prob;
+    __shared__ float s_won[NC];
+    __shared__ float s_da[NC], s_db[NC];
+    __shared__ unsigned short nz_a[NC], nz_b[NC];
+    __shared__ int na_nz, nb_nz;
     if (threadIdx.x == 0) {
         float value = 1.f;
         for (int q = 0; q < np; q++)
@@ -844,43 +886,56 @@ extern "C" __global__ void pf_side_pot_terminal(
     __syncthreads();
     int lv = live[nd];
     float invp = invested[(size_t)nd * np + p];
+    if (prob <= 0.f) {
+        for (int h = threadIdx.x; h < NC; h += blockDim.x)
+            val[(size_t)val_slot[nd] * NC + h] = 0.f;
+        return;
+    }
+    if (!((lv >> p) & 1)) {
+        float v = prob * (-invp);
+        for (int h = threadIdx.x; h < NC; h += blockDim.x)
+            val[(size_t)val_slot[nd] * NC + h] = v;
+        return;
+    }
+    for (int h = threadIdx.x; h < NC; h += blockDim.x) s_won[h] = 0.f;
     u32 first = start[blockIdx.x], last = start[blockIdx.x + 1];
-    for (int h = threadIdx.x; h < NC; h += blockDim.x) {
-        float v;
-        if (prob <= 0.f) {
-            v = 0.f;
-        } else if (!((lv >> p) & 1)) {
-            v = prob * (-invp);
-        } else {
-            float won = 0.f;
-            for (u32 k = first; k < last; k++) {
-                int m = mask[k];
-                if (!((m >> p) & 1)) continue;
-                int others = __popc((u32)m) - 1;
-                if (others == 2 && table) {
-                    u32 pair[2]; int c = 0;
-                    for (int q = 0; q < np; q++)
-                        if (q != p && ((m >> q) & 1)) pair[c++] = reach_src[(size_t)nd * np + q];
-                    won += amount[k] * pf_three_way_share(h, ew, w, reach + (size_t)pair[0] * NC,
-                        reach_mass[pair[0]], reach + (size_t)pair[1] * NC, reach_mass[pair[1]]);
-                    continue;
-                }
-                if (others >= 2 && coupled) continue;
-                const float* table_ = others == 1 ? bal : eqtab;
-                float share = 1.f;
-                for (int q = 0; q < np; q++) {
-                    if (q == p || !((m >> q) & 1)) continue;
-                    u32 block = reach_src[(size_t)nd * np + q];
-                    const float* rq = reach + (size_t)block * NC;
-                    float d = 0.f;
-                    for (int j = 0; j < NC; j++) d += table_[(u32)j * NC + h] * rq[j];
-                    share *= d / reach_mass[block];
-                }
-                won += amount[k] * share;
+    for (u32 k = first; k < last; k++) {
+        int m = mask[k];
+        if (!((m >> p) & 1)) continue;
+        int others = __popc((u32)m) - 1;
+        if (others == 2 && table) {
+            u32 pair[2]; int c = 0;
+            for (int q = 0; q < np; q++)
+                if (q != p && ((m >> q) & 1)) pair[c++] = reach_src[(size_t)nd * np + q];
+            __syncthreads();
+            pf_three_way_stage(
+                reach + (size_t)pair[0] * NC, reach_mass[pair[0]],
+                reach + (size_t)pair[1] * NC, reach_mass[pair[1]],
+                s_da, s_db, nz_a, nz_b, &na_nz, &nb_nz);
+            float amt = amount[k];
+            for (int h = threadIdx.x; h < NC; h += blockDim.x) {
+                s_won[h] += amt * pf_three_way_share(h, ew, w, nz_a, s_da, na_nz, nz_b, s_db, nb_nz);
             }
-            v = prob * (won - invp);
+            continue;
         }
-        val[(size_t)val_slot[nd] * NC + h] = v;
+        if (others >= 2 && coupled) continue;
+        const float* table_ = others == 1 ? bal : eqtab;
+        float amt = amount[k];
+        for (int h = threadIdx.x; h < NC; h += blockDim.x) {
+            float share = 1.f;
+            for (int q = 0; q < np; q++) {
+                if (q == p || !((m >> q) & 1)) continue;
+                u32 block = reach_src[(size_t)nd * np + q];
+                const float* rq = reach + (size_t)block * NC;
+                float d = 0.f;
+                for (int j = 0; j < NC; j++) d += table_[(u32)j * NC + h] * rq[j];
+                share *= d / reach_mass[block];
+            }
+            s_won[h] += amt * share;
+        }
+    }
+    for (int h = threadIdx.x; h < NC; h += blockDim.x) {
+        val[(size_t)val_slot[nd] * NC + h] = prob * (s_won[h] - invp);
     }
 }
 
@@ -994,6 +1049,9 @@ extern "C" __global__ void pf_three_way_terminal(
     if (!((lv >> p) & 1)) return; // pf_terminal already wrote -invested
     __shared__ float prob;
     __shared__ u32 opp[2];
+    __shared__ float s_da[NC], s_db[NC];
+    __shared__ unsigned short nz_a[NC], nz_b[NC];
+    __shared__ int na_nz, nb_nz;
     if (threadIdx.x == 0) {
         float value = 1.f;
         int c = 0;
@@ -1006,12 +1064,17 @@ extern "C" __global__ void pf_three_way_terminal(
         prob = value;
     }
     __syncthreads();
+    if (prob > 0.f) {
+        pf_three_way_stage(
+            reach + (size_t)opp[0] * NC, reach_mass[opp[0]],
+            reach + (size_t)opp[1] * NC, reach_mass[opp[1]],
+            s_da, s_db, nz_a, nz_b, &na_nz, &nb_nz);
+    }
     float invp = invested[(size_t)nd * np + p];
     for (int h = threadIdx.x; h < NC; h += blockDim.x) {
         float v = 0.f;
         if (prob > 0.f) {
-            float share = pf_three_way_share(h, ew, w, reach + (size_t)opp[0] * NC, reach_mass[opp[0]],
-                reach + (size_t)opp[1] * NC, reach_mass[opp[1]]);
+            float share = pf_three_way_share(h, ew, w, nz_a, s_da, na_nz, nz_b, s_db, nb_nz);
             v = prob * (pots[nd] * share - invp);
         }
         val[(size_t)val_slot[nd] * NC + h] = v;
