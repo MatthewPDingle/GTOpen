@@ -5,6 +5,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 ## 1.73.11 - 2026-12-27
 
 - After the flop, two-player spots solved on the processor are about a tenth faster, or about a twentieth with rake. The answers are the same to the last digit.
+- On a graphics card, two-player flops too big for its memory solve about 4% faster (measured on a Tesla T4), with the same answers. Spots that fit take as long as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu (pull request 360).
 
 ## 1.73.10 - 2026-12-27
