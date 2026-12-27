@@ -150,7 +150,7 @@ fn a_first_pass_saves_rounds_with_three_players() {
         };
         let s = MwSolver::new(spot, Storage::Compressed);
         let (cold, x_cold) = rounds(&s, None);
-        let mut first = MwFirstPass::new(&s, plan(turns, 16)).unwrap();
+        let mut first = MwFirstPass::new(&s, plan(turns, 16), None).unwrap();
         while first.round().unwrap() {}
         let (s, ready) = first.hand_over().unwrap();
         assert_eq!((s.iteration, s.storage), (WARM_CLOCK, Storage::Compressed));
