@@ -27,14 +27,16 @@ use crate::icm::postflop::{IcmPricer, PostflopIcm};
 /// layer; folded players contribute but cannot win. No rake.
 fn settle(node: &MwNode, strength: [i32; NP]) -> ([f64; NP], [u32; NP]) {
     let put = node.put.map(|x| x as f64);
+    let max_put = put.iter().copied().fold(0.0f64, f64::max);
+    let tol = 1e-9_f64.max(1e-6 * max_put);
     let mut levels: Vec<f64> = put.to_vec();
     levels.sort_by(f64::total_cmp);
-    levels.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
+    levels.dedup_by(|a, b| (*a - *b).abs() <= tol);
     let mut won = [0f64; NP];
     let mut last = [0u32; NP];
     let mut prev = 0.0;
     for &lv in &levels {
-        let payers: Vec<usize> = (0..NP).filter(|&i| put[i] >= lv - 1e-7).collect();
+        let payers: Vec<usize> = (0..NP).filter(|&i| put[i] >= lv - tol).collect();
         let amount = (lv - prev) * payers.len() as f64;
         prev = lv;
         if amount <= 0.0 {
@@ -61,8 +63,13 @@ fn settle(node: &MwNode, strength: [i32; NP]) -> ([f64; NP], [u32; NP]) {
         for &i in &winners {
             won[i] += amount / winners.len() as f64;
         }
-        for i in contenders {
-            last[i] = winners.iter().fold(0, |m, w| m | 1 << w);
+        // Only contested layers can bust a player or decide who takes a bounty;
+        // an uncalled single-player excess layer never can.
+        if contenders.len() >= 2 {
+            let mask = winners.iter().fold(0, |m, w| m | 1 << w);
+            for i in contenders {
+                last[i] = mask;
+            }
         }
     }
     (std::array::from_fn(|i| won[i] - put[i]), last)
@@ -89,7 +96,7 @@ impl MwIcm {
         let cfg = &tree.config;
         let share = cfg.starting_pot / NP as f64;
         let reference: [f64; NP] = std::array::from_fn(|i| cfg.stacks[i] + share);
-        let pricer = IcmPricer::new(icm, reference.to_vec());
+        let pricer = IcmPricer::new(icm, reference.to_vec()).with_f32_puts(true);
         let mut me = MwIcm {
             pricer,
             reference,
