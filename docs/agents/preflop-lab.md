@@ -151,7 +151,9 @@ game). Config shape (see `PreflopConfig` in
   `Endings` in `preflop/icm.rs`). `EquityTable` counts a tie as half a win,
   which pays half a bounty that nobody won: two-player all-ins take the split
   apart with `TieTable`, on the CPU in `icm_add_split`, on the GPU in
-  `pf_icm_split`. Any new kernel that prices an all-in must do the same.
+  `pf_icm_split`. Payouts without bounties need it too, because nobody busts
+  in a split pot (issue 345); only payouts linear in chips, such as winner
+  takes all, go without. Any new kernel that prices an all-in must do the same.
   Saves as `GTOPREFLOPD` (v13). After the flop `PostflopIcm.bounties` does
   the same in `IcmPricer` for two and three players (`takers` says who won
   the busted player's last chips). Not in My Hands yet.
