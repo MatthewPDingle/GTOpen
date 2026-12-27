@@ -10,7 +10,7 @@ use std::{
 
 use solver::{
     datagen::{line_flop, line_key},
-    preflop::{equity::EquityTable, PreflopConfig, PreflopSolver},
+    preflop::{PreflopConfig, PreflopSolver, equity::EquityTable},
 };
 
 const SAMPLES: u32 = 2000;

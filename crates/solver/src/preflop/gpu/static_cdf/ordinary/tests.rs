@@ -1,5 +1,5 @@
 use super::*;
-use crate::preflop::{equity::EquityTable, PreflopConfig};
+use crate::preflop::{PreflopConfig, equity::EquityTable};
 fn eq() -> Arc<EquityTable> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
     let b = std::fs::read(path).unwrap();

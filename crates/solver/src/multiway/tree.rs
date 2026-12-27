@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::tree::{Action, BetSize, StreetSizing, SENTINEL};
+use crate::tree::{Action, BetSize, SENTINEL, StreetSizing};
 
 pub const NP: usize = 3;
 
@@ -548,8 +548,8 @@ pub fn payoff_table(node: &MwNode, p: usize, rake_pct: f64, rake_cap: f64) -> [[
     let returned: f64 = layers
         .iter()
         .zip(levels.iter())
-        .filter(|((_, c), &lv)| {
-            c.count_ones() <= 1 && (0..NP).filter(|&i| put[i] >= lv - 1e-7).count() == 1
+        .filter(|((_, c), lv)| {
+            c.count_ones() <= 1 && (0..NP).filter(|&i| put[i] >= *lv - 1e-7).count() == 1
         })
         .map(|(l, _)| l.0)
         .sum();

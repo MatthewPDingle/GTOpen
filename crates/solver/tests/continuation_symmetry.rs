@@ -2,9 +2,10 @@
 use std::sync::Arc;
 
 use solver::{
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
     game::Dealt,
-    gpu::{plan::GpuPlan, GpuSolver, SymmetricContinuationGpu},
-    parse_sizes, Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
+    gpu::{GpuSolver, SymmetricContinuationGpu, plan::GpuPlan},
+    parse_sizes,
 };
 
 fn spot(board: &str) -> Arc<Spot> {
@@ -138,10 +139,10 @@ fn symmetric_continuation_matches_uncompressed_values_and_averages() {
                 cpu.use_isomorphism = false;
                 let mut own = reaches(&sp, p, t);
                 let opp = reaches(&sp, 1 - p, t + 13);
-                if t % 17 == 0 {
+                if t.is_multiple_of(17) {
                     own.fill(0.);
                 }
-                let mut replay = if t <= 2 || t % 20 == 0 {
+                let mut replay = if t <= 2 || t.is_multiple_of(20) {
                     Some(GpuSolver::new(&cpu).unwrap())
                 } else {
                     None
@@ -207,9 +208,18 @@ fn symmetric_continuation_matches_uncompressed_values_and_averages() {
                 iso.use_isomorphism = true;
             }
         }
-        println!("{board}: full arenas={full_bytes}, compact arenas={}, sweep CFV={cfv}, replay GPU CFV={gpu_replay}, immediate root={root}, trajectory CFV={trajectory_cfv}, root drift={drift}, avg/BR={evaluation}, same-policy quotient evaluation={quotient_evaluation}, root policy asymmetry={root_asymmetry}",gpu.arena_bytes());
+        println!(
+            "{board}: full arenas={full_bytes}, compact arenas={}, sweep CFV={cfv}, replay GPU CFV={gpu_replay}, immediate root={root}, trajectory CFV={trajectory_cfv}, root drift={drift}, avg/BR={evaluation}, same-policy quotient evaluation={quotient_evaluation}, root policy asymmetry={root_asymmetry}",
+            gpu.arena_bytes()
+        );
         let asymmetry = policy_symmetry_error(&iso);
-        println!("{board}: all-node average/current stabilizer asymmetry {asymmetry:?}; projected-vs-raw root policy sensitivity={}",maximum(&iso.average_strategy(0,&sp.tree.nodes[0]),&raw_host.average_strategy(0,&sp.tree.nodes[0])));
+        println!(
+            "{board}: all-node average/current stabilizer asymmetry {asymmetry:?}; projected-vs-raw root policy sensitivity={}",
+            maximum(
+                &iso.average_strategy(0, &sp.tree.nodes[0]),
+                &raw_host.average_strategy(0, &sp.tree.nodes[0])
+            )
+        );
         if !(cfv < 0.002
             && root < 0.002
             && drift < 0.01
@@ -251,10 +261,11 @@ fn symmetric_continuation_rejects_unsupported_inputs_without_mutation() {
             .0;
         let mut r = [r0.clone(), r1.clone()];
         r[q][i] += 0.1;
-        assert!(gpu
-            .sweep(0, 1, &r[0], &r[1])
-            .unwrap_err()
-            .contains("breaks suit symmetry"));
+        assert!(
+            gpu.sweep(0, 1, &r[0], &r[1])
+                .unwrap_err()
+                .contains("breaks suit symmetry")
+        );
         r[q].fill(0.);
         r[q][i] = 1e-30;
         assert!(gpu.sweep(0, 1, &r[0], &r[1]).is_err());
@@ -352,7 +363,9 @@ fn converged_fixed_ranges_compare_projected_full_and_compact() {
                 &small.average_strategy(0, &sp.tree.nodes[0]),
                 &large.average_strategy(0, &sp.tree.nodes[0]),
             );
-            println!("FIXED {board} t={t} EV={ev:?} gaps={gaps:?} per-hand difference={hand_difference} root policy difference={drift}");
+            println!(
+                "FIXED {board} t={t} EV={ev:?} gaps={gaps:?} per-hand difference={hand_difference} root policy difference={drift}"
+            );
             if t == 2000 {
                 assert!(gaps.iter().flatten().all(|g| *g >= -1e-5));
                 assert!(gaps.iter().all(|g| g.iter().sum::<f64>() < 0.02));

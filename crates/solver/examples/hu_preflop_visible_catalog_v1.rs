@@ -9,8 +9,8 @@ pub mod poker_reference_v1;
 #[path = "research_sampled/state.rs"]
 pub mod state;
 use observation_v1::Observation;
-use poker_reference_v1::{key, Game};
-use serde_json::{json, Value};
+use poker_reference_v1::{Game, key};
+use serde_json::{Value, json};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     assert_eq!(args.len(), 1);

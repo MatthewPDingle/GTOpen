@@ -9,10 +9,10 @@
 use std::sync::Arc;
 
 use solver::{
+    Solver, Spot, SpotConfig, Storage,
     gpu::GpuSolver,
     query::PostflopStats,
-    tree::{parse_sizes, StreetSizing, TreeConfig},
-    Solver, Spot, SpotConfig, Storage,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 const POT: f64 = 100.0;
@@ -88,7 +88,8 @@ fn pct(x: f64) -> f64 {
 /// point as a CPU-only solve.
 #[test]
 fn gpu_trust_game_matches_cpu() {
-    let cases: [(fn() -> SpotConfig, Storage, usize, u32); 4] = [
+    type Case = (fn() -> SpotConfig, Storage, usize, u32);
+    let cases: [Case; 4] = [
         (river, Storage::F32, 1, 600),
         (river, Storage::F32, 0, 600),
         (turn, Storage::F32, 1, 300),

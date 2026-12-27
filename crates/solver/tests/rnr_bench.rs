@@ -7,7 +7,7 @@
 
 use std::{sync::Arc, time::Instant};
 
-use solver::{gpu::GpuSolver, query::PostflopStats, Solver, Spot, SpotConfig};
+use solver::{Solver, Spot, SpotConfig, gpu::GpuSolver, query::PostflopStats};
 
 fn station_folder() -> PostflopStats {
     // folds too much to bets, rarely raises, c-bets a lot
@@ -87,7 +87,9 @@ fn rnr_bench_flop() {
         gpu.update_locks(&host).unwrap();
         let ms_locked = ms_per_iteration(&mut gpu, 20);
 
-        println!("trust, iterations, seconds, exploit % pot, hero EV vs read, villain BR EV, hero worst case (chips; pot {pot}), ms/iteration");
+        println!(
+            "trust, iterations, seconds, exploit % pot, hero EV vs read, villain BR EV, hero worst case (chips; pot {pot}), ms/iteration"
+        );
         for trust in [1.0f32, 0.9, 0.8, 0.7, 0.5, 0.25, 0.0] {
             host.set_trust(Some(trust)).unwrap();
             gpu.update_locks(&host).unwrap();

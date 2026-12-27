@@ -2,7 +2,7 @@
 //! a real change starts the averages again and is solved to the target, one
 //! the old answer survives goes on from that answer.
 use axum::{
-    body::{to_bytes, Body},
+    body::{Body, to_bytes},
     http::Request,
 };
 use tower::ServiceExt;
@@ -178,10 +178,9 @@ async fn a_lock_the_old_answer_survives_goes_on_from_it() {
 }
 
 fn test_eq() -> Arc<solver::preflop::equity::EquityTable> {
-    static EQ: std::sync::OnceLock<Arc<solver::preflop::equity::EquityTable>> =
-        std::sync::OnceLock::new();
-    EQ.get_or_init(|| Arc::new(solver::preflop::equity::EquityTable::build(1000)))
-        .clone()
+    static EQ: std::sync::LazyLock<Arc<solver::preflop::equity::EquityTable>> =
+        std::sync::LazyLock::new(|| Arc::new(solver::preflop::equity::EquityTable::build(1000)));
+    Arc::clone(&EQ)
 }
 
 fn session_with_iters(iters: u32, open_raises: &[f64]) -> (Arc<AppState>, Vec<usize>) {
@@ -335,7 +334,7 @@ async fn a_lock_changed_around_hero_mode_restarts_the_hero_and_then_the_table() 
 /// accuracy preservation, and `PfPathRequest` rejecting unknown fields.
 #[tokio::test]
 async fn http_point_locks_strategy_list_clear_and_load_roundtrip() {
-    use solver::preflop::equity::{class_index, NUM_CLASSES};
+    use solver::preflop::equity::{NUM_CLASSES, class_index};
 
     let (state, answer) = session_with_iters(0, &[2.0, 2.5]);
     let (code, body) = get_json(&state, "/api/preflop/locks").await;

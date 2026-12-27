@@ -12,10 +12,10 @@
 
 use solver::cards::parse_cards;
 use solver::query::NodeView;
-use solver::tree::{parse_sizes, StreetSizing, TreeConfig};
+use solver::tree::{StreetSizing, TreeConfig, parse_sizes};
 use solver::{Algorithm, PathStep, RunOptions, Solver, Spot, SpotConfig, Storage};
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 #[cfg(feature = "gpu")]
 use solver::gpu::GpuSolver;

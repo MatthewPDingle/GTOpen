@@ -22,8 +22,8 @@ mod census {
         time::Instant,
     };
 
-    use serde_json::{json, Value};
-    use solver::{gpu::plan::GpuPlan, tree::KIND_ACTION, Spot, SpotConfig};
+    use serde_json::{Value, json};
+    use solver::{Spot, SpotConfig, gpu::plan::GpuPlan, tree::KIND_ACTION};
 
     #[derive(Clone, Copy, Default)]
     struct Counts {
@@ -146,7 +146,7 @@ mod census {
                 } else {
                     None
                 };
-                let qualifies = matches!(common_na, Some(2 | 3 | 4));
+                let qualifies = matches!(common_na, Some(2..=4));
                 total.add(counts);
                 if qualifies {
                     eligible.add(counts);

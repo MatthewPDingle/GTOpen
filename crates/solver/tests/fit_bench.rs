@@ -15,11 +15,11 @@
 use std::{sync::Arc, time::Instant};
 
 use solver::{
+    LockMode, Solver, Spot, SpotConfig,
     fit::FIT_TOLERANCE,
     game::Dealt,
     query::PathStep,
-    tree::{parse_sizes, StreetSizing, TreeConfig},
-    LockMode, Solver, Spot, SpotConfig,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn sizing(bet: &str, raise: &str) -> StreetSizing {
@@ -318,7 +318,7 @@ mod gpu {
                 gpu.download_fits(host).unwrap();
                 err = host.fit_max_error();
             }
-            if (x <= target_pct && err <= FIT_TOLERANCE as f64) || done >= max {
+            if (x <= target_pct && err <= FIT_TOLERANCE) || done >= max {
                 return (done, start.elapsed().as_secs_f64(), x, err);
             }
         }

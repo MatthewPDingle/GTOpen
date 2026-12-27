@@ -2,10 +2,10 @@
 //! prepare SAVE OUTPUT or run MANIFEST [JOB_LIMIT]. GPU feature required to run.
 use std::sync::Arc;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::preflop::{
-    equity::{class_label, class_prob, EquityTable, NUM_CLASSES},
     PreflopSolver, RealizationFit,
+    equity::{EquityTable, NUM_CLASSES, class_label, class_prob},
 };
 
 const PROBES: [&str; 8] = ["AA", "A5s", "KQo", "QJs", "99", "88", "55", "76s"];
@@ -163,7 +163,11 @@ fn prepare(save: &str, output: &str) -> Result<(), String> {
 }
 
 #[cfg(feature = "gpu")]
-use solver::gpu::GpuSolver;
+use solver::preflop::equity::class_index;
+#[cfg(feature = "gpu")]
+use solver::{Solver, Spot, SpotConfig, Storage, gpu::GpuSolver, rank, suit};
+#[cfg(feature = "gpu")]
+use std::time::Instant;
 #[cfg(feature = "gpu")]
 fn reference(manifest: &str, limit: usize) -> Result<(), String> {
     let m: Value =

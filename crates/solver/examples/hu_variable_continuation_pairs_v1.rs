@@ -15,8 +15,8 @@ pub mod policy_bank_v1;
 #[path = "research_sampled/state.rs"]
 pub mod state;
 use batch_queries_v1::Queries;
-use poker_reference_v1::{key, Game, Key};
-use serde_json::{json, Value};
+use poker_reference_v1::{Game, Key, key};
+use serde_json::{Value, json};
 use state::State;
 
 fn post(
@@ -36,11 +36,7 @@ fn post(
         let v = s.payouts(cfg);
         return g.offsets[b * 2]
             + if s.kind == 2 {
-                if s.player == 0 {
-                    v[1]
-                } else {
-                    v[0]
-                }
+                if s.player == 0 { v[1] } else { v[0] }
             } else if w < 0 {
                 v[2]
             } else if w == 0 {

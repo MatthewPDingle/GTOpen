@@ -1,8 +1,8 @@
 //! Read-only export of one complete two-live-player subtree from a frozen save.
 use std::sync::Arc;
 
-use serde_json::{json, Value};
-use solver::preflop::{equity::EquityTable, PreflopSolver};
+use serde_json::{Value, json};
+use solver::preflop::{PreflopSolver, equity::EquityTable};
 
 fn collect(s: &PreflopSolver, i: usize, path: Vec<usize>, nodes: &mut Vec<Value>) -> usize {
     let local = nodes.len();

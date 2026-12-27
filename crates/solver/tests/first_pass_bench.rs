@@ -13,15 +13,15 @@
 use std::{sync::Arc, time::Instant};
 
 use solver::{
+    Solver, Spot, SpotConfig, Storage,
     check_plan::CheckPlan,
     clusters::Clusters,
     datagen3,
     first_pass::{FirstPass, MwFirstPass, Plan},
     gpu::GpuSolver,
-    multiway::{gpu::MwGpuSolver, MwSolver, MwSpot, MwSpotConfig},
-    tree::{parse_sizes, StreetSizing},
+    multiway::{MwSolver, MwSpot, MwSpotConfig, gpu::MwGpuSolver},
+    tree::{StreetSizing, parse_sizes},
     warm::WARM_CLOCK,
-    Solver, Spot, SpotConfig, Storage,
 };
 
 const MAX_ROUNDS: u32 = 3000;

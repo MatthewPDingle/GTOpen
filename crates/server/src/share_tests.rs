@@ -15,12 +15,12 @@ fn temp(tag: &str) -> PathBuf {
 fn situation() -> Situation {
     let mut oop = vec![0f32; 169];
     let mut ip = vec![0f32; 169];
-    for k in 0..169 {
-        if k % 3 == 0 {
-            oop[k] = if k % 2 == 0 { 1.0 } else { 0.415 };
+    for k in 0..169usize {
+        if k.is_multiple_of(3) {
+            oop[k] = if k.is_multiple_of(2) { 1.0 } else { 0.415 };
         }
         if k % 4 == 1 {
-            ip[k] = if k % 3 == 0 { 0.73 } else { 1.0 };
+            ip[k] = if k.is_multiple_of(3) { 0.73 } else { 1.0 };
         }
     }
     Situation {

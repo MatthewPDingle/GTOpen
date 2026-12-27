@@ -4,24 +4,22 @@
 //!
 //! cargo test --release -p solver --test preflop_straddle_types
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use solver::preflop::{
-    equity::EquityTable, estimate_tree, PreflopConfig, PreflopSolver, StraddleSetup,
+    PreflopConfig, PreflopSolver, StraddleSetup, equity::EquityTable, estimate_tree,
 };
 
 fn eq() -> Arc<EquityTable> {
-    static TABLE: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    TABLE
-        .get_or_init(|| {
-            let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
-            let b = std::fs::read(p).unwrap();
-            Arc::new(EquityTable::load_or_build(
-                p,
-                u32::from_le_bytes(b[..4].try_into().unwrap()),
-            ))
-        })
-        .clone()
+    static TABLE: LazyLock<Arc<EquityTable>> = LazyLock::new(|| {
+        let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
+        let b = std::fs::read(p).unwrap();
+        Arc::new(EquityTable::load_or_build(
+            p,
+            u32::from_le_bytes(b[..4].try_into().unwrap()),
+        ))
+    });
+    TABLE.clone()
 }
 
 const SIX: [&str; 6] = ["UTG", "HJ", "CO", "BTN", "SB", "BB"];
@@ -134,12 +132,13 @@ fn button_straddle_small_blind_acts_first() {
     let mut path = vec![];
     // the small blind opens the action and may raise first in
     assert_eq!(actor(&s, &path), 4);
-    assert!(s
-        .node_view(&path)
-        .unwrap()
-        .actions
-        .iter()
-        .any(|a| a.kind == "raise" && a.to == 4.0));
+    assert!(
+        s.node_view(&path)
+            .unwrap()
+            .actions
+            .iter()
+            .any(|a| a.kind == "raise" && a.to == 4.0)
+    );
     assert_eq!(limp_round(&s, &mut path, 2.0), vec![4, 5, 0, 1, 2, 3]);
     let v = s.node_view(&path).unwrap();
     assert!(v.actions.iter().any(|a| a.kind == "check"));
@@ -174,12 +173,13 @@ fn button_straddle_utg_acts_first() {
     // limped round: the button is passed over and acts after the blinds
     let mut path = vec![];
     assert_eq!(limp_round(&s, &mut path, 2.0), vec![0, 1, 2, 4, 5, 3]);
-    assert!(s
-        .node_view(&path)
-        .unwrap()
-        .actions
-        .iter()
-        .any(|a| a.kind == "check"));
+    assert!(
+        s.node_view(&path)
+            .unwrap()
+            .actions
+            .iter()
+            .any(|a| a.kind == "check")
+    );
     // the button raises: the others answer in the same order
     step(&s, &mut path, "raise", 4.0);
     for seat in [0, 1, 2, 4, 5] {
@@ -221,12 +221,13 @@ fn straddle_from_another_seat() {
     let s = PreflopSolver::new(cfg, eq()).unwrap();
     let mut path = vec![];
     assert_eq!(limp_round(&s, &mut path, 3.0), vec![3, 4, 5, 0, 1, 2]);
-    assert!(s
-        .node_view(&path)
-        .unwrap()
-        .actions
-        .iter()
-        .any(|a| a.kind == "raise" && a.to == 6.0));
+    assert!(
+        s.node_view(&path)
+            .unwrap()
+            .actions
+            .iter()
+            .any(|a| a.kind == "raise" && a.to == 6.0)
+    );
     // the same seat with UTG starting: it waits for the blinds
     let cfg = config(&[(2, 3.0)], true);
     assert_eq!(cfg.preflop_order(), vec![0, 1, 3, 4, 5, 2]);
@@ -351,10 +352,12 @@ fn estimator_agrees_and_older_games_do_not_carry_the_setting() {
         "add_allin": false, "realization": "raw"}))
     .unwrap();
     assert!(plain.straddle.is_none());
-    assert!(serde_json::to_value(&plain)
-        .unwrap()
-        .get("straddle")
-        .is_none());
+    assert!(
+        serde_json::to_value(&plain)
+            .unwrap()
+            .get("straddle")
+            .is_none()
+    );
     assert_eq!(plain.preflop_order(), vec![1, 2, 3, 4, 5, 0]);
     assert_eq!(plain.straddle_seats(), &[0]);
 }
@@ -389,10 +392,12 @@ fn save_and_reload_keep_the_game() {
         let mut bad = bytes;
         bad[10] = b'8';
         std::fs::write(&path, bad).unwrap();
-        assert!(PreflopSolver::load_game(path.to_str().unwrap(), eq())
-            .err()
-            .unwrap()
-            .contains("v9"));
+        assert!(
+            PreflopSolver::load_game(path.to_str().unwrap(), eq())
+                .err()
+                .unwrap()
+                .contains("v9")
+        );
         std::fs::remove_file(path).unwrap();
     }
 }

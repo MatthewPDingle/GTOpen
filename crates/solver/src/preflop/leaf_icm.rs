@@ -22,7 +22,7 @@
 //! `stack_off`, the one it was trained with.
 use std::{path::Path, sync::Arc};
 
-use super::equity::{class_combos, class_parts, NUM_CLASSES};
+use super::equity::{NUM_CLASSES, class_combos, class_parts};
 use crate::icm::postflop::PostflopIcm;
 
 const MAGIC: &[u8; 8] = b"GTOLEAF1";

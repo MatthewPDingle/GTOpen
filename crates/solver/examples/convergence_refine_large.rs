@@ -2,11 +2,11 @@
 //! ITERATIONS=0 writes only the read-only selected-subtree plan.
 use std::{collections::HashSet, sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::preflop::{
+    PreflopSolver,
     equity::{EquityTable, NUM_CLASSES},
     gpu::PreflopGpu,
-    PreflopSolver,
 };
 fn main() -> Result<(), String> {
     let a: Vec<_> = std::env::args().skip(1).collect();
@@ -101,7 +101,7 @@ fn main() -> Result<(), String> {
                 let result = if engine == "gpu" {
                     s.research_refine_branch_gpu(path, budget, 4096)?
                 } else {
-                    s.research_refine_branches(&[path.clone()], budget)?
+                    s.research_refine_branches(std::slice::from_ref(path), budget)?
                 };
                 let quality = s.research_conditioned_action_quality_against(&s, path)?;
                 println!(

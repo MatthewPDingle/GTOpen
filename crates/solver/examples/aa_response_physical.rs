@@ -1,6 +1,6 @@
 //! Physical TT/AKo response check, with paired AA call-frequency sensitivity.
 use rayon::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{evaluator::evaluate7, preflop::equity::class_index};
 
 struct Rng(u64);

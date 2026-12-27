@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use solver::{
-    cfr::Discounts, gpu::GpuSolver, parse_sizes, store::Store, Algorithm, Solver, Spot, SpotConfig,
-    StreetSizing, TreeConfig,
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig, cfr::Discounts, gpu::GpuSolver,
+    parse_sizes, store::Store,
 };
 
 fn weights(sp: &Spot, p: usize, t: u32) -> Vec<f32> {

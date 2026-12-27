@@ -9,8 +9,8 @@ fn main() {
 #[cfg(feature = "gpu")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use cudarc::driver::{CudaContext, LaunchConfig, PushKernelArg};
-    use serde_json::{json, Value};
-    use solver::{parse_sizes, tree::Action, StreetSizing, TreeConfig};
+    use serde_json::{Value, json};
+    use solver::{StreetSizing, TreeConfig, parse_sizes, tree::Action};
     use state::State;
     fn e(err: impl std::fmt::Debug) -> String {
         format!("{err:?}")

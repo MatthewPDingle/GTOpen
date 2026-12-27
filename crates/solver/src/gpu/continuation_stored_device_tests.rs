@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use super::{StoredContinuationGpu, StoredWorkspace};
 use crate::{
-    gpu::SymmetricContinuationGpu, parse_sizes, store::Store, Algorithm, Solver, Spot, SpotConfig,
-    StreetSizing, TreeConfig,
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig, gpu::SymmetricContinuationGpu,
+    parse_sizes, store::Store,
 };
 fn data(s: &Store) -> &[f32] {
     let Store::F32(a) = s else {
@@ -40,7 +40,7 @@ fn pair(sp: &Spot, mode: &str, t: u32) -> [Vec<f32>; 2] {
                 .collect()
         }
     });
-    if mode == "abrupt_pair" && t <= 100 && t % 17 == 0 {
+    if mode == "abrupt_pair" && t <= 100 && t.is_multiple_of(17) {
         result[(t / 17) as usize % 2].fill(0.);
     }
     result
@@ -116,7 +116,7 @@ fn direct_gpu_storage_preserves_720_full_state_passes() {
     for t in 1..=60 {
         for p in 0..2 {
             let mut order: Vec<_> = (0..entries.len()).collect();
-            if (t + p as u32) % 2 == 0 {
+            if (t + p as u32).is_multiple_of(2) {
                 order.reverse();
             }
             order.rotate_left((t as usize + p) % entries.len());
@@ -127,10 +127,12 @@ fn direct_gpu_storage_preserves_720_full_state_passes() {
                 let actual = candidate
                     .sweep(&mut workspace, p, t, &reaches[p], &reaches[1 - p])
                     .unwrap();
-                assert!(expected
-                    .iter()
-                    .zip(&actual)
-                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+                assert!(
+                    expected
+                        .iter()
+                        .zip(&actual)
+                        .all(|(a, b)| a.to_bits() == b.to_bits())
+                );
                 let mut expected_host = Solver::new(sp.clone());
                 expected_host.algo = Algorithm::CfrPlus;
                 expected_host.use_isomorphism = false;

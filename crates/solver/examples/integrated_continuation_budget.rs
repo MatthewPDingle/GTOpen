@@ -1,6 +1,6 @@
 //! Tree-only memory sizing. No solver arenas, CUDA or server calls.
 use serde_json::json;
-use solver::{parse_cards, parse_sizes, tree::TreeBuilder, StreetSizing, TreeConfig};
+use solver::{StreetSizing, TreeConfig, parse_cards, parse_sizes, tree::TreeBuilder};
 fn main() {
     let mut rows = vec![];
     for menu in ["50 75", "50"] {

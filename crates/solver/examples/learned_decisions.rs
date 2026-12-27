@@ -2,8 +2,8 @@
 //! loaded in the ordinary app: their sidecar selects the experimental payoff.
 use std::{path::Path, sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopConfig, PreflopSolver};
+use serde_json::{Value, json};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
 fn read(p: &str) -> Result<String, String> {
     std::fs::read_to_string(p).map_err(|e| e.to_string())
 }
@@ -20,22 +20,22 @@ fn paths(s: &PreflopSolver) -> Vec<Vec<usize>> {
             break;
         }
         result.push(prefix.clone());
-        if prefix.is_empty() || nd.actor as usize == s.n - 3 {
-            if let Some(raise) = nd.actions.iter().position(|a| a.label.starts_with("Raise")) {
-                let mut response = prefix.clone();
-                response.push(raise);
-                for _ in 0..s.n {
-                    let (i, _) = s.walk(&response).unwrap();
-                    let n = &s.nodes[i];
-                    if n.kind != 0 {
-                        break;
-                    }
-                    result.push(response.clone());
-                    if let Some(f) = n.actions.iter().position(|a| a.label == "Fold") {
-                        response.push(f);
-                    } else {
-                        break;
-                    }
+        if (prefix.is_empty() || nd.actor as usize == s.n - 3)
+            && let Some(raise) = nd.actions.iter().position(|a| a.label.starts_with("Raise"))
+        {
+            let mut response = prefix.clone();
+            response.push(raise);
+            for _ in 0..s.n {
+                let (i, _) = s.walk(&response).unwrap();
+                let n = &s.nodes[i];
+                if n.kind != 0 {
+                    break;
+                }
+                result.push(response.clone());
+                if let Some(f) = n.actions.iter().position(|a| a.label == "Fold") {
+                    response.push(f);
+                } else {
+                    break;
                 }
             }
         }
@@ -104,7 +104,7 @@ fn main() -> Result<(), String> {
         let t = Instant::now();
         for _ in 0..steps {
             g.iterate(&mut s)?;
-            if s.iteration % 25 == 0 {
+            if s.iteration.is_multiple_of(25) {
                 println!(
                     "iteration {} elapsed {:.2}",
                     s.iteration,

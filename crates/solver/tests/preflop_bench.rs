@@ -3,7 +3,7 @@
 
 use std::{sync::Arc, time::Instant};
 
-use solver::preflop::{equity::EquityTable, PreflopConfig, PreflopSolver};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable};
 
 #[test]
 #[ignore]

@@ -8,9 +8,9 @@
 use std::sync::Arc;
 
 use solver::{
-    save::validate_locks,
-    tree::{parse_sizes, StreetSizing, TreeConfig, KIND_ACTION},
     LockMode, Solver, Spot, SpotConfig,
+    save::validate_locks,
+    tree::{KIND_ACTION, StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn sizing(bet: &str, raise: &str) -> StreetSizing {

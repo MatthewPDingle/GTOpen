@@ -3,10 +3,10 @@
 use std::{sync::Arc, time::Instant};
 
 use solver::{
-    gpu::{plan::GpuPlan, GpuSolver, SymmetricContinuationGpu},
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
+    gpu::{GpuSolver, SymmetricContinuationGpu, plan::GpuPlan},
     parse_sizes,
     store::Store,
-    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
 };
 
 fn data(s: &Store) -> &[f32] {
@@ -44,7 +44,7 @@ fn pair(sp: &Spot, mode: &str, t: u32) -> [Vec<f32>; 2] {
                 .collect()
         }
     });
-    if mode == "abrupt_pair" && t <= 100 && t % 17 == 0 {
+    if mode == "abrupt_pair" && t <= 100 && t.is_multiple_of(17) {
         result[(t / 17) as usize % 2].fill(0.);
     }
     result

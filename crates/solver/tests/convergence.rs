@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use solver::{
+    Algorithm, LockMode, Solver, Spot, SpotConfig, Storage,
     cards::*,
     evaluator::evaluate7,
     game::Dealt,
-    tree::{parse_sizes, StreetSizing, TreeConfig},
-    Algorithm, LockMode, Solver, Spot, SpotConfig, Storage,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn sizing(bet: &str, raise: &str) -> StreetSizing {
@@ -222,7 +222,7 @@ fn locked_always_call_kills_bluffs() {
         solver.iterate();
     }
     let path = vec![solver::PathStep::Action { index: 1 }]; // after OOP bet
-                                                            // range mode: 0% fold, 100% call -> every bluff-catcher calls
+    // range mode: 0% fold, 100% call -> every bluff-catcher calls
     solver
         .lock_node(
             &path,
@@ -566,7 +566,7 @@ fn setwise_flop_isomorphism_group_orders_and_unpaired_identity() {
 /// mirrored turn runouts agree, and save/load preserves strategies and BR.
 #[test]
 fn setwise_flop_isomorphism_paired_and_trips_equivalence() {
-    use solver::{tree::KIND_ACTION, PathStep};
+    use solver::{PathStep, tree::KIND_ACTION};
 
     let cases: [(&str, usize, &[&str]); 2] = [
         ("7c7dAh", 2, &["4c", "4d"]),
@@ -1357,9 +1357,11 @@ fn three_card_steps_are_an_error_not_a_panic() {
         })
         .collect();
     assert!(solver.exploit_view(&path, 0).is_err());
-    assert!(solver
-        .lock_node(&path, LockMode::Freeze, "x".into())
-        .is_err());
+    assert!(
+        solver
+            .lock_node(&path, LockMode::Freeze, "x".into())
+            .is_err()
+    );
     assert!(solver.unlock_node(&path).is_err());
     assert!(solver.node_view(&path).is_err());
 }

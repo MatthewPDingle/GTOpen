@@ -9,7 +9,7 @@ use crate::{
     evaluator::evaluate7,
     range::Range,
     store::Storage,
-    tree::{Strictness, Tree, TreeBuilder, TreeConfig, SENTINEL},
+    tree::{SENTINEL, Strictness, Tree, TreeBuilder, TreeConfig},
 };
 
 #[derive(Debug, Clone)]
@@ -152,7 +152,7 @@ impl Spot {
         config
             .tree
             .carry_aggressor_through_checks
-            .get_or_insert(false);
+            .get_or_insert_default();
         // fraction-vs-percent confusion charges the full cap on every pot
         if config.tree.rake_pct >= 1.0 {
             return Err(format!(

@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use serde_json::json;
-use solver::preflop::{equity::EquityTable, PreflopSolver};
+use solver::preflop::{PreflopSolver, equity::EquityTable};
 fn main() -> Result<(), String> {
     let a: Vec<_> = std::env::args().skip(1).collect();
     if a.len() != 3 {
@@ -41,20 +41,16 @@ fn main() -> Result<(), String> {
                 break;
             }
             let pos = &r.cfg.positions[nd.actor as usize];
-            if pos == "BB" || pos == "BTN" || (pos == "SB" && scenario == 0) {
-                if !paths.contains(&path) {
-                    paths.push(path.clone());
-                }
+            if (pos == "BB" || pos == "BTN" || (pos == "SB" && scenario == 0))
+                && !paths.contains(&path)
+            {
+                paths.push(path.clone());
             }
             if pos == "BB" {
                 break;
             }
             let desired = if path.is_empty() {
-                if scenario == 2 {
-                    "Limp"
-                } else {
-                    "Raise"
-                }
+                if scenario == 2 { "Limp" } else { "Raise" }
             } else if scenario == 0 && (pos == "BTN" || pos == "SB") {
                 "Call"
             } else {

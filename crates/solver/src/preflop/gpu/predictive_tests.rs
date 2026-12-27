@@ -1,5 +1,5 @@
 use super::*;
-use crate::preflop::{convergence_research::Experiment, equity::EquityTable, PreflopConfig};
+use crate::preflop::{PreflopConfig, convergence_research::Experiment, equity::EquityTable};
 
 fn fixture(calibrated: bool) -> PreflopSolver {
     let cfg: PreflopConfig = serde_json::from_value(json!({"positions":["CO","BTN","SB","BB"],
@@ -24,7 +24,7 @@ fn fixture(calibrated: bool) -> PreflopSolver {
                 continue;
             }
             for ix in nd.data_off..nd.data_off + nd.actions.len() * NUM_CLASSES {
-                r[ix] = if ix % 2 == 0 { -0.25 } else { 0.5 };
+                r[ix] = if ix.is_multiple_of(2) { -0.25 } else { 0.5 };
                 a[ix] = (1 + ix % 7) as f32 / 10.;
             }
         }
@@ -340,9 +340,10 @@ fn predictive_capture_evaluation_and_admission() {
         assert!(g.enable_research_opponent_exploration(0.01, 250).is_err());
         assert!(g.enable_research_control_variate(1, 100).is_err());
         assert!(g.enable_research_average_opponents().is_err());
-        assert!(g
-            .configure_research(Experiment::new("dcfr", 64, 1000, 42).unwrap())
-            .is_err());
+        assert!(
+            g.configure_research(Experiment::new("dcfr", 64, 1000, 42).unwrap())
+                .is_err()
+        );
         for _ in 0..4 {
             if eager {
                 g.warmed = false;
@@ -381,12 +382,14 @@ fn predictive_capture_evaluation_and_admission() {
         let mut native = PreflopGpu::new(&s, 512).unwrap();
         assert_eq!(actual, native.gaps_and_evs().unwrap());
         let cpu = s.gaps_and_evs();
-        assert!(actual
-            .0
-            .iter()
-            .chain(&actual.1)
-            .zip(cpu.0.iter().chain(&cpu.1))
-            .all(|(a, b)| (a - b).abs() < 0.005));
+        assert!(
+            actual
+                .0
+                .iter()
+                .chain(&actual.1)
+                .zip(cpu.0.iter().chain(&cpu.1))
+                .all(|(a, b)| (a - b).abs() < 0.005)
+        );
         let mut resumed = base(&s, 64);
         assert!(resumed.enable_research_predictive(true, 100).is_err());
         records.push(before);

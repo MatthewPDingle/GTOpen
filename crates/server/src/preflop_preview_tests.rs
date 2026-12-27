@@ -1,11 +1,9 @@
 use super::*;
 
 fn publication_fixture() -> solver::preflop::PreflopSolver {
-    static EQ: std::sync::OnceLock<Arc<solver::preflop::equity::EquityTable>> =
-        std::sync::OnceLock::new();
-    let eq = EQ
-        .get_or_init(|| Arc::new(solver::preflop::equity::EquityTable::build(1)))
-        .clone();
+    static EQ: std::sync::LazyLock<Arc<solver::preflop::equity::EquityTable>> =
+        std::sync::LazyLock::new(|| Arc::new(solver::preflop::equity::EquityTable::build(1)));
+    let eq = Arc::clone(&EQ);
     let cfg = serde_json::from_value(serde_json::json!({"positions":["SB","BB"],
         "posts":[0.5,1.0],"stack":2.0,"limp":true,"open_raises":[],
         "raise_mults":[3.0],"max_raises":1,"add_allin":false,"realization":"raw"}))
@@ -126,10 +124,10 @@ fn failed_snapshot_keeps_host_generation_and_readers_see_one_successful_commit()
     {
         let mut s = lock_unpoisoned(&solver);
         let before = serde_json::to_value(s.node_view(&[]).unwrap()).unwrap();
-        assert!(pf_publish_gpu_snapshot(&mut s, &status, 9, |_| Err(
-            "staged transfer failed".into()
-        ))
-        .is_err());
+        assert!(
+            pf_publish_gpu_snapshot(&mut s, &status, 9, |_| Err("staged transfer failed".into()))
+                .is_err()
+        );
         assert_eq!(s.iteration, 0);
         assert_eq!(status.lock().unwrap().published_iteration, 0);
         assert_eq!(
@@ -328,11 +326,13 @@ fn fresh_build_model_query_is_strict_and_defaults_to_reference() {
         "coupled_preview128_v1",
         "",
     ] {
-        assert!(parse(&format!("?multiway_model={model}"))
-            .unwrap()
-            .0
-            .model()
-            .is_err());
+        assert!(
+            parse(&format!("?multiway_model={model}"))
+                .unwrap()
+                .0
+                .model()
+                .is_err()
+        );
     }
     assert!(parse("?multiway_model=coupled_deck_v1&multiway_model=coupled_preview64_v1").is_err());
 }

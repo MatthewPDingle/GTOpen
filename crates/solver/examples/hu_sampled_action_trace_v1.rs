@@ -14,8 +14,8 @@ pub mod policy_walk_allin_v1;
 #[path = "research_sampled/state.rs"]
 pub mod state;
 use batch_queries_v1::Queries;
-use poker_reference_v1::{sample_seed, Game, Key};
-use serde_json::{json, Value};
+use poker_reference_v1::{Game, Key, sample_seed};
+use serde_json::{Value, json};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();

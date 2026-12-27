@@ -13,7 +13,7 @@
 //! is LEAF_NET or the shipped one.
 use std::{sync::Arc, time::Instant};
 
-use solver::preflop::{equity::EquityTable, PreflopConfig, PreflopSolver};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable};
 
 fn game(n: usize, stack: f64, open: f64, eq: Arc<EquityTable>) -> PreflopSolver {
     let names = ["UTG", "HJ", "CO", "BTN", "SB", "BB"];
@@ -62,7 +62,7 @@ fn main() {
         println!("iteration\treported\treal\tdrift\tseconds");
         for it in 1..=total {
             s.iterate();
-            if it % step == 0 {
+            if it.is_multiple_of(step) {
                 let reported: f64 = s.gaps_and_evs().0.iter().sum();
                 let (gaps, _, drift) = s.consistent_gaps_and_evs().unwrap();
                 println!(

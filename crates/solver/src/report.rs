@@ -18,9 +18,9 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cards::{rank, suit, Card},
+    cards::{Card, rank, suit},
     cfr::Solver,
-    game::{fold_cfv, showdown_cfv, Dealt},
+    game::{Dealt, fold_cfv, showdown_cfv},
     tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
 
@@ -1055,7 +1055,7 @@ mod tests {
         assert_eq!(turn("9s8h2d", "4c"), ["blank"]);
         assert_eq!(turn("Ks8h2d", "5c"), ["blank"]); // 2 to 8 is too wide
         assert_eq!(turn("Ks9h2d", "6c"), ["blank"]); // only the 9 is near
-                                                     // a paired flop has one rank less to run with
+        // a paired flop has one rank less to run with
         assert_eq!(turn("9s9h2d", "Tc"), ["over"]);
         // the ace plays low too
         assert_eq!(turn("As3h9d", "4c"), ["straight"]);

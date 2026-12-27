@@ -2,13 +2,14 @@
 //! prepare SAVE OUTPUT or run MANIFEST [JOB_LIMIT]. GPU feature required to run.
 use std::{sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
+    Solver, Spot, SpotConfig, Storage,
     preflop::{
-        equity::{class_index, class_label, class_prob, EquityTable, NUM_CLASSES},
         PreflopSolver, RealizationFit,
+        equity::{EquityTable, NUM_CLASSES, class_index, class_label, class_prob},
     },
-    rank, suit, Solver, Spot, SpotConfig, Storage,
+    rank, suit,
 };
 
 const PROBES: [&str; 6] = ["99", "88", "55", "A5s", "QJs", "TT"];
@@ -38,20 +39,22 @@ fn prices(
     let mut means = [0.0; 2];
     for p in 0..2 {
         let mut rows = Vec::new();
-        for h in 0..NUM_CLASSES {
+        let opp = &d[1 - p];
+        let own = &d[p];
+        for (h, &own_h) in own.iter().enumerate() {
             let mut raw = 0.0f32;
             let mut rel = 0.0f32;
-            for j in 0..NUM_CLASSES {
+            for (j, &opp_j) in opp.iter().enumerate() {
                 let e = if h == j {
                     0.5
                 } else {
                     0.5 * (eq.eq(h, j) + 1.0 - eq.eq(j, h))
                 };
-                raw += d[1 - p][j] * e;
-                rel += d[1 - p][j] * fit.balanced_share(e, h, j, p == 0);
+                raw += opp_j * e;
+                rel += opp_j * fit.balanced_share(e, h, j, p == 0);
             }
             let value = pot * (raw + blend * (rel - raw)) as f64;
-            means[p] += d[p][h] as f64 * value;
+            means[p] += own_h as f64 * value;
             rows.push(json!({"hand":class_label(h),"value_bb":value,"raw_bb":pot*raw as f64}));
         }
         all.push(rows);
@@ -98,18 +101,18 @@ fn prepare(save: &str, output: &str) -> Result<(), String> {
         let mut weights = original.clone();
         let mut dropped = Vec::new();
         let mut added = Vec::new();
-        for p in 0..2 {
-            let max = weights[p].iter().copied().fold(0.0f32, f32::max);
-            for w in &mut weights[p] {
+        for (p, class_weights) in weights.iter_mut().enumerate() {
+            let max = class_weights.iter().copied().fold(0.0f32, f32::max);
+            for w in class_weights.iter_mut() {
                 *w /= max;
             }
-            let pre: f32 = weights[p]
+            let pre: f32 = class_weights
                 .iter()
                 .enumerate()
                 .map(|(h, w)| class_prob(h) * w)
                 .sum();
             let mut removed = 0.0;
-            for (h, w) in weights[p].iter_mut().enumerate() {
+            for (h, w) in class_weights.iter_mut().enumerate() {
                 if *w < 0.005 {
                     removed += class_prob(h) * *w;
                     *w = 0.0;
@@ -118,7 +121,7 @@ fn prepare(save: &str, output: &str) -> Result<(), String> {
             dropped.push(removed / pre);
             let mut probe_mass = 0.0;
             if p == 1 {
-                for (h, w) in weights[p].iter_mut().enumerate() {
+                for (h, w) in class_weights.iter_mut().enumerate() {
                     if PROBES.contains(&class_label(h).as_str()) && *w < 0.0001 {
                         probe_mass += class_prob(h) * (0.0001 - *w);
                         *w = 0.0001;

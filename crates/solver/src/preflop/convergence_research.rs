@@ -109,9 +109,11 @@ mod tests {
             let r = Experiment::new(name, 1024, 1000, 42).unwrap();
             for t in [1, 2, 10, 100, 1000, 5000] {
                 let (a, b, c) = r.factors(t);
-                assert!([a, b, c]
-                    .iter()
-                    .all(|x| x.is_finite() && *x >= 0.0 && *x <= 1.0));
+                assert!(
+                    [a, b, c]
+                        .iter()
+                        .all(|x| x.is_finite() && *x >= 0.0 && *x <= 1.0)
+                );
             }
         }
     }

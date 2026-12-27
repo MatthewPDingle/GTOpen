@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use solver::{
-    gpu::GpuSolver, parse_sizes, Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig, gpu::GpuSolver, parse_sizes,
 };
 
 #[test]
@@ -78,11 +78,13 @@ fn externally_reached_gpu_sweeps_match_cpu_on_changing_ranges() {
         }
     }
     assert!(worst_policy < 0.002, "policy error {worst_policy}");
-    assert!(gpu
-        .research_continuation_sweep(0, 121, &[f32::NAN], &[])
-        .is_err());
-    assert!(cpu
-        .research_continuation_sweep(0, 121, &[f32::NAN], &[])
-        .is_err());
+    assert!(
+        gpu.research_continuation_sweep(0, 121, &[f32::NAN], &[])
+            .is_err()
+    );
+    assert!(
+        cpu.research_continuation_sweep(0, 121, &[f32::NAN], &[])
+            .is_err()
+    );
     println!("bridge CFV error={worst}, policy error={worst_policy}");
 }

@@ -217,15 +217,15 @@ fn keep_result(
     id: &str,
     result: serde_json::Value,
 ) -> bool {
-    if result["ok"] != true {
-        if let Some(checked) = results.get_mut(id).filter(|r| r["ok"] == true) {
-            let mut failed = result;
-            if let Some(f) = failed.as_object_mut() {
-                f.remove("ok");
-            }
-            checked["refresh_failed"] = failed;
-            return true;
+    if result["ok"] != true
+        && let Some(checked) = results.get_mut(id).filter(|r| r["ok"] == true)
+    {
+        let mut failed = result;
+        if let Some(f) = failed.as_object_mut() {
+            f.remove("ok");
         }
+        checked["refresh_failed"] = failed;
+        return true;
     }
     results.insert(id.to_string(), result);
     false
@@ -589,7 +589,7 @@ fn opp_of(
         .collect();
     let cells: Vec<i64> = cells
         .iter()
-        .filter(|(_, &s)| share_bp(s) > 0)
+        .filter(|(_, s)| share_bp(**s) > 0)
         .flat_map(|(&c, &s)| [c as i64, share_bp(s)])
         .collect();
     serde_json::json!({ "kinds": kinds, "cells": cells })
@@ -647,7 +647,7 @@ fn from_of(
             }
             let c: Vec<i64> = cells[part]
                 .iter()
-                .filter(|(_, &s)| share_bp(s) > 0)
+                .filter(|(_, s)| share_bp(**s) > 0)
                 .flat_map(|(&c, &s)| [c as i64, share_bp(s)])
                 .collect();
             serde_json::json!([k, c, share_bp(raises[part])])
@@ -1116,21 +1116,23 @@ fn size_up(
         .clamp(1, 8);
     std::thread::scope(|scope| {
         for _ in 0..threads {
-            scope.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                if i >= jobs.len() || stop.load(Ordering::Relaxed) {
-                    return;
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= jobs.len() || stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let size = jobs[i]
+                        .spot
+                        .to_spot_config()
+                        .and_then(|cfg| {
+                            let cap = node_budget(cap_mb, &cfg, Storage::Compressed);
+                            Spot::new_with_limit(cfg, Some(cap))
+                        })
+                        .map_or(0.0, |spot| spot.vram_estimate_bytes() as f64 / 1e6);
+                    *lock_unpoisoned(&sizes[i]) = size;
+                    seen(done.fetch_add(1, Ordering::Relaxed) + 1);
                 }
-                let size = jobs[i]
-                    .spot
-                    .to_spot_config()
-                    .and_then(|cfg| {
-                        let cap = node_budget(cap_mb, &cfg, Storage::Compressed);
-                        Spot::new_with_limit(cfg, Some(cap))
-                    })
-                    .map_or(0.0, |spot| spot.vram_estimate_bytes() as f64 / 1e6);
-                *lock_unpoisoned(&sizes[i]) = size;
-                seen(done.fetch_add(1, Ordering::Relaxed) + 1);
             });
         }
     });
@@ -1546,7 +1548,7 @@ pub(crate) async fn run(
                         st.seconds = t1.elapsed().as_secs_f64();
                         st.work = if all > 0.0 { worked / all } else { 0.0 };
                     }
-                    if done % 4 == 0 {
+                    if done.is_multiple_of(4) {
                         let _ = save(&results);
                     }
                     true
@@ -2495,13 +2497,15 @@ mod tests {
         assert_eq!(solve_order(3, Some(&sizes)), [2, 1, 0]);
         // stopped: no sizes
         stop.store(true, Ordering::Relaxed);
-        assert!(size_up(
-            &[job(serde_json::json!([]), 0, "AsKs")],
-            &stop,
-            4_000.0,
-            &|_| {}
-        )
-        .is_none());
+        assert!(
+            size_up(
+                &[job(serde_json::json!([]), 0, "AsKs")],
+                &stop,
+                4_000.0,
+                &|_| {}
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -2514,10 +2518,12 @@ mod tests {
         )
         .unwrap();
         assert!(asked.order == Order::Quickest && asked.gpu_only);
-        assert!(serde_json::from_value::<RunRequest>(
-            serde_json::json!({"name": "a", "jobs": [], "order": "biggest"})
-        )
-        .is_err());
+        assert!(
+            serde_json::from_value::<RunRequest>(
+                serde_json::json!({"name": "a", "jobs": [], "order": "biggest"})
+            )
+            .is_err()
+        );
     }
 
     #[test]

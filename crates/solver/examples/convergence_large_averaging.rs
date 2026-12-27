@@ -1,9 +1,9 @@
 //! Fixed-age averaging discriminator; current-regret identity is mandatory.
 use std::{path::Path, sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::preflop::{
-    convergence_research::Experiment, equity::EquityTable, gpu::PreflopGpu, PreflopSolver,
+    PreflopSolver, convergence_research::Experiment, equity::EquityTable, gpu::PreflopGpu,
 };
 fn main() -> Result<(), String> {
     let a: Vec<_> = std::env::args().skip(1).collect();
@@ -72,7 +72,7 @@ fn main() -> Result<(), String> {
     let limit = reference.iteration;
     if limit == 0
         || limit > 3000
-        || limit % 50 != 0
+        || !limit.is_multiple_of(50)
         || reference.has_overrides()
         || reference.hero.is_some()
         || reference.multiway_equity_model() != "coupled_deck_v1"
@@ -118,7 +118,7 @@ fn main() -> Result<(), String> {
         let t = Instant::now();
         g.iterate(&mut s)?;
         solve_seconds += t.elapsed().as_secs_f64();
-        if i % 50 != 0 {
+        if !i.is_multiple_of(50) {
             continue;
         }
         let t = Instant::now();

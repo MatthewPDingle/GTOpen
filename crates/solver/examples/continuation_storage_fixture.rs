@@ -2,10 +2,10 @@
 //! SUBTREE OUTPUT_DIRECTORY. The values are not poker validation labels.
 use std::{path::Path, sync::Arc};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
-    parse_sizes, preflop::equity::class_label, Algorithm, Solver, Spot, SpotConfig, StreetSizing,
-    TreeConfig,
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig, parse_sizes,
+    preflop::equity::class_label,
 };
 
 fn main() {

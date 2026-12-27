@@ -1,9 +1,8 @@
 //! Regression tests for CPU terminal CFV precision.
 use solver::{
-    combo_to_string,
+    Solver, Spot, SpotConfig, TreeConfig, combo_to_string,
     evaluator::evaluate7,
-    game::{fold_cfv, showdown_cfv, Dealt, HandInfo},
-    Solver, Spot, SpotConfig, TreeConfig,
+    game::{Dealt, HandInfo, fold_cfv, showdown_cfv},
 };
 
 fn name(h: &HandInfo) -> String {

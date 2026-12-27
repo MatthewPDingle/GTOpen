@@ -1086,11 +1086,7 @@ pub struct HuLayout {
 
 /// f32 words that `n` reaches take.
 fn reach_words(n: usize, small: bool) -> usize {
-    if small {
-        n.div_ceil(2)
-    } else {
-        n
-    }
+    if small { n.div_ceil(2) } else { n }
 }
 
 fn parity_max(widths: &[usize]) -> [usize; 2] {
@@ -1292,7 +1288,7 @@ impl HuLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{parse_sizes, SpotConfig, StreetSizing, TreeConfig};
+    use crate::{SpotConfig, StreetSizing, TreeConfig, parse_sizes};
 
     fn group_spot(board: &str, stack: f64) -> Spot {
         let sizing = || StreetSizing {
@@ -1516,16 +1512,18 @@ mod tests {
                 // a partition is required
                 let mut bad = layout.chunks(1);
                 bad.pop();
-                assert!(GpuPlan::build_grouped(
-                    &spot,
-                    iso,
-                    &PlanOptions {
-                        terminal_scratch: true,
-                        ..Default::default()
-                    },
-                    &bad
-                )
-                .is_err());
+                assert!(
+                    GpuPlan::build_grouped(
+                        &spot,
+                        iso,
+                        &PlanOptions {
+                            terminal_scratch: true,
+                            ..Default::default()
+                        },
+                        &bad
+                    )
+                    .is_err()
+                );
                 // the greedy grouping honours its budget and is never worse than single cards
                 let single = {
                     let (r, c) = layout.grouped_staging(&layout.chunks(1));
@@ -1684,7 +1682,7 @@ mod tests {
                                 let c1_off =
                                     plan.riv_card_off[1 - p][slot * 53 + card + 1] as usize;
                                 let positions = &plan.riv_card_pos[1 - p][c0..c1_off];
-                                assert!(positions.windows(2).all(|w| w[0] < w[1]));
+                                assert!(positions.array_windows::<2>().all(|[a, b]| a < b));
                                 assert_eq!(
                                     l_got,
                                     positions
@@ -1751,7 +1749,7 @@ mod tests {
                 // Deterministic non-uniform reaches (some zeros, wide dynamic range).
                 let ro: Vec<f32> = (0..nh_o)
                     .map(|j| {
-                        if j % 11 == 0 {
+                        if j.is_multiple_of(11) {
                             0.0
                         } else {
                             let h = ((j as u32).wrapping_mul(2654435761) >> 20) as f32;

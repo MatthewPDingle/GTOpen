@@ -1,5 +1,5 @@
 //! Fixed-current-policy sampling diagnostics. No learning or persistent state.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::*;
 use crate::preflop::convergence_research::Experiment;
@@ -320,7 +320,7 @@ impl PreflopGpu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preflop::{equity::EquityTable, PreflopConfig};
+    use crate::preflop::{PreflopConfig, equity::EquityTable};
 
     fn fixture() -> PreflopSolver {
         let cfg: PreflopConfig = serde_json::from_value(json!({"positions":["CO","BTN","SB","BB"],
@@ -390,9 +390,10 @@ mod tests {
         let s = fixture();
         let before = s.arena_snapshot();
         assert!(s.research_conditional_sampling_gpu(&[], 512).is_err());
-        assert!(s
-            .research_conditional_sampling_gpu(&[vec![], vec![]], 512)
-            .is_err());
+        assert!(
+            s.research_conditional_sampling_gpu(&[vec![], vec![]], 512)
+                .is_err()
+        );
         let paths = vec![vec![], vec![0], vec![1], vec![1, 1]];
         let result = s.research_conditional_sampling_gpu(&paths, 512).unwrap();
         assert_eq!(before, s.arena_snapshot());

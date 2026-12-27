@@ -181,8 +181,7 @@ impl LeafNet {
             let mu = take(sizes[0])?;
             let sd = take(sizes[0])?;
             let mut layers = Vec::new();
-            for win in sizes.windows(2) {
-                let (rows, cols) = (win[0], win[1]);
+            for &[rows, cols] in sizes.array_windows::<2>() {
                 layers.push(Layer {
                     rows,
                     cols,
@@ -277,7 +276,7 @@ impl LeafNet {
     /// "SNAPSHOT/RUN" is a net the leaf-net harness kept (see
     /// leafnet_catalog.rs).
     pub fn load_named(name: Option<&str>) -> Result<Self, String> {
-        use super::leafnet_catalog::{research_net_path, shipped, SHIPPED};
+        use super::leafnet_catalog::{SHIPPED, research_net_path, shipped};
         match name {
             None | Some("") | Some(SHIPPED) => Self::load_default(),
             Some(n) => match shipped(n) {
@@ -453,10 +452,10 @@ impl Member {
                 into.w = into
                     .w
                     .chunks_exact(into.cols)
-                    .flat_map(|row| row.iter().zip(&keep).filter(|(_, &k)| k).map(|(&w, _)| w))
+                    .flat_map(|row| row.iter().zip(&keep).filter(|(_, k)| **k).map(|(&w, _)| w))
                     .collect();
                 into.b = (into.b.iter().zip(&keep))
-                    .filter(|(_, &k)| k)
+                    .filter(|(_, k)| **k)
                     .map(|(&b, _)| b)
                     .collect();
                 into.cols = cols;
@@ -465,7 +464,7 @@ impl Member {
                     .w
                     .chunks_exact(out_of.cols)
                     .zip(&keep)
-                    .filter(|(_, &k)| k)
+                    .filter(|(_, k)| **k)
                     .flat_map(|(row, _)| row.iter().cloned())
                     .collect();
                 out_of.rows = cols;
@@ -610,9 +609,9 @@ mod tests {
         let mut vals: Vec<f32> = Vec::new();
         vals.extend((0..sizes[0]).map(|_| 0.1));
         vals.extend((0..sizes[0]).map(|_| 2.0));
-        for w in sizes.windows(2) {
-            vals.extend((0..w[0] * w[1]).map(|_| next()));
-            vals.extend((0..w[1]).map(|_| next()));
+        for &[rows, cols] in sizes.array_windows::<2>() {
+            vals.extend((0..rows * cols).map(|_| next()));
+            vals.extend((0..cols).map(|_| next()));
         }
         for v in vals {
             bytes.extend(v.to_le_bytes());
@@ -853,7 +852,7 @@ mod tests {
                     balanced: [&b0, &b1],
                     pot_bb: 2.0 + 60.0 * next() as f64,
                     stack_bb: 5.0 + 190.0 * next() as f64,
-                    rake_frac: if n % 3 == 0 { 0.0 } else { 0.05 },
+                    rake_frac: if n.is_multiple_of(3) { 0.0 } else { 0.05 },
                     rake_cap_bb: 3.0,
                     pot_type: n as usize % POT_TYPES.len(),
                 })
@@ -872,7 +871,7 @@ mod tests {
         for i in 0..INPUTS {
             w0[i * h] = 0.001 * (i % 7) as f32 - 0.002;
             w0[i * h + 1] = 0.003;
-            w0[i * h + 2] = if i % 2 == 0 { tiny } else { -tiny };
+            w0[i * h + 2] = if i.is_multiple_of(2) { tiny } else { -tiny };
             w0[i * h + 3] = tiny;
         }
         let b0 = vec![0.3, 0.1, -0.5, 0.25];
@@ -940,7 +939,7 @@ mod tests {
         let work = |sizes: &[Vec<usize>]| -> usize {
             sizes
                 .iter()
-                .flat_map(|s| s.windows(2))
+                .flat_map(|s| s.array_windows::<2>())
                 .map(|w| w[0] * w[1])
                 .sum()
         };

@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use solver::{
-    tree::{parse_sizes, StreetSizing, TreeConfig},
     Solver, Spot, SpotConfig,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 #[test]

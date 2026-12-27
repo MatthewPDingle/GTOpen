@@ -1,7 +1,7 @@
 //! Read-only diagnostic: compare production pairwise-product pricing with
 //! shared-board Monte Carlo for the arriving ranges in a /preflop/node JSON.
 //! Does not solve a game or replace the running server's state.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
     evaluator::evaluate7,
     preflop::equity::{class_combos, class_index, class_label},

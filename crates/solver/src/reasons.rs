@@ -128,8 +128,8 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    best_response::{Ends, ReplyPolicy, ENDS, END_FOLDS, END_LOSES, END_TAKES},
-    cards::{combo_to_string, Card},
+    best_response::{END_FOLDS, END_LOSES, END_TAKES, ENDS, Ends, ReplyPolicy},
+    cards::{Card, combo_to_string},
     cfr::Solver,
     evaluator::evaluate7,
     game::{Dealt, HandInfo},
@@ -897,11 +897,7 @@ impl Solver {
                 all += r;
                 takes += r * sigma_p[a * nh + i] as f64;
             }
-            if all > 0.0 {
-                (takes / all) as f32
-            } else {
-                0.0
-            }
+            if all > 0.0 { (takes / all) as f32 } else { 0.0 }
         };
         let (base_share, target_share) = (share(base), share(target));
         // a fold has no line after it: nothing there can be unsolved
@@ -1456,7 +1452,7 @@ impl Solver {
                 }
                 let (g, side) = match at / 2 {
                     g if g + 1 == ng => (SAME_HAND, 0),
-                    g => (g as u16, if at % 2 == 0 { 1 } else { -1 }),
+                    g => (g as u16, if at.is_multiple_of(2) { 1 } else { -1 }),
                 };
                 kinds.push((g, side, [0, 1, 2].map(|k| short(does[k] / v))));
             }
@@ -1483,7 +1479,7 @@ impl Solver {
             reach: plan.reach_p[browsed],
             freq: plan.sigma_p[plan.target * nh + browsed],
             base_freq: plan.sigma_p[plan.base * nh + browsed],
-            gain: live.then(|| ((row.target - row.base) / v) as f32),
+            gain: live.then_some(((row.target - row.base) / v) as f32),
             parts: live.then_some(parts),
             who,
             how,

@@ -97,7 +97,7 @@ fn interleaved_writer_matches_retained_prefix() {
                     0 => 0.,
                     1 => ((i * 37 + i / 169 * 13) % 191) as f32 / 512.,
                     2 => {
-                        if i % 47 == 0 {
+                        if i.is_multiple_of(47) {
                             0.125
                         } else {
                             0.
@@ -112,7 +112,7 @@ fn interleaved_writer_matches_retained_prefix() {
                         }
                     }
                     5 => {
-                        if i % 13 == 0 {
+                        if i.is_multiple_of(13) {
                             0.99999994
                         } else {
                             1e-30

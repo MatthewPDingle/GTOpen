@@ -93,8 +93,8 @@ fn mempool_bytes(ctx: &cudarc::driver::CudaContext) -> (u64, u64) {
 
 #[cfg(all(feature = "gpu", windows))]
 mod nvml {
-    use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
-    use std::sync::OnceLock;
+    use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
+    use std::sync::LazyLock;
 
     use cudarc::driver::sys;
 
@@ -132,7 +132,7 @@ mod nvml {
     }
 
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         fn LoadLibraryA(name: *const c_char) -> HModule;
         fn GetProcAddress(module: HModule, proc_name: *const c_char) -> FarProc;
         fn FreeLibrary(module: HModule) -> c_int;
@@ -195,8 +195,8 @@ mod nvml {
     }
 
     fn get() -> Option<&'static Nvml> {
-        static NVML: OnceLock<Option<Nvml>> = OnceLock::new();
-        NVML.get_or_init(load).as_ref()
+        static NVML: LazyLock<Option<Nvml>> = LazyLock::new(load);
+        NVML.as_ref()
     }
 
     fn pci_bus_id(dev: sys::CUdevice) -> Option<[c_char; 64]> {

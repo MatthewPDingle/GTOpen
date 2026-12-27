@@ -91,16 +91,34 @@ fn source(base: &str) -> String {
             .find("extern \"C\" __global__ void pf_exact_reuse_terminal(")
             .unwrap();
     let mut writer = base[start..end].replace("pf_exact_reuse_cdf(", "pf_static_cdf(");
-    for (old,new) in [
-        ("u32 batch_capacity, const u32* aliases)","u32 batch_capacity, const u32* aliases, u32 row_stride, const u32* prefix_map, const u32* sample_offsets)"),
-        ("size_t base = ((size_t)(compact ? blockIdx.x : slot) * batch_capacity + local) * (NC + 1);","size_t base = (size_t)(compact ? blockIdx.x : slot) * row_stride + sample_offsets[particle] - sample_offsets[sample_start];"),
-        ("if (index < NC) cdf[base + index + 1] = carry + value;","if (index < NC) { u32 packed = prefix_map[(size_t)particle * (NC + 1) + index + 1]; if (packed != 0xffffffffu) cdf[base + packed] = carry + value; }"),
+    for (old, new) in [
+        (
+            "u32 batch_capacity, const u32* aliases)",
+            "u32 batch_capacity, const u32* aliases, u32 row_stride, const u32* prefix_map, const u32* sample_offsets)",
+        ),
+        (
+            "size_t base = ((size_t)(compact ? blockIdx.x : slot) * batch_capacity + local) * (NC + 1);",
+            "size_t base = (size_t)(compact ? blockIdx.x : slot) * row_stride + sample_offsets[particle] - sample_offsets[sample_start];",
+        ),
+        (
+            "if (index < NC) cdf[base + index + 1] = carry + value;",
+            "if (index < NC) { u32 packed = prefix_map[(size_t)particle * (NC + 1) + index + 1]; if (packed != 0xffffffffu) cdf[base + packed] = carry + value; }",
+        ),
         // A block takes every gridDim.y-th group of four samples from its own on. Launched with
         // one block per slot it does them all, so a slot that needs no table costs one block
         // instead of one per group; each sample's scan is the same warp doing the same additions.
-        ("    u32 local = blockIdx.y * 4 + threadIdx.x / 32;\n    if (local >= sample_count || mass[block] <= 0.f) return;","    if (mass[block] <= 0.f) return;\n    for (u32 local = blockIdx.y * 4 + threadIdx.x / 32; local < sample_count; local += gridDim.y * 4) {"),
-        ("        carry += __shfl_sync(0xffffffff, value, 31);\n    }\n}","        carry += __shfl_sync(0xffffffff, value, 31);\n    }\n    }\n}"),
-    ]{assert_eq!(writer.matches(old).count(),1,"{old}");writer=writer.replace(old,new);}
+        (
+            "    u32 local = blockIdx.y * 4 + threadIdx.x / 32;\n    if (local >= sample_count || mass[block] <= 0.f) return;",
+            "    if (mass[block] <= 0.f) return;\n    for (u32 local = blockIdx.y * 4 + threadIdx.x / 32; local < sample_count; local += gridDim.y * 4) {",
+        ),
+        (
+            "        carry += __shfl_sync(0xffffffff, value, 31);\n    }\n}",
+            "        carry += __shfl_sync(0xffffffff, value, 31);\n    }\n    }\n}",
+        ),
+    ] {
+        assert_eq!(writer.matches(old).count(), 1, "{old}");
+        writer = writer.replace(old, new);
+    }
     let begin = base.find("template<int Q, int O>").unwrap();
     let end = base[begin..]
         .find("extern \"C\" __global__ void pf_multiway_terminal(")
@@ -115,22 +133,36 @@ fn source(base: &str) -> String {
         )
         .replace("float sum = 0.f;", "float sum = initial;");
     let mut reader = original.replace("pf_original_init", "pf_static_init");
-    for (old,new) in [
-        ("u32 sample_start, u32 sample_count, float initial)","u32 sample_start, u32 sample_count, float initial, const u32* sample_offsets)"),
-        ("u32 lo = lower[hand], hi = upper[hand];","u32 lo = lower[hand], hi = lo + 1;\n        u32 local_offset = sample_offsets[sample_start + local] - sample_offsets[sample_start];"),
-        ("u32 base = opponent_bases[q] + local * (NC + 1);","u32 base = opponent_bases[q] + local_offset;"),
-    ] {assert_eq!(reader.matches(old).count(),1,"{old}");reader=reader.replace(old,new);}
+    for (old, new) in [
+        (
+            "u32 sample_start, u32 sample_count, float initial)",
+            "u32 sample_start, u32 sample_count, float initial, const u32* sample_offsets)",
+        ),
+        (
+            "u32 lo = lower[hand], hi = upper[hand];",
+            "u32 lo = lower[hand], hi = lo + 1;\n        u32 local_offset = sample_offsets[sample_start + local] - sample_offsets[sample_start];",
+        ),
+        (
+            "u32 base = opponent_bases[q] + local * (NC + 1);",
+            "u32 base = opponent_bases[q] + local_offset;",
+        ),
+    ] {
+        assert_eq!(reader.matches(old).count(), 1, "{old}");
+        reader = reader.replace(old, new);
+    }
     let mut output = base.to_string() + &writer + &original + &reader;
-    for o in 2..=8 {
+    for o in 2usize..=8 {
         for packed in [false, true] {
-            let q = (o + 2) / 2;
+            let q = o.div_ceil(2);
             let name = if packed { "packed" } else { "original" };
             let call = if packed {
                 format!("pf_static_init<{q},{o}>(h,bases,cdf,lo,hi,start,count,initial[h],offsets)")
             } else {
                 format!("pf_original_init<{q},{o}>(h,bases,cdf,lo,hi,start,count,initial[h])")
             };
-            output+=&format!("\nextern \"C\" __global__ void {name}_{o}(const u32* bases,const float* cdf,const u32* lo,const u32* hi,u32 start,u32 count,const float* initial,const u32* offsets,float* out){{u32 h=threadIdx.x;if(h<NC)out[h]={call};}}\n");
+            output += &format!(
+                "\nextern \"C\" __global__ void {name}_{o}(const u32* bases,const float* cdf,const u32* lo,const u32* hi,u32 start,u32 count,const float* initial,const u32* offsets,float* out){{u32 h=threadIdx.x;if(h<NC)out[h]={call};}}\n"
+            );
         }
     }
     output
@@ -203,7 +235,7 @@ fn static_cdf_matches_required_prefixes_and_hands() {
                     0 => 0.,
                     1 => ((i * 37 + i / 169 * 13) % 191) as f32 / 512.,
                     2 => {
-                        if i % 47 == 0 {
+                        if i.is_multiple_of(47) {
                             0.125
                         } else {
                             0.
@@ -218,7 +250,7 @@ fn static_cdf_matches_required_prefixes_and_hands() {
                         }
                     }
                     5 => {
-                        if i % 13 == 0 {
+                        if i.is_multiple_of(13) {
                             0.99999994
                         } else {
                             1e-30
@@ -227,7 +259,7 @@ fn static_cdf_matches_required_prefixes_and_hands() {
                     6 => 1e-20 * ((i % 11 + 1) as f32),
                     7 => -0.0,
                     8 => {
-                        if i % 2 == 0 {
+                        if i.is_multiple_of(2) {
                             -0.0
                         } else {
                             0.0
@@ -241,7 +273,7 @@ fn static_cdf_matches_required_prefixes_and_hands() {
                         }
                     }
                     10 => {
-                        if i % 29 == 0 {
+                        if i.is_multiple_of(29) {
                             1e-30
                         } else {
                             -0.0
@@ -397,9 +429,11 @@ fn static_cdf_matches_required_prefixes_and_hands() {
                                     unused += 1;
                                 }
                             }
-                            assert!(old[old_len..]
-                                .iter()
-                                .all(|v| v.to_bits() == sentinel.to_bits()));
+                            assert!(
+                                old[old_len..]
+                                    .iter()
+                                    .all(|v| v.to_bits() == sentinel.to_bits())
+                            );
                             assert!(!live_rows.is_empty());
                             for nonzero in [false, true] {
                                 let initial: Vec<f32> = (0..169)
@@ -568,7 +602,7 @@ fn c24_four_sample_prefixes_and_hands() {
                     0 => 0.,
                     1 => ((i * 37 + i / 169 * 13) % 191) as f32 / 512.,
                     2 => {
-                        if i % 47 == 0 {
+                        if i.is_multiple_of(47) {
                             0.125
                         } else {
                             0.
@@ -583,7 +617,7 @@ fn c24_four_sample_prefixes_and_hands() {
                         }
                     }
                     5 => {
-                        if i % 13 == 0 {
+                        if i.is_multiple_of(13) {
                             0.99999994
                         } else {
                             1e-30
@@ -592,7 +626,7 @@ fn c24_four_sample_prefixes_and_hands() {
                     6 => 1e-20 * ((i % 11 + 1) as f32),
                     7 => -0.0,
                     8 => {
-                        if i % 2 == 0 {
+                        if i.is_multiple_of(2) {
                             -0.0
                         } else {
                             0.0
@@ -606,7 +640,7 @@ fn c24_four_sample_prefixes_and_hands() {
                         }
                     }
                     10 => {
-                        if i % 29 == 0 {
+                        if i.is_multiple_of(29) {
                             1e-30
                         } else {
                             -0.0
@@ -717,9 +751,11 @@ fn c24_four_sample_prefixes_and_hands() {
                                     unused += 1;
                                 }
                             }
-                            assert!(old[old_len..]
-                                .iter()
-                                .all(|v| v.to_bits() == sentinel.to_bits()));
+                            assert!(
+                                old[old_len..]
+                                    .iter()
+                                    .all(|v| v.to_bits() == sentinel.to_bits())
+                            );
                             assert!(!live_rows.is_empty());
                             for nonzero in [false, true] {
                                 let initial: Vec<f32> = (0..169)
@@ -901,11 +937,25 @@ pub(super) fn integrated(reuse: &str) -> Result<String, String> {
     let end = start + control[start..].find("\n}\n").ok_or("C23 terminal end")? + 3;
     let mut terminal =
         control[start..end].replace("pf_exact_reuse_terminal(", "pf_static_terminal(");
-    for (old,new) in [
-        ("float* val, const u32* aliases)","float* val, const u32* aliases, u32 row_stride, const u32* sample_offsets, int cohort)"),
-        ("compact_slots[(size_t)p * union_slots + global_slot]","compact_slots[(cohort ? 0 : (size_t)p * union_slots) + global_slot]"),
-        ("cdf_slot * batch_capacity * (NC + 1)","cdf_slot * row_stride"),
-    ]{if terminal.matches(old).count()!=1{return Err(format!("C23 terminal rewrite: {old}"));}terminal=terminal.replace(old,new);}
+    for (old, new) in [
+        (
+            "float* val, const u32* aliases)",
+            "float* val, const u32* aliases, u32 row_stride, const u32* sample_offsets, int cohort)",
+        ),
+        (
+            "compact_slots[(size_t)p * union_slots + global_slot]",
+            "compact_slots[(cohort ? 0 : (size_t)p * union_slots) + global_slot]",
+        ),
+        (
+            "cdf_slot * batch_capacity * (NC + 1)",
+            "cdf_slot * row_stride",
+        ),
+    ] {
+        if terminal.matches(old).count() != 1 {
+            return Err(format!("C23 terminal rewrite: {old}"));
+        }
+        terminal = terminal.replace(old, new);
+    }
     assert_eq!(terminal.matches("sample_start, sample_count);").count(), 7);
     terminal = terminal
         .replace("pf_multiway_sum<", "pf_static_init<")

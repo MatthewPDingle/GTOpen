@@ -7,7 +7,7 @@ fn main() {
 #[cfg(feature = "gpu")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use cudarc::driver::{CudaContext, LaunchConfig, PushKernelArg};
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.len() != 3 {
         return Err("fixture kernel output".into());
@@ -54,7 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             assert!(children[n * 3 + a] > n as i32 && children[n * 3 + a] < nn);
         }
     }
-    for o in offsets.windows(2) {
+    for o in offsets.array_windows::<2>() {
         assert!(o[1] > o[0] && o[1] - o[0] <= 3);
     }
     let ctx = CudaContext::new(0).map_err(|e| format!("{e:?}"))?;

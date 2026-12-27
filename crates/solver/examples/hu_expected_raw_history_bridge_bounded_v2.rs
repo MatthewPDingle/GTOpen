@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 
 use batch_queries_v1::Queries;
 use observation_v1::Observation;
-use poker_reference_v1::{key, Game, Key};
-use serde_json::{json, Value};
+use poker_reference_v1::{Game, Key, key};
+use serde_json::{Value, json};
 use state::State;
 type Distribution = BTreeMap<(usize, u64), f64>;
 
@@ -186,9 +186,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let count = weights[0].len();
         assert!((1..=8).contains(&count));
         assert_eq!(weights[1].len(), count);
-        assert!(weights
-            .iter()
-            .all(|w| w.iter().all(|v| v.is_finite() && *v > 0.)));
+        assert!(
+            weights
+                .iter()
+                .all(|w| w.iter().all(|v| v.is_finite() && *v > 0.))
+        );
         let policies: Vec<Vec<[f64; 4]>> = bank["models"]
             .as_array()
             .unwrap()

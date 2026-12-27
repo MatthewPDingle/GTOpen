@@ -82,7 +82,7 @@ fn run(name: &str, on_card: bool, storage: Storage, ahead: bool) {
     let mut s = Solver::with_storage(built, storage);
     c.mark("arenas");
     let pot = s.spot.tree.config.starting_pot;
-    let mut rounds = 0;
+    let mut rounds = 0u32;
     let pct;
     if on_card {
         #[cfg(not(feature = "gpu"))]
@@ -104,7 +104,7 @@ fn run(name: &str, on_card: bool, storage: Storage, ahead: bool) {
             loop {
                 g.iterate().expect("round");
                 rounds += 1;
-                if rounds % 20 == 0 || rounds >= ROUNDS {
+                if rounds.is_multiple_of(20) || rounds >= ROUNDS {
                     g.synchronize().expect("wait");
                     c.mark("rounds");
                     let now = g.exploitability(&s).expect("check") / pot * 100.0;
@@ -124,7 +124,7 @@ fn run(name: &str, on_card: bool, storage: Storage, ahead: bool) {
         loop {
             s.iterate();
             rounds += 1;
-            if rounds % 20 == 0 || rounds >= ROUNDS {
+            if rounds.is_multiple_of(20) || rounds >= ROUNDS {
                 c.mark("rounds");
                 let now = s.exploitability() / pot * 100.0;
                 c.mark("checks");
@@ -175,7 +175,7 @@ const FLOPS: [&str; 16] = [
 #[cfg(feature = "gpu")]
 fn batch(kind: &str, n: usize, lanes: usize, ahead: bool) {
     use std::hash::{Hash, Hasher};
-    use std::sync::{mpsc::sync_channel, Mutex};
+    use std::sync::{Mutex, mpsc::sync_channel};
     type Ready = (Solver, Option<solver::gpu::GpuReady>);
     let _keep = ahead.then(solver::gpu::KeepStaging::new);
     let set_up = |i: usize| -> Ready {
@@ -194,7 +194,9 @@ fn batch(kind: &str, n: usize, lanes: usize, ahead: bool) {
         .expect("card");
         for round in 1..=ROUNDS {
             g.iterate().expect("round");
-            if round % 20 == 0 && g.exploitability(&s).expect("check") / pot * 100.0 <= TARGET {
+            if round.is_multiple_of(20)
+                && g.exploitability(&s).expect("check") / pot * 100.0 <= TARGET
+            {
                 break;
             }
         }
@@ -227,10 +229,12 @@ fn batch(kind: &str, n: usize, lanes: usize, ahead: bool) {
             });
             for _ in 0..lanes {
                 let (ready, to_read, on_card) = (ready.clone(), to_read.clone(), &on_card);
-                scope.spawn(move || loop {
-                    let next = ready.lock().expect("lane").recv();
-                    let Ok((i, ready)) = next else { return };
-                    to_read.send((i, on_card(ready))).expect("reader");
+                scope.spawn(move || {
+                    loop {
+                        let next = ready.lock().expect("lane").recv();
+                        let Ok((i, ready)) = next else { return };
+                        to_read.send((i, on_card(ready))).expect("reader");
+                    }
                 });
             }
             drop(to_read);

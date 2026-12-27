@@ -7,9 +7,9 @@
 use std::sync::Arc;
 
 use solver::{
-    gpu::GpuSolver,
-    tree::{parse_sizes, StreetSizing, TreeConfig},
     LockMode, Solver, Spot, SpotConfig,
+    gpu::GpuSolver,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn sizing(bet: &str, raise: &str) -> StreetSizing {
@@ -398,7 +398,7 @@ fn gpu_suit_isomorphism_equivalence() {
 /// used when the card is short of memory.
 #[test]
 fn gpu_pair_and_trips_swaps_equivalence() {
-    use solver::{gpu::HuGpuOptions, PathStep};
+    use solver::{PathStep, gpu::HuGpuOptions};
     let cases: [(&str, usize, &[&str]); 3] = [
         ("7c7dAh", 2, &["4c", "4d"]),
         ("7c7d7h", 6, &["4c", "4d", "4h"]),
@@ -684,7 +684,7 @@ fn icm_flop_matches_cpu(bounties: Option<solver::icm::bounty::Bounties>) {
 /// (compressed host arenas, suit symmetry on) works the same.
 #[test]
 fn gpu_warm_start_is_a_head_start() {
-    use solver::{warm::WARM_CLOCK, Storage};
+    use solver::{Storage, warm::WARM_CLOCK};
     let spot = |bet: &str, stack: f64| {
         Arc::new(
             Spot::new(SpotConfig {
@@ -745,7 +745,7 @@ fn gpu_warm_start_is_a_head_start() {
 /// fewer rounds than by outweighing the old one.
 #[test]
 fn gpu_lock_change_restarts_the_averages_in_place() {
-    use solver::{warm::WARM_CLOCK, LockMode, PathStep, Storage};
+    use solver::{LockMode, PathStep, Storage, warm::WARM_CLOCK};
     let spot = Arc::new(
         Spot::new(SpotConfig {
             board: "Kh9d5c2h".to_string(),
@@ -821,8 +821,8 @@ fn gpu_lock_change_restarts_the_averages_in_place() {
 #[test]
 fn gpu_new_auto_from_reuses_ready_and_respects_budget() {
     use solver::{
-        gpu::{estimate_low_memory_bytes, estimate_resident_bytes, GpuReady},
         Storage,
+        gpu::{GpuReady, estimate_low_memory_bytes, estimate_resident_bytes},
     };
 
     let spot = Arc::new(
@@ -897,7 +897,7 @@ fn gpu_new_auto_from_reuses_ready_and_respects_budget() {
         tight.small_numbers().is_some() || tight.terminal_scratch() || !tight.groups().is_empty(),
         "tight budget must step down from normal resident layout"
     );
-    assert!(tight.device_bytes().total() <= normal_need - 1);
+    assert!(tight.device_bytes().total() < normal_need);
     for _ in 0..5 {
         tight.iterate().unwrap();
     }
@@ -916,7 +916,7 @@ fn gpu_new_auto_from_reuses_ready_and_respects_budget() {
 /// clobbering the hero's cleared regrets.
 #[test]
 fn gpu_sync_regrets_preserves_forgotten_hero_after_restart() {
-    use solver::{query::PostflopStats, Storage};
+    use solver::{Storage, query::PostflopStats};
 
     let spot = Arc::new(
         Spot::new(SpotConfig {

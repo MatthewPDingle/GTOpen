@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use solver::{
-    tree::{parse_sizes, StreetSizing, TreeConfig},
-    warm::WARM_CLOCK,
     Solver, Spot, SpotConfig, Storage,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
+    warm::WARM_CLOCK,
 };
 
 fn sizing(bet: &str, raise: &str) -> StreetSizing {

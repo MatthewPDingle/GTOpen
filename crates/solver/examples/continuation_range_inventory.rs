@@ -1,10 +1,10 @@
 //! Offline saved-game range inventory. Reads a save; never solves or contacts the app.
 use std::{collections::BTreeMap, sync::Arc};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::preflop::{
-    equity::{class_prob, EquityTable, NUM_CLASSES},
     PreflopSolver,
+    equity::{EquityTable, NUM_CLASSES, class_prob},
 };
 
 #[derive(Clone)]

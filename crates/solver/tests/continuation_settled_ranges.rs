@@ -4,9 +4,10 @@
 use std::sync::Arc;
 
 use solver::{
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
     game::Dealt,
-    gpu::{plan::GpuPlan, SymmetricContinuationGpu},
-    parse_sizes, Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
+    gpu::{SymmetricContinuationGpu, plan::GpuPlan},
+    parse_sizes,
 };
 
 fn weights(sp: &Spot, p: usize, t: u32) -> Vec<f32> {
@@ -97,7 +98,7 @@ fn fixed_tail_measures_convergence_without_replacing_changing_range_gates() {
                             .collect()
                     }
                 });
-                if mode == "abrupt_pair" && t <= 100 && t % 17 == 0 {
+                if mode == "abrupt_pair" && t <= 100 && t.is_multiple_of(17) {
                     pair[(t / 17) as usize % 2].fill(0.);
                 }
                 for p in 0..2 {

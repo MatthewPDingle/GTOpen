@@ -1,7 +1,7 @@
 //! R02: test-only, one-shot real CUDA allocation failure after partial construction.
 use std::cell::{Cell, RefCell};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -136,11 +136,13 @@ fn actual_partial_allocation_failure_recovers_without_leaking_or_changing_math()
         let events = EVENTS.with(|x| x.borrow().clone());
         assert_eq!(events.len(), 1);
         assert_eq!(report.mode, "normal_gpu");
-        assert!(report
-            .fallback_reason
-            .as_ref()
-            .unwrap()
-            .contains("CUDA_ERROR_OUT_OF_MEMORY"));
+        assert!(
+            report
+                .fallback_reason
+                .as_ref()
+                .unwrap()
+                .contains("CUDA_ERROR_OUT_OF_MEMORY")
+        );
         assert_eq!(report.configured_budget_mb, 2000);
         assert_eq!(s.iteration, age);
         assert_eq!(s.arena_snapshot(), pristine);

@@ -1,7 +1,7 @@
 //! Diagnostic only: replay a single update from materialized compact state.
 //! This leaves the prior independent-trajectory qualification gates unchanged.
 use super::*;
-use crate::{game::Dealt, parse_sizes, SpotConfig, StreetSizing, TreeConfig};
+use crate::{SpotConfig, StreetSizing, TreeConfig, game::Dealt, parse_sizes};
 
 fn data(s: &Store) -> &[f32] {
     let Store::F32(a) = s else {
@@ -118,7 +118,7 @@ fn identical_state_gpu_replay_separates_local_updates_from_trajectory_drift() {
                             .collect()
                     }
                 });
-                if mode == "abrupt_pair" && t % 17 == 0 {
+                if mode == "abrupt_pair" && t.is_multiple_of(17) {
                     pair[(t / 17) as usize % 2].fill(0.);
                 }
                 for p in 0..2 {

@@ -4,10 +4,10 @@
 use std::sync::Arc;
 
 use solver::{
+    LockMode, Solver, Spot, SpotConfig,
     game::Dealt,
     query::{PathStep, PostflopStats},
-    tree::{parse_sizes, StreetSizing, TreeConfig},
-    LockMode, Solver, Spot, SpotConfig,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn sizing(bet: &str, raise: &str) -> StreetSizing {
@@ -383,7 +383,7 @@ fn a_usual_bet_size_bets_the_hands_the_solve_bets_at_any_size() {
     // order kept: a hand the solve bets more never jams less
     let mut pairs: Vec<(f32, f32)> = solved.iter().copied().zip(jam.iter().copied()).collect();
     pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-    for w in pairs.windows(2) {
+    for w in pairs.array_windows::<2>() {
         assert!(
             w[1].1 >= w[0].1 - 1e-4,
             "bets more in the solve ({} vs {}) but jams less ({} vs {})",

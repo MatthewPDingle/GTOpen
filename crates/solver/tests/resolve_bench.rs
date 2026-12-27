@@ -15,11 +15,11 @@ use std::{sync::Arc, time::Instant};
 
 use rayon::prelude::*;
 use solver::{
+    Algorithm, Solver, Spot, SpotConfig, Storage,
     gpu_turn::GpuTurn,
     query::{HandEdit, LockMode, NodeView, PathStep, PostflopStats},
-    tree::{parse_sizes, StreetSizing},
+    tree::{StreetSizing, parse_sizes},
     warm::WARM_CLOCK,
-    Algorithm, Solver, Spot, SpotConfig, Storage,
 };
 
 const MAX_ROUNDS: u32 = 4000;

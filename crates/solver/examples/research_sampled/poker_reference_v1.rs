@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use solver::{parse_sizes, StreetSizing, TreeConfig};
+use solver::{StreetSizing, TreeConfig, parse_sizes};
 
 use super::state::State;
 

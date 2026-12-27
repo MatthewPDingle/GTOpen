@@ -1,10 +1,10 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
-use solver::preflop::{equity::EquityTable, BucketPolicy, PreflopConfig, PreflopSolver};
+use solver::preflop::{BucketPolicy, PreflopConfig, PreflopSolver, equity::EquityTable};
 
 fn game(model: &str, rake: f64, cap: f64, stack: f64) -> PreflopSolver {
-    static EQ: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    let eq = EQ.get_or_init(|| Arc::new(EquityTable::build(100))).clone();
+    static EQ: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(100)));
+    let eq = EQ.clone();
     let cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
         "positions":["SB","BB"],"stack":stack,"posts":[0.5,1],"limp":true,
         "open_raises":[2.5],"raise_mults":[3],"max_raises":2,"add_allin":true,

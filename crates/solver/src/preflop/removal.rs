@@ -27,12 +27,11 @@
 //! only on that card's rank.
 
 use std::cmp::Ordering;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 use super::{
-    balanced_family,
-    equity::{class_combos, class_parts, NUM_CLASSES},
-    PreflopSolver, KIND_POT_SHARE,
+    KIND_POT_SHARE, PreflopSolver, balanced_family,
+    equity::{NUM_CLASSES, class_combos, class_parts},
 };
 
 /// 1326 two-card holdings in a full deck over the 1225 left after two cards
@@ -43,17 +42,9 @@ pub const DECK_SCALE: f64 = 1326.0 / 1225.0;
 fn combos_with_card(j: usize, rank: u8) -> f64 {
     let (hi, lo, suited) = class_parts(j);
     if hi == lo {
-        if hi == rank {
-            3.0
-        } else {
-            0.0
-        }
+        if hi == rank { 3.0 } else { 0.0 }
     } else if hi == rank || lo == rank {
-        if suited {
-            1.0
-        } else {
-            3.0
-        }
+        if suited { 1.0 } else { 3.0 }
     } else {
         0.0
     }
@@ -146,8 +137,7 @@ pub(crate) fn compatible_pairs(h: usize, j: usize) -> u64 {
 
 /// The symmetric weight table `W[h * 169 + j]` (see the module docs).
 pub fn weights() -> &'static [f32] {
-    static W: OnceLock<Vec<f32>> = OnceLock::new();
-    W.get_or_init(|| {
+    static W: LazyLock<Vec<f32>> = LazyLock::new(|| {
         let mut w = vec![0f32; NUM_CLASSES * NUM_CLASSES];
         for h in 0..NUM_CLASSES {
             for j in 0..NUM_CLASSES {
@@ -156,14 +146,15 @@ pub fn weights() -> &'static [f32] {
             }
         }
         w
-    })
+    });
+    W.as_slice()
 }
 
 /// [`weights`] by opponent class, `[j * 169 + h]`, as the heads-up pricing
 /// reads it (pairwise.rs).
 pub(crate) fn weights_by_opponent() -> &'static [f32] {
-    static W: OnceLock<Vec<f32>> = OnceLock::new();
-    W.get_or_init(|| super::pairwise::transposed(weights()))
+    static W: LazyLock<Vec<f32>> = LazyLock::new(|| super::pairwise::transposed(weights()));
+    W.as_slice()
 }
 
 impl PreflopSolver {

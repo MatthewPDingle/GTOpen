@@ -3,10 +3,10 @@
 use std::sync::Arc;
 
 use crate::{
-    gpu::{plan::GpuPlan, GpuSolver, SymmetricContinuationGpu},
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
+    gpu::{GpuSolver, SymmetricContinuationGpu, plan::GpuPlan},
     parse_sizes,
     store::Store,
-    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
 };
 
 fn data(s: &Store) -> &[f32] {
@@ -44,7 +44,7 @@ fn pair(sp: &Spot, mode: &str, t: u32) -> [Vec<f32>; 2] {
                 .collect()
         }
     });
-    if mode == "abrupt_pair" && t <= 100 && t % 17 == 0 {
+    if mode == "abrupt_pair" && t <= 100 && t.is_multiple_of(17) {
         result[(t / 17) as usize % 2].fill(0.);
     }
     result
@@ -242,7 +242,7 @@ fn parked_host_orbits_and_shared_gpu_workspace_preserve_720_passes() {
     for t in 1..=60 {
         for p in 0..2 {
             let mut order: Vec<usize> = (0..entries.len()).collect();
-            if (t + p as u32) % 2 == 0 {
+            if (t + p as u32).is_multiple_of(2) {
                 order.reverse();
             }
             order.rotate_left((t as usize + p) % entries.len());

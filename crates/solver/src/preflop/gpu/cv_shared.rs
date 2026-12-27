@@ -1,5 +1,5 @@
 //! One shared policy snapshot with a packed live-traverser payoff cache.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -254,7 +254,7 @@ impl PreflopGpu {
     ) -> Result<(), String> {
         let reference = cv.shared.as_mut().ok_or("missing shared reference")?;
         if reference.last_refresh.is_some()
-            && (iteration % cv.interval != 0 || reference.last_refresh == Some(iteration))
+            && (!iteration.is_multiple_of(cv.interval) || reference.last_refresh == Some(iteration))
         {
             return Ok(());
         }

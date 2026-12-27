@@ -1,5 +1,5 @@
 use super::*;
-use crate::preflop::{convergence_research::Experiment, equity::EquityTable, PreflopConfig};
+use crate::preflop::{PreflopConfig, convergence_research::Experiment, equity::EquityTable};
 fn fixture(calibrated: bool) -> PreflopSolver {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
     let bytes = std::fs::read(path).unwrap();
@@ -159,21 +159,25 @@ fn shared_cv_full_particles_cancel_and_capture_is_exact() {
     let mut g = gpu(&s, 64, Some(2));
     let mut n = 0;
     let before = state(&g);
-    assert!(g
-        .configure_research(Experiment::new("dcfr", 64, 1000, 7).unwrap())
-        .is_err());
-    assert!(g
-        .research_restrict_learning(&s, &std::collections::HashSet::from([0usize]))
-        .is_err());
-    assert!(g
-        .research_set_root_ranges(vec![vec![1.0 / NUM_CLASSES as f32; NUM_CLASSES]; s.n])
-        .is_err());
+    assert!(
+        g.configure_research(Experiment::new("dcfr", 64, 1000, 7).unwrap())
+            .is_err()
+    );
+    assert!(
+        g.research_restrict_learning(&s, &std::collections::HashSet::from([0usize]))
+            .is_err()
+    );
+    assert!(
+        g.research_set_root_ranges(vec![vec![1.0 / NUM_CLASSES as f32; NUM_CLASSES]; s.n])
+            .is_err()
+    );
     assert!(g.research_frontier_action_values(&s, &[vec![]]).is_err());
     assert!(g.enable_research_control_variate(2, 100).is_err());
     assert_eq!(before, state(&g));
-    assert!(!g
-        .try_iterate_counter(&mut n, Some(&AtomicBool::new(true)))
-        .unwrap());
+    assert!(
+        !g.try_iterate_counter(&mut n, Some(&AtomicBool::new(true)))
+            .unwrap()
+    );
     assert_eq!(n, 0);
     assert_eq!(before, state(&g));
 }
@@ -256,7 +260,9 @@ fn shared_cv_stale_reference_cohort_mean_matches_full_payoff() {
             min_correction < -1e-7 && max_correction > 1e-7,
             "stale test did not exercise signed nonzero correction"
         );
-        eprintln!("shared CV stale-cohort calibrated={calibrated} entries={count} maximum normalized error={max_error} correction_range=[{min_correction},{max_correction}]");
+        eprintln!(
+            "shared CV stale-cohort calibrated={calibrated} entries={count} maximum normalized error={max_error} correction_range=[{min_correction},{max_correction}]"
+        );
         g.research_cv = Some(cv);
     }
 }

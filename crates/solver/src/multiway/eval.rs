@@ -15,9 +15,9 @@
 use std::cell::RefCell;
 
 use super::{
-    game::{MwRiverEval, MwSpot, Place, NO_HAND},
+    game::{MwRiverEval, MwSpot, NO_HAND, Place},
     pairs::{Pairs, Real},
-    tree::{others, MwNode, NP},
+    tree::{MwNode, NP, others},
 };
 
 /// Basis indices for the cumulative sets.

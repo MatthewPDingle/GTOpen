@@ -9,8 +9,8 @@ pub mod state;
 use std::collections::BTreeSet;
 
 use observation_v1::Observation;
-use poker_reference_v1::{key, Game};
-use serde_json::{json, Value};
+use poker_reference_v1::{Game, key};
+use serde_json::{Value, json};
 use solver::tree::Action;
 use state::State;
 

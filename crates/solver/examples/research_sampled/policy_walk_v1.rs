@@ -1,6 +1,6 @@
 //! Research traversal whose policy receives only an observable key and legal arity.
 use super::{
-    poker_reference_v1::{key, uniform, Game, Key, Record},
+    poker_reference_v1::{Game, Key, Record, key, uniform},
     state::State,
 };
 

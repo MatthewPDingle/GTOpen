@@ -12,7 +12,7 @@ fn candidate(base: &str) -> String {
             .find("extern \"C\" __global__ void pf_exact_reuse_terminal(")
             .unwrap();
     let writer = &base[start..end];
-    let old="        #pragma unroll\n        for (int step = 1; step < 32; step <<= 1) {\n            float add = __shfl_up_sync(0xffffffff, value, step);\n            if (lane >= (u32)step) value += add;\n        }";
+    let old = "        #pragma unroll\n        for (int step = 1; step < 32; step <<= 1) {\n            float add = __shfl_up_sync(0xffffffff, value, step);\n            if (lane >= (u32)step) value += add;\n        }";
     let new = r#"        if (__any_sync(0xffffffff, value != 0.f)) {
             #pragma unroll
             for (int step = 1; step < 32; step <<= 1) {
@@ -92,7 +92,7 @@ fn predicate_zero_writer_matches_retained_prefix() {
                     0 => 0.,
                     1 => ((i * 37 + i / 169 * 13) % 191) as f32 / 512.,
                     2 => {
-                        if i % 47 == 0 {
+                        if i.is_multiple_of(47) {
                             0.125
                         } else {
                             0.
@@ -107,7 +107,7 @@ fn predicate_zero_writer_matches_retained_prefix() {
                         }
                     }
                     5 => {
-                        if i % 13 == 0 {
+                        if i.is_multiple_of(13) {
                             0.99999994
                         } else {
                             1e-30
@@ -116,7 +116,7 @@ fn predicate_zero_writer_matches_retained_prefix() {
                     6 => 1e-20 * ((i % 11 + 1) as f32),
                     7 => -0.0,
                     8 => {
-                        if i % 2 == 0 {
+                        if i.is_multiple_of(2) {
                             -0.0
                         } else {
                             0.0
@@ -130,7 +130,7 @@ fn predicate_zero_writer_matches_retained_prefix() {
                         }
                     }
                     10 => {
-                        if i % 29 == 0 {
+                        if i.is_multiple_of(29) {
                             1e-30
                         } else {
                             -0.0

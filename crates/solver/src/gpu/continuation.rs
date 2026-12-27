@@ -6,7 +6,7 @@ use std::sync::Arc;
 use cudarc::driver::{CudaFunction, CudaModule, CudaSlice, PushKernelArg};
 
 use super::GpuSolver;
-use crate::{store::Store, Algorithm, Solver, Spot};
+use crate::{Algorithm, Solver, Spot, store::Store};
 
 #[path = "continuation_storage.rs"]
 mod storage;
@@ -311,7 +311,7 @@ impl SymmetricContinuationGpu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{parse_sizes, SpotConfig, StreetSizing, TreeConfig};
+    use crate::{SpotConfig, StreetSizing, TreeConfig, parse_sizes};
 
     #[test]
     fn projection_matches_independent_cpu_group_average() {

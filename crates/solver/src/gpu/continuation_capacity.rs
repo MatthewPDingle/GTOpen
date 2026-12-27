@@ -2,9 +2,9 @@
 //! Does not allocate CUDA memory. Driver/allocator overhead is deliberately separate.
 use std::mem::size_of;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use super::{plan::GpuPlan, GpuSolver};
+use super::{GpuSolver, plan::GpuPlan};
 use crate::{Spot, TreeConfig};
 
 fn bytes<T>(a: &[T]) -> u64 {

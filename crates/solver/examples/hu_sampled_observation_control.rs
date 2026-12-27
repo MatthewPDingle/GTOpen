@@ -8,8 +8,8 @@ pub mod state;
 use std::collections::{BTreeMap, BTreeSet};
 
 use observation::{Observation, WIDTH};
-use poker_reference_v1::{key, Game, Key};
-use serde_json::{json, Value};
+use poker_reference_v1::{Game, Key, key};
+use serde_json::{Value, json};
 use state::State;
 
 #[derive(Clone, Copy)]

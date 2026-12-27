@@ -1,17 +1,17 @@
 //! Isolated production-model audit/benchmark; never connects to the live server.
 use std::{sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::preflop::{
-    equity::{class_combos, class_index, EquityTable},
-    multiway::CoupledDeck,
     PreflopConfig, PreflopSolver,
+    equity::{EquityTable, class_combos, class_index},
+    multiway::CoupledDeck,
 };
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let node_path = args
-        .windows(2)
+        .array_windows::<2>()
         .find(|a| a[0] == "--node")
         .map(|a| a[1].as_str())
         .unwrap_or("research/multiway-equity-audit/node.json");
@@ -66,7 +66,7 @@ fn main() {
         PreflopSolver::new(cfg, eq).unwrap()
     };
     let iterations = args
-        .windows(2)
+        .array_windows::<2>()
         .find(|a| a[0] == "--iterations")
         .map(|a| a[1].parse::<u32>().unwrap())
         .unwrap_or(3);
@@ -80,7 +80,7 @@ fn main() {
                 "{}",
                 json!({"iteration":solver.iteration,"seconds":t.elapsed().as_secs_f64()})
             );
-            if (i + 1) % 25 == 0 || i + 1 == iterations {
+            if (i + 1).is_multiple_of(25) || i + 1 == iterations {
                 let (gaps, evs) = gpu.gaps_and_evs().unwrap();
                 println!(
                     "{}",

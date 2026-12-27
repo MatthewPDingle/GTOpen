@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::{
-    poker_reference_v1::{key, Game, Key},
+    poker_reference_v1::{Game, Key, key},
     state::State,
 };
 
@@ -126,11 +126,7 @@ impl<'a, F: Fn(Key, usize) -> [f64; 4]> Trace<'a, F> {
             return std::array::from_fn(|i| {
                 self.game.offsets[branch * 2 + i]
                     + if s.kind == 2 {
-                        if i == s.player as usize {
-                            v[1]
-                        } else {
-                            v[0]
-                        }
+                        if i == s.player as usize { v[1] } else { v[0] }
                     } else if self.winner < 0 {
                         v[2]
                     } else if i == self.winner as usize {

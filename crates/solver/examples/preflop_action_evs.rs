@@ -2,8 +2,8 @@
 use std::sync::Arc;
 
 use solver::preflop::{
-    equity::{class_label, EquityTable, NUM_CLASSES},
     PreflopSolver,
+    equity::{EquityTable, NUM_CLASSES, class_label},
 };
 fn main() {
     let args: Vec<String> = std::env::args().collect();

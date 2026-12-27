@@ -1,7 +1,7 @@
 //! Research-only on-demand postflop transition reference.
 //! No strategy arena, private range reduction, or public history merging.
 use solver::tree::{
-    Action, BetSize, TreeConfig, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN,
+    Action, BetSize, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, TreeConfig,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -148,7 +148,7 @@ impl State {
             Action::Check => {
                 if self.checked {
                     self.end(
-                        if c.carry_aggressor_through_checks.unwrap_or(false) {
+                        if c.carry_aggressor_through_checks.is_some_and(|v| v) {
                             self.last_aggressor
                         } else {
                             None

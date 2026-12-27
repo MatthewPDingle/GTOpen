@@ -1,7 +1,7 @@
 use cudarc::driver::DevicePtr;
 
 use super::*;
-use crate::preflop::{equity::EquityTable, PreflopConfig};
+use crate::preflop::{PreflopConfig, equity::EquityTable};
 
 #[test]
 fn cohort_phase_tracing_preserves_solver_bits() {
@@ -136,10 +136,11 @@ fn cohort_rejects_no_multiway_and_restores_after_errors() {
     g.research_cohorts = Some(c);
     let samples = g.research_samples;
     g.research_samples = 1;
-    assert!(g
-        .queue_cohort_evaluation()
-        .unwrap_err()
-        .contains("unchanged native"));
+    assert!(
+        g.queue_cohort_evaluation()
+            .unwrap_err()
+            .contains("unchanged native")
+    );
     assert!(g.research_cohorts.is_some());
     assert_eq!(g.d_val.device_ptr(&g.stream).0, val);
     assert_eq!(g.d_mw_prob.device_ptr(&g.stream).0, prob);
@@ -283,10 +284,12 @@ fn check_last_cohort_prefixes(g: &PreflopGpu) {
                     }
                 }
             } else {
-                assert!(actual[a..a + 170]
-                    .iter()
-                    .zip(&reference[b..b + 170])
-                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+                assert!(
+                    actual[a..a + 170]
+                        .iter()
+                        .zip(&reference[b..b + 170])
+                        .all(|(a, b)| a.to_bits() == b.to_bits())
+                );
             }
         }
     }
@@ -846,10 +849,12 @@ fn static_cdf_real_allocation_failure_and_retry() {
         super::super::static_cdf::FAIL_STAGE.set(stage);
         let result = super::super::static_cdf::new(&s, 2000);
         assert!(result.is_err());
-        assert!(result
-            .err()
-            .unwrap()
-            .contains(&format!("allocation stage {stage}")));
+        assert!(
+            result
+                .err()
+                .unwrap()
+                .contains(&format!("allocation stage {stage}"))
+        );
         assert_eq!(super::super::static_cdf::FAIL_STAGE.get(), 0);
         assert_eq!(used(), before);
         assert_eq!(initial, s.arena_snapshot());
