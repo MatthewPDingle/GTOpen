@@ -11,6 +11,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Three-player spots without locks give the same results as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 376).
 
+## 1.75.1 - 2026-12-28
+
+- Preflop Lab, on the graphics card: tournament games and side games where everyone has the same stack check their accuracy faster. On a small NVIDIA card (a T4) a check of an eight-player bubble game at 20 bb takes 9 seconds instead of 13, and the solve holds about 1.2 GB less of the card's memory. Rounds take about as long as before.
+- The answers are the same to the last digit. Games with different stacks solve as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who suggested it (issue 353).
+
 ## 1.75.0 - 2026-12-28
 
 - Node locking in the Preflop Lab. Follow the strip to any decision, open NODE LOCKING and type how often that player folds, calls and raises. RE-SOLVE then shows how everyone else adjusts.
