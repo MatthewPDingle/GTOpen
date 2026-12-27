@@ -39,6 +39,40 @@ pub(crate) fn transposed(t: &[f32]) -> Vec<f32> {
     out
 }
 
+/// For every hero class `h`: `sum_j reach[j] * a[j][h]`, taken in the order
+/// j = 0, 1, 2, ... in f32 (single-table form of [`shares`]).
+pub(crate) fn share(reach: &[f32], a_t: &[f32]) -> [f32; N] {
+    assert!(reach.len() >= N && a_t.len() == N * N);
+    let mut out = [0f32; N];
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: the processor has AVX2
+        unsafe { share_avx2(reach, a_t, &mut out) };
+        return out;
+    }
+    share_portable(reach, a_t, &mut out);
+    out
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn share_avx2(reach: &[f32], a_t: &[f32], out_a: &mut [f32; N]) {
+    share_portable(reach, a_t, out_a);
+}
+
+#[inline(always)]
+fn share_portable(reach: &[f32], a_t: &[f32], out_a: &mut [f32; N]) {
+    for (j, &r) in reach.iter().enumerate().take(N) {
+        if r == 0.0 {
+            continue;
+        }
+        let a = &a_t[j * N..][..N];
+        for h in 0..N {
+            out_a[h] += r * a[h];
+        }
+    }
+}
+
 /// For every hero class `h`: `sum_j reach[j] * a[j][h]` and the same with
 /// `b`, each sum taken in the order j = 0, 1, 2, ... in f32.
 pub(crate) fn shares(reach: &[f32], a_t: &[f32], b_t: &[f32]) -> ([f32; N], [f32; N]) {
@@ -82,6 +116,56 @@ fn shares_portable(
         for h in 0..N {
             out_a[h] += r * a[h];
             out_b[h] += r * b[h];
+        }
+    }
+}
+
+/// Single-table form of [`conditioned_shares`]: `(sum_j d, sum_j d * a[j][h])`
+/// with `d = reach[j] * w[j][h]`, each sum taken in the order j = 0, 1, 2, ...
+/// in f64.
+pub(crate) fn conditioned_share(reach: &[f32], w_t: &[f32], a_t: &[f32]) -> ([f64; N], [f64; N]) {
+    assert!(reach.len() >= N && w_t.len() == N * N && a_t.len() == N * N);
+    let mut out = ([0f64; N], [0f64; N]);
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: the processor has AVX2
+        unsafe { conditioned_share_avx2(reach, w_t, a_t, &mut out.0, &mut out.1) };
+        return out;
+    }
+    conditioned_share_portable(reach, w_t, a_t, &mut out.0, &mut out.1);
+    out
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn conditioned_share_avx2(
+    reach: &[f32],
+    w_t: &[f32],
+    a_t: &[f32],
+    norm: &mut [f64; N],
+    sum_a: &mut [f64; N],
+) {
+    conditioned_share_portable(reach, w_t, a_t, norm, sum_a);
+}
+
+#[inline(always)]
+fn conditioned_share_portable(
+    reach: &[f32],
+    w_t: &[f32],
+    a_t: &[f32],
+    norm: &mut [f64; N],
+    sum_a: &mut [f64; N],
+) {
+    for (j, &r) in reach.iter().enumerate().take(N) {
+        if r == 0.0 {
+            continue;
+        }
+        let r = r as f64;
+        let (w, a) = (&w_t[j * N..][..N], &a_t[j * N..][..N]);
+        for h in 0..N {
+            let d = r * w[h] as f64;
+            norm[h] += d;
+            sum_a[h] += d * a[h] as f64;
         }
     }
 }
@@ -263,6 +347,25 @@ mod tests {
                 assert_eq!(portable.0[h].to_bits(), want_n.to_bits());
                 assert_eq!(portable.1[h].to_bits(), want_a.to_bits());
                 assert_eq!(portable.2[h].to_bits(), want_b.to_bits());
+            }
+        }
+    }
+
+    #[test]
+    fn single_table_shares_match_pair_forms_to_the_bit() {
+        let (w, a) = (table(14), table(15));
+        let w: Vec<f32> = w.iter().map(|v| v.abs()).collect();
+        let (w_t, a_t) = (transposed(&w), transposed(&a));
+        for (seed, hole) in [(16, 0.0), (17, 0.4), (18, 0.9), (19, 1.0)] {
+            let r = reach(seed, hole);
+            let single = share(&r, &a_t);
+            let (pair_a, _) = shares(&r, &a_t, &a_t);
+            let (single_n, single_a) = conditioned_share(&r, &w_t, &a_t);
+            let (pair_n, pair_ca, _) = conditioned_shares(&r, &w_t, &a_t, &a_t);
+            for h in 0..N {
+                assert_eq!(single[h].to_bits(), pair_a[h].to_bits());
+                assert_eq!(single_n[h].to_bits(), pair_n[h].to_bits());
+                assert_eq!(single_a[h].to_bits(), pair_ca[h].to_bits());
             }
         }
     }

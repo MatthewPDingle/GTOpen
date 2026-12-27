@@ -115,7 +115,13 @@ fn icm_terminals_match_cpu() {
                 s.set_multiway_equity_model(model).unwrap();
             }
             let mut gpu = PreflopGpu::new(&s, 4000).unwrap();
-            assert!(gpu.icm.is_some());
+            let gpu_icm = gpu.icm.as_ref().unwrap();
+            if cfg.icm.is_some() {
+                assert!(
+                    gpu_icm.split_count > 0,
+                    "expected non-zero GPU split_count on non-linear ICM config"
+                );
+            }
             let terms: Vec<usize> = (0..s.nodes.len())
                 .filter(|&i| s.nodes[i].kind != KIND_ACTION)
                 .collect();
@@ -233,21 +239,25 @@ fn icm_games_take_the_normal_plan_and_solve() {
 /// (including equal-stack bounty splits).
 #[test]
 fn icm_zero_reach_blocks_match_cpu() {
-    let mut equal_bounty: PreflopConfig = serde_json::from_value(serde_json::json!({
-        "positions": ["HJ", "CO", "BTN", "SB", "BB"], "posts": [0, 0, 0, 0.5, 1],
-        "stack": 20.0, "ante": 0.125, "open_raises": [2.0], "raise_mults": [2.5],
-        "max_raises": 2, "add_allin": true, "limp": true, "realization": "balanced",
-        "card_removal": true
-    }))
-    .unwrap();
-    equal_bounty = icm(equal_bounty, &[30.0, 20.0, 14.0, 10.0, 8.0], &[]);
+    let equal_freezeout = icm(
+        serde_json::from_value(serde_json::json!({
+            "positions": ["HJ", "CO", "BTN", "SB", "BB"], "posts": [0, 0, 0, 0.5, 1],
+            "stack": 20.0, "ante": 0.125, "open_raises": [2.0], "raise_mults": [2.5],
+            "max_raises": 2, "add_allin": true, "limp": true, "realization": "balanced",
+            "card_removal": true
+        }))
+        .unwrap(),
+        &[30.0, 20.0, 14.0, 10.0, 8.0],
+        &[],
+    );
+    let mut equal_bounty = equal_freezeout.clone();
     equal_bounty.icm.as_mut().unwrap().bounties = Some(crate::preflop::Bounties {
         start: 0.0,
         seats: vec![10.0; 5],
         elsewhere: 0.0,
         paid: 0.5,
     });
-    for cfg in [configs().remove(1), equal_bounty] {
+    for cfg in [configs().remove(1), equal_freezeout, equal_bounty] {
         let mut s = PreflopSolver::new(cfg, table()).unwrap();
         s.set_three_way_table(small()).unwrap();
         let mut gpu = PreflopGpu::new(&s, 4000).unwrap();
