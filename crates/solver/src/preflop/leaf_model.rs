@@ -1364,8 +1364,8 @@ impl PreflopSolver {
     /// GTOpen solve produced, so a game with a player model, a frozen seat,
     /// a lock or a seat that may not raise is refused (its ranges are partly
     /// somebody's own input), and so are tournament payouts and side games
-    /// (their flop values are not chips alone) and a game solved for too few rounds to mean
-    /// anything.
+    /// (their flop values are not chips alone) and a game solved for too few
+    /// rounds to mean anything.
     pub fn share_situation(&self, path: &[usize]) -> Result<crate::share::Situation, String> {
         use crate::share::{class_weights, Situation, Table, MIN_ROUNDS};
         if self.has_overrides() || self.hero.is_some() {

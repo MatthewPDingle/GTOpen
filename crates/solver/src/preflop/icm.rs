@@ -692,8 +692,8 @@ pub(crate) struct IcmFlat {
     pub a_out_start: Vec<u32>,
     pub a_winners: Vec<u32>,
     pub a_values: Vec<f32>,
-    /// With bounties or a side game: what a split pot is worth to each seat beyond half a
-    /// win and half a loss (`[t * n + q]`, zeros where nothing splits), and
+    /// With bounties or a side game: what a split pot is worth to each seat
+    /// beyond half a win and half a loss (`[t * n + q]`, zeros where nothing splits), and
     /// the terminals t that have one. Empty in other games.
     pub split: Vec<f32>,
     pub split_terms: Vec<u32>,

@@ -434,8 +434,8 @@ mod tests {
                 let standing: Vec<bool> = (0..n).map(|i| i < s).collect();
                 let g = stand_up(3.0, &standing);
                 let (nf, sf) = (n as f64, s as f64);
-                for w in 0..n {
-                    for p in 0..n {
+                for (w, row) in g.iter().enumerate() {
+                    for (p, &gain) in row.iter().enumerate() {
                         let want = if w >= s || p >= s {
                             0.0 // a seated winner changes nothing, a seated player is paid either way
                         } else if w == p {
@@ -443,7 +443,7 @@ mod tests {
                         } else {
                             -nf * 3.0 / (sf * (sf - 1.0))
                         };
-                        close(g[w][p], want);
+                        close(gain, want);
                     }
                 }
                 // everybody in the hand standing: as a splash of n x / (s - 1)

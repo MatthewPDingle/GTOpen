@@ -310,7 +310,8 @@ impl MwSpot {
     }
 
     /// Player p's payoff table at a terminal: chips (with what a side game
-    /// adds), or ICM values in bb equivalents (see `tree::payoff_table` for the layout).
+    /// adds), or ICM values in bb equivalents (see `tree::payoff_table` for
+    /// the layout).
     pub fn payoff_table(&self, node: &super::tree::MwNode, p: usize) -> [[f64; 3]; 3] {
         match &self.icm {
             Some(icm) => icm.table(node, p),

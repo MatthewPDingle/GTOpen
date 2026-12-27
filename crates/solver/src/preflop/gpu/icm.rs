@@ -217,7 +217,8 @@ impl PreflopGpu {
     }
 
     /// Add what split all-ins are worth to traverser p, in a game with
-    /// bounties or a side game. Runs after the showdown kernels, before blockers rescale.
+    /// bounties or a side game. Runs after the showdown kernels, before
+    /// blockers rescale.
     pub(super) fn icm_split(&mut self, p: i32) -> Result<(), String> {
         let Some(icm) = &self.icm else { return Ok(()) };
         if icm.split_count == 0 {
