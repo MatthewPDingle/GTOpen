@@ -2,12 +2,20 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.73.3 - 2026-12-27
+## 1.73.4 - 2026-12-27
 
 - On Windows, GTOpen now sees how much graphics card memory is really free. The figure it used left out what your browser, the desktop and other programs hold, so a big solve could be planned too large and spill into normal memory, where it crawls. Such a solve now runs in the memory there is: in smaller numbers, or a part at a time. Closing other programs before you press SOLVE gives it more room.
 - Reports, My Hands and size comparisons do the same when a flop does not fit the card whole. They used to go to the processor.
 - When NVIDIA's NVRTC library is not installed, solves run on the processor and the Preflop Lab says what is missing. They used to stop with an error.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and built most of this (pull request 342).
+
+## 1.73.3 - 2026-12-27
+
+- Preflop Lab: solving again after you change a seat's model starts with fresh flop values. It used to begin with the ones from the game before. Putting a modeled big blind back to Solver took 850 rounds in place of 1,050 in a three-seat game, and gives the answer a new game gives.
+- After HERO is switched on or off, the next accuracy check works out the flop values again for the ranges as they are now.
+- A game saved with HERO on shows the "trust the read" dial as soon as it is loaded.
+- For programs that use GTOpen's API: a locked preflop spot can have its own mix of raise sizes for every hand, there is a list of the locks, and one call removes them all. A solve that is continued no longer starts its averages again because of a lock it has already answered, and the table does so after hero mode when it has not. The page has no control for preflop locks yet.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu (pull request 344).
 
 ## 1.73.2 - 2026-12-27
 

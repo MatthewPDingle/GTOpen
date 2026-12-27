@@ -954,3 +954,130 @@ fn gpu_matches_cpu_balanced_rake_and_sizing() {
     b.prune = false;
     run_equivalence(a, b);
 }
+
+/// Per-hand raise-size point lock (`lock_point_strategy`) matches CPU on the GPU.
+#[test]
+fn gpu_matches_cpu_per_hand_raise_size_lock() {
+    let mut cpu = legacy_solver(hu25(), table()).unwrap();
+    let mut gs = legacy_solver(hu25(), table()).unwrap();
+    let nd = &cpu.nodes[0];
+    let na = nd.actions.len();
+    let fold = nd.actions.iter().position(|a| a.kind == "fold").unwrap();
+    let limp = nd.actions.iter().position(|a| a.kind == "call").unwrap();
+    let mut raises: Vec<(f64, usize)> = nd
+        .actions
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.kind == "raise")
+        .map(|(i, a)| (a.to, i))
+        .collect();
+    raises.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(raises.len(), 2, "hu25 has 2.0 and 2.5 open sizes");
+    let (small, big) = (raises[0].1, raises[1].1);
+
+    let aa = class_index(12, 12, false);
+    let kk = class_index(11, 11, false);
+    let qq = class_index(10, 10, false);
+    let mut strat = vec![0f32; na * NUM_CLASSES];
+    for h in 0..NUM_CLASSES {
+        strat[fold * NUM_CLASSES + h] = 0.5;
+        strat[limp * NUM_CLASSES + h] = 0.5;
+    }
+    for h in [aa, kk, qq] {
+        strat[fold * NUM_CLASSES + h] = 0.0;
+        strat[limp * NUM_CLASSES + h] = 0.0;
+    }
+    strat[big * NUM_CLASSES + aa] = 1.0;
+    strat[small * NUM_CLASSES + kk] = 1.0;
+    strat[small * NUM_CLASSES + qq] = 0.5;
+    strat[big * NUM_CLASSES + qq] = 0.5;
+
+    for s in [&mut cpu, &mut gs] {
+        s.prune = false;
+        s.lock_point_strategy(&[], strat.clone()).unwrap();
+    }
+    run_equivalence(cpu, gs);
+}
+
+/// A frozen seat with a point-locked node has `src == 2` (forced) rather than
+/// `src == 1` (frozen). Both `iterate` and `scale_averages` must preserve its
+/// strategy sums on the GPU exactly as the CPU does, never decaying them.
+#[test]
+fn gpu_frozen_seat_with_point_lock_preserves_strat_sum() {
+    let setup = || {
+        let mut s = legacy_solver(hu25(), table()).unwrap();
+        s.prune = false;
+        for _ in 0..40 {
+            s.iterate();
+        }
+        let raise = s.nodes[0]
+            .actions
+            .iter()
+            .position(|a| a.kind == "raise")
+            .unwrap();
+        let limp = s.nodes[0]
+            .actions
+            .iter()
+            .position(|a| a.kind == "call")
+            .unwrap();
+        s.set_table_keep(vec![false, true], vec![None, None])
+            .unwrap();
+        s.lock_point(&[raise], Some(flat_policy(0.3, 0.2))).unwrap();
+        (s, raise, limp)
+    };
+    let (mut cpu, raise, limp) = setup();
+    let (mut gs, _, _) = setup();
+    let bb_locked = cpu.child(0, raise);
+    let bb_plain = cpu.child(0, limp);
+    assert_eq!(cpu.nodes[bb_locked].actor, 1);
+    assert_eq!(cpu.nodes[bb_plain].actor, 1);
+    let block = |s: &PreflopSolver, node: usize| {
+        let nd = &s.nodes[node];
+        let (_, sums) = s.arena_snapshot();
+        sums[nd.data_off..nd.data_off + nd.actions.len() * NUM_CLASSES].to_vec()
+    };
+    let orig_locked = block(&cpu, bb_locked);
+    let orig_plain = block(&cpu, bb_plain);
+    assert!(
+        orig_locked.iter().any(|&v| v > 0.0),
+        "frozen seat's locked node should have non-zero pre-lock strategy sums"
+    );
+
+    // 1. Regular DCFR iterations: frozen seat's locked and unlocked nodes keep
+    //    their exact strategy sums on both CPU and GPU.
+    let mut g = PreflopGpu::new(&gs, 8_000).expect("gpu init");
+    for _ in 0..10 {
+        cpu.iterate();
+        g.iterate(&mut gs).unwrap();
+    }
+    assert!(!gs.locks_moved(), "gpu iterate clears locks_moved");
+    g.sync_to_cpu(&mut gs).unwrap();
+    assert_eq!(block(&cpu, bb_locked), orig_locked);
+    assert_eq!(
+        block(&gs, bb_locked),
+        orig_locked,
+        "GPU iterate must not decay frozen seat's point-locked strat_sum"
+    );
+    assert_eq!(block(&gs, bb_plain), orig_plain);
+
+    // 2. Restarting averages via `scale_averages`: host and card scale
+    //    bit-identically and leave the frozen locked node's sums untouched.
+    let mut a = gs;
+    a.lock_point(&[], Some(flat_policy(0.2, 0.4))).unwrap();
+    let mut ga = PreflopGpu::new(&a, 8_000).expect("gpu init");
+    let keep = a.restart_after_locks().expect("lock changed");
+    ga.scale_averages(keep).unwrap();
+    let host = a.arena_snapshot();
+    ga.sync_to_cpu(&mut a).unwrap();
+    assert_eq!(
+        host,
+        a.arena_snapshot(),
+        "scale_averages must match CPU bit-for-bit"
+    );
+    assert_eq!(
+        block(&a, bb_locked),
+        orig_locked,
+        "GPU scale_averages must not scale frozen seat's point-locked strat_sum"
+    );
+    assert_eq!(block(&a, bb_plain), orig_plain);
+}

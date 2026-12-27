@@ -252,6 +252,9 @@ pub struct PreflopGpu {
     /// Seats whose own update pass writes nothing (frozen / fully ruled):
     /// skipped outright, like the CPU's seat_static.
     static_seats: Vec<bool>,
+    /// Bitmask of seats with `seat_frozen[seat] == true`: their strategy sums
+    /// never decay, even at nodes forced by a point lock or profile (`src == 2`).
+    frozen_mask: u32,
     constrained_br: Vec<bool>,
     n_act: u32,
     // mutable state
@@ -1806,6 +1809,11 @@ impl PreflopGpu {
             need = reserve_forced_vram_mb(need, forced.len(), budget_mb)?;
         }
         let static_seats: Vec<bool> = (0..np).map(|p| s.seat_static(p)).collect();
+        let frozen_mask: u32 =
+            s.seat_frozen
+                .iter()
+                .enumerate()
+                .fold(0u32, |m, (i, &f)| if f { m | (1u32 << i) } else { m });
         let n_forced = src.iter().filter(|&&x| x == 2).count();
         let n_frozen = src.iter().filter(|&&x| x == 1).count();
 
@@ -2490,6 +2498,7 @@ impl PreflopGpu {
                 stream.clone_htod(&forced).map_err(e)?
             },
             static_seats,
+            frozen_mask,
             constrained_br: (0..np).map(|p| s.constrained_br(p)).collect(),
             d_regrets: stream.clone_htod(regs_dev).map_err(e)?,
             d_strat: stream.clone_htod(strat_dev).map_err(e)?,
@@ -3313,7 +3322,11 @@ impl PreflopGpu {
         s: &mut PreflopSolver,
         stop: Option<&AtomicBool>,
     ) -> Result<bool, String> {
-        self.try_iterate_counter(&mut s.iteration, stop)
+        let done = self.try_iterate_counter(&mut s.iteration, stop)?;
+        if done {
+            s.accept_locks();
+        }
+        Ok(done)
     }
 
     /// Device-owned learning without borrowing the published CPU solver.
@@ -3409,9 +3422,11 @@ impl PreflopGpu {
                 .launch_builder(&self.f_discount)
                 .arg(discount_nodes)
                 .arg(&n_act)
+                .arg(&self.d_actor)
                 .arg(&self.d_na)
                 .arg(&self.d_off)
                 .arg(&self.d_src)
+                .arg(&self.frozen_mask)
                 .arg(&mut self.d_regrets)
                 .arg(&mut self.d_strat)
                 .arg(&pos)
@@ -3436,9 +3451,11 @@ impl PreflopGpu {
                 .launch_builder(&self.f_discount)
                 .arg(&self.d_act_nodes)
                 .arg(&n_act)
+                .arg(&self.d_actor)
                 .arg(&self.d_na)
                 .arg(&self.d_off)
                 .arg(&self.d_src)
+                .arg(&self.frozen_mask)
                 .arg(&mut self.d_regrets)
                 .arg(&mut self.d_strat)
                 .arg(&pos)

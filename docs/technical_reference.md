@@ -496,6 +496,12 @@ Preflop lab: `POST /api/preflop/spot {config}`, `POST /api/preflop/solve`,
 `POST /api/preflop/stop`, `GET /api/preflop/status`,
 `POST /api/preflop/node {path}` (path = action indices),
 `POST /api/preflop/export {path}` (heads-up flop node → postflop spot inputs),
+`POST /api/preflop/lock {path, policy | strategy}` (one decision plays what it
+is told: `policy` holds call, raise and jam shares per hand class, `strategy` a
+share per action and hand class, action-major like the node's own; neither
+locks it as solved), `POST /api/preflop/unlock {path}`,
+`GET /api/preflop/locks` (every lock with the line to it; also in the answers
+of lock, unlock, load and session), `POST /api/preflop/locks/clear`,
 `POST /api/preflop/save|load {name}` + `GET /api/preflop/saves` (whole-session
 snapshots: config, seat models, point locks, full solver state — loading
 resumes mid-convergence).
