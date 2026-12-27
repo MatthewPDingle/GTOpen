@@ -17,6 +17,7 @@ mod contextual_postflop;
 pub mod datagen;
 pub mod datagen3;
 pub mod datagen_mix;
+pub mod datagen_turn;
 pub mod deal;
 pub mod evaluator;
 #[cfg(feature = "gpu")]

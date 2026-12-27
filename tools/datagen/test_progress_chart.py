@@ -102,6 +102,42 @@ class ChartTests(unittest.TestCase):
         self.assertNotIn("Games by GPU memory", render(progress(("2026-11-21T05:00:00+00:00", {"examples": 100})),
                                                        dict(CFG, stages=STAGES)))
 
+    def test_a_target_can_count_several_lists(self):
+        stages = [dict(STAGES[1], target={"lists": ["turn-random", "turn-reached"], "solves": 100})]
+        p = progress(("2026-11-21T05:00:00+00:00", {"examples": 60, "spots": {"turn-random": 20, "turn-reached": 15, "x": 9}}))
+        self.assertIn(">35</tspan> of 100 of these spots solved", render(p, dict(CFG, stages=stages)))
+
+    def test_the_types_picture_counts_every_example_once(self):
+        types = [{"name": "Turns & more", "for": "New.", "lists": ["turn-random", "turn-reached"], "goal": 100, "now": True},
+                 {"name": "Flops", "for": "Old.", "rest": True, "goal": 50},
+                 {"name": "Whole games", "for": "Checks.", "kind": "real"}]
+        p = progress(("2026-11-21T05:00:00+00:00", {"examples": 90, "spots": {"turn-random": 20, "turn-reached": 5},
+                                                    "spot_types": {"turn-random": {"srp": 15, "4bet": 5},
+                                                                   "turn-reached": {"srp": 5}}}),
+                     ("2026-11-21T06:00:00+00:00", {"examples": 7, "kind": "real"}))
+        self.assertEqual([n for _, n in progress_chart.type_rows(p, types)], [25, 65, 7])
+        svg = progress_chart.render_types_svg(p, dict(CFG, types=types))
+        minidom.parseString(svg)
+        for text in ("The 97 training examples by type", "Turns &amp; more", "solving now", ">25</tspan> of 100",
+                     "limped 0% · single-raised 80% · 3-bet 0% · 4-bet 20%", ">65</tspan> of 50 · goal reached",
+                     ">7</tspan> solved, no goal set"):
+            self.assertIn(text, svg)
+        self.assertEqual(svg.count("solving now"), 1)
+        minidom.parseString(progress_chart.render_types_svg({}, dict(CFG, types=types)))   # nothing solved yet
+
+    def test_the_shipped_types_add_up_with_the_stages_and_the_goal(self):
+        cfg = progress_chart.load_config()
+        self.assertEqual(sum(1 for t in cfg["types"] if t.get("rest")), 1)
+        now = [t for t in cfg["types"] if t.get("now")]
+        last = cfg["stages"][-1]["target"]
+        self.assertEqual(sorted(name for t in now for name in t["lists"]), sorted(last.get("lists") or [last["list"]]))
+        self.assertEqual(sum(t["goal"] for t in now), last["solves"])
+        self.assertLessEqual(sum(t.get("goal", 0) for t in cfg["types"]), cfg["goal_examples"])
+        for t in cfg["types"]:
+            self.assertLessEqual(len(t["for"]), 118, t["for"])
+        svg = progress_chart.render_types_svg(progress(("2026-11-07T10:00:00+00:00", {"examples": 100})), cfg)
+        minidom.parseString(svg)
+
     def test_the_shipped_config_draws(self):
         cfg = progress_chart.load_config()
         self.assertTrue(cfg["stages"])

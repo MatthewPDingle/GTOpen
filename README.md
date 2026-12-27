@@ -221,11 +221,21 @@ The version and its date show at the right end of the top bar. Click it for the 
 
 ## Contribute compute
 
-Have an NVIDIA GPU that sits idle? GTOpen pools flop solves to train the neural net behind the Preflop Lab's hand values. One command builds the solver, generates examples and uploads them to a public dataset, with credit to your GitHub login. [How to contribute](docs/contribute-compute.md).
+Have a computer that sits idle? GTOpen pools solves from many people to train the neural nets that make it faster and price its preflop spots. One command builds the solver, solves spots and uploads them to a [public dataset](https://huggingface.co/datasets/GTOpen/gtopen-leaf-values), credited to the name you choose. You need what GTOpen itself needs, plus Python and a free Hugging Face account. An NVIDIA card with 6 GB or more is best; without one the processor solves the smaller spots. [How to contribute](docs/contribute-compute.md).
 
-You can also help just by studying. Turn on **SHARE SOLVES** at the right of the top bar and the flops you solve with your Preflop Lab ranges are added to the same dataset just as you solved them, with nothing solved twice and no account or name needed. Only the flop, the ranges, the pot, the stacks, the rake, your bet sizes and the solved values are sent, never a hand history, your cards or a screen name. It is off until you turn it on. [What is shared and how it is checked](docs/contribute-compute.md#sharing-solves-from-the-app).
+**What we have.** About 390,000 solved flops. They taught the Preflop Lab what a flop is worth to every hand, with two players and with three.
 
-[![Training data progress](https://raw.githubusercontent.com/MatthewPDingle/GTOpen/datagen-progress/progress.svg)](docs/contribute-compute.md)
+**What we are solving now: turn spots.** Most of a flop solve goes into the turns and rivers below it. The next net should know what each hand is worth when the turn card lands, so a solve can stop there. The aim is flop solves many times faster that fit on small graphics cards. To learn it, the net needs turn spots solved to the river: half with random ranges, so it can cope with anything, and half with the ranges a real flop solve arrives with.
+
+**First goal: 500,000 turn spots.** A first check comes at 50,000. Both charts here update by themselves:
+
+[![Training data by type, with the first goal for each](https://raw.githubusercontent.com/MatthewPDingle/GTOpen/datagen-progress/types.svg)](docs/contribute-compute.md)
+
+**Contributing already?** Update once: stop the generator, run `git pull` and start it again. Until then it keeps solving flops, which still count.
+
+**No setup at all: share what you study.** Turn on **SHARE SOLVES** at the right of the top bar and the flops you solve with your Preflop Lab ranges are added to the same dataset just as you solved them, with nothing solved twice and no account or name needed. Only the flop, the ranges, the pot, the stacks, the rake, your bet sizes and the solved values are sent, never a hand history, your cards or a screen name. It is off until you turn it on. [What is shared and how it is checked](docs/contribute-compute.md#sharing-solves-from-the-app).
+
+[![Training data over time, and what each batch was for](https://raw.githubusercontent.com/MatthewPDingle/GTOpen/datagen-progress/progress.svg)](docs/contribute-compute.md)
 
 ## More detail
 

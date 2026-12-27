@@ -12,7 +12,8 @@ next to each job file records what has gone up.
     python tools/datagen/upload.py --contributor YOUR_GITHUB_LOGIN --watch 60
 
 Jobs of a three-player game mix (job3-<n>.jsonl, generator v7 on) go up the
-same way, into three/<login>/ of the dataset.
+same way, into three/<login>/ of the dataset, and jobs of turn spots
+(jobt-<n>.jsonl, generator v8 on) into turn/<login>/.
 
 Real-range game files (exact flop solves of the ranges a GTOpen preflop solve
 produced, written by `tools/leafnet/realrange.py publish ... --out DIR`) go up
@@ -51,8 +52,9 @@ def finished_jobs(out_dir, login):
         return []
     jobs = []
     for name in sorted(os.listdir(d)):
-        # job-<n>.jsonl: a heads-up job; job3-<n>.jsonl: a three-player job (generator v7 on)
-        if name.startswith(("job-", "job3-")) and name.endswith(".jsonl"):
+        # job-<n>.jsonl: a heads-up job; job3-<n>.jsonl: a three-player job (generator v7 on);
+        # jobt-<n>.jsonl: a job of turn spots (generator v8 on)
+        if name.startswith(("job-", "job3-", "jobt-")) and name.endswith(".jsonl"):
             path = os.path.join(d, name)
             if not os.path.exists(path + ".uploaded"):
                 jobs.append(path)
@@ -60,10 +62,12 @@ def finished_jobs(out_dir, login):
 
 
 def repo_path(path, login):
-    """Where a job file goes in the dataset: data/<login>/ for heads-up jobs, three/<login>/ for three-player ones."""
+    """Where a job file goes in the dataset: data/<login>/ for heads-up flops, three/<login>/ for three-player
+    flops, turn/<login>/ for turn spots."""
     name = os.path.basename(path)
-    if name.startswith("job3-"):
-        return f"three/{login}/job-{name[len('job3-'):]}.gz"
+    for start, folder in (("job3-", "three"), ("jobt-", "turn")):
+        if name.startswith(start):
+            return f"{folder}/{login}/job-{name[len(start):]}.gz"
     return f"data/{login}/{name}.gz"
 
 

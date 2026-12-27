@@ -1158,12 +1158,15 @@ impl GpuSolver {
             + (0..2)
                 .map(|p| (plan.arena_words(p, 0) + plan.arena_words(p, 1)) as u64 * 4)
                 .sum::<u64>();
-        println!(
-            "gpu: {} nodes, {} levels, staging+arenas {:.1} MB",
-            n,
-            plan.num_levels,
-            staging as f64 / 1e6
-        );
+        // not worth a line for a small tree: a job of turn spots solves hundreds of them
+        if n >= 20_000 {
+            println!(
+                "gpu: {} nodes, {} levels, staging+arenas {:.1} MB",
+                n,
+                plan.num_levels,
+                staging as f64 / 1e6
+            );
+        }
 
         let mut fold_card_off = [Vec::with_capacity(53), Vec::with_capacity(53)];
         let mut fold_card_idx = [Vec::new(), Vec::new()];

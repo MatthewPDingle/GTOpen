@@ -13,9 +13,10 @@ or on any headless Linux NVIDIA GPU host, with persistent state on Google Drive:
   - Pre-scans both Drive and the Hugging Face dataset (`GTOpen/gtopen-leaf-values`)
     so jobs already merged or finished are skipped automatically while any
     in-progress 3-player `.part` job resumes cleanly from its last example.
-  - Supports `auto` (tracks master `mixes.json`, currently Mix 4 3-player),
-    `mix4` (3-player), or `mix3` (HU big-card) via an isolated mix-pin file
-    that leaves Mix 3 byte-for-byte identical for validator parity.
+  - Supports `auto` (tracks master `mixes.json`, currently Mix 6 turn spots),
+    `mix6` (turn spots), `mix4` (3-player), or `mix3` (HU big-card) via an
+    isolated mix-pin file that leaves the pinned mix byte-for-byte identical
+    for validator parity.
   - Runs periodic Hugging Face uploads (`tools/datagen/upload.py`), a stall
     watchdog, Drive `STOP` file handling, and graceful shutdown before Colab's
     24h runtime cutoff so finished jobs are always uploaded.
@@ -46,8 +47,8 @@ DEFAULT_TARGET_CPU = "x86-64-v3"
 DEFAULT_HF_REPO = "GTOpen/gtopen-leaf-values"
 KEEP_CACHED_BINARIES = 3
 
-JOB_FILE_RE = re.compile(r"^(?:job|job3)-(\d+)\.jsonl(?:\.gz)?$")
-PART_FILE_RE = re.compile(r"^(?:job|job3)-(\d+)\.jsonl\.part$")
+JOB_FILE_RE = re.compile(r"^(?:job|job3|jobt)-(\d+)\.jsonl(?:\.gz)?$")
+PART_FILE_RE = re.compile(r"^(?:job|job3|jobt)-(\d+)\.jsonl\.part$")
 
 # Approximate Google Colab Compute Unit burn rates per hour (for telemetry only).
 ESTIMATED_CCU_PER_HOUR = (
@@ -85,6 +86,8 @@ def normalize_mix_mode(mode: str) -> str:
     aliases = {
         "auto": "auto",
         "latest": "auto",
+        "mix6": "6",
+        "turn": "6",
         "mix4": "4",
         "3way": "4",
         "3p": "4",
@@ -100,7 +103,7 @@ def normalize_mix_mode(mode: str) -> str:
     if raw.isdigit() and int(raw) >= 1:
         return str(int(raw))
     raise ValueError(
-        f"unsupported mix mode {mode!r}: expected 'auto', 'mix4'/'3way', 'mix3'/'hu', or a positive mix id"
+        f"unsupported mix mode {mode!r}: expected 'auto', 'mix6'/'turn', 'mix4'/'3way', 'mix3'/'hu', or a positive mix id"
     )
 
 
@@ -511,7 +514,7 @@ def scan_local_jobs(out_dir: Path, login: str) -> Tuple[Set[int], Set[int]]:
 
 
 def scan_remote_hf_jobs(hf_repo: str, login: str, hf_token: Optional[str], logger) -> Set[int]:
-    """Return job IDs already merged on Hugging Face for `login` (both data/ and three/)."""
+    """Return job IDs already merged on Hugging Face for `login` (data/, three/ and turn/)."""
     job_ids: Set[int] = set()
     try:
         from huggingface_hub import HfApi
@@ -520,7 +523,7 @@ def scan_remote_hf_jobs(hf_repo: str, login: str, hf_token: Optional[str], logge
         return job_ids
 
     api = HfApi(token=hf_token or None)
-    prefixes = (f"data/{login}/", f"three/{login}/")
+    prefixes = (f"data/{login}/", f"three/{login}/", f"turn/{login}/")
     try:
         files = api.list_repo_files(repo_id=hf_repo, repo_type="dataset")
     except Exception as exc:
@@ -759,7 +762,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     ap.add_argument(
         "--mix",
         default="auto",
-        help="Mix mode: 'auto' (tracks master, currently Mix 4 3-way), 'mix4'/'3way', 'mix3'/'hu', or mix id",
+        help="Mix mode: 'auto' (tracks master, currently Mix 6 turn spots), 'mix6'/'turn', 'mix4'/'3way', 'mix3'/'hu', or mix id",
     )
     ap.add_argument(
         "--worker-slot",

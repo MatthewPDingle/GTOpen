@@ -901,6 +901,8 @@ enum WhenFull {
 }
 
 /// Solve to target/max without per-check prints; returns (iterations, exploit%).
+/// A `target` below 0 asks for all `max_iterations` rounds: the accuracy is
+/// then worked out once, at the end.
 fn solve_quiet(
     solver: &mut Solver,
     max_iterations: u32,
@@ -939,7 +941,8 @@ fn solve_quiet(
         };
         loop {
             gpu_ok(gpu.iterate(), "gpu iterate failed");
-            let check = gpu.iteration % 20 == 0 || gpu.iteration >= max_iterations;
+            let check =
+                (target >= 0.0 && gpu.iteration % 20 == 0) || gpu.iteration >= max_iterations;
             if check {
                 let e = gpu_ok(gpu.exploitability(solver), "gpu exploitability failed");
                 let pct = e / pot * 100.0;
@@ -954,7 +957,7 @@ fn solve_quiet(
     let opts = RunOptions {
         max_iterations,
         target_exploit_pct: target,
-        check_every: 20,
+        check_every: if target >= 0.0 { 20 } else { max_iterations },
     };
     let stop = AtomicBool::new(false);
     let p = solver.run(&opts, &stop, |_| {});

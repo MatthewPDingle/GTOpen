@@ -15,9 +15,9 @@ validator that was closed part-way through leaves nothing uncounted.
     python tools/datagen/validate.py --watch 60           # every hour
     python tools/datagen/validate.py --recount            # only add merges missing from progress.json
 
-Besides pooled jobs (data/<login>/job-<n>.jsonl.gz for heads-up flops and
-three/<login>/job-<n>.jsonl.gz for three-player flops, inputs regenerated from the
-job number) it accepts real-range game files (real/<login>/<set>/<game>.jsonl.gz:
+Besides pooled jobs (data/<login>/job-<n>.jsonl.gz for heads-up flops,
+three/<login>/job-<n>.jsonl.gz for three-player flops and turn/<login>/job-<n>.jsonl.gz
+for turn spots, inputs regenerated from the job number) it accepts real-range game files (real/<login>/<set>/<game>.jsonl.gz:
 exact flop solves of the ranges a GTOpen preflop solve produced, from
 `tools/leafnet/realrange.py publish`). Their inputs cannot be regenerated, so
 they are taken only from the logins in config.json's real_contributors, checked
@@ -64,6 +64,12 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 PATH_RE = re.compile(r"^data/([A-Za-z0-9_-]+)/job-(\d+)\.jsonl\.gz$")
 THREE_PATH_RE = re.compile(r"^three/([A-Za-z0-9_-]+)/job-(\d+)\.jsonl\.gz$")  # three-player jobs (generator v7 on)
 THREE = "three-player"  # the name three-player solves are counted under, beside the situation lists
+TURN_PATH_RE = re.compile(r"^turn/([A-Za-z0-9_-]+)/job-(\d+)\.jsonl\.gz$")  # jobs of turn spots (generator v8 on)
+TURN = {"random": "turn-random", "reached": "turn-reached"}  # the names turn spots are counted under, by their source
+# A pooled job's folder in the dataset -> what is in it, and the start of such a job file's name on a contributor's disk
+FLOP_JOB, THREE_JOB, TURN_JOB = "heads-up flops", "three-player flops", "turn spots"
+JOB_FOLDERS = {"data": FLOP_JOB, "three": THREE_JOB, "turn": TURN_JOB}
+JOB_FILES = {"": FLOP_JOB, "3": THREE_JOB, "t": TURN_JOB}
 REAL_PATH_RE = re.compile(r"^real/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)\.jsonl\.gz$")
 REAL_FORMAT = "gtopen-real-range"
 # Shared solves from the app's SHARE SOLVES switch, sent through GTOpen's relay (tools/datagen/relay):
@@ -146,11 +152,12 @@ def verify_file(cli, path, sample, max_vram=None):
 
 
 def job_match(path):
-    """The match of a pooled job's path in the dataset, heads-up (data/) or three-player (three/), else None."""
-    return PATH_RE.match(path) or THREE_PATH_RE.match(path)
+    """The match of a pooled job's path in the dataset: heads-up (data/), three-player (three/) or turn (turn/), else None."""
+    return PATH_RE.match(path) or THREE_PATH_RE.match(path) or TURN_PATH_RE.match(path)
 
 
-def check_job(cli, login, job, local_jsonl, sample, three=False):
+def check_job(cli, login, job, local_jsonl, sample, what=FLOP_JOB):
+    """Check one pooled job file. `what`: the kind of job its folder (JOB_FOLDERS) is for."""
     errors = []
     base = block_base(cli, login)
     if not (base <= job % (1 << MIX_SHIFT) < base + BLOCK):
@@ -160,9 +167,10 @@ def check_job(cli, login, job, local_jsonl, sample, three=False):
         errors.append(f"header contributor {summary.get('contributor')!r} does not match folder {login!r}")
     if summary.get("job") not in (None, job):
         errors.append(f"header job {summary.get('job')} does not match file name {job}")
-    if (summary.get("players") == 3) != three:
-        errors.append("a three-player job belongs in three/<login>/ and a heads-up job in data/<login>/ "
-                      "(update GTOpen and restart the uploader)")
+    found = THREE_JOB if summary.get("players") == 3 else TURN_JOB if summary.get("street") == "turn" else FLOP_JOB
+    if found != what:
+        errors.append("a three-player job belongs in three/<login>/, a job of turn spots in turn/<login>/ and a "
+                      "heads-up job in data/<login>/ (update GTOpen and restart the uploader)")
     errors += summary.get("errors", [])
     return errors, summary
 
@@ -192,17 +200,21 @@ def kinds_in(local_jsonl):
     fit few cards and a list's target must not be met with its small ones;
     "sizes": {band: count} over every example that records its tree size
     (generator 6 on), see size_band. The solves of a three-player job are
-    counted like a list of their own, under the name THREE."""
+    counted like a list of their own, under the name THREE, and turn spots
+    under the names in TURN (never under the list their preflop ranges come
+    from, whose target is one of flop solves)."""
     out = {"spots": {}, "spot_types": {}, "sizes": {}}
     with open(local_jsonl, encoding="utf-8") as f:
         for line in f:
-            if '"situation"' not in line and '"tree_bytes"' not in line:
+            if '"situation"' not in line and '"tree_bytes"' not in line and '"source"' not in line:
                 continue
             try:
                 record = json.loads(line)
                 name = str(record.get("situation") or "").split("/", 1)[0]
                 if record.get("type") == "example" and len(record.get("range") or []) == 3:
                     name = THREE
+                elif record.get("type") == "example" and "source" in record:
+                    name = TURN.get(record["source"], "")
                 size = record.get("tree_bytes")
                 pot_type = str(record.get("pot_type") or "unknown")
             except (ValueError, AttributeError, TypeError):
@@ -391,11 +403,11 @@ def run_local(args):
                 total += 1
                 bad += bool(errors)
                 continue
-            m = re.match(r"^job(3?)-(\d+)\.jsonl$", name)
+            m = re.match(r"^job([3t]?)-(\d+)\.jsonl$", name)
             if not m:
                 continue
             login = os.path.basename(dirpath)
-            errors, summary = check_job(args.solve_cli, login, int(m.group(2)), path, args.sample, three=bool(m.group(1)))
+            errors, summary = check_job(args.solve_cli, login, int(m.group(2)), path, args.sample, JOB_FILES[m.group(1)])
             diffs = ", ".join(f"#{r['index']} mean {r['mean_abs_diff']:.4f} max {r['max_abs_diff']:.4f}"
                               for r in summary.get("resolved", []))
             status = "ok " if not errors else "BAD"
@@ -500,6 +512,8 @@ def publish_graph(progress):
             return open(os.path.join(stage, name), "w", encoding="utf-8", newline="\n")  # same bytes as the Action
         with out("progress.svg") as f:
             f.write(progress_chart.render_svg(progress, cfg))
+        with out("types.svg") as f:
+            f.write(progress_chart.render_types_svg(progress, cfg))
         with out("contributors.md") as f:
             f.write(progress_chart.render_table(progress))
         with out("progress.json") as f:
@@ -509,7 +523,7 @@ def publish_graph(progress):
                     "Generated automatically from the dataset's `progress.json` (by `tools/datagen/validate.py` "
                     "after each merge, and by `.github/workflows/datagen-progress.yml`). See\n"
                     f"[docs/contribute-compute.md](https://github.com/{slug}/blob/master/docs/contribute-compute.md).\n\n"
-                    "![Progress](progress.svg)\n\n[Contributors](contributors.md)\n")
+                    "![Progress](progress.svg)\n\n![Types of data](types.svg)\n\n[Contributors](contributors.md)\n")
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
         for cmd in (["init", "-q", "-b", "datagen-progress"], ["add", "-A"],
                     ["commit", "-q", "-m", f"Progress graph {stamp}"],
@@ -858,7 +872,7 @@ def run_prs(args):
                     m, real, user = job_match(path), REAL_PATH_RE.match(path), USER_PATH_RE.match(path)
                     if not m and not real and not user:
                         errors.append(f"unexpected file {path} (only data/<login>/job-<n>.jsonl.gz, "
-                                      "three/<login>/job-<n>.jsonl.gz, real/<login>/<set>/<game>.jsonl.gz "
+                                      "three/<login>/job-<n>.jsonl.gz, turn/<login>/job-<n>.jsonl.gz, real/<login>/<set>/<game>.jsonl.gz "
                                       "and user/<sender>/<batch>.jsonl.gz)")
                         continue
                     # a stranger's file: its size is looked at before it is downloaded, and again as it unpacks
@@ -890,7 +904,7 @@ def run_prs(args):
                     else:
                         login, job = m.group(1), int(m.group(2))
                         errs, summary = check_job(args.solve_cli, login, job, plain, args.sample,
-                                                  three=bool(THREE_PATH_RE.match(path)))
+                                                  JOB_FOLDERS[path.split("/", 1)[0]])
                         jobs.append((login, "pool", summary.get("examples", 0), kinds_in(plain)))
                         versions.append(generator_of(plain))
                     errors += [f"{path}: {e}" for e in errs]
