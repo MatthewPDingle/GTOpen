@@ -947,12 +947,20 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       queueEl.append(row);
     });
   }
+  // As in the Preflop Lab: each pollStatus() opens a new generation, and a
+  // reading asked for before it is dropped. On a slow link the "nothing runs"
+  // of the moment before RUN came back after it and ended the readings, so the
+  // new run's progress never showed. The next reading is asked for when the
+  // last one is back, also when that one failed or its handling threw.
+  let pollEpoch = 0;
   function pollStatus(fromRun = false) {
-    if (S.polling) clearInterval(S.polling);
-    let active = fromRun;
-    S.polling = setInterval(async () => {
+    clearTimeout(S.polling);
+    const epoch = ++pollEpoch;
+    let active = fromRun, idle = false;
+    const read = async () => {
       let st;
       try { st = await api.reportsStatus(); } catch { return; }
+      if (epoch !== pollEpoch) return;
       els.stop.classList.toggle('hidden', !st.running);
       // with a queue the button stays: a click adds the report behind the running one
       els.run.classList.toggle('hidden', st.running && !canQueue(st));
@@ -987,10 +995,15 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
         paintRunning();
         // a waiting report may still start (the slot went to Browse's best size box)
         if (st.queue?.length) { active = false; return; }
-        clearInterval(S.polling);
-        S.polling = null;
+        idle = true;
       }
-    }, 2000);
+    };
+    const next = () => {
+      S.polling = setTimeout(async () => {
+        try { await read(); } finally { if (epoch === pollEpoch && !idle) next(); }
+      }, 2000);
+    };
+    next();
   }
 
   // ----------------------------------------------------------- viewer ----

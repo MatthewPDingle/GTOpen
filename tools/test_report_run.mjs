@@ -15,9 +15,9 @@ El.prototype.insertAdjacentElement = function (where, e) { if (where === 'before
 
 const told = [], files = {};
 let status = { running: false, name: '', done: 0, total: 25, queue: [] };
-// the page looks at a running report every two seconds: twenty times as often here
-const every = globalThis.setInterval;
-globalThis.setInterval = (f, ms) => every(f, ms / 20);
+// the page looks at a running report two seconds after the last look: twenty times as soon here
+const later = globalThis.setTimeout;
+globalThis.setTimeout = (f, ms, ...more) => later(f, ms === 2000 ? 100 : ms, ...more);
 globalThis.fetch = async (url, opt = {}) => {
   const path = String(url).split('?')[0];
   if (path === '/api/reports/get') { const file = files[JSON.parse(opt.body).name]; return file ? reply(200, file) : reply(400, { error: 'not there any more' }); }
