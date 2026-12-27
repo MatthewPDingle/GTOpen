@@ -3,8 +3,8 @@
 //!
 //! In a stand-up game everybody starts standing, a player who wins a pot
 //! sits down, and the last one standing pays every other player. In the
-//! squid game a pot wins a button, and who has none when the round ends pays
-//! for every button the others hold. Neither depends on the cards, only on
+//! squid game a pot wins a squid, and who has none when the round ends pays
+//! for every squid the others hold. Neither depends on the cards, only on
 //! who wins the pot, so for one hand the whole side game comes down to a
 //! small table: what each seat gains, in bb, when a given seat wins the pot
 //! alone ([`SideGame::gains`]). A split pot wins nobody anything and leaves
@@ -29,8 +29,8 @@ use serde::{Deserialize, Serialize};
 /// Both reprice every pot; tournaments have no side games.
 pub(crate) const NOT_WITH_ICM: &str =
     "a side game cannot be combined with tournament payouts (ICM)";
-/// The most buttons one seat can hold, and pots a round can still have.
-const MAX_BUTTONS: u32 = 60;
+/// The most squids one seat can hold, and pots a round can still have.
+const MAX_SQUIDS: u32 = 60;
 /// The most one payment can be, in bb.
 const MAX_AMOUNT: f64 = 100_000.0;
 
@@ -42,21 +42,21 @@ pub enum SideGame {
     /// Stand-up (nit) game: win a pot and sit down; the last one standing
     /// pays every other player `amount` bb.
     StandUp { amount: f64, standing: Vec<bool> },
-    /// Squid game: a pot wins a button, and a player can hold several. When
+    /// Squid game: a pot wins a squid, and a player can hold several. When
     /// the round ends, a player without one pays every other player
-    /// `amount` bb for each button that player holds.
+    /// `amount` bb for each squid that player holds.
     Squid {
         amount: f64,
-        /// Buttons each seat holds.
+        /// Squids each seat holds.
         held: Vec<u32>,
-        /// From this many buttons on, all of a player's buttons are worth
+        /// From this many squids on, all of a player's squids are worth
         /// `raised_amount` each (0: the price never changes).
         #[serde(default, skip_serializing_if = "is_zero_count")]
         raised_from: u32,
         #[serde(default, skip_serializing_if = "is_zero")]
         raised_amount: f64,
         /// The round ends after this many more pots, the one now played
-        /// included. Absent: when only one player is without a button.
+        /// included. Absent: when only one player is without a squid.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pots_left: Option<u32>,
     },
@@ -77,45 +77,45 @@ fn is_zero(x: &f64) -> bool {
 /// `gains[w][p]`: what seat p gains, in bb, when seat w wins the pot alone.
 pub type Gains = Vec<Vec<f64>>;
 
-/// What a player gets from each player who ends without a button.
+/// What a player gets from each player who ends without a squid.
 #[derive(Clone, Copy)]
 struct Price {
-    /// One button and every further one, below `raised_from`.
+    /// One squid and every further one, below `raised_from`.
     each: f64,
     raised_from: u32,
     raised: f64,
-    /// Stand-up: any number of buttons is worth one.
+    /// Stand-up: any number of squids is worth one.
     flat: bool,
 }
 
 impl Price {
-    fn of(&self, buttons: u32) -> f64 {
-        if buttons == 0 {
+    fn of(&self, squids: u32) -> f64 {
+        if squids == 0 {
             0.0
         } else if self.flat {
             self.each
         } else {
-            buttons as f64 * self.slope(buttons)
+            squids as f64 * self.slope(squids)
         }
     }
-    /// The price of one more button at `buttons` and above, where the price
+    /// The price of one more squid at `squids` and above, where the price
     /// no longer changes.
-    fn slope(&self, buttons: u32) -> f64 {
+    fn slope(&self, squids: u32) -> f64 {
         if self.flat {
             0.0
-        } else if self.raised_from > 0 && buttons >= self.raised_from {
+        } else if self.raised_from > 0 && squids >= self.raised_from {
             self.raised
         } else {
             self.each
         }
     }
-    /// From how many buttons on `of` is a straight line.
+    /// From how many squids on `of` is a straight line.
     fn straight_from(&self) -> u32 {
         self.raised_from.max(1)
     }
 }
 
-/// A round of buttons as it stands, for `Round::values`.
+/// A round of squids as it stands, for `Round::values`.
 struct Round {
     price: Price,
     held: Vec<u32>,
@@ -123,11 +123,11 @@ struct Round {
 }
 
 impl Round {
-    /// Expected payment from a player who has no button to one who holds
-    /// `c`, when the round ends as soon as one player is without a button
+    /// Expected payment from a player who has no squid to one who holds
+    /// `c`, when the round ends as soon as one player is without a squid
     /// and `z` are now: `h[z][c]`, with `h[z][0]` for a receiver who has
     /// none yet either. Only the winners who change something count: a
-    /// player without a button (`z` of them) or the receiver.
+    /// player without a squid (`z` of them) or the receiver.
     fn until_one_left(&self, zeros: u32) -> Vec<Vec<f64>> {
         let straight = self.price.straight_from();
         let top = straight.max(self.held.iter().copied().max().unwrap_or(0) + 1);
@@ -173,7 +173,7 @@ impl Round {
             None => self.until_one_left(zeros),
             Some(_) => Vec::new(),
         };
-        // from a player without a button to one who holds c
+        // from a player without a squid to one who holds c
         let pays = |c: u32| -> f64 {
             let Some(left) = self.pots_left else {
                 return table[zeros as usize][c as usize];
@@ -261,27 +261,27 @@ impl SideGame {
                 amount_ok("amount", *amount)?;
                 if held.len() != n {
                     return Err(format!(
-                        "the squid game needs the buttons of each of the {n} seats"
+                        "the squid game needs the squids of each of the {n} seats"
                     ));
                 }
-                if held.iter().any(|&c| c > MAX_BUTTONS) {
+                if held.iter().any(|&c| c > MAX_SQUIDS) {
                     return Err(format!(
-                        "a seat can hold at most {MAX_BUTTONS} buttons in the squid game"
+                        "a seat can hold at most {MAX_SQUIDS} squids in the squid game"
                     ));
                 }
                 match raised_from {
                     0 if *raised_amount != 0.0 => {
-                        return Err("say from how many buttons the squid game's higher price counts (raised_from)".into());
+                        return Err("say from how many squids the squid game's higher price counts (raised_from)".into());
                     }
                     0 => {}
                     1 => {
                         return Err(
-                            "the squid game's higher price starts at two or more buttons".into(),
+                            "the squid game's higher price starts at two or more squids".into()
                         );
                     }
-                    k if *k > MAX_BUTTONS => {
+                    k if *k > MAX_SQUIDS => {
                         return Err(format!(
-                            "the squid game's higher price must start at {MAX_BUTTONS} buttons or fewer"
+                            "the squid game's higher price must start at {MAX_SQUIDS} squids or fewer"
                         ));
                     }
                     _ => amount_ok("higher price", *raised_amount)?,
@@ -289,16 +289,16 @@ impl SideGame {
                 let without = held.iter().filter(|&&c| c == 0).count();
                 match pots_left {
                     None if without < 2 => {
-                        return Err("the squid game is over once only one player is without a button: have at least two without".into());
+                        return Err("the squid game is over once only one player is without a squid: have at least two without".into());
                     }
-                    Some(k) if !(1..=MAX_BUTTONS).contains(k) => {
+                    Some(k) if !(1..=MAX_SQUIDS).contains(k) => {
                         return Err(format!(
-                            "the squid game can have 1 to {MAX_BUTTONS} pots left, got {k}"
+                            "the squid game can have 1 to {MAX_SQUIDS} pots left, got {k}"
                         ));
                     }
                     Some(_) if without == 0 => {
                         return Err(
-                            "everybody has a button, so nobody will pay in this squid game".into(),
+                            "everybody has a squid, so nobody will pay in this squid game".into(),
                         );
                     }
                     _ => {}
@@ -566,12 +566,12 @@ mod tests {
 
     #[test]
     fn squid_with_two_players_or_one_pot_left() {
-        // two players without a button: the pot decides who pays, as in a stand-up game
+        // two players without a squid: the pot decides who pays, as in a stand-up game
         let g = squid(3.0, &[0, 0], (0, 0.0), None).gains(2);
         assert_eq!(g, stand_up(3.0, &[true, true]));
-        // the last of a fixed number of pots, one of four without a button
+        // the last of a fixed number of pots, one of four without a squid
         let g = squid(3.0, &[1, 1, 1, 0], (0, 0.0), Some(1)).gains(4);
-        // it pays 3 bb for each of 4 buttons unless it wins now, three times in four
+        // it pays 3 bb for each of 4 squids unless it wins now, three times in four
         for (w, want) in [(0, [3.0, 0.0, 0.0, -3.0]), (3, [-3.0, -3.0, -3.0, 9.0])] {
             for p in 0..4 {
                 close(g[w][p], want[p]);

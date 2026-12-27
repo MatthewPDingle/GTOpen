@@ -42,10 +42,11 @@
 //! A cash game with a side game (`PreflopConfig.side_game`) is priced here
 //! too (`IcmTables::build_side`): an outcome is then worth each seat's chips,
 //! net of rake, plus what the side game pays it when a given seat wins the
-//! pot (with side pots, the main pot). The same weights apply, so the chip value of every hand is that of
-//! the game without the side game, and the continuation model's share of a
-//! flop pot is also the chance of winning it. A split pot pays nobody, which
-//! all-ins between two players take apart as they do for bounties.
+//! pot (with side pots, the main pot). The same weights apply, so the chip
+//! value of every hand is that of the game without the side game, and the
+//! continuation model's share of a flop pot is also the chance of winning
+//! it. A split pot pays nobody, which all-ins between two players take apart
+//! as they do for bounties.
 
 use std::collections::HashMap;
 

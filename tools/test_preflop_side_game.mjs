@@ -60,7 +60,10 @@ sideWorth(all(6)).forEach(x => near(x, 1.2));
 assert.equal(sideWorthText(all(6), SIX), 'Winning the pot is worth 1.2 bb extra to everyone.');
 // three stand, three sit (stand-up, 1 bb each)
 const half = [0, 1, 2, 3, 4, 5].map(w => [0, 1, 2, 3, 4, 5].map(p => (w > 2 || p > 2 ? 0 : w === p ? 2 : -1)));
-assert.equal(sideWorthText(half, SIX), 'Winning the pot is worth 2.4 bb extra to UTG, HJ and CO, nothing extra to BTN, SB and BB.');
+assert.equal(sideWorthText(half, SIX), 'Winning the pot is worth nothing extra to BTN, SB and BB and 2.4 bb extra to everyone else.');
+assert.equal(sideWorthText([[1.5, -1.5], [-1, 1]], ['BB', 'BTN']), 'Winning the pot is worth 2.5 bb extra to both players.');
+assert.equal(sideWorthText([[2, -1, 0], [-1, 2, 0], [0, 0, 0]], ['SB', 'BB', 'BTN']),
+  'Winning the pot is worth 2.5 bb extra to SB and BB and nothing extra to BTN.');
 assert.equal(sideWorthText(null, SIX), '');
 assert.equal(sideWorthText(all(3), SIX), '');
 

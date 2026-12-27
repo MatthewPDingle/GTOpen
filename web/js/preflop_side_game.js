@@ -116,10 +116,12 @@ export function sideWorthText(gains, names) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(names[i]);
   });
+  if (groups.size === 1) return `Winning the pot is worth ${[...groups.keys()][0]} bb extra to ${names.length === 2 ? 'both players' : 'everyone'}.`;
   const parts = [...groups].sort((a, b) => b[0] - a[0]);
-  if (parts.length === 1) return `Winning the pot is worth ${parts[0][0]} bb extra to everyone.`;
-  return `Winning the pot is worth ${parts.map(([x, who], i) =>
-    (+x === 0 ? `nothing extra to ${list(who)}` : `${x} bb ${i ? '' : 'extra '}to ${list(who)}`)).join(', ')}.`;
+  // most of the table is "everyone else", said last
+  const most = parts.reduce((a, b) => (b[1].length > a[1].length ? b : a));
+  const rest = most[1].length > 2 ? [...parts.filter(g => g !== most), [most[0], ['everyone else']]] : parts;
+  return `Winning the pot is worth ${list(rest.map(([x, who]) => `${+x ? `${x} bb` : 'nothing'} extra to ${list(who)}`))}.`;
 }
 
 const el = (tag, props = {}, ...children) => {
@@ -200,7 +202,7 @@ export function createSideGame({ select, box, players }, positionsFor, changed) 
     more.append(
       numberField('Pots left in the round',
         'For a round with a fixed number of pots: how many are left, this one included. Leave empty when the round ends as soon as only one player has no squid.',
-        state.potsLeft, v => { state.potsLeft = v; }, { step: '1', placeholder: 'no limit' }),
+        state.potsLeft, v => { state.potsLeft = v; }, { step: '1', placeholder: 'any' }),
       numberField('Squids for the higher price',
         'Some tables pay more for each squid once a player holds this many. Leave empty when the price never changes.',
         state.raisedFrom, v => { state.raisedFrom = v; }, { step: '1', placeholder: 'none' }),

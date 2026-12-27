@@ -267,7 +267,7 @@ None of them changes how a total is split between the two players, and none has 
 
 The API identifies the active model as `multiway_equity_model` in build/load responses and session/status readbacks. Existing saves without this field load as `legacy_product`, preserving their payoffs, regrets, and strategy sums. **RE-SOLVE does not migrate a saved game**: save it first, then build and solve a fresh game to use the new model. New coupled-deck files use `GTOPREFLOP2`, so older binaries reject them instead of silently using the wrong payoff model; legacy games continue to save as `GTOPREFLOP1`.
 
-Games with `balanced` or `leafnet` realization or separate 4-bet+ menus use `GTOPREFLOP4`, retaining both continuation models and all sizing overrides. UTG-straddle games without those features use `GTOPREFLOP3`. A game with a `straddle` set-up (several straddles, the button or another seat: [straddles.md](straddles.md)) uses `GTOPREFLOP9`, a game with a splash pot `GTOPREFLOPA`, a game with the 3-bet rake rule `GTOPREFLOPB`, and a game that names a three-player leaf net (`leaf_net_3p`) `GTOPREFLOPC`, each superseding the earlier formats. Older binaries refuse unsupported versions.
+Games with `balanced` or `leafnet` realization or separate 4-bet+ menus use `GTOPREFLOP4`, retaining both continuation models and all sizing overrides. UTG-straddle games without those features use `GTOPREFLOP3`. A game with a `straddle` set-up (several straddles, the button or another seat: [straddles.md](straddles.md)) uses `GTOPREFLOP9`, a game with a splash pot `GTOPREFLOPA`, a game with the 3-bet rake rule `GTOPREFLOPB`, and a game that names a three-player leaf net (`leaf_net_3p`) `GTOPREFLOPC`, each superseding the earlier formats, as does a game with a [side game](#side-games), `GTOPREFLOPF`. Older binaries refuse unsupported versions.
 
 ## Per-seat stacks and side pots
 
@@ -306,6 +306,29 @@ Games with `balanced` or `leafnet` realization or separate 4-bet+ menus use `GTO
 - **Saves.** Games with a splash save as `GTOPREFLOPA` (version 10; the magic stays twelve bytes), so older binaries refuse them rather than drop the splash. Without one, the config and the save are unchanged.
 
 Tests: `crates/solver/src/preflop/splash_tests.rs`, `gpu_matches_cpu_splash_pot` (needs a card), `node tools/test_preflop_splash.mjs`.
+
+## Side games
+
+`PreflopConfig.side_game` adds a side game of the table: money that changes hands because of who wins a pot. Three kinds (`crates/solver/src/side_game.rs`), one entry per seat in table order:
+
+- `{"kind": "stand_up", "amount": 1, "standing": [true, true, false, ...]}`: a player who wins a pot sits down, and the last one standing pays every other player `amount` bb.
+- `{"kind": "squid", "amount": 1, "held": [0, 2, 0, ...], "raised_from": 3, "raised_amount": 2, "pots_left": 5}`: every pot wins a squid. When the round ends, each player without one pays every other player `amount` for each squid that player holds. The last three keys are optional: from `raised_from` squids on, all of a player's squids are worth `raised_amount` each, and the round ends after `pots_left` more pots, this one included, in place of when only one player is without a squid.
+- `{"kind": "seat_prize", "amount": 10, "seat": 4}`: money only that seat can win, by winning the pot. Otherwise it stays up for later hands.
+
+How it is priced:
+
+- **One small table.** None of these depends on the cards, only on who wins the pot. So for one hand the side game is `gains[w][p]`: what seat p gains when seat w wins the pot alone, in bb. It is the change of what the rest of the round is worth to each seat, worked out exactly under one assumption: every player is equally likely to win each later pot. A split pot changes nothing. With side pots, the main pot's winner counts. Every row adds up to zero. In a stand-up game with s of n players standing, a standing winner gains n x / s and every other standing player loses n x / (s (s - 1)).
+- **Terminals.** The table goes through the ICM machinery: an outcome is worth each seat's chips, net of rake, plus `gains[w]` (`IcmTables::build_side`). The winner of the pot is weighted as there, so every hand's own chance of winning is that of the plain game. For the seat that lost or folded, who won is range against range, which ignores its own cards. In pots with three or more players the seats' values therefore add up to minus the rake only to within a few percent of the prize. All-ins between two players take split pots apart with the exact chance of a split; with three or more players a tie still counts as part of a win.
+- **Flops with chips behind.** The continuation model's share of the pot is also the chance of winning the side game. On exact solves of three flops that was within 0.15 bb of the solved value.
+- **Learned flop values.** The leaf nets see a pot larger by what winning is worth to the players in it (`felt_pot`), because players fight for that as they do for chips. Rake is on the real pot. The three-player net works in these games, as it does with rake.
+- **Same game as a splash.** With everyone in the hand standing and no rake, a stand-up game is the game with a splash of n x / (s - 1) bb, up to a constant per seat (`with_everyone_standing_it_is_a_splash_pot`).
+- **GPU.** `pf_icm_prepare` and `pf_icm_split` price it like an ICM game; a `gross` factor per terminal undoes the rake for the learned corrections, which are shares of the pot before rake. Side games always take the normal plan, never the shared-CDF or large-game ones.
+- **After the flop.** A flop sent to the postflop solver carries `side_gains`, the rows and columns of its players in the order they act (`TreeConfig.side_gains`, `MwTreeConfig.side_gains`, and `side_gains` in `/api/spot` and `/api/mw/spot`). What the folded seats gain or lose is left out: it does not depend on the play. Two players use the per-player payoffs of a postflop ICM spot, three the 3x3 tables of `multiway::icm`. Rake works as in any cash spot.
+- **Limits.** Not with `icm`. The game is no longer zero-sum between the two players of a pot (a third seat can gain or lose), so a gap is each player's own best response, as with rake. Sharing a solve with the pool is off for these spots.
+- **Preflop Lab.** The "Side game" list in the scenario form (`web/js/preflop_side_game.js`); a scenario keeps it by seat name under `sideGame`. `/api/preflop/estimate` answers with the whole table as `side_gains`, and the form says what winning is worth over not winning (`sideWorth`). The Setup/Solve Postflop page shows the side game of a flop that has one, with a box to leave it out (`web/js/postflop_side_game.js`).
+- **Saves.** `GTOPREFLOPF` (version 15), `GTOSOLVE4` for two players after the flop and `GTOMW3` for three, so older programs refuse them rather than drop the side game. Games without one save as before.
+
+Tests: `side_game`, `preflop::side_game_tests` and `multiway::tests::side_game_terminals_match_brute_force` in the solver library, `crates/solver/tests/side_game.rs`, the side game cases of the GPU suites, `node tools/test_preflop_side_game.mjs`.
 
 ## The raise cap
 
@@ -351,7 +374,7 @@ Heads-up and 3-way postflop spots take the same payouts: `TreeConfig.icm` / `MwT
 - **Heads-up.** Each player gets its own win, lose and tie value per terminal (`icm::postflop::HuIcmPayoffs`); the CPU evaluators and the GPU kernels read the traverser's values instead of the shared chip amounts.
 - **3-way.** The evaluator writes each terminal as a 3×3 table over how each opponent's hand compares with the traverser's, which fixes every player's chips but, under ICM, not every player's prize: when both opponents beat the traverser (or both lose to it while contesting a side pot it is not in), and when the traverser has folded and the other two show down, the prize also depends on which opponent wins. `multiway::icm` stores the table for one order and corrections for the other order and for a tie; `eval::order_masses` computes the exact reach of opponent hand pairs in each order (pairs above the traverser's hand, below it, or anywhere when it has folded) by inclusion-exclusion over the four cards of the hands involved, with strength-sorted running sums, and `mw_icm_order` (multiway/kernels.cu) does the same on the GPU after each showdown level. Tests check both against brute-force three-hand ICM.
 - **Bounties.** `icm.bounties` works as in the Preflop Lab ([Bounties](#bounties)), with `seats` for the players in the hand, first to act first. A two-player terminal gains the bounty in its win value (a split pays nothing, so ties are exact here). In a three-player one the taker is whoever wins the last pot the busted player was in, and because that depends on the order of the hands alone, the same tables hold it and the evaluators and kernels are unchanged. Who is out is all or nothing, for a bounty and for the order of two players who bust in the same hand (the one who started it with more chips finishes higher). Three-player pots add up in single precision, so there a player left with under a millionth of their own stack is out, with bounties or without. A fold never pays a bounty.
-- **Saves** of ICM spots use `GTOSOLVE3` and `GTOMW2`, so older binaries refuse them rather than continue them as chip-EV games.
+- **Saves** of ICM spots use `GTOSOLVE3` and `GTOMW2`, so older binaries refuse them rather than continue them as chip-EV games. A spot with a [side game](#side-games) uses `GTOSOLVE4` or `GTOMW3`.
 - **Limits.** Postflop ICM needs rake 0. The 3-way order kernel runs after every showdown level and does more work per hand than the showdown itself, so 3-way ICM iterations run slower than chip EV.
 
 ## Performance
@@ -429,7 +452,7 @@ range-average root EVs weighted by reach × valid (the app's convention, so
 
 **Saves and resume.** `--save` writes a `GTOSOLVE2` save after the run (an ICM
 tree writes `GTOSOLVE3`, which older binaries refuse rather than continue as a
-chip-EV game). The header records the spot config, the iteration count, any
+chip-EV game, and a tree with a side game `GTOSOLVE4`). The header records the spot config, the iteration count, any
 locks and labels, and the algorithm and isomorphism switch; the four arenas
 are full-precision f32 on disk whatever the in-RAM storage. `save`
 materializes the isomorphic sibling branches first, so the file is
