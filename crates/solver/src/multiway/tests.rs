@@ -1186,6 +1186,35 @@ fn zero_compatible_mass_does_not_blow_up_ev() {
     assert!(aa_ex.br_ev.is_none() && aa_ex.cur_ev.is_none() && aa_ex.gain.is_none());
 }
 
+/// A line the others hardly ever play keeps its EVs and equities: they do not
+/// depend on how small the chance to get there is.
+#[test]
+fn a_rarely_played_line_keeps_its_numbers() {
+    use super::query::{exploit_view, node_view};
+
+    let view = |weight: &str| {
+        let others = [format!("QQ:{weight},AKs:{weight}"), format!("JJ:{weight}")];
+        let ranges = ["AA,KK,TT", &others[0], &others[1]];
+        let c = cfg("9d4c7h2s2d", ranges, 30.0, [60.0; 3], "50", "");
+        let s = MwSolver::new(Arc::new(MwSpot::new(c).unwrap()), Storage::F32);
+        let gains = exploit_view(&s, &[], 0).unwrap().hands;
+        (node_view(&s, &[]).unwrap(), gains)
+    };
+    let (often, often_ex) = view("1");
+    let (rare, rare_ex) = view("0.0000001");
+    for (a, b) in often.players[0].hands.iter().zip(&rare.players[0].hands) {
+        assert!(b.valid > 0.0 && b.valid < 1e-9, "{} {}", b.combo, b.valid);
+        for (what, a, b) in [("ev", a.ev, b.ev), ("eq", a.eq, b.eq)] {
+            let near = a.zip(b).is_some_and(|(a, b)| (a - b).abs() < 1e-3);
+            assert!(near, "{what} {a:?} vs {b:?}");
+        }
+    }
+    for (a, b) in often_ex.iter().zip(&rare_ex) {
+        let near = a.br_ev.zip(b.br_ev);
+        assert!(near.is_some_and(|(a, b)| (a - b).abs() < 1e-3), "{near:?}");
+    }
+}
+
 #[test]
 fn all_in_label_on_non_multiple_of_three_pots() {
     use super::query::node_view;

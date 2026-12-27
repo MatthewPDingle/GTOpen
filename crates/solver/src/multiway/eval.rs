@@ -190,10 +190,19 @@ fn same_combo_mass(
 const PAR_CHUNK: usize = 32;
 
 /// Reach mass of the opponents' compatible hand pairs for each of p's hands
-/// (the normalizer that turns counterfactual values into per-hand EVs).
+/// (the normalizer that turns counterfactual values into per-hand EVs). 0 for
+/// a hand that no pair fits beside: the sums can leave a crumb there, and a
+/// value divided by it is any number.
 pub fn compatible_mass(spot: &MwSpot, p: usize, reach: [&[f32]; NP], out: &mut [f32]) {
     let (q, r) = others(p);
     all_mass(spot, p, q, r, reach[q], reach[r], 1.0, out);
+    let all = |o: usize| reach[o].iter().map(|&w| w as f64).sum::<f64>();
+    let crumb = 1e-12 * all(q) * all(r);
+    for mass in out {
+        if (*mass as f64) < crumb {
+            *mass = 0.0;
+        }
+    }
 }
 
 /// Fold terminals and anything else whose payoff ignores hand strength:
@@ -446,7 +455,7 @@ pub fn showdown_equity(
             .iter()
             .zip(mass)
             .map(|(h, &m)| {
-                if h.mask & dead == 0 && m > 1e-9 {
+                if h.mask & dead == 0 && m > 0.0 {
                     1.0
                 } else {
                     f32::NAN
@@ -537,7 +546,7 @@ pub fn showdown_equity(
         .iter()
         .zip(won.iter().zip(mass))
         .map(|(h, (&w, &m))| {
-            if h.mask & dead == 0 && m > 1e-9 {
+            if h.mask & dead == 0 && m > 0.0 {
                 (w / (m as f64 * count)).clamp(0.0, 1.0) as f32
             } else {
                 f32::NAN

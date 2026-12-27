@@ -144,13 +144,13 @@ fn action_views(s: &MwSolver, node_idx: u32) -> Vec<ActionView> {
     let k = node.player as usize;
     let pot: f64 = node.put.iter().map(|&x| x as f64).sum();
     let cfg = &spot.tree.config;
-    let full = spot.tree.root_put() + cfg.stacks[k];
     (0..node.num_children as usize)
         .map(|a| {
             let action = spot.tree.node_actions(node)[a];
             let child = &spot.tree.nodes[spot.tree.child(node, a) as usize];
-            let all_in =
-                action.is_aggressive() && child.put[k] as f64 >= full - 1e-5 * full.max(1.0);
+            // (nodes keep the money in as f32: nearer to all of it is not told)
+            let all = spot.tree.root_put() + cfg.stacks[k];
+            let all_in = action.is_aggressive() && child.put[k] as f64 >= all * (1.0 - 1e-6);
             ActionView {
                 label: action.label(pot, all_in),
                 kind: match action {
@@ -287,13 +287,13 @@ pub fn node_view(s: &MwSolver, path: &[PathStep]) -> Result<MwNodeView, String> 
         let mut mass = vec![0f32; nh];
         compatible_mass(spot, p, rr, &mut mass);
         for (m, h) in mass.iter_mut().zip(&spot.hands[p]) {
-            if h.mask & dealt_mask != 0 || *m < 0.0 {
+            if h.mask & dealt_mask != 0 {
                 *m = 0.0;
             }
         }
         let eq = showdown_equity(spot, node.live, dealt.as_slice(), p, rr, &mass);
         let ev_of = |cfv: f32, i: usize| {
-            (mass[i] > 1e-9).then(|| (cfv as f64 / mass[i] as f64 + put[p]) as f32)
+            (mass[i] > 0.0).then(|| (cfv as f64 / mass[i] as f64 + put[p]) as f32)
         };
         let mut ev: Vec<Option<f32>> = vec![None; nh];
         let mut evs: Option<Vec<Vec<Option<f32>>>> = None;
@@ -313,7 +313,7 @@ pub fn node_view(s: &MwSolver, path: &[PathStep]) -> Result<MwNodeView, String> 
                     }
                 }
                 for i in 0..nh {
-                    ev[i] = (mass[i] > 1e-9).then_some(total[i] as f32);
+                    ev[i] = (mass[i] > 0.0).then_some(total[i] as f32);
                 }
                 evs = Some(per);
             } else {
@@ -399,7 +399,7 @@ pub fn exploit_view(s: &MwSolver, path: &[PathStep], p: usize) -> Result<Exploit
     let mut mass = vec![0f32; nh];
     compatible_mass(spot, p, rr, &mut mass);
     for (m, h) in mass.iter_mut().zip(&spot.hands[p]) {
-        if h.mask & dealt_mask != 0 || *m < 0.0 {
+        if h.mask & dealt_mask != 0 {
             *m = 0.0;
         }
     }
@@ -430,7 +430,7 @@ pub fn exploit_view(s: &MwSolver, path: &[PathStep], p: usize) -> Result<Exploit
     let cur_cfv = s.node_values(idx, p, rr, dealt, false);
     let put = node.put[p] as f64;
     let ev_of =
-        |cfv: f32, i: usize| (mass[i] > 1e-9).then(|| (cfv as f64 / mass[i] as f64 + put) as f32);
+        |cfv: f32, i: usize| (mass[i] > 0.0).then(|| (cfv as f64 / mass[i] as f64 + put) as f32);
 
     let hands: Vec<ExploitHandView> = (0..nh)
         .map(|i| {

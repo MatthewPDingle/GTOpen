@@ -35,8 +35,10 @@
 //!                            that fit. Unset: the resident layout, unchanged.
 //!   SOLVER_GPU_BUDGET_MB=N   VRAM budget in MB for both resident and grouped
 //!                            GPU layouts (default: free VRAM - 1024 MB, capped
-//!                            at 88% of the card). An invalid or out-of-range
-//!                            value of either variable is an error (exit 2).
+//!                            at 88% of the card; a single spot in the resident
+//!                            layout may use the whole card). An invalid or
+//!                            out-of-range value of either variable is an error
+//!                            (exit 2).
 
 use std::{
     sync::{atomic::AtomicBool, Arc},
@@ -1208,12 +1210,16 @@ fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
     // `_turn` comes first so that `gpu` is dropped before the turn ends.
     let _turn = solver::gpu_turn::take();
     let budget = gpu_budget_or_exit();
+    let by_hand = std::env::var_os("SOLVER_GPU_BUDGET_MB").is_some();
     // A save can record an algorithm the GPU engine cannot run (pcfr+) or a
     // tree the device cannot hold; report that instead of panicking through
     // `expect`.
     let built = match grouped_gpu_options_or_exit(budget) {
         Some(o) => build_grouped(solver, &o),
-        None => solver::gpu::GpuSolver::new_with_budget(solver, budget),
+        None if by_hand => solver::gpu::GpuSolver::new_with_budget(solver, budget),
+        // One spot has no other way to be solved when it is refused, so it
+        // may use the whole card.
+        None => solver::gpu::GpuSolver::new(solver),
     };
     let mut gpu = match built {
         Ok(gpu) => gpu,
