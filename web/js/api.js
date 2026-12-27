@@ -201,7 +201,8 @@ export const api = {
   reportsQueueRemove: id => req('POST', '/api/reports/queue/remove', { id }),
   reportsEstimate: body => req('POST', '/api/reports/estimate', body),
   reportsStatus: () => req('GET', '/api/reports/status'),
-  reportsStop: () => req('POST', '/api/reports/stop'),
+  /** Stops the report of that name, and not one that has begun since. */
+  reportsStop: name => req('POST', '/api/reports/stop', { name }),
   reportsList: () => req('GET', '/api/reports'),
   reportsGet: name => req('POST', '/api/reports/get', { name }),
   reportsLines: (name, line) => req('POST', '/api/reports/lines', { name, line }),

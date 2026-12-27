@@ -187,11 +187,25 @@ fn notes_path(doc: &std::path::Path) -> std::path::PathBuf {
     doc.with_extension("notes.json")
 }
 
+/// Writes a file whole or not at all: into one beside it that then takes its
+/// place. Every write has one of its own. Two windows may save a session at the
+/// same moment, and in one file the end of the longer text stood behind the
+/// shorter one: nobody could read the session after that.
+pub(crate) fn write_whole(path: &std::path::Path, text: &str) -> Result<(), String> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // (another GTOpen program may write in this folder too)
+    let nth = NEXT.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp{}-{nth}", std::process::id()));
+    std::fs::write(&tmp, text)
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })
+}
+
 pub(crate) fn write_atomic(path: &std::path::Path, v: &serde_json::Value) -> Result<(), String> {
-    let text = serde_json::to_string(v).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    write_whole(path, &serde_json::to_string(v).map_err(|e| e.to_string())?)
 }
 
 pub(crate) fn read_json(path: &std::path::Path) -> Option<serde_json::Value> {
@@ -1701,16 +1715,17 @@ pub(crate) async fn save(
         return Err(bad_request("the session document must be an object"));
     }
     std::fs::create_dir_all(hands_dir()).map_err(|e| bad_request(e.to_string()))?;
-    if req.fresh {
-        if busy(&state).is_some_and(|st| doc_path(&st.name).ok().as_ref() == Some(&path)) {
-            return Err((
-                StatusCode::CONFLICT,
-                "These hands are being checked. Stop the check first.".into(),
-            ));
-        }
-        let _ = std::fs::remove_file(flops_path(&path));
+    if req.fresh && busy(&state).is_some_and(|st| doc_path(&st.name).ok().as_ref() == Some(&path)) {
+        return Err((
+            StatusCode::CONFLICT,
+            "These hands are being checked. Stop the check first.".into(),
+        ));
     }
     write_atomic(&path, &req.doc).map_err(bad_request)?;
+    // only now: on a full disk the session stays as it was, with its results
+    if req.fresh {
+        let _ = std::fs::remove_file(flops_path(&path));
+    }
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
@@ -1801,6 +1816,31 @@ mod tests {
         assert!(pick_action(&closed, "raise", 30.0).is_err());
     }
 
+    #[tokio::test]
+    async fn a_session_that_cannot_be_written_keeps_its_results() {
+        let path = doc_path("unit-no-room").unwrap();
+        let flops = flops_path(&path);
+        let fresh = || {
+            save(
+                State(Arc::new(AppState::default())),
+                Json(SaveRequest {
+                    name: "unit-no-room".into(),
+                    doc: serde_json::json!({"v": 1}),
+                    fresh: true,
+                }),
+            )
+        };
+        // a folder in the document's place: it cannot be written, as on a full disk
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(&flops, "{}").unwrap();
+        assert!(fresh().await.is_err());
+        assert!(flops.exists(), "the last check's results are still there");
+        std::fs::remove_dir(&path).unwrap();
+        assert!(fresh().await.is_ok());
+        assert!(!flops.exists(), "a new check does not keep the old results");
+        std::fs::remove_file(&path).unwrap();
+    }
+
     #[test]
     fn the_loss_is_measured_against_solved_actions_only() {
         let evs = [Some(1.0), Some(3.0), Some(9.0)];
@@ -1878,6 +1918,27 @@ mod tests {
         assert!(elsewhere_in(&dir).is_none());
         std::fs::write(dir.join(MARK_FILE), "{ half a fi").unwrap();
         assert!(elsewhere_in(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_windows_that_save_a_session_at_once_leave_it_whole() {
+        let dir = std::env::temp_dir().join(format!("gtopen-hands-twice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("evening.json");
+        // one window has a hand more than the other
+        let docs = [300, 299].map(|n| serde_json::json!({ "hands": vec!["x".repeat(400); n] }));
+        for _ in 0..500 {
+            let saved = std::thread::scope(|s| {
+                let both = docs.each_ref().map(|d| s.spawn(|| write_atomic(&path, d)));
+                both.map(|save| save.join().unwrap())
+            });
+            assert_eq!(saved, [Ok(()), Ok(())]);
+            let kept = read_json(&path).expect("the session can be read");
+            assert!(docs.contains(&kept));
+        }
+        let left = std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(left, 1, "nothing is left beside the session");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

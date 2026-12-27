@@ -449,6 +449,13 @@ pub(crate) fn running() -> bool {
 }
 
 async fn solve(Json(req): Json<SolveRequest>) -> Result<Json<serde_json::Value>, ApiError> {
+    if !running() {
+        // SAVE has the solver until its file is written. That is waited for
+        // here and not with the session in hand, which every request needs.
+        let solver = session_solver()?;
+        let free = tokio::task::spawn_blocking(move || drop(handler_lock(&solver)));
+        free.await.map_err(|e| bad_request(e.to_string()))?;
+    }
     let mut g = lock_unpoisoned(&MW.session);
     let sess = g
         .as_mut()
@@ -697,7 +704,8 @@ fn run(
                     let first = || last_words.too_late(began, Duration::ZERO);
                     let quit: &dyn Fn() -> bool = if bare { &first } else { &stopped };
                     let whole = g.iterate_until(quit)?;
-                    measured = false;
+                    // (a part of a round changes the strategies too)
+                    (measured, synced) = (false, false);
                     if !whole {
                         if bare {
                             // not one round: as if it had never been started
@@ -705,10 +713,10 @@ fn run(
                             let (spot, storage) = (s.spot.clone(), s.storage);
                             *s = MwSolver::new(spot, storage);
                             count(&status, 0, elapsed(), 0);
+                            (measured, synced) = (true, true); // nothing is left of it
                         }
                         break;
                     }
-                    synced = false;
                     count(&status, g.iteration, elapsed(), base);
                     let k = g.iteration - base;
                     if k > 1 {
@@ -734,7 +742,8 @@ fn run(
                         break;
                     }
                 }
-                if !synced && !discard.load(Ordering::Relaxed) {
+                if !discard.load(Ordering::Relaxed) {
+                    // (also when the last round was just copied for Browse)
                     if !measured {
                         let began = Instant::now();
                         let quit = || last_words.too_late(began, check);
@@ -742,7 +751,9 @@ fn run(
                             record(&status, &pr, base, true);
                         }
                     }
-                    *lock_unpoisoned(&solver) = g.to_cpu()?;
+                    if !synced {
+                        *lock_unpoisoned(&solver) = g.to_cpu()?;
+                    }
                 }
                 return Ok(if done {
                     "done"
@@ -930,7 +941,7 @@ async fn load(
     let probe = path.clone();
     tokio::task::spawn_blocking(move || {
         let f = std::fs::File::open(&probe).map_err(|e| format!("{}: {e}", probe.display()))?;
-        solver::multiway::save::peek(f).map(|_| ())
+        solver::multiway::save::check(&f).map(|_| ())
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
@@ -1111,6 +1122,54 @@ mod last_words_tests {
     }
 }
 
+#[cfg(test)]
+mod load_tests {
+    use super::*;
+    use solver::{multiway::MwTreeConfig, tree::parse_sizes};
+
+    fn river(iterations: u32) -> MwSolver {
+        let spot = MwSpot::new(MwSpotConfig {
+            board: "Ks9d4c7h2s".into(),
+            ranges: ["AA,KQs,QJs", "KK-JJ,AKs", "QQ-88,AQs"].map(String::from),
+            tree: MwTreeConfig::uniform(30.0, 45.0, &parse_sizes("66").unwrap(), &[]),
+            seats: None,
+        })
+        .unwrap();
+        let mut s = MwSolver::new(Arc::new(spot), Storage::Compressed);
+        s.iteration = iterations;
+        s
+    }
+
+    /// A save is looked at before the solve that is open goes for it: one that
+    /// was cut off takes nobody's work along.
+    #[tokio::test]
+    async fn a_save_that_was_cut_off_leaves_the_open_solve_alone() {
+        let open = river(7);
+        let info = tree_info(&open.spot, 0.0);
+        install(open, info, "done", None);
+        let iteration = || {
+            let session = lock_unpoisoned(&MW.session);
+            let solver = session.as_ref().map(|s| s.solver.clone());
+            solver.map(|s| lock_unpoisoned(&s).iteration)
+        };
+        let mut full = Vec::new();
+        solver::multiway::save::save(&river(9), None, &mut full).unwrap();
+        let name = format!("unit cut {}", std::process::id());
+        let path = save_path(&name).unwrap();
+        std::fs::create_dir_all(SAVE_DIR).unwrap();
+        let mut seen = Vec::new();
+        for left in [full.len() - 1, full.len() / 2, full.len()] {
+            std::fs::write(&path, &full[..left]).unwrap();
+            let request = Json(NameRequest { name: name.clone() });
+            let opened = load(State(Arc::new(AppState::default())), request).await;
+            seen.push((opened.is_ok(), iteration()));
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(seen, [(false, Some(7)), (false, Some(7)), (true, Some(9))]);
+        drop_session();
+    }
+}
+
 #[cfg(all(test, feature = "gpu"))]
 mod first_pass_tests {
     use super::*;
@@ -1189,5 +1248,66 @@ mod first_pass_tests {
     fn a_new_spot_ends_the_first_pass_at_once() {
         let (solver, st) = stopped_early(true);
         assert!(st.history.is_empty() && solver.iteration <= WARM_CLOCK);
+    }
+}
+
+#[cfg(all(test, feature = "gpu"))]
+mod stop_after_a_copy_tests {
+    use super::*;
+    use solver::{multiway::MwTreeConfig, tree::parse_sizes};
+
+    /// STOP comes right after a round was copied for Browse. Where a round
+    /// takes a second and more, every one is.
+    #[test]
+    fn stop_right_after_a_copy_still_measures_the_accuracy() {
+        let bets = parse_sizes("66").unwrap();
+        let spot = MwSpot::new(MwSpotConfig {
+            board: "Ks9d4c7h2s".into(),
+            ranges: ["AA,KQs,QJs,99,44", "KK-JJ,AKs,JTs,77", "QQ-88,AQs,T9s,KQo"].map(String::from),
+            tree: MwTreeConfig::uniform(30.0, 45.0, &bets, &[]),
+            seats: None,
+        })
+        .unwrap();
+        let solver = MwSolver::new(Arc::new(spot), Storage::Compressed);
+        let solver = Arc::new(Mutex::new(solver));
+        let status = Arc::new(Mutex::new(MwStatus::default()));
+        let [stop, discard] = [(); 2].map(|_| Arc::new(AtomicBool::new(false)));
+        let req = SolveRequest {
+            max_iterations: 100_000_000,
+            target_exploit_pct: 0.0,
+            check_every: Some(100_000_000), // none before STOP
+            engine: None,
+            algorithm: None,
+        };
+        let solve = {
+            let (solver, stop, status) = (solver.clone(), stop.clone(), status.clone());
+            std::thread::spawn(move || run(solver, stop, discard, status, req, "gpu".into()))
+        };
+        let pause = || std::thread::sleep(Duration::from_millis(5));
+        let rounds = || lock_unpoisoned(&status).iteration;
+        while rounds() == 0 && !solve.is_finished() {
+            pause();
+        }
+        // The copy waits for whoever browses. Once the solve stands still
+        // there, STOP is pressed before it can go on.
+        let browsing = lock_unpoisoned(&solver);
+        let mut last = (rounds(), Instant::now());
+        while last.1.elapsed() < Duration::from_secs(3) {
+            pause();
+            if rounds() != last.0 {
+                last = (rounds(), Instant::now());
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        drop(browsing);
+        assert_eq!(solve.join().unwrap(), Ok("stopped"));
+
+        let (solver, st) = (lock_unpoisoned(&solver), lock_unpoisoned(&status));
+        assert!(solver.iteration > 0);
+        let shown = st.history.last().map(|h| h.iteration);
+        assert_eq!(shown, Some(solver.iteration), "the round it is from");
+        let real = solver.progress(0.0).exploit_pct_pot;
+        let shown = st.exploit_pct;
+        assert!((shown - real).abs() < 0.05, "{shown} shown, really {real}");
     }
 }

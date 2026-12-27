@@ -476,6 +476,19 @@ fn save_load_round_trip_and_browse() {
     let mut bytes = Vec::new();
     super::save::save(&s, Some(e), &mut bytes).unwrap();
     assert_eq!(super::save::peek(&bytes[..]).unwrap().iteration, 20);
+    let file = std::env::temp_dir().join(format!("gtomw-check-{}", std::process::id()));
+    let check = |bytes: &[u8]| {
+        std::fs::write(&file, bytes).unwrap();
+        super::save::check(&std::fs::File::open(&file).unwrap()).map(|hdr| hdr.iteration)
+    };
+    assert_eq!(check(&bytes), Ok(20));
+    assert!(check(&bytes[..bytes.len() - 1])
+        .unwrap_err()
+        .contains("cut short"));
+    assert!(check(&[&bytes[..], b"more"].concat())
+        .unwrap_err()
+        .contains("does not fit"));
+    std::fs::remove_file(&file).unwrap();
     let (t, hdr) = super::save::load(&bytes[..], Storage::F32).unwrap();
     assert_eq!(hdr.exploit_pct_pot, Some(e));
     for (i, n) in s.spot.tree.nodes.iter().enumerate() {
@@ -719,6 +732,45 @@ fn equity_matches_brute_force() {
     }
 }
 
+/// A hand that no pair of the others' hands fits beside has no EV and no
+/// equity. The sums over shared cards leave a crumb of weight for some.
+#[test]
+fn a_hand_nobody_fits_beside_has_no_numbers() {
+    let cards = ["As", "Ad", "Ac", "Kh", "Kd", "Qs", "Qh", "Jc"];
+    let mut rng = Rng(9);
+    let (mut alone, mut others) = (0, 0);
+    for _ in 0..200 {
+        let ranges: [String; 3] = std::array::from_fn(|_| {
+            let mut hand = || {
+                let (a, b) = ((rng.f() * 7.99) as usize, (rng.f() * 6.99) as usize);
+                let b = b + (b >= a) as usize;
+                format!("{}{}:{:.4}", cards[a], cards[b], 0.001 + 0.99 * rng.f())
+            };
+            (0..6).map(|_| hand()).collect::<Vec<_>>().join(",")
+        });
+        let ranges = ranges.each_ref().map(String::as_str);
+        let c = cfg("9d4c7h2s2d", ranges, 30.0, [90.0; 3], "66", "a");
+        let Ok(spot) = MwSpot::new(c) else { continue };
+        let s = MwSolver::new(Arc::new(spot), Storage::F32);
+        let view = super::query::node_view(&s, &[]).unwrap();
+        for p in 0..3 {
+            let (q, r) = super::tree::others(p);
+            for (h, seen) in s.spot.hands[p].iter().zip(&view.players[p].hands) {
+                let beside = |o: usize, mask: u64| {
+                    let held = s.spot.hands[o].iter().map(|x| x.mask);
+                    held.filter(move |x| x & mask == 0)
+                };
+                let fits = beside(q, h.mask).any(|x| beside(r, h.mask | x).next().is_some());
+                assert_eq!(seen.ev.is_some(), fits, "{} {:?}", seen.combo, seen.ev);
+                assert_eq!(seen.eq.is_some(), fits, "{} {:?}", seen.combo, seen.eq);
+                assert_eq!(seen.valid > 0.0, fits, "{} {}", seen.combo, seen.valid);
+                *(if fits { &mut others } else { &mut alone }) += 1;
+            }
+        }
+    }
+    assert!(alone > 100 && others > 1000, "{alone} {others}");
+}
+
 // --- Tournament (ICM) payoffs -------------------------------------------
 
 fn icm_cfg(payouts: &[f64], others: &[f64]) -> crate::icm::postflop::PostflopIcm {
@@ -861,6 +913,45 @@ fn icm_river_terminals_match_exact_three_hand_icm() {
     check_terminals(c, 23);
 }
 
+/// Two players who bust in the same hand: whoever had more chips finishes
+/// higher. Also where a third of the pot is no round number, so that what they
+/// put in and what they had differ by the last digit of an f32.
+#[test]
+fn two_who_bust_together_are_placed_by_their_stacks() {
+    let prizes = [50.0, 30.0, 20.0];
+    let mut seen = 0;
+    for pot in [6.0, 7.0, 10.0, 20.0, 100.0, 1000.0] {
+        for stacks in [[19.0, 76.0, 63.0], [76.0, 19.0, 63.0], [63.0, 19.0, 76.0]] {
+            let mut c = cfg("Ks9d4c7h2s", [R0, R1, R2], pot, stacks, "a", "a");
+            c.tree.icm = Some(icm_cfg(&prizes, &[]));
+            let spot = MwSpot::new(c).unwrap();
+            let mw = spot.icm.as_ref().unwrap();
+            let big = (0..3).find(|&i| stacks[i] == 76.0).unwrap();
+            let all_in = |n: &&MwNode| {
+                let most = |i: usize| n.put[i] as f64 > stacks[i] + pot / 3.0 - 1e-3;
+                n.live == 0b111 && (0..3).all(|i| i == big || most(i))
+            };
+            let ends = spot.tree.nodes.iter().filter(all_in);
+            for node in ends.filter(|n| n.kind == KIND_TERM_SHOWDOWN) {
+                seen += 1;
+                let strength = std::array::from_fn(|i| if i == big { 9 } else { i as i32 });
+                let got = mw.values(node, strength, &mut super::icm::Priced::new());
+                for p in 0..3 {
+                    let place = stacks.iter().filter(|&&s| s > stacks[p]).count();
+                    let want = (prizes[place] - mw.start_equity()[p]) * mw.scale();
+                    assert!(
+                        (got[p] - want).abs() < 1e-3,
+                        "pot {pot} stacks {stacks:?} put {:?} p{p}: {} vs {want}",
+                        node.put,
+                        got[p]
+                    );
+                }
+            }
+        }
+    }
+    assert!(seen >= 18, "{seen}");
+}
+
 #[test]
 fn icm_river_solve_converges() {
     let mut c = cfg(
@@ -881,6 +972,30 @@ fn icm_river_solve_converges() {
     // Prize equity is conserved, but the players outside the hand gain when
     // someone busts, so the three EVs sum to at most zero.
     assert!(evs.iter().sum::<f64>() < 1e-3, "{evs:?}");
+}
+
+/// The money in is kept as f32, which is a little off for most amounts. An
+/// all-in is called one all the same, in big blinds and in chips.
+#[test]
+fn an_all_in_has_its_name_at_any_amount() {
+    for (pot, stack) in [
+        (20.0, 97.5),
+        (18.0, 96.0),
+        (36.4, 44.6),
+        (7_875_217.0, 5_867_037.0),
+    ] {
+        let c = cfg("Ks9d4c7h2s", [R0, R1, R2], pot, [stack; 3], "50 a", "a");
+        let s = MwSolver::new(Arc::new(MwSpot::new(c).unwrap()), Storage::F32);
+        let labels = |path: &[crate::query::PathStep]| {
+            let views = super::query::node_view(&s, path).unwrap().actions;
+            views.into_iter().map(|a| a.label).collect::<Vec<_>>()
+        };
+        let first = labels(&[]);
+        assert!(!first[1].starts_with("All-in"), "{first:?}");
+        assert!(first[2].starts_with("All-in"), "{first:?}");
+        let answer = labels(&[crate::query::PathStep::Action { index: 1 }]);
+        assert!(answer[2].starts_with("All-in"), "{answer:?}");
+    }
 }
 
 /// Three players, side pots and every order of the hands: each player's price

@@ -271,7 +271,6 @@ pub(crate) async fn add(
     Json(req): Json<ReportRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let flops = report_check(&req)?;
-    let path = report_path(&req.name).map_err(bad_request)?;
     let estimate = estimate_of(&state, &req, flops.len());
     {
         // Checked and pushed under the status lock: a worker clears `running`
@@ -280,7 +279,7 @@ pub(crate) async fn add(
         let status = lock_unpoisoned(&state.report);
         if status.running {
             let mut waiting = lock_unpoisoned(&state.report_queue.waiting);
-            let taken = |name: &str| report_path(name).ok().as_ref() == Some(&path);
+            let taken = |name: &str| same_report(name, &req.name);
             if taken(&status.name) || waiting.iter().any(|w| taken(&w.req.name)) {
                 return Err((
                     StatusCode::CONFLICT,
@@ -558,7 +557,7 @@ mod tests {
         let (_, second) = post(&app, "/api/reports/queue", body("second")).await;
         assert_eq!(second["position"], 2);
         // a name that is running or waiting is refused, however it is spelled
-        for name in ["first", "now", "fi/rst"] {
+        for name in ["first", "now", "fi/rst", "First", "NOW"] {
             let (status, _) = post(&app, "/api/reports/queue", body(name)).await;
             assert_eq!(status, StatusCode::CONFLICT, "{name}");
         }

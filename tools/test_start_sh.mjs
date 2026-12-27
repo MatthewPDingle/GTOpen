@@ -1,0 +1,46 @@
+// What start.sh builds, with stand-ins for every program it asks.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+if (process.platform === 'win32') {
+  console.log('start.sh: not for Windows');
+  process.exit(0);
+}
+const home = mkdtempSync(join(tmpdir(), 'gtopen start '));
+const program = (path, text) => writeFileSync(join(home, path), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+
+/** The words of a start on a computer with these programs. */
+function start(system, processor, programs = {}) {
+  rmSync(join(home, 'bin'), { recursive: true, force: true });
+  mkdirSync(join(home, 'bin'));
+  for (const name of ['dirname', 'grep']) symlinkSync(execFileSync('/bin/sh', ['-c', `command -v ${name}`]).toString().trim(), join(home, 'bin', name));
+  program('bin/uname', `[ "$1" = -s ] && echo ${system} || echo ${processor}`);
+  program('bin/cargo', 'echo "cargo $*"');
+  for (const [name, text] of Object.entries(programs)) program(`bin/${name}`, text);
+  return execFileSync('/bin/bash', [join(home, 'start.sh'), 'an argument'], { env: { HOME: home, PATH: join(home, 'bin') } }).toString();
+}
+
+try {
+  copyFileSync(join(resolve(import.meta.dirname, '..'), 'start.sh'), join(home, 'start.sh'));
+  mkdirSync(join(home, 'target/release'), { recursive: true });
+  program('target/release/gto-server', 'echo "server: $1"');
+
+  const plain = /CPU-only\ncargo build --release -p server\nserver: an argument\n$/;
+  if (!existsSync('/usr/lib/wsl/lib/libcuda.so.1')) { // Windows lends its card to every WSL
+    assert.match(start('Darwin', 'arm64'), plain);
+    assert.match(start('Linux', 'x86_64'), plain);
+    assert.match(start('Linux', 'x86_64', { ldconfig: 'echo "libc.so.6 => /lib/libc.so.6"' }), plain);
+  }
+
+  const card = 'cargo build --release -p server --features gpu\nserver: an argument\n';
+  assert.equal(start('Linux', 'x86_64', { 'nvidia-smi': 'exit 0' }), card);
+  // a computer with a few thousand libraries: the list goes on long after the one that counts
+  const list = 'k=0; echo "libcuda.so.1 => /lib/libcuda.so.1"; while [ $k -lt 9000 ]; do echo "libc.so.6 => /lib/libc.so.6"; k=$((k+1)); done';
+  assert.equal(start('Linux', 'x86_64', { ldconfig: list }), card);
+  console.log('start.sh tests passed');
+} finally {
+  rmSync(home, { recursive: true, force: true });
+}

@@ -417,8 +417,10 @@ pub(crate) fn start(
         return Err((StatusCode::CONFLICT, "a report is already running".into()));
     }
     // a sweep's own name holds no line summaries; a re-run must not inherit
-    // boards from an older run of any of its variants
+    // boards from an older run of any of its variants, nor the variants of
+    // sizes (and maybe a spot) that only the older run had
     let _ = std::fs::remove_dir_all(report_lines_dir(&req.name).map_err(bad_request)?);
+    delete_variants(&path);
     for v in &variants {
         let _ = std::fs::remove_dir_all(&v.lines_dir);
         std::fs::create_dir_all(&v.lines_dir).map_err(|e| bad_request(e.to_string()))?;
