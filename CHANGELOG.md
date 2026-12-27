@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.73.6 - 2026-12-27
+## 1.73.7 - 2026-12-27
 
 - Preflop Lab: a player whose whole stack is exactly one big blind (or one straddle) can call all-in when limps are switched off. That player could only fold, aces included. Build such a game again: one saved before this version does not open.
 - Preflop Lab: "What this flop is worth (estimate)" counts blockers, as the solve does. On most flops it moves by a few hundredths of a big blind, in big raised pots by up to a few percent of the pot.
@@ -12,6 +12,13 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - A damaged save gets a plain message before the open solve is closed.
 - For programs that use GTOpen's API and for solve-cli: settings that cannot be solved, such as a pot of nothing, get a plain message. `solve-cli resume` answers locks that changed since the last round, a mistyped number is an error where it was ignored, and a single spot on the graphics card waits for its turn like the others.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu (pull request 352).
+
+## 1.73.6 - 2026-12-27
+
+- On Windows, GTOpen now sees how much graphics card memory is really free. The figure it used left out what your browser, the desktop and other programs hold, so a big solve could be planned too large and spill into normal memory, where it crawls. Such a solve now runs in the memory there is: in smaller numbers, or a part at a time. Closing other programs before you press SOLVE gives it more room.
+- Reports, My Hands and size comparisons do the same when a flop does not fit the card whole. They used to go to the processor.
+- When NVIDIA's NVRTC library is not installed, solves run on the processor and the Preflop Lab says what is missing. They used to stop with an error.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and built most of this (pull request 342).
 
 ## 1.73.5 - 2026-12-27
 

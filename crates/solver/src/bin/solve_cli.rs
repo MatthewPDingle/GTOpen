@@ -993,9 +993,9 @@ const DESKTOP_MB: u64 = 1536;
 /// for it. True when it has (try again); false when waiting would not help,
 /// because the spot is too big for the card or something else went wrong.
 ///
-/// This goes by the driver's free figure, which is true on Linux. Windows
-/// moves other programs' memory aside and reports it as free, so there a
-/// solve is seldom refused and seldom waits.
+/// This goes by what other programs really hold, on Windows too
+/// (`gpu/wddm.rs`). A program that only sits on its memory is waited for as
+/// well; the line this prints says what to do then.
 #[cfg(feature = "gpu")]
 fn waited_for_card(
     solver: &Solver,

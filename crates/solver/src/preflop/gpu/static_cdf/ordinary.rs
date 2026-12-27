@@ -67,6 +67,7 @@ pub(crate) fn compatible(g: &PreflopGpu) -> bool {
 
 /// `kernel_source` compiled for this card, once per process.
 pub(crate) fn compiled(ctx: &Arc<CudaContext>) -> Result<cudarc::nvrtc::Ptx, String> {
+    crate::gpu::ensure_nvrtc()?;
     let (major, minor) = ctx.compute_capability().map_err(e)?;
     let arch: &'static str = Box::leak(format!("compute_{major}{minor}").into_boxed_str());
     static PTX: std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>> =
@@ -120,8 +121,9 @@ pub(crate) fn promote(
     if final_bytes as u128 + reserve as u128 > budget as u128 * 1_000_000 {
         return Err("C24 final allocation exceeds reserved budget".into());
     }
-    let (free, _) = g._ctx.mem_get_info().map_err(e)?;
-    if metadata + reserve > free {
+    let (free, _) = crate::gpu::wddm::vram_info_bytes_for(&g._ctx)
+        .ok_or_else(|| "CUDA memory info unavailable".to_string())?;
+    if (metadata + reserve) as u64 > free {
         return Err("C24 metadata construction lacks free-memory reserve".into());
     }
     let prefix = g.stream.clone_htod(&maps.prefix).map_err(e)?;
