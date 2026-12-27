@@ -28,7 +28,7 @@ pub(super) struct Leaf3Gpu {
     /// Their three seats in flop action order.
     d_seats: CudaSlice<i32>,
     /// Corrections, [terminal][seat in flop order][169], fractions of the pot.
-    d_corr: CudaSlice<f32>,
+    pub(super) d_corr: CudaSlice<f32>,
     count: u32,
     /// The host version (`Leaf3State::version`) the device started from or
     /// was last matched with.

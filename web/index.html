@@ -448,10 +448,11 @@
           <label data-tip="Percent of the pot, taken when it is won. The rake type decides which pots are charged.">Rake % <input id="pfl-rakepct" type="number" value="0" min="0" step="0.5"></label>
           <label data-tip="0 means no cap.">Rake cap (bb) <input id="pfl-rakecap" type="number" value="0" min="0" step="0.5"></label>
           <label class="pfl-newrow" data-tip="A splash pot: money the card room adds to the pot before the cards are dealt, in big blinds. Nobody pays it and whoever wins the hand takes it, also when everyone folds before the flop. It is raked like the rest of the pot. 0 means no splash.">Splash (bb) <input id="pfl-splash" type="number" value="0" min="0" step="1"></label>
-          <label class="pfl-wide" data-tip="A side game the table plays on top of the pots. Stand-up: win a pot and sit down, and the last player standing pays everyone. Squid: every pot wins a squid, and whoever ends the round without one pays the others. Prize for one seat: money only that seat can win, by winning the pot.">Side game <select id="pfl-side-game">
+          <label class="pfl-wide" data-tip="A side game the table plays on top of the pots. Stand-up: win a pot and sit down, and the last player standing pays everyone. Squid: every pot wins a squid, and whoever ends the round without one pays the others. Seven-deuce: win a pot with 7-2 and the others pay you. Prize for one seat: money only that seat can win, by winning the pot.">Side game <select id="pfl-side-game">
             <option value="" selected>none</option>
             <option value="stand_up">Stand-up (nit game)</option>
             <option value="squid">Squid</option>
+            <option value="seven_deuce">Seven-deuce</option>
             <option value="seat_prize">Prize for one seat</option>
           </select></label>
           <div id="pfl-side-game-box" class="pfl-side-game" hidden></div>

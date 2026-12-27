@@ -347,7 +347,7 @@ async function applyExportedSpot(ex) {
   if (ex.rake_pct != null) $('cfg-rake').value = ex.rake_pct;
   if (ex.rake_cap != null) $('cfg-rakecap').value = ex.rake_cap;
   postflopIcm.set(ex.icm || null);
-  postflopSide.set(ex.side_gains);
+  postflopSide.set(ex.side_gains, ex.side_note);
   editor.setPlayer(1);
   await editor.setWeightsFromText(ex.range_ip);
   editor.setPlayer(0);
@@ -384,7 +384,7 @@ async function applyExportedThreeWay(ex) {
   if (ex.rake_pct != null) $('cfg-rake').value = ex.rake_pct;
   if (ex.rake_cap != null) $('cfg-rakecap').value = ex.rake_cap;
   postflopIcm.set(ex.icm || null);
-  postflopSide.set(ex.side_gains);
+  postflopSide.set(ex.side_gains, ex.side_note);
   for (let i = 0; i < 3; i++) await editor.setRangeText(THREE_SLOT + i, ex.ranges[i]);
   syncSeatNames();
   selectRangeTab(THREE_SLOT);

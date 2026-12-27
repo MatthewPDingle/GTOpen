@@ -11,6 +11,9 @@
 //! the round where it was. When players are all in for different amounts the
 //! main pot counts, the one they all play for.
 //!
+//! The seven-deuce game is the exception: its prize goes with the winner's
+//! cards ([`SideGame::SevenDeuce`]).
+//!
 //! The table is the change of what the rest of the round is worth to each
 //! seat. That needs an assumption about the hands still to come: every
 //! player is equally likely to win each of them. (In a stand-up game only
@@ -65,8 +68,28 @@ pub enum SideGame {
     /// seat does not win it, it stays up for later hands, where every player
     /// has the same chance of it.
     SeatPrize { amount: f64, seat: usize },
+    /// Seven-deuce: a player who wins the pot alone holding 7-2 gets
+    /// `amount` bb from each of the others. The one game here that depends
+    /// on the cards, so it has no [`SideGame::gains`]; the Preflop Lab
+    /// prices it by hand (`preflop/seven_deuce.rs`).
+    SevenDeuce {
+        amount: f64,
+        /// Suited 7-2 wins it too.
+        #[serde(default = "yes", skip_serializing_if = "is_yes")]
+        suited: bool,
+        /// Everyone dealt in pays. If not, only the players who did not fold
+        /// before the flop do.
+        #[serde(default = "yes", skip_serializing_if = "is_yes")]
+        everyone: bool,
+    },
 }
 
+fn yes() -> bool {
+    true
+}
+fn is_yes(x: &bool) -> bool {
+    *x
+}
 fn is_zero_count(x: &u32) -> bool {
     *x == 0
 }
@@ -310,14 +333,16 @@ impl SideGame {
                     return Err(format!("the prize seat {seat} is not one of the {n} seats"));
                 }
             }
+            SideGame::SevenDeuce { amount, .. } => amount_ok("amount", *amount)?,
         }
         Ok(())
     }
 
     /// What each seat gains when a given seat wins the pot alone, for a game
-    /// that passed `validate`. Every row adds up to zero.
-    pub fn gains(&self, n: usize) -> Gains {
-        match self {
+    /// that passed `validate`. Every row adds up to zero. `None` when it
+    /// depends on the winner's cards as well.
+    pub fn gains(&self, n: usize) -> Option<Gains> {
+        Some(match self {
             SideGame::StandUp { amount, standing } => Round {
                 price: Price {
                     each: *amount,
@@ -354,7 +379,8 @@ impl SideGame {
                 }
                 gains
             }
-        }
+            SideGame::SevenDeuce { .. } => return None,
+        })
     }
 }
 
@@ -414,7 +440,7 @@ mod tests {
             standing: standing.to_vec(),
         };
         game.validate(standing.len()).unwrap();
-        game.gains(standing.len())
+        game.gains(standing.len()).unwrap()
     }
 
     fn squid(amount: f64, held: &[u32], raised: (u32, f64), pots_left: Option<u32>) -> SideGame {
@@ -469,7 +495,7 @@ mod tests {
                 _ => 6,
             };
             game.validate(n).unwrap();
-            for row in game.gains(n) {
+            for row in game.gains(n).unwrap() {
                 assert!(row.iter().sum::<f64>().abs() < 1e-9, "{game:?}: {row:?}");
             }
         }
@@ -567,10 +593,12 @@ mod tests {
     #[test]
     fn squid_with_two_players_or_one_pot_left() {
         // two players without a squid: the pot decides who pays, as in a stand-up game
-        let g = squid(3.0, &[0, 0], (0, 0.0), None).gains(2);
+        let g = squid(3.0, &[0, 0], (0, 0.0), None).gains(2).unwrap();
         assert_eq!(g, stand_up(3.0, &[true, true]));
         // the last of a fixed number of pots, one of four without a squid
-        let g = squid(3.0, &[1, 1, 1, 0], (0, 0.0), Some(1)).gains(4);
+        let g = squid(3.0, &[1, 1, 1, 0], (0, 0.0), Some(1))
+            .gains(4)
+            .unwrap();
         // it pays 3 bb for each of 4 squids unless it wins now, three times in four
         for (w, want) in [(0, [3.0, 0.0, 0.0, -3.0]), (3, [-3.0, -3.0, -3.0, 9.0])] {
             for p in 0..4 {
@@ -585,7 +613,8 @@ mod tests {
             amount: 6.0,
             seat: 4,
         }
-        .gains(6);
+        .gains(6)
+        .unwrap();
         close(g[4][4], 5.0);
         close(g[4][0], -1.0);
         assert!(g[5].iter().all(|&x| x == 0.0));

@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.76.0 - 2026-12-28
+
+- Seven-deuce in the Preflop Lab. Pick "Seven-deuce" under "Side game", type what each player pays, and say whether suited 7-2 counts and who pays: everyone dealt in, or only the players who did not fold before the flop.
+- The solve pays the prize in every pot: when everyone folds, when the players are all in, and after the flop. With a prize to win, 7-2 bluffs its way to far more pots than its cards deserve, and GTOpen has learned from solved flops how many.
+- It works before the flop only. A flop you send to Setup/Solve Postflop is solved without the prize, and the page says so.
+- Not for tournaments. Games without it give the same results as before, at the same speed.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.75.1 - 2026-12-28
 
 - Preflop Lab, on the graphics card: tournament games and side games where everyone has the same stack check their accuracy faster. On a small NVIDIA card (a T4) a check of an eight-player bubble game at 20 bb takes 9 seconds instead of 13, and the solve holds about 1.2 GB less of the card's memory. Rounds take about as long as before.

@@ -60,6 +60,16 @@ fn standing(mut cfg: PreflopConfig) -> PreflopConfig {
     cfg
 }
 
+/// `game` with a prize for winning with 7-2.
+fn sevens(mut cfg: PreflopConfig) -> PreflopConfig {
+    cfg.side_game = Some(crate::side_game::SideGame::SevenDeuce {
+        amount: 4.0,
+        suited: true,
+        everyone: true,
+    });
+    cfg
+}
+
 #[test]
 fn blockers_match_the_cpu() {
     let cases: Vec<(&str, PreflopConfig, bool)> = vec![
@@ -107,6 +117,21 @@ fn blockers_match_the_cpu() {
         (
             "4 seats learned, side pots, side game",
             standing(game(4, "leafnet", Some(vec![12.0, 30.0, 6.0, 20.0]))),
+            false,
+        ),
+        (
+            "heads-up, seven-deuce",
+            sevens(game(2, "balanced", None)),
+            false,
+        ),
+        (
+            "3 seats learned, seven-deuce",
+            sevens(game(3, "leafnet", None)),
+            false,
+        ),
+        (
+            "4 seats learned, side pots, seven-deuce",
+            sevens(game(4, "leafnet", Some(vec![12.0, 30.0, 6.0, 20.0]))),
             false,
         ),
     ];

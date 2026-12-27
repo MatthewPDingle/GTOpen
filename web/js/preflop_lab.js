@@ -26,7 +26,7 @@ import { createLeafNet, NEW_GAME_MODEL, valueTip } from './preflop_leafnet.js';
 import { blockersConfig, blockersOf } from './preflop_blockers.js';
 import { anteBy, anteConfig, anteOf, sameAnte, usesBbAnte } from './preflop_ante.js';
 import { createSplashBox, sameSplash, usesSplash } from './preflop_splash.js';
-import { createSideGame, sameSideGame, usesSideGame } from './preflop_side_game.js';
+import { createSideGame, sameSideGame, usesSevenDeuce, usesSideGame } from './preflop_side_game.js';
 import { JAM_PCT_DEFAULT, jamConfig, jamPct, jamPctOf, sameJam, scenarioJamPct } from './preflop_jam.js';
 import { BRUSH_ACTIONS, DRAW_ORDER, pureBrush, setShare, brushParts, handBrush, brushText, rangeTotals, copyChart, pasteChart,
   wheelActions, nudgeHand, rememberMix, mixBrush, sameMix } from './preflop_brush.js';
@@ -1069,6 +1069,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       bbAnte: usesBbAnte(cfg),
       splash: usesSplash(cfg),
       sideGame: usesSideGame(cfg),
+      sevenDeuce: usesSevenDeuce(cfg),
       threeBetRake: usesThreeBetRake(cfg),
     };
     if (Object.values(requestedFeatures).some(Boolean)) {

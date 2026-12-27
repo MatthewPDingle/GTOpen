@@ -1937,7 +1937,7 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 .pfl-side-game[hidden], .pfl-side-worth[hidden] { display:none; }
 .pfl-side-game > label, .pfl-side-more > label { margin-top:6px; }
 .pfl-side-game > label:first-child { margin-top:0; }
-.pfl-side .pfl-side-game input { flex:none; width:72px; }
+.pfl-side .pfl-side-game input:not([type="checkbox"]) { flex:none; width:72px; }
 .pfl-side-field { margin-top:8px; font-size:12px; color:var(--ink-dim); }
 .pfl-side-seats { display:grid; grid-template-columns:repeat(auto-fill, minmax(46px, 1fr)); gap:4px; margin-top:5px; }
 .pfl-side-seats button { padding:5px 0; font:11px var(--font-data); color:var(--ink-faint); background:none;
@@ -2000,7 +2000,7 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 
 /* The side game of a flop from the Preflop Lab, under them */
 .postflop-side { margin: 10px 0 0; }
-.postflop-side[hidden], .postflop-side p[hidden] { display: none; }
+.postflop-side[hidden], .postflop-side p[hidden], .postflop-side label.check[hidden] { display: none; }
 .postflop-side label.check { display: flex; align-items: center; gap: 8px; font-size: 12px; width: fit-content; }
 .postflop-side label.check input { width: auto; }
 .postflop-side p { margin: 4px 0 0; font-size: 11px; line-height: 1.45; color: var(--ink-dim); }

@@ -1,8 +1,9 @@
 // Side games in the Preflop Lab's scenario form: the stand-up game, squid,
-// and a prize that only one seat can win. The form says how the round stands
-// before the hand; the server works out what winning the pot changes for
-// every seat (crates/solver/src/side_game.rs) and the solve counts it in
-// every pot.
+// a prize that only one seat can win, and seven-deuce. For the first three
+// the form says how the round stands before the hand; the server works out
+// what winning the pot changes for every seat
+// (crates/solver/src/side_game.rs) and the solve counts it in every pot.
+// Seven-deuce pays by the winner's cards, so it has no such number.
 //
 // A scenario keeps the game under `sideGame`, by seat NAME, so it survives a
 // change of the number of players; the engine's `side_game` has one entry
@@ -16,8 +17,8 @@
 
 export const SIDE_GAME_ICM_TIP = 'No side game while tournament payouts are on. Turn them off to pick one again.';
 
-const KINDS = ['stand_up', 'squid', 'seat_prize'];
-const USUAL_AMOUNT = { stand_up: 1, squid: 1, seat_prize: 10 };
+const KINDS = ['stand_up', 'squid', 'seat_prize', 'seven_deuce'];
+const USUAL_AMOUNT = { stand_up: 1, squid: 1, seat_prize: 10, seven_deuce: 5 };
 
 const num = value => {
   const v = Number(value);
@@ -31,6 +32,7 @@ const whole = value => Math.floor(num(value));
  *   { kind: 'stand_up', amount, seated: ['HJ'] }
  *   { kind: 'squid', amount, held: { SB: 2 }, raisedFrom, raisedAmount, potsLeft }
  *   { kind: 'seat_prize', amount, seat: 'SB' }
+ *   { kind: 'seven_deuce', amount, suited: true, everyone: true }
  */
 export function sideGameOf(saved, positions) {
   if (!saved || !KINDS.includes(saved.kind)) return null;
@@ -40,6 +42,9 @@ export function sideGameOf(saved, positions) {
   }
   if (saved.kind === 'seat_prize') {
     return { kind: 'seat_prize', amount, seat: positions.includes(saved.seat) ? saved.seat : positions.at(-2) };
+  }
+  if (saved.kind === 'seven_deuce') {
+    return { kind: 'seven_deuce', amount, suited: saved.suited !== false, everyone: saved.everyone !== false };
   }
   const held = {};
   for (const p of positions) if (whole(saved.held?.[p]) > 0) held[p] = whole(saved.held[p]);
@@ -61,6 +66,16 @@ export function sideGameConfig(saved, positions) {
   if (g.kind === 'seat_prize') {
     return { side_game: { kind: 'seat_prize', amount: g.amount, seat: positions.indexOf(g.seat) } };
   }
+  // the rules are left out when they are the usual ones, as the engine does
+  if (g.kind === 'seven_deuce') {
+    return {
+      side_game: {
+        kind: 'seven_deuce', amount: g.amount,
+        ...(g.suited ? {} : { suited: false }),
+        ...(g.everyone ? {} : { everyone: false }),
+      },
+    };
+  }
   return {
     side_game: {
       kind: 'squid', amount: g.amount, held: positions.map(p => g.held[p] || 0),
@@ -79,6 +94,7 @@ export function sideGameFromConfig(cfg) {
     return { kind: g.kind, amount: g.amount, seated: cfg.positions.filter((_, i) => !g.standing[i]) };
   }
   if (g.kind === 'seat_prize') return { kind: g.kind, amount: g.amount, seat: at(g.seat) };
+  if (g.kind === 'seven_deuce') return sideGameOf(g, cfg.positions);
   return sideGameOf({
     kind: g.kind, amount: g.amount, held: Object.fromEntries(g.held.map((n, i) => [at(i), n])),
     raisedFrom: g.raised_from, raisedAmount: g.raised_amount, potsLeft: g.pots_left,
@@ -87,6 +103,8 @@ export function sideGameFromConfig(cfg) {
 
 /** Whether a game needs a GTOpen program that knows side games. */
 export const usesSideGame = cfg => !!cfg?.side_game;
+/** Whether it needs one that knows seven-deuce, which came later. */
+export const usesSevenDeuce = cfg => cfg?.side_game?.kind === 'seven_deuce';
 
 /** Whether a saved scenario's side game is the form's (`cur` is the form). */
 export const sameSideGame = (scenario, cur, positions) =>
@@ -94,7 +112,7 @@ export const sameSideGame = (scenario, cur, positions) =>
 
 /** The game's name for a line of text, or '' without one. */
 export const sideGameName = cfg => ({
-  stand_up: 'stand-up game', squid: 'squid game', seat_prize: 'a prize for one seat',
+  stand_up: 'stand-up game', squid: 'squid game', seat_prize: 'a prize for one seat', seven_deuce: 'seven-deuce game',
 }[cfg?.side_game?.kind] || '');
 
 /** What winning the pot is worth to each player over not winning it, from
@@ -130,6 +148,13 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 const tipped = (node, tip) => { node.dataset.tip = tip; return node; };
+/** The small "?" whose tip also opens on a click. */
+function aboutDot(name) {
+  const dot = el('button', { type: 'button', className: 'info-dot', textContent: '?' });
+  dot.setAttribute('aria-label', name);
+  dot.setAttribute('data-tip-click', '');
+  return dot;
+}
 
 /**
  * The form's list and the fields of the game picked. `select` is the list
@@ -137,7 +162,7 @@ const tipped = (node, tip) => { node.dataset.tip = tip; return node; };
  * number-of-players control.
  */
 export function createSideGame({ select, box, players }, positionsFor, changed) {
-  let state = { kind: '', seated: [], held: {}, seat: 'SB', raisedFrom: '', raisedAmount: '', potsLeft: '', amounts: {} };
+  let state = { kind: '', seated: [], held: {}, seat: 'SB', raisedFrom: '', raisedAmount: '', potsLeft: '', suited: true, everyone: true, amounts: {} };
   let on = true; // false while tournament payouts hold the list at none
   const seats = () => positionsFor(+players.value);
   const scenario = () => (state.kind ? sideGameOf({ ...state, amount: amountOf(state.kind) }, seats()) : null);
@@ -145,12 +170,10 @@ export function createSideGame({ select, box, players }, positionsFor, changed) 
 
   const worth = el('p', { className: 'pfl-side-worth', hidden: true });
   const worthText = el('span');
-  worth.append(worthText, ' ', tipped(el('button', { type: 'button', className: 'info-dot', textContent: '?' }),
+  worth.append(worthText, ' ', tipped(aboutDot('About the value of winning the pot'),
     'The solve adds this to every pot, on top of the money in it. It is what the rest of the round changes by '
     + 'when this pot is won, if everyone wins the later pots equally often. A split pot changes nothing, and '
     + 'nothing of it is raked. The bb values the solve shows include it.'));
-  worth.querySelector('button').setAttribute('aria-label', 'About the value of winning the pot');
-  worth.querySelector('button').setAttribute('data-tip-click', '');
 
   function numberField(text, tip, value, set, { min = '0', step = 'any', placeholder = '' } = {}) {
     const input = el('input', { type: 'number', min, step, value: value || '', placeholder });
@@ -219,6 +242,22 @@ export function createSideGame({ select, box, players }, positionsFor, changed) 
     return tipped(el('label', {}, 'Only for ', pick), 'The one seat that can win the prize, by winning the pot.');
   }
 
+  function sevenDeuceRules() {
+    const suited = el('input', { type: 'checkbox', checked: state.suited });
+    suited.addEventListener('change', () => { state.suited = suited.checked; changed(); });
+    const who = el('select', {}, new Option('everyone dealt in', 'all'), new Option('only players who stay in', 'in'));
+    who.value = state.everyone ? 'all' : 'in';
+    who.addEventListener('change', () => { state.everyone = who.value === 'all'; changed(); });
+    return [
+      tipped(el('label', { className: 'chk' }, suited, ' suited 7-2 counts too'), 'Clear it when only offsuit 7-2 wins the prize at your table.'),
+      tipped(el('label', { className: 'pfl-wide' }, 'Who pays ', who),
+        'Who pays when somebody wins with 7-2. "Only players who stay in" leaves out everyone who folded before the flop, so a hand that ends there pays nothing.'),
+      el('p', { className: 'pfl-side-worth' }, 'A flop you send on is solved without it. ', tipped(aboutDot('About the seven-deuce prize'),
+        'The ranges before the flop count how often 7-2 wins the prize later in the hand, bluffs included. '
+        + 'Setup/Solve Postflop does not pay the prize. A split pot pays nobody, and the prize is not raked. The bb values the solve shows include it.')),
+    ];
+  }
+
   function render() {
     select.value = on ? state.kind : '';
     worth.hidden = true;
@@ -237,6 +276,10 @@ export function createSideGame({ select, box, players }, positionsFor, changed) 
       seat_prize: () => [
         amountField('Prize (bb)', 'What the seat gets on top of the pot when it wins. If it does not, the prize stays up for later hands.'),
         seatPicker(),
+      ],
+      seven_deuce: () => [
+        amountField('Each player pays (bb)', 'What each player pays to whoever wins the pot with 7-2, on top of the pot. Winning without showing counts too.'),
+        ...sevenDeuceRules(),
       ],
     }[state.kind]();
     box.replaceChildren(...fields, worth);
@@ -257,6 +300,7 @@ export function createSideGame({ select, box, players }, positionsFor, changed) 
       state = {
         kind: g?.kind || '', seated: g?.seated || [], held: { ...g?.held }, seat: g?.seat || 'SB',
         raisedFrom: g?.raisedFrom || '', raisedAmount: g?.raisedAmount || '', potsLeft: g?.potsLeft || '',
+        suited: g?.suited !== false, everyone: g?.everyone !== false,
         amounts: g ? { [g.kind]: g.amount } : {},
       };
       render();

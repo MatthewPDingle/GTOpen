@@ -36,6 +36,7 @@ mod continuation;
 mod pairwise;
 pub mod removal;
 pub mod rnr;
+mod seven_deuce;
 pub mod shape;
 pub use continuation::{ContinuationEstimate, ContinuationPlayerValue};
 mod compare;
@@ -1101,6 +1102,9 @@ pub struct PreflopSolver {
     /// Per-terminal prize changes when the game has ICM payouts, or chips
     /// and side-game money when it has a side game.
     pub(crate) icm: Option<Arc<icm::IcmTables>>,
+    /// The prize for winning with 7-2, in a seven-deuce game. It is paid on
+    /// top of the chip values, so such a game has no `side` and no `icm`.
+    pub(crate) seven_deuce: Option<Arc<seven_deuce::SevenDeuce>>,
     /// Cooperative stop for long traversals: checked at the parallel
     /// fan-out nodes (depth < PAR_DEPTH), so a stop request aborts a pass
     /// within a fraction of an iteration instead of after a whole one.
@@ -1194,7 +1198,7 @@ impl PreflopSolver {
         rake_pct: f64,
         rake_cap: f64,
     ) -> Result<[Vec<f32>; 2], String> {
-        if self.n != 2 || self.icm.is_some() {
+        if self.n != 2 || self.pays_beyond_chips() {
             return Err("hu_leaf_values needs a plain two-seat game".into());
         }
         let saved = (
@@ -1316,7 +1320,11 @@ impl PreflopSolver {
                  multipliers, the raise cap, or limps."
             ));
         }
-        let side = cfg.side_game.as_ref().map(|game| Arc::new(game.gains(n)));
+        let side = cfg
+            .side_game
+            .as_ref()
+            .and_then(|game| game.gains(n))
+            .map(Arc::new);
         let mut s = PreflopSolver {
             cfg,
             side,
@@ -1345,6 +1353,7 @@ impl PreflopSolver {
             multiway: Some(multiway::CoupledDeck::shared()),
             three_way: None,
             icm: None,
+            seven_deuce: None,
             stop_flag: None,
             contextual_cache: Default::default(),
             trust: None,
@@ -1363,6 +1372,7 @@ impl PreflopSolver {
         } else if let Some(gains) = &s.side {
             s.icm = Some(Arc::new(icm::IcmTables::build_side(&s, gains)));
         }
+        s.seven_deuce = seven_deuce::SevenDeuce::build(&s).map(Arc::new);
         if s.cfg.realization == "leafnet" {
             s.install_leaf_model()?;
             s.install_leaf3()?;
@@ -1475,6 +1485,18 @@ impl PreflopSolver {
             };
         }
         out
+    }
+
+    /// Whether terminals pay something other than chips alone: tournament
+    /// prizes or a side game.
+    pub(crate) fn pays_beyond_chips(&self) -> bool {
+        self.icm.is_some() || self.seven_deuce.is_some()
+    }
+
+    /// Whether money moves besides the pot, to and from players who folded
+    /// too: a game with a side game.
+    pub(crate) fn has_side_game(&self) -> bool {
+        self.side.is_some() || self.seven_deuce.is_some()
     }
 
     /// What a side game adds to a pot the seats in `live` play for (0
@@ -2743,17 +2765,7 @@ impl PreflopSolver {
         if let Some(tables) = &self.icm {
             // the others' reach mass: one number, or one per class with card removal
             let mut prob = [1f64; NUM_CLASSES];
-            let plain = if self.cfg.card_removal {
-                removal::reach_chances(p, reaches, &mut prob)
-            } else {
-                let mut plain = 1f64;
-                for (_, reach) in reaches.iter().enumerate().filter(|&(q, _)| q != p) {
-                    plain *= reach.iter().sum::<f32>() as f64;
-                }
-                prob.fill(plain);
-                plain
-            };
-            if plain <= 0.0 {
+            if self.others_reach(p, reaches, &mut prob) <= 0.0 {
                 out.iter_mut().for_each(|v| *v = 0.0);
                 return;
             }
@@ -2761,6 +2773,27 @@ impl PreflopSolver {
             return;
         }
         self.chip_terminal_value(node, p, reaches, out);
+        if let Some(game) = &self.seven_deuce {
+            let mut prob = [1f64; NUM_CLASSES];
+            if self.others_reach(p, reaches, &mut prob) > 0.0 {
+                self.add_seven_deuce(game, node, p, reaches, &prob, out);
+            }
+        }
+    }
+
+    /// The reach mass of everyone but `p` (their product), per class of `p`
+    /// into `prob`: one number, or one per class with card removal. Returns
+    /// the plain product.
+    fn others_reach(&self, p: usize, reaches: &[Vec<f32>], prob: &mut [f64; NUM_CLASSES]) -> f64 {
+        if self.cfg.card_removal {
+            return removal::reach_chances(p, reaches, prob);
+        }
+        let mut plain = 1f64;
+        for (_, reach) in reaches.iter().enumerate().filter(|&(q, _)| q != p) {
+            plain *= reach.iter().sum::<f32>() as f64;
+        }
+        prob.fill(plain);
+        plain
     }
 
     /// Terminal chip deltas for traverser p (per class), times the product of
@@ -3467,6 +3500,9 @@ pub struct PreflopExport {
     /// flop's order (games with a side game): `TreeConfig.side_gains`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub side_gains: Option<Gains>,
+    /// What of the side game the flop leaves out, for the page to say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side_note: Option<&'static str>,
 }
 
 /// A three-live flop exported to the 3-way postflop solver (postflop action
@@ -3486,6 +3522,9 @@ pub struct PreflopExport3 {
     /// flop's order (games with a side game): `TreeConfig.side_gains`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub side_gains: Option<Gains>,
+    /// What of the side game the flop leaves out, for the page to say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side_note: Option<&'static str>,
 }
 
 impl PreflopSolver {
@@ -3525,6 +3564,14 @@ impl PreflopSolver {
             field_groups: icm.field_groups.clone(),
             bounties,
         })
+    }
+
+    /// A flop leaves the seven-deuce prize out: the postflop solver has no
+    /// payoff that depends on the winner's cards.
+    fn export_side_note(&self) -> Option<&'static str> {
+        self.seven_deuce
+            .as_ref()
+            .map(|_| "This flop is solved without the seven-deuce prize.")
     }
 
     /// The side game's part of a flop between `flop`: what each of them gains
@@ -3916,6 +3963,7 @@ impl PreflopSolver {
             rake_cap: self.cfg.rake_cap,
             icm: self.export_icm(nd, &seats, false),
             side_gains: self.export_side(&seats),
+            side_note: self.export_side_note(),
         })
     }
 
@@ -3968,6 +4016,7 @@ impl PreflopSolver {
             rake_cap: self.cfg.rake_cap,
             icm: self.export_icm(nd, &[oop, ip], true),
             side_gains: self.export_side(&[oop, ip]),
+            side_note: self.export_side_note(),
         })
     }
 

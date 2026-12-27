@@ -257,6 +257,7 @@ fn the_seats_together_pay_the_rake_and_nothing_else() {
             // three or more: who else wins is range against range, a shade off
             let most = game
                 .gains(4)
+                .unwrap()
                 .iter()
                 .flatten()
                 .fold(0f64, |m, x| m.max(x.abs()));
@@ -393,6 +394,257 @@ fn refused_where_it_makes_no_sense() {
     assert!(err(with(four("balanced"), stand_up(3.0, &[true; 3]))).contains("4 seats"));
     assert!(err(with(four("balanced"), stand_up(-3.0, &[true; 4]))).contains("amount"));
     let mut prizes = with(four("balanced"), stand_up(3.0, &[true; 4]));
+    prizes.rake_pct = 0.0;
+    prizes.icm = serde_json::from_value(
+        serde_json::json!({"payouts": [50.0, 30.0, 20.0], "field": [20.0, 20.0]}),
+    )
+    .unwrap();
+    assert!(err(prizes).contains("tournament payouts"));
+}
+
+// ---- seven-deuce: the prize goes with the winner's cards ----
+
+fn seven_deuce(amount: f64, suited: bool, everyone: bool) -> SideGame {
+    SideGame::SevenDeuce {
+        amount,
+        suited,
+        everyone,
+    }
+}
+
+/// 7-2 offsuit and suited.
+fn sevens() -> [usize; 2] {
+    [class_index(5, 0, false), class_index(5, 0, true)]
+}
+
+/// What the prize adds to every hand of seat `p` at `node`, per unit of the
+/// others' reach.
+fn prize(
+    side: &PreflopSolver,
+    plain: &PreflopSolver,
+    node: usize,
+    p: usize,
+    w: &[Vec<f32>],
+) -> Vec<f64> {
+    let (mut a, mut b) = ([0f32; NUM_CLASSES], [0f32; NUM_CLASSES]);
+    side.terminal_value(node, p, w, &mut a);
+    plain.terminal_value(node, p, w, &mut b);
+    let mut prob = [0f64; NUM_CLASSES];
+    side.others_reach(p, w, &mut prob);
+    (0..NUM_CLASSES)
+        .map(|h| (a[h] - b[h]) as f64 / prob[h])
+        .collect()
+}
+
+fn pair(c: PreflopConfig, game: SideGame) -> (PreflopSolver, PreflopSolver) {
+    (
+        PreflopSolver::new(with(c.clone(), game), table()).unwrap(),
+        PreflopSolver::new(c, table()).unwrap(),
+    )
+}
+
+/// The winner is paid when it holds 7-2, by everyone dealt in: the players
+/// who folded pay by the chance that it does, given their own cards.
+#[test]
+fn seven_deuce_is_paid_when_everyone_folds() {
+    let mut c = four("balanced");
+    c.card_removal = true;
+    let any: Vec<Vec<f32>> = vec![(0..NUM_CLASSES).map(class_prob).collect(); 4];
+    let [off, suited] = sevens();
+    for (counts, of) in [(true, 16.0), (false, 12.0)] {
+        let (s, plain) = pair(c.clone(), seven_deuce(5.0, counts, true));
+        let (node, _) = walk(&s, &["Fold", "Raise 2.5", "Fold", "Fold"]);
+        let won = prize(&s, &plain, node, 1, &any);
+        assert!((won[off] - 15.0).abs() < 1e-4, "{}", won[off]);
+        assert!((won[suited] - if counts { 15.0 } else { 0.0 }).abs() < 1e-4);
+        assert!(won[class_index(12, 12, false)].abs() < 1e-4);
+        for p in [0, 2, 3] {
+            let paid = prize(&s, &plain, node, p, &any);
+            // of the 1,225 hands the button can hold beside two aces
+            let aces = paid[class_index(12, 12, false)];
+            assert!((aces + 5.0 * of / 1225.0).abs() < 1e-4, "seat {p}: {aces}");
+            // a seven and a deuce leave it fewer of them
+            assert!(paid[off] > 0.75 * aces, "{} {aces}", paid[off]);
+        }
+    }
+    // only players who did not fold pay: nobody is left to
+    let (s, plain) = pair(c, seven_deuce(5.0, true, false));
+    let (node, _) = walk(&s, &["Fold", "Raise 2.5", "Fold", "Fold"]);
+    for p in 0..4 {
+        assert!(prize(&s, &plain, node, p, &any).iter().all(|&x| x == 0.0));
+    }
+}
+
+/// All in: 7-2 is paid as often as it wins the pot alone.
+#[test]
+fn seven_deuce_all_in_is_paid_by_the_cards() {
+    let [off, suited] = sevens();
+    let aces = class_index(12, 12, false);
+    let only = |class: usize| {
+        let mut v = vec![0f32; NUM_CLASSES];
+        v[class] = 1.0;
+        v
+    };
+    let any: Vec<f32> = (0..NUM_CLASSES).map(class_prob).collect();
+    for (everyone, payers) in [(true, 3.0), (false, 1.0)] {
+        let (s, plain) = pair(four("balanced"), seven_deuce(4.0, true, everyone));
+        let (node, _) = walk(&s, &["Fold", "All-in", "Fold", "Call"]);
+        let w = vec![any.clone(), only(off), any.clone(), only(aces)];
+        let won = prize(&s, &plain, node, 1, &w)[off] / (4.0 * payers);
+        assert!((0.07..0.16).contains(&won), "7-2 beats aces {won}");
+        // the aces and, if they pay, the players who folded lose just that
+        let aces_lose = prize(&s, &plain, node, 3, &w)[aces];
+        assert!((aces_lose + 4.0 * won).abs() < 1e-3, "{aces_lose}");
+        for p in [0, 2] {
+            let x = prize(&s, &plain, node, p, &w)[aces];
+            assert!((x + if everyone { 4.0 * won } else { 0.0 }).abs() < 1e-3);
+        }
+        // 7-2 against itself is a split far more often than not
+        let w = vec![any.clone(), only(off), any.clone(), only(suited)];
+        let won = prize(&s, &plain, node, 1, &w)[off];
+        assert!(won < 4.0 * payers * 0.1, "{won}");
+    }
+    // three players: between what it has against either and against both at once
+    let (s, plain) = pair(four("balanced"), seven_deuce(4.0, true, true));
+    let (node, _) = walk(&s, &["Fold", "All-in", "Call", "Call"]);
+    let kings = class_index(11, 11, false);
+    let w = vec![any.clone(), only(off), only(kings), only(aces)];
+    let won = prize(&s, &plain, node, 1, &w)[off] / 12.0;
+    assert!((0.03..0.12).contains(&won), "{won}");
+}
+
+/// What the prize gives one player it takes from the others, on every kind of
+/// pot, and at a flop with chips behind 7-2 takes more than its cards win.
+#[test]
+fn seven_deuce_adds_up_to_nothing() {
+    let w = weights(4);
+    let all: f64 = w.iter().map(|w| w.iter().sum::<f32>() as f64).product();
+    let mut short = four("raw");
+    short.stacks = Some(vec![12.0, 30.0, 6.0, 20.0]);
+    short.ante = 0.1;
+    let mut blockers = four("balanced");
+    blockers.card_removal = true;
+    for (c, everyone) in [
+        (four("raw"), true),
+        (short, true),
+        (blockers.clone(), true),
+        (blockers, false),
+    ] {
+        let (s, plain) = pair(c, seven_deuce(5.0, true, everyone));
+        let (mut two, mut more, mut most) = (0f64, 0f64, 0f64);
+        for (node, nd) in s.nodes.iter().enumerate() {
+            if nd.kind == KIND_ACTION {
+                continue;
+            }
+            let (a, b) = (totals(&s, node, &w), totals(&plain, node, &w));
+            let sum = a.iter().zip(&b).map(|(x, y)| x - y).sum::<f64>().abs() / all;
+            let gross = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).sum::<f64>() / all;
+            most = most.max(gross);
+            if nd.kind == KIND_FOLD_WIN || nd.live.count_ones() == 2 {
+                two = two.max(sum);
+            } else {
+                more = more.max(sum);
+            }
+        }
+        assert!(most > 0.05, "{most}");
+        // several players' chances are put together range by range
+        // and with blockers a flop's average leaves out the cards 7-2 holds
+        let near = if s.cfg.card_removal { 0.02 } else { 1e-4 };
+        assert!(two < near * most, "two players: {two} of {most} bb");
+        assert!(more < 0.04 * most, "more: {more} of {most} bb");
+        if !everyone {
+            continue;
+        }
+        let (flop, _) = walk(&s, &["Fold", "Raise 2.5", "Fold", "Call"]);
+        let stake = &s.seven_deuce.as_ref().unwrap().stakes;
+        let stake = stake.iter().find(|x| x.node == flop as u32).unwrap();
+        if s.cfg.stacks.is_none() {
+            assert_eq!(stake.decided, seven_deuce::Decided::Flop);
+            let [off, _] = sevens();
+            let won = prize(&s, &plain, flop, 1, &w)[off] / 15.0;
+            assert!((0.33..0.65).contains(&won), "{won}");
+        }
+    }
+}
+
+/// A prize for next to nothing is the game without one, learned flop values
+/// included, and a real one is worth raising 7-2 for.
+#[test]
+fn seven_deuce_brings_seven_deuce_into_the_pot() {
+    let mut c = four("leafnet");
+    c.leaf_net_3p = Some("v1".into());
+    c.limp = false;
+    let solve = |game: Option<SideGame>| {
+        let mut c = c.clone();
+        c.side_game = game;
+        let mut s = PreflopSolver::new(c, table()).unwrap();
+        for round in 0..60 {
+            if round % 10 == 5 {
+                s.refresh_leaf_values().unwrap();
+                s.refresh_leaf3_values().unwrap();
+            }
+            s.iterate();
+        }
+        s
+    };
+    let (plain, tiny, five) = (
+        solve(None),
+        solve(Some(seven_deuce(1e-7, true, true))),
+        solve(Some(seven_deuce(5.0, true, true))),
+    );
+    assert!(tiny.side.is_none() && tiny.icm.is_none());
+    let (btn, _) = walk(&plain, &["Fold"]);
+    let folds = |s: &PreflopSolver, h: usize| s.average_strategy(btn)[h] as f64;
+    for h in 0..NUM_CLASSES {
+        assert!(
+            (folds(&plain, h) - folds(&tiny, h)).abs() < 1e-3,
+            "class {h}"
+        );
+    }
+    let [off, suited] = sevens();
+    assert!(folds(&plain, off) > 0.9, "{}", folds(&plain, off));
+    assert!(folds(&five, off) < 0.05 && folds(&five, suited) < 0.05);
+    let evs = five.evs();
+    let paid = plain.evs().iter().sum::<f64>();
+    assert!((evs.iter().sum::<f64>() - paid).abs() < 0.05, "{evs:?}");
+}
+
+#[test]
+fn seven_deuce_saves_exports_and_refuses() {
+    let game = seven_deuce(5.0, false, false);
+    let text = serde_json::to_string(&game).unwrap();
+    assert!(text.contains(r#""kind":"seven_deuce""#), "{text}");
+    assert_eq!(serde_json::from_str::<SideGame>(&text).unwrap(), game);
+    assert_eq!(
+        serde_json::from_str::<SideGame>(r#"{"kind":"seven_deuce","amount":5}"#).unwrap(),
+        seven_deuce(5.0, true, true)
+    );
+    let path = std::env::temp_dir().join(format!("gtopen-72-{}.gtop", std::process::id()));
+    let name = path.to_str().unwrap();
+    let c = with(four("balanced"), game.clone());
+    let mut s = PreflopSolver::new(c, table()).unwrap();
+    s.iterate();
+    s.save_game(name).unwrap();
+    assert!(std::fs::read(&path).unwrap().starts_with(b"GTOPREFLOPF\n"));
+    let mut loaded = PreflopSolver::load_game(name, table()).unwrap();
+    assert_eq!(loaded.cfg.side_game, Some(game.clone()));
+    s.iterate();
+    loaded.iterate();
+    assert_eq!(s.arena_snapshot(), loaded.arena_snapshot());
+    std::fs::remove_file(path).unwrap();
+    // a flop is solved without the prize, and says so
+    let (_, steps) = walk(&s, &["Fold", "Raise 2.5", "Fold", "Call"]);
+    let out = s.export_spot(&steps).unwrap();
+    assert!(out.side_gains.is_none() && out.side_note.unwrap().contains("seven-deuce"));
+    let estimate = s.node_view(&steps).unwrap().continuation.unwrap();
+    assert!(estimate.note.contains("seven-deuce"));
+    assert!(
+        (estimate.unallocated_bb - s.rake_of(5.5)).abs() < 0.1,
+        "{estimate:?}"
+    );
+    let err = |c: PreflopConfig| PreflopSolver::new(c, table()).err().unwrap();
+    assert!(err(with(four("balanced"), seven_deuce(0.0, true, true))).contains("amount"));
+    let mut prizes = with(four("balanced"), game);
     prizes.rake_pct = 0.0;
     prizes.icm = serde_json::from_value(
         serde_json::json!({"payouts": [50.0, 30.0, 20.0], "field": [20.0, 20.0]}),

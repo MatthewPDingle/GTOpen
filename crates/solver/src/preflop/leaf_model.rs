@@ -507,9 +507,16 @@ impl PreflopSolver {
     /// The learned correction for seat `p` at terminal `node`, if any.
     #[inline]
     pub(super) fn leaf_correction(&self, node: usize, p: usize) -> Option<&[f32]> {
+        let at = self.leaf_correction_start(node, p)?;
+        self.leaf.as_ref()?.corr.get(at..at + NUM_CLASSES)
+    }
+
+    /// Where it starts in the corrections of all terminals.
+    #[inline]
+    pub(super) fn leaf_correction_start(&self, node: usize, p: usize) -> Option<usize> {
         let st = self.leaf.as_ref()?;
         let k = *st.slot.get(node)?;
-        if k == NO_SLOT || st.corr.is_empty() {
+        if k == NO_SLOT {
             return None;
         }
         let side = if st.seats[k as usize][0] as usize == p {
@@ -517,8 +524,7 @@ impl PreflopSolver {
         } else {
             1
         };
-        let at = (k as usize * 2 + side) * NUM_CLASSES;
-        Some(&st.corr[at..at + NUM_CLASSES])
+        Some((k as usize * 2 + side) * NUM_CLASSES)
     }
 
     pub fn leaf_refresh_due(&self, iteration: u32) -> bool {

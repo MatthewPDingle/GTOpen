@@ -79,7 +79,7 @@ impl PreflopGpu {
         // ICM games (and side games) keep the normal plan, whose terminal kernels read the
         // per-traverser ICM coefficients; so does the trust dial, whose
         // passes swap the seat modes those kernels read.
-        let normal = if s.icm.is_some() {
+        let normal = if s.pays_beyond_chips() {
             Some("ICM games and side games use the normal GPU plan")
         } else if s.rnr_active().is_some() {
             Some("the trust dial uses the normal GPU plan")
