@@ -48,6 +48,14 @@ pub struct MwTreeConfig {
     /// three players in the order of the tree. The main pot decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side_gains: Option<crate::side_game::Gains>,
+    /// Tree shape switch for old saves. Until 1.74.0 a player with chips the
+    /// others cannot match had the all-in threshold measured on the whole
+    /// stack, and an all-in for less than a full raise let a player who had
+    /// already acted raise again. Unset builds the tree without either;
+    /// `save::read_head` sets `Some(true)` for a save from before, so its
+    /// numbers still fit their tree. Equal stacks give the same tree both ways.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_unequal_stacks: Option<bool>,
 }
 
 fn default_allin_threshold() -> f64 {
@@ -76,6 +84,7 @@ impl MwTreeConfig {
             max_raises: default_max_raises(),
             icm: None,
             side_gains: None,
+            old_unequal_stacks: None,
         }
     }
 }
@@ -140,6 +149,9 @@ struct St {
     last_increment: f64,
     num_raises: u8,
     acted: [bool; NP],
+    /// The bet each player had in front of them when they last acted on this
+    /// street, their own bet or raise included.
+    faced: [Option<f64>; NP],
     live: u8,
     allin: u8,
     /// Cards dealt below the root board (skip their chance slots).
@@ -240,6 +252,7 @@ impl<'a> MwTreeBuilder<'a> {
             last_increment: 0.0,
             num_raises: 0,
             acted: [false; NP],
+            faced: [None; NP],
             live: (1 << NP) - 1,
             allin: 0,
             dealt: 0,
@@ -295,6 +308,12 @@ impl<'a> MwTreeBuilder<'a> {
             .fold(0.0, f64::max);
         let own_max = st.street_bet[me] + behind;
         let max_to = own_max.min(cover.max(hi));
+        let old = self.cfg.old_unequal_stacks == Some(true);
+        let allin_from = self.cfg.allin_threshold * if old { own_max } else { max_to };
+        // All-ins for less than a full raise do not let a player who already
+        // acted raise again, unless together they add up to one.
+        let reopened =
+            old || st.faced[me].is_none_or(|faced| hi - faced >= st.last_increment - EPS);
         let sizing = &self.cfg.sizing[me][st.street as usize];
         let mut out = Vec::new();
         if facing > EPS {
@@ -302,6 +321,7 @@ impl<'a> MwTreeBuilder<'a> {
             out.push(Action::Call(hi.min(own_max)));
             let can_raise = behind > facing + EPS
                 && st.num_raises < self.cfg.max_raises
+                && reopened
                 && others_can_act
                 && max_to > hi + EPS;
             if can_raise {
@@ -323,7 +343,7 @@ impl<'a> MwTreeBuilder<'a> {
                     if to < min_to {
                         to = min_to;
                     }
-                    if to >= max_to - EPS || to >= self.cfg.allin_threshold * own_max - EPS {
+                    if to >= max_to - EPS || to >= allin_from - EPS {
                         to = max_to;
                     }
                     if to > hi + EPS {
@@ -353,7 +373,7 @@ impl<'a> MwTreeBuilder<'a> {
                     if to <= EPS {
                         continue;
                     }
-                    if to >= max_to - EPS || to >= self.cfg.allin_threshold * own_max - EPS {
+                    if to >= max_to - EPS || to >= allin_from - EPS {
                         to = max_to;
                     }
                     tos.push(to);
@@ -406,6 +426,11 @@ impl<'a> MwTreeBuilder<'a> {
     fn apply(&mut self, st0: &St, a: Action) -> Result<u32, String> {
         let mut st = st0.clone();
         let me = st.to_act as usize;
+        let hi = (0..NP)
+            .filter(|&i| st.live & (1 << i) != 0)
+            .map(|i| st.street_bet[i])
+            .fold(0.0, f64::max);
+        st.faced[me] = Some(hi);
         match a {
             Action::Fold => {
                 st.live &= !(1 << me);
@@ -424,10 +449,7 @@ impl<'a> MwTreeBuilder<'a> {
                 }
             }
             Action::Bet(to) | Action::Raise(to) => {
-                let hi = (0..NP)
-                    .filter(|&i| st.live & (1 << i) != 0)
-                    .map(|i| st.street_bet[i])
-                    .fold(0.0, f64::max);
+                st.faced[me] = Some(to);
                 st.last_increment = st.last_increment.max(to - hi);
                 if matches!(a, Action::Raise(_)) {
                     st.num_raises += 1;
@@ -498,6 +520,7 @@ impl<'a> MwTreeBuilder<'a> {
             cs.last_increment = 0.0;
             cs.num_raises = 0;
             cs.acted = [false; NP];
+            cs.faced = [None; NP];
             cs.dealt |= m;
             kids[card as usize] = if active <= 1 {
                 // All-in runout: no more decisions.
