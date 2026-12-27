@@ -14,6 +14,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Games without a side game give the same results as before, at the same speed.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
+## 1.73.7 - 2026-12-27
+
+- Three-player spots after the flop take a little less graphics card memory on boards where some suits are interchangeable, such as those with two or more cards of one suit. K♠9♠4♠ with 20 bb in the pot and 90 behind needs at least 1.1 GB instead of 1.4, K♠9♠4♣ 1.7 instead of 1.8, and at full precision they take 5% and 1% less. That matters on cards with little memory, where a spot that just missed can now fit. Unpaired flops of three suits need what they did.
+- Speed stays the same.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, who found and built it (pull request 338).
+
 ## 1.73.6 - 2026-12-27
 
 - On Windows, GTOpen now sees how much graphics card memory is really free. The figure it used left out what your browser, the desktop and other programs hold, so a big solve could be planned too large and spill into normal memory, where it crawls. Such a solve now runs in the memory there is: in smaller numbers, or a part at a time. Closing other programs before you press SOLVE gives it more room.
