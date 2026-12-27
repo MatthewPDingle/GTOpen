@@ -8,6 +8,10 @@ import { cleanName, cleanPositions, positionLabel, tabLabel, samePositions, with
 assert.equal(cleanName('  BB '), 'BB');
 assert.equal(cleanName('UTG+1'), 'UTG+1');
 assert.equal(cleanName('<b>BTN</b>'), 'bBTN/b');
+assert.equal(cleanName('<img src=x onerror=alert(1)>'), 'img src=x on');
+assert.equal(cleanName('  "CO" & \'x\' `y`  '), 'CO  x y');
+assert.equal(cleanName('hello world !'), 'hello world');
+assert.equal(cleanName('<>&"\'`'), '');
 assert.equal(cleanName('a-very-long-seat-name'), 'a-very-long-');
 for (const none of [null, undefined, '', '   ']) assert.equal(cleanName(none), '');
 
