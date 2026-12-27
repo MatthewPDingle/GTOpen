@@ -315,6 +315,7 @@ pub(crate) async fn add(
                     });
                     return Ok(Some(serde_json::json!({
                         "ok": true, "queued": true, "position": waiting.len(), "id": id,
+                        "behind_hands": hands_running,
                     })));
                 }
                 Ok(None)
@@ -658,6 +659,7 @@ mod tests {
             (first["queued"].as_bool(), first["position"].as_u64()),
             (Some(true), Some(1))
         );
+        assert_eq!(first["behind_hands"].as_bool(), Some(true));
         // Duplicate of a waiting name still 409s.
         let (status, _) = post(&app, "/api/reports/queue", body("earlier")).await;
         assert_eq!(status, StatusCode::CONFLICT);
