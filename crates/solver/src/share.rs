@@ -34,7 +34,7 @@ use crate::{
     cards::{combo_from_index, parse_cards, rank, suit},
     datagen::{self, ExampleInputs, ExampleRecord},
     game::SpotConfig,
-    preflop::equity::{class_index, NUM_CLASSES},
+    preflop::equity::{NUM_CLASSES, class_index},
     range::Range,
     tree::{BetSize, StreetSizing, TreeConfig},
 };

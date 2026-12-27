@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use solver::{
-    cfr::Algorithm, gpu::GpuSolver, parse_sizes, LockMode, Solver, Spot, SpotConfig, StreetSizing,
-    TreeConfig,
+    LockMode, Solver, Spot, SpotConfig, StreetSizing, TreeConfig, cfr::Algorithm, gpu::GpuSolver,
+    parse_sizes,
 };
 fn hash(bytes: &[u8]) -> String {
     format!(

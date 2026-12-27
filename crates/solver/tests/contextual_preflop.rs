@@ -1,19 +1,17 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use solver::preflop::{
+    BucketPolicy, PreflopConfig, PreflopSolver, ProfileResponse, SeatProfile,
     contextual::{self, Entry},
     equity::EquityTable,
-    BucketPolicy, PreflopConfig, PreflopSolver, ProfileResponse, SeatProfile,
 };
 
 fn cfg() -> PreflopConfig {
     serde_json::from_value(serde_json::json!({"positions":["BTN","SB","BB"],"stack":100,"posts":[0,0.5,1],"limp":true,"open_raises":[2.5],"raise_mults":[3],"max_raises":3,"add_allin":false,"realization":"raw"})).unwrap()
 }
 fn table() -> Arc<EquityTable> {
-    static TABLE: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    TABLE
-        .get_or_init(|| Arc::new(EquityTable::build(100)))
-        .clone()
+    static TABLE: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(100)));
+    TABLE.clone()
 }
 fn profile(active: bool) -> SeatProfile {
     let p = BucketPolicy {
@@ -168,18 +166,20 @@ fn contextual_adaptation_locks_and_hero_take_precedence() {
         .unwrap()
         .adaptive_from = None;
     s.lock_point(&p, None).unwrap();
-    assert!(s
-        .contextual_status(node)
-        .unwrap()
-        .note
-        .contains("Point lock"));
+    assert!(
+        s.contextual_status(node)
+            .unwrap()
+            .note
+            .contains("Point lock")
+    );
     s.unlock_point(&p).unwrap();
     s.set_hero(Some(0)).unwrap();
-    assert!(s
-        .contextual_status(node)
-        .unwrap()
-        .note
-        .contains("Hero mode"));
+    assert!(
+        s.contextual_status(node)
+            .unwrap()
+            .note
+            .contains("Hero mode")
+    );
 }
 
 #[test]
@@ -212,16 +212,19 @@ fn contextual_version_is_validated_before_table_mutation() {
     let mut s = solver(false);
     let mut p = profile(true);
     p.response.as_mut().unwrap().contextual_reraise = Some("nonexistent".into());
-    assert!(s
-        .set_table(vec![false; 3], vec![Some(p); 3])
-        .unwrap_err()
-        .contains("unknown contextual"));
-    assert!(s.seat_profiles[0]
-        .as_ref()
-        .unwrap()
-        .response
-        .as_ref()
-        .unwrap()
-        .contextual_reraise
-        .is_none());
+    assert!(
+        s.set_table(vec![false; 3], vec![Some(p); 3])
+            .unwrap_err()
+            .contains("unknown contextual")
+    );
+    assert!(
+        s.seat_profiles[0]
+            .as_ref()
+            .unwrap()
+            .response
+            .as_ref()
+            .unwrap()
+            .contextual_reraise
+            .is_none()
+    );
 }

@@ -13,7 +13,7 @@
 //! Takes the card's turn itself, for the solve alone.
 use std::{io::Write, sync::Arc, time::Instant};
 
-use solver::{gpu_turn::GpuTurn, Solver, Spot, SpotConfig, Storage};
+use solver::{Solver, Spot, SpotConfig, Storage, gpu_turn::GpuTurn};
 
 struct Out(std::io::BufWriter<std::fs::File>);
 impl Out {
@@ -76,7 +76,7 @@ fn postflop(args: &[String]) {
         #[cfg(not(feature = "gpu"))]
         s.iterate();
         out.line(serde_json::json!({"event": "round", "round": round, "seconds": t.elapsed().as_secs_f64()}));
-        if round % every != 0 {
+        if !round.is_multiple_of(every) {
             continue;
         }
         let t = Instant::now();
@@ -106,7 +106,7 @@ fn postflop(args: &[String]) {
 }
 
 fn preflop(args: &[String]) {
-    use solver::preflop::{equity::EquityTable, PreflopConfig, PreflopSolver};
+    use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable};
     let cfg: PreflopConfig =
         serde_json::from_str(&std::fs::read_to_string(&args[2]).expect("config file"))
             .expect("config");
@@ -134,7 +134,7 @@ fn preflop(args: &[String]) {
             s.iterate();
             let refresh = s.leaf_refresh_due(round);
             out.line(serde_json::json!({"event": "round", "round": round, "seconds": t.elapsed().as_secs_f64(), "refresh": refresh}));
-            if round % every != 0 {
+            if !round.is_multiple_of(every) {
                 continue;
             }
             let t = Instant::now();
@@ -151,7 +151,7 @@ fn preflop(args: &[String]) {
     }
     #[cfg(feature = "gpu")]
     if !cpu {
-        use solver::preflop::gpu::{PreflopGpu, LEARN_SAMPLES, LEARN_SEED, ROTATE_ABOVE_GAP};
+        use solver::preflop::gpu::{LEARN_SAMPLES, LEARN_SEED, PreflopGpu, ROTATE_ABOVE_GAP};
         let switch_every: u32 = env("TRACE_SWITCH_EVERY")
             .and_then(|v| v.parse().ok())
             .unwrap_or(50);
@@ -203,7 +203,7 @@ fn preflop(args: &[String]) {
             }
             out.line(serde_json::json!({"event": "round", "round": round, "seconds": seconds,
                 "samples": g.learning_samples(), "refresh_seconds": refresh.then(|| t.elapsed().as_secs_f64())}));
-            if round % every != 0 {
+            if !round.is_multiple_of(every) {
                 continue;
             }
             let t = Instant::now();
@@ -228,14 +228,14 @@ fn preflop(args: &[String]) {
             }
             let seconds = t.elapsed().as_secs_f64();
             out.line(serde_json::json!({"event": "check", "round": round, "gap": gap, "leaf_seconds": leaf, "seconds": seconds}));
-            if round % 50 == 0 {
+            if round.is_multiple_of(50) {
                 let t = Instant::now();
                 g.sync_to_cpu(&mut s).expect("sync");
                 g.sync_leaf_corr_to_cpu(&mut s).expect("sync corrections");
                 s.iteration = iteration;
                 out.line(serde_json::json!({"event": "download", "round": round, "seconds": t.elapsed().as_secs_f64()}));
             }
-            if round % switch_every == 0 && g.can_rotate() {
+            if round.is_multiple_of(switch_every) && g.can_rotate() {
                 let share = gap >= ROTATE_ABOVE_GAP;
                 if g.rotating() != share {
                     g.set_rotating(share).expect("sample share");
@@ -307,7 +307,12 @@ fn replay(args: &[String]) {
             };
             println!(
                 "{:26} {kind:9} {target:6}: every {every}: round {:4}, {:2} checks | plan: round {:4}, {:2} checks, time {:.3}",
-                name.to_string_lossy(), a.0, a.1, b.0, b.1, b.2 / a.2
+                name.to_string_lossy(),
+                a.0,
+                a.1,
+                b.0,
+                b.1,
+                b.2 / a.2
             );
             time += b.2 / a.2;
             same += (a.0 == b.0) as u32;

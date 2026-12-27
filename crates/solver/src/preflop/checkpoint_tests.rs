@@ -1,5 +1,5 @@
 //! Oracle: the unchanged single-output traversal, not another paired evaluator.
-use std::{cell::RefCell, sync::OnceLock};
+use std::{cell::RefCell, sync::LazyLock};
 
 use super::*;
 
@@ -35,12 +35,12 @@ pub(super) fn observe_checkpoint_visit(s: &PreflopSolver) {
     }
 }
 fn table() -> Arc<EquityTable> {
-    static TABLE: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    // Small deterministic HU fixture table only. Coupled terminals still use
-    // the unchanged production 1,024-particle/f64 deck.
-    TABLE
-        .get_or_init(|| Arc::new(EquityTable::build(256)))
-        .clone()
+    static TABLE: LazyLock<Arc<EquityTable>> = LazyLock::new(|| {
+        // Small deterministic HU fixture table only. Coupled terminals still use
+        // the unchanged production 1,024-particle/f64 deck.
+        Arc::new(EquityTable::build(256))
+    });
+    TABLE.clone()
 }
 fn fixture(n: usize, legacy: bool) -> PreflopSolver {
     let positions = match n {
@@ -82,7 +82,7 @@ fn seed(s: &mut PreflopSolver, sparse: bool) {
                     } else {
                         1.0 + ((i * 3 + a * 7 + h * 11) % 19) as f32
                     };
-                if sparse && a > 0 && h % 7 == 0 && a + 1 < nd.actions.len() {
+                if sparse && a > 0 && h.is_multiple_of(7) && a + 1 < nd.actions.len() {
                     sums[nd.data_off + a * NUM_CLASSES + h] = 0.0;
                 }
             }
@@ -338,7 +338,7 @@ fn paired_checkpoint_sequential_roots_restore_nonunit_reaches() {
                     .map(|q| {
                         (0..NUM_CLASSES)
                             .map(|h| {
-                                if (h + q) % 11 == 0 {
+                                if (h + q).is_multiple_of(11) {
                                     0.0
                                 } else {
                                     class_prob(h) * (1.0 + ((h + q) % 5) as f32)

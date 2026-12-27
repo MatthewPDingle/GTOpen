@@ -3,26 +3,24 @@
 //!
 //! cargo test --release -p solver --test preflop_three_player_net
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use solver::preflop::{
+    PreflopConfig, PreflopSolver,
     equity::EquityTable,
     leaf3::{LeafNet3, SHIPPED_NETS_3P},
-    PreflopConfig, PreflopSolver,
 };
 
 fn eq() -> Arc<EquityTable> {
-    static TABLE: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    TABLE
-        .get_or_init(|| {
-            let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
-            let b = std::fs::read(p).unwrap();
-            Arc::new(EquityTable::load_or_build(
-                p,
-                u32::from_le_bytes(b[..4].try_into().unwrap()),
-            ))
-        })
-        .clone()
+    static TABLE: LazyLock<Arc<EquityTable>> = LazyLock::new(|| {
+        let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
+        let b = std::fs::read(p).unwrap();
+        Arc::new(EquityTable::load_or_build(
+            p,
+            u32::from_le_bytes(b[..4].try_into().unwrap()),
+        ))
+    });
+    TABLE.clone()
 }
 
 /// Button, small blind and big blind, 100 bb deep: the smallest game with a

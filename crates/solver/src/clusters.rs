@@ -900,7 +900,7 @@ mod tests {
         cfr::Solver,
         game::{Spot, SpotConfig},
         gpu::plan::{GpuPlan, PlanOptions},
-        tree::{parse_sizes, StreetSizing, TreeConfig},
+        tree::{StreetSizing, TreeConfig, parse_sizes},
         warm::WARM_CLOCK,
     };
 

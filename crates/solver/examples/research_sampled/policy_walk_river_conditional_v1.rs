@@ -1,7 +1,7 @@
 //! Research-only full-vector replacement after the unchanged sampled traversal.
 //! The caller owns policy identity, conditional target validation and source weights.
 use super::{
-    poker_reference_v1::{key, uniform, Game, Key, Record},
+    poker_reference_v1::{Game, Key, Record, key, uniform},
     state::State,
 };
 
@@ -215,12 +215,13 @@ impl<'a, F: Fn(Key, usize) -> [f64; 4], R: Fn(Key, usize) -> Option<[f64; 4]>>
             }
         }
         // Descendants and RNG draws have already been retained, including zero-own-reach branches.
-        if state.street == 2 && state.player as usize == self.updater {
-            if let Some(exact) = (self.replacement)(k, n) {
-                assert!(exact.iter().all(|x| x.is_finite()) && exact[n..].iter().all(|x| *x == 0.));
-                values = exact;
-                self.frames[index].replaced = true;
-            }
+        if state.street == 2
+            && state.player as usize == self.updater
+            && let Some(exact) = (self.replacement)(k, n)
+        {
+            assert!(exact.iter().all(|x| x.is_finite()) && exact[n..].iter().all(|x| *x == 0.));
+            values = exact;
+            self.frames[index].replaced = true;
         }
         self.finish(index, p, values, n, selected)
     }

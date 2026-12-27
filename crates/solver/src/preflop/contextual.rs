@@ -1,6 +1,6 @@
 //! Versioned experimental re-raise predictions. Training is offline; inference
 //! uses the frozen artifact embedded here, never a mutable file or network model.
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -150,8 +150,7 @@ fn hand_features(h: usize) -> [f64; 6] {
 }
 
 fn artifact() -> &'static CompiledArtifact {
-    static MODEL: OnceLock<CompiledArtifact> = OnceLock::new();
-    MODEL.get_or_init(|| {
+    static MODEL: LazyLock<CompiledArtifact> = LazyLock::new(|| {
         let raw = read_artifact();
         let mut hand_terms = [[[[0.0; 2]; 169]; 3]; 3];
         for (entry, terms) in hand_terms.iter_mut().enumerate() {
@@ -189,7 +188,8 @@ fn artifact() -> &'static CompiledArtifact {
             baseline,
             hand_terms,
         }
-    })
+    });
+    &MODEL
 }
 
 /// Numeric resident payload; excludes map/vector headers and allocator overhead.
@@ -211,8 +211,8 @@ pub fn model_memory() -> ContextualModelMemory {
 // Independent dense oracle for tests/benchmarks. The application does not call
 // this function or load this separate copy of the original probabilities.
 fn reference_artifact() -> &'static Artifact {
-    static REFERENCE: OnceLock<Artifact> = OnceLock::new();
-    REFERENCE.get_or_init(read_artifact)
+    static REFERENCE: LazyLock<Artifact> = LazyLock::new(read_artifact);
+    &REFERENCE
 }
 
 /// Source support is deliberately narrower than the generic preflop solver.
@@ -457,8 +457,14 @@ fn predict_impl(
             store_probabilities(&mut policy, h, logits);
         }
     }
-    let note = format!("Experimental contextual re-raise prediction: {:?}, facing {}. Nominal call price {:.1}%; investment {:.2} bb; remaining {:.2} bb. Conditional on this history, with sparse hands pooled. Retrospective validation only; prices are not adjusted for side pots.",
-        input.entry, if depth == 0.0 { "3-bet" } else { "4-bet+" }, price*100.0, input.invested, remaining);
+    let note = format!(
+        "Experimental contextual re-raise prediction: {:?}, facing {}. Nominal call price {:.1}%; investment {:.2} bb; remaining {:.2} bb. Conditional on this history, with sparse hands pooled. Retrospective validation only; prices are not adjusted for side pots.",
+        input.entry,
+        if depth == 0.0 { "3-bet" } else { "4-bet+" },
+        price * 100.0,
+        input.invested,
+        remaining
+    );
     Ok(ContextualPrediction {
         version: version.into(),
         policy: Some(policy),
@@ -595,10 +601,12 @@ mod tests {
         assert!(predict(MODEL_ID, &cfg, 0, &input).unwrap().policy.is_none());
         cfg.posts[4] = 0.5;
         cfg.ante = 0.1;
-        assert!(predict(MODEL_ID, &cfg, 0, &input)
-            .unwrap()
-            .note
-            .contains("no ante"));
+        assert!(
+            predict(MODEL_ID, &cfg, 0, &input)
+                .unwrap()
+                .note
+                .contains("no ante")
+        );
         assert!(predict("unknown", &cfg, 0, &input).is_err());
         assert!(predict(MODEL_ID, &cfg, 99, &input).is_err());
         cfg.posts.clear();

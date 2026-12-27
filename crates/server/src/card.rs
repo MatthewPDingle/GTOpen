@@ -9,8 +9,8 @@
 
 use std::{
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };

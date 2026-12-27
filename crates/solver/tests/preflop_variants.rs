@@ -2,7 +2,7 @@
 #![cfg(feature = "gpu")]
 use std::sync::Arc;
 
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopConfig, PreflopSolver};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
 fn fingerprint(s: &PreflopSolver) -> String {
     let (r, t) = s.arena_snapshot();
     let h = r
@@ -31,7 +31,7 @@ fn preflop_variants() {
                 "stack":40.0,"posts":posts,"limp":false,
                 "open_raises":if wide {vec![2.0,2.5,3.0,3.5,4.0]} else {vec![2.5,4.0]},
                 "raise_mults":[3.0],"max_raises":1,"add_allin":false,
-                "rake_pct":5.0,"rake_cap":3.0,"realization":if n%2==0 {"static"}else{"raw"}
+                "rake_pct":5.0,"rake_cap":3.0,"realization":if n.is_multiple_of(2) {"static"}else{"raw"}
             }))
             .unwrap();
             let mut s = PreflopSolver::new(cfg, eq.clone()).unwrap();

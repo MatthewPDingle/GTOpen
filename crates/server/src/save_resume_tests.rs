@@ -93,11 +93,13 @@ async fn loaded_pcfr_cap_child() {
         assert_eq!(current.iteration, 1);
         assert_eq!(current.algo, Algorithm::PcfrPlus);
         assert!(!current.has_preds());
-        assert!(lock_unpoisoned(&state.session)
-            .as_ref()
-            .unwrap()
-            .worker
-            .is_none());
+        assert!(
+            lock_unpoisoned(&state.session)
+                .as_ref()
+                .unwrap()
+                .worker
+                .is_none()
+        );
         assert_eq!(lock_unpoisoned(&state.status).state, "done");
     }
 

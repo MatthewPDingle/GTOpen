@@ -4,9 +4,9 @@
 //! cards before taking the board. This couples hand strengths without the old
 //! independent heads-up product. It is NOT exact compatible-card dealing:
 //! overlapping narrow ranges remain a material source of card-removal error.
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
-use super::equity::{class_index, NUM_CLASSES};
+use super::equity::{NUM_CLASSES, class_index};
 use crate::evaluator::evaluate7;
 
 pub const SAMPLES: usize = 1024;
@@ -68,8 +68,8 @@ impl Rng {
 
 impl CoupledDeck {
     pub fn shared() -> Arc<Self> {
-        static TABLE: OnceLock<Arc<CoupledDeck>> = OnceLock::new();
-        TABLE.get_or_init(|| Arc::new(Self::build())).clone()
+        static TABLE: LazyLock<Arc<CoupledDeck>> = LazyLock::new(|| Arc::new(CoupledDeck::build()));
+        TABLE.clone()
     }
 
     fn build() -> Self {
@@ -181,8 +181,8 @@ impl CoupledDeck {
 mod tests {
     use super::*;
     use crate::preflop::{
-        equity::{class_prob, EquityTable},
         PreflopConfig, PreflopSolver,
+        equity::{EquityTable, class_prob},
     };
 
     impl CoupledDeck {
@@ -296,15 +296,17 @@ mod tests {
             }
             for n in 0..=8 {
                 let opponents: Vec<Vec<f32>> = (0..n)
-                    .map(|q| quadrature_test_range(q, q % 2 == 0))
+                    .map(|q| quadrature_test_range(q, q.is_multiple_of(2)))
                     .collect();
                 assert_rule_matches_old(&table, &opponents, "synthetic tie groups");
                 if group_width == NUM_CLASSES {
                     let expected = 1.0 / (n + 1) as f64;
-                    assert!(table
-                        .equities(&opponents)
-                        .iter()
-                        .all(|&x| (x - expected).abs() < 2e-12));
+                    assert!(
+                        table
+                            .equities(&opponents)
+                            .iter()
+                            .all(|&x| (x - expected).abs() < 2e-12)
+                    );
                 }
             }
         }

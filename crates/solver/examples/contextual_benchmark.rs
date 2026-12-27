@@ -8,10 +8,10 @@ use std::{
 };
 
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::preflop::{
-    contextual, equity::EquityTable, BucketPolicy, PreflopConfig, PreflopSolver, ProfileResponse,
-    SeatProfile,
+    BucketPolicy, PreflopConfig, PreflopSolver, ProfileResponse, SeatProfile, contextual,
+    equity::EquityTable,
 };
 
 #[derive(Deserialize)]

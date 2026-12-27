@@ -9,7 +9,7 @@
 
 use std::{sync::Arc, time::Instant};
 
-use solver::{warm::WarmSource, BetSize, Solver, Spot, SpotConfig, Storage};
+use solver::{BetSize, Solver, Spot, SpotConfig, Storage, warm::WarmSource};
 
 fn env(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_string())
@@ -105,7 +105,12 @@ fn warm_bench() {
                 let (n, secs, x) = run(&mut s, target, 3000);
                 println!(
                     "{board} {}% from {}%, clock {clock:?}: {n} rounds {:.1} s ({x:.3}%), carried {:.0}% in {copy:.2} s | cold {} rounds {:.1} s",
-                    sizes[k], sizes[k - 1], secs + copy, st.share * 100.0, cold[k].0, cold[k].1
+                    sizes[k],
+                    sizes[k - 1],
+                    secs + copy,
+                    st.share * 100.0,
+                    cold[k].0,
+                    cold[k].1
                 );
                 totals[ci + 1].0 += n;
                 totals[ci + 1].1 += secs + copy;
@@ -122,7 +127,12 @@ fn warm_bench() {
                 let (n, secs, x) = run(&mut s, target, 3000);
                 println!(
                     "{board} {}% from FAR {}%, clock {:?}: {n} rounds {secs:.1} s ({x:.3}%), carried {:.0}% | cold {} rounds {:.1} s",
-                    sizes[k], sizes[j], clocks.last().unwrap(), st.share * 100.0, cold[k].0, cold[k].1
+                    sizes[k],
+                    sizes[j],
+                    clocks.last().unwrap(),
+                    st.share * 100.0,
+                    cold[k].0,
+                    cold[k].1
                 );
             }
         }

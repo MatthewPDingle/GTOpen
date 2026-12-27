@@ -7,8 +7,8 @@
 
 use std::{
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
     },
     time::Instant,
 };
@@ -17,26 +17,26 @@ use std::{
 use std::time::Duration;
 
 use axum::{
+    Json, Router,
     extract::State,
     http::StatusCode,
     routing::{get, post},
-    Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use solver::{
     cfr::Algorithm,
     check_plan::CheckPlan,
     multiway::{
-        query::{exploit_view, node_view, MwNodeView},
-        tree::MwTreeConfig,
         MwSolver, MwSpot, MwSpotConfig, NP,
+        query::{MwNodeView, exploit_view, node_view},
+        tree::MwTreeConfig,
     },
     query::{ExploitView, PathStep},
     store::Storage,
-    tree::{parse_sizes, StreetSizing},
+    tree::{StreetSizing, parse_sizes},
 };
 
-use crate::{bad_request, lock_unpoisoned, panic_msg, ApiError, AppState};
+use crate::{ApiError, AppState, bad_request, lock_unpoisoned, panic_msg};
 
 /// Largest tree the builder will attempt (nodes).
 const MAX_NODES: usize = 150_000_000;
@@ -1122,13 +1122,15 @@ mod first_pass_tests {
         fn new() -> Self {
             static ONE_TEST: Mutex<()> = Mutex::new(());
             let turn = lock_unpoisoned(&ONE_TEST);
-            std::env::set_var("SOLVER_FIRST_PASS", "1");
+            // SAFETY: tests serialize on ONE_TEST, which this guard holds.
+            unsafe { std::env::set_var("SOLVER_FIRST_PASS", "1") };
             EveryFlop(turn)
         }
     }
     impl Drop for EveryFlop {
         fn drop(&mut self) {
-            std::env::remove_var("SOLVER_FIRST_PASS");
+            // SAFETY: tests serialize on ONE_TEST, which this guard held.
+            unsafe { std::env::remove_var("SOLVER_FIRST_PASS") };
         }
     }
 

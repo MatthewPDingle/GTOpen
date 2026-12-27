@@ -8,8 +8,8 @@ fn main() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::sync::Arc;
 
-    use serde_json::{json, Value};
-    use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopConfig, PreflopSolver};
+    use serde_json::{Value, json};
+    use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
     let args: Vec<_> = std::env::args().skip(1).collect();
     assert_eq!(args.len(), 3, "CONFIG KERNEL OUTPUT");
     assert!(
@@ -26,14 +26,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     s.prune = false;
     let mut g = PreflopGpu::new(&s, 1024)?;
     if s.cfg.rake_pct != 0. {
-        assert!(g
-            .enable_learned_interface_research(&s, &source, false)
-            .is_err());
+        assert!(
+            g.enable_learned_interface_research(&s, &source, false)
+                .is_err()
+        );
     }
     let plan = g.enable_card_compatible_hu_rake_research(&s, &source)?;
-    assert!(g
-        .enable_card_compatible_hu_rake_research(&s, &source)
-        .is_err());
+    assert!(
+        g.enable_card_compatible_hu_rake_research(&s, &source)
+            .is_err()
+    );
     let optimization = g.skip_redundant_interface_work(&s)?;
     let mut records = Vec::new();
     for target in [1000, 10000] {
@@ -80,9 +82,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     cfg3.posts = vec![0., 0.5, 1.];
     let s3 = PreflopSolver::new(cfg3, eq)?;
     let mut g3 = PreflopGpu::new(&s3, 1024)?;
-    assert!(g3
-        .enable_card_compatible_hu_rake_research(&s3, &source)
-        .is_err());
+    assert!(
+        g3.enable_card_compatible_hu_rake_research(&s3, &source)
+            .is_err()
+    );
     let result = json!({"config":s.cfg,"plan":plan,"optimization":optimization,
         "postflop_order":s.postflop_order(),"class_base":s.fit.as_ref().map(|f|f.class_base()),
         "guards_passed":true,"records":records,

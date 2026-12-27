@@ -2,7 +2,7 @@
 #![cfg(feature = "gpu")]
 use cudarc::{
     driver::CudaContext,
-    nvrtc::{compile_ptx_with_opts, CompileOptions},
+    nvrtc::{CompileOptions, compile_ptx_with_opts},
 };
 
 #[test]

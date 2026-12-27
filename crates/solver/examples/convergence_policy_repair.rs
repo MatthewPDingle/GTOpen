@@ -1,12 +1,12 @@
 //! Bounded non-root average-policy repair. INPUT PATHS OUTPUT.
 use std::{sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::preflop::{
+    PreflopSolver,
     convergence_policy_repair::{best_response_target, mix_policy},
     equity::EquityTable,
     gpu::PreflopGpu,
-    PreflopSolver,
 };
 const NC: usize = 169;
 fn write(path: impl AsRef<std::path::Path>, value: &Value) -> Result<(), String> {

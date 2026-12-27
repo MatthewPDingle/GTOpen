@@ -1,9 +1,9 @@
 //! Offline GPU learning with full-model checks. INPUT SCHEDULE SAMPLES SEED LIMIT CHECK_EVERY OUTPUT
 use std::{sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::preflop::{
-    convergence_research::Experiment, equity::EquityTable, gpu::PreflopGpu, PreflopSolver,
+    PreflopSolver, convergence_research::Experiment, equity::EquityTable, gpu::PreflopGpu,
 };
 fn main() -> Result<(), String> {
     let a: Vec<_> = std::env::args().skip(1).collect();
@@ -142,7 +142,7 @@ fn main() -> Result<(), String> {
             .filter(|(_, l)| **l)
             .map(|(x, _)| x)
             .sum();
-        let exploration_complete = exploration_parameters.map_or(true, |(_, decay)| i > decay);
+        let exploration_complete = exploration_parameters.is_none_or(|(_, decay)| i > decay);
         passes = if gap <= target && exploration_complete {
             passes + 1
         } else {

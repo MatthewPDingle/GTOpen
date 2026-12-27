@@ -2,7 +2,7 @@
 use std::{collections::BTreeSet, sync::Arc, time::Instant};
 
 use serde_json::json;
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopSolver};
+use solver::preflop::{PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
 
 fn node_at(s: &PreflopSolver, path: &[usize]) -> Result<usize, String> {
     if path.len() > 64 {
@@ -90,9 +90,11 @@ fn main() -> Result<(), String> {
     for row in result["rows"].as_array_mut().unwrap() {
         let path: Vec<usize> = serde_json::from_value(row["path"].clone()).unwrap();
         row["in_selected_subtree"] = json!(broad.iter().any(|p| path.starts_with(p)));
-        row["strict_ancestor"] = json!(broad
-            .iter()
-            .any(|p| p.len() > path.len() && p.starts_with(&path)));
+        row["strict_ancestor"] = json!(
+            broad
+                .iter()
+                .any(|p| p.len() > path.len() && p.starts_with(&path))
+        );
     }
     result["input"] = json!(args[0]);
     result["global_gaps"] = json!(gaps);

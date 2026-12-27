@@ -6,7 +6,7 @@ pub mod state;
 use std::collections::BTreeMap;
 
 use poker_reference_v1::Game;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::tree::Action;
 use state::State;
 fn main() -> Result<(), Box<dyn std::error::Error>> {

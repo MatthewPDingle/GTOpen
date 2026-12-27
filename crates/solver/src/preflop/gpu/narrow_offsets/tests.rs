@@ -27,7 +27,13 @@ fn narrow_address_bounds_preserve_wide_byte_pointers() {
             }
         }
     }
-    assert!(expected.chunks_exact(2).any(|x| x[1] > u32::MAX as u64));
+    assert!(
+        expected
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .any(|x| x[1] > u32::MAX as u64)
+    );
     let ctx = CudaContext::new(0).unwrap();
     let stream = ctx.default_stream();
     let (major, minor) = ctx.compute_capability().unwrap();
@@ -150,10 +156,12 @@ fn narrow_partial_batches_and_compiler_match() {
             records.push(json!({"narrow":enabled,"function":kernel,"module":kind,"registers":f.num_regs().unwrap(),"shared_bytes":f.shared_size_bytes().unwrap(),"local_bytes":f.local_size_bytes().unwrap()}));
         }
         let mut src = source(&exact_reuse::kernel_source(true).unwrap(), enabled).unwrap();
-        for o in 2..=8 {
-            let q = (o + 2) / 2;
+        for o in 2usize..=8 {
+            let q = o.div_ceil(2);
             let offset_type = if enabled { "u32" } else { "size_t" };
-            src+=&format!("\nextern \"C\" __global__ void audit_{o}(const {offset_type}* bases,const float* cdf,const u32* lo,const u32* hi,u32 start,u32 count,float* out) {{u32 h=threadIdx.x;if(h<NC)out[h]=pf_multiway_sum<{q},{o}>(h,bases,cdf,lo,hi,start,count);}}\n");
+            src += &format!(
+                "\nextern \"C\" __global__ void audit_{o}(const {offset_type}* bases,const float* cdf,const u32* lo,const u32* hi,u32 start,u32 count,float* out) {{u32 h=threadIdx.x;if(h<NC)out[h]=pf_multiway_sum<{q},{o}>(h,bases,cdf,lo,hi,start,count);}}\n"
+            );
         }
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
             &src,

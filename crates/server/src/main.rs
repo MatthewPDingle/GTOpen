@@ -3,16 +3,16 @@
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
     },
 };
 
 use axum::{
+    Json, Router,
     extract::{Query, State},
     http::StatusCode,
     routing::{get, post},
-    Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use solver::{
@@ -22,7 +22,7 @@ use solver::{
     query::PathStep,
     range::Range,
     store::Storage,
-    tree::{parse_sizes, StreetSizing, TreeConfig},
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 type ApiError = (StatusCode, String);
@@ -379,6 +379,7 @@ const PF_TREE_BYTES_PER_NODE: f64 = 400.0;
 #[derive(Clone, Copy)]
 enum PfCard {
     /// Built without the GPU engine.
+    #[cfg_attr(feature = "gpu", allow(dead_code))]
     NoEngine,
     /// SOLVER_GPU=0.
     Off,
@@ -831,13 +832,13 @@ fn gpu_budget() -> (u64, bool) {
     let manual = gpu_manual_mb();
     #[cfg(feature = "gpu")]
     {
-        if gpu_enabled() {
-            if let Some((free_mb, _total)) = solver::gpu::vram_info_mb() {
-                return (
-                    manual.unwrap_or(free_mb.saturating_sub(GPU_MARGIN_MB)),
-                    true,
-                );
-            }
+        if gpu_enabled()
+            && let Some((free_mb, _total)) = solver::gpu::vram_info_mb()
+        {
+            return (
+                manual.unwrap_or(free_mb.saturating_sub(GPU_MARGIN_MB)),
+                true,
+            );
         }
     }
     (manual.unwrap_or(20_000), false)
@@ -1134,10 +1135,10 @@ async fn build_spot(
     let solver = tokio::task::spawn_blocking(move || {
         let last = old.and_then(|old| last_answer(old, &spot, room_mb));
         let mut solver = Solver::with_storage(Arc::new(spot), storage);
-        if let Some(last) = last {
-            if let Err(e) = solver.carry_regrets(&last) {
-                println!("the new spot starts from nothing: {e}");
-            }
+        if let Some(last) = last
+            && let Err(e) = solver.carry_regrets(&last)
+        {
+            println!("the new spot starts from nothing: {e}");
         }
         solver
     })
@@ -1734,7 +1735,7 @@ fn gpu_solve_loop(
         return Ok(());
     }
     let (mut gpu, pot, base) = {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = lock_unpoisoned(solver);
         // fits restart their node's average before the arenas are uploaded
         s.prepare_fits();
         // the normal layout whenever it fits; a tree too big for it is solved
@@ -1774,7 +1775,7 @@ fn gpu_solve_loop(
     let result = gpu_solve_inner(&mut gpu, solver, stop, lock_gen, app, req, base, pot, start);
     if result.is_err() {
         // best-effort final sync — see the fallback guarantee above
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = lock_unpoisoned(solver);
         let _ = gpu.sync_to_cpu(&mut s);
     }
     result
@@ -1839,7 +1840,7 @@ fn gpu_solve_inner(
         // a warm start has no strategy to show before its first round
         let bare = base == solver::warm::WARM_CLOCK && gpu.iteration == base;
         if stop.load(Ordering::Relaxed) && !bare {
-            let mut s = lock_unpoisoned(&solver);
+            let mut s = lock_unpoisoned(solver);
             // the number shown for a stopped solve belongs to what it leaves
             // (best response on the device, as at every check)
             let last = if measure_at_stop(app, gpu.iteration) {
@@ -1864,7 +1865,7 @@ fn gpu_solve_inner(
         let g = lock_gen.load(Ordering::Relaxed);
         if g != seen_gen {
             seen_gen = g;
-            let mut s = lock_unpoisoned(&solver);
+            let mut s = lock_unpoisoned(solver);
             // keep the device's dual progress for fits that stay, then a fit
             // added mid-solve restarts its node's average on both sides
             gpu.download_fits(&mut s)?;
@@ -1906,7 +1907,7 @@ fn gpu_solve_inner(
         if plan.due(it) || run_it >= req.max_iterations {
             let mut advanced = false;
             let (e, finished, fits, note) = {
-                let mut s = lock_unpoisoned(&solver);
+                let mut s = lock_unpoisoned(solver);
                 // best response runs on the GPU (~50ms); the full arena
                 // download is only paid now and then and when it ends
                 let e = gpu.exploitability(&s)?;
@@ -1976,7 +1977,7 @@ fn gpu_solve_inner(
                 return Ok(());
             }
         } else {
-            if run_it % QUEUED_ROUNDS == 0 {
+            if run_it.is_multiple_of(QUEUED_ROUNDS) {
                 gpu.synchronize()?;
             }
             if copies.due() {
@@ -1986,7 +1987,7 @@ fn gpu_solve_inner(
                 // the CPU on fresh averages over stale regrets if the GPU
                 // dies)
                 gpu.synchronize()?;
-                let mut s = lock_unpoisoned(&solver);
+                let mut s = lock_unpoisoned(solver);
                 copies.copied(|| gpu.sync_to_cpu(&mut s))?;
             }
             let mut st = app.status.lock().unwrap();
@@ -2095,27 +2096,26 @@ async fn get_node(
 
 /// The 169-class pairwise equity table, exact: read from disk once.
 fn preflop_equity() -> Arc<solver::preflop::equity::EquityTable> {
-    static T: std::sync::OnceLock<Arc<solver::preflop::equity::EquityTable>> =
-        std::sync::OnceLock::new();
-    T.get_or_init(|| {
-        #[cfg(test)]
-        {
-            let repo_exact = concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../cache/preflop_eq169_exact.bin"
-            );
-            if std::path::Path::new(repo_exact).exists() {
-                Arc::new(solver::preflop::equity::EquityTable::load_or_build_exact(
-                    repo_exact,
-                ))
-            } else {
-                Arc::new(solver::preflop::equity::EquityTable::build(1000))
+    static T: std::sync::LazyLock<Arc<solver::preflop::equity::EquityTable>> =
+        std::sync::LazyLock::new(|| {
+            #[cfg(test)]
+            {
+                let repo_exact = concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../cache/preflop_eq169_exact.bin"
+                );
+                if std::path::Path::new(repo_exact).exists() {
+                    Arc::new(solver::preflop::equity::EquityTable::load_or_build_exact(
+                        repo_exact,
+                    ))
+                } else {
+                    Arc::new(solver::preflop::equity::EquityTable::build(1000))
+                }
             }
-        }
-        #[cfg(not(test))]
-        Arc::new(solver::preflop::equity::EquityTable::standard())
-    })
-    .clone()
+            #[cfg(not(test))]
+            Arc::new(solver::preflop::equity::EquityTable::standard())
+        });
+    Arc::clone(&T)
 }
 
 /// Stop a running preflop solve AND reap its worker thread before the
@@ -2895,8 +2895,8 @@ async fn pf_solve(
                         }
                         if let Some(err) = failed {
                             println!("preflop gpu failed mid-solve ({err}); continuing on CPU");
-                            if let Some(mut g) = gpu.take() {
-                                if let Err(e2) =
+                            if let Some(mut g) = gpu.take()
+                                && let Err(e2) =
                                     pf_publish_gpu_snapshot(&mut s, &status, gpu_iteration, |s| {
                                         g.sync_to_cpu(s)?;
                                         if g.sync_leaf_corr_to_cpu(s).is_err() {
@@ -2904,12 +2904,11 @@ async fn pf_solve(
                                         }
                                         Ok(())
                                     })
-                                {
-                                    println!(
-                                        "preflop gpu sync after failure also failed ({e2}); \
+                            {
+                                println!(
+                                    "preflop gpu sync after failure also failed ({e2}); \
                                  CPU resumes from the last checkpoint"
-                                    );
-                                }
+                                );
                             }
                             {
                                 let mut st = status.lock().unwrap();
@@ -2970,7 +2969,8 @@ async fn pf_solve(
                                     }
                                     Err(err) => {
                                         status.lock().unwrap().preview_note = format!(
-                                    "Early preview unavailable ({err}); keeping the previous snapshot.");
+                                            "Early preview unavailable ({err}); keeping the previous snapshot."
+                                        );
                                         false
                                     }
                                 }
@@ -3134,8 +3134,8 @@ async fn pf_solve(
                         }
                         if let Some(err) = gpu_err {
                             println!("preflop gpu checkpoint failed ({err}); on CPU");
-                            if let Some(mut g) = gpu.take() {
-                                if let Err(e2) =
+                            if let Some(mut g) = gpu.take()
+                                && let Err(e2) =
                                     pf_publish_gpu_snapshot(&mut s, &status, gpu_iteration, |s| {
                                         g.sync_to_cpu(s)?;
                                         if g.sync_leaf_corr_to_cpu(s).is_err() {
@@ -3143,12 +3143,11 @@ async fn pf_solve(
                                         }
                                         Ok(())
                                     })
-                                {
-                                    println!(
-                                        "preflop gpu sync after failure also failed ({e2}); \
+                            {
+                                println!(
+                                    "preflop gpu sync after failure also failed ({e2}); \
                                      CPU resumes from the last checkpoint"
-                                    );
-                                }
+                                );
                             }
                             let mut st = status.lock().unwrap();
                             st.gpu = false;
@@ -3215,7 +3214,9 @@ async fn pf_solve(
                                     "preflop learning on {} of 1024 multiway samples a pass from round {iteration} (gap {total:.5})",
                                     g.learning_samples()
                                 ),
-                                Err(err) => println!("preflop gpu: changing the sample share failed ({err})"),
+                                Err(err) => println!(
+                                    "preflop gpu: changing the sample share failed ({err})"
+                                ),
                             }
                         }
                         copies.fresh();
@@ -3233,7 +3234,9 @@ async fn pf_solve(
                                 // the check left host and card with the same averages
                                 gpu_synced_iter = Some(gpu_iteration);
                                 if let Err(err) = g.scale_averages(keep) {
-                                    println!("preflop gpu: restart after the locks failed ({err}); continuing on CPU");
+                                    println!(
+                                        "preflop gpu: restart after the locks failed ({err}); continuing on CPU"
+                                    );
                                     gpu = None;
                                     let mut st = status.lock().unwrap();
                                     st.gpu = false;
@@ -3500,10 +3503,7 @@ async fn pf_generate(
         {
             return Err("adaptive_from must be a stack fraction in (0, 1]".to_string());
         }
-        profile
-            .response
-            .get_or_insert_with(Default::default)
-            .adaptive_from = req.adaptive_from;
+        profile.response.get_or_insert_default().adaptive_from = req.adaptive_from;
         let mut implied = serde_json::to_value(implied).map_err(|e| e.to_string())?;
         implied["model_evidence"] = serde_json::to_value(
             solver::preflop::evidence::generated_evidence(&s.cfg, req.seat, &profile),
@@ -3799,22 +3799,21 @@ async fn pf_list_games() -> Json<serde_json::Value> {
     if let Ok(rd) = std::fs::read_dir("saves/preflop") {
         for e in rd.flatten() {
             let p = e.path();
-            if p.extension().and_then(|x| x.to_str()) == Some("gtop") {
-                if let Some(stem) = p.file_stem().and_then(|x| x.to_str()) {
-                    let t = e
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .unwrap_or(std::time::UNIX_EPOCH);
-                    entries.push((stem.to_string(), t));
-                }
+            if p.extension().and_then(|x| x.to_str()) == Some("gtop")
+                && let Some(stem) = p.file_stem().and_then(|x| x.to_str())
+            {
+                let t = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                entries.push((stem.to_string(), t));
             }
         }
     }
     entries.sort_by_key(|e| std::cmp::Reverse(e.1)); // newest first
-    Json(serde_json::json!(entries
-        .into_iter()
-        .map(|(n, _)| n)
-        .collect::<Vec<_>>()))
+    Json(serde_json::json!(
+        entries.into_iter().map(|(n, _)| n).collect::<Vec<_>>()
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -4140,10 +4139,10 @@ fn report_launch(
             let done = rows.len();
             // a user STOP is not an error, but the report is NOT complete: the
             // library must show it as PARTIAL, not pass it off as a full study
-            if let Err(e) = write_report(&path, &req, &rows, err.is_empty() && !stopped) {
-                if err.is_empty() {
-                    err = e;
-                }
+            if let Err(e) = write_report(&path, &req, &rows, err.is_empty() && !stopped)
+                && err.is_empty()
+            {
+                err = e;
             }
             // the file must say WHY it is partial once the transient status is
             // gone (only the panic path used to stamp an error)
@@ -4606,17 +4605,17 @@ fn board_play<'a>(
                     return Err(BoardErr::Stopped);
                 }
                 adapt_pct = Some(pct2);
-                if v.trust.is_some() {
-                    if let Some(r) = gpu_readout.or_else(|| solver.trust_readout().ok()) {
-                        lock_summary["trust"] = serde_json::json!(r);
-                    }
+                if v.trust.is_some()
+                    && let Some(r) = gpu_readout.or_else(|| solver.trust_readout().ok())
+                {
+                    lock_summary["trust"] = serde_json::json!(r);
                 }
             }
             Err(e) => {
                 return Err(BoardErr::Failed(format!(
                     "villain lock failed on {}: {e}",
                     solver.spot.config.board
-                )))
+                )));
             }
         }
         (iters - clock, pct, engine)
@@ -4693,12 +4692,12 @@ fn board_read(
     let (players, root_strat) = report_node_stats(&view, pot);
     // IP's response after a root check, when the root has one
     let mut vs_check = serde_json::Value::Null;
-    if let Some(ci) = view.actions.iter().position(|a| a.kind == "check") {
-        if let Ok(v2) = solver.node_view(&[solver::query::PathStep::Action { index: ci }]) {
-            let (_, st2) = report_node_stats(&v2, pot);
-            if let Some(st2) = st2 {
-                vs_check = st2;
-            }
+    if let Some(ci) = view.actions.iter().position(|a| a.kind == "check")
+        && let Ok(v2) = solver.node_view(&[solver::query::PathStep::Action { index: ci }])
+    {
+        let (_, st2) = report_node_stats(&v2, pot);
+        if let Some(st2) = st2 {
+            vs_check = st2;
         }
     }
     let (mut lines_secs, mut n_lines, mut why_secs) = (0.0, 0, 0.0);
@@ -4773,11 +4772,7 @@ fn room_for_copy(solver: &Solver) -> Result<(), f64> {
     } else {
         need_mb > cap_mb
     };
-    if over {
-        Err(need_mb)
-    } else {
-        Ok(())
-    }
+    if over { Err(need_mb) } else { Ok(()) }
 }
 
 /// Why the actor at `path` bets, by kind of hand (Browse's WHY, pooled for a
@@ -5002,7 +4997,7 @@ async fn report_lines(
             None => {
                 return Err(bad_request(format!(
                     "line {k:?} is not recorded in this report (river lines are kept to the first response)"
-                )))
+                )));
             }
         }
     }
@@ -5121,13 +5116,13 @@ fn gpu_run_loop(
         // max_iterations is an ADDITIONAL iteration budget, just like the
         // CPU path (adaptation starts at a nonzero base).
         let it = gpu.iteration - base;
-        if it % 20 == 0 || it >= max_iterations {
+        if it.is_multiple_of(20) || it >= max_iterations {
             let e = match gpu.exploitability(solver) {
                 Ok(e) => e,
                 Err(e) => {
                     return GpuRun::Failed(format!(
                         "the card failed in the middle of the solve: {e}"
-                    ))
+                    ));
                 }
             };
             let pct = e / pot * 100.0;
@@ -5609,10 +5604,11 @@ fn report_library(state: &AppState) -> Vec<serde_json::Value> {
             let size = name.and_then(|n| variant_sizes.get(n)).copied();
             let summary = report_summary(&v, size);
             // only a per-size variant can gain a size this way
-            if size.is_none() && v.get("sweep_parent").is_some() {
-                if let Some(n) = name {
-                    pending_sizes.push((out.len(), n.to_string()));
-                }
+            if size.is_none()
+                && v.get("sweep_parent").is_some()
+                && let Some(n) = name
+            {
+                pending_sizes.push((out.len(), n.to_string()));
             }
             if let Some(p) = report_queue::Pace::of(&v) {
                 pace.push(p);
@@ -5664,13 +5660,12 @@ async fn report_delete(Json(req): Json<ReportName>) -> Result<Json<serde_json::V
     if let Some(v) = std::fs::read_to_string(&path)
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        && v.get("kind").and_then(|k| k.as_str()) == Some("sweep")
     {
-        if v.get("kind").and_then(|k| k.as_str()) == Some("sweep") {
-            for name in sweep::variant_names(&v) {
-                if let (Ok(p), Ok(dir)) = (report_path(&name), report_lines_dir(&name)) {
-                    let _ = std::fs::remove_dir_all(dir);
-                    let _ = std::fs::remove_file(p);
-                }
+        for name in sweep::variant_names(&v) {
+            if let (Ok(p), Ok(dir)) = (report_path(&name), report_lines_dir(&name)) {
+                let _ = std::fs::remove_dir_all(dir);
+                let _ = std::fs::remove_file(p);
             }
         }
     }
@@ -5770,14 +5765,15 @@ async fn pf_archetypes() -> Json<serde_json::Value> {
         .iter()
         .find(|a| a["name"] == "Data · Ignition · NL10 regular · Pool")
         .cloned()
+        && candidate["stats"]["dataset"].is_object()
     {
-        if candidate["stats"]["dataset"].is_object() {
-            candidate["name"] = serde_json::json!("Data · Ignition · NL10 regular · Contextual v1");
-            candidate["stats"]["dataset"]["contextual_reraise"] =
-                serde_json::json!(solver::preflop::contextual::MODEL_ID);
-            candidate["note"] = serde_json::json!("Experimental contextual re-raise model v1. Uses actual prior entry, raise depth and call price. Retrospective Ignition NL10 evaluation: 9.3% lower log loss, not a win-rate estimate. Supported on 3–6 player tables without antes, with 0.5/1 blinds; other formats retain the existing measured fallback. Opening, vs-limp and single-raise policies stay with the measured pool. Older profiles and saved games are unchanged.");
-            list.push(candidate);
-        }
+        candidate["name"] = serde_json::json!("Data · Ignition · NL10 regular · Contextual v1");
+        candidate["stats"]["dataset"]["contextual_reraise"] =
+            serde_json::json!(solver::preflop::contextual::MODEL_ID);
+        candidate["note"] = serde_json::json!(
+            "Experimental contextual re-raise model v1. Uses actual prior entry, raise depth and call price. Retrospective Ignition NL10 evaluation: 9.3% lower log loss, not a win-rate estimate. Supported on 3–6 player tables without antes, with 0.5/1 blinds; other formats retain the existing measured fallback. Opening, vs-limp and single-raise policies stay with the measured pool. Older profiles and saved games are unchanged."
+        );
+        list.push(candidate);
     }
     Json(serde_json::json!(list))
 }
@@ -5940,10 +5936,10 @@ async fn pf_scenarios_list() -> Json<serde_json::Value> {
     let mut out: Vec<serde_json::Value> = Vec::new();
     if let Ok(rd) = std::fs::read_dir("saves/scenarios") {
         for e in rd.flatten() {
-            if let Ok(text) = std::fs::read_to_string(e.path()) {
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-                    out.push(v);
-                }
+            if let Ok(text) = std::fs::read_to_string(e.path())
+                && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
+            {
+                out.push(v);
             }
         }
     }
@@ -6914,10 +6910,10 @@ async fn list_saves() -> Json<Vec<String>> {
     let mut names = Vec::new();
     if let Ok(entries) = std::fs::read_dir(saves_dir()) {
         for e in entries.flatten() {
-            if let Some(name) = e.file_name().to_str() {
-                if let Some(stem) = name.strip_suffix(".gto") {
-                    names.push(stem.to_string());
-                }
+            if let Some(name) = e.file_name().to_str()
+                && let Some(stem) = name.strip_suffix(".gto")
+            {
+                names.push(stem.to_string());
             }
         }
     }
@@ -7352,7 +7348,7 @@ mod scenario_filename_tests {
 #[cfg(test)]
 mod allin_threshold_tests {
     use axum::{
-        body::{to_bytes, Body},
+        body::{Body, to_bytes},
         http::Request,
     };
     use tower::ServiceExt;
@@ -7638,10 +7634,12 @@ mod allin_threshold_tests {
         assert!(json(&response)["label"].is_null(), "nothing left to undo");
         let (_, response) =
             post_json(app.clone(), "/api/locks/redo", serde_json::json!(null)).await;
-        assert!(json(&response)["label"]
-            .as_str()
-            .unwrap()
-            .starts_with("Lock as solved"));
+        assert!(
+            json(&response)["label"]
+                .as_str()
+                .unwrap()
+                .starts_with("Lock as solved")
+        );
         assert_eq!(locks(), 2);
 
         // a refused lock changes nothing and keeps redo

@@ -7,7 +7,7 @@ use serde::Serialize;
 use super::{
     eval::{compatible_mass, showdown_equity},
     solver::{Dealt, MwSolver},
-    tree::{MwNode, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP},
+    tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, MwNode, NP},
 };
 use crate::{
     cards::*,
@@ -120,7 +120,7 @@ pub fn walk(s: &MwSolver, path: &[PathStep]) -> Result<(u32, [Vec<f32>; NP], Dea
                 return Err(format!(
                     "step {i} does not match the node (kind {})",
                     node.kind
-                ))
+                ));
             }
         }
     }
@@ -483,7 +483,7 @@ pub fn exploit_view(s: &MwSolver, path: &[PathStep], p: usize) -> Result<Exploit
             }
         }
     }
-    let avg = |x: f64| (wsum > 1e-12).then(|| (x / wsum) as f32);
+    let avg = |x: f64| (wsum > 1e-12).then_some((x / wsum) as f32);
     Ok(ExploitView {
         node_type: node_type(node),
         exploiter: p as u8,

@@ -1,11 +1,12 @@
 //! The 3-way table on the GPU must price exactly as on the CPU: single-pot
 //! 3-way terminals, 3-seat side pots, and coupled-deck 4+ way pots alongside.
 use super::*;
-use crate::preflop::{equity::EquityTable, three_way::tests::small, PreflopConfig};
+use crate::preflop::{PreflopConfig, equity::EquityTable, three_way::tests::small};
 
 fn table() -> Arc<EquityTable> {
-    static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(300))).clone()
+    static T: std::sync::LazyLock<Arc<EquityTable>> =
+        std::sync::LazyLock::new(|| Arc::new(EquityTable::build(300)));
+    T.clone()
 }
 
 fn configs() -> Vec<PreflopConfig> {
@@ -111,9 +112,15 @@ fn three_way_table_terminals_match_cpu() {
                 let base = slots[t] as usize * NUM_CLASSES;
                 let tolerance = 3e-5 * (1.0 + s.nodes[t].pot as f32);
                 for h in 0..NUM_CLASSES {
-                    assert!((actual[base + h] - expected[h]).abs() <= tolerance,
+                    assert!(
+                        (actual[base + h] - expected[h]).abs() <= tolerance,
                         "{} seats, terminal {t} (live {:b}, {} pots), p {p}, h {h}: gpu {} vs cpu {}",
-                        s.n, s.nodes[t].live, s.nodes[t].side_pots.len(), actual[base + h], expected[h]);
+                        s.n,
+                        s.nodes[t].live,
+                        s.nodes[t].side_pots.len(),
+                        actual[base + h],
+                        expected[h]
+                    );
                 }
             }
         }

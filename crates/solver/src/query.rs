@@ -10,7 +10,7 @@ pub use crate::contextual_postflop::{
 use crate::{
     cards::*,
     cfr::Solver,
-    contextual_postflop::{adjust_betting, BettingHistory},
+    contextual_postflop::{BettingHistory, adjust_betting},
     game::Dealt,
     tree::{Action, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
@@ -1263,170 +1263,6 @@ impl Solver {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A hand whose entire solved mass sits on zero-target actions can't be
-    /// raked; it must be assigned the target distribution — never uniform
-    /// over all actions, which would leak forbidden actions into the lock.
-    #[test]
-    fn rake_assigns_target_to_unrakeable_hands() {
-        // 2 actions x 3 hands; hand 2 is pure on action 1 (the forbidden one)
-        let mut sigma = vec![
-            0.6, 0.3, 0.0, // action 0
-            0.4, 0.7, 1.0, // action 1
-        ];
-        let reach = [1.0f32, 1.0, 1.0];
-        let target = [1.0f32, 0.0];
-        rake_to_target(&mut sigma, 2, 3, &reach, &target);
-        for i in 0..3 {
-            assert!(
-                (sigma[i] - 1.0).abs() < 1e-6,
-                "hand {i} action0 should be 1.0, got {}",
-                sigma[i]
-            );
-            assert!(
-                sigma[3 + i].abs() < 1e-6,
-                "hand {i} action1 should be 0.0, got {}",
-                sigma[3 + i]
-            );
-        }
-    }
-
-    /// Pure hands on an infeasible target (where non-pure mass cannot reach
-    /// `target`) must stay pure: IPF multipliers must not underflow and
-    /// overwrite pure hands with `target`.
-    #[test]
-    fn rake_preserves_pure_hands_on_infeasible_target() {
-        for target in [[0.8f32, 0.2], [0.2, 0.8]] {
-            // 2 actions (0 = Fold, 1 = Call) x 2 pure hands:
-            // hand 0 is pure Fold [1, 0], hand 1 is pure Call [0, 1].
-            let mut sigma = vec![
-                1.0, 0.0, // action 0 (Fold)
-                0.0, 1.0, // action 1 (Call)
-            ];
-            let reach = [1.0f32, 1.0];
-            rake_to_target(&mut sigma, 2, 2, &reach, &target);
-            assert!(
-                (sigma[0] - 1.0).abs() < 1e-6 && sigma[2].abs() < 1e-6,
-                "target {target:?}: pure Fold must never Call, got [{}, {}]",
-                sigma[0],
-                sigma[2]
-            );
-            assert!(
-                sigma[1].abs() < 1e-6 && (sigma[3] - 1.0).abs() < 1e-6,
-                "target {target:?}: pure Call must never Fold, got [{}, {}]",
-                sigma[1],
-                sigma[3]
-            );
-
-            // With a mixed hand whose mass still cannot satisfy 0.8:
-            // pure hands stay pure while the mixed hand shifts toward target.
-            let mut sigma3 = vec![
-                1.0, 0.5, 0.0, // action 0
-                0.0, 0.5, 1.0, // action 1
-            ];
-            let reach3 = [1.0f32, 1.0, 1.0];
-            rake_to_target(&mut sigma3, 2, 3, &reach3, &target);
-            assert!(
-                (sigma3[0] - 1.0).abs() < 1e-6 && sigma3[3].abs() < 1e-6,
-                "target {target:?}: pure hand 0 corrupted to [{}, {}]",
-                sigma3[0],
-                sigma3[3]
-            );
-            assert!(
-                sigma3[2].abs() < 1e-6 && (sigma3[5] - 1.0).abs() < 1e-6,
-                "target {target:?}: pure hand 2 corrupted to [{}, {}]",
-                sigma3[2],
-                sigma3[5]
-            );
-            if target[0] > target[1] {
-                assert!(
-                    sigma3[1] > 0.99,
-                    "target {target:?}: mixed hand should shift to action 0, got {}",
-                    sigma3[1]
-                );
-            } else {
-                assert!(
-                    sigma3[4] > 0.99,
-                    "target {target:?}: mixed hand should shift to action 1, got {}",
-                    sigma3[4]
-                );
-            }
-        }
-
-        // Tiny surviving mass on a pushed-down action must normalize cleanly in
-        // f64 instead of underflowing to target or zeroing via f32 truncation.
-        let mut sigma = vec![1.0, 0.0, 0.0, 1e-5, 0.0, 1.0 - 1e-5];
-        let reach = [1.0f32, 1.0];
-        let target = [0.8f32, 0.2, 0.0];
-        rake_to_target(&mut sigma, 3, 2, &reach, &target);
-        assert!(
-            (sigma[0] - 1.0).abs() < 1e-6 && sigma[2].abs() < 1e-6 && sigma[4].abs() < 1e-6,
-            "hand 0 should stay pure on action 0, got [{}, {}, {}]",
-            sigma[0],
-            sigma[2],
-            sigma[4]
-        );
-        assert!(
-            sigma[1].abs() < 1e-6 && (sigma[3] - 1.0).abs() < 1e-6 && sigma[5].abs() < 1e-6,
-            "hand 1 should stay pure on action 1, got [{}, {}, {}]",
-            sigma[1],
-            sigma[3],
-            sigma[5]
-        );
-    }
-
-    /// A feasible target starting from a tiny (1e-8) action probability needs
-    /// a ~1e10 multiplier ratio and must still converge instead of hitting an
-    /// overly high multiplier floor.
-    #[test]
-    fn rake_converges_on_feasible_small_probability_target() {
-        let mut sigma = vec![1e-8f32, 1.0 - 1e-8];
-        let reach = [1.0f32];
-        let target = [0.99f32, 0.01];
-        rake_to_target(&mut sigma, 2, 1, &reach, &target);
-        assert!(
-            (sigma[0] - 0.99).abs() < 1e-3 && (sigma[1] - 0.01).abs() < 1e-3,
-            "expected [0.99, 0.01], got {sigma:?}"
-        );
-    }
-
-    /// When a feasible target requires ramping a tiny-mass mixed hand past
-    /// dominant pure hands, `max_err` barely changes during early multiplier
-    /// growth; stopping only when normalized `m` stops moving lets IPF reach
-    /// the feasible target instead of aborting early.
-    #[test]
-    fn rake_converges_on_feasible_ramping_target_without_stalling() {
-        // 2 actions x 3 hands: pure [1, 0] (0.5), pure [0, 1] (0.4), mixed [1e-7, 1-1e-7] (0.1).
-        let mut sigma = vec![1.0f32, 0.0, 1e-7, 0.0, 1.0, 1.0 - 1e-7];
-        let reach = [0.5f32, 0.4, 0.1];
-        let target = [0.55f32, 0.45];
-        rake_to_target(&mut sigma, 2, 3, &reach, &target);
-        assert!(
-            (sigma[0] - 1.0).abs() < 1e-6 && sigma[3].abs() < 1e-6,
-            "pure hand 0 must stay [1, 0], got [{}, {}]",
-            sigma[0],
-            sigma[3]
-        );
-        assert!(
-            sigma[1].abs() < 1e-6 && (sigma[4] - 1.0).abs() < 1e-6,
-            "pure hand 1 must stay [0, 1], got [{}, {}]",
-            sigma[1],
-            sigma[4]
-        );
-        let agg0: f64 = (0..3).map(|i| reach[i] as f64 * sigma[i] as f64).sum();
-        let agg1: f64 = (0..3).map(|i| reach[i] as f64 * sigma[3 + i] as f64).sum();
-        assert!(
-            (agg0 - 0.55).abs() < 1e-3 && (agg1 - 0.45).abs() < 1e-3,
-            "expected aggregate [0.55, 0.45], got [{agg0:.5}, {agg1:.5}] (mixed hand [{}, {}])",
-            sigma[2],
-            sigma[5]
-        );
-    }
-}
-
 // ======================= postflop player profiles ==========================
 //
 // The preflop player model continued past the flop: HUD stats compile into
@@ -1485,18 +1321,18 @@ impl PostflopStats {
         if let Some(data) = &self.contextual_betting {
             data.validate()?;
         }
-        if let Some(p) = self.bet_pct {
-            if !p.is_finite() || p < 0.0 {
-                return Err(format!(
-                    "the usual bet must be 0% of the pot or more, got {p}"
-                ));
-            }
+        if let Some(p) = self.bet_pct
+            && (!p.is_finite() || p < 0.0)
+        {
+            return Err(format!(
+                "the usual bet must be 0% of the pot or more, got {p}"
+            ));
         }
         for (name, v) in [("lead", self.lead), ("stab", self.stab)] {
-            if let Some(v) = v {
-                if !v.is_finite() || !(0.0..=100.0).contains(&v) {
-                    return Err(format!("{name} must be between 0 and 100, got {v}"));
-                }
+            if let Some(v) = v
+                && (!v.is_finite() || !(0.0..=100.0).contains(&v))
+            {
+                return Err(format!("{name} must be between 0 and 100, got {v}"));
             }
         }
         Ok(())
@@ -1893,47 +1729,48 @@ impl ProfileWalk<'_> {
         let pref = stats.preferred_size(&sizes);
 
         // pre-existing manual lock wins (point read > profile), like preflop
-        if let Some(lbl) = self.solver.lock_labels.get(&node_idx) {
-            if !lbl.starts_with(PROFILE_LABEL) {
-                return self.solver.locks[&node_idx].clone();
-            }
+        if let Some(lbl) = self.solver.lock_labels.get(&node_idx)
+            && !lbl.starts_with(PROFILE_LABEL)
+        {
+            return self.solver.locks[&node_idx].clone();
         }
 
         // Contextual no-initiative bets are bounded tilts of ALL solved bet
         // sizes, not a rake to a pooled frequency or a forced min/max size.
-        if !facing && (aggressor != Some(villain) || !history.known) {
-            if let Some(data) = &stats.contextual_betting {
-                let mut sigma = vec![0f32; na * nh];
-                self.solver.solved_strategy_into(node, &mut sigma);
-                let evidence = adjust_betting(
-                    &mut sigma,
-                    acts,
-                    reach,
-                    data,
-                    history.kind(villain, node.street),
-                    node.street,
-                    self.pot_type,
-                );
-                let mass: f64 = reach.iter().map(|&w| w as f64).sum::<f64>() * chance_weight;
-                if !aggro.is_empty() {
-                    let done = mass * evidence.achieved as f64 / 100.0;
-                    found.played.push((7, mass, done));
-                    let target = mass * evidence.target as f64 / 100.0;
-                    found.contextual_targets.push(target);
-                }
-                let label = format!(
-                    "{PROFILE_LABEL} {} {} {:.1}% ({} observations; bounded, solved hand/size mix)",
-                    ["flop", "turn", "river"][st],
-                    evidence.kind,
-                    evidence.achieved,
-                    evidence.opportunities
-                );
-                found.locks.push((node_idx, sigma.clone(), label));
-                if node_idx == 0 {
-                    found.root_evidence = Some(evidence);
-                }
-                return sigma;
+        if !facing
+            && (aggressor != Some(villain) || !history.known)
+            && let Some(data) = &stats.contextual_betting
+        {
+            let mut sigma = vec![0f32; na * nh];
+            self.solver.solved_strategy_into(node, &mut sigma);
+            let evidence = adjust_betting(
+                &mut sigma,
+                acts,
+                reach,
+                data,
+                history.kind(villain, node.street),
+                node.street,
+                self.pot_type,
+            );
+            let mass: f64 = reach.iter().map(|&w| w as f64).sum::<f64>() * chance_weight;
+            if !aggro.is_empty() {
+                let done = mass * evidence.achieved as f64 / 100.0;
+                found.played.push((7, mass, done));
+                let target = mass * evidence.target as f64 / 100.0;
+                found.contextual_targets.push(target);
             }
+            let label = format!(
+                "{PROFILE_LABEL} {} {} {:.1}% ({} observations; bounded, solved hand/size mix)",
+                ["flop", "turn", "river"][st],
+                evidence.kind,
+                evidence.achieved,
+                evidence.opportunities
+            );
+            found.locks.push((node_idx, sigma.clone(), label));
+            if node_idx == 0 {
+                found.root_evidence = Some(evidence);
+            }
+            return sigma;
         }
 
         let mut target = vec![0f32; na];
@@ -2134,5 +1971,169 @@ impl Solver {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hand whose entire solved mass sits on zero-target actions can't be
+    /// raked; it must be assigned the target distribution — never uniform
+    /// over all actions, which would leak forbidden actions into the lock.
+    #[test]
+    fn rake_assigns_target_to_unrakeable_hands() {
+        // 2 actions x 3 hands; hand 2 is pure on action 1 (the forbidden one)
+        let mut sigma = vec![
+            0.6, 0.3, 0.0, // action 0
+            0.4, 0.7, 1.0, // action 1
+        ];
+        let reach = [1.0f32, 1.0, 1.0];
+        let target = [1.0f32, 0.0];
+        rake_to_target(&mut sigma, 2, 3, &reach, &target);
+        for i in 0..3 {
+            assert!(
+                (sigma[i] - 1.0).abs() < 1e-6,
+                "hand {i} action0 should be 1.0, got {}",
+                sigma[i]
+            );
+            assert!(
+                sigma[3 + i].abs() < 1e-6,
+                "hand {i} action1 should be 0.0, got {}",
+                sigma[3 + i]
+            );
+        }
+    }
+
+    /// Pure hands on an infeasible target (where non-pure mass cannot reach
+    /// `target`) must stay pure: IPF multipliers must not underflow and
+    /// overwrite pure hands with `target`.
+    #[test]
+    fn rake_preserves_pure_hands_on_infeasible_target() {
+        for target in [[0.8f32, 0.2], [0.2, 0.8]] {
+            // 2 actions (0 = Fold, 1 = Call) x 2 pure hands:
+            // hand 0 is pure Fold [1, 0], hand 1 is pure Call [0, 1].
+            let mut sigma = vec![
+                1.0, 0.0, // action 0 (Fold)
+                0.0, 1.0, // action 1 (Call)
+            ];
+            let reach = [1.0f32, 1.0];
+            rake_to_target(&mut sigma, 2, 2, &reach, &target);
+            assert!(
+                (sigma[0] - 1.0).abs() < 1e-6 && sigma[2].abs() < 1e-6,
+                "target {target:?}: pure Fold must never Call, got [{}, {}]",
+                sigma[0],
+                sigma[2]
+            );
+            assert!(
+                sigma[1].abs() < 1e-6 && (sigma[3] - 1.0).abs() < 1e-6,
+                "target {target:?}: pure Call must never Fold, got [{}, {}]",
+                sigma[1],
+                sigma[3]
+            );
+
+            // With a mixed hand whose mass still cannot satisfy 0.8:
+            // pure hands stay pure while the mixed hand shifts toward target.
+            let mut sigma3 = vec![
+                1.0, 0.5, 0.0, // action 0
+                0.0, 0.5, 1.0, // action 1
+            ];
+            let reach3 = [1.0f32, 1.0, 1.0];
+            rake_to_target(&mut sigma3, 2, 3, &reach3, &target);
+            assert!(
+                (sigma3[0] - 1.0).abs() < 1e-6 && sigma3[3].abs() < 1e-6,
+                "target {target:?}: pure hand 0 corrupted to [{}, {}]",
+                sigma3[0],
+                sigma3[3]
+            );
+            assert!(
+                sigma3[2].abs() < 1e-6 && (sigma3[5] - 1.0).abs() < 1e-6,
+                "target {target:?}: pure hand 2 corrupted to [{}, {}]",
+                sigma3[2],
+                sigma3[5]
+            );
+            if target[0] > target[1] {
+                assert!(
+                    sigma3[1] > 0.99,
+                    "target {target:?}: mixed hand should shift to action 0, got {}",
+                    sigma3[1]
+                );
+            } else {
+                assert!(
+                    sigma3[4] > 0.99,
+                    "target {target:?}: mixed hand should shift to action 1, got {}",
+                    sigma3[4]
+                );
+            }
+        }
+
+        // Tiny surviving mass on a pushed-down action must normalize cleanly in
+        // f64 instead of underflowing to target or zeroing via f32 truncation.
+        let mut sigma = vec![1.0, 0.0, 0.0, 1e-5, 0.0, 1.0 - 1e-5];
+        let reach = [1.0f32, 1.0];
+        let target = [0.8f32, 0.2, 0.0];
+        rake_to_target(&mut sigma, 3, 2, &reach, &target);
+        assert!(
+            (sigma[0] - 1.0).abs() < 1e-6 && sigma[2].abs() < 1e-6 && sigma[4].abs() < 1e-6,
+            "hand 0 should stay pure on action 0, got [{}, {}, {}]",
+            sigma[0],
+            sigma[2],
+            sigma[4]
+        );
+        assert!(
+            sigma[1].abs() < 1e-6 && (sigma[3] - 1.0).abs() < 1e-6 && sigma[5].abs() < 1e-6,
+            "hand 1 should stay pure on action 1, got [{}, {}, {}]",
+            sigma[1],
+            sigma[3],
+            sigma[5]
+        );
+    }
+
+    /// A feasible target starting from a tiny (1e-8) action probability needs
+    /// a ~1e10 multiplier ratio and must still converge instead of hitting an
+    /// overly high multiplier floor.
+    #[test]
+    fn rake_converges_on_feasible_small_probability_target() {
+        let mut sigma = vec![1e-8f32, 1.0 - 1e-8];
+        let reach = [1.0f32];
+        let target = [0.99f32, 0.01];
+        rake_to_target(&mut sigma, 2, 1, &reach, &target);
+        assert!(
+            (sigma[0] - 0.99).abs() < 1e-3 && (sigma[1] - 0.01).abs() < 1e-3,
+            "expected [0.99, 0.01], got {sigma:?}"
+        );
+    }
+
+    /// When a feasible target requires ramping a tiny-mass mixed hand past
+    /// dominant pure hands, `max_err` barely changes during early multiplier
+    /// growth; stopping only when normalized `m` stops moving lets IPF reach
+    /// the feasible target instead of aborting early.
+    #[test]
+    fn rake_converges_on_feasible_ramping_target_without_stalling() {
+        // 2 actions x 3 hands: pure [1, 0] (0.5), pure [0, 1] (0.4), mixed [1e-7, 1-1e-7] (0.1).
+        let mut sigma = vec![1.0f32, 0.0, 1e-7, 0.0, 1.0, 1.0 - 1e-7];
+        let reach = [0.5f32, 0.4, 0.1];
+        let target = [0.55f32, 0.45];
+        rake_to_target(&mut sigma, 2, 3, &reach, &target);
+        assert!(
+            (sigma[0] - 1.0).abs() < 1e-6 && sigma[3].abs() < 1e-6,
+            "pure hand 0 must stay [1, 0], got [{}, {}]",
+            sigma[0],
+            sigma[3]
+        );
+        assert!(
+            sigma[1].abs() < 1e-6 && (sigma[4] - 1.0).abs() < 1e-6,
+            "pure hand 1 must stay [0, 1], got [{}, {}]",
+            sigma[1],
+            sigma[4]
+        );
+        let agg0: f64 = (0..3).map(|i| reach[i] as f64 * sigma[i] as f64).sum();
+        let agg1: f64 = (0..3).map(|i| reach[i] as f64 * sigma[3 + i] as f64).sum();
+        assert!(
+            (agg0 - 0.55).abs() < 1e-3 && (agg1 - 0.45).abs() < 1e-3,
+            "expected aggregate [0.55, 0.45], got [{agg0:.5}, {agg1:.5}] (mixed hand [{}, {}])",
+            sigma[2],
+            sigma[5]
+        );
     }
 }

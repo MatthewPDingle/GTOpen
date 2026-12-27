@@ -1,6 +1,6 @@
 //! Physical-deal verification of selected LJ responses to a saved UTG jam.
 use rayon::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{evaluator::evaluate7, preflop::equity::class_index};
 
 struct Rng(u64);

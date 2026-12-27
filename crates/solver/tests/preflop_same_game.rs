@@ -9,24 +9,22 @@
 //! cargo test --release -p solver --test preflop_same_game -- --ignored --nocapture
 
 use std::{
-    sync::{Arc, OnceLock},
+    sync::{Arc, LazyLock},
     time::Instant,
 };
 
-use solver::preflop::{equity::EquityTable, PreflopConfig, PreflopSolver};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable};
 
 fn eq() -> Arc<EquityTable> {
-    static TABLE: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    TABLE
-        .get_or_init(|| {
-            let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
-            let b = std::fs::read(p).unwrap();
-            Arc::new(EquityTable::load_or_build(
-                p,
-                u32::from_le_bytes(b[..4].try_into().unwrap()),
-            ))
-        })
-        .clone()
+    static TABLE: LazyLock<Arc<EquityTable>> = LazyLock::new(|| {
+        let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
+        let b = std::fs::read(p).unwrap();
+        Arc::new(EquityTable::load_or_build(
+            p,
+            u32::from_le_bytes(b[..4].try_into().unwrap()),
+        ))
+    });
+    TABLE.clone()
 }
 
 /// The games, written as the page sends them.

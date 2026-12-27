@@ -1,6 +1,6 @@
 //! Offline in-memory branch ownership for fixed-unit global GPU continuation.
 //! This is deliberately not an ordinary saved-game resume format.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -384,9 +384,10 @@ mod tests {
             vec![vec![1], vec![1, 0]],
             vec![vec![99]],
         ] {
-            assert!(s
-                .research_refine_with_fixed_units_gpu(&paths, 2, 512)
-                .is_err());
+            assert!(
+                s.research_refine_with_fixed_units_gpu(&paths, 2, 512)
+                    .is_err()
+            );
             assert_eq!(s.arena_snapshot(), original);
         }
         let (mut state, _) = s
@@ -394,51 +395,60 @@ mod tests {
             .unwrap();
         let snapshot = s.arena_snapshot();
         let mut other = fixture(eq, false);
-        assert!(other
-            .research_continue_fixed_units_gpu(&mut state, 1, 512)
-            .is_err());
+        assert!(
+            other
+                .research_continue_fixed_units_gpu(&mut state, 1, 512)
+                .is_err()
+        );
         assert!(state.valid);
         let old = s.iteration;
         s.iteration += 1;
-        assert!(s
-            .research_continue_fixed_units_gpu(&mut state, 1, 512)
-            .is_err());
+        assert!(
+            s.research_continue_fixed_units_gpu(&mut state, 1, 512)
+                .is_err()
+        );
         s.iteration = old;
         let rake = s.cfg.rake_pct;
         s.cfg.rake_pct += 1.0;
-        assert!(s
-            .research_continue_fixed_units_gpu(&mut state, 1, 512)
-            .is_err());
+        assert!(
+            s.research_continue_fixed_units_gpu(&mut state, 1, 512)
+                .is_err()
+        );
         s.cfg.rake_pct = rake;
         unsafe {
             s.regrets.slice_mut()[0] += 1.0;
         }
-        assert!(s
-            .research_continue_fixed_units_gpu(&mut state, 1, 512)
-            .is_err());
+        assert!(
+            s.research_continue_fixed_units_gpu(&mut state, 1, 512)
+                .is_err()
+        );
         unsafe {
             s.regrets.slice_mut()[0] = snapshot.0[0];
         }
         let child = s.children[0];
         s.children[0] = 0;
-        assert!(s
-            .research_continue_fixed_units_gpu(&mut state, 1, 512)
-            .is_err());
+        assert!(
+            s.research_continue_fixed_units_gpu(&mut state, 1, 512)
+                .is_err()
+        );
         s.children[0] = child;
         let flag = Arc::new(AtomicBool::new(true));
         s.stop_flag = Some(flag.clone());
-        assert!(s
-            .research_continue_fixed_units_gpu(&mut state, 1, 512)
-            .is_err());
+        assert!(
+            s.research_continue_fixed_units_gpu(&mut state, 1, 512)
+                .is_err()
+        );
         flag.store(false, Ordering::Relaxed);
-        assert!(s
-            .research_continue_fixed_units_gpu(&mut state, 1, 0)
-            .is_err());
+        assert!(
+            s.research_continue_fixed_units_gpu(&mut state, 1, 0)
+                .is_err()
+        );
         assert!(!state.valid);
         assert_eq!(s.arena_snapshot(), snapshot);
-        assert!(s
-            .research_continue_fixed_units_gpu(&mut state, 1, 512)
-            .is_err());
+        assert!(
+            s.research_continue_fixed_units_gpu(&mut state, 1, 512)
+                .is_err()
+        );
         println!(
             "FIXED_UNIT_REJECTION {}",
             json!({"overlap_rejected_before_mutation":true,"changed_state_rejected":true,

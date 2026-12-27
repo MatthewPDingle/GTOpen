@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use solver::{
-    gpu::{plan::GpuPlan, GpuSolver},
+    LockMode, PathStep, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
+    gpu::{GpuSolver, plan::GpuPlan},
     parse_sizes,
     store::{Storage, Store},
     tree::KIND_ACTION,
-    LockMode, PathStep, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
 };
 
 fn hash(bytes: &[u8]) -> String {

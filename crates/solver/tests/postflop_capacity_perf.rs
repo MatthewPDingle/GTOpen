@@ -4,8 +4,8 @@ use std::{sync::Arc, time::Instant};
 
 use cudarc::driver::CudaContext;
 use solver::{
-    gpu::{plan::GpuPlan, GpuSolver},
     Solver, Spot, SpotConfig,
+    gpu::{GpuSolver, plan::GpuPlan},
 };
 
 #[test]

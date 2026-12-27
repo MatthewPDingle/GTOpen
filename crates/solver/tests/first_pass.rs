@@ -7,13 +7,13 @@
 use std::sync::Arc;
 
 use solver::{
+    Solver, Spot, SpotConfig, Storage,
     clusters::Clusters,
     first_pass::{FirstPass, MwFirstPass, Plan},
     gpu::{GpuReady, GpuSolver},
-    multiway::{gpu::MwGpuSolver, MwSolver, MwSpot, MwSpotConfig, MwTreeConfig},
-    tree::{parse_sizes, StreetSizing, TreeConfig},
+    multiway::{MwSolver, MwSpot, MwSpotConfig, MwTreeConfig, gpu::MwGpuSolver},
+    tree::{StreetSizing, TreeConfig, parse_sizes},
     warm::WARM_CLOCK,
-    Solver, Spot, SpotConfig, Storage,
 };
 
 const TARGET: f64 = 0.3;

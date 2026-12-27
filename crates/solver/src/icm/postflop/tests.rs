@@ -6,7 +6,7 @@ use super::*;
 use crate::{
     cfr::Solver,
     game::{Spot, SpotConfig},
-    tree::{BetSize, StreetSizing, TreeConfig, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN},
+    tree::{BetSize, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, StreetSizing, TreeConfig},
 };
 
 fn sizing(bet: &[f64], raise: &[f64]) -> [StreetSizing; 3] {
@@ -251,7 +251,9 @@ fn bubble_calls_tighter_than_chips() {
         bounties: None,
     };
     let (icm, icm_expl) = jam_call_rate(Some(bubble));
-    eprintln!("call rate vs river jam: chips {chips:.3} (expl {chip_expl:.4}), bubble {icm:.3} (expl {icm_expl:.4})");
+    eprintln!(
+        "call rate vs river jam: chips {chips:.3} (expl {chip_expl:.4}), bubble {icm:.3} (expl {icm_expl:.4})"
+    );
     assert!(
         icm_expl.is_finite() && icm_expl < 0.05,
         "bubble exploitability {icm_expl}"
@@ -374,11 +376,7 @@ fn a_bounty_goes_to_whoever_wins_the_stack() {
                     near(l, of(1 - p));
                     near(t, 0.0);
                 }
-                if all_in {
-                    jams += 1
-                } else {
-                    small += 1
-                }
+                if all_in { jams += 1 } else { small += 1 }
             }
             KIND_TERM_FOLD => {
                 folds += 1;

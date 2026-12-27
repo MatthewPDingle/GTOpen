@@ -11,7 +11,7 @@ pub(super) struct Exploration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preflop::{convergence_research::Experiment, equity::EquityTable, PreflopConfig};
+    use crate::preflop::{PreflopConfig, convergence_research::Experiment, equity::EquityTable};
 
     fn fixture() -> PreflopSolver {
         let cfg:PreflopConfig=serde_json::from_value(serde_json::json!({"positions":["CO","BTN","SB","BB"],
@@ -143,12 +143,13 @@ mod tests {
         let evaluated = g.gaps_and_evs().unwrap();
         assert_eq!(native, evaluated);
         let cpu = s.gaps_and_evs();
-        assert!(cpu
-            .0
-            .iter()
-            .chain(&cpu.1)
-            .zip(evaluated.0.iter().chain(&evaluated.1))
-            .all(|(a, b)| (a - b).abs() < 0.005));
+        assert!(
+            cpu.0
+                .iter()
+                .chain(&cpu.1)
+                .zip(evaluated.0.iter().chain(&evaluated.1))
+                .all(|(a, b)| (a - b).abs() < 0.005)
+        );
         let mut s = s;
         g.sync_to_cpu(&mut s).unwrap();
         assert_eq!(before, s.arena_snapshot());
@@ -184,12 +185,13 @@ mod tests {
             let actual = g.gaps_and_evs().unwrap();
             g.sync_to_cpu(&mut s).unwrap();
             let cpu = s.gaps_and_evs();
-            assert!(cpu
-                .0
-                .iter()
-                .chain(&cpu.1)
-                .zip(actual.0.iter().chain(&actual.1))
-                .all(|(a, b)| (a - b).abs() < 0.005));
+            assert!(
+                cpu.0
+                    .iter()
+                    .chain(&cpu.1)
+                    .zip(actual.0.iter().chain(&actual.1))
+                    .all(|(a, b)| (a - b).abs() < 0.005)
+            );
             let after = s.arena_snapshot();
             for nd in &s.nodes {
                 if nd.actor == 2 {

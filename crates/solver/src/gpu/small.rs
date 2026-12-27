@@ -12,14 +12,13 @@ use cudarc::driver::{CudaContext, CudaFunction, CudaModule, CudaSlice, CudaStrea
 use rayon::prelude::*;
 
 use super::{
-    dptr, e,
+    DownArgs, GpuSolver, UpArgs, dptr, e,
     plan::{GpuPlan, LevelSpan, RiverMode, SmallPlan},
-    DownArgs, GpuSolver, UpArgs,
 };
 use crate::{
     cfr::Solver,
     store::Store,
-    tree::{Node, KIND_ACTION},
+    tree::{KIND_ACTION, Node},
 };
 
 /// What a solve in small numbers has besides the normal buffers and kernels.
@@ -450,8 +449,8 @@ impl SmallLayout {
         if span.river {
             self.river.decode(from, which, to);
         } else {
-            for (to, q) in to.iter_mut().zip(from.chunks_exact(2)) {
-                *to = u16::from_ne_bytes([q[0], q[1]]);
+            for (to, q) in to.iter_mut().zip(from.as_chunks::<2>().0) {
+                *to = u16::from_ne_bytes(*q);
             }
         }
         // SAFETY: as in `unpack`.
@@ -524,7 +523,7 @@ impl<T: Raw> Shared<T> {
     #[allow(clippy::mut_from_ref)]
     unsafe fn block(&self, off: usize, len: usize) -> &mut [T] {
         assert!(off.checked_add(len).is_some_and(|end| end <= self.1));
-        std::slice::from_raw_parts_mut(self.0.add(off), len)
+        unsafe { std::slice::from_raw_parts_mut(self.0.add(off), len) }
     }
 }
 
@@ -546,22 +545,26 @@ pub(crate) fn numbers(store: &Store) -> Result<(&[u16], &[f32]), String> {
 /// The range must be in bounds and no other reference to it may be live.
 #[allow(clippy::mut_from_ref)]
 unsafe fn numbers_mut(store: &Store, at: usize, len: usize) -> &mut [u16] {
-    match store {
-        Store::I16 { q, .. } => {
-            let q = q.slice(at as u64, len);
-            std::slice::from_raw_parts_mut(q.as_mut_ptr().cast(), len)
+    unsafe {
+        match store {
+            Store::I16 { q, .. } => {
+                let q = q.slice(at as u64, len);
+                std::slice::from_raw_parts_mut(q.as_mut_ptr().cast(), len)
+            }
+            Store::U16 { q, .. } => q.slice(at as u64, len),
+            Store::F32(_) => unreachable!("small numbers come from a compressed store"),
         }
-        Store::U16 { q, .. } => q.slice(at as u64, len),
-        Store::F32(_) => unreachable!("small numbers come from a compressed store"),
     }
 }
 
 /// # Safety
 /// `node` must be in bounds and no other reference to its scale may be live.
 unsafe fn set_scale(store: &Store, node: usize, v: f32) {
-    match store {
-        Store::I16 { scale, .. } | Store::U16 { scale, .. } => scale.write_at(node, v),
-        Store::F32(_) => unreachable!("small numbers come from a compressed store"),
+    unsafe {
+        match store {
+            Store::I16 { scale, .. } | Store::U16 { scale, .. } => scale.write_at(node, v),
+            Store::F32(_) => unreachable!("small numbers come from a compressed store"),
+        }
     }
 }
 
@@ -584,7 +587,7 @@ pub(crate) fn numbers_of(store: &mut Store) -> &mut [u16] {
 impl RiverMode {
     pub(crate) fn encode(self, from: &[u16], which: usize, to: &mut [u8]) {
         if self.river_bytes(which) == 2 {
-            for (to, q) in to.chunks_exact_mut(2).zip(from) {
+            for (to, q) in to.as_chunks_mut::<2>().0.iter_mut().zip(from) {
                 to.copy_from_slice(&q.to_ne_bytes());
             }
         } else if which == 0 {
@@ -604,8 +607,8 @@ impl RiverMode {
             [all(|code| i16_of(code as i8) as u16), all(u16_of)]
         });
         if self.river_bytes(which) == 2 {
-            for (to, q) in to.iter_mut().zip(from.chunks_exact(2)) {
-                *to = u16::from_ne_bytes([q[0], q[1]]);
+            for (to, q) in to.iter_mut().zip(from.as_chunks::<2>().0) {
+                *to = u16::from_ne_bytes(*q);
             }
         } else {
             let codes = &CODES[which];
@@ -621,11 +624,7 @@ impl RiverMode {
 // largest code of both, so its scale never changes.
 fn i8_of(q: i16) -> i8 {
     let code = ((q.unsigned_abs() as f32 / 32767.0).sqrt() * 127.0).round() as i8;
-    if q < 0 {
-        -code
-    } else {
-        code
-    }
+    if q < 0 { -code } else { code }
 }
 
 fn i16_of(code: i8) -> i16 {
@@ -649,7 +648,7 @@ mod tests {
         game::{Spot, SpotConfig},
         gpu::plan::PlanOptions,
         store::Storage,
-        tree::{parse_sizes, StreetSizing, TreeConfig},
+        tree::{StreetSizing, TreeConfig, parse_sizes},
     };
 
     #[test]

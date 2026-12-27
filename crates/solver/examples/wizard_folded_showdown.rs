@@ -1,6 +1,6 @@
 //! Physical eight-player deals and boards under frozen observed-action policies.
 use rayon::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{evaluator::evaluate7, preflop::equity::class_index};
 
 struct Rng(u64);

@@ -16,9 +16,9 @@ use std::{
 };
 
 use observation_v1::Observation;
-use poker_reference_v1::{key, Game, Key};
+use poker_reference_v1::{Game, Key, key};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::tree::{Action, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN};
 use state::State;
 

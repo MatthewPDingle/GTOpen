@@ -1,9 +1,9 @@
 //! Registered large full-particle normalized-regret combined-quality screen.
 use std::{path::Path, sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::preflop::{
-    convergence_research::Experiment, equity::EquityTable, gpu::PreflopGpu, PreflopSolver,
+    PreflopSolver, convergence_research::Experiment, equity::EquityTable, gpu::PreflopGpu,
 };
 fn main() -> Result<(), String> {
     let a: Vec<_> = std::env::args().skip(1).collect();
@@ -92,11 +92,11 @@ fn main() -> Result<(), String> {
     let mut streak = 0;
     let mut checks = Vec::new();
     let mut solve_seconds = 0.;
-    for i in 1..=1500 {
+    for i in 1..=1500u32 {
         let t = Instant::now();
         g.iterate(&mut s)?;
         solve_seconds += t.elapsed().as_secs_f64();
-        if i % 50 != 0 {
+        if !i.is_multiple_of(50) {
             continue;
         }
         let t = Instant::now();

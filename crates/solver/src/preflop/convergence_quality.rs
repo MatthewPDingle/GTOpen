@@ -1,6 +1,6 @@
 //! Bounded research-only policy evaluation. Never relabel or resume a candidate's arenas.
 //! A fresh workspace receives strategy sums, reference payoffs and identical constraints.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -44,7 +44,8 @@ impl PreflopSolver {
         let mut visited = 0usize;
         while let Some((node, mutable_prefix)) = pending.pop() {
             visited += 1;
-            if visited > self.nodes.len() || (visited % 4096 == 0 && self.stop_requested()) {
+            if visited > self.nodes.len() || (visited.is_multiple_of(4096) && self.stop_requested())
+            {
                 return Err("static reuse traversal canceled or invalid".into());
             }
             let nd = &self.nodes[node];
@@ -744,9 +745,11 @@ mod tests {
             diagnostics["average_prefix_mass_by_seat"],
             diagnostics["current_prefix_mass_by_seat"]
         );
-        assert!(reference
-            .research_node_learning_diagnostics(&[usize::MAX])
-            .is_err());
+        assert!(
+            reference
+                .research_node_learning_diagnostics(&[usize::MAX])
+                .is_err()
+        );
         assert_eq!(
             reference.research_static_terminal_reuse().unwrap()["reusable_conditional_pairs"]
                 .as_u64(),
@@ -779,9 +782,11 @@ mod tests {
             .unwrap();
         assert_eq!(local["weighted_excess_action_loss_bb"].as_f64(), Some(0.0));
         assert_eq!(local["hands"].as_array().unwrap().len(), NUM_CLASSES);
-        assert!(reference
-            .research_local_action_quality_against(&reference, &[usize::MAX])
-            .is_err());
+        assert!(
+            reference
+                .research_local_action_quality_against(&reference, &[usize::MAX])
+                .is_err()
+        );
         // A reached BB fold loses its posted1bb, independent of the probability
         // of reaching that history. This catches omission/double-counting of
         // the current opponent mass in conditional Q values.
@@ -822,8 +827,10 @@ mod tests {
         assert!(checked, "fixture must contain a reached BB fold");
         assert_eq!(before, reference.arena_snapshot());
         reference.stop_flag = Some(Arc::new(AtomicBool::new(true)));
-        assert!(reference
-            .research_policy_quality_against(&reference)
-            .is_err());
+        assert!(
+            reference
+                .research_policy_quality_against(&reference)
+                .is_err()
+        );
     }
 }

@@ -18,9 +18,9 @@
 //!   waits, instead of finding it full and going to the processor.
 
 use std::any::Any;
-use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-use std::sync::mpsc::sync_channel;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Condvar;
+use std::sync::mpsc::sync_channel;
 
 use super::*;
 

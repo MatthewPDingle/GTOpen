@@ -79,7 +79,7 @@ impl PreflopGpu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preflop::{convergence_research::Experiment, equity::EquityTable, PreflopConfig};
+    use crate::preflop::{PreflopConfig, convergence_research::Experiment, equity::EquityTable};
 
     fn fixture(calibrated: bool) -> PreflopSolver {
         let cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
@@ -241,12 +241,14 @@ mod tests {
             let actual = gpu.gaps_and_evs().unwrap();
             assert_eq!(actual, native.gaps_and_evs().unwrap());
             let cpu = s.gaps_and_evs();
-            assert!(actual
-                .0
-                .iter()
-                .chain(&actual.1)
-                .zip(cpu.0.iter().chain(&cpu.1))
-                .all(|(a, b)| (a - b).abs() < 0.005));
+            assert!(
+                actual
+                    .0
+                    .iter()
+                    .chain(&actual.1)
+                    .zip(cpu.0.iter().chain(&cpu.1))
+                    .all(|(a, b)| (a - b).abs() < 0.005)
+            );
             gpu.sync_to_cpu(&mut s).unwrap();
             assert_eq!(snapshot, s.arena_snapshot());
             records.push((snapshot, actual));

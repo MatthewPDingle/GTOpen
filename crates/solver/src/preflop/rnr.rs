@@ -29,9 +29,9 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 use super::{
-    equity::{class_prob, NUM_CLASSES},
-    Arena, PreflopSolver, DCFR_ALPHA, DCFR_GAMMA, KIND_ACTION, PAR_DEPTH, PRUNE_REFRESH,
-    PRUNE_WARMUP,
+    Arena, DCFR_ALPHA, DCFR_GAMMA, KIND_ACTION, PAR_DEPTH, PRUNE_REFRESH, PRUNE_WARMUP,
+    PreflopSolver,
+    equity::{NUM_CLASSES, class_prob},
 };
 
 /// The free types' own arenas. Only the ruled seats' action nodes have a
@@ -74,10 +74,10 @@ impl PreflopSolver {
     /// so (in hero mode) the hero's average strategy restarts from its
     /// current regrets, like hero entry.
     pub fn set_trust(&mut self, trust: Option<f32>) -> Result<(), String> {
-        if let Some(t) = trust {
-            if !t.is_finite() || !(0.0..=1.0).contains(&t) {
-                return Err(format!("trust must be between 0 and 1, got {t}"));
-            }
+        if let Some(t) = trust
+            && (!t.is_finite() || !(0.0..=1.0).contains(&t))
+        {
+            return Err(format!("trust must be between 0 and 1, got {t}"));
         }
         let changed = self.trust.unwrap_or(1.0) != trust.unwrap_or(1.0);
         self.trust = trust;

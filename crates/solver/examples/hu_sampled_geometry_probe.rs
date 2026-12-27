@@ -1,13 +1,12 @@
 //! Compare lazy transitions against every legal native public-tree history.
 #[path = "research_sampled/state.rs"]
 pub mod state;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
-    parse_cards, parse_sizes,
+    StreetSizing, TreeConfig, parse_cards, parse_sizes,
     tree::{
-        Tree, TreeBuilder, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL,
+        KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL, Tree, TreeBuilder,
     },
-    StreetSizing, TreeConfig,
 };
 use state::{InfoKey, State};
 

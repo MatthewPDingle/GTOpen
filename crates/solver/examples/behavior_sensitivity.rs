@@ -7,11 +7,11 @@ use std::{
 };
 
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::preflop::{
-    contextual::{self, Entry},
-    equity::{class_prob, EquityTable},
     HudStats, PreflopConfig, PreflopSolver, SeatProfile,
+    contextual::{self, Entry},
+    equity::{EquityTable, class_prob},
 };
 
 #[derive(Deserialize)]
@@ -272,10 +272,10 @@ fn run(req: Request) -> Result<Value, String> {
         let arena_mb = seed.arena_mb();
         // All faced amounts lie below production's default adaptive threshold.
         for (node, _) in &paths {
-            if let Some(c) = seed.contextual_input(*node) {
-                if c.to_call >= scenario.cfg.stack * 0.25 {
-                    return Err("study reaches adaptive region; redesign fixture".into());
-                }
+            if let Some(c) = seed.contextual_input(*node)
+                && c.to_call >= scenario.cfg.stack * 0.25
+            {
+                return Err("study reaches adaptive region; redesign fixture".into());
             }
         }
         drop(seed);
@@ -295,7 +295,10 @@ fn run(req: Request) -> Result<Value, String> {
             let mut final_gap = f64::INFINITY;
             while s.iteration < req.max_iterations {
                 s.iterate();
-                if s.iteration == 10 || s.iteration % 25 == 0 || s.iteration == req.max_iterations {
+                if s.iteration == 10
+                    || s.iteration.is_multiple_of(25)
+                    || s.iteration == req.max_iterations
+                {
                     let (gap, ev) = s.gaps_and_evs();
                     final_gap = gap[scenario.hero];
                     trace.push(json!({"iterations":s.iteration,"hero_gap_bb_per_hand":final_gap,"hero_ev_bb_per_hand":ev[scenario.hero],"seconds":start.elapsed().as_secs_f64()}));

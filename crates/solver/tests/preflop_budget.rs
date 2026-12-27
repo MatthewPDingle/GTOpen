@@ -2,7 +2,7 @@
 #![cfg(feature = "gpu")]
 use std::sync::Arc;
 
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopConfig, PreflopSolver};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable, gpu::PreflopGpu};
 
 #[test]
 #[ignore = "manual large CUDA cached-versus-budget-fallback equivalence"]
@@ -22,7 +22,8 @@ fn tight_budget_preserves_large_game_bits() {
             "realization":if n == 6 {"static"} else {"calibrated"}
         }))
         .unwrap();
-        let mut expected: Option<(Vec<f32>, Vec<f32>, Vec<f64>, Vec<f64>)> = None;
+        type Snapshot = (Vec<f32>, Vec<f32>, Vec<f64>, Vec<f64>);
+        let mut expected: Option<Snapshot> = None;
         for budget in [20000, tight_budget] {
             let mut s = PreflopSolver::new(cfg.clone(), eq.clone()).unwrap();
             if n == 8 {
@@ -41,14 +42,16 @@ fn tight_budget_preserves_large_game_bits() {
             if let Some((r, t, g, e)) = &expected {
                 assert_eq!(r.len(), regrets.len());
                 assert_eq!(t.len(), strategy.len());
-                assert!(r
-                    .iter()
-                    .zip(&regrets)
-                    .all(|(a, b)| a.to_bits() == b.to_bits()));
-                assert!(t
-                    .iter()
-                    .zip(&strategy)
-                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+                assert!(
+                    r.iter()
+                        .zip(&regrets)
+                        .all(|(a, b)| a.to_bits() == b.to_bits())
+                );
+                assert!(
+                    t.iter()
+                        .zip(&strategy)
+                        .all(|(a, b)| a.to_bits() == b.to_bits())
+                );
                 assert_eq!(
                     g.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
                     gaps.iter().map(|v| v.to_bits()).collect::<Vec<_>>()

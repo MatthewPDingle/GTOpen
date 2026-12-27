@@ -3,26 +3,24 @@
 //!
 //! cargo test --release -p solver --test preflop_payout_net -- --nocapture
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use solver::preflop::{
+    PreflopConfig, PreflopSolver,
     equity::EquityTable,
     leaf_icm::{PayoutNet, SHIPPED_NETS_ICM},
-    PreflopConfig, PreflopSolver,
 };
 
 fn eq() -> Arc<EquityTable> {
-    static TABLE: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    TABLE
-        .get_or_init(|| {
-            let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
-            let b = std::fs::read(p).unwrap();
-            Arc::new(EquityTable::load_or_build(
-                p,
-                u32::from_le_bytes(b[..4].try_into().unwrap()),
-            ))
-        })
-        .clone()
+    static TABLE: LazyLock<Arc<EquityTable>> = LazyLock::new(|| {
+        let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
+        let b = std::fs::read(p).unwrap();
+        Arc::new(EquityTable::load_or_build(
+            p,
+            u32::from_le_bytes(b[..4].try_into().unwrap()),
+        ))
+    });
+    TABLE.clone()
 }
 
 /// The last three of a progressive knockout, 20 bb deep on average.
@@ -57,11 +55,13 @@ fn a_game_needs_payouts_and_learned_values_to_name_it() {
         PreflopSolver::new(cfg, eq()).err().expect("refused")
     };
     assert!(refused(|c| c.icm = None).contains("leaf_net_icm"));
-    assert!(refused(|c| {
-        c.realization = "balanced".into();
-        c.leaf_net = None;
-    })
-    .contains("leaf_net_icm"));
+    assert!(
+        refused(|c| {
+            c.realization = "balanced".into();
+            c.leaf_net = None;
+        })
+        .contains("leaf_net_icm")
+    );
     assert!(refused(|c| c.leaf_net_icm = Some("v0".into())).contains("v0"));
 }
 

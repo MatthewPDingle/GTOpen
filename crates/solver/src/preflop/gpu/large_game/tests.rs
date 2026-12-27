@@ -7,15 +7,16 @@ use std::collections::HashSet;
 
 use super::*;
 use crate::preflop::{
-    equity::EquityTable,
-    leaf3::{constant_net3, OUTPUTS3},
-    leafnet::constant_net,
     PreflopConfig,
+    equity::EquityTable,
+    leaf3::{OUTPUTS3, constant_net3},
+    leafnet::constant_net,
 };
 
 fn table() -> Arc<EquityTable> {
-    static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(300))).clone()
+    static T: std::sync::LazyLock<Arc<EquityTable>> =
+        std::sync::LazyLock::new(|| Arc::new(EquityTable::build(300)));
+    T.clone()
 }
 
 fn game(
@@ -277,7 +278,9 @@ impl<'a> Steps for Model<'a> {
                         Some((part, which))
                             if part == chunk.frontier.0 && (which == pu || which == np) => {}
                         other => {
-                            return Err(format!("terminal {nd}: equity cache filled for {other:?}"))
+                            return Err(format!(
+                                "terminal {nd}: equity cache filled for {other:?}"
+                            ));
                         }
                     }
                 }
@@ -523,7 +526,9 @@ fn every_read_finds_what_the_normal_plan_holds_there() {
                         );
                     }
                 }
-                let best: Vec<i32> = (0..np).map(|p| if p % 2 == 0 { 2 } else { 3 }).collect();
+                let best: Vec<i32> = (0..np)
+                    .map(|p| if p.is_multiple_of(2) { 2 } else { 3 })
+                    .collect();
                 model.clear_counts();
                 run_evaluation(&plan, &mut model, np, &best)
                     .unwrap_or_else(|err| panic!("{at}, evaluation, round {round}: {err}"));
@@ -973,7 +978,7 @@ mod on_the_card {
                 let start = s.iteration;
                 let mut clocks = [start; 4];
                 let mut last = corrections(&normal);
-                for round in 0..5 {
+                for round in 0..5usize {
                     let mut want = None;
                     let engines = [&mut normal].into_iter().chain(large.iter_mut());
                     for (k, g) in engines.enumerate() {
@@ -982,7 +987,7 @@ mod on_the_card {
                         let it = clocks[k];
                         assert!(g.can_refresh_leaf_gpu(&s) && g.can_refresh_leaf3_gpu(&s));
                         let mut seen = Vec::new();
-                        if round % 2 == 0 {
+                        if round.is_multiple_of(2) {
                             assert!(g.refresh_leaf_on_gpu(&mut s, it).unwrap(), "{at}");
                             assert!(g.refresh_leaf3_on_gpu(&mut s, it).unwrap(), "{at}");
                             seen.push(corrections(g));
@@ -1003,7 +1008,7 @@ mod on_the_card {
                         }
                     }
                     let now = corrections(&normal);
-                    if round % 2 == 0 {
+                    if round.is_multiple_of(2) {
                         assert!(now.0 != last.0 && now.1 != last.1, "{name}: nothing moved");
                     }
                     last = now;

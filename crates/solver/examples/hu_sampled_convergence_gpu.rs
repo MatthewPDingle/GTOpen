@@ -8,7 +8,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::time::Instant;
 
     use cudarc::driver::{CudaContext, LaunchConfig, PushKernelArg};
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     fn e(x: impl std::fmt::Debug) -> String {
         format!("{x:?}")
     }
@@ -31,14 +31,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut value = [[0.; 19]; 24];
             let mut best = [[0.; 19]; 24];
             let mut reach = [[0.; 19]; 24];
-            for d in 0..24 {
-                reach[d][0] = g.chance[d];
+            for (d, row) in reach.iter_mut().enumerate() {
+                row[0] = g.chance[d];
             }
             for n in 0..19 {
-                for d in 0..24 {
+                for (d, row) in reach.iter_mut().enumerate() {
                     for a in 0..g.arity[n] as usize {
                         let c = g.child[n * 3 + a] as usize;
-                        reach[d][c] = reach[d][n]
+                        row[c] = row[n]
                             * if g.actor[n] == player as i32 {
                                 1.
                             } else {
@@ -50,22 +50,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             for n in (0..19).rev() {
                 let k = g.arity[n] as usize;
                 if k == 0 {
-                    for d in 0..24 {
-                        value[d][n] = g.utility[(d * 19 + n) * 2 + player];
-                        best[d][n] = value[d][n];
+                    for (d, (vrow, brow)) in value.iter_mut().zip(best.iter_mut()).enumerate() {
+                        let u = g.utility[(d * 19 + n) * 2 + player];
+                        vrow[n] = u;
+                        brow[n] = u;
                     }
                     continue;
                 }
-                for d in 0..24 {
+                for (d, vrow) in value.iter_mut().enumerate() {
                     for a in 0..k {
-                        value[d][n] += p(d, n, a) * value[d][g.child[n * 3 + a] as usize];
+                        vrow[n] += p(d, n, a) * vrow[g.child[n * 3 + a] as usize];
                     }
                 }
                 if g.actor[n] == player as i32 {
                     for info in 0..60 {
-                        let ds: Vec<_> = (0..24)
-                            .filter(|&d| g.info[d * 19 + n] == info as i32)
-                            .collect();
+                        let ds: Vec<_> = (0..24).filter(|&d| g.info[d * 19 + n] == info).collect();
                         if ds.is_empty() {
                             continue;
                         }
@@ -86,9 +85,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 } else {
-                    for d in 0..24 {
+                    for (d, brow) in best.iter_mut().enumerate() {
                         for a in 0..k {
-                            best[d][n] += p(d, n, a) * best[d][g.child[n * 3 + a] as usize];
+                            brow[n] += p(d, n, a) * brow[g.child[n * 3 + a] as usize];
                         }
                     }
                 }
@@ -140,7 +139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(game.offset[60], 128);
     assert!((game.chance.iter().sum::<f64>() - 1.).abs() < 1e-12);
     let mut initial = vec![0.; 128];
-    for o in game.offset.windows(2) {
+    for o in game.offset.array_windows::<2>() {
         for a in o[0]..o[1] {
             initial[a as usize] = 1. / (o[1] - o[0]) as f64;
         }
@@ -267,7 +266,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let av = stream.clone_dtoh(&average).map_err(e)?;
                 let mut normalized = initial.clone();
-                for o in game.offset.windows(2) {
+                for o in game.offset.array_windows::<2>() {
                     let lo = o[0] as usize;
                     let hi = o[1] as usize;
                     let sum: f64 = av[lo..hi].iter().sum();
@@ -277,9 +276,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
-                assert!(normalized
-                    .iter()
-                    .all(|x| x.is_finite() && *x >= 0. && *x <= 1. + 1e-12));
+                assert!(
+                    normalized
+                        .iter()
+                        .all(|x| x.is_finite() && *x >= 0. && *x <= 1. + 1e-12)
+                );
                 let (ev, br) = eval(&game, &normalized);
                 let gap = br[0] + br[1] - ev[0] - ev[1];
                 if gap <= 0.01 {

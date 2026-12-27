@@ -11,14 +11,14 @@
 use std::{sync::Arc, time::Instant};
 
 use solver::{
+    Algorithm, Solver, Spot, SpotConfig, Storage,
     gpu::{GpuSolver, HuGpuOptions, RiverMode},
     multiway::{
-        gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers},
         MwSolver, MwSpot, MwSpotConfig, MwTreeConfig,
+        gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers},
     },
     query::LockMode,
-    tree::{parse_sizes, StreetSizing},
-    Algorithm, Solver, Spot, SpotConfig, Storage,
+    tree::{StreetSizing, parse_sizes},
 };
 
 const MAX_ROUNDS: u32 = 1200;
@@ -92,7 +92,9 @@ fn solve(mut round: impl FnMut(), mut check: impl FnMut() -> f64) -> (u32, f64, 
 }
 
 fn report(what: &str, gigabytes: f64, (rounds, seconds, pct): (u32, f64, f64), ms: f64) {
-    println!("  {seconds:7.2} s  {rounds:4} rounds  {ms:7.1} ms a round  {pct:.3}%  {gigabytes:5.2} GB  {what}");
+    println!(
+        "  {seconds:7.2} s  {rounds:4} rounds  {ms:7.1} ms a round  {pct:.3}%  {gigabytes:5.2} GB  {what}"
+    );
 }
 
 /// One layout of a two-player solve.

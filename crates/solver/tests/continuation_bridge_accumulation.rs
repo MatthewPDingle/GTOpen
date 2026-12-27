@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use solver::{
-    gpu::GpuSolver, parse_sizes, Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig,
+    Algorithm, Solver, Spot, SpotConfig, StreetSizing, TreeConfig, gpu::GpuSolver, parse_sizes,
 };
 
 #[test]
@@ -38,14 +38,14 @@ fn changing_own_reach_updates_gpu_average_like_cpu() {
     }
     let mut gpu = GpuSolver::new(&host).unwrap();
     let mut worst = 0f32;
-    for t in 1..=100 {
+    for t in 1..=100u32 {
         for p in 0..2 {
             gpu.sync_to_cpu(&mut cpu).unwrap();
             let own: Vec<_> = spot.weights[p]
                 .iter()
                 .enumerate()
                 .map(|(i, w)| {
-                    if t % 5 == 0 {
+                    if t.is_multiple_of(5) {
                         0.
                     } else {
                         w * (0.01 + ((i + t as usize) % 13) as f32 / 13.)

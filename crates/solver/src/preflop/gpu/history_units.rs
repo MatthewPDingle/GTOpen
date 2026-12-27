@@ -2,7 +2,7 @@
 use serde_json::json;
 
 use super::*;
-use crate::preflop::{equity::EquityTable, PreflopConfig};
+use crate::preflop::{PreflopConfig, equity::EquityTable};
 
 fn fixture(calibrated: bool) -> PreflopSolver {
     let cfg:PreflopConfig=serde_json::from_value(json!({"positions":["CO","BTN","SB","BB"],"stack":8,
@@ -20,7 +20,7 @@ fn fixture(calibrated: bool) -> PreflopSolver {
     for nd in &s.nodes {
         for a in 1..nd.actions.len() {
             for h in 0..NUM_CLASSES {
-                if a % 2 == 1 && h % 3 == 0 {
+                if a % 2 == 1 && h.is_multiple_of(3) {
                     unsafe {
                         s.regrets.slice_mut()[nd.data_off + a * NUM_CLASSES + h] *= -1.0;
                     }
@@ -492,11 +492,13 @@ fn history_units_full_iterations_native_and_capture() {
                 let checked = g.gaps_and_evs().unwrap();
                 g.sync_to_cpu(&mut s).unwrap();
                 let final_histories = s.arena_snapshot();
-                assert!(final_histories
-                    .0
-                    .iter()
-                    .chain(&final_histories.1)
-                    .all(|x| x.is_finite()));
+                assert!(
+                    final_histories
+                        .0
+                        .iter()
+                        .chain(&final_histories.1)
+                        .all(|x| x.is_finite())
+                );
                 for (i, nd) in s.nodes.iter().enumerate() {
                     if sources[i] != 0 {
                         for ix in nd.data_off..nd.data_off + nd.actions.len() * NUM_CLASSES {
@@ -556,12 +558,14 @@ fn history_units_admission_and_discount() {
         }
         assert!(g.research_history_units.is_none());
     }
-    assert!(g
-        .research_set_history_units(&one[..n - 1], &one, 8 * n)
-        .is_err());
-    assert!(g
-        .research_set_history_units(&one, &one[..n - 1], 8 * n)
-        .is_err());
+    assert!(
+        g.research_set_history_units(&one[..n - 1], &one, 8 * n)
+            .is_err()
+    );
+    assert!(
+        g.research_set_history_units(&one, &one[..n - 1], 8 * n)
+            .is_err()
+    );
     assert!(g.research_set_history_units(&one, &one, 8 * n - 1).is_err());
     let sources = g.stream.clone_dtoh(&g.d_src).unwrap();
     for (i, nd) in s.nodes.iter().enumerate() {
@@ -604,14 +608,16 @@ fn history_units_admission_and_discount() {
     assert!(g.enable_research_normalized_regret().is_err());
     assert!(g.enable_research_opponent_exploration(0.01, 250).is_err());
     assert!(g.research_set_root_ranges(normalized_ranges()).is_err());
-    assert!(g
-        .configure_research(
+    assert!(
+        g.configure_research(
             crate::preflop::convergence_research::Experiment::new("dcfr", 64, 1000, 42).unwrap()
         )
-        .is_err());
-    assert!(g
-        .research_restrict_learning(&s, &[0usize].into_iter().collect())
-        .is_err());
+        .is_err()
+    );
+    assert!(
+        g.research_restrict_learning(&s, &[0usize].into_iter().collect())
+            .is_err()
+    );
     assert!(g.enable_research_pair_control(100).is_err());
     assert!(g.enable_research_control_variate(32, 100).is_err());
     // Independent host discount applied to GPU sequential sweep outputs.
@@ -654,9 +660,11 @@ fn history_units_admission_and_discount() {
     {
         assert_eq!(*a, b, "average discount at {i}");
     }
-    assert!(actual
-        .research_set_history_units(&one, &one, 8 * n)
-        .is_err());
+    assert!(
+        actual
+            .research_set_history_units(&one, &one, 8 * n)
+            .is_err()
+    );
     println!(
         "FIXED_HISTORY_ADMISSION {}",
         json!({"nodes":n,"invalid_inputs_preserved_state":true,

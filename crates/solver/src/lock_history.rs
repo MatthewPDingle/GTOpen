@@ -21,7 +21,7 @@ use serde::Serialize;
 use crate::{
     cards::card_to_string,
     cfr::Solver,
-    query::{LockMode, PathStep, PROFILE_LABEL},
+    query::{LockMode, PROFILE_LABEL, PathStep},
     tree::{KIND_ACTION, KIND_CHANCE, SENTINEL},
 };
 

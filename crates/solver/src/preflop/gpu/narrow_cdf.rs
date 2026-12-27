@@ -12,14 +12,16 @@ fn candidate(base: &str) -> String {
             .find("extern \"C\" __global__ void pf_exact_reuse_terminal(")
             .unwrap();
     let mut writer = base[start..end].to_string();
-    for (old,new) in [
-        ("size_t base = ((size_t)(compact ? blockIdx.x : slot) * batch_capacity + local) * (NC + 1);",
-         "u32 base = ((compact ? blockIdx.x : slot) * batch_capacity + local) * (NC + 1);"),
+    for (old, new) in [
+        (
+            "size_t base = ((size_t)(compact ? blockIdx.x : slot) * batch_capacity + local) * (NC + 1);",
+            "u32 base = ((compact ? blockIdx.x : slot) * batch_capacity + local) * (NC + 1);",
+        ),
         ("cdf[base]", "cdf[(size_t)base]"),
         ("cdf[base + index + 1]", "cdf[(size_t)(base + index + 1)]"),
     ] {
-        assert_eq!(writer.matches(old).count(),1, "writer rewrite: {old}");
-        writer=writer.replace(old,new);
+        assert_eq!(writer.matches(old).count(), 1, "writer rewrite: {old}");
+        writer = writer.replace(old, new);
     }
     format!("{}{}{}", &base[..start], writer, &base[end..])
 }

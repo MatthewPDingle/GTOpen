@@ -2,15 +2,17 @@
 //! CONTEXT MANIFEST OUTPUT. Preserves full history and canonical public cards.
 use std::{collections::BTreeMap, fs::OpenOptions, io::Write};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
+    Spot, SpotConfig, StreetSizing, TreeConfig,
     cards::{card_to_string, permute_card},
     game::Dealt,
     parse_sizes,
     preflop::equity::class_label,
     tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
-    Spot, SpotConfig, StreetSizing, TreeConfig,
 };
+
+type HistoryKey = (u64, u64, u64, u64, u64, u64, u64);
 
 #[derive(Default)]
 struct River {
@@ -83,7 +85,7 @@ fn census(spot: &Spot) -> Value {
     let mut constant = 0u64;
     let mut variable = 0u64;
     let mut max_state = 0u64;
-    let mut hist: BTreeMap<(u64, u64, u64, u64, u64, u64, u64), (u64, Value)> = BTreeMap::new();
+    let mut hist: BTreeMap<HistoryKey, (u64, Value)> = BTreeMap::new();
     let mut max_game = Value::Null;
     while let Some((i, dealt)) = todo.pop() {
         let n = &spot.tree.nodes[i as usize];

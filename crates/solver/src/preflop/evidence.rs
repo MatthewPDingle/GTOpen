@@ -522,14 +522,14 @@ fn contextual_evidence(
     }
     e.details.push(note);
     e.details.push("This is an estimated response, not direct observations of this exact hand and history. Rare contexts can remain poorly calibrated. Ordinary raise sizing is described separately; jams follow the model action probabilities.".into());
-    static COVERAGE: std::sync::OnceLock<Option<CoverageFile>> = std::sync::OnceLock::new();
-    let coverage = COVERAGE.get_or_init(|| {
+    static COVERAGE: std::sync::LazyLock<Option<CoverageFile>> = std::sync::LazyLock::new(|| {
         let d: CoverageFile = serde_json::from_str(include_str!(
             "../../../../research/preflop-evolution/behavior/pass3/evidence-metadata.json"
         ))
         .ok()?;
         valid_coverage(&d).then_some(d)
     });
+    let coverage = &*COVERAGE;
     if let (Some(d), Some(input)) = (coverage, input) {
         let role = if seat + 1 == cfg.posts.len() {
             -2
@@ -572,7 +572,11 @@ fn solver_evidence(frozen: bool, adaptive: bool) -> ModelEvidence {
             "Stored solved strategy; this seat is not learning at this node.",
         )
     } else if adaptive {
-        ModelEvidence::new("adaptive","Adaptive solver","The solver learns this response because the faced amount reaches the adaptive threshold.")
+        ModelEvidence::new(
+            "adaptive",
+            "Adaptive solver",
+            "The solver learns this response because the faced amount reaches the adaptive threshold.",
+        )
     } else {
         ModelEvidence::new(
             "solver",
@@ -621,10 +625,10 @@ fn inspect_profile(
     if request.context.is_some() && request.bucket != BUCKET_VS_3BET {
         return Err("Re-raise context requires the Vs 3-bet+ bucket".into());
     }
-    if let Some(c) = &request.limp_context {
-        if request.bucket != BUCKET_VS_LIMPS || !(1..=3).contains(&c.limpers) {
-            return Err("Invalid limp evidence context".into());
-        }
+    if let Some(c) = &request.limp_context
+        && (request.bucket != BUCKET_VS_LIMPS || !(1..=3).contains(&c.limpers))
+    {
+        return Err("Invalid limp evidence context".into());
     }
     if request.bucket == BUCKET_UNOPENED && cfg.unraised_winner() == Some(seat) {
         return Ok(ModelEvidence::new(
@@ -723,8 +727,11 @@ fn inspect_profile(
             .and_then(|p| p.as_ref())
         {
             let derived = cold_vs_3bet_policy(vr, selected.unwrap());
-            let mut e=ModelEvidence::new("fallback","Cold-response fallback",
-                "Cold re-raise response is derived from the stored vs-raise and re-raise policies; no separate measured cold policy is supplied.");
+            let mut e = ModelEvidence::new(
+                "fallback",
+                "Cold-response fallback",
+                "Cold re-raise response is derived from the stored vs-raise and re-raise policies; no separate measured cold policy is supplied.",
+            );
             e.sizing = Some(sizing_evidence(cfg, seat, profile, &derived, "reraise"));
             return Ok(with_fallback(e, fallback));
         }
@@ -817,13 +824,13 @@ impl PreflopSolver {
                 ),
             );
         }
-        if let Some(sizing) = e.sizing.as_mut() {
-            if !self.nodes[node].actions.iter().any(|a| a.kind == "raise") {
-                sizing.details.insert(0, sizing.summary.clone());
-                sizing.kind = "fallback".into();
-                sizing.label = "No ordinary raise".into();
-                sizing.summary="This node has no legal non-jam raise; ordinary raise mass follows the existing jam/passive/fold fallback.".into();
-            }
+        if let Some(sizing) = e.sizing.as_mut()
+            && !self.nodes[node].actions.iter().any(|a| a.kind == "raise")
+        {
+            sizing.details.insert(0, sizing.summary.clone());
+            sizing.kind = "fallback".into();
+            sizing.label = "No ordinary raise".into();
+            sizing.summary="This node has no legal non-jam raise; ordinary raise mass follows the existing jam/passive/fold fallback.".into();
         }
         Some(e)
     }
@@ -845,7 +852,11 @@ impl PreflopSolver {
             ));
         }
         if self.point_locks.contains_key(&(node as u32)) {
-            return Some(ModelEvidence::new("manual_lock","Point lock","A node-specific lock overrides the player model here; it may be painted or frozen from a solve."));
+            return Some(ModelEvidence::new(
+                "manual_lock",
+                "Point lock",
+                "A node-specific lock overrides the player model here; it may be painted or frozen from a solve.",
+            ));
         }
         let seat = nd.actor as usize;
         if self.hero == Some(seat) {
@@ -886,16 +897,16 @@ impl PreflopSolver {
             return Some(solver_evidence(self.seat_frozen[seat], true));
         }
         let status = self.contextual_status(node);
-        if let Some(status) = &status {
-            if status.active {
-                return Some(contextual_evidence(
-                    profile,
-                    status.note.clone(),
-                    &self.cfg,
-                    seat,
-                    Some(&status.context),
-                ));
-            }
+        if let Some(status) = &status
+            && status.active
+        {
+            return Some(contextual_evidence(
+                profile,
+                status.note.clone(),
+                &self.cfg,
+                seat,
+                Some(&status.context),
+            ));
         }
         let fallback = status.map(|s| s.note);
         if (nd.bucket == BUCKET_VS_RAISE || nd.bucket == BUCKET_SQUEEZE) && !self.is_cold(nd) {
@@ -913,24 +924,29 @@ impl PreflopSolver {
                 return Some(fixed(&self.cfg, seat, profile, p, "limp_defense", false));
             }
         }
-        if nd.bucket == BUCKET_VS_RAISE {
-            if let Some(bands) = profile.vs_raise_bands.as_ref().filter(|b| !b.is_empty()) {
-                let faced = self.faced_to(node);
-                let (bound, p) = bands
-                    .iter()
-                    .find(|(bound, _)| faced <= *bound + 1e-9)
-                    .unwrap_or(&bands[bands.len() - 1]);
-                let mut e = fixed(
-                    &self.cfg,
-                    seat,
-                    profile,
-                    p,
-                    &format!("raise_{bound}"),
-                    false,
-                );
-                e.details.insert(0,format!("Actual response band: faced total {faced} bb; upper band threshold {bound} bb."));
-                return Some(e);
-            }
+        if nd.bucket == BUCKET_VS_RAISE
+            && let Some(bands) = profile.vs_raise_bands.as_ref().filter(|b| !b.is_empty())
+        {
+            let faced = self.faced_to(node);
+            let (bound, p) = bands
+                .iter()
+                .find(|(bound, _)| faced <= *bound + 1e-9)
+                .unwrap_or(&bands[bands.len() - 1]);
+            let mut e = fixed(
+                &self.cfg,
+                seat,
+                profile,
+                p,
+                &format!("raise_{bound}"),
+                false,
+            );
+            e.details.insert(
+                0,
+                format!(
+                    "Actual response band: faced total {faced} bb; upper band threshold {bound} bb."
+                ),
+            );
+            return Some(e);
         }
         let Some(mut policy) = profile
             .buckets
@@ -950,8 +966,11 @@ impl PreflopSolver {
                 .and_then(|p| p.as_ref())
             {
                 let derived = cold_vs_3bet_policy(vr, policy);
-                let mut e=ModelEvidence::new("fallback","Cold-response fallback",
-                    "Cold re-raise response is derived from stored policies; no separate measured cold policy is supplied.");
+                let mut e = ModelEvidence::new(
+                    "fallback",
+                    "Cold-response fallback",
+                    "Cold re-raise response is derived from stored policies; no separate measured cold policy is supplied.",
+                );
                 e.sizing = Some(sizing_evidence(
                     &self.cfg, seat, profile, &derived, "reraise",
                 ));

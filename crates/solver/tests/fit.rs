@@ -6,11 +6,11 @@
 use std::sync::Arc;
 
 use solver::{
+    LockMode, Solver, Spot, SpotConfig,
     cards::card_mask,
     evaluator::evaluate7,
     query::PathStep,
-    tree::{parse_sizes, StreetSizing, TreeConfig},
-    LockMode, Solver, Spot, SpotConfig,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn sizing(bet: &str) -> StreetSizing {
@@ -357,7 +357,9 @@ fn full_fit_matches_the_constrained_lp_and_beats_raking() {
         );
         let s = full_fit(&freqs, 1500);
         let (full, ff) = locked_value(&s, &model);
-        eprintln!("t={t}: lp={opt:.4} full={full:.4} quick={quick:.4} rake={rake:.4} (chips per pair, pot {POT})");
+        eprintln!(
+            "t={t}: lp={opt:.4} full={full:.4} quick={quick:.4} rake={rake:.4} (chips per pair, pot {POT})"
+        );
         assert!((ff - t).abs() < 1e-4, "fit locked at {ff}, target {t}");
         // within 0.02% of pot of the exact constrained optimum
         assert!(
@@ -542,7 +544,7 @@ fn newton_against_bisection(na: usize, blind: bool) {
     {
         let (mut slow_s, mut fast_s, mut unused, mut ds, mut dl, mut df, mut off, mut rough) =
             (0f64, 0f64, 0, 0f64, 0f64, 0f64, 0f64, 0);
-        let n = 12; // more is slow: nearly all of it the old search
+        let n: u32 = 12; // more is slow: nearly all of it the old search
         for round in 0..n {
             let nh = 600;
             let pot = 10.0 + 60.0 * rnd();
@@ -572,15 +574,19 @@ fn newton_against_bisection(na: usize, blind: bool) {
                 let v: Vec<f64> = (0..na)
                     .map(|_| if rnd() < 0.4 { 0.0 } else { rnd() })
                     .collect();
-                let v = if round % 2 == 0 { vec![1.0; na] } else { v };
+                let v = if round.is_multiple_of(2) {
+                    vec![1.0; na]
+                } else {
+                    v
+                };
                 let s: f64 = v.iter().sum::<f64>().max(1e-9);
                 (0..na).for_each(|a| prior[a * nh + i] = (v[a] / s) as f32);
             }
             let mut t: Vec<f64> = (0..na).map(|_| rnd() + 0.02).collect();
-            if na > 2 && round % 3 == 0 {
+            if na > 2 && round.is_multiple_of(3) {
                 t[na - 1] = 0.0;
             }
-            if round % 5 == 0 {
+            if round.is_multiple_of(5) {
                 t[1] = 0.002;
             }
             let s: f64 = t.iter().sum();
@@ -593,7 +599,7 @@ fn newton_against_bisection(na: usize, blind: bool) {
                     &valid,
                     &reach,
                     &target,
-                    if round % 2 == 0 { 0.002 } else { 0.01 } * pot,
+                    if round.is_multiple_of(2) { 0.002 } else { 0.01 } * pot,
                     na,
                     nh,
                     fast,

@@ -3,11 +3,12 @@
 //! DIAGNOSTIC_F32 and DIAGNOSTIC_FULL_QUERY isolate extraction differences.
 use std::{sync::Arc, time::Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use solver::{
+    Solver, Spot, SpotConfig, Storage,
     gpu::GpuSolver,
-    preflop::equity::{class_index, class_label, NUM_CLASSES},
-    rank, suit, Solver, Spot, SpotConfig, Storage,
+    preflop::equity::{NUM_CLASSES, class_index, class_label},
+    rank, suit,
 };
 
 fn main() -> Result<(), String> {
@@ -109,7 +110,10 @@ fn main() -> Result<(), String> {
                 "br_ev_bb":if a[4]>0. {Some(a[3]/a[4])} else {None}
             })).collect::<Vec<_>>());
         }
-        eprintln!("DIAGNOSTIC means={means:?} masses={masses:?} pot={pot} defect={} gap={gap} iter={iter}",means[0]+means[1]-pot);
+        eprintln!(
+            "DIAGNOSTIC means={means:?} masses={masses:?} pot={pot} defect={} gap={gap} iter={iter}",
+            means[0] + means[1] - pot
+        );
         assert!((masses[0] / masses[1] - 1.).abs() < 1e-5);
         let result = json!({"manifest_id":m["id"],"job":job,"iterations":iter,"gap_pct":gap,
             "target_met":gap<=m["target_gap_pct"].as_f64().unwrap(),"means_bb":means,"pair_mass":masses[0],

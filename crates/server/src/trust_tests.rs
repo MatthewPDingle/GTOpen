@@ -1,7 +1,7 @@
 //! "Trust the read" over HTTP: the dial endpoint, the trust sweep on
 //! /api/solve, and the trust option of vs-villain reports.
 use axum::{
-    body::{to_bytes, Body},
+    body::{Body, to_bytes},
     http::Request,
 };
 use tower::ServiceExt;

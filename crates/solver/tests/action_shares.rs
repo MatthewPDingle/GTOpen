@@ -5,10 +5,10 @@
 use std::sync::Arc;
 
 use solver::{
+    Solver, Spot, SpotConfig,
     cards::parse_cards,
     query::PathStep,
-    tree::{parse_sizes, StreetSizing, TreeConfig},
-    Solver, Spot, SpotConfig,
+    tree::{StreetSizing, TreeConfig, parse_sizes},
 };
 
 fn sizing(bet: &str) -> StreetSizing {

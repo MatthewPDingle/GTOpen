@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 
 use super::{
-    super::leaf_icm::{card_inputs, pool_weight, PayoutNet, PER_SIDE},
+    super::leaf_icm::{PER_SIDE, PayoutNet, card_inputs, pool_weight},
     super::leaf_model::LeafPayouts,
     *,
 };

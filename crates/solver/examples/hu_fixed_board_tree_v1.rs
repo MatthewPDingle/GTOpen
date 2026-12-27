@@ -9,8 +9,8 @@ pub mod poker_reference_v1;
 #[path = "research_sampled/state.rs"]
 pub mod state;
 use observation_v1::Observation;
-use poker_reference_v1::{key, Game};
-use serde_json::{json, Value};
+use poker_reference_v1::{Game, key};
+use serde_json::{Value, json};
 use state::State;
 
 fn visit(
@@ -44,19 +44,21 @@ fn visit(
             );
         }
         row["observations"] = json!(observations);
-        row["children"] = json!(actions
-            .into_iter()
-            .enumerate()
-            .map(|(a, act)| visit(
-                g,
-                b,
-                s.act(&g.configs[b], act),
-                (h << 3) | (a as u64 + 1),
-                board,
-                hands,
-                nodes
-            ))
-            .collect::<Vec<_>>());
+        row["children"] = json!(
+            actions
+                .into_iter()
+                .enumerate()
+                .map(|(a, act)| visit(
+                    g,
+                    b,
+                    s.act(&g.configs[b], act),
+                    (h << 3) | (a as u64 + 1),
+                    board,
+                    hands,
+                    nodes
+                ))
+                .collect::<Vec<_>>()
+        );
     } else if s.kind == 1 {
         row["children"] = json!([visit(g, b, s.deal(), (h << 3) | 5, board, hands, nodes)]);
     } else {

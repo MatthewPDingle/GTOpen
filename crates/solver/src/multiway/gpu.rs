@@ -29,8 +29,8 @@
 use std::{collections::HashMap, sync::Arc};
 
 use cudarc::driver::{
-    sys, CudaContext, CudaFunction, CudaGraph, CudaModule, CudaSlice, CudaStream, DevicePtr,
-    DeviceRepr, LaunchConfig, PushKernelArg, ValidAsZeroBits,
+    CudaContext, CudaFunction, CudaGraph, CudaModule, CudaSlice, CudaStream, DevicePtr, DeviceRepr,
+    LaunchConfig, PushKernelArg, ValidAsZeroBits, sys,
 };
 
 use rayon::prelude::*;
@@ -38,12 +38,12 @@ use rayon::prelude::*;
 use super::{
     game::MwSpot,
     solver::{Dealt, MwProgress, MwSolver},
-    tree::{others, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP},
+    tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP, others},
 };
 use crate::{
     cfr::{Algorithm, Discounts},
     clusters::{self, Branch, CardGroups, Clusters},
-    gpu::{small, RiverMode},
+    gpu::{RiverMode, small},
     store::{Storage, Store},
     tree::SENTINEL,
 };
@@ -530,11 +530,7 @@ fn table_bytes(spot: &MwSpot, layout: &Layout, river_slots: usize) -> u64 {
 
 /// Bytes of one reach on the device.
 fn reach_entry(small: Option<RiverMode>) -> usize {
-    if small.is_some() {
-        2
-    } else {
-        4
-    }
+    if small.is_some() { 2 } else { 4 }
 }
 
 /// Groups first-layer cards so each group's scratch fits `scratch` bytes.
@@ -637,7 +633,7 @@ fn choose(
         Some(Storage::Compressed) if max_na > MAX_ACTIONS_Q => {
             return Err(format!(
                 "compressed GPU arenas support at most {MAX_ACTIONS_Q} actions per node"
-            ))
+            ));
         }
         Some(s) => vec![s],
         None if max_na > MAX_ACTIONS_Q => vec![Storage::F32],
@@ -691,7 +687,7 @@ fn choose(
                         None => {
                             let singles: Vec<Vec<u8>> = all.iter().map(|&c| vec![c]).collect();
                             let b = plan_bytes(spot, layout, &singles, kind, algo, river_slots);
-                            if smallest.map_or(true, |x| b.total() < x.total()) {
+                            if smallest.is_none_or(|x| b.total() < x.total()) {
                                 smallest = Some(b);
                             }
                             continue;
@@ -704,7 +700,7 @@ fn choose(
         if b.total() <= budget {
             return Ok((kind.0, kind.1, groups, b));
         }
-        if smallest.map_or(true, |x| b.total() < x.total()) {
+        if smallest.is_none_or(|x| b.total() < x.total()) {
             smallest = Some(b);
         }
     }
@@ -1569,10 +1565,7 @@ impl MwGpuSolver {
                     format!("showdown kernel needs {need} bytes of shared memory: {err:?}")
                 })
         };
-        let show_lean = if std::env::var("SOLVER_SHOW_LEAN")
-            .map(|v| v == "1")
-            .unwrap_or(false)
-        {
+        let show_lean = if std::env::var("SOLVER_SHOW_LEAN").is_ok_and(|v| v == "1") {
             show_attr(true)?;
             true
         } else if show_attr(false).is_ok() {
@@ -1771,7 +1764,7 @@ impl MwGpuSolver {
             show_threads: std::env::var("SOLVER_SHOW_THREADS")
                 .ok()
                 .and_then(|v| v.parse::<u32>().ok())
-                .map(|t| (t + 31) / 32 * 32)
+                .map(|t| t.div_ceil(32) * 32)
                 .filter(|&t| (32..=256).contains(&t)),
             bufs,
             use_iso,
@@ -2086,7 +2079,7 @@ impl MwGpuSolver {
         // launch bound; SOLVER_SHOW_THREADS overrides, for tuning).
         let show_threads = self
             .show_threads
-            .unwrap_or(((nh_p as u32 + 31) / 32 * 32).clamp(64, 256));
+            .unwrap_or(((nh_p as u32).div_ceil(32) * 32).clamp(64, 256));
         let null = 0u64;
         for ls in self.sweeps[s].levels.iter().rev() {
             let sp = ls.fold;
@@ -3753,7 +3746,10 @@ mod tests {
         // the least memory takes the smallest numbers, more of it better ones
         assert_eq!(seen[0], RiverMode::CompactU8Sqrt);
         let rank = |m: &RiverMode| RiverMode::ALL.iter().position(|x| x == m);
-        assert!(seen.windows(2).all(|w| rank(&w[1]) <= rank(&w[0])));
+        assert!(
+            seen.array_windows::<2>()
+                .all(|w| rank(&w[1]) <= rank(&w[0]))
+        );
         assert!(choose(&sp, &layout, algo, small - 1, &to_fit, rivers).is_err());
         // PCFR+ has predictions, which small numbers do not hold
         let pcfr = Algorithm::PcfrPlus;
@@ -3806,7 +3802,11 @@ mod tests {
                     hosts.extend(&part[p].runs);
                 }
                 hosts.sort_by_key(|r| r.host);
-                assert!(hosts.windows(2).all(|w| w[0].host + w[0].len <= w[1].host));
+                assert!(
+                    hosts
+                        .array_windows::<2>()
+                        .all(|w| w[0].host + w[0].len <= w[1].host)
+                );
                 let sum = |runs: &[Run]| runs.iter().map(|r| r.len).sum::<usize>();
                 assert_eq!(sum(&hosts), sum(&whole[p]));
             }

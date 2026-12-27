@@ -17,9 +17,9 @@ mod tests {
 
     use super::*;
     use crate::preflop::{
-        convergence_research::Experiment,
-        equity::{class_parts, EquityTable},
         PreflopConfig,
+        convergence_research::Experiment,
+        equity::{EquityTable, class_parts},
     };
 
     fn fixture(n: usize, calibrated: bool, push_fold: bool) -> PreflopSolver {
@@ -143,12 +143,14 @@ mod tests {
                 let actual = g.gaps_and_evs().unwrap();
                 assert!(!g.research_pair_control.as_ref().unwrap().learning);
                 let expected = s.gaps_and_evs();
-                assert!(actual
-                    .0
-                    .iter()
-                    .chain(&actual.1)
-                    .zip(expected.0.iter().chain(&expected.1))
-                    .all(|(a, b)| (a - b).abs() < 0.005));
+                assert!(
+                    actual
+                        .0
+                        .iter()
+                        .chain(&actual.1)
+                        .zip(expected.0.iter().chain(&expected.1))
+                        .all(|(a, b)| (a - b).abs() < 0.005)
+                );
                 g.sync_to_cpu(&mut s).unwrap();
                 assert_eq!(before, s.arena_snapshot());
             }
@@ -176,12 +178,14 @@ mod tests {
                 let actual = g.gaps_and_evs().unwrap();
                 g.sync_to_cpu(&mut s).unwrap();
                 let expected = s.gaps_and_evs();
-                assert!(actual
-                    .0
-                    .iter()
-                    .chain(&actual.1)
-                    .zip(expected.0.iter().chain(&expected.1))
-                    .all(|(a, b)| (a - b).abs() < 0.005));
+                assert!(
+                    actual
+                        .0
+                        .iter()
+                        .chain(&actual.1)
+                        .zip(expected.0.iter().chain(&expected.1))
+                        .all(|(a, b)| (a - b).abs() < 0.005)
+                );
                 records.push((s.arena_snapshot(), actual));
             }
             assert_eq!(records[0], records[1]);
@@ -217,7 +221,7 @@ mod tests {
                             }
                         }
                         _ => {
-                            if (hi >= 10 && lo >= 8) || (q % 2 == 0 && hi == lo) {
+                            if (hi >= 10 && lo >= 8) || (q.is_multiple_of(2) && hi == lo) {
                                 8.0
                             } else {
                                 0.05
@@ -280,9 +284,11 @@ mod tests {
         assert!(terminal_values(&mut g, target).iter().all(|&v| v == 0.0));
         set_reach(&mut g, &reach);
         g.multiway_terminals(0, 1).unwrap();
-        assert!(terminal_values(&mut g, target)
-            .iter()
-            .all(|v| v.is_finite()));
+        assert!(
+            terminal_values(&mut g, target)
+                .iter()
+                .all(|v| v.is_finite())
+        );
         let slots = g.stream.clone_dtoh(&g.d_mw_slots).unwrap();
         let masses = g.stream.clone_dtoh(&g.d_reach_mass).unwrap();
         let means = g
@@ -530,34 +536,32 @@ mod tests {
 }
 
 fn pair_matrix() -> Arc<Vec<f32>> {
-    static MATRIX: std::sync::OnceLock<Arc<Vec<f32>>> = std::sync::OnceLock::new();
-    MATRIX
-        .get_or_init(|| {
-            let deck = CoupledDeck::shared();
-            let mut counts = vec![0u32; NUM_CLASSES * NUM_CLASSES];
-            for particle in 0..SAMPLES {
-                let base = particle * NUM_CLASSES;
-                for rank in 0..NUM_CLASSES {
-                    let k = deck.order[base + rank] as usize;
-                    for h in 0..NUM_CLASSES {
-                        counts[k * NUM_CLASSES + h] += if rank < (deck.lower[base + h] as usize) {
-                            2
-                        } else if rank < (deck.upper[base + h] as usize) {
-                            1
-                        } else {
-                            0
-                        };
-                    }
+    static MATRIX: std::sync::LazyLock<Arc<Vec<f32>>> = std::sync::LazyLock::new(|| {
+        let deck = CoupledDeck::shared();
+        let mut counts = vec![0u32; NUM_CLASSES * NUM_CLASSES];
+        for particle in 0..SAMPLES {
+            let base = particle * NUM_CLASSES;
+            for rank in 0..NUM_CLASSES {
+                let k = deck.order[base + rank] as usize;
+                for h in 0..NUM_CLASSES {
+                    counts[k * NUM_CLASSES + h] += if rank < (deck.lower[base + h] as usize) {
+                        2
+                    } else if rank < (deck.upper[base + h] as usize) {
+                        1
+                    } else {
+                        0
+                    };
                 }
             }
-            Arc::new(
-                counts
-                    .into_iter()
-                    .map(|n| n as f32 / (2 * SAMPLES) as f32)
-                    .collect(),
-            )
-        })
-        .clone()
+        }
+        Arc::new(
+            counts
+                .into_iter()
+                .map(|n| n as f32 / (2 * SAMPLES) as f32)
+                .collect(),
+        )
+    });
+    MATRIX.clone()
 }
 
 impl PreflopGpu {

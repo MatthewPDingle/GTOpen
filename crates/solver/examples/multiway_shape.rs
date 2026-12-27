@@ -23,11 +23,11 @@
 //! app does, with every sample deal in every round; the last check of values
 //! is on the CPU either way.
 use solver::preflop::{
-    equity::EquityTable,
-    leaf3::{shipped3, LeafNet3},
-    leaf_icm::{shipped_icm, PayoutNet},
-    shape::{Shape, SPOTS},
     PreflopConfig, PreflopSolver,
+    equity::EquityTable,
+    leaf_icm::{PayoutNet, shipped_icm},
+    leaf3::{LeafNet3, shipped3},
+    shape::{SPOTS, Shape},
 };
 use std::{sync::Arc, time::Instant};
 

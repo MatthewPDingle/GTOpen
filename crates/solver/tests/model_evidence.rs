@@ -1,10 +1,10 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use solver::preflop::{
+    BucketPolicy, PreflopConfig, PreflopSolver, ProfileResponse, SeatProfile,
     contextual::{self, ContextualInput, Entry},
     equity::EquityTable,
     evidence::{self, EvidenceContext, LimpEvidenceContext},
-    BucketPolicy, PreflopConfig, PreflopSolver, ProfileResponse, SeatProfile,
 };
 
 fn cfg(n: usize, sb: f64) -> PreflopConfig {
@@ -64,8 +64,8 @@ fn input() -> ContextualInput {
     }
 }
 fn table() -> Arc<EquityTable> {
-    static T: OnceLock<Arc<EquityTable>> = OnceLock::new();
-    T.get_or_init(|| Arc::new(EquityTable::build(100))).clone()
+    static T: LazyLock<Arc<EquityTable>> = LazyLock::new(|| Arc::new(EquityTable::build(100)));
+    T.clone()
 }
 fn path(s: &PreflopSolver, kinds: &[&str]) -> (usize, Vec<usize>) {
     let (mut node, mut path) = (0, vec![]);
@@ -298,20 +298,22 @@ fn unavailable_and_invalid_editor_requests_cannot_masquerade_as_solved_ranges() 
         evidence::profile_evidence(&cfg(3, 0.5), 3, &profile(), &EvidenceContext::default())
             .is_err()
     );
-    assert!(evidence::profile_evidence(
-        &cfg(3, 0.5),
-        0,
-        &profile(),
-        &EvidenceContext {
-            bucket: 1,
-            limp_context: Some(LimpEvidenceContext {
-                limpers: 0,
-                free_check: false
-            }),
-            ..Default::default()
-        }
-    )
-    .is_err());
+    assert!(
+        evidence::profile_evidence(
+            &cfg(3, 0.5),
+            0,
+            &profile(),
+            &EvidenceContext {
+                bucket: 1,
+                limp_context: Some(LimpEvidenceContext {
+                    limpers: 0,
+                    free_check: false
+                }),
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
     let q = EvidenceContext {
         bucket: 0,
         context: Some(input()),

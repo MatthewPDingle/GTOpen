@@ -65,11 +65,7 @@ fn main() {
     let pairs: Vec<_> = (0..169)
         .map(|h| {
             let (a, b, _) = class_parts(h);
-            if a == b && a <= 9 {
-                1.
-            } else {
-                0.
-            }
+            if a == b && a <= 9 { 1. } else { 0. }
         })
         .collect();
     cases.push(("pairs_4way".into(), vec![pairs; 3]));

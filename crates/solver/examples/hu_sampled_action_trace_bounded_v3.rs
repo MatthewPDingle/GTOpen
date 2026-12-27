@@ -16,8 +16,8 @@ pub mod research_bounded_output_v1;
 #[path = "research_sampled/state.rs"]
 pub mod state;
 use batch_queries_v1::Queries;
-use poker_reference_v1::{sample_seed, Game, Key};
-use serde_json::{json, Value};
+use poker_reference_v1::{Game, Key, sample_seed};
+use serde_json::{Value, json};
 
 fn run_bounded() -> Result<(), Box<dyn std::error::Error>> {
     let (args, output_limit) = research_bounded_output_v1::arguments(64_000_000)?;

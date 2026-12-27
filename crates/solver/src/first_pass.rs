@@ -20,11 +20,11 @@ use std::thread::JoinHandle;
 
 use crate::{
     cfr::{Algorithm, Solver},
-    clusters::{walked_entries, Clusters},
+    clusters::{Clusters, walked_entries},
     gpu::{GpuReady, GpuSolver},
     multiway::{
-        gpu::{MwGpuOptions, MwGpuReady, MwGpuSolver},
         MwSolver,
+        gpu::{MwGpuOptions, MwGpuReady, MwGpuSolver},
     },
     warm::WARM_CLOCK,
 };
@@ -203,7 +203,7 @@ impl MwFirstPass {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{store::Storage, tree::parse_sizes, LockMode, Spot, SpotConfig};
+    use crate::{LockMode, Spot, SpotConfig, store::Storage, tree::parse_sizes};
     use std::sync::Arc;
 
     fn solver(board: &str, stack: f64) -> Solver {

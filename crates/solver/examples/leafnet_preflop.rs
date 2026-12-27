@@ -15,7 +15,7 @@
 use std::{sync::Arc, time::Instant};
 
 use solver::preflop::{
-    equity::EquityTable, leaf_total::LeafTotal, leafnet::POT_TYPES, PreflopConfig, PreflopSolver,
+    PreflopConfig, PreflopSolver, equity::EquityTable, leaf_total::LeafTotal, leafnet::POT_TYPES,
 };
 
 fn main() -> Result<(), String> {
@@ -36,23 +36,36 @@ fn main() -> Result<(), String> {
         let mut cfg: PreflopConfig = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         cfg.realization = realization.into();
         // refreshes driven here (the solver reads the interval when it is built)
-        std::env::set_var("PREFLOP_LEAF_REFRESH", u32::MAX.to_string());
+        // SAFETY: this example owns PREFLOP_LEAF_REFRESH for its whole run.
+        unsafe { std::env::set_var("PREFLOP_LEAF_REFRESH", u32::MAX.to_string()) };
         let mut s = PreflopSolver::new(cfg, eq.clone())?;
         let t0 = Instant::now();
         let mut leaf_secs = 0f64;
         for i in 1..=iterations {
             s.iterate();
-            if realization == "leafnet" && i % every == 0 {
+            if realization == "leafnet" && i.is_multiple_of(every) {
                 let t = Instant::now();
                 let r = s.refresh_leaf_values().unwrap();
                 leaf_secs += t.elapsed().as_secs_f64();
-                println!("it {i}: refreshed {}/{} terminals in {:.2}s, mean |corr| {:.4}, max {:.3}, pot added {:+.4}, \
+                println!(
+                    "it {i}: refreshed {}/{} terminals in {:.2}s, mean |corr| {:.4}, max {:.3}, pot added {:+.4}, \
                           corrected from a file {}, pinned {}, booked above the {} known totals {:+.4}",
-                         r.priced, r.terminals, t.elapsed().as_secs_f64(), r.mean_abs, r.max_abs, r.mean_excess,
-                         r.fixed, r.pinned, r.known, r.surplus);
+                    r.priced,
+                    r.terminals,
+                    t.elapsed().as_secs_f64(),
+                    r.mean_abs,
+                    r.max_abs,
+                    r.mean_excess,
+                    r.fixed,
+                    r.pinned,
+                    r.known,
+                    r.surplus
+                );
                 if let Some(t) = s.leaf_seconds() {
-                    println!("       seconds: walk {:.3}, inputs {:.3}, net {:.3}, book {:.3}, blend {:.3}",
-                             t.walk, t.inputs, t.net, t.book, t.blend);
+                    println!(
+                        "       seconds: walk {:.3}, inputs {:.3}, net {:.3}, book {:.3}, blend {:.3}",
+                        t.walk, t.inputs, t.net, t.book, t.blend
+                    );
                 }
             }
         }

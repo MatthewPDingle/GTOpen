@@ -16,7 +16,7 @@
 use rayon::prelude::*;
 
 use crate::{
-    cards::{make_card, permute_card, rank, suit, Card},
+    cards::{Card, make_card, permute_card, rank, suit},
     evaluator::evaluate7,
 };
 
@@ -275,10 +275,10 @@ pub struct TieTable {
 impl TieTable {
     /// The table `build_exact` counts, which is part of the program.
     pub fn standard() -> &'static Self {
-        static T: std::sync::OnceLock<TieTable> = std::sync::OnceLock::new();
-        T.get_or_init(|| Self {
+        static T: std::sync::LazyLock<TieTable> = std::sync::LazyLock::new(|| TieTable {
             t: EquityTable::values(EXACT_TIES, EXACT).expect("a table of 169 by 169"),
-        })
+        });
+        &T
     }
 
     pub fn build_exact() -> Self {
@@ -687,7 +687,7 @@ mod tests {
         for seed in 0..32 {
             let mut dist = [0.0; NUM_CLASSES];
             for (j, d) in dist.iter_mut().enumerate() {
-                if seed != 0 && (j + seed) % (seed + 1) == 0 {
+                if seed != 0 && (j + seed).is_multiple_of(seed + 1) {
                     *d = ((j * 61 + seed * 13) % 101) as f32;
                 }
             }

@@ -13,7 +13,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     use cudarc::driver::{CudaContext, LaunchConfig, PushKernelArg};
     use reference::*;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     fn e(x: impl std::fmt::Debug) -> String {
         format!("{x:?}")
     }

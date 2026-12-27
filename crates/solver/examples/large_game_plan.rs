@@ -2,7 +2,7 @@
 //! No GPU needed: `cargo run --release --features gpu --example large_game_plan -- config.json [budget_mb]`
 use std::sync::Arc;
 
-use solver::preflop::{equity::EquityTable, PreflopConfig, PreflopSolver};
+use solver::preflop::{PreflopConfig, PreflopSolver, equity::EquityTable};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

@@ -15,14 +15,14 @@ use std::cmp::Ordering;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cards::{card_mask, combo_from_index, parse_cards, rank, suit, NUM_COMBOS},
-    datagen::{range_text, CHIPS_PER_BB},
+    cards::{NUM_COMBOS, card_mask, combo_from_index, parse_cards, rank, suit},
+    datagen::{CHIPS_PER_BB, range_text},
     multiway::{
+        MwSpot, MwSpotConfig, MwTreeConfig, NP,
         eval::{compatible_mass, showdown_equity},
         tree::MwTreeBuilder,
-        MwSpot, MwSpotConfig, MwTreeConfig, NP,
     },
-    preflop::equity::{class_index, NUM_CLASSES},
+    preflop::equity::{NUM_CLASSES, class_index},
     tree::{BetSize, StreetSizing},
 };
 
@@ -351,10 +351,10 @@ pub fn sanity3(r: &Record3) -> Option<String> {
             if (v.reach[p][k] > 0.0) && !held {
                 return Some(format!("player {p} class {k}: reach without range weight"));
             }
-            if let Some(e) = v.eq[p][k] {
-                if !(-1e-4..=1.0001).contains(&(e as f64)) {
-                    return Some(format!("player {p} class {k}: equity {e}"));
-                }
+            if let Some(e) = v.eq[p][k]
+                && !(-1e-4..=1.0001).contains(&(e as f64))
+            {
+                return Some(format!("player {p} class {k}: equity {e}"));
             }
             if let Some(x) = v.value[p][k] {
                 // nobody wins more than the pot plus both other stacks, or loses more than its own stack
@@ -376,7 +376,9 @@ pub fn sanity3(r: &Record3) -> Option<String> {
     }
     let (lowest, highest) = total_span(ex);
     if !(lowest..=highest).contains(&total) {
-        return Some(format!("the three range values add up to {total:.3} of the pot ({lowest:.3} to {highest:.3} expected)"));
+        return Some(format!(
+            "the three range values add up to {total:.3} of the pot ({lowest:.3} to {highest:.3} expected)"
+        ));
     }
     if !(r.exploit_pct_pot.is_finite() && r.exploit_pct_pot >= 0.0)
         || r.gaps_pct_pot.iter().any(|g| !(g.is_finite() && *g >= 0.0))
@@ -392,7 +394,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        multiway::{solver::Dealt, MwSolver},
+        multiway::{MwSolver, solver::Dealt},
         store::Storage,
     };
 
@@ -432,11 +434,12 @@ mod tests {
         let ex = narrow();
         let cfg = ex.spot_config();
         assert_eq!(cfg.tree.max_raises, 1);
-        assert!(cfg
-            .tree
-            .sizing
-            .iter()
-            .all(|s| !s[0].raise.is_empty() && !s[1].raise.is_empty() && s[2].raise.is_empty()));
+        assert!(
+            cfg.tree
+                .sizing
+                .iter()
+                .all(|s| !s[0].raise.is_empty() && !s[1].raise.is_empty() && s[2].raise.is_empty())
+        );
         assert_eq!(cfg.tree.starting_pot, ex.pot_bb * CHIPS_PER_BB);
         let spot = MwSpot::new(cfg).unwrap();
         let nh = ex.hand_counts().unwrap();
