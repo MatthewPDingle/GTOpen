@@ -254,3 +254,49 @@ async fn stop_in_the_first_pass_shows_the_real_accuracy() {
         st.exploit_pct
     );
 }
+
+/// The card has room for the first pass and not for the real game: the
+/// processor goes on from what was learned, not from nothing.
+#[cfg(feature = "gpu")]
+#[tokio::test]
+async fn the_processor_goes_on_from_the_first_pass() {
+    std::env::set_var("SOLVER_FIRST_PASS", "1");
+    let mut room_mb = 400.0f64;
+    let end = loop {
+        std::env::set_var("SOLVER_GPU_MEM_MB", format!("{}", room_mb as u64));
+        let state = Arc::new(AppState::default());
+        let mut flop = spot("QQ+,AKs,76s", "75");
+        flop.board = "Kh9d5c".into();
+        let solver = build(&state, flop).await;
+        let req = SolveRequest {
+            max_iterations: 1,
+            target_exploit_pct: 0.1,
+            check_every: None,
+            algorithm: None,
+            trust: None,
+            sweep: None,
+        };
+        let _ = start_solve(State(state.clone()), Json(req)).await.unwrap();
+        while lock_unpoisoned(&state.status).state == "running" {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let st = lock_unpoisoned(&state.status).clone();
+        println!(
+            "{room_mb:.0} MB: gpu {} round {} {}",
+            st.gpu, st.iteration, st.gpu_note
+        );
+        if !st.gpu || room_mb < 1.0 {
+            let rounds = lock_unpoisoned(&solver).iteration;
+            break (rounds, st.iteration, st.gpu_note);
+        }
+        room_mb *= 0.9;
+    };
+    std::env::remove_var("SOLVER_GPU_MEM_MB");
+    std::env::remove_var("SOLVER_FIRST_PASS");
+    assert_eq!(
+        (end.0, end.1),
+        (WARM_CLOCK + 1, WARM_CLOCK + 1),
+        "{}",
+        end.2
+    );
+}

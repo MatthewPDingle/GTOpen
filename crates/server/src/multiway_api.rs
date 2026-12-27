@@ -1508,10 +1508,7 @@ mod first_pass_tests {
         }
     }
 
-    /// A small flop, solved until the first pass has gone a few rounds and is
-    /// then stopped (`discard`: because another spot takes its place).
-    fn stopped_early(discard: bool) -> (MwSolver, MwStatus) {
-        let _every = EveryFlop::new();
+    fn small_flop() -> MwSolver {
         let bets = parse_sizes("66").unwrap();
         let spot = MwSpot::new(MwSpotConfig {
             board: "Ks9d4c".into(),
@@ -1520,18 +1517,29 @@ mod first_pass_tests {
             seats: None,
         })
         .unwrap();
-        let solver = MwSolver::new(Arc::new(spot), Storage::Compressed);
-        assert!(Plan::of_three(&solver, 0.1).is_some());
-        let solver = Arc::new(Mutex::new(solver));
-        let status = Arc::new(Mutex::new(MwStatus::default()));
-        let [stop, thrown_away] = [(); 2].map(|_| Arc::new(AtomicBool::new(false)));
-        let req = SolveRequest {
+        MwSolver::new(Arc::new(spot), Storage::Compressed)
+    }
+
+    fn request() -> SolveRequest {
+        SolveRequest {
             max_iterations: 1000,
             target_exploit_pct: 0.1,
             check_every: None,
             engine: None,
             algorithm: None,
-        };
+        }
+    }
+
+    /// A small flop, solved until the first pass has gone a few rounds and is
+    /// then stopped (`discard`: because another spot takes its place).
+    fn stopped_early(discard: bool) -> (MwSolver, MwStatus) {
+        let _every = EveryFlop::new();
+        let solver = small_flop();
+        assert!(Plan::of_three(&solver, 0.1).is_some());
+        let solver = Arc::new(Mutex::new(solver));
+        let status = Arc::new(Mutex::new(MwStatus::default()));
+        let [stop, thrown_away] = [(); 2].map(|_| Arc::new(AtomicBool::new(false)));
+        let req = request();
         let solve = {
             let (solver, stop) = (solver.clone(), stop.clone());
             let (status, thrown_away) = (status.clone(), thrown_away.clone());
@@ -1559,6 +1567,47 @@ mod first_pass_tests {
         let real = solver.progress(0.0).exploit_pct_pot;
         let shown = st.exploit_pct;
         assert!((shown - real).abs() < 0.05, "{shown} shown, really {real}");
+    }
+
+    /// The card has room for the first pass and not for the real game: the
+    /// processor goes on from what was learned, not from nothing.
+    #[test]
+    fn the_processor_goes_on_from_the_first_pass() {
+        let _every = EveryFlop::new();
+        let mut room_gb = 1.0;
+        let end = loop {
+            std::env::set_var("SOLVER_GPU_MEM_GB", format!("{room_gb}"));
+            let solver = Arc::new(Mutex::new(small_flop()));
+            let status = Arc::new(Mutex::new(MwStatus::default()));
+            let [stop, discard] = [(); 2].map(|_| Arc::new(AtomicBool::new(false)));
+            let req = SolveRequest {
+                max_iterations: 1,
+                ..request()
+            };
+            let end = run(
+                solver.clone(),
+                stop,
+                discard,
+                status.clone(),
+                req,
+                "auto".into(),
+            );
+            assert_eq!(end, Ok("done"));
+            let st = lock_unpoisoned(&status).clone();
+            if !st.gpu {
+                let rounds = lock_unpoisoned(&solver).iteration;
+                break (rounds, st.iteration, st.gpu_note);
+            }
+            room_gb *= 0.93;
+        };
+        std::env::remove_var("SOLVER_GPU_MEM_GB");
+        assert_eq!(
+            (end.0, end.1),
+            (WARM_CLOCK + 1, WARM_CLOCK + 1),
+            "{}",
+            end.2
+        );
+        assert!(end.2.contains("the GPU could not take it"), "{}", end.2);
     }
 
     #[test]
