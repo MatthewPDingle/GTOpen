@@ -718,9 +718,10 @@ fn equity_matches_brute_force() {
         "QQ,JJ,AQs,KQs,98s,A5s",
         "TT,99,AKo,KJs,JTs",
     ];
-    let cases: [(&str, [&str; 3], &[u8]); 5] = [
+    let cases: [(&str, [&str; 3], &[u8]); 6] = [
         ("Ks9d4c", small, &[]),
         ("Ks9d4c", small, &[21]),
+        ("Ks9d4c", small, &[51]), // As: present in all three players' ranges
         ("Ks9d4c", small, &[21, 2]),
         ("Ks9d4c7h", [R0, R1, R2], &[]),
         ("Ks9d4c7h", [R0, R1, R2], &[0]),
@@ -737,7 +738,7 @@ fn equity_matches_brute_force() {
                 .collect()
         });
         let rr = [&reach[0][..], &reach[1][..], &reach[2][..]];
-        for live in [0b111u8, 0b011, 0b101, 0b110] {
+        for live in [0b111u8, 0b011, 0b101, 0b110, 0b001] {
             for p in 0..3 {
                 let mut mass = vec![0f32; spot.hands[p].len()];
                 compatible_mass(&spot, p, rr, &mut mass);
@@ -750,8 +751,8 @@ fn equity_matches_brute_force() {
                 for (i, (a, b)) in fast.iter().zip(&slow).enumerate() {
                     if b.is_nan() {
                         assert!(
-                            a.is_nan() || mass[i] <= 1e-6,
-                            "{board} {dealt:?} live {live:b} p{p} hand {i}: {a}"
+                            a.is_nan(),
+                            "{board} {dealt:?} live {live:b} p{p} hand {i}: expected NaN, got {a}"
                         );
                     } else {
                         assert!(
@@ -1353,5 +1354,206 @@ fn uncalled_micro_layer_never_grants_self_bounty() {
                 got[p]
             );
         }
+    }
+}
+
+#[test]
+fn blocked_turn_combos_have_zero_valid_and_no_eq_or_ev() {
+    use super::query::{exploit_view, node_view};
+    use crate::{cards::card_from_str, query::PathStep};
+
+    let c = cfg(
+        "Ks9d4c",
+        ["AA,KK,QQ", "AA,JJ,TT", "AA,99,88"],
+        30.0,
+        [60.0; 3],
+        "50",
+        "",
+    );
+    let (mut s, _) = solve(c, 5, Storage::F32, true, Algorithm::Dcfr);
+    s.ensure_symmetric();
+    let act = |index| PathStep::Action { index };
+    let path = [
+        act(0),
+        act(0),
+        act(0),
+        PathStep::Card {
+            card: "As".to_string(),
+        },
+    ];
+    let as_card = card_from_str("As").unwrap();
+
+    let view = node_view(&s, &path).unwrap();
+    for (p, pl) in view.players.iter().enumerate() {
+        let mut saw_blocked = 0;
+        let mut saw_live = 0;
+        for h in &pl.hands {
+            if h.c1 == as_card || h.c2 == as_card {
+                saw_blocked += 1;
+                assert_eq!(h.valid, 0.0, "p{p} {}: blocked combo valid != 0", h.combo);
+                assert!(
+                    h.eq.is_none(),
+                    "p{p} {}: blocked combo eq {:?}",
+                    h.combo,
+                    h.eq
+                );
+                assert!(
+                    h.ev.is_none(),
+                    "p{p} {}: blocked combo ev {:?}",
+                    h.combo,
+                    h.ev
+                );
+            } else {
+                saw_live += 1;
+                assert!(h.valid > 0.0, "p{p} {}: live combo valid == 0", h.combo);
+                assert!(h.eq.is_some(), "p{p} {}: live combo missing eq", h.combo);
+                assert!(h.ev.is_some(), "p{p} {}: live combo missing ev", h.combo);
+            }
+        }
+        assert!(
+            saw_blocked > 0 && saw_live > 0,
+            "p{p}: {saw_blocked}/{saw_live}"
+        );
+    }
+
+    let ex = exploit_view(&s, &path, 0).unwrap();
+    for h in &ex.hands {
+        if h.c1 == as_card || h.c2 == as_card {
+            assert_eq!(
+                h.valid, 0.0,
+                "exploit {}: blocked combo valid != 0",
+                h.combo
+            );
+            assert!(
+                h.br_ev.is_none(),
+                "exploit {}: br_ev {:?}",
+                h.combo,
+                h.br_ev
+            );
+            assert!(
+                h.cur_ev.is_none(),
+                "exploit {}: cur_ev {:?}",
+                h.combo,
+                h.cur_ev
+            );
+            assert!(h.gain.is_none(), "exploit {}: gain {:?}", h.combo, h.gain);
+        } else {
+            assert!(h.valid > 0.0);
+            assert!(h.br_ev.is_some() && h.cur_ev.is_some());
+        }
+    }
+}
+
+#[test]
+fn zero_compatible_mass_does_not_blow_up_ev() {
+    use super::query::{exploit_view, node_view};
+    use crate::cards::{card_from_str, card_mask};
+
+    // For P0's AsAh, every P1 and P2 combo avoiding As and Ah shares Ac, so the
+    // true compatible mass is 0 while inclusion-exclusion with 0.3/0.7 weights
+    // can leave ~1e-15 float dust.
+    let c = cfg(
+        "2c3d4h5s6c",
+        [
+            "AsAh:1.0,KsKh:1.0",
+            "AsKd:0.3,AhQd:0.3,AcJd:0.3,AcTd:0.3,Ac9d:0.3",
+            "AsKc:0.7,AhQc:0.7,Ac8d:0.7,Ac7d:0.7,Ac6d:0.7",
+        ],
+        30.0,
+        [60.0; 3],
+        "50",
+        "",
+    );
+    let (s, _) = solve(c, 5, Storage::F32, false, Algorithm::Dcfr);
+    let aa_mask = card_mask(card_from_str("As").unwrap()) | card_mask(card_from_str("Ah").unwrap());
+
+    let view = node_view(&s, &[]).unwrap();
+    let aa = view.players[0]
+        .hands
+        .iter()
+        .find(|h| (card_mask(h.c1) | card_mask(h.c2)) == aa_mask)
+        .expect("AsAh in P0 range");
+    assert!(aa.eq.is_none(), "zero-mass AsAh got eq {:?}", aa.eq);
+    assert!(aa.ev.is_none(), "zero-mass AsAh got ev {:?}", aa.ev);
+
+    let kk = view.players[0]
+        .hands
+        .iter()
+        .find(|h| (card_mask(h.c1) | card_mask(h.c2)) != aa_mask)
+        .expect("KsKh in P0 range");
+    assert!(kk.valid > 0.0 && kk.eq.is_some());
+    assert!(
+        kk.ev
+            .is_some_and(|e| e.is_finite() && (-1.0..=31.0).contains(&e)),
+        "KsKh ev {:?}",
+        kk.ev
+    );
+
+    let ex = exploit_view(&s, &[], 0).unwrap();
+    let aa_ex = ex
+        .hands
+        .iter()
+        .find(|h| (card_mask(h.c1) | card_mask(h.c2)) == aa_mask)
+        .unwrap();
+    assert!(aa_ex.br_ev.is_none() && aa_ex.cur_ev.is_none() && aa_ex.gain.is_none());
+}
+
+/// A line the others hardly ever play keeps its EVs and equities: they do not
+/// depend on how small the chance to get there is.
+#[test]
+fn a_rarely_played_line_keeps_its_numbers() {
+    use super::query::{exploit_view, node_view};
+
+    let view = |weight: &str| {
+        let others = [format!("QQ:{weight},AKs:{weight}"), format!("JJ:{weight}")];
+        let ranges = ["AA,KK,TT", &others[0], &others[1]];
+        let c = cfg("9d4c7h2s2d", ranges, 30.0, [60.0; 3], "50", "");
+        let s = MwSolver::new(Arc::new(MwSpot::new(c).unwrap()), Storage::F32);
+        let gains = exploit_view(&s, &[], 0).unwrap().hands;
+        (node_view(&s, &[]).unwrap(), gains)
+    };
+    let (often, often_ex) = view("1");
+    let (rare, rare_ex) = view("0.0000001");
+    for (a, b) in often.players[0].hands.iter().zip(&rare.players[0].hands) {
+        assert!(b.valid > 0.0 && b.valid < 1e-9, "{} {}", b.combo, b.valid);
+        for (what, a, b) in [("ev", a.ev, b.ev), ("eq", a.eq, b.eq)] {
+            let near = a.zip(b).is_some_and(|(a, b)| (a - b).abs() < 1e-3);
+            assert!(near, "{what} {a:?} vs {b:?}");
+        }
+    }
+    for (a, b) in often_ex.iter().zip(&rare_ex) {
+        let near = a.br_ev.zip(b.br_ev);
+        assert!(near.is_some_and(|(a, b)| (a - b).abs() < 1e-3), "{near:?}");
+    }
+}
+
+#[test]
+fn all_in_label_on_non_multiple_of_three_pots() {
+    use super::query::node_view;
+
+    for pot in [10.0, 20.0, 50.0, 100.0] {
+        let spot = Arc::new(
+            MwSpot::new(cfg(
+                "Ks9d4c7h2s",
+                ["AA,KK", "QQ,JJ", "TT,99"],
+                pot,
+                [100.0; 3],
+                "a",
+                "a",
+            ))
+            .unwrap(),
+        );
+        let s = MwSolver::new(spot, Storage::F32);
+        let view = node_view(&s, &[]).unwrap();
+        let jam = view
+            .actions
+            .iter()
+            .find(|a| a.kind == "bet")
+            .expect("root all-in bet");
+        assert!(
+            jam.label.starts_with("All-in"),
+            "pot {pot}: expected All-in label, got {:?}",
+            jam.label
+        );
     }
 }

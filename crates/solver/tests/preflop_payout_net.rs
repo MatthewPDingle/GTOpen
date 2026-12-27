@@ -63,6 +63,8 @@ fn a_game_needs_payouts_and_learned_values_to_name_it() {
     })
     .contains("leaf_net_icm"));
     assert!(refused(|c| c.leaf_net_icm = Some("v0".into())).contains("v0"));
+    assert!(refused(|c| c.icm.as_mut().unwrap().stack_off = 0.0).contains("stack_off"));
+    assert!(refused(|c| c.icm.as_mut().unwrap().stack_off = 1.0).contains("leaf_net_icm"));
 }
 
 /// A game keeps its net through a save, and one that names none keeps the
