@@ -64,11 +64,12 @@ class ThreePlayerTests(unittest.TestCase):
     def test_a_job_in_the_wrong_folder_is_refused(self):
         base = {"contributor": "alice", "job": 7, "examples": 1, "errors": []}
         with mock.patch.object(validate, "block_base", return_value=0):
-            for players, three, ok in [(3, True, True), (None, False, True), (3, False, False), (None, True, False)]:
+            three, two = validate.THREE_JOB, validate.FLOP_JOB
+            for players, what, ok in [(3, three, True), (None, two, True), (3, two, False), (None, three, False)]:
                 summary = dict(base, **({"players": players} if players else {}))
                 with mock.patch.object(validate, "verify_file", return_value=summary):
-                    errors, _ = validate.check_job("solve-cli", "alice", 7, "f.jsonl", 1, three=three)
-                self.assertEqual(not errors, ok, (players, three, errors))
+                    errors, _ = validate.check_job("solve-cli", "alice", 7, "f.jsonl", 1, what=what)
+                self.assertEqual(not errors, ok, (players, what, errors))
 
     def test_the_stage_for_three_player_flops_draws_its_bar(self):
         import progress_chart

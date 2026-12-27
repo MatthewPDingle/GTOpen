@@ -36,8 +36,11 @@ jobs:
       - name: Check for new data
         id: changed
         run: |
-          old=$(curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/datagen-progress/progress.json" || true)
-          if [ "${{ github.event_name }}" = "schedule" ] && [ -n "$old" ] && [ "$old" = "$(cat site/progress.json)" ]; then
+          raw="https://raw.githubusercontent.com/${{ github.repository }}/datagen-progress"
+          old=$(curl -fsSL "$raw/progress.json" || true)
+          # a validator from before types.svg publishes the branch without it
+          if [ "${{ github.event_name }}" = "schedule" ] && [ -n "$old" ] && [ "$old" = "$(cat site/progress.json)" ] \
+             && curl -fsSL -o /dev/null "$raw/types.svg"; then
             echo "no new data since the last graph"
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -55,6 +58,8 @@ jobs:
           [docs/contribute-compute.md](https://github.com/${{ github.repository }}/blob/master/docs/contribute-compute.md).
 
           ![Progress](progress.svg)
+
+          ![Types of data](types.svg)
 
           [Contributors](contributors.md)
           MD

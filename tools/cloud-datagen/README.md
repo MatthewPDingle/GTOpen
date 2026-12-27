@@ -1,6 +1,6 @@
 # GTOpen Cloud Datagen (Google Colab)
 
-Turnkey runner for generating verified GTOpen pooled training data (**Mix 4 three-player flops** and **Mix 3 heads-up big-card flops**) on **Google Colab** NVIDIA GPUs (L4, A100, H100, T4) with Google Drive binary/output persistence and automatic Hugging Face uploads.
+Turnkey runner for generating verified GTOpen pooled training data (**Mix 6 turn spots**, **Mix 4 three-player flops** and **Mix 3 heads-up big-card flops**) on **Google Colab** NVIDIA GPUs (L4, A100, H100, T4) with Google Drive binary/output persistence and automatic Hugging Face uploads.
 
 ## Quick start (3 steps)
 
@@ -25,10 +25,10 @@ Turnkey runner for generating verified GTOpen pooled training data (**Mix 4 thre
 
 | Colab GPU | VRAM | Approx. Burn | Best Track | Why |
 | --- | --- | --- | --- | --- |
-| **A100** | 40–80 GB | ~12.5 CCU/hr | `auto` / `mix4` (3-player) | Solves deep 3-way SRP/limped trees that 24–32 GB desktop GPUs skip |
-| **H100** | 80 GB | ~20 CCU/hr | `auto` / `mix4` (3-player) | Fastest per-solve speed + 80 GB VRAM for the largest 3-way spots |
-| **L4** | 24 GB | ~3.8 CCU/hr | `mix3` (HU big-card) or `mix4` | Crosses Mix 3's `cap_from_gb: 19` big-card threshold at the best solves/CCU |
-| **T4** | 16 GB | ~1.4 CCU/hr | `mix3` (HU) or `auto` | Lowest hourly CCU burn |
+| **A100** | 40–80 GB | ~12.5 CCU/hr | `mix4` (3-player) | Solves deep 3-way SRP/limped trees that 24–32 GB desktop GPUs skip |
+| **H100** | 80 GB | ~20 CCU/hr | `mix4` (3-player) | Fastest per-solve speed + 80 GB VRAM for the largest 3-way spots |
+| **L4** | 24 GB | ~3.8 CCU/hr | `auto` (turn spots) or `mix3` (HU big-card) | Crosses Mix 3's `cap_from_gb: 19` big-card threshold at the best solves/CCU |
+| **T4** | 16 GB | ~1.4 CCU/hr | `auto` (turn spots) | About 500 turn spots in 10 minutes; lowest hourly CCU burn |
 
 ## How it works
 
@@ -44,13 +44,14 @@ Every contributor login has a block of `2^24` (**16,777,216**) job numbers per m
 - Every uploaded job stays inside your real GitHub login's block, passes `tools/datagen/validate.py` unchanged, and is credited to your login.
 
 ### Running multiple Colab runtimes at once
-Open a second Colab tab (for example, an **A100** running `MIX_MODE = "auto"` on `WORKER_SLOT = 0`, and an **L4** running `MIX_MODE = "mix3"` on `WORKER_SLOT = 1`). Both can share the same `DRIVE_ROOT`: each slot keeps its jobs in its own folder (`datagen_out/slot-<n>`) and uploads only those. Never run two tabs on the same `WORKER_SLOT`.
+Open a second Colab tab (for example, an **A100** running `MIX_MODE = "mix4"` on `WORKER_SLOT = 0`, and an **L4** running `MIX_MODE = "auto"` on `WORKER_SLOT = 1`). Both can share the same `DRIVE_ROOT`: each slot keeps its jobs in its own folder (`datagen_out/slot-<n>`) and uploads only those. Never run two tabs on the same `WORKER_SLOT`.
 
 ### Drive-cached portable binary
 The first run compiles `solve-cli --features gpu` with `RUSTFLAGS="-C target-cpu=x86-64-v3"` (AVX2/FMA/BMI2, avoiding `SIGILL` across varying Colab Xeon/EPYC hosts) and caches it in `<DRIVE_ROOT>/bin/solve-cli-<git_sha>-gpu-x86-64-v3`. Subsequent 24-hour sessions load the cached binary in seconds and rebuild automatically only when a new commit is pulled.
 
-### Mix modes (`auto`, `mix4`, `mix3`)
-- **`auto`** *(default)*: uses the live `tools/datagen/mixes.json` on `master` (currently Mix 4 three-player flops on all Colab GPUs, and automatically follows Mix 5+ when published).
+### Mix modes (`auto`, `mix6`, `mix4`, `mix3`)
+- **`auto`** *(default)*: uses the live `tools/datagen/mixes.json` on `master` (currently Mix 6 turn spots on all Colab GPUs, and automatically follows newer mixes when published).
+- **`mix6`**: pins explicitly to Mix 6 (two-player turn spots, the data for the net that lets flop solves stop at the turn).
 - **`mix4`**: pins explicitly to Mix 4 (three-player flops).
 - **`mix3`**: pins to Mix 3 (heads-up big-card flops with `outside-hands-1` real-range spots) using an isolated `GTOPEN_MIX_DIR` and pinned mixes file that leaves Mix 3 byte-for-byte identical so every job passes `validate.py`.
 

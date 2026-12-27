@@ -20,6 +20,17 @@ class and player, reach, showdown equity and solved value as a share of the
 pot. The fields are described in
 [the contributor guide](https://github.com/MatthewPDingle/GTOpen/blob/master/docs/contribute-compute.md#three-player-job-files).
 
+## Turn spots (`turn/`)
+
+Files under `turn/<contributor>/` are pooled jobs of turn spots: two ranges
+on a flop and a turn card, solved to the end of the river (format
+`gtopen-turn-values`). Every example gives the weight and the solved value of
+each of the 1,326 hands for both players, as a share of the pot. `source`
+says whether the ranges are random or were reached in the solve of a flop.
+They are training data for a net that lets a flop solve stop at the turn. The
+fields are described in
+[the contributor guide](https://github.com/MatthewPDingle/GTOpen/blob/master/docs/contribute-compute.md#turn-job-files).
+
 ## Solves shared from the app (`user/`)
 
 Files under `user/<sender>/` come from the GTOpen app's SHARE SOLVES switch

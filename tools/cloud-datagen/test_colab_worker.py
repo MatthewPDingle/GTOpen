@@ -127,11 +127,11 @@ class TestColabWorker(unittest.TestCase):
 
     def test_resolve_target_mix_id(self):
         src = REPO_ROOT / "tools" / "datagen" / "mixes.json"
-        # GPU with 24 GB (L4) or 40 GB (A100) picks Mix 4 under auto.
-        self.assertEqual(cw.resolve_target_mix_id(src, "auto", True, 24.0), 4)
-        self.assertEqual(cw.resolve_target_mix_id(src, "auto", True, 40.0), 4)
-        # CPU (0 GB card) passes Mix 4 (min_card_gb=6) and picks Mix 3.
-        self.assertEqual(cw.resolve_target_mix_id(src, "auto", False, 0.0), 3)
+        # GPU with 24 GB (L4) or 40 GB (A100) picks Mix 6 under auto.
+        self.assertEqual(cw.resolve_target_mix_id(src, "auto", True, 24.0), 6)
+        self.assertEqual(cw.resolve_target_mix_id(src, "auto", True, 40.0), 6)
+        # CPU (0 GB card) passes Mix 6 (min_card_gb=4) and picks Mix 5.
+        self.assertEqual(cw.resolve_target_mix_id(src, "auto", False, 0.0), 5)
         # Explicit pins always return requested id.
         self.assertEqual(cw.resolve_target_mix_id(src, "3", True, 80.0), 3)
         self.assertEqual(cw.resolve_target_mix_id(src, "4", True, 80.0), 4)
