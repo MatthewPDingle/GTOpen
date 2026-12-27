@@ -2,11 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.73.5 - 2026-12-27
+## 1.73.6 - 2026-12-27
 
 - Three-player spots after the flop take a little less graphics card memory on boards where some suits are interchangeable, such as those with two or more cards of one suit. K♠9♠4♠ with 20 bb in the pot and 90 behind needs at least 1.1 GB instead of 1.4, K♠9♠4♣ 1.7 instead of 1.8, and at full precision they take 5% and 1% less. That matters on cards with little memory, where a spot that just missed can now fit. Unpaired flops of three suits need what they did.
 - Speed stays the same.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, who found and built it (pull request 338).
+
+## 1.73.5 - 2026-12-27
+
+- Three players after the flop solve about ten times faster on the processor. This is for three-player spots that are not solved on an NVIDIA card, because there is none or the spot does not fit on it. On an M1 Max a turn went from 40 seconds to 3.4 for 30 rounds, a flop from four minutes to 24 seconds for one round and its accuracy check, and river spots are done almost at once. On four threads of an Intel server rivers took a thirteenth of the time, turns an eighth and a flop a seventh.
+- A solve takes as many rounds as before to the same accuracy.
+- With tournament prizes such a spot is about twice as fast, not ten times.
+- Reading EV and equity of a three-player spot in Browse is faster too, also after a solve on the card. So flops up to three times as big as before show them on the flop (with tournament prizes the limit stays). Above that the first street has no EVs, as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found and built it (pull request 341).
 
 ## 1.73.4 - 2026-12-27
 
