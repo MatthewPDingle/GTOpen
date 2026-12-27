@@ -378,6 +378,8 @@ enum PfCard {
     Off,
     /// No CUDA device or runtime.
     Missing,
+    /// NVIDIA's driver is there, its runtime compiler (NVRTC) is not.
+    NoLibrary,
     /// What a solve may use right now and the card's size (MB).
     Ready { budget_mb: u64, total_mb: u64 },
 }
@@ -394,6 +396,7 @@ fn pf_card() -> PfCard {
                 budget_mb: gpu_budget().0,
                 total_mb,
             },
+            None if solver::gpu::only_nvrtc_missing() => PfCard::NoLibrary,
             None => PfCard::Missing,
         }
     }
@@ -444,6 +447,13 @@ fn pf_engine_plan_on(
         PfCard::Missing => {
             plan.card = "none";
             plan.reason = "no NVIDIA GPU found".into();
+            return plan;
+        }
+        PfCard::NoLibrary => {
+            plan.card = "no_library";
+            plan.reason = "the GPU cannot be used until NVIDIA's NVRTC library is installed \
+                           (see Quick start in the README)"
+                .into();
             return plan;
         }
         PfCard::Ready {
@@ -802,14 +812,17 @@ fn gpu_enabled() -> bool {
 /// context, plan arrays and lock tables not counted in the estimate.
 const GPU_MARGIN_MB: u64 = 512;
 
+/// SOLVER_GPU_MEM_MB: the card's budget (MB) set by hand.
+fn gpu_manual_mb() -> Option<u64> {
+    std::env::var("SOLVER_GPU_MEM_MB").ok()?.parse().ok()
+}
+
 /// Effective GPU memory budget (MB) and whether the GPU is usable for this run.
 /// By default the budget is the card's *live free* VRAM minus a safety margin,
 /// so a spot uses as much VRAM as physically fits; SOLVER_GPU_MEM_MB overrides
 /// it with a fixed manual cap. Falls back to 20 GB if VRAM can't be queried.
 fn gpu_budget() -> (u64, bool) {
-    let manual = std::env::var("SOLVER_GPU_MEM_MB")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok());
+    let manual = gpu_manual_mb();
     #[cfg(feature = "gpu")]
     {
         if gpu_enabled() {

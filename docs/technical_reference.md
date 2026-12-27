@@ -82,7 +82,9 @@ it is offered as all-in instead. With 76 behind on the flop and a threshold of
   value scratch is reused between tree levels, and inactive state is preserved
   for exact save/resume and CPU browsing. The server uses CUDA when available;
   `SOLVER_GPU=0` opts out. The default VRAM budget is **live free VRAM minus
-  512 MB headroom**, with `SOLVER_GPU_MEM_MB` as a manual override. The final
+  512 MB headroom**, with `SOLVER_GPU_MEM_MB` as a manual override. On Windows
+  "free" is what no program holds, the desktop and browser included
+  (`gpu/wddm.rs`), and a three-player solve also leaves 12% of the card alone. The final
   GPU plan is checked at solve time; allocation or CUDA failures fall back to
   CPU. The UI's conservative full-tree estimate can exceed that final plan.
   A spot over the budget is tried in less memory before the CPU takes it, with
@@ -457,9 +459,9 @@ writes `saves/batch_<board>.gto` per board.
 When other programs hold the card memory a board needs, `batch` and
 `realization` wait for it and say so on stderr. A board that is too big for the
 card even when it is free is solved on the CPU, and `SOLVER_GPU=0` solves every
-board there. On Windows this rarely comes into play: the driver reports most of
-the memory as free while other programs hold it, so a board usually starts at
-once and shares the card, more slowly if the other program is busy.
+board there. On Windows the free memory is read from NVIDIA's management library
+(NVML), because CUDA's own figure leaves out what other programs hold
+(`gpu/wddm.rs`).
 
 **Datagen mode** (`solve-cli datagen run|job|inputs|spot|verify|block`)
 produces the pooled value-net training data: seeded random heads-up flop

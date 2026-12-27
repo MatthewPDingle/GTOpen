@@ -613,7 +613,9 @@ fn run(
         use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
         let _card = crate::card::take(&stop, || {});
         let started = Instant::now();
-        let budget_bytes = Some(crate::gpu_budget().0.saturating_mul(1_000_000));
+        // only a cap set by hand: without one the solver reads the card
+        // itself, for the first pass and again for the solve after it
+        let budget_bytes = crate::gpu_manual_mb().map(|mb| mb.saturating_mul(1_000_000));
         let nvrtc = solver::gpu::ensure_nvrtc();
         let headstart = if nvrtc.is_ok() {
             first_pass(&solver, &stop, &status, &req, budget_bytes, started)

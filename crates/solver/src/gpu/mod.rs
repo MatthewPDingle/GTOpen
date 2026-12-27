@@ -2874,6 +2874,12 @@ pub fn ensure_nvrtc() -> Result<(), String> {
     }
 }
 
+/// The card cannot be used only because NVRTC is not installed: NVIDIA's
+/// driver is there. What the app then tells the user to do.
+pub fn only_nvrtc_missing() -> bool {
+    !nvrtc_available() && cuda_driver_available()
+}
+
 fn cuda_driver_available() -> bool {
     use std::sync::atomic::{AtomicBool, Ordering};
     static AVAILABLE: AtomicBool = AtomicBool::new(false);
