@@ -8,12 +8,17 @@
 //! general-sum, so each player gets its own payoff per terminal. With
 //! `PostflopIcm.bounties` a terminal also pays the bounties taken in it and
 //! a share, by chips, of the ones left (`icm::bounty`).
+//!
+//! A cash game with a side game (`TreeConfig.side_gains`) uses the same
+//! per-player payoffs: chips net of rake, plus what the winner of the pot
+//! gains and the other player loses in it.
 
 use serde::{Deserialize, Serialize};
 
 use super::{bounty::Bounties, icm_after_hand, malmuth_harville_groups, state_count, Group};
 use crate::{
     preflop::FieldGroup,
+    side_game::Gains,
     tree::{Tree, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN},
 };
 
@@ -373,6 +378,39 @@ impl HuIcmPayoffs {
             tie,
             scale: pricer.scale,
             start_equity: pricer.start_equity().to_vec(),
+        }
+    }
+
+    /// The payoffs of a cash game with a side game: chips, net of rake, and
+    /// `gains[w][p]` when player w wins the pot.
+    pub fn build_side(tree: &Tree, gains: &Gains) -> Self {
+        let n = tree.nodes.len();
+        let zeros = || [vec![0f32; n], vec![0f32; n]];
+        let (mut win, mut lose, mut tie) = (zeros(), zeros(), zeros());
+        for (ni, node) in tree.nodes.iter().enumerate() {
+            match node.kind {
+                KIND_TERM_FOLD => {
+                    let f = node.player as usize;
+                    let w = 1 - f;
+                    lose[f][ni] = (node.t_lose + gains[w][f]) as f32;
+                    win[w][ni] = (node.t_win + gains[w][w]) as f32;
+                }
+                KIND_TERM_SHOWDOWN => {
+                    for p in 0..2 {
+                        win[p][ni] = (node.t_win + gains[p][p]) as f32;
+                        lose[p][ni] = (node.t_lose + gains[1 - p][p]) as f32;
+                        tie[p][ni] = node.t_tie as f32;
+                    }
+                }
+                _ => {}
+            }
+        }
+        HuIcmPayoffs {
+            win,
+            lose,
+            tie,
+            scale: 1.0,
+            start_equity: Vec::new(),
         }
     }
 }

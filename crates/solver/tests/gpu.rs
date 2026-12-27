@@ -617,17 +617,41 @@ fn gpu_clairvoyance_closed_form() {
 /// must agree with the CPU's on the same arenas. The same with bounties.
 #[test]
 fn gpu_icm_matches_cpu() {
-    icm_flop_matches_cpu(None);
-    icm_flop_matches_cpu(Some(solver::icm::bounty::Bounties {
-        start: 0.0,
-        seats: vec![15.0, 6.0],
-        elsewhere: 12.0,
-        paid: 0.5,
-    }));
+    let prizes = |bounties| {
+        move |tree: &mut TreeConfig| {
+            tree.icm = Some(solver::icm::postflop::PostflopIcm {
+                payouts: vec![50.0, 30.0, 20.0],
+                behind: Some(vec![20.0, 31.0]),
+                others: vec![12.0, 25.0],
+                field_groups: vec![],
+                bounties,
+            })
+        }
+    };
+    general_sum_flop_matches_cpu("ICM", prizes(None));
+    general_sum_flop_matches_cpu(
+        "bounties",
+        prizes(Some(solver::icm::bounty::Bounties {
+            start: 0.0,
+            seats: vec![15.0, 6.0],
+            elsewhere: 12.0,
+            paid: 0.5,
+        })),
+    );
 }
 
-fn icm_flop_matches_cpu(bounties: Option<solver::icm::bounty::Bounties>) {
-    let config = SpotConfig {
+/// The same with a side game that is worth more to one player than to the
+/// other, on top of raked chips.
+#[test]
+fn gpu_side_game_matches_cpu() {
+    general_sum_flop_matches_cpu("side game", |tree| {
+        (tree.rake_pct, tree.rake_cap) = (0.05, 1.0);
+        tree.side_gains = Some(vec![vec![4.0, -1.0], vec![-2.0, 0.5]]);
+    });
+}
+
+fn general_sum_flop_matches_cpu(name: &str, change: impl FnOnce(&mut TreeConfig)) {
+    let mut config = SpotConfig {
         board: "Th9h2c".to_string(),
         range_oop: "QQ,JJ,TT,99,AhKh,AsKs,87s".to_string(),
         range_ip: "AA,KK,AQs,JTs,T9s".to_string(),
@@ -637,16 +661,10 @@ fn icm_flop_matches_cpu(bounties: Option<solver::icm::bounty::Bounties>) {
             oop: [sizing("50", ""), sizing("50", ""), sizing("50", "")],
             ip: [sizing("50", ""), sizing("50", ""), sizing("50", "")],
             add_allin: true,
-            icm: Some(solver::icm::postflop::PostflopIcm {
-                payouts: vec![50.0, 30.0, 20.0],
-                behind: Some(vec![20.0, 31.0]),
-                others: vec![12.0, 25.0],
-                field_groups: vec![],
-                bounties,
-            }),
             ..Default::default()
         },
     };
+    change(&mut config.tree);
     let mut cpu = Solver::new(Arc::new(Spot::new(config.clone()).unwrap()));
     cpu.use_isomorphism = false;
     for _ in 0..300 {
@@ -663,7 +681,9 @@ fn icm_flop_matches_cpu(bounties: Option<solver::icm::bounty::Bounties>) {
     gpu.sync_to_cpu(&mut host).unwrap();
     let e_gpu = host.exploitability() / 6.0 * 100.0;
     let e_gpu_own = gpu.exploitability(&host).unwrap() / 6.0 * 100.0;
-    eprintln!("ICM flop: cpu {e_cpu:.4}% pot, gpu {e_gpu:.4}% (gpu best response {e_gpu_own:.4}%)");
+    eprintln!(
+        "{name} flop: cpu {e_cpu:.4}% pot, gpu {e_gpu:.4}% (gpu best response {e_gpu_own:.4}%)"
+    );
     assert!(
         e_cpu < 1.0 && e_gpu < 1.0,
         "both should converge: cpu {e_cpu}, gpu {e_gpu}"

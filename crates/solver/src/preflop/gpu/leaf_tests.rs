@@ -178,8 +178,8 @@ fn learned_corrections_match_the_cpu_under_icm() {
 
 /// On-device Leafnet refresh, measurement, and settle must agree with the CPU
 /// path across both v1 (686-input) and v4 (3-member 1,024-input near-zero)
-/// nets, with and without card removal, with tournament payouts, and with both
-/// replace and blended refresh weights.
+/// nets, with and without card removal, with tournament payouts, with a side
+/// game, and with both replace and blended refresh weights.
 #[test]
 fn gpu_leaf_refresh_matches_cpu() {
     use crate::preflop::leafnet::LeafNet;
@@ -192,6 +192,7 @@ fn gpu_leaf_refresh_matches_cpu() {
         ("v4", true, 1.0f32, "prizes"),
         ("v4", true, 1.0f32, "bounties and the payout net"),
         ("v1", false, 0.3f32, "bounties and the payout net"),
+        ("v4", true, 1.0f32, "side game"),
     ] {
         let net = Arc::new(LeafNet::load_named(Some(net_name)).expect("shipped net"));
         let mut cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
@@ -209,7 +210,12 @@ fn gpu_leaf_refresh_matches_cpu() {
             );
             Arc::new(crate::preflop::leaf_icm::random_net(3, 11))
         });
-        if payouts != "none" {
+        if payouts == "side game" {
+            cfg.side_game = Some(crate::side_game::SideGame::StandUp {
+                amount: 4.0,
+                standing: vec![true, false, true],
+            });
+        } else if payouts != "none" {
             (cfg.rake_pct, cfg.rake_cap) = (0.0, 0.0);
             cfg.icm = serde_json::from_value(icm).unwrap();
         }

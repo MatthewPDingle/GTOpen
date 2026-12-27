@@ -74,7 +74,7 @@ pub struct MwSpot {
     /// or trips on the board may swap its own suits) and fix all three ranges.
     pub suit_perms: Vec<[u8; 4]>,
     pub hand_perm: [Vec<Vec<u16>>; NP],
-    /// Tournament payoff tables when the spot pays ICM.
+    /// Payoff tables when the spot pays tournament prizes or has a side game.
     pub icm: Option<super::icm::MwIcm>,
 }
 
@@ -154,8 +154,13 @@ impl MwSpot {
             std::array::from_fn(|p| hands[p].len()),
             max_nodes,
         )?;
-        let icm = match &config.tree.icm {
-            Some(icm) => {
+        let icm = match (&config.tree.icm, &config.tree.side_gains) {
+            (Some(_), Some(_)) => return Err(crate::side_game::NOT_WITH_ICM.into()),
+            (None, Some(gains)) => {
+                crate::side_game::validate_gains(gains, NP)?;
+                Some(super::icm::MwIcm::build_side(&tree, gains))
+            }
+            (Some(icm), None) => {
                 if icm.behind.is_some() {
                     return Err(
                         "3-way ICM takes each player's stack from the tree: leave behind unset"
@@ -171,7 +176,7 @@ impl MwSpot {
                 icm.validate(NP, min, config.tree.rake_pct)?;
                 Some(super::icm::MwIcm::build(&tree, icm))
             }
-            None => None,
+            (None, None) => None,
         };
         let river = build_river_table(&board, board_mask, &hands);
         let (suit_perms, hand_perm) = suit_symmetries(&board, &hands, &combo_hand);
@@ -192,8 +197,8 @@ impl MwSpot {
         })
     }
 
-    /// Player p's payoff table at a terminal: chips, or ICM values in bb
-    /// equivalents (see `tree::payoff_table` for the layout).
+    /// Player p's payoff table at a terminal: chips (with what a side game
+    /// adds), or ICM values in bb equivalents (see `tree::payoff_table` for the layout).
     pub fn payoff_table(&self, node: &super::tree::MwNode, p: usize) -> [[f64; 3]; 3] {
         match &self.icm {
             Some(icm) => icm.table(node, p),

@@ -654,6 +654,10 @@ struct SpotRequest {
     /// Tournament payouts: terminals pay ICM prize-equity changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     icm: Option<solver::icm::postflop::PostflopIcm>,
+    /// A side game of the table: what each player gains when a given one wins
+    /// the pot, in bb (rows: the winner, first to act first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    side_gains: Option<solver::side_game::Gains>,
     /// The two players' position names, first to act first (e.g. BB, BTN).
     /// Labels only: the page shows them in place of OOP / IP. Kept in saves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -789,6 +793,7 @@ impl SpotRequest {
                 max_raises: self.max_raises,
                 carry_aggressor_through_checks: None, // new build: Spot records Some(false)
                 icm: self.icm.clone(),
+                side_gains: self.side_gains.clone(),
             },
         })
     }
@@ -2252,12 +2257,17 @@ async fn pf_estimate(
         );
         #[cfg(not(feature = "gpu"))]
         let gpu_need_mb = (0.0, f64::INFINITY);
-        Ok::<_, String>((est, gpu_need_mb))
+        // what a pot is worth in the side game, for the form to say
+        let side_gains = cfg
+            .side_game
+            .as_ref()
+            .map(|game| game.gains(cfg.positions.len()));
+        Ok::<_, String>((est, gpu_need_mb, side_gains))
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
     .map_err(bad_request)?;
-    let (est, (gpu_need_mb, gpu_large_mb)) = est;
+    let (est, (gpu_need_mb, gpu_large_mb), side_gains) = est;
     let arena_mb = est.arena_len as f64 * 8.0 / 1e6;
     let (limit_nodes, limit_mb) = (
         solver::preflop::limit_nodes(),
@@ -2273,6 +2283,7 @@ async fn pf_estimate(
         "limit_nodes": limit_nodes,
         "limit_arena_mb": limit_mb,
         "plan": pf_engine_plan(arena_mb, est.nodes as usize, gpu_need_mb, gpu_large_mb),
+        "side_gains": side_gains,
     })))
 }
 
@@ -6672,6 +6683,8 @@ async fn save_solve(
 const SAVE_MAGIC: &[u8] = b"GTOSOLVE2\n";
 /// Tournament (ICM) saves.
 const SAVE_MAGIC_ICM: &[u8] = b"GTOSOLVE3\n";
+/// Saves of a cash game with a side game.
+const SAVE_MAGIC_SIDE_GAME: &[u8] = b"GTOSOLVE4\n";
 
 /// Match the loader's known header fields before replacing a live session;
 /// unknown future fields are still ignored.
@@ -6711,7 +6724,7 @@ fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<Spot, String> 
     let mut r = std::io::BufReader::new(file);
     let mut magic = [0u8; 10];
     r.read_exact(&mut magic).map_err(|e| e.to_string())?;
-    if magic != SAVE_MAGIC && magic != SAVE_MAGIC_ICM {
+    if magic != SAVE_MAGIC && magic != SAVE_MAGIC_ICM && magic != SAVE_MAGIC_SIDE_GAME {
         return Err("not a solver save file".to_string());
     }
     let mut header_line = Vec::new();
@@ -6896,6 +6909,7 @@ fn spot_request_from_config(config: &SpotConfig) -> Option<SpotRequest> {
         oop: conv(&t.oop),
         ip: conv(&t.ip),
         icm: t.icm.clone(),
+        side_gains: t.side_gains.clone(),
         positions: None, // names are not part of the config; the caller adds them
     })
 }

@@ -784,7 +784,7 @@ pub fn large_policy_need_mb(s: &PreflopSolver) -> f64 {
 /// size walk: a fresh game with no locked strategies. Slightly generous (a
 /// percent or two), since the cut itself is only known once the tree is built.
 pub fn large_need_of(cfg: &super::super::PreflopConfig, est: &super::super::TreeEstimate) -> f64 {
-    if cfg.icm.is_some() || cfg.unequal_stacks() {
+    if cfg.icm.is_some() || cfg.side_game.is_some() || cfg.unequal_stacks() {
         return f64::INFINITY;
     }
     let (nc, np) = (NUM_CLASSES as f64, cfg.positions.len() as f64);
@@ -845,7 +845,7 @@ pub(super) fn supported(s: &PreflopSolver) -> Result<(), String> {
 /// `supported` for what the built tree and its model fix.
 fn supported_tree(s: &PreflopSolver) -> Result<(), String> {
     if s.icm.is_some() {
-        return Err("large-game mode does not cover tournament payouts (ICM)".into());
+        return Err("large-game mode does not cover tournament payouts (ICM) or side games".into());
     }
     if s.three_way.is_some() {
         return Err("large-game mode does not cover the exact 3-way table".into());

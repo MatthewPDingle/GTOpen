@@ -71,7 +71,10 @@ use equity::{class_combos, class_prob, EquityTable, NUM_CLASSES};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::warm::WARM_CLOCK;
+use crate::{
+    side_game::{Gains, SideGame},
+    warm::WARM_CLOCK,
+};
 
 const KIND_ACTION: u8 = 0;
 const KIND_FOLD_WIN: u8 = 1;
@@ -219,6 +222,12 @@ pub struct PreflopConfig {
     /// Malmuth–Harville prize equity (in bb equivalents) instead of chips.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icm: Option<IcmConfig>,
+    /// A side game (stand-up, squid, a prize for one seat): what winning a
+    /// pot is worth on top of the pot (`crate::side_game`). It is paid with
+    /// every terminal, never raked, and not with tournament payouts. Absent
+    /// (every older save) leaves the game exactly as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_game: Option<SideGame>,
     /// Blockers: condition each opponent's range on the traverser's own two
     /// cards at every terminal (removal.rs), so hands differ in how often
     /// the others fold. Off keeps the independent-class model, and with it
@@ -1083,7 +1092,11 @@ pub struct PreflopSolver {
     /// Jointly dealt 3-way showdown table (three_way_table_v1): replaces the
     /// coupled model in pots with exactly three seats.
     pub(crate) three_way: Option<Arc<three_way::ThreeWayTable>>,
-    /// Per-terminal prize changes when the game has ICM payouts.
+    /// What each seat gains when a given seat wins the pot, in a game with a
+    /// side game.
+    pub(crate) side: Option<Arc<Gains>>,
+    /// Per-terminal prize changes when the game has ICM payouts, or chips
+    /// and side-game money when it has a side game.
     pub(crate) icm: Option<Arc<icm::IcmTables>>,
     /// Cooperative stop for long traversals: checked at the parallel
     /// fan-out nodes (depth < PAR_DEPTH), so a stop request aborts a pass
@@ -1300,8 +1313,10 @@ impl PreflopSolver {
                  multipliers, the raise cap, or limps."
             ));
         }
+        let side = cfg.side_game.as_ref().map(|game| Arc::new(game.gains(n)));
         let mut s = PreflopSolver {
             cfg,
+            side,
             eq,
             nodes: Vec::new(),
             children: Vec::new(),
@@ -1341,6 +1356,8 @@ impl PreflopSolver {
         s.build(init, lim_n, lim_mb)?;
         if let Some(icm) = s.cfg.icm.clone() {
             s.icm = Some(Arc::new(icm::IcmTables::build(&s, &icm)));
+        } else if let Some(gains) = &s.side {
+            s.icm = Some(Arc::new(icm::IcmTables::build_side(&s, gains)));
         }
         if s.cfg.realization == "leafnet" {
             s.install_leaf_model()?;
@@ -1456,6 +1473,21 @@ impl PreflopSolver {
         out
     }
 
+    /// What a side game adds to a pot the seats in `live` play for (0
+    /// without one): their average gain from winning it instead of losing it.
+    pub(crate) fn side_pot_extra(&self, live: u32) -> f64 {
+        self.side
+            .as_ref()
+            .map_or(0.0, |g| crate::side_game::extra_pot(g, live))
+    }
+
+    /// The pot at a flop as its players see it, side game included. The leaf
+    /// nets are asked about this one: with the same extra for everyone the
+    /// hand is a hand with that much more in the pot.
+    pub(crate) fn felt_pot(&self, nd: &PNode) -> f64 {
+        nd.pot + self.side_pot_extra(nd.live)
+    }
+
     fn realization_weights(&self, live: u32, invested: &[f64], pot: f64) -> Vec<f32> {
         let mut r = vec![0f32; self.n];
         let spr = {
@@ -1531,7 +1563,8 @@ impl PreflopSolver {
                 }
                 None => (st.invested.clone(), pot, Vec::new()),
             };
-            let r = self.realization_weights(live, &invested, pot);
+            // a side game makes the pot worth more to those who play for it
+            let r = self.realization_weights(live, &invested, pot + self.side_pot_extra(live));
             self.nodes.push(PNode {
                 kind: KIND_POT_SHARE,
                 actor: 0,
@@ -3431,6 +3464,10 @@ pub struct PreflopExport {
     /// player's stack, when the preflop game pays ICM.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icm: Option<crate::icm::postflop::PostflopIcm>,
+    /// What each flop player gains when a given one wins the pot, in the
+    /// flop's order (games with a side game): `TreeConfig.side_gains`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side_gains: Option<Gains>,
 }
 
 /// A three-live flop exported to the 3-way postflop solver (postflop action
@@ -3446,6 +3483,10 @@ pub struct PreflopExport3 {
     /// Tournament payouts and every other player's stack (ICM games).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icm: Option<crate::icm::postflop::PostflopIcm>,
+    /// What each flop player gains when a given one wins the pot, in the
+    /// flop's order (games with a side game): `TreeConfig.side_gains`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side_gains: Option<Gains>,
 }
 
 impl PreflopSolver {
@@ -3485,6 +3526,17 @@ impl PreflopSolver {
             field_groups: icm.field_groups.clone(),
             bounties,
         })
+    }
+
+    /// The side game's part of a flop between `flop`: what each of them gains
+    /// when a given one wins the pot.
+    fn export_side(&self, flop: &[usize]) -> Option<Gains> {
+        let gains = self.side.as_ref()?;
+        Some(
+            flop.iter()
+                .map(|&w| flop.iter().map(|&p| gains[w][p]).collect())
+                .collect(),
+        )
     }
 
     /// The payouts (and bounties) a flop leaf of [`Self::hu_flop_leaves`] is
@@ -3841,6 +3893,7 @@ impl PreflopSolver {
             rake_pct: self.cfg.rake_pct,
             rake_cap: self.cfg.rake_cap,
             icm: self.export_icm(nd, &seats, false),
+            side_gains: self.export_side(&seats),
         })
     }
 
@@ -3889,6 +3942,7 @@ impl PreflopSolver {
             rake_pct: self.cfg.rake_pct,
             rake_cap: self.cfg.rake_cap,
             icm: self.export_icm(nd, &[oop, ip], true),
+            side_gains: self.export_side(&[oop, ip]),
         })
     }
 
@@ -4901,6 +4955,12 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
     }
     if let Some(icm) = &cfg.icm {
         icm.validate(cfg, n)?;
+    }
+    if let Some(game) = &cfg.side_game {
+        if cfg.icm.is_some() {
+            return Err(crate::side_game::NOT_WITH_ICM.into());
+        }
+        game.validate(n)?;
     }
     Ok(n)
 }
@@ -6041,6 +6101,8 @@ mod equity_invariant_tests;
 mod rake_tests;
 #[cfg(test)]
 mod removal_tests;
+#[cfg(test)]
+mod side_game_tests;
 #[cfg(test)]
 mod splash_tests;
 #[cfg(test)]

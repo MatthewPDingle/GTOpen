@@ -38,6 +38,7 @@ pub mod rnr;
 pub mod save;
 pub mod scratch;
 pub mod share;
+pub mod side_game;
 pub mod size_sweep;
 pub mod store;
 pub mod sysmem;

@@ -44,6 +44,10 @@ pub struct MwTreeConfig {
     /// `multiway::icm`). Stacks come from `stacks`, so `behind` must be unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icm: Option<crate::icm::postflop::PostflopIcm>,
+    /// A side game of the table, as in `tree::TreeConfig.side_gains`, for the
+    /// three players in the order of the tree. The main pot decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_gains: Option<crate::side_game::Gains>,
 }
 
 fn default_allin_threshold() -> f64 {
@@ -71,6 +75,7 @@ impl MwTreeConfig {
             add_allin: false,
             max_raises: default_max_raises(),
             icm: None,
+            side_gains: None,
         }
     }
 }

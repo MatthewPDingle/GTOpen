@@ -75,11 +75,11 @@ impl PreflopGpu {
         s: &PreflopSolver,
         budget_mb: u64,
     ) -> Result<(Self, ThroughputSelection), String> {
-        // ICM games keep the normal plan, whose terminal kernels read the
+        // ICM games (and side games) keep the normal plan, whose terminal kernels read the
         // per-traverser ICM coefficients; so does the trust dial, whose
         // passes swap the seat modes those kernels read.
         let normal = if s.icm.is_some() {
-            Some("ICM games use the normal GPU plan")
+            Some("ICM games and side games use the normal GPU plan")
         } else if s.rnr_active().is_some() {
             Some("the trust dial uses the normal GPU plan")
         } else {

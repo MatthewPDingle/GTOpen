@@ -750,7 +750,7 @@ impl PreflopSolver {
                 .iter()
                 .map(|&q| self.cfg.left(q as usize, nd.invested[q as usize]))
                 .fold(f64::MAX, f64::min);
-            let pot = nd.pot;
+            let pot = self.felt_pot(nd);
             let pot_type = pot_type_for_raises(nd.raises);
             meta.extend_from_slice(&[
                 pot.ln() as f32,
@@ -764,7 +764,7 @@ impl PreflopSolver {
                 meta.push(if t == pot_type { 1.0 } else { 0.0 });
             }
             room.push((stack / pot) as f32);
-            rake_scale.push(((pot - self.rake_of(pot)) / pot) as f32);
+            rake_scale.push(((nd.pot - self.rake_of(nd.pot)) / nd.pot) as f32);
         }
         Some((meta, room, rake_scale))
     }
@@ -919,10 +919,11 @@ impl PreflopSolver {
                     .iter()
                     .map(|&q| self.cfg.left(q as usize, nd.invested[q as usize]))
                     .fold(f64::MAX, f64::min);
+                let pot = self.felt_pot(nd);
                 let spot = LeafSpot {
                     range: [&range[0], &range[1]],
                     balanced: [&balanced[0], &balanced[1]],
-                    pot_bb: nd.pot,
+                    pot_bb: pot,
                     stack_bb: stack,
                     rake_frac: self.cfg.rake_pct / 100.0,
                     rake_cap_bb: self.cfg.rake_cap,
@@ -938,7 +939,7 @@ impl PreflopSolver {
                     spot.pot_type,
                 );
                 let pot_type = spot.pot_type;
-                let invested = seats.map(|q| nd.invested[q as usize] / nd.pot);
+                let invested = seats.map(|q| nd.invested[q as usize] / pot);
                 let [b0, b1] = balanced;
                 let balanced: Vec<f32> = b0.into_iter().chain(b1).collect();
                 let norm = [
@@ -950,7 +951,7 @@ impl PreflopSolver {
                     x,
                     balanced,
                     shift,
-                    room: (stack / nd.pot) as f32,
+                    room: (stack / pot) as f32,
                     norm,
                     joint: mass[0] as f64 * mass[1] as f64,
                     invested,
@@ -1362,8 +1363,8 @@ impl PreflopSolver {
     /// Only a plain solve of this game counts: the dataset holds ranges a
     /// GTOpen solve produced, so a game with a player model, a frozen seat,
     /// a lock or a seat that may not raise is refused (its ranges are partly
-    /// somebody's own input), and so are tournament payouts (their flop
-    /// values are not chips) and a game solved for too few rounds to mean
+    /// somebody's own input), and so are tournament payouts and side games
+    /// (their flop values are not chips alone) and a game solved for too few rounds to mean
     /// anything.
     pub fn share_situation(&self, path: &[usize]) -> Result<crate::share::Situation, String> {
         use crate::share::{class_weights, Situation, Table, MIN_ROUNDS};
@@ -1375,6 +1376,9 @@ impl PreflopSolver {
         }
         if self.cfg.icm.is_some() {
             return Err("the game pays tournament prizes".into());
+        }
+        if self.cfg.side_game.is_some() {
+            return Err("the game has a side game".into());
         }
         if self.iteration < MIN_ROUNDS {
             return Err(format!("the game was solved for under {MIN_ROUNDS} rounds"));

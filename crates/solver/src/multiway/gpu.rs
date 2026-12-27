@@ -3163,6 +3163,18 @@ mod tests {
         Arc::new(MwSpot::new(c).unwrap())
     }
 
+    /// `spot` with rake and a side game that is worth something else to each
+    /// player: (winner's row, player) in bb.
+    fn side_game_spot(board: &str, stacks: [f64; 3], bets: &str, raises: &str) -> Arc<MwSpot> {
+        let mut c = spot(board, stacks, bets, raises, 0.05).config.clone();
+        c.tree.side_gains = Some(vec![
+            vec![12.0, -8.0, -4.0],
+            vec![-2.0, 3.0, -1.0],
+            vec![-10.0, 4.0, 20.0],
+        ]);
+        Arc::new(MwSpot::new(c).unwrap())
+    }
+
     fn opts(storage: Storage, group: Option<usize>) -> MwGpuOptions {
         MwGpuOptions {
             storage: Some(storage),
@@ -3239,6 +3251,8 @@ mod tests {
             ),
             final_table,
             bounties,
+            side_game_spot("Ks9d4c7h2s", [25.0, 140.0, 60.0], "50 a", "a"),
+            side_game_spot("9h9d8c8s", [60.0; 3], "75", "100"),
         ]
     }
 
@@ -3349,6 +3363,16 @@ mod tests {
                 &[50.0, 30.0, 20.0],
                 &[35.0],
             ),
+            Algorithm::Dcfr,
+            30,
+        );
+    }
+
+    #[test]
+    #[ignore = "needs a CUDA device"]
+    fn gpu_matches_cpu_side_game_turn() {
+        check(
+            side_game_spot("Ks9d4c7h", [20.0, 120.0, 60.0], "50 a", "a"),
             Algorithm::Dcfr,
             30,
         );

@@ -18,6 +18,7 @@ fn config(n: usize) -> PreflopConfig {
     PreflopConfig {
         bb_ante: 0.0,
         splash: 0.0,
+        side_game: None,
         leaf_net: None,
         leaf_net_3p: None,
         leaf_net_icm: None,

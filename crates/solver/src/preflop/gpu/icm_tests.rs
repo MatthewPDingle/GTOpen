@@ -1,6 +1,7 @@
 //! ICM terminals on the GPU must price exactly as icm_terminal_value() on
 //! the CPU: fold wins, single pots under each continuation and multiway
-//! model, the 3-way table, and side pots; and an ICM game must solve.
+//! model, the 3-way table, and side pots; and an ICM game must solve. So
+//! must the raked cash games with a side game, which go the same way.
 use super::*;
 use crate::preflop::{equity::EquityTable, three_way::tests::small, IcmConfig, PreflopConfig};
 
@@ -75,13 +76,34 @@ pub(super) fn configs() -> Vec<PreflopConfig> {
     games
 }
 
+/// The first games as raked cash games with a squid round under way.
+fn side_games() -> Vec<PreflopConfig> {
+    let mut games = configs();
+    games.truncate(3);
+    for c in &mut games {
+        c.icm = None;
+        (c.rake_pct, c.rake_cap, c.no_flop_no_drop) = (5.0, 1.5, false);
+        c.side_game = Some(crate::side_game::SideGame::Squid {
+            amount: 2.0,
+            held: (0..c.positions.len())
+                .map(|p| 2 * (p == 1) as u32)
+                .collect(),
+            raised_from: 0,
+            raised_amount: 0.0,
+            pots_left: None,
+        });
+    }
+    games
+}
+
 #[test]
 fn icm_terminals_match_cpu() {
-    let blockers = configs().into_iter().map(|mut c| {
+    let games = || configs().into_iter().chain(side_games());
+    let blockers = games().map(|mut c| {
         c.card_removal = true;
         c
     });
-    for cfg in configs().into_iter().chain(blockers) {
+    for cfg in games().chain(blockers) {
         for model in ["coupled_deck_v1", "legacy_product", "three_way_table_v1"] {
             if cfg.card_removal && model == "legacy_product" {
                 continue; // only old saves use it, and it does not know blockers

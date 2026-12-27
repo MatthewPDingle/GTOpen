@@ -152,6 +152,33 @@ impl PreflopSolver {
             });
         }
         let total_value_bb = players.iter().map(|p| p.value_bb).sum::<f64>();
+        // A side game also moves money to and from the players who folded;
+        // it adds up to nothing over the table.
+        let others_bb: f64 = match self.side {
+            None => 0.0,
+            Some(_) => (0..self.n)
+                .filter(|p| nd.live & (1 << p) == 0)
+                .map(|p| {
+                    // a folded seat gets the same with every hand it held,
+                    // but for the hands nobody can hold beside it
+                    let mut values = [0.0; NUM_CLASSES];
+                    self.terminal_value(node, p, &normalized, &mut values);
+                    let mass: f64 = normalized
+                        .iter()
+                        .enumerate()
+                        .filter(|(q, _)| *q != p)
+                        .map(|(_, r)| r.iter().sum::<f32>() as f64)
+                        .product();
+                    let net: f64 = normalized[p]
+                        .iter()
+                        .zip(values)
+                        .map(|(&w, v)| w as f64 * v as f64)
+                        .sum();
+                    net / mass / normalized[p].iter().map(|&w| w as f64).sum::<f64>()
+                        + nd.invested[p]
+                })
+                .sum(),
+        };
         let note = if calibrated {
             "The calibrated model embeds its training rake; this heads-up continuation does not respond to the requested rake. The unallocated amount combines embedded rake and model error, so it is not an expected-rake estimate. Send to postflop setup to solve a selected board with the requested rake."
         } else if model == "leafnet" {
@@ -168,12 +195,17 @@ impl PreflopSolver {
             players,
             pot_bb: nd.pot,
             total_value_bb,
-            unallocated_bb: nd.pot - total_value_bb,
+            unallocated_bb: nd.pot - total_value_bb - others_bb,
             requested_rake_pct: self.cfg.rake_pct,
             requested_rake_cap_bb: self.cfg.rake_cap,
             rake_on_starting_pot_bb: self.rake_of(nd.pot),
             requested_rake_applied: !calibrated,
-            note: note.into(),
+            note: match self.side {
+                None => note.into(),
+                Some(_) => format!(
+                    "{note} The values count what winning the pot is worth in the side game."
+                ),
+            },
         })
     }
 }

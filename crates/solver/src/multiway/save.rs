@@ -19,6 +19,12 @@ use crate::{cfr::Algorithm, store::Storage};
 const MAGIC: &str = "GTOMW1";
 /// Tournament (ICM) saves: older binaries refuse them.
 const MAGIC_ICM: &str = "GTOMW2";
+/// Saves of a cash game with a side game: older binaries would drop it.
+const MAGIC_SIDE_GAME: &str = "GTOMW3";
+
+fn known(line: &str) -> bool {
+    [MAGIC, MAGIC_ICM, MAGIC_SIDE_GAME].contains(&line.trim_end())
+}
 
 #[derive(Serialize, Deserialize)]
 pub struct MwSaveHeader {
@@ -42,6 +48,8 @@ pub fn save(s: &MwSolver, exploit_pct_pot: Option<f64>, w: impl Write) -> Result
     let io = |e: std::io::Error| e.to_string();
     let magic = if s.spot.config.tree.icm.is_some() {
         MAGIC_ICM
+    } else if s.spot.config.tree.side_gains.is_some() {
+        MAGIC_SIDE_GAME
     } else {
         MAGIC
     };
@@ -78,7 +86,7 @@ pub fn peek(r: impl Read) -> Result<MwSaveHeader, String> {
     let mut r = BufReader::new(r);
     let mut line = String::new();
     r.read_line(&mut line).map_err(|e| e.to_string())?;
-    if line.trim_end() != MAGIC && line.trim_end() != MAGIC_ICM {
+    if !known(&line) {
         return Err("not a three-player save".into());
     }
     line.clear();
@@ -90,7 +98,7 @@ pub fn load(r: impl Read, storage: Storage) -> Result<(MwSolver, MwSaveHeader), 
     let mut r = BufReader::new(r);
     let mut line = String::new();
     r.read_line(&mut line).map_err(|e| e.to_string())?;
-    if line.trim_end() != MAGIC && line.trim_end() != MAGIC_ICM {
+    if !known(&line) {
         return Err("not a three-player save".into());
     }
     line.clear();
