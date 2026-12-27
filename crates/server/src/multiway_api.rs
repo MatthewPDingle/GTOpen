@@ -1355,6 +1355,7 @@ mod hardening_tests {
             allin_threshold: Some(85.0),
             add_allin: false,
             icm: None,
+            side_gains: None,
             seats: None,
         }
     }
