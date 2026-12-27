@@ -2,13 +2,22 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.74.1 - 2026-12-28
+## 1.74.3 - 2026-12-28
 
 - A saved solve keeps its "trust the read" level, after the flop and in the Preflop Lab. It used to come back at 100%: the strategy on show was still the one for your level, but the next RE-SOLVE moved it to the full exploit without a word. Now it comes back as you left it, and RE-SOLVE goes on from there.
 - Browse shows the trust level and its slider for every solve with a player model on, also when you open the save in another browser or on your phone.
 - A solve you saved below 100% with an older version still opens at 100%, because the level is not in the file. Set it again and press RE-SOLVE.
 - A solve saved below 100% from now on does not open in an older GTOpen.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found it (issue 348).
+
+## 1.74.1 - 2026-12-28
+
+- Tournament games in the Preflop Lab price split pots right. When two players are all-in and split, nobody busts, and with payouts that is worth more than half a win and half a loss. GTOpen counted this in games with bounties, but not in games with payouts alone.
+- The solved play changes little. At a final table of eight with 10 bb, each player's jams and calls move by a point at most, and a few hands on the edge change sides. It matters most on the bubble: with three players left and two places paid, the button jams 30% of hands and no longer 40%.
+- The players who folded gain when somebody busts, and a split pot no longer counts as half of that.
+- Bounty games, cash games and winner-take-all give the same results as before, and a solve takes as long as before. With three or more players all-in, a split still counts as a part of a win.
+- A tournament solve you saved earlier opens as before. Solve it again to get the new play.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to loremcdmx, who built it (pull request 378), and to Atatapupu, who found it (issue 345).
 
 ## 1.74.0 - 2026-12-27
 
