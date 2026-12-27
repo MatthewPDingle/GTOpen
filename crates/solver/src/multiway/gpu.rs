@@ -4398,7 +4398,7 @@ mod tests {
                 Ok(((), "two locks".into()))
             })
             .unwrap();
-        // Exercise iteration==0 ensure_symmetric + GPU build (BulochkaSolver path).
+        // Exercise iteration==0 ensure_symmetric + GPU build.
         cpu_turn.ensure_symmetric();
 
         let configs = [
@@ -4526,7 +4526,7 @@ mod tests {
         }
 
         // Case 2: Exact CPU vs GPU F32 trajectory parity with 2 locked players
-        // (P0 + P2, BulochkaSolver style) on ICM TURN (15/40/100 bb unequal stacks,
+        // (P0 + P2) on ICM TURN (15/40/100 bb unequal stacks,
         // symmetric board Ks7s2s9h -> d<->c).
         let mut icm_cfg = MwSpotConfig {
             board: "Ks7s2s9h".into(),

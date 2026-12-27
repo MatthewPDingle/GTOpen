@@ -1742,7 +1742,7 @@ fn mw_lock_modes_idempotence_and_fit_ev_loss_multi_depth() {
 }
 
 #[test]
-fn mw_lock_two_players_bulochka_workflow_chipev_and_icm() {
+fn mw_two_locked_players_chipev_and_icm() {
     use crate::{
         icm::postflop::PostflopIcm,
         query::{HandEdit, LockMode, PathStep},
@@ -1769,7 +1769,7 @@ fn mw_lock_two_players_bulochka_workflow_chipev_and_icm() {
         let spot = Arc::new(MwSpot::new(c).unwrap());
         let mut s = MwSolver::new(spot.clone(), Storage::Compressed);
 
-        // Exact BulochkaSolver workflow: lock P0 (BB) and P2 (BTN) at iteration 0
+        // Lock P0 (BB) and P2 (BTN) at iteration 0
         // with per-combo LockMode::Hands + freeze_own_line, leaving P1 (CO) free.
         let p0_edits: Vec<HandEdit> = spot.hands[0]
             .iter()

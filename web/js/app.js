@@ -1074,8 +1074,8 @@ async function buildTree({ quiet = false, sure = false } = {}) {
   }
   // a running solve is destroyed by the session swap (the server stops it
   // once the new spot validates) — never do that unprompted
-  // node locks live only in the session: a new tree throws them away, saved
-  // solve or not, so every discard question names them. Editing a field never
+  // a new tree throws the node locks away (a save made after them keeps a
+  // copy), so every discard question names them. Editing a field never
   // raises a modal on its own (the run line carries it).
   const locks = state.built && !sure ? await api.locks().catch(() => null) : [];
   const lockNote = locks === null
@@ -1499,7 +1499,7 @@ async function loadSolve() {
   const name = pick.name;
   // a running solve is stopped and dropped by the session swap — confirm it
   // (state.solved is false mid-run, so the unsaved check below can't fire).
-  // Node locks live only in the session, including locks set before iteration 1;
+  // Node locks go with it, also those set before the first iteration;
   // if the check fails, ask rather than assuming there are no locks.
   const locks = state.built ? await api.locks().catch(() => null) : [];
   const lockNote = locks === null

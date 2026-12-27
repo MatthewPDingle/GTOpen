@@ -840,10 +840,9 @@ impl MwSolver {
         self.locks_moved = true;
     }
 
-    /// Go on after locks changed: keep regrets, scale strategy averages so the
-    /// old answer counts as `WARM_CLOCK` rounds, and rewind the DCFR discount
-    /// Re-scale strategy averages after locks changed and rewind the DCFR
-    /// clock to `WARM_CLOCK` (matching heads-up `Solver::restart_after_locks`).
+    /// Go on after locks changed: the regrets stay, the averages are scaled so
+    /// that the old answer counts as `WARM_CLOCK` rounds, and the discount clock
+    /// goes back to there (as heads-up `Solver::restart_after_locks`).
     /// Leaves `locks_moved` set until the first adapted iteration completes
     /// (`iterate()`), so an interrupted restart never prematurely clears the
     /// stale-solve state. Returns true if the solve restarted.

@@ -12,7 +12,7 @@ use super::{
     game::NO_HAND,
     query::{action_views, ev_budget, walk},
     solver::{Dealt, MwSolver},
-    tree::{KIND_ACTION, KIND_CHANCE, NP},
+    tree::{KIND_ACTION, KIND_CHANCE},
 };
 use crate::{
     cards::{
@@ -797,6 +797,5 @@ pub(crate) fn check_lock_symmetry(
             }
         }
     }
-    let _ = NP;
     Ok(())
 }
