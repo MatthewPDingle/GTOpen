@@ -613,13 +613,14 @@ fn first_pass(
     discard: &AtomicBool,
     status: &Mutex<MwStatus>,
     req: &SolveRequest,
+    budget_bytes: Option<u64>,
     started: Instant,
 ) -> Option<(MwSolver, solver::multiway::gpu::MwGpuReady)> {
     use solver::first_pass::{MwFirstPass, Plan};
     let (plan, mut pass) = {
         let s = lock_unpoisoned(solver);
         let plan = Plan::of_three(&s, req.target_exploit_pct)?;
-        (plan, MwFirstPass::new(&s, plan).ok()?)
+        (plan, MwFirstPass::new(&s, plan, budget_bytes).ok()?)
     };
     lock_unpoisoned(status).gpu = true;
     let reset_status = || {
@@ -712,14 +713,32 @@ fn run(
 ) -> Result<&'static str, String> {
     #[cfg(feature = "gpu")]
     if engine == "gpu" && !crate::gpu_enabled() {
-        return Err("GPU solve unavailable: it is switched off (SOLVER_GPU=0)".into());
+        return Err(
+            "GPU solve unavailable: the graphics card is switched off (SOLVER_GPU=0)".into(),
+        );
     }
     #[cfg(feature = "gpu")]
     if engine != "cpu" && crate::gpu_enabled() {
         use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
         let _card = crate::card::take(&stop, || {});
         let started = Instant::now();
-        let headstart = first_pass(&solver, &stop, &discard, &status, &req, started);
+        // only a cap set by hand: without one the solver reads the card
+        // itself, for the first pass and again for the solve after it
+        let budget_bytes = crate::gpu_manual_mb().map(|mb| mb.saturating_mul(1_000_000));
+        let nvrtc = solver::gpu::ensure_nvrtc();
+        let headstart = if nvrtc.is_ok() {
+            first_pass(
+                &solver,
+                &stop,
+                &discard,
+                &status,
+                &req,
+                budget_bytes,
+                started,
+            )
+        } else {
+            None
+        };
         let started = headstart.as_ref().map(|_| started);
         let last_words = LastWords {
             stop: &stop,
@@ -734,9 +753,10 @@ fn run(
             Some((w, r)) => (Some(w), Some(r)),
             None => (None, None),
         };
-        let gpu = {
+        let gpu = nvrtc.and_then(|()| {
             // what does not fit otherwise is solved in smaller numbers
             let options = MwGpuOptions {
+                budget_bytes,
                 small: SmallNumbers::ToFit,
                 ..Default::default()
             };
@@ -749,7 +769,7 @@ fn run(
                     MwGpuSolver::from_solver_ready(&s, &options, None)
                 }
             }
-        };
+        });
         match gpu {
             Ok(mut g) => {
                 if let Some(w) = warm.take() {
