@@ -574,7 +574,11 @@ export class Browser {
       this._locksBarKey = null;
       return;
     }
-    const dial = modelChip !== null ? this.modelDial?.() || null : null;
+    // Trust the read hangs off the model's chip, also when this page does not
+    // know the model by name (a save opened in another browser).
+    const dialFor = shown && lv && this.villainLocked !== null && profile[this.villainLocked]
+      ? this.villainLocked : null;
+    const dial = dialFor !== null ? this.modelDial?.() || null : null;
     // repaint only on a real change: this runs on every status poll, and a
     // rebuilt bar would drop the tooltip or the focus the user has on it
     const key = JSON.stringify([lv, lv ? null : labels, pending, solve, this.path, this.player,
@@ -636,8 +640,12 @@ export class Browser {
             });
           return;
         }
-        chip(`${who} · every decision · plays like a player model`,
-          `${n} of ${who}'s decisions are locked to the model's bet, fold and raise rates.`, { remove, removeTip });
+        const own = dialFor === p ? dial : null;
+        chip(`${who} · every decision · plays like a player model${own ? ` \u00b7 ${own.label} \u25be` : ''}`,
+          `${n} of ${who}'s decisions are locked to the model's bet, fold and raise rates.` +
+          (own ? ' Click for trust the read and SWEEP.' : ''), {
+            model: !!own, go: own ? () => this.onModelChip?.() : null, remove, removeTip,
+          });
       });
       for (const l of lv.locks) {
         const who = this.posLabel(l.player);

@@ -6934,15 +6934,6 @@ async fn save_solve(
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
-/// Mirrors solver::save's on-disk magic so a save can be validated without
-/// loading it (the full loader stays in solver::save and remains the single
-/// authority on the format).
-const SAVE_MAGIC: &[u8] = b"GTOSOLVE2\n";
-/// Tournament (ICM) saves.
-const SAVE_MAGIC_ICM: &[u8] = b"GTOSOLVE3\n";
-/// Saves of a cash game with a side game.
-const SAVE_MAGIC_SIDE_GAME: &[u8] = b"GTOSOLVE4\n";
-
 /// Match the loader's known header fields before replacing a live session;
 /// unknown future fields are still ignored.
 #[derive(Deserialize)]
@@ -6963,6 +6954,17 @@ struct SaveHeaderPeek {
     locks: Vec<(u32, Vec<f32>)>,
     #[serde(default)]
     lock_labels: Vec<(u32, String)>,
+    #[serde(default)]
+    trust: Option<f32>,
+    #[serde(default)]
+    free_villain: Option<usize>,
+}
+
+/// A vetted save: its rebuilt spot, and the player whose free version
+/// ("trust the read") the file holds beside the four arenas.
+struct PeekedSave {
+    spot: Spot,
+    free_villain: Option<usize>,
 }
 
 /// Validate a .gto save WITHOUT allocating solver arenas: file exists, magic
@@ -6973,14 +6975,14 @@ struct SaveHeaderPeek {
 /// length matches the rebuilt tree, and the file actually contains all the
 /// bytes. Returns the rebuilt spot so the caller can size-check it against
 /// the memory cap. The real load re-reads the file afterwards.
-fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<Spot, String> {
+fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<PeekedSave, String> {
     use std::io::{Read, Seek, SeekFrom};
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let file_len = file.metadata().map_err(|e| e.to_string())?.len();
     let mut r = std::io::BufReader::new(file);
     let mut magic = [0u8; 10];
     r.read_exact(&mut magic).map_err(|e| e.to_string())?;
-    if magic != SAVE_MAGIC && magic != SAVE_MAGIC_ICM && magic != SAVE_MAGIC_SIDE_GAME {
+    if !solver::save::known_magic(&magic) {
         return Err("not a solver save file".to_string());
     }
     let mut header_line = Vec::new();
@@ -7017,12 +7019,16 @@ fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<Spot, String> 
         .map_err(|e| format!("bad lock section: {e}"))?;
     solver::save::validate_lock_labels(&spot, &header.locks, &header.lock_labels)
         .map_err(|e| format!("bad lock_labels section: {e}"))?;
-    // Four arena sections (regrets x2, strategy x2), each length-prefixed:
+    let free_villain = header.free_villain;
+    solver::save::validate_trust(&spot, &header.lock_labels, header.trust, free_villain)
+        .map_err(|e| format!("bad header: {e}"))?;
+    // Four arena sections (regrets x2, strategy x2) and the free villain's two
+    // if the file has him, each length-prefixed:
     // verify the recorded lengths and the total file size, so a truncated or
     // config-mismatched save is refused BEFORE the current session is lost.
     let mut pos = r.stream_position().map_err(|e| e.to_string())?;
-    for arena in 0..4usize {
-        let p = arena % 2;
+    let sections = [0, 1, 0, 1].into_iter();
+    for p in sections.chain(free_villain.into_iter().flat_map(|v| [v, v])) {
         let mut len_bytes = [0u8; 8];
         r.read_exact(&mut len_bytes)
             .map_err(|_| "file truncated (missing arena)".to_string())?;
@@ -7041,7 +7047,7 @@ fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<Spot, String> 
             "file truncated ({file_len} bytes, arenas need {pos})"
         ));
     }
-    Ok(spot)
+    Ok(PeekedSave { spot, free_villain })
 }
 
 async fn load_solve(
@@ -7067,16 +7073,22 @@ async fn load_solve(
         .await
         .map_err(|e| bad_request(e.to_string()))?
         .map_err(bad_request)?;
-    let probe_arena_mb = probe.arena_bytes_for(storage) as f64 / 1e6;
+    let entries = probe.spot.tree.data_size;
+    let arenas_mb = probe.spot.arena_bytes_for(storage) as f64 / 1e6;
+    // the free villain's two arenas are as large as that player's own
+    let free_mb = (probe.free_villain).map_or(0.0, |v| {
+        arenas_mb * entries[v] as f64 / (entries[0] + entries[1]).max(1) as f64
+    });
+    let probe_arena_mb = arenas_mb + free_mb;
     // Gate on the loader's true PEAK, not the steady-state arena size:
-    // load_with_storage allocates all four arenas up front, then decodes each
+    // load_with_storage allocates all the arenas up front, then decodes each
     // section through a transient vec![0f32; data_size[p]] staging buffer
     // while the arenas are fully resident, so the peak is arenas + the larger
     // player's section as f32 (worst under Compressed, where one section's
     // staging is roughly half the whole arena footprint). Gating the steady
     // state alone admits saves that thrash into swap mid-load — after the old
     // session is already gone.
-    let staging_mb = probe.tree.data_size[0].max(probe.tree.data_size[1]) as f64 * 4.0 / 1e6;
+    let staging_mb = entries[0].max(entries[1]) as f64 * 4.0 / 1e6;
     let peak_mb = probe_arena_mb + staging_mb;
     if peak_mb > cap_mb {
         return Err(bad_request(format!(
@@ -7109,6 +7121,7 @@ async fn load_solve(
     let spot = &solver.spot;
     let info = tree_info(spot, solver.arena_bytes() as f64 / 1e6);
     let iteration = solver.iteration;
+    let trust = solver.trust();
     let mut spot_request = spot_request_from_config(&spot.config);
     if let Some(req) = spot_request.as_mut() {
         req.positions = positions;
@@ -7124,6 +7137,7 @@ async fn load_solve(
         iteration,
         tree: Some(info.clone()),
         spot_request,
+        trust,
         ..Default::default()
     };
     let st = state.clone();
