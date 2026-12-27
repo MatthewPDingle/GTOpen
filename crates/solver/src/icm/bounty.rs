@@ -57,6 +57,9 @@ impl Bounties {
         if !(0.0..=1.0).contains(&self.paid) {
             return Err("the share of a bounty paid in cash must be between 0 and 1".into());
         }
+        if !self.pool().is_finite() {
+            return Err("bounties must have a finite total".into());
+        }
         Ok(())
     }
 
@@ -78,8 +81,13 @@ impl Bounties {
         let mut money = vec![0.0; stacks.len()];
         let mut left = self.pool();
         for (q, &bounty) in self.seats.iter().enumerate() {
-            let who = takers(q);
-            if stacks[q] > 0.0 || who == 0 {
+            if stacks[q] > 0.0 {
+                continue;
+            }
+            // A busted player can never collect their own bounty.
+            let self_bit = 1u32.checked_shl(q as u32).unwrap_or(0);
+            let who = takers(q) & !self_bit;
+            if who == 0 {
                 continue;
             }
             let cash = self.paid * bounty;
@@ -90,8 +98,10 @@ impl Bounties {
                 }
             }
         }
-        for (m, stack) in money.iter_mut().zip(stacks) {
-            *m += left * stack / chips;
+        if chips > 0.0 {
+            for (m, stack) in money.iter_mut().zip(stacks) {
+                *m += left * stack / chips;
+            }
         }
         money
     }
@@ -146,5 +156,17 @@ mod tests {
         let m = b.after_hand(&[10.0, 20.0, 30.0], 60.0, |_| 0b001);
         assert_eq!(m, vec![15.0, 30.0, 45.0]);
         assert!(b.validate(2).is_err() && b.validate(3).is_ok());
+
+        // a busted player can never collect their own bounty
+        let m = b.after_hand(&[60.0, 0.0, 0.0], 60.0, |q| 1 << q);
+        assert!((m[0] - 90.0).abs() < 1e-12 && m[1] == 0.0 && m[2] == 0.0);
+        // zero chips must not divide by zero
+        assert_eq!(b.after_hand(&[0.0, 0.0, 0.0], 0.0, |_| 0), [0.0; 3]);
+        // overflowing pool is rejected
+        let huge = Bounties {
+            seats: vec![1e308, 1e308],
+            ..b
+        };
+        assert!(huge.validate(2).is_err());
     }
 }

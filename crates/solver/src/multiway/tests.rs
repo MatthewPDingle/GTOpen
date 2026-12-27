@@ -834,3 +834,212 @@ fn bounties_follow_the_side_pots() {
         );
     }
 }
+
+#[test]
+fn icm_double_ko_respects_starting_stack_order() {
+    // Pot not divisible by 3: f32 rounding on MwNode.put must not leave the
+    // shorter busted stack alive while the deeper busted stack rounds <= 0.
+    {
+        let mut c = cfg(
+            "Ks9d4c7h2s",
+            [R0, R1, R2],
+            10.0,
+            [50.0, 100.0, 100.0],
+            "a",
+            "a",
+        );
+        c.tree.add_allin = true;
+        c.tree.icm = Some(icm_cfg(&[50.0, 30.0, 20.0], &[80.0]));
+        let spot = MwSpot::new(c).unwrap();
+        let mw = spot.icm.as_ref().unwrap();
+        let node = spot
+            .tree
+            .nodes
+            .iter()
+            .find(|n| {
+                n.kind == KIND_TERM_SHOWDOWN
+                    && n.live == 0b111
+                    && n.put[0] > 50.0
+                    && n.put[1] > 100.0
+                    && n.put[2] > 100.0
+            })
+            .expect("3-way all-in showdown node");
+        let share = 10.0 / 3.0;
+        let root = [50.0 + share, 100.0 + share, 100.0 + share];
+        let groups = [crate::icm::Group {
+            stack: 80.0,
+            count: 1,
+        }];
+        let payouts = [50.0, 30.0, 20.0];
+        let start = mw.start_equity();
+        let scale = mw.scale();
+        let mut cache = crate::multiway::icm::Priced::new();
+
+        // P2 wins: P1 (103.33) takes 3rd (20.0), P0 (53.33) bubbles in 4th (0.0).
+        let got = mw.values(node, [0, 1, 2], &mut cache);
+        let eq = crate::icm::icm_after_hand(&root, &[0.0, 0.0, 260.0], &groups, &payouts).0;
+        assert_eq!(eq[0], 0.0);
+        assert_eq!(eq[1], 20.0);
+        for p in 0..3 {
+            let want = (eq[p] - start[p]) * scale;
+            assert!(
+                (got[p] - want).abs() < 1e-4,
+                "P2 wins double-KO p{p}: got {} want {want}",
+                got[p]
+            );
+        }
+
+        // P1 wins: P2 (103.33) takes 3rd (20.0), P0 (53.33) bubbles in 4th (0.0).
+        let got = mw.values(node, [0, 2, 1], &mut cache);
+        let eq = crate::icm::icm_after_hand(&root, &[0.0, 260.0, 0.0], &groups, &payouts).0;
+        for p in 0..3 {
+            let want = (eq[p] - start[p]) * scale;
+            assert!(
+                (got[p] - want).abs() < 1e-4,
+                "P1 wins double-KO p{p}: got {} want {want}",
+                got[p]
+            );
+        }
+    }
+
+    // Pot = 20 (not divisible by 3), 3 left, all ITM: P0 knocks out P1 (20) and P2 (10).
+    {
+        let mut c = cfg(
+            "Ks9d4c7h2s",
+            [R0, R1, R2],
+            20.0,
+            [50.0, 20.0, 10.0],
+            "a",
+            "a",
+        );
+        c.tree.add_allin = true;
+        c.tree.icm = Some(icm_cfg(&[50.0, 30.0, 20.0], &[]));
+        let spot = MwSpot::new(c).unwrap();
+        let mw = spot.icm.as_ref().unwrap();
+        let node = spot
+            .tree
+            .nodes
+            .iter()
+            .find(|n| {
+                n.kind == KIND_TERM_SHOWDOWN
+                    && n.live == 0b111
+                    && n.put[0] > 20.0
+                    && n.put[1] > 20.0
+                    && n.put[2] > 10.0
+            })
+            .expect("3-way double-KO showdown node");
+        let share = 20.0 / 3.0;
+        let root = [50.0 + share, 20.0 + share, 10.0 + share];
+        let payouts = [50.0, 30.0, 20.0];
+        let start = mw.start_equity();
+        let scale = mw.scale();
+        let mut cache = crate::multiway::icm::Priced::new();
+
+        let got = mw.values(node, [2, 1, 0], &mut cache);
+        let eq = crate::icm::icm_after_hand(&root, &[100.0, 0.0, 0.0], &[], &payouts).0;
+        assert_eq!(eq, [50.0, 30.0, 20.0]);
+        for p in 0..3 {
+            let want = (eq[p] - start[p]) * scale;
+            assert!(
+                (got[p] - want).abs() < 1e-4,
+                "3-left double-KO p{p}: got {} want {want}",
+                got[p]
+            );
+        }
+    }
+}
+
+#[test]
+fn uncalled_micro_layer_never_grants_self_bounty() {
+    let payouts = [50.0, 30.0, 20.0];
+    let bounties = crate::icm::bounty::Bounties {
+        start: 0.0,
+        seats: vec![10.0, 10.0, 10.0],
+        elsewhere: 0.0,
+        paid: 1.0,
+    };
+    let pool = bounties.pool();
+    let share = 10.0 / 3.0;
+
+    // P0 jams 20.0, P1 jams 20.00005, P2 folds. P0 wins the contested 20.0 pot
+    // and P1 gets its 0.00005 uncalled excess back (alive, no self-bounty).
+    {
+        let stacks = [20.0, 20.00005, 50.0];
+        let mut c = cfg("Ks9d4c7h2s", [R0, R1, R2], 10.0, stacks, "a", "a");
+        c.tree.add_allin = true;
+        let mut icm = icm_cfg(&payouts, &[]);
+        icm.bounties = Some(bounties.clone());
+        c.tree.icm = Some(icm);
+        let spot = MwSpot::new(c).unwrap();
+        let mw = spot.icm.as_ref().unwrap();
+        let node = spot
+            .tree
+            .nodes
+            .iter()
+            .find(|n| {
+                n.kind == KIND_TERM_SHOWDOWN
+                    && n.live == 0b011
+                    && n.put[0] > 20.0
+                    && n.put[1] > n.put[0]
+            })
+            .expect("uncalled micro-layer showdown node");
+        let root = stacks.map(|s| s + share);
+        let chips = 10.0 + stacks.iter().sum::<f64>();
+        let after = [50.0, 0.00005, 50.0];
+        let eq = crate::icm::icm_after_hand(&root, &after, &[], &payouts).0;
+        let start = mw.start_equity();
+        let scale = mw.scale();
+        let mut cache = crate::multiway::icm::Priced::new();
+        let got = mw.values(node, [2, 1, 0], &mut cache);
+        for p in 0..3 {
+            let want = (eq[p] + pool * after[p] / chips - start[p]) * scale;
+            assert!(
+                (got[p] - want).abs() < 1e-3,
+                "micro-layer alive p{p}: got {} want {want}",
+                got[p]
+            );
+        }
+    }
+
+    // Excess smaller than f32 rounding tolerance (1e-5): P1 busts and P0 takes
+    // P1's bounty — P1 still never collects its own bounty.
+    {
+        let stacks = [20.0, 20.00001, 50.0];
+        let mut c = cfg("Ks9d4c7h2s", [R0, R1, R2], 10.0, stacks, "a", "a");
+        c.tree.add_allin = true;
+        let mut icm = icm_cfg(&payouts, &[]);
+        icm.bounties = Some(bounties);
+        c.tree.icm = Some(icm);
+        let spot = MwSpot::new(c).unwrap();
+        let mw = spot.icm.as_ref().unwrap();
+        let node = spot
+            .tree
+            .nodes
+            .iter()
+            .find(|n| {
+                n.kind == KIND_TERM_SHOWDOWN
+                    && n.live == 0b011
+                    && n.put[0] > 20.0
+                    && n.put[1] > n.put[0]
+            })
+            .expect("dust micro-layer showdown node");
+        let root = stacks.map(|s| s + share);
+        let chips = 10.0 + stacks.iter().sum::<f64>();
+        let after = [50.0, 0.0, 50.0];
+        let eq = crate::icm::icm_after_hand(&root, &after, &[], &payouts).0;
+        let cash = [10.0, 0.0, 0.0];
+        let left = pool - 10.0;
+        let start = mw.start_equity();
+        let scale = mw.scale();
+        let mut cache = crate::multiway::icm::Priced::new();
+        let got = mw.values(node, [2, 1, 0], &mut cache);
+        for p in 0..3 {
+            let want = (eq[p] + cash[p] + left * after[p] / chips - start[p]) * scale;
+            assert!(
+                (got[p] - want).abs() < 1e-3,
+                "dust-layer busted p{p}: got {} want {want}",
+                got[p]
+            );
+        }
+    }
+}
