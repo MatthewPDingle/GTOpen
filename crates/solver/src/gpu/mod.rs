@@ -614,6 +614,8 @@ pub struct GpuSolver {
     d_free: Option<FreeDev>,
     /// `Solver::average_epoch` this solve's averages belong to.
     average_epoch: u32,
+    /// `Solver::regret_epoch` this solve's device regrets belong to.
+    regret_epoch: [u32; 2],
     // least-exploitable fits (rebuilt via update_fits; see fit.rs)
     /// Device arena offset per node (u64::MAX = not traversed).
     h_node_data_off: Vec<u64>,
@@ -1282,6 +1284,7 @@ impl GpuSolver {
             d_reach_read,
             d_free: None,
             average_epoch: solver.average_epoch,
+            regret_epoch: solver.regret_epoch,
             d_regrets,
             d_strat,
             arena_layout,
@@ -2462,14 +2465,11 @@ impl GpuSolver {
     /// after an in-place lock update or for regret-only warm-start handoffs).
     pub fn sync_regrets(&mut self, solver: &mut Solver) -> Result<(), String> {
         self.stream.synchronize().map_err(e)?;
-        // If the host restarted and cleared one player's regrets (e.g. hero
-        // adapting to a profile lock) before an in-place GPU update failed,
-        // keep those cleared regrets instead of restoring pre-restart device data.
-        let forgot = (self.average_epoch != solver.average_epoch)
-            .then_some(solver.kept.forgot)
-            .flatten();
         for p in 0..2 {
-            if forgot == Some(p) {
+            // Regrets the host cleared since (a restart after a profile lock,
+            // before an in-place GPU update failed) stay cleared: the device
+            // still has the ones from before.
+            if solver.regret_epoch[p] != self.regret_epoch[p] {
                 continue;
             }
             let len = self.d_regrets[p].len();
@@ -2775,6 +2775,16 @@ impl GpuSolver {
         self.d_lock_off = self.stream.clone_htod(&lock_off).map_err(e)?;
         self.d_lock_off_free = self.stream.clone_htod(&lock_off_free).map_err(e)?;
         self.d_lock_sigma = self.stream.clone_htod(&lock_sigma).map_err(e)?;
+        // Sync any host-cleared regrets BEFORE `sync_free()` so a profile
+        // switch onto `p` cannot copy stale pre-clear regrets into `d_free`.
+        for p in 0..2 {
+            if solver.regret_epoch[p] != self.regret_epoch[p] {
+                self.stream
+                    .memset_zeros(&mut self.d_regrets[p])
+                    .map_err(e)?;
+                self.regret_epoch[p] = solver.regret_epoch[p];
+            }
+        }
         // the dial can change with the locks or on its own (set_trust)
         self.rnr = solver.rnr_active();
         self.sync_free()?;
@@ -2784,11 +2794,6 @@ impl GpuSolver {
             // one: then no average is kept, which is right after any restart.
             let missed = solver.average_epoch != self.average_epoch.wrapping_add(1);
             let keep = if missed { 0.0 } else { solver.kept.averages };
-            if let Some(p) = solver.kept.forgot {
-                self.stream
-                    .memset_zeros(&mut self.d_regrets[p])
-                    .map_err(e)?;
-            }
             let count = self.d_action_nodes.len() as i32;
             for p in 0..2 {
                 if let Some(small) = &self.small {

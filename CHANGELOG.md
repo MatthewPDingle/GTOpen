@@ -2,12 +2,21 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.73.4 - 2026-12-27
+## 1.73.5 - 2026-12-27
 
 - On Windows, GTOpen now sees how much graphics card memory is really free. The figure it used left out what your browser, the desktop and other programs hold, so a big solve could be planned too large and spill into normal memory, where it crawls. Such a solve now runs in the memory there is: in smaller numbers, or a part at a time. Closing other programs before you press SOLVE gives it more room.
 - Reports, My Hands and size comparisons do the same when a flop does not fit the card whole. They used to go to the processor.
 - When NVIDIA's NVRTC library is not installed, solves run on the processor and the Preflop Lab says what is missing. They used to stop with an error.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and built most of this (pull request 342).
+
+## 1.73.4 - 2026-12-27
+
+- After the flop, playing against a player model: the model keeps its strong hands. A type that folds a lot could fold even top set on the river, because the app reached the fold percentage by giving hands that never fold in the solve the same mix as all the others. That made such players look easier to beat than they are. Lock such a player again and solve to get the new answer.
+- The price: where a player's hands all have one clear play, the model can miss its percentage by some points. The line that appears when you put the model on names the worst miss, as before.
+- "Scale" in Node locking after the flop works the same way: hands the solve always plays one way stay as they are.
+- On deep stacks, a player model now also covers river spots that are rarely reached. Those used to be left to the solver.
+- Preflop Lab: in games where both blinds post the same (such as $2/$2), the generated player types gave up their blinds far too often against a raise. They now defend like a player with a full blind in the pot. In games with limping, how often a type folds to a 3-bet is closer to the percentage you set.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and fixed all of this (pull request 349).
 
 ## 1.73.3 - 2026-12-27
 

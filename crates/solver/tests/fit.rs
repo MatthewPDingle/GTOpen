@@ -674,3 +674,37 @@ fn quick_fit_prices_many_actions() {
         assert!((f - target[a]).abs() < 1e-4, "action {a}: {f}");
     }
 }
+
+/// While a fit is running at OOP's root, `exploit_view(&[], 0)` must constrain
+/// OOP to the fit's average strategy — matching `br_into` / `exploitability`
+/// instead of reporting an unconstrained best response that ignores the fit.
+#[test]
+fn exploit_view_constrains_running_fit_like_br() {
+    let mut s = solved(100);
+    s.add_fit(ROOT, &[0.1, 0.9], "overbet fit".into()).unwrap();
+    for _ in 0..80 {
+        s.iterate();
+    }
+    let ev = s.exploit_view(ROOT, 0).unwrap();
+    assert!(ev.locked, "running fit should report as constrained");
+    let gain = ev.avg_gain.expect("root has valid opponent mass");
+    assert!(
+        gain.abs() < 1e-4,
+        "running fit must constrain exploit_view (got avg_gain {gain})"
+    );
+    let node = &s.spot.tree.nodes[0];
+    let nh = s.spot.hands[0].len();
+    let mut expected = vec![0f32; 2 * nh];
+    s.solved_strategy_into(node, &mut expected);
+    for (i, h) in ev.hands.iter().enumerate() {
+        let br = h.br_strategy.as_ref().unwrap();
+        for a in 0..2 {
+            assert!(
+                (br[a] - expected[a * nh + i]).abs() < 1e-6,
+                "hand {i} action {a}: br {} vs solved {}",
+                br[a],
+                expected[a * nh + i]
+            );
+        }
+    }
+}

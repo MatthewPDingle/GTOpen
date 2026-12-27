@@ -972,10 +972,89 @@ fn gpu_sync_regrets_preserves_forgotten_hero_after_restart() {
         "sync_regrets must still restore villain's baseline regrets"
     );
 
+    // A trust level set after the lock restarts once more.
+    host.set_trust(Some(0.5)).unwrap();
+    gpu.sync_regrets(&mut host).unwrap();
+    assert!(
+        host.regrets[hero].is_blank(),
+        "a second restart must not bring the hero's old regrets back"
+    );
+
     let mut same_epoch = Solver::with_storage(spot, Storage::Compressed);
     gpu.sync_regrets(&mut same_epoch).unwrap();
     assert!(
         !same_epoch.regrets[0].is_blank() && !same_epoch.regrets[1].is_blank(),
         "same-epoch sync_regrets must copy both players' regrets"
+    );
+}
+
+/// Two restarts on the host before `GpuSolver::update_locks` (a profile lock's
+/// `restart_after_locks`, which forgets hero regrets, followed by `set_trust`,
+/// which overwrites `kept.forgot` with `None`) must still zero hero device
+/// regrets via `regret_epoch`.
+#[test]
+fn gpu_double_restart_still_zeroes_hero_regrets() {
+    use solver::query::PostflopStats;
+    let spot = Arc::new(
+        Spot::new(SpotConfig {
+            board: "Ks9h5d3c2s".to_string(),
+            range_oop: "AA,KK,99,AK,KQ,KJs,K9s,QJ,JT,T8s,76s,A4s,64s".to_string(),
+            range_ip: "AK,KQ,KJ,KT,QQ,JJ,TT,99,A9s,98s,55,QJs".to_string(),
+            tree: TreeConfig {
+                starting_pot: 100.0,
+                effective_stack: 300.0,
+                oop: [sizing("", ""), sizing("", ""), sizing("75", "100")],
+                ip: [sizing("", ""), sizing("", ""), sizing("75", "100")],
+                ..Default::default()
+            },
+        })
+        .unwrap(),
+    );
+    let mut host = Solver::new(spot);
+    let mut gpu = GpuSolver::new(&host).unwrap();
+    for _ in 0..40 {
+        gpu.iterate().unwrap();
+    }
+    gpu.sync_to_cpu(&mut host).unwrap();
+    assert!(
+        !host.regrets[0].is_blank(),
+        "hero regrets should be populated before restart"
+    );
+
+    let profile = PostflopStats {
+        contextual_betting: None,
+        cbet: [60.0, 55.0, 50.0],
+        fold_to_bet: [70.0, 70.0, 75.0],
+        raise_bet: 0.0,
+        donk: 30.0,
+        bet_size: "min".into(),
+        lead: None,
+        stab: None,
+        bet_pct: None,
+    };
+    host.lock_profile(1, &profile, None).unwrap();
+    host.restart_after_locks(gpu.iteration);
+    assert!(host.regrets[0].is_blank(), "host cleared hero regrets");
+    // Second restart before GPU sees the first overwrites `kept.forgot`.
+    host.set_trust(Some(0.5)).unwrap();
+
+    gpu.update_locks(&host).unwrap();
+    gpu.sync_to_cpu(&mut host).unwrap();
+    assert!(
+        host.regrets[0].is_blank(),
+        "double restart before update_locks must still zero hero device regrets"
+    );
+    assert!(
+        !host.regrets[1].is_blank(),
+        "villain device regrets should be preserved"
+    );
+
+    // Once `regret_epoch` is synced, another `update_locks` must not re-zero.
+    gpu.iterate().unwrap();
+    gpu.update_locks(&host).unwrap();
+    gpu.sync_to_cpu(&mut host).unwrap();
+    assert!(
+        !host.regrets[0].is_blank(),
+        "in-sync regret_epoch must not re-zero hero regrets"
     );
 }
