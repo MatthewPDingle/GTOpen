@@ -8,18 +8,15 @@
 //! tied, stronger) — see `payoff_table`. Writing each comparison class as a
 //! difference of cumulative sets L (weaker), Q (weaker or tied) and A (all)
 //! turns cfv(h) into a few "pair masses" M(X, Y)(h): the reach of compatible
-//! opponent pairs with hq in X and hr in Y, both avoiding h's cards. Each mass
-//! is exact via inclusion-exclusion over shared cards:
-//!
-//!   M = T'x T'y - sum_{c not in h} S'x[c] S'y[c] + K'xy
-//!
-//! with T the set's total reach, S[c] its reach through card c, primes
-//! meaning "restricted to hands avoiding h" and K the reach of combos both
-//! opponents hold. A river showdown sweeps hands in strength order so L/Q
-//! sums are running totals; each hand then costs O(52).
+//! opponent pairs with hq in X and hr in Y, both avoiding h's cards. `pairs`
+//! keeps those exactly while hands are added, so a showdown walks all hands
+//! once in strength order.
+
+use std::cell::RefCell;
 
 use super::{
-    game::{MwRiverEval, MwSpot, NO_HAND},
+    game::{MwRiverEval, MwSpot, Place, NO_HAND},
+    pairs::{Pairs, Real},
     tree::{others, MwNode, NP},
 };
 
@@ -48,49 +45,90 @@ pub fn basis_coeffs(pay: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     c
 }
 
-/// Running card sums for one opponent set.
-#[derive(Clone)]
-struct SetSums {
-    t: f64,
-    s: [f64; 52],
+/// What the terminals of one thread work with.
+pub struct Scratch<R> {
+    pairs: Box<Pairs<R>>,
+    /// The hands of one strength alone (three hands that all tie).
+    ties: Box<Pairs<R>>,
+    /// The hands each opponent holds, weak to strong, then `LAST`.
+    held: [Vec<Held>; 2],
+    count: [usize; 2],
+    /// Values by hand.
+    sums: Vec<f64>,
 }
 
-impl SetSums {
-    fn new() -> Self {
-        SetSums {
-            t: 0.0,
-            s: [0.0; 52],
+/// One hand of an opponent.
+#[derive(Clone, Copy)]
+struct Held {
+    weight: f32,
+    class: u16,
+    cards: [u8; 2],
+}
+
+/// Stronger than any hand, so a walk stops there.
+const LAST: Held = Held {
+    weight: 0.0,
+    class: u16::MAX,
+    cards: [0; 2],
+};
+
+impl<R: Real> Default for Scratch<R> {
+    fn default() -> Self {
+        Scratch {
+            pairs: Pairs::boxed(),
+            ties: Pairs::boxed(),
+            held: Default::default(),
+            count: [0; 2],
+            sums: Vec::new(),
         }
     }
-    #[inline]
-    fn add(&mut self, c1: u8, c2: u8, w: f64) {
-        self.t += w;
-        self.s[c1 as usize] += w;
-        self.s[c2 as usize] += w;
-    }
 }
+
+/// Precision of the sums: f32 while solving, f64 for the numbers shown.
+pub trait Precision: Real + 'static {
+    fn scratch<T>(work: impl FnOnce(&mut Scratch<Self>) -> T) -> T;
+}
+
+macro_rules! precision {
+    ($t:ty) => {
+        impl Precision for $t {
+            fn scratch<T>(work: impl FnOnce(&mut Scratch<$t>) -> T) -> T {
+                thread_local! {
+                    static SCRATCH: RefCell<Scratch<$t>> = RefCell::default();
+                }
+                SCRATCH.with(|s| work(&mut s.borrow_mut()))
+            }
+        }
+    };
+}
+precision!(f32);
+precision!(f64);
 
 /// Counterfactual values for player `p` at a terminal. `dealt` lists the
 /// cards dealt below the root board (needed for showdowns). `out` is fully
 /// overwritten; hands that cannot reach this terminal get 0 or values the
-/// caller masks.
-pub fn terminal_cfv(
+/// caller masks. `mass` gets `compatible_mass` for these reaches.
+pub fn terminal_cfv<R: Precision>(
     spot: &MwSpot,
     node: &MwNode,
     dealt: &[u8],
     p: usize,
     reach: [&[f32]; NP],
     out: &mut [f32],
+    mass: Option<&mut [f32]>,
 ) {
     let pay = spot.payoff_table(node, p);
     let coef = basis_coeffs(&pay);
     let (q, r) = others(p);
     let only_all = (0..3).all(|x| (0..3).all(|y| (x == A && y == A) || coef[x][y] == 0.0));
     if only_all || node.kind != super::tree::KIND_TERM_SHOWDOWN {
-        all_mass(spot, p, q, r, reach[q], reach[r], coef[A][A], out);
+        all_mass::<R>(spot, p, q, r, reach[q], reach[r], coef[A][A], out);
+        if let Some(mass) = mass {
+            all_mass::<R>(spot, p, q, r, reach[q], reach[r], 1.0, mass);
+        }
     } else {
         let eval = spot.river.get(dealt);
-        showdown(spot, eval, p, q, r, reach[q], reach[r], &coef, out);
+        showdown::<R>(eval, p, q, r, reach[q], reach[r], &coef, out, mass);
     }
     if let (Some(icm), super::tree::KIND_TERM_SHOWDOWN) = (&spot.icm, node.kind) {
         icm_order_terms(
@@ -141,65 +179,44 @@ fn icm_order_terms(
     }
 }
 
-/// Dense 52x52 reach matrix of one opponent (P[a*52+b] = reach of combo ab)
-/// plus its total and per-card sums.
-fn dense(
-    spot: &MwSpot,
-    o: usize,
-    reach: &[f32],
-    only: Option<&[(u32, u16)]>,
-) -> (Vec<f64>, SetSums) {
+/// Dense 52x52 reach matrix of one opponent (P[a*52+b] = reach of combo ab).
+fn dense(spot: &MwSpot, o: usize, reach: &[f32], list: &[(u32, u16)]) -> Vec<f64> {
     let mut m = vec![0f64; 52 * 52];
-    let mut sums = SetSums::new();
-    let mut put = |j: usize| {
-        let w = reach[j] as f64;
-        if w != 0.0 {
-            let h = &spot.hands[o][j];
-            let (a, b) = (h.c1 as usize, h.c2 as usize);
-            m[a * 52 + b] = w;
-            m[b * 52 + a] = w;
-            sums.add(h.c1, h.c2, w);
-        }
-    };
-    match only {
-        Some(list) => list.iter().for_each(|&(_, j)| put(j as usize)),
-        None => (0..reach.len()).for_each(put),
+    for &(_, j) in list {
+        let w = reach[j as usize] as f64;
+        let h = &spot.hands[o][j as usize];
+        let (a, b) = (h.c1 as usize, h.c2 as usize);
+        m[a * 52 + b] = w;
+        m[b * 52 + a] = w;
     }
-    (m, sums)
+    m
 }
-
-/// Same-combo reach product summed over combos both opponents hold.
-fn same_combo_mass(
-    spot: &MwSpot,
-    q: usize,
-    r: usize,
-    reach_q: &[f32],
-    reach_r: &[f32],
-    list: impl Iterator<Item = usize>,
-) -> f64 {
-    let mut k = 0f64;
-    for j in list {
-        let jr = spot.combo_hand[r][spot.hand_combo[q][j] as usize];
-        if jr != NO_HAND {
-            k += reach_q[j] as f64 * reach_r[jr as usize] as f64;
-        }
-    }
-    k
-}
-
-const PAR_CHUNK: usize = 32;
 
 /// Reach mass of the opponents' compatible hand pairs for each of p's hands
 /// (the normalizer that turns counterfactual values into per-hand EVs).
 pub fn compatible_mass(spot: &MwSpot, p: usize, reach: [&[f32]; NP], out: &mut [f32]) {
     let (q, r) = others(p);
-    all_mass(spot, p, q, r, reach[q], reach[r], 1.0, out);
+    all_mass::<f64>(spot, p, q, r, reach[q], reach[r], 1.0, out);
+}
+
+/// Values for a player who has folded: whatever the others still do, the chips
+/// put in are gone. (Not under ICM, where it matters who wins them.)
+pub fn folded_cfv<R: Precision>(
+    spot: &MwSpot,
+    node: &MwNode,
+    p: usize,
+    reach: [&[f32]; NP],
+    out: &mut [f32],
+) {
+    let (q, r) = others(p);
+    let lost = -(node.put[p] as f64);
+    all_mass::<R>(spot, p, q, r, reach[q], reach[r], lost, out);
 }
 
 /// Fold terminals and anything else whose payoff ignores hand strength:
 /// cfv(h) = amount * M(A, A)(h).
 #[allow(clippy::too_many_arguments)]
-fn all_mass(
+fn all_mass<R: Precision>(
     spot: &MwSpot,
     p: usize,
     q: usize,
@@ -209,68 +226,46 @@ fn all_mass(
     amount: f64,
     out: &mut [f32],
 ) {
-    let (pq, sq) = dense(spot, q, reach_q, None);
-    let (pr, sr) = dense(spot, r, reach_r, None);
-    if sq.t == 0.0 || sr.t == 0.0 || amount == 0.0 {
+    let held = |reach: &[f32]| reach.iter().filter(|&&w| w != 0.0).count();
+    let (nq, nr) = (held(reach_q), held(reach_r));
+    if nq == 0 || nr == 0 || amount == 0.0 {
         out.fill(0.0);
         return;
     }
-    let k = same_combo_mass(spot, q, r, reach_q, reach_r, 0..reach_q.len());
-    let hands = &spot.hands[p];
-    let work = |i: usize, o: &mut f32| {
-        let h = &hands[i];
-        let (a, b) = (h.c1 as usize, h.c2 as usize);
-        let (qa, qb) = (&pq[a * 52..a * 52 + 52], &pq[b * 52..b * 52 + 52]);
-        let (ra, rb) = (&pr[a * 52..a * 52 + 52], &pr[b * 52..b * 52 + 52]);
-        let tq = sq.t - sq.s[a] - sq.s[b] + qa[b];
-        let tr = sr.t - sr.s[a] - sr.s[b] + ra[b];
-        let mut dot = 0f64;
-        let mut z = 0f64;
-        for c in 0..52 {
-            z += qa[c] * ra[c] + qb[c] * rb[c];
-            dot += (sq.s[c] - qa[c] - qb[c]) * (sr.s[c] - ra[c] - rb[c]);
-        }
-        // c = a and c = b were included in the dot; take them back out.
-        for c in [a, b] {
-            dot -= (sq.s[c] - qa[c] - qb[c]) * (sr.s[c] - ra[c] - rb[c]);
-        }
-        *o = (amount * (tq * tr - dot + k - z + qa[b] * ra[b])) as f32;
-    };
-    run_hands(out, work);
-}
-
-fn run_hands(out: &mut [f32], work: impl Fn(usize, &mut f32) + Sync) {
-    use rayon::prelude::*;
-    if out.len() > 2 * PAR_CHUNK {
-        out.par_chunks_mut(PAR_CHUNK)
-            .enumerate()
-            .for_each(|(ci, ch)| {
-                for (k, o) in ch.iter_mut().enumerate() {
-                    work(ci * PAR_CHUNK + k, o);
-                }
-            });
+    // Only the hands that come second cost work, so the fewer do.
+    let ((o1, w1), (o2, w2)) = if nq > nr {
+        ((q, reach_q), (r, reach_r))
     } else {
-        for (i, o) in out.iter_mut().enumerate() {
-            work(i, o);
+        ((r, reach_r), (q, reach_q))
+    };
+    R::scratch(|Scratch { pairs, .. }| {
+        pairs.clear();
+        for (h, &w) in spot.hands[o1].iter().zip(w1).filter(|x| *x.1 != 0.0) {
+            pairs.load(0, [h.c1, h.c2], w);
         }
-    }
+        for (h, &w) in spot.hands[o2].iter().zip(w2).filter(|x| *x.1 != 0.0) {
+            pairs.add(1, [h.c1, h.c2], w);
+        }
+        for (h, o) in spot.hands[p].iter().zip(out) {
+            *o = (amount * pairs.beside([h.c1, h.c2])) as f32;
+        }
+    });
 }
 
-/// Per strength group: the L (strictly weaker) and Q (weaker or tied) sums
-/// of both opponents, and the matching same-combo masses.
-struct Group {
-    s: u32,
-    low: [SetSums; 2],
-    tied: [SetSums; 2],
-    k_low: f64,
-    k_tied: f64,
+/// What a walk over the hands in strength order reads at p's hands of one
+/// strength: `low` before the tied hands are in, `half` with q's in, `tied`
+/// with both in, `three` of the pairs that both tie.
+#[derive(Clone, Copy, Default)]
+struct Reads {
+    low: f64,
+    half: f64,
+    tied: f64,
+    three: f64,
 }
 
-/// River showdown. Strength groups are swept once to snapshot the running
-/// L/Q sums; hands are then evaluated in parallel against their group.
+/// River showdown.
 #[allow(clippy::too_many_arguments)]
-fn showdown(
-    spot: &MwSpot,
+fn showdown<R: Precision>(
     eval: &MwRiverEval,
     p: usize,
     q: usize,
@@ -279,140 +274,160 @@ fn showdown(
     reach_r: &[f32],
     coef: &[[f64; 3]; 3],
     out: &mut [f32],
+    mass: Option<&mut [f32]>,
 ) {
-    out.fill(0.0);
-    let (sq, sr, spp) = (&eval.sorted[q], &eval.sorted[r], &eval.sorted[p]);
-    let (pq, all_q) = dense(spot, q, reach_q, Some(sq));
-    let (pr, all_r) = dense(spot, r, reach_r, Some(sr));
-    if all_q.t == 0.0 || all_r.t == 0.0 {
-        return;
+    let c = coef;
+    // M(L, Q) = M(L, L) + M(Q, Q) - M(Q, L) - M(tied, tied)
+    let walks = [
+        // both hands count
+        Reads {
+            low: c[L][L] + c[L][Q],
+            half: c[Q][L] - c[L][Q],
+            tied: c[Q][Q] + c[L][Q],
+            three: -c[L][Q],
+        },
+        // q's hand counts, r's only blocks cards
+        Reads {
+            low: c[L][A],
+            tied: c[Q][A],
+            ..Default::default()
+        },
+        // the other way round
+        Reads {
+            low: c[A][L],
+            tied: c[A][Q],
+            ..Default::default()
+        },
+    ];
+    let asked = |w: &Reads| w.low != 0.0 || w.half != 0.0 || w.tied != 0.0 || w.three != 0.0;
+    let none = !walks.iter().any(asked);
+    R::scratch(|scratch| {
+        for (k, (o, reach)) in [(q, reach_q), (r, reach_r)].into_iter().enumerate() {
+            scratch.count[k] = hold(&eval.places[o], reach, &mut scratch.held[k]);
+        }
+        scratch.sums.clear();
+        scratch.sums.resize(out.len(), 0.0);
+        for (i, in_order) in [[true, true], [true, false], [false, true]]
+            .into_iter()
+            .enumerate()
+        {
+            if asked(&walks[i]) || (none && i == 1) {
+                walk(&eval.places[p], in_order, &walks[i], scratch);
+            }
+        }
+        // A walk ends with every hand in.
+        let mut mass = mass;
+        if let Some(mass) = &mut mass {
+            mass.fill(0.0);
+        }
+        if mass.is_some() || c[A][A] != 0.0 {
+            for h in &eval.places[p] {
+                let all = scratch.pairs.beside(h.cards);
+                scratch.sums[h.hand as usize] += c[A][A] * all;
+                if let Some(mass) = &mut mass {
+                    mass[h.hand as usize] = all as f32;
+                }
+            }
+        }
+        for (o, &v) in out.iter_mut().zip(&scratch.sums) {
+            *o = v as f32;
+        }
+    });
+}
+
+/// Collects the hands of `places` with any reach, then `LAST`. How many.
+fn hold(places: &[Place], reach: &[f32], held: &mut Vec<Held>) -> usize {
+    if held.len() <= places.len() {
+        held.resize(places.len() + 1, LAST);
     }
-    let k_all = same_combo_mass(
-        spot,
-        q,
-        r,
-        reach_q,
-        reach_r,
-        sq.iter().map(|&(_, j)| j as usize),
-    );
-    // Sweep: one Group per distinct strength among p's hands.
-    let mut groups: Vec<Group> = Vec::new();
-    let mut group_of = vec![u32::MAX; spot.hands[p].len()];
-    let mut low = [SetSums::new(), SetSums::new()];
-    let mut k_low = 0f64;
-    let (mut iq, mut ir, mut ip) = (0usize, 0usize, 0usize);
-    let add_q = |sums: &mut SetSums, k: &mut f64, j: usize| {
-        let h = &spot.hands[q][j];
-        let w = reach_q[j] as f64;
-        sums.add(h.c1, h.c2, w);
-        let jr = spot.combo_hand[r][spot.hand_combo[q][j] as usize];
-        if jr != NO_HAND {
-            *k += w * reach_r[jr as usize] as f64;
-        }
-    };
-    let add_r = |sums: &mut SetSums, j: usize| {
-        let h = &spot.hands[r][j];
-        sums.add(h.c1, h.c2, reach_r[j] as f64);
-    };
-    while ip < spp.len() {
-        let s = spp[ip].0;
-        while iq < sq.len() && sq[iq].0 < s {
-            add_q(&mut low[0], &mut k_low, sq[iq].1 as usize);
-            iq += 1;
-        }
-        while ir < sr.len() && sr[ir].0 < s {
-            add_r(&mut low[1], sr[ir].1 as usize);
-            ir += 1;
-        }
-        let mut tied = low.clone();
-        let mut k_tied = k_low;
-        let mut jq = iq;
-        while jq < sq.len() && sq[jq].0 == s {
-            add_q(&mut tied[0], &mut k_tied, sq[jq].1 as usize);
-            jq += 1;
-        }
-        let mut jr = ir;
-        while jr < sr.len() && sr[jr].0 == s {
-            add_r(&mut tied[1], sr[jr].1 as usize);
-            jr += 1;
-        }
-        let g = groups.len() as u32;
-        while ip < spp.len() && spp[ip].0 == s {
-            group_of[spp[ip].1 as usize] = g;
-            ip += 1;
-        }
-        groups.push(Group {
-            s,
-            low: low.clone(),
-            tied,
-            k_low,
-            k_tied,
-        });
+    let mut n = 0;
+    for h in places {
+        let weight = reach[h.hand as usize];
+        held[n] = Held {
+            weight,
+            class: h.class,
+            cards: h.cards,
+        };
+        n += (weight != 0.0) as usize; // no branch: which hands have none is hard to guess
     }
-    let need_q: [bool; 3] = std::array::from_fn(|x| (0..3).any(|y| coef[x][y] != 0.0));
-    let need_r: [bool; 3] = std::array::from_fn(|y| (0..3).any(|x| coef[x][y] != 0.0));
-    let hands = &spot.hands[p];
-    let rp = &eval.rank_pair;
-    let work = |i: usize, o: &mut f32| {
-        let g = group_of[i];
-        if g == u32::MAX {
-            *o = 0.0;
-            return;
-        }
-        let grp = &groups[g as usize];
-        let s = grp.s;
-        let h = &hands[i];
-        let (a, b) = (h.c1 as usize, h.c2 as usize);
-        let sets = [
-            [&grp.low[0], &grp.tied[0], &all_q],
-            [&grp.low[1], &grp.tied[1], &all_r],
-        ];
-        let kk = [grp.k_low, grp.k_tied, k_all];
-        // Membership-filtered rows: rows[o][kind][col][c], col 0 = card a.
-        let mut rows = [[[[0f64; 52]; 2]; 3]; 2];
-        for (o, pm) in [&pq, &pr].into_iter().enumerate() {
-            for (col, x) in [a, b].into_iter().enumerate() {
-                let src = &pm[x * 52..x * 52 + 52];
-                let rk = &rp[x * 52..x * 52 + 52];
-                for c in 0..52 {
-                    let w = src[c];
-                    rows[o][A][col][c] = w;
-                    rows[o][L][col][c] = if rk[c] < s { w } else { 0.0 };
-                    rows[o][Q][col][c] = if rk[c] <= s { w } else { 0.0 };
-                }
+    held[n] = LAST;
+    n
+}
+
+/// One walk over the hands from weak to strong. An opponent who is not
+/// `in_order` has all hands in from the start.
+fn walk<R: Real>(mine: &[Place], in_order: [bool; 2], reads: &Reads, scratch: &mut Scratch<R>) {
+    let Scratch {
+        pairs,
+        ties,
+        held,
+        count,
+        sums,
+    } = scratch;
+    // each opponent's first hand that is not in yet
+    let mut next = [0usize; 2];
+    pairs.clear();
+    for k in 0..2 {
+        if !in_order[k] {
+            next[k] = count[k];
+            for h in &held[k][..next[k]] {
+                pairs.load(k, h.cards, h.weight);
             }
         }
-        let mut v = 0f64;
-        for x in 0..3 {
-            if !need_q[x] {
-                continue;
-            }
-            for y in 0..3 {
-                let cxy = coef[x][y];
-                if cxy == 0.0 || !need_r[y] {
-                    continue;
-                }
-                let (sx, sy) = (sets[0][x], sets[1][y]);
-                let (xa, xb) = (&rows[0][x][0], &rows[0][x][1]);
-                let (ya, yb) = (&rows[1][y][0], &rows[1][y][1]);
-                let (pxab, pyab) = (xa[b], ya[b]);
-                let tx = sx.t - sx.s[a] - sx.s[b] + pxab;
-                let ty = sy.t - sy.s[a] - sy.s[b] + pyab;
-                let mut dot = 0f64;
-                let mut z = 0f64;
-                for c in 0..52 {
-                    z += xa[c] * ya[c] + xb[c] * yb[c];
-                    dot += (sx.s[c] - xa[c] - xb[c]) * (sy.s[c] - ya[c] - yb[c]);
-                }
-                for c in [a, b] {
-                    dot -= (sx.s[c] - xa[c] - xb[c]) * (sy.s[c] - ya[c] - yb[c]);
-                }
-                v += cxy * (tx * ty - dot + kk[x.min(y)] - z + pxab * pyab);
-            }
+    }
+    let read = |pairs: &Pairs<R>, group: &[Place], factor: f64, sums: &mut [f64]| {
+        for h in group {
+            sums[h.hand as usize] += factor * pairs.beside(h.cards);
         }
-        *o = v as f32;
     };
-    run_hands(out, work);
+    for group in mine.chunk_by(|a, b| a.class == b.class) {
+        let class = group[0].class;
+        for k in 0..2 {
+            while held[k][next[k]].class < class {
+                let h = held[k][next[k]];
+                pairs.add(k, h.cards, h.weight);
+                next[k] += 1;
+            }
+        }
+        // What is due is read just before the sets change, or at the end.
+        let mut due = reads.low;
+        let from = next;
+        for (k, then) in [reads.half, reads.tied].into_iter().enumerate() {
+            if held[k][next[k]].class == class {
+                if due != 0.0 {
+                    read(pairs, group, due, sums);
+                    due = 0.0;
+                }
+                while held[k][next[k]].class == class {
+                    let h = held[k][next[k]];
+                    pairs.add(k, h.cards, h.weight);
+                    next[k] += 1;
+                }
+            }
+            due += then;
+        }
+        if due != 0.0 {
+            read(pairs, group, due, sums);
+        }
+        if reads.three != 0.0 && next[0] > from[0] && next[1] > from[1] {
+            // only the hands that come second cost work, so the fewer do
+            let tied = [0, 1].map(|k| &held[k][from[k]..next[k]]);
+            let few = (tied[1].len() < tied[0].len()) as usize;
+            for h in tied[1 - few] {
+                ties.load(1 - few, h.cards, h.weight);
+            }
+            for h in tied[few] {
+                ties.add(few, h.cards, h.weight);
+            }
+            read(ties, group, reads.three, sums);
+            ties.take_out(tied.into_iter().flatten().map(|h| h.cards));
+        }
+    }
+    for k in 0..2 {
+        for h in &held[k][next[k]..count[k]] {
+            pairs.add(k, h.cards, h.weight);
+        }
+    }
 }
 
 /// Showdown equity of each of p's hands: the share of one pot p wins when
@@ -499,8 +514,7 @@ pub fn showdown_equity(
         .fold(
             || (vec![0f64; nh], vec![0f32; nh]),
             |(mut acc, mut buf), d| {
-                showdown(
-                    spot,
+                showdown::<f64>(
                     spot.river.get(d),
                     p,
                     q,
@@ -509,6 +523,7 @@ pub fn showdown_equity(
                     reach[r],
                     &coef,
                     &mut buf,
+                    None,
                 );
                 for (a, &b) in acc.iter_mut().zip(buf.iter()) {
                     *a += b as f64;
@@ -710,8 +725,8 @@ pub fn order_masses(
     out: &mut [(f64, f64)],
 ) {
     let (sq, sr) = (&eval.sorted[q], &eval.sorted[r]);
-    let (pq, _) = dense(spot, q, reach_q, Some(sq));
-    let (pr, _) = dense(spot, r, reach_r, Some(sr));
+    let pq = dense(spot, q, reach_q, sq);
+    let pr = dense(spot, r, reach_r, sr);
     let rk = &eval.rank_pair;
     let qc = OppCum::new(spot, q, sq, |j| reach_q[j] as f64);
     let rc = OppCum::new(spot, r, sr, |j| reach_r[j] as f64);

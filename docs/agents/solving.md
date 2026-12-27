@@ -143,6 +143,41 @@ judge a change: `examples/check_trace.rs` records a solve's gap at every grid
 point and replays a plan on it; `tools/research/check_timing.py app` runs
 two builds of the server on ten spots and compares rounds, times and strategies.
 
+## Three players on the processor
+
+Nearly all of a three-player solve goes into folds and showdowns
+(`multiway/eval.rs`). A showdown is one walk over all hands in strength order;
+`multiway/pairs.rs` keeps the weight of the other two's pairs of hands while
+hands are added, so each hand of the player is read in constant time. Do not go
+back to sums over 52 cards per hand: that was ten times the work.
+
+- A solve adds up in f32, as the card does. The numbers shown (`node_values`,
+  `compatible_mass`, `showdown_equity`) use f64. An f32 price is off by a
+  rounding error of the pot. Where two actions win as much, that decides which
+  one a hand plays, so a solve is not the same to the last digit when things are
+  added up in another order (`use_isomorphism` off).
+- Hands that turn into one another when suits swap get one price (`mirrors` in
+  `game.rs`), so they play the same to the last bit, and so do cards that mirror
+  each other. A lock has to mirror too, which `locks.rs` sees to.
+- A player who folded is priced at the fold (`folded_cfv`), without walking what
+  the others still do. Not with ICM, where it matters who wins the chips.
+- With tournament prizes a showdown also prices the order the others finish in
+  (`icm_order_terms`), still with sums over the cards for each hand. That is now
+  most of the work of such a spot, so it takes half of what it did and not a
+  tenth, and Browse keeps the old limit for the EVs on its first street
+  (`EV_MAX_ENTRIES_ICM`).
+- The accuracy check prices the best response and the average strategy in one
+  walk per player (`EvalMode::Both`).
+- Threads share out the cards of a chance node and nothing smaller, as with two
+  players, so a river spot runs on one.
+
+`multiway_bench` on an M1 Max with the spots in `bench/multiway/`, billions of
+cycles before and after: `river_srp.json`, 100 rounds, 84 and 0.9;
+`turn_srp.json`, 30 rounds, 771 and 56, and 5 rounds with prizes of 50, 30 and
+20, 379 and 195; `flop_srp_lean.json` with stacks of 160 (904M entries), 1
+round, 3,450 and 258. Each with the check at its end. `/usr/bin/time -l` counts
+cycles, which hold on a busy machine where seconds do not.
+
 ## Re-solves and edited spots
 
 Re-solves and edited spots go on from the last answer (same file, `warm.rs`):

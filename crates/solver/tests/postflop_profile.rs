@@ -555,3 +555,76 @@ fn built_in_types_bet_a_real_size_and_lead_less_than_they_stab() {
         );
     }
 }
+
+#[test]
+fn tight_profile_still_locks_deep_river_lines_on_rainbow_flop() {
+    // Rainbow flop (Qs7h2d): no suit isomorphism, so turn * river card weight
+    // is 1 / (45 * 44) = 1 / 1980. Baking orbit/divisor into `reach` before
+    // the `eps = root_mass * 1e-6` skip caused deep river lines after a 2%
+    // flop raise and tight calls to drop below `eps` and remain unlocked.
+    let s = || [sizing("50", "50"), sizing("50", ""), sizing("50", "")];
+    let spot = Spot::new(SpotConfig {
+        board: "Qs7h2d".to_string(),
+        range_oop: "AA,KK,QQ,99,77,AQs,KQs,T9s,87s,A5s".to_string(),
+        range_ip: "AA,KK,QQ,99,77,AQs,KQs,T9s,87s,A5s".to_string(),
+        tree: TreeConfig {
+            starting_pot: 10.0,
+            effective_stack: 300.0,
+            max_raises: 2,
+            oop: s(),
+            ip: s(),
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    let mut solver = Solver::new(Arc::new(spot));
+    for _ in 0..15 {
+        solver.iterate();
+    }
+    let tight = PostflopStats {
+        contextual_betting: None,
+        cbet: [50.0, 50.0, 50.0],
+        fold_to_bet: [75.0, 75.0, 75.0],
+        raise_bet: 2.0,
+        donk: 10.0,
+        bet_size: "min".into(),
+        lead: None,
+        stab: None,
+        bet_pct: None,
+    };
+    solver.lock_profile(0, &tight, Some(1)).unwrap();
+
+    let push_kind = |path: &mut Vec<PathStep>, kind: &str| {
+        let view = solver.node_view(path).unwrap();
+        let idx = view
+            .actions
+            .iter()
+            .position(|a| a.kind == kind)
+            .unwrap_or_else(|| panic!("no {kind:?} action at {path:?}: {:?}", view.actions));
+        path.push(PathStep::Action { index: idx });
+    };
+
+    let mut path = Vec::new();
+    // Flop: OOP check -> IP bet -> OOP raise (2%) -> IP 3-bet -> OOP call (25%)
+    push_kind(&mut path, "check");
+    push_kind(&mut path, "bet");
+    push_kind(&mut path, "raise");
+    push_kind(&mut path, "raise");
+    push_kind(&mut path, "call");
+    // Turn 3c: OOP check -> IP bet -> OOP call (25%)
+    path.push(PathStep::Card { card: "3c".into() });
+    push_kind(&mut path, "check");
+    push_kind(&mut path, "bet");
+    push_kind(&mut path, "call");
+    // River 4c: OOP check -> IP bet -> OOP faces river bet
+    path.push(PathStep::Card { card: "4c".into() });
+    push_kind(&mut path, "check");
+    push_kind(&mut path, "bet");
+
+    let view = solver.node_view(&path).unwrap();
+    assert_eq!(view.player, Some(0), "OOP should act at the river node");
+    assert!(
+        view.locked,
+        "deep river node must be locked despite 1/(45*44) runout weight"
+    );
+}
