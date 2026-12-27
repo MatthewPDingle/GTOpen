@@ -9,6 +9,10 @@
 //! `MwSolver::ensure_symmetric` fills them in after a download. Boards without
 //! such a swap run exactly the full tree.
 //!
+//! The card is told only of the nodes that are swept, numbered without gaps
+//! (`Layout::nodes`), so its tables and per-node scales have no room for the
+//! rest. With every node swept a node has the same number as in the tree.
+//!
 //! One iteration is three traversals. Before traversal p only the player
 //! updated last, (p + 2) % 3, needs its reach recomputed; the up sweep then
 //! evaluates terminals, chance averages and action nodes level by level.
@@ -38,7 +42,9 @@ use rayon::prelude::*;
 use super::{
     game::MwSpot,
     solver::{Dealt, MwProgress, MwSolver},
-    tree::{others, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP},
+    tree::{
+        others, MwNode, MwTree, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP,
+    },
 };
 use crate::{
     cfr::{Algorithm, Discounts},
@@ -124,6 +130,11 @@ struct Layout {
     /// tree's own offsets with the branches left out squeezed out.
     data_offset: Vec<u64>,
     data_size: [u64; NP],
+    /// The swept nodes in the tree's order: the card knows a node by its
+    /// place here (its own number in the tree when every node is swept).
+    nodes: Vec<u32>,
+    /// Entries of the card's children table: those of the swept nodes.
+    num_children: usize,
 }
 
 /// Chance children under suit isomorphism, parallel to `MwTree::children`.
@@ -157,6 +168,15 @@ struct Run {
     dev: usize,
     host: usize,
     len: usize,
+}
+
+/// Entries of a node in `MwTree::children`.
+fn children_of(node: &MwNode) -> usize {
+    match node.kind {
+        KIND_ACTION => node.num_children as usize,
+        KIND_CHANCE => 52,
+        _ => 0,
+    }
 }
 
 impl Layout {
@@ -299,8 +319,15 @@ impl Layout {
         // The tree hands out arena offsets in node order.
         let mut data_offset = vec![0u64; nn];
         let mut data_size = [0u64; NP];
+        let mut nodes = Vec::with_capacity(order.len());
+        let mut num_children = 0;
         for (n, node) in tree.nodes.iter().enumerate() {
-            if node.kind == KIND_ACTION && level[n] != u32::MAX {
+            if level[n] == u32::MAX {
+                continue;
+            }
+            nodes.push(n as u32);
+            num_children += children_of(node);
+            if node.kind == KIND_ACTION {
                 let p = node.player as usize;
                 data_offset[n] = data_size[p];
                 data_size[p] += node.num_children as u64 * spot.hands[p].len() as u64;
@@ -339,6 +366,8 @@ impl Layout {
             folded,
             data_offset,
             data_size,
+            nodes,
+            num_children,
         })
     }
 
@@ -348,19 +377,6 @@ impl Layout {
         self.level[n] != u32::MAX
     }
 
-    /// Number of entries in the compacted `children` table (swept action and
-    /// chance nodes only).
-    fn active_children(&self, spot: &MwSpot) -> usize {
-        self.order
-            .iter()
-            .map(|&n| match spot.tree.nodes[n as usize].kind {
-                KIND_ACTION => spot.tree.nodes[n as usize].num_children as usize,
-                KIND_CHANCE => 52,
-                _ => 0,
-            })
-            .sum()
-    }
-
     /// Children table of the kernels.
     fn children<'a>(&'a self, spot: &'a MwSpot) -> &'a [u32] {
         match (&self.twins, &self.folded) {
@@ -368,6 +384,20 @@ impl Layout {
             (_, Some(f)) => &f.children,
             _ => &spot.tree.children,
         }
+    }
+
+    /// The swept nodes' part of a table parallel to `MwTree::children`.
+    fn of_swept<T: Copy>(&self, tree: &MwTree, table: &[T]) -> Vec<T> {
+        if self.nodes.len() == tree.nodes.len() {
+            return table.to_vec();
+        }
+        let mut part = Vec::with_capacity(self.num_children);
+        for &n in &self.nodes {
+            let node = &tree.nodes[n as usize];
+            let start = node.children_start as usize;
+            part.extend_from_slice(&table[start..start + children_of(node)]);
+        }
+        part
     }
 
     /// Where each player's device arena lies in the full tree's arena.
@@ -522,25 +552,21 @@ fn arena_bytes(layout: &Layout, storage: Storage, algo: Algorithm) -> u64 {
 
 fn table_bytes(spot: &MwSpot, layout: &Layout, river_slots: usize) -> u64 {
     let gpu_nn = layout.order.len() as u64;
-    let active_children = layout.active_children(spot) as u64;
-    // suit permutations: one per active chance/action child, and the hands under each
+    let children = layout.num_children as u64;
+    // suit permutations: one per child, and the hands under each
     let twins = match &layout.twins {
         Some(_) => {
-            active_children
+            children
                 + (spot.suit_perms.len() * spot.hands.iter().map(Vec::len).sum::<usize>() * 4)
                     as u64
         }
         None => 0,
     };
-    let counts = if layout.folded.is_some() {
-        active_children
-    } else {
-        0
-    };
-    // per active node: player, na, offset (8), children start, cdiv, class, river,
+    let counts = layout.folded.as_ref().map_or(0, |_| children);
+    // per swept node: player, na, offset (8), children start, cdiv, class, river,
     // cfv slot, 3 reach slots, lock offset (8); level lists; chance edges.
     gpu_nn * 72
-        + active_children * 4
+        + children * 4
         + river_slots as u64 * (2704 * 4 + 53 * 4 * NP as u64)
         + spot.hands.iter().map(|h| h.len() as u64 * 64).sum::<u64>()
         + twins
@@ -881,11 +907,15 @@ impl Plan {
         let tree = &spot.tree;
         let nn = tree.nodes.len();
         let gpu_nn = layout.order.len();
-        debug_assert!(gpu_nn > 0 && layout.order[0] == 0);
-        let mut dense_of = vec![u32::MAX; nn];
-        for (d, &orig_n) in layout.order.iter().enumerate() {
-            dense_of[orig_n as usize] = d as u32;
+        // The card's number of each swept node: the tree's own when all are.
+        let whole = gpu_nn == nn;
+        let mut dense_of = vec![u32::MAX; if whole { 0 } else { nn }];
+        if !whole {
+            for (d, &orig_n) in layout.nodes.iter().enumerate() {
+                dense_of[orig_n as usize] = d as u32;
+            }
         }
+        let on_card = |n: u32| if whole { n } else { dense_of[n as usize] };
         let mut group_of = [usize::MAX; 52];
         for (g, cards) in groups.iter().enumerate() {
             for &c in cards {
@@ -912,8 +942,8 @@ impl Plan {
         let mut cfv_slot = vec![0u32; gpu_nn];
         let mut root_idx = vec![u32::MAX; gpu_nn];
         let mut roots = 0u32;
-        for (d, &orig_n) in layout.order.iter().enumerate() {
-            let n = orig_n as usize;
+        for &orig_n in &layout.order {
+            let (n, d) = (orig_n as usize, on_card(orig_n) as usize);
             let s = sweep_of(n);
             let l = layout.level[n] as usize;
             if s > 0 && l == 0 {
@@ -929,7 +959,7 @@ impl Plan {
             .flat_map(|v| v.iter().copied())
             .max()
             .unwrap_or(0);
-        for (d, &orig_n) in layout.order.iter().enumerate() {
+        for (d, &orig_n) in layout.nodes.iter().enumerate() {
             if root_idx[d] != u32::MAX {
                 cfv_slot[d] = 2 * w + root_idx[d];
             } else if layout.level[orig_n as usize] % 2 == 1 {
@@ -944,8 +974,8 @@ impl Plan {
         let mut next_slot: Vec<[usize; NP]> = vec![layout.root_slots; num_sweeps];
         next_slot[0] = [1; NP];
         let mut kids: Vec<(usize, bool)> = Vec::new();
-        for (d, &orig_n) in layout.order.iter().enumerate() {
-            let n = orig_n as usize;
+        for &orig_n in &layout.order {
+            let (n, d) = (orig_n as usize, on_card(orig_n) as usize);
             let node = &tree.nodes[n];
             kids.clear();
             match node.kind {
@@ -961,7 +991,7 @@ impl Plan {
                 _ => {}
             }
             for &(c, chance) in &kids {
-                let cd = dense_of[c] as usize;
+                let cd = on_card(c as u32) as usize;
                 let s = sweep_of(c);
                 for k in 0..NP {
                     if chance || (node.kind == KIND_ACTION && node.player as usize == k) {
@@ -984,9 +1014,8 @@ impl Plan {
         let mut edges: Vec<Vec<Vec<(u32, u32, u32)>>> =
             num_levels.iter().map(|&l| vec![Vec::new(); l]).collect();
         let mut entry: Vec<Vec<(u32, u32, u32)>> = vec![Vec::new(); num_sweeps];
-        for (d, &orig_n) in layout.order.iter().enumerate() {
-            let du = d as u32;
-            let nu = orig_n as usize;
+        for &orig_n in &layout.order {
+            let (nu, du) = (orig_n as usize, on_card(orig_n));
             let node = &tree.nodes[nu];
             let s = sweep_of(nu);
             let l = layout.level[nu] as usize;
@@ -1005,7 +1034,7 @@ impl Plan {
                         continue;
                     }
                     let cs = sweep_of(ch as usize);
-                    let cd = dense_of[ch as usize];
+                    let cd = on_card(ch);
                     if cs == s {
                         edges[s][l].push((du, cd, c));
                     } else {
@@ -1062,55 +1091,32 @@ impl Plan {
         let mut node_cdiv = vec![0f32; gpu_nn];
         let mut node_class = vec![-1i32; gpu_nn];
         let mut node_river = vec![-1i32; gpu_nn];
-        let active_children = layout.active_children(spot);
-        let src_children = layout.children(spot);
-        let mut children = Vec::with_capacity(active_children);
-        let mut twins_perm = layout
-            .twins
-            .as_ref()
-            .map(|_| Vec::with_capacity(active_children));
-        let mut child_count = layout
-            .folded
-            .as_ref()
-            .map(|_| Vec::with_capacity(active_children));
-        for (d, &orig_n) in layout.order.iter().enumerate() {
+        let mut at = 0;
+        for (d, &orig_n) in layout.nodes.iter().enumerate() {
             let n = orig_n as usize;
             let node = &tree.nodes[n];
             node_class[d] = term.node_class[n];
             node_river[d] = term.node_river[n];
-            let c_len = match node.kind {
+            match node.kind {
                 KIND_ACTION => {
                     node_player[d] = node.player as i32;
                     node_na[d] = node.num_children as i32;
                     node_off[d] = layout.data_offset[n];
-                    node.num_children as usize
                 }
-                KIND_CHANCE => {
-                    node_cdiv[d] = 1.0 / (44 - node.street as i32) as f32;
-                    52
-                }
-                _ => 0,
-            };
-            if c_len > 0 {
-                node_cs[d] = children.len() as u32;
-                let base = node.children_start as usize;
-                for k in 0..c_len {
-                    let ch = src_children[base + k];
-                    children.push(if ch == SENTINEL {
-                        SENTINEL
-                    } else {
-                        debug_assert_ne!(dense_of[ch as usize], u32::MAX);
-                        dense_of[ch as usize]
-                    });
-                }
-                if let (Some(dst), Some(t)) = (&mut twins_perm, &layout.twins) {
-                    dst.extend_from_slice(&t.perm[base..base + c_len]);
-                }
-                if let (Some(dst), Some(f)) = (&mut child_count, &layout.folded) {
-                    dst.extend_from_slice(&f.count[base..base + c_len]);
-                }
+                KIND_CHANCE => node_cdiv[d] = 1.0 / (44 - node.street as i32) as f32,
+                _ => {}
+            }
+            node_cs[d] = if whole { node.children_start } else { at };
+            at += children_of(node) as u32;
+        }
+        let mut children = layout.of_swept(tree, layout.children(spot));
+        if !whole {
+            for c in children.iter_mut().filter(|c| **c != SENTINEL) {
+                *c = on_card(*c);
             }
         }
+        let twins_perm = (layout.twins.as_ref()).map(|t| layout.of_swept(tree, &t.perm));
+        let child_count = (layout.folded.as_ref()).map(|f| layout.of_swept(tree, &f.count));
 
         // River boards.
         let mut srt_off: [Vec<u32>; NP] = Default::default();
@@ -1488,8 +1494,8 @@ pub struct MwGpuSolver {
     twins: Option<DevTwins>,
     /// Where each player's arena lies in the full tree's.
     runs: [Vec<Run>; NP],
-    /// Maps dense GPU node ID `0..gpu_nn` back to the full tree's node ID.
-    order: Vec<u32>,
+    /// The tree's number of each node of the card (`Layout::nodes`).
+    nodes: Vec<u32>,
     /// Solve in small numbers (None for every spot that fits without).
     small: Option<Small>,
     bytes: GpuBytes,
@@ -1713,7 +1719,7 @@ impl MwGpuSolver {
                 if small.arenas.is_some() {
                     // the 16-bit arenas hold only the first streets
                     plan.node_off = layout
-                        .order
+                        .nodes
                         .iter()
                         .map(|&n| small.split.offset[n as usize])
                         .collect();
@@ -1854,7 +1860,7 @@ impl MwGpuSolver {
             use_iso,
             twins,
             runs,
-            order: layout.order,
+            nodes: layout.nodes,
             small,
             bytes,
             reach_current: false,
@@ -2762,13 +2768,13 @@ impl MwGpuSolver {
                 ssc,
                 psc,
             } => {
-                let gpu_nn = self.order.len();
+                let gpu_nn = self.nodes.len();
                 let mut sc_buf = vec![0f32; gpu_nn];
                 let mut unpack_scale =
                     |dev: &CudaSlice<f32>, dst: &mut [f32]| -> Result<(), String> {
                         st.memcpy_dtoh(&dev.slice(0..gpu_nn), &mut sc_buf)
                             .map_err(e)?;
-                        for (d, &orig_n) in self.order.iter().enumerate() {
+                        for (d, &orig_n) in self.nodes.iter().enumerate() {
                             dst[orig_n as usize] = sc_buf[d];
                         }
                         Ok(())
@@ -2873,8 +2879,9 @@ fn upload_runs<T: DeviceRepr + ValidAsZeroBits + Copy>(
     }
 }
 
-fn pack_scale(order: &[u32], src: &[f32]) -> Vec<f32> {
-    order.iter().map(|&n| src[n as usize]).collect()
+/// A scale for each node of the card, from one for each of the tree's.
+fn pack_scale(nodes: &[u32], src: &[f32]) -> Vec<f32> {
+    nodes.iter().map(|&n| src[n as usize]).collect()
 }
 
 /// Device arenas: zeros, or uploaded from a CPU solver (converted to the
@@ -2925,14 +2932,14 @@ fn upload_arenas(
                         )),
                         Some(Store::I16 { q, scale }) => Ok((
                             upload_runs(stream, &runs[p], q.as_slice())?,
-                            upload(stream, &pack_scale(&layout.order, scale.as_slice()), gpu_nn)?,
+                            upload(stream, &pack_scale(&layout.nodes, scale.as_slice()), gpu_nn)?,
                         )),
                         Some(store) => {
                             let (q, sc) =
                                 encode(spot, layout, p, store, 0i16, crate::store::encode_i16);
                             Ok((
                                 upload(stream, &q, 1)?,
-                                upload(stream, &pack_scale(&layout.order, &sc), gpu_nn)?,
+                                upload(stream, &pack_scale(&layout.nodes, &sc), gpu_nn)?,
                             ))
                         }
                     }
@@ -2945,14 +2952,14 @@ fn upload_arenas(
                     )),
                     Some(Store::U16 { q, scale }) => Ok((
                         upload_runs(stream, &runs[p], q.as_slice())?,
-                        upload(stream, &pack_scale(&layout.order, scale.as_slice()), gpu_nn)?,
+                        upload(stream, &pack_scale(&layout.nodes, scale.as_slice()), gpu_nn)?,
                     )),
                     Some(store) => {
                         let (q, sc) =
                             encode(spot, layout, p, store, 0u16, crate::store::encode_u16);
                         Ok((
                             upload(stream, &q, 1)?,
-                            upload(stream, &pack_scale(&layout.order, &sc), gpu_nn)?,
+                            upload(stream, &pack_scale(&layout.nodes, &sc), gpu_nn)?,
                         ))
                     }
                 }
@@ -3007,7 +3014,7 @@ fn upload_small(
     let gpu_nn = layout.order.len();
     let scale = |store: Option<&Store>| match store {
         Some(Store::I16 { scale, .. } | Store::U16 { scale, .. }) => {
-            upload(stream, &pack_scale(&layout.order, scale.as_slice()), gpu_nn)
+            upload(stream, &pack_scale(&layout.nodes, scale.as_slice()), gpu_nn)
         }
         _ => upload(stream, &[], gpu_nn),
     };
@@ -3623,6 +3630,78 @@ mod tests {
             }
             let (all, swept) = (sp.tree.nodes.len(), layout.order.len());
             println!("{board}: {swept} of {all} nodes, {} runs", runs[0].len());
+        }
+    }
+
+    /// Without a device: the card's own numbering (swept nodes only) says of
+    /// every node, child and work list what the tree says.
+    #[test]
+    fn plan_numbers_only_swept_nodes() {
+        let similar = Some(Clusters {
+            turns: 8,
+            rivers: 6,
+        });
+        for (board, clusters) in [
+            ("Ks9s4c7s", None),
+            ("Ks9d4c7h", None),
+            ("9h9d4c4s2h", None),
+            ("Ks9s4c", None),
+            ("Ks9s4c", similar),
+        ] {
+            let sp = spot(board, [60.0, 45.0, 60.0], "50", "a", 0.05);
+            let tree = &sp.tree;
+            let layout = Layout::build(&sp, true, clusters).unwrap();
+            assert!(layout.nodes.iter().all(|&n| layout.swept(n as usize)));
+            assert_eq!(layout.nodes.len(), layout.order.len());
+            let term = terminals(&sp, &layout);
+            let (class, river) = (term.node_class.clone(), term.node_river.clone());
+            let groups: Vec<Vec<u8>> = (layout.cards_present().chunks(9))
+                .map(|c| c.to_vec())
+                .collect();
+            let plan = Plan::build(&sp, &layout, term, &groups).unwrap();
+            let back = |d: u32| match d {
+                SENTINEL => SENTINEL,
+                d => layout.nodes[d as usize],
+            };
+            let (mut at, mut deals) = (0, Vec::new());
+            for (d, &n) in layout.nodes.iter().enumerate() {
+                let n = n as usize;
+                let node = &tree.nodes[n];
+                assert_eq!(plan.node_class[d], class[n]);
+                assert_eq!(plan.node_river[d], river[n]);
+                if node.kind == KIND_ACTION {
+                    assert_eq!(plan.node_player[d], node.player as i32);
+                    assert_eq!(plan.node_na[d], node.num_children as i32);
+                    assert_eq!(plan.node_off[d], layout.data_offset[n]);
+                }
+                let (own, len) = (node.children_start as usize, children_of(node));
+                let on_card = plan.node_cs[d] as usize;
+                for (own, at) in (own..own + len).zip(on_card..) {
+                    let child = layout.children(&sp)[own];
+                    assert_eq!(back(plan.children[at]), child, "{board}");
+                    if let Some(t) = &layout.twins {
+                        assert_eq!(plan.twins_perm.as_ref().unwrap()[at], t.perm[own]);
+                    }
+                    if let Some(f) = &layout.folded {
+                        assert_eq!(plan.child_count.as_ref().unwrap()[at], f.count[own]);
+                    }
+                    let real = tree.children[own];
+                    if node.kind == KIND_CHANCE && real == child && child != SENTINEL {
+                        deals.push((n as u32, child));
+                    }
+                }
+                at += len;
+            }
+            assert_eq!((plan.children.len(), layout.num_children), (at, at));
+            let ends = plan.edge_par.iter().zip(&plan.edge_chi);
+            let mut edges: Vec<_> = ends.map(|(&a, &b)| (back(a), back(b))).collect();
+            edges.sort_unstable();
+            deals.sort_unstable();
+            assert_eq!(edges, deals, "{board}");
+            let lists = [&plan.action, &plan.chance, &plan.fold, &plan.show];
+            let mut all: Vec<u32> = lists.into_iter().flatten().copied().collect();
+            all.sort_unstable();
+            assert!(all.into_iter().eq(0..layout.nodes.len() as u32), "{board}");
         }
     }
 
