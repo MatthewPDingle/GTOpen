@@ -2,12 +2,20 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.73.5 - 2026-12-27
+## 1.73.6 - 2026-12-27
 
 - On Windows, GTOpen now sees how much graphics card memory is really free. The figure it used left out what your browser, the desktop and other programs hold, so a big solve could be planned too large and spill into normal memory, where it crawls. Such a solve now runs in the memory there is: in smaller numbers, or a part at a time. Closing other programs before you press SOLVE gives it more room.
 - Reports, My Hands and size comparisons do the same when a flop does not fit the card whole. They used to go to the processor.
 - When NVIDIA's NVRTC library is not installed, solves run on the processor and the Preflop Lab says what is missing. They used to stop with an error.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and built most of this (pull request 342).
+
+## 1.73.5 - 2026-12-27
+
+- Three players after the flop solve about ten times faster on the processor. This is for three-player spots that are not solved on an NVIDIA card, because there is none or the spot does not fit on it. On an M1 Max a turn went from 40 seconds to 3.4 for 30 rounds, a flop from four minutes to 24 seconds for one round and its accuracy check, and river spots are done almost at once. On four threads of an Intel server rivers took a thirteenth of the time, turns an eighth and a flop a seventh.
+- A solve takes as many rounds as before to the same accuracy.
+- With tournament prizes such a spot is about twice as fast, not ten times.
+- Reading EV and equity of a three-player spot in Browse is faster too, also after a solve on the card. So flops up to three times as big as before show them on the flop (with tournament prizes the limit stays). Above that the first street has no EVs, as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found and built it (pull request 341).
 
 ## 1.73.4 - 2026-12-27
 
