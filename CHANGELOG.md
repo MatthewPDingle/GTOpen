@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.74.1 - 2026-12-28
+
+- Tournament games in the Preflop Lab price split pots right. When two players are all-in and split, nobody busts, and with payouts that is worth more than half a win and half a loss. GTOpen counted this in games with bounties, but not in games with payouts alone.
+- The solved play changes little. At a final table of eight with 10 bb, each player's jams and calls move by a point at most, and a few hands on the edge change sides. It matters most on the bubble: with three players left and two places paid, the button jams 30% of hands and no longer 40%.
+- The players who folded gain when somebody busts, and a split pot no longer counts as half of that.
+- Bounty games, cash games and winner-take-all give the same results as before, and a solve takes as long as before. With three or more players all-in, a split still counts as a part of a win.
+- A tournament solve you saved earlier opens as before. Solve it again to get the new play.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to loremcdmx, who built it (pull request 378), and to Atatapupu, who found it (issue 345).
+
 ## 1.74.0 - 2026-12-27
 
 - Side games. The Preflop Lab's form has a new choice, "Side game", for cash tables that play one on top of the pots:
