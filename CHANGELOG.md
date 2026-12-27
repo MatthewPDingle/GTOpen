@@ -4,11 +4,19 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.73.3 - 2026-12-27
 
+<<<<<<< HEAD
 - Three players after the flop solve about ten times faster on the processor. This is for three-player spots that are not solved on an NVIDIA card, because there is none or the spot does not fit on it. On an M1 Max a turn went from 40 seconds to 3.4 for 30 rounds, a flop from four minutes to 24 seconds for one round and its accuracy check, and river spots are done almost at once. On four threads of an Intel server rivers took a thirteenth of the time, turns an eighth and a flop a seventh.
 - A solve takes as many rounds as before to the same accuracy.
 - With tournament prizes such a spot is about twice as fast, not ten times.
 - Reading EV and equity of a three-player spot in Browse is faster too, also after a solve on the card. So flops up to three times as big as before show them on the flop (with tournament prizes the limit stays). Above that the first street has no EVs, as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found and built it (pull request 341).
+=======
+- Preflop Lab: solving again after you change a seat's model starts with fresh flop values. It used to begin with the ones from the game before. Putting a modeled big blind back to Solver took 850 rounds in place of 1,050 in a three-seat game, and gives the answer a new game gives.
+- After HERO is switched on or off, the next accuracy check works out the flop values again for the ranges as they are now.
+- A game saved with HERO on shows the "trust the read" dial as soon as it is loaded.
+- For programs that use GTOpen's API: a locked preflop spot can have its own mix of raise sizes for every hand, there is a list of the locks, and one call removes them all. A solve that is continued no longer starts its averages again because of a lock it has already answered, and the table does so after hero mode when it has not. The page has no control for preflop locks yet.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu (pull request 344).
+>>>>>>> origin/master
 
 ## 1.73.2 - 2026-12-27
 

@@ -374,6 +374,8 @@ pub(crate) struct Leaf3State {
     pub(crate) interval: u32,
     /// The iteration whose average strategies `corr` was computed for.
     pub(crate) fresh_at: Option<u32>,
+    /// Bumped whenever `corr` changes or resets (the GPU engine tracks it).
+    pub(crate) version: u32,
 }
 
 /// Summary of one refresh, for logs and tests.
@@ -476,6 +478,7 @@ impl PreflopSolver {
             refreshes: 0,
             interval: super::leaf_model::refresh_interval(),
             fresh_at: None,
+            version: 0,
         }));
         Ok(())
     }
@@ -504,6 +507,19 @@ impl PreflopSolver {
         self.leaf3
             .as_ref()
             .is_some_and(|st| iteration > 0 && iteration.is_multiple_of(st.interval))
+    }
+
+    /// True when the average strategies have moved on since the three-player
+    /// net was last run on them (always false without it).
+    pub fn leaf3_values_stale(&self) -> bool {
+        self.leaf3
+            .as_ref()
+            .is_some_and(|st| self.iteration > 0 && st.fresh_at != Some(self.iteration))
+    }
+
+    /// Changes whenever the three-player corrections do (or reset).
+    pub fn leaf3_version(&self) -> u32 {
+        self.leaf3.as_ref().map_or(0, |st| st.version)
     }
 
     /// Bring the three-player corrections to the current average strategies
@@ -574,6 +590,7 @@ impl PreflopSolver {
             st.corr = corr;
             st.refreshes += 1;
             st.fresh_at = fresh_at;
+            st.version = st.version.wrapping_add(1);
         }
     }
 
@@ -642,6 +659,7 @@ impl PreflopSolver {
         st.corr = corr;
         st.refreshes += 1;
         st.fresh_at = Some(self.iteration);
+        st.version = st.version.wrapping_add(1);
         let stats = Leaf3Refresh {
             priced: sums.0,
             terminals: st.nodes.len(),

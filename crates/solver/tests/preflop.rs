@@ -3759,6 +3759,23 @@ fn a_changed_point_lock_restarts_the_averages() {
     assert!(s.restart_after_locks().is_some());
     assert!(!s.unlock_point(&[raise]).unwrap());
     assert!(!s.locks_moved());
+
+    // in hero mode the hero answers a new lock now and the table later, also
+    // when the game is saved and loaded in between
+    s.set_hero(Some(0)).unwrap();
+    s.lock_point(&[raise], Some(flat_policy(0.05, 0.02)))
+        .unwrap();
+    for _ in 0..30 {
+        s.iterate();
+    }
+    assert!(!s.locks_moved(), "the hero's solve has seen it");
+    s.save_game(path).unwrap();
+    let loaded = PreflopSolver::load_game(path, table());
+    std::fs::remove_file(path).ok();
+    for mut game in [s, loaded.unwrap()] {
+        game.set_hero(None).unwrap();
+        assert!(game.locks_moved(), "the table's has not");
+    }
 }
 
 /// What a lock costs the seat it binds is not a gap the solve could close:
@@ -3785,4 +3802,436 @@ fn a_locked_seat_is_measured_where_it_can_still_choose() {
     // the lock costs the big blind about 1.4 bb; counted, no solve would end
     let gaps = s.br_gaps();
     assert!(gaps.iter().sum::<f64>() < 0.005, "still open: {gaps:?}");
+}
+
+/// Per-hand raise-size shares via `lock_point_strategy`: different classes can
+/// take different raise sizes, works at iteration 0, survives save/load, and
+/// clears `locks_moved` once a round completes.
+#[test]
+fn lock_point_strategy_per_hand_raise_sizes_and_save_roundtrip() {
+    use solver::preflop::equity::class_index;
+    let eq = table();
+    let mut s = legacy_solver(hu_limp_config(), eq.clone()).unwrap();
+    let nd = &s.nodes[0];
+    let na = nd.actions.len();
+    let fold = nd.actions.iter().position(|a| a.kind == "fold").unwrap();
+    let mut raises: Vec<(f64, usize)> = nd
+        .actions
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.kind == "raise")
+        .map(|(i, a)| (a.to, i))
+        .collect();
+    raises.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(raises.len(), 2, "expected two open raise sizes");
+    let (small, big) = (raises[0].1, raises[1].1);
+
+    let aa = class_index(12, 12, false);
+    let kk = class_index(11, 11, false);
+    let qq = class_index(10, 10, false);
+    let trash = class_index(5, 0, false);
+
+    // Unnormalized weights at iteration 0: AA -> 100% big, KK -> 100% small,
+    // QQ -> 25% small / 75% big, all other hands -> 100% fold.
+    let mut raw = vec![0f32; na * NUM_CLASSES];
+    for h in 0..NUM_CLASSES {
+        raw[fold * NUM_CLASSES + h] = 1.0;
+    }
+    raw[fold * NUM_CLASSES + aa] = 0.0;
+    raw[big * NUM_CLASSES + aa] = 4.0;
+    raw[fold * NUM_CLASSES + kk] = 0.0;
+    raw[small * NUM_CLASSES + kk] = 2.0;
+    raw[fold * NUM_CLASSES + qq] = 0.0;
+    raw[small * NUM_CLASSES + qq] = 1.0;
+    raw[big * NUM_CLASSES + qq] = 3.0;
+
+    s.lock_point_strategy(&[], raw.clone()).unwrap();
+    assert!(s.locks_moved());
+    assert!(s.node_view(&[]).unwrap().point_locked);
+
+    let sigma = s.average_strategy(0);
+    assert!((sigma[big * NUM_CLASSES + aa] - 1.0).abs() < 1e-6);
+    assert!((sigma[small * NUM_CLASSES + aa]).abs() < 1e-6);
+    assert!((sigma[small * NUM_CLASSES + kk] - 1.0).abs() < 1e-6);
+    assert!((sigma[big * NUM_CLASSES + kk]).abs() < 1e-6);
+    assert!((sigma[small * NUM_CLASSES + qq] - 0.25).abs() < 1e-6);
+    assert!((sigma[big * NUM_CLASSES + qq] - 0.75).abs() < 1e-6);
+    assert!((sigma[fold * NUM_CLASSES + trash] - 1.0).abs() < 1e-6);
+
+    // Re-applying the exact same normalized strategy does not set locks_moved.
+    s.accept_locks();
+    s.lock_point_strategy(&[], raw).unwrap();
+    assert!(!s.locks_moved());
+
+    // Save/load preserves the exact per-hand raise-size lock.
+    let path = std::env::temp_dir().join(format!("gto-pf-strat-lock-{}.gtop", std::process::id()));
+    let path_str = path.to_str().unwrap();
+    s.save_game(path_str).unwrap();
+    let loaded = PreflopSolver::load_game(path_str, eq);
+    std::fs::remove_file(&path).ok();
+    let loaded = loaded.unwrap();
+    assert_eq!(loaded.average_strategy(0), sigma);
+    assert!(loaded.node_view(&[]).unwrap().point_locked);
+    assert_eq!(loaded.point_locks_view().len(), 1);
+
+    // Completing a round clears locks_moved.
+    s.lock_point(&[], Some(flat_policy(0.5, 0.0))).unwrap();
+    assert!(s.locks_moved());
+    s.iterate();
+    assert!(!s.locks_moved());
+}
+
+/// Invalid strategies, invalid lock policies (including INFINITY + raise_sizes
+/// and huge weights), and unnormalized saved point locks are all rejected;
+/// `policy_sigma` sums in f64 so large finite profile weights never overflow
+/// into 100% fold.
+#[test]
+fn lock_point_and_save_reject_invalid_inputs_and_overflow() {
+    use solver::preflop::equity::class_index;
+    let eq = table();
+    let mut s = legacy_solver(hu_limp_config(), eq.clone()).unwrap();
+    let na = s.nodes[0].actions.len();
+    let valid_strat = || {
+        let mut v = vec![0f32; na * NUM_CLASSES];
+        v[..NUM_CLASSES].fill(1.0);
+        v
+    };
+
+    // lock_point_strategy rejections
+    assert!(s.lock_point_strategy(&[999], valid_strat()).is_err());
+    let fold = s.nodes[0]
+        .actions
+        .iter()
+        .position(|a| a.kind == "fold")
+        .unwrap();
+    assert!(s.lock_point_strategy(&[fold], Vec::new()).is_err());
+    assert!(s.lock_point_strategy(&[], vec![1.0; 10]).is_err());
+
+    let mut bad = valid_strat();
+    bad[0] = f32::NAN;
+    assert!(s.lock_point_strategy(&[], bad).is_err());
+
+    let mut bad = valid_strat();
+    bad[0] = f32::INFINITY;
+    assert!(s.lock_point_strategy(&[], bad).is_err());
+
+    let mut bad = valid_strat();
+    bad[0] = -0.01;
+    assert!(s.lock_point_strategy(&[], bad).is_err());
+
+    let aa = class_index(12, 12, false);
+    let mut zero_aa = valid_strat();
+    zero_aa[aa] = 0.0;
+    let err = s.lock_point_strategy(&[], zero_aa).unwrap_err();
+    assert!(err.contains("AA"), "expected class name in error: {err}");
+
+    let mut huge_aa = valid_strat();
+    huge_aa[aa] = 2e9;
+    let err = s.lock_point_strategy(&[], huge_aa).unwrap_err();
+    assert!(err.contains("AA"), "expected class name in error: {err}");
+
+    // lock_point BucketPolicy rejections
+    let mut bad_size = flat_policy(0.5, 0.5);
+    bad_size.raise_size = "middle".into();
+    assert!(s.lock_point(&[], Some(bad_size)).is_err());
+
+    let mut short_vec = flat_policy(0.5, 0.0);
+    short_vec.call.pop();
+    assert!(s.lock_point(&[], Some(short_vec)).is_err());
+
+    let mut inf_with_sizes = flat_policy(0.0, 0.0);
+    inf_with_sizes.raise[0] = f32::INFINITY;
+    inf_with_sizes.raise_sizes = vec![(2.5, 1.0)];
+    assert!(s.lock_point(&[], Some(inf_with_sizes)).is_err());
+
+    let mut nan_pol = flat_policy(0.0, 0.0);
+    nan_pol.call[0] = f32::NAN;
+    assert!(s.lock_point(&[], Some(nan_pol)).is_err());
+
+    let mut neg_pol = flat_policy(0.0, 0.0);
+    neg_pol.jam[0] = -0.1;
+    assert!(s.lock_point(&[], Some(neg_pol)).is_err());
+
+    // 3e38 + 3e38 used to overflow f32 to inf and turn into 100% fold.
+    let overflow_pol = flat_policy(3e38, 3e38);
+    assert!(
+        s.lock_point(&[], Some(overflow_pol.clone())).is_err(),
+        "lock_point rejects > 1e9 weights"
+    );
+
+    // Even when passed through a SeatProfile (bypassing lock_point), f64
+    // accumulation in policy_sigma_with_sizes keeps 3e38 + 3e38 at 50/50
+    // rather than overflowing to 100% fold.
+    let prof = profile_with(BUCKET_UNOPENED, overflow_pol, "huge");
+    s.set_table(vec![false, false], vec![Some(prof), None])
+        .unwrap();
+    let sigma = s.average_strategy(0);
+    assert!(sigma.iter().all(|v| v.is_finite() && *v >= 0.0));
+    assert!(
+        sigma[fold * NUM_CLASSES] < 1e-6,
+        "must not overflow into 100% fold, got fold {}",
+        sigma[fold * NUM_CLASSES]
+    );
+    s.set_table(vec![false, false], vec![None, None]).unwrap();
+
+    // Save validation rejects unnormalized point_locks columns.
+    let path = std::env::temp_dir().join(format!("gto-pf-unnorm-{}.gtop", std::process::id()));
+    let path_str = path.to_str().unwrap();
+    for bad_sigma in [
+        vec![0.0f32; na * NUM_CLASSES],
+        vec![1.0f32; na * NUM_CLASSES],
+    ] {
+        s.save_game(path_str).unwrap();
+        doctor_pf_header(path_str, "point_locks", serde_json::json!([[0, bad_sigma]]));
+        let err = PreflopSolver::load_game(path_str, eq.clone())
+            .err()
+            .expect("unnormalized save must be rejected");
+        assert!(err.contains("sum"), "unexpected error: {err}");
+    }
+    std::fs::remove_file(&path).ok();
+}
+
+/// `path_to_node` recovers every node in O(depth); `point_locks_view` lists
+/// locks in tree order, uses reach-weighted frequencies when reachable, and
+/// falls back to starting-range `class_prob` when unreachable.
+#[test]
+fn path_to_node_and_point_locks_view_tree_order_and_unreachable() {
+    use solver::preflop::equity::class_index;
+    let mut cfg = hu_limp_config();
+    cfg.positions = vec!["BTN".into(), "SB".into(), "BB".into()];
+    cfg.posts = vec![0.0, 0.5, 1.0];
+    cfg.open_raises = vec![2.5];
+    cfg.max_raises = 2;
+    let mut s = legacy_solver(cfg, table()).unwrap();
+    s.iterate();
+
+    // Exhaustive O(depth) path_to_node check across the whole tree.
+    for idx in 0..s.nodes.len() {
+        let path = s
+            .path_to_node(idx)
+            .unwrap_or_else(|| panic!("missing path for node {idx}"));
+        let (walked, _) = s.walk(&path).unwrap();
+        assert_eq!(walked, idx, "path {path:?} landed on {walked}, not {idx}");
+    }
+    assert_eq!(s.path_to_node(s.nodes.len()), None);
+
+    let act_idx = |node: usize, kind: &str| {
+        s.nodes[node]
+            .actions
+            .iter()
+            .position(|a| a.kind == kind)
+            .unwrap()
+    };
+    let btn_fold = act_idx(0, "fold");
+    let btn_raise = act_idx(0, "raise");
+    let sb_node = s.child(0, btn_raise);
+    let sb_fold = act_idx(sb_node, "fold");
+    let sb_3bet = act_idx(sb_node, "raise");
+    let bb_node = s.child(sb_node, sb_fold);
+    let bb_vs_3bet = s.child(sb_node, sb_3bet);
+    let bb_vs_3bet_fold = act_idx(bb_vs_3bet, "fold");
+    let btn_vs_3bet_node = s.child(bb_vs_3bet, bb_vs_3bet_fold);
+    assert_eq!(s.nodes[btn_vs_3bet_node].actor, 0);
+
+    let p_bb = vec![btn_raise, sb_fold];
+    let p_btn_vs_3bet = vec![btn_raise, sb_3bet, bb_vs_3bet_fold];
+
+    // Insert locks out of tree order: deep node first, then BB, then root.
+    // Root forces BTN to fold 100%, making both deeper locks unreachable (and
+    // leaving BTN with zero arriving reach at `p_btn_vs_3bet`).
+    s.lock_point(&p_btn_vs_3bet, Some(flat_policy(0.5, 0.0)))
+        .unwrap();
+    s.lock_point(&p_bb, Some(flat_policy(0.4, 0.2))).unwrap();
+    s.lock_point(&[], Some(flat_policy(0.0, 0.0))).unwrap();
+
+    let locks = s.point_locks_view();
+    assert_eq!(locks.len(), 3);
+    // Strict tree order by node index.
+    let lock_nodes: Vec<usize> = locks.iter().map(|l| s.walk(&l.path).unwrap().0).collect();
+    assert!(lock_nodes[0] < lock_nodes[1] && lock_nodes[1] < lock_nodes[2]);
+    assert_eq!(locks[0].path, Vec::<usize>::new());
+    assert!(locks[0].line.is_empty());
+    assert!(locks[0].reachable);
+    assert!((locks[0].actions[btn_fold].freq - 1.0).abs() < 1e-6);
+
+    // Unreachable locks: reachable == false, line populated, freqs sum to 1 via fallback.
+    for lock in &locks[1..] {
+        assert!(
+            !lock.reachable,
+            "path {:?} should be unreachable",
+            lock.path
+        );
+        assert_eq!(lock.line.len(), lock.path.len());
+        let sum: f32 = lock.actions.iter().map(|a| a.freq).sum();
+        assert!(
+            (sum - 1.0).abs() < 1e-5,
+            "freqs must sum to 1: {:?}",
+            lock.actions
+        );
+    }
+    let btn_lock = locks.iter().find(|l| l.path == p_btn_vs_3bet).unwrap();
+    let call_freq = btn_lock
+        .actions
+        .iter()
+        .find(|a| a.kind == "call")
+        .unwrap()
+        .freq;
+    assert!(
+        (call_freq - 0.5).abs() < 1e-5,
+        "unreachable actor fallback should reflect 50% call, got {call_freq}"
+    );
+    // node_view still sets point_locked even when strategy_note is present.
+    let unreachable_view = s.node_view(&p_btn_vs_3bet).unwrap();
+    assert!(unreachable_view.strategy_note.is_some());
+    assert!(unreachable_view.point_locked);
+    assert_eq!(bb_node, s.walk(&p_bb).unwrap().0);
+
+    // Reach-weighted frequencies when reachable: BTN opens ONLY AA at root,
+    // and at `p_btn_vs_3bet` calls 100% with AA and folds all other hands.
+    let aa = class_index(12, 12, false);
+    let mut open_aa = flat_policy(0.0, 0.0);
+    open_aa.raise[aa] = 1.0;
+    s.lock_point(&[], Some(open_aa)).unwrap();
+    let mut call_aa = flat_policy(0.0, 0.0);
+    call_aa.call[aa] = 1.0;
+    s.lock_point(&p_btn_vs_3bet, Some(call_aa)).unwrap();
+    let locks = s.point_locks_view();
+    let btn_lock = locks.iter().find(|l| l.path == p_btn_vs_3bet).unwrap();
+    assert!(btn_lock.reachable);
+    let call_freq = btn_lock
+        .actions
+        .iter()
+        .find(|a| a.kind == "call")
+        .unwrap()
+        .freq;
+    assert!(
+        call_freq > 0.99,
+        "reach-weighted freq over BTN's AA-only range must be ~1.0, got {call_freq}"
+    );
+
+    // clear_point_locks removes all and flags locks_moved.
+    s.accept_locks();
+    assert_eq!(s.clear_point_locks(), 3);
+    assert!(s.point_locks_view().is_empty());
+    assert!(s.locks_moved());
+    assert_eq!(s.clear_point_locks(), 0);
+}
+
+/// Both 2-way (`leaf`) and 3-way (`leaf3`) corrections become stale when
+/// hero mode enters/exits (preventing `fresh_at` round collisions), when point
+/// locks change, or when `set_table_keep` changes the table; `set_table`
+/// resets them cleanly.
+#[test]
+fn leaf_and_leaf3_staleness_across_hero_locks_and_table_changes() {
+    let cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
+        "positions": ["BTN", "SB", "BB"],
+        "stack": 20.0,
+        "posts": [0.0, 0.5, 1.0],
+        "limp": false,
+        "open_raises": [2.5],
+        "raise_mults": [],
+        "max_raises": 1,
+        "add_allin": false,
+        "rake_pct": 5.0,
+        "rake_cap": 2.0,
+        "realization": "leafnet",
+        "leaf_net": "v4",
+        "leaf_net_3p": "v1"
+    }))
+    .unwrap();
+    let mut s = PreflopSolver::new(cfg, table()).unwrap();
+    assert!(s.leaf_terminals().is_some_and(|(n, _, _)| !n.is_empty()));
+    assert!(s.leaf3_terminals().is_some_and(|n| n > 0));
+    s.set_leaf_schedule(10, Some(1.0));
+
+    for _ in 0..10 {
+        s.iterate();
+    }
+    s.leaf_settle(false);
+    assert!(s.leaf_refreshes() > 0);
+    assert!(!s.leaf_values_stale());
+    assert!(!s.leaf3_values_stale());
+
+    // Enter hero mode, solve to the SAME iteration count (10), settle, then
+    // exit back to the table's iteration 10: fresh_at must not collide.
+    s.set_hero(Some(0)).unwrap();
+    assert!(!s.locks_moved());
+    for _ in 0..10 {
+        s.iterate();
+    }
+    s.leaf_settle(false);
+    assert!(!s.leaf_values_stale());
+    assert!(!s.leaf3_values_stale());
+
+    s.set_hero(None).unwrap();
+    assert_eq!(s.iteration, 10);
+    assert!(
+        s.leaf_values_stale(),
+        "exiting hero mode must mark leaf stale"
+    );
+    assert!(
+        s.leaf3_values_stale(),
+        "exiting hero mode must mark leaf3 stale"
+    );
+
+    // Point lock / no-op re-lock / unlock / clear staleness.
+    s.leaf_settle(false);
+    assert!(!s.leaf_values_stale() && !s.leaf3_values_stale());
+    s.lock_point(&[], Some(flat_policy(0.0, 1.0))).unwrap();
+    assert!(s.leaf_values_stale() && s.leaf3_values_stale());
+    s.leaf_settle(false);
+    assert!(!s.leaf_values_stale() && !s.leaf3_values_stale());
+    // Re-applying identical lock does not dirty leaf values.
+    s.lock_point(&[], Some(flat_policy(0.0, 1.0))).unwrap();
+    assert!(!s.leaf_values_stale() && !s.leaf3_values_stale());
+    assert!(s.unlock_point(&[]).unwrap());
+    assert!(s.leaf_values_stale() && s.leaf3_values_stale());
+
+    s.lock_point(&[], Some(flat_policy(0.0, 1.0))).unwrap();
+    s.leaf_settle(false);
+    assert_eq!(s.clear_point_locks(), 1);
+    assert!(s.leaf_values_stale() && s.leaf3_values_stale());
+
+    // set_table_keep marks both stale when the table changes.
+    s.leaf_settle(false);
+    let prof = profile_with(BUCKET_UNOPENED, flat_policy(0.0, 0.5), "p");
+    s.set_table_keep(vec![false; 3], vec![Some(prof), None, None])
+        .unwrap();
+    assert!(s.leaf_values_stale() && s.leaf3_values_stale());
+
+    // set_table (with reset) resets leaf and leaf3 cleanly and bumps versions.
+    s.leaf_settle(false);
+    let v_leaf = s.leaf_version();
+    let v_leaf3 = s.leaf3_version();
+    s.set_table(vec![false; 3], vec![None, None, None]).unwrap();
+    assert_eq!(s.iteration, 0);
+    assert_eq!(s.leaf_refreshes(), 0);
+    assert!(s.leaf_terminals().unwrap().2.is_empty());
+    assert_eq!(s.leaf_version(), v_leaf.wrapping_add(1));
+    assert_eq!(s.leaf3_version(), v_leaf3.wrapping_add(1));
+}
+
+/// A rejected `set_table` call must not leave `strat_sum` mutated by an
+/// earlier seat's `pin_forced_nodes`.
+#[test]
+fn failed_set_table_leaves_strat_sum_untouched() {
+    let mut s = legacy_solver(hu_limp_config(), table()).unwrap();
+    let prof = profile_with(BUCKET_UNOPENED, flat_policy(0.2, 0.5), "sb");
+    s.set_table(vec![false, false], vec![Some(prof), None])
+        .unwrap();
+    let before = s.arena_snapshot();
+    assert!(
+        before.1.iter().all(|&v| v == 0.0),
+        "fresh solver starts with zero strategy sums"
+    );
+    // Freezing both seats fails on seat 1 (no solved average, no profile).
+    let err = s.set_table(vec![true, true], vec![None, None]).unwrap_err();
+    assert!(err.contains("BB"), "unexpected error: {err}");
+    assert_eq!(
+        s.arena_snapshot(),
+        before,
+        "rejected set_table must not pin seat 0 into strat_sum"
+    );
+    assert_eq!(s.seat_frozen, vec![false, false]);
+    assert!(s.seat_profiles[0].is_some());
 }
