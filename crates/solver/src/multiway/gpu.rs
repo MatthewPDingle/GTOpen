@@ -1156,9 +1156,10 @@ fn estimate(spot: &MwSpot, algo: Algorithm, with_small: bool) -> (u64, u64, u64)
 }
 
 /// Device bytes a solve may plan for. `SOLVER_GPU_MEM_GB` overrides it.
-/// On Windows (WDDM) the driver's free-memory figure ignores what the
-/// desktop holds and allocations past physical VRAM succeed but page to
-/// system RAM, so the budget also keeps 12% of the card free there.
+/// On Windows (WDDM) allocations past physical VRAM succeed but page to
+/// system RAM, where a solve runs ten times slower. `free` leaves out what
+/// other programs hold now (`gpu/wddm.rs`), but they may want more while a
+/// long solve runs, so the budget also keeps 12% of the card free there.
 fn device_budget(free: u64, total: u64) -> u64 {
     if let Some(gb) = std::env::var("SOLVER_GPU_MEM_GB")
         .ok()
@@ -1510,8 +1511,9 @@ impl MwGpuSolver {
         let budget = match opts.budget_bytes {
             Some(b) => b,
             None => {
-                let (free, total) = ctx.mem_get_info().map_err(e)?;
-                device_budget(free as u64, total as u64)
+                let (free, total) = crate::gpu::wddm::vram_info_bytes_for(&ctx)
+                    .ok_or("the graphics card's memory could not be read")?;
+                device_budget(free, total)
             }
         };
         let mut opts = opts.clone();

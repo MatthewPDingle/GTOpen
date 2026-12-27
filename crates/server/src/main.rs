@@ -384,6 +384,8 @@ enum PfCard {
     Off,
     /// No CUDA device or runtime.
     Missing,
+    /// NVIDIA's driver is there, its runtime compiler (NVRTC) is not.
+    NoLibrary,
     /// What a solve may use right now and the card's size (MB).
     Ready { budget_mb: u64, total_mb: u64 },
 }
@@ -400,6 +402,7 @@ fn pf_card() -> PfCard {
                 budget_mb: gpu_budget().0,
                 total_mb,
             },
+            None if solver::gpu::only_nvrtc_missing() => PfCard::NoLibrary,
             None => PfCard::Missing,
         }
     }
@@ -450,6 +453,13 @@ fn pf_engine_plan_on(
         PfCard::Missing => {
             plan.card = "none";
             plan.reason = "no NVIDIA GPU found".into();
+            return plan;
+        }
+        PfCard::NoLibrary => {
+            plan.card = "no_library";
+            plan.reason = "the GPU cannot be used until NVIDIA's NVRTC library is installed \
+                           (see Quick start in the README)"
+                .into();
             return plan;
         }
         PfCard::Ready {
@@ -808,14 +818,17 @@ fn gpu_enabled() -> bool {
 /// context, plan arrays and lock tables not counted in the estimate.
 const GPU_MARGIN_MB: u64 = 512;
 
+/// SOLVER_GPU_MEM_MB: the card's budget (MB) set by hand.
+fn gpu_manual_mb() -> Option<u64> {
+    std::env::var("SOLVER_GPU_MEM_MB").ok()?.parse().ok()
+}
+
 /// Effective GPU memory budget (MB) and whether the GPU is usable for this run.
 /// By default the budget is the card's *live free* VRAM minus a safety margin,
 /// so a spot uses as much VRAM as physically fits; SOLVER_GPU_MEM_MB overrides
 /// it with a fixed manual cap. Falls back to 20 GB if VRAM can't be queried.
 fn gpu_budget() -> (u64, bool) {
-    let manual = std::env::var("SOLVER_GPU_MEM_MB")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok());
+    let manual = gpu_manual_mb();
     #[cfg(feature = "gpu")]
     {
         if gpu_enabled() {
@@ -1217,6 +1230,17 @@ async fn start_solve(
         }
     }
 
+    // The dial and the sweep plan come first: the RAM gate below has to know
+    // whether this solve keeps a second, free villain.
+    let sweep_levels = req.sweep.as_ref().map(|levels| {
+        if levels.is_empty() {
+            DEFAULT_SWEEP.to_vec()
+        } else {
+            levels.clone()
+        }
+    });
+    let first_trust = sweep_levels.as_ref().map(|l| l[0]).or(req.trust);
+
     {
         let mut solver = lock_unpoisoned(&session.solver);
         // A loaded save can already select PCFR+ without prediction arenas.
@@ -1234,7 +1258,16 @@ async fn start_solve(
         // grow 50% past it on the worker thread and take the server down.
         if algo == Algorithm::PcfrPlus && !solver.has_preds() {
             let storage = solver.storage;
-            let extra_mb = solver.spot.pred_bytes_for(storage, algo) as f64 / 1e6;
+            let will_use_rnr = sweep_levels
+                .as_ref()
+                .is_some_and(|ls| ls.iter().any(|&t| t < 1.0))
+                || first_trust.or(solver.trust()).is_some_and(|t| t < 1.0);
+            let free_pred_bytes = solver
+                .read_villain()
+                .filter(|_| will_use_rnr)
+                .map_or(0, |v| solver.regrets[v].bytes());
+            let extra_mb =
+                (solver.spot.pred_bytes_for(storage, algo) + free_pred_bytes) as f64 / 1e6;
             let have_mb = solver.arena_bytes() as f64 / 1e6;
             let tree_mb = solver.spot.tree_bytes() as f64 / 1e6;
             let cap_mb = mem_cap_mb();
@@ -1261,45 +1294,29 @@ async fn start_solve(
             }
             solver = lock_unpoisoned(&session.solver);
         }
-        solver.algo = algo;
-        // an edited spot starts from the last answer (see `last_answer`)
-        solver.begin_carried();
-    }
-
-    // the dial and the sweep plan, set before the worker reads its base
-    // iteration (a new trust level restarts the solver's count)
-    let sweep_levels = match &req.sweep {
-        None => None,
-        Some(levels) => {
-            let levels = if levels.is_empty() {
-                DEFAULT_SWEEP.to_vec()
-            } else {
-                levels.clone()
-            };
+        // everything that can refuse the request comes before the first change
+        // to the solver
+        if let Some(levels) = &sweep_levels {
             if levels.len() > 21 {
                 return Err(bad_request("a trust sweep takes at most 21 levels"));
             }
-            Some(levels)
-        }
-    };
-    let first_trust = sweep_levels.as_ref().map(|l| l[0]).or(req.trust);
-    {
-        let mut solver = lock_unpoisoned(&session.solver);
-        if sweep_levels.is_some() && solver.read_villain().is_none() {
-            return Err(bad_request(
-                "a trust sweep needs a villain profile lock: lock a villain first",
-            ));
-        }
-        if let Some(levels) = &sweep_levels {
-            if let Some(t) = levels
-                .iter()
-                .find(|t| !t.is_finite() || !(0.0..=1.0).contains(*t))
-            {
-                return Err(bad_request(format!(
-                    "trust must be between 0 and 1, got {t}"
-                )));
+            if solver.read_villain().is_none() {
+                return Err(bad_request(
+                    "a trust sweep needs a villain profile lock: lock a villain first",
+                ));
             }
         }
+        if let Some(t) = (sweep_levels.iter().flatten())
+            .chain(&first_trust)
+            .find(|t| !t.is_finite() || !(0.0..=1.0).contains(*t))
+        {
+            return Err(bad_request(format!(
+                "trust must be between 0 and 1, got {t}"
+            )));
+        }
+        solver.algo = algo;
+        // an edited spot starts from the last answer (see `last_answer`)
+        solver.begin_carried();
         if let Some(t) = first_trust {
             solver.set_trust(Some(t)).map_err(bad_request)?;
         }
@@ -1852,15 +1869,25 @@ fn gpu_solve_inner(
             // added mid-solve restarts its node's average on both sides
             gpu.download_fits(&mut s)?;
             let fresh = s.prepare_fits();
-            if s.locks_moved() {
-                if gpu.groups().is_empty() {
-                    // counted on the card: the copy here is of the last sync
-                    s.restart_after_locks(gpu.iteration);
-                }
-                s.accept_locks();
+            let moved = s.locks_moved();
+            let grouped = !gpu.groups().is_empty();
+            if moved && !grouped {
+                // counted on the card: the copy here is of the last sync
+                s.restart_after_locks(gpu.iteration);
             }
             let prev_epoch = gpu.average_epoch();
-            gpu.update_locks(&s)?;
+            if let Err(err) = gpu.update_locks(&s) {
+                // the last sync brings the card's old averages back: whatever
+                // restarted them here, a lock or a new trust level, has to
+                // restart them again on the processor
+                if moved || s.average_epoch != prev_epoch {
+                    s.mark_locks_moved();
+                }
+                return Err(err);
+            }
+            if moved && grouped {
+                s.accept_locks();
+            }
             gpu.update_fits(&s, &fresh)?;
             if gpu.average_epoch() != prev_epoch || gpu.iteration < base {
                 // a new trust level (POST /api/trust) or a lock restarted the
@@ -1910,7 +1937,10 @@ fn gpu_solve_inner(
                         run_it,
                         level_start.elapsed().as_secs_f64(),
                     ) {
-                        gpu.update_locks(&s)?;
+                        if let Err(err) = gpu.update_locks(&s) {
+                            s.mark_locks_moved(); // see above
+                            return Err(err);
+                        }
                         base = gpu.iteration;
                         plan.restart(base);
                         level_start = std::time::Instant::now();
@@ -4410,7 +4440,7 @@ fn board_play<'a>(
             #[cfg(feature = "gpu")]
             {
                 if gpu_enabled() {
-                    match card.go(&solver) {
+                    match card.go(&solver, gpu_budget().0.saturating_mul(1_000_000)) {
                         Ok(mut gpu) => {
                             let base = solver.iteration;
                             match gpu_run_loop(
@@ -5045,11 +5075,8 @@ impl CardStart {
     }
 
     #[cfg(feature = "gpu")]
-    fn go(self, solver: &Solver) -> Result<solver::gpu::GpuSolver, String> {
-        match self.ready {
-            Some(ready) => solver::gpu::GpuSolver::from_ready(solver, ready),
-            None => solver::gpu::GpuSolver::new(solver),
-        }
+    fn go(self, solver: &Solver, budget_bytes: u64) -> Result<solver::gpu::GpuSolver, String> {
+        solver::gpu::GpuSolver::new_auto_from(solver, budget_bytes, self.ready)
     }
 }
 
@@ -5156,7 +5183,7 @@ fn gpu_solve_with_sync(
     let base = solver.iteration;
     // Both fresh and profile-adaptation solves can run on the GPU. New
     // devices upload the current arenas and locks, preserving the baseline.
-    let mut gpu = match card.go(solver) {
+    let mut gpu = match card.go(solver, gpu_budget().0.saturating_mul(1_000_000)) {
         Ok(gpu) => gpu,
         Err(e) => return GpuRun::Failed(format!("it does not fit the card: {e}")),
     };

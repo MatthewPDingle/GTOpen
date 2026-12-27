@@ -201,7 +201,7 @@ fn three(board: &str, pot: &str, start: Start, target: f64) -> (f64, u32) {
     let mut parts = String::new();
     let mut ready = None;
     if let Some((plan, clock)) = start.0 {
-        let mut first = MwFirstPass::new(&s, plan).unwrap();
+        let mut first = MwFirstPass::new(&s, plan, None).unwrap();
         let build = lap.lap();
         while first.round().unwrap() {}
         let rounds = lap.lap();

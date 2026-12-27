@@ -15,7 +15,7 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 use super::{
-    eval::terminal_cfv,
+    eval::{folded_cfv, terminal_cfv, Precision},
     game::MwSpot,
     tree::{MwNode, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP},
 };
@@ -69,10 +69,20 @@ pub struct MwProgress {
     pub elapsed_secs: f64,
 }
 
+/// What a player's hands play in a read-only traversal.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EvalMode {
     BestResponse,
     Average,
+    /// One row of values for each of the two, in this order. The others play
+    /// the same against both, so a terminal is priced once.
+    Both,
+}
+
+impl EvalMode {
+    fn rows(self) -> usize {
+        1 + (self == EvalMode::Both) as usize
+    }
 }
 
 pub struct MwSolver {
@@ -148,6 +158,11 @@ impl MwSolver {
     #[inline]
     fn node(&self, idx: u32) -> &MwNode {
         &self.spot.tree.nodes[idx as usize]
+    }
+
+    /// Player `p` has folded and nothing below `node` changes what that cost.
+    fn is_out(&self, node: &MwNode, p: usize) -> bool {
+        node.live & (1 << p) == 0 && self.spot.icm.is_none()
     }
 
     pub fn iterate(&mut self) {
@@ -360,17 +375,33 @@ impl MwSolver {
     ) {
         let node = self.node(node_idx);
         let spot = &*self.spot;
+        // Mirror images of a hand get its very numbers. Added up in another
+        // order theirs could end in another digit, and where two actions win
+        // as much, regret matching makes a whole decision out of that.
+        let mirrors = spot.mirrors(p, dealt.as_slice());
+        let mirrors = mirrors.filter(|_| self.use_isomorphism);
+        let mirror = |out: &mut [f32]| {
+            for (h, &first) in mirrors.into_iter().flatten().enumerate() {
+                out[h] = out[first as usize];
+            }
+        };
+        if self.is_out(node, p) {
+            folded_cfv::<f32>(spot, node, p, reach, out);
+            return mirror(out);
+        }
         match node.kind {
             KIND_TERM_FOLD | KIND_TERM_SHOWDOWN => {
                 if opponents_dead(p, &reach) {
                     return;
                 }
-                terminal_cfv(spot, node, dealt.as_slice(), p, reach, out);
+                terminal_cfv::<f32>(spot, node, dealt.as_slice(), p, reach, out, None);
+                mirror(out);
             }
             KIND_CHANCE => {
                 self.chance_node(node, p, reach, dealt, out, &|s, c, r, d, o| {
                     s.cfr(c, p, r, d, disc, o)
                 });
+                mirror(out);
             }
             KIND_ACTION => {
                 let na = node.num_children as usize;
@@ -382,21 +413,38 @@ impl MwSolver {
                 if actor == p {
                     let nh = nh_a;
                     let mut vals = Buf::zeroed(na * nh);
-                    for a in 0..na {
+                    // A fold costs the chips put in times what the others can
+                    // hold. A showdown right after this decision finds that
+                    // weight on its way, so the fold (action 0) comes last.
+                    let mut mass: Option<Buf> = None;
+                    for a in (0..na).rev() {
+                        let child_idx = spot.tree.child(node, a);
+                        let child = self.node(child_idx);
+                        let vals = &mut vals[a * nh..(a + 1) * nh];
+                        if let Some(mass) = mass.as_ref().filter(|_| self.is_out(child, p)) {
+                            let lost = -child.put[p];
+                            vals.iter_mut()
+                                .zip(&**mass)
+                                .for_each(|(v, m)| *v = lost * m);
+                            continue;
+                        }
+                        if child.kind == KIND_TERM_SHOWDOWN && mass.is_none() {
+                            if !opponents_dead(p, &reach) {
+                                let m = mass.insert(Buf::for_overwrite(nh));
+                                let dealt = dealt.as_slice();
+                                terminal_cfv::<f32>(spot, child, dealt, p, reach, vals, Some(m));
+                                mirror(vals);
+                                mirror(m);
+                            }
+                            continue;
+                        }
                         let sig = &sigma[a * nh..(a + 1) * nh];
                         for i in 0..nh {
                             rbuf[i] = reach[p][i] * sig[i];
                         }
                         let mut r = reach;
                         r[p] = &rbuf;
-                        self.cfr(
-                            spot.tree.child(node, a),
-                            p,
-                            r,
-                            dealt,
-                            disc,
-                            &mut vals[a * nh..(a + 1) * nh],
-                        );
+                        self.cfr(child_idx, p, r, dealt, disc, vals);
                     }
                     for a in 0..na {
                         let sig = &sigma[a * nh..(a + 1) * nh];
@@ -432,7 +480,8 @@ impl MwSolver {
 
     /// Chance node shared by all traversals: zero hands holding the dealt
     /// card, recurse once per suit orbit, synthesize the rest by permuting
-    /// hand indices, then divide by the number of possible cards.
+    /// hand indices, then divide by the number of possible cards. `out` may
+    /// hold several rows of values.
     #[allow(clippy::type_complexity)]
     fn chance_node(
         &self,
@@ -444,7 +493,7 @@ impl MwSolver {
         recurse: &(dyn Fn(&Self, u32, [&[f32]; NP], Dealt, &mut [f32]) + Sync),
     ) {
         let spot = &*self.spot;
-        let nh = spot.hands[p].len();
+        let (nh, out_len) = (spot.hands[p].len(), out.len());
         // 52 - board - 6 hole cards: turn 43, river 42.
         let divisor = (44 - node.street as i32) as f32;
         let cards: Vec<u8> = (0..52u8)
@@ -480,7 +529,7 @@ impl MwSolver {
                 }
                 b
             });
-            let mut co = Buf::zeroed(nh);
+            let mut co = Buf::zeroed(out_len);
             recurse(
                 self,
                 child,
@@ -499,17 +548,19 @@ impl MwSolver {
             let rep = rep_of[c as usize];
             let co = by_card[rep as usize].expect("orbit representative traversed");
             let cm = 1u64 << c;
-            if c == rep {
-                for (i, h) in spot.hands[p].iter().enumerate() {
-                    if h.mask & cm == 0 {
-                        out[i] += co[i];
+            for (co, out) in co.chunks_exact(nh).zip(out.chunks_exact_mut(nh)) {
+                if c == rep {
+                    for (i, h) in spot.hands[p].iter().enumerate() {
+                        if h.mask & cm == 0 {
+                            out[i] += co[i];
+                        }
                     }
-                }
-            } else {
-                let tbl = &spot.hand_perm[p][perm_of[c as usize]];
-                for (i, h) in spot.hands[p].iter().enumerate() {
-                    if h.mask & cm == 0 {
-                        out[i] += co[tbl[i] as usize];
+                } else {
+                    let tbl = &spot.hand_perm[p][perm_of[c as usize]];
+                    for (i, h) in spot.hands[p].iter().enumerate() {
+                        if h.mask & cm == 0 {
+                            out[i] += co[tbl[i] as usize];
+                        }
                     }
                 }
             }
@@ -553,9 +604,10 @@ impl MwSolver {
         v
     }
 
-    /// Read-only traversal: player `p` plays a best response (or the
-    /// average strategy); the others play their average strategies.
-    fn eval_into(
+    /// Read-only traversal: player `p` plays as `mode` says, the others play
+    /// their average strategies. `out` holds a row of values per
+    /// `EvalMode::rows` and must be zeroed.
+    fn eval_into<R: Precision>(
         &self,
         node_idx: u32,
         p: usize,
@@ -569,39 +621,57 @@ impl MwSolver {
         }
         let node = self.node(node_idx);
         let spot = &*self.spot;
-        match node.kind {
-            KIND_TERM_FOLD | KIND_TERM_SHOWDOWN => {
-                terminal_cfv(spot, node, dealt.as_slice(), p, reach, out)
+        let nh = spot.hands[p].len();
+        let over = self.is_out(node, p);
+        if over || matches!(node.kind, KIND_TERM_FOLD | KIND_TERM_SHOWDOWN) {
+            let (first, rest) = out.split_at_mut(nh);
+            if over {
+                folded_cfv::<R>(spot, node, p, reach, first);
+            } else {
+                terminal_cfv::<R>(spot, node, dealt.as_slice(), p, reach, first, None);
             }
+            rest.chunks_exact_mut(nh)
+                .for_each(|row| row.copy_from_slice(first));
+            return;
+        }
+        match node.kind {
             KIND_CHANCE => self.chance_node(node, p, reach, dealt, out, &|s, c, r, d, o| {
-                s.eval_into(c, p, r, d, mode, o)
+                s.eval_into::<R>(c, p, r, d, mode, o)
             }),
             KIND_ACTION => {
                 let na = node.num_children as usize;
                 let actor = node.player as usize;
                 let nh_a = spot.hands[actor].len();
-                let nh = spot.hands[p].len();
                 let mut sigma = Buf::for_overwrite(na * nh_a);
                 self.average_strategy_into(node_idx, node, &mut sigma);
-                let mut vals = Buf::for_overwrite(nh);
+                let mut vals = Buf::for_overwrite(out.len());
                 if actor == p {
-                    let free =
-                        mode == EvalMode::BestResponse && !self.locks.contains_key(&node_idx);
+                    let free = !self.locks.contains_key(&node_idx);
                     for a in 0..na {
                         vals.fill(0.0);
-                        self.eval_into(spot.tree.child(node, a), p, reach, dealt, mode, &mut vals);
-                        if free {
-                            if a == 0 {
-                                out.copy_from_slice(&vals);
+                        self.eval_into::<R>(
+                            spot.tree.child(node, a),
+                            p,
+                            reach,
+                            dealt,
+                            mode,
+                            &mut vals,
+                        );
+                        let sig = &sigma[a * nh..(a + 1) * nh];
+                        let rows = out.chunks_exact_mut(nh).zip(vals.chunks_exact(nh));
+                        for (k, (out, vals)) in rows.enumerate() {
+                            if free && mode != EvalMode::Average && k == 0 {
+                                if a == 0 {
+                                    out.copy_from_slice(vals);
+                                } else {
+                                    for i in 0..nh {
+                                        out[i] = out[i].max(vals[i]);
+                                    }
+                                }
                             } else {
                                 for i in 0..nh {
-                                    out[i] = out[i].max(vals[i]);
+                                    out[i] += sig[i] * vals[i];
                                 }
-                            }
-                        } else {
-                            let sig = &sigma[a * nh..(a + 1) * nh];
-                            for i in 0..nh {
-                                out[i] += sig[i] * vals[i];
                             }
                         }
                     }
@@ -615,9 +685,9 @@ impl MwSolver {
                         let mut r = reach;
                         r[actor] = &rbuf;
                         vals.fill(0.0);
-                        self.eval_into(spot.tree.child(node, a), p, r, dealt, mode, &mut vals);
-                        for i in 0..nh {
-                            out[i] += vals[i];
+                        self.eval_into::<R>(spot.tree.child(node, a), p, r, dealt, mode, &mut vals);
+                        for (o, v) in out.iter_mut().zip(&*vals) {
+                            *o += v;
                         }
                     }
                 }
@@ -641,7 +711,7 @@ impl MwSolver {
         } else {
             EvalMode::Average
         };
-        self.eval_into(node_idx, p, reach, dealt, mode, &mut out);
+        self.eval_into::<f64>(node_idx, p, reach, dealt, mode, &mut out);
         out
     }
 
@@ -660,8 +730,10 @@ impl MwSolver {
                     .sum::<f64>()
                     / denom
             };
-            let br = dot(&self.node_values(0, p, reach, Dealt::default(), true));
-            let ev = dot(&self.node_values(0, p, reach, Dealt::default(), false));
+            let nh = w[p].len();
+            let mut vals = vec![0f32; EvalMode::Both.rows() * nh];
+            self.eval_into::<f32>(0, p, reach, Dealt::default(), EvalMode::Both, &mut vals);
+            let (br, ev) = (dot(&vals[..nh]), dot(&vals[nh..]));
             evs[p] = ev;
             gaps[p] = (br - ev).max(0.0);
         }

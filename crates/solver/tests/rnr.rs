@@ -8,7 +8,7 @@ use solver::{
     game::Dealt,
     query::{PathStep, PostflopStats},
     tree::{parse_sizes, StreetSizing, TreeConfig},
-    Solver, Spot, SpotConfig,
+    Algorithm, Solver, Spot, SpotConfig, Storage,
 };
 
 fn sizing(bet: &str, raise: &str) -> StreetSizing {
@@ -357,5 +357,53 @@ fn every_trust_change_restarts_even_when_a_gpu_drives_the_solve() {
         assert_eq!(s.iteration, 0);
         assert_ne!(s.average_epoch, epoch, "trust {trust}: no restart");
         epoch = s.average_epoch;
+    }
+}
+
+#[test]
+fn pcfr_plus_after_dcfr_rnr_matches_unlocked_pcfr_plus() {
+    // Switching from DCFR to PCFR+ after RNR has already created `free_arenas`
+    // (with `preds: None`) must lazily allocate `f.preds` so the free villain
+    // runs PCFR+ too and trust = 0.0 matches unlocked PCFR+ bit for bit.
+    for storage in [Storage::F32, Storage::Compressed] {
+        let mut a = Solver::with_storage(Arc::new(river()), storage);
+        for _ in 0..20 {
+            a.iterate();
+        }
+        a.lock_profile(1, &folder(), None).unwrap();
+        a.set_trust(Some(0.5)).unwrap();
+        a.algo = Algorithm::PcfrPlus;
+        a.set_trust(Some(0.0)).unwrap();
+
+        let mut b = Solver::with_storage(Arc::new(river()), storage);
+        for _ in 0..20 {
+            b.iterate();
+        }
+        b.algo = Algorithm::PcfrPlus;
+        b.restart_averages();
+
+        for _ in 0..30 {
+            a.iterate();
+            b.iterate();
+        }
+        assert_eq!(
+            a.arena_bytes(),
+            b.arena_bytes() + 2 * a.regrets[1].bytes() + a.strat[1].bytes(),
+            "{storage:?}: free_arenas must include free-villain pred bytes"
+        );
+        assert_eq!(
+            root_strategies(&a),
+            root_strategies(&b),
+            "{storage:?}: hero root strategy diverged"
+        );
+        let w0 = &b.spot.weights[0];
+        let fa = a.traverse_avg_view(0, 1, w0, Dealt::default(), true);
+        let fb = b.traverse_avg(0, 1, w0, Dealt::default());
+        assert_eq!(fa, fb, "{storage:?}: free villain strategy diverged");
+        let (ea, eb) = (a.exploitability(), b.exploitability());
+        assert!(
+            (ea - eb).abs() <= 1e-6 * eb.abs().max(1.0),
+            "{storage:?}: trust-0 PCFR+ exploitability {ea} vs unlocked {eb}"
+        );
     }
 }
