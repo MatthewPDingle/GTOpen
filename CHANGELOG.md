@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.73.3 - 2026-12-27
+
+- Three-player spots after the flop take a little less graphics card memory when the board has two or more cards of one suit. K♠9♠4♠ with 20 bb in the pot and 90 behind needs at least 1.1 GB instead of 1.4, K♠9♠4♣ 1.7 instead of 1.8, and at full precision they take 5% and 1% less. That matters on cards with little memory, where a spot that just missed can now fit. Flops of three suits need what they did.
+- Speed stays the same.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, who found and built it (pull request 338).
+
 ## 1.73.2 - 2026-12-27
 
 - Three-player pots in tournaments: when two players went out in the same hand, each could get the other's prize. The player who started the hand with more chips finishes higher, and is now always paid that way. In a test on 400 spots with payouts and no bounties about one in five was touched, the worst by many big blinds. Solve such a spot again to get the right play.
