@@ -17,7 +17,8 @@
 // (preflop/icm.rs StackOff): its value blends in the all-in's win-all and
 // lose-all values, still linear in the flop pot share.
 //
-// In a game with bounties or a side game an all-in between two players also
+// When two-player all-ins have a non-zero split-pot correction (non-linear ICM
+// payouts, bounties, or a side game), an all-in between two players also
 // counts split pots apart (preflop/icm.rs icm_add_split): `split` holds what a split is
 // worth beyond half a win and half a loss. pf_icm_split adds it to the
 // showdown values of the two players; for a folded seat it is part of the
@@ -268,8 +269,8 @@ extern "C" __global__ void pf_icm_prepare(
     }
 }
 
-// Split pots of an all-in between traverser p and one other player, in games
-// with bounties or a side game. One block per such terminal, after its
+// Split pots of an all-in between traverser p and one other player, when
+// split-pot corrections are active. One block per such terminal, after its
 // showdown value is written and before blockers rescale it (removal.cu). deals[j*NC+h] is the
 // blockers' weight of opponent class j against hero class h (1 without
 // blockers), tied[j*NC+h] that times the chance the two split.
@@ -286,6 +287,7 @@ extern "C" __global__ void pf_icm_split(
     int lv = live[nd];
     if (!((lv >> p) & 1)) return;
     float extra = split[(size_t)t * np + p];
+    if (extra == 0.f) return;
     float prob = 1.f;
     u32 block = 0;
     for (int q = 0; q < np; q++) {
