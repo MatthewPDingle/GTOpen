@@ -51,7 +51,7 @@ game). Config shape (see `PreflopConfig` in
   of the splash v10), which older binaries refuse; the page asks for a restart
   before building one (`unsupportedPreflopFeatures` in `web/js/version.js`:
   GG Network rake alone needs server level 21, the new raise sizes and a big
-  blind ante need 8, a splash pot 12, a side game 42 and seven-deuce 43), never sends `rake_threebet` with
+  blind ante need 8, a splash pot 12, a side game 42 and seven-deuce 44), never sends `rake_threebet` with
   `no_flop_no_drop: false`, and with rake 0 (including ICM's forced zero)
   sends the plain No Flop, No Drop game, which needs neither the restart nor
   the `GTOPREFLOPB` format.
