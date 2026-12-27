@@ -132,6 +132,7 @@ fn heads_up_prizes_with_blockers_match_a_count_over_real_cards() {
         })
         .collect();
     let w = weights(2);
+    let ties = &equity::TieTable::standard().t;
     let mut out = [0f32; NUM_CLASSES];
     let (mut checked, mut moved) = (0, 0f64);
     for node in 0..s.nodes.len() {
@@ -159,7 +160,14 @@ fn heads_up_prizes_with_blockers_match_a_count_over_real_cards() {
                         term.outcomes[0].1[p] as f64
                     } else {
                         let e = s.eq.eq(h, o.0) as f64;
-                        e * prize(p) + (1.0 - e) * prize(q)
+                        let base = e * prize(p) + (1.0 - e) * prize(q);
+                        if term.split.is_some() {
+                            // Equal starting stacks: an all-in split returns both seats to start (0 prize change).
+                            let tied = ties[h * NUM_CLASSES + o.0] as f64;
+                            base + tied * (0.0 - 0.5 * (prize(p) + prize(q)))
+                        } else {
+                            base
+                        }
                     };
                     want += reach * value;
                     chance += reach;
@@ -284,11 +292,33 @@ fn folded_seat_collects_the_ladder() {
     let mut out = [0f32; NUM_CLASSES];
     s.terminal_value(t, 0, &w, &mut out);
     let prob: f64 = w[1].iter().sum::<f32>() as f64 * w[2].iter().sum::<f32>() as f64;
-    // After the hand: BTN 10 vs the winner's 20, the loser takes 3rd (20).
-    // BTN's equity 50/3 + 2/3*30 = 36.67 vs 33.33 before: +3.33 prize units,
-    // times 30 chips / 100 prize = +1.0 bb equivalent.
+    // After the hand: when one busts, BTN (10) vs winner (20) with loser 3rd (20)
+    // gives BTN 50/3 + 2/3*30 = 36.67 vs 33.33 before: +3.33 prize units,
+    // times 30 chips / 100 prize = +1.0 bb equivalent. When SB and BB split,
+    // nobody busts and BTN's equity change is 0.
+    let ties = &equity::TieTable::standard().t;
+    let (m1, m2): (f64, f64) = (
+        w[1].iter().map(|&x| x as f64).sum(),
+        w[2].iter().map(|&x| x as f64).sum(),
+    );
+    let mut p_split = 0f64;
+    for j in 0..NUM_CLASSES {
+        for h in 0..NUM_CLASSES {
+            p_split +=
+                (w[1][h] as f64 / m1) * (w[2][j] as f64 / m2) * ties[j * NUM_CLASSES + h] as f64;
+        }
+    }
+    assert!(
+        p_split > 0.02,
+        "expected non-trivial tie rate, got {p_split}"
+    );
+    let want = 1.0 - p_split;
     for v in out {
-        assert!((v as f64 / prob - 1.0).abs() < 1e-4, "{}", v as f64 / prob);
+        assert!(
+            (v as f64 / prob - want).abs() < 1e-4,
+            "{} vs {want}",
+            v as f64 / prob
+        );
     }
     let summary = s.icm_summary().unwrap();
     assert!((summary.bb_per_prize - 0.3).abs() < 1e-12);
@@ -371,6 +401,17 @@ fn icm_push_fold_matches_oracle() {
     let bb_fold = u([11.0, 9.0, 20.0]);
     let sb_wins = u([20.0, 0.0, 20.0]);
     let bb_wins = u([0.0, 20.0, 20.0]);
+    let split = u([10.0, 10.0, 20.0]);
+    let split_extra = [
+        split[0] - 0.5 * (sb_wins[0] + bb_wins[0]),
+        split[1] - 0.5 * (sb_wins[1] + bb_wins[1]),
+    ];
+    let ties = &equity::TieTable::standard().t;
+    let tie_vs_dist = |h: usize, dist: &[f32]| -> f64 {
+        (0..NUM_CLASSES)
+            .map(|j| dist[j] as f64 * ties[h * NUM_CLASSES + j] as f64)
+            .sum()
+    };
 
     let prob: Vec<f64> = (0..NUM_CLASSES).map(|h| class_prob(h) as f64).collect();
     let total: f64 = prob.iter().sum();
@@ -392,7 +433,9 @@ fn icm_push_fold_matches_oracle() {
         let mut call_br = vec![0f64; NUM_CLASSES];
         for h in 0..NUM_CLASSES {
             let e = eq.eq_vs_dist(h, &dist) as f64;
-            call_margin[h] = e * bb_wins[1] + (1.0 - e) * sb_wins[1] - bb_fold[1];
+            let p_tie = tie_vs_dist(h, &dist);
+            call_margin[h] =
+                e * bb_wins[1] + (1.0 - e) * sb_wins[1] + p_tie * split_extra[1] - bb_fold[1];
             call_br[h] = f64::from(call_margin[h] > 0.0);
         }
         let p_call = (0..NUM_CLASSES).map(|j| prob[j] * call_mix[j]).sum::<f64>() / total;
@@ -400,8 +443,9 @@ fn icm_push_fold_matches_oracle() {
         let mut jam_br = vec![0f64; NUM_CLASSES];
         for h in 0..NUM_CLASSES {
             let e = eq.eq_vs_dist(h, &cdist) as f64;
-            let ev =
-                (1.0 - p_call) * bb_fold[0] + p_call * (e * sb_wins[0] + (1.0 - e) * bb_wins[0]);
+            let p_tie = tie_vs_dist(h, &cdist);
+            let ev = (1.0 - p_call) * bb_fold[0]
+                + p_call * (e * sb_wins[0] + (1.0 - e) * bb_wins[0] + p_tie * split_extra[0]);
             jam_margin[h] = ev - sb_fold[0];
             jam_br[h] = f64::from(jam_margin[h] > 0.0);
         }
@@ -1027,4 +1071,139 @@ fn needs_odds_bitmask_matches_full_evaluation() {
             }
         }
     }
+}
+
+/// Non-linear ICM without bounties must price two-player all-in split pots
+/// identically to an attached all-zero `Bounties` struct, match exact
+/// concavity values on a satellite bubble (including folded seats), and skip
+/// split tables when payouts are winner-take-all.
+#[test]
+fn freezeout_icm_split_correction_and_zero_bounty_equivalence() {
+    let bubble_base = with_icm(
+        cfg(serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0], "stack": 10.0,
+            "open_raises": [], "raise_mults": [], "max_raises": 1, "add_allin": true,
+            "realization": "raw"
+        })),
+        &[50.0, 50.0],
+        &[],
+    );
+    let side_pot_base = with_icm(
+        cfg(serde_json::json!({
+            "positions": ["CO", "BTN", "SB", "BB"], "posts": [0.0, 0.0, 0.5, 1.0],
+            "stack": 30.0, "stacks": [30.0, 12.0, 6.0, 20.0],
+            "open_raises": [], "raise_mults": [], "max_raises": 1, "add_allin": true,
+            "realization": "raw"
+        })),
+        &[40.0, 25.0, 15.0, 10.0],
+        &[],
+    );
+
+    // 1. Zero-bounty equivalence across freezeout ICM games, with and without blockers.
+    for base in [&bubble_base, &side_pot_base] {
+        let n = base.positions.len();
+        let w = weights(n);
+        for blockers in [false, true] {
+            let mut none_cfg = base.clone();
+            none_cfg.card_removal = blockers;
+            let zero_cfg = with_bounties(none_cfg.clone(), &vec![0.0; n], 0.0, 0.0);
+
+            let mut s_none = PreflopSolver::new(none_cfg, exact_table()).unwrap();
+            let mut s_zero = PreflopSolver::new(zero_cfg, exact_table()).unwrap();
+            let t_none = s_none.icm.as_ref().unwrap();
+            let t_zero = s_zero.icm.as_ref().unwrap();
+            assert!(
+                t_none.has_splits(),
+                "freezeout ICM must enable split corrections"
+            );
+            assert!(t_zero.has_splits());
+            assert_eq!(t_none.terms.len(), t_zero.terms.len());
+            for (a, b) in t_none.terms.iter().zip(&t_zero.terms) {
+                assert_eq!(a.split, b.split);
+            }
+
+            let (mut out_none, mut out_zero) = ([0f32; NUM_CLASSES], [0f32; NUM_CLASSES]);
+            for node in (0..s_none.nodes.len()).filter(|&i| s_none.nodes[i].kind != KIND_ACTION) {
+                for p in 0..n {
+                    s_none.terminal_value(node, p, &w, &mut out_none);
+                    s_zero.terminal_value(node, p, &w, &mut out_zero);
+                    assert_eq!(
+                        out_none, out_zero,
+                        "blockers {blockers} node {node} seat {p}"
+                    );
+                }
+            }
+            for _ in 0..30 {
+                s_none.iterate();
+                s_zero.iterate();
+            }
+            assert_eq!(s_none.arena_snapshot(), s_zero.arena_snapshot());
+        }
+    }
+
+    // 2. Exact satellite bubble check for AA vs AA (BTN folds, SB jams, BB calls).
+    // Stacks [10, 10, 10], payouts [50, 50]: start equity = 100/3, scale = 0.3 bb/prize.
+    // Win = +5 bb, Lose = -10 bb, Split = 0 bb, Folded BTN = +5 bb on bust / 0 bb on split.
+    let s = PreflopSolver::new(bubble_base.clone(), exact_table()).unwrap();
+    let pick = |node: usize, kind: &str| {
+        let a = s.nodes[node]
+            .actions
+            .iter()
+            .position(|a| a.kind == kind)
+            .unwrap();
+        s.child(node, a)
+    };
+    let allin_node = pick(pick(pick(0, "fold"), "jam"), "call");
+    let aa = equity::class_index(12, 12, false);
+    let mut pure_aa = vec![vec![0f32; NUM_CLASSES]; 3];
+    for r in &mut pure_aa {
+        r[aa] = 1.0;
+    }
+    let p_tie = equity::TieTable::standard().t[aa * NUM_CLASSES + aa] as f64;
+    let mut out = [0f32; NUM_CLASSES];
+    let mut seat_vals = [0f64; 3];
+    for (p, slot) in seat_vals.iter_mut().enumerate() {
+        s.terminal_value(allin_node, p, &pure_aa, &mut out);
+        *slot = out[aa] as f64;
+    }
+    let want_live = -2.5 * (1.0 - p_tie);
+    let want_btn = 5.0 * (1.0 - p_tie);
+    assert!(
+        (seat_vals[0] - want_btn).abs() < 1e-4,
+        "BTN folded EV {} vs {want_btn}",
+        seat_vals[0]
+    );
+    assert!(
+        (seat_vals[1] - want_live).abs() < 1e-4 && (seat_vals[2] - want_live).abs() < 1e-4,
+        "SB/BB AA vs AA EV {:?} vs {want_live}",
+        &seat_vals[1..]
+    );
+    assert!(
+        seat_vals.iter().sum::<f64>().abs() < 1e-4,
+        "table EV sum must be zero: {seat_vals:?}"
+    );
+
+    // 3. Affine payouts without bounties (winner-take-all, ITM floor + 1st bonus,
+    //    and 2-player payouts) are linear in chips: split tables stay off and still
+    //    match an attached all-zero Bounties struct.
+    for payouts in [vec![100.0], vec![70.0, 30.0, 30.0], vec![50.0, 50.0, 50.0]] {
+        let mut affine_cfg = bubble_base.clone();
+        affine_cfg.icm.as_mut().unwrap().payouts = payouts;
+        let zero_cfg = with_bounties(affine_cfg.clone(), &[0.0; 3], 0.0, 0.0);
+        let s_aff = PreflopSolver::new(affine_cfg, exact_table()).unwrap();
+        let s_zero = PreflopSolver::new(zero_cfg, exact_table()).unwrap();
+        assert!(!s_aff.icm.as_ref().unwrap().has_splits());
+        assert!(!s_zero.icm.as_ref().unwrap().has_splits());
+    }
+    let hu_cfg = with_icm(
+        cfg(serde_json::json!({
+            "positions": ["SB", "BB"], "posts": [0.5, 1.0], "stack": 10.0,
+            "open_raises": [], "raise_mults": [], "max_raises": 1, "add_allin": true,
+            "realization": "raw"
+        })),
+        &[65.0, 35.0],
+        &[],
+    );
+    let s_hu = PreflopSolver::new(hu_cfg, exact_table()).unwrap();
+    assert!(!s_hu.icm.as_ref().unwrap().has_splits());
 }
