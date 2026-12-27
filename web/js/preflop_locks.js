@@ -116,12 +116,23 @@ function button(label, cls, tip, click) {
 
 const small = 'btn ghost xs';
 
+// Narrower than this the box does not fit beside a full-size chart, so it
+// sits above it (the same width is in app.css). Folded there it takes one
+// line. The player's own choice wins and is remembered, as in Browse.
+export const BESIDE_WIDTH = 1200;
+const OPEN_KEY = 'gtopen.pflLockOpen';
+function savedOpen() {
+  try { return { 1: true, 0: false }[localStorage.getItem(OPEN_KEY)]; } catch { return undefined; }
+}
+
 export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit, solve }) {
   const { grid, locks: bar, lockPanel: panel, stale } = els;
   let meta = null, locks = [], listStamp = null, drawn = null, busy = false, pressed;
   const listCurrent = () => !!listStamp && listStamp === lockStamp(meta);
   let picked = new Set(), draft = null, draftAt = null, focusCell = 0;
-  let method = 'least_loss', open = true;
+  let method = 'least_loss', choice = savedOpen();
+  const chart = panel.parentElement;
+  let beside = chart.clientWidth >= BESIDE_WIDTH, open = choice ?? beside;
   let before = new Map();
   const here = path => listCurrent() ? locks.find(l => same(l.path, path)) : undefined;
   const live = at => at && drawn === at && !busy && same(at.path, context().path)
@@ -216,7 +227,8 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
     if (!picked.delete(h)) picked.add(h);
     focusCell = i;
     draft = null;
-    open = true;
+    // A folded box stays folded: opening it could move the chart from under
+    // the pointer. Its heading says what is picked.
     paintPicks();
     editor(at);
   }
@@ -267,8 +279,9 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
     }
   });
 
+  // Amber means out of date here, as everywhere in the app.
   function solveButton(at) {
-    const b = button('RE-SOLVE', 'btn due', 'Solve this game again with the locks in place. Changes to setup are kept for the next build.', () => {
+    const b = button('RE-SOLVE', meta.locks_moved ? 'btn due' : 'btn', 'Solve this game again with the locks in place. Changes to setup are kept for the next build.', () => {
       if (live(at)) solve(at.stamp);
     });
     b.disabled = !live(at);
@@ -313,6 +326,21 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
     }
   }
 
+  function fold(next) {
+    open = next;
+    if (!drawn) return;
+    editor(drawn);
+    renderBar(drawn);
+  }
+  // Nobody chose yet: follow the room, but only when the box really moves
+  // (the chart also changes height, and has no width on a hidden tab).
+  new ResizeObserver(() => {
+    const room = chart.clientWidth >= BESIDE_WIDTH;
+    if (!chart.clientWidth || room === beside) return;
+    beside = room;
+    if (choice == null) fold(room);
+  }).observe(chart);
+
   function editor(at) {
     const v = at.view, locked = here(at.path);
     panel.replaceChildren();
@@ -323,9 +351,9 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
     const head = el('div', 'lock-head');
     const toggle = button('', 'lock-toggle', 'Show or hide the lock box.', () => {
       if (drawn !== at) return;
-      open = !open;
-      editor(at);
-      renderBar(at);
+      choice = !open;
+      try { localStorage.setItem(OPEN_KEY, choice ? '1' : '0'); } catch { /* storage off */ }
+      fold(choice);
       panel.querySelector('.lock-toggle').focus();
     });
     toggle.append(el('span', 'lock-caret', '▸'), 'NODE LOCKING');
@@ -335,6 +363,10 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
     help.dataset.tipClick = '';
     head.append(toggle, help);
     if (locked) head.append(el('span', 'lock-badge', 'locked'));
+    if (!open && picked.size) {
+      head.append(button(`${picked.size > 1 ? `${picked.size} hands` : names([...picked])} picked`, 'lock-badge lock-picked',
+        'Picked in the chart for the lock box. Click to open it.', () => { if (drawn === at) fold(true); }));
+    }
     panel.append(head);
     if (!open) return;
     if (context().running) {
@@ -477,6 +509,8 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
   }
 
   return { suspend, reset, hide, show, sync, compare,
+    /** Open the box for a player who was sent to it; not remembered. */
+    unfold() { if (!open) fold(true); },
     isLocked: path => !!drawn && !!here(path),
     get busy() { return busy; },
     get listCurrent() { return listCurrent(); },

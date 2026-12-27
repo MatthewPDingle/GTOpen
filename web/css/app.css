@@ -1641,11 +1641,17 @@ button.lb-go:hover { background: var(--panel2); }
 #pfl-ribbon .hist-lock { margin: 0 5px 0 0; }
 #pfl-ribbon .hist-frequency b { color: #f5c542; font-weight: 500; }
 /* Keep the editor beside the bottom rows of a tall chart. */
-@container (min-width: 734px) {
+@container (min-width: 1200px) {
   #pfl-lock-panel { position: sticky; top: 54px; }
 }
-@container (max-width: 733px) {
-  #pfl-lock-panel { flex: 1 1 100%; }
+/* No room beside a full-size chart (BESIDE_WIDTH in preflop_locks.js): the
+   box goes above it, folded to its heading until it is wanted. */
+@container (max-width: 1199px) {
+  #pfl-lock-panel { flex: 1 1 100%; order: -1; max-width: 940px; padding: 8px 12px; }
+  #pfl-lock-panel .lk-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 6px 22px; }
+  #pfl-lock-panel .lk-how { justify-content: flex-start; }
+  #pfl-lock-panel .btn-row > button { flex: 1 1 130px; max-width: 220px; }
+  .pfl-grid-wrap { flex-basis: 100%; }
 }
 .pfl-gridbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 6px; }
 .pfl-model-manager-open { margin-bottom: 8px; }

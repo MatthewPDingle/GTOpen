@@ -134,8 +134,9 @@ test('API guards every mutation, including empty-body history commands and a roo
 });
 
 // Fire the real handlers, including a detached button whose click arrives late.
-function tree(t) {
+function tree(t, width = 1400) {
   const doc = document, tab = new El('section');
+  tab.clientWidth = width; // room for the box beside the chart
   tab.className = 'active';
   tab.id = 'view-preflop';
   document.body.replaceChildren(tab);
@@ -203,6 +204,49 @@ test('click, arrow keys and Space pick suited and offsuit hands, Esc clears', t 
   panel.querySelector('.lk-always').fire('click');
   panel.button('LOCK 2 HANDS').fire('click');
   assert.deepEqual(calls, [['set',{path,target:{method:'hands', hands:[168,155], freqs:[0,0,1]}},'game.3']]);
+});
+
+test('the box folds where it has no room, keeps the choice, and never opens under a click', t => {
+  const sizes = [];
+  t.mock.property(globalThis, 'ResizeObserver', class { constructor(f) { sizes.push(f); } observe() {} });
+  t.after(() => localStorage.clear());
+  const isOpen = panel => panel.querySelector('.lock-toggle').attrs['aria-expanded'] === 'true';
+  const narrow = tree(t, 900);
+  const resize = width => { narrow.tab.clientWidth = width; sizes[0](); };
+  assert.ok(!isOpen(narrow.panel));
+  narrow.pick(0);
+  narrow.pick(1);
+  assert.ok(!isOpen(narrow.panel));
+  assert.match(narrow.panel.textContent, /2 hands picked/);
+  narrow.panel.querySelector('.lock-picked').fire('click');
+  assert.ok(isOpen(narrow.panel));
+  assert.ok(narrow.panel.button('LOCK 2 HANDS'));
+  resize(900); // only the height changed: it stays open
+  assert.ok(isOpen(narrow.panel));
+  resize(1400);
+  resize(0); // another tab is showing
+  assert.ok(isOpen(narrow.panel));
+  resize(900);
+  assert.ok(!isOpen(narrow.panel));
+  narrow.box.unfold();
+  assert.ok(isOpen(narrow.panel));
+  assert.equal(localStorage.getItem('gtopen.pflLockOpen'), null);
+
+  const wide = tree(t);
+  assert.ok(isOpen(wide.panel));
+  wide.panel.querySelector('.lock-toggle').fire('click');
+  assert.ok(!isOpen(tree(t).panel)); // remembered for the next visit
+  wide.panel.querySelector('.lock-toggle').fire('click');
+  assert.ok(isOpen(tree(t, 900).panel));
+});
+
+test('RE-SOLVE is amber only while the numbers are out of date', t => {
+  const { box, panel, draw } = tree(t);
+  assert.ok(!panel.button('RE-SOLVE').classList.contains('due'));
+  const moved = { ...stamp, revision:4, locks_moved:true };
+  box.sync(moved);
+  draw({ ...bb(), publication:moved }, [lock]);
+  assert.ok(panel.button('RE-SOLVE').classList.contains('due'));
 });
 
 test('editor handles typed mixes in reverse display order and ignores double clicks', t => {
@@ -405,6 +449,7 @@ async function lab(t, intercept = () => {}) {
   const app = web('js/app.js'), from = app.indexOf('initPreflopLab({');
   const els = Object.fromEntries([...app.slice(from, app.indexOf('toast,',from))
     .matchAll(/(\w+): \$\('([^']+)'\)/g)].map(m => [m[1], document.getElementById(m[2])]));
+  els.lockPanel.parentElement.clientWidth = 1400;
   const { initPreflopLab } = await import('../web/js/preflop_lab.js');
   const config = { positions:['SB','BB'], posts:[.5,1], stack:25, open_raises:[2.5],
     raise_mults:[3], max_raises:2, limp:false, add_allin:false, realization:'balanced' };
@@ -622,6 +667,38 @@ test('a replaced session disables table, HERO, Trust and STOP including detached
   await els.solve.fire('click');
   assert.deepEqual(writes, []);
 });
+
+// GTOpen was stopped and started while the page stayed open: no game there.
+for (const restarted of [true, false]) {
+  test(`SOLVE builds the form again after ${restarted ? 'a restart' : 'another tab replaced the game'}`, async t => {
+    let lost = false;
+    const gone = { ok:false, status:400, headers:{ get:() => 'text/plain' }, text:async () => 'no preflop game built yet' };
+    const {game, page, els, errors, writes, adopted} = await lab(t, ({route, game, ok}) => {
+      if (route === 'spot') {
+        lost = false;
+        game.locks = [];
+        game.meta = {...stamp,session_id:'rebuilt',revision:0,lock_count:0};
+        return ok({ok:true,...game.meta});
+      }
+      if (!lost || !restarted) return undefined;
+      if (route === 'status') return ok({session_id:'fresh',revision:0,iteration:0,published_iteration:0});
+      return ['version','estimate','capabilities','archetypes','profiles','saves','scenarios'].includes(route) ? undefined : gone;
+    });
+    await adopted();
+    lost = true;
+    if (!restarted) game.meta = {...game.meta,session_id:'replaced'};
+    await page.refresh();
+    assert.match(els.nodeTitle.textContent, restarted ? /GTOpen was restarted/ : /Another game is open/);
+    assert.ok(els.modelBox.inert && els.saveGame.disabled);
+    assert.ok(!els.solve.disabled && !els.savedSel.disabled);
+    game.yes = true;
+    await els.solve.fire('click');
+    await until('built and solving', () => writes.some(w => w[0] === 'solve'));
+    assert.deepEqual(writes.map(w => w[0]).filter(w => w !== 'table'), ['spot','solve']);
+    await until('page is live again', () => !els.modelBox.inert);
+    assert.deepEqual(errors, []);
+  });
+}
 
 test('after model reset the old list cannot clear a new lock at iteration zero', async t => {
   let release;

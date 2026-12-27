@@ -201,7 +201,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     built: false,
     formCfg: null,  // visible settings at build/load; independent of saved model metadata
     builtCfg: null, // actual engine config, including a loaded game's original model
-    staleGame: false, // another tab replaced the session on screen
+    staleGame: false, // the game on screen is not the server's: 'gone' (GTOpen was restarted) or 'other' (another one is open)
     savedStamp: null, // revision persisted by SAVE GAME / load
     savedName: null,  // on-disk name shown in the save chip
     cursor: [],     // action indices to the node being VIEWED
@@ -299,10 +299,11 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     saveChip.classList.toggle('hidden', canon.on);
     els.saveGame.classList.toggle('hidden', canon.on);
     if (canon.on) return;
-    const solved = S.built && lastIter >= 1;
-    els.saveGame.disabled = !solved || S.staleGame;
+    const solved = S.built && !S.staleGame && lastIter >= 1;
+    els.saveGame.disabled = !solved;
     if (!solved) {
-      saveChip.textContent = S.built ? 'no solve yet · SAVE needs one' : 'nothing built yet';
+      saveChip.textContent = S.staleGame ? 'nothing to save · that game is closed'
+        : S.built ? 'no solve yet · SAVE needs one' : 'nothing built yet';
       saveChip.dataset.tip = 'A save stores the solved strategies.';
       return;
     }
@@ -668,6 +669,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   });
 
   function resetGameControls(game) {
+    gameShown();
     lockBox.reset(game);
     trustDial?.update(null);
     S.syncingSeats = false;
@@ -987,6 +989,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   // A transport error, a malformed reply and an empty server are different.
   // Only the explicit no-game response authorizes the first build.
+  const noGame = e => e?.status === 400 && e.detail === 'no preflop game built yet';
   async function readSession() {
     try {
       const game = await api.pfSession();
@@ -995,7 +998,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       }
       return game;
     } catch (e) {
-      if (e.status === 400 && e.detail === 'no preflop game built yet') return null;
+      if (noGame(e)) return null;
       throw e;
     }
   }
@@ -1004,29 +1007,33 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // the one live game. Confirm even saved locks and locks at iteration zero.
   async function replaceGame(doing, install) {
     await initialGame;
-    if (S.staleGame || checking || switching || starting || heroBusy || lockBox.busy) return false;
+    if (checking || switching || starting || heroBusy || lockBox.busy) return false;
     checking = true;
     try {
       // The server might have restarted since the page opened. Check its
       // level before deciding which stamp to send. Preserve staged settings
       // if the initial read failed and a live session is discovered now.
       try { onServer(await api.version()); } catch { /* use the last known level */ }
+      await checkGame();
+      // With its own game gone, the page can still build or load one: the
+      // form is the user's. What is open now is read like an unknown session.
+      const lost = !!S.staleGame;
       let recovered;
-      if (!S.built && !knownEmpty) {
+      if (lost || (!S.built && !knownEmpty)) {
         try { recovered = await readSession(); }
         catch (e) { toast(`Cannot verify the current game. Try again. ${e.message}`, true); return false; }
       }
-      if (S.staleGame || starting || heroBusy || lockBox.busy) return false;
-      const stamp = lockBox.stamp || lockStamp(recovered?.lock_state);
+      if ((S.staleGame && !lost) || starting || heroBusy || lockBox.busy) return false;
+      const stamp = lost ? lockStamp(recovered?.lock_state) : lockBox.stamp || lockStamp(recovered?.lock_state);
       const legacy = legacyServer();
-      if (!legacy && !stamp && (S.built || recovered)) {
+      if (!legacy && !stamp && ((S.built && !lost) || recovered)) {
         toast('Refresh the page to verify the current preflop game.', true);
         return false;
       }
       const message = discardMessage(doing, recovered ? {
         running: recovered.state === 'running', unsaved: recovered.iteration > 0,
         count: recovered.lock_state?.lock_count ?? recovered.locks?.length,
-      } : {
+      } : lost ? {} : {
         running: S.solveRunning, unsaved: S.built && lastIter > 0 && !gameSaved(), count: lockBox.count,
       });
       if (message && !confirm(message)) return false;
@@ -1150,10 +1157,11 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // changed since the last build — one button does the right thing.
   els.solve.addEventListener('click', async () => {
     await initialGame;
-    if (S.staleGame || S.syncingSeats || starting || switching || heroBusy || lockBox.busy || S.solveRunning) return;
+    if (S.syncingSeats || starting || switching || heroBusy || lockBox.busy || S.solveRunning) return;
     els.solve.disabled = true;
     try {
-      if (!S.built || S.formCfg !== JSON.stringify(config())) {
+      await checkGame();
+      if (!S.built || S.staleGame || S.formCfg !== JSON.stringify(config())) {
         if (!(await buildGame())) return;
       }
       // staged table/hero edits apply here, so SOLVE is always one button:
@@ -1175,7 +1183,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       }
       await solveTree(lockBox.stamp || undefined);
     } catch (e) { toast(errText(e), true); progressHide(); }
-    finally { els.solve.disabled = S.staleGame; }
+    finally { els.solve.disabled = false; }
   });
 
   // The button beside the chart always re-solves the tree on screen. It
@@ -1197,8 +1205,10 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       renderModel();
       S.savedStamp = null; // strategies are moving away from any on-disk copy
       renderSaveState();
-    } catch (e) { toast(e.message, true); progressHide(); }
-    finally {
+    } catch (e) {
+      progressHide();
+      if (noGame(e)) gameChanged('gone'); else toast(e.message, true);
+    } finally {
       starting = false;
       lastPublicationKey = '';
       startPolling();
@@ -1290,7 +1300,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       renderSaveState();
       toast(`game saved — "${name}" (iter ${out.iteration})`);
       refreshSavedGames();
-    } catch (e) { toast(e.message, true); }
+    } catch (e) { if (noGame(e)) gameChanged('gone'); else toast(e.message, true); }
     finally { renderSaveState(); }
   });
 
@@ -1363,7 +1373,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     if (out.hero === undefined) {
       try {
         const hst = await api.pfStatus();
-        if (lockBox.stamp && hst?.session_id !== lockBox.session) { gameChanged(); return; }
+        if (lockBox.stamp && hst?.session_id !== lockBox.session) { gameChanged(lostTo(hst)); return; }
         hero = hst?.hero ?? null;
       } catch { /* older server: no hero on /status — flags stay explicit */ }
     }
@@ -1424,7 +1434,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     let st;
     try { st = await api.pfStatus(); } catch { return; }
     if (epoch !== pollEpoch || S.staleGame) return;
-    if (lockBox.stamp && st.session_id !== lockBox.session) { gameChanged(); return; }
+    if (lockBox.stamp && st.session_id !== lockBox.session) { gameChanged(lostTo(st)); return; }
     if (!st.state) return;
     const previous = lockBox.stamp;
     let externalSync = false;
@@ -1440,7 +1450,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         let session;
         try { session = await readSession(); } catch { return; } // retry on the next poll
         if (epoch !== pollEpoch || S.staleGame || heroBusy || lockBox.busy || lockBox.stamp !== previous) return;
-        if (session?.lock_state?.session_id !== lockBox.session) { gameChanged(); return; }
+        if (session?.lock_state?.session_id !== lockBox.session) { gameChanged(session ? 'other' : 'gone'); return; }
         if (lockStamp(session.lock_state) !== lockStamp(st)
           || !Array.isArray(session.seats) || session.seats.length !== S.positions.length
           || !session.seats.every(seat => seat && typeof seat === 'object')) return;
@@ -1640,22 +1650,53 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   }
 
   let refreshSeq = 0;
-  function gameChanged() {
-    S.staleGame = true;
+  // A status without a state has no game behind it.
+  const lostTo = st => (st?.state ? 'other' : 'gone');
+
+  /** Is the game on screen still the one on the server? Asked before SOLVE,
+   *  BUILD and LOAD: an idle page does not poll, so it cannot know yet that
+   *  GTOpen was restarted or that another tab opened a game. */
+  async function checkGame() {
+    if (!S.built || S.staleGame || !lockBox.stamp) return;
+    let st;
+    try { st = await api.pfStatus(); } catch { return; } // the request itself will say what is wrong
+    if (lockBox.stamp && st.session_id !== lockBox.session) gameChanged(lostTo(st));
+  }
+
+  // The game on screen is not the server's any more. Everything that acts on
+  // it goes dead, but the form stays the user's: SOLVE, BUILD and LOAD open
+  // the next game from here (`replaceGame`), and `gameShown` wakes the rest.
+  function gameChanged(why) {
+    S.staleGame = why;
     stopPolling(pollEpoch);
-    for (const control of [els.hero, els.applyBtn, els.stop, els.solve, els.saveGame, els.build, els.savedSel]) {
-      control.disabled = true;
-    }
+    S.solveRunning = false;
+    S.stopRequested = false;
+    S.lastState = null;
+    els.stop.classList.add('hidden');
+    for (const control of [els.hero, els.applyBtn, els.stop]) control.disabled = true;
+    renderSaveState();
     els.modelBox.inert = true;
     trustDial?.update(null);
+    progressHide();
     lockBox.hide();
     if (canon.on) return;
     clearRightPanel();
-    els.nodeTitle.textContent = 'Another game is open. Refresh the page to see it.';
+    els.nodeTitle.textContent = why === 'gone'
+      ? 'GTOpen was restarted and this game is closed. SOLVE builds it again, or load a saved game.'
+      : 'Another game is open now. Refresh the page to see it. SOLVE builds the game in the form instead.';
+  }
+
+  function gameShown() {
+    if (!S.staleGame) return;
+    S.staleGame = false;
+    els.modelBox.inert = false;
+    els.hero.disabled = false;
+    showStopping(false);
   }
 
   function nodeFailed(seq, error) {
     if (seq !== refreshSeq) return;
+    if (noGame(error) && !canon.on) { gameChanged('gone'); return; }
     clearRightPanel();
     toast(error.message, true);
     els.nodeTitle.textContent = 'Could not load this decision. ';
@@ -1674,7 +1715,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   async function refresh() {
     lockBox.suspend();
     if (canon.on) return refreshCanonical();
-    if (S.staleGame) { gameChanged(); return; }
+    if (S.staleGame) { if (!switching) gameChanged(S.staleGame); return; } // a build shows its own progress
     if (!S.built || switching || starting || lockBox.busy) return;
     if (lastIter < 2) {
       clearRightPanel(); // the table can still have locks after a model reset
@@ -1682,7 +1723,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       try {
         const list = lockBox.enabled && !lockBox.listCurrent && !S.solveRunning ? await api.pfLocks() : null;
         if (seq !== refreshSeq) return;
-        if (list && list.lock_state?.session_id !== lockBox.session) { gameChanged(); return; }
+        if (list && list.lock_state?.session_id !== lockBox.session) { gameChanged('other'); return; }
         if (list && lockStamp(list.lock_state) !== lockBox.stamp) { lastPublicationKey = ''; startPolling(); return; }
         lockBox.show(null, [], [], [], list);
       } catch (e) { nodeFailed(seq, e); }
@@ -1701,7 +1742,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       if (seq !== refreshSeq) return; // stale: superseded while in flight
       if (lockBox.stamp) {
         const stamp = lockStamp(view.publication);
-        if (view.publication?.session_id !== lockBox.session) { gameChanged(); return; }
+        if (view.publication?.session_id !== lockBox.session) { gameChanged('other'); return; }
         if (stamp !== lockBox.stamp || (lineView && stamp !== lockStamp(lineView.publication))
           || (list && stamp !== lockStamp(list.lock_state))) {
           // A solve or an edit landed between the two reads. Re-fetch a
@@ -2113,7 +2154,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       S.cursor = S.cursor.slice(0, target.index);
       await refresh();
       if (!els.lockPanel.classList.contains('hidden')) {
-        els.lockPanel.querySelector('.lock-toggle[aria-expanded="false"]')?.click();
+        lockBox.unfold();
         pointAt(els.lockPanel);
       }
     });

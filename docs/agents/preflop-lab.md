@@ -206,6 +206,14 @@ blend can't express sticky pools). Class order for 169-vectors: index
 
 ### Node locking beside the chart (issue 312)
 
+The box sits beside the chart only where a full-size chart leaves room (the
+chart area is at least `BESIDE_WIDTH` in web/js/preflop_locks.js, 1200 px, the
+same number as the container rule in app.css). Narrower, it goes above the
+chart, so the chart never shrinks for it. Until the player folds or opens it,
+it is open beside the chart and folded above it. Their choice is kept in
+localStorage (`gtopen.pflLockOpen`). A pick in the chart never opens a folded
+box; its heading names the pick.
+
 In the solver tree, follow the strip to a decision. Leave the hands unpicked
 to set frequencies for the arriving range. Click cells or use arrows and
 Space/Enter to pick hand classes. Esc drops the picks. Freeze keeps every
@@ -254,9 +262,11 @@ pre-solved GTO charts and decisions with no strategy have no lock editor.
   body of `solve`, `load`, `save`, `table`, `hero` and `trust`. The last three return
   `lock_state` for the next operation. A stale stamp or an edit during a solve
   gets 409. Older clients may omit the stamp. Only the explicit no-game
-  response means empty. Recheck a failed session read before replacing a
-  game. When another tab advances the revision, get the matching `session`
-  before sending the whole table again. `session` and `load` return
+  response means empty. A page that outlives its game (GTOpen restarted, or
+  another tab built one) says which it was and keeps the form, SOLVE, BUILD and
+  LOAD working. Each asks `status` first. Recheck a failed session read before
+  replacing a game. When another tab advances the revision, get the matching
+  `session` before sending the whole table again. `session` and `load` return
   `table_frozen` for the table's own freezes. The effective `frozen` mask
   includes HERO's temporary freezes. The save indicator and the lock list
   each belong to their own revision, even when a model reset leaves zero
