@@ -739,6 +739,54 @@ fn a_save_from_before_keeps_its_tree() {
     assert_eq!(again.spot.tree.nodes.len(), new.spot.tree.nodes.len());
 }
 
+/// Locks are stored by node number: a locked save with different stacks opens
+/// on the tree it was locked on, with each lock on its own decision.
+#[test]
+fn a_locked_save_with_different_stacks_keeps_its_locks() {
+    use crate::query::{LockMode, PathStep};
+    // the first player's answer to the second one's short all-in and a call
+    let line = [1, 2, 1].map(|index| PathStep::Action { index });
+    for old in [None, Some(true)] {
+        let mut c = cfg(
+            "Ks9d4c7h2s",
+            [R0, R1, R2],
+            10.0,
+            [100.0, 12.0, 100.0],
+            "100",
+            "60",
+        );
+        c.tree.old_unequal_stacks = old;
+        let (mut s, _) = solve(c, 3, Storage::Compressed, true, Algorithm::Dcfr);
+        s.lock_node(&[], LockMode::Freeze, "first".into()).unwrap();
+        s.lock_node(&line, LockMode::Freeze, "answer".into())
+            .unwrap();
+        s.ensure_symmetric();
+        let mut bytes = Vec::new();
+        super::save::save(&s, None, &mut bytes).unwrap();
+        let (mut opened, _) = super::save::load(&bytes[..], Storage::Compressed).unwrap();
+        assert_eq!(opened.locks.len(), 2);
+        for (node, kept) in &opened.locks {
+            // reading the text form may move the last digit
+            let near = |(a, b): (&f32, &f32)| (a - b).abs() < 1e-6;
+            assert!(kept.iter().zip(&s.locks[node]).all(near));
+            assert_eq!(kept.len(), s.locks[node].len());
+        }
+        // unlocking by the line itself finds both again
+        assert!(opened.unlock_node(&line).unwrap());
+        assert_eq!(opened.list_locks(), ["first"]);
+        let raises = if old.is_some() { 1 } else { 0 };
+        let node = |s: &MwSolver| {
+            let mut at = 0;
+            for i in [1, 2, 1] {
+                at = s.spot.tree.child(&s.spot.tree.nodes[at as usize], i);
+            }
+            s.spot.tree.nodes[at as usize].num_children
+        };
+        assert_eq!(node(&opened), 2 + raises);
+        assert_eq!(node(&s), 2 + raises);
+    }
+}
+
 #[test]
 fn save_load_rejects_trailing_bytes_and_enforces_node_limit() {
     let c = cfg("Ks9d4c7h2s", [R0, R1, R2], 30.0, [90.0; 3], "66", "a");
