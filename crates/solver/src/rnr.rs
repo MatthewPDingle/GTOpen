@@ -146,6 +146,7 @@ impl Solver {
         }
         if let Some(p) = kept.forgot {
             self.regrets[p].clear();
+            self.regret_epoch[p] = self.regret_epoch[p].wrapping_add(1);
         }
         self.iteration = clock;
         self.regrets_ahead = 0;
@@ -198,7 +199,11 @@ impl Solver {
                     preds: self.preds.as_ref().map(|b| b[v].duplicate()),
                 }));
             }
-            Some(_) => {}
+            Some(_) => {
+                if let (Some(f), Some(preds)) = (self.free_arenas.as_deref_mut(), &self.preds) {
+                    f.preds.get_or_insert_with(|| preds[f.villain].duplicate());
+                }
+            }
             None => self.free_arenas = None,
         }
     }
