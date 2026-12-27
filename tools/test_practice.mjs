@@ -71,7 +71,10 @@ assert.equal(g.off, true); assert.equal(g.loss, null); assert.equal(gradeOf(g), 
 assert.equal(graded({ ...TURN, chosen: 2 }, 2).off, false);
 assert.equal(graded({ ...TURN, ends: [true, false, true] }, 2).off, false);
 assert.equal(graded({ ...TURN, mine: [0.5, 0, 0.5] }, 2).off, false);
-assert.equal(graded({ ...TURN, freqs: [0.02, 0.9, 0.08] }, 0).off, false, 'a fold always has its price');
+const rareFold = { ...TURN, freqs: [0.02, 0.9, 0.08], evs: [0, -2.5, -3] };
+assert.equal(graded(rareFold, 0).off, false, 'a fold always has its price');
+assert.equal(graded(rareFold, 1).loss, 2.5);
+assert.equal(decisionRows(graded(rareFold, 1)).at(-1)[3], 'best');
 assert.equal(worstOf(['ok', 'bg', 'sm']), 'bg'); assert.equal(worstOf([]), '');
 // a small mistake
 assert.equal(gradeOf(graded({ ...TURN, evs: [0, -0.4, -6] }, 1)), 'sm');

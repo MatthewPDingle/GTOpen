@@ -247,7 +247,7 @@ export function createPostflopIcm(anchor, { seats = 2, seatNames = () => ['1st',
         others.value = formatStacks(icm);
         // as exact as the effective stack: a player who loses all of it must
         // have nothing left, or their bounty would not be paid
-        behind.forEach((b, i) => { b.value = icm.behind ? String(+icm.behind[i].toFixed(6)) : ''; });
+        behind.forEach((b, i) => { b.value = icm.behind ? String(icm.behind[i]) : ''; });
       }
       held = icm?.bounties || null;
       const names = held ? own.slice(0, held.seats.length).map((_, i) => String(i)) : [];
