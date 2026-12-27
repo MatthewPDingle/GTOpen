@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.73.5 - 2026-12-27
+## 1.73.6 - 2026-12-27
 
 - This version puts right what went wrong in earlier ones. What could lose your work or show a wrong number comes first.
 - My Hands keeps what you saved. Two windows that saved one session at the same moment lost it. A file dropped while GTOpen did not answer replaced a session you had checked, and a session begun with a typed hand replaced the one another device began that evening. With a full disk, CHECK ALL AGAIN also lost the results of the check before. And a hand typed in on your phone while your PC checked that session was gone when the check ended.
@@ -22,6 +22,14 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Another website can no longer stop a solve or throw your locks away through your browser.
 - Linux: `start.sh` finds an NVIDIA card's driver also on a computer with a long list of libraries and without `nvidia-smi`. It could say that there is none and build GTOpen without the card.
 - What is in the page works after a refresh, the rest arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found and fixed all but one of these (pull request 339).
+
+## 1.73.5 - 2026-12-27
+
+- Three players after the flop solve about ten times faster on the processor. This is for three-player spots that are not solved on an NVIDIA card, because there is none or the spot does not fit on it. On an M1 Max a turn went from 40 seconds to 3.4 for 30 rounds, a flop from four minutes to 24 seconds for one round and its accuracy check, and river spots are done almost at once. On four threads of an Intel server rivers took a thirteenth of the time, turns an eighth and a flop a seventh.
+- A solve takes as many rounds as before to the same accuracy.
+- With tournament prizes such a spot is about twice as fast, not ten times.
+- Reading EV and equity of a three-player spot in Browse is faster too, also after a solve on the card. So flops up to three times as big as before show them on the flop (with tournament prizes the limit stays). Above that the first street has no EVs, as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found and built it (pull request 341).
 
 ## 1.73.4 - 2026-12-27
 
