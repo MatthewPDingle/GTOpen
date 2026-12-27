@@ -14,12 +14,17 @@
 //! evaluator weights with exact ordered pair masses (`eval::order_masses`).
 //!
 //! Bounties fit the same tables: who takes one depends on the order of the
-//! hands and nothing else.
+//! hands and nothing else. So does a side game (`MwTreeConfig.side_gains`):
+//! a terminal then pays chips, net of rake, plus what each player gains when
+//! a given player wins the main pot.
 
 use std::collections::HashMap;
 
-use super::tree::{others, MwNode, MwTree, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP};
-use crate::icm::postflop::{IcmPricer, PostflopIcm};
+use super::tree::{others, payoff_table, MwNode, MwTree, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP};
+use crate::{
+    icm::postflop::{IcmPricer, PostflopIcm},
+    side_game::Gains,
+};
 
 /// Net chips (won minus put) for every player at a terminal, given each
 /// player's hand strength (higher wins), and for each live player who won the
@@ -75,10 +80,25 @@ fn settle(node: &MwNode, strength: [i32; NP]) -> ([f64; NP], [u32; NP]) {
     (std::array::from_fn(|i| won[i] - put[i]), last)
 }
 
-/// Per-terminal ICM payoff tables for a three-player tree.
+/// What a terminal's money is worth.
+enum Pricing {
+    /// Prize equity of the stacks after the hand.
+    Prizes {
+        pricer: Box<IcmPricer>,
+        reference: [f64; NP],
+    },
+    /// Chips net of rake, and the side game's money.
+    SideGame {
+        gains: Gains,
+        rake_pct: f64,
+        rake_cap: f64,
+    },
+}
+
+/// Per-terminal payoff tables for a three-player tree whose players are not
+/// paid in chips alone: tournament prizes or a side game.
 pub struct MwIcm {
-    pricer: IcmPricer,
-    reference: [f64; NP],
+    pricing: Pricing,
     /// (live, put bits) -> per-player 3x3 table, as `payoff_table`, and
     /// order corrections (see `MwIcm::order`).
     tables: HashMap<(u8, [u32; NP]), IcmTable>,
@@ -88,7 +108,8 @@ pub struct MwIcm {
 /// order corrections.
 type IcmTable = [([[f64; 3]; 3], [f64; 4]); NP];
 
-/// Prices already worked out, by final stacks and who took each bounty.
+/// Prices already worked out, by final stacks and who took each bounty (with
+/// a side game: by what each player put in and the order of the hands).
 pub type Priced = HashMap<([u64; NP], [u32; NP]), [f64; NP]>;
 
 impl MwIcm {
@@ -97,9 +118,30 @@ impl MwIcm {
         let share = cfg.starting_pot / NP as f64;
         let reference: [f64; NP] = std::array::from_fn(|i| cfg.stacks[i] + share);
         let pricer = IcmPricer::new(icm, reference.to_vec()).with_f32_puts(true);
+        Self::with_pricing(
+            tree,
+            Pricing::Prizes {
+                pricer: Box::new(pricer),
+                reference,
+            },
+        )
+    }
+
+    /// The tables of a cash game with a side game.
+    pub fn build_side(tree: &MwTree, gains: &Gains) -> Self {
+        Self::with_pricing(
+            tree,
+            Pricing::SideGame {
+                gains: gains.clone(),
+                rake_pct: tree.config.rake_pct,
+                rake_cap: tree.config.rake_cap,
+            },
+        )
+    }
+
+    fn with_pricing(tree: &MwTree, pricing: Pricing) -> Self {
         let mut me = MwIcm {
-            pricer,
-            reference,
+            pricing,
             tables: HashMap::new(),
         };
         let mut cache = Priced::new();
@@ -118,25 +160,62 @@ impl MwIcm {
         me
     }
 
-    /// Big blinds per unit of prize.
+    /// Big blinds per unit of prize (1 when no prizes are paid).
     pub fn scale(&self) -> f64 {
-        self.pricer.scale
+        match &self.pricing {
+            Pricing::Prizes { pricer, .. } => pricer.scale,
+            Pricing::SideGame { .. } => 1.0,
+        }
     }
 
+    /// Every player's prize equity at the root (empty when none are paid).
     pub fn start_equity(&self) -> &[f64] {
-        self.pricer.start_equity()
+        match &self.pricing {
+            Pricing::Prizes { pricer, .. } => pricer.start_equity(),
+            Pricing::SideGame { .. } => &[],
+        }
     }
 
-    /// Every player's ICM value for given hand strengths (higher wins).
+    /// Every player's value for given hand strengths (higher wins).
     pub fn values(&self, node: &MwNode, strength: [i32; NP], cache: &mut Priced) -> [f64; NP] {
+        let (pricer, reference) = match &self.pricing {
+            Pricing::Prizes { pricer, reference } => (pricer, reference),
+            Pricing::SideGame {
+                gains,
+                rake_pct,
+                rake_cap,
+            } => {
+                // how p does against o: 0 better, 1 tied, 2 worse
+                let against =
+                    |p: usize, o: usize| (strength[o].cmp(&strength[p]) as i8 + 1) as usize;
+                // only who beats whom matters, and who is still in
+                let order = [(0, 1), (0, 2), (1, 2)].map(|(p, o)| against(p, o) as u32);
+                let key = [order[0], order[1], order[2] + 3 * node.live as u32];
+                return *cache
+                    .entry((node.put.map(|x| x.to_bits() as u64), key))
+                    .or_insert_with(|| {
+                        let live = (0..NP).filter(|&i| node.live & (1 << i) != 0);
+                        let best = live.clone().map(|i| strength[i]).max().unwrap_or(0);
+                        let mut first = live.filter(|&i| strength[i] == best);
+                        // who wins the main pot alone, if anyone does
+                        let winner = first.next().filter(|_| first.next().is_none());
+                        std::array::from_fn(|p| {
+                            let (q, r) = others(p);
+                            let chips = payoff_table(node, p, *rake_pct, *rake_cap);
+                            chips[against(p, q)][against(p, r)]
+                                + winner.map_or(0.0, |w| gains[w][p])
+                        })
+                    });
+            }
+        };
         let (net, last) = settle(node, strength);
-        let after: [f64; NP] = std::array::from_fn(|i| self.reference[i] + net[i]);
-        let out = self.pricer.knocked_out(&after);
+        let after: [f64; NP] = std::array::from_fn(|i| reference[i] + net[i]);
+        let out = pricer.knocked_out(&after);
         let takers: [u32; NP] = std::array::from_fn(|q| last[q] * (out >> q & 1));
         *cache
             .entry((after.map(f64::to_bits), takers))
             .or_insert_with(|| {
-                let v = self.pricer.value(&after, |q| takers[q]);
+                let v = pricer.value(&after, |q| takers[q]);
                 [v[0], v[1], v[2]]
             })
     }

@@ -22,6 +22,8 @@ const MAGIC: &[u8] = b"GTOSOLVE2\n";
 /// Tournament (ICM) saves: older binaries refuse them instead of continuing
 /// the arenas as a chip-EV game.
 const MAGIC_ICM: &[u8] = b"GTOSOLVE3\n";
+/// Saves of a cash game with a side game: older binaries would drop it.
+const MAGIC_SIDE_GAME: &[u8] = b"GTOSOLVE4\n";
 
 #[derive(Serialize, Deserialize)]
 struct Header {
@@ -178,6 +180,8 @@ impl Solver {
         let mut w = BufWriter::new(file);
         let magic = if self.spot.config.tree.icm.is_some() {
             MAGIC_ICM
+        } else if self.spot.config.tree.side_gains.is_some() {
+            MAGIC_SIDE_GAME
         } else {
             MAGIC
         };
@@ -242,7 +246,7 @@ impl Solver {
         let mut r = BufReader::new(file);
         let mut magic = [0u8; 10];
         r.read_exact(&mut magic).map_err(|e| e.to_string())?;
-        if magic != MAGIC && magic != MAGIC_ICM {
+        if magic != MAGIC && magic != MAGIC_ICM && magic != MAGIC_SIDE_GAME {
             return Err("not a solver save file".to_string());
         }
         let mut header_line = Vec::new();

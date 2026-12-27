@@ -9,12 +9,15 @@
 //! A refresh on the card is held to the host's in
 //! `a_refresh_on_the_card_matches_the_host_refresh`.
 use super::*;
-use crate::preflop::{
-    equity::EquityTable,
-    leaf3::{constant_net3, OUTPUTS3},
-    leafnet::constant_net,
-    three_way::tests::small,
-    PreflopConfig,
+use crate::{
+    preflop::{
+        equity::EquityTable,
+        leaf3::{constant_net3, OUTPUTS3},
+        leafnet::constant_net,
+        three_way::tests::small,
+        PreflopConfig,
+    },
+    side_game::SideGame,
 };
 
 fn table() -> Arc<EquityTable> {
@@ -38,16 +41,21 @@ fn pattern(scale: f32, tilt: f32) -> Vec<f32> {
 /// prices the check-down (the normal plans); without it the coupled kernels do
 /// (the only way large-game mode prices them).
 fn game(n: usize, blockers: bool, exact: bool) -> PreflopSolver {
+    game_with(n, blockers, exact, None)
+}
+
+fn game_with(n: usize, blockers: bool, exact: bool, side_game: Option<SideGame>) -> PreflopSolver {
     let mut posts = vec![0.0; n];
     posts[n - 2] = 0.5;
     posts[n - 1] = 1.0;
-    let cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
+    let mut cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
         "positions": (0..n).map(|p| format!("P{p}")).collect::<Vec<_>>(), "stack": 30.0,
         "posts": posts, "limp": true, "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 3,
         "add_allin": true, "rake_pct": 5.0, "rake_cap": 2.0, "realization": "leafnet",
         "card_removal": blockers,
     }))
     .unwrap();
+    cfg.side_game = side_game;
     let mut s = PreflopSolver::new(cfg, table()).unwrap();
     if exact {
         s.set_three_way_table(small()).unwrap();
@@ -265,6 +273,45 @@ fn learning_with_the_three_player_net_mirrors_the_cpu() {
         assert!(
             effect > 50.0 * noise.max(1e-4),
             "3-way table {exact}, {plan} plan: the net moves regrets by only {effect}"
+        );
+    }
+}
+
+/// A game with a side game reads the three-player net through its own prices:
+/// a pot is worth something else to every seat, and the net's share of the
+/// pot is taken of the pot before rake.
+#[test]
+fn a_side_game_reads_the_net_as_the_cpu_does() {
+    let squid = SideGame::Squid {
+        amount: 3.0,
+        held: vec![0, 2, 0, 0],
+        raised_from: 0,
+        raised_amount: 0.0,
+        pots_left: None,
+    };
+    for (blockers, exact) in [(true, false), (false, true)] {
+        let at = format!("blockers {blockers}, 3-way table {exact}");
+        let mut s = game_with(4, blockers, exact, Some(squid.clone()));
+        set_net(&mut s, FIRST);
+        for _ in 0..20 {
+            s.iterate();
+        }
+        s.refresh_leaf_values().unwrap();
+        assert!(s.refresh_leaf3_values().unwrap().priced > 0, "{at}");
+        let mut g = engine(&s, "server");
+        assert!(g.has_leaf3() && g.icm.is_some(), "{at}");
+        let (cpu, gpu) = (s.gaps_and_evs(), g.gaps_and_evs().unwrap());
+        assert!(close(&cpu, &gpu), "{at}: cpu {cpu:?} gpu {gpu:?}");
+        let moved = moved_by_the_net(&mut s);
+        assert!(moved > SEEN, "{at}: the net moves values by only {moved}");
+        for _ in 0..10 {
+            g.iterate(&mut s).unwrap();
+        }
+        g.sync_to_cpu(&mut s).unwrap();
+        let (cpu, gpu) = (s.gaps_and_evs(), g.gaps_and_evs().unwrap());
+        assert!(
+            close(&cpu, &gpu),
+            "{at}, after learning: cpu {cpu:?} gpu {gpu:?}"
         );
     }
 }

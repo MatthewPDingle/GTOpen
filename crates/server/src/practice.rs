@@ -308,7 +308,7 @@ pub(crate) async fn act(
             "put": node.put,
             // what the house takes: the winner's gain is that much short of
             // what the other player put in
-            "rake": if s.spot.icm.is_some() { 0.0 } else { (node.put[0].min(node.put[1]) - node.t_win).max(0.0) },
+            "rake": if s.spot.config.tree.icm.is_some() { 0.0 } else { (node.put[0].min(node.put[1]) - node.t_win).max(0.0) },
             "end": end,
         }))
     })

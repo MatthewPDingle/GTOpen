@@ -180,6 +180,10 @@ pub struct MwSpotRequest {
     /// Tournament payouts: terminals pay ICM prize-equity changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     icm: Option<solver::icm::postflop::PostflopIcm>,
+    /// A side game of the table: what each player gains when a given one wins
+    /// the pot, in bb (rows: the winner, first to act first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    side_gains: Option<solver::side_game::Gains>,
     /// The players' seat names in action order (labels only; kept in saves).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     seats: Option<[String; NP]>,
@@ -226,6 +230,7 @@ fn spot_request_from_config(config: &MwSpotConfig) -> MwSpotRequest {
         allin_threshold: Some(t.allin_threshold * 100.0),
         add_allin: t.add_allin,
         icm: t.icm.clone(),
+        side_gains: t.side_gains.clone(),
         seats: clean_seats(config.seats.clone()),
     }
 }
@@ -268,6 +273,7 @@ fn spot_config(req: &MwSpotRequest) -> Result<MwSpotConfig, String> {
     t.allin_threshold = a / 100.0;
     t.add_allin = req.add_allin;
     t.icm = req.icm.clone();
+    t.side_gains = req.side_gains.clone();
     let seats = clean_seats(req.seats.clone());
     Ok(MwSpotConfig {
         board: req.board.clone(),
@@ -1176,6 +1182,7 @@ mod seat_tests {
             allin_threshold: Some(67.0),
             add_allin: true,
             icm: None,
+            side_gains: None,
             seats,
         }
     }
@@ -1348,6 +1355,7 @@ mod hardening_tests {
             allin_threshold: Some(85.0),
             add_allin: false,
             icm: None,
+            side_gains: None,
             seats: None,
         }
     }

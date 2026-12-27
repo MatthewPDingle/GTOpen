@@ -111,6 +111,12 @@ pub struct TreeConfig {
     /// change instead of chips (see `icm::postflop`). The tree is unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icm: Option<crate::icm::postflop::PostflopIcm>,
+    /// A side game of the table (`side_game`): `[w][p]` is what player p
+    /// gains, in bb, when player w wins the pot (OOP first). Paid on top of
+    /// the chips, never raked; a split pot pays nothing of it. Not with
+    /// `icm`. The tree is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_gains: Option<crate::side_game::Gains>,
 }
 
 fn default_allin_threshold() -> f64 {
@@ -121,10 +127,10 @@ fn default_max_raises() -> u8 {
 }
 
 impl TreeConfig {
-    /// Rake or ICM payoffs make the game general-sum: exploitability
-    /// compares best responses with the players' actual values.
+    /// Rake, ICM payoffs or a side game make the game general-sum:
+    /// exploitability compares best responses with the players' actual values.
     pub fn general_sum(&self) -> bool {
-        self.rake_pct > 0.0 || self.icm.is_some()
+        self.rake_pct > 0.0 || self.icm.is_some() || self.side_gains.is_some()
     }
 }
 
@@ -142,6 +148,7 @@ impl Default for TreeConfig {
             max_raises: default_max_raises(),
             carry_aggressor_through_checks: None,
             icm: None,
+            side_gains: None,
         }
     }
 }

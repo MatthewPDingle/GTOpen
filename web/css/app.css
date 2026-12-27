@@ -1866,6 +1866,21 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
   border:1px solid var(--line2); border-radius:3px; padding:4px 6px; font-size:11px; line-height:1.5;
   min-height:0; margin-top:4px; }
 .pfl-icm .pfl-icm-adv p { margin:7px 0 0; overflow-wrap:anywhere; }
+/* A side game in the Preflop Lab (web/js/preflop_side_game.js): the fields of the game picked. */
+.pfl-side-game { grid-column:1 / -1; border:1px solid var(--line); border-radius:4px; padding:8px; }
+.pfl-side-game[hidden], .pfl-side-worth[hidden] { display:none; }
+.pfl-side-game > label, .pfl-side-more > label { margin-top:6px; }
+.pfl-side-game > label:first-child { margin-top:0; }
+.pfl-side .pfl-side-game input { flex:none; width:72px; }
+.pfl-side-field { margin-top:8px; font-size:12px; color:var(--ink-dim); }
+.pfl-side-seats { display:grid; grid-template-columns:repeat(auto-fill, minmax(46px, 1fr)); gap:4px; margin-top:5px; }
+.pfl-side-seats button { padding:5px 0; font:11px var(--font-data); color:var(--ink-faint); background:none;
+  border:1px solid var(--line2); border-radius:3px; cursor:pointer; }
+.pfl-side-seats button.active { color:var(--accent); background:var(--accent-soft); border-color:var(--accent); }
+.pfl-side-seats.held label { flex-direction:column; align-items:stretch; gap:2px; font:11px var(--font-data); text-align:center; }
+.pfl-side .pfl-side-seats.held input { width:100%; min-width:0; box-sizing:border-box; padding:4px 2px; text-align:center; }
+.pfl-side-game .pfl-side-more { margin-bottom:0; }
+.pfl-side-worth { margin:8px 0 0; font-size:11px; line-height:1.45; color:var(--ink-dim); }
 .pfl-saved-value-note { margin:8px 0; color:#e4c377; font-size:11px; line-height:1.4; }
 
 /* --------------------- 2 or 3 players (Setup/Solve Postflop) ------------------ */
@@ -1916,6 +1931,13 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 .postflop-icm .pfl-grid2 label[hidden] { display: none; }
 .postflop-icm .pfl-grid2 input { width: 100%; min-width: 0; box-sizing: border-box; }
 .postflop-icm textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 48px; margin-top: 0; }
+
+/* The side game of a flop from the Preflop Lab, under them */
+.postflop-side { margin: 10px 0 0; }
+.postflop-side[hidden], .postflop-side p[hidden] { display: none; }
+.postflop-side label.check { display: flex; align-items: center; gap: 8px; font-size: 12px; width: fit-content; }
+.postflop-side label.check input { width: auto; }
+.postflop-side p { margin: 4px 0 0; font-size: 11px; line-height: 1.45; color: var(--ink-dim); }
 
 /* ---- Best size (size-sweep reports, best_size.js) ---- */
 #rep-sweep-viewer { padding: 18px; min-width: 0; }

@@ -247,10 +247,13 @@ pub struct OwnTree {
 
 impl OwnTree {
     /// The sizes of a tree, or None for a tree an example cannot describe
-    /// (tournament payouts, or the tree shape of saves from before
-    /// September 2026).
+    /// (tournament payouts, a side game, or the tree shape of saves from
+    /// before September 2026).
     pub fn of(tree: &TreeConfig) -> Option<OwnTree> {
-        if tree.icm.is_some() || tree.carry_aggressor_through_checks == Some(true) {
+        if tree.icm.is_some()
+            || tree.side_gains.is_some()
+            || tree.carry_aggressor_through_checks == Some(true)
+        {
             return None;
         }
         Some(OwnTree {
@@ -318,6 +321,7 @@ impl OwnTree {
             max_raises: self.max_raises,
             carry_aggressor_through_checks: None,
             icm: None,
+            side_gains: None,
         }
     }
 

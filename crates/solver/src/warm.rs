@@ -451,6 +451,7 @@ impl Solver {
             && self.spot.board == next.board
             && a.icm.is_none()
             && b.icm.is_none()
+            && a.side_gains == b.side_gains
             && DEPTH_REACH.contains(&(depth(b) / depth(a)))
             && (0..2).all(|p| shared_weight(&self.spot, next, p) >= RANGE_REACH)
     }
@@ -481,6 +482,9 @@ impl Solver {
         // the regrets are in the units of the payoffs
         if self.spot.config.tree.icm.is_some() != from.spot.config.tree.icm.is_some() {
             return Err("one solve pays prizes and the other chips".into());
+        }
+        if self.spot.config.tree.side_gains != from.spot.config.tree.side_gains {
+            return Err("the side games of the two solves differ".into());
         }
         Ok(())
     }

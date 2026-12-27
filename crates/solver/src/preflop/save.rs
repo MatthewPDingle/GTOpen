@@ -72,6 +72,11 @@ pub(super) const MAGIC_BOUNTIES: &[u8] = b"GTOPREFLOPD\n";
 // game on the formula alone, so it must refuse. Version 14, written "E". A
 // superset of v13 (each earlier feature may be present or not).
 pub(super) const MAGIC_LEAF_ICM: &[u8] = b"GTOPREFLOPE\n";
+// A side game (stand-up, squid) changes every payoff but not the tree's
+// shape: an older binary would drop `side_game` and continue the arenas as a
+// game without it, so it must refuse. Version 15, written "F". A superset of
+// v14 (each earlier feature may be present or not).
+pub(super) const MAGIC_SIDE_GAME: &[u8] = b"GTOPREFLOPF\n";
 
 fn legacy_multiway_equity_model() -> String {
     "legacy_product".into()
@@ -222,7 +227,9 @@ impl PreflopSolver {
     fn write_game(&self, path: &str) -> Result<(), String> {
         let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
         let mut w = BufWriter::new(file);
-        let magic = if self.cfg.leaf_net_icm.is_some() {
+        let magic = if self.cfg.side_game.is_some() {
+            MAGIC_SIDE_GAME
+        } else if self.cfg.leaf_net_icm.is_some() {
             MAGIC_LEAF_ICM
         } else if self.cfg.has_bounties() {
             MAGIC_BOUNTIES
@@ -309,10 +316,13 @@ impl PreflopSolver {
             && magic != MAGIC_LEAF3
             && magic != MAGIC_BOUNTIES
             && magic != MAGIC_LEAF_ICM
+            && magic != MAGIC_SIDE_GAME
         {
             return Err("not a preflop game save".to_string());
         }
-        let leaf_icm = magic == MAGIC_LEAF_ICM;
+        let side_game = magic == MAGIC_SIDE_GAME;
+        // from v15 on the payout net is present or not, like the rest
+        let leaf_icm = magic == MAGIC_LEAF_ICM || side_game;
         // from v14 on bounties are present or not, like the rest
         let bounties = magic == MAGIC_BOUNTIES || leaf_icm;
         // from v13 on the three-player net is present or not, like the rest
@@ -358,7 +368,13 @@ impl PreflopSolver {
             return Err("preflop v4 save is missing its heads-up realization model".into());
         }
         let header: Header = serde_json::from_value(raw_header).map_err(|e| e.to_string())?;
-        if leaf_icm != header.config.leaf_net_icm.is_some() {
+        if side_game != header.config.side_game.is_some() {
+            return Err(
+                "saves of a game with a side game require preflop v15 format and its settings"
+                    .into(),
+            );
+        }
+        if !side_game && leaf_icm != header.config.leaf_net_icm.is_some() {
             return Err(
                 "saves of a game with the payout net require preflop v14 format and the net's name"
                     .into(),
@@ -467,6 +483,7 @@ mod tests {
         let cfg = PreflopConfig {
             bb_ante: 0.0,
             splash: 0.0,
+            side_game: None,
             leaf_net: None,
             leaf_net_3p: None,
             leaf_net_icm: None,

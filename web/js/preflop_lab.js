@@ -25,6 +25,7 @@ import { createLeafNet, NEW_GAME_MODEL, valueTip } from './preflop_leafnet.js';
 import { blockersConfig, blockersOf } from './preflop_blockers.js';
 import { anteBy, anteConfig, anteOf, sameAnte, usesBbAnte } from './preflop_ante.js';
 import { createSplashBox, sameSplash, usesSplash } from './preflop_splash.js';
+import { createSideGame, sameSideGame, usesSideGame } from './preflop_side_game.js';
 import { JAM_PCT_DEFAULT, jamConfig, jamPct, jamPctOf, sameJam, scenarioJamPct } from './preflop_jam.js';
 import { BRUSH_ACTIONS, DRAW_ORDER, pureBrush, setShare, brushParts, handBrush, brushText, rangeTotals, copyChart, pasteChart,
   wheelActions, nudgeHand, rememberMix, mixBrush, sameMix } from './preflop_brush.js';
@@ -120,11 +121,16 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const seatStacks = createSeatStacks(els, positionsFor, () => estSoon());
   const straddle = createStraddle(els, positionsFor, () => estSoon());
   localStorage.removeItem(OLD_LEARNED_STORE);
-  // The splash box gives way to tournament payouts: no splash pot in a tournament.
+  // The splash box and the side game give way to tournament payouts: a tournament has neither.
   const splashBox = createSplashBox(els.splash);
-  const syncSplash = () => splashBox.hold('icm' in icmControls.scenario());
-  const icmControls = createIcmControls(els, positionsFor, () => { syncSplash(); estSoon(); }, seatStacks);
-  syncSplash();
+  const sideGame = createSideGame({ select: els.sideGame, box: els.sideGameBox, players: els.players }, positionsFor, () => estSoon());
+  const syncCashOnly = () => {
+    const payouts = 'icm' in icmControls.scenario();
+    splashBox.hold(payouts);
+    sideGame.hold(payouts);
+  };
+  const icmControls = createIcmControls(els, positionsFor, () => { syncCashOnly(); estSoon(); }, seatStacks);
+  syncCashOnly();
   const leafNets = createLeafNet();
   // a new game prices three-player flops with the three-player net only on a server that knows it
   // and has blockers in a tournament game only on one that takes the two together
@@ -626,7 +632,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     // after the rake fields: ICM re-reads them as the numbers to restore
     icmControls.restore(p);
     splashBox.set(p.splash);
-    syncSplash();
+    sideGame.restore(p);
+    syncCashOnly();
     // Scenarios configure fresh games and carry no model choice: picking one
     // goes back to the default net after a loaded game showed its own, and
     // starts fresh when the loaded game was valued another way than a new
@@ -646,6 +653,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     ante: +els.ante.value, anteBy: anteBy(els.anteBy.value), rakePct: +els.rakePct.value, rakeCap: +els.rakeCap.value,
     rakeType: els.rakeType.value,
     splash: splashBox.amount(),
+    ...sideGame.scenario(),
     // ICM owns the rake fields while it is on (they show 0): last, so its
     // remembered numbers replace the zero the form is displaying
     ...icmControls.scenario(),
@@ -661,6 +669,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       k === 'rakeType' ? sameRakeType(s, cur) :
       k === 'ante' || k === 'anteBy' ? sameAnte(s, cur) :
       k === 'splash' ? sameSplash(s, cur) :
+      k === 'sideGame' ? sameSideGame(s, cur, positionsFor(cur.players)) :
       k === 'straddle' ? Number(s.straddle || 0) === v :
       k === 'straddleType' || k === 'straddleSeat' || k === 'straddleFirst' || k === 'straddleAmounts' ? String(s[k] || '') === v :
       k === 'opens' || k === 'mult' ? String(s[k]).replace(/\s/g, '') === String(v).replace(/\s/g, '') : s[k] === v);
@@ -756,11 +765,13 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     try { e = await api.pfEstimate(config()); }
     catch (err) {
       if (seq !== estSeq) return; // superseded by a newer request
+      sideGame.showWorth(null);
       els.estimate.textContent = `\u26a0 ${err.message}`;
       els.estimate.classList.add('bad');
       return;
     }
     if (seq !== estSeq) return; // stale response: a newer one is coming
+    sideGame.showWorth(e.side_gains);
     // how big the game is, what memory it needs and where it will solve
     let view;
     try { view = estimateView(e); }
@@ -831,6 +842,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       ...straddleConfig(positions, currentScenario()),
       ...anteConfig(els.ante.value, els.anteBy.value),
       ...splashBox.config(),
+      ...sideGame.config(),
       limp: els.limp.checked,
       open_raises: nums(els.opens.value),
       raise_mults: nums(els.mult.value),
@@ -920,6 +932,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       sizing: usesSituationalSizes(cfg),
       bbAnte: usesBbAnte(cfg),
       splash: usesSplash(cfg),
+      sideGame: usesSideGame(cfg),
       threeBetRake: usesThreeBetRake(cfg),
     };
     if (Object.values(requestedFeatures).some(Boolean)) {
@@ -1165,7 +1178,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     // loaded numbers as the ones to give back when it is turned off
     icmControls.load(cfg);
     splashBox.set(cfg.splash);
-    syncSplash();
+    sideGame.load(cfg);
+    syncCashOnly();
     S.activeModel = cfg.realization || 'static';
     leafNets.load(cfg);
     S.built = true;

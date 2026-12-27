@@ -947,6 +947,54 @@ fn icm_river_terminals_match_exact_three_hand_icm() {
     check_terminals(c, 23);
 }
 
+/// A side game: chips net of rake and what the winner of the main pot wins
+/// and costs the others, whatever the order of the hands.
+#[test]
+fn side_game_terminals_match_brute_force() {
+    let gains = vec![
+        vec![6.0, -4.0, -2.0],
+        vec![-1.0, 1.5, -0.5],
+        vec![-5.0, 2.0, 10.0],
+    ];
+    for (board, stacks, seed) in [
+        ("Ks9d4c7h2s", [60.0, 60.0, 60.0], 31),
+        ("Ks9d4c7h", [25.0, 140.0, 60.0], 32),
+    ] {
+        let mut c = cfg(board, [R0, R1, R2], 30.0, stacks, "50 a", "a");
+        (c.tree.rake_pct, c.tree.rake_cap) = (0.05, 4.0);
+        c.tree.side_gains = Some(gains.clone());
+        check_terminals(c.clone(), seed);
+        // the values behind the tables: a pot by hand
+        let spot = MwSpot::new(c).unwrap();
+        let side = spot.icm.as_ref().unwrap();
+        let mut cache = crate::multiway::icm::Priced::new();
+        let node = spot
+            .tree
+            .nodes
+            .iter()
+            .filter(|n| n.kind == KIND_TERM_SHOWDOWN && n.live == 0b111)
+            .max_by(|a, b| a.put.iter().sum::<f32>().total_cmp(&b.put.iter().sum()))
+            .unwrap();
+        let put = node.put.map(f64::from);
+        let v = side.values(node, [1, 3, 2], &mut cache);
+        // player 1 has them all beaten: everybody's money less the 4 bb rake
+        assert!((v[0] - (-put[0] - 1.0)).abs() < 1e-4, "{v:?}");
+        assert!(
+            (v[2] - (-put[2] - 0.5)).abs() < 1e-4 || stacks[0] != 60.0,
+            "{v:?}"
+        );
+        // the best two split: nobody wins the side game
+        let v = side.values(node, [1, 3, 3], &mut cache);
+        assert!((v[0] + put[0]).abs() < 1e-4, "{v:?}");
+        let all: f64 = v.iter().sum();
+        assert!((all + 4.0).abs() < 1e-3, "{v:?}");
+        // the short stack takes the main pot, the side pot goes elsewhere
+        let v = side.values(node, [3, 1, 2], &mut cache);
+        let all: f64 = v.iter().sum::<f64>();
+        assert!((all + 4.0).abs() < 1e-3 && v[0] > 6.0, "{v:?}");
+    }
+}
+
 /// Two players who bust in the same hand: whoever had more chips finishes
 /// higher. Also where a third of the pot is no round number, so that what they
 /// put in and what they had differ by the last digit of an f32.

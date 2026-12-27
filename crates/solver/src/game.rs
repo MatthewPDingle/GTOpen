@@ -106,7 +106,8 @@ pub struct Spot {
     /// hand_perm[p][k][i] = index in hands[p] of suit_perms[k] applied to
     /// hands[p][i] (the permuted combo is guaranteed to exist in range).
     pub hand_perm: [Vec<Vec<u16>>; 2],
-    /// Per-player terminal payoffs when the spot pays tournament prizes.
+    /// Per-player terminal payoffs when the spot pays tournament prizes or
+    /// has a side game.
     pub icm: Option<std::sync::Arc<crate::icm::postflop::HuIcmPayoffs>>,
 }
 
@@ -341,8 +342,15 @@ impl Spot {
             hand_perm[1].swap(0, id);
         }
 
-        let icm = match &config.tree.icm {
-            Some(icm) => {
+        let icm = match (&config.tree.icm, &config.tree.side_gains) {
+            (Some(_), Some(_)) => return Err(crate::side_game::NOT_WITH_ICM.into()),
+            (None, Some(gains)) => {
+                crate::side_game::validate_gains(gains, 2)?;
+                Some(std::sync::Arc::new(
+                    crate::icm::postflop::HuIcmPayoffs::build_side(&tree, gains),
+                ))
+            }
+            (Some(icm), None) => {
                 match strictness {
                     Strictness::Strict => {
                         icm.validate(2, config.tree.effective_stack, config.tree.rake_pct)?
@@ -355,7 +363,7 @@ impl Spot {
                     crate::icm::postflop::HuIcmPayoffs::build(&tree, icm),
                 ))
             }
-            None => None,
+            (None, None) => None,
         };
         Ok(Spot {
             icm,
@@ -372,8 +380,8 @@ impl Spot {
         })
     }
 
-    /// Player p's payoff at fold terminal `node_idx`: chips, or its ICM
-    /// prize change in bb equivalents.
+    /// Player p's payoff at fold terminal `node_idx`: chips (with what a side
+    /// game adds), or its ICM prize change in bb equivalents.
     #[inline]
     pub fn fold_payoff(&self, node_idx: u32, node: &crate::tree::Node, p: usize) -> f32 {
         match &self.icm {
