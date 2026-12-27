@@ -28,8 +28,7 @@ extern "C" __global__ void copy_root(
 // read it via reach_src.
 template<int NA>
 __device__ __forceinline__ void down_action_impl(
-    const u32* __restrict__ nodes, int start, int count,
-    const int* __restrict__ node_player,
+    u32 n, int actor, int nh_a,
     const int* __restrict__ node_na,
     const u64* __restrict__ node_data_off,
     const u32* __restrict__ node_children_start,
@@ -38,21 +37,30 @@ __device__ __forceinline__ void down_action_impl(
     const float* __restrict__ regrets0, const float* __restrict__ regrets1,
     const long long* __restrict__ lock_off,
     const float* __restrict__ lock_sigma,
-    float* reach0, float* reach1,
-    int nh0, int nh1)
+    float* reach0, float* reach1)
 {
-    int b = blockIdx.x;
-    if (b >= count) return;
-    u32 n = nodes[start + b];
-    int actor = node_player[n];
     const int na = NA == 0 ? node_na[n] : NA;
     u64 doff = node_data_off[n];
     u32 cs = node_children_start[n];
     const float* regs = actor == 0 ? regrets0 : regrets1;
     float* reach_a = actor == 0 ? reach0 : reach1;
-    int nh_a = actor == 0 ? nh0 : nh1;
-    u32 src = actor == 0 ? rsrc0[n] : rsrc1[n];
+    const u32* rsrc_a = actor == 0 ? rsrc0 : rsrc1;
+    u32 src = rsrc_a[n];
     const float* parent_reach = reach_a + (u64)src * nh_a;
+
+    u32 cslot[NA > 0 ? NA : 1];
+    __shared__ u32 sh_cslot[8];
+    bool small = na <= 8;
+    if (NA > 0) {
+        for (int a = 0; a < NA; a++) {
+            cslot[a] = rsrc_a[children[cs + a]];
+        }
+    } else if (small) {
+        for (int a = threadIdx.x; a < na; a += blockDim.x) {
+            sh_cslot[a] = rsrc_a[children[cs + a]];
+        }
+        __syncthreads();
+    }
 
     long long loff = lock_off[n];
     if (loff >= 0) {
@@ -61,15 +69,14 @@ __device__ __forceinline__ void down_action_impl(
         for (int i = threadIdx.x; i < nh_a; i += blockDim.x) {
             float pr = parent_reach[i];
             for (int a = 0; a < na; a++) {
-                u32 child = children[cs + a];
-                reach_a[(u64)(actor == 0 ? rsrc0[child] : rsrc1[child]) * nh_a + i] = pr * sig[a * nh_a + i];
+                u32 dst_slot = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : rsrc_a[children[cs + a]]);
+                reach_a[(u64)dst_slot * nh_a + i] = pr * sig[a * nh_a + i];
             }
         }
         return;
     }
 
-    float rc[8];
-    bool small = na <= 8;
+    float rc[NA > 0 ? NA : 8];
     for (int i = threadIdx.x; i < nh_a; i += blockDim.x) {
         float sum = 0.f;
         for (int a = 0; a < na; a++) {
@@ -80,7 +87,7 @@ __device__ __forceinline__ void down_action_impl(
         float pr = parent_reach[i];
         float uni = pr / (float)na;
         for (int a = 0; a < na; a++) {
-            u32 child = children[cs + a];
+            u32 dst_slot = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : rsrc_a[children[cs + a]]);
             float r = small ? rc[a] : regs[doff + (u64)a * nh_a + i];
             float v;
             if (sum > 1e-12f) {
@@ -88,7 +95,7 @@ __device__ __forceinline__ void down_action_impl(
             } else {
                 v = uni;
             }
-            reach_a[(u64)(actor == 0 ? rsrc0[child] : rsrc1[child]) * nh_a + i] = v;
+            reach_a[(u64)dst_slot * nh_a + i] = v;
         }
     }
 }
@@ -108,11 +115,15 @@ extern "C" __global__ void down_action(
     int nh0, int nh1)
 {
     if (blockIdx.x >= (u32)count) return;
-    const int na = node_na[nodes[start + blockIdx.x]];
-    if (na == 2) down_action_impl<2>(nodes, start, count, node_player, node_na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
-    else if (na == 3) down_action_impl<3>(nodes, start, count, node_player, node_na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
-    else if (na == 4) down_action_impl<4>(nodes, start, count, node_player, node_na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
-    else down_action_impl<0>(nodes, start, count, node_player, node_na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1, nh0, nh1);
+    u32 n = nodes[start + blockIdx.x];
+    int actor = node_player[n];
+    int nh_a = actor == 0 ? nh0 : nh1;
+    if (nh_a <= 0) return;
+    const int na = node_na[n];
+    if (na == 2) down_action_impl<2>(n, actor, nh_a, node_na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1);
+    else if (na == 3) down_action_impl<3>(n, actor, nh_a, node_na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1);
+    else if (na == 4) down_action_impl<4>(n, actor, nh_a, node_na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1);
+    else down_action_impl<0>(n, actor, nh_a, node_na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1);
 }
 
 // Down sweep, chance edges at one level: child reach = parent reach with
@@ -128,12 +139,18 @@ extern "C" __global__ void down_chance(
     if (e >= count) return;
     u32 pn = parents[start + e], cn = childs[start + e];
     u64 cm = 1ull << cards[start + e];
-    const float* pr0 = reach0 + (u64)rsrc0[pn] * nh0;
-    const float* pr1 = reach1 + (u64)rsrc1[pn] * nh1;
-    for (int i = threadIdx.x; i < nh0; i += blockDim.x)
-        reach0[(u64)rsrc0[cn] * nh0 + i] = (mask0[i] & cm) ? 0.f : pr0[i];
-    for (int j = threadIdx.x; j < nh1; j += blockDim.x)
-        reach1[(u64)rsrc1[cn] * nh1 + j] = (mask1[j] & cm) ? 0.f : pr1[j];
+    if (nh0 > 0) {
+        const float* pr0 = reach0 + (u64)rsrc0[pn] * nh0;
+        float* dst0 = reach0 + (u64)rsrc0[cn] * nh0;
+        for (int i = threadIdx.x; i < nh0; i += blockDim.x)
+            dst0[i] = (mask0[i] & cm) ? 0.f : pr0[i];
+    }
+    if (nh1 > 0) {
+        const float* pr1 = reach1 + (u64)rsrc1[pn] * nh1;
+        float* dst1 = reach1 + (u64)rsrc1[cn] * nh1;
+        for (int j = threadIdx.x; j < nh1; j += blockDim.x)
+            dst1[j] = (mask1[j] & cm) ? 0.f : pr1[j];
+    }
 }
 
 // Up sweep, fold terminals: cfv[i] = amount * (compatible opponent reach).
@@ -181,11 +198,12 @@ extern "C" __global__ void up_fold(
     }
     float T = total_parts[0];
     float amount = node_player[n] == p ? node_tlose[n] : node_twin[n];
+    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
         u32 sc = same_p[i];
         float same_r = sc != SENTINEL ? ro[sc] : 0.f;
         float valid = (float)(T - s[pc1[i]] - s[pc2[i]]) + same_r;
-        cfv[(u64)cfv_slot[n] * nh_max + i] = amount * valid;
+        cfv_n[i] = amount * valid;
     }
 }
 
@@ -242,8 +260,9 @@ extern "C" __global__ void up_show(
         reach_sh[k] = ro[o_idx[ob + k]];
     }
     // zero my full cfv span (hands missing from this river's sorted list stay 0)
+    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
-        cfv[(u64)cfv_slot[n] * nh_max + i] = 0.f;
+        cfv_n[i] = 0.f;
     __syncthreads();
     // Blocked inclusive scan of reach_sh into prefix, overlapped with the 52
     // per-card inclusive prefix scans (warps 1-2 run while warp 0 scans chunk_sum).
@@ -340,16 +359,20 @@ extern "C" __global__ void up_show(
         float tot2 = card_tot[c2];
         float low2 = l2 > 0 ? __uint_as_float(card_sh[o2 + l2 - 1]) : 0.f;
         float high2 = tot2 - (u2 > 0 ? __uint_as_float(card_sh[o2 + u2 - 1]) : 0.f);
-        float tot_c = tot1 + tot2;
         float lower_c = low1 + low2;
         float higher_c = high1 + high2;
-        u32 sc = same_p[i];
-        float same_r = sc != SENTINEL ? ro[sc] : 0.f;
-        float valid = total - tot_c + same_r;
         lower -= lower_c;
         higher -= higher_c;
-        float tied = valid - lower - higher;
-        cfv[(u64)cfv_slot[n] * nh_max + i] = win * lower + lose * higher + tie * tied;
+        if (tie != 0.f) {
+            float tot_c = tot1 + tot2;
+            u32 sc = same_p[i];
+            float same_r = sc != SENTINEL ? ro[sc] : 0.f;
+            float valid = total - tot_c + same_r;
+            float tied = valid - lower - higher;
+            cfv_n[i] = win * lower + lose * higher + tie * tied;
+        } else {
+            cfv_n[i] = win * lower + lose * higher;
+        }
     }
 }
 
@@ -373,6 +396,7 @@ extern "C" __global__ void up_chance(
     u32 t0 = cc_start[n];
     u32 t1 = t0 + cc_count[n];
     float inv = node_cdiv[n];
+    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
         u64 hm = mask_p[i];
         float acc = 0.f;
@@ -383,7 +407,7 @@ extern "C" __global__ void up_chance(
             int idx = k == 0 ? i : (int)hand_perm_p[(u64)k * nh_p + i];
             acc += cfv[(u64)cfv_slot[cc_child[t]] * nh_max + idx];
         }
-        cfv[(u64)cfv_slot[n] * nh_max + i] = acc * inv;
+        cfv_n[i] = acc * inv;
     }
 }
 
@@ -391,7 +415,7 @@ extern "C" __global__ void up_chance(
 // sigma and apply the DCFR/CFR+ update; opponent nodes sum children.
 template<int NA>
 __device__ __forceinline__ void up_action_impl(
-    const u32* __restrict__ nodes, int start, int count, int p,
+    u32 n, int p,
     const int* __restrict__ node_player, const int* __restrict__ node_na,
     const u64* __restrict__ node_data_off,
     const u32* __restrict__ node_children_start,
@@ -406,12 +430,24 @@ __device__ __forceinline__ void up_action_impl(
                                     // captured graphs stay iteration-invariant
     int nh_p, int nh_max)
 {
-    float pos = disc[0], neg = disc[1], ds = disc[2];
-    int b = blockIdx.x;
-    if (b >= count) return;
-    u32 n = nodes[start + b];
     const int na = NA == 0 ? node_na[n] : NA;
     u32 cs = node_children_start[n];
+    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
+
+    u32 cslot[NA > 0 ? NA : 1];
+    __shared__ u32 sh_cslot[8];
+    bool small = na <= 8;
+    if (NA > 0) {
+        for (int a = 0; a < NA; a++) {
+            cslot[a] = cfv_slot[children[cs + a]];
+        }
+    } else if (small) {
+        for (int a = threadIdx.x; a < na; a += blockDim.x) {
+            sh_cslot[a] = cfv_slot[children[cs + a]];
+        }
+        __syncthreads();
+    }
+
     if (node_player[n] == p) {
         long long loff = lock_off[n];
         if (loff >= 0) {
@@ -419,17 +455,20 @@ __device__ __forceinline__ void up_action_impl(
             const float* sig = lock_sigma + loff;
             for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
                 float out = 0.f;
-                for (int a = 0; a < na; a++)
-                    out += sig[a * nh_p + i] * cfv[(u64)cfv_slot[children[cs + a]] * nh_max + i];
-                cfv[(u64)cfv_slot[n] * nh_max + i] = out;
+                for (int a = 0; a < na; a++) {
+                    u32 cs_a = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : cfv_slot[children[cs + a]]);
+                    out += sig[a * nh_p + i] * cfv[(u64)cs_a * nh_max + i];
+                }
+                cfv_n[i] = out;
             }
             return;
         }
+        float pos = disc[0], neg = disc[1], ds = disc[2];
         u64 doff = node_data_off[n];
         const float* rp = reach_p_buf + (u64)rsrc_p[n] * nh_p;
+        float uni = 1.f / (float)na;
         // register-cache regrets and child values for the common small-na case
-        float rc[8], vc[8];
-        bool small = na <= 8;
+        float rc[NA > 0 ? NA : 8], vc[NA > 0 ? NA : 8];
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float sum = 0.f;
             for (int a = 0; a < na; a++) {
@@ -437,13 +476,13 @@ __device__ __forceinline__ void up_action_impl(
                 if (small) rc[a] = r;
                 sum += r > 0.f ? r : 0.f;
             }
-            float uni = 1.f / (float)na;
             float reach = rp[i];
             float out = 0.f;
             for (int a = 0; a < na; a++) {
                 float r = small ? rc[a] : regrets_p[doff + (u64)a * nh_p + i];
                 float sig = sum > 1e-12f ? (r > 0.f ? r : 0.f) / sum : uni;
-                float v = cfv[(u64)cfv_slot[children[cs + a]] * nh_max + i];
+                u32 cs_a = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : cfv_slot[children[cs + a]]);
+                float v = cfv[(u64)cs_a * nh_max + i];
                 if (small) vc[a] = v;
                 out += sig * v;
                 // Independent of the completed node value: use this action's
@@ -458,14 +497,16 @@ __device__ __forceinline__ void up_action_impl(
                 float d = r > 0.f ? pos : neg;
                 regrets_p[idx] = r * d + (val - out);
             }
-            cfv[(u64)cfv_slot[n] * nh_max + i] = out;
+            cfv_n[i] = out;
         }
     } else {
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float acc = 0.f;
-            for (int a = 0; a < na; a++)
-                acc += cfv[(u64)cfv_slot[children[cs + a]] * nh_max + i];
-            cfv[(u64)cfv_slot[n] * nh_max + i] = acc;
+            for (int a = 0; a < na; a++) {
+                u32 cs_a = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : cfv_slot[children[cs + a]]);
+                acc += cfv[(u64)cs_a * nh_max + i];
+            }
+            cfv_n[i] = acc;
         }
     }
 }
@@ -487,13 +528,14 @@ extern "C" __global__ void up_action(
     int nh_p, int nh_max)
 {
     if (blockIdx.x >= (u32)count) return;
-    const int na = node_na[nodes[start + blockIdx.x]];
+    u32 n = nodes[start + blockIdx.x];
+    const int na = node_na[n];
     // Compile-time common action counts keep working arrays in registers.
     // The generic implementation retains arbitrary action-menu support.
-    if (na == 2) up_action_impl<2>(nodes, start, count, p, node_player, node_na, node_data_off, node_children_start, children, regrets_p, strat_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, nh_p, nh_max);
-    else if (na == 3) up_action_impl<3>(nodes, start, count, p, node_player, node_na, node_data_off, node_children_start, children, regrets_p, strat_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, nh_p, nh_max);
-    else if (na == 4) up_action_impl<4>(nodes, start, count, p, node_player, node_na, node_data_off, node_children_start, children, regrets_p, strat_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, nh_p, nh_max);
-    else up_action_impl<0>(nodes, start, count, p, node_player, node_na, node_data_off, node_children_start, children, regrets_p, strat_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, nh_p, nh_max);
+    if (na == 2) up_action_impl<2>(n, p, node_player, node_na, node_data_off, node_children_start, children, regrets_p, strat_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, nh_p, nh_max);
+    else if (na == 3) up_action_impl<3>(n, p, node_player, node_na, node_data_off, node_children_start, children, regrets_p, strat_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, nh_p, nh_max);
+    else if (na == 4) up_action_impl<4>(n, p, node_player, node_na, node_data_off, node_children_start, children, regrets_p, strat_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, nh_p, nh_max);
+    else up_action_impl<0>(n, p, node_player, node_na, node_data_off, node_children_start, children, regrets_p, strat_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, nh_p, nh_max);
 }
 
 // Copy the first n floats (used to extract the root cfv span).
@@ -521,17 +563,28 @@ extern "C" __global__ void up_action_eval(
     const u32* __restrict__ cfv_slot, float* cfv,
     int nh_p, int nh_max)
 {
+    __shared__ u32 sh_cslot[8];
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
     int na = node_na[n];
     u32 cs = node_children_start[n];
+    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
+    bool small = na > 0 && na <= 8;
+    if (small) {
+        for (int a = threadIdx.x; a < na; a += blockDim.x) {
+            sh_cslot[a] = cfv_slot[children[cs + a]];
+        }
+        __syncthreads();
+    }
     if (node_player[n] != p) {
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float acc = 0.f;
-            for (int a = 0; a < na; a++)
-                acc += cfv[(u64)cfv_slot[children[cs + a]] * nh_max + i];
-            cfv[(u64)cfv_slot[n] * nh_max + i] = acc;
+            for (int a = 0; a < na; a++) {
+                u32 cs_a = small ? sh_cslot[a] : cfv_slot[children[cs + a]];
+                acc += cfv[(u64)cs_a * nh_max + i];
+            }
+            cfv_n[i] = acc;
         }
         return;
     }
@@ -545,37 +598,42 @@ extern "C" __global__ void up_action_eval(
         const float* sig = lock_sigma + loff;
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float out = 0.f;
-            for (int a = 0; a < na; a++)
-                out += sig[a * nh_p + i] * cfv[(u64)cfv_slot[children[cs + a]] * nh_max + i];
-            cfv[(u64)cfv_slot[n] * nh_max + i] = out;
+            for (int a = 0; a < na; a++) {
+                u32 cs_a = small ? sh_cslot[a] : cfv_slot[children[cs + a]];
+                out += sig[a * nh_p + i] * cfv[(u64)cs_a * nh_max + i];
+            }
+            cfv_n[i] = out;
         }
         return;
     }
     if (mode == 0) {
+        u32 cs0 = small ? sh_cslot[0] : cfv_slot[children[cs]];
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-            float best = cfv[(u64)cfv_slot[children[cs]] * nh_max + i];
+            float best = cfv[(u64)cs0 * nh_max + i];
             for (int a = 1; a < na; a++) {
-                float v = cfv[(u64)cfv_slot[children[cs + a]] * nh_max + i];
+                u32 cs_a = small ? sh_cslot[a] : cfv_slot[children[cs + a]];
+                float v = cfv[(u64)cs_a * nh_max + i];
                 if (v > best) best = v;
             }
-            cfv[(u64)cfv_slot[n] * nh_max + i] = best;
+            cfv_n[i] = best;
         }
     } else {
         u64 doff = node_data_off[n];
+        float uni = 1.f / (float)na;
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float sum = 0.f;
             for (int a = 0; a < na; a++) {
                 float s = strat_p[doff + (u64)a * nh_p + i];
                 sum += s > 0.f ? s : 0.f;
             }
-            float uni = 1.f / (float)na;
             float out = 0.f;
             for (int a = 0; a < na; a++) {
                 float s = strat_p[doff + (u64)a * nh_p + i];
                 float sig = sum > 1e-12f ? (s > 0.f ? s : 0.f) / sum : uni;
-                out += sig * cfv[(u64)cfv_slot[children[cs + a]] * nh_max + i];
+                u32 cs_a = small ? sh_cslot[a] : cfv_slot[children[cs + a]];
+                out += sig * cfv[(u64)cs_a * nh_max + i];
             }
-            cfv[(u64)cfv_slot[n] * nh_max + i] = out;
+            cfv_n[i] = out;
         }
     }
 }
