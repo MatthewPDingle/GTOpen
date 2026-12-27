@@ -26,9 +26,12 @@ starting_pot, stacks[3], sizes[3 streets]{bet, raise}, rake_pct, rake_cap,
 max_raises, allin_threshold (a percent), add_allin, seats[3]?, icm?,
 side_gains?}`;
 `/api/mw/solve` (adds `engine`: `auto|gpu|cpu`, `algorithm`), `stop`, `status`
-(echoes `spot_request`), `node {path}` and `exploit {path, exploiter}` in the
-heads-up reply shapes with three `players` (plus `put`, `live`, `ev_skipped`),
-`save|load {name}`, `saves`. No locks, runouts or reports. ONE postflop spot is
+(echoes `spot_request`, `solves`, `locks_moved`), `node {path}`, `exploit {path, exploiter}`,
+node locking (`/api/mw/lock`, `unlock`, `locks`, `locks/list`, `locks/clear`, `locks/history`,
+`locks/undo`, `locks/redo` — matching the heads-up request/reply shapes, rejecting mutations
+with `409 Conflict` while a solve runs; supported on CPU and CUDA F32/Q16/SmallNumbers while
+preserving suit isomorphism), `save|load {name}` (`GTOMW4` when carrying locks or explicit
+isomorphism settings), `saves`. No full least-exploitable fits, runouts or reports. ONE postflop spot is
 loaded at a time: `/api/spot`, `/api/load`, `/api/mw/spot` and `/api/mw/load`
 each drop the other kind's session. Per-hand `eq` is showdown equity against
 both other ranges; EVs are pot-share, so the three range EVs sum to the pot

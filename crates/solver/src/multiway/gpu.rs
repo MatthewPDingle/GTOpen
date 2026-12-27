@@ -550,7 +550,7 @@ fn arena_bytes(layout: &Layout, storage: Storage, algo: Algorithm) -> u64 {
     }
 }
 
-fn table_bytes(spot: &MwSpot, layout: &Layout, river_slots: usize) -> u64 {
+fn table_bytes(spot: &MwSpot, layout: &Layout, river_slots: usize, lock_sigma_bytes: u64) -> u64 {
     let gpu_nn = layout.order.len() as u64;
     let children = layout.num_children as u64;
     // suit permutations: one per child, and the hands under each
@@ -571,6 +571,7 @@ fn table_bytes(spot: &MwSpot, layout: &Layout, river_slots: usize) -> u64 {
         + spot.hands.iter().map(|h| h.len() as u64 * 64).sum::<u64>()
         + twins
         + counts
+        + lock_sigma_bytes
 }
 
 /// Bytes of one reach on the device.
@@ -626,6 +627,7 @@ fn plan_bytes(
     (storage, small): (Storage, Option<RiverMode>),
     algo: Algorithm,
     river_slots: usize,
+    lock_sigma_bytes: u64,
 ) -> GpuBytes {
     let entry = reach_entry(small);
     let nh: [usize; NP] = std::array::from_fn(|k| spot.hands[k].len());
@@ -657,7 +659,7 @@ fn plan_bytes(
             .map(|k| (reach_slots[k] * nh[k] * entry) as u64)
             .sum(),
         values: (2 * width as u64 + layout.num_roots as u64) * nh_max * 4,
-        tables: table_bytes(spot, layout, river_slots),
+        tables: table_bytes(spot, layout, river_slots, lock_sigma_bytes),
     }
 }
 
@@ -673,6 +675,7 @@ fn choose(
     budget: u64,
     opts: &MwGpuOptions,
     river_slots: usize,
+    lock_sigma_bytes: u64,
 ) -> Result<(Storage, Option<RiverMode>, Vec<Vec<u8>>, GpuBytes), String> {
     let nh: [usize; NP] = std::array::from_fn(|k| spot.hands[k].len());
     let nh_max = *nh.iter().max().unwrap() as u64;
@@ -715,7 +718,15 @@ fn choose(
                 } else {
                     vec![all.clone()]
                 };
-                let b = plan_bytes(spot, layout, &single, kind, algo, river_slots);
+                let b = plan_bytes(
+                    spot,
+                    layout,
+                    &single,
+                    kind,
+                    algo,
+                    river_slots,
+                    lock_sigma_bytes,
+                );
                 if b.total() <= budget {
                     single
                 } else {
@@ -735,7 +746,15 @@ fn choose(
                         Some(g) => g,
                         None => {
                             let singles: Vec<Vec<u8>> = all.iter().map(|&c| vec![c]).collect();
-                            let b = plan_bytes(spot, layout, &singles, kind, algo, river_slots);
+                            let b = plan_bytes(
+                                spot,
+                                layout,
+                                &singles,
+                                kind,
+                                algo,
+                                river_slots,
+                                lock_sigma_bytes,
+                            );
                             if smallest.map_or(true, |x| b.total() < x.total()) {
                                 smallest = Some(b);
                             }
@@ -745,7 +764,15 @@ fn choose(
                 }
             }
         };
-        let b = plan_bytes(spot, layout, &groups, kind, algo, river_slots);
+        let b = plan_bytes(
+            spot,
+            layout,
+            &groups,
+            kind,
+            algo,
+            river_slots,
+            lock_sigma_bytes,
+        );
         if b.total() <= budget {
             return Ok((kind.0, kind.1, groups, b));
         }
@@ -1200,11 +1227,30 @@ pub fn estimate_device_bytes(spot: &MwSpot, algo: Algorithm) -> (u64, u64) {
 /// `estimate_device_bytes`, then the least memory a solve needs when it may
 /// use small numbers ([`SmallNumbers::ToFit`]).
 pub fn estimate_with_small(spot: &MwSpot, algo: Algorithm) -> (u64, u64, u64) {
-    estimate(spot, algo, true)
+    estimate_with(spot, algo, true, true, 0)
+}
+
+/// Like `estimate_with_small`, using `s`'s live isomorphism mode, storage
+/// compatibility (`SmallNumbers::ToFit` is disabled when `s.storage == F32`),
+/// and active lock buffer bytes.
+pub fn estimate_solver_with_small(s: &MwSolver) -> (u64, u64, u64) {
+    let lock_bytes: u64 = s.locks.values().map(|v| v.len() as u64 * 4).sum();
+    let with_small = s.storage != Storage::F32;
+    estimate_with(&s.spot, s.algo, with_small, s.use_isomorphism, lock_bytes)
 }
 
 fn estimate(spot: &MwSpot, algo: Algorithm, with_small: bool) -> (u64, u64, u64) {
-    let Ok(layout) = Layout::build(spot, true, None) else {
+    estimate_with(spot, algo, with_small, true, 0)
+}
+
+fn estimate_with(
+    spot: &MwSpot,
+    algo: Algorithm,
+    with_small: bool,
+    use_iso: bool,
+    lock_sigma_bytes: u64,
+) -> (u64, u64, u64) {
+    let Ok(layout) = Layout::build(spot, use_iso, None) else {
         return (0, 0, 0);
     };
     let rivers = terminals(spot, &layout).river_keys.len();
@@ -1214,8 +1260,17 @@ fn estimate(spot: &MwSpot, algo: Algorithm, with_small: bool) -> (u64, u64, u64)
     } else {
         vec![all.clone()]
     };
-    let full =
-        plan_bytes(spot, &layout, &single, (Storage::F32, None), algo, rivers).total() + HEADROOM;
+    let full = plan_bytes(
+        spot,
+        &layout,
+        &single,
+        (Storage::F32, None),
+        algo,
+        rivers,
+        lock_sigma_bytes,
+    )
+    .total()
+        + HEADROOM;
     let singles: Vec<Vec<u8>> = all.iter().map(|&c| vec![c]).collect();
     let max_na = max_actions(spot);
     let storage = if max_na > MAX_ACTIONS_Q {
@@ -1223,11 +1278,31 @@ fn estimate(spot: &MwSpot, algo: Algorithm, with_small: bool) -> (u64, u64, u64)
     } else {
         Storage::Compressed
     };
-    let min = plan_bytes(spot, &layout, &singles, (storage, None), algo, rivers).total() + HEADROOM;
+    let min = plan_bytes(
+        spot,
+        &layout,
+        &singles,
+        (storage, None),
+        algo,
+        rivers,
+        lock_sigma_bytes,
+    )
+    .total()
+        + HEADROOM;
     let min = min.min(full);
     let small = if with_small && can_be_small(spot, algo) {
         let kind = (Storage::Compressed, Some(RiverMode::CompactU8Sqrt));
-        plan_bytes(spot, &layout, &singles, kind, algo, rivers).total() + HEADROOM
+        plan_bytes(
+            spot,
+            &layout,
+            &singles,
+            kind,
+            algo,
+            rivers,
+            lock_sigma_bytes,
+        )
+        .total()
+            + HEADROOM
     } else {
         min
     };
@@ -1482,6 +1557,7 @@ pub struct MwGpuSolver {
     f_up_chance: CudaFunction,
     f_up_action: CudaFunction,
     f_up_action_q: CudaFunction,
+    f_scale: CudaFunction,
     sweeps: Vec<Sweep>,
     nh: [i32; NP],
     nh_max: i32,
@@ -1490,6 +1566,10 @@ pub struct MwGpuSolver {
     /// The showdown kernel runs in its lean shared-memory layout.
     show_lean: bool,
     bufs: Bufs,
+    /// Node locks and metadata active on the device (mirrored back in `to_cpu`).
+    locks: HashMap<u32, Vec<f32>>,
+    lock_labels: HashMap<u32, String>,
+    locks_moved: bool,
     use_iso: bool,
     /// None when every branch of the tree is swept.
     twins: Option<DevTwins>,
@@ -1532,7 +1612,7 @@ impl MwGpuSolver {
         Self::build(spot, algo, None, opts, None)
     }
 
-    /// Continue from a CPU solver's state (any storage; locks unsupported).
+    /// Continue from a CPU solver's state (any storage; node locks supported).
     pub fn from_solver(s: &MwSolver) -> Result<MwGpuSolver, String> {
         Self::from_solver_with(s, &MwGpuOptions::default())
     }
@@ -1548,8 +1628,8 @@ impl MwGpuSolver {
         opts: &MwGpuOptions,
         ready: Option<MwGpuReady>,
     ) -> Result<MwGpuSolver, String> {
-        if !s.locks.is_empty() {
-            return Err("the GPU solver does not support node locks yet".into());
+        if opts.clusters.is_some() && !s.locks.is_empty() {
+            return Err("clustered GPU solves do not support node locks".into());
         }
         let mut g = Self::build(s.spot.clone(), s.algo, Some(s), opts, ready)?;
         g.iteration = s.iteration;
@@ -1564,6 +1644,15 @@ impl MwGpuSolver {
         opts: &MwGpuOptions,
         ready: Option<MwGpuReady>,
     ) -> Result<MwGpuSolver, String> {
+        if opts.no_isomorphism
+            && init.is_some_and(|s| s.use_isomorphism && !s.locks.is_empty())
+            && spot.suit_perms.len() > 1
+        {
+            return Err(
+                "cannot disable suit isomorphism on GPU while canonical node locks are active"
+                    .into(),
+            );
+        }
         let use_iso = !opts.no_isomorphism && init.is_none_or(|s| s.use_isomorphism);
         let ready = ready.filter(|r| r.use_iso == use_iso && opts.clusters.is_none());
         let MwGpuReady {
@@ -1575,15 +1664,79 @@ impl MwGpuSolver {
             Some(ready) => ready,
             None => MwGpuReady::build(&spot, use_iso, opts.clusters)?,
         };
+        let gpu_nn = layout.nodes.len();
+        let mut lock_off_host = vec![-1i64; gpu_nn];
+        let mut lock_sigma_host: Vec<f32> = Vec::new();
+        let (locks, lock_labels, locks_moved) = if let Some(s) = init {
+            let mut keys: Vec<u32> = s.locks.keys().copied().collect();
+            keys.sort_unstable();
+            for orig_n in keys {
+                let sigma = &s.locks[&orig_n];
+                let node = spot.tree.nodes.get(orig_n as usize).ok_or_else(|| {
+                    format!(
+                        "lock at node {orig_n}: index out of range (tree has {} nodes)",
+                        spot.tree.nodes.len()
+                    )
+                })?;
+                if node.kind != KIND_ACTION {
+                    return Err(format!("lock at node {orig_n}: not an action node"));
+                }
+                let expected = node.num_children as usize * spot.hands[node.player as usize].len();
+                if sigma.len() != expected {
+                    return Err(format!(
+                        "lock at node {orig_n}: sigma has {} entries, expected {expected}",
+                        sigma.len()
+                    ));
+                }
+                let d = layout.nodes.binary_search(&orig_n).map_err(|_| {
+                    format!(
+                        "lock at node {orig_n} is on a mirrored branch not swept with suit isomorphism"
+                    )
+                })?;
+                lock_off_host[d] = lock_sigma_host.len() as i64;
+                lock_sigma_host.extend_from_slice(sigma);
+            }
+            (s.locks.clone(), s.lock_labels.clone(), s.locks_moved())
+        } else {
+            (HashMap::new(), HashMap::new(), false)
+        };
+        let lock_sigma_bytes = (lock_sigma_host.len() * 4) as u64;
         let start = Start {
             solver: init.filter(|s| s.iteration > 0),
             no_sums,
         };
-        debug_assert!(
-            start.solver.is_some()
-                || init.is_none_or(|s| s.regrets.iter().chain(&s.strat).all(Store::is_blank)),
-            "a solver at iteration 0 holds a solve"
-        );
+        #[cfg(debug_assertions)]
+        if start.solver.is_none() {
+            if let Some(s) = init {
+                // Verify every action node swept under `s`'s own isomorphism
+                // mode holds blank arenas (mirrored twins can still hold stale
+                // copies from an earlier `ensure_symmetric` before an unlock
+                // when `use_iso` is flipped off at iteration 0).
+                let canon_nodes: Option<Vec<u32>> = if s.use_isomorphism && !use_iso {
+                    Layout::build(&spot, true, None).ok().map(|l| l.nodes)
+                } else {
+                    None
+                };
+                let check_nodes: &[u32] = canon_nodes.as_deref().unwrap_or(&layout.nodes);
+                let mut buf = Vec::new();
+                for &orig_n in check_nodes {
+                    let node = &spot.tree.nodes[orig_n as usize];
+                    if node.kind != KIND_ACTION {
+                        continue;
+                    }
+                    let p = node.player as usize;
+                    let k = node.num_children as usize * spot.hands[p].len();
+                    buf.resize(k, 0f32);
+                    for store in [&s.regrets[p], &s.strat[p]] {
+                        unsafe { store.read_f32(orig_n, node.data_offset, k, &mut buf) };
+                        debug_assert!(
+                            buf.iter().all(|v| v.to_bits() == 0),
+                            "a solver at iteration 0 holds non-zero swept arena data at node {orig_n}"
+                        );
+                    }
+                }
+            }
+        }
         let ctx = CudaContext::new(0).map_err(e)?;
         let stream = ctx.new_stream().map_err(e)?;
         // One stream: cross-stream event tracking is unnecessary and its
@@ -1601,8 +1754,15 @@ impl MwGpuSolver {
         if opts.small == SmallNumbers::ToFit && init.is_some_and(|s| s.storage == Storage::F32) {
             opts.small = SmallNumbers::Never; // they start from 16-bit ones
         }
-        let (storage, small, groups, bytes) =
-            choose(&spot, &layout, algo, budget, &opts, term.river_keys.len())?;
+        let (storage, small, groups, bytes) = choose(
+            &spot,
+            &layout,
+            algo,
+            budget,
+            &opts,
+            term.river_keys.len(),
+            lock_sigma_bytes,
+        )?;
         let mut plan = Plan::build(&spot, &layout, term, &groups)?;
         let mut runs = layout.runs(&spot);
 
@@ -1755,7 +1915,6 @@ impl MwGpuSolver {
             Some(count) => Some(stream.clone_htod(count).map_err(e)?),
             None => None,
         };
-        let gpu_nn = layout.order.len();
         let bufs = Bufs {
             action: up32(&plan.action)?,
             chance: up32(&plan.chance)?,
@@ -1824,8 +1983,8 @@ impl MwGpuSolver {
                 up32(&plan.cpos[2])?,
             ],
             rank_pair: up32(&plan.rank_pair)?,
-            lock_off: stream.clone_htod(&vec![-1i64; gpu_nn]).map_err(e)?,
-            lock_sigma: stream.alloc_zeros::<f32>(1).map_err(e)?,
+            lock_off: stream.clone_htod(&lock_off_host).map_err(e)?,
+            lock_sigma: upf(&lock_sigma_host)?,
             disc: stream.alloc_zeros::<f32>(4).map_err(e)?,
             arenas,
         };
@@ -1848,6 +2007,7 @@ impl MwGpuSolver {
             })?,
             f_up_action: func("mw_up_action")?,
             f_up_action_q: func("mw_up_action_q")?,
+            f_scale: func("mw_scale")?,
             sweeps: plan.sweeps,
             nh: nh.map(|x| x as i32),
             nh_max: nh_max as i32,
@@ -1859,6 +2019,9 @@ impl MwGpuSolver {
                 .map(|t| (t + 31) / 32 * 32)
                 .filter(|&t| (32..=256).contains(&t)),
             bufs,
+            locks,
+            lock_labels,
+            locks_moved,
             use_iso,
             twins,
             runs,
@@ -2141,6 +2304,8 @@ impl MwGpuSolver {
                                     ps(0),
                                     ps(1),
                                     ps(2),
+                                    self.p(&b.lock_sigma),
+                                    self.p(&b.lock_off),
                                     reach[0],
                                     reach[1],
                                     reach[2],
@@ -2454,6 +2619,8 @@ impl MwGpuSolver {
                                     self.p(&rsc[p]),
                                     psc,
                                     self.p(&ssc[p]),
+                                    self.p(&b.lock_sigma),
+                                    self.p(&b.lock_off),
                                     self.p(&b.reach_slot[p]),
                                     self.p(&b.reach[p]),
                                     self.p(&b.disc),
@@ -2586,6 +2753,7 @@ impl MwGpuSolver {
                 None => self.traversal(part / parts, part % parts)?,
             }
         }
+        self.locks_moved = false;
         Ok(true)
     }
 
@@ -2714,11 +2882,75 @@ impl MwGpuSolver {
         }))
     }
 
+    /// Scale device strategy sums (or their per-node scales) by `k` (> 0).
+    fn scale_averages(&mut self, k: f32) -> Result<(), String> {
+        let scale_slice = |buf: &CudaSlice<f32>| -> Result<(), String> {
+            let n = buf.len() as u64;
+            if n == 0 {
+                return Ok(());
+            }
+            let blocks = (buf.len().div_ceil(BLOCK as usize)).clamp(1, 65535) as i32;
+            launch!(
+                self.stream,
+                &self.f_scale,
+                Self::cfg(blocks, 0),
+                [self.p(buf), n, k]
+            )
+        };
+        match &self.bufs.arenas {
+            DevArenas::F32 { str, .. } => {
+                for buf in str {
+                    scale_slice(buf)?;
+                }
+            }
+            DevArenas::Q { ssc, .. } => {
+                for buf in ssc {
+                    scale_slice(buf)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Re-scale device averages after locks changed, matching
+    /// `MwSolver::restart_after_locks`. Leaves `locks_moved` set until the
+    /// first adapted round completes in `round()`. Returns true if restarted.
+    pub fn restart_after_locks(&mut self, rounds: u32) -> Result<bool, String> {
+        let restarted = if rounds > crate::warm::WARM_CLOCK && self.algo == Algorithm::Dcfr {
+            let k = crate::warm::WARM_CLOCK as f32 / rounds as f32;
+            self.scale_averages(k)?;
+            self.iteration = crate::warm::WARM_CLOCK;
+            self.regrets_ahead = 0;
+            self.reach_current = false;
+            self.graphs = None;
+            true
+        } else {
+            false
+        };
+        Ok(restarted)
+    }
+
+    /// Mark active locks as accepted without restarting.
+    pub fn accept_locks(&mut self) {
+        self.locks_moved = false;
+    }
+
     /// Downloads the arenas into a CPU solver (same storage as the device)
     /// for queries, saves or further CPU iterations. Under suit isomorphism
     /// the branches not swept stay empty until `ensure_symmetric`.
     pub fn to_cpu(&self) -> Result<MwSolver, String> {
         self.download_cpu(true)
+    }
+
+    /// Downloads the device arenas into an existing CPU solver of the same
+    /// spot while preserving its lock labels and edit history when both hold
+    /// the same active lock set.
+    pub fn sync_to_cpu(&self, s: &mut MwSolver) -> Result<(), String> {
+        if !Arc::ptr_eq(&self.spot, &s.spot) {
+            return Err("cannot sync GPU solve into a solver of a different spot".into());
+        }
+        let fresh = self.to_cpu()?;
+        s.adopt_from_gpu(fresh)
     }
 
     /// Downloads what the solve learned without its average, which stays
@@ -2733,7 +2965,10 @@ impl MwGpuSolver {
         s.iteration = self.iteration;
         s.regrets_ahead = self.regrets_ahead;
         s.use_isomorphism = self.use_iso;
-        if self.twins.is_some() || self.folded.is_some() {
+        s.locks = self.locks.clone();
+        s.lock_labels = self.lock_labels.clone();
+        s.locks_moved = self.locks_moved;
+        if self.twins.is_some() || self.folded.is_some() || !s.locks.is_empty() {
             s.mark_sym_dirty();
         }
         let ds = self.spot.tree.data_size;
@@ -3884,10 +4119,10 @@ mod tests {
         let o = MwGpuOptions::default();
         let (full, min) = estimate_device_bytes(&sp, Algorithm::Dcfr);
         assert!(min < full);
-        let (s, _, g, b) = choose(&sp, &layout, Algorithm::Dcfr, full, &o, rivers).unwrap();
+        let (s, _, g, b) = choose(&sp, &layout, Algorithm::Dcfr, full, &o, rivers, 0).unwrap();
         assert_eq!((s, g.len()), (Storage::F32, 1));
         assert!(b.total() <= full);
-        let (s, _, g, b) = choose(&sp, &layout, Algorithm::Dcfr, min, &o, rivers).unwrap();
+        let (s, _, g, b) = choose(&sp, &layout, Algorithm::Dcfr, min, &o, rivers, 0).unwrap();
         println!("full {full}, min {min}: {s:?}, {} groups, {b:?}", g.len());
         assert!(
             g.len() > 1 && b.total() <= min,
@@ -3902,9 +4137,9 @@ mod tests {
             storage: Some(Storage::Compressed),
             ..Default::default()
         };
-        let (_, _, g, b) = choose(&sp, &layout, Algorithm::Dcfr, min, &c, rivers).unwrap();
+        let (_, _, g, b) = choose(&sp, &layout, Algorithm::Dcfr, min, &c, rivers, 0).unwrap();
         assert!(b.total() <= min && g.len() <= 49);
-        assert!(choose(&sp, &layout, Algorithm::Dcfr, min / 4, &o, rivers).is_err());
+        assert!(choose(&sp, &layout, Algorithm::Dcfr, min / 4, &o, rivers, 0).is_err());
     }
 
     fn small_opts(river: RiverMode, group: Option<usize>) -> MwGpuOptions {
@@ -3936,8 +4171,8 @@ mod tests {
         for step in 0..=40 {
             let budget = small + (full - small) / 40 * step;
             let (a, b) = (
-                choose(&sp, &layout, algo, budget, &never, rivers),
-                choose(&sp, &layout, algo, budget, &to_fit, rivers),
+                choose(&sp, &layout, algo, budget, &never, rivers, 0),
+                choose(&sp, &layout, algo, budget, &to_fit, rivers, 0),
             );
             let (storage, river, groups, bytes) = b.unwrap();
             assert!(bytes.total() <= budget);
@@ -3956,10 +4191,10 @@ mod tests {
         assert_eq!(seen[0], RiverMode::CompactU8Sqrt);
         let rank = |m: &RiverMode| RiverMode::ALL.iter().position(|x| x == m);
         assert!(seen.windows(2).all(|w| rank(&w[1]) <= rank(&w[0])));
-        assert!(choose(&sp, &layout, algo, small - 1, &to_fit, rivers).is_err());
+        assert!(choose(&sp, &layout, algo, small - 1, &to_fit, rivers, 0).is_err());
         // PCFR+ has predictions, which small numbers do not hold
         let pcfr = Algorithm::PcfrPlus;
-        assert!(choose(&sp, &layout, pcfr, small, &to_fit, rivers).is_err());
+        assert!(choose(&sp, &layout, pcfr, small, &to_fit, rivers, 0).is_err());
     }
 
     /// The arenas sent to the card in f32 are the host's numbers, node by node.
@@ -4111,5 +4346,422 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 3-way GPU node locks across F32, Compressed Q16, all 3 SmallNumbers
+    /// modes (including 8-bit river with locked river nodes), turn-grouped
+    /// sweeps, multiple stack depths (15/40/100 bb), ChipEV and ICM, 1 and 2
+    /// locked players, suit isomorphism on/off, sync_to_cpu metadata
+    /// preservation, and restart_after_locks parity.
+    #[test]
+    #[ignore = "needs a CUDA device"]
+    fn gpu_locks_match_cpu_across_depths_modes_and_restart() {
+        use crate::{
+            icm::postflop::PostflopIcm,
+            query::{HandEdit, LockMode, PathStep},
+        };
+
+        // Case 1: Turn tree (40 bb) with genuine suit symmetry (Ks7s2s9h -> d<->c),
+        // locking BOTH root (P0) and a mirrored river node (3d -> canonical 3c, P2) —
+        // exercises locked early-street AND locked river nodes under F32, Q16, and
+        // 8-bit SMALL_NUMBERS (CompactU8Sqrt), whole and grouped!
+        let sp_turn = spot("Ks7s2s9h", [40.0; 3], "50", "a", 0.0);
+        assert!(
+            sp_turn.suit_perms.len() >= 2,
+            "expected d<->c symmetry on Ks7s2s9h"
+        );
+        let mut cpu_turn = MwSolver::new(sp_turn.clone(), Storage::Compressed);
+        cpu_turn
+            .record_lock_edit(|s| {
+                s.lock_node(
+                    &[],
+                    LockMode::Range {
+                        freqs: vec![0.7, 0.3],
+                    },
+                    "turn-root".into(),
+                )?;
+                let riv = [
+                    PathStep::Action { index: 0 },
+                    PathStep::Action { index: 0 },
+                    PathStep::Action { index: 0 },
+                    PathStep::Card { card: "3d".into() },
+                    PathStep::Action { index: 0 },
+                    PathStep::Action { index: 0 },
+                ];
+                s.lock_node(
+                    &riv,
+                    LockMode::Range {
+                        freqs: vec![0.25, 0.75],
+                    },
+                    "river-p2".into(),
+                )?;
+                Ok(((), "two locks".into()))
+            })
+            .unwrap();
+        // Exercise iteration==0 ensure_symmetric + GPU build (BulochkaSolver path).
+        cpu_turn.ensure_symmetric();
+
+        let configs = [
+            (
+                "f32",
+                MwGpuOptions {
+                    storage: Some(Storage::F32),
+                    ..Default::default()
+                },
+            ),
+            (
+                "q16-grouped",
+                MwGpuOptions {
+                    storage: Some(Storage::Compressed),
+                    max_cards_per_group: Some(4),
+                    ..Default::default()
+                },
+            ),
+            ("small-exact16", small_opts(RiverMode::Exact16, Some(4))),
+            (
+                "small-i8u16",
+                small_opts(RiverMode::I8RegretU16Strat, Some(4)),
+            ),
+            (
+                "small-u8sqrt",
+                small_opts(RiverMode::CompactU8Sqrt, Some(4)),
+            ),
+        ];
+        for (name, opts) in &configs {
+            let mut g = MwGpuSolver::from_solver_with(&cpu_turn, opts).unwrap();
+            for _ in 0..15 {
+                g.iterate().unwrap();
+            }
+            assert_eval_matches(&mut g, &format!("turn-locked-{name}"));
+            // Verify locked strategies stay bit-exact on to_cpu, sync_to_cpu
+            // into a fresh solver adopts the GPU's locks, and sync_to_cpu into
+            // a matching session preserves lock_labels + lock_history.
+            let mut fresh_host = MwSolver::new(sp_turn.clone(), Storage::Compressed);
+            g.sync_to_cpu(&mut fresh_host).unwrap();
+            assert_eq!(
+                fresh_host.locks, cpu_turn.locks,
+                "{name}: fresh sync lost locks"
+            );
+            assert_eq!(
+                fresh_host.lock_labels, cpu_turn.lock_labels,
+                "{name}: fresh sync lost labels"
+            );
+
+            let mut same_host = MwSolver::new(sp_turn.clone(), Storage::Compressed);
+            same_host
+                .record_lock_edit(|s| {
+                    for (&idx, sig) in &cpu_turn.locks {
+                        let lbl = cpu_turn.lock_labels[&idx].clone();
+                        s.put_lock(idx, sig.clone(), lbl);
+                    }
+                    Ok(((), "recorded".into()))
+                })
+                .unwrap();
+            g.sync_to_cpu(&mut same_host).unwrap();
+            assert_eq!(same_host.locks, cpu_turn.locks, "{name}: locks changed");
+            assert_eq!(
+                same_host.lock_history().undo,
+                vec!["recorded".to_string()],
+                "{name}: history lost"
+            );
+            for (&idx, want) in &cpu_turn.locks {
+                assert_eq!(
+                    same_host.average_strategy(idx),
+                    *want,
+                    "{name}: lock drifted"
+                );
+            }
+        }
+
+        // Disabling isomorphism on GPU when canonical locks are active is rejected.
+        assert!(MwGpuSolver::from_solver_with(
+            &cpu_turn,
+            &MwGpuOptions {
+                no_isomorphism: true,
+                ..Default::default()
+            }
+        )
+        .is_err());
+
+        // sync_to_cpu into a different spot returns Err (no out-of-bounds UB).
+        let other_spot = spot("Ks9d4c7h2s", [40.0; 3], "50", "", 0.0);
+        let mut wrong_host = MwSolver::new(other_spot, Storage::Compressed);
+        let g_chk = MwGpuSolver::from_solver(&cpu_turn).unwrap();
+        assert!(g_chk.sync_to_cpu(&mut wrong_host).is_err());
+
+        // Independent CPU vs GPU F32 trajectory comparison on locked turn (40 bb,
+        // iso=true, root + mirrored river 3d locked) — proves CFR updates match,
+        // not merely eval on downloaded GPU arenas.
+        let mut cpu_turn_f32 = MwSolver::new(sp_turn.clone(), Storage::F32);
+        cpu_turn_f32.locks = cpu_turn.locks.clone();
+        cpu_turn_f32.lock_labels = cpu_turn.lock_labels.clone();
+        let mut gpu_turn_f32 = MwGpuSolver::from_solver_with(
+            &cpu_turn_f32,
+            &MwGpuOptions {
+                storage: Some(Storage::F32),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for _ in 0..20 {
+            cpu_turn_f32.iterate();
+            gpu_turn_f32.iterate().unwrap();
+        }
+        let (ct_ev, ct_gap) = cpu_turn_f32.exploitability();
+        let (gt_ev, gt_gap) = gpu_turn_f32.exploitability().unwrap();
+        let tpot = sp_turn.tree.config.starting_pot;
+        for p in 0..NP {
+            assert!(
+                (ct_ev[p] - gt_ev[p]).abs() < 5e-3 * tpot,
+                "turn locked F32 trajectory EV mismatch p={p}: cpu={} gpu={}",
+                ct_ev[p],
+                gt_ev[p]
+            );
+            assert!(
+                (ct_gap[p] - gt_gap[p]).abs() < 5e-3 * tpot,
+                "turn locked F32 trajectory gap mismatch p={p}: cpu={} gpu={}",
+                ct_gap[p],
+                gt_gap[p]
+            );
+        }
+
+        // Case 2: Exact CPU vs GPU F32 trajectory parity with 2 locked players
+        // (P0 + P2, BulochkaSolver style) on ICM TURN (15/40/100 bb unequal stacks,
+        // symmetric board Ks7s2s9h -> d<->c).
+        let mut icm_cfg = MwSpotConfig {
+            board: "Ks7s2s9h".into(),
+            ranges: ["AA,KK,QQ", "JJ,TT,99", "AKs,AQs,KQs"].map(String::from),
+            tree: MwTreeConfig::uniform(
+                12.0,
+                15.0,
+                &parse_sizes("50").unwrap(),
+                &parse_sizes("a").unwrap(),
+            ),
+            seats: None,
+        };
+        icm_cfg.tree.stacks = [15.0, 40.0, 100.0];
+        icm_cfg.tree.icm = Some(PostflopIcm {
+            payouts: vec![50.0, 30.0, 20.0],
+            behind: None,
+            others: vec![50.0],
+            field_groups: vec![],
+            bounties: None,
+        });
+        let sp_icm = Arc::new(MwSpot::new(icm_cfg).unwrap());
+        let mut cpu_icm = MwSolver::new(sp_icm.clone(), Storage::F32);
+        let p0_edits: Vec<HandEdit> = sp_icm.hands[0]
+            .iter()
+            .map(|h| HandEdit {
+                combo: crate::cards::combo_to_string(h.c1, h.c2),
+                freqs: vec![0.8, 0.2],
+            })
+            .collect();
+        cpu_icm
+            .lock_node(&[], LockMode::Hands { edits: p0_edits }, "p0".into())
+            .unwrap();
+        let p2_path = [PathStep::Action { index: 0 }, PathStep::Action { index: 0 }];
+        cpu_icm
+            .lock_node(
+                &p2_path,
+                LockMode::Range {
+                    freqs: vec![0.1, 0.9],
+                },
+                "p2".into(),
+            )
+            .unwrap();
+        let mut gpu_icm = MwGpuSolver::from_solver_with(
+            &cpu_icm,
+            &MwGpuOptions {
+                storage: Some(Storage::F32),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for _ in 0..40 {
+            cpu_icm.iterate();
+            gpu_icm.iterate().unwrap();
+        }
+        assert_eval_matches(&mut gpu_icm, "icm-locked-f32");
+        let (c_ev, c_gap) = cpu_icm.exploitability();
+        let (g_ev, g_gap) = gpu_icm.exploitability().unwrap();
+        let pot = sp_icm.tree.config.starting_pot;
+        for p in 0..NP {
+            assert!(
+                (c_ev[p] - g_ev[p]).abs() < 5e-3 * pot,
+                "ICM locked EV mismatch p={p}: cpu={} gpu={}",
+                c_ev[p],
+                g_ev[p]
+            );
+            assert!(
+                (c_gap[p] - g_gap[p]).abs() < 5e-3 * pot,
+                "ICM locked gap mismatch p={p}: cpu={} gpu={}",
+                c_gap[p],
+                g_gap[p]
+            );
+        }
+
+        // Case 3: Flop tree (100 bb, symmetric board Ks7h2h) with turn lock,
+        // GPU Q16 + restart_after_locks parity vs CPU.
+        let sp_flop = spot("Ks7h2h", [100.0; 3], "50", "", 0.0);
+        let mut cpu_flop = MwSolver::new(sp_flop.clone(), Storage::Compressed);
+        let mut gpu_flop = MwGpuSolver::from_solver_with(
+            &cpu_flop,
+            &MwGpuOptions {
+                storage: Some(Storage::Compressed),
+                max_cards_per_group: Some(6),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for _ in 0..30 {
+            gpu_flop.iterate().unwrap();
+        }
+        gpu_flop.sync_to_cpu(&mut cpu_flop).unwrap();
+        cpu_flop.ensure_symmetric();
+        let turn_path = [
+            PathStep::Action { index: 0 },
+            PathStep::Action { index: 0 },
+            PathStep::Action { index: 0 },
+            PathStep::Card { card: "9d".into() }, // mirrored -> canonicalizes to 9c
+        ];
+        cpu_flop
+            .lock_node(
+                &turn_path,
+                LockMode::Range {
+                    freqs: vec![0.0, 1.0],
+                },
+                "turn-9d".into(),
+            )
+            .unwrap();
+        let mut gpu_re = MwGpuSolver::from_solver_with(
+            &cpu_flop,
+            &MwGpuOptions {
+                storage: Some(Storage::Compressed),
+                max_cards_per_group: Some(6),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(gpu_re.restart_after_locks(30).unwrap());
+        assert_eq!(gpu_re.iteration, crate::warm::WARM_CLOCK);
+        for _ in 0..25 {
+            gpu_re.iterate().unwrap();
+        }
+        assert_eval_matches(&mut gpu_re, "flop-locked-restart");
+
+        // Case 4: Unswept mirrored lock is rejected cleanly by GPU builder.
+        let mut bad = MwSolver::new(sp_flop.clone(), Storage::Compressed);
+        let mirrored_idx = super::super::query::walk(&bad, &turn_path).unwrap().0;
+        let m_node = &sp_flop.tree.nodes[mirrored_idx as usize];
+        let m_n = m_node.num_children as usize * sp_flop.hands[m_node.player as usize].len();
+        bad.locks.insert(mirrored_idx, vec![0.5; m_n]);
+        assert!(MwGpuSolver::from_solver(&bad).is_err());
+
+        // Independent CPU vs GPU restart_after_locks trajectory comparison
+        // (proves mw_scale + clock rewind match CPU restart, not just eval).
+        let mut cpu_re = MwSolver::new(sp_flop.clone(), Storage::F32);
+        let mut gpu_re_base = MwGpuSolver::from_solver_with(
+            &cpu_re,
+            &MwGpuOptions {
+                storage: Some(Storage::F32),
+                max_cards_per_group: Some(6),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for _ in 0..25 {
+            gpu_re_base.iterate().unwrap();
+        }
+        gpu_re_base.sync_to_cpu(&mut cpu_re).unwrap();
+        cpu_re.ensure_symmetric();
+        cpu_re
+            .lock_node(
+                &turn_path,
+                LockMode::Range {
+                    freqs: vec![0.0, 1.0],
+                },
+                "turn-9d-f32".into(),
+            )
+            .unwrap();
+        let mut gpu_re_f32 = MwGpuSolver::from_solver_with(
+            &cpu_re,
+            &MwGpuOptions {
+                storage: Some(Storage::F32),
+                max_cards_per_group: Some(6),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(cpu_re.restart_after_locks(25));
+        assert!(gpu_re_f32.restart_after_locks(25).unwrap());
+        for _ in 0..10 {
+            cpu_re.iterate();
+            gpu_re_f32.iterate().unwrap();
+        }
+        let (cr_ev, cr_gap) = cpu_re.exploitability();
+        let (gr_ev, gr_gap) = gpu_re_f32.exploitability().unwrap();
+        let fpot = sp_flop.tree.config.starting_pot;
+        for p in 0..NP {
+            assert!(
+                (cr_ev[p] - gr_ev[p]).abs() < 5e-3 * fpot,
+                "restart_after_locks EV mismatch p={p}: cpu={} gpu={}",
+                cr_ev[p],
+                gr_ev[p]
+            );
+            assert!(
+                (cr_gap[p] - gr_gap[p]).abs() < 5e-3 * fpot,
+                "restart_after_locks gap mismatch p={p}: cpu={} gpu={}",
+                cr_gap[p],
+                gr_gap[p]
+            );
+        }
+
+        // Case 4b: Iter-0 lock -> ensure_symmetric -> unlock -> GPU no_isomorphism
+        // succeeds cleanly (no debug assert panic) and clears stale redo history.
+        let mut s_iso_flip = MwSolver::new(sp_flop.clone(), Storage::Compressed);
+        s_iso_flip
+            .record_lock_edit(|s| {
+                s.lock_node(
+                    &turn_path,
+                    LockMode::Range {
+                        freqs: vec![0.0, 1.0],
+                    },
+                    "flip".into(),
+                )?;
+                Ok(((), "flip".into()))
+            })
+            .unwrap();
+        s_iso_flip.ensure_symmetric();
+        s_iso_flip.undo_lock_edit().unwrap();
+        assert!(s_iso_flip.locks.is_empty());
+        let g_no_iso = MwGpuSolver::from_solver_with(
+            &s_iso_flip,
+            &MwGpuOptions {
+                no_isomorphism: true,
+                max_cards_per_group: Some(6),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        g_no_iso.sync_to_cpu(&mut s_iso_flip).unwrap();
+        assert!(s_iso_flip.lock_history().redo.is_empty());
+
+        // Case 5: VRAM accounting and solver estimator include lock_sigma bytes,
+        // and F32 solver estimator does NOT promise CompactU8Sqrt memory.
+        let base_g = MwGpuSolver::new(sp_turn.clone(), Algorithm::Dcfr).unwrap();
+        let lock_g = MwGpuSolver::from_solver(&cpu_turn).unwrap();
+        let expected_lock_bytes: u64 = cpu_turn.locks.values().map(|v| v.len() as u64 * 4).sum();
+        assert_eq!(
+            lock_g.device_bytes() - base_g.device_bytes(),
+            expected_lock_bytes
+        );
+        let est_base = estimate_with_small(&sp_turn, Algorithm::Dcfr);
+        let est_lock = estimate_solver_with_small(&cpu_turn);
+        assert_eq!(est_lock.0 - est_base.0, expected_lock_bytes);
+        let est_f32 = estimate_solver_with_small(&cpu_turn_f32);
+        assert_eq!(
+            est_f32.2, est_f32.1,
+            "F32 solver estimator must not advertise SmallNumbers::ToFit"
+        );
     }
 }

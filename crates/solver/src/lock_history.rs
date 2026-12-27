@@ -26,42 +26,42 @@ use crate::{
 };
 
 /// A node's lock state: (sigma, label), or None when unlocked.
-type LockValue = Option<(Vec<f32>, String)>;
+pub(crate) type LockValue = Option<(Vec<f32>, String)>;
 
 /// Undo + redo entries kept at most.
-const MAX_EDITS: usize = 100;
+pub(crate) const MAX_EDITS: usize = 100;
 /// Bytes of lock data history may hold. A whole-tree profile compile on a big
 /// tree can exceed this on its own; it then lands without an undo entry and
 /// the older entries are dropped (they would no longer replay in order).
-const MAX_BYTES: usize = 256 << 20;
+pub(crate) const MAX_BYTES: usize = 256 << 20;
 
-struct LockEdit {
-    label: String,
+pub(crate) struct LockEdit {
+    pub(crate) label: String,
     /// (node, before, after), sorted by node.
-    changes: Vec<(u32, LockValue, LockValue)>,
-    bytes: usize,
+    pub(crate) changes: Vec<(u32, LockValue, LockValue)>,
+    pub(crate) bytes: usize,
 }
 
 #[derive(Default)]
 pub struct LockHistory {
-    undo: Vec<LockEdit>,
-    redo: Vec<LockEdit>,
+    pub(crate) undo: Vec<LockEdit>,
+    pub(crate) redo: Vec<LockEdit>,
     /// Open edit: each touched node's value before its first change.
-    journal: Option<HashMap<u32, LockValue>>,
+    pub(crate) journal: Option<HashMap<u32, LockValue>>,
 }
 
 impl LockHistory {
-    fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         self.undo.iter().chain(&self.redo).map(|e| e.bytes).sum()
     }
 
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.undo.clear();
         self.redo.clear();
     }
 
     /// Drop the oldest undo entries until both bounds hold.
-    fn trim(&mut self) {
+    pub(crate) fn trim(&mut self) {
         while !self.undo.is_empty()
             && (self.undo.len() + self.redo.len() > MAX_EDITS || self.bytes() > MAX_BYTES)
         {
@@ -116,7 +116,7 @@ pub struct LocksView {
     pub profile: [usize; 2],
 }
 
-fn value_bytes(v: &LockValue) -> usize {
+pub(crate) fn value_bytes(v: &LockValue) -> usize {
     v.as_ref().map_or(0, |(s, l)| s.len() * 4 + l.len())
 }
 

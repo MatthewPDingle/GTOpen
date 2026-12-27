@@ -745,6 +745,7 @@ extern "C" __global__ void mw_down_action_q(
     const u16* sq0, const u16* sq1, const u16* sq2,
     const float* rsc0, const float* rsc1, const float* rsc2,
     const float* psc0, const float* psc1, const float* psc2,
+    const float* __restrict__ lock_sigma, const long long* __restrict__ lock_off,
     reach_t* reach0, reach_t* reach1, reach_t* reach2,
     int nh0, int nh1, int nh2
 #ifdef SMALL_NUMBERS
@@ -761,6 +762,22 @@ extern "C" __global__ void mw_down_action_q(
     int nh = k == 0 ? nh0 : (k == 1 ? nh1 : nh2);
     const u32* rs = picku(rs0, rs1, rs2, k);
     reach_t* reach = pick(reach0, reach1, reach2, k);
+    // Block-uniform early exit for locked nodes: keeps full f32 lock precision
+    // (even on 8-bit SMALL_NUMBERS river nodes) with zero divergence or
+    // register overhead on unlocked blocks.
+    long long lo = lock_off[n];
+    if (lo >= 0) {
+        const reach_t* src = reach + (u64)rs[n] * nh;
+        for (int i = threadIdx.x; i < nh; i += blockDim.x) {
+            float r = src[i];
+            for (int a = 0; a < na; a++) {
+                float sg = lock_sigma[lo + (long long)a * nh + i];
+                u32 c = children[node_cs[n] + a];
+                reach[(u64)rs[c] * nh + i] = r * sg;
+            }
+        }
+        return;
+    }
 #ifdef SMALL_NUMBERS
     if (node_off[n] & RIVER_BIT) {
         u64 at = node_off[n] & ~RIVER_BIT;
@@ -888,6 +905,7 @@ extern "C" __global__ void mw_up_action_q(
     const u64* __restrict__ node_off, const u32* __restrict__ node_cs,
     const u32* __restrict__ children,
     i16* rq, i16* pq, u16* sq, float* rsc, float* psc, float* ssc,
+    const float* __restrict__ lock_sigma, const long long* __restrict__ lock_off,
     const u32* __restrict__ rsp, const reach_t* __restrict__ reach_p,
     const float* __restrict__ disc,
     const u32* __restrict__ cs, float* cfv, int nh_p, int nh_max
@@ -908,6 +926,19 @@ extern "C" __global__ void mw_up_action_q(
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float v = 0.f;
             for (int a = 0; a < na; a++) v += cfv[(u64)cs[ch[a]] * nh_max + i];
+            cfv[(u64)cs[n] * nh_max + i] = v;
+        }
+        return;
+    }
+    // Block-uniform early exit for locked nodes: applies across all three modes
+    // (CFR skips regret/strat updates, BR cannot deviate, average plays lock)
+    // and bypasses quantized / 8-bit river arenas completely.
+    long long lo = lock_off[n];
+    if (lo >= 0) {
+        for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
+            float v = 0.f;
+            for (int a = 0; a < na; a++)
+                v += lock_sigma[lo + (long long)a * nh_p + i] * cfv[(u64)cs[ch[a]] * nh_max + i];
             cfv[(u64)cs[n] * nh_max + i] = v;
         }
         return;
@@ -1255,4 +1286,11 @@ extern "C" __global__ void __launch_bounds__(256) mw_icm_order(
         }
         out[i] += v;
     }
+}
+
+// Multiply a float buffer by `k` in place (used for lock-restart scaling of
+// strategy arenas or per-node scales).
+extern "C" __global__ void mw_scale(float* x, u64 n, float k) {
+    for (u64 i = (u64)blockIdx.x * blockDim.x + threadIdx.x; i < n; i += (u64)gridDim.x * blockDim.x)
+        x[i] *= k;
 }

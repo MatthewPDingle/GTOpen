@@ -99,6 +99,13 @@ pub struct MwSolver {
     pub use_isomorphism: bool,
     /// Fixed strategies by node (na*nh, action-major).
     pub locks: std::collections::HashMap<u32, Vec<f32>>,
+    /// Human-readable label per locked node (shown in the Browse lock list).
+    pub lock_labels: std::collections::HashMap<u32, String>,
+    /// Undo/redo journal for UI/API lock edits (session-only, not saved).
+    pub(crate) lock_history: crate::lock_history::LockHistory,
+    /// A lock was set, changed or removed since the last solve step: what the
+    /// averages hold answers another game (`restart_after_locks`).
+    pub(crate) locks_moved: bool,
     sym_dirty: bool,
 }
 
@@ -125,6 +132,9 @@ impl MwSolver {
             algo: Algorithm::Dcfr,
             use_isomorphism: true,
             locks: Default::default(),
+            lock_labels: Default::default(),
+            lock_history: Default::default(),
+            locks_moved: false,
             sym_dirty: false,
         }
     }
@@ -170,6 +180,7 @@ impl MwSolver {
             self.ensure_preds();
         }
         self.sym_dirty = true;
+        self.locks_moved = false;
         self.iteration += 1;
         let disc = Discounts::for_solve(self.algo, self.spot.board.len(), self.iteration)
             .regrets_ahead(self.algo, self.iteration, self.regrets_ahead);
@@ -571,21 +582,25 @@ impl MwSolver {
         }
     }
 
-    /// Normalized cumulative strategy (or the lock) for an action node.
-    pub fn average_strategy_into(&self, node_idx: u32, node: &MwNode, sigma: &mut [f32]) {
-        if let Some(lock) = self.locks.get(&node_idx) {
-            sigma.copy_from_slice(lock);
-            return;
-        }
+    /// Normalized cumulative strategy from the strategy arena, IGNORING any
+    /// lock on the node. Internal helper taking a verified node index from
+    /// this solver's tree so external offsets cannot reach unsafe reads.
+    pub(super) fn solved_strategy_into(&self, node_idx: u32, sigma: &mut [f32]) {
+        let node = self.node(node_idx);
+        assert_eq!(
+            node.kind, KIND_ACTION,
+            "solved_strategy_into on non-action node"
+        );
         let p = node.player as usize;
         let nh = self.spot.hands[p].len();
         let na = node.num_children as usize;
+        assert_eq!(sigma.len(), na * nh, "sigma length mismatch");
         unsafe { self.strat[p].read_f32(node_idx, node.data_offset, na * nh, sigma) };
         for i in 0..nh {
-            let s: f32 = (0..na).map(|a| sigma[a * nh + i]).sum();
+            let s: f32 = (0..na).map(|a| sigma[a * nh + i].max(0.0)).sum();
             if s > 0.0 {
                 for a in 0..na {
-                    sigma[a * nh + i] /= s;
+                    sigma[a * nh + i] = sigma[a * nh + i].max(0.0) / s;
                 }
             } else {
                 let u = 1.0 / na as f32;
@@ -594,6 +609,15 @@ impl MwSolver {
                 }
             }
         }
+    }
+
+    /// Normalized cumulative strategy (or the lock) for an action node.
+    pub fn average_strategy_into(&self, node_idx: u32, _node: &MwNode, sigma: &mut [f32]) {
+        if let Some(lock) = self.locks.get(&node_idx) {
+            sigma.copy_from_slice(lock);
+            return;
+        }
+        self.solved_strategy_into(node_idx, sigma);
     }
 
     pub fn average_strategy(&self, node_idx: u32) -> Vec<f32> {
@@ -791,6 +815,99 @@ impl MwSolver {
 
     pub fn mark_sym_dirty(&mut self) {
         self.sym_dirty = true;
+    }
+
+    /// Multiply the sums behind every average strategy by `k` (> 0): the
+    /// averages stay as they are, later rounds outweigh them sooner.
+    pub fn scale_averages(&mut self, k: f32) {
+        for store in &mut self.strat {
+            store.scale_by(k);
+        }
+    }
+
+    /// Whether a lock was set, changed or removed since the last solve step.
+    pub fn locks_moved(&self) -> bool {
+        self.locks_moved
+    }
+
+    /// The change of the locks needs no restart: the solve goes on as it is.
+    pub fn accept_locks(&mut self) {
+        self.locks_moved = false;
+    }
+
+    /// Mark locks as pending a restart.
+    pub fn mark_locks_moved(&mut self) {
+        self.locks_moved = true;
+    }
+
+    /// Go on after locks changed: keep regrets, scale strategy averages so the
+    /// old answer counts as `WARM_CLOCK` rounds, and rewind the DCFR discount
+    /// Re-scale strategy averages after locks changed and rewind the DCFR
+    /// clock to `WARM_CLOCK` (matching heads-up `Solver::restart_after_locks`).
+    /// Leaves `locks_moved` set until the first adapted iteration completes
+    /// (`iterate()`), so an interrupted restart never prematurely clears the
+    /// stale-solve state. Returns true if the solve restarted.
+    pub fn restart_after_locks(&mut self, rounds: u32) -> bool {
+        if rounds > crate::warm::WARM_CLOCK && self.algo == Algorithm::Dcfr {
+            self.scale_averages(crate::warm::WARM_CLOCK as f32 / rounds as f32);
+            self.iteration = crate::warm::WARM_CLOCK;
+            self.regrets_ahead = 0;
+            self.mark_sym_dirty();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Replace solve arenas and counters from a freshly downloaded GPU solver
+    /// of the SAME spot. Preserves session `lock_labels` and `lock_history`
+    /// when both hold the same active lock set; if the GPU solved a different
+    /// lock set, adopts the GPU's locks and clears stale edit history so
+    /// arenas and lock rules stay coherent.
+    pub fn adopt_from_gpu(&mut self, fresh: MwSolver) -> Result<(), String> {
+        if !Arc::ptr_eq(&self.spot, &fresh.spot) {
+            return Err("cannot adopt GPU solve from a different spot".into());
+        }
+        let same_locks = self.locks == fresh.locks;
+        let same_iso = self.use_isomorphism == fresh.use_isomorphism;
+        self.storage = fresh.storage;
+        self.regrets = fresh.regrets;
+        self.strat = fresh.strat;
+        self.preds = fresh.preds;
+        self.iteration = fresh.iteration;
+        self.regrets_ahead = fresh.regrets_ahead;
+        self.algo = fresh.algo;
+        self.use_isomorphism = fresh.use_isomorphism;
+        self.locks_moved = fresh.locks_moved;
+        if !same_locks {
+            self.locks = fresh.locks;
+            self.lock_labels = fresh.lock_labels;
+            self.lock_history.clear();
+        } else if !same_iso {
+            // Undo/redo entries store canonical node indices for the previous
+            // symmetry mode and cannot safely replay under a different mode.
+            self.lock_history.clear();
+        }
+        if fresh.sym_dirty || !self.locks.is_empty() {
+            self.sym_dirty = true;
+        }
+        Ok(())
+    }
+
+    /// Clear learned arenas back to iteration 0 while preserving session locks
+    /// and history (used when an interrupted warm start produces zero rounds).
+    pub fn reset_arenas(&mut self) {
+        for s in self.regrets.iter_mut().chain(self.strat.iter_mut()) {
+            s.clear();
+        }
+        if let Some(p) = &mut self.preds {
+            for s in p.iter_mut() {
+                s.clear();
+            }
+        }
+        self.iteration = 0;
+        self.regrets_ahead = 0;
+        self.sym_dirty = !self.locks.is_empty();
     }
 
     fn symmetrize(&self, node_idx: u32, dealt: Dealt) {

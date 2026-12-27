@@ -166,8 +166,13 @@ export class Browser {
     this.lockScope = 'range';   // with filters on and nothing picked: 'range' | 'filtered'
     this.locksView = null;      // GET /api/locks/list; null against an older server
     this.serverLevel = null;    // what the running server can do (see version.js)
-    api.version().then(v => { this.serverLevel = v?.server_level ?? 0; })
-      .catch(() => { this.serverLevel = 0; });
+    api.version().then(v => {
+      this.serverLevel = v?.server_level ?? 0;
+      if (this.view && this.threeWay) this.renderActions();
+    }).catch(() => {
+      this.serverLevel = 0;
+      if (this.view && this.threeWay) this.renderActions();
+    });
     this.lockLabels = [];       // GET /api/locks labels (one per locked node)
     this.lockCells = new Map(); // node label -> cells its per-hand lock covers
     try {
@@ -684,7 +689,7 @@ export class Browser {
       again.textContent = solve.label;
       again.dataset.tip = solve.drift
         ? 'Setup no longer matches the tree you locked, so solving builds a new tree and drops these locks. To keep them, put Setup back the way it was.'
-        : 'The solve on screen is from before your last lock change. Solve again with the locks in place, so both players adjust around them.';
+        : `The solve on screen is from before your last lock change. Solve again with the locks in place, so ${this.threeWay ? 'all players' : 'both players'} adjust around them.`;
       again.addEventListener('click', () => document.getElementById('btn-solve-top')?.click());
       next.appendChild(again);
     }
@@ -746,11 +751,32 @@ export class Browser {
     } catch (e) { this.fail(e); }
   }
 
-  /** Clear the note once a solve has finished past the edits' baseline. */
+  /** Clear the note once a solve has finished past the edits' baseline.
+   *  In three-player sessions, the server's `locks_moved` flag is checked on
+   *  every refresh so loaded saves, multi-tab edits, stopped solves, and
+   *  completed re-solves always stay in sync. */
   clearPendingAfterSolve() {
-    if (!this.pendingLockEdits || this._pendingBase == null) return;
+    if (!this.threeWay && (!this.pendingLockEdits || this._pendingBase == null)) return;
     const base = this._pendingBase;
+    const gen = this._refreshGen;
     api.status().then(st => {
+      if (gen !== this._refreshGen) return;
+      if (this.threeWay && typeof st.locks_moved === 'boolean') {
+        if (st.locks_moved) {
+          if (!this.pendingLockEdits) {
+            this.pendingLockEdits = 1;
+            this._pendingBase = solvesEnded(st);
+            this.renderLocksBar();
+          }
+          return;
+        }
+        if (this.pendingLockEdits && st.state !== 'running') {
+          this.pendingLockEdits = 0;
+          this._pendingBase = null;
+          this.renderLocksBar();
+        }
+        return;
+      }
       if (st.state === 'running' || solvesEnded(st) <= base) return;
       this.pendingLockEdits = 0;
       this._pendingBase = null;
@@ -905,18 +931,22 @@ export class Browser {
     // (same staleness idea as loadExploit, generation-counted).
     const gen = ++this._refreshGen;
     this.loadingNode = true;
+    // Prevent stale lock controls from acting while navigation is in flight.
+    this.els.actionList?.querySelectorAll?.('.lock-panel button')?.forEach(b => { b.disabled = true; });
     this.renderEmptyState();
+    const fetchPath = this.path.slice();
     const locksP = api.locks().catch(() => this.lockLabels || []);
     const listP = api.locksList().catch(() => null); // an older server has no list
     let view;
     try {
-      view = await api.node(this.path);
+      view = await api.node(fetchPath);
     } catch (e) {
       if (gen !== this._refreshGen) return; // superseded: a newer refresh owns the UI
       this.loadingNode = false;
       this.fail(e, () => this.refresh());
-      if (this.path.length) { this.path = []; this.line = []; this.lineHistory = null; return this.refresh(); }
+      if (this.path.length) { this.path = []; this.viewPath = []; this.line = []; this.lineHistory = null; return this.refresh(); }
       this.view = null;
+      this.viewPath = [];
       this.renderLocksBar();
       if (this.els.matrix) this.els.matrix.style.opacity = '';
       if (this.els.pot) this.els.pot.textContent = '—';
@@ -924,12 +954,14 @@ export class Browser {
       return;
     }
     if (gen !== this._refreshGen) return; // stale response: user navigated again mid-flight
+    const [lockLabels, locksView] = await Promise.all([locksP, listP]);
+    if (gen !== this._refreshGen) return; // superseded while waiting for lock metadata
     this.loadingNode = false;
     this.view = view;
-    this.lockLabels = await locksP; // which nodes hold a lock
-    this.locksView = await listP;
+    this.viewPath = fetchPath;
+    this.lockLabels = lockLabels; // which nodes hold a lock
+    this.locksView = locksView;
     this.pruneLockCells();
-    if (gen !== this._refreshGen) return;
     // lock undo/redo labels: cheap, and kept off the critical path
     api.lockHistory().then(h => {
       if (gen !== this._refreshGen) return;
@@ -1035,8 +1067,12 @@ export class Browser {
   /** Reset the line + cursor (call when a new spot is built/loaded). */
   reset() {
     this._refreshGen++; // a decision still being read is one of the solve before: its answer is not taken over
+    this.loadingNode = false;
+    this.view = null;
     this.path = [];
+    this.viewPath = [];
     this.line = [];
+    this.els.actionList?.querySelectorAll?.('.lock-panel button')?.forEach(b => { b.disabled = true; });
     this.lineHistory = null;
     // a session swap (BUILD/LOAD) keeps the root path, so an old session's
     // best response still in flight would pass the path check — retire it
@@ -1053,6 +1089,7 @@ export class Browser {
     this.saveLockCells();
     this.pendingLockEdits = 0; // pending edits described the old session
     this._pendingBase = null;
+    this._pendingGen = (this._pendingGen || 0) + 1;
     this.locksView = null;
     this.lockSel.clear();
     this.lockDraft = null;
@@ -1078,8 +1115,8 @@ export class Browser {
   /** How many players the spot being browsed has (2 until a node is read). */
   get np() { return this.view?.players?.length || (this.seats ? 3 : 2); }
   everyPlayer() { return Array.from({ length: this.np }, (_, p) => p); }
-  /** A three-player spot: node locking, find best size and street reports are for
-   *  two players only for now. */
+  /** A three-player spot: find best size and street reports are for two
+   *  players only for now. */
   get threeWay() { return this.np === 3; }
   /** False for a player who has folded on the way to this node. */
   isLive(p) { return !this.view?.live || !!this.view.live[p]; }
@@ -1361,8 +1398,12 @@ export class Browser {
         return `<i style="width:${(freq * 100).toFixed(2)}%;background:${colors[k]}"></i>`;
       }).join('');
       el.appendChild(sumbar);
-      if (this.threeWay) this.renderTwoOnly(el, ['Node locking', 'Find best size']);
-      else this.renderLockControls(el, colors);
+      if (this.threeWay && !this.threeWayLocksSupported()) {
+        this.renderTwoOnly(el, ['Node locking', 'Find best size']);
+      } else {
+        this.renderLockControls(el, colors);
+        if (this.threeWay) this.renderTwoOnly(el, ['Find best size']);
+      }
     } else if (this.view.node_type === 'chance') {
       this.els.actionsTitle.textContent =
         `dealing ${this.view.street === 1 ? 'turn' : 'river'} — pick a card`;
@@ -1430,19 +1471,25 @@ export class Browser {
     el.appendChild(row);
   }
 
+  /** Three-player node locking requires server level 43. */
+  threeWayLocksSupported() {
+    return !this.threeWay || (this.serverLevel ?? 0) >= 43;
+  }
+
   /** True when a click in the grid picks hands for the lock box: the grid
    *  shows the hands of the player whose decision this is. */
   canPickHands() {
-    // a three-player spot has no lock box to pick hands for
-    return !!this.view && !this.threeWay && this.view.node_type === 'action' && this.player === this.view.player;
+    return !!this.view && this.threeWayLocksSupported() && this.view.node_type === 'action' && this.player === this.view.player;
   }
 
-  /** The acting player's combos in a grid cell, as [{ name, hi }]. */
+  /** The acting player's combos in a grid cell, as [{ name, hi }], skipping
+   *  any combo blocked by cards already on the board. */
   actorCombos(i, j) {
     if (!this.view || this.view.node_type !== 'action') return [];
     const idx = this.handIdx[this.view.player];
     const out = [];
     for (const [a, b] of cellCombos(cellInfo(i, j))) {
+      if (this.boardSet?.has(a) || this.boardSet?.has(b)) continue;
       const hi = idx.get(comboIndex(a, b));
       if (hi !== undefined) out.push({ name: cardToString(a) + cardToString(b), hi });
     }
@@ -1520,9 +1567,12 @@ export class Browser {
     const nPicked = target?.kind === 'picked' ? this.lockSel.size : 0;
     const pickedText = nPicked === 1 && target.names.length === 1 ? `${target.names[0]} picked`
       : `${nPicked} hand${nPicked === 1 ? '' : 's'} picked`;
+    const lockTip = this.threeWay
+      ? `A lock fixes how ${who} plays at this decision until you remove it. Then EXPLOIT shows each other player's best reply at once, and RE-SOLVE lets all players adjust. On a turn or river, a lock also covers the runouts that differ only by suit.`
+      : `A lock fixes how ${who} plays at this decision until you remove it. Then EXPLOIT shows the other player's best reply at once, and RE-SOLVE lets both players adjust. On a turn or river, a lock also covers the runouts that differ only by suit.`;
     wrap.className = 'lock-panel' + (this.lockOpen ? '' : ' collapsed');
     wrap.innerHTML = `
-      <div class="lock-head"><button type="button" class="lock-toggle" aria-expanded="${this.lockOpen}" data-tip="Show or hide the lock box."><span class="lock-caret" aria-hidden="true">▸</span>NODE LOCKING</button> <button type="button" class="info-dot" aria-label="How node locking works" data-tip="A lock fixes how ${esc(who)} plays at this decision until you remove it. Then EXPLOIT shows the other player's best reply at once, and RE-SOLVE lets both players adjust. On a turn or river, a lock also covers the runouts that differ only by suit.">?</button>${summary ? ` <span class="lock-badge" data-lock-summary data-tip="What is locked at this decision now.">${esc(summary)}</span>` : ''}${this.view.fit ? ' <span class="lock-badge">FITTING</span>' : ''}${nPicked ? ` <span class="lock-badge lock-picked" data-tip="Picked in the grid for the lock box. Click to open it.">${esc(pickedText)}</span>` : ''}<span class="lock-history"></span>${locked ? '<button type="button" class="btn ghost xs lock-unlock" data-tip="Remove the lock at this decision. Locks elsewhere stay.">unlock this decision</button>' : ''}</div>
+      <div class="lock-head"><button type="button" class="lock-toggle" aria-expanded="${this.lockOpen}" data-tip="Show or hide the lock box."><span class="lock-caret" aria-hidden="true">▸</span>NODE LOCKING</button> <button type="button" class="info-dot" aria-label="How node locking works" data-tip="${esc(lockTip)}">?</button>${summary ? ` <span class="lock-badge" data-lock-summary data-tip="What is locked at this decision now.">${esc(summary)}</span>` : ''}${this.view.fit ? ' <span class="lock-badge">FITTING</span>' : ''}${nPicked ? ` <span class="lock-badge lock-picked" data-tip="Picked in the grid for the lock box. Click to open it.">${esc(pickedText)}</span>` : ''}<span class="lock-history"></span>${locked ? '<button type="button" class="btn ghost xs lock-unlock" data-tip="Remove the lock at this decision. Locks elsewhere stay.">unlock this decision</button>' : ''}</div>
       <div class="lk-for"></div>
       <div class="lock-body"></div>`;
     const body = wrap.querySelector('.lock-body');
@@ -1537,9 +1587,13 @@ export class Browser {
       wrap.classList.toggle('collapsed', !this.lockOpen);
       toggle.setAttribute('aria-expanded', String(this.lockOpen));
     });
+    const nodePath = (this.viewPath || this.path || []).slice();
+    const renderGen = this._refreshGen;
+    const staleLockClick = () => this.loadingNode || !this.view || this._refreshGen !== renderGen;
     wrap.querySelector('.lock-unlock')?.addEventListener('click', async () => {
+      if (staleLockClick()) return;
       try {
-        const out = await api.unlock(this.path);
+        const out = await api.unlock(nodePath);
         this.setLockHistory(out.history);
         this.forgetLockCells(label);
         this.noteLockEdit();
@@ -1680,11 +1734,12 @@ export class Browser {
         lock.textContent = `LOCK ${what}`;
         lock.dataset.tip = 'Make these hands play exactly these numbers at this decision.';
         lock.addEventListener('click', async () => {
+          if (staleLockClick()) return;
           const freqs = readFreqs(ed);
           if (!freqs) return;
           const edits = target.combos.map(c => ({ combo: c.name, freqs }));
           try {
-            const out = await this.lockHere({ kind: 'hands', edits }, label);
+            const out = await this.lockHere({ kind: 'hands', edits }, label, nodePath);
             for (const c of target.cells) this.rememberLockedCell(c, label);
             toast(`${target.kind === 'filtered' ? 'filtered hands' : handList(target.names, 4)} locked${frozenNote(out)}`);
             done();
@@ -1715,8 +1770,10 @@ export class Browser {
       const methods = [
         ['rake', 'Scale', 'Every hand shifts its mix by the same factor until the range hits your numbers. A hand that never takes an action still never takes it.'],
         ['quick', 'Least EV loss', 'The hands that lose the least by switching do the switching. Instant, but a perfect counter can still punish it.'],
-        ['full', 'Least exploitable', 'Finds the way to hit your numbers that gives the other player the least. It starts a re-solve and locks the result when the solve ends.'],
       ];
+      if (!this.threeWay) {
+        methods.push(['full', 'Least exploitable', 'Finds the way to hit your numbers that gives the other player the least. It starts a re-solve and locks the result when the solve ends.']);
+      }
       if (!methods.some(m => m[0] === this.fitMethod)) {
         let saved = null;
         try { saved = localStorage.getItem('gtopen.fitMethod'); } catch { /* storage off */ }
@@ -1751,17 +1808,18 @@ export class Browser {
         ? 'Start a re-solve that steers the range onto your numbers and locks the result when it ends.'
         : `Make ${who}'s range take each action this often at this decision.`;
       lock.addEventListener('click', async () => {
+        if (staleLockClick()) return;
         const freqs = readFreqs(ed);
         if (!freqs) return;
         try {
           if (this.fitMethod === 'full') {
-            const out = await api.fit(this.path, freqs, label, this.keepArg());
+            const out = await api.fit(nodePath, freqs, label, this.keepArg(nodePath));
             this.forgetLockCells(label); // a tree fit replaces per-hand marks
             this.setLockHistory(out.history); this.noteLockEdit();
             toast(`solving towards your numbers${frozenNote(out)}; locked when the solve ends`);
             document.getElementById('btn-solve-top')?.click();
           } else {
-            const out = await this.lockHere({ kind: this.fitMethod === 'quick' ? 'fit' : 'range', freqs }, label);
+            const out = await this.lockHere({ kind: this.fitMethod === 'quick' ? 'fit' : 'range', freqs }, label, nodePath);
             toast(`whole range locked${frozenNote(out)}`);
           }
           done();
@@ -1772,13 +1830,14 @@ export class Browser {
         const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'btn ghost'; cancel.textContent = 'CANCEL';
         cancel.dataset.tip = 'Stop steering this decision. Nothing is locked.';
         cancel.addEventListener('click', async () => {
-          try { await api.fitCancel(this.path); toast('cancelled'); this.refresh(); }
+          if (staleLockClick()) return;
+          try { await api.fitCancel(nodePath); toast('cancelled'); this.refresh(); }
           catch (e) { this.fail(e); }
         });
         foot.appendChild(cancel);
       }
     }
-    this.appendLockFooter(foot, label);
+    this.appendLockFooter(foot, label, nodePath, renderGen);
     body.appendChild(foot);
     el.appendChild(wrap);
   }
@@ -1786,39 +1845,39 @@ export class Browser {
   /** What "also keep the earlier play on this line" sends: nothing when the
    *  box is off or has nothing to keep, else the locked player's own earlier
    *  decisions ('own'; every decision on the line against an older server). */
-  keepArg() {
-    if (!this.freezeLine || this.freezeCount() <= 0) return false;
+  keepArg(path = this.viewPath || this.path) {
+    if (!this.freezeLine || this.freezeCount(path) <= 0) return false;
     return this.keepsOwnOnly() ? 'own' : 'all';
   }
 
   /** The server can keep only the locked player's earlier decisions. */
   keepsOwnOnly() {
-    return (this.serverLevel ?? 0) >= 4;
+    return this.threeWay || (this.serverLevel ?? 0) >= 4;
   }
 
   /** Lock the current node with `mode`, keeping the earlier decisions on
    *  the line too when that option is on. Returns the server's reply. */
-  async lockHere(mode, label) {
-    const out = await api.lock(this.path, mode, label, this.keepArg());
+  async lockHere(mode, label, path = this.viewPath || this.path) {
+    const out = await api.lock(path, mode, label, this.keepArg(path));
     // a whole-range/solved lock recomputes every hand: drop per-cell marks
     if (mode.kind !== 'hands') this.forgetLockCells(label);
     this.setLockHistory(out.history); this.noteLockEdit();
     return out;
   }
 
-  /** True when the current node has a decision before it on the line. */
-  hasEarlierDecision() {
-    return this.path.some(step => step.type === 'action');
+  /** True when `path` has a decision before it on the line. */
+  hasEarlierDecision(path = this.viewPath || this.path) {
+    return (path || []).some(step => step.type === 'action');
   }
 
   /** Earlier decisions the "keep earlier play" box would still hold: action
    *  steps on the line that carry no lock yet. Only the acting player's own
    *  ones when the server can tell them apart (see keepsOwnOnly). */
-  freezeCount() {
-    if (!this.view || !this.pathLabels || !this.hasEarlierDecision()) return 0;
+  freezeCount(path = this.viewPath || this.path) {
+    if (!this.view || !this.pathLabels || !this.hasEarlierDecision(path)) return 0;
     const own = this.keepsOwnOnly() && this.view.node_type === 'action';
     const hist = this.view.history || [];
-    return freezeableAncestors(this.path, this.pathLabels, this.rootBoard(), d => !!this.lockSummary(d),
+    return freezeableAncestors(path, this.pathLabels, this.rootBoard(), d => !!this.lockSummary(d),
       i => !own || hist[i]?.player === this.view.player);
   }
 
@@ -1889,15 +1948,15 @@ export class Browser {
   }
 
   /** Shared "lock as solved" + "keep earlier play" controls for the lock box. */
-  appendLockFooter(foot, label) {
-    const keepN = this.freezeCount();
+  appendLockFooter(foot, label, nodePath = this.viewPath || this.path, renderGen = this._refreshGen) {
+    const keepN = this.freezeCount(nodePath);
     if (keepN > 0) {
       const who = this.posLabel(this.view.player);
       const own = this.keepsOwnOnly();
       const line = document.createElement('label');
       line.className = 'chk lk-line';
       line.dataset.tip = own
-        ? `Ticked: how ${who} got here stays the way the solve has it, so a re-solve cannot change ${who}'s earlier play to suit this lock. ${this.posLabel(1 - this.view.player)}'s earlier play stays free. Unticked: both may change.`
+        ? `Ticked: how ${who} got here stays the way the solve has it, so a re-solve cannot change ${who}'s earlier play to suit this lock. ${this.oppLabel(this.view.player)}'s earlier play stays free. Unticked: ${this.threeWay ? 'everyone' : 'both'} may change.`
         : 'Ticked: every earlier decision on this line stays the way the solve has it when you re-solve.';
       const box = document.createElement('input');
       box.type = 'checkbox';
@@ -1916,8 +1975,9 @@ export class Browser {
     freeze.className = 'btn ghost'; freeze.textContent = 'LOCK AS SOLVED';
     freeze.dataset.tip = 'Lock this decision the way the solve plays it now, so it stays put while you change things elsewhere and re-solve.';
     freeze.addEventListener('click', async () => {
+      if (this.loadingNode || !this.view || this._refreshGen !== renderGen) return;
       try {
-        const out = await this.lockHere({ kind: 'freeze' }, label);
+        const out = await this.lockHere({ kind: 'freeze' }, label, nodePath);
         toast(`locked as solved${frozenNote(out)}`);
         this.lockSel.clear(); this.lockDraft = null;
         this.refresh();
@@ -2955,7 +3015,7 @@ export class Browser {
       const them = this.oppLabel(this.player);
       const plays = this.oppCount(this.player) > 1 ? 'they play' : `${them} plays`;
       if (this.effMode() === 'strategy') {
-        key.textContent = `EXPLOIT: ${me}'s best play with each hand against ${them} as ${plays} now${this.threeWay ? '' : ', locks included'}. ` +
+        key.textContent = `EXPLOIT: ${me}'s best play with each hand against ${them} as ${plays} now, locks included. ` +
           'The number is what it gains over the solve\'s play.';
       } else if (this.view.node_type === 'action') {
         const meEsc = esc(me);

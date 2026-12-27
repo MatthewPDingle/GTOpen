@@ -182,15 +182,18 @@ export const api = {
   pfLoadGame: name => req('POST', '/api/preflop/load', { name }).then(readSeatGame),
   pfSavedGames: () => req('GET', '/api/preflop/saves'),
   // keep: false = lock this decision only; 'own' = also keep the locked
-  // player's earlier decisions on the line as solved; 'all' = both players'
+  // player's earlier decisions on the line as solved; 'all' = all players'
   // (all an older server knows)
-  lock: (path, mode, label, keep = false) => req('POST', '/api/lock', { path, mode, label, ...keepLine(keep) }),
+  lock: (path, mode, label, keep = false) =>
+    req('POST', mw() ? '/api/mw/lock' : '/api/lock', { path, mode, label, ...keepLine(keep) }),
   fit: (path, freqs, label, keep = false) => req('POST', '/api/fit', { path, freqs, label, ...keepLine(keep) }),
   fitCancel: (path = null) => req('POST', '/api/fit/cancel', { path }),
   fits: () => req('GET', '/api/fits'),
-  lockHistory: () => mw() ? Promise.resolve({ undo: [], redo: [] }) : req('GET', '/api/locks/history'),
-  lockUndo: () => req('POST', '/api/locks/undo'),
-  lockRedo: () => req('POST', '/api/locks/redo'),
+  lockHistory: () => mw()
+    ? req('GET', '/api/mw/locks/history').catch(e => { if (e?.status === 404) return { undo: [], redo: [] }; throw e; })
+    : req('GET', '/api/locks/history'),
+  lockUndo: () => req('POST', mw() ? '/api/mw/locks/undo' : '/api/locks/undo'),
+  lockRedo: () => req('POST', mw() ? '/api/mw/locks/redo' : '/api/locks/redo'),
   profileLocks: (player, stats, aggressor, pot_type = null, name = null) =>
     req('POST', '/api/profile_locks', { player, stats, aggressor, pot_type, name }),
   profileLocksClear: () => req('DELETE', '/api/profile_locks'),
@@ -207,11 +210,14 @@ export const api = {
   reportsGet: name => req('POST', '/api/reports/get', { name }),
   reportsLines: (name, line) => req('POST', '/api/reports/lines', { name, line }),
   reportsDelete: name => req('POST', '/api/reports/delete', { name }),
-  unlock: path => req('POST', '/api/unlock', { path }),
-  // a three-player spot has no node locks yet
-  locks: () => mw() ? Promise.resolve([]) : req('GET', '/api/locks'),
-  locksList: () => mw() ? Promise.resolve({ locks: [], profile: [0, 0] }) : req('GET', '/api/locks/list'),
-  locksClear: () => req('POST', '/api/locks/clear'),
+  unlock: path => req('POST', mw() ? '/api/mw/unlock' : '/api/unlock', { path }),
+  locks: () => mw()
+    ? req('GET', '/api/mw/locks').catch(e => { if (e?.status === 404) return []; throw e; })
+    : req('GET', '/api/locks'),
+  locksList: () => mw()
+    ? req('GET', '/api/mw/locks/list').catch(e => { if (e?.status === 404) return { locks: [], profile: [0, 0] }; throw e; })
+    : req('GET', '/api/locks/list'),
+  locksClear: () => req('POST', mw() ? '/api/mw/locks/clear' : '/api/locks/clear'),
   runouts: path => req('POST', '/api/runouts', { path }),
   parseRange: text => req('POST', '/api/range/parse', { text }),
   presets: () => req('GET', '/api/presets'),
