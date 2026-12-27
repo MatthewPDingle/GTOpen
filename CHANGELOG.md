@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.73.9 - 2026-12-27
+## 1.73.10 - 2026-12-27
 
 - Preflop Lab: a player whose whole stack is exactly one big blind (or one straddle) can call all-in when limps are switched off. That player could only fold, aces included. Build such a game again: one saved before this version does not open.
 - Preflop Lab: "What this flop is worth (estimate)" counts blockers, as the solve does. On most flops it moves by a few hundredths of a big blind, in big raised pots by up to a few percent of the pot.
@@ -12,6 +12,18 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - A damaged save gets a plain message before the open solve is closed.
 - For programs that use GTOpen's API and for solve-cli: settings that cannot be solved, such as a pot of nothing, get a plain message. `solve-cli resume` answers locks that changed since the last round, a mistyped number is an error where it was ignored, and a single spot on the graphics card waits for its turn like the others.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu (pull request 352).
+
+## 1.73.9 - 2026-12-27
+
+- Reports: a report asked for while My Hands checks your hands waits in the queue and starts when the check ends. It was refused, and when a report of that name was there already, it also lost its flops' lines.
+- Preflop Lab: a setup with a mistake in it, or a save that is not there, no longer stops the solve that is running.
+- WHY and Practice know the position names of a spot you have just built, or whose names you have just changed. They had them only after the spot was saved and opened again.
+- Share Solves: solves that wait to be sent go out under the name you have now. After a change of name they still carried the one before, and the pool refused them for good.
+- With the extra pool solve of Share Solves switched on, starting a preflop solve or a My Hands check could leave the page without an answer for up to 20 seconds.
+- Names Windows keeps for itself, such as CON or NUL, are refused for everything you save, and new names have 100 characters at most. What you saved under a longer name opens as before.
+- Three players: opening a save that needs more memory than there is no longer closes the solve that is open.
+- After an error inside one part of GTOpen the other parts still answer. Until now each of them could fail until a restart.
+- What is in the page works after a refresh, the rest arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found and fixed these (pull request 354).
 
 ## 1.73.8 - 2026-12-27
 

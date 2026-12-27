@@ -271,42 +271,77 @@ pub(crate) async fn add(
     Json(req): Json<ReportRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let flops = report_check(&req)?;
-    let estimate = estimate_of(&state, &req, flops.len());
-    {
-        // Checked and pushed under the status lock: a worker clears `running`
-        // under the same lock before it looks at the line, so a report added
-        // here is always seen by the run it waits for.
-        let status = lock_unpoisoned(&state.report);
-        if status.running {
-            let mut waiting = lock_unpoisoned(&state.report_queue.waiting);
-            let taken = |name: &str| same_report(name, &req.name);
-            if taken(&status.name) || waiting.iter().any(|w| taken(&w.req.name)) {
-                return Err((
-                    StatusCode::CONFLICT,
-                    "a report with this name is already running or waiting".into(),
-                ));
+    let estimate = {
+        let state = state.clone();
+        let req = req.clone();
+        let n = flops.len();
+        tokio::task::spawn_blocking(move || estimate_of(&state, &req, n))
+            .await
+            .map_err(|e| bad_request(e.to_string()))?
+    };
+    let mut slot = Some((req, flops, estimate));
+    loop {
+        // Checked and pushed under the report + hands status locks (same lock
+        // order as `claim_report` and `hands::run`): a worker clears its
+        // `running` flag before calling `start_next`, so a report queued here
+        // is always seen by whichever run it waits for.
+        let queued: Result<Option<serde_json::Value>, ApiError> = {
+            let status = lock_unpoisoned(&state.report);
+            state.hands.with_running(|hands_running| {
+                if status.running || hands_running {
+                    let mut waiting = lock_unpoisoned(&state.report_queue.waiting);
+                    let name = &slot.as_ref().unwrap().0.name;
+                    if (status.running && status.writes(name))
+                        || waiting.iter().any(|w| same_report(&w.req.name, name))
+                    {
+                        return Err((
+                            StatusCode::CONFLICT,
+                            "a report with this name is already running or waiting".into(),
+                        ));
+                    }
+                    if waiting.len() >= MAX_WAITING {
+                        return Err((
+                            StatusCode::CONFLICT,
+                            format!("the queue is full ({MAX_WAITING} reports)"),
+                        ));
+                    }
+                    let (req, flops, estimate) = slot.take().unwrap();
+                    let id = state.report_queue.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+                    waiting.push_back(Waiting {
+                        id,
+                        req,
+                        flops: flops.len(),
+                        estimate,
+                    });
+                    return Ok(Some(serde_json::json!({
+                        "ok": true, "queued": true, "position": waiting.len(), "id": id,
+                        "behind_hands": hands_running,
+                    })));
+                }
+                Ok(None)
+            })
+        };
+        if let Some(reply) = queued? {
+            return Ok(Json(reply));
+        }
+        let (req_launch, flops_launch, est_saved) = slot.take().unwrap();
+        let st = state.clone();
+        let req_c = req_launch.clone();
+        let flops_c = flops_launch.clone();
+        let launched = tokio::task::spawn_blocking(move || report_launch(st, req_c, flops_c))
+            .await
+            .map_err(|e| bad_request(e.to_string()))?;
+        match launched {
+            Ok(Json(mut reply)) => {
+                reply["queued"] = serde_json::json!(false);
+                return Ok(Json(reply));
             }
-            if waiting.len() >= MAX_WAITING {
-                return Err((
-                    StatusCode::CONFLICT,
-                    format!("the queue is full ({MAX_WAITING} reports)"),
-                ));
+            Err((StatusCode::CONFLICT, _)) => {
+                slot = Some((req_launch, flops_launch, est_saved));
             }
-            let id = state.report_queue.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-            waiting.push_back(Waiting {
-                id,
-                req,
-                flops: flops.len(),
-                estimate,
-            });
-            return Ok(Json(serde_json::json!({
-                "ok": true, "queued": true, "position": waiting.len(), "id": id,
-            })));
+            Err(e) => return Err(e),
         }
     }
-    let Json(mut reply) = report_launch(state, req, flops)?;
-    reply["queued"] = serde_json::json!(false);
-    Ok(Json(reply))
 }
 
 #[derive(Deserialize)]
@@ -595,6 +630,46 @@ mod tests {
         assert_eq!(gone["removed"], false);
         assert_eq!(state.report_queue.entries().len(), 1);
         assert_eq!(state.report_queue.entries()[0].name, "second");
+    }
+
+    #[tokio::test]
+    async fn reports_queue_while_my_hands_runs() {
+        let state = Arc::new(AppState::default());
+        state.report_queue.set_pace(Vec::new());
+        let app = Router::new()
+            .route("/api/reports/queue", post_route())
+            .with_state(state.clone());
+        // Simulate a finished earlier report and an active My Hands check.
+        {
+            let mut r = lock_unpoisoned(&state.report);
+            r.running = false;
+            r.name = "earlier".into();
+        }
+        state.hands.set_running_for_test(true);
+
+        let body = |name: &str| {
+            let mut b = serde_json::json!({"name": name, "flops": 47});
+            b["spot"] = serde_json::to_value(&request(name, 20.0).spot).unwrap();
+            b
+        };
+        // Re-running an earlier (non-running) report name must queue, not 409.
+        let (status, first) = post(&app, "/api/reports/queue", body("earlier")).await;
+        assert_eq!(status, StatusCode::OK, "{first}");
+        assert_eq!(
+            (first["queued"].as_bool(), first["position"].as_u64()),
+            (Some(true), Some(1))
+        );
+        assert_eq!(first["behind_hands"].as_bool(), Some(true));
+        // Duplicate of a waiting name still 409s.
+        let (status, _) = post(&app, "/api/reports/queue", body("earlier")).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let (status, second) = post(&app, "/api/reports/queue", body("next")).await;
+        assert_eq!(status, StatusCode::OK, "{second}");
+        assert_eq!(
+            (second["queued"].as_bool(), second["position"].as_u64()),
+            (Some(true), Some(2))
+        );
+        state.hands.set_running_for_test(false);
     }
 
     fn post_route() -> axum::routing::MethodRouter<Arc<AppState>> {
