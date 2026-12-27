@@ -554,7 +554,17 @@ fn icm_config_is_validated() {
     let distinct: Vec<f64> = (1..=20).map(|k| k as f64).collect();
     assert!(err(with_icm(base.clone(), &[1.0; 20], &distinct)).contains("too large"));
     assert!(err(with_icm(base.clone(), &[1.0], &[0.0])).contains("field"));
-    assert!(err(with_icm(base, &[-1.0], &[])).contains("negative"));
+    assert!(err(with_icm(base.clone(), &[-1.0], &[])).contains("negative"));
+    let mut huge_count = with_icm(base.clone(), &[50.0, 30.0], &[]);
+    huge_count.icm.as_mut().unwrap().field_groups = vec![FieldGroup {
+        stack: 10.0,
+        count: usize::MAX,
+    }];
+    assert!(err(huge_count).contains("too many"));
+    assert!(err(with_icm(base.clone(), &[1e308, 1e308], &[])).contains("finite"));
+    assert!(err(with_icm(base.clone(), &[1.0], &[1e308, 1e308])).contains("finite"));
+    let huge_total = with_bounties(with_icm(base, &[1e308], &[]), &[1e308, 0.0], 0.0, 0.5);
+    assert!(err(huge_total).contains("finite"));
     let bad: Result<PreflopConfig, _> = serde_json::from_value(serde_json::json!({
         "positions": ["SB", "BB"], "posts": [0.5, 1.0], "stack": 10.0,
         "open_raises": [], "raise_mults": [], "icm": {"payouts": [1.0], "feild": [3.0]}

@@ -195,6 +195,32 @@ const spot = SR.streetSpot({ board: 'As7h2d', range_oop: 'x', range_ip: 'y', sta
   players: [{ hands: [{ c1: cs('9c'), c2: cs('8c'), reach: 0.3 }, { c1: cs('9d'), c2: cs('8d'), reach: 0.6 }] }, { hands: [{ c1: cs('Jh'), c2: cs('Th'), reach: 1 }] }] });
 assert.equal(spot.board, 'As7h2dKc'); assert.equal(spot.starting_pot, 10.79); assert.equal(spot.effective_stack, 94.855);
 assert.equal(spot.range_oop, '9c8c:0.5,9d8d'); assert.equal(spot.range_ip, 'JhTh'); assert.equal(spot.rake_pct, 5); assert.deepEqual(spot.ip, [2]);
+// ICM/PKO spot: behind stacks drop by what was put in, shorter stack stays equal to effective_stack, input untouched
+{
+  const icmInput = {
+    board: 'As7h2d', range_oop: 'x', range_ip: 'y', starting_pot: 6.5, effective_stack: 20, rake_pct: 0, oop: [1], ip: [2],
+    icm: { payouts: [50, 30, 20], behind: [20, 35.5], others: [25], bounties: { seats: [10, 5], elsewhere: 10, paid: 0.5 } },
+  };
+  const icmTurn = SR.streetSpot(icmInput, {
+    board: ['As', '7h', '2d', 'Kc'], pot: 10.79, put: [5.395, 5.395],
+    history: [{ kind: 'action', stack: 20 }, { kind: 'card' }, { kind: 'action', stack: 17.855 }],
+    players: [{ hands: [{ c1: cs('9c'), c2: cs('8c'), reach: 1 }] }, { hands: [{ c1: cs('Jh'), c2: cs('Th'), reach: 1 }] }],
+  });
+  assert.equal(icmTurn.effective_stack, 17.855);
+  assert.deepEqual(icmTurn.icm.behind, [17.855, 33.355]);
+  assert.equal(Math.min(...icmTurn.icm.behind), icmTurn.effective_stack);
+  assert.deepEqual(icmTurn.icm.bounties, icmInput.icm.bounties);
+  assert.deepEqual(icmInput.icm.behind, [20, 35.5], 'input spot.icm is not mutated');
+  // fractional rounding keeps shorter behind equal to effective_stack
+  const odd = SR.streetSpot({ ...icmInput, effective_stack: 18.8123, icm: { ...icmInput.icm, behind: [20.3123, 18.8123] } }, {
+    board: ['As', '7h', '2d', 'Kc'], pot: 13.8777, put: [6.93885, 6.93885],
+    history: [{ kind: 'action', stack: 15.123449999999999 }],
+    players: [{ hands: [{ c1: cs('9c'), c2: cs('8c'), reach: 1 }] }, { hands: [{ c1: cs('Jh'), c2: cs('Th'), reach: 1 }] }],
+  });
+  assert.equal(odd.effective_stack, 15.1234);
+  assert.deepEqual(odd.icm.behind, [16.6234, 15.1234]);
+  assert.equal(Math.min(...odd.icm.behind), odd.effective_stack);
+}
 
 // ---- names ----
 const path = [{ type: 'action', index: 0 }, { type: 'action', index: 1 }, { type: 'action', index: 1 }];

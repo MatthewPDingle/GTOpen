@@ -165,6 +165,25 @@ pub(crate) async fn why_progress(State(state): State<Arc<AppState>>) -> Json<Why
     Json(*lock_unpoisoned(&state.why.progress))
 }
 
+/// Clears `WhyProgress` when a request exits without storing a completed
+/// result, as long as no newer request has taken over.
+struct ClearProgress<'a> {
+    why: &'a WhyState,
+    me: u64,
+    done: bool,
+}
+
+impl Drop for ClearProgress<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            let mut prog = lock_unpoisoned(&self.why.progress);
+            if self.why.newest.load(Ordering::SeqCst) == self.me {
+                *prog = WhyProgress::default();
+            }
+        }
+    }
+}
+
 fn run(
     app: &AppState,
     me: u64,
@@ -172,10 +191,16 @@ fn run(
     lock_gen: &AtomicU64,
     req: &WhyRequest,
 ) -> Result<Arc<ReasonsView>, ApiError> {
+    let mut guard = ClearProgress {
+        why: &app.why,
+        me,
+        done: false,
+    };
     let newest = || app.why.newest.load(Ordering::SeqCst) == me;
     let set = |p: WhyProgress| {
+        let mut prog = lock_unpoisoned(&app.why.progress);
         if newest() {
-            *lock_unpoisoned(&app.why.progress) = p;
+            *prog = p;
         }
     };
     let locks = lock_gen.load(Ordering::Relaxed);
@@ -203,8 +228,15 @@ fn run(
         .iter()
         .find(|(k, _)| k.same(&key))
     {
+        // A superseded worker does not clear progress on exit; this cache hit
+        // finishes without running the loop, so `guard` resets it on drop.
         return Ok(hit.clone());
     }
+    // Validate `req.groups` before `line_copy` so bad groups never pay for a
+    // private solve; `copy` shares the same `Arc<Spot>`, so `acc` fits both.
+    let mut acc = lock_unpoisoned(solver)
+        .reasons_acc(&plan, &req.groups)
+        .map_err(bad_request)?;
 
     // the session's solve is no longer the one the plan was read from
     let moved = || {
@@ -225,18 +257,16 @@ fn run(
     };
     // on the copy the two actions are the ones asked for, both played
     let side = match &copy {
-        Some(c) => Some(
-            c.reasons_plan(&req.path, Some(plan.base), Some(plan.target))
-                .map_err(bad_request)?,
-        ),
+        Some(c) => {
+            let mut p = c
+                .reasons_plan(&req.path, Some(plan.base), Some(plan.target))
+                .map_err(bad_request)?;
+            p.mark_solved(true, true);
+            Some(p)
+        }
         None => None,
     };
     let work = side.as_ref().unwrap_or(&plan);
-    let mut acc = match &copy {
-        Some(c) => c.reasons_acc(work, &req.groups),
-        None => lock_unpoisoned(solver).reasons_acc(work, &req.groups),
-    }
-    .map_err(bad_request)?;
 
     set(WhyProgress {
         running: true,
@@ -308,6 +338,7 @@ fn run(
         total,
         ..Default::default()
     });
+    guard.done = true;
     Ok(result)
 }
 
@@ -782,5 +813,107 @@ mod tests {
         let err = run(&state, 5, &other, &lock_gen, &req).unwrap_err();
         assert_eq!(err, conflict(MOVED));
         assert!(lock_unpoisoned(&state.why.cache).is_empty());
+    }
+
+    #[tokio::test]
+    async fn progress_is_cleared_on_cache_hit_and_invalid_groups_skips_line_copy() {
+        // Invalid groups on a range-bet node: rejected before line_copy, and
+        // any stale running flag left by a superseded worker is cleared.
+        let (state, _, path) = range_bet_session();
+        *lock_unpoisoned(&state.why.progress) = WhyProgress {
+            running: true,
+            done: 5,
+            total: 20,
+            line: true,
+            line_rounds: 12,
+        };
+        let err = why_split(
+            State(state.clone()),
+            Json(WhyRequest {
+                path: path.clone(),
+                base: None,
+                target: None,
+                groups: vec![],
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        assert!(lock_unpoisoned(&state.why.aside).is_none());
+        assert!(!state.why.running());
+
+        // Cache hit after a superseded worker left running: true clears it.
+        let (state, solver, path) = ip_checks(0.4);
+        let first = why_split(State(state.clone()), Json(request(&solver, path.clone())))
+            .await
+            .unwrap();
+        *lock_unpoisoned(&state.why.progress) = WhyProgress {
+            running: true,
+            done: 3,
+            total: 20,
+            line: false,
+            line_rounds: 0,
+        };
+        let hit = why_split(State(state.clone()), Json(request(&solver, path)))
+            .await
+            .unwrap();
+        assert!(Arc::ptr_eq(&first, &hit));
+        assert!(!state.why.running());
+    }
+
+    #[tokio::test]
+    async fn private_copy_keeps_originally_solved_action_solved_after_halving() {
+        use solver::query::{HandEdit, LockMode};
+        let config: SpotConfig = serde_json::from_str(
+            r#"{
+            "board":"Ks8s4d2c", "range_oop":"QQ-99,AQs,KQs,JTs,T9s,AQo", "range_ip":"AA-TT,AKs,KQs,QJs,76s,AKo",
+            "tree":{"starting_pot":20.0,"effective_stack":90.0,
+                "oop":[{},{"bet":[{"PotPct":66.0}],"raise":[{"PotPct":60.0}]},{"bet":[{"PotPct":66.0}]}],
+                "ip":[{},{"bet":[{"PotPct":33.0},{"PotPct":100.0}],"raise":[{"PotPct":60.0}]},{"bet":[{"PotPct":66.0}]}]}
+        }"#,
+        )
+        .unwrap();
+        let mut solver = Solver::new(Arc::new(Spot::new(config).unwrap()));
+        let path = vec![PathStep::Action { index: 0 }];
+        let edits = solver.spot.hands[1]
+            .iter()
+            .map(|h| HandEdit {
+                combo: solver::combo_to_string(h.c1, h.c2),
+                freqs: vec![0.01, 0.91, 0.08],
+            })
+            .collect();
+        solver
+            .lock_node(&path, LockMode::Hands { edits }, "three-way".into())
+            .unwrap();
+        for _ in 0..25 {
+            solver.iterate();
+        }
+        let solver = Arc::new(Mutex::new(solver));
+        let state = Arc::new(AppState::default());
+        install_session(
+            &state,
+            Session {
+                solver: solver.clone(),
+                stop: Arc::new(AtomicBool::new(false)),
+                worker: None,
+                lock_gen: Arc::new(AtomicU64::new(0)),
+            },
+            StatusInfo {
+                state: "done".into(),
+                ..Default::default()
+            },
+        );
+        let mut req = request(&solver, path);
+        req.base = Some(0);
+        req.target = Some(2);
+        let view = why_split(State(state.clone()), Json(req)).await.unwrap();
+        assert!(view.aside && view.base_solved && view.target_solved);
+        assert!((view.base_share - 0.01).abs() < 1e-3, "{}", view.base_share);
+        assert!(
+            (view.target_share - 0.08).abs() < 1e-3,
+            "{}",
+            view.target_share
+        );
+        assert!(!state.why.running());
     }
 }
