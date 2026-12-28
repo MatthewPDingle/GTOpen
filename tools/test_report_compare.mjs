@@ -26,20 +26,22 @@ const spots = {
   W: { ...spot, icm: { payouts: [1] } },
   same: spot, jam: { ...spot, allin_threshold: 40 }, tiny: { ...spot, allin_threshold: { percent: 0.5 } }, added: { ...spot, add_allin: true },
   T: three, U: { ...three, stacks: [60, 97, 97] }, sameT: three,
-  P: { ...three, icm: { payouts: [2, 1] } }, S: { ...three, side_gains: [[2, -1, -1], [-1, 2, -1], [-1, -1, 2]] },
+  low: { ...three, starting_pot: 12 }, P: { ...three, icm: { payouts: [2, 1] } }, S: { ...three, side_gains: [[2, -1, -1], [-1, 2, -1], [-1, -1, 2]] },
 };
 const players = name => (spots[name].ranges ? 3 : 2);
 const kind = name => (players(name) === 3 ? { kind: 'three' } : {});
 const bets = { kind: 'action', actor: 0, street: 0, pot: 6, actions: ['Check', 'Bet 2 (33%)'], kinds: ['check', 'bet'] };
 // at the first decision a report has each player's equity, at a later one of the turn or river it has not
 const equity = line => (line ? {} : { eq: 0.4, eqr: 1 });
+// in one report the first player is drawing dead on the first flop, and has 1% on the second
+const thin = [{ eq: 0 }, { eq: 0.01, eqr: 3 }];
 const routes = {
   '/api/version': () => ({ version: '1', server_level: 99 }),
   '/api/reports': () => Object.keys(spots).map(name => ({ name, created: 1766000000, lines: true, complete: true, n_flops: 4, ...kind(name), summary: { title: `report ${name}` } })),
   '/api/reports/get': b => ({ name: b.name, spot: spots[b.name], created: 1766000000, lines: true, complete: true, target_pct: 0.35, ...kind(b.name), flops: BOARDS.map(board => ({ board, weight: 12, exploit_pct: 0.3 })) }),
   '/api/reports/lines': b => ({
     history: Array(b.line ? 2 : 1).fill({ ...bets, freqs: [0.6, 0.4], ev: Array(players(b.name)).fill(2), n_flops: 4 }),
-    rows: BOARDS.map((board, i) => ({ board, weight: 12, exploit_pct: 0.3, s: { ...bets, freqs: [0.6 - i / 10, 0.4 + i / 10], players: Array.from({ length: players(b.name) }, () => ({ w: 1, ev: 2, ...equity(b.line) })) } })),
+    rows: BOARDS.map((board, i) => ({ board, weight: 12, exploit_pct: 0.3, s: { ...bets, freqs: [0.6 - i / 10, 0.4 + i / 10], players: Array.from({ length: players(b.name) }, () => ({ w: 1, ev: 2, ...equity(b.line) })).map((x, p) => (b.name === 'low' && !p ? { ...x, eqr: undefined, ...(thin[i] || { eqr: 1 }) } : x)) } })),
   }),
   '/api/reports/status': () => ({ running: false, queue: [] }),
 };
@@ -104,6 +106,12 @@ for (const [name, cash] of [['C', 'B'], ['D', 'B'], ['P', 'U'], ['S', 'U']]) {
 }
 await open('W');
 assert.match((await all('B')).both, /EQR 100%/, 'winner-take-all restores chip EQR');
+
+// ----- three players: no equity has no EQR, a little has one, and the pool leaves the first out -----
+await open('low');
+const flops = [...(await seen('table', els.table)).matchAll(/Equity: BB (\S+)[\s\S]*?EQR: BB (\S+)/g)].map(m => `${m[1]} ${m[2]}`);
+assert.deepEqual([...new Set(flops)].sort(), ['0.0% —', '1.0% 300%', '40.0% 100%']);
+assert.match(words(els.aggregate), /BB EV 2\.00 equity 20\.3% · EQR 167%/);
 
 // ----- what differs is named, the all-in settings too -----
 await open('A');

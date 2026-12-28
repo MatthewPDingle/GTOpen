@@ -277,7 +277,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const na = st0 ? st0.freqs.length : 0;
     const sums = new Array(na).fill(0);
     let fw = 0;
-    const P = (rows[0]?.players || seats()).map(() => ({ ev: 0, eq: 0, eqr: 0, w: 0 }));
+    const P = (rows[0]?.players || seats()).map(() => ({ ev: 0, eq: 0, eqr: 0, w: 0, wr: 0 }));
     for (const r of rows) {
       const st = stratOf(r);
       if (st) {
@@ -290,15 +290,16 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
         P[p].w += w;
         P[p].ev += r.players[p].ev * w;
         P[p].eq += r.players[p].eq * w;
-        if (r.players[p].eqr == null && w > 0) P[p].eqr = null;
-        else if (P[p].eqr != null && w > 0) P[p].eqr += r.players[p].eqr * w;
+        // one of three can be without any equity on some flops: the others count
+        if (r.players[p].eqr == null && w > 0) P[p].eqr = three() ? P[p].eqr : null;
+        else if (P[p].eqr != null && w > 0) { P[p].eqr += r.players[p].eqr * w; P[p].wr += w; }
       }
     }
     return {
       strat: st0 ? { ...st0, freqs: sums.map(s => fw > 0 ? s / fw : 0) } : null,
       players: P.map((p, i) => ({ out: rows.length > 0 && rows.every(r => r.players[i].out), hasEq: rows.some(r => r.players[i].hasEq !== false), w: p.w,
         ev: p.w > 0 ? p.ev / p.w : 0, eq: p.w > 0 ? p.eq / p.w : 0,
-        eqr: p.eqr != null && p.w > 0 ? p.eqr / p.w : null })),
+        eqr: p.eqr != null && p.wr > 0 ? p.eqr / p.wr : null })),
       n: rows.length,
     };
   }
@@ -606,7 +607,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       const s = r.s;
       const players = (s.players?.length ? s.players : seats()).map((_, p) => {
         const ps = (s.players || [])[p] || { w: 0, ev: 0 };
-        return { ev: ps.ev, eq: ps.eq ?? 0, eqr: mode ? null : ps.eqr ?? 0, w: ps.w, out: !!ps.out, cats: ps.cats || null, hasEq: ps.eq != null };
+        return { ev: ps.ev, eq: ps.eq ?? 0, eqr: mode ? null : ps.eqr ?? (three() ? null : 0), w: ps.w, out: !!ps.out, cats: ps.cats || null, hasEq: ps.eq != null };
       });
       const strat = s.kind === 'action' ? {
         actor: s.actor, actions: s.actions, kinds: s.kinds, freqs: s.freqs,

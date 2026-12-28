@@ -90,22 +90,24 @@ pub(crate) fn play<'a>(job: &BoardJob<'a>, ready: Ready<'a>) -> Result<Played<'a
 #[cfg_attr(not(feature = "gpu"), allow(unused_variables))]
 fn solve(
     job: &BoardJob,
-    solver: MwSolver,
+    mut solver: MwSolver,
     full: bool,
 ) -> Result<(MwSolver, f64, &'static str), BoardErr> {
     #[cfg(feature = "gpu")]
     if gpu_enabled() {
-        match on_card(job, &solver, full) {
+        let spot = solver.spot.clone();
+        match on_card(job, solver, full) {
             Ok(Some((solver, pct))) => return Ok((solver, pct, "gpu")),
             Ok(None) => return Err(BoardErr::Stopped),
             // said aloud, as for two players: a report on the processor is slow
             Err(e) => println!(
                 "report: no GPU solve of {} ({e}); solving on CPU",
-                solver.spot.config.board
+                spot.config.board
             ),
         }
+        // from the beginning: what the card had is lost
+        solver = MwSolver::new(spot, Storage::Compressed);
     }
-    let mut solver = solver;
     loop {
         if job.stop.load(Ordering::Relaxed) {
             return Err(BoardErr::Stopped);
@@ -136,7 +138,7 @@ fn ends(job: &BoardJob, it: u32, pct: f64) -> bool {
 #[cfg(feature = "gpu")]
 fn on_card(
     job: &BoardJob,
-    solver: &MwSolver,
+    solver: MwSolver,
     full: bool,
 ) -> Result<Option<(MwSolver, f64)>, String> {
     use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
@@ -150,7 +152,10 @@ fn on_card(
         small: SmallNumbers::ToFit,
         ..Default::default()
     };
-    let mut gpu = MwGpuSolver::from_solver_with(solver, &options)?;
+    let mut gpu = MwGpuSolver::from_solver_with(&solver, &options)?;
+    // the answer comes back into a solver of its own, and `set_up` claimed
+    // room for one
+    drop(solver);
     // STOP is heard between rounds, and within a long round or check
     let quit = || job.stop.load(Ordering::Relaxed);
     loop {

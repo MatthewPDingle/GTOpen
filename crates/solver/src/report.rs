@@ -653,6 +653,9 @@ fn r4(x: f64) -> f32 {
 }
 
 pub(crate) fn finish<const N: usize>(acc: LineAcc<N>, chip_ev: bool) -> LineSummary {
+    // The least equity that gets an EQR. Three players' lines read as Browse
+    // does (`rangeStats` in web/js/range_compare.js), two keep their own.
+    let least_eq = if N == 2 { 0.02 } else { 1e-9 };
     let players = if acc.kind == "action" || acc.kind == "chance" {
         acc.players
             .iter()
@@ -664,7 +667,7 @@ pub(crate) fn finish<const N: usize>(acc: LineAcc<N>, chip_ev: bool) -> LineSumm
                     None
                 };
                 let eqr = eq
-                    .filter(|&e| chip_ev && e > 0.02)
+                    .filter(|&e| chip_ev && e > least_eq)
                     .map(|e| ev / (acc.pot * e));
                 let cats = pa.cats.as_ref().map(|c| {
                     let conv = |v: &Vec<Acc1>| -> Vec<CatStat> {

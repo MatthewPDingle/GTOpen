@@ -258,7 +258,8 @@ both share (`LineAcc<N>`).
   the ribbon's `history`. A line nobody plays is kept at zero, so it opens.
 - EVs count from giving up, as in Browse (`multiway::query::display_ev`). With
   `icm` or `side_gains` no line has an EQR (`evMode` in `postflop_ev.js` says the
-  same to the page).
+  same to the page). Else every seat with any equity has one, as in Browse (two
+  players: from 2% equity on), and the average leaves out flops without.
 - The file is written after every flop (two players: every eighth), since one
   flop can take minutes, and the open report follows it.
 - Refused with 400: `sweep`, `villain`, `why`. The page greys them, and

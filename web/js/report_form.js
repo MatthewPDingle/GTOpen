@@ -45,12 +45,13 @@ export function durationWords(seconds) {
  * The form's time line from an estimate reply ({flops, estimate?: {seconds,
  * basis, from}}): {text, tip, rough}, or null when the server has nothing to go by
  * (with three players that is said, since two-player reports do not count).
- */ */
+ */
 export function estimateLine(reply, { three = false } = {}) {
   const e = reply?.estimate;
   if (three && reply && !e) {
     return {
       text: 'No earlier three-player report to judge the time by',
+      rough: false,
       tip: 'Three players take much longer than two. Once a flop is finished, the line under this form says how much time is left; STOP keeps the finished flops.',
     };
   }

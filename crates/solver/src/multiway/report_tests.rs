@@ -109,11 +109,12 @@ fn check(s: &MwSolver, key: &str, line: &LineSummary) {
         assert!((there.w as f64 - mass).abs() < 1e-3 * mass.max(1.0));
         evs += there.ev as f64;
         if let Some(eq) = there.eq {
-            assert!((eq as f64 - mean(p, &|h| h.eq).0).abs() < 1e-3, "{key}");
+            let (want, _) = mean(p, &|h| h.eq);
+            assert!((eq as f64 - want).abs() < 1e-3, "{key}");
             // how much of its share of the pot it gets, where EVs are chips
-            let eqr = there.ev as f64 / (line.pot * eq as f64);
-            assert_eq!(there.eqr.is_some(), chips && eq > 0.02, "{key}");
-            assert!(there.eqr.is_none_or(|x| (x as f64 - eqr).abs() < 5e-3));
+            assert_eq!(there.eqr.is_some(), chips && want > 1e-9, "{key}");
+            let got = |eqr: f32| eqr as f64 * line.pot * want;
+            assert!(there.eqr.is_none_or(|x| (got(x) - ev).abs() < 5e-3));
         }
         if let Some(cats) = &there.cats {
             let made: f32 = cats.made.iter().map(|c| c.w).sum();
@@ -201,6 +202,30 @@ fn a_line_is_what_browse_shows_with_prizes_and_a_side_game() {
                 / mass;
             assert!((next.players[p].ev as f64 - ev).abs() < 5e-3);
         }
+    }
+}
+
+/// Two players' reports give no EQR under 2% equity. Browse gives three
+/// players one, and so does their report.
+#[test]
+fn a_seat_with_hardly_any_equity_has_its_eqr() {
+    let bets = parse_sizes("75").unwrap();
+    let spot = MwSpot::new(MwSpotConfig {
+        board: "Ks7h3d".into(),
+        // the first player needs the last two deuces
+        ranges: ["22", "77", "KK"].map(String::from),
+        tree: MwTreeConfig::uniform(30.0, 60.0, &bets, &[]),
+        seats: None,
+    });
+    let mut s = MwSolver::new(Arc::new(spot.unwrap()), Storage::F32);
+    (0..12).for_each(|_| s.iterate());
+    s.ensure_symmetric();
+    let lines = s.report_lines();
+    for key in ["", "a0", "a1"] {
+        check(&s, key, &lines[key]);
+        let seat = &lines[key].players[0];
+        assert!(seat.eq.is_some_and(|eq| eq > 0.0 && eq < 0.02), "{seat:?}");
+        assert!(seat.eqr.is_some(), "{key}");
     }
 }
 
