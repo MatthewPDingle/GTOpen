@@ -3,11 +3,12 @@
 
 use super::{
     eval,
-    solver::{Exit, Mw4Solver},
+    solver::Mw4Solver,
     tree::{Kind, NP},
 };
 use crate::{
     cards::{card_from_str, card_mask, card_to_string, combo_to_string, parse_cards},
+    exit::Exit,
     query::{
         normalize_freqs, rake_to_target, ActionView, ExploitHandView, ExploitView, HandView,
         LockMode, PathStep, PlayerView,

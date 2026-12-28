@@ -920,6 +920,9 @@ textarea {
 #rep-context { margin: 6px 0 10px; color: var(--ink-dim); font-size: 12px; }
 .rep-settings { color: var(--ink-faint); margin-bottom: 10px; }
 .rep-settings summary { cursor: pointer; font-size: 11px; }
+/* over the free end of that line, so nothing below moves for it */
+.rep-settings-line { position: relative; }
+#rep-csv { position: absolute; top: -2px; right: 0; }
 #rep-subtitle { padding: 8px 0; line-height: 1.6; }
 .rep-display { margin: 8px 0; width: max-content; max-width: 100%; }
 .rep-display button { padding: 7px 14px; }
