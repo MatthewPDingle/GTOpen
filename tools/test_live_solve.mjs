@@ -46,7 +46,7 @@ assert.equal(pctText(41.8), '42%');
 
 // the line names the accuracy of the numbers on screen, not of a newer state
 const at = (now, shown, target = 0.3) => liveNote({ state: 'running', shown_pct: now, history: [{ exploit_pct: 80 }, { exploit_pct: now }] }, target, shown);
-assert.equal(at(1.24, 1.24), 'These numbers are accurate to 1.2% of the pot and still move a little. The solve goes on to 0.30%.');
+assert.equal(at(1.24, 1.24), 'These numbers are accurate to 1.2% of the pot, but how often a hand bets can still change a lot. The solve goes on to 0.30%.');
 assert.equal(at(0.9, 1.24), at(1.24, 1.24), 'a little further by now: still what is on screen');
 assert.equal(at(36, 36, null), 'These numbers are accurate to 36% of the pot and still move a lot. The solve goes on.', 'after a refresh of the page nobody knows the aim');
 assert.equal(at(0.25, 0.25), 'These numbers are accurate to 0.25% of the pot and still move a little. The solve goes on.', 'past its aim: a sweep, or a lock that is being fitted');

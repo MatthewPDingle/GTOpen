@@ -7,6 +7,11 @@
 
 /** Close enough to read, in percent of the pot. */
 export const OPEN_AT = 1.5;
+/** From here on single hands move only a little. The figure is what the whole
+ *  strategy can lose, and that is small long before the hands are settled: on
+ *  four turns a hand's play was off by up to a third on average at 1.5%, and by
+ *  up to a seventh at 0.5% (against 0.05%). */
+export const SETTLED = 0.5;
 /** Nobody is taken off the page while they are using it: this long after the
  *  last click, key or scroll (ms). */
 export const HANDS_OFF = 5000;
@@ -73,7 +78,8 @@ export function liveNote(st, target, shown, old = false) {
   if (shown > 1.5 * now) {
     return `These numbers are from when the solve was at ${pctText(shown)} of the pot. It is at ${pctText(now)} now and goes on${to}.`;
   }
-  return `These numbers are accurate to ${pctText(shown)} of the pot and still move ${shown > OPEN_AT ? 'a lot' : 'a little'}. The solve goes on${to}.`;
+  const still = shown > OPEN_AT ? ' and still move a lot' : shown > SETTLED ? ', but how often a hand bets can still change a lot' : ' and still move a little';
+  return `These numbers are accurate to ${pctText(shown)} of the pot${still}. The solve goes on${to}.`;
 }
 
 /** Is it time to read the decision on screen again? Only when the solve has
