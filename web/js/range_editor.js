@@ -158,6 +158,14 @@ export class RangeEditor {
     return true;
   }
 
+  /** The ranges on the page are a spot of their own from here on (its tree was
+   *  built), so none of them is older than the rest of Setup any more. */
+  settle() {
+    this.olderThan.fill(null);
+    for (const step of [...this.past, ...this.future].flat()) step.olderThan = null;
+    this.paintSteps();
+  }
+
   /** The two buttons, and the line that says when the range on show is one from
    *  before a spot was opened: the rest of the page is still that spot's. */
   paintSteps() {

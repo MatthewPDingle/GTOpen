@@ -7,10 +7,10 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Setup: undo and redo for the range grid, with two new buttons beside "apply text" or with Ctrl+Z and Ctrl+Shift+Z (Cmd on a Mac). Until now a range that was gone after "clear" could not be had back.
 - Each change is one step: a stroke over many hands, clear, fill 100%, applied text, or the range of a spot you opened (a loaded solve, or a spot from the Preflop Lab, a report or My Hands). Hover a button to read what it takes back.
 - Each player's range has up to a hundred steps of its own, so undo never changes the range of another player. They are gone after a refresh of the page.
-- When you go back to a range from before a spot you opened, a line under the grid says so. Only that range goes back, the rest of Setup stays as it is.
+- When you go back to a range from before a spot you opened, a line under the grid says so. Only that range goes back, the rest of Setup stays as it is. The line is gone once you build or solve with that range.
 - While you type in the range box, Ctrl+Z is for your text there. In Browse and the Preflop Lab it is for your locks, as before.
 - The number of combos under the grid now also says how much of all hands that is.
-- Refresh the page to get this.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 430).
 
 ## 1.87.0 - 2026-12-28
 

@@ -212,6 +212,18 @@ redo();
 assert.deepEqual([text(), note()], ['AA,KK', OLD]);
 redo();
 assert.equal(note(), null);
+// a tree built with an old range makes it a range of this spot: nothing is older than the rest of Setup then
+undo();
+assert.deepEqual([text(), note()], ['AA,KK', OLD]);
+ed.settle();
+assert.deepEqual([text(), note()], ['AA,KK', null]);
+undo();
+assert.equal(note(), null);
+redo();
+redo();
+undo();
+assert.deepEqual([text(), note()], ['AA,KK', OLD], 'back past the spot once more');
+redo();
 // a spot that arrives in the middle of a stroke: two steps, and the stroke's leads back to its own start
 ed = make();
 await ed.setWeightsFromText('AA');
