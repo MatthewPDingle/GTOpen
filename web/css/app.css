@@ -1475,6 +1475,8 @@ button.lb-go:hover { background: var(--panel2); }
 .lock-panel:not(.collapsed) .lock-caret { transform: rotate(90deg); }
 .lock-panel.collapsed .lock-head { margin-bottom: 0; }
 .lock-panel.collapsed .lk-for, .lock-panel.collapsed .lock-body { display: none; }
+/* a hand keeps its small letter: K7s, not K7S */
+.lock-picked { text-transform: none; }
 .lock-panel:not(.collapsed) .lock-picked { display: none; }
 .lock-history { margin-left: auto; display: flex; gap: 4px; }
 .lock-history .lock-step { font-family: var(--font-body); font-weight: 600; text-transform: none; letter-spacing: .02em; }

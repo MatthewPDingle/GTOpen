@@ -1,5 +1,6 @@
 // The words the Browse tab's list of locks is built from (web/js/browse.js).
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { shortAction, lockWhere, lockMix, handList, plainLockError, freezeableAncestors, solvesEnded } from '../web/js/browse.js';
 
 assert.equal(shortAction('Bet 4.25 (50%)'), 'Bet 4.25');
@@ -49,5 +50,8 @@ assert.equal(freezeableAncestors(path, labels, 'As8h9d', () => false), 2, 'an ol
 assert.equal(freezeableAncestors(path, labels, 'As8h9d', () => false, ownOop), 1, "only OOP's own decision");
 assert.equal(freezeableAncestors(path, labels, 'As8h9d', d => d.endsWith('root'), ownOop), 0,
   'nothing to keep when that decision is already locked');
+
+// the head of the lock box is in capitals; a hand picked for it is not: K7s, not K7S
+assert.match(readFileSync(new URL('../web/css/app.css', import.meta.url), 'utf8'), /^\.lock-picked \{ text-transform: none; \}/m);
 
 console.log('test_browse_locks: ok');
