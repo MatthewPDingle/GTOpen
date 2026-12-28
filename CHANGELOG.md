@@ -2,6 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.90.0 - 2026-12-29
+
+- Practice has a fourth choice, READ THE PLAYER, and it needs no solve. You watch a stranger for 12, 25 or 60 hands at a live table and say which of seven types they are: nit, tight-passive, TAG, fish, LAG, whale or maniac.
+- You see what you would see at the table: how many hands they folded at once, where they limped, called, raised or 3-bet, what they did when they were raised, how they bet and folded after the flop, and the cards they had to show.
+- The answer says how likely each type is after exactly these hands, what gave the stranger away, with numbers, and what to do against them.
+- You are judged by what the hands say, not by luck. A type that fits the hands about as well is no mistake. A real mix-up has a price in bb/100, and the ones with a nit or a maniac cost the most.
+- After ten players you see how many you read right, what your reads cost and which types you mix up. The round stays in the list under "Lately".
+- The strangers play like the Preflop Lab's "Data" player types, which were measured on real players, and fold more to a big bet than to a small one, as those do in a solve. Only the maniac raises more and limps less than the one there, whose limps are counted too high.
+- Refresh the page to get this.
+
 ## 1.89.0 - 2026-12-28
 
 - Preflop Lab, tournaments: flops three players see are now valued by the net trained on solved three-player flops, as in cash games since 1.56.0. Until now a game with payouts counted them as checked down to the river, so weak offsuit hands looked too good there, and strong hands and small pairs not good enough. The prizes also took too much from every hand on such a flop, as if three players put their stacks in as often as two do. That now counts half as often.
