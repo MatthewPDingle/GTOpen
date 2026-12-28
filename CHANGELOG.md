@@ -2,11 +2,22 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.80.1 - 2026-12-28
+## 1.80.3 - 2026-12-28
 
 - Solving on the processor is faster on Macs with Apple silicon and on other processors with one thread per core: GTOpen now uses every core there. It used to run on half of them. On an M1 Max (10 cores) 40 rounds of a flop took 31 to 32 seconds instead of 47, with the same result.
 - Processors with two threads per core, such as most Ryzen desktops, use one thread per core as before.
 - Needs GTOpen restarted.
+
+## 1.80.2 - 2026-12-28
+
+- Turn and river reports: a report of the same cards no longer takes the place of one from another spot. Until now a report made after you locked a play, or in a 3-bet pot on the same flop, silently replaced the one you had. Only the same spot solved the same way still does.
+- Such a report says what it was read from: the pot is named in the library and over the report, with "locked play" or "player model" beside it when you had settled one of the two. Point at the word to see which play or which model.
+- Refresh the page to get this.
+
+## 1.80.1 - 2026-12-28
+
+- Setup: SOLVE solves two-player spots again. Since 1.79.0 it built the tree and then did nothing, the line at the top stayed at "not built", and a report could not be started from an open spot.
+- Refresh the page to get it.
 
 ## 1.80.0 - 2026-12-28
 
