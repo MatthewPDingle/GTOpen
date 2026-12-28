@@ -47,7 +47,10 @@ game). Config shape (see `PreflopConfig` in
   `web/js/preflop_scenarios.js`), not what is in their boxes. A new box of the form
   goes into `scenarioConfig` as into `config()`. Some sites have tables with the
   same numbers: then the list names the one picked or saved last on this browser
-  (`gtopen-pfl-scenario` in localStorage). `node tools/test_preflop_saved.mjs`
+  (`gtopen-pfl-scenario` in localStorage). A game with older flop values
+  reads "Older flop values: <scenario>" there, as an entry of its own: picking the
+  scenario is how to get today's values, and a list fires nothing for the entry
+  that is chosen already. `node tools/test_preflop_saved.mjs`
   builds, saves and opens every built-in one, `node tools/test_preflop_scenarios.mjs`
   has the rule.
 - Rake type (the form's "Rake type", `web/js/preflop_rake.js`,

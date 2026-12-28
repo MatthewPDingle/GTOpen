@@ -327,6 +327,36 @@ test('every built-in scenario is found again', async () => {
   assert.equal(p.scenario(), SITE_SCENARIOS[0].name);
 });
 
+test('a game with older flop values is not its scenario of today, so that one can be picked', async () => {
+  fresh();
+  let p = await page();
+  const { els } = p, old = '6-max 100bb low-stakes: limps + 5% rake';
+  const kept = async (which, change) => {
+    await p.pick(which);
+    yes = true;
+    await els.build.click();
+    solved(20);
+    change(open.config);
+    keep('from last month');
+    await p.load('from last month');
+    return p.scenario();
+  };
+  assert.equal(await kept(old, c => { delete c.leaf_net_3p; }), `Older flop values: ${old}`);
+  assert.ok(els.scnDel.classList.contains('hidden'));
+  await els.build.click(); // as it was solved
+  assert.deepEqual([sent.leaf_net, sent.leaf_net_3p], ['v4', undefined]);
+  await p.pick(old);
+  await els.build.click();
+  assert.deepEqual([sent.leaf_net, sent.leaf_net_3p], ['v4', 'v1']);
+  assert.equal(p.scenario(), old);
+  assert.equal(await kept(old, c => { c.leaf_net = 'v3'; }), `Older flop values: ${old}`);
+  // heads-up there is no flop three players see
+  assert.equal(await kept(HU, c => { delete c.leaf_net_3p; }), HU);
+  assert.equal(await kept(HU, c => { c.leaf_net = 'v2'; }), `Older flop values: ${HU}`);
+  assert.equal(els.preset.options.filter(o => o.value === '-1').length, 1);
+  assert.deepEqual(errors, []);
+});
+
 test('your own scenarios are found again, whatever is set in them', async () => {
   fresh();
   const p = await page(), { els } = p;

@@ -763,14 +763,17 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const fits = game ? SCENARIOS.filter(s => scenarioGame(s) === game) : [];
     let last = null;
     try { last = localStorage.getItem(LAST_SCENARIO); } catch { /* storage off */ }
-    const idx = SCENARIOS.indexOf(fits.find(s => s.name === last) || fits[0]);
-    if (idx >= 0) {
-      els.preset.value = String(idx);
+    const from = fits.find(s => s.name === last) || fits[0];
+    // An older game keeps its flop values when it is built again, and only
+    // picking its scenario gives the ones of today: then that one must not be
+    // chosen already, or picking it does nothing.
+    const older = from && !leafNets.today(+els.players.value, icmControls.config().icm);
+    const idx = older ? -1 : SCENARIOS.indexOf(from);
+    if (idx < 0) {
+      const own = els.preset.querySelector('option[value="-1"]') || els.preset.appendChild(new Option('', '-1'));
+      own.textContent = older ? `Older flop values: ${from.name}` : 'Current game (custom settings)';
     }
-    else {
-      if (!els.preset.querySelector('option[value="-1"]')) els.preset.add(new Option('Current game (custom settings)', '-1'));
-      els.preset.value = '-1';
-    }
+    els.preset.value = String(idx);
     if (els.scnDel) els.scnDel.classList.toggle('hidden', !(SCENARIOS[idx]?.mine));
   }
   function renderScenarios(selectName) {

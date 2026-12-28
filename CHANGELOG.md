@@ -7,8 +7,9 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Preflop Lab: a saved game keeps its name after a refresh of the page, and has it in a second window or on your phone too. Until now it said "unsaved" there, and LOAD and BUILD GAME asked if you want to throw it away.
 - It says "unsaved" as soon as the game is solved on, locked or changed, in whatever window that happens, and when its file was deleted or replaced. A page you come back to looks by itself. If its game was closed meanwhile, it says so then and not at your next click.
 - The Scenario list names the scenario a game was built from, also after a refresh and when you open a saved game, your own scenarios included. Until now it said "Current game (custom settings)" there, for every one of the built-in scenarios. Some poker sites have tables with the same numbers: then it is the one you picked last.
+- A game solved with older flop values says "Older flop values" before that name. Pick the scenario itself in the list to build it with the values of today.
 - A game you open says "opened" and no longer "stopped". SAVE offers the name of the solved game, also when you have typed another stack into the form since.
-- Browse, WHY: the words in the grid ("semi-bluff", "eq. denial") are no longer cut off on a laptop or a phone.
+- Browse, WHY: the words in the grid ("semi-bluff", "eq. denial") are no longer cut off on a laptop. On an upright phone the longest ones still are.
 - Needs GTOpen restarted.
 
 ## 1.89.0 - 2026-12-28
