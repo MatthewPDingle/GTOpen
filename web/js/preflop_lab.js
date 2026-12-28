@@ -1316,7 +1316,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         await applyLoadedGame(name, out);
         progressSet(100, 'loaded \u2713');
         setTimeout(() => { if (!starting && !S.solveRunning) progressHide(); }, 1500);
-      } catch (e) { progressHide(); toast(e.message, true); }
+      } catch (e) { progressHide(); toast(e.message, true); refreshSavedGames(); }
     });
   });
 

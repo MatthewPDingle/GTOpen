@@ -1632,6 +1632,7 @@ async fn load(
     Json(req): Json<NameRequest>,
 ) -> Result<Json<MwStatus>, ApiError> {
     let path = save_path(&req.name).map_err(bad_request)?;
+    crate::still_there(&path, &req.name)?;
     // Vet the file (header, algo, tree node limit, RAM cap, exact payload length)
     // BEFORE dropping the loaded spot so a bad/truncated/oversized save cannot
     // destroy unsaved work.

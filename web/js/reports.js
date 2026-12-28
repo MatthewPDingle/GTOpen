@@ -49,6 +49,9 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
    *  with a retry where one makes sense. Input prompts stay toasts. */
   const fail = (e, retry = null) =>
     onError ? onError(e, retry) : toast(e instanceof Error ? e.message : String(e), true);
+  /** The same for a report that cannot be read. It may have been deleted in
+   *  another window: the library lets go of it. */
+  const failRead = (e, retry) => { fail(e, retry); void refreshLibrary(); };
   const S = {
     report: null,      // loaded report json
     mode: 'legacy',    // 'lines' when the report carries per-node summaries
@@ -537,7 +540,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       if (seq !== S.loadSeq) return;
       store(LAST_KEY, name);
       render();
-    } catch (e) { if (seq === S.loadSeq) fail(e, () => loadReport(name)); }
+    } catch (e) { if (seq === S.loadSeq) failRead(e, () => loadReport(name)); }
     finally {
       if (seq === S.loadSeq) { S.loadingName = null; paintEmptyState(); }
     }
@@ -597,7 +600,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       await loadLine(key);
       if (S.cmp) await loadCompareLine();
       render();
-    } catch (e) { fail(e, () => setLine(key)); }
+    } catch (e) { failRead(e, () => setLine(key)); }
   }
 
   // ------------------------------------------------------- comparison ----
@@ -614,7 +617,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       await loadCompareLine();
       if (seq === S.cmpSeq) render();
     } catch (e) {
-      if (seq === S.cmpSeq) { S.cmp = null; fail(e, () => setCompare(name)); render(); }
+      if (seq === S.cmpSeq) { S.cmp = null; failRead(e, () => setCompare(name)); render(); }
     }
   }
 
