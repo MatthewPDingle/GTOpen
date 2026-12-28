@@ -32,6 +32,7 @@ globalThis.fetch = async (url, opt = {}) => {
   if (path === '/api/preflop/node') return reply(200, node(JSON.parse(opt.body).path));
   if (path === '/api/preflop/solve') return reply(200, { ok: true });
   if (path === '/api/preflop/capabilities') return reply(200, {});
+  if (path === '/api/preflop/export') return reply(200, { oop_pos: 'BB', ip_pos: 'BTN', pot_bb: 5.5 });
   if (lists.includes(path)) return reply(200, []);
   return reply(404, { error: 'none' });
 };
@@ -41,7 +42,7 @@ const { initPreflopLab } = await import('../web/js/preflop_lab.js');
 const app = web('js/app.js'), from = app.indexOf('initPreflopLab({');
 const els = Object.fromEntries([...app.slice(from, app.indexOf('toast,', from)).matchAll(/(\w+): \$\('([^']+)'\)/g)].map(m => [m[1], document.getElementById(m[2])]));
 const errors = [];
-initPreflopLab({ els, onExport() {}, onExport3() {}, toast: (text, bad) => { if (bad) errors.push(text); }, gotoSetup() {} });
+initPreflopLab({ els, onExport: async () => { throw new Error('no answer'); }, onExport3() {}, toast: (text, bad) => { if (bad) errors.push(text); }, gotoSetup() {} });
 await wait(50);
 // a browser whose storage is full: what the page cannot note there is no reason to call the game not built
 const { setItem } = localStorage;
@@ -50,7 +51,9 @@ await els.build.click();
 await wait(20);
 localStorage.setItem = setItem;
 assert.deepEqual(errors, []);
-
+// SEND TO POSTFLOP that SETUP cannot take is said
+await els.exportBtn.fire('click');
+assert.deepEqual(errors, ['no answer']);
 
 // ----- SETUP: a tree, and the spots the Preflop Lab sends -----
 const part = (from, to) => { const at = app.indexOf(from), end = app.indexOf(to, at) + to.length; assert.ok(at > 0 && end > at, from); return app.slice(at, end); };

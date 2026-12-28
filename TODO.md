@@ -351,9 +351,6 @@ solver: warn before a CPU fallback") and the memory file (SOLVER_THREADS).
   (docs/technical_reference.md, "Per-seat stacks and side pots").
 - **3-way table as the default?** `three_way_table_v1` is opt-in; decide
   after comparing it with `coupled_deck_v1` on standard 3-handed spots.
-- **External range import**: paste-parse the copy formats of popular
-  solvers/trainers into the range editor (mostly compatible with the
-  existing text syntax already).
 - **Safe re-solve gadget for SEND TO POSTFLOP**: exporting a subgame and
   solving it in isolation is "unsafe" subgame solving (fine for study);
   add an optional maxmargin/reach-style resolve (Libratus lineage) that
@@ -503,9 +500,6 @@ same exploitability, before keeping any of them.
   at the flop against the turn; and add a check that locks a solved
   preflop strategy into a larger game and reports what it gives up in
   bb/100.
-- **Practice from a Browse node.** The drill itself shipped in 1.60.0 as the
-  PRACTICE tab (your leaks, the open solve, preflop). Still open: a "Drill
-  here" button that starts it at the node Browse shows.
 - **Other bet sizes at a node, in place.** At any decision, re-solve the
   subtree with other sizes for the player to act and show the result on
   the same page, with one step back to the original. The ranges that
@@ -530,8 +524,8 @@ same exploitability, before keeping any of them.
 
 - **Read PioSOLVER's files.** Tree configuration files (the `#Key#Value`
   header) into Setup, and a folder of ranges with one file per action,
-  named by its line, into the Preflop Lab as a range set. Item 8's
-  "External range import" is the small version of this.
+  named by its line, into the Preflop Lab as a range set. (Ranges copied
+  as text can be pasted into Setup since 1.83.0.)
 - **Report export.** CSV of a report per flop, per hand class and per
   combo, in the layout other tools already read.
 - **A text interface for scripts.** A solver that can be driven line by

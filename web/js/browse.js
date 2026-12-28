@@ -1413,6 +1413,7 @@ export class Browser {
         return `<i style="width:${(freq * 100).toFixed(2)}%;background:${colors[k]}"></i>`;
       }).join('');
       el.appendChild(sumbar);
+      this.renderDrill(el);
       if (this.multiway && !this.threeWayLocksSupported()) {
         this.renderTwoOnly(el, ['Node locking', 'Find best size']);
       } else {
@@ -1475,6 +1476,20 @@ export class Browser {
         : (this.multiway ? `showdown — ${joinNames(left)}` : 'showdown');
       el.appendChild(banner);
     }
+  }
+
+  /** DRILL HERE: PRACTICE deals hands at this decision. Only where it can: the
+   *  server says so (`drill`: two players, solved with the locks as they are, and a line the solve takes). */
+  renderDrill(el) {
+    if (this.multiway || !this.view.drill || !this.onDrill || this.solveInfo?.().running) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn sm drill-here';
+    b.textContent = 'DRILL HERE';
+    b.dataset.tip = `Opens PRACTICE at this decision: you play ${this.posLabel(this.view.player)}, get one hand after another here, and play each to its end against the solve.`;
+    const path = this.path.slice(), { history, solve } = this.view;
+    b.addEventListener('click', () => this.onDrill(path, history, solve));
+    el.appendChild(b);
   }
 
   /** Tools that work for two players only for now: kept in view, greyed,
@@ -2083,6 +2098,29 @@ export class Browser {
     if (this.mode !== 'exploit') return this.mode;
     return this.exploitReady() && this.exploit.player === this.exploit.exploiter
       ? 'strategy' : 'gain';
+  }
+
+  /** What "copy range" offers (range_copy.js): the hands of the player on the
+   *  grid that get here and, where that player acts, those that take each
+   *  action and how often a hand does. Filters count. The play is the one on
+   *  the grid: the solve's, or in EXPLOIT the best reply. Nothing while the
+   *  first decision, or the best reply, is still on its way. */
+  copyRanges() {
+    const exploit = this.mode === 'exploit' && !this.exploitUnavailable();
+    if (!this.view || (exploit && !this.exploitReady())) return [];
+    const p = this.player, who = this.posLabel(p);
+    const hands = this.handsFor(p).filter((_, hi) => this.handMatches(p, hi));
+    const part = share => hands.map(h => [comboIndex(h.c1, h.c2), h.reach * share(h)]);
+    const here = hands.filter(h => h.reach >= 0.0005);
+    const acts = this.view.node_type === 'action' && this.view.player === p ? this.view.actions : [];
+    return [
+      { name: `all of ${who}'s ${this.filtersActive() ? 'filtered ' : ''}hands here`, entries: part(() => 1) },
+      ...acts.map((a, k) => ({
+        name: `${who}${exploit ? "'s best reply" : ''}: ${a.label}`,
+        entries: part(h => h.strategy?.[k] || 0),
+        strategy: here.map(h => [comboIndex(h.c1, h.c2), h.strategy?.[k] || 0]),
+      })),
+    ];
   }
 
   /** In EXPLOIT the grid shows every hand of the player's range, not only
@@ -2737,6 +2775,7 @@ export class Browser {
   }
 
   renderMatrix() {
+    this.onGrid?.(); // an open "copy range" menu follows the grid
     this.renderStaleNote(); // EXPLOIT hides it, a locked node words it differently
     if (!this.view) { this.renderEmptyState(); return; } // no spot yet: the tab says so
     const p = this.player;

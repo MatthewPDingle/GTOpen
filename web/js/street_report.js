@@ -727,11 +727,27 @@ export function reportName(board, path, street, spot = null, settled = null) {
   return `${street} cards ${board.join('')} ${steps}`.trim() + (spot ? ` #${numberOf(JSON.stringify([spotOnly(spot), settled]))}` : '');
 }
 
+// a spot as one text, whatever order its fields come in: a report the server kept has them sorted
+const spotText = spot => JSON.stringify(spotOnly(spot), (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
+
+/** The name a report of `spot` is kept under: `name`, where the one before of
+ *  the same spot is replaced, or the next after it, "(2)", when a report of
+ *  another spot has that. `read(name)`: a kept report. */
+export async function freeName(name, spot, read) {
+  for (let n = 1; ; n++) {
+    const at = n > 1 ? `${name} (${n})` : name, old = await read(at).catch(() => null);
+    if (!old || (old.spot && spotText(old.spot) === spotText(spot))) return at;
+  }
+}
+
+/** The solve that is open is of the report's spot: a line of the one is a line
+ *  of the other, however long each was solved. */
+export const sameSpot = (report, status) => !!status?.spot_request && spotText(status.spot_request) === spotText(report.spot);
+
 /** Two spots are the same solve for reading more of it later. `settled`: of
  *  the solve that is open now (an older report does not say). */
 export function sameSolve(report, status, settled = null) {
-  return !!status?.spot_request && JSON.stringify(spotOnly(status.spot_request)) === JSON.stringify(spotOnly(report.spot))
-    && (status.iteration ?? 0) === (report.iteration ?? 0)
+  return sameSpot(report, status) && (status.iteration ?? 0) === (report.iteration ?? 0)
     && (report.settled === undefined || sameSettled(report.settled, settled));
 }
 
