@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.84.0 - 2026-12-28
+## 1.85.0 - 2026-12-28
 
 - Player models fold more to a big bet than to a small one after the flop. Until now one number per street stood for every bet, raise and all-in. A model that folds 45% to a flop bet now folds 40% to a third of the pot, 67% to a pot-size bet and 75% to an all-in of three times the pot.
 - So the answers to a model shove far less often. A model paid off a huge bet as often as a small one, and the best answer was to make huge bets.
@@ -12,6 +12,19 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - The measured types from HandHQ ("Data · Nit", "Data · TAG" and so on) have a lower number for the flop, because the flop bets they were counted on in 2009 were bigger. A player you made from one of them keeps the old number and folds too much on the flop: pick the type again.
 - The models you saved play differently too, from the next time you put one on a spot or run a report against it. A solve that has a model on it keeps it as it was, also after you load it.
 - Needs GTOpen restarted. Thanks to gag0712, who counted the hands and built this (pull request 412).
+
+## 1.84.0 - 2026-12-28
+
+- Practice one decision from Browse. DRILL HERE, under the actions, opens PRACTICE at the decision you are looking at: you play the player to act, get one hand after another there, and play each on to its end against the solve. Your answers are graded as in any other round.
+- The cards you get are the ones the solve brings to that decision, as often as it brings them. If "Your hands" in Practice is on CLOSE ONES, that counts here too.
+- The button shows for solved spots with two players, and not after an action the solve hardly ever takes: nobody has learned how to play on from there. It is not there either at a decision you locked, for a seat that plays a player model, or after a lock change until you solve again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 411).
+
+## 1.83.3 - 2026-12-28
+
+- Three players after the flop with tournament prizes solve several times faster on the processor. A round used to take six to thirteen times as long as for chips alone and now takes a third to a half longer. Cash games with a side game gain too, and the answers stay the same. Solves on a graphics card take as long as before.
+- Browse opens such spots faster too, wherever they were solved, and shows EVs on the first street of spots up to three times as big as before, the same limit as for chips.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 401).
 
 ## 1.83.2 - 2026-12-28
 

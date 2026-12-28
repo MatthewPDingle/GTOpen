@@ -1413,6 +1413,7 @@ export class Browser {
         return `<i style="width:${(freq * 100).toFixed(2)}%;background:${colors[k]}"></i>`;
       }).join('');
       el.appendChild(sumbar);
+      this.renderDrill(el);
       if (this.multiway && !this.threeWayLocksSupported()) {
         this.renderTwoOnly(el, ['Node locking', 'Find best size']);
       } else {
@@ -1475,6 +1476,20 @@ export class Browser {
         : (this.multiway ? `showdown — ${joinNames(left)}` : 'showdown');
       el.appendChild(banner);
     }
+  }
+
+  /** DRILL HERE: PRACTICE deals hands at this decision. Only where it can: the
+   *  server says so (`drill`: two players, solved with the locks as they are, and a line the solve takes). */
+  renderDrill(el) {
+    if (this.multiway || !this.view.drill || !this.onDrill || this.solveInfo?.().running) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn sm drill-here';
+    b.textContent = 'DRILL HERE';
+    b.dataset.tip = `Opens PRACTICE at this decision: you play ${this.posLabel(this.view.player)}, get one hand after another here, and play each to its end against the solve.`;
+    const path = this.path.slice(), { history, solve } = this.view;
+    b.addEventListener('click', () => this.onDrill(path, history, solve));
+    el.appendChild(b);
   }
 
   /** Tools that work for two players only for now: kept in view, greyed,

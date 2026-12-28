@@ -240,7 +240,7 @@ re-solve and history.
 
 The same player continued past the flop, end to end:
 - `query::PostflopStats` (c-bet/barrel per street, fold-vs-bet per street —
-  by the size of the bet or raise since 1.84.0, raise-vs-bet, donk/stab,
+  by the size of the bet or raise since 1.85.0, raise-vs-bet, donk/stab,
   bet-size pref) —
   carried in `SeatProfile.postflop` (serde-defaulted; legacy saves load).
 - `Solver::lock_profile(villain, stats, aggressor)`: walks the
@@ -495,9 +495,6 @@ same exploitability, before keeping any of them.
   at the flop against the turn; and add a check that locks a solved
   preflop strategy into a larger game and reports what it gives up in
   bb/100.
-- **Practice from a Browse node.** The drill itself shipped in 1.60.0 as the
-  PRACTICE tab (your leaks, the open solve, preflop). Still open: a "Drill
-  here" button that starts it at the node Browse shows.
 - **Other bet sizes at a node, in place.** At any decision, re-solve the
   subtree with other sizes for the player to act and show the result on
   the same page, with one step back to the original. The ranges that

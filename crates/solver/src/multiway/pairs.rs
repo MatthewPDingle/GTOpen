@@ -20,6 +20,18 @@
 //! One more hand in X or Y changes these by three rows of 52 numbers, and a
 //! hand h is then read in constant time. So a showdown is one walk over the
 //! hands in strength order: add what is weaker, read, add what is tied, read.
+//!
+//! Where tournament prizes are played for, pairs also count by which of the
+//! two hands is the better one. Then the hands of X wait, each with the weight
+//! its pairs have at the moment (`weigh`), and a hand y = (c, d) of weight w
+//! counts with those that wait when it comes (`pair_up`):
+//!
+//!   m    = Tx - Sx[c] - Sx[d] + Wx[c][d]   what waits beside y
+//!   n[j] = Wx[c][j] + Wx[d][j] - Sx[j]     less what of it goes through j
+//!
+//! A hand h that shares no card with y gets w (m + n[a] + n[b]) from it. Over
+//! all the y that came this is again one number, one by card and one by pair of
+//! cards (`paired`).
 
 /// What the running sums are kept in: f32 while solving, f64 for the numbers
 /// that are shown.
@@ -92,6 +104,8 @@ pub struct Pairs<R> {
     g: Grid<R>,
     /// K - D.
     rest: f64,
+    /// -Sx, for `pair_up`.
+    less: [R; ROW],
 }
 
 #[inline(always)]
@@ -108,6 +122,7 @@ impl<R: Real> Pairs<R> {
             v: [R::ZERO; ROW],
             g: Grid::EMPTY,
             rest: 0.0,
+            less: [R::ZERO; ROW],
         })
     }
 
@@ -122,6 +137,7 @@ impl<R: Real> Pairs<R> {
         self.t = [0.0; 2];
         self.v = [R::ZERO; ROW];
         self.rest = 0.0;
+        self.less = [R::ZERO; ROW];
     }
 
     /// `clear` when `hands` are all there is.
@@ -186,5 +202,66 @@ impl<R: Real> Pairs<R> {
         let v = self.v[a].wide() + self.v[b].wide();
         let g = self.g.0[a][b].wide() + self.g.0[b][a].wide();
         x.0 * y.0 + x.1 * y.1 + x.2 * y.2 + x.3 * y.3 + (v - g) + self.rest
+    }
+
+    /// From here on the pairs of a hand that waits (side 0) have the weight
+    /// `now`, and no longer `was`.
+    #[inline(always)]
+    pub fn weigh(&mut self, cards: [u8; 2], was: f64, now: f64) {
+        let (c, d) = both(cards);
+        self.w[0].0[c][d] = R::new(now);
+        self.w[0].0[d][c] = R::new(now);
+        for j in [c, d] {
+            self.s[0][j] += now - was;
+            self.less[j] = R::new(-self.s[0][j]);
+        }
+        self.t[0] += now - was;
+    }
+
+    /// Count the pairs of a hand with those that wait.
+    #[inline(always)]
+    pub fn pair_up(&mut self, cards: [u8; 2], w: f32) {
+        let (c, d) = both(cards);
+        let (wc, wd) = (&self.w[0].0[c], &self.w[0].0[d]);
+        let w = w as f64;
+        let wr = R::new(w);
+        if let Ok([gc, gd]) = self.g.0.get_disjoint_mut([c, d]) {
+            for j in 0..CARDS {
+                let n = wc[j].plus(wd[j]).plus(self.less[j]);
+                self.v[j] = wr.times_plus(n, self.v[j]);
+                gc[j] = wr.times_plus(n, gc[j]);
+                gd[j] = wr.times_plus(n, gd[j]);
+            }
+        }
+        // a hand that holds one of its cards, or both, gets nothing from it
+        let same = wc[d].wide();
+        let [nc, nd] = [c, d].map(|j| w * (same - self.s[0][j]));
+        let beside = w * (self.t[0] - self.s[0][c] - self.s[0][d] + same);
+        self.v[c] = self.v[c].plus(R::new(-(nc + beside)));
+        self.v[d] = self.v[d].plus(R::new(-(nd + beside)));
+        self.only(cards, nc + nd + beside);
+        self.rest += beside;
+    }
+
+    /// Weight for one hand alone.
+    #[inline(always)]
+    pub fn only(&mut self, cards: [u8; 2], more: f64) {
+        let (c, d) = both(cards);
+        self.g.0[c][d] = self.g.0[c][d].plus(R::new(-more));
+    }
+
+    /// The weight of the pairs counted so far beside a hand.
+    #[inline(always)]
+    pub fn paired(&self, cards: [u8; 2]) -> f64 {
+        let (a, b) = both(cards);
+        let v = self.v[a].wide() + self.v[b].wide();
+        self.rest + v - self.g.0[a][b].wide() - self.g.0[b][a].wide()
+    }
+
+    /// The weight of side 1's hands beside a hand.
+    #[inline(always)]
+    pub fn others(&self, cards: [u8; 2]) -> f64 {
+        let (a, b) = both(cards);
+        self.t[1] - self.s[1][a] - self.s[1][b] + self.w[1].0[a][b].wide()
     }
 }

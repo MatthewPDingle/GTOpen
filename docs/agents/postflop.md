@@ -169,7 +169,7 @@ that stay (`raise_at`). The numbers are counted, not judged:
 `postflop_context.js` together (the page's test compares the two). `fold_to_pot`
 (optional) is one player's own fold to a pot-size bet, the average of the
 streets. The same number as `fold_to_bet` gives a player who does not look at
-the size at all, which is how every model played until 1.83.2. A solve or a save
+the size at all, which is how every model played until 1.84.0. A solve or a save
 keeps the locks a model gave it; only putting a model on uses these rules. Spots
 for three and four players have no models.
 
