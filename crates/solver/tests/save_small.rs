@@ -108,6 +108,8 @@ fn a_loaded_solve_plays_what_was_saved() {
                 most < 0.02 && mean < 1e-3,
                 "{board} {storage:?}: off by {most} at most, {mean} on average"
             );
+            // PRACTICE deals hands there as on the solve
+            assert!(s.can_deal_at(&[]).unwrap() && t.can_deal_at(&[]).unwrap());
         }
     }
 }
@@ -370,7 +372,7 @@ fn packed(file: &[u8]) -> &[u8] {
     &file[ends.map(|b| b.0).nth(1).unwrap() + 1..]
 }
 
-/// A file written by the first version that had small saves (1.84.0). When
+/// A file written by the first version that had small saves (1.85.0). When
 /// this fails, people's saves no longer open: give the new kind a magic of its
 /// own and keep the old way of reading.
 #[test]

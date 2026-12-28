@@ -496,9 +496,6 @@ same exploitability, before keeping any of them.
   at the flop against the turn; and add a check that locks a solved
   preflop strategy into a larger game and reports what it gives up in
   bb/100.
-- **Practice from a Browse node.** The drill itself shipped in 1.60.0 as the
-  PRACTICE tab (your leaks, the open solve, preflop). Still open: a "Drill
-  here" button that starts it at the node Browse shows.
 - **Other bet sizes at a node, in place.** At any decision, re-solve the
   subtree with other sizes for the player to act and show the result on
   the same page, with one step back to the original. The ranges that

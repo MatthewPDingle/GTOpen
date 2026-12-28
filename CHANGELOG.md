@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.84.0 - 2026-12-28
+## 1.85.0 - 2026-12-28
 
 - Saved solves after the flop are 20 to 50 times smaller now, for two players and for three. A flop that took 1.2 GB takes 23 MB. A solve with a player model gets 3 to 5 times smaller, because the model's plays are kept in full.
 - A save holds how often each hand takes each action, to about a tenth of a percent. Everything works as soon as you open it: every street, EVs, EXPLOIT, WHY, reports, your locks, and a player model you trust only in part. A new player model plays on an opened save as it would on the solve itself.
@@ -12,6 +12,13 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Your old saves open as before and stay as they are. Open one and press SAVE to make it small. An older GTOpen cannot open the new files.
 - Four-player solves are saved as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.84.0 - 2026-12-28
+
+- Practice one decision from Browse. DRILL HERE, under the actions, opens PRACTICE at the decision you are looking at: you play the player to act, get one hand after another there, and play each on to its end against the solve. Your answers are graded as in any other round.
+- The cards you get are the ones the solve brings to that decision, as often as it brings them. If "Your hands" in Practice is on CLOSE ONES, that counts here too.
+- The button shows for solved spots with two players, and not after an action the solve hardly ever takes: nobody has learned how to play on from there. It is not there either at a decision you locked, for a seat that plays a player model, or after a lock change until you solve again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 411).
 
 ## 1.83.3 - 2026-12-28
 

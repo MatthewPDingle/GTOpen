@@ -2272,21 +2272,30 @@ struct NodeRequest {
     path: Vec<PathStep>,
 }
 
+/// A node as Browse shows it.
+#[derive(Serialize)]
+struct NodeReply {
+    #[serde(flatten)]
+    view: solver::query::NodeView,
+    /// PRACTICE can deal hands at this decision (`Solver::can_deal_at`).
+    drill: bool,
+    /// The solve it was read from, for the drill.
+    solve: String,
+}
+
 async fn get_node(
     State(state): State<Arc<AppState>>,
     Json(req): Json<NodeRequest>,
-) -> Result<Json<solver::query::NodeView>, ApiError> {
-    let solver = {
-        let guard = lock_unpoisoned(&state.session);
-        guard
-            .as_ref()
-            .map(|s| s.solver.clone())
-            .ok_or_else(|| bad_request("no spot built yet"))?
-    };
+) -> Result<Json<NodeReply>, ApiError> {
+    let (solver, solve) = practice::named_solve(&state)?;
     let view = tokio::task::spawn_blocking(move || {
         let mut s = lock_unpoisoned(&solver);
         s.ensure_symmetric();
-        s.node_view(&req.path)
+        Ok::<_, String>(NodeReply {
+            view: s.node_view(&req.path)?,
+            drill: s.can_deal_at(&req.path)?,
+            solve,
+        })
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
