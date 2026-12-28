@@ -56,6 +56,13 @@ pub struct MwTreeConfig {
     /// numbers still fit their tree. Equal stacks give the same tree both ways.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_unequal_stacks: Option<bool>,
+    /// The same kind of switch for what counts as no chips left. Until 1.83.0
+    /// that was `EPS` whatever the amounts, and in stacks of millions some
+    /// trees kept decisions about what rounding leaves of an all-in. Unset, the
+    /// limit grows with the amounts (`MwTreeBuilder::eps`); `save::read_head`
+    /// sets `Some(true)` for a save that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_chip_limit: Option<bool>,
 }
 
 fn default_allin_threshold() -> f64 {
@@ -85,6 +92,7 @@ impl MwTreeConfig {
             icm: None,
             side_gains: None,
             old_unequal_stacks: None,
+            old_chip_limit: None,
         }
     }
 }
@@ -165,6 +173,10 @@ pub struct MwTreeBuilder<'a> {
     nodes: Vec<MwNode>,
     children: Vec<u32>,
     actions: Vec<Action>,
+    /// Chips under this are none. It grows with the amounts: what rounding
+    /// leaves of a stack of millions is more than `EPS`, and a player who has
+    /// chips left would act for ever.
+    eps: f64,
     num_hands: [u64; NP],
     data_size: [u64; NP],
     /// Deal one card at each chance node, for `measure`: which card comes
@@ -281,6 +293,10 @@ impl<'a> MwTreeBuilder<'a> {
             nodes: Vec::new(),
             children: Vec::new(),
             actions: Vec::new(),
+            eps: match cfg.old_chip_limit {
+                Some(true) => EPS,
+                _ => EPS.max(1e-12 * (cfg.starting_pot + cfg.stacks.iter().sum::<f64>())),
+            },
             num_hands: num_hands.map(|n| n as u64),
             data_size: [0; NP],
             one_card,
@@ -355,17 +371,17 @@ impl<'a> MwTreeBuilder<'a> {
         // All-ins for less than a full raise do not let a player who already
         // acted raise again, unless together they add up to one.
         let reopened =
-            old || st.faced[me].is_none_or(|faced| hi - faced >= st.last_increment - EPS);
+            old || st.faced[me].is_none_or(|faced| hi - faced >= st.last_increment - self.eps);
         let sizing = &self.cfg.sizing[me][st.street as usize];
         let mut out = Vec::new();
-        if facing > EPS {
+        if facing > self.eps {
             out.push(Action::Fold);
             out.push(Action::Call(hi.min(own_max)));
-            let can_raise = behind > facing + EPS
+            let can_raise = behind > facing + self.eps
                 && st.num_raises < self.cfg.max_raises
                 && reopened
                 && others_can_act
-                && max_to > hi + EPS;
+                && max_to > hi + self.eps;
             if can_raise {
                 let pot_after_call: f64 = st.put.iter().sum::<f64>() + facing;
                 let mut cands = Vec::new();
@@ -379,16 +395,16 @@ impl<'a> MwTreeBuilder<'a> {
                 if self.cfg.add_allin {
                     cands.push(max_to);
                 }
-                let min_to = hi + st.last_increment.max(EPS);
+                let min_to = hi + st.last_increment.max(self.eps);
                 let mut tos = Vec::new();
                 for mut to in cands {
                     if to < min_to {
                         to = min_to;
                     }
-                    if to >= max_to - EPS || to >= allin_from - EPS {
+                    if to >= max_to - self.eps || to >= allin_from - self.eps {
                         to = max_to;
                     }
-                    if to > hi + EPS {
+                    if to > hi + self.eps {
                         tos.push(to);
                     }
                 }
@@ -397,7 +413,7 @@ impl<'a> MwTreeBuilder<'a> {
             }
         } else {
             out.push(Action::Check);
-            if behind > EPS && others_can_act && max_to > EPS {
+            if behind > self.eps && others_can_act && max_to > self.eps {
                 let pot: f64 = st.put.iter().sum();
                 let mut cands = Vec::new();
                 for s in &sizing.bet {
@@ -412,10 +428,10 @@ impl<'a> MwTreeBuilder<'a> {
                 }
                 let mut tos = Vec::new();
                 for mut to in cands {
-                    if to <= EPS {
+                    if to <= self.eps {
                         continue;
                     }
-                    if to >= max_to - EPS || to >= allin_from - EPS {
+                    if to >= max_to - self.eps || to >= allin_from - self.eps {
                         to = max_to;
                     }
                     tos.push(to);
@@ -486,7 +502,7 @@ impl<'a> MwTreeBuilder<'a> {
                 st.put[me] += to - st.street_bet[me];
                 st.street_bet[me] = to;
                 st.acted[me] = true;
-                if self.behind(&st, me) <= EPS {
+                if self.behind(&st, me) <= self.eps {
                     st.allin |= 1 << me;
                 }
             }
@@ -500,7 +516,7 @@ impl<'a> MwTreeBuilder<'a> {
                 st.street_bet[me] = to;
                 st.acted = [false; NP];
                 st.acted[me] = true;
-                if self.behind(&st, me) <= EPS {
+                if self.behind(&st, me) <= self.eps {
                     st.allin |= 1 << me;
                 }
             }

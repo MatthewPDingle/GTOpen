@@ -26,6 +26,7 @@ import {
   walkPreflop, flopJob, handScore, regraded, sessionSummary, counted,
   gameNotes, gameFit, STREET_NAME, bbText, NOISE_BB, ADDED_WEIGHT, browseMenus, browseCell,
 } from './hand_check.js';
+import { writtenOver } from './file_name.js';
 import { preWords, timeline, num } from './hand_words.js';
 import { replayFrames, stepWords, frameOfMine, handNet, netText, uncalled } from './hand_replay.js';
 import { tableHtml, cardHtml as card, cardsHtml as cards } from './hand_table.js';
@@ -530,6 +531,14 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     } catch (e) { tell(plain(e)); }
     renderSide(); render();
     refreshGame();
+    // a check that ended while no page was open left its numbers out of the list
+    // (what is left to solve is counted with the flops of three, whatever the choice is now)
+    // (the server may hand a number back a hair off its last digit: that alone is no reason to write)
+    const was = S.doc?.summary, left = S.rows.filter(r => !r.flop && (r.job || r.of3)).length;
+    if (was?.checked && !S.run && (left < was.waiting || !(Math.abs(summaryOf(S.doc, S.rows).lost - was.lost) < 1e-6))) {
+      const st = await api.handsStatus().catch(() => null);
+      if (st && !st.running && S.name === name) await finish(name);
+    }
   }
 
   const runningHere = () => !!S.run && S.run.name === S.name;
@@ -554,8 +563,14 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
 
   // ------------------------------------------------------------ import --
 
-  async function addFiles(files) {
-    const list = [...(files || [])];
+  // One drop at a time: the next one has to know the hands and the names the
+  // one before it took, or both would become the same session.
+  let adding = Promise.resolve();
+  function addFiles(files) {
+    const list = [...(files || [])];   // now: the box is emptied after the drop
+    return (adding = adding.then(() => addNow(list)));
+  }
+  async function addNow(list) {
     if (!list.length) return;
     S.addNote = 'Reading…'; renderSide();
     try {
@@ -589,6 +604,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         const n = fillEnds(doc.hands, read);
         if (!n) continue;
         await api.handsSave(name, doc, false);
+        if (S.name === name) { S.doc = doc; rebuild(); }
         endings += n;
         ended.push(name);
       }
@@ -601,8 +617,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       const bb = usualBb(hands), label = sessionLabel(hands) || 'Hands';
       const day = daysText(hands.map(h => h.date)) || dayText(new Date().toISOString());
       let name = cleanName(`${label} ${day}`);
-      const taken = new Set(S.sessions.map(s => s.name));
-      for (let k = 2; taken.has(name); k++) name = cleanName(`${label} ${day} ${k}`);
+      const taken = S.sessions.map(s => s.name);
+      for (let k = 2; writtenOver(taken, name); k++) name = cleanName(`${label} ${day} ${k}`);
       const doc = { v: 1, name, file: list.map(f => f.name).join(', ').slice(0, 200), added: new Date().toISOString(), bb, hands };
       doc.summary = summaryOf(doc, []);
       await api.handsSave(name, doc, true);
@@ -623,30 +639,30 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   // the old one's place under a new id, so nothing the check kept of the old
   // hand is read for the new one.
   let lastTyped = null;
+  /** A session as it is now: this page's copy knows nothing of a hand that came
+   *  in on another one (a phone beside the PC), and would write it away. */
+  const sessionNow = name => api.handsGet(name).catch(e => { throw e?.status === 404 ? say('This session is not there any more: it was deleted on another page.') : e; });
   async function saveTyped({ hand, session, title, live, check: now, replaces }) {
-    let name = session, doc, mine = null;
+    let name = session, doc, results = {}, mine = null;
     if (name) {
       // the check writes the session back when it has walked its hands before the flop
       if (S.run?.phase === 'pre' && S.run.name === name) throw say('This session is being checked. Try again in a moment.');
       if (replaces) mine = await marksOn(name, replaces);
-      const was = S.name === name && S.doc ? S.doc : (await api.handsGet(name)).doc;
-      // a copy: a save that fails must leave nothing behind
-      doc = { ...was, hands: [...was.hands] };
-      for (const k of ['pre', 'skips', 'jobs']) if (was[k]) doc[k] = { ...was[k] };
+      try { ({ doc, results = {} } = await sessionNow(name)); } catch (e) { throw say(plain(e)); }
       const at = replaces ? doc.hands.findIndex(h => h.id === replaces) : -1;
       if (at >= 0) { doc.hands[at] = hand; dropChecked(doc, replaces); } else doc.hands.push(hand);
     } else {
       // the names as they are now: another page (a phone) may have begun this
       // evening's session since this one read the list, and would lose it here
       const list = await api.handsList().catch(e => { throw say(plain(e)); });
-      const base = cleanName(title.replace(/\//g, '-')) || 'Live hands', taken = new Set((list.sessions || []).map(s => s.name));
+      const base = cleanName(title.replace(/\//g, '-')) || 'Live hands', taken = (list.sessions || []).map(s => s.name);
       name = base;
       let k = 2;
-      for (; taken.has(name); k++) name = cleanName(`${base} ${k}`);
+      for (; writtenOver(taken, name); k++) name = cleanName(`${base} ${k}`);
       doc = { v: 1, name, title: k > 2 ? `${title} (${k - 1})` : title, file: '', added: new Date().toISOString(), bb: hand.bb, hands: [hand] };
     }
     doc.live = live;
-    doc.summary = summaryOf(doc, rowsOf(doc, S.name === name ? S.results : {}, false, three()));
+    doc.summary = summaryOf(doc, rowsOf(doc, results, false, three()));
     try { await api.handsSave(name, doc, !session); } catch (e) { throw say(plain(e)); }
     // the tag and the note are the user's own and go with a changed hand
     if (mine) {
@@ -669,17 +685,24 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     if (hand?.typed && !S.run) openLive({ hand, session: S.name, live: S.doc.live });
   }
   async function deleteTyped(id) {
-    const doc = S.doc, i = doc?.hands.findIndex(h => h.id === id);
-    if (S.run || !(i >= 0) || !doc.hands[i].typed) return;
-    if (doc.hands.length === 1) return void remove(S.name);
-    if (!confirm('Delete this hand?\n\nThe hand and what was checked of it are removed from GTOpen.')) return;
-    doc.hands.splice(i, 1);
-    dropChecked(doc, id);
-    S.open = null; S.step = null;
-    rebuild();
-    doc.summary = summaryOf(doc, S.rows);
-    try { await api.handsSave(S.name, doc, false); } catch (e) { toast(plain(e), true); }
-    if (S.marks[id]) mark(id, { tag: '', note: '' });
+    const name = S.name;
+    if (S.run || !S.doc?.hands.find(h => h.id === id)?.typed) return;
+    try {
+      const { hands } = (await sessionNow(name)).doc;
+      if (hands.length === 1 && hands[0].id === id) return void remove(name);
+      if (!confirm('Delete this hand?\n\nThe hand and what was checked of it are removed from GTOpen.')) return;
+      // once more: the question may have stood there for a while
+      const { doc, results = {} } = await sessionNow(name);
+      doc.hands = doc.hands.filter(h => h.id !== id);
+      dropChecked(doc, id);
+      doc.summary = summaryOf(doc, rowsOf(doc, results, false, three()));
+      await api.handsSave(name, doc, false);
+      if (S.name === name) {
+        Object.assign(S, { doc, results, open: null, step: null });
+        rebuild();
+        if (S.marks[id]) mark(id, { tag: '', note: '' });
+      }
+    } catch (e) { toast(plain(e), true); }
     await loadSessions();
     render();
   }
@@ -859,13 +882,14 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   });
 
   /** Every session's document, oldest first: the only place a session's hand
-   *  ids are, so each is read once per drop (the open one is at hand); one
-   *  that cannot be read shuts nothing out. The list is newest first, and
-   *  going from the other end names a hand two sessions share by the older. */
+   *  ids are, so each is read once per drop (the open one too: another page
+   *  may have changed it); one that cannot be read shuts nothing out. The list
+   *  is newest first, and going from the other end names a hand two sessions
+   *  share by the older. */
   async function sessionDocs() {
     const docs = [];
     for (const s of [...S.sessions].reverse()) {
-      const doc = s.name === S.name && S.doc ? S.doc : (await api.handsGet(s.name).catch(() => null))?.doc;
+      const doc = (await api.handsGet(s.name).catch(() => null))?.doc;
       if (doc) docs.push([s.name, doc]);
     }
     return docs;
@@ -1017,6 +1041,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         // (that took a while: hands that came in meanwhile are kept here too)
         if (named) await api.handsGet(name).then(now => api.handsSave(name, Object.assign(doc, { hands: now.doc.hands }))).catch(() => {});
       }
+      // the page shows what the check has: after a look at another session it has read a copy of its own
+      if (S.name === name) { S.doc = doc; S.results = results; }
       await api.handsRun(name, now.map(j => unpackJob(j, doc.ranges || [], namesLab())),
         canChoose() ? { order: S.opts.order, gpu_only: S.opts.gpuOnly } : {});
       S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now() };

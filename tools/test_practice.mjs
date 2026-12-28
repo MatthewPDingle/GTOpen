@@ -42,6 +42,16 @@ assert.deepEqual(storyOf(lead).map(x => [x.street, x.pot, x.now]), [['pre', null
 assert.deepEqual(buttonsOf(lead, TURN).map(b => [b.word, b.amount, b.key]), [['FOLD', '', 'F'], ['CALL', '20.3', 'C'], ['RAISE TO', '55.9', 'R']]);
 assert.match(plainOdds(lead, TURN)[0], /^Pot odds 28%/);
 assert.match(plainOdds(lead, TURN)[1], /^MDF 60%/);
+{
+  const seats = ['BTN', 'SB', 'BB'].map(pos => ({ pos, stack: 100 })), asked = { street: 0, actions: [{ kind: 'fold' }, { kind: 'call', amount: 20 }], evs: [0, 1], freqs: [0.5, 0.5] };
+  const at = flop => ({ id: '', n: 3, hero: 2, cards: ['As', 'Kd'], bb: 1, seats, ante: 10 / 3, posts: [0, 0, 0], board: ['7h', '2c', '2d'], pre: [], flop, turn: [], river: [], end: null });
+  // a raise counts with all the other player put in, not with what is left to call: 5 into 10, raised to 20, is 20 against 15
+  const raised = plainOdds({ ...at([{ p: 1, a: 'fold' }, { p: 2, a: 'bet', to: 5 }, { p: 0, a: 'raise', to: 20 }]) }, asked);
+  assert.match(raised[0], /^Pot odds 30%/);
+  assert.match(raised[1], /^MDF 43%/);
+  // a bet into two players: they defend together, as ODDS has it after the answer
+  assert.equal(plainOdds(at([{ p: 1, a: 'check' }, { p: 2, a: 'check' }, { p: 0, a: 'bet', to: 5 }, { p: 1, a: 'fold' }]), asked).length, 1);
+}
 
 // the answer is the hand's last step, so the replay's table draws it
 let hand = answered(lead, TURN, 1);
