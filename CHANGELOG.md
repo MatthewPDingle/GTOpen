@@ -2,12 +2,21 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.90.0 - 2026-12-28
+## 1.91.0 - 2026-12-29
 
 - Setup: open a tree from PioSOLVER. Copy the tree's settings in PioSOLVER and paste them into the range box, or pick "PioSOLVER tree…", the last entry of the list beside the range tabs, which also opens a .txt file. Ranges, board, pot, stacks, rake, all-in threshold and bet sizes are filled in, for two players. Tournament payouts or a side game of the spot before are switched off.
 - A link under the ranges says what is not the same in GTOpen: a size it does not have ("2e" for example), a rule not to 3-bet, lines taken out by hand.
 - A new bet size, "a300": all-in, but only where that is at most 300% of the pot. PioSOLVER's trees have such a limit, and it is handy on its own: no shove for ten times the pot. Any number works, with two, three and four players. A solve with such a size is not sent by Share solves, and a save of it needs this version or a newer one.
-- This arrives the next time GTOpen is restarted (it rebuilds itself).
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 435).
+
+## 1.90.0 - 2026-12-29
+
+- Preflop Lab: the grid can show what each hand makes, not only how it plays. Press EV above the grid. Green is better than folding, grey is a fold, red is worse than folding.
+- The numbers are in bb against folding, so a fold is 0, as in Browse. With payouts they are in ICM bb; there, and in side games, a big blind who can check for free has its EVs counted from the deal instead, and the line under the grid says so. Hover a hand to see what each action is worth and how often the hand takes it.
+- It works after a lock too, before you solve again: the EVs are for the ranges as they are now.
+- There are no EVs while a solve runs, on the ready-made charts, or with Trust the read under 100%. The page says why.
+- In a big game the first decision can take a few seconds, later ones are instant. Solving is as fast as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 454).
 
 ## 1.89.0 - 2026-12-28
 

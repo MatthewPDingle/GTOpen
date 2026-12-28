@@ -1524,6 +1524,10 @@ button.lb-go:hover { background: var(--panel2); }
 /* aligned label / value rows inside a tip (hand-grid action tables) */
 #tip .tip-rows { display: grid; grid-template-columns: auto auto; column-gap: 14px; margin-top: 3px; }
 #tip .tip-rows span:nth-child(2n) { text-align: right; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+/* the same with a third column: how often, and what it is worth */
+#tip .tip-rows.ev { grid-template-columns: auto auto auto; }
+#tip .tip-rows.ev > span { text-align: right; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+#tip .tip-rows.ev > span:nth-child(3n + 1) { text-align: left; font-family: inherit; }
 #tip .dim { color: var(--ink-dim); }
 /* a heading line above a tip's text */
 #tip .tip-title { display: block; margin-bottom: 3px; font-weight: 600; }
@@ -1814,6 +1818,15 @@ button.lb-go:hover { background: var(--panel2); }
 /* the legend shares .legend with the Browse matrix key */
 #pfl-legend { max-width: 940px; }
 #pfl-legend .key.dim { color: var(--ink-dim); }
+/* the EV view's color scale, with marks at its ends, its middle and a quarter
+   of the way out in bb (the colors go by the square root) */
+#pfl-legend .pfl-ev-key { align-items: flex-start; flex-wrap: wrap; }
+.pfl-ev-scale { position: relative; flex: 0 0 auto; width: 200px; max-width: calc(100% - 28px); height: 27px; margin: 0 14px; }
+#pfl-legend .pfl-ev-scale i { display: block; width: 100%; height: 12px; }
+.pfl-ev-scale b { position: absolute; top: 14px; transform: translateX(-50%); font-variant-numeric: tabular-nums; }
+#pfl-valueseg button { padding: 4px 12px; }
+#pfl-evnote { font-size: 11px; }
+#pfl-rangeseg:empty { display: none; }
 #pfl-export { width: 100%; }
 /* Pre-solved GTO charts as the range source: a seat without a chart is folded
    automatically; "no chart" stays readable while the rest of the seat dims */
