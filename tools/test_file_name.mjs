@@ -29,7 +29,7 @@ const QUESTION = '"btn vs bb" already exists — overwrite it?';
 
 // ----- solves: two- and three-player saves are kept apart -----
 {
-  const at = app.indexOf('const sanitizeSaveName'), end = app.indexOf('\n}\n', at) + 3;
+  const at = app.indexOf('const sanitizeSaveName'), end = app.indexOf('\n}\n', app.indexOf('async function saveSolve(', at)) + 3;
   assert.ok(at > 0 && end > at);
   let players = 2, name = 'BTN vs BB';
   const page = {

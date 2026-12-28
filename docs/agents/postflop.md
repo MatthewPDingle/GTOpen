@@ -54,8 +54,7 @@ side_gains?}`;
 node locking (`/api/mw/lock`, `unlock`, `locks`, `locks/list`, `locks/clear`, `locks/history`,
 `locks/undo`, `locks/redo` — matching the heads-up request/reply shapes, rejecting mutations
 with `409 Conflict` while a solve runs; supported on CPU and CUDA F32/Q16/SmallNumbers while
-preserving suit isomorphism), `save|load {name}` (`GTOMW4` when carrying locks or explicit
-isomorphism settings), `saves`. No full least-exploitable fits, runouts or reports. ONE postflop spot is
+preserving suit isomorphism), `save|load {name}` ([Saves](#saves)), `saves`. No full least-exploitable fits, runouts or reports. ONE postflop spot is
 loaded at a time: `spot` and `load` under `/api/`, `/api/mw/` and `/api/mw4/`
 each drop the other kinds' session. Per-hand `eq` is showdown equity against
 both other ranges. Unraked chip EVs add up to the pot. On big trees EVs at root-street nodes are cut back (`ev_skipped`:
@@ -135,6 +134,48 @@ See the [payoff and EQR rules](../technical_reference.md#postflop-icm).
 Keep the fit's common offset unchanged for bit stability. Test with
 `cargo test --locked -p solver --release --lib browse_` and the lock tests.
 Four players: `Payoffs::given_up` and `prices` in `multiway4/`.
+
+## Saves
+
+With two and three players SAVE writes a small file (`Solver::save_small`,
+`multiway::save::save_small`; the packing is `crates/solver/src/pack.rs`, the
+numbers are in the [technical reference](../technical_reference.md#small-saves)).
+There is no setting, and the full kind stays for the CLI and for tests that go
+on to the last bit. [Four players](#four-players) keep their own save, which
+holds the whole solve.
+
+- It holds the play, not the regrets. Anything else that has to live through a
+  save goes in the JSON header, or it is gone.
+- Writing and reading are one walk (`Street::decision`, `Coder`). A change to
+  what is packed, to the order of the walk or to the odds makes every older
+  file unreadable: give it a first line of its own and keep the old walk for
+  old files.
+- With two players the walk also packs how rare an action is that comes to no
+  step (`trace`). A player model needs it: it multiplies the shares it finds, so
+  a 0 stays a 0. Files for three players go without it, and so do two-player
+  files of the fork `gag0712/GTOpen`, which had this kind first. Those are
+  opened and never written.
+- It also packs how large each hand's regrets are (`Street::sizes`; the header
+  says `regret_sizes`). One size for all hands that play alike, as in the fork's
+  files, looks as good from 0.3% of the pot, but an accurate solve then gets up
+  to 5 times worse before it gets better. Check a change here from 0.05% too.
+- The first line of a small save ends in a letter
+  ([list](../technical_reference.md#save-lines)). Full saves go on counting.
+- With "trust the read" below 100% the play of the free villain (`rnr.rs`) is a
+  second list behind that of the two players, and the header's `trust` says
+  whether it is there (`SavedTrust`).
+- `peek_save` and `multiway::save::check` read the whole file before the loaded
+  spot is dropped: every block has a checksum.
+- On the page BUILD TREE and SOLVE wait for LOAD, and LOAD for BUILD TREE
+  (`state.loading`, `state.building`). The server's gate alone does not do it:
+  a big file is checked for seconds before the gate, and a tree built meanwhile
+  would be dropped.
+- Saving a loaded solve again must give the same bytes, or a solve would wear
+  out by being opened and saved.
+- Tests: `cargo test --release -p solver --test save_small --test rnr
+  --test save_compat --test cli_save_load`, `cargo test --release -p solver
+  --lib pack::`, the same with `multiway::tests::small_save` and
+  `multiway::tests::a_small_save`, and `cargo test --release -p server save_`.
 
 ## Player models after the flop
 

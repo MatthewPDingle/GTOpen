@@ -2,6 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.87.0 - 2026-12-28
+
+- Saved solves after the flop are 20 to 40 times smaller now, for two players and for three. A flop that took 2.7 GB takes about 120 MB. A solve with a player model gets 3 to 5 times smaller, because the model's plays are kept in full.
+- A save holds how often each hand takes each action, to about a tenth of a percent. Everything works as soon as you open it: every street, EVs, EXPLOIT, WHY, reports, your locks, and a player model you trust only in part. A new player model plays on an opened save as it would on the solve itself.
+- SOLVE on an opened save goes on from there. It takes about a fifth more rounds than without closing the solve.
+- With two players an opened save now says how accurate the solve was, as it does with three. It used to show a dash.
+- SAVE and LOAD now say so while they work, since a big flop takes some seconds. BUILD TREE and SOLVE wait until a save is open, and LOAD until a tree is built.
+- Your old saves open as before and stay as they are. Open one and press SAVE to make it small. An older GTOpen cannot open the new files.
+- Four-player solves are saved as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 414).
+
 ## 1.86.1 - 2026-12-28
 
 - Postflop solves with two players get to the same accuracy in fewer rounds, on the graphics card and on the CPU. In single-raised pots with deep stacks it is about a fifth fewer on the turn and a little less on the flop. In 3-bet and 4-bet pots and with short stacks it is less than a tenth, and some spots take a little more. Rivers and spots with three or four players are as before.

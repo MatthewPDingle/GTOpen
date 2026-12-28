@@ -5,10 +5,11 @@
 //!
 //! `--save` writes a GTOpen save after the run (magic `GTOSOLVE2`, or
 //! `GTOSOLVE3` for an ICM tree and `GTOSOLVE4` for one with a side game,
-//! which older binaries refuse rather than continue as a chip-EV game, and
-//! `GTOSOLVE6` for one with the seven-deuce prize; the app writes
-//! `GTOSOLVE5` for a solve with "trust the read" below 100%);
-//! `resume` continues one. On resume the
+//! which older binaries refuse rather than continue as a chip-EV game,
+//! `GTOSOLVE6` for one with the seven-deuce prize, and `GTOSOLVE5` for a
+//! resumed solve with "trust the read" below 100%). The app writes smaller
+//! files (docs/technical_reference.md, "Small saves");
+//! `resume` continues both kinds. On resume the
 //! iteration positional is a DELTA added to the save's iteration count
 //! (default 300, zero rejected). The save header carries the algorithm and the
 //! isomorphism switch, which a resume adopts; SOLVER_ALGO/SOLVER_ISO override
@@ -553,6 +554,9 @@ fn resume_settings(solver: &mut Solver, env: &EnvOpts) {
             "warning: SOLVER_ISO={} overrides the save's isomorphism setting {}",
             env.iso as u8, solver.use_isomorphism as u8
         );
+        // a small save holds one branch of each group that is alike by suit:
+        // the others need its play before they are solved on their own
+        solver.ensure_symmetric();
         solver.use_isomorphism = env.iso;
     }
 }
@@ -700,7 +704,7 @@ fn run_batch(rest: &[String], env: &EnvOpts) {
         if save_each {
             std::fs::create_dir_all("saves").ok();
             let name = format!("saves/batch_{board}.gto");
-            if let Err(err) = solver.save(&name) {
+            if let Err(err) = solver.save_small(&name, Some(pct)) {
                 println!("          save failed: {err}");
             }
         }
