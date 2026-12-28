@@ -92,7 +92,7 @@ const node = freq => ({
 });
 globalThis.document = {
   activeElement: null, scrollingElement: { scrollTop: 420, scrollLeft: 0 },
-  getElementById: () => ({ classList: { contains: () => true } }),
+  getElementById: () => ({ classList: { contains: () => true, add() {}, remove() {} } }),
 };
 const calls = [];
 const server = { node: () => node(0.7), status: { state: 'running', solves: 1 } };

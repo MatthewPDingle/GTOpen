@@ -1326,6 +1326,8 @@ textarea {
 .cmp.four .cmp-row .cc { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .cmp.four .cmp-row .cb { height: 4px; order: 2; }
 .cmp.four .cmp-row .cn { white-space: normal; }
+/* another solve is open and its first decision is still being read */
+#view-browse.unread :is(#history-wrap, #browse-matrix, #matrix-legend, .browse-right) { visibility: hidden; }
 #view-browse.players-4 #seg-player { max-width: 100%; flex-wrap: wrap; }
 #view-browse.players-4 #seg-player button { padding-inline: 9px; }
 #view-browse.players-4 .eqstat-head { flex-wrap: wrap; overflow-wrap: anywhere; }

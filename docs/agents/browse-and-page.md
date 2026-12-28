@@ -112,8 +112,14 @@ goes on underneath. The rules are in `web/js/live_solve.js`
   go by it. For the opening one copy may come somewhat sooner
   (`CopyPace::due_to_read` in [solving.md](solving.md)).
 - Four players have no `shown_pct`, nor has a server before level 53. The page
-  is then as it was: nothing opens, nothing is read meanwhile, no line, and the
-  end of a solve is read with the grid dimmed.
+  is then as it was: nothing opens, nothing is read again meanwhile, no line, and
+  the end of a solve is read with the grid dimmed.
+- REBUILD & SOLVE is in the top bar, so Browse can be open when another tree is
+  built. What is drawn of the solve before then goes out of sight (`unread`, set
+  by `reset()`), and the first decision of the new tree is read once the solve
+  has started (`buildTree({ solving: true })`): one that starts during a read
+  waits for it, which can take as long as a round. The same for a save that is
+  opened. Test: `node tools/test_browse_reset.mjs`.
 - The line over the grid (`liveNote`) names the accuracy of the numbers ON
   SCREEN: `shown_pct` of the last status before they were read
   (`live.shown`). Where the solve is by now stands beside it when that is far

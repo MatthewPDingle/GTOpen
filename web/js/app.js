@@ -1202,8 +1202,10 @@ window.addEventListener('mouseup', scheduleSessionRefresh);
  *  reports' OPEN IN BROWSE build-then-solve. */
 /** `sure`: do not ask before discarding what is open (the caller's earlier
  *  build asked). `quiet`: a build the server refuses returns null and shows
- *  no error (the caller has another spot to try), and no toast on success. */
-async function buildTree({ quiet = false, sure = false } = {}) {
+ *  no error (the caller has another spot to try), and no toast on success.
+ *  `solving`: a solve follows, and the caller reads Browse once it has started
+ *  (the solve would wait for that read, which can take as long as a round). */
+async function buildTree({ quiet = false, sure = false, solving = false } = {}) {
   if (state.building || state.loading) return false;
   await positionsReady; // whether the request may carry the position names
   const cfg = currentSpotRequest();
@@ -1290,6 +1292,8 @@ async function buildTree({ quiet = false, sure = false } = {}) {
     refreshSession();
     updateIps({ state: 'ready' }); // not left to the status: SOLVE can start before it is back, and it is dropped then
     pollStatus();
+    // an open Browse page still shows a decision of the tree that is gone
+    if (!solving && $('view-browse').classList.contains('active')) browser.refresh();
     if (!quiet) toast('tree built');
     // building used to jump to the Solve tab; SOLVE is now on this page, so
     // only make sure it is in view (and leave Browse or Reports alone)
@@ -1338,9 +1342,8 @@ async function startSolve() {
   // SOLVE rebuilds first — buildTree carries the discard confirms — and a
   // refused or failed build aborts the solve.
   const cur = currentSpotRequest({ quiet: true });
-  if (!state.built || !cur || spotFingerprint(cur) !== state.builtFingerprint) {
-    if (!await buildTree()) return;
-  }
+  const rebuild = !state.built || !cur || spotFingerprint(cur) !== state.builtFingerprint;
+  if (rebuild && !await buildTree({ solving: true })) return;
   try {
     await api.solve({
       max_iterations: +$('run-iters').value,
@@ -1362,6 +1365,8 @@ async function startSolve() {
   } catch (e) {
     reportError(e, startSolve);
   }
+  // SOLVE in the top bar, with Browse open: that is a decision of the tree that is gone
+  if (rebuild && $('view-browse').classList.contains('active')) browser.refresh();
 }
 $('btn-solve').addEventListener('click', startSolve);
 
@@ -1989,7 +1994,7 @@ async function openReportSpot(spot, board, steps = []) {
   toast(`report spot loaded on ${board} — building…`);
   // await the build directly (polling a client flag raced against in-flight
   // builds), then solve, then land in Browse
-  if (!await buildTree()) return;
+  if (!await buildTree({ solving: true })) return;
   startSolve();
   // land at the report's line on this flop (its action steps up to the
   // first card; the tree is browsable mid-solve)
@@ -2022,7 +2027,7 @@ async function handSpot({ spot, board, menus = [], steps = [], player, cell }) {
     const last = i === tries.length - 1;
     // a wider tree the server refuses (not enough memory) is no error: the
     // next one down is tried; only the first build asks before it discards
-    const ok = await buildTree({ quiet: !last, sure: i > 0 });
+    const ok = await buildTree({ quiet: !last, sure: i > 0, solving: true });
     if (ok === false) return;
     built = ok && (last || roomFor(state.treeInfo));
   }
