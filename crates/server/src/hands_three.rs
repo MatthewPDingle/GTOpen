@@ -49,13 +49,20 @@ struct Menu {
 /// More menus than this is no menu to choose from.
 const MOST_MENUS: usize = 12;
 /// The most work (`MwSize::swept`) a wider menu may cost on a graphics card:
-/// about a minute and a half on a 5090.
-const CARD_WORK: u64 = 4_000_000_000;
+/// about a minute and a half on a 5090 (0.6 ns a round for each, 60 rounds or
+/// so). At 4 billion small pots with deep stacks took four to eight minutes.
+const CARD_WORK: u64 = 2_500_000_000;
 /// ... and what the narrowest menu may still cost.
 const CARD_MOST: u64 = 8_000_000_000;
 /// The same two on the processor: about two and twelve minutes on four cores.
 const CPU_WORK: u64 = 40_000_000;
 const CPU_MOST: u64 = 250_000_000;
+/// A solve stops at this accuracy (% of the pot) or at the check's own, the
+/// coarser of the two: three players' small losses are close calls anyway.
+const TARGET: f64 = 0.5;
+/// Rounds a flop is solved on after a play the solve hardly makes, at most.
+/// What that play earns stood still after 30 to 50.
+const ASIDE_MOST: u32 = 60;
 /// The betting of one runout may have this many nodes at most. A menu that
 /// has more is far past `CARD_MOST`.
 const RUNOUT_NODES: usize = 2_000_000;
@@ -220,7 +227,7 @@ pub(super) fn set_up<'a>(check: &Check<'a>, job: &Job3) -> Result<Flop3<'a>, Job
         #[cfg(feature = "gpu")]
         card: {
             // a first pass works its own out
-            let plain = solver::first_pass::Plan::of_three(&solver, check.target).is_none();
+            let plain = solver::first_pass::Plan::of_three(&solver, target(check)).is_none();
             let usable = card_mb.is_some() && plain;
             usable
                 .then(|| solver::multiway::gpu::MwGpuReady::of(&solver.spot, true).ok())
@@ -247,7 +254,7 @@ pub(super) fn solve<'a>(check: &Check<'a>, mut flop: Flop3<'a>) -> Result<Flop3<
     let ready = std::mem::take(&mut flop.ready);
     let goal = Goal {
         rounds: check.max_iterations,
-        target: check.target,
+        target: target(check),
     };
     let done = solve_to(check, flop.needs, flop.solver, ready, goal)?;
     Ok(Flop3 {
@@ -257,6 +264,10 @@ pub(super) fn solve<'a>(check: &Check<'a>, mut flop: Flop3<'a>) -> Result<Flop3<
         seconds: t0.elapsed().as_secs_f64(),
         ..flop
     })
+}
+
+fn target(check: &Check) -> f64 {
+    check.target.max(TARGET)
 }
 
 /// When a solve is done: its accuracy (% of the pot), or this many rounds.
@@ -454,9 +465,7 @@ pub(super) fn read(check: &Check, job: &Job3, flop: Flop3) -> Result<serde_json:
     };
     let want = (c1, c2);
     let aside_goal = Goal {
-        rounds: iterations
-            .saturating_mul(2)
-            .clamp(ASIDE_ROUNDS.0, ASIDE_ROUNDS.1),
+        rounds: ASIDE_MOST,
         target: (solved_to * 0.5).clamp(ASIDE_TARGET.0, ASIDE_TARGET.1),
     };
     let (mut decisions, mut cut) = (Vec::new(), serde_json::Value::Null);

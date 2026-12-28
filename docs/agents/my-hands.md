@@ -110,6 +110,13 @@ multiway::played`), server level 50 (`THREE_LEVEL`).
   and the memory there is, counted with `MwSpot::measure` without building
   anything. Which one it took is the result's `menu`. A flop too big at the
   narrowest is "too big for the GPU", as with two.
+- TIME on the RTX 5090: about 0.6 ns a round for every entry the solve goes
+  through (`MwSize::swept`), 40 to 60 rounds. `CARD_WORK` is set for about a
+  minute and a half. It stops at 0.5% of the pot (`TARGET`), and a play the
+  solve hardly makes is solved on for at most 60 rounds (`ASIDE_MOST`; what it
+  earns stood still after 30 to 50). With 4 billion entries, 0.3% and no such
+  limit, small pots with deep stacks took four to eight minutes. The results
+  are saved after every flop of three.
 - ORDER: flops of three come after all flops of two, in both orders
   (`solve_order`): they take many times as long, and a stopped check then has
   the most hands done.

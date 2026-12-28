@@ -1670,7 +1670,8 @@ pub(crate) async fn run(
                         st.seconds = t1.elapsed().as_secs_f64();
                         st.work = if all > 0.0 { worked / all } else { 0.0 };
                     }
-                    if done % 4 == 0 {
+                    // (a flop of three takes minutes: none is lost)
+                    if done % 4 == 0 || three[order[i]] {
                         let _ = save(&results);
                     }
                     true
