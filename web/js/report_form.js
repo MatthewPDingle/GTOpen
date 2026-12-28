@@ -71,28 +71,28 @@ export function cardWarning(reply, body) {
   const step = why ? 'the second solve for WHY' : 'the answer to the player model';
   const upTo = why ? 'up to ' : '';   // only a flop where a player bets nearly always gets one
   const flops = n => (n < s.flops ? `${n} of the ${s.flops} flops` : `all ${n} flops`);
-  const card = s.room === 'most' ? 'your graphics card' : 'what is free on your graphics card now';
+  const card = s.room === 'most' ? 'on your graphics card' : 'in what is free on your graphics card now';
   const there = `${num(s.room_gb)} GB`;
   const room = { others: `${there} is free`, beside: `the solve that is running leaves ${there}` }[s.room] || `GTOpen can use ${there}`;
   const one = s.over === 1;
-  const words = [
-    s.over ? `${flops(s.over)} ${one ? 'is' : 'are'} too big for ${card}` : `on ${upTo}${flops(s.after)} ${step} is too big for ${card}`,
-    `${s.over && !one ? 'They need' : 'It needs'} up to ${num(s.need_gb)} GB of its memory, and ${room}`,
-    s.over && s.after && `On ${upTo}${s.after} more, ${step} is too big`,
-    `The processor ${s.over ? `solves ${one ? 'it' : 'them'}` : 'does that part'} instead, which takes many times longer`,
+  const slower = 'on the processor, many times slower';
+  // the line on the form is short: the rest is in its tip and in RUN REPORT's question
+  let short = s.over && s.over === s.flops ? `none of the ${s.flops} flops fits ${card}, so all will run ${slower}`
+    : s.over ? `${flops(s.over)} ${one ? 'does' : 'do'} not fit ${card} and will run ${slower}`
+    : `on ${upTo}${flops(s.after)} ${step} does not fit ${card} and will run ${slower}`;
+  if (body?.sweep) short = `with the smallest bet size, ${short}`;
+  short = short[0].toUpperCase() + short.slice(1);
+  const more = [
+    s.over && s.after && `On ${upTo}${s.after} more, ${step} does not fit either`,
+    `${s.over && !one ? 'They need' : 'It needs'} up to ${num(s.need_gb)} GB of the card's memory, and ${room}`,
     s.room === 'others' && 'Closing other programs that use the card, such as a game, can help',
     s.room === 'beside' && 'It is quicker to start the report when that solve has ended',
-  ];
-  if (body?.sweep) words[0] = `with the smallest bet size, ${words[0]}`;
-  words[0] = words[0][0].toUpperCase() + words[0].slice(1);
-  const help = [
     'Fewer bet sizes or narrower ranges make a flop smaller',
     s.after && why && 'Without Explain the bets (WHY) there is no second solve',
     s.after && body?.villain?.trust < 1 && 'At 100% trust the answer to the player model needs less',
     'The results are as accurate either way',
   ];
-  const text = list => list.filter(Boolean).map(line => `${line}.`).join(' ');
-  return { text: text(words), tip: text(help), now: s.room !== 'most' };
+  return { text: `${short}.`, tip: more.filter(Boolean).map(line => `${line}.`).join(' '), now: s.room !== 'most' };
 }
 
 /** One waiting report: "2 · BTN vs BB SRP · 95 flops · about 40 min". */

@@ -163,7 +163,7 @@ const lines = async (basis, room) => {
   return shows();
 };
 assert.deepEqual(await lines('other', null), ['Takes roughly 25 min', '']);
-assert.match((await lines('same', 'others'))[1], /^12 of the 47 flops are too big for what is free on your graphics card now/);
+assert.match((await lines('same', 'others'))[1], /^12 of the 47 flops do not fit in what is free on your graphics card now/);
 // a time stands beside it only where the report it is from met the same: this spot, on a card that never holds it
 assert.deepEqual([(await lines('other', 'most'))[0], (await lines('same', 'others'))[0], (await lines('same', 'most'))[0]], ['', '', 'Takes about 25 min']);
 
@@ -183,7 +183,7 @@ const press = async name => { els.name.value = name; queued.length = 0; asked.le
 card = async () => ({ short });
 status = { ...line(''), name: 'six', error: '' };
 assert.deepEqual(await press('seven'), [1]);
-assert.match(asked[0], /^12 of the 47 flops are too big .*\n\n.*\n\nRun the report anyway\?$/);
+assert.match(asked[0], /^12 of the 47 flops do not fit .*\n\n.* 5 GB is free\..*\n\nRun the report anyway\?$/);
 assert.equal(cardAsked[0].flops, +els.flops.value);
 assert.match(shows()[1], /^12 of the 47/);
 assert.equal(els.name.value, 'seven');

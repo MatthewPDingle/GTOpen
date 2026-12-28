@@ -36,19 +36,21 @@ assert.equal(estimateLine(null), null);
 
 // what does not fit on the graphics card
 const card = (short, body = {}) => cardWarning({ short: { flops: 95, over: 0, after: 0, step: 'why', need_gb: 6.1, room_gb: 5, room: 'most', ...short } }, body);
+// the line itself is short, the numbers and what helps are in its tip
 assert.equal(card({ over: 25 }).text,
-  '25 of the 95 flops are too big for your graphics card. They need up to 6.1 GB of its memory, and GTOpen can use 5 GB. ' +
-  'The processor solves them instead, which takes many times longer.');
+  '25 of the 95 flops do not fit on your graphics card and will run on the processor, many times slower.');
+assert.match(card({ over: 25 }).tip, /^They need up to 6\.1 GB of the card's memory, and GTOpen can use 5 GB\. /);
 assert.equal(card({ over: 1, room: 'others' }).text,
-  '1 of the 95 flops is too big for what is free on your graphics card now. It needs up to 6.1 GB of its memory, and 5 GB is free. ' +
-  'The processor solves it instead, which takes many times longer. Closing other programs that use the card, such as a game, can help.');
+  '1 of the 95 flops does not fit in what is free on your graphics card now and will run on the processor, many times slower.');
+assert.match(card({ over: 1, room: 'others' }).tip, /^It needs up to 6\.1 GB of the card's memory, and 5 GB is free\. Closing other programs that use the card, such as a game, can help\. /);
 assert.deepEqual(['most', 'others', 'beside'].map(room => card({ over: 1, room }).now), [false, true, true]);
-assert.match(card({ over: 95, room: 'beside' }).text, /^All 95 flops are .* and the solve that is running leaves 5 GB\. .* start the report when that solve has ended\.$/);
+assert.match(card({ over: 95, room: 'beside' }).text, /^None of the 95 flops fits in .* now, so all will run on the processor/);
+assert.match(card({ over: 95, room: 'beside' }).tip, /and the solve that is running leaves 5 GB\. It is quicker to start the report when that solve has ended\. /);
 // the answer to a player model, and WHY's second solve, which only some flops get
-assert.match(card({ after: 64, step: 'model' }).text, /^On 64 of the 95 flops the answer to the player model is too big for your graphics card\. .* The processor does that part instead/);
-assert.match(card({ after: 64 }).text, /^On up to 64 of the 95 flops the second solve for WHY is too big/);
-assert.match(card({ over: 25, after: 40, step: 'model' }).text, /^25 of the 95 flops are .* On 40 more, the answer to the player model is too big\. The processor solves them/);
-assert.match(card({ over: 12 }, { sweep: {} }).text, /^With the smallest bet size, 12 of the 95 flops are too big/);
+assert.match(card({ after: 64, step: 'model' }).text, /^On 64 of the 95 flops the answer to the player model does not fit on your graphics card and will run on the processor/);
+assert.match(card({ after: 64 }).text, /^On up to 64 of the 95 flops the second solve for WHY does not fit/);
+assert.match(card({ over: 25, after: 40, step: 'model' }).tip, /^On 40 more, the answer to the player model does not fit either\. They need/);
+assert.match(card({ over: 12 }, { sweep: {} }).text, /^With the smallest bet size, 12 of the 95 flops do not fit/);
 // what helps depends on what does not fit
 const helps = (short, body) => card(short, body).tip.match(/WHY|trust/)?.[0];
 assert.equal(helps({ after: 9 }), 'WHY');
