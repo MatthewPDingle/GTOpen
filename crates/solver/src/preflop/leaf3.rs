@@ -488,14 +488,20 @@ impl PreflopSolver {
     /// check-down).
     #[inline]
     pub(super) fn leaf3_correction(&self, node: usize, p: usize) -> Option<&[f32]> {
+        let at = self.leaf3_correction_start(node, p)?;
+        self.leaf3.as_ref()?.corr.get(at..at + NUM_CLASSES)
+    }
+
+    /// Where it starts in the corrections of all terminals.
+    #[inline]
+    pub(super) fn leaf3_correction_start(&self, node: usize, p: usize) -> Option<usize> {
         let st = self.leaf3.as_ref()?;
         let k = *st.slot.get(node)?;
-        if k == NO_SLOT || st.corr.is_empty() {
+        if k == NO_SLOT {
             return None;
         }
         let side = st.seats[k as usize].iter().position(|&q| q as usize == p)?;
-        let at = (k as usize * SEATS + side) * NUM_CLASSES;
-        Some(&st.corr[at..at + NUM_CLASSES])
+        Some((k as usize * SEATS + side) * NUM_CLASSES)
     }
 
     /// How many three-player flop terminals the net prices (None without it).

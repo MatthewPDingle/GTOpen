@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.77.0 - 2026-12-28
+
+- Seven-deuce in the Preflop Lab. Pick "Seven-deuce" under "Side game", type what each player pays, and say whether suited 7-2 counts and who pays: everyone dealt in, or only the players who did not fold before the flop.
+- The solve pays the prize in every pot: when everyone folds, when the players are all in, and after the flop. With a prize to win, 7-2 bluffs its way to far more pots than its cards deserve, and GTOpen has learned from solved flops how many.
+- Setup/Solve Postflop does not have it: a flop you send there is solved without the prize, and the page says so.
+- Not for tournaments. Games without it give the same results as before, at the same speed.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.76.0 - 2026-12-28
 
 - Node locking for three players after the flop. The NODE LOCKING box in Browse Postflop now works in three-player spots as it does with two: type how often a player takes each action, or click hands in the grid and lock only those. Then EXPLOIT shows how each of the other two should answer, and RE-SOLVE lets everybody adjust.

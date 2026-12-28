@@ -38,6 +38,7 @@ mod narrow_offsets;
 mod net;
 mod removal;
 mod rnr;
+mod seven_deuce;
 mod terminal_unroll;
 pub use adaptive_throughput::ThroughputSelection;
 pub use large_game::{
@@ -284,6 +285,8 @@ pub struct PreflopGpu {
     removal: Option<removal::RemovalGpu>,
     /// The three-player leaf net and its corrections (leaf3.rs).
     leaf3: Option<leaf3::Leaf3Gpu>,
+    /// The prize of a seven-deuce game; None in every other.
+    seven_deuce: Option<seven_deuce::SevenDeuceGpu>,
     /// The trust dial's free types and mixtures (hero mode with a dial).
     rnr: Option<Box<rnr::GpuRnr>>,
     /// Large-game mode: the tree is worked through in parts (large_game.rs).
@@ -1088,6 +1091,7 @@ pub fn vram_estimate_mb(s: &PreflopSolver) -> f64 {
             + mw_bytes
             + forced_bytes
             + icm::IcmGpu::bytes(s)
+            + seven_deuce::SevenDeuceGpu::bytes(s)
             + rnr::bytes(s)) as f64
             / 1e6
 }
@@ -1107,6 +1111,7 @@ fn base_need_mb(s: &PreflopSolver, value_blocks: usize, reach_blocks: usize) -> 
     minimum_vram_mb(s, value_blocks)
         + ((eq_channels - 1) * NUM_CLASSES * NUM_CLASSES * 4) as f64 / 1e6
         + icm::IcmGpu::bytes(s) as f64 / 1e6
+        + seven_deuce::SevenDeuceGpu::bytes(s) as f64 / 1e6
         + leaf_bytes as f64 / 1e6
         + leaf3::Leaf3Gpu::bytes(s) as f64 / 1e6
         + removal::RemovalGpu::bytes(s, reach_blocks, eq_channels * NUM_CLASSES * NUM_CLASSES)
@@ -1619,9 +1624,9 @@ impl PreflopGpu {
                 "blockers (card removal) need the coupled multiway model on the GPU".into(),
             );
         }
-        // ICM (and a side game) rewrites the terminal money per traverser,
-        // which only the normal plan's kernels read.
-        if s.icm.is_some() && (cohorts || unrolled || _narrow) {
+        // ICM (and a side game) rewrites or adds to the terminal money per
+        // traverser, which only the normal plan does.
+        if s.pays_beyond_chips() && (cohorts || unrolled || _narrow) {
             return Err("ICM games and side games use the normal GPU plan".into());
         }
         // Side-pot terminals (unequal stacks) and the 3-way table have their
@@ -2105,6 +2110,7 @@ impl PreflopGpu {
         };
         let removal_gpu = removal::RemovalGpu::new(&ctx, &stream, s, arch, reach_blocks, &eq)?;
         let mut leaf3_gpu = leaf3::Leaf3Gpu::new(&ctx, &stream, s, arch)?;
+        let seven_deuce_gpu = seven_deuce::SevenDeuceGpu::new(&ctx, &stream, s, arch)?;
         let cprob: Vec<f32> = (0..NUM_CLASSES).map(class_prob).collect();
 
         let arena_len = s.arena_len;
@@ -2546,6 +2552,7 @@ impl PreflopGpu {
             icm: icm_gpu,
             removal: removal_gpu,
             leaf3: leaf3_gpu,
+            seven_deuce: seven_deuce_gpu,
             rnr: rnr_gpu,
             large: None,
             large_sharing: None,
@@ -2581,8 +2588,8 @@ impl PreflopGpu {
         &mut self,
         experiment: super::convergence_research::Experiment,
     ) -> Result<(), String> {
-        if self.icm.is_some() {
-            return Err("research experiments do not support ICM games".into());
+        if self.icm.is_some() || self.seven_deuce.is_some() {
+            return Err("research experiments do not support ICM games or side games".into());
         }
         if self.rnr.is_some() {
             return Err("research experiments do not support the trust dial".into());
@@ -2910,6 +2917,7 @@ impl PreflopGpu {
         self.interface_terminals(p)?;
         self.multiway_terminals(p, gate)?;
         self.leaf3_terminals(p)?;
+        self.seven_deuce_terminals(p)?;
         self.removal_scale(p)
     }
 

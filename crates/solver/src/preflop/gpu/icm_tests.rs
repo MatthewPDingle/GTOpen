@@ -1,7 +1,8 @@
 //! ICM terminals on the GPU must price exactly as icm_terminal_value() on
 //! the CPU: fold wins, single pots under each continuation and multiway
 //! model, the 3-way table, and side pots; and an ICM game must solve. So
-//! must the raked cash games with a side game, which go the same way.
+//! must the raked cash games with a side game, which go the same way, and
+//! those with a seven-deuce prize, which comes on top of the chips.
 use super::*;
 use crate::preflop::{equity::EquityTable, three_way::tests::small, IcmConfig, PreflopConfig};
 
@@ -96,9 +97,31 @@ fn side_games() -> Vec<PreflopConfig> {
     games
 }
 
+/// The same with a prize for 7-2, under each of its rules.
+fn seven_deuces() -> Vec<PreflopConfig> {
+    let mut games = side_games();
+    for (c, (suited, everyone)) in
+        games
+            .iter_mut()
+            .zip([(true, true), (true, false), (false, true)])
+    {
+        c.side_game = Some(crate::side_game::SideGame::SevenDeuce {
+            amount: 6.0,
+            suited,
+            everyone,
+        });
+    }
+    games
+}
+
 #[test]
 fn icm_terminals_match_cpu() {
-    let games = || configs().into_iter().chain(side_games());
+    let games = || {
+        configs()
+            .into_iter()
+            .chain(side_games())
+            .chain(seven_deuces())
+    };
     let blockers = games().map(|mut c| {
         c.card_removal = true;
         c
@@ -115,10 +138,10 @@ fn icm_terminals_match_cpu() {
                 s.set_multiway_equity_model(model).unwrap();
             }
             let mut gpu = PreflopGpu::new(&s, 4000).unwrap();
-            let gpu_icm = gpu.icm.as_ref().unwrap();
+            assert!(gpu.icm.is_some() != gpu.seven_deuce.is_some());
             if cfg.icm.is_some() {
                 assert!(
-                    gpu_icm.split_count > 0,
+                    gpu.icm.as_ref().unwrap().split_count > 0,
                     "expected non-zero GPU split_count on non-linear ICM config"
                 );
             }
@@ -240,7 +263,8 @@ fn icm_games_take_the_normal_plan_and_solve() {
 #[test]
 fn icm_games_without_side_pots_take_the_packed_tables() {
     let mut packed_games = 0;
-    for cfg in configs().into_iter().chain(side_games()) {
+    let games = configs().into_iter().chain(side_games());
+    for cfg in games.chain(seven_deuces()) {
         for blockers in [false, true] {
             let mut cfg = cfg.clone();
             cfg.card_removal = blockers;

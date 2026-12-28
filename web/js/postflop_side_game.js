@@ -3,6 +3,8 @@
 // pot (the spot's `side_gains`, winner by player in the order they act). The
 // row shows only for such a spot; its box solves the flop without the side
 // game. The numbers themselves come from the Lab, where the round is set up.
+// A flop from a seven-deuce game is solved without the prize: the row then
+// has only the export's note saying so (`side_note`).
 
 import { sideWorthText } from './preflop_side_game.js';
 
@@ -17,7 +19,7 @@ export const sideFingerprint = gains => (Array.isArray(gains)
  * other), `onChange` runs when the box is clicked.
  */
 export function createPostflopSideGame(anchor, { names, payouts = () => false, onChange = () => {} }) {
-  let gains = null;
+  let gains = null, note = '';
   const row = document.createElement('div');
   row.className = 'postflop-side';
   const label = document.createElement('label');
@@ -34,18 +36,22 @@ export function createPostflopSideGame(anchor, { names, payouts = () => false, o
   // three players' gains stay with a three-player spot
   const fits = () => !!gains && gains.length === names().length && !payouts();
   function render() {
-    row.hidden = !fits();
-    if (!row.hidden) text.textContent = sideWorthText(gains, names());
-    text.hidden = !on.checked;
+    const priced = fits();
+    row.hidden = !priced && !note;
+    label.hidden = !priced;
+    if (!row.hidden) text.textContent = priced ? sideWorthText(gains, names()) : note;
+    text.hidden = priced && !on.checked;
   }
   on.addEventListener('change', () => { render(); onChange(); });
   render();
   return {
     /** The request's `side_gains`, or undefined. */
     request: () => (fits() && on.checked ? gains : undefined),
-    /** Fill from an export's or a request's `side_gains` (falsy: none). */
-    set(value) {
+    /** Fill from an export's or a request's `side_gains` (falsy: none) and
+     *  an export's `side_note`. */
+    set(value, left = '') {
       gains = Array.isArray(value) ? value : null;
+      note = left || '';
       on.checked = !!gains;
       render();
     },

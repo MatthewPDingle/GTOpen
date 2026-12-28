@@ -193,6 +193,7 @@ fn gpu_leaf_refresh_matches_cpu() {
         ("v4", true, 1.0f32, "bounties and the payout net"),
         ("v1", false, 0.3f32, "bounties and the payout net"),
         ("v4", true, 1.0f32, "side game"),
+        ("v4", true, 1.0f32, "seven-deuce"),
     ] {
         let net = Arc::new(LeafNet::load_named(Some(net_name)).expect("shipped net"));
         let mut cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
@@ -214,6 +215,12 @@ fn gpu_leaf_refresh_matches_cpu() {
             cfg.side_game = Some(crate::side_game::SideGame::StandUp {
                 amount: 4.0,
                 standing: vec![true, false, true],
+            });
+        } else if payouts == "seven-deuce" {
+            cfg.side_game = Some(crate::side_game::SideGame::SevenDeuce {
+                amount: 5.0,
+                suited: true,
+                everyone: true,
             });
         } else if payouts != "none" {
             (cfg.rake_pct, cfg.rake_cap) = (0.0, 0.0);

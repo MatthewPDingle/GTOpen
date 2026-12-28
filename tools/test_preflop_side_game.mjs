@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  sameSideGame, sideGameConfig, sideGameFromConfig, sideGameName, sideGameOf, sideWorth, sideWorthText, usesSideGame,
+  sameSideGame, sideGameConfig, sideGameFromConfig, sideGameName, sideGameOf, sideWorth, sideWorthText, usesSevenDeuce,
+  usesSideGame,
 } from '../web/js/preflop_side_game.js';
 import { sideFingerprint } from '../web/js/postflop_side_game.js';
 import { unsupportedPreflopFeatures } from '../web/js/version.js';
@@ -35,9 +36,20 @@ assert.deepEqual(sideGameOf({ kind: 'squid', amount: 1, raisedAmount: 5 }, SIX).
 assert.deepEqual(sideGameConfig({ kind: 'seat_prize', amount: 5, seat: 'BTN' }, SIX), {
   side_game: { kind: 'seat_prize', amount: 5, seat: 3 },
 });
+// Seven-deuce: the usual rules (suited counts, everyone dealt in pays) are left out.
+const sevenDeuce = { kind: 'seven_deuce', amount: '5' };
+assert.deepEqual(sideGameConfig(sevenDeuce, SIX), { side_game: { kind: 'seven_deuce', amount: 5 } });
+const strict = { kind: 'seven_deuce', amount: 2, suited: false, everyone: false };
+assert.deepEqual(sideGameConfig(strict, SIX), {
+  side_game: { kind: 'seven_deuce', amount: 2, suited: false, everyone: false },
+});
+assert.equal(sideGameName({ side_game: { kind: 'seven_deuce' } }), 'seven-deuce game');
+assert.equal(usesSevenDeuce(sideGameConfig(strict, SIX)), true);
+assert.equal(usesSevenDeuce(sideGameConfig(standUp, SIX)), false);
+assert.equal(usesSevenDeuce({}), false);
 
 // A built or loaded game fills the form with what built it.
-for (const g of [standUp, fullSquid, { kind: 'seat_prize', amount: 5, seat: 'SB' }]) {
+for (const g of [standUp, fullSquid, { kind: 'seat_prize', amount: 5, seat: 'SB' }, sevenDeuce, strict]) {
   const cfg = { positions: SIX, ...sideGameConfig(g, SIX) };
   assert.equal(usesSideGame(cfg), true);
   assert.deepEqual(sideGameConfig(sideGameFromConfig(cfg), SIX), sideGameConfig(g, SIX));
@@ -52,6 +64,8 @@ assert.equal(sideGameConfig({ kind: 'seat_prize', amount: 5, seat: 'UTG' }, four
 // Scenarios saved before the list existed have no side game.
 assert.equal(sameSideGame({}, { sideGame: null }, SIX), true);
 assert.equal(sameSideGame({}, { sideGame: standUp }, SIX), false);
+assert.equal(sameSideGame({ sideGame: sevenDeuce }, { sideGame: { ...sevenDeuce, suited: true, everyone: true } }, SIX), true);
+assert.equal(sameSideGame({ sideGame: sevenDeuce }, { sideGame: { ...sevenDeuce, suited: false } }, SIX), false);
 assert.equal(sameSideGame({ sideGame: { ...standUp, amount: 2, seated: ['BB', 'HJ'] } }, { sideGame: standUp }, SIX), true);
 
 // What winning is worth: over the average of another player winning.
@@ -75,15 +89,20 @@ assert.notEqual(sideFingerprint([[1, -1], [-1, 1]]), sideFingerprint([[2, -2], [
 // An older GTOpen program would ignore the side game: the page asks for a restart.
 assert.deepEqual(unsupportedPreflopFeatures({ server_level: 41 }, { sideGame: true }), ['a side game']);
 assert.deepEqual(unsupportedPreflopFeatures({ server_level: 42 }, { sideGame: true }), []);
+assert.deepEqual(unsupportedPreflopFeatures({ server_level: 41 }, { sideGame: true, sevenDeuce: true }), ['a side game']);
+assert.deepEqual(unsupportedPreflopFeatures({ server_level: 42 }, { sideGame: true, sevenDeuce: true }), ['the seven-deuce game']);
+assert.deepEqual(unsupportedPreflopFeatures({ server_level: 45 }, { sideGame: true, sevenDeuce: true }), []);
 
 // The form has the list, the lab reads it, and a flop takes it along.
 const read = file => readFileSync(new URL(`../web/${file}`, import.meta.url), 'utf8');
 assert.match(read('index.html'), /<select id="pfl-side-game">/);
+assert.ok(read('index.html').includes('<option value="seven_deuce">Seven-deuce</option>'));
 const lab = read('js/preflop_lab.js');
 for (const text of ['...sideGame.config()', '...sideGame.scenario()', 'sideGame.restore(p)', 'sideGame.load(cfg)', 'sideGame.hold(payouts)']) {
   assert.ok(lab.includes(text), text);
 }
 const app = read('js/app.js');
 assert.equal(app.split('postflopSide.set(').length, app.split('postflopIcm.set(').length, 'every spot that fills the form sets both');
+assert.equal(app.split('postflopSide.set(ex.side_gains, ex.side_note)').length, 3, 'both exports pass their note on');
 assert.ok(read('js/hand_check.js').includes('side_gains: exp.side_gains'));
 console.log('Side games on the form, saved scenarios, loaded games, their worth and flops sent on passed.');

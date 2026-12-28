@@ -216,7 +216,7 @@ impl PreflopSolver {
         // Terminal tables and learned leaf state are indexed by the original
         // tree. The compact copy cannot reuse them or the free-type arenas.
         if self.icm.is_some()
-            || self.side.is_some()
+            || self.has_side_game()
             || self.trust.is_some()
             || self.pf_free.is_some()
             || self.leaf.is_some()
@@ -306,6 +306,7 @@ impl PreflopSolver {
             three_way: self.three_way.clone(),
             icm: None,
             side: None,
+            seven_deuce: None,
             stop_flag: self.stop_flag.clone(),
             contextual_cache: Default::default(),
             trust: None,

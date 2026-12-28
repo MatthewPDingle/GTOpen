@@ -289,9 +289,19 @@ fn a_side_game_reads_the_net_as_the_cpu_does() {
         raised_amount: 0.0,
         pots_left: None,
     };
-    for (blockers, exact) in [(true, false), (false, true)] {
-        let at = format!("blockers {blockers}, 3-way table {exact}");
-        let mut s = game_with(4, blockers, exact, Some(squid.clone()));
+    let sevens = SideGame::SevenDeuce {
+        amount: 5.0,
+        suited: true,
+        everyone: true,
+    };
+    for (blockers, exact, side) in [
+        (true, false, &squid),
+        (false, true, &squid),
+        (true, false, &sevens),
+        (false, true, &sevens),
+    ] {
+        let at = format!("blockers {blockers}, 3-way table {exact}, {side:?}");
+        let mut s = game_with(4, blockers, exact, Some(side.clone()));
         set_net(&mut s, FIRST);
         for _ in 0..20 {
             s.iterate();
@@ -299,7 +309,8 @@ fn a_side_game_reads_the_net_as_the_cpu_does() {
         s.refresh_leaf_values().unwrap();
         assert!(s.refresh_leaf3_values().unwrap().priced > 0, "{at}");
         let mut g = engine(&s, "server");
-        assert!(g.has_leaf3() && g.icm.is_some(), "{at}");
+        let priced = g.icm.is_some() || g.seven_deuce.is_some();
+        assert!(g.has_leaf3() && priced, "{at}");
         let (cpu, gpu) = (s.gaps_and_evs(), g.gaps_and_evs().unwrap());
         assert!(close(&cpu, &gpu), "{at}: cpu {cpu:?} gpu {gpu:?}");
         let moved = moved_by_the_net(&mut s);

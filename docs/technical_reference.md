@@ -313,7 +313,7 @@ Tests: `crates/solver/src/preflop/splash_tests.rs`, `gpu_matches_cpu_splash_pot`
 
 ## Side games
 
-`PreflopConfig.side_game` adds a side game of the table: money that changes hands because of who wins a pot. Three kinds (`crates/solver/src/side_game.rs`), one entry per seat in table order:
+`PreflopConfig.side_game` adds a side game of the table: money that changes hands because of who wins a pot. Three kinds (`crates/solver/src/side_game.rs`), one entry per seat in table order, and [seven-deuce](#seven-deuce), which also depends on the winner's cards:
 
 - `{"kind": "stand_up", "amount": 1, "standing": [true, true, false, ...]}`: a player who wins a pot sits down, and the last one standing pays every other player `amount` bb.
 - `{"kind": "squid", "amount": 1, "held": [0, 2, 0, ...], "raised_from": 3, "raised_amount": 2, "pots_left": 5}`: every pot wins a squid. When the round ends, each player without one pays every other player `amount` for each squid that player holds. The last three keys are optional: from `raised_from` squids on, all of a player's squids are worth `raised_amount` each, and the round ends after `pots_left` more pots, this one included, in place of when only one player is without a squid.
@@ -332,7 +332,35 @@ How it is priced:
 - **Preflop Lab.** The "Side game" list in the scenario form (`web/js/preflop_side_game.js`); a scenario keeps it by seat name under `sideGame`. `/api/preflop/estimate` answers with the whole table as `side_gains`, and the form says what winning is worth over not winning (`sideWorth`). The Setup/Solve Postflop page shows the side game of a flop that has one, with a box to leave it out (`web/js/postflop_side_game.js`).
 - **Saves.** `GTOPREFLOPF` (version 15), `GTOSOLVE4` for two players after the flop and `GTOMW3` for three, so older programs refuse them rather than drop the side game. Games without one save as before.
 
-Tests: `side_game`, `preflop::side_game_tests` and `multiway::tests::side_game_terminals_match_brute_force` in the solver library, `crates/solver/tests/side_game.rs`, the side game cases of the GPU suites, `node tools/test_preflop_side_game.mjs`.
+### Seven-deuce
+
+`{"kind": "seven_deuce", "amount": 5, "suited": true, "everyone": true}`: a player who wins the pot alone holding 7-2 gets `amount` bb from each of the others. `suited` (default true) says whether suited 7-2 counts, `everyone` (default true) whether every player dealt in pays or only those who did not fold before the flop; under the second rule a pot won before the flop pays nothing. A split pot pays nobody, with side pots the main pot counts, and nothing of it is raked.
+
+The prize depends on the winner's cards, so there is no `gains` table and the ICM machinery is not used. Terminals price chips exactly as in the game without the prize, and the prize is added hand by hand afterwards (`preflop/seven_deuce.rs`):
+
+- **Everyone else folded.** The winner is paid if it holds 7-2. Each payer loses `amount` times the chance that it does, given the payer's own cards.
+- **All in.** 7-2 is paid as often as it wins alone: its equity against each hand less half the split pots, exact between two players. With more, the chances against each range are put together as odds, `1 / (1 + sum (1 - b) / b)`. Against two or three ranges that is within 0.02 of the coupled deck for 7-2; the plain product is far too low.
+- **A flop with chips behind.** With a prize to win, 7-2 bluffs its way to many more pots than its cards deserve and pays for that with chips. How far it gets is measured (`FlopPlay`):
+  - *Fit.* Flops with the prize paid after the flop were solved with a version of the postflop solver that has it (not in the program): six pots of a six-seat table (raised, 3-bet and 4-bet, 7-2 in both ranges), random flops, 1 to 15 pots behind, a prize of 0.05 to 15 pots, one to eight payers. 42 flops, each without the prize and with two prizes, give 176 values. Flops with and without a 7 or a 2 were fitted apart and put together by how often they come (32%).
+  - *Result.* 7-2 gains `best + (0.14 + 0.03 ln g) / (players - 1) + 1.6 c` of the prize, with `best` its chance to win a showdown alone, `g` the prize in pots (0.2 to 10) and `c` the learned values' correction to 7-2's share of the pot. That correction is what tells the spots apart: 7-2 bluffs well from the range that is the strong one and badly from the one that called. It wins the prize a little more often than that, `x + 0.09 (1 - x)`; the difference is the chips the extra bluffs cost.
+
+    | 7-2 is in | the cards alone | solved | rule |
+    |---|---|---|---|
+    | the weaker range (`c < 0`) | 0.25 | 0.33 | 0.31 |
+    | the stronger range (`c > 0`) | 0.29 | 0.60 | 0.61 |
+
+    By prize (below 0.5 pots, to 2, above) solved and rule are 0.42/0.41, 0.48/0.47 and 0.54/0.54; by stack (to 1.5 pots, to 4, above) 0.42/0.41, 0.48/0.48 and 0.62/0.60. These are averages over flops: on one flop 7-2 gains 0.2 more or less than the rule, nearly all of it by whether it hits. Standard errors: 0.018 on the constant, 0.15 on the factor of `c`, 0.006 on that of `ln g`.
+  - *Who pays it.* The player 7-2 meets pays the rest, so that the money adds up, and pays by hand: less by `slope` for each share of the pot the hand is worth over its range (2, or 1 when nobody else pays), because strong hands take the bluffs' chips. On average a player who meets 7-2 loses 0.44 of its payment when it pays alone and 0.19 when several others pay too, solved and rule within 0.01.
+  - *Not measured.* Flops of three and more players: the constant is divided by the number of opponents, by assumption. With less than one pot behind everything goes in a straight line to the showdown chance. Without learned values (`leafnet` off, or a pot they do not cover) `c` is 0. The chip values of the other hands come from the net, which was trained without the prize; how the prize moves them is only in the terms above.
+- **GPU.** `pf_seven_deuce` (`gpu/seven_deuce.cu`) runs after every kernel that prices chips and before the blockers rescale, one block per terminal with a prize. Like the other side games these always take the normal plan, on packed sample tables where those fit.
+- **After the flop.** The postflop solver has no payoff that depends on the winner's cards, so a flop sent there is solved without the prize. The export says so (`side_note`) and the Setup/Solve Postflop page shows it.
+- **Saves.** `GTOPREFLOPF`, as the other side games. A program from before server level 42 refuses the format, one from level 42 to 44 does not know the kind and refuses the file; the page asks for level 45 before it builds such a game.
+
+Tests: `preflop::side_game_tests::seven_deuce_*`, `preflop::seven_deuce::tests`, the seven-deuce cases of the GPU suites (`icm_tests`, `removal_tests`, `leaf_tests`, `leaf3_tests`) and `node tools/test_preflop_side_game.mjs`.
+
+### Tests
+
+`side_game`, `preflop::side_game_tests` and `multiway::tests::side_game_terminals_match_brute_force` in the solver library, `crates/solver/tests/side_game.rs`, the side game cases of the GPU suites, `node tools/test_preflop_side_game.mjs`.
 
 ## The raise cap
 

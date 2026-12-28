@@ -181,12 +181,13 @@ impl PreflopSolver {
         let total_value_bb = players.iter().map(|p| p.value_bb).sum::<f64>();
         // A side game also moves money to and from the players who folded;
         // it adds up to nothing over the table.
-        let others_bb: f64 = match self.side {
-            None => 0.0,
-            Some(_) => (0..self.n)
+        let others_bb: f64 = if self.has_side_game() {
+            (0..self.n)
                 .filter(|p| nd.live & (1 << p) == 0)
                 .map(value_of)
-                .sum::<Option<f64>>()?,
+                .sum::<Option<f64>>()?
+        } else {
+            0.0
         };
         let note = if calibrated {
             "The calibrated model embeds its training rake; this heads-up continuation does not respond to the requested rake. The unallocated amount combines embedded rake and model error, so it is not an expected-rake estimate. Send to postflop setup to solve a selected board with the requested rake."
@@ -209,11 +210,12 @@ impl PreflopSolver {
             requested_rake_cap_bb: self.cfg.rake_cap,
             rake_on_starting_pot_bb: self.rake_of(nd.pot),
             requested_rake_applied: !calibrated,
-            note: match self.side {
-                None => note.into(),
-                Some(_) => format!(
-                    "{note} The values count what winning the pot is worth in the side game."
-                ),
+            note: if self.seven_deuce.is_some() {
+                format!("{note} The values count the seven-deuce prize, won and paid.")
+            } else if self.has_side_game() {
+                format!("{note} The values count what winning the pot is worth in the side game.")
+            } else {
+                note.into()
             },
         })
     }
