@@ -88,10 +88,9 @@ fn no_last_measurement_when_it_would_be_wasted() {
     assert!(!measure_at_stop(&state, 0), "nothing solved");
     assert!(measure_at_stop(&state, 37));
     // the number on show already belongs to this iteration
-    lock_unpoisoned(&state.status).history.push(HistoryPoint {
-        iteration: 37,
-        exploit_pct: 1.5,
-    });
+    lock_unpoisoned(&state.status)
+        .history
+        .push(HistoryPoint::now(37, 1.5));
     assert!(!measure_at_stop(&state, 37));
     assert!(measure_at_stop(&state, 41));
     // the session is being replaced: nobody will read it
