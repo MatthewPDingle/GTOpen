@@ -984,6 +984,7 @@ textarea {
   overflow: hidden; line-height: 1.4; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 .report-item span { display: block; font-size: 10px; margin-top: 5px; line-height: 1.4; }
 .report-item b span { display: inline; font-size: inherit; margin: 0; line-height: inherit; }
+.report-item .mh-tag { display: inline-block; margin: 0 0 0 4px; line-height: 1.2; }
 .report-context { color: var(--ink-dim); }
 .report-stamp { color: var(--ink); font-variant-numeric: tabular-nums; }
 .report-state { color: var(--ink-faint); }

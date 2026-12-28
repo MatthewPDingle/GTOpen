@@ -33,6 +33,9 @@ const subText = g => g.sub + (g.flush?.length ? ` · ${g.flush.map(c => c[0] + S
 const subHtml = g => esc(g.sub) + (g.flush?.length ? ` · ${g.flush.map(cardHtml).join(' ')} flush` : '');
 const act = index => ({ type: 'action', index });
 
+/** "locked play" and "player model" beside a report's players. */
+export const tagsHtml = (tags = []) => tags.map(t => ` <span class="mh-tag" data-tip="${esc(t.tip)}">${esc(t.word)}</span>`).join('');
+
 // ------------------------------------------------------------ storage ----
 
 /** Reports live in this browser: one small row for the library and one big
@@ -119,7 +122,8 @@ export function initStreetReports(el, ctx) {
   const boardInts = () => S.rep.board.map(cardFromString);
 
   const metaOf = r => ({ name: r.name, kind: 'street', street: r.street, board: r.board, cards: r.cards.length,
-    positions: r.positions, created: r.created, title: titleOf(r) });
+    positions: r.positions, created: r.created, title: titleOf(r), pot: r.spot?.starting_pot, tags: tagsOf(r) });
+  const tagsOf = r => SR.settledTags(r.settled, p => positionLabel(r.positions, p));
   const titleOf = r => `${r.board.join(' ')} · ${r.street} cards`;
   let saveTimer = null;
   function save() {
@@ -201,11 +205,26 @@ export function initStreetReports(el, ctx) {
     if (bad) throw bad.reason;
   }
 
+  /** The solve that is open, and what the user settled in it. A lost reply is
+   *  an error here: a report of locked play must not pass for GTO. */
+  async function openSolve() {
+    const old = e => { if (e?.status === 404) return null; throw e; };   // an older server has no list
+    const [st, locks, edits] = await Promise.all([api.status(), api.locksList().catch(old), api.lockHistory().catch(old)]);
+    return [st, SR.settledOf(locks, st.trust, edits)];
+  }
+  /** What of it goes into a report's key: read once, when the report is made. */
+  async function keyOf(settled) {
+    if (!settled) return null;
+    const plays = [];
+    await inParallel(settled.locks.map((l, i) => [l, i]), async ([l, i]) => { if (l.path) plays[i] = SR.playAt(await readNode(l.path)); });
+    const labels = settled.models.length ? await SR.retry(() => api.locks()) : [];
+    return SR.settledKey(settled, plays, labels.filter(l => l.startsWith('profile:')));
+  }
   /** The solve the report was read from is still the one that is open. Asked
    *  before something is read, and again before it is kept: another spot opened
    *  meanwhile answers the same line with hands of its own. */
   async function stillOpen(r = S.rep) {
-    try { return SR.sameSolve(r, await SR.retry(() => api.status(), { tries: 2 })); } catch { return false; }
+    try { const [st, settled] = await SR.retry(openSolve, { tries: 2 }); return SR.sameSolve(r, st, settled); } catch { return false; }
   }
   const GONE = 'This part is read from the solve itself, and that solve has changed or is no longer open. Open it in Browse and press the report button again.';
 
@@ -262,16 +281,16 @@ export function initStreetReports(el, ctx) {
   }
 
   /** Build (or rebuild) the report of the card step at `path` of the open solve. */
-  async function build({ path }) {
+  async function build({ path, unsolved = false }) {
     const seq = ++S.seq;
     Object.assign(S, fresh(), { seq });
     S.busy = 'Reading the solve…';
     render();
     try {
-      const [st, view] = await Promise.all([api.status(), readNode(path)]);
+      const [[st, settled], view] = await Promise.all([SR.retry(openSolve), readNode(path)]);
       if (view.node_type !== 'chance') throw new Error('Pick the report where the next card is dealt.');
-      const street = view.street === 1 ? 'turn' : 'river';
-      const r = { kind: 'street', v: 1, street, board: view.board, path, name: SR.reportName(view.board, path, street),
+      const street = view.street === 1 ? 'turn' : 'river', key = await keyOf(settled);
+      const r = { kind: 'street', v: 1, street, board: view.board, path, name: SR.reportName(view.board, path, street, st.spot_request, key), settled: settled && unsolved ? { ...settled, unsolved } : settled,
         history: (view.history || []).slice(0, path.length), cards: SR.sortCards(view.available_cards),
         positions: st.spot_request?.positions || null, spot: st.spot_request || null, iteration: st.iteration ?? 0,
         created: Date.now(), levels: {}, why: {}, rivers: {}, prior: {} };
@@ -543,7 +562,7 @@ export function initStreetReports(el, ctx) {
     const lvl = level();
     const when = new Date(r.created).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     el.innerHTML = `<div class="pfl-nodehead"><h1 class="sr-title">${boardHtml(r.board)} · ${r.street} cards <span class="sr-badge">${r.street.toUpperCase()}</span></h1></div>` +
-      `<div class="sr-context">${esc(pos(1))} vs ${esc(pos(0))} · ${r.cards.length} ${r.street} cards · read from the solve open in Browse, ${esc(when)}</div>` +
+      `<div class="sr-context">${esc(pos(1))} vs ${esc(pos(0))}${r.spot?.starting_pot ? ` · pot ${esc(r.spot.starting_pot)}` : ''}${tagsHtml(tagsOf(r))} · ${r.cards.length} ${r.street} cards · read from the solve open in Browse, ${esc(when)}</div>` +
       `<div class="sr-ribbon" id="sr-ribbon"></div>` +
       `<div class="sr-busy${S.busy ? '' : ' hidden'}" id="sr-busy">${esc(S.busy)}</div>` +
       (S.error ? `<div class="sr-busy sr-error" id="sr-error-top">${esc(S.error)}</div>` : '') +
