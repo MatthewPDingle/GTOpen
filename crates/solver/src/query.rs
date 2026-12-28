@@ -1455,10 +1455,15 @@ pub struct PostflopStats {
     /// Bet frequency WITH the initiative, per street [flop, turn, river]
     /// (flop = c-bet, turn/river = barrels).
     pub cbet: [f32; 3],
-    /// Fold frequency facing a bet or raise, per street. Applies at every
-    /// raise depth (same simplification as preflop fold-to-3bet+).
+    /// Fold frequency facing a bet of the usual size (`USUAL_BET`), per
+    /// street. Other sizes, raises and all-ins: see `fold_at`.
     pub fold_to_bet: [f32; 3],
-    /// Raise frequency facing a bet (any street, any depth).
+    /// Fold frequency facing a bet the size of the pot, the average over the
+    /// streets: how much this player minds the size. Unset = as most players.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fold_to_pot: Option<f32>,
+    /// Raise frequency facing a bet of the usual size, any street. Others: see
+    /// `raise_at`.
     #[serde(default)]
     pub raise_bet: f32,
     /// Bet frequency WITHOUT the initiative (donk / stab), any street. The
@@ -1486,7 +1491,61 @@ pub struct PostflopStats {
     pub bet_pct: Option<f32>,
 }
 
+// How players answer a bet, counted over 8.1 million hands: docs/bet_sizes.md.
+
+/// The bet players usually meet on the flop, the turn and the river, against
+/// the pot it goes into: the one `fold_to_bet` is about. As of 2025; the flop
+/// bets of the 2009 hands were bigger, 0.6.
+const USUAL_BET: [f64; 3] = [0.4, 0.55, 0.5];
+/// How far the folds of most players follow the size of a bet: what the log
+/// odds of a fold gain per ln of the size. 1 is what a bluff of that size risks.
+const SIZE_SENSE: f64 = 1.0;
+/// A raise of the player's own bet counts as a bet this much smaller: who has
+/// bet holds more to go on with than who has only checked.
+const RAISE_COUNTS: f64 = 0.27;
+/// So does a bet for the last chips: nothing more can be lost by calling it.
+const ALL_IN_COUNTS: f64 = 0.5;
+
+fn log_odds(p: f64) -> f64 {
+    (p / (1.0 - p)).ln()
+}
+
 impl PostflopStats {
+    /// What `log_odds` of a fold gains per ln of the size faced.
+    fn size_sense(&self) -> f64 {
+        let Some(pot) = self.fold_to_pot else {
+            return SIZE_SENSE;
+        };
+        let odds = |pct: f32| log_odds((pct as f64 / 100.0).clamp(0.005, 0.995));
+        let more: f64 = self.fold_to_bet.iter().map(|&f| odds(pot) - odds(f)).sum();
+        let bigger: f64 = USUAL_BET.iter().map(|u| -u.ln()).sum();
+        (more / bigger).max(0.0)
+    }
+
+    /// The share of the range folded on `street` to a bet or raise that counts
+    /// as `size` times the pot (`ProfileWalk::counts_as`).
+    fn fold_at(&self, street: usize, size: f64) -> f64 {
+        let usual = (self.fold_to_bet[street] as f64 / 100.0).clamp(0.0, 1.0);
+        let sense = self.size_sense();
+        if usual <= 0.0 || usual >= 1.0 || size <= 0.0 || sense == 0.0 {
+            return usual;
+        }
+        let odds = log_odds(usual) + sense * (size / USUAL_BET[street]).ln();
+        1.0 / (1.0 + (-odds).exp())
+    }
+
+    /// The share that raises it: of the hands that stay in the same part at
+    /// every size, as players do.
+    fn raise_at(&self, street: usize, size: f64) -> f64 {
+        let raise = (self.raise_bet as f64 / 100.0).clamp(0.0, 1.0);
+        let usual = 1.0 - (self.fold_to_bet[street] as f64 / 100.0).clamp(0.0, 1.0);
+        let stay = 1.0 - self.fold_at(street, size);
+        if usual <= 0.0 {
+            return raise.min(stay);
+        }
+        (raise / usual).min(1.0) * stay
+    }
+
     /// The rates must be percents and the usual bet a size that exists.
     pub fn validate(&self) -> Result<(), String> {
         if let Some(data) = &self.contextual_betting {
@@ -1499,7 +1558,11 @@ impl PostflopStats {
                 ));
             }
         }
-        for (name, v) in [("lead", self.lead), ("stab", self.stab)] {
+        for (name, v) in [
+            ("lead", self.lead),
+            ("stab", self.stab),
+            ("fold_to_pot", self.fold_to_pot),
+        ] {
             if let Some(v) = v {
                 if !v.is_finite() || !(0.0..=100.0).contains(&v) {
                     return Err(format!("{name} must be between 0 and 100, got {v}"));
@@ -1628,13 +1691,14 @@ impl Solver {
         };
         let history = BettingHistory::new(pf_aggressor, self.spot.tree.nodes[0].street);
         let mut found = ProfileLocks::default();
-        walk.node(0, &reach, 1.0, Dealt::default(), history, &mut found);
-        let mut acc = [(0f64, 0f64); PROFILE_ROWS];
-        for (slot, mass, done) in found.played {
-            acc[slot].0 += mass;
-            acc[slot].1 += done;
+        walk.node(0, &reach, 1.0, Dealt::default(), history, 0.0, &mut found);
+        let mut sums = [Played::default(); PROFILE_ROWS];
+        for p in found.played {
+            let sum = &mut sums[p.row];
+            sum.mass += p.mass;
+            sum.wanted += p.wanted;
+            sum.done += p.done;
         }
-        let contextual_target: f64 = found.contextual_targets.iter().sum();
         let (locked, root_evidence) = (found.locks.len(), found.root_evidence);
         for (node, sigma, label) in found.locks {
             self.put_lock(node, sigma, label);
@@ -1642,55 +1706,34 @@ impl Solver {
         if locked > 0 {
             self.mark_sym_dirty();
         }
-        let street_name = |s: usize| ["flop", "turn", "river"][s.min(2)];
-        let mut rows = Vec::new();
-        for s in 0..3 {
-            if acc[s].0 > 0.0 {
-                rows.push(ProfileLockRow {
-                    label: format!("{} bet (initiative)", street_name(s)),
-                    target: stats.cbet[s],
-                    achieved: (acc[s].1 / acc[s].0 * 100.0) as f32,
-                });
-            }
-            if acc[3 + s].0 > 0.0 {
-                rows.push(ProfileLockRow {
-                    label: format!("{} fold vs bet", street_name(s)),
-                    target: stats.fold_to_bet[s],
-                    achieved: (acc[3 + s].1 / acc[3 + s].0 * 100.0) as f32,
-                });
-            }
-        }
-        if acc[6].0 > 0.0 {
-            rows.push(ProfileLockRow {
-                label: "raise vs bet".into(),
-                target: stats.raise_bet,
-                achieved: (acc[6].1 / acc[6].0 * 100.0) as f32,
-            });
-        }
-        if acc[7].0 > 0.0 {
-            let contextual = stats.contextual_betting.is_some();
-            rows.push(ProfileLockRow {
-                label: if contextual {
-                    "bet (no initiative)"
-                } else {
-                    "lead (into the raiser)"
+        let no_initiative = if stats.contextual_betting.is_some() {
+            "bet (no initiative)"
+        } else {
+            "lead (into the raiser)"
+        };
+        let labels = [
+            (0, "flop bet (initiative)"),
+            (3, "flop fold vs bet"),
+            (1, "turn bet (initiative)"),
+            (4, "turn fold vs bet"),
+            (2, "river bet (initiative)"),
+            (5, "river fold vs bet"),
+            (6, "raise vs bet"),
+            (7, no_initiative),
+            (8, "stab (after a check)"),
+        ];
+        let rows = labels
+            .iter()
+            .filter(|&&(row, _)| sums[row].mass > 0.0)
+            .map(|&(row, label)| {
+                let sum = &sums[row];
+                ProfileLockRow {
+                    label: label.into(),
+                    target: (sum.wanted / sum.mass * 100.0) as f32,
+                    achieved: (sum.done / sum.mass * 100.0) as f32,
                 }
-                .into(),
-                target: if contextual {
-                    (contextual_target / acc[7].0 * 100.0) as f32
-                } else {
-                    stats.no_initiative_pct(true)
-                },
-                achieved: (acc[7].1 / acc[7].0 * 100.0) as f32,
-            });
-        }
-        if acc[8].0 > 0.0 {
-            rows.push(ProfileLockRow {
-                label: "stab (after a check)".into(),
-                target: stats.no_initiative_pct(false),
-                achieved: (acc[8].1 / acc[8].0 * 100.0) as f32,
-            });
-        }
+            })
+            .collect();
         Ok(ProfileLockSummary {
             locked,
             rows,
@@ -1714,15 +1757,23 @@ struct ProfileWalk<'a> {
     pot_type: Option<PostflopPotType>,
 }
 
+/// What one locked node adds to a row of the summary: the mass that arrives,
+/// and of it the part that should take the action and the part that does.
+#[derive(Default, Clone, Copy)]
+struct Played {
+    row: usize,
+    mass: f64,
+    wanted: f64,
+    done: f64,
+}
+
 /// What the walk found below a node, in the order of the walk, so sums come
 /// out the same however the work was shared.
 #[derive(Default)]
 struct ProfileLocks {
     /// Node, strategy and label of each lock.
     locks: Vec<(u32, Vec<f32>, String)>,
-    /// Row of the summary, mass that arrives, mass that takes the action.
-    played: Vec<(usize, f64, f64)>,
-    contextual_targets: Vec<f64>,
+    played: Vec<Played>,
     root_evidence: Option<ProfileRootEvidence>,
 }
 
@@ -1730,17 +1781,31 @@ impl ProfileLocks {
     fn append(&mut self, mut below: ProfileLocks) {
         self.locks.append(&mut below.locks);
         self.played.append(&mut below.played);
-        self.contextual_targets
-            .append(&mut below.contextual_targets);
     }
 }
 
 impl ProfileWalk<'_> {
+    /// The size a bet or raise at `node` up to `put` chips counts as: what it
+    /// risks against the pot it goes into, and less where players fold less.
+    fn counts_as(&self, node: &crate::tree::Node, put: f64) -> f64 {
+        let (actor, config) = (node.player as usize, &self.solver.spot.tree.config);
+        let mut size = (put - node.put[actor]) / (node.put[0] + node.put[1]).max(1e-9);
+        if node.put[1 - actor] > node.put[actor] + 1e-9 {
+            size *= RAISE_COUNTS;
+        }
+        if put + 1e-6 >= config.effective_stack + config.starting_pot / 2.0 {
+            size *= ALL_IN_COUNTS;
+        }
+        size
+    }
+
     /// Every lock from node `node_idx` down, where the villain arrives with
     /// conditional reach `reach` (on the dealt board) and `chance_weight` is
     /// the accumulated orbit-weighted runout probability for summary readback.
-    /// The cards of a street are walked side by side, and what they give is
-    /// put together in the order of the cards.
+    /// `size` is what the last bet or raise of the street counts as
+    /// (`counts_as`). The cards of a street are walked side by side, and what
+    /// they give is put together in the order of the cards.
+    #[allow(clippy::too_many_arguments)]
     fn node(
         &self,
         node_idx: u32,
@@ -1748,6 +1813,7 @@ impl ProfileWalk<'_> {
         chance_weight: f64,
         dealt: Dealt,
         history: BettingHistory,
+        size: f64,
         found: &mut ProfileLocks,
     ) {
         let mass: f32 = reach.iter().sum();
@@ -1806,14 +1872,8 @@ impl ProfileWalk<'_> {
                             }
                         }
                         let mut part = ProfileLocks::default();
-                        self.node(
-                            child,
-                            &r,
-                            child_weight,
-                            dealt.push(c),
-                            history.next_street(),
-                            &mut part,
-                        );
+                        let (dealt, history) = (dealt.push(c), history.next_street());
+                        self.node(child, &r, child_weight, dealt, history, 0.0, &mut part);
                         part
                     })
                     .collect();
@@ -1828,19 +1888,33 @@ impl ProfileWalk<'_> {
                 let actor = node.player as usize;
                 let nh = spot.hands[actor].len();
                 let sigma = (actor == self.villain).then(|| {
-                    self.lock_node(node_idx, node, acts, reach, chance_weight, history, found)
+                    self.lock_node(
+                        node_idx,
+                        node,
+                        acts,
+                        reach,
+                        chance_weight,
+                        history,
+                        size,
+                        found,
+                    )
                 });
                 for (a, act) in acts.iter().enumerate() {
                     let child = spot.tree.children[node.children_start as usize + a];
                     let next = history.after(actor, act);
+                    let size = if act.is_aggressive() {
+                        self.counts_as(node, spot.tree.nodes[child as usize].put[actor])
+                    } else {
+                        size
+                    };
                     match &sigma {
                         Some(sig) => {
                             let played = &sig[a * nh..(a + 1) * nh];
                             let r: Vec<f32> =
                                 reach.iter().zip(played).map(|(r, s)| r * s).collect();
-                            self.node(child, &r, chance_weight, dealt, next, found);
+                            self.node(child, &r, chance_weight, dealt, next, size, found);
                         }
-                        None => self.node(child, reach, chance_weight, dealt, next, found),
+                        None => self.node(child, reach, chance_weight, dealt, next, size, found),
                     }
                 }
             }
@@ -1859,6 +1933,7 @@ impl ProfileWalk<'_> {
         reach: &[f32],
         chance_weight: f64,
         history: BettingHistory,
+        size: f64,
         found: &mut ProfileLocks,
     ) -> Vec<f32> {
         let (villain, stats) = (self.villain, self.stats);
@@ -1923,10 +1998,12 @@ impl ProfileWalk<'_> {
                 );
                 let mass: f64 = reach.iter().map(|&w| w as f64).sum::<f64>() * chance_weight;
                 if !aggro.is_empty() {
-                    let done = mass * evidence.achieved as f64 / 100.0;
-                    found.played.push((7, mass, done));
-                    let target = mass * evidence.target as f64 / 100.0;
-                    found.contextual_targets.push(target);
+                    found.played.push(Played {
+                        row: 7,
+                        mass,
+                        wanted: mass * evidence.target as f64 / 100.0,
+                        done: mass * evidence.achieved as f64 / 100.0,
+                    });
                 }
                 let label = format!(
                     "{PROFILE_LABEL} {} {} {:.1}% ({} observations; bounded, solved hand/size mix)",
@@ -1946,8 +2023,8 @@ impl ProfileWalk<'_> {
         let mut target = vec![0f32; na];
 
         let label = if facing {
-            let f = (stats.fold_to_bet[st] / 100.0).clamp(0.0, 1.0);
-            let mut r = (stats.raise_bet / 100.0).clamp(0.0, 1.0).min(1.0 - f);
+            let f = stats.fold_at(st, size) as f32;
+            let mut r = (stats.raise_at(st, size) as f32).min(1.0 - f);
             if pref.is_none() {
                 r = 0.0; // facing an all-in: no raise exists, mass goes to call
             }
@@ -2033,24 +2110,30 @@ impl ProfileWalk<'_> {
         // a street with no raise size configured can't meet any raise
         // target, and folding that impossibility into the average misleads
         let is_aggro = |a: usize| acts[a].is_aggressive();
+        let mut count = |row: usize, wanted: f64, done: f64| {
+            found.played.push(Played {
+                row,
+                mass,
+                wanted: mass * wanted,
+                done: mass * done,
+            });
+        };
+        let share = |pct: f32| pct as f64 / 100.0;
         if facing {
             let fi = fold_i.unwrap();
-            let fold_f = freq_of(&|a| a == fi);
-            found.played.push((3 + st, mass, mass * fold_f));
+            count(3 + st, stats.fold_at(st, size), freq_of(&|a| a == fi));
             if pref.is_some() {
-                let raise_f = freq_of(&is_aggro);
-                found.played.push((6, mass, mass * raise_f));
+                count(6, stats.raise_at(st, size), freq_of(&is_aggro));
             }
         } else if pref.is_some() {
-            let bet_f = freq_of(&is_aggro);
-            let slot = if aggressor == Some(villain) {
-                st
+            let (row, wanted) = if aggressor == Some(villain) {
+                (st, stats.cbet[st])
             } else if history.leads_into(villain) {
-                7
+                (7, stats.no_initiative_pct(true))
             } else {
-                8
+                (8, stats.no_initiative_pct(false))
             };
-            found.played.push((slot, mass, mass * bet_f));
+            count(row, share(wanted), freq_of(&is_aggro));
         }
         sigma
     }

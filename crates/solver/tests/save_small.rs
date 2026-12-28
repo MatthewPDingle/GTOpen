@@ -402,7 +402,7 @@ fn packed(file: &[u8]) -> &[u8] {
     &file[ends.map(|b| b.0).nth(1).unwrap() + 1..]
 }
 
-/// A file written by the first version that had small saves (1.84.0). When
+/// A file written by the first version that had small saves (1.87.0). When
 /// this fails, people's saves no longer open: give the new kind a magic of its
 /// own and keep the old way of reading.
 #[test]

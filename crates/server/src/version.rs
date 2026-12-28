@@ -16,7 +16,7 @@ use axum::Json;
 /// level it needs (`NEEDS_SERVER_LEVEL` in web/js/version.js) and asks for a
 /// restart when the server reports less. Raise both together whenever the
 /// page starts to need something new from the server.
-pub const SERVER_LEVEL: u32 = 53;
+pub const SERVER_LEVEL: u32 = 54;
 
 /// Where the app's change log link points.
 pub const CHANGELOG_URL: &str = "https://github.com/MatthewPDingle/GTOpen/blob/master/CHANGELOG.md";
