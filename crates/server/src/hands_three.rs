@@ -113,8 +113,8 @@ fn choose(three: &Three, cap_mb: f64, card_mb: Option<f64>) -> Result<Choice, St
     let least = narrowest.ok_or("no bet sizes were sent")?;
     if least.size.swept > most {
         return Err(match card_mb {
-            Some(_) => "Three players this deep are too much to solve, even with few bet sizes.",
-            None => "Three players this deep take a graphics card to solve.",
+            Some(_) => "With three players this flop is too big to solve, even with few bet sizes.",
+            None => "With three players this flop is too big for the processor. It takes a graphics card.",
         }
         .into());
     }
@@ -298,7 +298,7 @@ fn solve_to(
         }
         if needs.swept > CPU_MOST {
             return Err(JobErr::Failed(format!(
-                "The graphics card did not solve this flop, and three players this deep are too much for the processor ({why})."
+                "The graphics card did not solve this flop, and with three players it is too big for the processor ({why})."
             )));
         }
         println!(
