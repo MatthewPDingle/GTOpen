@@ -101,8 +101,9 @@ goes on underneath. The rules are in `web/js/live_solve.js`
 
 - Only from the Setup/Solve Postflop tab and only for a solve started there on
   this page (`browseOpener`). On another tab when it gets close, or in Browse
-  already: never for that solve. Typing, a changed setup, or a click, key or
-  scroll in the last five seconds: it waits, and gives up when the solve ends.
+  already: never for that solve. Typing, a changed setup, an open window, or a
+  click, key or scroll in the last five seconds: it waits, and gives up when
+  the solve ends.
 - `shown_pct` in the status of two and three players is the accuracy of the
   strategies Browse READS: on the card that is the last check before the last
   copy (`CopyPace`), so it can lag `exploit_pct`. It is null until a new solve

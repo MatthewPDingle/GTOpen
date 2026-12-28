@@ -76,6 +76,10 @@ The solver works on a spot in proportion to how often hands reach it. The ranges
 
 To study such a line, give that seat a player model that takes the action, then solve again. **How to study this line**, beside the title of such a spot, lists the steps for that exact action: which player type to pick, which tab and brush of its editor to use, then RE-SOLVE. The result is how to play against that player, not the equilibrium of the original game.
 
+## Setup/Solve Postflop
+
+**A tree from PioSOLVER.** Copy the tree's settings in PioSOLVER and paste them into the range box. Or pick **PioSOLVER tree…**, the last entry of the list beside the range tabs: its window also opens the `.txt` file they were saved in. The ranges, board, pot, stacks, rake and bet sizes go into Setup, for two players, and payouts or a side game of the spot before are switched off. What is not the same in GTOpen is listed under the ranges.
+
 ## Browse Postflop
 
 - **While it solves.** With two or three players, Browse opens by itself once a solve is within about 1.5% of the pot, and the solve goes on to your target. The line above the grid says how accurate the numbers you see are, and they refresh by themselves. With two you can already set locks: the solve starts again with them. WHY and the turn and river reports wait for its end.

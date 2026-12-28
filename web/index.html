@@ -121,7 +121,7 @@
           <button class="rtab only-4" data-player="6" data-tip="Acts second on every street.">BB</button>
           <button class="rtab only-4" data-player="7" data-tip="Acts third on every street.">CO</button>
           <button class="rtab only-4" data-player="8" data-tip="Acts last on every street.">BTN</button>
-          <select id="preset-select" aria-label="Load a Preflop Lab spot" data-tip="Loads the ranges, pot, stacks and rake from a Preflop Lab export."><option value="">from Preflop Lab…</option></select>
+          <select id="preset-select" aria-label="Load a Preflop Lab spot or a PioSOLVER tree" data-tip="Loads the ranges, pot, stacks and rake from a Preflop Lab export. The last entry opens a PioSOLVER tree, bet sizes included."><option value="">from Preflop Lab…</option></select>
         </div>
         <div class="range-editor-wrap">
           <div id="range-matrix" class="matrix editor"></div>
@@ -134,7 +134,7 @@
               <button id="range-clear" class="btn ghost">clear</button>
               <button id="range-all" class="btn ghost">fill 100%</button>
             </div>
-            <textarea id="range-text" aria-label="Range text" spellcheck="false" data-tip="Examples: AA · TT+ · A5s-A2s · 99-66 · ATs+ · KQo · AhKh (exact combo) · QQ:0.5 (50% weight) · [50]QQ,JJ[/50] (50% for all of them). Later entries overwrite earlier ones. Ranges copied from PioSOLVER, GTO+, GTO Wizard, Flopzilla or Equilab can be pasted as they are." placeholder="AA,AKs,KQs:0.5,A5s-A2s,JJ-88…"></textarea>
+            <textarea id="range-text" aria-label="Range text" spellcheck="false" data-tip="Examples: AA · TT+ · A5s-A2s · 99-66 · ATs+ · KQo · AhKh (exact combo) · QQ:0.5 (50% weight) · [50]QQ,JJ[/50] (50% for all of them). Later entries overwrite earlier ones. Ranges copied from PioSOLVER, GTO+, GTO Wizard, Flopzilla or Equilab can be pasted as they are. A whole PioSOLVER tree pasted here opens as one." placeholder="AA,AKs,KQs:0.5,A5s-A2s,JJ-88…"></textarea>
             <div class="btn-row">
               <button id="range-apply-text" class="btn" data-tip="Replaces this player's entire range with the text. If a part of it cannot be read, the range stays as it was and the part is named.">apply text</button>
               <button type="button" id="range-undo" class="btn ghost" disabled>↶ undo</button>
