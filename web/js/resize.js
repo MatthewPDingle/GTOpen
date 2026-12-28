@@ -285,11 +285,10 @@ export function initResize(el, ctx) {
         const says = verdict(st, who);
         body += rowsHtml() + (says ? `<div class="rz-says">${esc(says)}</div>` : '');
       }
-      body += '<div class="dim rz-note">Both players keep the ranges they bring here in the solve. This compares sizes at this decision and is not a solve of the whole game with them.</div>';
     }
     const html = `<div class="bs-browse-head"><button type="button" class="lock-toggle rz-toggle" id="rz-toggle" aria-expanded="${S.open}"><span class="lock-caret" aria-hidden="true">▸</span><b>Other bet sizes</b></button>` +
       ` <span class="dim">${esc(who)}'s ${raises(S.view) ? 'raise' : 'bet'} here</span>` +
-      ` <button type="button" class="info-dot" aria-label="How other bet sizes are compared" data-tip="${esc(FIXED_TIP)}">?</button></div>${body}`;
+      ` <button type="button" class="info-dot" data-tip-click aria-label="How other bet sizes are compared" data-tip="${esc(FIXED_TIP)}">?</button></div>${body}`;
     const get = q => el.querySelector(q);
     // asked again and again while it runs: only what is new is drawn, so the
     // cursor, the control the keyboard is on and an open tip stay

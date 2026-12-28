@@ -131,7 +131,7 @@ const act = (...i) => i.map(index => ({ type: 'action', index }));
   press('#rz-toggle');
   await pass(5000);
   assert.deepEqual(sent(), []);
-  assert.match(text(), /Both players keep the ranges they bring here in the solve\. This compares sizes at this decision and is not a solve of the whole game with them\./);
+  assert.match(el.innerHTML, /data-tip-click[^>]* data-tip="[^"]*Both players keep the ranges they bring here in the solve[^"]*It does not say how good the whole game would be/);
   type('33+');
   press('#rz-go');
   assert.match(text(), /Give sizes in percent of the pot/);

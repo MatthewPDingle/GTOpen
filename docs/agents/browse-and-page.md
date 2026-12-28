@@ -174,8 +174,9 @@ It is not "find best size", which solves the whole game once per size with the
 report runner (`sweep.rs`), so both players get to every decision as they would
 with that size. Here both ranges stay as they get there in the solve. That is
 quick on a turn or river, works at any decision and shows the result in place,
-but it compares sizes at this decision only. The box must keep saying so: never
-call its number the exploitability of the game.
+but it compares sizes at this decision only. The tip on the box's "?" says so (the
+owner wants such notes in a tip, not on the page) and must keep saying it: never
+call the box's number the exploitability of the game.
 
 - `Solver::branch_at` reads the decision out of the loaded solve and only
   reads. `Branch::spot` builds the tree from the middle of the street
