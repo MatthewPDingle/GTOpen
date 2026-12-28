@@ -1567,6 +1567,7 @@ const chartDefaultTip = chartCanvas?.dataset.tip || '';
 
 function setChartTip(hovered) {
   if (!chartCanvas) return;
+  chartCanvas.style.cursor = hovered ? 'crosshair' : '';
   if (hovered) delete chartCanvas.dataset.tip;
   else if (chartDefaultTip) chartCanvas.dataset.tip = chartDefaultTip;
 }
@@ -1614,7 +1615,7 @@ function drawChart(history) {
     ctx.beginPath(); ctx.moveTo(pad.left, t.y); ctx.lineTo(W - pad.right, t.y); ctx.stroke();
     const crowded = !t.major && majorYs.some(my => Math.abs(my - t.y) < 14);
     if (!crowded) {
-      ctx.fillStyle = t.major ? '#5b6474' : '#464f5e';
+      ctx.fillStyle = '#7f8898'; // as the round count: the lines tell the two kinds apart
       ctx.fillText(t.label, 6, t.y + 4);
     }
   }
@@ -1632,16 +1633,16 @@ function drawChart(history) {
     ctx.stroke();
     ctx.lineWidth = 1;
   }
-  // dot for every accuracy check
+  // dot for every accuracy check. The dark rims come first, all of them: in a
+  // long solve the dots touch, and a rim drawn later would cover the dot before
   const dotR = points.length > 40 ? 2.5 : 3.2;
-  for (const pt of points) {
-    ctx.fillStyle = '#2fc26e';
-    ctx.strokeStyle = '#14181f';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, dotR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+  for (const [color, r] of [['#14181f', dotR + 0.6], ['#2fc26e', dotR - 0.6]]) {
+    ctx.fillStyle = color;
+    for (const pt of points) {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.lineWidth = 1;
   ctx.fillStyle = '#7f8898';
@@ -1693,7 +1694,6 @@ if (chartCanvas) {
     if (next !== chartHoverIdx) {
       chartHoverIdx = next;
       setChartTip(next != null);
-      chartCanvas.style.cursor = next != null ? 'crosshair' : '';
       drawChart(chartHistory);
     }
   });
@@ -1701,7 +1701,6 @@ if (chartCanvas) {
     if (chartHoverIdx != null) {
       chartHoverIdx = null;
       setChartTip(false);
-      chartCanvas.style.cursor = '';
       drawChart(chartHistory);
     }
   });
