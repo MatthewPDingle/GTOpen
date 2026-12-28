@@ -264,6 +264,8 @@ export const api = {
   locksList: () => readLocks('locks/list', { locks: [], profile: [0, 0] }),
   locksClear: () => req('POST', postflop('locks/clear')),
   runouts: path => req('POST', '/api/runouts', { path }),
+  /** One hand ("AsKs") on every runout from `path` on (server level 56). */
+  handRunouts: (path, player, hand) => req('POST', '/api/hand_runouts', { path, player, hand }),
   parseRange: text => req('POST', '/api/range/parse', { text }),
   presets: () => req('GET', '/api/presets'),
   save: name => req('POST', postflop('save'), { name }),
