@@ -11,6 +11,13 @@ fn table() -> Arc<EquityTable> {
     T.get_or_init(|| Arc::new(EquityTable::build(300))).clone()
 }
 
+fn exact_table() -> Arc<EquityTable> {
+    Arc::new(EquityTable::load_or_build_exact(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../cache/preflop_eq169_exact.bin"
+    )))
+}
+
 fn icm(mut c: PreflopConfig, payouts: &[f64], field: &[f64]) -> PreflopConfig {
     c.icm = Some(IcmConfig {
         payouts: payouts.to_vec(),
@@ -240,7 +247,7 @@ fn icm_games_take_the_normal_plan_and_solve() {
         );
         let (mut gpu, selection) = PreflopGpu::new_throughput(&on_gpu, 2000).unwrap();
         assert_eq!(selection.mode, "normal_gpu");
-        assert!(!selection.static_cdf);
+        assert!(selection.static_cdf);
         let mut on_cpu = PreflopSolver::new(cfg.clone(), table()).unwrap();
         for _ in 0..200 {
             gpu.iterate(&mut on_gpu).unwrap();
@@ -259,10 +266,10 @@ fn icm_games_take_the_normal_plan_and_solve() {
 /// The packed sample tables (static_cdf/ordinary.rs) read the same money as
 /// the plain ones: a game with payouts, bounties or a side game takes them
 /// and keeps every digit, on a share of the samples, on all of them and in
-/// checks. Side pots have no packed kernel and stay on the plain tables.
+/// checks. This also compares projected range products to the direct kernel.
 #[test]
-fn icm_games_without_side_pots_take_the_packed_tables() {
-    let mut packed_games = 0;
+fn icm_games_with_and_without_side_pots_take_the_packed_tables() {
+    let mut covered = [false; 2];
     let games = configs().into_iter().chain(side_games());
     for cfg in games.chain(seven_deuces()) {
         for blockers in [false, true] {
@@ -278,13 +285,17 @@ fn icm_games_without_side_pots_take_the_packed_tables() {
                 let mut gpu = if packed {
                     let (gpu, selection) = PreflopGpu::new_throughput(&s, 4000).unwrap();
                     assert_eq!(selection.mode, "normal_gpu");
-                    assert_eq!(selection.static_cdf, !side_pots);
+                    assert!(selection.static_cdf, "{selection:?}");
                     assert!(selection.static_cdf_fallback_reason.is_none());
+                    assert_eq!(
+                        gpu.static_cdf.as_ref().unwrap().side_pots.is_some(),
+                        side_pots
+                    );
                     gpu
                 } else {
                     PreflopGpu::new(&s, 4000).unwrap()
                 };
-                assert_eq!(gpu.static_cdf.is_some(), packed && !side_pots);
+                assert_eq!(gpu.static_cdf.is_some(), packed);
                 gpu.learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED).unwrap();
                 let mut checks = Vec::new();
                 for share in [true, false, true] {
@@ -304,9 +315,7 @@ fn icm_games_without_side_pots_take_the_packed_tables() {
                     .collect();
                 (checks, arenas)
             };
-            if !side_pots {
-                packed_games += 1;
-            }
+            covered[side_pots as usize] = true;
             assert!(
                 solve(true) == solve(false),
                 "{} seats, blockers {blockers}",
@@ -314,7 +323,231 @@ fn icm_games_without_side_pots_take_the_packed_tables() {
             );
         }
     }
-    assert!(packed_games >= 4);
+    assert_eq!(covered, [true, true]);
+}
+
+/// On short push/fold trees, check every hand's two roots from a fresh
+/// upload, including folded seats. Both GPU layouts must match bit for bit.
+#[test]
+fn packed_icm_six_eight_and_nine_seats_match_plain_gpu() {
+    check_packed_games(false);
+}
+
+#[test]
+#[ignore = "manual push/fold stress to 0.005 bb/hand, including double-price squid"]
+fn packed_icm_convergence_matrix() {
+    check_packed_games(true);
+}
+
+fn check_packed_games(to_gap: bool) {
+    let eq = exact_table();
+    let _context = CudaContext::new(0).unwrap();
+    for n in [6, 8, 9] {
+        let mut posts = vec![0.; n];
+        posts[n - 2..].copy_from_slice(&[0.5, 1.]);
+        let base: PreflopConfig = serde_json::from_value(serde_json::json!({
+            "positions":(0..n).map(|p|format!("S{p}")).collect::<Vec<_>>(),
+            "posts":posts,"stack":20,"ante":0.125,"open_raises":[],"raise_mults":[],
+            "max_raises":1,"add_allin":true,"limp":false,"card_removal":true,"realization":"raw"
+        }))
+        .unwrap();
+        for mixed in [false, true] {
+            for game in ["icm", "pko", "squid"] {
+                let mut cfg = base.clone();
+                if mixed {
+                    cfg.stacks = Some([20., 12., 20., 16., 8., 20., 12., 20., 10.][..n].to_vec());
+                }
+                if game == "squid" {
+                    (cfg.rake_pct, cfg.rake_cap) = (5., 1.5);
+                    cfg.side_game = Some(crate::side_game::SideGame::Squid {
+                        amount: 2.,
+                        held: (0..n).map(|p| (p % 3) as u32).collect(),
+                        raised_from: 0,
+                        raised_amount: 0.,
+                        pots_left: None,
+                    });
+                } else {
+                    cfg = icm(cfg, &[40., 25., 18., 11., 6.], &[]);
+                    if game == "pko" {
+                        cfg.icm.as_mut().unwrap().bounties = Some(crate::preflop::Bounties {
+                            start: 0.,
+                            seats: (0..n).map(|p| 2. + p as f64).collect(),
+                            elsewhere: 0.,
+                            paid: 0.5,
+                        });
+                    }
+                }
+                let mut s = PreflopSolver::new(cfg, eq.clone()).unwrap();
+                let (mut g, report) = PreflopGpu::new_throughput(&s, 4000).unwrap();
+                assert!(report.static_cdf, "{report:?}");
+                assert_eq!(g.sp_ncoupled > 0, mixed);
+                assert_eq!(g.icm_rows() > 0, mixed, "{game} {n}");
+                if mixed {
+                    g.check_icm_lookups(&s);
+                }
+                g.learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED).unwrap();
+                let mut plan = crate::check_plan::CheckPlan::preflop(0, 0.005, true);
+                let (gaps, evs) = loop {
+                    if !to_gap && s.iteration == 20 {
+                        g.set_rotating(false).unwrap();
+                    }
+                    g.iterate(&mut s).unwrap();
+                    if !to_gap && s.iteration == 24 {
+                        break g.gaps_and_evs().unwrap();
+                    }
+                    if to_gap && plan.due(s.iteration) {
+                        let check = g.gaps_and_evs().unwrap();
+                        let gap = check.0.iter().sum::<f64>();
+                        if s.iteration.is_multiple_of(2000) {
+                            eprintln!("{game} {n} mixed={mixed} i={} gap={gap}", s.iteration);
+                        }
+                        if gap <= 0.005 {
+                            break check;
+                        }
+                        plan.measured(s.iteration, gap);
+                        g.set_rotating(gap >= ROTATE_ABOVE_GAP).unwrap();
+                    }
+                    assert!(s.iteration < 30000, "{game} {n} mixed={mixed}");
+                };
+                g.sync_to_cpu(&mut s).unwrap();
+                let mut plain = PreflopGpu::new(&s, 4000).unwrap();
+                assert_eq!(plain.gaps_and_evs().unwrap(), (gaps.clone(), evs.clone()));
+                let roots = |gpu: &PreflopGpu| {
+                    gpu.stream
+                        .clone_dtoh(&gpu.d_eval_roots)
+                        .unwrap()
+                        .into_iter()
+                        .map(f32::to_bits)
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(roots(&g), roots(&plain), "{game} {n} mixed={mixed}");
+                // Record the CPU difference too. In high-payout push/fold
+                // Squid even the plain GPU can differ by several micro-bb
+                // in the EV level. The calibrated save test checks all three
+                // CPU tolerances on the actual solve to target.
+                let (ref_gaps, ref_evs) = s.gaps_and_evs();
+                let worst = |a: &[f64], b: &[f64]| {
+                    assert_eq!((a.len(), b.len()), (n, n));
+                    a.iter()
+                        .zip(b)
+                        .map(|(x, y)| {
+                            let error = (x - y).abs();
+                            assert!(error.is_finite(), "{game} {n} mixed={mixed}: {x} vs {y}");
+                            error
+                        })
+                        .fold(0., f64::max)
+                };
+                let total = (gaps.iter().sum::<f64>() - ref_gaps.iter().sum::<f64>()).abs();
+                let dg = worst(&gaps, &ref_gaps);
+                let de = worst(&evs, &ref_evs);
+                let gap = gaps.iter().sum::<f64>();
+                eprintln!("MATRIX {game} {n} mixed={mixed} i={} gap={gap} gaps={dg:e} EVs={de:e} total={total:e}", s.iteration);
+                if to_gap {
+                    assert!(ref_gaps.iter().sum::<f64>() <= 0.005);
+                }
+                assert!(dg <= 1e-6 && total <= 1e-6);
+                if de > 1e-6 {
+                    // The same raw fixtures on 939b0a6d0 exceeded the CPU
+                    // tolerance at 24 rounds in Squid and at convergence
+                    // only for equal six-max Squid. Flag any new case.
+                    assert!(
+                        game == "squid" && (!to_gap || (n == 6 && !mixed)),
+                        "unexpected CPU EV difference {de:e} in {game} {n} mixed={mixed}"
+                    );
+                    eprintln!("Raw Squid EV outside 1e-6 bb on both GPU layouts: {de:e}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn side_pot_packing_fallback_preserves_frozen_seats_and_skips_stale_rows() {
+    let cfg = configs().remove(3); // unequal stacks and bounties
+    let mut expected = None;
+    for (stage, budget) in [
+        (0, 4000),
+        (4, 4000),
+        (1, 4000),
+        (2, 4000),
+        (3, 4000),
+        (0, 160),
+    ] {
+        let mut s = PreflopSolver::new(cfg.clone(), table()).unwrap();
+        s.seat_frozen[0] = true;
+        s.seat_frozen[2] = true;
+        static_cdf::ordinary::set_failure_stage(stage);
+        let (mut g, report) = PreflopGpu::new_throughput(&s, budget).unwrap();
+        let packed = stage == 0 && budget == 4000;
+        assert_eq!(report.static_cdf, packed);
+        assert_eq!(g.icm_rows() > 0, packed);
+        assert_eq!(g.d_mw_order.is_empty(), packed);
+        assert_eq!(g.d_mw_lower.is_empty(), packed);
+        assert_eq!(g.d_mw_upper.is_empty(), packed);
+        if stage != 0 {
+            assert!(report
+                .static_cdf_fallback_reason
+                .unwrap()
+                .contains(&format!("stage {stage}")));
+        } else if !packed {
+            assert!(report
+                .static_cdf_fallback_reason
+                .unwrap()
+                .contains("budget"));
+        }
+        assert!(!g.d_mw_cdf.is_empty());
+        g.learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED).unwrap();
+        let mut trace = Vec::new();
+        for _ in 0..5 {
+            g.iterate(&mut s).unwrap();
+            trace.push(g.gaps_and_evs().unwrap());
+        }
+        g.sync_to_cpu(&mut s).unwrap();
+        let snapshot = (trace, s.arena_snapshot());
+        if let Some(ref earlier) = expected {
+            assert!(earlier == &snapshot, "stage {stage}");
+        } else {
+            expected = Some(snapshot);
+        }
+    }
+}
+
+/// Break down a full check of the same saved strategy. The projected path
+/// pays for building its shared rows here as well as reading them.
+#[test]
+#[ignore = "manual CUDA event timing on a mixed-stack PF_SAVE"]
+fn side_pot_check_phases() {
+    let s = PreflopSolver::load_game(&std::env::var("PF_SAVE").unwrap(), exact_table()).unwrap();
+    let mut plain = PreflopGpu::new(&s, 4000).unwrap();
+    let mut packed = PreflopGpu::new_throughput(&s, 4000).unwrap().0;
+    assert!(packed.icm_rows() > 0 && plain.icm_rows() == 0);
+    packed.check_icm_lookups(&s);
+    let expected = plain.gaps_and_evs().unwrap();
+    assert_eq!(packed.gaps_and_evs().unwrap(), expected);
+    for pair in 1..=5 {
+        for g in [&mut plain, &mut packed] {
+            g.phase_profile_begin().unwrap();
+            assert_eq!(g.gaps_and_evs().unwrap(), expected);
+            let profile = g.phase_profile_end().unwrap();
+            let ms = |phase: &str| {
+                profile["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|r| r["phase"] == phase)
+                    .map(|r| r["ms"].as_f64().unwrap())
+                    .sum::<f64>()
+            };
+            assert!(ms("icm_prepare") > 0.);
+            assert_eq!(ms("icm_project") > 0., g.icm_rows() > 0);
+            println!(
+                "PHASE {}",
+                serde_json::json!({"pair":pair,"rows":g.icm_rows(),
+                "check":profile["gpu_ms"],"prepare":ms("icm_prepare"),"project":ms("icm_project"),
+                "cdf":ms("cdf"),"read":ms("coupled_terminals")})
+            );
+        }
+    }
 }
 
 /// Zero-reach blocks (`prob == 0` for some traversers and `> 0` for others)
@@ -341,10 +574,21 @@ fn icm_zero_reach_blocks_match_cpu() {
         elsewhere: 0.0,
         paid: 0.5,
     });
-    for cfg in [configs().remove(1), equal_freezeout, equal_bounty] {
+    for (cfg, packed) in [
+        (configs().remove(1), false),
+        (equal_freezeout, false),
+        (equal_bounty, false),
+        (configs().remove(3), true),
+    ] {
         let mut s = PreflopSolver::new(cfg, table()).unwrap();
-        s.set_three_way_table(small()).unwrap();
-        let mut gpu = PreflopGpu::new(&s, 4000).unwrap();
+        let mut gpu = if packed {
+            let (g, selection) = PreflopGpu::new_throughput(&s, 4000).unwrap();
+            assert!(selection.static_cdf && g.icm_rows() > 0);
+            g
+        } else {
+            s.set_three_way_table(small()).unwrap();
+            PreflopGpu::new(&s, 4000).unwrap()
+        };
         let terms: Vec<usize> = (0..s.nodes.len())
             .filter(|&i| s.nodes[i].kind != KIND_ACTION)
             .collect();

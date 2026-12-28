@@ -859,6 +859,7 @@ pub(super) struct Packed {
     pub offsets: CudaSlice<u32>,
     pub writer: CudaFunction,
     pub terminal: CudaFunction,
+    pub side_pots: Option<CudaFunction>,
     pub stride: u32,
     pub original_bytes: usize,
 }
@@ -1003,6 +1004,7 @@ pub(super) fn promote(
         }
     }
     g.static_cdf = Some(Packed {
+        side_pots: None,
         prefix,
         hand,
         offsets,

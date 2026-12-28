@@ -9,6 +9,7 @@ use super::*;
 
 pub(super) struct IcmGpu {
     f_prepare: CudaFunction,
+    projection: Option<(CudaFunction, Projection)>,
     f_split: CudaFunction,
     count: u32,
     d_nodes: CudaSlice<u32>,
@@ -37,11 +38,90 @@ pub(super) struct IcmGpu {
     pub(super) split_count: u32,
     d_split_terms: CudaSlice<u32>,
     d_split: CudaSlice<f32>,
-    /// Chance of a split per pair of classes, the blockers' weights and the
-    /// two multiplied, opponent class major.
+    /// Chance of a split, the blockers' weights and the two multiplied.
+    /// Only the first table is transposed for projected range products.
     d_ties: CudaSlice<f32>,
     d_deals: CudaSlice<f32>,
     d_tied: CudaSlice<f32>,
+}
+
+/// One row per (first reach block, win/split table). Group rows by the
+/// seat whose policy determines that block, for alternating updates.
+struct Projection {
+    keys: CudaSlice<u32>,
+    slots: CudaSlice<u32>,
+    rows: CudaSlice<f32>,
+    by_seat: Vec<std::ops::Range<usize>>,
+}
+
+impl Projection {
+    fn new(
+        stream: &Arc<CudaStream>,
+        s: &PreflopSolver,
+        flat: &crate::preflop::icm::IcmFlat,
+        sources: &[u32],
+        spare: usize,
+    ) -> Option<Self> {
+        let blocks = s.nodes.len() + s.n - 1;
+        let spare = spare.checked_sub(256 * 1024 * 1024)?;
+        if blocks > u32::MAX as usize / 2 || 2 * blocks * 4 > spare {
+            return None;
+        }
+        let mut slots = vec![u32::MAX; 2 * blocks];
+        let mut owners = vec![Vec::new(); s.n];
+        for (t, &node) in flat.nodes.iter().enumerate() {
+            let mut live = s.nodes[node as usize].live;
+            let win = flat.needs_odds[t] != 0;
+            let split = live.count_ones() == 2
+                && !flat.split.is_empty()
+                && (0..s.n).any(|p| live & (1 << p) == 0 && flat.split[t * s.n + p] != 0.);
+            if !win && !split {
+                continue;
+            }
+            // Pairs are in ascending seat order. Removing a traverser
+            // can only shrink this set of possible left operands.
+            while live.count_ones() >= 2 {
+                let seat = live.trailing_zeros() as usize;
+                live &= live - 1;
+                let source = sources[node as usize * s.n + seat];
+                for (i, needed) in [win, split].into_iter().enumerate() {
+                    let key = 2 * source + i as u32;
+                    if needed && slots[key as usize] == u32::MAX {
+                        slots[key as usize] = 0;
+                        owners[seat].push(key);
+                    }
+                }
+            }
+        }
+        let mut keys = Vec::new();
+        let mut by_seat = Vec::with_capacity(s.n);
+        for owner in owners {
+            let start = keys.len();
+            for key in owner {
+                slots[key as usize] = keys.len() as u32;
+                keys.push(key);
+            }
+            by_seat.push(start..keys.len());
+        }
+        let bytes = (slots.len() + keys.len() * (1 + NUM_CLASSES)) * 4;
+        if keys.is_empty() || bytes > spare {
+            return None;
+        }
+        Some(Self {
+            keys: stream.clone_htod(&keys).ok()?,
+            slots: stream.clone_htod(&slots).ok()?,
+            rows: stream.alloc_zeros(keys.len() * NUM_CLASSES).ok()?,
+            by_seat,
+        })
+    }
+}
+
+fn transpose(table: &mut [f32]) {
+    for j in 0..NUM_CLASSES {
+        for h in 0..j {
+            table.swap(j * NUM_CLASSES + h, h * NUM_CLASSES + j);
+        }
+    }
 }
 
 impl IcmGpu {
@@ -60,26 +140,26 @@ impl IcmGpu {
             }
     }
 
-    /// `sp_terms`/`sp_start` are the side-pot list as uploaded, so each
+    /// `sp` is the side-pot list as uploaded, so each
     /// side-pot terminal knows where its amounts start.
     pub(super) fn new(
         ctx: &Arc<CudaContext>,
         stream: &Arc<CudaStream>,
         s: &PreflopSolver,
         arch: &'static str,
-        sp_terms: &[u32],
-        sp_start: &[u32],
-        sp_count: usize,
+        sp: &SidePots,
+        sources: &[u32],
+        spare: usize,
     ) -> Result<Option<Self>, String> {
         let Some(tables) = s.icm.as_ref() else {
             return Ok(None);
         };
-        let flat = tables
+        let mut flat = tables
             .flat(s)
             .ok_or("an ICM terminal has more than eight pots")?;
         let mut sp_pos = std::collections::HashMap::new();
-        for i in 0..sp_count {
-            sp_pos.insert(sp_terms[i], sp_start[i]);
+        for i in 0..sp.count {
+            sp_pos.insert(sp.terms[i], sp.start[i]);
         }
         let mut sp_base = Vec::with_capacity(flat.nodes.len());
         for (t, &node) in flat.nodes.iter().enumerate() {
@@ -91,12 +171,17 @@ impl IcmGpu {
                 0
             });
         }
-        static PTX: std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>> =
-            std::sync::OnceLock::new();
-        let ptx = PTX
+        let projection = Projection::new(stream, s, &flat, sources, spare);
+        static PTX: [std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>>; 2] =
+            [const { std::sync::OnceLock::new() }; 2];
+        let ptx = PTX[projection.is_some() as usize]
             .get_or_init(|| {
                 cudarc::nvrtc::compile_ptx_with_opts(
-                    include_str!("icm.cu"),
+                    if projection.is_some() {
+                        concat!("#define PF_ICM_PROJECT\n", include_str!("icm.cu"))
+                    } else {
+                        include_str!("icm.cu")
+                    },
                     cudarc::nvrtc::CompileOptions {
                         arch: Some(arch),
                         ..Default::default()
@@ -118,8 +203,18 @@ impl IcmGpu {
                 vec![1.0; ties.len()]
             };
             tied = ties.iter().zip(&deals).map(|(t, d)| t * d).collect();
+            if projection.is_some() {
+                transpose(&mut ties);
+            }
         }
+        let projection = if let Some(plan) = projection {
+            transpose(&mut flat.bal);
+            Some((module.load_function("pf_icm_project").map_err(e)?, plan))
+        } else {
+            None
+        };
         Ok(Some(Self {
+            projection,
             f_split: module.load_function("pf_icm_split").map_err(e)?,
             split_count: flat.split_terms.len() as u32,
             d_split_terms: stream.clone_htod(&nonempty(&flat.split_terms)).map_err(e)?,
@@ -166,6 +261,102 @@ impl IcmGpu {
 }
 
 impl PreflopGpu {
+    /// Walk the kernel's actual seat masks, including branches that the
+    /// current strategy never reaches. Each lookup must have the right
+    /// owner, otherwise an alternating update can leave that row stale.
+    #[cfg(test)]
+    pub(super) fn check_icm_lookups(&self, s: &PreflopSolver) {
+        let (_, plan) = self.icm.as_ref().unwrap().projection.as_ref().unwrap();
+        let keys = self.stream.clone_dtoh(&plan.keys).unwrap();
+        let slots = self.stream.clone_dtoh(&plan.slots).unwrap();
+        let src = self.stream.clone_dtoh(&self.d_reach_src).unwrap();
+        let flat = s.icm.as_ref().unwrap().flat(s).unwrap();
+        let (mut pairs, mut folded) = (0, 0);
+        for (t, &nd) in flat.nodes.iter().enumerate() {
+            let live = s.nodes[nd as usize].live;
+            for p in 0..s.n {
+                let out = live & (1 << p) == 0;
+                let others = live & !(1 << p);
+                let win = flat.needs_odds[t] & (1 << p) != 0;
+                let split = out
+                    && others.count_ones() == 2
+                    && !flat.split_terms.is_empty()
+                    && flat.split[t * s.n + p] != 0.;
+                for q in 0..s.n {
+                    let later = (others >> (q + 1)).count_ones();
+                    if later == 0 || others & (1 << q) == 0 {
+                        continue;
+                    }
+                    for (i, need) in [win, split].into_iter().enumerate() {
+                        if !need {
+                            continue;
+                        }
+                        let key = 2 * src[nd as usize * s.n + q] + i as u32;
+                        let slot = slots[key as usize] as usize;
+                        assert!(plan.by_seat[q].contains(&slot));
+                        assert_eq!(keys[slot], key);
+                        pairs += later;
+                        if out {
+                            folded += later;
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "ICM dense pairs={pairs} folded={folded} rows={}",
+            keys.len()
+        );
+    }
+
+    #[cfg(test)]
+    pub(super) fn icm_rows(&self) -> usize {
+        self.icm
+            .as_ref()
+            .and_then(|i| i.projection.as_ref())
+            .map_or(0, |(_, plan)| plan.keys.len())
+    }
+
+    // Checks and the first update of a round need every row. Each later
+    // update only needs to refresh the previous learning seat's rows.
+    pub(super) fn icm_project(&mut self, changed: Option<usize>) -> Result<(), String> {
+        #[cfg(test)]
+        if self.icm_rows() != 0 {
+            self.phase_mark("icm_project", -1)?;
+        }
+        let Some(icm) = &mut self.icm else {
+            return Ok(());
+        };
+        let Some((project, plan)) = &mut icm.projection else {
+            return Ok(());
+        };
+        let range = changed.map_or(0..plan.keys.len(), |q| plan.by_seat[q].clone());
+        if range.is_empty() {
+            return Ok(());
+        }
+        let keys = plan.keys.slice(range.clone());
+        let mut rows = plan
+            .rows
+            .slice_mut(range.start * NUM_CLASSES..range.end * NUM_CLASSES);
+        unsafe {
+            self.stream
+                .launch_builder(project)
+                .arg(&keys)
+                .arg(&icm.d_bal)
+                .arg(&icm.d_ties)
+                .arg(&self.d_reach)
+                .arg(&self.d_reach_mass)
+                .arg(&mut rows)
+                .launch(LaunchConfig {
+                    grid_dim: (keys.len() as u32, 1, 1),
+                    block_dim: (192, 1, 1),
+                    shared_mem_bytes: 0,
+                })
+                .map_err(e)?;
+        }
+        Ok(())
+    }
+
     /// Point traverser p's terminal money at its ICM coefficients.
     pub(super) fn icm_prepare(&mut self, p: i32) -> Result<(), String> {
         let Some(icm) = &self.icm else { return Ok(()) };
@@ -174,8 +365,8 @@ impl PreflopGpu {
         }
         let has_split = (icm.split_count > 0) as i32;
         unsafe {
-            self.stream
-                .launch_builder(&icm.f_prepare)
+            let mut prepare = self.stream.launch_builder(&icm.f_prepare);
+            prepare
                 .arg(&icm.count)
                 .arg(&p)
                 .arg(&self.np)
@@ -205,7 +396,11 @@ impl PreflopGpu {
                 .arg(&icm.d_split)
                 .arg(&icm.d_ties)
                 .arg(&icm.d_gross)
-                .arg(&icm.d_needs_odds)
+                .arg(&icm.d_needs_odds);
+            if let Some((_, plan)) = &icm.projection {
+                prepare.arg(&plan.slots).arg(&plan.rows);
+            }
+            prepare
                 .arg(&mut self.d_pots)
                 .arg(&mut self.d_potg)
                 .arg(&mut self.d_inv)
