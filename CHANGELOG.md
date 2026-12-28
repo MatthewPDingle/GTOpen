@@ -2,13 +2,22 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.89.1 - 2026-12-28
+## 1.90.1 - 2026-12-29
 
 - Three players after the flop, solved on the processor (without an NVIDIA graphics card, or a spot too big for it): STOP ends the solve at once, also on a big flop. It used to finish the round and then measure the accuracy, which could take minutes there. Now it leaves the round where it is and measures the accuracy only if ten seconds are enough for it. Otherwise the line under SOLVE says which round the accuracy is from, as with a card: "stopped · iter 57 · 1.32% at iter 50".
 - Another spot built or loaded during such a solve no longer waits for the round either.
 - SOLVE goes on from where it was stopped. STOP before the first round is over leaves the spot built and not solved.
 - The round count now moves with every round of such a solve. It used to stand still between two accuracy checks.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 434).
+
+## 1.90.0 - 2026-12-29
+
+- Preflop Lab: the grid can show what each hand makes, not only how it plays. Press EV above the grid. Green is better than folding, grey is a fold, red is worse than folding.
+- The numbers are in bb against folding, so a fold is 0, as in Browse. With payouts they are in ICM bb; there, and in side games, a big blind who can check for free has its EVs counted from the deal instead, and the line under the grid says so. Hover a hand to see what each action is worth and how often the hand takes it.
+- It works after a lock too, before you solve again: the EVs are for the ranges as they are now.
+- There are no EVs while a solve runs, on the ready-made charts, or with Trust the read under 100%. The page says why.
+- In a big game the first decision can take a few seconds, later ones are instant. Solving is as fast as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 454).
 
 ## 1.89.0 - 2026-12-28
 

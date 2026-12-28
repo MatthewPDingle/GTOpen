@@ -345,9 +345,6 @@ solver: warn before a CPU fallback") and the memory file (SOLVER_THREADS).
 
 ## 8. Smaller items
 
-- **EV heatmap mode for the lab grid**: per-class EVs fall out of
-  `PreflopSolver::traverse(mode=1)`; wire into `paintGrid` like Browse's EV
-  mode.
 - **Side pots in the GPU throughput variants**: side-pot trees run on the
   normal GPU plan; retained cohorts and static CDFs decline them
   (docs/technical_reference.md, "Per-seat stacks and side pots").
