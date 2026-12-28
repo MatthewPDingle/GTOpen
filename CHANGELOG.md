@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.91.1 - 2026-12-29
+
+- Three players after the flop, solved on the processor (without an NVIDIA graphics card, or a spot too big for it): STOP ends the solve at once, also on a big flop. It used to finish the round and then measure the accuracy, which could take minutes there. Now it leaves the round where it is and measures the accuracy only if ten seconds are enough for it. Otherwise the line under SOLVE says which round the accuracy is from, as with a card: "stopped · iter 57 · 1.32% at iter 50".
+- Another spot built or loaded during such a solve no longer waits for the round either.
+- SOLVE goes on from where it was stopped. STOP before the first round is over leaves the spot built and not solved.
+- The round count now moves with every round of such a solve. It used to stand still between two accuracy checks.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 434).
+
 ## 1.91.0 - 2026-12-29
 
 - Practice has a fourth choice, READ THE PLAYER, and it needs no solve. You watch a stranger for 12, 25 or 60 hands at a live table and say which of seven types they are: nit, tight-passive, TAG, fish, LAG, whale or maniac.
