@@ -122,6 +122,12 @@ function mwStatus(st) {
   };
 }
 
+/** A request whose reply stays the same: asked once, and again only after it failed. */
+function once(ask) {
+  let got = null;
+  return () => (got ||= ask().catch(e => { got = null; throw e; }));
+}
+
 export const api = {
   /** Which kind of spot the server holds right now (asked once, on page load). */
   async detectSpot(level = 48) {
@@ -206,7 +212,8 @@ export const api = {
   pfGenerate: (seat, stats, name, adaptive_from = 0.25) => req('POST', '/api/preflop/generate', { seat, stats, name, adaptive_from }),
   pfContextualPreview: (version, cfg, seat, context) => req('POST', '/api/preflop/contextual-preview', { version, cfg, seat, context }),
   pfModelEvidence: body => req('POST', '/api/preflop/model-evidence', body),
-  pfArchetypes: () => req('GET', '/api/preflop/archetypes'),
+  // several MB and always the same: one load for the Preflop Lab and Practice
+  pfArchetypes: once(() => req('GET', '/api/preflop/archetypes')),
   rangeLab: () => req('GET', '/api/preflop/rangelab').then(readSeatLibrary),
   rangeLabNode: request => req('POST', '/api/preflop/rangelab/node', request).then(readSeatView),
   rangeLabExport: request => req('POST', '/api/preflop/rangelab/export', request),
