@@ -18,7 +18,8 @@ import { initBrowseBestSize } from './best_size.js';
 import { initTrust } from './trust.js';
 import { allinThresholdPercent, allinThresholdRequest } from './threshold.js';
 import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
-import { createPostflopSideGame, prizeLabel, sideFingerprint } from './postflop_side_game.js';
+import { createPostflopSideGame, sideFingerprint } from './postflop_side_game.js';
+import { extraLabel } from './postflop_ev.js';
 import { initPixelGrids } from './pixel_grid.js';
 import { writtenOver } from './file_name.js';
 import { initVersion } from './version.js';
@@ -1010,7 +1011,7 @@ function renderStrip() {
   if (+spot.rake_pct > 0) {
     money.push(`rake ${+spot.rake_pct}%${+spot.rake_cap > 0 ? ` cap ${+spot.rake_cap}` : ''}`);
   }
-  if (prizeLabel(spot)) money.push(prizeLabel(spot));
+  if (extraLabel(spot)) money.push(extraLabel(spot));
   if (spot.dead) money.push(`dead ${spot.dead}`);
   $('ss-money').textContent = money.join(' · ');
   $('ss-sizes').textContent = sizeSummary(spot);

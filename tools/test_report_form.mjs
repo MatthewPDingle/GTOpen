@@ -8,6 +8,8 @@ assert.equal(spotLine({ positions: ['BB', 'BTN'], starting_pot: 20.5, effective_
 assert.equal(spotLine({ starting_pot: 60, effective_stack: 970, rake_pct: 0 }), 'OOP vs IP · pot 60 · stack 970');
 assert.equal(spotLine({ starting_pot: 5.5, effective_stack: 37.5, rake_pct: 0, seven_deuce: { gain: 15, pay: 5 } }),
   'OOP vs IP · pot 5.5 · stack 37.5 · 7-2 prize 15');
+assert.equal(spotLine({ starting_pot: 5.5, effective_stack: 25, rake_pct: 0, icm: { payouts: [50, 30, 20] } }),
+  'OOP vs IP · pot 5.5 · stack 25 · tournament payouts');
 assert.equal(spotLine(null), '');
 
 // times read like a person says them

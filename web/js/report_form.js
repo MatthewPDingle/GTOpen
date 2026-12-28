@@ -7,7 +7,7 @@
 // report runs, adds the new one to a queue (POST /api/reports/queue).
 
 import { positionLabel } from './positions.js';
-import { prizeLabel } from './postflop_side_game.js';
+import { extraLabel } from './postflop_ev.js';
 
 const num = x => (Number.isFinite(+x) ? String(+(+x).toFixed(2)) : '?');
 
@@ -16,8 +16,8 @@ export function spotLine(spot) {
   if (!spot) return '';
   const who = `${positionLabel(spot.positions, 0)} vs ${positionLabel(spot.positions, 1)}`;
   const rake = +spot.rake_pct > 0 ? ` · ${num(spot.rake_pct)}% rake` : '';
-  const prize = prizeLabel(spot) && ` · ${prizeLabel(spot)}`;
-  return `${who} · pot ${num(spot.starting_pot)} · stack ${num(spot.effective_stack)}${rake}${prize}`;
+  const extra = extraLabel(spot) && ` · ${extraLabel(spot)}`;
+  return `${who} · pot ${num(spot.starting_pot)} · stack ${num(spot.effective_stack)}${rake}${extra}`;
 }
 
 /** A length of time in words a person would say: "12 min", "1 h 20 min", "9 hours". */

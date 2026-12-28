@@ -130,7 +130,9 @@ uses Fold = 0.00. Heads-up, `Solver::given_up` reads the loss for that
 player's contribution in constant time, including on check-only lines.
 Show an EV only through `Solver::display_ev`, which also counts the
 [seven-deuce](#seven-deuce) prize a fold gives away. On the page
-`evMode(spot)` must know every setting `TreeConfig::chip_ev` knows.
+`evMode(spot)` must know every setting `TreeConfig::chip_ev` knows. `extraLabel`
+beside it names such a setting where the pot and the stacks of a spot are
+named: the SPOT line, the form of a report and the heading of one (`moneyText`).
 With three or four players use the actual fold value per hand when available.
 Otherwise average the outcomes of each live opponent taking the pot now.
 See the [payoff and EQR rules](../technical_reference.md#postflop-icm).
