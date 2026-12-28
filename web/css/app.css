@@ -924,6 +924,11 @@ textarea {
 .rep-display button { padding: 7px 14px; }
 #rep-controls { padding: 8px 0 10px; border-top: 1px solid var(--line); gap: 8px 16px; align-items: center; }
 .rep-order-controls, .rep-filter-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
+@media (max-width: 480px) {
+  /* a phone: Group by on a line of its own, Sort and its arrow below it */
+  .rep-order-controls { flex-wrap: wrap; }
+  .rep-order-controls > .rep-sort-label:has(#rep-group) { flex-basis: 100%; }
+}
 .rep-filter-controls { font-size: 11px; }
 .rep-filter-controls > span { white-space: nowrap; }
 #rep-tex { flex-wrap: nowrap; overflow-x: auto; min-width: 0; }
