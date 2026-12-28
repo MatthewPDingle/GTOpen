@@ -137,6 +137,24 @@ pub(crate) fn is_windows_reserved(name: &str) -> bool {
     }
 }
 
+/// Before one of the user's files is read: it may have been deleted since the
+/// page listed it, and the system's words for that ("os error 2") say nothing
+/// to a player.
+fn still_there(path: &std::path::Path, name: &str) -> Result<(), ApiError> {
+    match path.is_file() {
+        true => Ok(()),
+        false => Err(bad_request(format!("\"{name}\" is not there any more"))),
+    }
+}
+
+/// Deletes one of the user's files. One that is gone already is no fault.
+fn delete_file(path: &std::path::Path) -> Result<(), ApiError> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(bad_request(e.to_string())),
+        _ => Ok(()),
+    }
+}
+
 /// Human-readable panic payload (panics carry a `&str` or `String`).
 fn panic_msg(p: &(dyn std::any::Any + Send)) -> &str {
     p.downcast_ref::<&str>()
@@ -200,6 +218,10 @@ fn pf_yield_to_waiters() {
 #[derive(Default)]
 struct AppState {
     session: Mutex<Option<Session>>,
+    /// How many two-player spots were opened, counted while `session` is held.
+    /// Practice names the open one by it: the place of a solve in memory would
+    /// not do, since the next solve often gets it.
+    opened: std::sync::atomic::AtomicU64,
     /// Held by whoever ends a postflop solve until it has ended: a new spot
     /// waits for that, as the solve still writes into the status they share.
     /// It can take many seconds (one more accuracy check), so it is not
@@ -2190,6 +2212,7 @@ fn install_session(state: &Arc<AppState>, session: Session, status: StatusInfo) 
     let _ending = lock_unpoisoned(&state.ending);
     let mut guard = without_solve(state);
     *guard = Some(session);
+    state.opened.fetch_add(1, Ordering::Relaxed);
     *lock_unpoisoned(&state.status) = status;
     // WHY's private copy belonged to the solve that is gone
     state.why.forget_aside();
@@ -3934,6 +3957,7 @@ async fn pf_load_game(
     // Validate the name and file existence before stopping a running solve so
     // a typo or missing save never kills active work.
     let path = pf_game_path(state.pf_games_dir(), &req.name).map_err(bad_request)?;
+    still_there(&path, &req.name)?;
     std::fs::File::open(&path).map_err(|e| bad_request(format!("{}: {e}", path.display())))?;
     // stop AND join a running preflop solve before replacing the session
     pf_stop_and_join(&state, req.expected.as_deref()).await?;
@@ -5184,6 +5208,7 @@ fn load_report_lines(state: &AppState, name: &str) -> Result<Arc<LoadedReport>, 
         }
     }
     let path = report_path(name)?;
+    still_there(&path, name).map_err(|(_, gone)| gone)?;
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     if v.get("kind").and_then(|x| x.as_str()) == Some("sweep") {
@@ -5964,6 +5989,7 @@ struct ReportName {
 
 async fn report_get(Json(req): Json<ReportName>) -> Result<Json<serde_json::Value>, ApiError> {
     let path = report_path(&req.name).map_err(bad_request)?;
+    still_there(&path, &req.name)?;
     let text = std::fs::read_to_string(&path).map_err(|e| bad_request(e.to_string()))?;
     Ok(Json(
         serde_json::from_str(&text).map_err(|e| bad_request(e.to_string()))?,
@@ -5993,7 +6019,7 @@ async fn report_delete(
     if let Ok(dir) = report_lines_dir(&req.name) {
         let _ = std::fs::remove_dir_all(dir);
     }
-    std::fs::remove_file(&path).map_err(|e| bad_request(e.to_string()))?;
+    delete_file(&path)?;
     // a deleted report, or one of a size of it, is not to be opened from memory
     lock_unpoisoned(&state.report_cache).clear();
     Ok(Json(serde_json::json!({"ok": true})))
@@ -6238,6 +6264,7 @@ async fn pf_profile_get(
     Json(req): Json<PfProfileGet>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let path = profile_path(&req.name).map_err(bad_request)?;
+    still_there(&path, &req.name)?;
     let bytes = std::fs::read(&path).map_err(|e| bad_request(e.to_string()))?;
     let v: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| bad_request(e.to_string()))?;
@@ -6318,7 +6345,7 @@ async fn pf_scenario_delete(
     Json(req): Json<PfScenarioName>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let path = scenario_path(&req.name).map_err(bad_request)?;
-    std::fs::remove_file(&path).map_err(|e| bad_request(e.to_string()))?;
+    delete_file(&path)?;
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
@@ -6816,13 +6843,19 @@ fn saves_dir() -> std::path::PathBuf {
     dir
 }
 
-fn sanitize_name(name: &str) -> Result<String, ApiError> {
+/// The name of a postflop save, for two players or for three, without the
+/// characters a file name cannot have. Letters are letters in any alphabet.
+fn clean_save_name(name: &str) -> String {
     let clean: String = name
         .chars()
         .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_' || *c == ' ' || *c == '.')
         .collect();
     // (dots stay: the page asks "overwrite it?" by this very name)
-    let clean = clean.trim().to_string();
+    clean.trim().to_string()
+}
+
+fn sanitize_name(name: &str) -> Result<String, ApiError> {
+    let clean = clean_save_name(name);
     if clean.is_empty() {
         return Err(bad_request("invalid save name"));
     }
@@ -7040,6 +7073,7 @@ async fn load_solve(
 ) -> Result<Json<TreeInfo>, ApiError> {
     let name = sanitize_name(&req.name)?;
     let path = saves_dir().join(format!("{name}.gto"));
+    still_there(&path, &name)?;
     let path_str = path
         .to_str()
         .ok_or_else(|| bad_request("bad path"))?
@@ -7304,6 +7338,7 @@ async fn main() {
     init_rayon();
     let state = Arc::new(AppState {
         session: Mutex::new(None),
+        opened: Default::default(),
         ending: Mutex::new(()),
         discard_solve: AtomicBool::new(false),
         status: Mutex::new(StatusInfo {

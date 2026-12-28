@@ -700,20 +700,51 @@ fn equal_stacks_build_the_same_tree_either_way() {
     }
 }
 
-/// A save from before the fix says nothing about its tree: it opens with the
-/// one it was solved on, and stays on it when it is saved again.
+/// Tournament chips. Of an all-in from some 8 million on, rounding can leave
+/// more than a fixed limit: that player acted for ever, and the program ran out
+/// of stack and closed. It is the same tree as in units of a million.
+#[test]
+fn a_spot_in_big_chips_has_the_tree_of_a_small_one() {
+    for (pot, stacks) in [
+        (5.0, [20.0, 45.0, 60.0]),
+        (9.5, [16.0, 23.0, 28.0]),
+        (10.0, [14.7, 61.0, 35.3]),
+    ] {
+        let shape = |unit: f64| {
+            let mut c = cfg("Ks9d4c7h2s", ["AA", "KK", "QQ"], pot, stacks, "33 75", "60").tree;
+            c.allin_threshold = 0.67;
+            c.starting_pot *= unit;
+            c.stacks = c.stacks.map(|s| s * unit);
+            let tree = MwTreeBuilder::build(&c, 0b11111, 2, [1; 3], Some(2_000)).unwrap();
+            let node = |n: &MwNode| (n.kind, n.player, n.live, n.num_children);
+            tree.nodes.iter().map(node).collect::<Vec<_>>()
+        };
+        let millions = shape(1.0);
+        for unit in [1e3, 1e6, 1e9] {
+            assert!(shape(unit) == millions, "pot {pot} million, unit {unit}");
+        }
+    }
+}
+
+/// A save from before a change of the tree says nothing about it: it opens with
+/// the one it was solved on, and stays on it when it is saved again.
 #[test]
 fn a_save_from_before_keeps_its_tree() {
-    let mut c = cfg(
-        "Ks9d4c7h2s",
-        [R0, R1, R2],
-        10.0,
-        [100.0, 12.0, 100.0],
-        "100",
-        "60",
-    );
+    let spot =
+        |pot, stacks, bets, raises| cfg("Ks9d4c7h2s", [R0, R1, R2], pot, stacks, bets, raises);
+    // 1.74.1 wrote neither switch
+    let uneven = spot(10.0, [100.0, 12.0, 100.0], "100", "60");
+    keeps_its_tree(uneven, &["old_unequal_stacks", "old_chip_limit"]);
+    // and 1.79.1 not the second: here a raise over an all-in was left
+    let chips = spot(20e6, [10e6, 30e6, 35e6], "50", "a");
+    keeps_its_tree(chips, &["old_chip_limit"]);
+}
+
+/// `unsaid`: the switches that the save does not have.
+fn keeps_its_tree(mut c: MwSpotConfig, unsaid: &[&str]) {
     let (new, _) = solve(c.clone(), 3, Storage::Compressed, true, Algorithm::Dcfr);
-    c.tree.old_unequal_stacks = Some(true);
+    c.tree.old_unequal_stacks = Some(unsaid.contains(&"old_unequal_stacks"));
+    c.tree.old_chip_limit = Some(true);
     let (mut old, _) = solve(c, 3, Storage::Compressed, true, Algorithm::Dcfr);
     old.ensure_symmetric();
     assert_ne!(old.spot.tree.nodes.len(), new.spot.tree.nodes.len());
@@ -723,13 +754,15 @@ fn a_save_from_before_keeps_its_tree() {
         super::save::save(s, None, &mut bytes).unwrap();
         bytes
     };
-    let field = b",\"old_unequal_stacks\":true";
     let mut before = saved(&old);
-    let at = before
-        .windows(field.len())
-        .position(|w| w == field)
-        .unwrap();
-    before.drain(at..at + field.len());
+    for switch in unsaid {
+        let field = format!(",\"{switch}\":true").into_bytes();
+        let at = before
+            .windows(field.len())
+            .position(|w| w == field)
+            .unwrap();
+        before.drain(at..at + field.len());
+    }
     let (opened, _) = super::save::load(&before[..], Storage::Compressed).unwrap();
     assert_eq!(opened.spot.tree.nodes.len(), old.spot.tree.nodes.len());
     assert_eq!(opened.average_strategy(0), old.average_strategy(0));
