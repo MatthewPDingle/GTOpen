@@ -132,12 +132,13 @@ one is never shared (`OwnTree::check` in `crates/solver/src/share.rs`). An
 older GTOpen does not open a save with one.
 
 Setup reads PioSOLVER's `#Key#Value` lines (`web/js/pio_tree.js`, no DOM; the
-window and the notes under the ranges are `web/js/pio_import.js`). `isPioTree`
+window and the line under the ranges are `web/js/pio_import.js`). `isPioTree`
 tells them from a range, in which nothing is written with a `#`: the range box
 opens a tree and never parses it. The spot goes in through `applySpotToSetup`,
 so payouts, a side game and position names of the spot before are gone. The
-notes go with the next spot: every path that fills Setup calls
-`pio.hideNotes()`.
+notes are in the tip of a link under the ranges (the owner's rule for notes);
+only `missing`, a row left without any size, is written out. They go with the
+next spot: every path that fills Setup calls `pio.hideNotes()`.
 
 This was made without PioSOLVER: how it builds a tree is known from its manual
 and from two public scripts that hold a tree's settings and all its lines (408

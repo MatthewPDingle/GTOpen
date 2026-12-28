@@ -1,5 +1,6 @@
 // SETUP's way in for a PioSOLVER tree: a window to paste one or to open its
-// .txt file, and the notes under the ranges on what GTOpen does otherwise.
+// .txt file, and a line under the ranges whose link has in its tip what
+// GTOpen does otherwise (the owner wants such notes behind a link, not in a box).
 // Reading the tree is pio_tree.js.
 import { readPioTree, pioTreeLine } from './pio_tree.js';
 
@@ -60,18 +61,25 @@ export function pioImport({ apply, parseRange, panel, toast }) {
       return false;
     }
     dialog.close();
-    const line = pioTreeLine(read.spot), more = read.notes.length > 0;
+    const line = pioTreeLine(read.spot), more = read.notes.length;
     const head = document.createElement('p');
-    head.textContent = `From PioSOLVER: ${line}.${more ? ' What is not the same here:' : ''}`;
-    const list = document.createElement('ul');
-    list.append(...read.notes.map(note => {
-      const li = document.createElement('li');
-      li.textContent = note;
-      return li;
-    }));
-    notes.replaceChildren(head, ...(more ? [list] : []));
+    head.append(`From PioSOLVER: ${line}`);
+    if (more) {
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'model-evidence-link';
+      link.textContent = more === 1 ? '1 difference' : `${more} differences`;
+      link.dataset.tip = `Not the same as in PioSOLVER:\n${read.notes.map(note => `\u2022 ${note}`).join('\n')}`;
+      link.setAttribute('data-tip-click', '');
+      head.append(' \u00b7 ', link);
+    }
+    // the one note that asks for something stays in sight
+    const todo = document.createElement('p');
+    todo.className = 'pio-missing';
+    todo.textContent = read.missing;
+    notes.replaceChildren(head, ...(read.missing ? [todo] : []));
     notes.hidden = false;
-    toast(`PioSOLVER tree opened: ${line}${more ? ' \u00b7 what is not the same here is under the ranges' : ''}`);
+    toast(`PioSOLVER tree opened: ${line}`);
     return true;
   }
 

@@ -25,7 +25,8 @@ const says = (notes, ...res) => res.forEach(re => assert.equal(notes.filter(n =>
 for (const text of [tree(), '#Range0#AA', '\ufeff#Type#NoLimit', 'copied from PioSOLVER:\n  #EffectiveStacks#230', '#FlopConfig.BetSize#33', 'add_info_line "#Pot#40"']) assert.equal(isPioTree(text), true, text);
 for (const text of ['AA,KK:0.5', '[50]AA[/50]', 'KcQc: 0.56, AsKs: 1', '22+,A2s+\nKTo+', '# a comment\nAA', 'AA#KK', 'AA #x#KK', '##', '', null]) assert.equal(isPioTree(text), false, String(text));
 
-const { spot, notes } = read();
+const { spot, notes, missing } = read();
+assert.equal(missing, '');
 assert.equal(spot.board, 'QsJh2h');
 assert.equal(spot.range_oop, 'AA:0.5,KK,AK,A5s:0.25');
 assert.equal(spot.range_ip, 'QQ,JJ,T9');
@@ -46,8 +47,8 @@ assert.match(notes[0], /^All-in threshold 67%: PioSOLVER counts it from the whol
 assert.equal(pioTreeLine(spot), 'Qs Jh 2h · pot 40 · stack 230');
 
 // a script has the same lines in commands of its own, or bare ones before its commands
-assert.deepEqual(readPioTree(`reset_tree_info\n${tree({}, (k, v) => `add_info_line "#${k}#${v}"`)}\nclear_lines\nadd_line 0 0 0 26`), { spot, notes });
-assert.deepEqual(readPioTree(`${tree()}\nset_board QsJh2h\nadd_line 0 0 0 26`), { spot, notes });
+assert.deepEqual(readPioTree(`reset_tree_info\n${tree({}, (k, v) => `add_info_line "#${k}#${v}"`)}\nclear_lines\nadd_line 0 0 0 26`), { spot, notes, missing });
+assert.deepEqual(readPioTree(`${tree()}\nset_board QsJh2h\nadd_line 0 0 0 26`), { spot, notes, missing });
 
 // a limit the stacks never reach is a plain all-in; so is none at all
 const riverBet = over => read(over).spot.oop[2].bet;
@@ -90,8 +91,8 @@ assert.deepEqual(read({ Board: 'QsJh2h5c5d', 'FlopConfig.RaiseSize': '3x' }).not
 const geometric = read({ AllinThreshold: '100', 'FlopConfig.BetSize': '3e', 'FlopConfigIP.BetSize': '33, 3e', 'TurnConfig.RaiseSize': '2e 50c', 'TurnConfig.DonkBetSize': '2e', 'RiverConfigIP.BetSize': '3x' });
 assert.deepEqual([geometric.spot.oop[0].bet, geometric.spot.ip[0].bet, geometric.spot.oop[1].raise, geometric.spot.oop[1].donk, geometric.spot.ip[2].bet], ['', '33', '', '', 'a300']);
 assert.deepEqual(geometric.notes, [
-  'Sizes GTOpen does not have were left out: “3e” (flop OOP bet, flop IP bet), “2e” (turn OOP raise, turn OOP donk), “50c” (turn OOP raise), “3x” (river IP bet).',
-  'No size is left for: flop OOP bet, turn OOP raise, turn OOP donk. Type one under Bet sizing, or that play is not in the tree.']);
+  'Sizes GTOpen does not have were left out: “3e” (flop OOP bet, flop IP bet), “2e” (turn OOP raise, turn OOP donk), “50c” (turn OOP raise), “3x” (river IP bet).']);
+assert.equal(geometric.missing, 'No size is left for: flop OOP bet, turn OOP raise, turn OOP donk. Type one under Bet sizing, or that play is not in the tree.');
 
 // a bet of nothing is no size, nor a raise to the bet itself
 const nothing = read({ AllinThreshold: '100', 'FlopConfig.BetSize': '0 33', 'TurnConfig.RaiseSize': '1x 50' });

@@ -78,7 +78,7 @@ To study such a line, give that seat a player model that takes the action, then 
 
 ## Setup/Solve Postflop
 
-**A tree from PioSOLVER.** Copy the tree's settings in PioSOLVER and paste them into the range box. Or pick **PioSOLVER tree…**, the last entry of the list beside the range tabs: its window also opens the `.txt` file they were saved in. The ranges, board, pot, stacks, rake and bet sizes go into Setup, for two players, and payouts or a side game of the spot before are switched off. What is not the same in GTOpen is listed under the ranges.
+**A tree from PioSOLVER.** Copy the tree's settings in PioSOLVER and paste them into the range box. Or pick **PioSOLVER tree…**, the last entry of the list beside the range tabs: its window also opens the `.txt` file they were saved in. The ranges, board, pot, stacks, rake and bet sizes go into Setup, for two players, and payouts or a side game of the spot before are switched off. A link under the ranges says what is not the same in GTOpen.
 
 ## Browse Postflop
 

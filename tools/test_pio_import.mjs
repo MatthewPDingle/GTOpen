@@ -92,7 +92,7 @@ for (const before of [TOURNAMENT, { seven_deuce: { gain: 25, pay: 5 }, positions
   // no size of the spot before stays
   assert.deepEqual([s.size('oop', 'bet', 1), s.size('ip', 'raise', 2)], ['50 a300', '60']);
   assert.deepEqual([s.size('oop', 'bet', 0), s.size('oop', 'raise', 1), s.size('oop', 'donk', 2), s.size('ip', 'bet', 2)], ['', '', '', '']);
-  assert.deepEqual([!!s.dialog.open, words(s.notes), s.notes.hidden], [false, 'From PioSOLVER: Qs Jh 2h 5c · pot 40 · stack 230 · 5% rake.', false]);
+  assert.deepEqual([!!s.dialog.open, words(s.notes), s.notes.hidden], [false, 'From PioSOLVER: Qs Jh 2h 5c · pot 40 · stack 230 · 5% rake', false]);
   assert.deepEqual(s.said, ['PioSOLVER tree opened: Qs Jh 2h 5c · pot 40 · stack 230 · 5% rake']);
 }
 
@@ -123,13 +123,21 @@ for (const lab of [[], [{ name: 'BB vs BTN' }]]) {
   assert.deepEqual([s.error.hidden, s.box.getAttribute('aria-invalid')], [true, 'false']);
   await s.click('open'); await wait(5);
   assert.equal(s.dialog.open, false);
-  assert.deepEqual(s.notes.querySelectorAll('li').map(li => li.textContent), ['Sizes GTOpen does not have were left out: “2e” (river OOP bet).', 'The cap on raises is not carried over.']);
-  assert.match(words(s.notes), /5% rake\. What is not the same here:/);
-  assert.match(s.said[0], / · what is not the same here is under the ranges$/);
+  // one line, and what is not the same is in the tip of its link
+  const link = s.notes.querySelector('button');
+  assert.equal(link.textContent, '2 differences');
+  assert.equal(link.dataset.tip, 'Not the same as in PioSOLVER:\n\u2022 Sizes GTOpen does not have were left out: “2e” (river OOP bet).\n\u2022 The cap on raises is not carried over.');
+  assert.ok(link.hasAttribute('data-tip-click'), 'a tap opens it too');
+  assert.match(words(s.notes), /5% rake · 2 differences$/);
+  assert.equal(s.notes.querySelector('.pio-missing'), null);
+  assert.match(s.said[0], /5% rake$/);
   assert.ok(s.notes.classList.contains('only-2'), 'not beside the ranges of three players');
+  // where no size is left the user has to type one: that stays in sight
+  await s.page.pio.take(LEFT_OUT.replace('75,2e', '2e'));
+  assert.match(s.notes.querySelector('.pio-missing').textContent, /^No size is left for: river OOP bet\. Type one/);
   // a second tree has its own notes, and another spot has none
   await s.page.pio.take(TREE);
-  assert.equal(s.notes.querySelectorAll('li').length, 0);
+  assert.deepEqual([s.notes.querySelector('button'), s.notes.querySelector('.pio-missing')], [null, null]);
   await s.page.applySpotToSetup({});
   assert.ok(s.notes.hidden);
 }

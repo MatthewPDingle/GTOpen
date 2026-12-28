@@ -2159,7 +2159,8 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
   .pio-dialog [data-pio="file"] { grid-column: 1 / -1; margin: 0; }
 }
 .pio-notes { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink-dim); font-size: 12px; line-height: 1.5; }
-.pio-notes ul { margin: 4px 0 0 18px; }
+.pio-notes .model-evidence-link:not(:hover) { color: var(--ink-dim); }
+.pio-missing { margin-top: 4px; color: #e0a43a; }
 .pio-notes[hidden] { display: none; }
 @media (max-width: 900px) { .bs-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .report-entry.report-variant { margin-left: 14px; }

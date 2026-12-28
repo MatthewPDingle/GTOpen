@@ -4,7 +4,8 @@
 // clipboard, in .txt files and at the head of its scripts, there also as
 // `add_info_line "#Key#Value"`. The spot that comes out has the shape SETUP's
 // own spots have (applySpotToSetup), and `notes` says in plain words what of
-// the tree GTOpen does otherwise or leaves out. What is known about the two
+// the tree GTOpen does otherwise or leaves out. `missing` is what the user has
+// to fill in, or '': where a tree's sizes are all ones GTOpen does not have. What is known about the two
 // building a tree from the same numbers is in docs/agents/postflop.md.
 // No DOM here; tools/test_pio_tree.mjs.
 
@@ -45,7 +46,7 @@ function cards(text) {
 }
 
 /**
- * Read a tree. Returns {spot, notes}; throws an Error with a sentence for the
+ * Read a tree. Returns {spot, notes, missing}; throws an Error with a sentence for the
  * user when the text is not a tree, or not one a two-player flop, turn or
  * river solve can use.
  */
@@ -128,7 +129,7 @@ export function readPioTree(text) {
   if (unknown.size) {
     notes.push(`Sizes GTOpen does not have were left out: ${[...unknown].map(([size, at]) => `“${short(size)}” (${[...at].join(', ')})`).join(', ')}.`);
   }
-  if (bare.length) notes.push(`No size is left for: ${bare.join(', ')}. Type one under Bet sizing, or that play is not in the tree.`);
+  const missing = bare.length ? `No size is left for: ${bare.join(', ')}. Type one under Bet sizing, or that play is not in the tree.` : '';
   if (times) {
     notes.push(`Raises like ${times}: PioSOLVER counts a re-raise from what is left to call, GTOpen from the whole bet. ` +
       'The first raise of a street is the same, the re-raises after it are larger here.');
@@ -170,7 +171,7 @@ export function readPioTree(text) {
   if (get('Type') && !/^no-?limit$/i.test(get('Type'))) notes.push(`The game there is “${short(get('Type'))}”. Here it is no limit.`);
   const unknownSettings = [...f].filter(([key, { value }]) => !KNOWN.test(key) && !/^(false|0|)$/i.test(value)).map(([, { name }]) => name);
   if (unknownSettings.length) notes.push(`Settings GTOpen does not know were passed over: ${short(unknownSettings.join(', '), 200)}.`);
-  return { spot, notes };
+  return { spot, notes, missing };
 }
 
 /** What was opened, in one line: "Qh Qc 2c · pot 40 · stack 230". */
