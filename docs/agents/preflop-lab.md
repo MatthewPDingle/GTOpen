@@ -295,12 +295,14 @@ box; its heading names the pick.
 
 In the solver tree, follow the strip to a decision. Leave the hands unpicked
 to set frequencies for the arriving range. Click cells or use arrows and
-Space/Enter to pick hand classes. Esc drops the picks. Freeze keeps every
-hand's exact strategy. Click a lock to go there, × to remove it, or use Undo
-(Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y) and Clear all. RE-SOLVE in
-this box solves the game on screen, even if the setup form has been edited.
-HERO, frozen seats and player models still constrain who can adjust. The
-pre-solved GTO charts and decisions with no strategy have no lock editor.
+Space/Enter to pick hand classes (← and → only while a cell has its ring, else
+they [go along the line](browse-and-page.md#the-keys-that-walk-a-line)). Esc
+drops the picks. Freeze keeps every hand's exact strategy. Click a lock to go
+there, × to remove it, or use Undo (Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z or
+Ctrl+Y) and Clear all. RE-SOLVE in this box solves the game on screen, even if
+the setup form has been edited. HERO, frozen seats and player models still
+constrain who can adjust. The pre-solved GTO charts and decisions with no
+strategy have no lock editor.
 
 - Under `/api/preflop`, POST `lock` with `{"path":[0,0,0,1,0],"target":{"method":"least_loss","freqs":[0.7,0.2,0.1]}}`
   for BB facing a BTN raise when the menus are fold/open and fold/call/3-bet.
