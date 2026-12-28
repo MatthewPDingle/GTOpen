@@ -6,6 +6,7 @@
 import { api } from './api.js';
 import { createPositionSizing, usesSituationalSizes } from './preflop_sizing.js';
 import { positionsFor, seatNameAt, straddleLabel } from './seat_names.js';
+import { writtenOver } from './file_name.js';
 import { unsupportedPreflopFeatures } from './version.js';
 import { createSeatStacks } from './preflop_stacks.js';
 import { createIcmControls } from './preflop_icm.js';
@@ -13,6 +14,7 @@ import { RARE_STEP, HOW_LABEL, frequencyText, frequencyDetail, lineStatus, lineN
 import { studyTarget, studyGuide, studyEditorHint } from './preflop_study.js';
 import { publishedIteration, publicationKey, publicationLabel, showsPublicationBanner, supportsEarlyPreview, earlyPreviewRequest } from './preflop_preview.js';
 import { cellInfo } from './cards.js';
+import { initRangeCopy, classEntries } from './range_copy.js';
 import { paintGridText } from './cell_text.js';
 import { actionText, formatPreflopView } from './preflop_actions.js';
 import { classAt, createPreflopLocks, discardMessage, lockStamp, LOCK_SERVER_LEVEL } from './preflop_locks.js';
@@ -178,6 +180,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     '<path d="M8 6.2v3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' +
     '<circle cx="8" cy="11.7" r=".85" fill="currentColor"/></svg>';
   els.nodeTitle.before(reachWarning);
+  let refreshCopyMenu = () => {}; // an open "copy range" menu follows the chart
   const nodeEvidence = document.createElement('div');
   nodeEvidence.id = 'pfl-node-evidence';
   nodeEvidence.className = 'hidden';
@@ -501,7 +504,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const libraryPane = document.createElement('div');
   libraryPane.className = 'pfl-model-library-pane';
   [...manager.children].slice(1, -1).forEach(el => libraryPane.appendChild(el));
-  manager.querySelector('[role="status"]').before(libraryPane, els.editor);
+  // the manager's own line for messages: the editor has other status lines in it
+  const managerStatus = manager.querySelector('.pfl-model-manager-status');
+  managerStatus.before(libraryPane, els.editor);
   manager.querySelector('[data-new-model]').addEventListener('click', () => openLibraryEditor(null));
   els.modelBox.before(managerButton);
   document.body.appendChild(manager);
@@ -528,11 +533,11 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const next = new Set(deletedModels);
     keys.forEach(key => remove ? next.add(key) : next.delete(key));
     try { localStorage.setItem(deletedModelsKey, JSON.stringify([...next])); }
-    catch { manager.querySelector('[role="status"]').textContent = 'Could not save model-menu preferences in this browser.'; return; }
+    catch { managerStatus.textContent = 'Could not save model-menu preferences in this browser.'; return; }
     deletedModels = next;
     renderModel();
     const message = remove ? `${keys.length === 1 ? 'Model' : `${keys.length} models`} removed.` : 'Model restored';
-    if (manager.open) manager.querySelector('[role="status"]').textContent = message;
+    if (manager.open) managerStatus.textContent = message;
     else toast(message);
   }
   let managerSignature = '';
@@ -1282,8 +1287,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       // made elsewhere (other tab, earlier session) still gets a warning
       await refreshSavedGames();
       if (!current() || pendingChanges().length) return toast('Game changed. Save canceled.', true);
-      if (savedGameNames.includes(name) &&
-          !confirm(`"${name}" already exists — overwrite it?`)) return;
+      const there = writtenOver(savedGameNames, name);
+      if (there && !confirm(`"${there}" already exists — overwrite it?`)) return;
       // tendencies edited since the last apply live only client-side; the
       // save stores the SERVER's profiles — push them first (a postflop-only
       // re-send is free: set_table strips postflop from its reset comparison)
@@ -1317,7 +1322,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         await applyLoadedGame(name, out);
         progressSet(100, 'loaded \u2713');
         setTimeout(() => { if (!starting && !S.solveRunning) progressHide(); }, 1500);
-      } catch (e) { progressHide(); toast(e.message, true); }
+      } catch (e) { progressHide(); toast(e.message, true); refreshSavedGames(); }
     });
   });
 
@@ -2576,7 +2581,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const defaultModelStats = () => ({ vpip: 25, pfr: 18, threebet: 6, fold_to_3bet: 50, squeeze: 5, fourbet: null, flatten: 0.2, raise_size: 'min' });
   async function openLibraryEditor(key) {
     const request = ++editorEpoch;
-    manager.querySelector('[role="status"]').textContent = 'Opening model…';
+    managerStatus.textContent = 'Opening model…';
     try {
       let draft;
       if (key?.startsWith('saved:')) {
@@ -2591,7 +2596,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       }
       if (request !== editorEpoch) return;
       openEditor(0, draft);
-    } catch (e) { manager.querySelector('[role="status"]').textContent = e.message; }
+    } catch (e) { managerStatus.textContent = e.message; }
   }
   function closeEditor() {
     ++editorEpoch;
@@ -2603,7 +2608,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     els.editor.innerHTML = '';
     manager.classList.remove('editing');
     libraryPane.classList.remove('hidden');
-    manager.querySelector('[role="status"]').textContent = '';
+    managerStatus.textContent = '';
     renderModel();
     if (manager.open) manager.querySelector('.pfl-model-search').focus();
   }
@@ -2615,7 +2620,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const m = draft || S.model?.seats[i];
     if (!m) return;
     if (m.mode !== 'ruled' || !m.profile) return;
-    const editorMessage = message => { manager.querySelector('[role="status"]').textContent = message; };
+    const editorMessage = message => { managerStatus.textContent = message; };
     S.editSeat = draft ? null : i;
     S.editBucket = 0;
     S.editLimpContext = 0;
@@ -2629,7 +2634,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     manager.classList.add('editing');
     libraryPane.classList.add('hidden');
     if (!manager.open) manager.showModal();
-    manager.querySelector('[role="status"]').textContent = draft ? 'Library draft — Save player makes it available in the seat menus.' : 'Editing this seat. Apply model or Re-solve to use the changes in the game.';
+    managerStatus.textContent = draft ? 'Library draft — Save player makes it available in the seat menus.' : 'Editing this seat. Apply model or Re-solve to use the changes in the game.';
     const st0 = m.stats || m.profile.response?.source_stats || { vpip: 25, pfr: 18, threebet: 6, fold_to_3bet: 50, squeeze: 5, fourbet: null, flatten: 0.2, raise_size: 'min' };
     const originalStats = structuredClone(st0);
     const measuredBands = st0.cont_vs_raise_bands?.length > 2 ? structuredClone(st0.cont_vs_raise_bands) : null;
@@ -2882,7 +2887,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     async function doGenerate(auto) {
       if (epoch !== editorEpoch) return false;
       if (!S.model || lastIter < 1) {
-        manager.querySelector('[role="status"]').textContent = 'Build and solve a Preflop game first to generate this model’s positional ranges.';
+        managerStatus.textContent = 'Build and solve a Preflop game first to generate this model’s positional ranges.';
         return false;
       }
       // Start from the seat's current stats so the measured overrides the
@@ -2919,7 +2924,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         // auto-runs report quietly (e.g. "solve first" right after an apply)
         const impEl = document.getElementById('pfe-implied');
         if (impEl) impEl.textContent = e.message;
-        manager.querySelector('[role="status"]').textContent = e.message;
+        managerStatus.textContent = e.message;
         return false;
       }
     }
@@ -2932,7 +2937,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       paintBucket();
       updateRangeNote();
       if (!m.painted) doGenerate(true);
-      else manager.querySelector('[role="status"]').textContent = 'Click Generate from stats to replace painted ranges for the selected position.';
+      else managerStatus.textContent = 'Click Generate from stats to replace painted ranges for the selected position.';
     });
     document.getElementById('pfe-adaptive').addEventListener('change', () => {
       const v = document.getElementById('pfe-adaptive').value;
@@ -3074,7 +3079,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         if (deletedModels.has(`saved:${name}`)) updateDeletedModels([`saved:${name}`], false);
         editorMessage(`Model "${name}" saved`);
         renderModel();
-      } catch (e) { manager.querySelector('[role="status"]').textContent = e.message; }
+      } catch (e) { managerStatus.textContent = e.message; }
       finally { button.disabled = false; }
     });
     buildPaintGrid();
@@ -3226,7 +3231,12 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   function editorContextualConfig() {
     // Preview the built game, even if the scenario form has unbuilt edits.
-    return S.builtCfg ? JSON.parse(S.builtCfg) : config();
+    if (S.builtCfg) return JSON.parse(S.builtCfg);
+    try { return config(); } catch {
+      // a size that cannot be read: SOLVE says so, the editor opens all the same
+      const positions = positionsFor(+els.players.value);
+      return { positions, stack: +els.stack.value || 100, posts: positions.map(p => ({ SB: .5, BB: 1 })[p] || 0) };
+    }
   }
 
   function resetContextualAmounts() {
@@ -3845,13 +3855,15 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       let lastAggr = null;
       steps.forEach(st => { if (st.kind === 'raise' || st.kind === 'jam') lastAggr = st.pos; });
       ex.aggressor = lastAggr === ex.oop_pos ? 0 : lastAggr === ex.ip_pos ? 1 : null;
-      onExport(ex, lineText);
+      await onExport(ex, lineText);
     } catch (e) { toast(e.message, true); }
   });
 
   function hideGrid() {
     els.grid.classList.add('hidden');
     els.fillSeg.classList.add('hidden');
+    els.copyRange?.classList.add('hidden'); // nothing to copy without a chart
+    refreshCopyMenu();
     els.rangeSeg.innerHTML = '';
     els.legend.innerHTML = '';
     els.gridCap.innerHTML = '';
@@ -3934,8 +3946,30 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       }
     }
     paintGridText(els.grid);
+    els.copyRange?.classList.remove('hidden');
+    refreshCopyMenu();
   }
 
+
+  /** What "copy range" offers (range_copy.js): the hands on the chart and, at a
+   *  decision, those that take each action and how often a hand does. */
+  function copyRanges() {
+    const v = S.view, acts = v?.kind === 'action';
+    if (!v || els.grid.classList.contains('hidden')) return []; // no chart (yet)
+    const who = seatShown()(acts ? v.actor_pos : v.positions[S.rangeSeat]);
+    const reach = (acts ? v.reach : v.reaches_all?.[S.rangeSeat]) || [];
+    const chart = at => classEntries((i, j) => at((12 - i) * 13 + (12 - j)));
+    const part = share => chart(h => (reach[h] || 0) * share(h));
+    return [
+      { name: `all of ${who}'s hands here`, entries: part(() => 1) },
+      ...(acts ? v.actions : []).map((a, k) => ({
+        name: `${who}: ${actionText(a)}`,
+        entries: part(h => v.strategy[k * 169 + h]),
+        strategy: chart(h => (reach[h] >= 0.0005 ? v.strategy[k * 169 + h] : 0)),
+      })),
+    ];
+  }
+  if (els.copyRange) refreshCopyMenu = initRangeCopy(els.copyRange, copyRanges);
 
   function renderLegend(v, colors) {
     els.legend.innerHTML =

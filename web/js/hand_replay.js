@@ -143,8 +143,8 @@ export function handNet(hand) {
 /** That amount as the list writes it: "+6.8", "−31.2", "0.0" ('' for none). */
 export function netText(x) {
   if (!Number.isFinite(x)) return '';
-  const r = Math.round(x * 10) / 10;
-  return r === 0 ? '0.0' : `${r > 0 ? '+' : '−'}${Math.abs(r).toFixed(1)}`;
+  const r = Math.round(Math.abs(x) * 10) / 10;   // as `num` writes it in the opened hand
+  return r === 0 ? '0.0' : `${x > 0 ? '+' : '−'}${r.toFixed(1)}`;
 }
 
 /**
