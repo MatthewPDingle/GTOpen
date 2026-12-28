@@ -10,6 +10,7 @@ function editor(text) {
   const ed = Object.create(RangeEditor.prototype);
   return Object.assign(ed, {
     ranges: [new Float32Array(1326).fill(0.25), new Float32Array(1326).fill(1)], player: 0, drawn: 0,
+    past: [[], []], future: [[], []], olderThan: [null, null],
     textEl: { value: text }, errorEl: { hidden: true, textContent: '' }, render() { this.drawn++; },
   });
 }

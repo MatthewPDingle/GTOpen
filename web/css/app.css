@@ -447,6 +447,8 @@ textarea {
 .range-editor-wrap { display: grid; grid-template-columns: minmax(380px, 1fr) 240px; gap: 10px; }
 .range-tools { display: flex; flex-direction: column; }
 #range-combo-count { margin-left: auto; }
+#range-undo, #range-redo { line-height: 14px; } /* the arrows come from a font with higher lines */
+#range-note { margin: 0; }
 
 .range-tabs { display: flex; gap: 6px; margin-bottom: 9px; align-items: center; }
 .rtab {

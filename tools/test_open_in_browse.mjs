@@ -20,16 +20,27 @@ const part = start => { const at = app.indexOf(start), end = app.indexOf('\n}', 
     savedSolves: [{ name: 'a flop', players: 2 }], state: {}, labCheckedFor: '', localStorage: { setItem() {} },
     api: { load: async name => { did.push(name); tab = clicked; }, status: async () => ({ spot_request: {} }), locks: async () => [] },
     browser: { reset: () => did.push('reset'), setPositions() {}, refresh: () => did.push('read again') },
-    isThreeWay: () => false, applySpotToSetup: async () => did.push('SETUP'), pollStatus: async () => did.push('status'),
+    isThreeWay: () => false, applySpotToSetup: async (spot, { from }) => did.push(`SETUP, from ${from}`), pollStatus: async () => did.push('status'),
     clearError() {}, toast() {}, reportError: e => { throw e; },
   };
   let clicked = 'setup';
   const loadPicked = new Function('page', `with (page) { ${app.slice(at, end)}; return loadPicked; }`)(page);
   await loadPicked();
-  assert.deepEqual(did.splice(0), ['a flop', 'reset', 'SETUP', 'status'], 'still in SETUP: the tab reads it when it is opened');
+  const order = ['a flop', 'reset', 'SETUP, from the loaded solve', 'status'];
+  assert.deepEqual(did.splice(0), order, 'still in SETUP: the tab reads it when it is opened');
   clicked = 'browse';
   await loadPicked();
-  assert.deepEqual(did, ['a flop', 'reset', 'SETUP', 'status', 'read again']);
+  assert.deepEqual(did, [...order, 'read again']);
+}
+// ----- undo in SETUP by a key says what it took back and whose range; key or button, SETUP is compared with the solve again -----
+{
+  const at = app.indexOf('  onStep: '), end = app.indexOf('\n  },', at), did = [];
+  assert.ok(at > 0 && end > at);
+  const page = { toast: said => did.push(said), scheduleSessionRefresh: () => did.push('compared'), document: { querySelector: () => ({ textContent: 'BB \u00b7 OOP' }) } };
+  const { onStep } = new Function('page', `with (page) { return {${app.slice(at, end)}\n  } }; }`)(page);
+  onStep('undo', 'clear', true);
+  onStep('redo', 'painting', false);
+  assert.deepEqual(did, ['undid: clear (BB \u00b7 OOP)', 'compared', 'compared']);
 }
 // ----- a spot built and solved while a big save is still being written is not saved by it -----
 {
@@ -125,8 +136,13 @@ const part = start => { const at = app.indexOf(start), end = app.indexOf('\n}', 
 }
 // ----- OPEN IN BROWSE from a report or a hand, and a spot picked from the Preflop Lab's: what fails is said, and RETRY tries it again -----
 {
-  let did = [], failing = '', said = null, pick;
-  const step = (name, out = true) => async () => { if (failing === name) throw new Error(`${name} failed`); did.push(name); return out; };
+  let did = [], failing = '', said = null, pick, from;
+  const step = (name, out = true) => async (...given) => {
+    if (failing === name) throw new Error(`${name} failed`);
+    if (/^(applySpot|fillMultiwayForm)$/.test(name)) ({ from } = given.at(-1));
+    did.push(name);
+    return out;
+  };
   const page = {
     applySpot: step('applySpot'), fillMultiwayForm: step('fillMultiwayForm'), buildTree: step('buildTree'), browsePath: step('browsePath', ['its place']),
     applyExportedSpot: step('applyExportedSpot'), applyExportedThreeWay: step('applyExportedThreeWay'),
@@ -140,21 +156,22 @@ const part = start => { const at = app.indexOf(start), end = app.indexOf('\n}', 
     ${part("$('preset-select').addEventListener('change'")}); return [openReportSpot, openHandSpot]; }`)(page);
   const hand = { spot: { starting_pot: 6 }, board: 'AhKd2c', menus: [{}], steps: [], player: 1, cell: 'AA' };
   const solved = ['startSolve', 'browse'];
-  for (const [open, stops, ends] of [
-    [() => openReportSpot({ starting_pot: 6 }, 'AhKd2c', [1]), ['applySpot'], solved],
-    [() => openHandSpot(hand), ['applySpot', 'browsePath'], solved],
-    [() => openHandSpot({ ...hand, spot: { ranges: ['AA', 'KK', 'QQ'] } }), ['fillMultiwayForm', 'browsePath'], solved],
+  for (const [open, stops, ends, named] of [
+    [() => openReportSpot({ starting_pot: 6 }, 'AhKd2c', [1]), ['applySpot'], solved, "the report's spot"],
+    [() => openHandSpot(hand), ['applySpot', 'browsePath'], solved, 'the hand from My Hands'],
+    [() => openHandSpot({ ...hand, spot: { ranges: ['AA', 'KK', 'QQ'] } }), ['fillMultiwayForm', 'browsePath'], solved, 'the hand from My Hands'],
     [() => pick('pfl:0'), ['applyExportedSpot'], ['applyExportedSpot']],
     [() => pick('pfl:1'), ['applyExportedThreeWay'], ['applyExportedThreeWay']],
   ]) {
     for (const at of stops) {
-      did = []; said = null; failing = at;
+      did = []; said = null; failing = at; from = undefined;
       await open();
       assert.equal(said?.message, `${at} failed`);
       assert.ok(!did.includes('startSolve') && !did.includes('browse'), 'nothing is solved or shown');
       did = []; failing = '';
       await said.retry();
       assert.deepEqual(did.slice(-ends.length), ends);
+      assert.equal(from, named, 'undo in SETUP says which spot brought the ranges');
     }
   }
   assert.deepEqual([page.browser.path, page.browser.player, page.browser.selectedCell], [['its place'], 1, 'AA']);
@@ -179,23 +196,34 @@ const part = start => { const at = app.indexOf(start), end = app.indexOf('\n}', 
   const scope = new Proxy(page, { has: (t, k) => k in t || !(k in globalThis), get: (t, k) => (k in t ? t[k] : typeof k === 'symbol' ? undefined : rest) });
   const put = new Function('page', `with (page) { ${['async function putRanges', 'async function applyExportedSpot', 'async function applyExportedThreeWay', 'let restoredFour = []',
     'async function fillMultiwayForm', 'async function applySpotToSetup', 'async function applySpot('].map(x => (app.includes(x) ? part(x) : '')).join('')}
-    return { applyExportedSpot, applyExportedThreeWay, applySpotToSetup, applySpot }; }`)(scope);
+    return { applyExportedSpot, applyExportedThreeWay, applySpotToSetup, applySpot, fillMultiwayForm }; }`)(scope);
   const two = ([range_oop, range_ip]) => ({ range_oop, range_ip });
-  for (const [what, first, n, fill] of [
-    ['a report or a hand', 0, 2, r => put.applySpot(two(r), 'AhKd2c')],
-    ['a spot of the Preflop Lab', 0, 2, r => put.applyExportedSpot(two(r))],
-    ['one of three players', 2, 3, r => put.applyExportedThreeWay({ positions: ['SB', 'BB', 'CO'], stacks_bb: [9, 9, 9], ranges: r })],
-    ['a save', 0, 2, r => put.applySpotToSetup(two(r))],
-    ['a save of three players', 2, 3, r => put.applySpotToSetup({ ranges: r })],
-    ['a save of four', 5, 4, r => put.applySpotToSetup({ ranges: r })],
+  const from = 'the loaded solve', lab = 'the Preflop Lab spot';
+  for (const [what, first, n, fill, named = from] of [
+    ['a report or a hand', 0, 2, r => put.applySpot(two(r), 'AhKd2c', { from })],
+    ['a spot of the Preflop Lab', 0, 2, r => put.applyExportedSpot(two(r)), lab],
+    ['one of three players', 2, 3, r => put.applyExportedThreeWay({ positions: ['SB', 'BB', 'CO'], stacks_bb: [9, 9, 9], ranges: r }), lab],
+    ['a save', 0, 2, r => put.applySpotToSetup(two(r), { from })],
+    ['a save of three players', 2, 3, r => put.applySpotToSetup({ ranges: r }, { from })],
+    ['a save of four', 5, 4, r => put.applySpotToSetup({ ranges: r }, { from })],
   ]) {
     const held = () => Array.from({ length: n }, (_, i) => editor.textFor(first + i));
+    // what the page starts with, or the spot the server holds then, is no step for undo
+    await put.fillMultiwayForm({ ranges: PAIRS.slice(0, n).reverse() });
+    await put.applySpotToSetup(n > 2 ? { ranges: PAIRS.slice(0, n).reverse() } : two(['KK', 'AA']));
     page.selectRangeTab(first + 1);
+    assert.equal(editor.step('undo'), false, what);
     await fill(PAIRS.slice(0, n));
     assert.deepEqual(held(), PAIRS.slice(0, n), what);
     assert.deepEqual([lit, editor.player], [first, first], `${what}: the first tab is lit, and its range on show`);
     await assert.rejects(fill([...PAIRS.slice(1, n), '??']), /no such hand/, what);
     assert.deepEqual(held(), Array(n).fill(''), `${what}: BUILD TREE then says that a range is empty`);
+    // undo: back to the spot before the one that could not be read, and to the ranges before that one, each in one step
+    assert.deepEqual(editor.past[first].map(step => step.from), [named, named], what);
+    assert.ok(editor.step('undo'));
+    assert.deepEqual(held(), [PAIRS[0], ...Array(n - 1).fill('')], `${what}: only the range on show goes back`);
+    assert.ok(editor.step('undo'));
+    assert.equal(editor.textFor(first), PAIRS[n - 1], what);
   }
   // a save's own way of writing them stays: SETUP does not look edited
   await put.applySpotToSetup(two(['aa', 'kk']));

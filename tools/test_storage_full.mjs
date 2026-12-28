@@ -60,7 +60,7 @@ const part = (from, to) => { const at = app.indexOf(from), end = app.indexOf(to,
 const sent = [], nothing = () => {};
 const page = {
   localStorage: { getItem: () => null, setItem() { throw new Error('The quota has been exceeded.'); } },
-  $: () => ({ classList: { contains: () => false } }), state: {}, browser: { reset() {}, setPositions() {} }, pflSpots: () => [],
+  $: () => ({ classList: { contains: () => false } }), state: {}, browser: { reset() {}, setPositions() {} }, editor: { settle() {} }, pflSpots: () => [],
   api: { buildSpot: async () => ({}) }, currentSpotRequest: () => ({ range_oop: 'AA', range_ip: 'KK' }), labCheckedFor: null, positionsReady: null,
   applyExportedSpot: ex => { sent.push(ex.name); }, applyExportedThreeWay: ex => { sent.push(ex.name); },
 };
