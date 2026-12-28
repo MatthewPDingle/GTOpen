@@ -257,6 +257,7 @@ fn header(s: &MwSolver, exploit_pct_pot: Option<f64>) -> MwSaveHeader {
     };
     let mut config = s.spot.config.clone();
     config.tree.old_unequal_stacks.get_or_insert(false);
+    config.tree.old_chip_limit.get_or_insert(false);
     MwSaveHeader {
         config,
         iteration: s.iteration,
@@ -412,9 +413,10 @@ fn read_head(r: &mut impl BufRead) -> Result<(bool, MwSaveHeader), String> {
     let (small, line) = read_header_line(r)?;
     let mut hdr: MwSaveHeader =
         serde_json::from_str(&line).map_err(|e| format!("bad save header: {e}"))?;
-    // a save that does not say was built the old way (see the field)
+    // a save that does not say was built the old way (see the fields)
     let old = (hdr.rules.as_ref()).is_none_or(|rules| !rules.threshold_of_stake);
     hdr.config.tree.old_unequal_stacks.get_or_insert(old);
+    hdr.config.tree.old_chip_limit.get_or_insert(true);
     Ok((small, hdr))
 }
 

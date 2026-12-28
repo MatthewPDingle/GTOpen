@@ -134,9 +134,9 @@
               <button id="range-clear" class="btn ghost">clear</button>
               <button id="range-all" class="btn ghost">fill 100%</button>
             </div>
-            <textarea id="range-text" aria-label="Range text" spellcheck="false" data-tip="Examples: AA · TT+ · A5s-A2s · 99-66 · ATs+ · KQo · AhKh (exact combo) · QQ:0.5 (50% weight). Comma-separated; later entries overwrite earlier ones." placeholder="AA,AKs,KQs:0.5,A5s-A2s,JJ-88…"></textarea>
+            <textarea id="range-text" aria-label="Range text" spellcheck="false" data-tip="Examples: AA · TT+ · A5s-A2s · 99-66 · ATs+ · KQo · AhKh (exact combo) · QQ:0.5 (50% weight) · [50]QQ,JJ[/50] (50% for all of them). Later entries overwrite earlier ones. Ranges copied from PioSOLVER, GTO+, GTO Wizard, Flopzilla or Equilab can be pasted as they are." placeholder="AA,AKs,KQs:0.5,A5s-A2s,JJ-88…"></textarea>
             <div class="btn-row">
-              <button id="range-apply-text" class="btn" data-tip="Replaces this player's entire range with the parsed text.">apply text</button>
+              <button id="range-apply-text" class="btn" data-tip="Replaces this player's entire range with the text. If a part of it cannot be read, the range stays as it was and the part is named.">apply text</button>
               <span id="range-combo-count" class="mono dim" tabindex="0" data-tip="Weighted combos, before board card removal.">0 combos</span>
             </div>
           </div>
@@ -281,6 +281,10 @@
             <button class="vm-item" data-orient="vertical"><span class="vm-ico">‖</span>Vertical</button>
             <button class="vm-item" data-orient="horizontal"><span class="vm-ico">☰</span>Horizontal</button>
           </div>
+        </div>
+        <div class="view-menu-wrap" id="copy-range">
+          <button type="button" class="view-menu-btn" aria-haspopup="true" aria-expanded="false" data-tip="Copies the hands at this decision as text, for Setup's range box or another program: every hand that gets here, those that take one action, or how often each hand takes it.">⧉ copy range ▾</button>
+          <div class="view-menu copy-menu hidden"></div>
         </div>
       </div>
       <div id="villain-locks"></div>
@@ -534,6 +538,10 @@
         <div class="pfl-nodehead">
           <span id="pfl-nodetitle"></span>
           <div id="pfl-locks" class="locks-bar hidden" role="group" aria-label="Preflop locks"></div>
+          <div class="view-menu-wrap hidden" id="pfl-copy-range">
+            <button type="button" class="view-menu-btn" aria-haspopup="true" aria-expanded="false" data-tip="Copies the hands at this decision as text, for Setup's range box or another program: every hand that gets here, those that take one action, or how often each hand takes it.">⧉ copy range ▾</button>
+            <div class="view-menu copy-menu hidden"></div>
+          </div>
         </div>
         <div id="pfl-seats"></div>
         <div class="pfl-gridbar hidden" id="pfl-fillseg">
