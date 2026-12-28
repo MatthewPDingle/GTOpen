@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.78.1 - 2026-12-28
+
+- A loaded solve could say "SETUP changed" though nobody had touched it, and the button then built the spot anew: the solution, the locks and the player model were gone. It happened when a range held a hand at less than 0.05%, as ranges copied in from elsewhere can, and with solves saved by the command-line tool. Refreshing the page had the same effect. Now such a solve goes on with RE-SOLVE like any other, for two players and for three.
+- Loading a solve, or solving again, at the very moment WHY finishes its work no longer leaves WHY's copy of the old solve in memory.
+- Thanks to Atatapupu, who found both (pull request 385). The first one works after a refresh of the page, the second the next time GTOpen is restarted.
+
 ## 1.78.0 - 2026-12-28
 
 - Seven-deuce after the flop, for two players. A flop you send to Setup/Solve Postflop from a seven-deuce game in the Preflop Lab is now solved with the prize: 7-2 bluffs far more often, and the other player calls a little more.

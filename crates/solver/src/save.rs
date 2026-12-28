@@ -163,9 +163,11 @@ pub fn validate_lock_labels(
 }
 
 /// Validate a save's "trust the read" entries against `spot` and its validated
-/// lock labels: a level between 0 and 1, and a free villain only for the
-/// player whose profile locks that level is about.
+/// lock labels: a level between 0 and 1, there at all when the file's `magic`
+/// says so, and a free villain only for the player whose profile locks that
+/// level is about.
 pub fn validate_trust(
+    magic: &[u8],
     spot: &Spot,
     lock_labels: &[(u32, String)],
     trust: Option<f32>,
@@ -175,6 +177,9 @@ pub fn validate_trust(
         if !t.is_finite() || !(0.0..=1.0).contains(&t) {
             return Err(format!("trust must be between 0 and 1, got {t}"));
         }
+    }
+    if magic == MAGIC_TRUST && trust.is_none() {
+        return Err("the trust level of this save is missing".into());
     }
     if let Some(v) = free_villain {
         let mut read = (lock_labels.iter())
@@ -348,6 +353,7 @@ impl Solver {
         validate_lock_labels(&spot, &header.locks, &header.lock_labels)
             .map_err(|e| format!("bad lock_labels section: {e}"))?;
         validate_trust(
+            &magic,
             &spot,
             &header.lock_labels,
             header.trust,

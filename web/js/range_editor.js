@@ -16,6 +16,7 @@ export class RangeEditor {
     this.brushValEl = opts.brushValEl;
     // one weights array of 1326 per range tab (two unless `slots` says more)
     this.ranges = Array.from({ length: opts.slots || 2 }, () => new Float32Array(1326));
+    this.savedRanges = []; // per tab: the text a held or saved spot wrote its range in
     this.player = 0;
     this.painting = false;
     this.paintValue = 1.0;
@@ -135,13 +136,15 @@ export class RangeEditor {
     this.syncText();
   }
 
-  async applyText() {
+  async applyText({ saved = false } = {}) {
     // capture the target: switching the OOP/IP tab while the parse is in
     // flight must not land these weights on the newly selected player
     const player = this.player;
     try {
-      const res = await api.parseRange(this.textEl.value);
+      const text = this.textEl.value;
+      const res = await api.parseRange(text);
       this.ranges[player] = Float32Array.from(res.weights);
+      if (saved) this.keepSavedText(player, text);
       this.errorEl.hidden = true;
       this.render();
     } catch (e) {
@@ -150,16 +153,22 @@ export class RangeEditor {
     }
   }
 
-  setWeightsFromText(text) {
+  /** `saved`: the text is that of a spot the server or a file holds. */
+  setWeightsFromText(text, options) {
     this.textEl.value = text;
-    return this.applyText();
+    return this.applyText(options);
+  }
+
+  keepSavedText(slot, text) {
+    this.savedRanges[slot] = { text, weights: this.ranges[slot].slice() };
   }
 
   /** Set one tab's range from text without showing that tab (a parse
    *  failure rejects; empty text empties the range). */
-  async setRangeText(slot, text) {
+  async setRangeText(slot, text, { saved = false } = {}) {
     if (!String(text || '').trim()) this.ranges[slot] = new Float32Array(1326);
     else this.ranges[slot] = Float32Array.from((await api.parseRange(text)).weights);
+    if (saved) this.keepSavedText(slot, text);
     if (this.player === slot) { this.render(); this.syncText(); }
   }
 
@@ -177,6 +186,11 @@ export class RangeEditor {
 
   // Range text for sending to the server.
   textFor(p) {
+    // A held spot can write the same range another way (another order, "TT+",
+    // a hand at 0.03% as ":0"). Rewritten, SETUP would look edited and
+    // RE-SOLVE would build the spot anew, without its solution and its locks.
+    const saved = this.savedRanges[p];
+    if (saved && this.ranges[p].every((w, i) => w === saved.weights[i])) return saved.text;
     return weightsToText(Array.from(this.ranges[p]));
   }
 }

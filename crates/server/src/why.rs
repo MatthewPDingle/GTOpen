@@ -204,6 +204,7 @@ fn run(
         }
     };
     let locks = lock_gen.load(Ordering::Relaxed);
+    let runs = lock_unpoisoned(&app.status).solves;
     let plan = {
         let mut s = lock_unpoisoned(solver);
         // the pieces lean on suit-symmetric strategies, as /api/node does
@@ -252,7 +253,7 @@ fn run(
         None
     } else {
         Some(line_copy(
-            app, solver, &path, req, &plan, locks, &moved, &newest, &set,
+            app, solver, &path, req, &plan, locks, runs, &moved, &newest, &set,
         )?)
     };
     // on the copy the two actions are the ones asked for, both played
@@ -378,13 +379,34 @@ fn line_copy(
     req: &WhyRequest,
     plan: &ReasonsPlan,
     locks: u64,
+    runs: u32,
     moved: &(dyn Fn() -> bool + Sync),
     newest: &(dyn Fn() -> bool + Sync),
     set: &dyn Fn(WhyProgress),
 ) -> Result<Arc<Solver>, ApiError> {
     let actions = plan.unsolved();
     let from = Arc::downgrade(solver);
+    let mut solved_to = lock_unpoisoned(&app.status).exploit_pct;
+    // LOAD and RE-SOLVE clear the private copy under the session lock.
+    // A fast worker can finish before its watcher ever runs. Check under
+    // that same lock when taking or publishing a copy so an old worker
+    // cannot evict the new session's copy or put the previous one back.
+    let current_session = || {
+        let session = lock_unpoisoned(&app.session);
+        if !newest() {
+            return Err(conflict(SUPERSEDED));
+        }
+        let same = session.as_ref().is_some_and(|s| {
+            Arc::ptr_eq(&s.solver, solver) && s.lock_gen.load(Ordering::Relaxed) == locks
+        });
+        let status = lock_unpoisoned(&app.status);
+        if !same || status.state == "running" || status.solves != runs {
+            return Err(conflict(MOVED));
+        }
+        Ok(session)
+    };
     {
+        let _session = current_session()?;
         let mut kept = lock_unpoisoned(&app.why.aside);
         match kept.as_ref() {
             Some(a)
@@ -414,7 +436,6 @@ fn line_copy(
     // The new line starts behind the rest, so the aim is tighter than the
     // session's own accuracy. A loaded save does not say how accurate it is:
     // measured here, before the copy is changed.
-    let mut solved_to = lock_unpoisoned(&app.status).exploit_pct;
     if solved_to <= 0.0 {
         solved_to = copy.exploitability() / copy.spot.tree.config.starting_pot * 100.0;
     }
@@ -463,6 +484,7 @@ fn line_copy(
     }
     copy.ensure_symmetric();
     let copy = Arc::new(copy);
+    let _session = current_session()?;
     *lock_unpoisoned(&app.why.aside) = Some(Aside {
         solver: from,
         path: path.to_string(),
@@ -795,6 +817,59 @@ mod tests {
         state.why.newest.store(3, Ordering::SeqCst);
         let err = run(&state, 2, &solver, &lock_gen, &req).unwrap_err();
         assert_eq!(err, conflict(SUPERSEDED));
+    }
+
+    #[test]
+    fn a_private_solve_cannot_put_the_old_copy_back_after_load() {
+        let (state, old, path) = range_bet_session();
+        let req = request(&old, path);
+        let lock_gen = lock_unpoisoned(&state.session)
+            .as_ref()
+            .unwrap()
+            .lock_gen
+            .clone();
+
+        // LOAD won the race after the request obtained the previous
+        // solver but before its background task got to run.
+        let (replacement, _) = session();
+        let next = lock_unpoisoned(&replacement.session).take().unwrap();
+        install_session(&state, next, StatusInfo::default());
+        let err = run(&state, 0, &old, &lock_gen, &req).unwrap_err();
+        assert_eq!(err, conflict(MOVED));
+        assert!(lock_unpoisoned(&state.why.aside).is_none());
+        assert!(!state.why.running());
+    }
+
+    #[test]
+    fn a_load_while_why_works_is_checked_even_if_the_watcher_misses_it() {
+        let (state, old, path) = range_bet_session();
+        let req = request(&old, path);
+        let plan = lock_unpoisoned(&old)
+            .reasons_plan(&req.path, req.base, req.target)
+            .unwrap();
+        let (replacement, _) = session();
+        // The first progress update comes after the copy was made.
+        // Model the watcher missing the switch, independent of timing.
+        let load = |_: WhyProgress| {
+            if let Some(next) = lock_unpoisoned(&replacement.session).take() {
+                install_session(&state, next, StatusInfo::default());
+            }
+        };
+        let result = line_copy(
+            &state,
+            &old,
+            &serde_json::to_string(&req.path).unwrap(),
+            &req,
+            &plan,
+            0,
+            0,
+            &|| false,
+            &|| true,
+            &load,
+        );
+        assert!(lock_unpoisoned(&replacement.session).is_none());
+        assert_eq!(result.err(), Some(conflict(MOVED)));
+        assert!(lock_unpoisoned(&state.why.aside).is_none());
     }
 
     #[test]
