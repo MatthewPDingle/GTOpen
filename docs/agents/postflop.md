@@ -164,6 +164,19 @@ Where those hands leave no room, the model misses its percentage and
 target mix instead: on K72 rainbow a model folding 70% folded such hands in one
 river spot out of four.
 
+`fold_to_bet` is for a bet of the usual size of today, `USUAL_BET`. Every other size
+moves the folds, for all profiles, old ones too (`fold_at`): more to a bigger
+bet, fewer to a smaller one. An all-in counts as half its size and a raise of
+the player's own bet as 27% of it (`counts_as`), and the raises follow the hands
+that stay (`raise_at`). The numbers are counted, not judged:
+[bet_sizes.md](../bet_sizes.md). Change them there, in `query.rs` and in
+`postflop_context.js` together (the page's test compares the two). `fold_to_pot`
+(optional) is one player's own fold to a pot-size bet, the average of the
+streets. The same number as `fold_to_bet` gives a player who does not look at
+the size at all, which is how every model played until 1.85.1. A solve or a save
+keeps the locks a model gave it; only putting a model on uses these rules. Spots
+for three and four players have no models.
+
 ## Setup and the held spot
 
 RE-SOLVE goes on only while Setup describes the spot the server holds

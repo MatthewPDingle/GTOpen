@@ -240,7 +240,8 @@ re-solve and history.
 
 The same player continued past the flop, end to end:
 - `query::PostflopStats` (c-bet/barrel per street, fold-vs-bet per street —
-  applies at every raise depth, raise-vs-bet, donk/stab, bet-size pref) —
+  by the size of the bet or raise since 1.86.0, raise-vs-bet, donk/stab,
+  bet-size pref) —
   carried in `SeatProfile.postflop` (serde-defaulted; legacy saves load).
 - `Solver::lock_profile(villain, stats, aggressor)`: walks the
   orbit-representative tree with probability-weighted reaches, classifies
@@ -370,20 +371,18 @@ solver: warn before a CPU fallback") and the memory file (SOLVER_THREADS).
   solve is logged with the reason and solved on the CPU, and each board
   records its engine. Still open: tell the user on the page before the run
   starts, so a report does not crawl on the CPU unnoticed.
-- **Size-sensitive fold-vs-bet**: postflop profiles use ONE fold-vs-bet
-  number per street regardless of the size faced, but real players fold
-  more to pot-sized bets than to 33% stabs. Add per-size anchors (e.g.
-  fold-vs-33% / fold-vs-100%, interpolated by the actual size at each
-  node) in `lock_profile`'s target construction. Same family as the
-  preflop fold-to-4bet split — build either when a real opponent's reads
-  demand it. PREFLOP HAS THE SAME BLINDNESS: the VS_3BET bucket target
+- **Size-sensitive fold-to-3bet+**: after the flop the folds of a player model
+  follow the size of the bet (`PostflopStats::fold_at`,
+  [docs/bet_sizes.md](docs/bet_sizes.md)). Before the flop they do not yet
+  (build it when a real opponent's reads demand it): the VS_3BET bucket target
   is a flat `1 − fold-to-3bet%` continue mass (mod.rs `targets[VS_3BET]`)
   regardless of re-raise SIZE (min-3-bet vs pot-sized) or DEPTH (3-bet /
   4-bet / 5-bet / jam all share it; fold-vs-jam is really much higher for
   most players), and unlike VS_RAISE/SQUEEZE it skips `gated_cont`'s
   equilibrium/naiveté blending entirely. Known artifact: hero mode with
   multiple re-raise sizes will spam the SMALLEST size since fold equity
-  is size-invariant. Fix = same per-size/per-depth anchor scheme.
+  is size-invariant. Fix = folds by size and depth here too, counted first in
+  the same hands (`tools/phh/bet_sizes.py` does it after the flop).
 
 ## 9. Player-pool archetypes -> live read training -> per-type counters (Matthew's roadmap, 2026-09-06)
 
