@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.84.0 - 2026-12-28
+## 1.85.0 - 2026-12-28
 
 - After the flop, Browse now opens by itself as soon as a solve is close enough to read, at about 1.5% of the pot. The solve goes on to your target underneath and ends with the same result as before. This works for two and for three players, not for four yet.
 - It opens once per solve, and only from Setup/Solve Postflop. If you are on another tab, you stay there. If you are typing, have changed the setup or have just clicked or scrolled, it waits.
@@ -11,6 +11,13 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - With a graphics card, the first numbers of a big flop now wait until they say something, and much better ones follow sooner. Before, the first ones could stay on screen for a long time.
 - Without a graphics card, Browse now answers while a two-player solve runs. Before, a decision could stay empty until the solve was over.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 405).
+
+## 1.84.0 - 2026-12-28
+
+- Practice one decision from Browse. DRILL HERE, under the actions, opens PRACTICE at the decision you are looking at: you play the player to act, get one hand after another there, and play each on to its end against the solve. Your answers are graded as in any other round.
+- The cards you get are the ones the solve brings to that decision, as often as it brings them. If "Your hands" in Practice is on CLOSE ONES, that counts here too.
+- The button shows for solved spots with two players, and not after an action the solve hardly ever takes: nobody has learned how to play on from there. It is not there either at a decision you locked, for a seat that plays a player model, or after a lock change until you solve again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 411).
 
 ## 1.83.3 - 2026-12-28
 

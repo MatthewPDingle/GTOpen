@@ -146,7 +146,7 @@ two builds of the server on ten spots and compares rounds, times and strategies.
 After the flop (`due_to_read`) the first copy waits until the solve is within
 10% of the pot or was checked three times. A later one comes after 8 instead of
 20 times the copy's length when the gap is a quarter of what the last copy had,
-or when Browse may open now. Before 1.84.0 the first came after a second,
+or when Browse may open now. Before 1.85.0 the first came after a second,
 however far off the solve still was, and with a copy of six seconds the next
 one two minutes later.
 

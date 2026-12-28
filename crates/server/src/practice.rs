@@ -53,15 +53,9 @@ fn two_cards(text: &str) -> Result<Cards, String> {
     }
 }
 
-/// The open postflop solve, if it can be practiced against now, and a name for
-/// it that no other solve ever has.
-fn open_solve(state: &AppState) -> Result<(Arc<Mutex<Solver>>, String), ApiError> {
-    if lock_unpoisoned(&state.status).state == "running" {
-        return Err((
-            StatusCode::CONFLICT,
-            "A solve is running. Practice can deal from it when it has stopped.".into(),
-        ));
-    }
+/// The open postflop solve and a name for it that no other solve ever has: a
+/// hand, and a decision Browse shows, belong to it.
+pub(crate) fn named_solve(state: &AppState) -> Result<(Arc<Mutex<Solver>>, String), ApiError> {
     // a page left open knows names from before a restart
     static STARTED: std::sync::LazyLock<u128> = std::sync::LazyLock::new(|| {
         std::time::SystemTime::now()
@@ -76,6 +70,17 @@ fn open_solve(state: &AppState) -> Result<(Arc<Mutex<Solver>>, String), ApiError
     Ok((open.solver.clone(), name))
 }
 
+/// `named_solve`, if it can be practiced against now.
+fn open_solve(state: &AppState) -> Result<(Arc<Mutex<Solver>>, String), ApiError> {
+    if lock_unpoisoned(&state.status).state == "running" {
+        return Err((
+            StatusCode::CONFLICT,
+            "A solve is running. Practice can deal from it when it has stopped.".into(),
+        ));
+    }
+    named_solve(state)
+}
+
 /// Run `f` with the open solve locked, off the async threads. `f` also gets
 /// the name of this solve, which a deal hands to the page: a hand goes on only
 /// in the solve it was dealt from (`dealt_from`), since its steps mean
@@ -87,9 +92,7 @@ async fn with_solve<T: Send + 'static>(
 ) -> Result<T, ApiError> {
     let (solver, name) = open_solve(state)?;
     if dealt_from.is_some_and(|d| d != name) {
-        return Err(bad_request(
-            "Another spot was opened since this hand was dealt.",
-        ));
+        return Err(bad_request("Another spot was opened since then."));
     }
     tokio::task::spawn_blocking(move || {
         let mut s = browse_lock(&solver);
@@ -158,25 +161,39 @@ pub(crate) struct DealRequest {
     /// Only cards for which the two best actions are worth about the same.
     #[serde(default)]
     close: bool,
+    /// Deal to this decision and no other, for the player who acts there
+    /// (Browse's DRILL HERE); `seat` and `street` then do not count.
+    #[serde(default)]
+    path: Option<Vec<PathStep>>,
+    /// The solve `path` was read from (`solve` of `/api/node`): it means
+    /// something else in another one.
+    #[serde(default)]
+    solve: Option<String>,
 }
 
 pub(crate) async fn deal(
     State(state): State<Arc<AppState>>,
     Json(req): Json<DealRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let out = with_solve(&state, None, move |s, name| {
+    let out = with_solve(&state, req.solve.clone(), move |s, name| {
         if req.street > 2 || req.seat.is_some_and(|p| p > 1) {
             return Err("no such seat or street".into());
         }
         let mut rng = fresh_rng();
-        // either seat: not the one that plays a player model
-        let any = rng.below(2) as usize;
-        let seat = req
-            .seat
-            .unwrap_or_else(|| if s.plays_a_model(any) { 1 - any } else { any });
-        // a spot that begins on the turn or river has no earlier street
-        let street = req.street.max(s.spot.tree.nodes[0].street);
-        let mut d = s.deal_hand(seat, street, &mut rng)?;
+        let mut d = match &req.path {
+            Some(path) => s.deal_at(path, &mut rng)?,
+            None => {
+                // either seat: not the one that plays a player model
+                let any = rng.below(2) as usize;
+                let seat = req
+                    .seat
+                    .unwrap_or_else(|| if s.plays_a_model(any) { 1 - any } else { any });
+                // a spot that begins on the turn or river has no earlier street
+                let street = req.street.max(s.spot.tree.nodes[0].street);
+                s.deal_hand(seat, street, &mut rng)?
+            }
+        };
+        let seat = d.hero;
         let view = s.node_view(&d.path)?;
         let worth: Vec<_> = s
             .exploit_view(&d.path, seat)?
@@ -567,6 +584,29 @@ mod tests {
         assert!(went_on["history"].is_array(), "{went_on}");
         open_and_deal(&state, "Js8s4d2c7h").await;
         let (_, words) = act_in(open).await.unwrap_err();
+        assert!(words.contains("Another spot was opened"), "{words}");
+    }
+
+    /// Browse goes on showing a spot after another window opened a new one: its
+    /// DRILL HERE deals in the solve it was read from, or not at all.
+    #[tokio::test]
+    async fn a_drill_belongs_to_the_solve_browse_shows() {
+        let state = Arc::new(AppState::default());
+        open_and_deal(&state, "Ks8s4d2c7h").await;
+        let root = serde_json::from_value(serde_json::json!({"path": []})).unwrap();
+        let Json(shown) = get_node(State(state.clone()), Json(root)).await.unwrap();
+        assert!(shown.drill);
+        let drill = |solve: String| {
+            let ask = serde_json::json!({"path": [], "solve": solve});
+            deal(
+                State(state.clone()),
+                Json(serde_json::from_value(ask).unwrap()),
+            )
+        };
+        let Json(dealt) = drill(shown.solve.clone()).await.unwrap();
+        assert_eq!(dealt["solve"], shown.solve);
+        open_and_deal(&state, "Js8s4d2c7h").await;
+        let (_, words) = drill(shown.solve).await.unwrap_err();
         assert!(words.contains("Another spot was opened"), "{words}");
     }
 
