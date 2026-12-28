@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.89.1 - 2026-12-28
+
+- Macs: GTOpen asks how much memory there is, as it does on Windows and Linux. Until now it went by two fixed numbers, whatever the Mac had.
+- Preflop Lab: every game over about 2.4 GB was turned down on a Mac. A game may now take up to about 5 GB on a Mac with 16 GB of memory and about 20 GB on one with 64 GB, more when a lot of it is free.
+- After the flop a tree could take up to 48 GB on any Mac, also on one with 8 GB. It may now take about half of the Mac's memory, more when a lot is free, and 48 GB at most. A tree that is too big is turned down before it is built, with the numbers.
+- Nothing changes on Windows and Linux. Needs GTOpen restarted.
+
 ## 1.89.0 - 2026-12-28
 
 - Preflop Lab, tournaments: flops three players see are now valued by the net trained on solved three-player flops, as in cash games since 1.56.0. Until now a game with payouts counted them as checked down to the river, so weak offsuit hands looked too good there, and strong hands and small pairs not good enough. The prizes also took too much from every hand on such a flop, as if three players put their stacks in as often as two do. That now counts half as often.

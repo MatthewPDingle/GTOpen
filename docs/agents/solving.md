@@ -190,6 +190,31 @@ cycles before and after: `river_srp.json`, 100 rounds, 84 and 0.9;
 Each with the check at its end. `/usr/bin/time -l` counts cycles, which hold on
 a busy machine where seconds do not.
 
+## How much memory a solve may take
+
+`mem_cap_mb` in the server (80% of what `solver::sysmem` finds, 48 GB at most)
+is for a solve that takes the place of the open one. The tables of the open spot
+are added (`credit_mb`), since they go first. `mem_cap_beside_mb` is for memory
+on top of all that is open: a report, a size comparison, the check of My Hands,
+WHY's private copy, PCFR+'s third arena, a four-player save (read before the open
+spot goes). A new caller has to pick one of the two. `SOLVER_MEM_MB` stands in
+for both. The Preflop Lab takes 40% for its tables (`limit_arena_mb`).
+
+- LINUX AND WINDOWS say what is free, without what GTOpen holds, so there the
+  two caps are the same number.
+- A MAC keeps little free and squeezes what lies unused in its programs when
+  one asks for more. `avail_mem_mb` is what GTOpen can have in all there: what
+  Activity Monitor leaves out of "Memory Used" plus what GTOpen holds, and at
+  least five eighths of the machine unless they are wired or squeezed already.
+  What GTOpen holds is in the number, so a Mac's credit is nothing
+  (`gained_mb`). Counted twice, the next spot could be larger than the open one
+  by 80% of it.
+- Not to be used on a Mac: the "inactive" pages as free memory (half of what a
+  program has just written is among them), the purgeable ones on top of the
+  inactive (they are among them), the resident size as what GTOpen holds (memory
+  the allocator gave back stays in it).
+- Tests: `sysmem`, `tests/mac_memory.rs`, `memory_cap_tests` in the server.
+
 ## Re-solves and edited spots
 
 Re-solves and edited spots go on from the last answer (same file, `warm.rs`):

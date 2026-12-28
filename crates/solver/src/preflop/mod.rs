@@ -5413,7 +5413,7 @@ fn settle_pots(cfg: &PreflopConfig, invested: &[f64], live: u32) -> Option<Settl
     Some((inv, pots))
 }
 
-/// Available RAM in MB (Linux MemAvailable / Windows avail_phys; None elsewhere).
+/// Available RAM in MB (`sysmem`); None where it cannot be asked.
 fn avail_mem_mb() -> Option<f64> {
     crate::sysmem::avail_mem_mb()
 }

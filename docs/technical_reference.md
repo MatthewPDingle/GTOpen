@@ -20,6 +20,13 @@ Optional environment:
 | `PREFLOP_MAX_NODES` | RAM-derived | Preflop Lab tree-size limit; the lab shows a live estimate + this machine's caps before BUILD |
 | `PREFLOP_MAX_ARENA_MB` | ~40% of free RAM | Preflop Lab regret/strategy memory limit (MB) |
 
+Free RAM is `MemAvailable` on Linux and `ullAvailPhys` on Windows. A Mac keeps
+little free and squeezes what its programs do not use when one asks for more, so
+there it is what Activity Monitor leaves out of "Memory Used", with what GTOpen
+holds itself, and at least five eighths of the Mac's memory unless more is wired
+or compressed already: 5 GB of 8, 10 GB of 16, 40 GB of 64
+(`crates/solver/src/sysmem.rs`).
+
 ## Postflop all-in threshold units
 
 `POST /api/spot` and the nested `spot` in `POST /api/reports/run` use
