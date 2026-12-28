@@ -98,6 +98,17 @@ until a build or load succeeds.
   live inside the config. Native files can lack those labels. Load rechecks
   tree, memory and the full checkpoint before replacing the open solve.
 
+- On a flop one round, one accuracy check or one look in Browse can take
+  minutes, so all three can be left at any dealt card (`iterate_until`,
+  `progress_until`, `node_view_until`, `exploit_view_until`). STOP leaves the
+  round and skips a last check that cannot be done within `LAST_WORDS`. A
+  first round that is left leaves the spot as built. Browse lets go of the
+  game when the page hangs up (`fourNode` in `web/js/api.js` does so when the
+  user goes on to another decision) or another spot replaces it.
+- The page speaks of memory only ("Needs about 43 MB of memory", "Too big for
+  this computer"), not of arenas or precision. The choice of algorithm is
+  under Advanced.
+
 Run `cargo test -p server --bin gto-server --release --locked -- multiway4_tests::`,
 `cargo test -p solver --lib --release --locked -- multiway4::` and
 `node tools/test_four_players.mjs`. Also run the three-player tests and

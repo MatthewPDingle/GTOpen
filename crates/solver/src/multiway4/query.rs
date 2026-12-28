@@ -3,7 +3,7 @@
 
 use super::{
     eval,
-    solver::Mw4Solver,
+    solver::{Exit, Mw4Solver},
     tree::{Kind, NP},
 };
 use crate::{
@@ -183,13 +183,14 @@ impl Mw4Solver {
         )
     }
 
-    fn prices(&self, l: &Line, p: usize) -> Prices {
+    /// Not to be used once `exit` was taken.
+    fn prices(&self, l: &Line, p: usize, exit: &Exit<'_>) -> Prices {
         let spot = &self.spot;
         let node = &spot.tree.nodes[l.idx];
         let valid = eval::compatible_mass_unchecked(spot, l.board, p, l.weights());
         let nh = valid.len();
         let value = |child: usize| {
-            let mut rows = self.measure(child, l.board, p, l.weights());
+            let mut rows = self.measure(child, l.board, p, l.weights(), exit);
             // Convert both rows back to current-node pot share.
             let shift = if spot.config.tree.icm.is_some() {
                 node.put[p]
@@ -250,7 +251,30 @@ impl Mw4Solver {
         ))
     }
 
+    /// Each seat's weights once the play on this line has come here.
+    pub fn reach_at(&self, path: &[PathStep]) -> Result<[Vec<f64>; NP], String> {
+        Ok(self.line(path)?.reach)
+    }
+
+    /// The play locked at this decision, one row per action.
+    pub fn lock_at(&self, path: &[PathStep]) -> Result<Option<&[f32]>, String> {
+        let l = self.line(path)?;
+        let lock = self.locks.get(&self.lock_id(l.idx, l.board));
+        Ok(lock.map(Vec::as_slice))
+    }
+
     pub fn node_view(&self, path: &[PathStep]) -> Result<Mw4NodeView, String> {
+        Ok(self.node_view_until(path, &|| false)?.unwrap())
+    }
+
+    /// `node_view`, or None when `quit` said so before it was done. Early on
+    /// a flop it prices the whole tree, which can take as long as a round.
+    pub fn node_view_until(
+        &self,
+        path: &[PathStep],
+        quit: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Mw4NodeView>, String> {
+        let exit = Exit::when(quit);
         let l = self.line(path)?;
         let spot = &self.spot;
         let b = &spot.boards[l.board];
@@ -258,9 +282,9 @@ impl Mw4Solver {
         let (node_type, player, actions, locked) = self.describe(&l);
         let live = std::array::from_fn(|i| node.live & (1 << i) != 0);
         let players = std::array::from_fn(|p| {
-            let v = self.prices(&l, p);
+            let v = self.prices(&l, p, &exit);
             let nh = v.valid.len();
-            let eq = eval::equity(spot, l.board, node.live, p, l.weights());
+            let eq = eval::equity(spot, l.board, node.live, p, l.weights(), &exit);
             let sigma = (node.kind == Kind::Action(p)).then(|| self.average(l.idx, l.board));
             let hands = spot.hands[p]
                 .iter()
@@ -284,7 +308,10 @@ impl Mw4Solver {
                 .collect();
             PlayerView { hands }
         });
-        Ok(Mw4NodeView {
+        if exit.left() {
+            return Ok(None);
+        }
+        Ok(Some(Mw4NodeView {
             node_type,
             player,
             actions,
@@ -303,15 +330,29 @@ impl Mw4Solver {
                 .collect(),
             available_cards: matches!(node.kind, Kind::Chance(_))
                 .then(|| b.next.iter().map(|d| card_to_string(d.card)).collect()),
-        })
+        }))
     }
 
     pub fn exploit_view(&self, path: &[PathStep], p: usize) -> Result<ExploitView, String> {
+        Ok(self.exploit_view_until(path, p, &|| false)?.unwrap())
+    }
+
+    /// `exploit_view`, or None when `quit` said so before it was done.
+    pub fn exploit_view_until(
+        &self,
+        path: &[PathStep],
+        p: usize,
+        quit: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<ExploitView>, String> {
         if p >= NP {
             return Err("exploiter must be a seat in 0..4".into());
         }
         let l = self.line(path)?;
-        let v = self.prices(&l, p);
+        let exit = Exit::when(quit);
+        let v = self.prices(&l, p, &exit);
+        if exit.left() {
+            return Ok(None);
+        }
         let (node_type, player, actions, locked) = self.describe(&l);
         let nh = v.valid.len();
         let mut total = 0.0;
@@ -359,7 +400,7 @@ impl Mw4Solver {
             })
             .collect();
         let avg = |x: f64| (total > 0.0).then(|| (x / total) as f32);
-        Ok(ExploitView {
+        Ok(Some(ExploitView {
             node_type,
             player,
             actions,
@@ -369,7 +410,7 @@ impl Mw4Solver {
             avg_cur_ev: avg(sums[0]),
             avg_br_ev: avg(sums[1]),
             avg_gain: avg(sums[1] - sums[0]),
-        })
+        }))
     }
 
     /// Locks are local to the specified public line and bind every hand

@@ -372,6 +372,90 @@ async fn stop_joins_worker_and_rejects_all_mid_solve_mutations() {
     close().await;
 }
 
+/// STOP does not wait for the end of a round, nor for a last check that
+/// cannot be done soon, and neither does the spot that is opened next. How
+/// far the solve got by then depends on the machine.
+#[tokio::test]
+async fn stop_leaves_a_long_round() {
+    let _guard = multiway_api::MW_TEST_LOCK.lock().await;
+    let r = routes(&Arc::new(AppState::default()), 10_000_000, 2000.);
+    let wide = "22+,A2s+,K7s+,Q8s+,J8s+,T8s+,97s+,86s+,75s+,A9o+,KTo+,QTo+,JTo";
+    let mut req = river();
+    req["board"] = json!("Ks9d4c2h");
+    req["dead"] = json!("");
+    req["ranges"] = json!([wide, wide, wide, wide]);
+    req["sizes"] = json!([{"bet":"","raise":""},{"bet":"50","raise":""},{"bet":"50","raise":""}]);
+    req["stacks"] = json!([200, 200, 200, 200]);
+    let run = json!({"max_iterations":1_000_000,"target_exploit_pct":0.0});
+    for next in ["stop", "spot"] {
+        send(&r, "/api/mw4/spot", req.clone()).await;
+        send(&r, "/api/mw4/solve", run.clone()).await;
+        std::thread::sleep(Duration::from_millis(50));
+        let asked = Instant::now();
+        if next == "spot" {
+            send(&r, "/api/mw4/spot", river()).await;
+            assert!(asked.elapsed() < Duration::from_secs(3), "{asked:?}");
+            assert_eq!(read(&r, "/api/mw4/status").await["state"], "ready");
+            continue;
+        }
+        send(&r, "/api/mw4/stop", json!({})).await;
+        assert!(asked.elapsed() < Duration::from_secs(12), "{asked:?}");
+        let st = read(&r, "/api/mw4/status").await;
+        assert_eq!(st["state"], "stopped");
+        let done = st["iteration"].as_u64().unwrap();
+        if done == 0 {
+            // no round, so no accuracy and no EVs to show
+            assert_eq!(st["history"], json!([]));
+            assert_eq!(st["evs"], json!([0., 0., 0., 0.]));
+        }
+        // SOLVE goes on from there
+        let more = json!({"max_iterations":1,"target_exploit_pct":0.0});
+        send(&r, "/api/mw4/solve", more).await;
+        let st = wait_for(&r, |s| s["state"] != "running").await;
+        assert_eq!(st["state"], "done");
+        assert_eq!(st["iteration"].as_u64().unwrap(), done + 1);
+        assert_eq!(st["history"][0]["iteration"], st["iteration"]);
+    }
+    close().await;
+}
+
+/// Browse prices the whole tree at the start of a flop. Nothing waits for an
+/// answer that nobody wants any more.
+#[tokio::test]
+async fn nothing_waits_for_a_long_look() {
+    let _guard = multiway_api::MW_TEST_LOCK.lock().await;
+    let r = routes(&Arc::new(AppState::default()), 10_000_000, 2000.);
+    let wide = "22+,A2s+,K2s+,Q2s+,J2s+,T5s+,96s+,85s+,74s+,A2o+,K8o+,Q9o+,J9o+,T9o";
+    let mut req = river();
+    req["board"] = json!("Ks9d4c");
+    req["dead"] = json!("");
+    req["ranges"] = json!([wide, wide, wide, wide]);
+    req["sizes"] = json!([{"bet":"50","raise":""},{"bet":"","raise":""},{"bet":"","raise":""}]);
+    req["stacks"] = json!([200, 200, 200, 200]);
+    let root = json!({"path":[]});
+    let look = |status| call(&r, "/api/mw4/node", Some(root.clone()), status);
+    let soon = Duration::from_secs(3);
+
+    // the page hangs up: the next question has the game to itself
+    send(&r, "/api/mw4/spot", req).await;
+    let hung_up = tokio::time::timeout(Duration::from_millis(200), look(StatusCode::OK));
+    assert!(hung_up.await.is_err(), "too quick to test with");
+    let asked = Instant::now();
+    let freeze = json!({"path":[], "mode":{"kind":"freeze"}, "label":"SB"});
+    send(&r, "/api/mw4/lock", freeze).await;
+    assert!(asked.elapsed() < soon, "{asked:?}");
+
+    // another spot takes its place: both are answered at once
+    let asked = Instant::now();
+    tokio::join!(look(StatusCode::CONFLICT), async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        send(&r, "/api/mw4/spot", river()).await;
+    });
+    assert!(asked.elapsed() < soon, "{asked:?}");
+    assert_eq!(look(StatusCode::OK).await["street"], 2);
+    close().await;
+}
+
 #[tokio::test]
 async fn freeze_range_hands_line_history_and_moved_flag() {
     let _guard = multiway_api::MW_TEST_LOCK.lock().await;

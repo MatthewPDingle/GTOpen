@@ -103,7 +103,7 @@
         <span class="seg-cap" data-tip="How many players are in the hand. Find best size, Why and reports are available with two players.">PLAYERS</span>
         <span class="seg" id="seg-players" role="group" aria-label="Number of players">
           <button type="button" data-v="2" class="active" aria-pressed="true" data-tip="Two players (heads-up).">2</button><button type="button" data-v="3" aria-pressed="false" data-tip="Three players. In beta: find best size, Why, the turn and river reports and Reports are for two players only for now.">3 <small>BETA</small></button>
-          <button type="button" id="players-four" class="hidden" disabled data-v="4" aria-pressed="false" data-tip="Four players. Exact CPU solver for rivers, turns and short-stacked flops. Deep flops can take too much memory.">4 <small>BETA</small></button>
+          <button type="button" id="players-four" class="hidden" disabled data-v="4" aria-pressed="false" data-tip="Four players. In beta, for turns, rivers and flops with short stacks: a flop with deep stacks needs too much memory. Solved on the processor. Find best size, Why, the turn and river reports and Reports are for two players only for now.">4 <small>BETA</small></button>
         </span>
         <span>FLOP / TURN / RIVER</span>
       </span>
@@ -210,13 +210,13 @@
                 <label data-tip="The solving method. DCFR is the default and the one to keep unless you are comparing methods.">Algorithm <select id="run-algo"><option value="dcfr">DCFR</option><option value="cfr+">CFR+</option><option value="pcfr+">PCFR+</option></select></label>
               </div>
             </details>
-            <div class="only-4 four-plan">
-              <div class="four-method">
-                <span>4 players · exact CPU</span>
-                <label>Algorithm <select id="run-four-algo"><option value="dcfr">DCFR</option><option value="pcfr+">PCFR+</option></select></label>
+            <details class="solve-adv only-4">
+              <summary>Advanced</summary>
+              <div class="field-grid">
+                <label data-tip="The solving method. DCFR is the default and the one to keep unless you are comparing methods. PCFR+ takes half as much memory again.">Algorithm <select id="run-four-algo"><option value="dcfr">DCFR</option><option value="pcfr+">PCFR+</option></select></label>
               </div>
-              <div id="four-estimate" role="status" aria-live="polite" aria-atomic="true"></div>
-            </div>
+            </details>
+            <div id="four-estimate" class="only-4" role="status" aria-live="polite" aria-atomic="true"></div>
             <div class="build-row">
               <button id="btn-build" class="btn" data-tip="Optional. SOLVE builds the tree for you.">BUILD TREE</button>
               <button id="btn-solve" class="btn primary">SOLVE</button>

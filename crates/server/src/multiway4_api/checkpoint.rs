@@ -128,9 +128,9 @@ fn save_path(name: &str) -> Result<PathBuf, ApiError> {
 
 pub(super) async fn save(Json(req): Json<SaveRequest>) -> Result<Json<Value>, ApiError> {
     let path = save_path(&req.name)?;
-    with_game(true, move |game, status| {
+    with_game(true, move |game, session| {
         let page = {
-            let st = lock_unpoisoned(status);
+            let st = lock_unpoisoned(&session.status);
             Page {
                 seats: st.spot_request.as_ref().and_then(|r| r.seats.clone()),
                 locks_moved: st.locks_moved,

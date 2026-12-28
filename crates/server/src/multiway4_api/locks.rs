@@ -2,7 +2,7 @@
 //! public lines and bounded undo/redo entries. A redo after another solve must
 //! restore the original frequencies, not freeze the newly solved strategy.
 
-use super::{history as ribbon, lock_unpoisoned, with_game, ApiError, Game, NodeRequest, Status};
+use super::{history as ribbon, lock_unpoisoned, with_game, ApiError, Game, NodeRequest, Session};
 use crate::multiway_api::{mw_lock_edit_label, MwLockRequest};
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -13,10 +13,7 @@ use solver::{
     query::{HandEdit, HistoryStep, LockMode, PathStep},
     LockHistoryView, LockView, LocksView,
 };
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 /// At each public node either an action or a card is legal, never both.
 /// Use card indices so different spellings name the same lock.
@@ -97,22 +94,10 @@ fn description(s: &Mw4Solver, steps: &[HistoryStep]) -> String {
 }
 
 impl Point {
-    fn capture(s: &Mw4Solver, label: Label, actor: usize) -> Result<Self, String> {
-        // A best response at a locked decision is the lock itself, including
-        // hands not played on this line. Only this one seat needs pricing.
-        let v = s.exploit_view(&label.path, actor)?;
-        let nh = v.hands.len();
-        let mut sigma = vec![0.0; nh * v.actions.len()];
-        for (i, h) in v.hands.into_iter().enumerate() {
-            for (a, f) in h
-                .br_strategy
-                .ok_or("missing locked strategy")?
-                .into_iter()
-                .enumerate()
-            {
-                sigma[a * nh + i] = f;
-            }
-        }
+    fn capture(s: &Mw4Solver, label: Label) -> Result<Self, String> {
+        // The solver has the hands not played on this line too.
+        let sigma = s.lock_at(&label.path)?.ok_or("missing locked strategy")?;
+        let sigma = sigma.to_vec();
         Ok(Self { label, sigma })
     }
 
@@ -153,11 +138,7 @@ impl Point {
         // Only a second decision by the same seat needs the player's own
         // action reach. At a first decision use its root weights directly.
         let reach = if steps.iter().any(|h| h.player == Some(player)) {
-            s.exploit_view(path, p)?
-                .hands
-                .into_iter()
-                .map(|h| f64::from(h.reach))
-                .collect()
+            std::mem::take(&mut s.reach_at(path)?[p])
         } else {
             s.spot().reach()[p].to_vec()
         };
@@ -320,13 +301,13 @@ impl LockBook {
         };
         let mut changes = vec![];
         // Validate and apply the requested lock before touching any ancestor.
-        let mut put = |label: Label, actor: u8, mode: LockMode| -> Result<(), String> {
+        let mut put = |label: Label, mode: LockMode| -> Result<(), String> {
             let k = key(&label.path)?;
             if label.kept && self.active.contains_key(&k) {
                 return Ok(());
             }
             s.lock_node(&label.path, mode)?;
-            let after = Arc::new(Point::capture(s, label, actor as usize)?);
+            let after = Arc::new(Point::capture(s, label)?);
             changes.push(self.change(k, Some(after)));
             Ok(())
         };
@@ -336,7 +317,6 @@ impl LockBook {
                 label: at.clone(),
                 kept: false,
             },
-            who,
             req.mode.clone(),
         )?;
         if req.lock_path || req.lock_path_own {
@@ -353,7 +333,6 @@ impl LockBook {
                         label,
                         kept: true,
                     },
-                    p,
                     LockMode::Freeze,
                 ) {
                     self.restore(s, &changes, true)?;
@@ -367,8 +346,8 @@ impl LockBook {
     }
 }
 
-fn edited(game: &Game, status: &Mutex<Status>) {
-    let mut st = lock_unpoisoned(status);
+fn edited(game: &Game, session: &Session) {
+    let mut st = lock_unpoisoned(&session.status);
     st.lock_count = game.locks.len();
     st.locks_moved = true;
     st.invalidate_accuracy();

@@ -149,15 +149,15 @@ const ok = {
   nodes: 100, arena_bytes_f32: 150e6, arena_bytes_compressed: 40e6,
   tree_bytes: 3e6, mem_cap_mb: 100, recommended_storage: 'Compressed', fits_memory: true,
 };
-assert.match(fourEstimateText(ok, false), /43 MB.*100 MB.*compressed/);
-assert.match(fourEstimateText({ ...ok, recommended_storage: 'F32', mem_cap_mb: 180 }, false), /153 MB.*full precision/);
+assert.match(fourEstimateText(ok, false), /^Needs about 43 MB of memory \(limit 100 MB\)\.$/);
+assert.match(fourEstimateText({ ...ok, recommended_storage: 'F32', mem_cap_mb: 180 }, false), /153 MB of memory/);
 // The file's storage and RAM use can differ from a fresh build.
 assert.match(fourTreeText({ hands: [3, 5, 7, 9], action_nodes: 38, arena_mb: 40, tree_mb: 3,
-  storage: 'Compressed' }), /^Current tree.*3\/5\/7\/9.*43 MB.*compressed/);
+  storage: 'Compressed' }), /^Current tree.*3\/5\/7\/9.*43 MB of memory$/);
 assert.match(fourEstimateText({ ...ok, arena_bytes_f32: 2600, tree_bytes: 4200,
-  recommended_storage: 'F32' }, false), /^Build estimate.*6\.8 kB.*full precision/);
+  recommended_storage: 'F32' }, false), /6\.8 kB of memory/);
 const over = { ...ok, fits_memory: false, mem_cap_mb: 41 };
-assert.match(fourEstimateText(over, true), /Too large.*flop.*43 MB.*41 MB.*turn or river.*fewer/i);
+assert.match(fourEstimateText(over, true), /Too big.*flop.*43 MB.*41 MB.*turn or river.*fewer/i);
 
 // No overlapping estimate jobs or stale rejections, even on quick player changes.
 {
@@ -194,6 +194,32 @@ assert.match(fourEstimateText(over, true), /Too large.*flop.*43 MB.*41 MB.*turn 
   assert.deepEqual(seen.at(-1), { text: '', blocked: false });
   watch(true, { ...spot, ranges: ['AA', 'KK', 'QQ', ''] });
   assert.match(seen.at(-1).text, /BTN.*range/);
+}
+
+// Too big now is not too big for ever: asked again after a while, unlike a
+// spot that fits, so freed memory gives SOLVE back without an edit.
+{
+  const jobs = [], seen = [];
+  const watch = watchFourEstimate(() => new Promise(resolve => jobs.push(resolve)),
+    (text, blocked) => seen.push(blocked), 0, 20);
+  watch(true, spot);
+  await tick(5);
+  jobs[0](over);
+  await tick(1);
+  assert.equal(seen.at(-1), true);
+  watch(true, spot);
+  await tick(5);
+  assert.equal(jobs.length, 1, 'not on every poll');
+  await tick(30);
+  watch(true, spot);
+  await tick(5);
+  assert.equal(jobs.length, 2);
+  jobs[1](ok);
+  await tick(30);
+  assert.equal(seen.at(-1), false);
+  watch(true, spot);
+  await tick(5);
+  assert.equal(jobs.length, 2);
 }
 
 // Four payouts/bounties survive a round trip, with the fourth seat in the

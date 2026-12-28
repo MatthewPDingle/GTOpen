@@ -3,14 +3,12 @@
 const smaller = 'Try a turn or river, shorter stacks or fewer bet and raise sizes.';
 const mb = n => n >= 1000 ? `${(n / 1000).toFixed(2)} GB`
   : n > 0 && n < 0.01 ? `${+(n * 1000).toFixed(1)} kB` : `${+n.toFixed(2)} MB`;
-const precision = storage => storage === 'Compressed' ? 'compressed' : 'full precision';
 
-/** A save retains its storage even if building it now would use another
- *  format. The prediction store for PCFR+ is added on the first round. */
+/** The tree that is open. The method PCFR+ takes more once it has started. */
 export function fourTreeText(info) {
   const size = mb(info.arena_mb + (info.tree_mb || 0));
   return `Current tree · ${info.action_nodes.toLocaleString()} decisions · hands ${info.hands.join('/')} · ` +
-    `about ${size} RAM · ${precision(info.storage)}`;
+    `about ${size} of memory`;
 }
 
 // Match the solver's card syntax. Leave invalid tokens visible for validation.
@@ -89,18 +87,19 @@ export function fourEstimateText(info, flop) {
   const total = (arena + (info.tree_bytes || 0)) / 1e6;
   const limit = mb(info.mem_cap_mb);
   if (!info.fits_memory) {
-    const subject = compressed ? 'Even compressed, this' : 'This';
-    return `Too large for RAM. ${subject} ${flop ? 'flop' : 'tree'} needs about ${mb(total)} (limit ${limit}). ${smaller}`;
+    return `Too big for this computer: this ${flop ? 'flop' : 'spot'} needs about ${mb(total)} of memory (limit ${limit}). ${smaller}`;
   }
-  const plan = precision(info.recommended_storage);
-  const note = flop ? ' Deep flops can take a long time. Try a turn or river first.' : '';
-  return `Build estimate · ${info.nodes.toLocaleString()} nodes · about ${mb(total)} RAM (limit ${limit}) · ${plan}.${note}`;
+  const note = flop ? ' A flop can take a long time. Try a turn or river first.' : '';
+  return `Needs about ${mb(total)} of memory (limit ${limit}).${note}`;
 }
 
 /** One request at a time. When the draft changes mid-request, skip directly
- *  to the newest one. Repeated status polls must not keep building trees. */
-export function watchFourEstimate(estimate, show, delay = 180) {
+ *  to the newest one. Repeated status polls must not keep building trees.
+ *  A spot that was too big is asked about again after `again` ms: memory may
+ *  have come free, and SOLVE stays off until the answer changes. */
+export function watchFourEstimate(estimate, show, delay = 180, again = 5000) {
   let signature, pending, timer;
+  let expires = Infinity;
   let busy = false;
   async function run() {
     timer = null;
@@ -110,12 +109,15 @@ export function watchFourEstimate(estimate, show, delay = 180) {
     pending = null;
     try {
       const info = await estimate(job.cfg);
-      if (signature === job.key) show(fourEstimateText(info, job.cfg.board.length === 6), !info.fits_memory);
+      if (signature === job.key) {
+        show(fourEstimateText(info, job.cfg.board.length === 6), !info.fits_memory);
+        if (!info.fits_memory) expires = Date.now() + again;
+      }
     } catch (e) {
       // The server checks again on BUILD even if the estimate was unavailable.
       if (signature === job.key) {
         const invalid = e.status === 400 || e.status === 422;
-        show(invalid ? e.detail || e.message : 'RAM estimate unavailable. Build will check the limit.', invalid);
+        show(invalid ? e.detail || e.message : 'No memory estimate now. SOLVE checks the limit.', invalid);
       }
     } finally {
       busy = false;
@@ -124,20 +126,21 @@ export function watchFourEstimate(estimate, show, delay = 180) {
   }
   return (active, cfg) => {
     const key = active ? JSON.stringify(cfg) : '';
-    if (signature === key) return;
+    if (signature === key && Date.now() < expires) return;
     signature = key;
+    expires = Infinity;
     clearTimeout(timer);
     pending = null;
     if (!active || !cfg) {
-      show(active ? 'Complete the board and spot settings to check RAM.' : '', false);
+      show(active ? 'Complete the board and the settings to see how much memory it needs.' : '', false);
       return;
     }
     const empty = cfg.ranges.findIndex(r => !r);
     if (empty >= 0) {
-      show(`Give ${cfg.seats[empty]} a range to check RAM.`, true);
+      show(`Give ${cfg.seats[empty]} a range to see how much memory it needs.`, true);
       return;
     }
-    show('Checking tree size and RAM…', false);
+    show('Checking how much memory it needs…', false);
     pending = { key, cfg };
     timer = setTimeout(run, delay);
   };

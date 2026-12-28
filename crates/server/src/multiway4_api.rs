@@ -8,7 +8,7 @@ use std::{
         Arc, Mutex,
     },
     thread::JoinHandle,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -33,8 +33,8 @@ use solver::{
 use crate::{
     bad_request, lock_unpoisoned,
     multiway_api::{
-        clean_seat_name, shared_sizes, ExploitRequest, MwHistoryPoint, SizeRow, SolveRequest,
-        MAX_NODES,
+        clean_seat_name, shared_sizes, ExploitRequest, LastWords, MwHistoryPoint, SizeRow,
+        SolveRequest, MAX_NODES,
     },
     panic_msg, replace_postflop, ApiError, AppState, NodeRequest,
 };
@@ -759,14 +759,45 @@ impl Session {
         Ok(())
     }
 
+    /// The game for the next round, or None once `give_up` says so: Browse
+    /// can hold a flop for long, and STOP does not wait for it.
+    fn turn(
+        &self,
+        give_up: impl Fn() -> bool,
+    ) -> Option<tokio::sync::MutexGuard<'_, Option<Game>>> {
+        loop {
+            // fair: this fails while a reader is in the queue
+            if let Ok(game) = self.game.try_lock() {
+                return Some(game);
+            }
+            if give_up() {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn run(&self, req: SolveRequest) -> &'static str {
         let base = lock_unpoisoned(&self.status).iteration;
         let end = base.saturating_add(req.max_iterations);
         let mut plan =
             CheckPlan::postflop(base, req.target_exploit_pct).every(base, req.check_every);
         let mut checked = None;
+        // STOP leaves a long round where it is, and an accuracy check that
+        // cannot be done soon. On a flop either one can take minutes, and
+        // whatever is opened next waits for this worker.
+        let last_words = LastWords {
+            stop: &self.stop,
+            discard: &self.discard,
+            stopped: Default::default(),
+        };
+        // How long the last accuracy check took. Before the first one, the
+        // last round: a check takes at least as long.
+        let mut check = Duration::ZERO;
         loop {
-            let mut slot = self.game.blocking_lock();
+            let Some(mut slot) = self.turn(|| last_words.too_late(Instant::now(), check)) else {
+                return "stopped";
+            };
             let Some(game) = slot.as_mut() else {
                 return "stopped";
             };
@@ -775,12 +806,25 @@ impl Session {
                 return "stopped";
             }
             if s.iteration() < end && !self.stop.load(Ordering::Acquire) {
-                s.iterate();
+                let began = Instant::now();
+                let whole = s.iterate_until(&|| self.stop.load(Ordering::Relaxed));
                 let mut st = lock_unpoisoned(&self.status);
-                st.iteration = s.iteration();
-                st.locks_moved = false;
                 st.update_time();
                 st.tree.as_mut().unwrap().arena_mb = s.arena_bytes() as f64 / 1e6;
+                if whole {
+                    st.iteration = s.iteration();
+                    st.locks_moved = false;
+                    if checked.is_none() {
+                        check = began.elapsed();
+                    }
+                } else {
+                    // nothing to measure: not one round, or none since a lock
+                    if s.iteration() == 0 || st.locks_moved {
+                        return "stopped";
+                    }
+                    // a part of a round changes the play too
+                    checked = None;
+                }
             }
             let stopping = self.stop.load(Ordering::Acquire);
             let done = s.iteration() >= end;
@@ -788,7 +832,12 @@ impl Session {
                 return "stopped";
             }
             if (done || stopping || plan.due(s.iteration())) && checked != Some(s.iteration()) {
-                let pr = s.progress();
+                let began = Instant::now();
+                let quit = || last_words.too_late(began, check);
+                let Some(pr) = s.progress_until(&quit) else {
+                    return "stopped";
+                };
+                check = began.elapsed();
                 let reached = pr.exploit_pct_pot <= req.target_exploit_pct;
                 checked = Some(pr.iteration);
                 plan.measured(pr.iteration, pr.exploit_pct_pot);
@@ -845,7 +894,7 @@ async fn stop() -> Result<Json<Value>, ApiError> {
 /// before the game and rechecks the state, so it cannot race a solve start.
 async fn with_game<T: Send + 'static>(
     write: bool,
-    f: impl FnOnce(&mut Game, &Mutex<Status>) -> Result<T, String> + Send + 'static,
+    f: impl FnOnce(&mut Game, &Session) -> Result<T, String> + Send + 'static,
 ) -> Result<Json<T>, ApiError> {
     let session = current()?;
     if write {
@@ -861,14 +910,36 @@ async fn with_game<T: Send + 'static>(
         if session.discard.load(Ordering::Acquire) {
             return Err(stale());
         }
-        let result = f(game, &session.status).map_err(bad_request)?;
+        let result = f(game, &session);
         if session.discard.load(Ordering::Acquire) {
             return Err(stale());
         }
-        Ok(Json(result))
+        Ok(Json(result.map_err(bad_request)?))
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
+}
+
+/// Early on a flop Browse prices the whole tree, as long as a round takes.
+/// It lets go of the game as soon as nobody waits for the answer: another
+/// spot takes this one's place, or the page hung up to ask for something
+/// else, which drops this future.
+async fn price<T: Send + 'static>(
+    f: impl FnOnce(&Mw4Solver, &(dyn Fn() -> bool + Sync)) -> Result<Option<T>, String> + Send + 'static,
+) -> Result<Json<T>, ApiError> {
+    struct HungUp(Arc<AtomicBool>);
+    impl Drop for HungUp {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    let gone = Arc::new(AtomicBool::new(false));
+    let _hung_up = HungUp(gone.clone());
+    with_game(false, move |game, session| {
+        let quit = || gone.load(Ordering::Relaxed) || session.discard.load(Ordering::Relaxed);
+        f(&game.solver, &quit)?.ok_or_else(|| "nobody waits for this decision".into())
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -880,30 +951,29 @@ struct NodeReply {
 }
 
 async fn node(Json(req): Json<NodeRequest>) -> Result<Json<NodeReply>, ApiError> {
-    with_game(false, move |game, _| {
-        let mut view = game.solver.node_view(&req.path)?;
-        let history = history(game.solver.spot(), &req.path)?;
+    price(move |solver, quit| {
+        let Some(mut view) = solver.node_view_until(&req.path, quit)? else {
+            return Ok(None);
+        };
+        let history = history(solver.spot(), &req.path)?;
         if let Some(here) = history.last() {
             view.street = here.street;
         }
-        let dead = parse_cards(&game.solver.spot().config().dead)?
+        let dead = parse_cards(&solver.spot().config().dead)?
             .into_iter()
             .map(card_to_string)
             .collect();
-        Ok(NodeReply {
+        Ok(Some(NodeReply {
             view,
             history,
             dead,
-        })
+        }))
     })
     .await
 }
 
 async fn exploit(Json(req): Json<ExploitRequest>) -> Result<Json<ExploitView>, ApiError> {
-    with_game(false, move |game, _| {
-        game.solver.exploit_view(&req.path, req.exploiter)
-    })
-    .await
+    price(move |solver, quit| solver.exploit_view_until(&req.path, req.exploiter, quit)).await
 }
 
 // The solver's view describes the current node. Build Browse's ribbon in

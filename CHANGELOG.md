@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.79.0 - 2026-12-28
+
+- Four players after the flop (beta). Setup/Solve Postflop has a 4 beside 2 and 3 under "Players": one range and one stack for each seat, side pots, rake, and tournament payouts with or without bounties.
+- It runs on the processor and is made for turns and rivers. A river takes seconds, a turn seconds to minutes. A flop needs far more memory and time, so keep it to short stacks and one bet size. Setup says how much memory the spot needs before you solve, and when it is too big for your computer.
+- Browse Postflop shows all four ranges with strategy, EV and equity, and EXPLOIT for each seat against the other three. NODE LOCKING works as it does with three players. Find best size, WHY, the reports and Practice stay as they are, without four players.
+- Saving a four-player solve keeps its locks. Such a save does not open in an older GTOpen.
+- Two- and three-player spots give the same results as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull requests 379 and 389).
+
 ## 1.78.0 - 2026-12-28
 
 - Seven-deuce after the flop, for two players. A flop you send to Setup/Solve Postflop from a seven-deuce game in the Preflop Lab is now solved with the prize: 7-2 bluffs far more often, and the other player calls a little more.

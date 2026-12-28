@@ -92,6 +92,15 @@ export const isThreeWay = spot => spotPlayerCount(spot) === 3;
 export const isMultiway = spot => spotPlayerCount(spot) > 2;
 const postflop = (route, n = players) => (n === 4 ? '/api/mw4/' : n === 3 ? '/api/mw/' : '/api/') + route;
 
+// Early on a four-player flop one decision can take long to price. Going on to
+// another one hangs up on it, so the server drops it instead of finishing it first.
+let fourAsked = null;
+function fourNode(path) {
+  fourAsked?.abort();
+  fourAsked = new AbortController();
+  return req('POST', postflop('node', 4), { path }, { signal: fourAsked.signal });
+}
+
 // Three-player spots predate the lock routes. Only those older servers may lack them.
 async function readLocks(route, fallback) {
   const n = players;
@@ -143,7 +152,7 @@ export const api = {
   version: () => req('GET', '/api/version'),
   /** Name the two players of the loaded two-player spot (labels only, no rebuild). */
   setPositions: positions => req('POST', '/api/spot/positions', { positions }),
-  node: path => req('POST', postflop('node'), { path }),
+  node: path => (players === 4 ? fourNode(path) : req('POST', postflop('node'), { path })),
   exploit: (path, exploiter) => req('POST', postflop('exploit'), { path, exploiter }),
   /** Why a bet (action `target`) gains over the check, hand by hand; `groups`
    *  labels the other player's hands. Two-player spots only. */

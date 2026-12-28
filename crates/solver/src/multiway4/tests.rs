@@ -8,6 +8,7 @@ use crate::{
     },
     parse_sizes,
 };
+use solver::Exit;
 use tree::{Kind, Node};
 
 fn spot_config(board: &str, ranges: [&str; 4], bets: &str, raises: &str) -> Mw4SpotConfig {
@@ -1052,6 +1053,88 @@ fn stopped_run_reports_the_last_completed_iteration() {
     assert_eq!(last.evs, already_stopped.evs);
 }
 
+/// Says "leave" from the `n`th time it is asked on.
+fn after(n: usize) -> impl Fn() -> bool + Sync {
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    move || asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= n
+}
+
+#[test]
+fn a_long_round_can_be_left_and_taken_up_again() {
+    let bytes = |s: &mut Mw4Solver| {
+        s.ensure_symmetric();
+        let mut out = vec![];
+        s.save(&mut out).unwrap();
+        out
+    };
+    for (storage, algo) in [
+        (Storage::F32, Algorithm::Dcfr),
+        (Storage::Compressed, Algorithm::PcfrPlus),
+    ] {
+        let spot = Arc::new(Mw4Spot::new(spot_config("Ks9d4c2h", RANGES, "50", "")).unwrap());
+        let mut s = Mw4Solver::new(spot.clone(), storage);
+        s.algo = algo;
+        let mut fresh = Mw4Solver::new(spot.clone(), storage);
+        fresh.algo = algo;
+        let untouched = bytes(&mut fresh);
+
+        // left in the first round: the spot is as it was built
+        for n in [0, 1, 40, 300] {
+            assert!(!s.iterate_until(&after(n)));
+            assert_eq!(s.iteration(), 0);
+            assert!(bytes(&mut s) == untouched, "left after {n} cards");
+        }
+
+        // never asked to leave: the same round as ever
+        while s.iteration() < 6 {
+            assert!(s.iterate_until(&|| false));
+            fresh.iterate();
+        }
+        assert!(bytes(&mut s) == bytes(&mut fresh));
+
+        // an accuracy check that is left changes nothing
+        assert!(s.progress_until(&after(30)).is_none());
+        assert!(bytes(&mut s) == bytes(&mut fresh));
+
+        // nor does a look at a decision, and a finished one is the usual one
+        let root: &[PathStep] = &[];
+        assert!(s.node_view_until(root, &after(30)).unwrap().is_none());
+        assert!(s.exploit_view_until(root, 1, &after(30)).unwrap().is_none());
+        assert_eq!(
+            serde_json::to_string(&s.node_view_until(root, &|| false).unwrap()).unwrap(),
+            serde_json::to_string(&fresh.node_view(root).unwrap()).unwrap()
+        );
+        assert!(bytes(&mut s) == bytes(&mut fresh));
+
+        // left later on: what it knew is not spoiled, and it still converges
+        let before = s.progress();
+        for n in [10, 200, 700] {
+            assert!(!s.iterate_until(&after(n)));
+            assert_eq!(s.iteration(), 6);
+        }
+        assert!(s.progress().exploit_pct_pot < 2.0 * before.exploit_pct_pot);
+        while s.iteration() < 60 {
+            s.iterate();
+            fresh.iterate();
+        }
+        // which branches were left depends on the threads, so only roughly:
+        // it was 36 to 50 times closer in 30 runs, untouched 49
+        let (left, whole) = (s.progress(), fresh.progress());
+        assert!(left.exploit_pct_pot < before.exploit_pct_pot / 20.0);
+        for (a, b) in left.evs.iter().zip(whole.evs) {
+            assert!((a - b).abs() < 0.05, "{a} {b}");
+        }
+        let back = Mw4Solver::load(&bytes(&mut s)[..], 1_000_000, 1 << 30).unwrap();
+        assert_eq!(back.progress().gaps, left.gaps);
+    }
+
+    // a river has no cards to come and always finishes its round
+    let spot = Arc::new(Mw4Spot::new(spot_config("Ks9d4c2h8d", RANGES, "50", "")).unwrap());
+    let mut s = Mw4Solver::new(spot, Storage::F32);
+    assert!(s.iterate_until(&|| true));
+    assert!(s.progress_until(&|| true).is_some());
+}
+
 #[test]
 fn exact_two_three_and_four_way_split_of_a_raked_pot() {
     // All players use the board quads. Distinct aces tie for best kicker.
@@ -1114,7 +1197,10 @@ fn first_regrets_and_average_against_a_closed_form_river() {
         s.algo = algo;
         let (ev, gaps) = s.exploitability();
         assert_eq!((ev[0], gaps[0]), (24., 9.));
-        assert_eq!(s.measure(0, 0, 0, spot.reach()), [29. / 8., 38. / 8.]);
+        assert_eq!(
+            s.measure(0, 0, 0, spot.reach(), &Exit::when(&|| false)),
+            [29. / 8., 38. / 8.]
+        );
         s.iterate();
         let crate::store::Store::F32(r) = &s.regrets else {
             unreachable!()

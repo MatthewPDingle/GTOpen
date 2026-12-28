@@ -77,7 +77,10 @@ function showTab(name) {
   // server keeps mid-solve browse data fresh) — gating on solved showed the
   // PREVIOUS tree's solution until the first solve finished
   if (name === 'browse' && state.built) browser.refresh();
-  if (name === 'setup') drawChart(chartHistory); // canvas can't size/draw while hidden
+  if (name === 'setup') {
+    drawChart(chartHistory); // canvas can't size/draw while hidden
+    recheckFour();
+  }
   if (name === 'hands') myHands.show();
   if (name === 'practice') practice.show();
   else if (was === 'practice') practice.hide();
@@ -851,6 +854,13 @@ const estimateFour = watchFourEstimate(api.estimateFour, (text, blocked) => {
   state.fourBlocked = blocked;
   syncSolveActions();
 });
+
+/** A four-player spot was too big for the memory that was free: look again
+ *  when the user comes back, maybe after closing something. */
+function recheckFour() {
+  if (setupPlayers === 4 && state.fourBlocked) refreshSession();
+}
+window.addEventListener('focus', recheckFour);
 
 let setupTimer = null;
 /** Recompute drift after an edit (debounced: range text is serialized). */

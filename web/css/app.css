@@ -1997,19 +1997,15 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 #view-setup.players-4 #panel-money .field-group:first-of-type {
   flex-basis: 100%; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px;
 }
-.four-dead, .four-method, .four-method label {
+.four-dead {
   display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--ink-dim);
 }
 .four-dead { margin-top: 10px; }
 .four-dead input { flex: 1; min-width: 0; }
 .four-size-toggle { margin: 0 0 7px; }
 .sizes-table .four-seat-row td:first-child { white-space: normal; overflow-wrap: anywhere; }
-.four-plan { margin-top: 12px; }
-.four-method { justify-content: space-between; flex-wrap: wrap; }
-.four-method > span { font: 500 11px var(--font-data); color: var(--ink); }
-.four-method select { padding: 5px 8px; }
 #four-estimate {
-  margin-top: 8px; padding: 8px 10px; border-left: 2px solid var(--accent);
+  margin-top: 12px; padding: 8px 10px; border-left: 2px solid var(--accent);
   background: var(--bg2); color: var(--ink); line-height: 1.5; font-size: 12px; overflow-wrap: anywhere;
 }
 #four-estimate.over { color: #ffcd8b; border-color: #efad58; background: #302519; }

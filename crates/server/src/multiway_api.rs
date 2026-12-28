@@ -10,11 +10,8 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, LazyLock, Mutex,
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
-
-#[cfg(any(feature = "gpu", test))]
-use std::time::Duration;
 
 use axum::{
     extract::State,
@@ -846,27 +843,24 @@ fn first_pass(
     }
 }
 
-/// How long a stopped solve on the card may go on: for its last accuracy
-/// check, or for the round without which it has nothing to show. A card on
-/// which either takes longer is given back without.
-#[cfg(any(feature = "gpu", test))]
+/// How long a stopped solve on the card, or of four players, may go on: for
+/// its last accuracy check, or for the round without which it has nothing to
+/// show. Where either takes longer it ends without.
 const LAST_WORDS: Duration = Duration::from_secs(10);
 
-/// When a solve on the card has to come to its end.
-#[cfg(any(feature = "gpu", test))]
-struct LastWords<'a> {
-    stop: &'a AtomicBool,
+/// When a stopped solve has to come to its end.
+pub(crate) struct LastWords<'a> {
+    pub(crate) stop: &'a AtomicBool,
     /// Nobody wants its last words: another spot takes its place.
-    discard: &'a AtomicBool,
+    pub(crate) discard: &'a AtomicBool,
     /// When STOP was first seen.
-    stopped: std::cell::Cell<Option<Instant>>,
+    pub(crate) stopped: Mutex<Option<Instant>>,
 }
 
-#[cfg(any(feature = "gpu", test))]
 impl LastWords<'_> {
     /// Whether to give up on work that began at `began` and takes `whole`:
     /// after STOP, as soon as it cannot be done in time any more.
-    fn too_late(&self, began: Instant, whole: Duration) -> bool {
+    pub(crate) fn too_late(&self, began: Instant, whole: Duration) -> bool {
         if self.discard.load(Ordering::Relaxed) {
             return true;
         }
@@ -874,8 +868,7 @@ impl LastWords<'_> {
             return false;
         }
         let now = Instant::now();
-        let stopped = self.stopped.get().unwrap_or(now);
-        self.stopped.set(Some(stopped));
+        let stopped = *lock_unpoisoned(&self.stopped).get_or_insert(now);
         now.max(began + whole) >= stopped + LAST_WORDS
     }
 }
@@ -1837,7 +1830,7 @@ mod last_words_tests {
         assert!(!last_words.too_late(before, secs(12)));
 
         // the time runs from STOP on, however little the next step takes
-        last_words.stopped.set(now.checked_sub(secs(11)));
+        *lock_unpoisoned(&last_words.stopped) = now.checked_sub(secs(11));
         assert!(last_words.too_late(now, Duration::ZERO));
 
         stop.store(false, Ordering::Relaxed);
