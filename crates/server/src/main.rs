@@ -36,6 +36,7 @@ mod hands;
 mod multiway4_api;
 mod multiway_api;
 mod other_sites;
+mod page_files;
 mod pipeline;
 mod practice;
 mod preflop_locks;
@@ -7467,19 +7468,8 @@ async fn main() {
     });
     share::start(state.clone());
 
-    // The UI is a no-build set of ES modules; without a Cache-Control the
-    // browser heuristically caches them for a while and users run stale JS
-    // after an update (with a working index.html). no-cache = always
-    // revalidate (Last-Modified makes that a cheap 304).
     let serve_dir =
         tower_http::services::ServeDir::new("web").append_index_html_on_directories(true);
-    async fn no_cache(mut res: axum::response::Response) -> axum::response::Response {
-        res.headers_mut().insert(
-            axum::http::header::CACHE_CONTROL,
-            axum::http::HeaderValue::from_static("no-cache"),
-        );
-        res
-    }
 
     let app = Router::new()
         .route("/api/version", get(version::get_version))
@@ -7625,7 +7615,7 @@ async fn main() {
         .merge(multiway_api::routes())
         .merge(multiway4_api::routes())
         .fallback_service(serve_dir)
-        .layer(axum::middleware::map_response(no_cache))
+        .layer(axum::middleware::from_fn(page_files::keep_only_the_same))
         .layer(axum::middleware::from_fn(other_sites::refuse))
         .with_state(state);
 
