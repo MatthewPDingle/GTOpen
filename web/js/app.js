@@ -432,6 +432,10 @@ async function applyExportedThreeWay(ex) {
   refreshSession();
 }
 
+/** The cards of a spot's board. A program may write them with spaces, commas
+ *  or in other letters ("Ks, 7H 2d"): the server takes all of these. */
+const boardCards = text => fourDeadCards(text || '').match(/.{2}/g) || [];
+
 /** Restore the fields that belong only to this player count. */
 function fillSeatFields(spot) {
   const n = spotPlayerCount(spot);
@@ -497,7 +501,7 @@ async function fillMultiwayForm(spot, { ranges = true, from } = {}) {
   postflopIcm.set(spot.icm || null);
   postflopSide.set(spot);
   if (spot.board) {
-    state.board = spot.board.match(/.{2}/g) || state.board;
+    state.board = boardCards(spot.board);
     renderBoardInput(); renderDeckPicker();
   }
   syncSeatNames();
@@ -532,7 +536,7 @@ async function applySpotToSetup(spot, { ranges = true, from } = {}) {
   postflopIcm.set(spot.icm || null);
   postflopSide.set(spot);
   if (spot.board) {
-    state.board = spot.board.match(/.{2}/g) || state.board;
+    state.board = boardCards(spot.board);
     renderBoardInput(); renderDeckPicker();
   }
   for (const who of ['oop', 'ip']) {
@@ -824,9 +828,10 @@ function spotFingerprint(req) {
   const num = x => Math.round(+x * 1e6) / 1e6; // absorb float round-trips
   const sizes = a => (a || []).map(s =>
     [(s.bet || '').trim(), (s.raise || '').trim(), (s.donk || '').trim()]);
+  const board = boardCards(req.board).join('');
   if (isMultiway(req)) {
     return JSON.stringify([
-      req.ranges.length, req.board, req.dead || '', req.ranges,
+      req.ranges.length, board, req.dead || '', req.ranges,
       num(req.starting_pot), (req.stacks || []).map(num),
       num(req.rake_pct || 0), num(req.rake_cap || 0),
       num(req.allin_threshold), !!req.add_allin, +req.max_raises,
@@ -835,13 +840,16 @@ function spotFingerprint(req) {
       icmFingerprint(req.icm), sideFingerprint(req),
     ]);
   }
+  // The tree has no lead on the flop and none for IP. SETUP has no field for
+  // them, so a request that names sizes there is still what SETUP shows.
+  const leads = (rows, some) => rows.map(([bet, raise, donk], st) => [bet, raise, some && st ? donk : '']);
   return JSON.stringify([
-    req.board, req.range_oop, req.range_ip,
+    board, req.range_oop, req.range_ip,
     num(req.starting_pot), num(req.effective_stack),
     num(req.rake_pct), num(req.rake_cap),
     num(allinThresholdPercent(req.allin_threshold)),
     !!req.add_allin, +req.max_raises,
-    sizes(req.oop), sizes(req.ip),
+    leads(sizes(req.oop), true), leads(sizes(req.ip), false),
     icmFingerprint(req.icm), sideFingerprint(req),
   ]);
 }
@@ -973,7 +981,7 @@ function sizeSummary(spot) {
 function renderStripBoard(board) {
   const el = $('ss-board');
   el.replaceChildren();
-  const cards = (board || '').match(/.{2}/g) || [];
+  const cards = boardCards(board);
   if (!cards.length) {
     el.textContent = 'no board';
     return;
@@ -2116,7 +2124,8 @@ if (lastSpot3) fillSeatFields(lastSpot3);
 if (lastSpot4) fillSeatFields(lastSpot4);
 if (lastSpot) applySpotToSetup(lastSpot, { ranges: false }).catch(() => {});
 
-// On refresh the loaded spot wins over local preferences, even mid-solve.
+// On refresh the loaded spot wins over local preferences, even mid-solve and
+// whoever built it: this browser, another one or a program.
 (async () => {
   let want = await api.detectSpot(await serverLevel);
   $('players-four').disabled = !hasFourPlayers();
@@ -2124,9 +2133,9 @@ if (lastSpot) applySpotToSetup(lastSpot, { ranges: false }).catch(() => {});
   const st = await api.status().catch(() => null);
   if (want === 2 && !st?.tree) want = lastPlayers === 4 && !hasFourPlayers() ? 2 : lastPlayers;
   if (want !== setupPlayers) setSetupPlayers(want);
+  const held = st?.tree && spotPlayerCount(st.spot_request) === want ? st.spot_request : null;
   if (want > 2) {
     const saved = want === 4 ? lastSpot4 : lastSpot3;
-    const held = st?.tree && spotPlayerCount(st.spot_request) === want ? st.spot_request : null;
     await rangesReady.catch(() => {});
     if (held || saved) {
       const ranges = want === 4 || (!!held && spotFingerprint(held) !== spotFingerprint(saved));
@@ -2134,12 +2143,14 @@ if (lastSpot) applySpotToSetup(lastSpot, { ranges: false }).catch(() => {});
       if (held && want === 4 && st.algorithm) $('run-four-algo').value = st.algorithm;
     } else if (want === 4) await fillFourRanges().catch(reportError);
   }
-  // the server's names for the two-player spot it holds win over the ones
-  // this browser remembered (they may have been typed somewhere else)
   await positionsReady;
-  const held2 = st?.spot_request && !isMultiway(st.spot_request) ? st.spot_request : null;
-  if (serverKeepsPositions && held2 && spotFingerprint(held2) === spotFingerprint(lastSpot)) {
-    setPositionFields(held2.positions);
+  if (want === 2 && held && spotFingerprint(held) !== spotFingerprint(lastSpot)) {
+    await rangesReady.catch(() => {}); // the starting ranges must not land on top
+    await applySpotToSetup(held).catch(e => reportError(e, null, 'SETUP not updated'));
+  } else if (want === 2 && held && serverKeepsPositions) {
+    // the server's names for the spot win over the ones this browser
+    // remembered (they may have been typed somewhere else)
+    setPositionFields(held.positions);
   }
   refreshSession();
   // initial status poll (startPolling reads at once)

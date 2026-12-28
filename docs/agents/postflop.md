@@ -230,6 +230,13 @@ for it. The ranges of a spot go in together (`putRanges`): with one that cannot 
 read Setup has none, not the ones of the spot before. Tests:
 `node tools/test_range_editor.mjs`, `node tools/test_open_in_browse.mjs`.
 
+After a page load Setup shows the spot the server holds, whoever built it: this
+browser, another one or a program (the last lines of app.js). So `spot_request`
+in the status names the settings a request left out (`MwSpotRequest::complete`
+with three players), and what a program may write in its own way is the same
+spot: a board with spaces or commas (`boardCards`), and sizes for a lead nobody
+can make. Test: `node tools/test_setup_follows.mjs`.
+
 ## Position names
 
 Position names of a two-player spot (BB, BTN; `web/js/positions.js`,
