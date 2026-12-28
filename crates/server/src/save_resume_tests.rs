@@ -306,7 +306,9 @@ async fn save_and_load_child() {
 
     // it plays the same and says how close it is
     load("mine").await.unwrap();
-    assert_eq!(shown(), (pct, 1));
+    // (the header is text, and reading a number back can move its last digit)
+    let (says, points) = shown();
+    assert!((says - pct).abs() < 1e-12 && points == 1, "{pct}% became {says}%");
     let back = loaded();
     assert!(!Arc::ptr_eq(&back, &solver));
     let after = lock_unpoisoned(&back).exploitability();
