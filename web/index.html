@@ -316,23 +316,16 @@
           <h2 id="actions-title">Actions</h2>
           <div id="action-list"></div>
           <div id="card-picker" class="deck-picker hidden"></div>
-          <div id="subgame-browse" class="subgame hidden">
-            <div class="sg-head">
-              <button type="button" class="sg-toggle" aria-expanded="false" aria-controls="sg-body">Solve further</button>
-              <span class="sg-summary"></span>
-              <button type="button" class="sg-stop btn sm danger hidden">Stop</button>
-              <button type="button" class="sg-undo btn sm hidden">Undo refine</button>
+          <div id="subgame-browse" class="bs-browse sg-box hidden">
+            <div class="bs-browse-head">
+              <b class="sg-title">Solve further</b>
+              <button type="button" class="info-dot" aria-label="What solving further does" data-tip="Solves only what comes after this point, until it is very accurate. Mostly a matter of seconds. All play before it stays as it is, and so do your locks. UNDO puts the old play back.">?</button>
+              <span class="sg-summary" role="status"></span>
+              <button type="button" class="sg-stop btn danger xs hidden" data-tip="Ends it. The play stays as it was before.">STOP</button>
+              <button type="button" class="sg-undo btn ghost xs hidden">UNDO</button>
+              <button type="button" class="sg-go btn xs" data-tip="Solves on from the point on screen. The play here changes only if it gets better.">SOLVE</button>
             </div>
-            <div id="sg-body" class="hidden">
-              <form class="sg-form">
-                <label>Target (% of pot)<input name="target" type="number" step="any" min="0" value="0.05" required></label>
-                <label>Max iterations<input name="rounds" type="number" min="1" max="4294967295" step="1" value="500" required></label>
-                <button class="sg-go btn sm primary" type="submit">Refine</button>
-              </form>
-              <div class="sg-hint">Only this line and its suit equivalents change. Earlier play and locks stay fixed.</div>
-              <div class="sg-result" role="status"></div>
-              <div class="sg-error" role="alert"></div>
-            </div>
+            <div class="sg-error bs-error" role="alert"></div>
           </div>
           <div id="bestsize-browse" class="bs-browse hidden"></div>
           <div id="resize-browse" class="bs-browse rz-box hidden"></div>

@@ -1089,7 +1089,7 @@ function engineToken(st) {
  *  live region does not read the iteration count on every poll. */
 function stripStateInfo() {
   const st = state.status;
-  if (st?.refining) return { text: state.stopping ? 'stopping' : 'refining line', tone: 'live', target: 'browse', phase: 'refining' };
+  if (st?.refining) return { text: state.stopping ? 'stopping' : 'solving further', tone: 'live', target: 'browse', phase: 'refining' };
   if (state.building) return { text: 'building…', tone: 'warn', target: 'setup', phase: 'building' };
   if (state.drift) return { text: 'SETUP changed', tone: 'warn', target: 'setup', phase: 'drift' };
   if (!state.built) return { text: 'not built', tone: '', target: 'setup', phase: 'unbuilt' };
@@ -1119,7 +1119,7 @@ function stripStateInfo() {
 
 /** What the live region says for a phase: one short phrase, never the numbers. */
 const STRIP_SAY = {
-  refining: 'refining a line in Browse',
+  refining: 'solving further in Browse',
   building: 'building the tree',
   drift: 'SETUP changed — the tree no longer matches it',
   unbuilt: 'no tree built',
@@ -1154,8 +1154,8 @@ function syncRunState() {
   if (state.building) { text = 'building…'; tone = 'warn'; tip = RUN_TIPS.building; }
   else if (state.loading) { text = 'opening the save…'; tone = 'warn'; tip = RUN_TIPS.loading; }
   else if (st?.refining) {
-    text = state.stopping ? 'stopping' : 'refining line in Browse';
-    tone = 'live'; tip = 'Follow this line’s progress in Browse. Earlier decisions stay fixed.';
+    text = state.stopping ? 'stopping' : 'solving further in Browse';
+    tone = 'live'; tip = 'One line is solved further. Browse shows how far it is, under the actions. All play before that line stays as it is.';
   }
   else if (state.drift) { text = 'SETUP changed'; tone = 'warn'; tip = RUN_TIPS.drift; }
   else if (!state.built) { text = 'not built'; tone = 'warn'; tip = RUN_TIPS.unbuilt; }
@@ -1415,7 +1415,7 @@ $('btn-stop').addEventListener('click', async () => {
   if (state.stopping) return;
   state.stopping = true;
   refreshSession(); // the buttons and the status lines say "stopping" at once
-  $('status-text').textContent = $('status-text').textContent.replace(/^(running|refining line)/, 'stopping');
+  $('status-text').textContent = $('status-text').textContent.replace(/^(running|solving further)/, 'stopping');
   // the request returns when the solve has ended, so show that end right away
   try { await api.stop(); } catch (e) { state.stopping = false; reportError(e, () => api.stop()); }
   pollStatus();
@@ -1531,7 +1531,7 @@ async function pollStatus(epoch = statusPollEpoch) {
   if (busy) pill.classList.add('running');
   else if (st.state === 'done') pill.classList.add('done');
   else if (st.state === 'ready') pill.classList.add('ready');
-  $('status-text').textContent = (state.stopping ? 'stopping' : st.refining ? 'refining line' : st.state) + (st.state === 'running' ? ` · iter ${st.iteration}` : '');
+  $('status-text').textContent = (state.stopping ? 'stopping' : st.refining ? 'solving further' : st.state) + (st.state === 'running' ? ` · iter ${st.iteration}` : '');
   // a My Hands check works the solver too (it solves each hand's flop): say
   // so here, on every tab, with the way to its progress and its STOP
   const hands = busy ? '' : handsBusy();
@@ -1947,10 +1947,8 @@ browser.solveInfo = () => ({
 state.onSessionRefresh = () => { browser.renderLocksBar(); browser.renderEmptyState(); browseSizes.sync(); };
 browser.onSubgameChange = changed => {
   if (changed) {
-    // A built-only tree can now contain studied play worth saving too.
-    state.solved = browser.subgame.info.applied ? true : (state.status?.iteration || 0) > 0;
     state.saved = false;
-    toast(browser.subgame.info.applied ? 'Line refined' : 'Refinement undone');
+    toast(browser.subgame.info.applied ? 'this line is solved further' : 'the play from before is back');
   }
   startPolling(); // invalidate any outstanding read of the previous whole-spot accuracy
 };

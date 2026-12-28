@@ -20,7 +20,7 @@ use solver::{
 };
 
 use crate::{
-    bad_request, browse_lock, lock_unpoisoned, mem_cap_is_manual, mem_cap_mb, panic_msg,
+    bad_request, browse_lock, lock_unpoisoned, mem_cap_beside_mb, mem_cap_is_manual, panic_msg,
     session_solver, ApiError, AppState, HistoryPoint, TrustSweep,
 };
 
@@ -218,10 +218,12 @@ fn launch(app: Arc<AppState>, req: Request) -> Result<Info, ApiError> {
         let _ = previous.join();
     }
     let started = Instant::now();
-    // Release WHY's full private solve before sizing or copying the line.
+    // Release WHY's full private solve and the other bet sizes before sizing
+    // or copying the line: both are about the play that is about to change.
     app.why.forget_aside();
+    app.resize.forget();
     let mut s = lock_unpoisoned(&session.solver);
-    let mut room = (mem_cap_mb() * 1e6) as u64;
+    let mut room = (mem_cap_beside_mb() * 1e6) as u64;
     if mem_cap_is_manual() {
         let st = lock_unpoisoned(&app.status);
         let retained = lock_unpoisoned(&st.subgame.undo)

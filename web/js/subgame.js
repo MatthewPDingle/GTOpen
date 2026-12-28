@@ -1,10 +1,10 @@
 // A refinement belongs to the open solve. Moving the Browse cursor never
 // moves the job or its Undo. Replacing the solve retires all pending replies.
 import { api } from './api.js';
+import { neverSolved } from './live_solve.js';
 
 const show = (el, yes) => el.classList.toggle('hidden', !yes);
-const pct = n => !Number.isFinite(n) ? '…' : n > 0 && n < 0.0001 ? '<0.0001%'
-  : Number(n.toFixed(4)) + '%';
+const pct = n => !Number.isFinite(n) ? '…' : n > 0 && n < 0.01 ? 'under 0.01%' : n.toFixed(2) + '%';
 const samePath = (a, b) => a?.length === b?.length &&
   a.every((s, i) => s.type === b[i].type && s.index === b[i].index && s.card === b[i].card);
 
@@ -13,35 +13,16 @@ export class Subgame {
     this.host = host;
     this.onChange = onChange;
     const find = sel => host.querySelector(sel);
-    this.toggle = find('.sg-toggle');
-    this.body = find('#sg-body');
-    this.form = find('.sg-form');
-    this.target = find('[name="target"]');
-    this.rounds = find('[name="rounds"]');
     this.go = find('.sg-go');
     this.stop = find('.sg-stop');
     this.undo = find('.sg-undo');
     this.summary = find('.sg-summary');
-    this.hint = find('.sg-hint');
-    this.result = find('.sg-result');
     this.error = find('.sg-error');
     this.epoch = 0;
     this.reset();
-    this.toggle.addEventListener('click', () => {
-      this.open = !this.open;
-      this.paint();
-      if (this.open && !this.running) this.request('read');
-    });
-    this.form.addEventListener('submit', event => {
-      event.preventDefault();
-      if (!this.eligible || this.running || this.pending) return;
-      const target = Number(this.target.value), rounds = Number(this.rounds.value);
-      if (!this.target.value || !Number.isFinite(target) || target < 0 ||
-          !Number.isInteger(rounds) || rounds < 1 || rounds > 4294967295) {
-        this.error.textContent = 'Enter a non-negative target and a whole number of iterations.';
-        return;
-      }
-      this.request('solve', { path: this.path.slice(), target_exploit_pct: target, max_iterations: rounds, engine: 'auto' });
+    // how accurate, how many rounds and where it runs is the server's to choose
+    this.go.addEventListener('click', () => {
+      if (!this.go.disabled && !this.running && !this.pending) this.request('solve', { path: this.path.slice() });
     });
     this.stop.addEventListener('click', () => this.request('stop'));
     this.undo.addEventListener('click', () => this.request('undo'));
@@ -51,7 +32,8 @@ export class Subgame {
     this.epoch++;
     clearTimeout(this.timer);
     this.info = null;
-    this.available = this.eligible = this.pending = this.open = this.reading = false;
+    this.lines = [];
+    this.available = this.eligible = this.pending = this.reading = false;
     this.path = [];
     this.error.textContent = '';
     this.paint();
@@ -62,12 +44,26 @@ export class Subgame {
     this.epoch++;
     clearTimeout(this.timer);
     this.info = null;
-    this.pending = this.open = this.reading = false;
+    this.lines = [];
+    this.pending = this.reading = false;
     this.error.textContent = '';
     this.paint();
   }
 
   get running() { return this.info?.state === 'running'; }
+
+  /** Was the play at `path` solved further since the last lock change? A lock
+   *  change resets this object, so every line it knows is newer than the locks. */
+  covers(path) {
+    return this.lines.some(line => samePath(line, path.slice(0, line.length)));
+  }
+
+  /** Browse shows something else than the open solve. The job, its UNDO and the
+   *  lines it knows stay for when the solve is back. */
+  hide() {
+    this.available = this.eligible = false;
+    this.paint();
+  }
 
   // A stale node must never start work while its successor is loading.
   loading() {
@@ -92,6 +88,7 @@ export class Subgame {
 
   main(st) {
     this.mainRunning = st.state === 'running';
+    this.unsolved = neverSolved(st); // no play leads here yet that is worth solving on from
     if (this.mainRunning) {
       this.clear();
       return;
@@ -115,14 +112,14 @@ export class Subgame {
         : kind === 'stop' ? api.subgameStop() : kind === 'undo' ? api.subgameUndo() : api.subgameStatus());
       if (id !== this.epoch) return;
       this.info = info;
-      if (this.running || kind === 'solve' || info.error) this.open = true;
       if (info.error) this.error.textContent = info.error;
       changed = kind === 'undo' || (wasRunning || kind === 'solve') && info.applied && !this.running;
+      if (kind === 'undo') this.lines.pop();
+      else if (changed) this.lines.push(info.path);
       notify = changed || this.running !== wasRunning;
     } catch (e) {
       if (id !== this.epoch) return;
       this.error.textContent = e.message;
-      if (kind !== 'read') this.open = true;
       // A refused start can also mean another tab is already refining.
       if (kind !== 'read' && (e.status === 409 || !e.status)) {
         this.timer = setTimeout(() => this.request('read'), 1000);
@@ -143,43 +140,27 @@ export class Subgame {
   }
 
   paint() {
-    const s = this.info, running = this.running, undo = !!s?.can_undo && !running;
-    show(this.host, this.available && !this.mainRunning && (this.eligible || running || undo || this.pending));
-    this.toggle.textContent = this.eligible ? 'Solve further' : running ? 'Refining line' : 'Last refinement';
-    this.toggle.setAttribute('aria-expanded', String(this.open));
-    show(this.body, this.open);
-    // The full line below already includes the percentages while expanded.
-    show(this.summary, !this.open);
-    show(this.form, this.eligible && !running);
-    show(this.hint, this.eligible && !running);
+    const s = this.info, running = this.running, undo = !!s?.can_undo && !running, can = this.eligible && !this.unsolved;
+    show(this.host, this.available && !this.mainRunning && (can || running || undo || this.pending));
+    show(this.go, can && !running);
     show(this.stop, running);
     show(this.undo, undo);
-    this.go.disabled = this.pending || !this.eligible || running || !!this.mainRunning;
+    this.go.disabled = this.pending || !can || running || !!this.mainRunning;
     this.stop.disabled = this.undo.disabled = this.pending;
-    this.stop.textContent = running && this.pending ? 'Stopping…' : 'Stop';
-    this.undo.title = undo ? 'Restore ' + s.undo_label : '';
-    this.summary.textContent = '';
-    this.result.textContent = '';
-    if (!s || s.state === 'idle') return;
-    const here = samePath(s.path, this.path);
-    const title = here ? 'This node' : s.label;
-    const previous = undo && !s.applied ? ' Undo restores ' + s.undo_label + '.' : '';
-    if (s.before_pct == null) {
-      this.summary.textContent = running ? 'Preparing…' : 'Stopped';
-      this.result.textContent = running ? 'Measuring ' + (here ? 'this node' : title) + '…' : 'Stopped. No change.' + previous;
-      return;
-    }
-    const twins = s.suit_twins ? ' + ' + s.suit_twins + ' suit equivalent' + (s.suit_twins > 1 ? 's' : '') : '';
-    const delta = pct(s.before_pct) + ' → ' + pct(s.subtree_exploit_pct);
-    const rounds = 'iter ' + s.iteration + ' / ' + s.max_iterations;
-    const time = s.elapsed_secs < 1 ? Math.round(s.elapsed_secs * 1000) + ' ms' : s.elapsed_secs.toFixed(2) + ' s';
-    let note = '';
-    if (s.state === 'stopped') note = 'Stopped. No change.';
-    else if (!running && !s.applied) note = s.iteration === 0 ? 'Already at target.' : 'No improvement. No change.';
-    else if (!running && s.subtree_exploit_pct > s.target_exploit_pct) note = 'Target not reached.';
-    this.summary.textContent = running ? 'iter ' + s.iteration + ' · ' + pct(s.subtree_exploit_pct)
-      : s.state === 'stopped' ? 'Stopped' : here ? delta : 'Last line';
-    this.result.textContent = [title + twins, delta + ' of node pot', rounds, s.engine.toUpperCase(), time, note]
-      .filter(Boolean).join(' · ') + previous;
+    this.stop.textContent = running && this.pending ? 'STOPPING…' : 'STOP';
+    this.undo.dataset.tip = undo ? 'Puts back the play from before this was solved further: ' + s.undo_label : '';
+    this.summary.textContent = this.say(s, running, undo);
+  }
+
+  /** The one line beside the buttons, about the last line solved further. */
+  say(s, running, undo) {
+    if (!s || s.state === 'idle') return '';
+    const here = samePath(s.path, this.path), where = here ? '' : s.label + ': ';
+    if (running) return where + (s.before_pct == null ? 'starting…' : pct(s.before_pct) + ' → ' + pct(s.subtree_exploit_pct) + ' of the pot');
+    // what is left of an older line is only its UNDO
+    if (!s.applied && !here) return undo ? 'UNDO puts back ' + s.undo_label : '';
+    if (s.state === 'stopped') return 'stopped, nothing changed';
+    if (!s.applied) return s.iteration === 0 ? 'already this accurate: ' + pct(s.before_pct) + ' of the pot' : 'no better play found, nothing changed';
+    return where + 'off by ' + pct(s.before_pct) + ' of the pot before, ' + pct(s.subtree_exploit_pct) + ' now';
   }
 }

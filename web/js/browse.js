@@ -800,10 +800,11 @@ export class Browser {
   }
 
   /** Is the solve on screen older than the locks? True from a lock change
-   *  until a solve has finished after it. EXPLOIT is never stale: it is worked
-   *  out against the locks as they stand. */
+   *  until a solve has finished after it, or until the line on screen was solved
+   *  further with them. EXPLOIT is never stale: it is worked out against the
+   *  locks as they stand. */
   staleSolve() {
-    return !!this.view && this.pendingLockEdits > 0 && this.mode !== 'exploit';
+    return !!this.view && this.pendingLockEdits > 0 && this.mode !== 'exploit' && !this.subgame?.covers(this.viewPath);
   }
 
   /** Say at the grid itself that it shows the solve from before the last
@@ -829,7 +830,7 @@ export class Browser {
     if (!on) { note.innerHTML = ''; return; }
     let text;
     if (solve.refining) {
-      text = `Refining one line with your locks in place. Press <b>${solve.label}</b> afterwards to update the whole spot.`;
+      text = `Solving one line further with your locks in place. Press <b>${solve.label}</b> afterwards for the whole spot.`;
     } else if (solve.running) {
       text = 'Solving again with your locks in place. The grid updates as it goes.';
     } else if (solve.drift) {
@@ -841,7 +842,7 @@ export class Browser {
       text = `This is how it was solved before your last lock change. Press <b>${solve.label}</b> to solve with the locks, ` +
         'or <b>EXPLOIT</b> to see the best reply now.';
     }
-    note.innerHTML = `<b class="sn-tag">${solve.refining ? 'REFINING' : solve.running ? 'SOLVING' : 'OLD SOLVE'}</b><span>${text}</span>`;
+    note.innerHTML = `<b class="sn-tag">${solve.running ? 'SOLVING' : 'OLD SOLVE'}</b><span>${text}</span>`;
   }
 
   /** Drop a player model's locks when this page does not know which model made them. */
@@ -1308,7 +1309,8 @@ export class Browser {
     this.renderHistory();
     this.renderVillainLocks();
     this.renderActions();
-    this.subgame?.node(view, fetchPath, this.serverLevel, this.currentSpot?.());
+    if (sizes) this.subgame?.hide(); // the line on screen is not one of the solve
+    else this.subgame?.node(view, fetchPath, this.serverLevel, this.currentSpot?.());
     if (!still) this.onNodeChange?.(this.view, this.path); // e.g. Browse "find best size"
     else this.onReread?.(this.view, this.path); // "other bet sizes": a solve may have ended
     this.renderMatrix();
