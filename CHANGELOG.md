@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.83.2 - 2026-12-28
+
+- Two-player solves after the flop are about a fifth faster when they run on the processor: on a computer without an NVIDIA card, or for a spot that does not fit on the card. The results are the same to the last digit, and so are saved solves. Solves on a graphics card are as fast as before. Thanks to gag0712 (pull request 400).
+- Needs GTOpen restarted.
+
 ## 1.83.1 - 2026-12-28
 
 - Three players: a save keeps its name in any alphabet. Letters outside a to z became dashes, so two Korean or Greek names of the same length were one save, and the second replaced the first without asking.
