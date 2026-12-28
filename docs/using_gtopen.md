@@ -90,6 +90,7 @@ To study such a line, give that seat a player model that takes the action, then 
   - **Usual bet, % of pot** puts their bets and raises on the nearest size on your menu. A player set to 75 shoves only when all-in is the nearest size.
   - A model saved before these boxes has one number for lead and stab and always uses the smallest or the largest size. It plays as it did until you edit it.
 - **Find best size** (Actions panel, at OOP's first flop decision or IP's after a check) searches for the best single bet size on the current board.
+- **Copy range.** The button on the line above the grid copies the hands that get to this decision as text, or only those that take one action, for Setup's range box or another program. "range" in its menu is what is left of each hand after the action, "strategy" how often a hand takes it: 55 that is opened 43% of the time and then calls a 3-bet 70% of the time is 0.3 in the calling range and 0.7 in the strategy. In EXPLOIT it copies the best reply that the grid shows. The Preflop Lab has the same button above its chart.
 
 ## Postflop Reports
 

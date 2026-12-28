@@ -3,6 +3,7 @@
 import { api, toast, normalizeError, spotPlayers, isThreeWay, spotPlayerCount, isMultiway, hasFourPlayers } from './api.js';
 import { createFourSizing, fourDeadCards, fourTreeText, watchFourEstimate, renderFourResults } from './four_players.js';
 import { RangeEditor } from './range_editor.js';
+import { initRangeCopy } from './range_copy.js';
 import { Browser, cardChip } from './browse.js';
 import { RANKS, SUITS, SUIT_GLYPH, cardToString, weightsToText } from './cards.js';
 import { initTooltips } from './tooltip.js';
@@ -1690,6 +1691,7 @@ const browser = new Browser({
 }, { onError: reportError, currentSpot: () => state.builtSpot });
 // expose for console debugging / tooling
 window.browser = browser;
+browser.onGrid = initRangeCopy($('copy-range'), () => browser.copyRanges());
 // the list of locks offers the solve button by its current name, and says so
 // when that button would rebuild the tree (and drop the locks)
 browser.solveInfo = () => ({
@@ -1775,8 +1777,7 @@ function syncViewMenu() {
   viewMenu.querySelectorAll('[data-orient]').forEach(b =>
     b.classList.toggle('sel', (b.dataset.orient === 'vertical') === browser.comboRows));
 }
-viewMenuBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
+viewMenuBtn.addEventListener('click', () => {
   const open = viewMenu.classList.toggle('hidden') === false;
   viewMenuBtn.classList.toggle('open', open);
   if (open) syncViewMenu();
@@ -1790,7 +1791,7 @@ viewMenu.querySelectorAll('.vm-item').forEach(b =>
     browser.renderMatrix();
   }));
 document.addEventListener('click', (e) => {
-  if (!viewMenu.classList.contains('hidden') && !e.target.closest('.view-menu-wrap')) {
+  if (!viewMenu.classList.contains('hidden') && !viewMenu.parentElement.contains(e.target)) {
     viewMenu.classList.add('hidden');
     viewMenuBtn.classList.remove('open');
   }
@@ -1825,7 +1826,7 @@ initPreflopLab({
     canonVariant: $('pfl-canon-variant'), canonDepth: $('pfl-canon-depth'),
     canonRakePct: $('pfl-canon-rakepct'), canonRakeCap: $('pfl-canon-rakecap'), canonNote: $('pfl-canon-note'),
     solveSetup: $('pfl-solve-setup'), solveSaved: $('pfl-solve-saved'), step5: $('pfl-step5'),
-    fillSeg: $('pfl-fillseg'), estimate: $('pfl-estimate'),
+    fillSeg: $('pfl-fillseg'), copyRange: $('pfl-copy-range'), estimate: $('pfl-estimate'),
     modelBox: $('pfl-model'), editor: $('pfl-editor'),
     hero: $('pfl-hero'), applyBtn: $('pfl-apply'), trust: $('pfl-trust'),
     savedSel: $('pfl-savedsel'), saveGame: $('pfl-savegame'),

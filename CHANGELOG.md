@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.82.0 - 2026-12-28
+
+- Browse and the Preflop Lab: "copy range", above the hand grid, copies hands as text, in the way Setup's range box writes them (`AKs,AKo:0.537,KK:0.704`): every hand that gets to the decision on the screen, or the hands that take one of its actions.
+- For an action you choose what to copy. "range" is what is left of each hand after it, "strategy" how often a hand takes it: 55 that is opened 43% of the time and then calls 70% of the time is 0.3 in the calling range and 0.7 in the strategy.
+- In Browse your filters count, so you can copy only the flush draws that bet. In EXPLOIT it copies the best reply that the grid shows.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 415), and mainpok, who asked for it.
+
 ## 1.81.1 - 2026-12-28
 
 - My Hands loses no hands any more in two cases. With a session open in two windows, on the computer and on the phone for example, typing in or deleting a hand in one of them threw away what you had typed in the other. And of two files dropped one right after the other, of the same stakes and the same day, only the second one's hands were kept.
