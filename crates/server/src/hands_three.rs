@@ -549,8 +549,10 @@ pub(super) fn read(check: &Check, job: &Job3, flop: Flop3) -> Result<serde_json:
             "evs": evs,
             "loss": loss_of(&evs, &at.freqs, &at.actions, chosen),
             "aside": aside,
-            // no WHY for three players (not one that an old check lacks)
+            // no WHY and no bet sizes compared for three players (not ones that
+            // an old check lacks)
             "whys": [],
+            "sizes": null,
             "eq": held.and_then(|h| h.eq),
             "folds": folds,
             "path": path,

@@ -600,7 +600,7 @@ struct Splits {
 /// A hand's place in a 13 x 13 chart, as one number: a pair `13 * r + r`, a
 /// suited hand `13 * high + low`, an offsuit hand `13 * low + high` (ranks
 /// from 0 for a two to 12 for an ace). `whoCell` in web/js/hand_who.js reads it.
-fn chart_cell(c1: u8, c2: u8) -> u16 {
+pub(crate) fn chart_cell(c1: u8, c2: u8) -> u16 {
     let (a, b) = (
         solver::cards::rank(c1) as u16,
         solver::cards::rank(c2) as u16,
@@ -618,7 +618,7 @@ fn chart_cell(c1: u8, c2: u8) -> u16 {
 /// A holding LEVEL with the user's cards (the same hand in other suits) is
 /// no better or weaker hand of its kind: it is `SAME_HAND`, as in WHY's
 /// words.
-fn kind_of(board: &[u8], c1: u8, c2: u8, level: bool) -> u16 {
+pub(crate) fn kind_of(board: &[u8], c1: u8, c2: u8, level: bool) -> u16 {
     if level {
         return solver::reasons::SAME_HAND;
     }
@@ -629,7 +629,7 @@ fn kind_of(board: &[u8], c1: u8, c2: u8, level: bool) -> u16 {
 /// A share of the other player's range in hundredths of a percent, and an
 /// amount in thousandths of a big blind: whole numbers, so the many small
 /// entries of `from` and `opp` stay short in the results file.
-fn share_bp(x: f64) -> i64 {
+pub(crate) fn share_bp(x: f64) -> i64 {
     (x * 1e4).round() as i64
 }
 fn milli_bb(x: f64) -> i64 {
@@ -1097,6 +1097,14 @@ fn walk_hand(
         // what the other player holds here, for the hands behind a line of WHY
         let opp = seen.opp.take().unwrap_or(serde_json::Value::Null);
         let folds = folds_of(solver, &path, &view, &freqs, chosen, want);
+        // the river alone, once per bet size, from the ranges of this solve
+        let bet = (action == "bet").then_some(to);
+        let sizes = match river_sizes::compare(&job.spot, &view, who, want, bet, stop) {
+            Ok(Some(sizes)) => sizes,
+            Ok(None) => return Ok(None),
+            // the check does not hang on this
+            Err(why) => serde_json::json!({ "none": "failed", "why": why }),
+        };
         out.decisions.push(serde_json::json!({
             "street": view.street,
             "board": view.board,
@@ -1119,6 +1127,8 @@ fn walk_hand(
             "eq": eq,
             // per action: how often the other player folds to that bet
             "folds": folds,
+            // on the river: what every size of bet would have earned
+            "sizes": sizes,
             // where Browse opens: the steps before this decision
             "path": path,
         }));
@@ -2533,6 +2543,8 @@ mod tests {
         if d["aside"] == true {
             assert!(why["parts"].is_array(), "{d}");
         }
+        // SIZES is for the river alone
+        assert!(d["sizes"].is_null(), "{d}");
         match why["none"].as_str() {
             // the range hardly ever checks: no solved check to compare with
             Some(none) => assert_eq!(none, "range", "{d}"),
@@ -2541,6 +2553,50 @@ mod tests {
                 assert_eq!(why["river"], false);
             }
         }
+    }
+
+    /// A river with a bet to make keeps what every size would have earned,
+    /// worked out from the flop's solve: the check and the user's own size
+    /// are worth there what the flop's solve says they are.
+    #[test]
+    fn a_river_bet_is_compared_with_other_sizes() {
+        let stop = AtomicBool::new(false);
+        let steps = serde_json::json!([
+            {"kind": "action", "who": 0, "action": "check"},
+            {"kind": "action", "who": 1, "action": "check"},
+            {"kind": "card", "card": "5h"},
+            {"kind": "action", "who": 0, "action": "check"},
+            {"kind": "action", "who": 1, "action": "check"},
+            {"kind": "card", "card": "9s"},
+            {"kind": "action", "who": 0, "action": "check"},
+            {"kind": "action", "who": 1, "action": "bet", "to": 4.5},
+            {"kind": "action", "who": 0, "action": "fold"},
+        ]);
+        let job = job(steps, 1, "KhQh");
+        let Ok(out) = run_job(
+            &stop,
+            &job,
+            400,
+            0.1,
+            4000.0,
+            false,
+            &share::ShareState::default(),
+        ) else {
+            panic!("the hand was not solved");
+        };
+        let decisions = out["decisions"].as_array().unwrap();
+        assert!(decisions[..2].iter().all(|d| d["sizes"].is_null()), "{out}");
+        let river = &decisions[2];
+        let sizes = &river["sizes"];
+        let you = sizes["you"].as_u64().unwrap() as usize;
+        let mine = &sizes["rows"][you - 1];
+        assert_eq!(mine["to"], 4.5, "{sizes}");
+        let near = |a: &serde_json::Value, b: &serde_json::Value| {
+            let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap());
+            assert!((a - b).abs() < 0.03 * 6.0, "{a} vs {b}: {river}");
+        };
+        near(&sizes["check"], &river["evs"][0]);
+        near(&mine["ev"], &river["evs"][1]);
     }
 
     /// Solving a checked hand's flop again, on a file as an older check left

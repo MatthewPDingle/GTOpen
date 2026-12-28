@@ -12,7 +12,7 @@
 import { ADDED_WEIGHT, DEFAULT_ALLIN, atTheFlop, flopOrder, handIcm, round, stackSpent, withSize } from './hand_check.js';
 
 /** The server level that checks a flop of three. */
-export const THREE_LEVEL = 49;
+export const THREE_LEVEL = 50;
 
 const menu = (bet, raise, raises) => ({ bet, raise: Array.isArray(raise) ? raise : [raise, raise, raise], raises });
 /** The bet sizes of a flop of three (flop, turn, river), widest first; what

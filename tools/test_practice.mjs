@@ -69,6 +69,9 @@ g = graded(TURN, 2);
 assert.equal(g.off, true); assert.equal(g.loss, null); assert.equal(gradeOf(g), 'sm');
 // unless it was what the user did (the check solved it aside), ends the hand, or is in the mix of these cards
 assert.equal(graded({ ...TURN, chosen: 2 }, 2).off, false);
+// SIZES marks the answer, not what was done at the table
+const SIZED = { ...TURN, chosen: 0, actions: [{ kind: 'check', amount: 0 }, { kind: 'bet', amount: 10 }, { kind: 'bet', amount: 30 }], sizes: { you: 0, rows: [{ to: 10 }, { to: 20 }] } };
+assert.deepEqual([0, 1, 2].map(i => graded(SIZED, i).sizes.you), [0, 1, -1]);
 assert.equal(graded({ ...TURN, ends: [true, false, true] }, 2).off, false);
 assert.equal(graded({ ...TURN, mine: [0.5, 0, 0.5] }, 2).off, false);
 const rareFold = { ...TURN, freqs: [0.02, 0.9, 0.08], evs: [0, -2.5, -3] };

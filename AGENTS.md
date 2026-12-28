@@ -18,7 +18,7 @@ to run, which choices are the owner's and what went wrong before.
 | WHY: the split, its words, the hidden solve | [why.md](docs/agents/why.md) |
 | Reports, turn and river reports, the report queue, batches that overlap | [reports.md](docs/agents/reports.md) |
 | My Hands: reading files, the check, typed-in hands, tournaments, filters, leaks, charts | [my-hands.md](docs/agents/my-hands.md) |
-| My Hands, the opened hand: replay, WHY, ODDS, layout, OPEN IN BROWSE | [my-hands-replay.md](docs/agents/my-hands-replay.md) |
+| My Hands, the opened hand: replay, WHY, ODDS, SIZES, layout, OPEN IN BROWSE | [my-hands-replay.md](docs/agents/my-hands-replay.md) |
 | Practice | [practice.md](docs/agents/practice.md) |
 | Share solves, its relay and what may be sent | [share-solves.md](docs/agents/share-solves.md) |
 | Size comparisons, warm starts, the first pass, accuracy checks, re-solves | [solving.md](docs/agents/solving.md) |

@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.80.0 - 2026-12-28
+## 1.81.0 - 2026-12-28
 
 - My Hands checks flops that three players saw. Each one gets its own solve with the three ranges that reach it, the real pot and stacks and the bet sizes really used, and your decisions after the flop are graded: the solve's play with your cards, what you lost, and ODDS.
 - These flops come after all the two-player ones, because they take longer. Beside CHECK you can untick "include 3-way flops" to leave them out. Each such hand also has its own button, CHECK THIS FLOP, that solves just that one.
@@ -10,6 +10,16 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - ODDS with three players in: your equity is against both other players, a bluff has to make both of them fold, and there is no MDF. OPEN IN BROWSE works for these hands too.
 - A three-way solve is less exact than a two-player one, so trust the big mistakes and take small losses as close calls. WHY is not there for these hands yet, and flops with four or more players are still checked before the flop only.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.80.0 - 2026-12-28
+
+- My Hands: on the river, wherever you could bet, the opened hand has a new block, SIZES. It compares a check, 25, 50, 75, 100 and 150% of the pot, all-in and your own bet, and shows:
+  - how much more each size earns with your cards than a check, and what your choice gave up against the best one. Sizes that earn about the same all read BEST.
+  - what the other player folds, calls and raises against each size, by kind of hand.
+  - what each size earns as the one size of your whole range, and a chart of which of your hands like which size.
+- The list of mistakes counts as before: a size that earns less does not add to what a hand lost.
+- Hands you check from now on have it. A hand you checked before gets a SIZES button that solves its flop again.
+- Needs GTOpen restarted.
 
 ## 1.79.1 - 2026-12-28
 

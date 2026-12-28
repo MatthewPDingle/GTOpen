@@ -101,7 +101,7 @@ button that solves it alone. Page `web/js/hand_three.js` (pure,
 `node tools/test_hand_three.mjs`), server `crates/server/src/hands_three.rs`
 (a module of `hands.rs`; `cargo test -p server hands`), reading a solve
 `crates/solver/src/multiway/played.rs` (`cargo test -p solver --lib
-multiway::played`), server level 49 (`THREE_LEVEL`).
+multiway::played`), server level 50 (`THREE_LEVEL`).
 
 - THE JOB has `three` in place of `spot`: `{spot, menus}` with the three-player
   spot of `/api/multiway` (ranges from `/api/preflop/export3`) and a ladder of

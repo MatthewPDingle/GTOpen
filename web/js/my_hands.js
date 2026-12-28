@@ -36,6 +36,7 @@ import { lacksOdds, bareOdds, lacksCutEq, CUT_EQ_LEVEL } from './hand_odds.js';
 import { evMode } from './postflop_ev.js';
 import { WHO_LEVEL, lacksWho } from './hand_who.js';
 import { THREE_LEVEL, browseThree, spotOf, threeJob, threeWay } from './hand_three.js';
+import { SIZES_LEVEL, lacksSizes } from './hand_sizes.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
 import {
   handPanel, verdictOf, lossClass, youHtml, solveWords, barHtml, decisionTip, WHY_LEVEL, ODDS_LEVEL, RULES_LEVEL,
@@ -234,7 +235,7 @@ export function readOpts(text) {
 export function readFold(text) {
   let o = {};
   try { o = JSON.parse(text || '{}') || {}; } catch { /* nothing folded */ }
-  return { odds: o.odds === true, why: o.why === true };
+  return { odds: o.odds === true, why: o.why === true, sizes: o.sizes === true };
 }
 /** The server level that takes the order and GPU only with a run. */
 export const OPTS_LEVEL = 18;
@@ -1417,7 +1418,9 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     // the check ended at a bet the solve hardly makes, before the equity
     // against it was kept
     const cut = S.level >= CUT_EQ_LEVEL && !!r.flop?.ok && r.entries.some((e, k) => lacksCutEq(r.hand, k, e));
-    if (!r.job || !(why || odds || words || who || cut)) return '';
+    // a river it checked before the check compared bet sizes
+    const sizes = S.level >= SIZES_LEVEL && post.some(e => lacksSizes(e.d));
+    if (!r.job || !(why || odds || words || who || cut || sizes)) return '';
     const mine = S.run?.one === r.hand.id;
     const equity = evMode(spotOf(r.job)) ? 'your equity' : 'your equity and EQR';
     if (words) {
@@ -1425,6 +1428,12 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. WHY for this hand can be worked out again when that ends."' : ''}>` +
         `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} data-tip="${tip}">` +
         `${mine ? 'WORKING OUT WHY…' : 'WHY'}</button></span>`;
+    }
+    if (!why && !odds && !cut && !who) {
+      return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. The river’s bet sizes can be compared when that ends."' : ''}>` +
+        `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
+        `data-tip="This hand was checked before GTOpen compared bet sizes on the river. This solves its flop again, which takes as long as one flop of a check, and adds SIZES to your river decision: what every size would have earned with your cards, what the other player folds against it, and which of your hands like which size.">` +
+        `${mine ? 'COMPARING THE SIZES…' : 'SIZES'}</button></span>`;
     }
     if (!why && !odds && !cut) {
       return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. This can be worked out when that ends."' : ''}>` +
