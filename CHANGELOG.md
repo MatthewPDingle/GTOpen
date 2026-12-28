@@ -4,8 +4,8 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.81.1 - 2026-12-28
 
-- Preflop Lab: without an NVIDIA card a game with three or more players now solves several times as fast. On the Mac this was measured on, a round of a six-handed 100bb game with limps went from about 20 seconds to 3, and one of an eight-handed game with a straddle from 9 seconds to 1. The accuracy checks got faster by as much.
-- The results are the same as before: EVs differ by less than 0.0001 bb.
+- Preflop Lab: games with three or more players solve 3 to 10 times as fast on the processor, which is what GTOpen uses without an NVIDIA card. On a Mac with an M1 Max a round of a six-handed 100bb game with limps went from about 20 seconds to 3, and one of an eight-handed game with a straddle from 9 seconds to 1. On an Intel processor with four cores such games were about 5 times as fast, and games with three or four players 3 to 4 times. The accuracy checks got faster by as much.
+- The solves are as accurate as before, round for round. A hand that is a close call can come out mixed a little differently.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.81.0 - 2026-12-28
