@@ -23,7 +23,9 @@ POST `/api/locks/clear` (one undoable edit), `/api/save`|`load`, `/api/runouts`,
 finished report at any node — `a<i>` per action, `c` per any-card step). The
 web UI at :3737 drives all of it. `/api/stop` returns when the solve has ended;
 a stopped solve measures its exploitability once more, so `exploit_pct` and the
-last `history` point belong to the iteration it stopped at.
+last `history` point belong to the iteration it stopped at. `/api/node` answers
+while a solve runs, and `shown_pct` in the status says how accurate what it
+reads is ([Browse while a solve runs](browse-and-page.md#browse-while-a-solve-runs)).
 
 ## Seven-deuce
 
@@ -48,7 +50,7 @@ starting_pot, stacks[3], sizes[3 streets]{bet, raise}, rake_pct, rake_cap,
 max_raises, allin_threshold (a percent), add_allin, seats[3]?, icm?,
 side_gains?}`;
 `/api/mw/solve` (adds `engine`: `auto|gpu|cpu`, `algorithm`), `stop`, `status`
-(echoes `spot_request`, `solves`, `locks_moved`), `node {path}`, `exploit {path, exploiter}`,
+(echoes `spot_request`, `solves`, `locks_moved`, `shown_pct`), `node {path}`, `exploit {path, exploiter}`,
 node locking (`/api/mw/lock`, `unlock`, `locks`, `locks/list`, `locks/clear`, `locks/history`,
 `locks/undo`, `locks/redo` — matching the heads-up request/reply shapes, rejecting mutations
 with `409 Conflict` while a solve runs; supported on CPU and CUDA F32/Q16/SmallNumbers while
@@ -65,7 +67,10 @@ Anything that changes which actions `multiway/tree.rs` offers breaks saves: a
 `.gtomw` file holds numbers in the order of its tree and builds that tree again
 from its settings. So such a change needs a switch in `MwTreeConfig` that
 `save::read_head` sets for files that do not have it, as `old_unequal_stacks`
-does (issue 347: the all-in threshold and short all-ins with different stacks).
+does (issue 347: the all-in threshold and short all-ins with different stacks)
+and `old_chip_limit`. With the latter unset "no chips left" grows with the
+amounts (`eps`): from 8.4 million chips on, rounding leaves more of an all-in
+than any fixed limit that suits a spot in bb, and that player would act for ever.
 
 ## Four players
 
@@ -95,6 +100,8 @@ until a build or load succeeds.
   pot) or ICM EV in chip equivalents. The four gaps are unilateral best
   response gains. Divide their arithmetic mean by the starting pot and
   multiply by 100 for `exploit_pct`. Editing locks clears that measurement.
+  There is no `shown_pct` in it, so Browse neither opens by itself nor
+  refreshes while a solve runs.
 - `save` and `load` use `saves/<name>.gto4` (GTO4PF01). Optional UI labels
   live inside the config. Native files can lack those labels. Load rechecks
   tree, memory and the full checkpoint before replacing the open solve.
@@ -157,6 +164,19 @@ Where those hands leave no room, the model misses its percentage and
 target mix instead: on K72 rainbow a model folding 70% folded such hands in one
 river spot out of four.
 
+`fold_to_bet` is for a bet of the usual size of today, `USUAL_BET`. Every other size
+moves the folds, for all profiles, old ones too (`fold_at`): more to a bigger
+bet, fewer to a smaller one. An all-in counts as half its size and a raise of
+the player's own bet as 27% of it (`counts_as`), and the raises follow the hands
+that stay (`raise_at`). The numbers are counted, not judged:
+[bet_sizes.md](../bet_sizes.md). Change them there, in `query.rs` and in
+`postflop_context.js` together (the page's test compares the two). `fold_to_pot`
+(optional) is one player's own fold to a pot-size bet, the average of the
+streets. The same number as `fold_to_bet` gives a player who does not look at
+the size at all, which is how every model played until 1.85.1. A solve or a save
+keeps the locks a model gave it; only putting a model on uses these rules. Spots
+for three and four players have no models.
+
 ## Setup and the held spot
 
 RE-SOLVE goes on only while Setup describes the spot the server holds
@@ -165,8 +185,9 @@ and the trust level are gone. A held or saved spot can write the same thing
 another way, so whatever fills Setup from one passes `{ saved: true }` to the
 range editor, which then gives that text back until the range is edited. The
 raise cap of a two-player spot is kept the same way, since Setup has no field
-for it. Tests: `node tools/test_range_editor.mjs`,
-`node tools/test_open_in_browse.mjs`.
+for it. The ranges of a spot go in together (`putRanges`): with one that cannot be
+read Setup has none, not the ones of the spot before. Tests:
+`node tools/test_range_editor.mjs`, `node tools/test_open_in_browse.mjs`.
 
 ## Position names
 
@@ -179,3 +200,11 @@ session's `spot_request` (echoed by `/api/status`), `POST /api/spot/positions
 them to the save header (`Solver::positions`; older saves load without). The
 page fills them from a Preflop Lab export or the two SETUP boxes, and Browse
 (`posLabel`) falls back to OOP / IP for a player with no name.
+
+## Names of saved things
+
+Windows and macOS keep "BTN vs BB" and "btn vs bb" as one file. Before the page
+saves under a name it looks for the one that would be written over with
+`writtenOver` (`web/js/file_name.js`), never letter by letter: solves, Preflop
+Lab games and reports then ask, a session of My Hands gets a number. Test:
+`node tools/test_file_name.mjs`.

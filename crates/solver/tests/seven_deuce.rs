@@ -426,6 +426,7 @@ fn trust_reads_in_the_same_units() {
         contextual_betting: None,
         cbet: [60.0, 55.0, 50.0],
         fold_to_bet: [70.0, 70.0, 75.0],
+        fold_to_pot: None,
         raise_bet: 0.0,
         donk: 30.0,
         bet_size: "min".into(),

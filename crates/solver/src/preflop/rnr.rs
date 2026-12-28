@@ -30,8 +30,8 @@ use serde::Serialize;
 
 use super::{
     equity::{class_prob, NUM_CLASSES},
-    Arena, PreflopSolver, DCFR_ALPHA, DCFR_GAMMA, KIND_ACTION, PAR_DEPTH, PRUNE_REFRESH,
-    PRUNE_WARMUP,
+    normalize_actions, Arena, PreflopSolver, DCFR_ALPHA, DCFR_GAMMA, KIND_ACTION, PAR_DEPTH,
+    PRUNE_REFRESH, PRUNE_WARMUP,
 };
 
 /// The free types' own arenas. Only the ruled seats' action nodes have a
@@ -193,43 +193,19 @@ impl PreflopSolver {
     }
 
     fn free_current(&self, f: &PfFree, node: usize, sigma: &mut [f32]) {
-        let na = self.nodes[node].actions.len();
-        let o = f.off[node] as usize;
         // SAFETY: read-only view of a block only this subtree writes
-        let r = unsafe { f.regrets.slice() };
-        for h in 0..NUM_CLASSES {
-            let mut sum = 0f32;
-            for a in 0..na {
-                sum += r[o + a * NUM_CLASSES + h].max(0.0);
-            }
-            for a in 0..na {
-                sigma[a * NUM_CLASSES + h] = if sum > 1e-12 {
-                    r[o + a * NUM_CLASSES + h].max(0.0) / sum
-                } else {
-                    1.0 / na as f32
-                };
-            }
+        let regrets = unsafe { &f.regrets.slice()[f.off[node] as usize..] };
+        for (s, r) in sigma.iter_mut().zip(regrets) {
+            *s = r.max(0.0);
         }
+        normalize_actions(sigma);
     }
 
     fn free_average(&self, f: &PfFree, node: usize, sigma: &mut [f32]) {
-        let na = self.nodes[node].actions.len();
-        let o = f.off[node] as usize;
         // SAFETY: as free_current
-        let s = unsafe { f.strat.slice() };
-        for h in 0..NUM_CLASSES {
-            let mut sum = 0f32;
-            for a in 0..na {
-                sum += s[o + a * NUM_CLASSES + h];
-            }
-            for a in 0..na {
-                sigma[a * NUM_CLASSES + h] = if sum > 1e-12 {
-                    s[o + a * NUM_CLASSES + h] / sum
-                } else {
-                    1.0 / na as f32
-                };
-            }
-        }
+        let strat = unsafe { &f.strat.slice()[f.off[node] as usize..] };
+        sigma.copy_from_slice(&strat[..sigma.len()]);
+        normalize_actions(sigma);
     }
 
     /// The free type's sigma at its seat's node: a point lock binds it too,
@@ -290,7 +266,7 @@ impl PreflopSolver {
     ) -> Vec<f32> {
         let ps = self.seat_of(f, tp);
         let nd = &self.nodes[node];
-        if nd.kind != KIND_ACTION {
+        if nd.kind != KIND_ACTION || self.settled(nd, ps) {
             let mut out = vec![0f32; NUM_CLASSES];
             let mixed = self.mixed_reaches(f, ps, reaches, mix);
             self.terminal_value(node, ps, &mixed, &mut out);
@@ -451,7 +427,7 @@ impl PreflopSolver {
     ) -> Option<(Vec<f32>, Vec<f32>)> {
         let ps = self.seat_of(f, tp);
         let nd = &self.nodes[node];
-        if nd.kind != KIND_ACTION {
+        if nd.kind != KIND_ACTION || self.settled(nd, ps) {
             let mut out = vec![0f32; NUM_CLASSES];
             let mixed = self.mixed_reaches(f, ps, reaches, mix);
             self.terminal_value(node, ps, &mixed, &mut out);

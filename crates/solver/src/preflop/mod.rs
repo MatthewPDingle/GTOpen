@@ -263,6 +263,40 @@ pub struct PreflopConfig {
     pub fourbet_mults_oop: Option<Vec<f64>>,
 }
 
+/// The total weight of a range. Eight running sums, as one would have to wait
+/// for every addition before the next.
+fn reach_mass(reach: &[f32]) -> f32 {
+    let (eights, rest) = reach.as_chunks::<8>();
+    let mut sums = [0f32; 8];
+    for eight in eights {
+        for (sum, x) in sums.iter_mut().zip(eight) {
+            *sum += x;
+        }
+    }
+    sums.iter().chain(rest).sum()
+}
+
+/// Turn each class's weights on the actions (`actions x 169`) into shares of
+/// one; a class without any plays every action alike.
+fn normalize_actions(weights: &mut [f32]) {
+    let mut sum = [0f32; NUM_CLASSES];
+    for row in weights.as_chunks::<NUM_CLASSES>().0 {
+        for (sum, w) in sum.iter_mut().zip(row) {
+            *sum += w;
+        }
+    }
+    let alike = NUM_CLASSES as f32 / weights.len() as f32;
+    for row in weights.as_chunks_mut::<NUM_CLASSES>().0 {
+        for (w, &sum) in row.iter_mut().zip(&sum) {
+            *w = if sum > 1e-12 && sum.is_finite() {
+                *w / sum
+            } else {
+                alike
+            };
+        }
+    }
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -1666,26 +1700,12 @@ impl PreflopSolver {
 
     fn current_strategy(&self, node: usize, sigma: &mut [f32]) {
         let nd = &self.nodes[node];
-        let na = nd.actions.len();
         // SAFETY: read-only view; concurrent writers only touch other subtrees
-        let regrets = unsafe { self.regrets.slice() };
-        for h in 0..NUM_CLASSES {
-            let mut sum = 0f32;
-            for a in 0..na {
-                sum += regrets[nd.data_off + a * NUM_CLASSES + h].max(0.0);
-            }
-            if sum > 1e-12 {
-                for a in 0..na {
-                    sigma[a * NUM_CLASSES + h] =
-                        regrets[nd.data_off + a * NUM_CLASSES + h].max(0.0) / sum;
-                }
-            } else {
-                let u = 1.0 / na as f32;
-                for a in 0..na {
-                    sigma[a * NUM_CLASSES + h] = u;
-                }
-            }
+        let regrets = unsafe { &self.regrets.slice()[nd.data_off..][..sigma.len()] };
+        for (s, r) in sigma.iter_mut().zip(regrets) {
+            *s = r.max(0.0);
         }
+        normalize_actions(sigma);
     }
 
     /// Exact sigma a node is forced to (point lock or seat profile), if any.
@@ -2189,21 +2209,20 @@ impl PreflopSolver {
         // made in hero mode (SAVE GAME, SOLVE, a no-op APPLY) reads as a
         // changed table and wipes the whole solve.
         let table_frozen = self.table_frozen().to_vec();
+        let held: Vec<usize> = (0..self.n)
+            .filter(|&i| frozen[i] && !table_frozen[i])
+            .collect();
         // Freezing a seat pins it to its CURRENT average strategy. A seat that
         // a profile ruled never accumulated strategy mass at its forced nodes
         // (forced nodes are not learned), so "Frozen (as solved)" used to pin
         // such a seat to average_strategy's uniform fallback — silently, and
         // every other seat then exploited a random opponent. Validate every
-        // seat BEFORE pinning forced nodes so a rejected call leaves strat_sum
-        // untouched; a seat with no mass anywhere and no forced node to pin
-        // (never solved as a live seat) is refused, as before.
-        for i in 0..self.n {
-            if frozen[i]
-                && !table_frozen[i]
-                && !fully_ruled(&profiles[i])
-                && !self.seat_has_average(i)
-                && !(self.seat_profiles[i].is_some() && self.seat_has_forced_node(i))
-            {
+        // seat BEFORE anything changes so a rejected call leaves the game, a
+        // hero's solve included, as it was; a seat with no mass anywhere and no
+        // forced node to pin (never solved as a live seat) is refused, as before.
+        for &i in &held {
+            let plays = fully_ruled(&profiles[i]) || self.table_plays(i);
+            if !plays && !self.seat_has_average(i) {
                 return Err(format!(
                     "solve first — seat {} has no solved strategy to freeze (freezing it now would pin a uniform random strategy)",
                     self.cfg.positions[i]
@@ -2242,8 +2261,18 @@ impl PreflopSolver {
             self.seat_profiles = profiles;
             return Ok(());
         }
-        for i in 0..self.n {
-            if frozen[i] && !table_frozen[i] && self.seat_profiles[i].is_some() {
+        // The hero's own seat is held as the table has it, not at its best
+        // reply (or, right after HERO was set, at nothing). Only where the
+        // table has no play for it, its best reply stays: when every other
+        // seat follows a profile HERO needs no solve before it, and its own
+        // is then the one there is.
+        if let Some(h) = self.hero.filter(|h| held.contains(h)) {
+            if self.table_plays(h) {
+                self.set_hero(None)?;
+            }
+        }
+        for &i in &held {
+            if self.seat_profiles[i].is_some() {
                 self.pin_forced_nodes(i);
             }
         }
@@ -2470,6 +2499,22 @@ impl PreflopSolver {
                 && self.nodes[i].actor as usize == seat
                 && self.forced_sigma(i).is_some()
         })
+    }
+
+    /// Whether the table gives a seat a play of its own: what it learned as a
+    /// live seat, or spots its profile rules. What a hero learned as hero does
+    /// not count.
+    fn table_plays(&mut self, seat: usize) -> bool {
+        // (a hero is exempt from its own profile, the table's seat is not)
+        let hero = self.hero.take();
+        let learned = match &self.hero_backup {
+            Some(b) if hero == Some(seat) => b.sums.iter().any(|v| *v > 0.0),
+            _ => self.seat_has_average(seat),
+        };
+        let plays =
+            learned || (self.seat_profiles[seat].is_some() && self.seat_has_forced_node(seat));
+        self.hero = hero;
+        plays
     }
 
     /// Before a ruled seat is frozen "as solved": copy the forced sigma into
@@ -2702,22 +2747,10 @@ impl PreflopSolver {
             return f;
         }
         let nd = &self.nodes[node];
-        let na = nd.actions.len();
-        let mut out = vec![0f32; na * NUM_CLASSES];
         // SAFETY: read-only view; concurrent writers only touch other subtrees
-        let strat_sum = unsafe { self.strat_sum.slice() };
-        for h in 0..NUM_CLASSES {
-            if let Some(sum) = Self::strategy_mass(nd, strat_sum, h) {
-                for a in 0..na {
-                    out[a * NUM_CLASSES + h] = strat_sum[nd.data_off + a * NUM_CLASSES + h] / sum;
-                }
-            } else {
-                let u = 1.0 / na as f32;
-                for a in 0..na {
-                    out[a * NUM_CLASSES + h] = u;
-                }
-            }
-        }
+        let strat_sum = unsafe { &self.strat_sum.slice()[nd.data_off..] };
+        let mut out = strat_sum[..nd.actions.len() * NUM_CLASSES].to_vec();
+        normalize_actions(&mut out);
         out
     }
 
@@ -2791,15 +2824,27 @@ impl PreflopSolver {
         }
         let mut plain = 1f64;
         for (_, reach) in reaches.iter().enumerate().filter(|&(q, _)| q != p) {
-            plain *= reach.iter().sum::<f32>() as f64;
+            // (the very sum of `chip_terminal_value`: a prize terminal takes
+            // what the seat has put in out of that value again)
+            plain *= reach_mass(reach) as f64;
         }
         prob.fill(plain);
         plain
     }
 
+    /// True where seat `p` has folded and its result is known without looking
+    /// further: it has lost what it put in, and the chances of everything the
+    /// others may still do add up to the chance of being here. Prize money and
+    /// a side game still depend on who wins, so with them the hand is played
+    /// out.
+    fn settled(&self, nd: &PNode, p: usize) -> bool {
+        !self.pays_beyond_chips() && nd.live & (1 << p) == 0
+    }
+
     /// Terminal chip deltas for traverser p (per class), times the product of
     /// the other players' reach mass (with card removal: the mass left once
-    /// the traverser's class holds its two cards, see removal.rs).
+    /// the traverser's class holds its two cards, see removal.rs). For a seat
+    /// that has folded, any node will do (`settled`).
     fn chip_terminal_value(&self, node: usize, p: usize, reaches: &[Vec<f32>], out: &mut [f32]) {
         if self.cfg.card_removal {
             self.removal_terminal_value(node, p, reaches, out);
@@ -2814,8 +2859,7 @@ impl PreflopSolver {
         let mut prob = 1f64;
         for (q, reach_q) in reaches.iter().enumerate() {
             if q != p {
-                let s: f32 = reach_q.iter().sum();
-                prob *= s as f64;
+                prob *= reach_mass(reach_q) as f64;
             }
         }
         if prob <= 0.0 {
@@ -2823,6 +2867,10 @@ impl PreflopSolver {
             return;
         }
         let inv_p = nd.invested[p];
+        if nd.live & (1 << p) == 0 {
+            out.fill((prob * -inv_p) as f32);
+            return;
+        }
         match nd.kind {
             KIND_FOLD_WIN => {
                 let rake = self.fold_win_rake(nd);
@@ -2836,10 +2884,6 @@ impl PreflopSolver {
             KIND_POT_SHARE => {
                 let rake = self.rake_of(nd.pot);
                 let pot_eff = nd.pot - rake;
-                if nd.live & (1 << p) == 0 {
-                    out.iter_mut().for_each(|v| *v = (prob * -inv_p) as f32);
-                    return;
-                }
                 if !nd.side_pots.is_empty() {
                     self.side_pot_value(nd, p, reaches, prob, out);
                     return;
@@ -2848,7 +2892,7 @@ impl PreflopSolver {
                 let mut dists: Vec<Vec<f32>> = Vec::new();
                 for (q, reach_q) in reaches.iter().enumerate() {
                     if q != p && nd.live & (1 << q) != 0 {
-                        let s: f32 = reach_q.iter().sum();
+                        let s = reach_mass(reach_q);
                         if s > 0.0 {
                             dists.push(reach_q.iter().map(|&x| x / s).collect());
                         }
@@ -2964,7 +3008,7 @@ impl PreflopSolver {
             let opponents: Vec<Vec<f32>> = (0..self.n)
                 .filter(|&q| q != p && mask & (1 << q) != 0)
                 .map(|q| {
-                    let s: f32 = reaches[q].iter().sum();
+                    let s = reach_mass(&reaches[q]);
                     reaches[q].iter().map(|&x| x / s).collect()
                 })
                 .collect();
@@ -3029,8 +3073,7 @@ impl PreflopSolver {
         mode: u8,
         depth: u32,
     ) -> Vec<f32> {
-        let kind = self.nodes[node].kind;
-        if kind != KIND_ACTION {
+        if self.nodes[node].kind != KIND_ACTION || self.settled(&self.nodes[node], p) {
             let mut out = vec![0f32; NUM_CLASSES];
             self.terminal_value(node, p, reaches, &mut out);
             return out;
@@ -3226,6 +3269,17 @@ impl PreflopSolver {
         done
     }
 
+    /// Where a learning pass starts counting its depth. A small heads-up game
+    /// is a few milliseconds of work for one thread, less than waking the
+    /// others for it takes on a busy computer.
+    fn first_depth(&self) -> u32 {
+        if self.n == 2 && self.nodes.len() < 500 {
+            PAR_DEPTH
+        } else {
+            0
+        }
+    }
+
     fn try_iterate_inner(&mut self) -> bool {
         if self.rnr_active().is_some() {
             return self.try_iterate_rnr();
@@ -3239,7 +3293,7 @@ impl PreflopSolver {
                 return false;
             }
             let mut reaches = self.root_reaches();
-            self.traverse(0, p, &mut reaches, 0, 0);
+            self.traverse(0, p, &mut reaches, 0, self.first_depth());
         }
         if self.stop_requested() {
             return false;
@@ -5875,6 +5929,7 @@ pub fn archetype_postflop(name: &str) -> crate::query::PostflopStats {
             PostflopStats {
                 cbet,
                 fold_to_bet,
+                fold_to_pot: None,
                 raise_bet,
                 // the one number older code read; kept between the two
                 donk: (lead + stab) / 2.0,
@@ -5967,7 +6022,7 @@ impl PreflopSolver {
             return None;
         }
         let nd = &self.nodes[node];
-        if nd.kind != KIND_ACTION {
+        if nd.kind != KIND_ACTION || self.settled(nd, p) {
             let mut values = vec![0f32; NUM_CLASSES];
             self.terminal_value(node, p, reaches, &mut values);
             return Some(match (needs.br, needs.avg) {
@@ -6178,7 +6233,7 @@ impl PreflopSolver {
         } else {
             let mut plain = 1f64;
             for q in (0..self.n).filter(|&q| q != p) {
-                plain *= reaches[q].iter().sum::<f32>() as f64;
+                plain *= reach_mass(&reaches[q]) as f64;
             }
             mass = [plain; NUM_CLASSES];
         }

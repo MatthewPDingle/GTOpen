@@ -15,6 +15,7 @@
 
 import { inTheMix, lossOf, counted, NOISE_BB } from './hand_check.js';
 import { factsOf, contexts, leakKey } from './hand_leaks.js';
+import { mdfOf, moneyAt } from './hand_odds.js';
 import { replayFrames, rankWords } from './hand_replay.js';
 import { told, num, timeline } from './hand_words.js';
 import { placeOf } from './hand_sizes.js';
@@ -136,6 +137,18 @@ export function buttonsOf(lead, d) {
   return out;
 }
 
+/** The name of a round dealt at one decision of the open solve: "BTN vs BB,
+ *  facing a bet of 5 (50%)". `history`: Browse's steps up to that decision. */
+export function drillTitle(names, history) {
+  const now = history.at(-1), before = history.at(-2);
+  const spot = `${names[1]} vs ${names[0]}, `;
+  const a = before?.kind === 'action' && before.street === now.street ? before.actions[before.chosen] : null;
+  if (!a) return `${spot}first to act on the ${['flop', 'turn', 'river'][now.street]}`;
+  if (a.kind === 'check') return `${spot}after a check`;
+  if (/^all-in/i.test(a.label)) return `${spot}facing an all-in`;
+  return `${spot}facing ${a.kind === 'raise' ? 'a raise to' : 'a bet of'} ${a.label.replace(/^\D+/, '')}`;
+}
+
 /** Where a decision was, for a list: "3-bet pot, BB bets 20.3 into 30.7".
  *  `hand` ends with the user's answer. */
 export function spotWords(hand) {
@@ -197,10 +210,9 @@ export function plainOdds(lead, d) {
   const pct = x => `${Math.round(x * 100)}%`;
   if (call > 0.005) {
     const out = [`Pot odds ${pct(call / (pot + call))}: ${num(call)} to call ÷ ${num(pot + call)}, the pot after your call.`];
-    if (d.street !== 'pre' && f.live.filter(Boolean).length === 2) {
-      const bet = Math.min(top, cap) - f.put[me], before = pot - bet;
-      if (before > 0) out.push(`MDF ${pct(before / (before + bet))}: how much of your range has to go on.`);
-    }
+    // as ODDS has it after the answer: a raise counts whole, and a bet into two players has none
+    const asked = answered(lead, d, 0), m = mdfOf(d, moneyAt(asked, timeline(asked).length - 1));
+    if (m) out.push(`MDF ${pct(m.mdf)}: how much of your range has to go on.`);
     return out;
   }
   if (d.street === 'pre') return [];

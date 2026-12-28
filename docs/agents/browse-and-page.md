@@ -18,6 +18,19 @@ whatever filters are on. For [payouts or side games](postflop.md#browse-ev-with-
 `web/js/postflop_ev.js` reads the built spot, even if SETUP has changed.
 Pass `null` for the pot to keep EV and equity without a pot-share bar or EQR.
 
+## Copy range
+
+"copy range" above the grids of Browse and the Preflop Lab
+(`web/js/range_copy.js`, `node tools/test_range_copy.mjs`) puts a range on the
+clipboard as Setup's range box writes it: every hand that gets here, its part
+that takes one action, or that action's strategy: how often a hand takes it once
+it is here (issue 413; `copyRanges` in `browse.js` and `preflop_lab.js` say what
+is offered). A hand that does not get here has no strategy to copy. In EXPLOIT
+it copies the best reply, as the grid shows it. An open menu follows the grid
+(what `initRangeCopy` returns is called on every paint). `navigator.clipboard`
+is only there on https and on the computer itself, so a phone that opens GTOpen
+over the network copies the old way (`execCommand`). Page only.
+
 ## Hover tips on the hand grids
 
 Hover tips on the hand grids (the Browse combo popup `#hand-pop` and the
@@ -59,6 +72,62 @@ server holds: `web/js/start_tab.js` (`node tools/test_start_tab.mjs`). Only a
 refresh of the page keeps the tab it was on (kept in `sessionStorage`, read
 with the navigation type `reload`), and a `/#line=...` link opens Browse.
 Do not send a fresh open to another tab because a solve is finished.
+
+## Browse while a solve runs
+
+Browse opens by itself once per solve, when the solve is within 1.5% of the
+pot (`OPEN_AT`; at the solve's own target when that is coarser), and the solve
+goes on underneath. The rules are in `web/js/live_solve.js`
+(`node tools/test_live_solve.mjs`), `app.js` and `browse.js` only act on them.
+
+- Only from the Setup/Solve Postflop tab and only for a solve started there on
+  this page (`browseOpener`). On another tab when it gets close, or in Browse
+  already: never for that solve. Typing, a changed setup, or a click, key or
+  scroll in the last five seconds: it waits, and gives up when the solve ends.
+- `shown_pct` in the status of two and three players is the accuracy of the
+  strategies Browse READS: on the card that is the last check before the last
+  copy (`CopyPace`), so it can lag `exploit_pct`. It is null until a new solve
+  has something to show, and again once a lock or the trust level changes.
+  SOLVE once more starts with the figure of the answer it goes on from.
+  `exploit_pct` keeps the last solve's figure until the first check, so do not
+  go by it. For the opening one copy may come somewhat sooner
+  (`CopyPace::due_to_read` in [solving.md](solving.md)).
+- Four players have no `shown_pct`, nor has a server before level 53. The page
+  is then as it was: nothing opens, nothing is read meanwhile, no line, and the
+  end of a solve is read with the grid dimmed.
+- The line over the grid (`liveNote`) names the accuracy of the numbers ON
+  SCREEN: `shown_pct` of the last status before they were read
+  (`live.shown`). Where the solve is by now stands beside it when that is far
+  ahead. After a lock change the line about the locks stands there instead,
+  except in EXPLOIT, which needs no solve.
+- `Browser.reread()` reads the decision on screen again after each new accuracy
+  check, at most a twentieth of the time (a ninth while what is on screen is
+  from the start or was four times as far off; on a graphics card, which plays
+  on meanwhile, a third from twice as far off), and once when the solve ends.
+  Never while a read is under way (`live.reading`): a node of a big flop takes
+  seconds, and asked for again at every status the reads piled up. Each made
+  the one before it worthless, so nothing new was shown until the end, and a
+  flop of 50 seconds took 90 (1.74.0, M1 Max), because a read holds the solver.
+  To look at it: a flop with wide ranges, Browse opened right after SOLVE.
+- `refresh({ still: true })` keeps whose hands, the picked hand, filters, sort,
+  typed lock numbers and scroll, and waits while a button is held, or a box is
+  typed in or the keyboard is on a control in one of the parts that are drawn
+  anew (`handsFull`; the trust slider is not in one). `_refreshGen` moves only
+  when the new numbers are drawn: the lock box goes by it, and raised at the
+  start it would make LOCK do nothing while a decision is read. A plain
+  `refresh()` is for a new node.
+- Locks, EXPLOIT and the trust level work while a two-player solve runs. What
+  needs a finished one says so: WHY, the turn and river reports, Practice, SAVE
+  and a lock with three or four players.
+- A CPU solve holds the solver for a whole round and takes it again at once,
+  so handlers of the two-player session lock through `browse_lock` and the
+  solve gives way between rounds (`yield_to_browse`; three players and the
+  Preflop Lab have the same). A new handler must use it too: with a plain lock
+  a flop node was still not answered after five minutes. A lock can so arrive
+  during the last accuracy check: `cpu_solve_loop` looks for one before it says
+  `done`, else the answer would be the one without it.
+- Looking changes nothing in the solve, to the last bit, with locks too:
+  `browse_live_tests.rs` and `live_tests` in `multiway_api.rs`.
 
 ## The "find best size" box
 

@@ -1,6 +1,6 @@
 // REPORTS (web/js/reports.js) on the page's own index.html against a small
 // server made up here: equity where a report keeps none, in every view and in
-// Compare.
+// Compare, and what Compare says differs between two reports.
 // node tools/test_report_compare.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -16,12 +16,13 @@ const $ = id => document.getElementById(id);
 
 const BOARDS = ['AhKd2c', '7s6s5h', 'QdQh3c', 'Jc8d4s'];
 const size = { bet: '33,75', raise: '60' }, menu = [size, size, size];
-const spot = { board: 'AhKd2c', starting_pot: 6, effective_stack: 97, rake_pct: 0, rake_cap: 0, max_raises: 3, range_oop: 'AA', range_ip: 'KK', oop: menu, ip: menu, positions: ['BB', 'BTN'] };
+const spot = { board: 'AhKd2c', starting_pot: 6, effective_stack: 97, rake_pct: 0, rake_cap: 0, allin_threshold: 67, add_allin: false, max_raises: 3, range_oop: 'AA', range_ip: 'KK', oop: menu, ip: menu, positions: ['BB', 'BTN'] };
 const spots = {
   A: spot, B: { ...spot, effective_stack: 60 },
   C: { ...spot, starting_pot: 10, icm: { payouts: [1, 1] } },
   D: { ...spot, starting_pot: 10, side_gains: [[3, -3], [-3, 3]] },
   W: { ...spot, icm: { payouts: [1] } },
+  same: spot, jam: { ...spot, allin_threshold: 40 }, tiny: { ...spot, allin_threshold: { percent: 0.5 } }, added: { ...spot, add_allin: true },
 };
 const bets = { kind: 'action', actor: 0, street: 0, pot: 6, actions: ['Check', 'Bet 2 (33%)'], kinds: ['check', 'bet'] };
 // at the first decision a report has each player's equity, at a later one of the turn or river it has not
@@ -46,7 +47,7 @@ const { initReports } = await import('../web/js/reports.js');
 const app = web('js/app.js'), from = app.indexOf('initReports({');
 const els = Object.fromEntries([...app.slice(from, app.indexOf('toast,', from)).matchAll(/(\w+): \$\('([^']+)'\)/g)].map(m => [m[1], $(m[2])]));
 const failed = [];
-initReports({ els, toast() {}, onError: e => failed.push(e), currentSpot: () => spot, villains: () => null, openInBrowse() {}, openLine() {} });
+initReports({ els, toast() {}, onError: e => failed.push(e), currentSpot: () => ({ ...spot }), villains: () => null, openInBrowse() {}, openLine() {} });
 await until('the library is there', () => els.library.querySelector('.report-item'));
 const compare = async name => {
   await document.querySelectorAll('#rep-display button').find(b => b.dataset.display === 'compare').click(); await wait(40);
@@ -90,6 +91,14 @@ for (const name of ['C', 'D']) {
 }
 await els.library.querySelectorAll('.report-item').find(r => r.dataset.name === 'W').click(); await wait(40);
 assert.match((await all()).both, /EQR 100%/, 'winner-take-all restores chip EQR');
+
+// ----- what differs is named, the all-in settings too -----
+await els.library.querySelectorAll('.report-item').find(r => r.dataset.name === 'A').click(); await wait(40);
+for (const [name, says] of [['same', 'Same spot settings'], ['B', 'Differs: stack 97 vs 60'], ['jam', 'Differs: all-in threshold 67% vs 40%'],
+  ['tiny', 'Differs: all-in threshold 67% vs 0.5%'], ['added', 'Differs: add all-in off vs on']]) {
+  await compare(name);
+  assert.equal(words(els.compare.querySelector('.rep-compare-diff')), says);
+}
 
 assert.deepEqual(failed, []);
 assert.deepEqual(lost, []);

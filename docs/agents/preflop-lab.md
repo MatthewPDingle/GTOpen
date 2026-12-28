@@ -84,7 +84,7 @@ game). Config shape (see `PreflopConfig` in
   ("learned flop values", on by default since 2026-11): the balanced model
   plus a net's correction at heads-up flop leaves, trained on exact flop
   solves. Since 1.56.0 a new game (one with tournament payouts since 1.81.1,
-  server level 51) also names
+  server level 55) also names
   `leaf_net_3p: "v1"`, the three-player leaf net (`preflop/leaf3.rs`,
   `tools/leafnet3`), which corrects the check-down value of flops three
   players see; such a game saves as `GTOPREFLOPC` (v12). The page sends it
@@ -189,11 +189,12 @@ game). Config shape (see `PreflopConfig` in
   claim full multiway postflop solving or exact equity. Legacy saves retain
   `legacy_product`; RE-SOLVE preserves that model. Build a fresh game to change
   models. V2 saves require model metadata and are refused by old binaries.
-- `CoupledDeck::equities` looks wasteful (every class does the full sum, tied or
-  not), but its plain loops are quick. Working out each group of equal hands
-  once, with branches for ties and zeros, gave the same strategies and was
-  slower: a round of a six-max game on the processor 0.72 to 1.13 s, 2026-12-27
-  (#360). Time a six-max game before and after any change to it.
+- Nearly all of a preflop solve on the processor is spent in
+  `CoupledDeck::equities`. It goes through eight particles at a time and works
+  out each group of equal hands once, without branches. In the plain loops it
+  had before, groups with branches for ties and zeros gave the same strategies
+  and were slower: a round of a six-max game 0.72 to 1.13 s, 2026-12-27 (#360).
+  Time a six-max game before and after any change to it.
 
 ## Endpoints
 
@@ -321,6 +322,9 @@ exactly that mix. A name (FOLD / CALL / RAISE / JAM) sets a brush that only
 does that; right-click copies a hand's mix into the brush. A `BucketPolicy`
 already stores `call` / `raise` / `jam` per class, so this is page-only
 (`web/js/preflop_brush.js`, `node tools/test_preflop_brush.mjs`).
+What the editor has to say goes to the dialog's own line (`managerStatus`), not
+to the first `role="status"`: the editor above it has hidden ones
+(`node tools/test_model_editor.mjs`).
 
 ## Pre-solved GTO charts (Range Lab data)
 
