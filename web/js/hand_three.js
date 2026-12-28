@@ -43,7 +43,7 @@ export function threeAt(hand) {
 /** Whether a hand checked before the flop (`pre`: what the check kept) saw a
  *  flop of three that the worker can solve, with something for the user to
  *  decide on it. */
-export function threeWay(hand, pre) {
+export function threeOnFlop(hand, pre) {
   if (!pre || pre.cut || !pre.end?.three || !threeAt(hand)) return false;
   return [hand.flop, hand.turn, hand.river].some(street => (street || []).some(s => s.p === hand.hero));
 }

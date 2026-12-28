@@ -35,7 +35,7 @@ import { lacksWhy, oldRules } from './hand_why.js';
 import { lacksOdds, bareOdds, lacksCutEq, CUT_EQ_LEVEL } from './hand_odds.js';
 import { evMode } from './postflop_ev.js';
 import { WHO_LEVEL, lacksWho } from './hand_who.js';
-import { THREE_LEVEL, browseThree, spotOf, threeJob, threeWay } from './hand_three.js';
+import { THREE_LEVEL, browseThree, spotOf, threeJob, threeOnFlop } from './hand_three.js';
 import { SIZES_LEVEL, lacksSizes } from './hand_sizes.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
 import {
@@ -340,7 +340,7 @@ export function rowsOf(doc, results, running = false, three = null) {
     const got = job ? results?.[hand.id] || null : null;
     const flop = got?.left ? null : now(got);
     // a flop of three: one a session checked before they were solved has too
-    const of3 = !!job?.three || (!job && threeWay(hand, pre));
+    const of3 = !!job?.three || (!job && threeOnFlop(hand, pre));
     // the worker names the player whose bet ended the check by their place
     if (flop?.cut && job?.three) flop.cut = { ...flop.cut, pos: job.three.spot.seats[flop.cut.seat] };
     const score = pre ? handScore(hand, pre, flop, doc.skips?.[hand.id]) : null;
@@ -959,7 +959,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
           pre[hand.id] = { decisions: w.decisions, cut: w.cut, end: w.end };
           // a flop the user was in: a job for the worker, or why there is none
           const setting = { held: w.end?.held, offset: cfg.positions.length - hand.n, game: cfg };
-          const exp3 = threeWay(hand, pre[hand.id]) ? await exportThree(w.path) : null;
+          const exp3 = threeOnFlop(hand, pre[hand.id]) ? await exportThree(w.path) : null;
           const job3 = exp3 && threeJob(hand, exp3, setting);
           if (job3) jobs[hand.id] = bookThree(job3, exp3, keep);
           else if (!w.cut && w.end.kind !== 'folded' && hand.board.length >= 3) {
@@ -1070,7 +1070,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       // (as in `check`: the flop of the check the session has now)
       const { doc, results } = await api.handsGet(name), hand = doc.hands.find(h => h.id === id);
       if (S.name === name) { S.doc = doc; S.results = results || {}; }
-      if (hand && !doc.jobs?.[id] && threeWay(hand, doc.pre?.[id])) await addThree(name, doc, [hand]);
+      if (hand && !doc.jobs?.[id] && threeOnFlop(hand, doc.pre?.[id])) await addThree(name, doc, [hand]);
       const job = doc.jobs?.[id];
       if (!job || stopAsked) { S.run = null; return void await finish(name); }
       await api.handsRun(name, [unpackJob(job, doc.ranges || [], false)], canChoose() ? { order: 'file', gpu_only: S.opts.gpuOnly } : {});

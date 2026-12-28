@@ -2,7 +2,7 @@
 // the hands worker, what the list says about such a hand with the choice on
 // and off, and its odds.
 import assert from 'node:assert/strict';
-import { threeAt, threeWay, threeJob, browseThree, spotOf, THREE_MENUS, THREE_LEVEL } from '../web/js/hand_three.js';
+import { threeAt, threeOnFlop, threeJob, browseThree, spotOf, THREE_MENUS, THREE_LEVEL } from '../web/js/hand_three.js';
 import { rowsOf, summaryOf } from '../web/js/my_hands.js';
 import { moneyAt, mdfOf, bluffsOf, oddsOf, bareOdds } from '../web/js/hand_odds.js';
 import { NEEDS_SERVER_LEVEL } from '../web/js/version.js';
@@ -31,10 +31,10 @@ const preChecked = { decisions: [], cut: null, end: { kind: 'flop', three: true,
   const at = threeAt(hand());
   assert.deepEqual(at.seats, [2, 3, 1]);                    // first to act first
   near(at.flop.pot, 33);
-  assert.equal(threeWay(hand(), preChecked), true);
-  assert.equal(threeWay(hand(), null), false);
-  assert.equal(threeWay(hand(), { ...preChecked, cut: { street: 'pre' } }), false);
-  assert.equal(threeWay(hand(), { ...preChecked, end: { two: true } }), false);
+  assert.equal(threeOnFlop(hand(), preChecked), true);
+  assert.equal(threeOnFlop(hand(), null), false);
+  assert.equal(threeOnFlop(hand(), { ...preChecked, cut: { street: 'pre' } }), false);
+  assert.equal(threeOnFlop(hand(), { ...preChecked, end: { two: true } }), false);
   // no flop, a flop of two, the user not on it, somebody all-in before it
   assert.equal(threeAt(hand({ board: [] })), null);
   const two = hand(); two.pre[3] = { p: 3, a: 'fold' };
@@ -42,7 +42,7 @@ const preChecked = { decisions: [], cut: null, end: { kind: 'flop', three: true,
   assert.equal(threeAt(hand({ hero: 0 })), null);
   assert.equal(threeAt(hand({ seats: POS.map(pos => ({ pos, stack: pos === 'SB' ? 11 : 100 })) })), null);
   // nothing for the user to decide after it
-  assert.equal(threeWay(hand({ flop: [{ p: 2, a: 'bet', to: 89, allin: true }], turn: [], river: [] }), preChecked), false);
+  assert.equal(threeOnFlop(hand({ flop: [{ p: 2, a: 'bet', to: 89, allin: true }], turn: [], river: [] }), preChecked), false);
 }
 
 // ----- the job -----
