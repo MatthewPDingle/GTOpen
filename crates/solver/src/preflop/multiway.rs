@@ -48,12 +48,40 @@ const QUAD_W4: [f64; 4] = [
     0.173927422568727,
 ];
 
+#[derive(Default)]
 pub struct CoupledDeck {
     /// Particle-major ascending class order and strict/inclusive CDF indices.
     pub order: Vec<u32>,
     pub lower: Vec<u32>,
     pub upper: Vec<u32>,
+    /// The same three, laid out for `equities` on first use.
+    blocks: OnceLock<Vec<Block>>,
 }
+
+/// Particles `equities` takes side by side.
+const LANES: usize = 8;
+/// Room for a particle's groups, in whole fours.
+const GROUPS: usize = NUM_CLASSES.next_multiple_of(4);
+
+/// `LANES` particles laid out for `equities`. Classes that tie in a particle
+/// are one group: of the 169 classes 57 groups are left on average.
+#[repr(C, align(64))]
+struct Block {
+    /// The classes from the weakest up.
+    order: [[u8; LANES]; NUM_CLASSES],
+    /// Each class's group, counted from the weakest.
+    group: [[u8; LANES]; NUM_CLASSES],
+    /// The place in `order` of each group's last class. Past the last group
+    /// the last place again.
+    ends: [[u8; GROUPS]; LANES],
+    /// Groups of each particle, rounded up to fours.
+    groups: [usize; LANES],
+}
+
+/// Four opponents' numbers, for one vector register.
+#[derive(Clone, Copy)]
+#[repr(align(16))]
+struct Four([f32; 4]);
 
 struct Rng(u64);
 impl Rng {
@@ -72,6 +100,17 @@ impl CoupledDeck {
         TABLE.get_or_init(|| Arc::new(Self::build())).clone()
     }
 
+    /// A deck with tables of a test's own.
+    #[cfg(all(test, feature = "gpu"))]
+    pub(super) fn with_tables(order: Vec<u32>, lower: Vec<u32>, upper: Vec<u32>) -> Self {
+        Self {
+            order,
+            lower,
+            upper,
+            ..Default::default()
+        }
+    }
+
     fn build() -> Self {
         let mut combos = vec![Vec::new(); NUM_CLASSES];
         for a in 0..52u8 {
@@ -84,6 +123,7 @@ impl CoupledDeck {
             order: vec![],
             lower: vec![0; SAMPLES * NUM_CLASSES],
             upper: vec![0; SAMPLES * NUM_CLASSES],
+            ..Default::default()
         };
         for sample in 0..SAMPLES {
             let mut deck: Vec<u8> = (0..52).collect();
@@ -128,58 +168,187 @@ impl CoupledDeck {
 
     /// All hero classes against normalized independent opponent class weights.
     /// Integrating product(less + t*equal) splits any tied pot exactly.
-    /// Use the smallest Gauss rule exact for the number of opponents. This
-    /// preserves the latent game and f64 arithmetic, not bitwise rounding.
+    /// Use the smallest Gauss rule exact for the number of opponents.
+    ///
+    /// Nearly all of a preflop solve on the CPU is spent here, so this goes
+    /// through eight particles at a time in f32, within 1e-6 of the plain f64
+    /// pass the tests keep. No fused multiply-add: every processor gets the
+    /// same bits.
     pub fn equities(&self, opponents: &[Vec<f32>]) -> [f64; NUM_CLASSES] {
         self.equities_ref(opponents)
     }
 
     pub(super) fn equities_ref<D: AsRef<[f32]>>(&self, opponents: &[D]) -> [f64; NUM_CLASSES] {
-        assert!(opponents.len() <= 8);
-        match opponents.len() {
-            0..=1 => self.equities_with_rule(opponents, QUAD_T1, QUAD_W1),
-            2..=3 => self.equities_with_rule(opponents, QUAD_T2, QUAD_W2),
-            4..=5 => self.equities_with_rule(opponents, QUAD_T3, QUAD_W3),
-            6..=7 => self.equities_with_rule(opponents, QUAD_T4, QUAD_W4),
-            _ => self.equities_with_rule(opponents, QUAD_T, QUAD_W),
+        let mut dists: [&[f32]; 8] = [&[]; 8];
+        for (to, from) in dists.iter_mut().zip(opponents) {
+            *to = from.as_ref();
+        }
+        let n = opponents.len();
+        let opponents = &dists[..n.min(8)];
+        match n {
+            0 => [1.0; NUM_CLASSES],
+            1 => self.sweep::<1, 1>(opponents, rule(QUAD_T1, QUAD_W1)),
+            2 => self.sweep::<2, 1>(opponents, two_opponents),
+            3 => self.sweep::<3, 1>(opponents, rule(QUAD_T2, QUAD_W2)),
+            4 => self.sweep::<4, 1>(opponents, rule(QUAD_T3, QUAD_W3)),
+            5 => self.sweep::<5, 2>(opponents, rule(QUAD_T3, QUAD_W3)),
+            6 => self.sweep::<6, 2>(opponents, rule(QUAD_T4, QUAD_W4)),
+            7 => self.sweep::<7, 2>(opponents, rule(QUAD_T4, QUAD_W4)),
+            8 => self.sweep::<8, 2>(opponents, rule(QUAD_T, QUAD_W)),
+            _ => panic!("{n} opponents in one pot"),
         }
     }
 
-    fn equities_with_rule<const Q: usize, D: AsRef<[f32]>>(
+    fn blocks(&self) -> &[Block] {
+        self.blocks.get_or_init(|| {
+            (0..SAMPLES / LANES)
+                .map(|b| {
+                    let mut block = Block {
+                        order: [[0; LANES]; NUM_CLASSES],
+                        group: [[0; LANES]; NUM_CLASSES],
+                        ends: [[NUM_CLASSES as u8 - 1; GROUPS]; LANES],
+                        groups: [0; LANES],
+                    };
+                    for l in 0..LANES {
+                        let base = (b * LANES + l) * NUM_CLASSES;
+                        let mut groups = 0;
+                        for i in 0..NUM_CLASSES {
+                            let h = self.order[base + i] as usize;
+                            block.order[i][l] = h as u8;
+                            block.group[h][l] = groups as u8;
+                            if self.upper[base + h] as usize == i + 1 {
+                                block.ends[l][groups] = i as u8;
+                                groups += 1;
+                            }
+                        }
+                        block.groups[l] = groups.next_multiple_of(4);
+                    }
+                    block
+                })
+                .collect()
+        })
+    }
+
+    /// `equities` for `N` opponents. `share` is a class's share of the pot in
+    /// one particle, from each opponent's weight below it (`less`) and up to
+    /// it with its ties (`upto`). `T` is the tables of four that `N` fills.
+    #[inline(always)]
+    fn sweep<const N: usize, const T: usize>(
         &self,
-        opponents: &[D],
-        points: [f64; Q],
-        weights: [f64; Q],
+        opponents: &[&[f32]],
+        share: impl Fn([f32; N], [f32; N]) -> f32,
     ) -> [f64; NUM_CLASSES] {
-        let mut sums = [0.0; NUM_CLASSES];
-        let mut cdfs = [[0.0f64; NUM_CLASSES + 1]; 8];
-        for sample in 0..SAMPLES {
-            let base = sample * NUM_CLASSES;
-            for (q, dist) in opponents.iter().enumerate() {
-                let dist = dist.as_ref();
-                for i in 0..NUM_CLASSES {
-                    cdfs[q][i + 1] = cdfs[q][i] + dist[self.order[base + i] as usize] as f64;
-                }
+        // a class's weight for four opponents side by side: one load for all
+        let mut weights = [[Four([0.0; 4]); 256]; T];
+        for (q, dist) in opponents.iter().enumerate() {
+            for (row, &x) in weights[q / 4].iter_mut().zip(&dist[..NUM_CLASSES]) {
+                row.0[q % 4] = x;
             }
-            for h in 0..NUM_CLASSES {
-                let lo = self.lower[base + h] as usize;
-                let hi = self.upper[base + h] as usize;
-                let mut values = [1.0; Q];
-                for cdf in &cdfs[..opponents.len()] {
-                    let less = cdf[lo];
-                    let equal = cdf[hi] - less;
-                    for k in 0..Q {
-                        values[k] *= less + points[k] * equal;
+        }
+        let mut sums = [0f64; NUM_CLASSES];
+        let mut below = [[[Four([0.0; 4]); LANES]; 256]; T];
+        let mut cdf = [[0f32; GROUPS + 1]; N];
+        let mut shares = [[0f32; 256]; LANES];
+        for block in self.blocks() {
+            // the weight up to each place, all particles at once
+            for (table, below) in weights.iter().zip(&mut below) {
+                let mut sum = [Four([0.0; 4]); LANES];
+                for (order, below) in block.order.iter().zip(below.iter_mut()) {
+                    let order = u64::from_le_bytes(*order);
+                    for l in 0..LANES {
+                        let row = &table[(order >> (8 * l)) as usize & 255];
+                        sum[l] = Four(std::array::from_fn(|q| sum[l].0[q] + row.0[q]));
+                        below[l] = sum[l];
                     }
                 }
-                sums[h] += values.iter().zip(weights).map(|(v, w)| v * w).sum::<f64>();
+            }
+            for l in 0..LANES {
+                // up to each group, opponent by opponent; group g has cdf[g] below it
+                let groups = block.groups[l];
+                assert!(groups <= GROUPS);
+                let ends = block.ends[l][..groups].as_chunks::<4>().0;
+                for (four, ends) in ends.iter().enumerate() {
+                    let turned: [_; T] =
+                        std::array::from_fn(|t| turn(ends.map(|end| &below[t][end as usize][l])));
+                    for q in 0..N {
+                        cdf[q][4 * four + 1..][..4].copy_from_slice(&turned[q / 4][q % 4]);
+                    }
+                }
+                for g in 0..groups {
+                    shares[l][g] = share(
+                        std::array::from_fn(|q| cdf[q][g]),
+                        std::array::from_fn(|q| cdf[q][g + 1]),
+                    );
+                }
+            }
+            for (sum, group) in sums.iter_mut().zip(&block.group) {
+                let group = u64::from_le_bytes(*group);
+                let v = |l: usize| shares[l][(group >> (8 * l)) as usize & 255];
+                let (a, b) = ((v(0) + v(1)) + (v(2) + v(3)), (v(4) + v(5)) + (v(6) + v(7)));
+                *sum += (a + b) as f64;
             }
         }
-        for x in &mut sums {
-            *x /= SAMPLES as f64;
-        }
-        sums
+        sums.map(|x| x / SAMPLES as f64)
     }
+}
+
+/// Four rows of four, turned into columns.
+#[inline(always)]
+fn turn(rows: [&Four; 4]) -> [[f32; 4]; 4] {
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: every aarch64 processor has NEON, and each row is four floats.
+    unsafe {
+        use std::arch::aarch64::*;
+        let [a, b, c, d] = rows.map(|r| vld1q_f32(r.0.as_ptr()));
+        let pair = |x, y| vreinterpretq_f64_f32(vzip1q_f32(x, y));
+        let rest = |x, y| vreinterpretq_f64_f32(vzip2q_f32(x, y));
+        let (p, q, r, s) = (pair(a, b), pair(c, d), rest(a, b), rest(c, d));
+        std::mem::transmute([
+            vzip1q_f64(p, q),
+            vzip2q_f64(p, q),
+            vzip1q_f64(r, s),
+            vzip2q_f64(r, s),
+        ])
+    }
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: every x86-64 processor has SSE, and each row is four floats,
+    // aligned as SSE wants them.
+    unsafe {
+        use std::arch::x86_64::*;
+        let [mut a, mut b, mut c, mut d] = rows.map(|r| _mm_load_ps(r.0.as_ptr()));
+        _MM_TRANSPOSE4_PS(&mut a, &mut b, &mut c, &mut d);
+        std::mem::transmute([a, b, c, d])
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    std::array::from_fn(|q| rows.map(|r| r.0[q]))
+}
+
+/// The integral of product(less + t*equal) by a Gauss rule.
+#[inline(always)]
+fn rule<const N: usize, const Q: usize>(
+    points: [f64; Q],
+    weights: [f64; Q],
+) -> impl Fn([f32; N], [f32; N]) -> f32 {
+    let (points, weights) = (points.map(|t| t as f32), weights.map(|w| w as f32));
+    move |less, upto| {
+        let mut sum = 0.0;
+        for (t, w) in points.iter().zip(weights) {
+            let mut product = w;
+            for (less, upto) in less.iter().zip(upto) {
+                product *= less + t * (upto - less);
+            }
+            sum += product;
+        }
+        sum
+    }
+}
+
+/// The same integral for two opponents, worked out: a pot three players see
+/// is the most common one.
+#[inline(always)]
+fn two_opponents(less: [f32; 2], upto: [f32; 2]) -> f32 {
+    0.25 * (less[0] + upto[0]) * (less[1] + upto[1])
+        + (1.0 / 12.0) * (upto[0] - less[0]) * (upto[1] - less[1])
 }
 
 #[cfg(test)]
@@ -193,7 +362,8 @@ mod tests {
     impl CoupledDeck {
         /// All hero classes against normalized independent opponent class weights.
         /// Integrating product(less + t*equal) splits any tied pot exactly. Five
-        /// Gauss points integrate degree <=8 (up to nine seats), without sampling ties.
+        /// Gauss points integrate degree <=8 (up to nine seats), without sampling
+        /// ties. In f64 and one class at a time: the yardstick for `equities`.
         fn old_five_point_equities(&self, opponents: &[Vec<f32>]) -> [f64; NUM_CLASSES] {
             assert!(opponents.len() <= 8);
             let mut sums = [0.0; NUM_CLASSES];
@@ -231,7 +401,7 @@ mod tests {
         let expected = table.old_five_point_equities(opponents);
         for h in 0..NUM_CLASSES {
             assert!(
-                actual[h].is_finite() && (actual[h] - expected[h]).abs() < 2e-12,
+                actual[h].is_finite() && (actual[h] - expected[h]).abs() < 1e-6,
                 "{label}, opponents {}, hand {h}: {} vs {}",
                 opponents.len(),
                 actual[h],
@@ -275,7 +445,7 @@ mod tests {
             same[168] = 1.0;
             let opponents = vec![same; n];
             assert_rule_matches_old(&table, &opponents, "same-class ties");
-            assert!((table.equities(&opponents)[168] - 1.0 / (n + 1) as f64).abs() < 2e-12);
+            assert!((table.equities(&opponents)[168] - 1.0 / (n + 1) as f64).abs() < 1e-6);
         }
     }
 
@@ -285,11 +455,7 @@ mod tests {
         // Keep all 1024 particles and all169 hero classes; do not use a reduced
         // sample test that might conceal a final averaging regression.
         for group_width in [NUM_CLASSES, 13] {
-            let mut table = CoupledDeck {
-                order: vec![],
-                lower: vec![],
-                upper: vec![],
-            };
+            let mut table = CoupledDeck::default();
             for _ in 0..SAMPLES {
                 for h in 0..NUM_CLASSES {
                     table.order.push(h as u32);
@@ -309,8 +475,32 @@ mod tests {
                     assert!(table
                         .equities(&opponents)
                         .iter()
-                        .all(|&x| (x - expected).abs() < 2e-12));
+                        .all(|&x| (x - expected).abs() < 1e-6));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn eight_decks_at_a_time_match_one_class_at_a_time_on_lumpy_ranges() {
+        let table = CoupledDeck::shared();
+        for n in 1..=8 {
+            for seed in 0..4 {
+                // a third of the classes missing, the rest anything up to
+                // forty times as heavy as another
+                let opponents: Vec<Vec<f32>> = (0..n)
+                    .map(|q| {
+                        let raw: Vec<f32> = (0..NUM_CLASSES)
+                            .map(|h| match (h * 31 + q * 57 + seed * 101) % 61 {
+                                x if x < 20 => 0.0,
+                                x => (x - 19) as f32,
+                            })
+                            .collect();
+                        let total: f32 = raw.iter().sum();
+                        raw.iter().map(|x| x / total).collect()
+                    })
+                    .collect();
+                assert_rule_matches_old(&table, &opponents, "lumpy");
             }
         }
     }
@@ -432,7 +622,7 @@ mod tests {
             assert!((pot - 1.0).abs() < 1e-6, "{n} players: {pot}");
             let mut same = vec![0.0; NUM_CLASSES];
             same[168] = 1.0;
-            assert!((table.equities(&vec![same; n - 1])[168] - 1.0 / n as f64).abs() < 1e-12);
+            assert!((table.equities(&vec![same; n - 1])[168] - 1.0 / n as f64).abs() < 1e-6);
         }
     }
 }

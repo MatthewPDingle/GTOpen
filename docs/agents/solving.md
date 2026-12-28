@@ -145,6 +145,13 @@ judge a change: `examples/check_trace.rs` records a solve's gap at every grid
 point and replays a plan on it; `tools/research/check_timing.py app` runs
 two builds of the server on ten spots and compares rounds, times and strategies.
 
+After the flop (`due_to_read`) the first copy waits until the solve is within
+10% of the pot or was checked three times. A later one comes after 8 instead of
+20 times the copy's length when the gap is a quarter of what the last copy had,
+or when Browse may open now. Before 1.85.0 the first came after a second,
+however far off the solve still was, and with a copy of six seconds the next
+one two minutes later.
+
 ## Three players on the processor
 
 Nearly all of a three-player solve goes into folds and showdowns

@@ -41,6 +41,10 @@ predictability: `· station` folds to a flop bet under 45% of the time,
 stations are also a little looser preflop and fold less to 3-bets (a
 TAG station folds 41% to 3-bets, a TAG folder 60%).
 
+The folds to a flop bet are to the bets of 2009, about 60% of the pot on
+average. The types in the app hold the folds to today's smaller flop bet, about
+40% of the pot: 63% for the Nit, 46% for the LAG ([bet_sizes.md](bet_sizes.md)).
+
 In the Preflop Lab these are the `Data · <type>` entries of the seat
 dropdown. Every one carries the first-in and vs-limpers rates the engine
 now uses for the entry buckets (a 17/12 TAG open-limps 1%, not the 5% that
