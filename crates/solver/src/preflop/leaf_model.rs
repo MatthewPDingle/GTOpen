@@ -1421,13 +1421,13 @@ impl PreflopSolver {
     /// share with the public pool (`crate::share`), or why it may not be.
     /// Only a plain solve of this game counts: the dataset holds ranges a
     /// GTOpen solve produced, so a game with a player model, a frozen seat,
-    /// a lock or a seat that may not raise is refused (its ranges are partly
-    /// somebody's own input), and so are tournament payouts and side games
-    /// (their flop values are not chips alone) and a game solved for too few
-    /// rounds to mean anything.
+    /// a lock (or one taken off and not solved without since) or a seat that
+    /// may not raise is refused (its ranges are partly somebody's own input),
+    /// and so are tournament payouts and side games (their flop values are not
+    /// chips alone) and a game solved for too few rounds to mean anything.
     pub fn share_situation(&self, path: &[usize]) -> Result<crate::share::Situation, String> {
         use crate::share::{class_weights, Situation, Table, MIN_ROUNDS};
-        if self.has_overrides() || self.hero.is_some() {
+        if !self.is_plain_solve() {
             return Err("the game has a player model, a hero or a lock".into());
         }
         if !self.cfg.call_only_seats.is_empty() {
@@ -1495,6 +1495,33 @@ mod tests {
             "add_allin": true, "rake_pct": 5.0, "rake_cap": 2.0, "realization": realization,
         })).unwrap();
         PreflopSolver::new(cfg, table()).unwrap()
+    }
+
+    /// A lock shapes the ranges until the game was solved without it.
+    #[test]
+    fn a_lock_taken_off_is_shared_only_after_a_solve_without_it() {
+        use crate::share::MIN_ROUNDS;
+        let mut s = game("raw", 3);
+        (0..MIN_ROUNDS).for_each(|_| s.iterate());
+        // the button raises, the big blind calls
+        let mut path = Vec::new();
+        for kind in ["raise", "fold", "call"] {
+            let (node, _) = s.walk(&path).unwrap();
+            let actions = &s.nodes[node].actions;
+            path.push(actions.iter().position(|a| a.kind == kind).unwrap());
+        }
+        assert!(s.share_situation(&path).is_ok());
+        s.lock_point(&[], None).unwrap();
+        assert!(s.share_situation(&path).is_err());
+        (0..MIN_ROUNDS).for_each(|_| s.iterate());
+        s.unlock_point(&[]).unwrap();
+        assert!(s.share_situation(&path).is_err(), "solved around the lock");
+        s.restart_after_locks();
+        while s.iteration < MIN_ROUNDS {
+            assert!(s.share_situation(&path).is_err());
+            s.iterate();
+        }
+        assert!(s.share_situation(&path).is_ok());
     }
 
     /// `game` with blockers (card removal) on.

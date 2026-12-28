@@ -8,6 +8,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - The same goes for a decision you lock as solved, or where you lock some hands, before you widen an earlier one.
 - Taking a lock off a held player no longer makes that player play every hand alike, aces like 7-2 offsuit. This happened when the decision had been locked since the solve began.
 - If you have such a game with HERO on, turn HERO off and on again and solve once more. With a frozen seat, unfreeze it, solve, and freeze it again.
+- Share solves: after you take a lock off in the Preflop Lab, the game's ranges are shared again only once it was solved without the lock.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.89.0 - 2026-12-28

@@ -2134,6 +2134,12 @@ impl PreflopSolver {
             || self.seat_profiles.iter().any(|p| p.is_some())
     }
 
+    /// Whether the strategies are the game's own: nobody's input shaped them,
+    /// not even a lock that was taken off and not solved without since.
+    pub fn is_plain_solve(&self) -> bool {
+        !self.has_overrides() && self.hero.is_none() && !self.locks_moved()
+    }
+
     /// Adaptive profiles converge within their fixed ordinary-action rules,
     /// and a seat with a point lock within its lock: what the lock costs it is
     /// not something the solve can win back, and counted as a gap it would keep
