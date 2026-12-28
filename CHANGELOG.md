@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.90.0 - 2026-12-28
+
+- Reports: take a report into a spreadsheet. FLOPS AS CSV, at the top right of an open report, saves a line for each flop: both players' equity, EV and EQR, and how often each action is taken. The first line is all the flops together, as on the page.
+- In the Hand classes view the button gives the hand classes instead: every kind of hand on each flop, for both players, with its share of the range, EV, equity and actions.
+- You get the point of the hand you are reading and only the flops your filter shows, in the order of the table. The file also says which report it is, the actions before that point, and whether a player model played.
+- With tournament payouts or a side game the columns say that the EV is not in chips, and there is no EQR, as on the page.
+- It works on reports you already have. Compare, best size results and turn and river reports do not have the button.
+- Refresh the page to get this.
+
 ## 1.89.0 - 2026-12-28
 
 - Preflop Lab, tournaments: flops three players see are now valued by the net trained on solved three-player flops, as in cash games since 1.56.0. Until now a game with payouts counted them as checked down to the river, so weak offsuit hands looked too good there, and strong hands and small pairs not good enough. The prizes also took too much from every hand on such a flop, as if three players put their stacks in as often as two do. That now counts half as often.
