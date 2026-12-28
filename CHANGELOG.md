@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.80.1 - 2026-12-28
+
+- Solving on the processor is faster on Macs with Apple silicon and on other processors with one thread per core: GTOpen now uses every core there. It used to run on half of them. On an M1 Max (10 cores) 40 rounds of a flop took 31 to 32 seconds instead of 47, with the same result.
+- Processors with two threads per core, such as most Ryzen desktops, use one thread per core as before.
+- Needs GTOpen restarted.
+
 ## 1.80.0 - 2026-12-28
 
 - My Hands: on the river, wherever you could bet, the opened hand has a new block, SIZES. It compares a check, 25, 50, 75, 100 and 150% of the pot, all-in and your own bet, and shows:
