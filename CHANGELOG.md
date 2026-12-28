@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.84.0 - 2026-12-28
+
+- Practice one decision from Browse. DRILL HERE, under the actions, opens PRACTICE at the decision you are looking at: you play the player to act, get one hand after another there, and play each on to its end against the solve. Your answers are graded as in any other round.
+- The cards you get are the ones the solve brings to that decision, as often as it brings them. If "Your hands" in Practice is on CLOSE ONES, that counts here too.
+- The button shows for solved spots with two players, and not after an action the solve hardly ever takes: nobody has learned how to play on from there. It is not there either at a decision you locked, for a seat that plays a player model, or after a lock change until you solve again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 411).
+
 ## 1.83.3 - 2026-12-28
 
 - Three players after the flop with tournament prizes solve several times faster on the processor. A round used to take six to thirteen times as long as for chips alone and now takes a third to a half longer. Cash games with a side game gain too, and the answers stay the same. Solves on a graphics card take as long as before.
