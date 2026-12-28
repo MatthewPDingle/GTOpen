@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.90.0 - 2026-12-28
+
+- Browse has a new box, "Other bet sizes", under "Find best size". At any decision after the flop it solves on from there with other sizes for the player to act and shows which one earns more. SHOW puts a size on the same page, with its hands, the answers to it and the streets after it. BACK TO THE SOLVE brings you back to where you were.
+- On the turn and the river an open box compares 25, 33, 50, 75 and 125% of the pot by itself where that is quick. On the flop, and in bigger spots, press COMPARE. Type your own sizes, "a" for all-in, or "33+75" to give both at once.
+- Both players keep the hands they bring to that decision in your solve. So it says which size does better there, and not how good the whole game would be with it: for that, "Find best size" solves the whole game once per size. Sizes too close to tell apart are called level.
+- Your solve, your locks and your saves stay as they are. It is for two players, and it says so when it cannot compare: while a solve runs, where the decision or one after it is locked, with a player model on, or after an action the solve hardly ever takes.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.89.0 - 2026-12-28
 
 - Preflop Lab, tournaments: flops three players see are now valued by the net trained on solved three-player flops, as in cash games since 1.56.0. Until now a game with payouts counted them as checked down to the river, so weak offsuit hands looked too good there, and strong hands and small pairs not good enough. The prizes also took too much from every hand on such a flop, as if three players put their stacks in as often as two do. That now counts half as often.

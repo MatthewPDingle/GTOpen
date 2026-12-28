@@ -19,6 +19,8 @@ locked player's own earlier decisions on the line as solved, `lock_path: true`
 keeps both players'), GET `/api/locks/list` (every lock with its path, player,
 actions and reach-weighted frequencies; the Browse tab's list of locks) and
 POST `/api/locks/clear` (one undoable edit), `/api/save`|`load`, `/api/runouts`,
+`/api/resize` (solve on from one decision with other bet sizes,
+[details](browse-and-page.md#the-other-bet-sizes-box)),
 `/api/reports/*` (batch flop reports; `/api/reports/lines {name, line}` reads a
 finished report at any node — `a<i>` per action, `c` per any-card step). The
 web UI at :3737 drives all of it. `/api/stop` returns when the solve has ended;

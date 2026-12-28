@@ -150,6 +150,7 @@ export class Browser {
     this.seats = null;     // seat names of a multiway spot, in the order they act
     this.positions = null; // [first, last] position names of a two-player spot, else null
     this.view = null;
+    this.sizes = null;     // a decision solved again with other bet sizes is on screen (showSizes)
     // a solve that is running (followSolve): its last status and its aim; how
     // accurate it was when what is on screen was read (`shown`), how many
     // solves had ended by then, when that was and how long it took; the last
@@ -421,6 +422,12 @@ export class Browser {
       this.liveNoteEl.className = 'stale-note live';
       this.liveNoteEl.style.display = 'none';
       this.els.matrix.before(this.liveNoteEl);
+      // and while other bet sizes than the solve's are shown (see showSizes)
+      this.sizesNote = document.createElement('div');
+      this.sizesNote.className = 'stale-note sizes';
+      this.sizesNote.setAttribute('role', 'status');
+      this.sizesNote.style.display = 'none';
+      this.els.matrix.before(this.sizesNote);
     }
     const host = document.getElementById('view-browse');
     const top = host?.querySelector('.browse-top');
@@ -528,6 +535,7 @@ export class Browser {
   /** Record a lock/fit edit: the displayed strategy is stale until the next
    *  solve, and the list of locks says so until one has run. */
   noteLockEdit() {
+    this.leaveSizes(); // they were worked out without this lock
     this.pendingLockEdits += 1;
     // the last status is from before this lock and says nothing of what is read next
     const st = this.live.st;
@@ -746,6 +754,7 @@ export class Browser {
    *  ranges read as the answer to the lock. */
   renderStaleNote() {
     this.renderLiveNote();
+    this.renderSizesNote();
     const note = this.staleNote;
     if (!note) return;
     const on = this.staleSolve();
@@ -972,7 +981,7 @@ export class Browser {
     if (!running) this.clearPendingAfterSolve();
     this.renderLiveNote();
     const due = { pct, shown: live.shown, now: Date.now(), last: live.last, took: live.took, reading: live.reading, gpu: st.gpu };
-    if (running && this.onScreen() && rereadDue(due)) this.reread();
+    if (running && this.onScreen() && !this.sizes && rereadDue(due)) this.reread();
   }
 
   renderLiveNote() {
@@ -980,7 +989,7 @@ export class Browser {
     if (!el) return;
     const { st, target, shown, ended } = this.live;
     // after a lock change the line about the locks stands there (renderStaleNote)
-    const text = st && this.view && !this.staleSolve()
+    const text = st && this.view && !this.staleSolve() && !this.sizes
       ? liveNote(st, target, shown, ended != null && solvesEnded(st) > ended) : '';
     if (el._text === text) return;
     el._text = text;
@@ -1017,6 +1026,51 @@ export class Browser {
     else this.refresh({ still: true });
   }
 
+  // ----- other bet sizes at a decision (resize.js) -----
+
+  /** Show a decision solved again with other sizes, on this page: the line up
+   *  to it stays, and what comes after it is the new tree. `at`: { id, row,
+   *  path, name } of the solved menu. The loaded solve is untouched. */
+  showSizes(at) {
+    const { line, lineHistory } = this.sizes || this;
+    this.sizes = { ...at, line, lineHistory };
+    this.line = at.path.slice();
+    this.lineHistory = null;
+    // these two read the loaded solve
+    if (this.mode === 'exploit' || this.mode === 'why') this.mode = 'strategy';
+    this.lockSel.clear();
+    this.navigate(at.path.slice());
+  }
+
+  /** The loaded solve again, with the line as it was. What comes after the
+   *  decision was the other tree's, so the page is at the decision then. */
+  leaveSizes() {
+    const at = this.sizes;
+    if (!at) return;
+    Object.assign(this, { sizes: null, line: at.line, lineHistory: at.lineHistory });
+    if (isPrefix(at.path, this.path)) this.path = at.path.slice();
+  }
+
+  backToSolve() {
+    if (!this.sizes) return;
+    this.leaveSizes();
+    this.refresh();
+  }
+
+  /** Say above the grid that it shows other sizes, with the way back. */
+  renderSizesNote() {
+    const el = this.sizesNote;
+    if (!el) return;
+    const text = this.sizes?.name || '';
+    if (el._text === text) return;
+    el._text = text;
+    el.style.display = text ? 'flex' : 'none';
+    el.innerHTML = text
+      ? `<b class="sn-tag">OTHER SIZES</b><span>${esc(text)}, solved again from that decision with the ranges both players bring there.</span>` +
+        '<button type="button" class="btn sm">BACK TO THE SOLVE</button>' : '';
+    el.querySelector('button')?.addEventListener('click', () => this.backToSolve());
+  }
+
   /** `still`: the same decision again (reread). Nothing the user set is touched,
    *  and the page goes on working on what it shows until the new numbers are
    *  there: only then does `_refreshGen` move, by which a lock that is being
@@ -1030,6 +1084,9 @@ export class Browser {
 
   async readNode({ still = false } = {}) {
     still = still && !!this.view;
+    // a step back to before the decision leaves the other sizes behind
+    if (this.sizes && !isPrefix(this.sizes.path, this.path)) this.leaveSizes();
+    const sizes = this.sizes;
     const live = this.live, began = Date.now();
     // what the last status says of the numbers that are read now
     const known = { shown: shownPct(live.st), ended: live.st ? solvesEnded(live.st) : null };
@@ -1058,7 +1115,7 @@ export class Browser {
     const listP = api.locksList().catch(() => null); // an older server has no list
     let view, reply = null;
     try {
-      view = await api.node(fetchPath);
+      view = await (sizes ? api.resizeNode(sizes.id, sizes.row, fetchPath) : api.node(fetchPath));
       // EXPLOIT: the best reply comes along, or the grid would go grey for it
       if (still && !late() && this.mode === 'exploit' && !this.exploitUnavailable()) {
         reply = await api.exploit(fetchPath, this.player);
@@ -1066,6 +1123,11 @@ export class Browser {
       }
     } catch (e) {
       if (late()) return; // superseded: a newer refresh owns the UI
+      if (sizes && e.status === 409) { // a lock or a solve since, or another window
+        toast(`${e.detail} This is the solve again.`, true);
+        this.backToSolve();
+        return;
+      }
       if (still) {
         // what is on screen stays; while the solve runs the next status asks again
         live.last = Date.now();
@@ -1172,6 +1234,7 @@ export class Browser {
     this.renderVillainLocks();
     this.renderActions();
     if (!still) this.onNodeChange?.(this.view, this.path); // e.g. Browse "find best size"
+    else this.onReread?.(this.view, this.path); // "other bet sizes": a solve may have ended
     this.renderMatrix();
     this.renderLegend();
     this.renderHandsPanel();
@@ -1234,6 +1297,7 @@ export class Browser {
     this._refreshGen++; // a decision still being read is one of the solve before: its answer is not taken over
     this.loadingNode = false;
     this.view = null;
+    this.sizes = null;
     this.path = [];
     this.viewPath = [];
     this.line = [];
@@ -1563,10 +1627,10 @@ export class Browser {
       el.appendChild(sumbar);
       this.renderDrill(el);
       if (this.multiway && !this.threeWayLocksSupported()) {
-        this.renderTwoOnly(el, ['Node locking', 'Find best size']);
-      } else {
+        this.renderTwoOnly(el, ['Node locking', 'Find best size', 'Other bet sizes']);
+      } else if (!this.sizes) { // locks belong to the loaded solve
         this.renderLockControls(el, colors);
-        if (this.multiway) this.renderTwoOnly(el, ['Find best size']);
+        if (this.multiway) this.renderTwoOnly(el, ['Find best size', 'Other bet sizes']);
       }
     } else if (this.view.node_type === 'chance') {
       this.els.actionsTitle.textContent =
@@ -1615,7 +1679,7 @@ export class Browser {
         rep.dataset.tip = this.multiway ? `The ${street} report is for two players only for now.`
           : `A solve is running. The ${street} report is read from a finished one, so it waits until the solve stops or finishes.`;
       }
-      el.appendChild(rep);
+      if (!this.sizes) el.appendChild(rep); // it reads the loaded solve
     } else {
       this.els.actionsTitle.textContent = 'Terminal';
       const banner = document.createElement('div');
@@ -1662,7 +1726,7 @@ export class Browser {
   /** True when a click in the grid picks hands for the lock box: the grid
    *  shows the hands of the player whose decision this is. */
   canPickHands() {
-    return !!this.view && this.threeWayLocksSupported() && this.view.node_type === 'action' && this.player === this.view.player;
+    return !!this.view && !this.sizes && this.threeWayLocksSupported() && this.view.node_type === 'action' && this.player === this.view.player;
   }
 
   /** The acting player's combos in a grid cell, as [{ name, hi }], skipping
@@ -2348,6 +2412,7 @@ export class Browser {
   whyBlock() {
     if (!this.view) return 'No spot loaded.';
     if (this.threeWay || this.np === 4) return 'WHY is for two-player spots.';
+    if (this.sizes) return 'WHY reads the loaded solve. Go back to it to see the reasons.';
     if (this.view.node_type !== 'action') return 'Nobody acts here. WHY explains a bet: pick a decision in the line above.';
     if (!this.view.actions.some(a => a.kind === 'bet' || a.kind === 'raise')) {
       return `${this.posLabel(this.view.player)} cannot bet or raise here, so there is no bet to explain.`;
@@ -4284,6 +4349,7 @@ export class Browser {
     this.els.segMode.querySelectorAll('button').forEach(b => {
       b.classList.toggle('active', b.dataset.v === this.mode);
       if (b.dataset.v === 'why') b.style.display = np > 2 ? 'none' : ''; // two players only
+      if (b.dataset.v === 'why' || b.dataset.v === 'exploit') b.disabled = !!this.sizes; // they read the loaded solve
       // EQ and EXPLOIT say who the hands are up against
       const tips = MODE_TIPS[b.dataset.v];
       if (tips) b.dataset.tip = tips[np > 2 ? 1 : 0];

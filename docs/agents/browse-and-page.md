@@ -1,6 +1,6 @@
 # Browse and the page as a whole
 
-The Compare tab, undo in Setup's range grid, the best size box, hover tips, text on the hand grids, screen sizes and the tab the page opens on. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+The Compare tab, undo in Setup's range grid, the best size and other bet sizes boxes, hover tips, text on the hand grids, screen sizes and the tab the page opens on. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
 ## Compare tab
 
@@ -161,3 +161,61 @@ best size is at an edge, so the result can show with the bar near 60%. The box
 and the sweep's Reports view name the players by seat (BB, BTN) when the
 sweep's saved `spot.positions` has them, else OOP / IP; the saved name ends in
 the bettor's name ("Find best size JsTh6d BB").
+
+## The "other bet sizes" box
+
+Under it, "Other bet sizes" (`web/js/resize.js`) solves on from the decision on
+screen with other sizes for the player to act: one solve per word typed, a plus
+puts sizes in one menu ("33+75"). Two players only. Engine:
+`solver/src/resize.rs`; server: `server/src/resize.rs` (`GET` / `POST
+/api/resize`, `/stop`, `/node`).
+
+It is not "find best size", which solves the whole game once per size with the
+report runner (`sweep.rs`), so both players get to every decision as they would
+with that size. Here both ranges stay as they get there in the solve. That is
+quick on a turn or river, works at any decision and shows the result in place,
+but it compares sizes at this decision only. The box must keep saying so: never
+call its number the exploitability of the game.
+
+- `Solver::branch_at` reads the decision out of the loaded solve and only
+  reads. `Branch::spot` builds the tree from the middle of the street
+  (`tree::Start`), with amounts counted from the whole tree's root, so stacks,
+  rake, prizes, side games, the raise limit and the donk rule carry over and
+  its EVs can be put next to those of `/api/node`. Only the first decision gets
+  the typed sizes, exactly as typed (no added all-in). With the solve's own
+  sizes it gives the solve's own answer (`tests/resize.rs`).
+- It refuses, with a sentence, what it would get wrong: a lock at or below the
+  decision (on the card of its suit group too), locks that changed since the
+  last solve, an unfinished "Least exploitable" lock, any player model (it
+  plays at the decisions of this solve only), a line behind a step that is
+  hardly ever taken (`rare_step`), a size that is no bet there and too little
+  memory. A lock above the decision is in the ranges.
+- Accuracy is 0.15% of the pot at the decision. Two rows, or a row and the
+  loaded solve, are level when their EVs are closer than the two gaps together.
+  The loaded solve's gap is measured at the decision, not taken from its
+  accuracy over the whole game: it can be far larger on a rare line.
+- `state` in a node's reply names the solve as it stands (`resize::standing`):
+  a new spot, a solve that ended and every lock edit give a new one. The page
+  uses numbers only while it is the same as in the view on screen, and the
+  server lets go of its solves when it changes.
+- While a solve runs the box says that it waits, as WHY does. A solve that
+  starts drops what was compared and brings the page back to the solve.
+- One request is worked on at a time, over all windows. One that is pressed for
+  takes over: the other window keeps its rows and says why it ended. STOP ends
+  only the window's own (`id`).
+- On the turn and river an open box starts by itself after a short rest, when
+  the first size is small enough (`BY_ITSELF`). That makes way for all else: it
+  does not start beside a report, WHY, a My Hands check or another window's
+  comparison, and waits while one runs. A pressed one runs beside WHY. Shared
+  solves (`share.rs`) wait for both kinds. On the flop it always waits for the
+  button.
+- SHOW sets `browser.sizes`: `readNode` then reads `/api/resize/node`, with the
+  same paths. What reads the loaded solve (locks, WHY, EXPLOIT, best size, DRILL
+  HERE, the street report) is off until BACK TO THE SOLVE. A step to before the
+  decision, a lock edit and a line opened from a report or Practice go back by
+  themselves (`leaveSizes`). The server holds the solves of its newest request
+  only; SHOW has another one solved again and the table stays.
+- It solves on the processor. The card's solver was never tried on a tree that
+  starts in the middle of a street or with IP to act.
+- Tests: `cargo test --release -p solver --test resize` (some minutes),
+  `cargo test --release -p server resize::`, `node tools/test_resize.mjs`.

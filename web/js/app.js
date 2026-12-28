@@ -15,6 +15,7 @@ import { initMyHands } from './my_hands.js';
 import { initPractice } from './practice.js';
 import { browsePath, browseCell, roomFor } from './hand_check.js';
 import { initBrowseBestSize } from './best_size.js';
+import { initResize, SIZES_LEVEL } from './resize.js';
 import { initTrust } from './trust.js';
 import { allinThresholdPercent, allinThresholdRequest } from './threshold.js';
 import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
@@ -1782,7 +1783,7 @@ browser.solveInfo = () => ({
   drift: !!state.drift,
   running: !!state.running,
 });
-state.onSessionRefresh = () => browser.renderLocksBar();
+state.onSessionRefresh = () => { browser.renderLocksBar(); browseSizes.sync(); };
 // Trust the read: the exploit dial under a villain profile lock
 const trustDial = initTrust($('trust-panel'), {
   toast,
@@ -1830,8 +1831,30 @@ const browseBestSize = initBrowseBestSize($('bestsize-browse'), {
   refreshReports: () => reports.refreshLibrary(),
   openReport: name => reports.openReport(name),
 });
+// Browse "other bet sizes": solve on from the decision on screen
+const browseSizes = initResize($('resize-browse'), {
+  posLabel: p => browser.posLabel(p),
+  running: () => !!state.running,
+  onScreen: () => $('view-browse').classList.contains('active'),
+  show: at => browser.showSizes(at),
+  back: () => browser.backToSolve(),
+  reread: () => browser.reread(),
+});
+let comparesSizes = false; // the running server can
+serverLevel.then(lv => {
+  comparesSizes = lv >= SIZES_LEVEL;
+  if (browser.view) browser.onReread(browser.view, browser.viewPath); // it was there first
+});
+browser.onReread = (view, path) => {
+  const at = browser.sizes;
+  browseSizes.showing(at ? at.i : null, !!at && path.length > at.path.length);
+  if (!at) browseSizes.update(comparesSizes && spotPlayers() === 2 ? view : null, path);
+};
 // Find best size sweeps the two-player solver.
-browser.onNodeChange = (view, path) => browseBestSize.update(spotPlayers() > 2 ? null : view, path);
+browser.onNodeChange = (view, path) => {
+  browseBestSize.update(spotPlayers() > 2 || browser.sizes ? null : view, path);
+  browser.onReread(view, path);
+};
 
 // HANDS OF has a button per player, so listen on the group
 $('seg-player').addEventListener('click', e => {
@@ -2053,7 +2076,7 @@ const reports = initReports({
   },
   openInBrowse: openReportSpot,
   // a card of a turn or river report: the open solve at that line
-  openLine: path => { browser.path = path; showTab('browse'); },
+  openLine: path => { browser.leaveSizes(); browser.path = path; showTab('browse'); },
 });
 // MY HANDS: played hands checked against the solve
 const myHands = initMyHands({
@@ -2076,6 +2099,7 @@ const practice = initPractice({
   toast,
   openInMyHands: (session, id, k) => { showTab('hands'); myHands.openAt(session, id, k); },
   openLine: (path, player, hand) => {
+    browser.leaveSizes();
     browser.path = path;
     browser.player = player;
     browser.selectedCell = browseCell(hand);
