@@ -55,6 +55,73 @@ for (const [eq, key] of [[1, 'eqa_90'], [0.9, 'eqa_90'], [0.8999, 'eqa_80'], [0.
   assert.ok(el.innerHTML.includes(`${Math.round(s.eqr * 100)}%`), 'and the EQR');
   assert.ok(el.innerHTML.includes(`>${s.combos.toFixed(1)}<`), 'and the combos');
 }
+{
+  // Prize changes can be negative and are not shares of a chip pot.
+  const hands = [[hand(1, -0.12, 0.45, 1)], [hand(1, 0, 0.55, 1)]];
+  const { top } = compareRows(hands, null);
+  assert.deepEqual(top[1].vals, [-0.12, 0]);
+  assert.deepEqual(top[1].fill, [0, 0]);
+  assert.equal(top[1].top, -1);
+  assert.deepEqual(top[3].vals, [null, null]);
+  const el = { classList: { toggle() {} }, innerHTML: '' };
+  const b = {
+    els: { eqStats: el }, view: { pot: 10, players: hands.map(h => ({ hands: h })) }, np: 2,
+    currentSpot: () => ({ icm: { payouts: [50, 50] } }), everyPlayer: () => [0, 1], posLabel: p => ['BB', 'BTN'][p],
+  };
+  Browser.prototype.renderEqStats.call(b);
+  assert.match(el.innerHTML, /ICM EV in big blind equivalents/);
+  assert.match(el.innerHTML, />-0\.12</);
+  assert.match(el.innerHTML, />0\.00</);
+  assert.equal(el.innerHTML.match(/<label>EQR<\/label><div>—/g).length, 2);
+  const acts = [{ kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call' }];
+  const qq = { ev: -0.12, evs: [0, -0.12], strategy: [0, 1] };
+  const html = Browser.prototype.handTile.call(b, qq, 40, 42, true, [], acts,
+    false, false, false, false, { mode: 'ev', color: () => null });
+  assert.match(html, /Fold<\/span><span class="hl-ev">0\.00</);
+  assert.match(html, /Call<\/span><span class="hl-ev">-0\.12</);
+  b.player = 1;
+  b.isLive = () => true;
+  b.filterCats = new Set();
+  Browser.prototype.renderComparePanel.call(b, el);
+  assert.match(el.innerHTML, /Fold is 0\.00/);
+  assert.doesNotMatch(el.innerHTML, /its share of the pot/);
+  const btn = v => ({dataset: {v, tip: 'EV in chips'}, classList: el.classList});
+  const ev = btn('ev');
+  b.els.segPlayer = { querySelectorAll: () => [btn('0'), btn('1')] };
+  b.els.segMode = { querySelectorAll: () => [ev] };
+  Browser.prototype.syncSegs.call(b);
+  assert.match(ev.dataset.tip, /Fold is 0\.00/);
+  b.currentSpot = () => ({ side_gains: [[3, -3], [-3, 3]] });
+  Browser.prototype.syncSegs.call(b);
+  assert.match(ev.dataset.tip, /including the side game/);
+  Browser.prototype.renderEqStats.call(b);
+  assert.equal(el.innerHTML.match(/<label>EQR<\/label><div>—/g).length, 2);
+  b.currentSpot = () => ({ icm: { payouts: [100, 0] } });
+  Browser.prototype.renderEqStats.call(b);
+  assert.doesNotMatch(el.innerHTML, /EQR is unavailable/);
+  assert.match(el.innerHTML, /<label>EQR<\/label><div>-3%/);
+  Browser.prototype.syncSegs.call(b);
+  assert.equal(ev.dataset.tip, 'EV in chips');
+
+  // A winner-take-all event with cash KOs still has nonlinear payouts.
+  // Change to a three-player spot without touching the displayed ranges.
+  b.np = 3;
+  b.view.players.push({ hands: [hand(1, 2, 0.1, 1)] });
+  b.everyPlayer = () => [0, 1, 2];
+  b.posLabel = p => ['BB', 'CO', 'BTN'][p];
+  const bounties = { paid: 0.5, seats: [3, 5, 7] };
+  b.currentSpot = () => ({ icm: { payouts: [100], bounties } });
+  Browser.prototype.renderEqStats.call(b);
+  assert.match(el.innerHTML, /each live opponent/);
+  assert.equal(el.innerHTML.match(/<label>EQR<\/label><div>—/g).length, 3);
+  bounties.paid = 0;
+  Browser.prototype.renderEqStats.call(b);
+  assert.doesNotMatch(el.innerHTML, /EQR is unavailable/);
+  b.currentSpot = () => ({ side_gains: [[6, -3, -3], [-3, 6, -3], [-3, -3, 6]] });
+  Browser.prototype.renderComparePanel.call(b, el);
+  assert.match(el.innerHTML, /including the side game/);
+  assert.doesNotMatch(el.innerHTML, /its share of the pot|NaN/);
+}
 
 // ---- the share of a range in each bucket ----
 {

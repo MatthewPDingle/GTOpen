@@ -158,7 +158,7 @@ export function handPanel({ level, fold }) {
    * `e` its entry. `fix`: notes may point at the buttons under
    * an opened hand of My Hands that work out what an old check did not keep.
    */
-  function decision(h, f, e, { what, fix = true } = {}) {
+  function decision(h, f, e, { what, fix = true, spot } = {}) {
     const head = v => `<div class="k">${STREET_NAME[f.street].toUpperCase()}</div><div class="wv"><span class="w">${what}</span>${v || ''}</div>`;
     const note = n => (n ? `<div class="dim sm-note">${esc(n)}</div>` : '');
     const can = l => fix && level() >= l;
@@ -170,7 +170,7 @@ export function handPanel({ level, fold }) {
     const rows = decisionRows(d).map(x =>
       `<span class="a${x[5] ? ' me' : ''}"><i class="rep-tip-swatch" style="background:${x[4]}"></i>${esc(x[0])}</span>` +
       `<span class="mh-bar"><i style="width:${(x[6] * 100).toFixed(1)}%;background:${x[4]}"></i></span><span class="n">${x[1]}</span><span class="n${x[5] && cls !== 'ok' ? ' ' + cls : ''}">${x[3]}</span>`).join('');
-    const odds = oddsOf(h, f.mine, d);
+    const odds = oddsOf(h, f.mine, d, spot);
     // the other player still in the hand: the WHY lines' hands are theirs
     const other = h.seats.findIndex((seat, i) => i !== h.hero && f.live[i]);
     const whys = decisionWhys(d, h.cards).map(w => whyBlock(w, h.seats[other]?.pos || 'the other player', fix)).join('');

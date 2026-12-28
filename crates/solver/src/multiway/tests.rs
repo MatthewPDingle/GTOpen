@@ -997,6 +997,364 @@ fn icm_cfg(payouts: &[f64], others: &[f64]) -> crate::icm::postflop::PostflopIcm
     }
 }
 
+/// P0 jams 6 with aces. Each P1 hand blocks exactly one P2 combo: when
+/// P1 folds kings the aces always win, but when P1 folds queens P2 can
+/// knock P0 out. Thus even the fold value depends on P1's cards.
+#[test]
+fn browse_icm_fold_uses_what_the_other_two_do_per_hand() {
+    use super::query::{exploit_view, node_view};
+    use crate::query::PathStep;
+    let act = |index| PathStep::Action { index };
+    for pko in [false, true] {
+        let mut c = cfg(
+            "2c3d7h8sKh",
+            ["AsAd", "KsKc,QdQc,AsQs", "KsKd:0.31,QdQh:0.72"],
+            12.0,
+            [6.0, 10.0, 14.0],
+            "a",
+            "",
+        );
+        c.tree.max_raises = 0;
+        let mut icm = icm_cfg(&[50.0, 50.0], &[]);
+        if pko {
+            icm.bounties = Some(crate::icm::bounty::Bounties {
+                seats: vec![30.0, 5.0, 5.0],
+                elsewhere: 0.0,
+                paid: 0.5,
+                start: 0.0,
+            });
+        }
+        c.tree.icm = Some(icm);
+        let s = MwSolver::new(Arc::new(MwSpot::new(c).unwrap()), Storage::F32);
+        let v = node_view(&s, &[act(1)]).unwrap();
+        let ex = exploit_view(&s, &[act(1)], 1).unwrap();
+        assert_eq!(v.put, [10.0, 4.0, 4.0]);
+        assert_eq!(v.actions.len(), 2);
+        assert_eq!(&v.actions[0].kind, "fold");
+        // P1's share of the two tickets and of any bounties, counted
+        // directly from the final stacks. Only P0 can bust.
+        let worth = |a: f64, b: f64, c: f64, wins: bool| {
+            let ticket = 50.0 * (b + a * b / (b + c) + c * b / (a + b));
+            let pool = if pko { 40.0 } else { 0.0 };
+            let paid = if pko && a == 0.0 { 15.0 } else { 0.0 };
+            (ticket + (pool - paid) * b + if wins { paid * 42.0 } else { 0.0 }) / (100.0 + pool)
+        };
+        let (mut n, mut weight, mut avg, mut best) = (0, 0.0, 0.0, 0.0);
+        for (h, br) in v.players[1].hands.iter().zip(&ex.hands) {
+            if h.valid == 0.0 {
+                assert!(h.ev.is_none() && br.cur_ev.is_none() && br.br_ev.is_none());
+                assert!(h.evs.as_ref().unwrap().iter().all(Option::is_none));
+                continue;
+            }
+            n += 1;
+            // At iteration zero P2 folds half the time and calls half.
+            let kings = crate::cards::rank(h.c1) == 11;
+            let fold = 0.5
+                * (worth(18.0, 10.0, 14.0, false)
+                    + if kings {
+                        worth(24.0, 10.0, 8.0, false)
+                    } else {
+                        worth(0.0, 10.0, 32.0, false)
+                    });
+            let call = 0.5
+                * if kings {
+                    worth(0.0, 28.0, 14.0, true) + worth(0.0, 34.0, 8.0, true)
+                } else {
+                    worth(24.0, 4.0, 14.0, false) + worth(0.0, 4.0, 38.0, false)
+                };
+            let diff = call - fold;
+            for prices in [h.evs.as_ref().unwrap(), br.evs.as_ref().unwrap()] {
+                assert_eq!(prices[0].unwrap().to_bits(), 0, "fold {}", h.combo);
+                assert!(
+                    (prices[1].unwrap() as f64 - diff).abs() < 5e-6,
+                    "{} {prices:?} vs {diff}",
+                    h.combo
+                );
+            }
+            assert!((h.ev.unwrap() as f64 - 0.5 * diff).abs() < 5e-6);
+            assert!((br.cur_ev.unwrap() as f64 - 0.5 * diff).abs() < 5e-6);
+            assert!((br.br_ev.unwrap() as f64 - diff.max(0.0)).abs() < 5e-6);
+            let w = h.valid as f64 * h.reach as f64;
+            weight += w;
+            avg += w * 0.5 * diff;
+            best += w * diff.max(0.0);
+        }
+        assert_eq!(n, 2);
+        assert!((ex.avg_cur_ev.unwrap() as f64 - avg / weight).abs() < 5e-6);
+        assert!((ex.avg_br_ev.unwrap() as f64 - best / weight).abs() < 5e-6);
+        assert!((ex.avg_gain.unwrap() as f64 - (best - avg) / weight).abs() < 5e-6);
+        // A second fold would end the hand immediately.
+        let last = node_view(&s, &[act(1), act(0)]).unwrap();
+        assert!(last.players[1].hands.iter().all(|h| h.ev.is_none()));
+        for h in &last.players[2].hands {
+            assert_eq!(h.evs.as_ref().unwrap()[0], Some(0.0));
+        }
+    }
+}
+
+#[test]
+fn browse_icm_without_a_fold_averages_the_two_other_winners() {
+    use super::query::{exploit_view, node_view};
+    // At showdown P1 always wins. The two losing outcomes for each seat
+    // differ because the stacks differ. The root actor can only check.
+    let c = cfg(
+        "2c3d7h8sKh",
+        ["AsAd", "KsKc", "QdQh"],
+        12.0,
+        [6.0, 10.0, 14.0],
+        "",
+        "",
+    );
+    let solve = |icm| {
+        let mut c = c.clone();
+        c.tree.icm = icm;
+        MwSolver::new(Arc::new(MwSpot::new(c).unwrap()), Storage::F32)
+    };
+    let s = solve(Some(icm_cfg(&[50.0, 50.0], &[])));
+    let wta = solve(Some(icm_cfg(&[100.0], &[])));
+    let chips = solve(None);
+    let [view, linear, cash] = [&s, &wta, &chips].map(|s| node_view(s, &[]).unwrap());
+    assert_eq!(view.actions.len(), 1);
+    for p in 0..3 {
+        let (q, r) = others(p);
+        let ticket = |winner: usize| {
+            let mut x = [6.0, 10.0, 14.0];
+            x[winner] += 12.0;
+            0.5 * (x[p] + x[q] * x[p] / (x[p] + x[r]) + x[r] * x[p] / (x[p] + x[q]))
+        };
+        let expected = ticket(1) - (ticket(q) + ticket(r)) / 2.0;
+        let ex = exploit_view(&s, &[], p).unwrap();
+        for value in [view.players[p].hands[0].ev, ex.avg_br_ev, ex.avg_cur_ev] {
+            assert!((value.unwrap() as f64 - expected).abs() < 5e-6);
+        }
+        assert_eq!(linear.players[p].hands[0].ev, cash.players[p].hands[0].ev);
+    }
+}
+
+#[test]
+fn browse_winner_take_all_matches_chip_ev_at_the_same_solved_strategy() {
+    use super::query::{exploit_view, node_view};
+    use crate::query::PathStep;
+    let mut c = cfg(
+        "2c3d7h8sKh",
+        [
+            "AsAd,JsJd:0.643,AcJh",
+            "KsKc,QdQc,AsQs,JhJc",
+            "KsKd:0.31,QdQh:0.72,AcAh,QdJs",
+        ],
+        12.0,
+        [12.0, 14.0, 20.0],
+        "50 a",
+        "a",
+    );
+    let read = |s: &MwSolver| {
+        let mut values = Vec::new();
+        for path in [vec![], vec![PathStep::Action { index: 1 }]] {
+            let v = node_view(s, &path).unwrap();
+            for (p, player) in v.players.iter().enumerate() {
+                let x = exploit_view(s, &path, p).unwrap();
+                values.extend([x.avg_br_ev, x.avg_cur_ev, x.avg_gain]);
+                for (h, br) in player.hands.iter().zip(x.hands) {
+                    values.extend([h.ev, br.br_ev, br.cur_ev]);
+                    values.extend(h.evs.iter().flatten().copied());
+                    values.extend(br.evs.into_iter().flatten());
+                }
+            }
+        }
+        values
+    };
+    let mut chips = MwSolver::new(Arc::new(MwSpot::new(c.clone()).unwrap()), Storage::F32);
+    for _ in 0..13 {
+        chips.iterate();
+    }
+    let cash = read(&chips);
+    // Compare the prices of identical plays, including folds that leave
+    // two players in. Independent CFR runs can follow different tie breaks.
+    c.tree.icm = Some(icm_cfg(&[100.0, 0.0], &[30.0]));
+    let mut wta = MwSolver::new(Arc::new(MwSpot::new(c).unwrap()), Storage::F32);
+    (wta.regrets, wta.strat) = (chips.regrets, chips.strat);
+    let prizes = read(&wta);
+    assert_eq!(cash.len(), prizes.len());
+    assert!(cash.iter().flatten().any(|&v| v > 1.0));
+    for (x, y) in cash.into_iter().zip(prizes) {
+        assert!(
+            x == y || x.zip(y).is_some_and(|(a, b)| (a - b).abs() < 1e-5),
+            "{x:?} vs {y:?}"
+        );
+    }
+}
+
+#[test]
+fn browse_side_game_split_after_a_fold_and_one_opponent_left() {
+    use super::query::{exploit_view, node_view};
+    use crate::query::{LockMode, PathStep};
+    // P0 jams. If P1 folds, P2 calls half the time and chops one call
+    // in 15. A chop pays no side game, so the fold used to show -2.90.
+    let mut c = cfg(
+        "2c3d7h8sKh",
+        ["AsAd", "QsQh", "AcAh:0.1,KsKd:0.7,JhJd:0.7"],
+        12.0,
+        [6.0, 10.0, 14.0],
+        "a",
+        "",
+    );
+    c.tree.max_raises = 0;
+    c.tree.side_gains = Some(vec![
+        vec![6.0, -3.0, -3.0],
+        vec![-7.0, 10.0, -3.0],
+        vec![-3.0, -3.0, 6.0],
+    ]);
+    let mut s = MwSolver::new(Arc::new(MwSpot::new(c).unwrap()), Storage::F32);
+    let act = |index| PathStep::Action { index };
+    let path = [act(1)];
+    for locked in [false, true] {
+        if locked {
+            s.lock_node(
+                &path,
+                LockMode::Range {
+                    freqs: vec![0.0, 1.0],
+                },
+                "call".into(),
+            )
+            .unwrap();
+        }
+        let v = node_view(&s, &path).unwrap();
+        let br = exploit_view(&s, &path, 1).unwrap();
+        assert_eq!(v.locked, locked);
+        assert_eq!(br.locked, locked);
+        for evs in [&v.players[1].hands[0].evs, &br.hands[0].evs] {
+            let evs = evs.as_ref().unwrap();
+            assert_eq!(evs[0].unwrap().to_bits(), 0);
+            assert!((evs[1].unwrap() + 6.0).abs() < 5e-6);
+        }
+        if locked {
+            assert_eq!(br.hands[0].br_strategy, Some(vec![0.0, 1.0]));
+            assert_eq!(br.avg_gain, Some(0.0));
+        }
+    }
+    // P1 is no longer a hypothetical winner. Giving up to P2 costs P0
+    // three on top of the ten committed, not the average of three and seven.
+    s.clear_locks();
+    let path = [act(1), act(0)];
+    let v = node_view(&s, &path).unwrap();
+    let ex = exploit_view(&s, &path, 0).unwrap();
+    assert!(v.players[1].hands[0].ev.is_none());
+    // P0 gets 27 when P2 folds. On a call, a chop pays 15 over
+    // giving up, a win 33 and a loss zero.
+    let expected = 0.5 * (27.0 + (15.0 + 7.0 * 33.0) / 15.0);
+    assert!((ex.avg_cur_ev.unwrap() - expected).abs() < 5e-6);
+    assert_eq!(v.players[0].hands[0].ev, ex.avg_cur_ev);
+
+    // After both folds the winner's last opponent was P2, not P1.
+    let terminal = [act(1), act(0), act(0)];
+    let v = node_view(&s, &terminal).unwrap();
+    let ex = exploit_view(&s, &terminal, 0).unwrap();
+    for x in [v.players[0].hands[0].ev, ex.avg_cur_ev, ex.avg_br_ev] {
+        assert!((x.unwrap() - 27.0).abs() < 5e-6);
+    }
+}
+
+#[test]
+fn browse_side_game_fold_follows_the_locked_mirrored_hand() {
+    use super::query::{exploit_view, node_view};
+    use crate::query::{LockMode, PathStep};
+    let mut c = cfg(
+        "2c2d7c7d",
+        ["AsAh", "KcQc,KdQd,9cTc,9dTd", "AcAd,JsJh,KcJc,KdJd"],
+        12.0,
+        [8.0; 3],
+        "a",
+        "",
+    );
+    c.tree.side_gains = Some(vec![
+        vec![6.0, -3.0, -3.0],
+        vec![-3.0, 6.0, -3.0],
+        vec![-3.0, -3.0, 6.0],
+    ]);
+    let mut s = MwSolver::new(Arc::new(MwSpot::new(c).unwrap()), Storage::Compressed);
+    let path = |card: &str| {
+        let act = |index| PathStep::Action { index };
+        [
+            act(0),
+            act(0),
+            act(0),
+            PathStep::Card { card: card.into() },
+            act(1),
+        ]
+    };
+    s.lock_node(
+        &path("9d"),
+        LockMode::Range {
+            freqs: vec![0.0, 1.0],
+        },
+        "call".into(),
+    )
+    .unwrap();
+    // With KQ of the river suit P1 wins with a flush. The other KQ loses.
+    // The impossible T9 must not acquire even a zero fold EV.
+    for (card, flush) in [("9d", "KdQd"), ("9c", "KcQc")] {
+        let v = node_view(&s, &path(card)).unwrap();
+        let ex = exploit_view(&s, &path(card), 1).unwrap();
+        assert!(ex.locked);
+        let mut priced = 0;
+        for (h, b) in v.players[1].hands.iter().zip(&ex.hands) {
+            assert_eq!(h.combo, b.combo);
+            assert_eq!(b.br_strategy, Some(vec![0.0, 1.0]));
+            for evs in [&h.evs, &b.evs] {
+                let x = evs.as_ref().unwrap();
+                if h.valid == 0.0 {
+                    assert_eq!(x, &[None, None]);
+                } else {
+                    assert_eq!(x[0], Some(0.0));
+                    assert_eq!(x[1].unwrap() > 0.0, h.combo == flush, "{card} {}", h.combo);
+                }
+            }
+            priced += usize::from(h.valid > 0.0);
+        }
+        assert_eq!(priced, 3);
+    }
+}
+
+#[test]
+fn browse_side_game_three_way_fold_is_zero_and_only_the_chips_are_raked() {
+    use super::query::{exploit_view, node_view};
+    use crate::query::PathStep;
+    for rake in [0.0, 0.05] {
+        for side in [false, true] {
+            let mut c = cfg(
+                "2c3d7h8sKh",
+                ["AsAd", "KsKc", "QdQh"],
+                12.0,
+                [6.0, 10.0, 14.0],
+                "a",
+                "",
+            );
+            c.tree.max_raises = 0;
+            c.tree.rake_pct = rake;
+            c.tree.rake_cap = 2.0;
+            if side {
+                c.tree.side_gains = Some(vec![
+                    vec![4.0, -2.0, -2.0],
+                    vec![-2.0, 4.0, -2.0],
+                    vec![-2.0, -2.0, 4.0],
+                ]);
+            }
+            let s = MwSolver::new(Arc::new(MwSpot::new(c).unwrap()), Storage::F32);
+            let path = [PathStep::Action { index: 1 }];
+            let v = node_view(&s, &path).unwrap();
+            let ex = exploit_view(&s, &path, 1).unwrap();
+            // P1's set wins either 24 or 30, less rake and the 6 bb call.
+            // The difference between winning and losing the side game is 6.
+            let call = 27.0 * (1.0 - rake) - 6.0 + if side { 6.0 } else { 0.0 };
+            for evs in [&v.players[1].hands[0].evs, &ex.hands[0].evs] {
+                let evs = evs.as_ref().unwrap();
+                assert_eq!(evs[0], Some(0.0));
+                assert!((evs[1].unwrap() as f64 - call).abs() < 5e-6);
+            }
+        }
+    }
+}
+
 #[test]
 fn icm_winner_take_all_tables_are_chips() {
     let mut c = cfg(

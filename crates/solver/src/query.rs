@@ -227,7 +227,9 @@ pub struct HandView {
     pub valid: f32,
     /// Equity vs opponent reach range (NaN -> null in JSON).
     pub eq: Option<f32>,
-    /// EV in pot-share convention (chips owned of final pot, incl. future bets).
+    /// EV over giving up this pot, in bb (prize-equivalent bb for ICM).
+    /// With three players the fold can depend on the hand. Without a
+    /// fold decision the other live players are equally likely winners.
     pub ev: Option<f32>,
     /// Acting player only: average strategy per action.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -273,7 +275,7 @@ pub struct ExploitHandView {
     /// Aggregates of br_ev/cur_ev/gain/evs must weight by reach x valid, same
     /// convention as `HandView::valid`.
     pub valid: f32,
-    /// EV of best-responding from here on (pot-share convention).
+    /// EV of best-responding from here on, on the same basis as `HandView::ev`.
     pub br_ev: Option<f32>,
     /// EV of the current average strategy (same convention).
     pub cur_ev: Option<f32>,
@@ -298,7 +300,7 @@ pub struct ExploitView {
     pub locked: bool,
     pub hands: Vec<ExploitHandView>,
     /// Reach x valid weighted average EV under best response / current
-    /// strategy, and the difference (chips) — the headline "how exploitable
+    /// strategy, and the difference — the headline "how exploitable
     /// is this node". Same weighting as every other range-average EV, so the
     /// levels line up with the strategy-mode EVs at the same node.
     pub avg_br_ev: Option<f32>,
@@ -331,8 +333,7 @@ pub struct RunoutRow {
     pub freqs: Vec<f32>,
     /// Average equity for [OOP, IP] on this runout.
     pub eq: [Option<f32>; 2],
-    /// Reach-weighted average EV for [OOP, IP] (pot-share convention), so
-    /// the report can rank runouts by EV and derive EQR = EV / (pot x EQ).
+    /// Reach × valid weighted EV for [OOP, IP], as in `HandView::ev`.
     pub ev: [Option<f32>; 2],
 }
 
@@ -340,7 +341,8 @@ pub struct RunoutRow {
 pub struct RunoutsReport {
     pub actions: Vec<ActionView>,
     pub player: Option<u8>,
-    /// Pot at the runout nodes (same for every card), for EQR.
+    /// Chip pot at the runout nodes, the same for every card.
+    /// Only a denominator for EQR in a chip EV game.
     pub pot: f64,
     pub rows: Vec<RunoutRow>,
 }
@@ -352,6 +354,30 @@ pub struct Walk {
 }
 
 impl Solver {
+    /// What p ends with on giving up the pot, in the same units as the CFVs.
+    /// The loss depends only on p's contribution, even when p cannot fold.
+    pub(crate) fn given_up(&self, idx: u32, p: usize) -> f64 {
+        let i = idx as usize;
+        match &self.spot.icm {
+            Some(pay) => pay.lose[p][i] as f64, // includes side games
+            None => -self.spot.tree.nodes[i].put[p],
+        }
+    }
+
+    /// Convert a CFV to EV over giving up. Match `fold_cfv`'s f32 rounding
+    /// before subtracting so Fold is exactly +0 even for fractional ranges.
+    pub(crate) fn display_ev(&self, idx: u32, p: usize) -> impl Fn(f32, f64) -> f64 {
+        let loss = self.given_up(idx, p);
+        let priced = self.spot.icm.is_some();
+        move |cfv, mass| {
+            if priced {
+                (cfv as f64 - (loss * mass) as f32 as f64) / mass
+            } else {
+                cfv as f64 / mass - loss
+            }
+        }
+    }
+
     /// Walk a path from the root, multiplying strategy reach along the way.
     pub fn walk_path(&self, path: &[PathStep]) -> Result<Walk, String> {
         let spot = &*self.spot;
@@ -582,6 +608,7 @@ impl Solver {
             let eq = self.equity(p, reach_o, walk.dealt);
 
             // EV via average-strategy traversal from this node.
+            let display = self.display_ev(walk.node_idx, p);
             let is_actor = node.kind == KIND_ACTION && node.player as usize == p;
             let (ev_total, evs_per_action, sigma) = if is_actor {
                 let na = node.num_children as usize;
@@ -593,7 +620,7 @@ impl Solver {
                     let cfv = self.traverse_avg(child, p, reach_o, walk.dealt);
                     for i in 0..nh {
                         if valid[i] > 1e-9 {
-                            let ev = cfv[i] as f64 / valid[i] + node.put[p];
+                            let ev = display(cfv[i], valid[i]);
                             evs[i][a] = Some(ev as f32);
                             total[i] += sigma[a * nh + i] as f64 * ev;
                         }
@@ -608,34 +635,12 @@ impl Solver {
                     Some(evs),
                     Some(sigma),
                 )
-            } else if node.kind == KIND_TERM_FOLD || node.kind == KIND_TERM_SHOWDOWN {
-                let cfv = self.traverse_avg(walk.node_idx, p, reach_o, walk.dealt);
-                (
-                    cfv.iter()
-                        .zip(valid.iter())
-                        .map(|(&c, &v)| {
-                            if v > 1e-9 {
-                                Some((c as f64 / v + node.put[p]) as f32)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect(),
-                    None,
-                    None,
-                )
             } else {
                 let cfv = self.traverse_avg(walk.node_idx, p, reach_o, walk.dealt);
                 (
                     cfv.iter()
-                        .zip(valid.iter())
-                        .map(|(&c, &v)| {
-                            if v > 1e-9 {
-                                Some((c as f64 / v + node.put[p]) as f32)
-                            } else {
-                                None
-                            }
-                        })
+                        .zip(&valid)
+                        .map(|(&c, &v)| (v > 1e-9).then(|| display(c, v) as f32))
                         .collect(),
                     None,
                     None,
@@ -1038,14 +1043,8 @@ impl Solver {
         };
         let cur_cfv = self.traverse_avg(walk.node_idx, p, reach_o, walk.dealt);
 
-        let put = node.put[p];
-        let ev_of = |cfv: f32, i: usize| -> Option<f32> {
-            if valid[i] > 1e-9 {
-                Some((cfv as f64 / valid[i] + put) as f32)
-            } else {
-                None
-            }
-        };
+        let display = self.display_ev(walk.node_idx, p);
+        let ev_of = |cfv: f32, i: usize| (valid[i] > 1e-9).then(|| display(cfv, valid[i]) as f32);
 
         let hands: Vec<ExploitHandView> = (0..nh)
             .map(|i| {
@@ -1203,12 +1202,7 @@ impl Solver {
                     })
                     .collect();
             }
-            // average equities and average-strategy EVs on this runout (EVs
-            // in the node_view convention: cfv normalized by non-blocking
-            // opponent mass, plus own contribution => pot-share). Averages
-            // weight by reach x valid (pair mass): per-hand values are
-            // normalized by that hand's valid mass, so only this weighting
-            // keeps EV_OOP + EV_IP = pot.
+            // As in node_view, average over the mass of compatible pairs.
             let mut eq_avg: [Option<f32>; 2] = [None, None];
             let mut ev_avg: [Option<f32>; 2] = [None, None];
             for p in 0..2 {
@@ -1229,10 +1223,11 @@ impl Solver {
                     None
                 };
                 let cfv = self.traverse_avg(child_idx, p, &reach[1 - p], dealt2);
+                let display = self.display_ev(child_idx, p);
                 let (mut n, mut d) = (0f64, 0f64);
                 for i in 0..spot.hands[p].len() {
                     if valid[i] > 1e-9 && reach[p][i] > 0.0 {
-                        let ev = cfv[i] as f64 / valid[i] + child.put[p];
+                        let ev = display(cfv[i], valid[i]);
                         let w = reach[p][i] as f64 * valid[i];
                         n += w * ev;
                         d += w;
@@ -2076,13 +2071,16 @@ pub struct RealizationObs {
 }
 
 impl Solver {
-    /// Reach-weighted per-class realization observations at the root.
+    /// Per-class realization observations at the root for chip EV games.
     /// Classes with reach under 1% of the busiest class are dropped
     /// (noise), as are classes with negligible equity (r_obs explodes).
     pub fn realization_observations(&self) -> Result<Vec<RealizationObs>, String> {
         use crate::preflop::equity::{class_index, class_label};
-        let view = self.node_view(&[])?;
         let tc = &self.spot.tree.config;
+        if !tc.chip_ev() {
+            return Err("equity realization requires chip EV".into());
+        }
+        let view = self.node_view(&[])?;
         let pot = tc.starting_pot;
         let spr = tc.effective_stack / pot.max(1e-9);
         let mut out = Vec::new();

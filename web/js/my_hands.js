@@ -33,6 +33,7 @@ import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, 
 import { textOn } from './cell_text.js';
 import { lacksWhy, oldRules } from './hand_why.js';
 import { lacksOdds, bareOdds, lacksCutEq, CUT_EQ_LEVEL } from './hand_odds.js';
+import { evMode } from './postflop_ev.js';
 import { WHO_LEVEL, lacksWho } from './hand_who.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
 import {
@@ -1172,7 +1173,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     if (!e.d) {
       // a bet faced has a price whether the decision was solved or not: the
       // sums that need no solve (bareOdds)
-      const odds = bareOdds(h, f.mine, e);
+      const odds = bareOdds(h, f.mine, e, r.job?.spot);
       const add = r.job && S.level >= CUT_EQ_LEVEL && lacksCutEq(h, f.mine, e);
       return {
         say: head(`<span class="v none">NOT CHECKED</span>`) + (odds ? panel.money(h, e) : '') + note(r.why || 'The check has not reached this decision.') +
@@ -1180,7 +1181,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         under: '',
       };
     }
-    return panel.decision(h, f, e, { what });
+    return panel.decision(h, f, e, { what, spot: r.job?.spot });
   }
 
   // a street's name in the arrows line, in the parts a narrow column drops:
@@ -1325,6 +1326,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const cut = S.level >= CUT_EQ_LEVEL && !!r.flop?.ok && r.entries.some((e, k) => lacksCutEq(r.hand, k, e));
     if (!r.job || !(why || odds || words || who || cut)) return '';
     const mine = S.run?.one === r.hand.id;
+    const equity = evMode(r.job.spot) ? 'your equity' : 'your equity and EQR';
     if (words) {
       const tip = 'WHY has better rules since this hand was checked: each line now says how the money comes about, and only names hands it is true of. This solves the hand’s flop again, which takes as long as one flop of a check, and works WHY out again.';
       return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. WHY for this hand can be worked out again when that ends."' : ''}>` +
@@ -1340,13 +1342,13 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     if (!why) {
       return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. This hand’s odds can be worked out when that ends."' : ''}>` +
         `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
-        `data-tip="${odds ? 'This hand was checked before GTOpen kept your equity at each decision. This solves its flop again, which takes as long as one flop of a check, and adds your equity and EQR beside the pot odds, and how often the other player folds to a bluff.'
+        `data-tip="${odds ? 'This hand was checked before GTOpen kept your equity at each decision. This solves its flop again, which takes as long as one flop of a check, and adds ' + equity + ' beside the pot odds, and how often the other player folds to a bluff.'
           : 'This hand was checked before GTOpen kept your equity against a bet the solve hardly makes. This solves its flop again, which takes as long as one flop of a check, and adds your equity beside the pot odds of that bet.'}">` +
         `${mine ? 'WORKING OUT THE ODDS…' : 'ODDS'}</button></span>`;
     }
     return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. WHY for this hand can be worked out when that ends."' : ''}>` +
       `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
-      `data-tip="This hand was checked before GTOpen kept WHY for every choice. This solves its flop again, which takes as long as one flop of a check, and adds WHY to your decisions after the flop: your action compared with each other choice, folds too, and why the solve’s best action beats yours where you lost chips. It also adds your equity and EQR to ODDS.">` +
+      `data-tip="This hand was checked before GTOpen kept WHY for every choice. This solves its flop again, which takes as long as one flop of a check, and adds WHY to your decisions after the flop: your action compared with each other choice, folds too, and why the solve’s best action beats yours where you lost chips. It also adds ${equity} to ODDS.">` +
       `${mine ? 'WORKING OUT WHY…' : 'WHY'}</button></span>`;
   }
 

@@ -48,8 +48,7 @@ preserving suit isomorphism), `save|load {name}` (`GTOMW4` when carrying locks o
 isomorphism settings), `saves`. No full least-exploitable fits, runouts or reports. ONE postflop spot is
 loaded at a time: `/api/spot`, `/api/load`, `/api/mw/spot` and `/api/mw/load`
 each drop the other kind's session. Per-hand `eq` is showdown equity against
-both other ranges; EVs are pot-share, so the three range EVs sum to the pot
-without rake. On big trees EVs at root-street nodes are cut back (`ev_skipped`:
+both other ranges. Unraked chip EVs add up to the pot. On big trees EVs at root-street nodes are cut back (`ev_skipped`:
 `others` = actor only, `all` = none). The page (`web/js/api.js`) routes the
 same calls by which kind is loaded; the Players switch on Setup/Solve Postflop picks
 the kind to build (`node tools/test_three_players.mjs`).
@@ -59,6 +58,17 @@ Anything that changes which actions `multiway/tree.rs` offers breaks saves: a
 from its settings. So such a change needs a switch in `MwTreeConfig` that
 `save::read_head` sets for files that do not have it, as `old_unequal_stacks`
 does (issue 347: the all-in threshold and short all-ins with different stacks).
+
+## Browse EV with payouts or a side game
+
+[Issue 346](https://github.com/MatthewPDingle/GTOpen/issues/346#issuecomment-8131983994)
+uses Fold = 0.00. Heads-up, `Solver::given_up` reads the loss for that
+player's contribution in constant time, including on check-only lines.
+With three players use the actual fold value per hand when available.
+Otherwise average the outcomes of each live opponent taking the pot now.
+See the [payoff and EQR rules](../technical_reference.md#postflop-icm).
+Keep the fit's common offset unchanged for bit stability. Test with
+`cargo test --locked -p solver --release --lib browse_` and the lock tests.
 
 ## Player models after the flop
 

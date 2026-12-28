@@ -118,6 +118,12 @@ assert.equal(SR.leadOf([{ kind: 'fold' }, { kind: 'call' }, { kind: 'raise' }]).
 const pp = SR.poolPlayers(level, ['Kc', '9c']);
 near(pp[0].ev, (10 * 4 + 30 * 5) / 40); near(pp[1].eq, (10 * 0.6 + 30 * 0.5) / 40);
 near(SR.eqr(6, 0.6, 10), 1); assert.equal(SR.eqr(1, 0, 10), null);
+assert.equal(SR.eqr(-0.12, 0.6, null), null);
+for (const values of [[-2, 0, 3], [-3, -1], [1, 2], [0, 0]]) {
+  const heights = values.map(SR.evScale(values));
+  assert.ok(heights.every(h => h >= 0 && h <= 1));
+  if (values[0] !== values.at(-1)) assert.ok(heights[0] < heights.at(-1));
+}
 
 // the grid: where a hand sits, how full the cell is, a filter keeps its own numbers
 assert.deepEqual(SR.cellOf(cs('6c'), cs('6d')), [8, 8]);

@@ -17,9 +17,14 @@ only when its two extremes differ enough; keep the wording plain. Ordinary
 reports name the players with `posName` (the report's `spot.positions`, else
 OOP / IP): never write OOP or IP into a Reports label.
 
-A report keeps equity and EQR at every flop decision, on the turn only for the
+A report keeps equity at every flop decision, on the turn only for the
 first decision and the replies to it, on the river only for the first, and never
 where a card is still to come. The page shows "—" there, never a 0 (`hasEq`).
+EQR also needs chip EV. With prizes or a side game, suppress EQR and
+pot-share comparisons even for old reports that stored them. Winner-take-all
+without cash bounties counts as chip EV. A size sweep keeps its internal
+scale for convergence and restores bb for display. Rebuild old reports to
+refresh stored EVs. See [Browse EV](postflop.md#browse-ev-with-payouts-or-a-side-game).
 
 ## Queue and time estimate
 

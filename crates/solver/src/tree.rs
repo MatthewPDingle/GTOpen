@@ -132,6 +132,11 @@ fn default_max_raises() -> u8 {
 }
 
 impl TreeConfig {
+    /// Only these EVs can be divided by the chip pot for equity realization.
+    pub fn chip_ev(&self) -> bool {
+        self.side_gains.is_none() && self.icm.as_ref().is_none_or(|icm| icm.winner_take_all())
+    }
+
     /// Rake, ICM payoffs or a side game make the game general-sum:
     /// exploitability compares best responses with the players' actual values.
     pub fn general_sum(&self) -> bool {

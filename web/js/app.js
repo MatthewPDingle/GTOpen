@@ -963,8 +963,8 @@ const RUN_TIPS = {
   building: 'Building the tree from the setup on this page.',
   drift: 'The setup on this page no longer matches the tree that was built. BUILD TREE or SOLVE builds it again from what is on the page now.',
   unbuilt: 'No tree yet. SOLVE builds one from the setup on this page, then solves it.',
-  running: 'The solve is running. The % is how much a perfect opponent could still gain, as a share of the pot.',
-  ended: 'How the last solve ended. The % is how much a perfect opponent could still gain, as a share of the pot.',
+  running: 'The solve is running. The % compares what a perfect opponent could still gain with the starting pot in chips.',
+  ended: 'How the last solve ended. The % compares what a perfect opponent could still gain with the starting pot in chips.',
   built: 'The tree is built. Press SOLVE to solve it.',
 };
 
@@ -1572,7 +1572,7 @@ const browser = new Browser({
   eqStats: $('eqchart-stats'),
   segPlayer: $('seg-player'),
   segMode: $('seg-mode'),
-}, { onError: reportError });
+}, { onError: reportError, currentSpot: () => state.builtSpot });
 // expose for console debugging / tooling
 window.browser = browser;
 // the list of locks offers the solve button by its current name, and says so

@@ -664,11 +664,10 @@ fn run_batch(rest: &[String], env: &EnvOpts) {
             solve_quiet(&mut solver, max_iterations, target, use_gpu, WhenFull::Wait);
         let secs = t0.elapsed().as_secs_f64();
 
-        // range-average root EVs per player (pot-share convention), weighted
+        // Range-average root EVs over giving up the pot, weighted
         // by reach x valid like the app's own aggregates: per-hand EV is
         // normalized by `valid` (blocker-adjusted opponent mass), so a
-        // reach-only average over-weights blocked hands and breaks
-        // EV_OOP + EV_IP = pot.
+        // reach-only average over-weights blocked hands.
         solver.ensure_symmetric();
         let view = solver.node_view(&[]).unwrap_or_else(|err| {
             eprintln!("batch: node_view failed on {board}: {err}");
@@ -808,6 +807,10 @@ fn run_realization(rest: &[String], env: &EnvOpts) {
             .map(|v| v == "1")
             .unwrap_or(true);
     let base = load_spot_config(&args.config);
+    if !base.tree.chip_ev() {
+        eprintln!("realization: equity realization requires chip EV");
+        std::process::exit(1);
+    }
     let boards = load_boards(&args.boards);
     if boards.is_empty() {
         eprintln!("realization: no boards specified");
