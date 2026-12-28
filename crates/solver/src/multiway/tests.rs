@@ -1614,6 +1614,69 @@ fn two_who_bust_together_are_placed_by_their_stacks() {
     assert!(seen >= 18, "{seen}");
 }
 
+/// Who of two opponents is ahead counts under prizes, for the hands p still
+/// holds and for those p folded. Hand by hand against the count of all triples,
+/// on boards where few hands tie, many do and all do.
+#[test]
+fn icm_terminals_count_the_opponents_order() {
+    let mut rng = Rng(31);
+    let (mut folded, mut own, mut worst) = (0, 0, 0f64);
+    for board in ["Ks9d4c7h2s", "9h9d8c8s2c", "AsKdQcJhTs"] {
+        let mut c = cfg(board, [R0, R1, R2], 30.0, [25.0, 140.0, 60.0], "50", "a");
+        c.tree.icm = Some(icm_cfg(&[50.0, 30.0, 20.0], &[15.0]));
+        let spot = MwSpot::new(c).unwrap();
+        let ends = spot.tree.nodes.iter();
+        for node in ends.filter(|n| n.kind == KIND_TERM_SHOWDOWN) {
+            let reach: [Vec<f32>; 3] = std::array::from_fn(|o| {
+                let mut one = || if rng.f() < 0.4 { 0.0 } else { rng.f() };
+                spot.hands[o].iter().map(|_| one()).collect()
+            });
+            let rr = [&reach[0][..], &reach[1][..], &reach[2][..]];
+            for p in 0..3 {
+                let (q, r) = others(p);
+                let want = terminal_cfv_brute(&spot, node, &[], p, rr);
+                // (every pair of hands at a bb each: where all hands tie the
+                // values themselves are 0)
+                let whole = |o: usize| reach[o].iter().map(|&w| w as f64).sum::<f64>();
+                let most = want.iter().fold(whole(q) * whole(r), |m, v| m.max(v.abs()));
+                let nh = spot.hands[p].len();
+                let [mut exact, mut fast] = [0; 2].map(|_| vec![0f32; nh]);
+                terminal_cfv::<f64>(&spot, node, &[], p, rr, &mut exact, None);
+                terminal_cfv::<f32>(&spot, node, &[], p, rr, &mut fast, None);
+                for h in 0..nh {
+                    let off = |v: f32, much: f64| (v as f64 - want[h]).abs() <= much * most;
+                    assert!(
+                        off(exact[h], 5e-7),
+                        "{board} live {:b} p {p}: {} vs {}",
+                        node.live,
+                        exact[h],
+                        want[h]
+                    );
+                    assert!(
+                        off(fast[h], 1e-5),
+                        "{board} live {:b} p {p}: {} vs {}",
+                        node.live,
+                        fast[h],
+                        want[h]
+                    );
+                    worst = worst.max((fast[h] as f64 - want[h]).abs() / most);
+                }
+                if node.live & (1 << p) == 0 {
+                    folded += 1;
+                    let held = |o: usize, mask: u64| {
+                        let mut hands = spot.hands[o].iter().zip(rr[o]);
+                        hands.any(|(x, &w)| w > 0.0 && x.mask == mask)
+                    };
+                    let mine = spot.hands[p].iter().map(|h| h.mask);
+                    own += mine.filter(|&m| held(q, m) || held(r, m)).count();
+                }
+            }
+        }
+    }
+    eprintln!("order of the opponents: f32 at most {worst:.1e} of the largest value off");
+    assert!(folded > 5 && own > 100, "{folded} {own}");
+}
+
 #[test]
 fn icm_river_solve_converges() {
     let mut c = cfg(
