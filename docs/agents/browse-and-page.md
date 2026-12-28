@@ -1,6 +1,6 @@
 # Browse and the page as a whole
 
-The Compare tab, the best size box, hover tips, text on the hand grids, screen sizes and the tab the page opens on. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+The Compare tab, undo in Setup's range grid, the best size box, hover tips, text on the hand grids, screen sizes and the tab the page opens on. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
 ## Compare tab
 
@@ -30,6 +30,25 @@ it copies the best reply, as the grid shows it. An open menu follows the grid
 (what `initRangeCopy` returns is called on every paint). `navigator.clipboard`
 is only there on https and on the computer itself, so a phone that opens GTOpen
 over the network copies the old way (`execCommand`). Page only.
+
+## Undo in Setup's range grid
+
+`web/js/range_editor.js` (`node tools/test_range_editor.mjs`). Each range tab
+has a hundred steps of its own, kept in the page only, and the tabs of two,
+three and four players are different ones. Undo works on the range on show and
+not on the others: they may have changed since, and nobody would see it.
+
+- A new way to change a range calls `put(slot, weights, { what })` with a new
+  array, because the old array is the step. `what` is the name undo gives it.
+- A spot that is opened also passes `from`, its name in words (`putRanges` in
+  `app.js`, `node tools/test_open_in_browse.mjs`). Undo can take its range back,
+  because a painted range may exist nowhere else, and a line under the grid says
+  that the range is older than the rest of Setup. A tree that is built with it
+  takes the line away (`settle`, called by `buildTree`).
+- Without `what` it is the range a tab starts with (a page load, the ranges of
+  four players on first use), and no step leads behind it.
+- The keys count only while the grid is on the page and no box is typed in.
+  Browse and the Preflop Lab have the same keys for their locks.
 
 ## Hover tips on the hand grids
 
