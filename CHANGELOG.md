@@ -8,7 +8,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Another spot built or loaded during such a solve no longer waits for the round either.
 - SOLVE goes on from where it was stopped. STOP before the first round is over leaves the spot built and not solved.
 - The round count now moves with every round of such a solve. It used to stand still between two accuracy checks.
-- This arrives the next time GTOpen is restarted (it rebuilds itself).
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 434).
 
 ## 1.89.0 - 2026-12-28
 

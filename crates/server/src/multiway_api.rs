@@ -685,7 +685,11 @@ async fn solve(
             // reads that until there is something newer
             let goes_on = st.iteration > 0 && !st.locks_moved;
             st.shown_pct = (goes_on && st.exploit_pct > 0.0).then_some(st.exploit_pct);
+            // the round that accuracy is from stays with it: STOP may come
+            // before there is another one
+            let last = st.history.pop().filter(|_| goes_on);
             st.history.clear();
+            st.history.extend(last);
         }
         let solver = sess.solver.clone();
         let stop = sess.stop.clone();
@@ -1200,8 +1204,9 @@ fn on_cpu(
     let ending = || if stopped() { "stopped" } else { "done" };
     let start = Instant::now();
     let elapsed = || start.elapsed().as_secs_f64();
-    // How long the last accuracy check took. Before the first one, two rounds:
-    // a check takes about as long.
+    // How long the last accuracy check took. Before the first one, two rounds
+    // and a half: on a flop a check takes at least as long, and one that is
+    // begun after STOP and cannot be done in time is waited for in vain.
     let mut check = Duration::ZERO;
     let mut checked = false;
     // Whether the accuracy on show is that of the strategies there are.
@@ -1266,9 +1271,9 @@ fn on_cpu(
         let first = || last_words.too_late(began, Duration::ZERO);
         let whole = s.iterate_until(if bare { &first } else { &stopped });
         // (a round that was left would have taken longer still)
-        let two = 2 * began.elapsed();
-        if !checked && (whole || two > check) {
-            check = two;
+        let guess = began.elapsed() * 5 / 2;
+        if !checked && (whole || guess > check) {
+            check = guess;
         }
         if !whole {
             if bare {
@@ -2528,6 +2533,46 @@ mod stop_after_a_copy_tests {
         let real = solver.progress(0.0).exploit_pct_pot;
         let shown = st.exploit_pct;
         assert!((shown - real).abs() < 0.05, "{shown} shown, really {real}");
+    }
+}
+
+#[cfg(test)]
+mod solve_again_tests {
+    use super::*;
+
+    /// SOLVE goes on from an answer whose accuracy is known. STOP before the
+    /// next check leaves that on show, and the page has to say which round it
+    /// is from.
+    #[tokio::test]
+    async fn the_accuracy_from_before_keeps_its_round() {
+        let _guard = MW_TEST_LOCK.lock().await;
+        drop_session();
+        let app = Arc::new(AppState::default());
+        let spot = serde_json::json!({
+            "board": "Ks9d4c7h2s",
+            "ranges": ["AA,KK,QQ", "JJ,TT,99", "AKs,AQs,KQs"],
+            "starting_pot": 30.0,
+            "stacks": [45.0, 45.0, 45.0],
+            "sizes": [{"bet": "50", "raise": "a"}, {"bet": "50", "raise": "a"}, {"bet": "50", "raise": "a"}],
+        });
+        let spot = serde_json::from_value(spot).unwrap();
+        let _ = build(State(app.clone()), Json(spot)).await.unwrap();
+        let mut shown = vec![];
+        // (no round at all is a STOP before the first one)
+        for max_iterations in [3, 0, 2] {
+            let req = serde_json::json!({"max_iterations": max_iterations, "target_exploit_pct": 0.0, "engine": "cpu"});
+            let req = serde_json::from_value(req).unwrap();
+            let _ = solve(State(app.clone()), Json(req)).await.unwrap();
+            while running() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let st = lock_unpoisoned(&MW.status).clone();
+            let last = st.history.last().unwrap();
+            assert_eq!(last.exploit_pct, st.exploit_pct);
+            shown.push(st.history.iter().map(|h| h.iteration).collect::<Vec<_>>());
+        }
+        assert_eq!(shown, [vec![3], vec![3], vec![3, 5]]);
+        drop_session();
     }
 }
 
