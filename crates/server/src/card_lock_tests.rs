@@ -163,6 +163,7 @@ fn station() -> solver::query::PostflopStats {
         contextual_betting: None,
         cbet: [40.0; 3],
         fold_to_bet: [15.0; 3],
+        fold_to_pot: None,
         raise_bet: 2.0,
         donk: 10.0,
         bet_size: "min".into(),

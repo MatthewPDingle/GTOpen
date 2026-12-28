@@ -694,6 +694,8 @@ textarea {
 }
 .act-sumbar i { display: block; height: 100%; }
 
+.drill-here { margin-top: 8px; }
+
 /* exploit (max-exploit / best-response) mode */
 .exploit-banner {
   margin: 6px 0 8px; padding: 6px 8px; font-size: 11px; line-height: 1.5;
@@ -1428,6 +1430,9 @@ button.lb-go:hover { background: var(--panel2); }
   letter-spacing: .14em; color: #f5c542; white-space: nowrap;
 }
 .stale-note b { color: #fff; font-weight: 600; }
+/* a solve is running: nothing is wrong, so not the warning yellow */
+.stale-note.live { border-left-color: var(--accent); background: var(--accent-soft); }
+.stale-note.live .sn-tag { color: var(--accent); }
 .matrix-panel.stale { box-shadow: inset 0 0 0 1px rgba(245,197,66,.5); }
 #actions-title.stale::after {
   content: 'OLD SOLVE'; margin-left: 10px; padding: 1px 6px; border-radius: 3px;

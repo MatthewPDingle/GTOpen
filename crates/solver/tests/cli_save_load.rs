@@ -325,6 +325,37 @@ fn resume_env_override_warns_and_wins() {
     assert_eq!(next.iteration, 3);
 }
 
+/// A small save holds one of the branches that are alike by suit. When it is
+/// solved on with every branch on its own, the others start from its play too.
+#[test]
+fn a_small_save_resumes_without_suit_symmetry() {
+    let dir = workdir("small-iso-off");
+    // bets on the river, where most branches are the twin of another
+    let bet = r#"{"bet": [{"PotPct": 50}]}"#;
+    let sizes = format!(r#"[{{}}, {{}}, {bet}]"#);
+    let spot = format!(
+        r#"{{"board": "Th9h2c4c", "range_oop": "AA,KK,T9s,76s", "range_ip": "QQ,JJ,AJs,KJs",
+            "tree": {{"starting_pot": 10.0, "effective_stack": 10.0, "oop": {sizes}, "ip": {sizes}}}}}"#
+    );
+    std::fs::write(dir.join("spot.json"), spot).unwrap();
+    let args = ["spot.json", "200", "0", "--save", "base.gto"];
+    assert_ok(&solve_cli(&dir, &args));
+    let base = load(&dir.join("base.gto"));
+    assert!(base.spot.suit_perms.len() > 1);
+    let small = dir.join("small.gto");
+    base.save_small(small.to_str().unwrap(), None).unwrap();
+    let out = solve_cli_env(
+        &dir,
+        &["resume", "small.gto", "1", "0", "--save", "next.gto"],
+        &[("SOLVER_ISO", "0")],
+    );
+    assert_ok(&out);
+    let next = load(&dir.join("next.gto"));
+    assert!(!next.use_isomorphism);
+    let (was, now) = (base.exploitability(), next.exploitability());
+    assert!(now < was + 0.01, "a gap of {was} became {now}");
+}
+
 /// Saves written before the header carried engine settings ran dcfr with
 /// isomorphism on; a resume must use those defaults, not whatever this process
 /// was configured with, and must write the fields from then on.

@@ -221,6 +221,16 @@ fn three_players_pay_the_rake_and_nothing_else() {
     for p in 0..3 {
         assert!((again[p] - ev[p]).abs() < 1e-4);
     }
+    // and a small one
+    let mut bytes = Vec::new();
+    multiway::save::save_small(&s, None, &mut bytes).unwrap();
+    assert!(bytes.starts_with(b"GTOMWS\n"));
+    let (back, _) = multiway::save::load(&bytes[..], Storage::F32).unwrap();
+    assert_eq!(back.spot.config.tree.side_gains, c.tree.side_gains);
+    let again = back.exploitability().0;
+    for p in 0..3 {
+        assert!((again[p] - ev[p]).abs() < 5e-3, "{again:?} vs {ev:?}");
+    }
 }
 
 #[test]
@@ -234,6 +244,15 @@ fn saves_and_what_is_refused() {
     let back = Solver::load(name).unwrap();
     assert_eq!(back.spot.config.tree.side_gains, gains);
     assert_eq!(measured(&back).1, measured(&s).1);
+    s.save_small(name, None).unwrap();
+    assert!(std::fs::read(&path).unwrap().starts_with(b"GTOSOLVER\n"));
+    let back = Solver::load(name).unwrap();
+    assert_eq!(back.spot.config.tree.side_gains, gains);
+    let (now, was) = (measured(&back).1, measured(&s).1);
+    assert!(
+        (0..2).all(|p| (now[p] - was[p]).abs() < 5e-3),
+        "{now:?} vs {was:?}"
+    );
     std::fs::remove_file(path).unwrap();
     // a game without one is written as it always was
     let plain = serde_json::to_string(&two(10.0, (0.0, 0.0), None)).unwrap();

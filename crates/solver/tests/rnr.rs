@@ -59,6 +59,7 @@ fn folder() -> PostflopStats {
         contextual_betting: None,
         cbet: [60.0, 55.0, 50.0],
         fold_to_bet: [70.0, 70.0, 75.0],
+        fold_to_pot: None,
         raise_bet: 0.0,
         donk: 30.0,
         bet_size: "min".into(),
@@ -475,6 +476,114 @@ fn a_save_keeps_the_trust_level_and_the_free_villain() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// The header of a small save whose first line is `line`.
+fn small_header(path: &str, line: &str) -> serde_json::Value {
+    let bytes = std::fs::read(path).unwrap();
+    let mut lines = bytes.split(|&b| b == b'\n');
+    assert_eq!(lines.next().unwrap(), line.as_bytes());
+    serde_json::from_slice(lines.next().unwrap()).unwrap()
+}
+
+/// A small save holds the level and the free villain's own play: the same game
+/// opens again, as close to its solution, and goes on.
+#[test]
+fn a_small_save_keeps_the_dial_and_the_free_villain() {
+    let path = std::env::temp_dir().join(format!("gto_rnr_small_{}.gto", std::process::id()));
+    let path = path.to_str().unwrap();
+    // the second turn has two suits alike, the third pays a side game too
+    let two_suits = || {
+        let mut config = turn().config.clone();
+        config.board = "Kh9h5h2c".to_string();
+        Spot::new(config).unwrap()
+    };
+    let side_game = || {
+        let mut config = turn().config.clone();
+        config.tree.side_gains = Some(vec![vec![6.0, -6.0], vec![-3.0, 3.0]]);
+        Spot::new(config).unwrap()
+    };
+    for (spot, storage, line) in [
+        (turn as fn() -> Spot, Storage::F32, "GTOSOLVEV"),
+        (two_suits, Storage::Compressed, "GTOSOLVEV"),
+        (side_game, Storage::F32, "GTOSOLVEW"),
+    ] {
+        let mut s = Solver::with_storage(Arc::new(spot()), storage);
+        for _ in 0..40 {
+            s.iterate();
+        }
+        s.lock_profile(1, &folder(), None).unwrap();
+        s.set_trust(Some(0.7)).unwrap();
+        for _ in 0..100 {
+            s.iterate();
+        }
+        s.save_small(path, Some(0.3)).unwrap();
+        let header = small_header(path, line);
+        assert_eq!(header["trust"]["free"], true);
+        assert!(header.get("free_villain").is_none());
+        let mut back = Solver::load_with_storage(path, storage).unwrap();
+        assert_eq!((back.trust(), back.iteration), (s.trust(), 100));
+        assert_eq!((back.rnr_active(), &back.locks), (s.rnr_active(), &s.locks));
+        assert_eq!(back.arena_bytes(), s.arena_bytes());
+        // saved again it is the same file
+        let first = std::fs::read(path).unwrap();
+        back.save_small(path, Some(0.3)).unwrap();
+        assert!(first == std::fs::read(path).unwrap(), "{line} {storage:?}");
+
+        let near = |s: &Solver, back: &Solver, off: f64| {
+            let (a, b) = (s.trust_readout().unwrap(), back.trust_readout().unwrap());
+            for (a, b) in [
+                (a.hero_ev_vs_read, b.hero_ev_vs_read),
+                (a.hero_ev_vs_mixture, b.hero_ev_vs_mixture),
+                (a.villain_best_response_ev, b.villain_best_response_ev),
+                (a.exploitability, b.exploitability),
+            ] {
+                assert!((a - b).abs() < off, "{line} {storage:?}: {a} and {b}");
+            }
+        };
+        near(&s, &back, 0.02);
+        for _ in 0..100 {
+            s.iterate();
+            back.iterate();
+        }
+        near(&s, &back, 0.1);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+/// A level that does nothing rides along as in a full save, and one that acts
+/// from the next round on opens without a free villain.
+#[test]
+fn a_small_save_where_no_round_ran_with_the_dial() {
+    let path = std::env::temp_dir().join(format!("gto_rnr_waits_{}.gto", std::process::id()));
+    let path = path.to_str().unwrap();
+    let mut s = Solver::new(Arc::new(river()));
+    for _ in 0..100 {
+        s.iterate();
+    }
+    s.set_trust(Some(0.4)).unwrap();
+    s.save_small(path, None).unwrap();
+    let level = &small_header(path, "GTOSOLVER")["trust"];
+    assert_eq!(level.as_f64().unwrap() as f32, 0.4);
+    let back = Solver::load(path).unwrap();
+    assert_eq!((back.trust(), back.rnr_active()), (Some(0.4), None));
+
+    s.lock_profile(1, &folder(), None).unwrap();
+    s.save_small(path, None).unwrap();
+    let header = small_header(path, "GTOSOLVEV");
+    assert_eq!(header["trust"]["free"], false);
+    let mut back = Solver::load(path).unwrap();
+    assert_eq!(back.rnr_active(), s.rnr_active());
+    let [a, b] = [&mut s, &mut back].map(|solver| {
+        for _ in 0..200 {
+            solver.iterate();
+        }
+        solver.trust_readout().unwrap()
+    });
+    assert!(a.exploitability.max(b.exploitability) < 0.2, "{a:?} {b:?}");
+    let off = (a.hero_ev_vs_mixture - b.hero_ev_vs_mixture).abs();
+    assert!(off < 0.05, "{a:?} {b:?}");
+    std::fs::remove_file(path).unwrap();
+}
+
 /// Where the level does not shape the solve the file stays one that every
 /// version reads; the level rides along for a player model set later.
 #[test]
@@ -563,5 +672,49 @@ fn a_damaged_trust_level_is_a_load_error() {
     // cut off inside the free villain's arenas
     std::fs::write(path, &good[..good.len() - 4]).unwrap();
     assert!(Solver::load(path).is_err());
+    std::fs::remove_file(path).unwrap();
+}
+
+/// The same for a small save, where the level also says whether the free
+/// villain's play is in the file.
+#[test]
+fn a_damaged_level_in_a_small_save_is_a_load_error() {
+    let path = std::env::temp_dir().join(format!("gto_rnr_bad_small_{}.gto", std::process::id()));
+    let path = path.to_str().unwrap();
+    let mut s = Solver::new(Arc::new(river()));
+    s.iterate();
+    s.set_trust(Some(0.5)).unwrap();
+    s.lock_profile(1, &folder(), None).unwrap();
+    // the first file is from before he has any play of his own
+    let [without, with] = [0, 1].map(|rounds| {
+        for _ in 0..rounds {
+            s.iterate();
+        }
+        s.save_small(path, None).unwrap();
+        std::fs::read(path).unwrap()
+    });
+    let error = |file: &[u8], field: &str, value: serde_json::Value| {
+        let end = 10 + file[10..].iter().position(|&b| b == b'\n').unwrap();
+        let mut header: serde_json::Value = serde_json::from_slice(&file[10..end]).unwrap();
+        header[field] = value;
+        let header = serde_json::to_vec(&header).unwrap();
+        std::fs::write(path, [&file[..10], &header, &file[end..]].concat()).unwrap();
+        Solver::load(path).err().expect("load must fail")
+    };
+    let level = |level: f64, free: bool| serde_json::json!({"level": level, "free": free});
+    for (field, value) in [
+        ("trust", level(1.5, true)),
+        ("trust", level(1.0, true)),
+        ("trust", serde_json::Value::Null),
+        ("lock_labels", serde_json::json!([])),
+        ("free_villain", serde_json::json!(0)),
+    ] {
+        let err = error(&with, field, value);
+        assert!(err.starts_with("bad header:"), "{field}: {err}");
+    }
+    let err = error(&with, "trust", level(0.5, false));
+    assert!(err.contains("damaged"), "{err}");
+    let err = error(&without, "trust", level(0.5, true));
+    assert!(err.contains("cut short"), "{err}");
     std::fs::remove_file(path).unwrap();
 }

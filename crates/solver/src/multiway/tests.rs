@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{io::Cursor, sync::Arc};
 
 use super::{
     eval::{compatible_mass, terminal_cfv, terminal_cfv_brute},
@@ -770,6 +770,13 @@ fn keeps_its_tree(mut c: MwSpotConfig, unsaid: &[&str]) {
 
     let (again, _) = super::save::load(&saved(&new)[..], Storage::Compressed).unwrap();
     assert_eq!(again.spot.tree.nodes.len(), new.spot.tree.nodes.len());
+    // and so does a small one
+    for s in [&opened, &new] {
+        let mut small = Vec::new();
+        super::save::save_small(s, None, &mut small).unwrap();
+        let (again, _) = super::save::load(&small[..], Storage::Compressed).unwrap();
+        assert_eq!(again.spot.tree.nodes.len(), s.spot.tree.nodes.len());
+    }
 }
 
 /// Locks are stored by node number: a locked save with different stacks opens
@@ -1603,6 +1610,69 @@ fn two_who_bust_together_are_placed_by_their_stacks() {
         }
     }
     assert!(seen >= 18, "{seen}");
+}
+
+/// Who of two opponents is ahead counts under prizes, for the hands p still
+/// holds and for those p folded. Hand by hand against the count of all triples,
+/// on boards where few hands tie, many do and all do.
+#[test]
+fn icm_terminals_count_the_opponents_order() {
+    let mut rng = Rng(31);
+    let (mut folded, mut own, mut worst) = (0, 0, 0f64);
+    for board in ["Ks9d4c7h2s", "9h9d8c8s2c", "AsKdQcJhTs"] {
+        let mut c = cfg(board, [R0, R1, R2], 30.0, [25.0, 140.0, 60.0], "50", "a");
+        c.tree.icm = Some(icm_cfg(&[50.0, 30.0, 20.0], &[15.0]));
+        let spot = MwSpot::new(c).unwrap();
+        let ends = spot.tree.nodes.iter();
+        for node in ends.filter(|n| n.kind == KIND_TERM_SHOWDOWN) {
+            let reach: [Vec<f32>; 3] = std::array::from_fn(|o| {
+                let mut one = || if rng.f() < 0.4 { 0.0 } else { rng.f() };
+                spot.hands[o].iter().map(|_| one()).collect()
+            });
+            let rr = [&reach[0][..], &reach[1][..], &reach[2][..]];
+            for p in 0..3 {
+                let (q, r) = others(p);
+                let want = terminal_cfv_brute(&spot, node, &[], p, rr);
+                // (every pair of hands at a bb each: where all hands tie the
+                // values themselves are 0)
+                let whole = |o: usize| reach[o].iter().map(|&w| w as f64).sum::<f64>();
+                let most = want.iter().fold(whole(q) * whole(r), |m, v| m.max(v.abs()));
+                let nh = spot.hands[p].len();
+                let [mut exact, mut fast] = [0; 2].map(|_| vec![0f32; nh]);
+                terminal_cfv::<f64>(&spot, node, &[], p, rr, &mut exact, None);
+                terminal_cfv::<f32>(&spot, node, &[], p, rr, &mut fast, None);
+                for h in 0..nh {
+                    let off = |v: f32, much: f64| (v as f64 - want[h]).abs() <= much * most;
+                    assert!(
+                        off(exact[h], 5e-7),
+                        "{board} live {:b} p {p}: {} vs {}",
+                        node.live,
+                        exact[h],
+                        want[h]
+                    );
+                    assert!(
+                        off(fast[h], 1e-5),
+                        "{board} live {:b} p {p}: {} vs {}",
+                        node.live,
+                        fast[h],
+                        want[h]
+                    );
+                    worst = worst.max((fast[h] as f64 - want[h]).abs() / most);
+                }
+                if node.live & (1 << p) == 0 {
+                    folded += 1;
+                    let held = |o: usize, mask: u64| {
+                        let mut hands = spot.hands[o].iter().zip(rr[o]);
+                        hands.any(|(x, &w)| w > 0.0 && x.mask == mask)
+                    };
+                    let mine = spot.hands[p].iter().map(|h| h.mask);
+                    own += mine.filter(|&m| held(q, m) || held(r, m)).count();
+                }
+            }
+        }
+    }
+    eprintln!("order of the opponents: f32 at most {worst:.1e} of the largest value off");
+    assert!(folded > 5 && own > 100, "{folded} {own}");
 }
 
 #[test]
@@ -3072,4 +3142,250 @@ fn mw_lock_audit_regressions_subgroup_hands_mirrored_node_view_and_br_tie() {
     assert!(s_br.locks_moved());
     s_br.iterate();
     assert!(!s_br.locks_moved());
+}
+
+/// A small save opens as the solve it was made of, for a board where suits
+/// swap and one where they do not, and goes on from there.
+#[test]
+fn small_saves_come_back_and_go_on() {
+    let ranges = [
+        "KK,QQ,AQ,JTs,A5s",
+        "QQ,JJ,99,AJs,KQs,T9s",
+        "99,77,AK,KQs,65s",
+    ];
+    for (board, rounds) in [("Ks9d4c7h", 40), ("KsKd4c7h", 40), ("Ks9s4s", 5)] {
+        // (a flop with one bet a street is enough for its deals)
+        let raises = if rounds < 40 { "" } else { "a" };
+        let c = cfg(board, ranges, 30.0, [60.0, 90.0, 75.0], "66", raises);
+        let (mut s, e) = solve(c, rounds, Storage::Compressed, true, Algorithm::Dcfr);
+        let mut small = Vec::new();
+        super::save::save_small(&s, Some(e), &mut small).unwrap();
+        let (whole, _) = super::save::check(Cursor::new(&small), None).unwrap();
+        assert_eq!(whole.iteration, rounds);
+        let (mut t, hdr) = super::save::load(&small[..], Storage::Compressed).unwrap();
+        assert_eq!(hdr.exploit_pct_pot, Some(e));
+        // the same file again, so a solve does not wear out
+        let mut again = Vec::new();
+        super::save::save_small(&t, Some(e), &mut again).unwrap();
+        assert!(small == again, "{board}: saving again changed the file");
+
+        let pct = |s: &MwSolver| s.exploitability().1.iter().sum::<f64>() / 3.0 / 30.0 * 100.0;
+        let (before, after) = (pct(&s), pct(&t));
+        assert!(
+            (before - after).abs() < 0.02,
+            "{board}: {before}% of the pot became {after}%"
+        );
+        s.ensure_symmetric();
+        t.ensure_symmetric();
+        let (mut sum, mut n) = (0f64, 0u32);
+        for (i, node) in s.spot.tree.nodes.iter().enumerate() {
+            if node.kind != KIND_ACTION {
+                continue;
+            }
+            let (x, y) = (s.average_strategy(i as u32), t.average_strategy(i as u32));
+            for (x, y) in x.iter().zip(&y) {
+                assert!((x - y).abs() < 0.02, "{board}: {x} became {y} at {i}");
+                sum += (x - y).abs() as f64;
+                n += 1;
+            }
+        }
+        assert!(
+            sum / (n as f64) < 1e-3,
+            "{board}: off by {}",
+            sum / n as f64
+        );
+
+        let mut full = Vec::new();
+        super::save::save(&s, Some(e), &mut full).unwrap();
+        let times = full.len() as f64 / small.len() as f64;
+        assert!(times > 12.0, "{board}: only {times:.1} times smaller");
+
+        // twice as good again: the first rounds find the regrets again
+        let goal = before / 2.0;
+        let to = |s: &mut MwSolver| {
+            let start = s.iteration;
+            while pct(s) > goal && s.iteration < start + 400 {
+                for _ in 0..5 {
+                    s.iterate();
+                }
+            }
+            s.iteration - start
+        };
+        let (whole, small) = (to(&mut s), to(&mut t));
+        assert!(
+            small <= whole + 30,
+            "{board}: from {before}% to {goal}% in {whole} rounds, from the small save in {small}"
+        );
+    }
+}
+
+#[test]
+fn a_damaged_small_save_is_refused() {
+    let ranges = ["KK,JTs,A5s", "QQ,AJs,T9s", "99,KQs,65s"];
+    let c = cfg("Ks9d4c7h", ranges, 30.0, [90.0; 3], "66", "a");
+    let (s, _) = solve(c, 5, Storage::Compressed, true, Algorithm::Dcfr);
+    let mut file = Vec::new();
+    super::save::save_small(&s, None, &mut file).unwrap();
+    let head = file.split(|b| *b == b'\n').take(2).map(|l| l.len() + 1);
+    let head: usize = head.sum();
+    for at in (head..file.len()).step_by(file.len() / 20) {
+        let mut bad = file.clone();
+        bad[at] ^= 1;
+        assert!(
+            super::save::check(Cursor::new(&bad), None).is_err(),
+            "bit at {at}"
+        );
+        assert!(super::save::load(&bad[..], Storage::Compressed).is_err());
+        assert!(
+            super::save::check(Cursor::new(&file[..at]), None).is_err(),
+            "cut at {at}"
+        );
+    }
+    assert!(super::save::check(Cursor::new("not a save, and no line end"), None).is_err());
+    // for another tree the play would land on the wrong decisions
+    let head = String::from_utf8_lossy(&file[..head]);
+    let mut other = head
+        .replace("90.0,90.0,90.0", "50.0,90.0,90.0")
+        .into_bytes();
+    assert_ne!(other, head.as_bytes());
+    other.extend_from_slice(&file[head.len()..]);
+    let err = super::save::check(Cursor::new(&other), None).err().unwrap();
+    assert!(err.contains("does not fit its tree"), "{err}");
+}
+
+/// Locks come back to the last digit, with their names, and so does what else
+/// the header says of them.
+#[test]
+fn a_small_save_keeps_its_locks() {
+    use crate::query::{LockMode, PathStep};
+    let ranges = ["KK,JTs,A5s", "QQ,AJs,T9s", "99,KQs,65s"];
+    for iso in [true, false] {
+        let c = cfg("Ks9s4d7h", ranges, 30.0, [60.0, 90.0, 75.0], "66", "a");
+        let (mut s, e) = solve(c, 20, Storage::Compressed, iso, Algorithm::Dcfr);
+        s.lock_node(&[], LockMode::Freeze, "as solved".into())
+            .unwrap();
+        let freqs = vec![1.0, 2.0];
+        let check = [PathStep::Action { index: 0 }];
+        s.lock_node(&check, LockMode::Range { freqs }, "thirds".into())
+            .unwrap();
+        for moved in [true, false] {
+            assert_eq!(s.locks_moved(), moved);
+            let mut file = Vec::new();
+            super::save::save_small(&s, Some(e), &mut file).unwrap();
+            assert!(file.starts_with(b"GTOMWP\n"));
+            super::save::check(Cursor::new(&file), None).unwrap();
+            let (t, hdr) = super::save::load(&file[..], Storage::Compressed).unwrap();
+            assert_eq!((&t.locks, &t.lock_labels), (&s.locks, &s.lock_labels));
+            assert_eq!((t.locks_moved(), t.use_isomorphism), (moved, iso));
+            // an accuracy from before the locks is not this game's
+            assert_eq!(hdr.exploit_pct_pot, (!moved).then_some(e));
+            let mut again = Vec::new();
+            super::save::save_small(&t, hdr.exploit_pct_pot, &mut again).unwrap();
+            assert!(file == again, "saving again changed the file");
+            let (was, now) = (s.exploitability(), t.exploitability());
+            for p in 0..NP {
+                assert!((was.0[p] - now.0[p]).abs() < 0.01, "{was:?} {now:?}");
+                assert!((was.1[p] - now.1[p]).abs() < 0.01, "{was:?} {now:?}");
+            }
+            s.iterate();
+        }
+    }
+}
+
+/// The small saves of the fork gag0712/GTOpen say in another place how their tree
+/// was built. They open on the tree they were solved on.
+#[test]
+fn a_small_save_of_the_fork_keeps_its_tree() {
+    let spot =
+        |pot, stacks, bets, raises| cfg("Ks9d4c7h2s", [R0, R1, R2], pot, stacks, bets, raises);
+    let opens = |mut c: MwSpotConfig, old_stacks: bool, old_limit: bool| {
+        c.tree.old_unequal_stacks = Some(old_stacks);
+        c.tree.old_chip_limit = Some(old_limit);
+        let (s, _) = solve(c, 3, Storage::Compressed, true, Algorithm::Dcfr);
+        let mut file = Vec::new();
+        super::save::save_small(&s, None, &mut file).unwrap();
+        let mut lines = file.splitn(3, |b| *b == b'\n');
+        let (first, header) = (lines.next().unwrap(), lines.next().unwrap());
+        let mut header: serde_json::Value = serde_json::from_slice(header).unwrap();
+        let tree = header["config"]["tree"].as_object_mut().unwrap();
+        for switch in ["old_unequal_stacks", "old_chip_limit"] {
+            tree.remove(switch).unwrap();
+        }
+        header["rules"] = serde_json::json!({
+            "growing_limit": !old_limit,
+            "threshold_of_stake": !old_stacks,
+            "full_raise_reopens": !old_stacks,
+        });
+        let header = serde_json::to_vec(&header).unwrap();
+        let theirs = [first, &header, lines.next().unwrap()].join(&b'\n');
+        super::save::check(Cursor::new(&theirs), None).unwrap();
+        let (t, _) = super::save::load(&theirs[..], Storage::Compressed).unwrap();
+        let nodes = s.spot.tree.nodes.len();
+        assert_eq!(t.spot.tree.nodes.len(), nodes);
+        nodes
+    };
+    let uneven = spot(10.0, [100.0, 12.0, 100.0], "100", "60");
+    let today = opens(uneven.clone(), false, false);
+    assert_ne!(today, opens(uneven, true, false));
+    let chips = spot(20e6, [10e6, 30e6, 35e6], "50", "a");
+    let today = opens(chips.clone(), false, false);
+    assert_ne!(today, opens(chips, false, true));
+}
+
+/// The file of `a_small_save_of_the_first_version_opens`.
+const FIRST: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/small_save_three_v2.bin"
+);
+/// The same solve as the fork gag0712/GTOpen wrote it, which had small saves
+/// first and one regret size for all hands that play alike.
+const FORK: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/small_save_three_v1.bin"
+);
+
+/// Opens `file` and sees that it plays as it says.
+fn opened_small_save(file: &[u8]) -> MwSolver {
+    let (s, hdr) = super::save::load(file, Storage::Compressed).unwrap();
+    assert_eq!((s.iteration, s.algo), (30, Algorithm::Dcfr));
+    let gap = s.exploitability().1.iter().sum::<f64>() / 3.0 / 30.0 * 100.0;
+    let was = hdr.exploit_pct_pot.unwrap();
+    assert!((gap - was).abs() < 0.02, "{gap}% of the pot, was {was}%");
+    s
+}
+
+/// A file written by the first version that had small saves (1.87.0). When
+/// this fails, people's saves no longer open: give the new kind a magic of its
+/// own and keep the old way of reading.
+#[test]
+fn a_small_save_of_the_first_version_opens() {
+    let file = std::fs::read(FIRST).unwrap();
+    let s = opened_small_save(&file);
+    // and is packed the same way again, behind the two lines
+    let mut again = Vec::new();
+    super::save::save_small(&s, None, &mut again).unwrap();
+    let packed = |f: &[u8]| f.splitn(3, |b| *b == b'\n').nth(2).unwrap().to_vec();
+    assert!(packed(&again) == packed(&file));
+}
+
+#[test]
+fn a_small_save_of_the_fork_opens() {
+    let s = opened_small_save(&std::fs::read(FORK).unwrap());
+    // and is saved again in the kind of today
+    let mut again = Vec::new();
+    super::save::save_small(&s, None, &mut again).unwrap();
+    super::save::check(Cursor::new(&again), None).unwrap();
+    super::save::load(&again[..], Storage::Compressed).unwrap();
+}
+
+#[test]
+#[ignore = "writes the file of a_small_save_of_the_first_version_opens"]
+fn write_the_first_small_save() {
+    let ranges = ["KK,JTs,A5s", "QQ,AJs,T9s", "99,KQs,65s"];
+    let c = cfg("KsKd4c7h", ranges, 30.0, [60.0, 90.0, 75.0], "66", "");
+    let (s, e) = solve(c, 30, Storage::Compressed, true, Algorithm::Dcfr);
+    let mut file = Vec::new();
+    super::save::save_small(&s, Some(e), &mut file).unwrap();
+    println!("{e}% of the pot, {} bytes", file.len());
+    std::fs::write(FIRST, file).unwrap();
 }

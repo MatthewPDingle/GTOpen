@@ -240,7 +240,8 @@ re-solve and history.
 
 The same player continued past the flop, end to end:
 - `query::PostflopStats` (c-bet/barrel per street, fold-vs-bet per street —
-  applies at every raise depth, raise-vs-bet, donk/stab, bet-size pref) —
+  by the size of the bet or raise since 1.86.0, raise-vs-bet, donk/stab,
+  bet-size pref) —
   carried in `SeatProfile.postflop` (serde-defaulted; legacy saves load).
 - `Solver::lock_profile(villain, stats, aggressor)`: walks the
   orbit-representative tree with probability-weighted reaches, classifies
@@ -363,28 +364,27 @@ solver: warn before a CPU fallback") and the memory file (SOLVER_THREADS).
 - **MCCFR sampling option for huge multiway preflop trees**: external-
   sampling blueprint pass (Pluribus-style) if 9-max configs ever outgrow
   the vectorized full traversal + RAM caps.
-- **Regret-based pruning for the POSTFLOP engine**: the preflop-style
-  whole-branch skip (2026-07-05) rarely fires on 1326-hand vectors (some
-  hand always keeps mass on an action); needs per-hand masking or sampled
-  traversal to pay off. Measure before building.
+- **Regret-based pruning for the POSTFLOP engine**: measured on 2026-12-25 and
+  not worth building. The work that lies behind an action no hand takes (a
+  whole branch, looked at again every few rounds) is 0.5 to 1.3% of a round on
+  flops, 1 to 10% on most turns and up to 25% on a few: some hand nearly always
+  keeps an action. Skipping single hands would break the vector code.
 - **Report solver: warn before a CPU fallback**: a flop the card cannot
   solve is logged with the reason and solved on the CPU, and each board
   records its engine. Still open: tell the user on the page before the run
   starts, so a report does not crawl on the CPU unnoticed.
-- **Size-sensitive fold-vs-bet**: postflop profiles use ONE fold-vs-bet
-  number per street regardless of the size faced, but real players fold
-  more to pot-sized bets than to 33% stabs. Add per-size anchors (e.g.
-  fold-vs-33% / fold-vs-100%, interpolated by the actual size at each
-  node) in `lock_profile`'s target construction. Same family as the
-  preflop fold-to-4bet split — build either when a real opponent's reads
-  demand it. PREFLOP HAS THE SAME BLINDNESS: the VS_3BET bucket target
+- **Size-sensitive fold-to-3bet+**: after the flop the folds of a player model
+  follow the size of the bet (`PostflopStats::fold_at`,
+  [docs/bet_sizes.md](docs/bet_sizes.md)). Before the flop they do not yet
+  (build it when a real opponent's reads demand it): the VS_3BET bucket target
   is a flat `1 − fold-to-3bet%` continue mass (mod.rs `targets[VS_3BET]`)
   regardless of re-raise SIZE (min-3-bet vs pot-sized) or DEPTH (3-bet /
   4-bet / 5-bet / jam all share it; fold-vs-jam is really much higher for
   most players), and unlike VS_RAISE/SQUEEZE it skips `gated_cont`'s
   equilibrium/naiveté blending entirely. Known artifact: hero mode with
   multiple re-raise sizes will spam the SMALLEST size since fold equity
-  is size-invariant. Fix = same per-size/per-depth anchor scheme.
+  is size-invariant. Fix = folds by size and depth here too, counted first in
+  the same hands (`tools/phh/bet_sizes.py` does it after the flop).
 
 ## 9. Player-pool archetypes -> live read training -> per-type counters (Matthew's roadmap, 2026-09-06)
 
@@ -462,29 +462,32 @@ method from the machine), and nothing ships that makes a solve slower.
 Measure each on the bench flop and on small turn and river trees, to the
 same exploitability, before keeping any of them.
 
-- **Discount schedule.** Gamma went from the published 2 to 4 in 1.66.1
-  (`Discounts::for_iteration` in `cfr.rs`): about a tenth fewer rounds,
-  the full flop included. Solves that start on the river keep 2: polar
-  ranges against bluff catchers there took up to four times the rounds with
-  4 (`Discounts::for_solve`). Alpha (1.5) and beta (0) are still the
-  published values. Try alpha 1.3, and beta 0 for the first 50 rounds
-  then 0.5.
-  `WARM_CLOCK` (20, `warm.rs`) was chosen with gamma 2 and stays right:
-  with gamma 4, 16 warm starts on four turns took 1,310 rounds with 20,
-  1,400 with 10 and 1,380 with 40 (`warm_bench`; 2,440 from nothing).
-- **Pruning on the CPU.** Skip an action whose current strategy is zero
-  for every hand that can still hold it at the node, freeze its regrets,
-  and look again every eighth round. Item 8 has the reason whole-branch
-  skips rarely fire on 1,326-hand vectors; this rule is narrower and may
-  fire more. Results are then close to, not identical with, an unpruned
-  solve, which needs a yes before it ships.
+- **Discount schedule.** Done for postflop (`Discounts` in `cfr.rs`): gamma
+  went from the published 2 to 4 in 1.66.1, and with two players alpha now
+  grows from 1.1 to 1.6 over the first 80 rounds instead of standing at 1.5:
+  to 0.3% of the pot 22% fewer rounds on 12 turns and 13% fewer on 3 flops of
+  single-raised pots with deep stacks, 9% fewer on 4 turns and 2% on 2 flops of
+  3-bet pots, 7% fewer on 3 flops with short stacks, and as many as before with
+  the narrow ranges of a 4-bet pot. Solves that start on the river keep the
+  published 1.5 and 2 (`Discounts::for_solve`). Three and four players keep 1.5
+  too (`Discounts::multiway`): with three it saved nothing on seven turns and
+  cost a tenth more rounds after a lock. Tried with two and no better: a
+  constant 1.3 (10% fewer, but up to a third more on some), gamma 6 and up,
+  beta below 0 (as many rounds as with 0) and beta 0.5 (18% more). A warm start
+  counts from round 20 (`WARM_CLOCK`) as before: 19 locks on five turns took
+  1,030 rounds with it, 1,010 to 1,165 from 10, 30, 40 or 60, and 1,295 by
+  going on.
+  The Preflop Lab keeps 1.5 and 2. Other schedules were tried there
+  (`research/autoresearch/passes/07-large-refinement-20260912/`) and left lines
+  hardly anybody takes unfinished, and its card code has the schedule in three
+  places.
 - **No rows for a decision with one action** (a forced check, a street
   that is checked down), and a check-down to showdown built as one
   showdown node. Check what `tree.rs` does today first.
 - **When averaging starts.** Start the strategy average late, or restart
   it once, and see whether a target is reached in fewer rounds.
-- **Browse before the solve is done.** Open Browse once a solve is within
-  about 1.5% of the pot and let it run on to its target underneath.
+- **Browse before the solve is done.** DONE 2026-12-28 for two and three
+  players (1.85.0, `web/js/live_solve.js`; docs/agents/browse-and-page.md).
 
 ### Study features
 
@@ -497,9 +500,6 @@ same exploitability, before keeping any of them.
   at the flop against the turn; and add a check that locks a solved
   preflop strategy into a larger game and reports what it gives up in
   bb/100.
-- **Practice from a Browse node.** The drill itself shipped in 1.60.0 as the
-  PRACTICE tab (your leaks, the open solve, preflop). Still open: a "Drill
-  here" button that starts it at the node Browse shows.
 - **Other bet sizes at a node, in place.** At any decision, re-solve the
   subtree with other sizes for the player to act and show the result on
   the same page, with one step back to the original. The ranges that
@@ -515,8 +515,6 @@ same exploitability, before keeping any of them.
   first" becomes a proposed lock the user can edit before locking. The
   model only writes a small description of the lock; the server checks
   it and does the arithmetic. Needs a model key, so it is optional.
-- **Smaller saves.** Save a solve without its rivers (or flop only) and
-  solve the missing streets again when they are browsed.
 - **Limit hold'em trees.** Bets in big blinds with a raise cap per
   street. Low priority.
 

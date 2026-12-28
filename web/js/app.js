@@ -25,6 +25,7 @@ import { initVersion } from './version.js';
 import { initShare, SHARE_LEVEL } from './share.js';
 import { cleanName, cleanPositions, sidesText, tabLabel, withPositions } from './positions.js';
 import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
+import { openBrowse, HANDS_OFF } from './live_solve.js';
 
 const $ = id => document.getElementById(id);
 initTooltips();
@@ -97,6 +98,7 @@ const state = {
   running: false,       // last /api/status was "running" (gates discard confirms)
   stopping: false,      // STOP clicked and the solve has not ended yet
   building: false,      // a BUILD request is in flight
+  loading: false,       // a save is being opened
   drift: false,         // SETUP no longer describes the built tree
   status: null,         // last /api/status payload (strip + run state derive from it)
   builtFingerprint: null, // canonical fingerprint of the spot the built tree solves
@@ -1077,6 +1079,7 @@ let stripPhase = null;
  *  to be a notice box across the top of the page. */
 const RUN_TIPS = {
   building: 'Building the tree from the setup on this page.',
+  loading: 'The save is being opened. It takes the place of what is open now.',
   drift: 'The setup on this page no longer matches the tree that was built. BUILD TREE or SOLVE builds it again from what is on the page now.',
   unbuilt: 'No tree yet. SOLVE builds one from the setup on this page, then solves it.',
   running: 'The solve is running. The % compares what a perfect opponent could still gain with the starting pot in chips.',
@@ -1093,6 +1096,7 @@ function syncRunState() {
   const el = $('run-state');
   let text = '', tone = '', tip = '';
   if (state.building) { text = 'building…'; tone = 'warn'; tip = RUN_TIPS.building; }
+  else if (state.loading) { text = 'opening the save…'; tone = 'warn'; tip = RUN_TIPS.loading; }
   else if (state.drift) { text = 'SETUP changed'; tone = 'warn'; tip = RUN_TIPS.drift; }
   else if (!state.built) { text = 'not built'; tone = 'warn'; tip = RUN_TIPS.unbuilt; }
   else if (running) {
@@ -1125,14 +1129,18 @@ function syncSolveActions() {
   const running = st?.state === 'running';
   const done = !!st && st.iteration > 0 && (st.state === 'done' || st.state === 'stopped');
   const blocked = setupPlayers === 4 && state.fourBlocked;
-  $('btn-build').disabled = !!(state.building || blocked);
+  // a save that is being opened takes the place of what is open, as a build
+  // does: neither starts while the other is at work
+  const busy = !!(state.building || state.loading);
+  $('btn-build').disabled = !!(busy || blocked);
+  $('btn-load').disabled = busy;
   const label = state.drift ? 'REBUILD & SOLVE' : done ? 'RE-SOLVE' : 'SOLVE';
   for (const id of ['btn-solve', 'btn-solve-top']) {
     // while the tree builds the button keeps the word that was pressed and
     // is dimmed: the status still describes the tree being replaced, so the
     // label would flip to RE-SOLVE for the length of the build
     if (!state.building && $(id).textContent !== label) $(id).textContent = label;
-    $(id).disabled = !!(state.building || (blocked && (!state.built || state.drift)));
+    $(id).disabled = !!(busy || (blocked && (!state.built || state.drift)));
   }
   $('solve-controls').classList.toggle('hidden', !state.built);
   // SOLVE and STOP share one place, in the header and on the page (as in the
@@ -1176,7 +1184,7 @@ window.addEventListener('mouseup', scheduleSessionRefresh);
  *  build asked). `quiet`: a build the server refuses returns null and shows
  *  no error (the caller has another spot to try), and no toast on success. */
 async function buildTree({ quiet = false, sure = false } = {}) {
-  if (state.building) return false;
+  if (state.building || state.loading) return false;
   await positionsReady; // whether the request may carry the position names
   const cfg = currentSpotRequest();
   if (!cfg) {
@@ -1301,7 +1309,7 @@ $('btn-build').addEventListener('click', () => { buildTree(); });
  *  buildTree carries the only discard confirms (running/unsaved/locks); an
  *  edited field alone never raises a modal — the run line shows it. */
 async function startSolve() {
-  if (state.running || state.building) return;
+  if (state.running || state.building || state.loading) return;
   // SETUP is the source of truth: board clicks and range/stakes/size edits
   // touch no build state, so after build-A-then-edit-to-B a bare solve would
   // silently study A while the UI shows B. Mirror the Preflop Lab: when the
@@ -1326,6 +1334,9 @@ async function startSolve() {
     state.solved = false;
     state.saved = false;
     toast('solving…');
+    solveTarget = +$('run-target').value;
+    browseOpener = { target: solveTarget };
+    lastTouch = 0; // the press on SOLVE is not somebody busy with the page
     startPolling();
   } catch (e) {
     reportError(e, startSolve);
@@ -1351,11 +1362,42 @@ let firstPoll = true;
 /** The last solve error put in the error bar (a three-player solve that
  *  could not run says so in its status). */
 let solveErrorShown = '';
+/** The aim of the solve started on this page (% of the pot); after a refresh
+ *  of the page nobody knows it, and the line in Browse leaves it out. */
+let solveTarget = null;
 
 // iterations/sec from successive status polls (client-side delta, so it
 // survives resumed solves where iteration is cumulative but elapsed resets);
 // lightly smoothed to keep the readout steady.
 let ipsPrev = null, ipsEma = null;
+
+// Browse opens by itself once per solve started here, when the solve is close
+// enough to read (live_solve.js): never from another tab, never off somebody
+// who is using this one.
+let browseOpener = null; // { target } until it has opened, or need not
+let lastTouch = 0, pointerDown = false;
+for (const ev of ['pointerdown', 'pointerup', 'pointercancel', 'keydown', 'input', 'wheel', 'touchmove']) {
+  window.addEventListener(ev, () => {
+    lastTouch = Date.now();
+    if (ev.startsWith('pointer')) pointerDown = ev === 'pointerdown';
+  }, { capture: true, passive: true });
+}
+function busyOnSetup() {
+  return pointerDown || Date.now() - lastTouch < HANDS_OFF || state.drift || state.building ||
+    /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+}
+function maybeOpenBrowse(st) {
+  if (!browseOpener) return;
+  const tab = document.querySelector('.tab.active')?.dataset.tab;
+  const what = openBrowse({ st, target: browseOpener.target, tab, busy: busyOnSetup() });
+  if (what === 'wait') return;
+  browseOpener = null;
+  if (what !== 'open') return;
+  showTab('browse');
+  window.scrollTo(0, 0); // SOLVE is far down the page on a phone
+  if (st.state === 'running') toast('close enough to browse \u2014 the solve goes on');
+}
+
 function updateIps(st) {
   const el = $('ips-now');
   if (!el) return;
@@ -1444,6 +1486,7 @@ async function pollStatus(epoch = statusPollEpoch) {
     state.builtSpot = st.spot_request;
   }
   state.running = st.state === 'running';
+  browser.followSolve(st, solveTarget); // before anything is read below: it counts as this accurate
   $('mem-info').textContent = st.tree ? detailLine(st.tree, st) : '';
   browser.seats = isMultiway(st.spot_request) ? cleanSeats(st.spot_request.seats, spotPlayers()) : null;
   renderFourResults($('four-results'), st, browser.seats);
@@ -1470,10 +1513,11 @@ async function pollStatus(epoch = statusPollEpoch) {
       state.solved = true;
       const measured = st.exploit_pct > 0 || st.history?.length ? `exploitability ${st.exploit_pct.toFixed(3)}% pot` : 'accuracy not measured yet';
       toast(`solve ${st.state} — ${measured}${st.fit_note ? ` · ${st.fit_note}` : ''}`);
-      if ($('view-browse').classList.contains('active')) browser.refresh();
+      if ($('view-browse').classList.contains('active')) browser.reread();
     }
     if (state.polling !== null) stopPolling(epoch);
   }
+  maybeOpenBrowse(st);
   // first poll after the page loads: the page opens on the Preflop Lab
   // unless this is a refresh (then the tab it was on) or a link to a Browse
   // node (start_tab.js). AFTER state.solved is settled above, so the tab
@@ -1596,6 +1640,18 @@ refreshSaves();
 // stays authoritative (it sanitizes again).
 const sanitizeSaveName = s => String(s).replace(/[^\p{L}\p{N} ._-]/gu, '').trim();
 
+/** `button` says what it does until `work` is done, and cannot be pressed
+ *  meanwhile: a big flop takes seconds to write and to read. */
+async function whileBusy(button, words, work) {
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = words;
+  try { return await work(); } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
 async function saveSolve() {
   const name = sanitizeSaveName($('save-name').value);
   if (!name) return reportError(new Error('enter a save name (letters, digits, - _ . space)'));
@@ -1603,10 +1659,12 @@ async function saveSolve() {
   // loaded spot's kind can be overwritten
   const there = writtenOver(savedSolves.filter(sv => sv.players === spotPlayers()).map(sv => sv.name), name);
   if (there && !confirm(`"${there}" already exists — overwrite it?`)) return;
+  const spot = state.builtFingerprint;
   try {
-    await api.save(name);
+    await whileBusy($('btn-save'), 'saving…', () => api.save(name));
     clearError();
-    state.saved = true;
+    // (another spot can be built and solved before a big one is written)
+    if (state.builtFingerprint === spot) state.saved = true;
     toast('saved');
     refreshSaves();
   } catch (e) { reportError(e, saveSolve); }
@@ -1614,6 +1672,12 @@ async function saveSolve() {
 $('btn-save').addEventListener('click', saveSolve);
 
 async function loadSolve() {
+  if (state.building || state.loading) return;
+  const opening = on => { state.loading = on; syncRunState(); syncSolveActions(); };
+  opening(true);
+  try { await whileBusy($('btn-load'), 'loading…', loadPicked); } finally { opening(false); }
+}
+async function loadPicked() {
   const pick = savedSolves[+$('load-select').value];
   if ($('load-select').value === '' || !pick) return reportError(new Error('pick a save'));
   const name = pick.name;
@@ -1728,6 +1792,7 @@ const trustDial = initTrust($('trust-panel'), {
     });
     state.solved = false;
     state.saved = false;
+    solveTarget = +$('run-target').value;
     toast('trust sweep: solving each level…');
     startPolling();
   },
@@ -2006,6 +2071,9 @@ const practice = initPractice({
 });
 // Browse's TURN REPORT / RIVER REPORT button at the card picker
 browser.onStreetReport = path => { showTab('reports'); reports.buildStreetReport(path, browser.pendingLockEdits > 0); };
+
+// Browse's DRILL HERE button at a decision
+browser.onDrill = (path, history, solve) => practice.drill(path, history, solve);
 
 // ---------------------------------------------------------------------------
 // State lines for controls this file does not drive

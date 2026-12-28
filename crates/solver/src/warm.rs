@@ -7,7 +7,7 @@
 //! It takes the first solve's regrets, decision by decision and hand by hand,
 //! and goes on from there.
 //!
-//! Three things make that work:
+//! Four things make that work:
 //!
 //! * Only the regrets are carried. The average strategy starts empty, because
 //!   an average that held the old game's play would have to be outweighed
@@ -16,6 +16,8 @@
 //!   DCFR cuts what it holds hard (a positive regret keeps half its size
 //!   after round 1), which is right for the noise of a cold start and would
 //!   throw the carried regrets away here.
+//! * The carried regrets fade as those of a solve `WARM_AHEAD` rounds older
+//!   do: at round 20 a solve still forgets fast (not one from the river).
 //! * The two trees are walked together by action, not by node number, so they
 //!   may have different shapes (a bigger bet makes a later raise all-in and
 //!   the lines behind it disappear). Where the trees part, the new solve
@@ -44,6 +46,28 @@ use crate::{
 /// Where the discount clock of a warm-started solve begins.
 pub const WARM_CLOCK: u32 = 20;
 
+/// How many rounds more than that the regrets of such a solve have behind them
+/// (`Discounts::regrets_ahead`). Without it they fade nearly as fast as they
+/// come in. Rounds to 0.3% of the pot, without it and with it (2026-12-25): 73
+/// and 61 after an edit of a flop (9 edits; 98 from nothing), 54 and 47 after a
+/// change of the locks on a turn (24 changes). An edit of a turn takes 56 and
+/// 55 (30 edits; 76 from nothing), and 0.1% a little longer; the very same
+/// turn again gets to 0.15% in 18 rounds instead of 58. Anything from 20 to 40
+/// does as well.
+const WARM_AHEAD: u32 = 25;
+
+/// `WARM_AHEAD` for a solve that starts with `board_cards` on the board. On the
+/// river the discounts forget less to begin with, and old regrets that stay
+/// even longer stand in the way: four bet sizes of a polar river, one from the
+/// other, take 260 rounds to 0.05% without it, 520 with it and 500 from nothing.
+pub(crate) fn warm_ahead(board_cards: usize) -> u32 {
+    if board_cards == 5 {
+        0
+    } else {
+        WARM_AHEAD
+    }
+}
+
 /// The least two ranges must have in common (`shared_weight`) for a solve of
 /// one to be a start for the other.
 const RANGE_REACH: f64 = 2.0 / 3.0;
@@ -54,7 +78,7 @@ const DEPTH_REACH: std::ops::RangeInclusive<f64> = 2.0 / 3.0..=2.0;
 
 /// What a restart against a player model keeps of the averages: next to
 /// nothing, but a line nobody plays any more still shows how it was played.
-const MODEL_KEEP: f32 = 1e-3;
+pub(crate) const MODEL_KEEP: f32 = 1e-3;
 
 /// What a finished solve leaves for the next one: its tree and its regrets.
 pub struct WarmSource {
@@ -403,6 +427,7 @@ impl Solver {
                     forgot: None,
                 };
                 self.restart(WARM_CLOCK, kept);
+                self.regrets_ahead = warm_ahead(self.spot.board.len());
             }
         }
         self.locks_moved = false;
@@ -518,6 +543,7 @@ impl Solver {
     fn begin_at(&mut self, clock: u32) {
         self.carried = false;
         self.iteration = clock;
+        self.regrets_ahead = warm_ahead(self.spot.board.len());
     }
 
     /// Copy the regrets `from` holds into this new solver, which stays

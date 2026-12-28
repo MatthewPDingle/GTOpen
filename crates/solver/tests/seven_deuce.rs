@@ -242,7 +242,16 @@ fn saves_and_what_is_refused() {
     assert!(bytes.starts_with(b"GTOSOLVE6\n"));
     assert!(solver::save::known_magic(&bytes[..10]));
     let mut back = Solver::load_with_storage(name, Storage::F32).unwrap();
+    s.save_small(name, None).unwrap();
+    assert!(std::fs::read(&path).unwrap().starts_with(b"GTOSOLVEX\n"));
+    let small = Solver::load(name).unwrap();
     std::fs::remove_file(&path).unwrap();
+    assert_eq!(small.spot.config.tree.seven_deuce, Some(PRIZE));
+    let (was, now) = (evs(&s), evs(&small));
+    assert!(
+        (0..2).all(|p| (now[p] - was[p]).abs() < 5e-3),
+        "{now:?} vs {was:?}"
+    );
     assert_eq!(back.spot.config.tree.seven_deuce, Some(PRIZE));
     s.iterate();
     back.iterate();
@@ -426,6 +435,7 @@ fn trust_reads_in_the_same_units() {
         contextual_betting: None,
         cbet: [60.0, 55.0, 50.0],
         fold_to_bet: [70.0, 70.0, 75.0],
+        fold_to_pot: None,
         raise_bet: 0.0,
         donk: 30.0,
         bet_size: "min".into(),

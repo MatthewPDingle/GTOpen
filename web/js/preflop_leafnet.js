@@ -20,7 +20,7 @@ export const DEFAULT_NET_3P = 'v1';
 export const NET_3P_LEVEL = 29;
 /** The first one that takes it in a tournament game, and the stack-off rate
  *  that goes with it (preflop_icm.js): older ones refuse such a game. */
-export const NET_3P_PRIZES_LEVEL = 52;
+export const NET_3P_PRIZES_LEVEL = 55;
 
 /** The payout net a new tournament game uses (cache/leaf_net_icm_v1.bin). */
 export const DEFAULT_NET_ICM = 'v1';

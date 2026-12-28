@@ -23,7 +23,9 @@ POST `/api/locks/clear` (one undoable edit), `/api/save`|`load`, `/api/runouts`,
 finished report at any node — `a<i>` per action, `c` per any-card step). The
 web UI at :3737 drives all of it. `/api/stop` returns when the solve has ended;
 a stopped solve measures its exploitability once more, so `exploit_pct` and the
-last `history` point belong to the iteration it stopped at.
+last `history` point belong to the iteration it stopped at. `/api/node` answers
+while a solve runs, and `shown_pct` in the status says how accurate what it
+reads is ([Browse while a solve runs](browse-and-page.md#browse-while-a-solve-runs)).
 
 ## Seven-deuce
 
@@ -48,12 +50,11 @@ starting_pot, stacks[3], sizes[3 streets]{bet, raise}, rake_pct, rake_cap,
 max_raises, allin_threshold (a percent), add_allin, seats[3]?, icm?,
 side_gains?}`;
 `/api/mw/solve` (adds `engine`: `auto|gpu|cpu`, `algorithm`), `stop`, `status`
-(echoes `spot_request`, `solves`, `locks_moved`), `node {path}`, `exploit {path, exploiter}`,
+(echoes `spot_request`, `solves`, `locks_moved`, `shown_pct`), `node {path}`, `exploit {path, exploiter}`,
 node locking (`/api/mw/lock`, `unlock`, `locks`, `locks/list`, `locks/clear`, `locks/history`,
 `locks/undo`, `locks/redo` — matching the heads-up request/reply shapes, rejecting mutations
 with `409 Conflict` while a solve runs; supported on CPU and CUDA F32/Q16/SmallNumbers while
-preserving suit isomorphism), `save|load {name}` (`GTOMW4` when carrying locks or explicit
-isomorphism settings), `saves`. No full least-exploitable fits, runouts or reports. ONE postflop spot is
+preserving suit isomorphism), `save|load {name}` ([Saves](#saves)), `saves`. No full least-exploitable fits, runouts or reports. ONE postflop spot is
 loaded at a time: `spot` and `load` under `/api/`, `/api/mw/` and `/api/mw4/`
 each drop the other kinds' session. Per-hand `eq` is showdown equity against
 both other ranges. Unraked chip EVs add up to the pot. On big trees EVs at root-street nodes are cut back (`ev_skipped`:
@@ -98,6 +99,8 @@ until a build or load succeeds.
   pot) or ICM EV in chip equivalents. The four gaps are unilateral best
   response gains. Divide their arithmetic mean by the starting pot and
   multiply by 100 for `exploit_pct`. Editing locks clears that measurement.
+  There is no `shown_pct` in it, so Browse neither opens by itself nor
+  refreshes while a solve runs.
 - `save` and `load` use `saves/<name>.gto4` (GTO4PF01). Optional UI labels
   live inside the config. Native files can lack those labels. Load rechecks
   tree, memory and the full checkpoint before replacing the open solve.
@@ -132,6 +135,48 @@ Keep the fit's common offset unchanged for bit stability. Test with
 `cargo test --locked -p solver --release --lib browse_` and the lock tests.
 Four players: `Payoffs::given_up` and `prices` in `multiway4/`.
 
+## Saves
+
+With two and three players SAVE writes a small file (`Solver::save_small`,
+`multiway::save::save_small`; the packing is `crates/solver/src/pack.rs`, the
+numbers are in the [technical reference](../technical_reference.md#small-saves)).
+There is no setting, and the full kind stays for the CLI and for tests that go
+on to the last bit. [Four players](#four-players) keep their own save, which
+holds the whole solve.
+
+- It holds the play, not the regrets. Anything else that has to live through a
+  save goes in the JSON header, or it is gone.
+- Writing and reading are one walk (`Street::decision`, `Coder`). A change to
+  what is packed, to the order of the walk or to the odds makes every older
+  file unreadable: give it a first line of its own and keep the old walk for
+  old files.
+- With two players the walk also packs how rare an action is that comes to no
+  step (`trace`). A player model needs it: it multiplies the shares it finds, so
+  a 0 stays a 0. Files for three players go without it, and so do two-player
+  files of the fork `gag0712/GTOpen`, which had this kind first. Those are
+  opened and never written.
+- It also packs how large each hand's regrets are (`Street::sizes`; the header
+  says `regret_sizes`). One size for all hands that play alike, as in the fork's
+  files, looks as good from 0.3% of the pot, but an accurate solve then gets up
+  to 5 times worse before it gets better. Check a change here from 0.05% too.
+- The first line of a small save ends in a letter
+  ([list](../technical_reference.md#save-lines)). Full saves go on counting.
+- With "trust the read" below 100% the play of the free villain (`rnr.rs`) is a
+  second list behind that of the two players, and the header's `trust` says
+  whether it is there (`SavedTrust`).
+- `peek_save` and `multiway::save::check` read the whole file before the loaded
+  spot is dropped: every block has a checksum.
+- On the page BUILD TREE and SOLVE wait for LOAD, and LOAD for BUILD TREE
+  (`state.loading`, `state.building`). The server's gate alone does not do it:
+  a big file is checked for seconds before the gate, and a tree built meanwhile
+  would be dropped.
+- Saving a loaded solve again must give the same bytes, or a solve would wear
+  out by being opened and saved.
+- Tests: `cargo test --release -p solver --test save_small --test rnr
+  --test save_compat --test cli_save_load`, `cargo test --release -p solver
+  --lib pack::`, the same with `multiway::tests::small_save` and
+  `multiway::tests::a_small_save`, and `cargo test --release -p server save_`.
+
 ## Player models after the flop
 
 Player models after the flop (`PostflopStats`, `crates/solver/src/query.rs`;
@@ -159,6 +204,19 @@ Where those hands leave no room, the model misses its percentage and
 `ProfileLockSummary` says by how much. Until 1.73.3 such a hand was given the
 target mix instead: on K72 rainbow a model folding 70% folded such hands in one
 river spot out of four.
+
+`fold_to_bet` is for a bet of the usual size of today, `USUAL_BET`. Every other size
+moves the folds, for all profiles, old ones too (`fold_at`): more to a bigger
+bet, fewer to a smaller one. An all-in counts as half its size and a raise of
+the player's own bet as 27% of it (`counts_as`), and the raises follow the hands
+that stay (`raise_at`). The numbers are counted, not judged:
+[bet_sizes.md](../bet_sizes.md). Change them there, in `query.rs` and in
+`postflop_context.js` together (the page's test compares the two). `fold_to_pot`
+(optional) is one player's own fold to a pot-size bet, the average of the
+streets. The same number as `fold_to_bet` gives a player who does not look at
+the size at all, which is how every model played until 1.85.1. A solve or a save
+keeps the locks a model gave it; only putting a model on uses these rules. Spots
+for three and four players have no models.
 
 ## Setup and the held spot
 
