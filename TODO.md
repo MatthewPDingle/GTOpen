@@ -395,9 +395,12 @@ first step. Next, in order:
    live-poker hand-history corpora, tracked-HUD population exports, any limp-heavy low-stakes data.
    Re-run tools/phh/analyze_phh.py -> report_phh.py -> tools/derive_archetypes.py on each and ship
    the clusters as their own "Data - <type> (<pool>)" archetypes.
-2. **Live player-categorisation training**: a drill mode that shows observable behaviour (limp/raise
-   habits, fold-to-raise after limping, c-bet / fold-to-bet, showdown hands) and asks which bucket
-   the player is; score + explain which cue decided it.
+2. **Live player-categorisation training**: DONE 2026-12-28 as READ THE PLAYER in PRACTICE
+   (`web/js/reads_deck.js`, docs/agents/practice.md). It shows what a player did at the table (limps,
+   raises, folds to a raise after limping, bets and folds after the flop, shown cards), asks which of
+   the seven types they are, prices a wrong read and names the cues that decided it. Still open: the
+   `station` / `folder` modifiers as a second question; a whole table at once (who of the seven is the
+   fish); bet sizes as a cue, once a dataset has them by type.
 3. **Per-type counter-strategy study**: hero vs a table of one archetype and vs mixed tables; report
    the max-exploit deltas vs GTO per type (what to open, how to size, when to iso-raise limpers).
 
@@ -413,7 +416,7 @@ cross-exploit study (tools/phh/xev_study.py; `keep_learned` table swaps + /api/p
 says: nits and maniacs are must-identify (80-460 bb/100 for a wrong read), the middle five
 collapse to the fish counter-strategy within ~12 bb/100. Still open: fold to 4-bet as its own
 stat (a 3-bettor facing a 4-bet reuses the VS 3-BET policy); postflop cross-exploit for the
-station/folder modifiers via the report engine; mixed-table studies; the live read-training drill.
+station/folder modifiers via the report engine; mixed-table studies.
 
 ## 10. Things to add or improve (notes, 2026-12-18)
 
