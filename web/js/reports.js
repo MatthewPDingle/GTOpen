@@ -25,7 +25,7 @@ import { positionLabel } from './positions.js';
 import { allinThresholdPercent } from './threshold.js';
 import { inShort } from './report_short.js';
 import { prizeLabel, sideFingerprint } from './postflop_side_game.js';
-import { spotLine, estimateLine, queueLine, timeLeft, canQueue } from './report_form.js';
+import { spotLine, estimateLine, cardWarning, queueLine, timeLeft, canQueue } from './report_form.js';
 import { poolTurns, turnsShort } from './report_turns.js';
 import { poolWhy } from './report_why.js';
 import { GAINS, WHY_COLORS, gainsKey, partLabel, betType, typeLabel } from './why.js';
@@ -841,9 +841,11 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   const whyBox = document.getElementById('rep-why-on');
   api.version().then(info => whyRow?.classList.toggle('hidden', !((info?.server_level ?? 0) >= 14))).catch(() => {});
 
-  // The form says which spot it will run and how long that will likely take.
+  // The form says which spot it will run, how long that will likely take and
+  // what of it does not fit on the graphics card.
   const spotEl = document.getElementById('rep-spot');
   const estimateEl = document.getElementById('rep-estimate');
+  const cardEl = document.getElementById('rep-card-warn');
   const sweepPlayer = document.getElementById('rep-sweep-player');
   let estimateTimer = null, estimateSeq = 0;
   function showForm() {
@@ -863,19 +865,35 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     clearTimeout(estimateTimer);
     estimateTimer = setTimeout(refreshEstimate, 250);
   }
-  async function refreshEstimate() {
-    if (!estimateEl) return;
+  // both lines stay away on an older server, the second also when a busy one takes too long
+  const CARD_WAIT = 10_000;
+  const CHECKING = { text: 'Checking the graphics card…', tip: 'Whether the flops of this report fit in its memory.' };
+  const askTime = async body => estimateLine(await api.reportsEstimate(body));
+  const askCard = async body => cardWarning(await Promise.race([
+    api.reportsCard(body), new Promise(late => setTimeout(late, CARD_WAIT))]), body);
+  const said = { time: null, card: null };
+  function say(key, words) {
+    said[key] = words;
+    const card = said.card;
+    // no time beside the warning when it may be that of a report that was all on the card
+    const time = card && card !== CHECKING && (card.now || said.time?.rough) ? null : said.time;
+    for (const [el, line] of [[estimateEl, time], [cardEl, card]]) {
+      if (!el) continue;
+      el.classList.toggle('hidden', !line);
+      el.textContent = line ? line.text : '';
+      if (line) el.dataset.tip = line.tip;
+    }
+  }
+  function refreshEstimate() {
     const seq = ++estimateSeq;
     const body = formBody({ quiet: true });
-    let line = null;
-    if (body) {
-      // an older server has no estimate: the line just stays away
-      try { line = estimateLine(await api.reportsEstimate(body)); } catch { line = null; }
-    }
-    if (seq !== estimateSeq) return;   // the form changed while the server answered
-    estimateEl.classList.toggle('hidden', !line);
-    estimateEl.textContent = line ? line.text : '';
-    if (line) estimateEl.dataset.tip = line.tip;
+    const fill = async (key, ask) => {
+      const words = body ? await ask(body).catch(() => null) : null;
+      if (seq === estimateSeq) say(key, words);   // else the form changed while the server answered
+    };
+    fill('time', askTime);
+    // up to some seconds of work for the server: not for a form nobody looks at
+    if (els.run.closest('details')?.open) fill('card', askCard);
   }
   {
     const form = els.run.closest('details');
@@ -898,6 +916,15 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const there = writtenOver(libraryNames.map(sanitizeReportName), name);
     if (there && !confirm(`"${there}" already exists — overwrite it?`)) return;
     body.name = name;
+    lastRun = { form, at: Infinity };   // a second click does not count while the card is asked about
+    const slow = setTimeout(say, 300, 'card', CHECKING);
+    const short = await askCard(body).catch(() => null);
+    clearTimeout(slow);
+    say('card', short);
+    if (short && !confirm(`${short.text}\n\n${short.tip}\n\n${S.running ? 'Add it to the queue' : 'Run the report'} anyway?`)) {
+      lastRun = { form: '', at: 0 };
+      return;
+    }
     lastRun = { form, at: Date.now() };
     try {
       let reply;

@@ -340,8 +340,9 @@ gitignored): "2-5 150bb BB defends vs UTG 3x" (95 flops), "NL10 BB
 defends vs CO 2.5x" (95), "NL10 BB is a WHALE vs CO 2.5x" (47 flops —
 the locked-villain hero re-adapt is CPU-bound; regenerate at 95 on the
 desktop or a high-vCPU pod when wanted). M5's realization extraction
-shares this pipeline as designed. Ops gotchas live in item 8 ("Report
-solver: warn before a CPU fallback") and the memory file (SOLVER_THREADS).
+shares this pipeline as designed. The New report form warns before a run
+whose flops the card cannot hold (docs/agents/reports.md). Ops gotchas live
+in the memory file (SOLVER_THREADS).
 
 ## 8. Smaller items
 
@@ -369,10 +370,6 @@ solver: warn before a CPU fallback") and the memory file (SOLVER_THREADS).
   whole branch, looked at again every few rounds) is 0.5 to 1.3% of a round on
   flops, 1 to 10% on most turns and up to 25% on a few: some hand nearly always
   keeps an action. Skipping single hands would break the vector code.
-- **Report solver: warn before a CPU fallback**: a flop the card cannot
-  solve is logged with the reason and solved on the CPU, and each board
-  records its engine. Still open: tell the user on the page before the run
-  starts, so a report does not crawl on the CPU unnoticed.
 - **Size-sensitive fold-to-3bet+**: after the flop the folds of a player model
   follow the size of the bet (`PostflopStats::fold_at`,
   [docs/bet_sizes.md](docs/bet_sizes.md)). Before the flop they do not yet

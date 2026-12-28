@@ -1,6 +1,6 @@
 # Reports
 
-In short, the queue and time estimate, overlapped flops, turn cards, WHY, turn and river reports. Size comparisons are in [solving.md](solving.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+In short, the queue and time estimate, what does not fit on the graphics card, overlapped flops, turn cards, WHY, turn and river reports. Size comparisons are in [solving.md](solving.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
 ## In short
 
@@ -47,6 +47,54 @@ times the mean seconds per flop of the newest report of the same spot
 report (`"other"`, rough; always for a sweep). The paces are taken when the
 library is listed. The New report form shows the spot it runs, the estimate,
 and ADD TO QUEUE while a report runs.
+
+## What does not fit on the graphics card
+
+The New report form warns before a run whose flops the card cannot hold
+(`crates/server/src/report_card.rs`, `cardWarning` in `web/js/report_form.js`),
+and RUN REPORT then asks. `POST /api/reports/card` (the body of a run, the
+name may be empty) answers `{short}`: null when all of it fits or there is no
+card, else `{flops, over, after, step, need_gb, room_gb, room}`. A warning
+about a report that would run on the card is worse than none, so the count
+follows what `board_play`, `board_why` and `GpuSolver::new_auto_from` do.
+Change them together.
+
+- `over`: flops whose own solve goes to the processor. That is one that fits
+  neither whole, nor in small numbers, nor a part at a time.
+- `after`: other flops where the next `step` does. Play is locked there, and
+  that runs whole only: the answer to a player model ("model"), or WHY's
+  second solve ("why"). Only a flop with a bet made nearly always gets the
+  second solve, so the page says "up to". The copies that "trust the read"
+  keeps are counted. A model's locks are not: how many there are is known only
+  after the solve. They came to 9 to 21% of the need, so a report that barely
+  fits can still end up on the processor without a word.
+- Nothing is solved. One flop of each kind (`suit_swaps`: rainbow, two-tone or
+  paired, monotone) is built and measured with the engine's own plans
+  (`estimate_low_memory_bytes`, `estimate_locked_bytes`,
+  `estimate_read_bytes`), and the others follow from the hands they leave. A
+  size comparison is measured at its smallest size, the biggest tree.
+- `room`: a report starts with what is free on the card. When an empty card
+  would do better, that is "others" (other programs) or "beside" (a solve of
+  GTOpen's). When it would not, "most". A report that waits for another one or
+  for a My Hands check, and one that ends a shared solve, is held against an
+  empty card. The flops of a batch overlap, but only one at a time has the
+  card.
+- The page asks when the form is opened or changed, and once more at RUN
+  REPORT, with what is free by then. A new spot takes the server some seconds
+  (1.5 to 6 for the standard sizes, on a busy Mac), and the last one is kept.
+  No answer in ten seconds, an error or an older server: no warning. A time
+  stands beside the warning only when it is that of the same spot on a card
+  that never holds it.
+- Browse's best size box does not ask. Turn and river reports are read from
+  the open solve and have nothing to ask about.
+
+Tests: `cargo test -p server --features gpu report_card` and `cargo test -p
+solver --features gpu --lib estimate`. They need no card, except the three
+that compare with what the card allocates (`..._allocation`). The words are in
+`node tools/test_report_form.mjs`, the form and the question in
+`node tools/test_report_run.mjs`. To see the warning with any card, start the
+server with `SOLVER_GPU_MEM_MB=1200`. The log names each flop that went to the
+processor ("report: no GPU solve of ...").
 
 ## A batch's steps overlap (reports and My Hands)
 

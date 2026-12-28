@@ -2091,7 +2091,7 @@ mod hardening_tests {
             "multiway solve deadlocked on stand_down: {:?}",
             t0.elapsed()
         );
-        assert!(!app.share.is_test_on_solver());
+        assert!(!app.share.on_solver());
         pool.join().unwrap();
 
         drop_session();

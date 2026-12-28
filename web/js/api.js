@@ -241,6 +241,8 @@ export const api = {
   reportsQueue: body => req('POST', '/api/reports/queue', body),
   reportsQueueRemove: id => req('POST', '/api/reports/queue/remove', { id }),
   reportsEstimate: body => req('POST', '/api/reports/estimate', body),
+  // what of a run does not fit on the graphics card (server level 56)
+  reportsCard: body => req('POST', '/api/reports/card', body),
   reportsStatus: () => req('GET', '/api/reports/status'),
   /** Stops the report of that name, and not one that has begun since. */
   reportsStop: name => req('POST', '/api/reports/stop', { name }),

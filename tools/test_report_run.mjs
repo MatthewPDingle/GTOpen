@@ -1,7 +1,8 @@
 // RUN REPORT (web/js/reports.js) on the page's own index.html against a small
 // server made up here: a double click is one report, not a second one under a
 // name nobody gave it, a report that failed is not called done, and one that
-// waits for a My Hands check says so.
+// waits for a My Hands check says so. A report that does not fit on the
+// graphics card says so on the form and asks before it runs.
 // node tools/test_report_run.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -15,12 +16,13 @@ document.body.innerHTML = web('index.html').replace(/^[\s\S]*<body[^>]*>|<\/body
 // what this page needs beyond the small one
 El.prototype.insertAdjacentElement = function (where, e) { if (where === 'beforebegin') this.before(e); else this.after(e); return e; };
 
-const queued = [], told = [], files = {};
+const queued = [], told = [], files = {}, cardAsked = [];
 let refuse = false, status = null;
 let answer = null;   // what RUN REPORT is told, where the line alone does not say it
-// the page looks at a running report two seconds after the last look: twenty times as soon here
-const later = globalThis.setTimeout;
-globalThis.setTimeout = (f, ms, ...more) => later(f, ms === 2000 ? 100 : ms, ...more);
+let card = null, time = null;   // what the server says of the card and of the time; none: an older server
+// the page looks at a running report two seconds after the last look, and waits ten for the card: sooner here
+const later = globalThis.setTimeout, sooner = { 2000: 100, 10000: 600 };
+globalThis.setTimeout = (f, ms, ...more) => later(f, sooner[ms] ?? ms, ...more);
 globalThis.fetch = async (url, opt = {}) => {
   const path = String(url).split('?')[0];
   if (path === '/api/reports/get') { const file = files[JSON.parse(opt.body).name]; return file ? reply(200, file) : reply(400, { error: 'not there any more' }); }
@@ -34,6 +36,8 @@ globalThis.fetch = async (url, opt = {}) => {
   if (path === '/api/reports/status') return reply(200, status || { running: queued.length > 0, name: queued[0], done: 0, total: 25, queue: [] });
   if (path === '/api/reports') return reply(200, []);
   if (path === '/api/version') return reply(200, { version: '1', server_level: 99 });
+  if (path === '/api/reports/card' && card) { cardAsked.push(JSON.parse(opt.body)); return reply(200, await card()); }
+  if (path === '/api/reports/estimate' && time) return reply(200, time);
   return reply(404, { error: 'none' });
 };
 globalThis.confirm = () => true;
@@ -139,6 +143,83 @@ assert.match(els.progress.textContent, /six: 1\/25/);
 status = { ...line(''), name: 'six', error: '' };
 await wait(300);
 assert.deepEqual(says(), ['“six” done OPEN']);
+
+// ----- not all of it fits on the graphics card: the form says so -----
+const line1 = document.getElementById('rep-estimate'), line2 = document.getElementById('rep-card-warn');
+const shows = () => [line1, line2].map(el => (el.classList.contains('hidden') ? '' : words(el)));
+const form = document.querySelector('details.rep-create');
+const change = async () => { form.fire('change'); await wait(320); };
+card = async () => ({ short: null });
+await change();
+assert.equal(cardAsked.length, 0);   // the form is closed
+form.open = true;
+await change();
+assert.equal(cardAsked.length, 1);
+const short = { flops: 47, over: 12, after: 0, step: 'why', need_gb: 6.1, room_gb: 5, room: 'others' };
+const lines = async (basis, room) => {
+  time = { flops: 47, estimate: { seconds: 1500, basis, from: 'x' } };
+  card = async () => ({ short: room && { ...short, room } });
+  await change();
+  return shows();
+};
+assert.deepEqual(await lines('other', null), ['Takes roughly 25 min', '']);
+assert.match((await lines('same', 'others'))[1], /^12 of the 47 flops are too big for what is free on your graphics card now/);
+// a time stands beside it only where the report it is from met the same: this spot, on a card that never holds it
+assert.deepEqual([(await lines('other', 'most'))[0], (await lines('same', 'others'))[0], (await lines('same', 'most'))[0]], ['', '', 'Takes about 25 min']);
+
+// the answer for the form as it was comes late: it is not what the form says now
+card = async () => { await wait(500); return { short }; };
+await change();
+card = async () => ({ short: null });
+await change();
+await wait(400);
+assert.equal(shows()[1], '');
+
+// ----- and RUN REPORT asks, with what is free by then -----
+const asked = [];
+let yes = false;
+globalThis.confirm = text => { asked.push(text); return yes; };
+const press = async name => { els.name.value = name; queued.length = 0; asked.length = 0; cardAsked.length = 0; els.run.click(); await wait(60); return [asked.length, ...queued]; };
+card = async () => ({ short });
+status = { ...line(''), name: 'six', error: '' };
+assert.deepEqual(await press('seven'), [1]);
+assert.match(asked[0], /^12 of the 47 flops are too big .*\n\n.*\n\nRun the report anyway\?$/);
+assert.equal(cardAsked[0].flops, +els.flops.value);
+assert.match(shows()[1], /^12 of the 47/);
+assert.equal(els.name.value, 'seven');
+assert.deepEqual(await press('seven'), [1]);   // No is not the first half of a double click
+yes = true;
+assert.deepEqual(await press('seven'), [1, 'seven']);
+otherFlops();
+status = line('seven');
+await wait(250);
+await press('eight');
+assert.match(asked[0], /Add it to the queue anyway\?$/);
+card = async () => ({ short: null });
+otherFlops();
+assert.deepEqual(await press('nine'), [0, 'nine']);
+
+// ----- a slow answer: a second click meanwhile is a double click, and in the end it runs without -----
+card = async () => { await wait(100); return { short }; };
+otherFlops();
+els.name.value = 'ten';
+queued.length = 0; asked.length = 0;
+els.run.click();
+await wait(30);
+els.run.click();
+await wait(200);
+assert.deepEqual([asked.length, ...queued], [1, 'ten']);
+card = () => new Promise(() => {});
+otherFlops();
+await press('eleven');
+await wait(350);
+assert.deepEqual([shows()[1], ...queued], ['Checking the graphics card…']);
+await wait(400);
+assert.deepEqual([shows()[1], asked.length, ...queued], ['', 0, 'eleven']);
+// an older server knows nothing of the card
+card = null;
+otherFlops();
+assert.deepEqual(await press('twelve'), [0, 'twelve']);
 
 assert.deepEqual(lost, []);
 console.log('report run: ok');
