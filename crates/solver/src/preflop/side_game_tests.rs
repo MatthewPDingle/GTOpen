@@ -632,10 +632,25 @@ fn seven_deuce_saves_exports_and_refuses() {
     loaded.iterate();
     assert_eq!(s.arena_snapshot(), loaded.arena_snapshot());
     std::fs::remove_file(path).unwrap();
-    // a flop is solved without the prize, and says so
+    // a flop takes the prize along: here only the players on it pay
     let (_, steps) = walk(&s, &["Fold", "Raise 2.5", "Fold", "Call"]);
     let out = s.export_spot(&steps).unwrap();
-    assert!(out.side_gains.is_none() && out.side_note.unwrap().contains("seven-deuce"));
+    assert!(out.side_gains.is_none());
+    let sent = |gain, suited| {
+        Some(crate::seven_deuce::SevenDeucePrize {
+            gain,
+            pay: 5.0,
+            suited,
+        })
+    };
+    assert_eq!(out.seven_deuce, sent(5.0, false));
+    let all = with(four("balanced"), seven_deuce(5.0, true, true));
+    let all = PreflopSolver::new(all, table()).unwrap();
+    assert_eq!(all.export_seven_deuce(), sent(15.0, true));
+    let none = PreflopSolver::new(four("balanced"), table()).unwrap();
+    assert_eq!(none.export_seven_deuce(), None);
+    // the solver for three players does not know it, and the flop says so
+    assert!(all.export_side_note().unwrap().contains("seven-deuce"));
     let estimate = s.node_view(&steps).unwrap().continuation.unwrap();
     assert!(estimate.note.contains("seven-deuce"));
     assert!(

@@ -29,10 +29,20 @@ const MAGIC_SIDE_GAME: &[u8] = b"GTOSOLVE4\n";
 /// would drop the level and go on as if the read were certain. A superset of
 /// the others (ICM and a side game may each be present or not).
 const MAGIC_TRUST: &[u8] = b"GTOSOLVE5\n";
+/// Saves with the seven-deuce prize, whatever else they have: a program that
+/// does not know it would solve on without it.
+const MAGIC_SEVEN_DEUCE: &[u8] = b"GTOSOLVE6\n";
 
 /// Whether a file that starts with `magic` is a save this version reads.
 pub fn known_magic(magic: &[u8]) -> bool {
-    [MAGIC, MAGIC_ICM, MAGIC_SIDE_GAME, MAGIC_TRUST].contains(&magic)
+    [
+        MAGIC,
+        MAGIC_ICM,
+        MAGIC_SIDE_GAME,
+        MAGIC_TRUST,
+        MAGIC_SEVEN_DEUCE,
+    ]
+    .contains(&magic)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -238,7 +248,9 @@ impl Solver {
         // the free villain in force; one the next round would drop stays out
         let free =
             (self.free_arenas.as_deref()).filter(|f| rnr.is_some_and(|r| r.villain == f.villain));
-        let magic = if rnr.is_some() {
+        let magic = if self.spot.config.tree.seven_deuce.is_some() {
+            MAGIC_SEVEN_DEUCE
+        } else if rnr.is_some() {
             MAGIC_TRUST
         } else if self.spot.config.tree.icm.is_some() {
             MAGIC_ICM

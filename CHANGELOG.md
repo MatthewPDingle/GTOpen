@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.78.0 - 2026-12-28
+
+- Seven-deuce after the flop, for two players. A flop you send to Setup/Solve Postflop from a seven-deuce game in the Preflop Lab is now solved with the prize: 7-2 bluffs far more often, and the other player calls a little more.
+- Setup says what winning with 7-2 pays, with a box to solve the flop without it. The spot's line at the top of the postflop pages shows the prize, the bb values include it, and saving, locks, reports and WHY work with it.
+- A flop for three players is still solved without the prize, and the page says so. My Hands checks do not include it either.
+- A save with the prize does not open in an older GTOpen. Flops without it give the same results as before, at the same speed.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.77.0 - 2026-12-28
 
 - Seven-deuce in the Preflop Lab. Pick "Seven-deuce" under "Side game", type what each player pays, and say whether suited 7-2 counts and who pays: everyone dealt in, or only the players who did not fold before the flop.

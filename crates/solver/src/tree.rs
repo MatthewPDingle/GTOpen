@@ -117,6 +117,11 @@ pub struct TreeConfig {
     /// `icm`. The tree is unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side_gains: Option<crate::side_game::Gains>,
+    /// The seven-deuce prize (`seven_deuce`), in bb: what a player gets for
+    /// winning the pot alone with 7-2, and what the other one pays of it. On
+    /// top of the chips, never raked. Not with `icm`. The tree is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seven_deuce: Option<crate::seven_deuce::SevenDeucePrize>,
 }
 
 fn default_allin_threshold() -> f64 {
@@ -130,7 +135,10 @@ impl TreeConfig {
     /// Rake, ICM payoffs or a side game make the game general-sum:
     /// exploitability compares best responses with the players' actual values.
     pub fn general_sum(&self) -> bool {
-        self.rake_pct > 0.0 || self.icm.is_some() || self.side_gains.is_some()
+        self.rake_pct > 0.0
+            || self.icm.is_some()
+            || self.side_gains.is_some()
+            || self.seven_deuce.is_some()
     }
 }
 
@@ -149,6 +157,7 @@ impl Default for TreeConfig {
             carry_aggressor_through_checks: None,
             icm: None,
             side_gains: None,
+            seven_deuce: None,
         }
     }
 }

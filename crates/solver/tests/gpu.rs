@@ -650,6 +650,18 @@ fn gpu_side_game_matches_cpu() {
     });
 }
 
+/// The seven-deuce prize, which goes with the winner's cards: everybody dealt
+/// in pays, or only the two on the flop, suited 7-2 or not.
+#[test]
+fn gpu_seven_deuce_matches_cpu() {
+    for (gain, pay, suited) in [(25.0, 5.0, true), (5.0, 5.0, false)] {
+        general_sum_flop_matches_cpu("seven-deuce", |tree| {
+            (tree.rake_pct, tree.rake_cap) = (0.05, 1.0);
+            tree.seven_deuce = Some(solver::seven_deuce::SevenDeucePrize { gain, pay, suited });
+        });
+    }
+}
+
 fn general_sum_flop_matches_cpu(name: &str, change: impl FnOnce(&mut TreeConfig)) {
     let mut config = SpotConfig {
         board: "Th9h2c".to_string(),
@@ -665,6 +677,10 @@ fn general_sum_flop_matches_cpu(name: &str, change: impl FnOnce(&mut TreeConfig)
         },
     };
     change(&mut config.tree);
+    if config.tree.seven_deuce.is_some() {
+        config.range_oop += ",72o:0.5,72s,77";
+        config.range_ip += ",72o:0.4,72s:0.4,A2s";
+    }
     let mut cpu = Solver::new(Arc::new(Spot::new(config.clone()).unwrap()));
     cpu.use_isomorphism = false;
     for _ in 0..300 {

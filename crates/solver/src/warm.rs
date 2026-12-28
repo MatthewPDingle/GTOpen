@@ -452,6 +452,7 @@ impl Solver {
             && a.icm.is_none()
             && b.icm.is_none()
             && a.side_gains == b.side_gains
+            && a.seven_deuce == b.seven_deuce
             && DEPTH_REACH.contains(&(depth(b) / depth(a)))
             && (0..2).all(|p| shared_weight(&self.spot, next, p) >= RANGE_REACH)
     }
@@ -483,7 +484,8 @@ impl Solver {
         if self.spot.config.tree.icm.is_some() != from.spot.config.tree.icm.is_some() {
             return Err("one solve pays prizes and the other chips".into());
         }
-        if self.spot.config.tree.side_gains != from.spot.config.tree.side_gains {
+        let side = |t: &TreeConfig| (t.side_gains.clone(), t.seven_deuce);
+        if side(&self.spot.config.tree) != side(&from.spot.config.tree) {
             return Err("the side games of the two solves differ".into());
         }
         Ok(())

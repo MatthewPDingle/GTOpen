@@ -3500,9 +3500,9 @@ pub struct PreflopExport {
     /// flop's order (games with a side game): `TreeConfig.side_gains`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub side_gains: Option<Gains>,
-    /// What of the side game the flop leaves out, for the page to say.
+    /// The seven-deuce prize of the flop: `TreeConfig.seven_deuce`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub side_note: Option<&'static str>,
+    pub seven_deuce: Option<crate::seven_deuce::SevenDeucePrize>,
 }
 
 /// A three-live flop exported to the 3-way postflop solver (postflop action
@@ -3566,12 +3566,31 @@ impl PreflopSolver {
         })
     }
 
-    /// A flop leaves the seven-deuce prize out: the postflop solver has no
-    /// payoff that depends on the winner's cards.
+    /// The seven-deuce prize of a flop between two players: the others pay
+    /// into it too when everyone dealt in does.
+    fn export_seven_deuce(&self) -> Option<crate::seven_deuce::SevenDeucePrize> {
+        let Some(crate::side_game::SideGame::SevenDeuce {
+            amount,
+            suited,
+            everyone,
+        }) = self.cfg.side_game
+        else {
+            return None;
+        };
+        let payers = if everyone { self.n - 1 } else { 1 };
+        Some(crate::seven_deuce::SevenDeucePrize {
+            gain: amount * payers as f64,
+            pay: amount,
+            suited,
+        })
+    }
+
+    /// The solver for three players has no payoff that depends on the
+    /// winner's cards, so such a flop leaves the seven-deuce prize out.
     fn export_side_note(&self) -> Option<&'static str> {
         self.seven_deuce
             .as_ref()
-            .map(|_| "This flop is solved without the seven-deuce prize.")
+            .map(|_| "With three players this flop is solved without the seven-deuce prize.")
     }
 
     /// The side game's part of a flop between `flop`: what each of them gains
@@ -4016,7 +4035,7 @@ impl PreflopSolver {
             rake_cap: self.cfg.rake_cap,
             icm: self.export_icm(nd, &[oop, ip], true),
             side_gains: self.export_side(&[oop, ip]),
-            side_note: self.export_side_note(),
+            seven_deuce: self.export_seven_deuce(),
         })
     }
 

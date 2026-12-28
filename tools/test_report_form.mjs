@@ -6,6 +6,8 @@ import { spotLine, durationWords, estimateLine, queueLine, timeLeft, canQueue } 
 assert.equal(spotLine({ positions: ['BB', 'BTN'], starting_pot: 20.5, effective_stack: 89.75, rake_pct: 5 }),
   'BB vs BTN · pot 20.5 · stack 89.75 · 5% rake');
 assert.equal(spotLine({ starting_pot: 60, effective_stack: 970, rake_pct: 0 }), 'OOP vs IP · pot 60 · stack 970');
+assert.equal(spotLine({ starting_pot: 5.5, effective_stack: 37.5, rake_pct: 0, seven_deuce: { gain: 15, pay: 5 } }),
+  'OOP vs IP · pot 5.5 · stack 37.5 · 7-2 prize 15');
 assert.equal(spotLine(null), '');
 
 // times read like a person says them

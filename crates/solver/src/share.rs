@@ -252,6 +252,7 @@ impl OwnTree {
     pub fn of(tree: &TreeConfig) -> Option<OwnTree> {
         if tree.icm.is_some()
             || tree.side_gains.is_some()
+            || tree.seven_deuce.is_some()
             || tree.carry_aggressor_through_checks == Some(true)
         {
             return None;
@@ -322,6 +323,7 @@ impl OwnTree {
             carry_aggressor_through_checks: None,
             icm: None,
             side_gains: None,
+            seven_deuce: None,
         }
     }
 

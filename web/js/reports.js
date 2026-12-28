@@ -20,6 +20,7 @@ import { MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER, EQA_LABELS } from './
 import { RANKS, cardsOf, texOf, TEX } from './textures.js';
 import { positionLabel } from './positions.js';
 import { inShort } from './report_short.js';
+import { prizeLabel, sideFingerprint } from './postflop_side_game.js';
 import { spotLine, estimateLine, queueLine, timeLeft, canQueue } from './report_form.js';
 import { poolTurns, turnsShort } from './report_turns.js';
 import { poolWhy } from './report_why.js';
@@ -1062,7 +1063,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       ? (cpuBoards ? ` · ⚠ ${cpuBoards} of ${rep.flops.length} boards solved on CPU` : ' · ⚡ GPU')
       : '';
     els.subtitle.textContent =
-      `pot ${rep.spot.starting_pot} · stack ${rep.spot.effective_stack} · rake ${rep.spot.rake_pct}%` +
+      `pot ${rep.spot.starting_pot} · stack ${rep.spot.effective_stack} · rake ${rep.spot.rake_pct}%${prizeLabel(rep.spot) && ` · ${prizeLabel(rep.spot)}`}` +
       ` · sizes ${sz} · target ${rep.target_pct}% pot${rep.complete ? '' : ' · PARTIAL RUN'}${engine}${rep.error ? ` · it failed: ${rep.error}` : ''}`;
 
     renderRibbon();
@@ -1600,6 +1601,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       if ((sa[key] ?? null) !== (sb[key] ?? null))
         out.push(`${label} ${valueText(sa[key], unit)} vs ${valueText(sb[key], unit)}`);
     }
+    if (sideFingerprint(sa) !== sideFingerprint(sb))
+      out.push(prizeLabel(sa) || prizeLabel(sb) ? `${prizeLabel(sa) || 'no 7-2 prize'} vs ${prizeLabel(sb) || 'no 7-2 prize'}` : 'side game');
     for (const side of ['oop', 'ip']) {
       const rowsA = sa[side] || [], rowsB = sb[side] || [];
       const streets = [];
