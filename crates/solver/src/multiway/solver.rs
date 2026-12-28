@@ -182,8 +182,8 @@ impl MwSolver {
         self.sym_dirty = true;
         self.locks_moved = false;
         self.iteration += 1;
-        let disc = Discounts::for_solve(self.algo, self.spot.board.len(), self.iteration)
-            .regrets_ahead(self.algo, self.iteration, self.regrets_ahead);
+        let ahead = self.regrets_ahead;
+        let disc = Discounts::multiway(self.algo, self.spot.board.len(), self.iteration, ahead);
         for p in 0..NP {
             let mut out = Buf::zeroed(self.spot.hands[p].len());
             let w = &self.spot.weights;

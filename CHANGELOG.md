@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.81.1 - 2026-12-28
+
+- Postflop solves with two players get to the same accuracy in fewer rounds, on the graphics card and on the CPU. In single-raised pots with deep stacks it is about a fifth fewer on the turn and a little less on the flop. In 3-bet and 4-bet pots and with short stacks it is less than a tenth, and some spots take a little more. Rivers and spots with three or four players are as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.81.0 - 2026-12-28
 
 - My Hands checks flops that three players saw. Each one gets its own solve with the three ranges that reach it, the real pot and stacks and the bet sizes really used, and your decisions after the flop are graded: the solve's play with your cards, what you lost, and ODDS.

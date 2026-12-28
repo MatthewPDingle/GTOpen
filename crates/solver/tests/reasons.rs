@@ -292,11 +292,16 @@ fn a_river_bet_into_a_player_still_to_act_can_be_a_block() {
             .filter_map(|h| h.parts.map(|p| p[k] * h.reach))
             .sum()
     };
-    // that gain has its own part, apart from the folds a bluff wins, and
-    // nothing is left to draw to
+    // that gain has its own part, apart from the folds a bluff wins
     assert!(total(name("block")) > 1e-3, "{}", total(name("block")));
     assert!(total(name("bluff")) > 1e-3);
-    assert!(total(name("draw")) < 1e-3, "{}", total(name("draw")));
+    // nothing is left to draw to: a call only pays more against the same
+    // hand, which shares the pot
+    for h in &view.hands {
+        for &(g, x) in &h.who[name("draw")] {
+            assert_eq!(g, solver::reasons::SAME_HAND, "{} draw {x}", h.combo);
+        }
+    }
 }
 
 /// A hand that bets the river, is raised by a better hand and folds has

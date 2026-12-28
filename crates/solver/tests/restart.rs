@@ -60,13 +60,20 @@ fn never_bets(s: &mut Solver) {
         .unwrap();
 }
 
+/// The button always bets it.
+fn always_bets(s: &mut Solver) {
+    let freqs = vec![0.0, 1.0];
+    s.lock_node(&after_check(), LockMode::Range { freqs }, "bet".into())
+        .unwrap();
+}
+
 #[test]
 fn a_lock_is_answered_in_fewer_rounds() {
     let mut s = turn();
     rounds(&mut s);
     s.ensure_symmetric();
     assert!(!s.locks_moved());
-    never_bets(&mut s);
+    always_bets(&mut s);
     assert!(s.locks_moved());
 
     let mut on = s.fork().unwrap();
@@ -86,8 +93,8 @@ fn a_lock_is_answered_in_fewer_rounds() {
     }
     let restarted = rounds(&mut s);
     println!("went on {went_on}, restarted {restarted}");
-    // 60 against 100. Going on took 170 while iteration t counted t^2 in the
-    // average: with t^4 new rounds outweigh the old answer sooner by themselves.
+    // 120 against 230. A lock that changes less, the button never betting, is
+    // answered about as soon by going on.
     assert!(restarted * 3 <= went_on * 2, "{restarted} vs {went_on}");
 }
 

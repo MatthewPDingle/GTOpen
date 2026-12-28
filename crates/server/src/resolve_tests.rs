@@ -166,7 +166,8 @@ async fn a_lock_goes_on_from_the_last_answer() {
         s.iteration
     };
     let (st, rounds) = solve(&state, 0.15).await;
-    assert_eq!((st.iteration, rounds), (now + 10, 10));
+    assert_eq!(st.iteration, now + rounds);
+    assert!(rounds < old, "{rounds} vs {old}");
 }
 
 /// A report gives the answer to a player half the rounds of the solve. With

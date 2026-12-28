@@ -595,6 +595,9 @@ fn setwise_flop_isomorphism_paired_and_trips_equivalence() {
         let mut plain = Solver::new(spot.clone());
         plain.use_isomorphism = false;
 
+        // To 0.1%: before that the two take their own way there. A rounding
+        // in the last digit moves a hand that wavers, and by round 40 one can
+        // be a quarter of a percent ahead of the other.
         let mut iters = 0u32;
         while iters < 250 {
             iso.iterate();
@@ -603,15 +606,15 @@ fn setwise_flop_isomorphism_paired_and_trips_equivalence() {
             if iters >= 40 && iters.is_multiple_of(20) {
                 let ei = iso.exploitability() / 60.0 * 100.0;
                 let ep = plain.exploitability() / 60.0 * 100.0;
-                if ei <= 0.3 && ep <= 0.3 {
+                if ei <= 0.1 && ep <= 0.1 {
                     break;
                 }
             }
         }
         let e_iso = iso.exploitability() / 60.0 * 100.0;
         let e_plain = plain.exploitability() / 60.0 * 100.0;
-        assert!(e_iso <= 0.3, "{board}: iso expl {e_iso}% > 0.3%");
-        assert!(e_plain <= 0.3, "{board}: plain expl {e_plain}% > 0.3%");
+        assert!(e_iso <= 0.1, "{board}: iso expl {e_iso}% > 0.1%");
+        assert!(e_plain <= 0.1, "{board}: plain expl {e_plain}% > 0.1%");
         assert!(
             (e_iso - e_plain).abs() < 0.05,
             "{board}: iso {e_iso}% vs plain {e_plain}%"
