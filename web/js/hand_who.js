@@ -68,7 +68,7 @@ const RAISES = 0.02;
 /** A draw (or no draw) under this share of the range is not worth a row. */
 const THIN = 0.0003;
 
-const pairs = (flat, n) => {
+export const pairs = (flat, n) => {
   const out = [];
   for (let i = 0; i + n <= (flat?.length || 0); i += n) out.push(flat.slice(i, i + n));
   return out;
@@ -77,7 +77,7 @@ const pairs = (flat, n) => {
 /** A kind's number as its story group (an index into why.js GROUPS) and
  *  what it has beside (a key of EXTRAS; null for a draw, which is its own
  *  kind of hand). */
-function readKind(kind) {
+export function readKind(kind) {
   if (kind === SAME_HAND) return { story: SAME_HAND, extra: null };
   const cat = { made: MADE_ORDER[kind >> 3], draw: DRAW_ORDER[kind & 7] };
   const story = storyGroup(cat);
