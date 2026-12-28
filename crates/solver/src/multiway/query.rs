@@ -83,16 +83,16 @@ pub fn walk(s: &MwSolver, path: &[PathStep]) -> Result<(u32, [Vec<f32>; NP], Dea
     Ok((w.idx, w.reach, w.dealt))
 }
 
-struct Walk {
-    idx: u32,
-    reach: [Vec<f32>; NP],
-    dealt: Dealt,
+pub(super) struct Walk {
+    pub(super) idx: u32,
+    pub(super) reach: [Vec<f32>; NP],
+    pub(super) dealt: Dealt,
     /// At a fold terminal include the winner's last opponent for the
     /// hypothetical give-up. Earlier folds stay out.
-    ev_live: u8,
+    pub(super) ev_live: u8,
 }
 
-fn walk_for_view(s: &MwSolver, path: &[PathStep]) -> Result<Walk, String> {
+pub(super) fn walk_for_view(s: &MwSolver, path: &[PathStep]) -> Result<Walk, String> {
     let mut previous_live = 0;
     let spot = &*s.spot;
     let mut reach: [Vec<f32>; NP] = spot.weights.clone();
@@ -313,7 +313,7 @@ pub(crate) fn ev_budget(s: &MwSolver, node: &MwNode) -> (bool, bool) {
 /// After p folds the other players can still play, and p's cards block
 /// different parts of their ranges. Use the already computed fold CFV for
 /// each hand. The average and best reply coincide once p is out.
-fn display_ev<'a>(
+pub(super) fn display_ev<'a>(
     s: &MwSolver,
     node: &MwNode,
     live: u8,

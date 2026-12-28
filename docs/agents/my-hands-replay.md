@@ -1,6 +1,6 @@
 # My Hands: the opened hand
 
-The replay, WHY, ODDS, which hands a WHY line means, the layout and OPEN IN BROWSE. The check itself is in [my-hands.md](my-hands.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+The replay, WHY, ODDS, which hands a WHY line means, SIZES, the layout and OPEN IN BROWSE. The check itself is in [my-hands.md](my-hands.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
 ## The replay
 
@@ -152,14 +152,20 @@ that need neither show at once, and the button under the hand (it reads ODDS
 when the hand has its WHY already) runs the one job again as WHY's does.
 Colours: the bars are grey-blue on purpose; green, yellow and red mean a
 decision against the solve in this panel. Not before the flop (no equity is
-kept there) and two players only.
+kept there). WITH THREE PLAYERS IN there is no MDF, nor against a bet made into
+two of which one has folded since (`moneyAt(...).into`: the two defend together,
+so the sum says nothing about one range), the equity is against
+both ranges and the row names both, a bluff has to get two folds and
+`d.folds[a]` is how often both do, a hand with no pair counts as a bluff
+under a third of the equity, and EQR claims "no betting left" only on the
+river with nobody behind (`moneyAt(...).behind`).
 
 ODDS ON A DECISION THAT WAS NOT CHECKED (Matt, 2026-12-24, of a fold to an
 all-in the solve makes 0% of the time: "I still would have liked to see my
 odds here to make this all-in call"; `bareOdds` in `hand_odds.js`, server
 level 40, `CUT_EQ_LEVEL`). The price of a bet needs no solve, so every
 unchecked decision after the flop that faces one gets the block: pot odds
-always, MDF with two players in (the sum alone: there is no solve to set
+always, MDF against a bet into the user alone (the sum alone: there is no solve to set
 beside it). The equity is shown ONLY where the walk was cut at the very bet
 faced (`cut.who == "other"`; `rowsOf` puts the cut on the first unchecked
 entry of that street, `e.cut`): no solved range makes that bet, so the worker
@@ -267,6 +273,64 @@ chart. A hand checked before level 32 has no `from` (`lacksWho`): its
 lines say so in their tip and a WHICH HANDS button under the hand runs the
 one job again, as WHY's and ODDS's do. Browse's WHY does not have this yet.
 
+## Sizes on the river
+
+SIZES IN THE OPENED HAND (Matt, 2026-12-28, of a checked river that lost
+11.6 bb: "Is there anything that could be added here to help identify the
+best bet size that I should make, especially on rivers?"; of the four ideas
+he took "1&2. Also interested in 3", saw them drawn and tapped "Build it like
+this" over a version that also counts a wrong size as lost bb: SIZES never
+changes the list; server level 49, `SIZES_LEVEL`). At every river decision
+where the user could bet (a check is among the choices, more than one size
+fits the stack) the worker keeps `sizes` (`river_sizes::compare`,
+`crates/server/src/river_sizes.rs`, its `cargo test -p server river_sizes`),
+the page draws it (`web/js/hand_sizes.js`, pure, `node
+tools/test_hand_sizes.mjs`; `sizesBlock` in `hand_panel.js`).
+
+How the numbers come about, and why so:
+
+- The check's own solve has one or two sizes a street, so it prices those
+  only: a full house that bet 30% was "as the solve" while all-in earned
+  2.1 bb more. The river is solved again ALONE, once per size, to 0.02% of the
+  pot, from both ranges AT THE DECISION. About 0.1 to 1 s for all of it on 4
+  threads, always on the processor, so a check is no slower, and `gpu_only`
+  does not leave it out.
+- Not from the start of the river: the other player's checking range then
+  moves with the user's sizes, and the same hand's value jumped by 8 bb
+  between sizes. So the other player, when they act first, has no river bet
+  in this tree and their range is the one that checked.
+- One size per solve, not all in one: a size the range hardly makes has an
+  untrained reply. A size it hardly makes even alone is `rare` (the column's
+  tip says so) and keeps the price of that solve. Do NOT price it as the check
+  prices the user's own rare play, with every hand made to bet it half the
+  time (`play_sometimes`): tried on 28 Dec, the other player then called a
+  range full of air and all-in for ten times the pot "earned" a straight 30 bb
+  more than a check. As solved, no size the range leaves out beats the ones it
+  uses, since the range would use it.
+- One more solve with every size gives the chart ("which hands like which
+  size") and the value of the check. A bet's `ev` is that value plus what the
+  bet earns over a check IN ITS OWN solve: for a user who acts first a check's
+  value depends on which bets the range could have made instead, and moved by
+  0.8 bb in a pot of 9 between two sizes that both earned nothing more.
+- Rake, payouts, bounties, side games and the seven-deuce prize carry over;
+  with payouts `behind` loses the chips that went in since the flop.
+- The columns are 25, 50, 75, 100, 150% and all-in (a size over 85% of the
+  stack is left out). The user's own size takes the nearest one's place, or
+  a column of its own when it is far off the menu.
+
+Every size within 0.75% of the pot of the best reads BEST (0.15% for the whole
+range): often the size hardly matters, and one winner by 0.05 bb would say the
+opposite. The heading says what it comes to ("just bet: the size barely matters
+here", "go bigger: all-in earns 2.1 bb more than your 30%"). At most eight
+kinds of the other player's hands get a row, picked by their share of the range
+or of what stays in, so the few hands that call are never the ones dropped. The
+block is as tall as two or three WHY blocks, which share the column beside it
+(`.mh-whys .col`). A hand checked before level 49 has no `sizes` (`null` is a
+decision with no bet to make): a SIZES button under the hand runs its job
+again, as WHY's does (`lacksSizes`). Practice shows the block with YOU on the
+answer given there (`placeOf`), or on none when that size has no column. Not built: sizes of a raise over a river
+bet, flop and turn sizes, and the user's sizing habits over a session.
+
 ## Layout
 
 THE OPENED HAND'S LAYOUT (Pan, 2026-12-19, of ODDS and WHY in one long
@@ -276,7 +340,7 @@ sections would be better as collapsible sections"): `replayPanel` returns a
 step in two parts. `say` goes beside the table (the action with its verdict
 on the same line, the solve's mix, ODDS, the notes); `under` goes under the
 table across the whole width (`.mh-under`): the WHY blocks two side by
-side (`.mh-whys`). The top and the WHY blocks use ONE grid template
+side (`.mh-whys`), on the river WHY beside SIZES. The top and the WHY blocks use ONE grid template
 (`--mh-cols` on `.mh-replay`: two columns of one width, one column under
 954 px of room), so the table stands over the first WHY block and the
 words and ODDS over the second, edge on edge (Pan, the same day: "align
@@ -311,7 +375,7 @@ block is `blockHtml`: a band (`.bh`, a button) with the name on a lit tag
 and what the block is about in plain ink, the rows under it. The band must
 not be called `.hd`: `.mh-open .hd` is the street table's header and its
 small spaced capitals were what made the headers blend in. A click on a
-band folds ODDS, or every WHY block, to the band alone with the block's
+band folds ODDS, SIZES or every WHY block to the band alone with the block's
 main numbers on it (`S.fold`, `readFold`, kept in the browser under
 `gtopen-hands-fold`; open by default). Not tooltips: too much to read in
 a box that goes away, and two WHY blocks could not be compared. In ODDS a

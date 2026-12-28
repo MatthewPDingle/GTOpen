@@ -4644,3 +4644,23 @@ fn six_max_dead_limps_do_not_swamp_btn_vs_3bet_range() {
         share * 100.0
     );
 }
+
+/// A player who has put nothing in goes on a little more often once a raise
+/// was called: up to 1.4 times as often in the measured types. The HandHQ
+/// types once held the number of players who had limped in: a nit went on with
+/// 59% of all hands.
+#[test]
+fn shipped_types_answer_a_called_raise_much_like_the_raise_alone() {
+    let mut seen = 0;
+    for a in solver::preflop::archetypes_all() {
+        if let (Some(raise), Some(called)) = (a.stats.cont_vs_raise, a.stats.cont_squeeze) {
+            assert!(
+                called <= 1.5 * raise,
+                "{}: {raise}% against a raise, {called}% once it was called",
+                a.name
+            );
+            seen += 1;
+        }
+    }
+    assert!(seen > 40, "only {seen} types");
+}

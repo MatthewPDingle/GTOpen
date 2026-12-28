@@ -1,6 +1,6 @@
 // App bootstrap: tabs, the Setup/Solve Postflop page, browser wiring.
 
-import { api, toast, normalizeError, spotPlayers, spotPlayerCount, isMultiway, hasFourPlayers } from './api.js';
+import { api, toast, normalizeError, spotPlayers, isThreeWay, spotPlayerCount, isMultiway, hasFourPlayers } from './api.js';
 import { createFourSizing, fourDeadCards, fourTreeText, watchFourEstimate, renderFourResults } from './four_players.js';
 import { RangeEditor } from './range_editor.js';
 import { Browser, cardChip } from './browse.js';
@@ -1913,7 +1913,10 @@ async function openHandSpot({ spot, board, menus = [], steps = [], player, cell 
   toast(`hand loaded on ${board} — building…`);
   let built = false;
   for (let i = 0; i < tries.length && !built; i++) {
-    await applySpot(tries[i], board, { ranges: i === 0 });
+    if (isMultiway(spot)) {
+      setSetupPlayers(spotPlayerCount(spot)); // a flop that three players saw
+      await fillMultiwayForm(tries[i], { ranges: i === 0 });
+    } else await applySpot(tries[i], board, { ranges: i === 0 });
     refreshSession();
     const last = i === tries.length - 1;
     // a wider tree the server refuses (not enough memory) is no error: the
@@ -1988,7 +1991,7 @@ const practice = initPractice({
   goTab: showTab,
 });
 // Browse's TURN REPORT / RIVER REPORT button at the card picker
-browser.onStreetReport = path => { showTab('reports'); reports.buildStreetReport(path); };
+browser.onStreetReport = path => { showTab('reports'); reports.buildStreetReport(path, browser.pendingLockEdits > 0); };
 
 // ---------------------------------------------------------------------------
 // State lines for controls this file does not drive

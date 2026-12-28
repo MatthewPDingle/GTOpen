@@ -167,6 +167,9 @@ pub struct MwTreeBuilder<'a> {
     actions: Vec<Action>,
     num_hands: [u64; NP],
     data_size: [u64; NP],
+    /// Deal one card at each chance node, for `measure`: which card comes
+    /// changes nothing about the betting after it.
+    one_card: bool,
 }
 
 const EPS: f64 = 1e-9;
@@ -195,6 +198,44 @@ impl<'a> MwTreeBuilder<'a> {
         root_street: u8,
         num_hands: [usize; NP],
         max_nodes: Option<usize>,
+    ) -> Result<MwTree, String> {
+        Self::build_with(cfg, board_mask, root_street, num_hands, max_nodes, false)
+    }
+
+    /// The nodes and the arena entries of the tree that `build` makes, by how
+    /// many cards are dealt below the root (0, 1, 2), each counted for ONE
+    /// runout: worked out from a tree with a single turn and river card, in
+    /// about a thousandth of the time and memory of the whole one.
+    pub fn measure(
+        cfg: &'a MwTreeConfig,
+        board_mask: u64,
+        root_street: u8,
+        num_hands: [usize; NP],
+        max_nodes: Option<usize>,
+    ) -> Result<[(u64, u64); 3], String> {
+        let tree = Self::build_with(cfg, board_mask, root_street, num_hands, max_nodes, true)?;
+        let mut out = [(0u64, 0u64); 3];
+        for node in &tree.nodes {
+            let street = match node.kind {
+                KIND_CHANCE => node.street - 1,
+                _ => node.street,
+            };
+            let level = &mut out[(street - root_street) as usize];
+            level.0 += 1;
+            if node.kind == KIND_ACTION {
+                level.1 += node.num_children as u64 * num_hands[node.player as usize] as u64;
+            }
+        }
+        Ok(out)
+    }
+
+    fn build_with(
+        cfg: &'a MwTreeConfig,
+        board_mask: u64,
+        root_street: u8,
+        num_hands: [usize; NP],
+        max_nodes: Option<usize>,
+        one_card: bool,
     ) -> Result<MwTree, String> {
         if !(cfg.starting_pot > 0.0 && cfg.starting_pot.is_finite()) {
             return Err("starting pot must be a positive finite number".into());
@@ -242,6 +283,7 @@ impl<'a> MwTreeBuilder<'a> {
             actions: Vec::new(),
             num_hands: num_hands.map(|n| n as u64),
             data_size: [0; NP],
+            one_card,
         };
         let share = cfg.starting_pot / NP as f64;
         let st = St {
@@ -529,6 +571,9 @@ impl<'a> MwTreeBuilder<'a> {
                 cs.to_act = self.next_actor(&cs, NP - 1).unwrap() as u8;
                 self.action_node(cs)?
             };
+            if self.one_card {
+                break;
+            }
         }
         let start = self.children.len() as u32;
         self.children.extend(kids);
