@@ -61,6 +61,8 @@ for (const part of ['.tag', '.sub']) {
   assert.match(says(390, `:is(#view-browse, #range-matrix) .cell ${part}`, 'font-size'), /^clamp\(\dpx, 2\.\dvw/);
   assert.equal(says(768, `:is(#view-browse, #range-matrix) .cell ${part}`, 'font-size'), undefined);
 }
+// a finger on a hand: the bars are drawn anew under it, and must not end the tap
+only('.cell .bars', 'pointer-events', 'none', [320, 1920]);
 // the display menu opens to the side that has room, as "copy range" does
 only('.view-menu.flip', 'left', '0', [320, 1920]);
 assert.match(readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8'), /toRoom\(viewMenu\)/);

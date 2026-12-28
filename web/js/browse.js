@@ -348,7 +348,7 @@ export class Browser {
           this.hoverCell = [i, j];
           this.renderHandsPanel(); // flips FILTERS/BLOCKERS to HANDS while hovering
           this.drawEquityChart();
-          this.showHandPop(i, j, cell);
+          if (!this.finger) this.showHandPop(i, j, cell);
         });
         // keyboard: focus shows the same hand the pointer would (the ring
         // round it is the grid's `keys` class, set below)
@@ -400,6 +400,31 @@ export class Browser {
       this.drawEquityChart();
       this.hideHandPop();
     });
+    this.watchFinger();
+  }
+
+  /** The popup of a hand for a finger, which cannot hover: a tap on the hand
+   *  opens it, and the same hand again, the popup itself, a tap elsewhere or a
+   *  scroll closes it. With the lock box open the taps pick hands for that, and
+   *  a popup would lie over the next ones. */
+  watchFinger() {
+    const m = this.els.matrix;
+    let was = null; // the hand whose popup was open as the finger came down
+    // (the mouse's events come after a tap too, so they do not tell)
+    for (const type of ['pointerover', 'pointerdown']) {
+      document.addEventListener(type, e => { this.finger = e.pointerType === 'touch'; }, true);
+    }
+    document.addEventListener('pointerdown', e => {
+      was = this.popCell;
+      if (this.finger && !m.contains(e.target) && !this.handPop?.contains(e.target)) this.hideHandPop();
+    }, true);
+    m.addEventListener('click', e => {
+      const cell = this.finger && e.target.closest('.cell');
+      if (!cell) return;
+      if (cell === was || (this.lockOpen && this.canPickHands())) this.hideHandPop();
+      else this.showHandPop(+cell.dataset.i, +cell.dataset.j, cell);
+    });
+    window.addEventListener('scroll', () => { if (this.finger) this.hideHandPop(); }, true);
   }
 
   /** Move the matrix's single tab stop and focus that cell. */
@@ -3552,7 +3577,9 @@ export class Browser {
     const ref = this.hoverCell || this.selectedCell;
     if (!ref) {
       label.textContent = '';
-      content.innerHTML = '<div class="dim" style="padding:10px 4px;font-size:11px">hover a hand in the matrix — click to pin</div>';
+      // a finger does not hover
+      const how = matchMedia('(hover: none)').matches ? 'tap a hand of the grid' : 'hover a hand in the matrix — click to pin';
+      content.innerHTML = `<div class="dim" style="padding:10px 4px;font-size:11px">${how}</div>`;
       return;
     }
     const [i, j] = ref;
@@ -3637,15 +3664,22 @@ export class Browser {
       this.handPop = document.createElement('div');
       this.handPop.id = 'hand-pop';
       document.body.appendChild(this.handPop);
+      // a finger closes it, and the tap does not go through to the hand below
+      this.handPop.addEventListener('touchend', e => {
+        if (e.cancelable) e.preventDefault();
+        this.hideHandPop();
+      });
     }
     const pop = this.handPop;
     // WHY: the hand's gains and costs instead of its combo tiles
     const why = this.mode === 'why' && this.whyShows() && this.whyReady();
     pop.classList.toggle('why', why);
+    pop.classList.toggle('tapped', !!this.finger);
     if (why) {
       const html = this.whyPopHtml(i, j);
       if (!html) return this.hideHandPop();
       pop.innerHTML = html;
+      this.popCell = cellEl;
       pop.classList.remove('hidden');
       placeGridTip(cellEl, pop);
       return;
@@ -3655,6 +3689,7 @@ export class Browser {
     // WHY with nothing to show yet: say so, over the hand's strategy
     const wait = this.mode === 'why' ? this.whyWaitNote() : '';
     pop.innerHTML = (wait ? `<div class="pop-note">${esc(wait)}</div>` : '') + this.handTilesHtml(d, true);
+    this.popCell = cellEl;
     pop.classList.remove('hidden');
     fitTiles(pop);
     // beside the hovered cell, inside the grid's panel (never over the
@@ -3663,6 +3698,7 @@ export class Browser {
   }
 
   hideHandPop() {
+    this.popCell = null;
     if (this.handPop) this.handPop.classList.add('hidden');
   }
 

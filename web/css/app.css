@@ -443,6 +443,8 @@ textarea {
   opacity: .8;
 }
 .cell .bars { position: absolute; left: 0; right: 0; bottom: 0; height: 100%; display: flex; }
+/* a press on a hand of Browse draws its bars anew: under a finger that would end the tap half way */
+.cell .bars, .cell .fill { pointer-events: none; }
 .cell .bars div { height: 100%; }
 
 /* The hand name and the number under it are plain black or plain white, no
@@ -1232,6 +1234,7 @@ textarea {
   background: var(--panel); border: 1px solid var(--line2); border-radius: 6px;
   padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.55);
 }
+#hand-pop.tapped { pointer-events: auto; }   /* a finger closes it there too */
 /* the popup is as wide as its widest tile needs: no action name is cut */
 #hand-pop .hand-line .hl-lab { flex: 1 0 auto; overflow: visible; }
 #hand-pop .hand-tiles { gap: 3px; }
@@ -1622,6 +1625,7 @@ button.lb-go:hover { background: var(--panel2); }
   opacity: 0; pointer-events: none; transition: opacity .12s;
 }
 #tip.show { opacity: 1; }
+#tip.show.tapped { pointer-events: auto; }   /* a finger closes it there too */
 /* aligned label / value rows inside a tip (hand-grid action tables) */
 #tip .tip-rows { display: grid; grid-template-columns: auto auto; column-gap: 14px; margin-top: 3px; }
 #tip .tip-rows span:nth-child(2n) { text-align: right; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
@@ -1944,6 +1948,7 @@ button.lb-go:hover { background: var(--panel2); }
 .pfe-contextual-inputs input, .pfe-contextual-inputs select { width: 100%; min-width: 0; box-sizing: border-box; }
 #pfe-contextual-status { font-variant-numeric: tabular-nums; }
 .pfl-context-note { margin-top: 5px; color: #aaa; line-height: 1.4; }
+.pfl-hand.numbers { font-size: 12px; color: var(--ink); }   /* of a hand that a finger picked */
 .model-evidence { margin: 6px 0; border: 1px solid var(--line2); border-radius: 4px; background: var(--panel2); font-size: 11px; color: var(--ink-dim); }
 .model-evidence summary { cursor: pointer; padding: 6px 8px; line-height: 1.5; overflow-wrap: anywhere; }
 .model-evidence summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
