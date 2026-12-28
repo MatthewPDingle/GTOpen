@@ -51,7 +51,7 @@ for (const name of ['USUAL_BET', 'SIZE_SENSE']) {
   const there = rust.match(new RegExp(`const ${name}: [^=]+ = ([^;]+);`)), here = page.match(new RegExp(`const ${name} = ([^;]+);`));
   assert.deepEqual(JSON.parse(here[1]), JSON.parse(there[1]), name);
 }
-assert.equal(Math.round(usualFoldToPot([45, 45, 45])), 60);
+assert.equal(Math.round(usualFoldToPot([45, 45, 45])), 63);
 assert.ok(usualFoldToPot([0, 0, 0]) < 2);
 // the measured evidence of a profile survives these edits too
 assert.deepEqual(editPostflopBoxes(stats, {}, { lead: '25.3', stab: '25.3', betPct: '50' }).contextual_betting, stats.contextual_betting);

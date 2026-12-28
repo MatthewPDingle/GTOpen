@@ -22,7 +22,7 @@ export function rootBettingEvidence(evidence) {
 // they go into, and how far most players' folds follow the size (what the log
 // odds of a fold gain per ln of the size). The server's own, `PostflopStats` in
 // query.rs: docs/bet_sizes.md.
-export const USUAL_BET = [0.6, 0.55, 0.5];
+export const USUAL_BET = [0.4, 0.55, 0.5];
 const SIZE_SENSE = 1;
 
 /** How often a player with these numbers folds to a bet the size of the pot,

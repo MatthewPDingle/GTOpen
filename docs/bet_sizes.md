@@ -74,10 +74,15 @@ above.
 
 `fold_at`, `raise_at` and `counts_as` in `crates/solver/src/query.rs`:
 
-- The three "fold vs bet" numbers of a profile are for the usual bet: 60% of the
-  pot on the flop, 55% on the turn, 50% on the river, about the average bet above.
-  The measured types count every bet and raise a player faced. For the HandHQ ones
-  that comes within 4 points of the folds to a bet in the table by type.
+- The three "fold vs bet" numbers of a profile are for the usual bet: 40% of the
+  pot on the flop, 55% on the turn, 50% on the river. On the turn and river that is
+  about the average bet above. On the flop it is the bet of today, not of 2009: see
+  below.
+- The measured types count every bet and raise a player faced. For the HandHQ ones
+  that comes within 4 points of the folds to a bet in the table by type. Their
+  flop number is moved from the 60% bets of 2009 to one of 40%
+  (`to_todays_bet` in `tools/derive_archetypes.py`), so they fold to every size as
+  counted.
 - Another size moves the log odds of a fold by the log of how much bigger it is.
   "Fold vs pot-size bet" replaces that pace for one player.
 - A raise of the player's own bet counts as a bet of 27% of its size, an all-in as
@@ -91,6 +96,26 @@ Against the counts above, with two players left, this misses by 2.2 percentage
 points on average. One number for all sizes, as before, misses by 11.6. It folds 21
 points too much to raises and 7 too much to all-in bets.
 
+## The flop bet of today
+
+A fold number means little without the bet it was counted on. CoinPoker's players of
+2025 fold 44% on the flop, but 72% of the bets and raises they face there are of half
+the pot or less. Their counts by size (`post_size` in [coinpoker](coinpoker),
+2.7 million decisions) say which usual bet that 44% belongs to: 35 to 45% of the pot,
+depending on how big the average bet of up to half the pot is (33 to 40%) and how many
+of them are raises (5 to 15%), which the counts do not tell. With 60%, the bet of 2009,
+the model folded about 30% to a third of the pot, and they fold 40%.
+
+| CoinPoker, folds in percent | up to half the pot | up to the pot | more |
+|---|---|---|---|
+| Flop, counted | 40 | 54 | 64 |
+| Flop, model with a usual bet of 60% | 30 | 45 | 61 |
+| Flop, model with a usual bet of 40% | 39 | 55 | 70 |
+
+(The model at 36%, 70% and 140% of the pot, one in ten a raise.) The same check gives
+46 to 57% on the turn and 50 to 62% on the river, so those two stay. Ignition's counts
+agree. A number read off a tracker today is of such bets too.
+
 ## Limits
 
 - The hands are from 2009. The level of the folds differs by pool, which is what a
@@ -99,8 +124,8 @@ points too much to raises and 7 too much to all-in bets.
   the size too: to a bet or raise of up to half the pot, up to the pot and over it,
   CoinPoker's players fold 40, 54 and 64% on the flop, 41, 52 and 64% on the turn
   and 46, 58 and 69% on the river (`post_size`, 2.7 million decisions), Ignition's
-  within 3 points of that. They do not tell raises and all-ins apart, so nothing
-  here is fitted to them.
+  within 3 points of that. They do not tell raises and all-ins apart, so only
+  the usual bet on the flop is taken from them.
 - Bets of three times the pot and more are folded to less often than the model
   says, unless they are all-ins.
 - Nothing here looks at the cards or the board.

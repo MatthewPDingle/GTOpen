@@ -21,7 +21,8 @@ Mapping (data field -> engine field):
   flatten        = naivete by type (not measurable from stats): fish 0.55-0.75,
                    regs 0.15-0.2, nits 0.3
   postflop.cbet[F,T,R]        = bet % with the initiative
-  postflop.fold_to_bet[F,T,R] = fold % facing a bet
+  postflop.fold_to_bet[F,T,R] = fold % facing a bet of the usual size today; the
+                   flop bets of 2009 were bigger (see to_todays_bet)
   postflop.raise_bet          = raise % facing a bet (streets pooled)
   postflop.donk               = bet % without initiative (streets pooled)
 
@@ -47,6 +48,18 @@ MIN_PLAYERS = 30
 
 def r1(x, lo=0.0, hi=100.0):
     return None if x is None else round(min(hi, max(lo, x)), 1)
+
+# the average flop bet of these hands and the one the engine's number is for, in
+# pots (USUAL_BET in crates/solver/src/query.rs, docs/bet_sizes.md)
+FLOP_BET_2009, FLOP_BET = 0.6, 0.4
+
+def to_todays_bet(fold):
+    """The flop folds to the bets of 2009 as folds to the smaller ones of today:
+    the odds of a fold go with the size."""
+    if fold is None or not 0 < fold < 100:
+        return fold
+    odds = fold / (100 - fold) * FLOP_BET / FLOP_BET_2009
+    return r1(100 * odds / (1 + odds))
 
 def fmt(x):
     return 'n/a' if x is None else f"{x:.0f}%"
@@ -81,7 +94,7 @@ def entry(tname, t, mod=None):
         v = t.get(k); return r1(v) if v is not None else d
     pf = {
         'cbet': [g('cbet_flop', 60), g('cbet_turn', 50), g('cbet_river', 45)],
-        'fold_to_bet': [g('fold_vs_bet_flop', 45), g('fold_vs_bet_turn', 45), g('fold_vs_bet_river', 48)],
+        'fold_to_bet': [to_todays_bet(g('fold_vs_bet_flop', 55)), g('fold_vs_bet_turn', 45), g('fold_vs_bet_river', 48)],
         'raise_bet': r1(sum(t.get(f'raise_vs_bet_{s}') or 0 for s in ('flop', 'turn', 'river')) / 3.0),
         'donk': r1(sum(t.get(f'stab_{s}') or 0 for s in ('flop', 'turn', 'river')) / 3.0),
         'bet_size': 'min',
@@ -92,7 +105,8 @@ def entry(tname, t, mod=None):
             f"(HandHQ July 2009 via the U of Toronto PHH dataset). "
             f"First-in: raises {fmt(t.get('open_raise'))} / limps {fmt(t.get('open_limp'))}; vs limpers: iso-raises {fmt(t.get('iso_raise'))} / limps behind {fmt(t.get('limp_behind'))}; "
             f"folds to a raise {fmt(fc)} cold / {fmt(fl)} after limping; folds to a 3-bet as the raiser {fmt(f3b)}; "
-            f"c-bets the flop {fmt(t.get('cbet_flop'))} and folds to a flop bet {fmt(t.get('fold_vs_bet_flop'))}.")
+            f"c-bets the flop {fmt(t.get('cbet_flop'))} and folds to a flop bet {fmt(t.get('fold_vs_bet_flop'))}, of the bets of 2009; "
+            f"to the smaller ones of today, about {FLOP_BET * 100:.0f}% of the pot, that is {fmt(pf['fold_to_bet'][0])}.")
     return {'name': name, 'stats': stats, 'postflop': pf, 'note': note,
             'source': {'group': 'micro', 'type': tname, 'mod': mod, 'players': t['players'], 'hands': t['hands']}}
 

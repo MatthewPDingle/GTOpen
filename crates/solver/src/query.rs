@@ -1494,8 +1494,9 @@ pub struct PostflopStats {
 // How players answer a bet, counted over 8.1 million hands: docs/bet_sizes.md.
 
 /// The bet players usually meet on the flop, the turn and the river, against
-/// the pot it goes into: the one `fold_to_bet` is about.
-const USUAL_BET: [f64; 3] = [0.6, 0.55, 0.5];
+/// the pot it goes into: the one `fold_to_bet` is about. As of 2025; the flop
+/// bets of the 2009 hands were bigger, 0.6.
+const USUAL_BET: [f64; 3] = [0.4, 0.55, 0.5];
 /// How far the folds of most players follow the size of a bet: what the log
 /// odds of a fold gain per ln of the size. 1 is what a bluff of that size risks.
 const SIZE_SENSE: f64 = 1.0;

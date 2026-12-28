@@ -157,7 +157,7 @@ Where those hands leave no room, the model misses its percentage and
 target mix instead: on K72 rainbow a model folding 70% folded such hands in one
 river spot out of four.
 
-`fold_to_bet` is for a bet of the usual size, `USUAL_BET`. Every other size
+`fold_to_bet` is for a bet of the usual size of today, `USUAL_BET`. Every other size
 moves the folds, for all profiles, old ones too (`fold_at`): more to a bigger
 bet, fewer to a smaller one. An all-in counts as half its size and a raise of
 the player's own bet as 27% of it (`counts_as`), and the raises follow the hands

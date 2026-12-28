@@ -377,18 +377,18 @@ fn a_bigger_bet_folds_more_hands() {
         assert!(!far, "folds {got:?}, not {want:?}");
     };
     let rows = s.lock_profile(1, &p, Some(1)).unwrap().rows;
-    // 45% to a bet of 60%: as a bluff of the size risks, an all-in like one
+    // 45% to a bet of 40%: as a bluff of the size risks, an all-in like one
     // half as big
-    close(folds(&s), [0.31, 0.506, 0.732]);
+    close(folds(&s), [0.403, 0.605, 0.803]);
     // a fifth of the hands that stay raise, whatever the size
     let small = shares(&s, &[PathStep::Action { index: 1 }]);
     let raised = 1.0 - share_of(&small, "Fold") - share_of(&small, "Call");
-    assert!((raised - 0.2 * 0.69).abs() < 0.02, "{small:?}");
+    assert!((raised - 0.2 * 0.597).abs() < 0.02, "{small:?}");
     // the summary asks for what the sizes met here ask for, and gets it
     let row = rows.iter().find(|r| r.label == "flop fold vs bet").unwrap();
     assert!((row.achieved - row.target).abs() < 2.0, "{row:?}");
     // a raise of its own bet, of about a pot and all-in: far fewer folds
-    for (raise, want) in [(2, 0.269), (3, 0.356)] {
+    for (raise, want) in [(2, 0.356), (3, 0.453)] {
         let path = [0, 1, raise].map(|index| PathStep::Action { index });
         let fold = share_of(&shares(&s, &path), "Fold");
         assert!((fold - want).abs() < 0.02, "raise {raise}: folds {fold}");
@@ -397,7 +397,7 @@ fn a_bigger_bet_folds_more_hands() {
     // a player who minds the size more, one who does not mind it at all
     p.fold_to_pot = Some(70.0);
     s.lock_profile(1, &p, Some(1)).unwrap();
-    close(folds(&s), [0.224, 0.547, 0.870]);
+    close(folds(&s), [0.384, 0.667, 0.890]);
     p.fold_to_pot = Some(45.0);
     let rows = s.lock_profile(1, &p, Some(1)).unwrap().rows;
     for f in folds(&s) {

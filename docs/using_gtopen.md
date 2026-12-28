@@ -89,7 +89,7 @@ To study such a line, give that seat a player model that takes the action, then 
   - **Lead %** is how often the player bets first into whoever made the last bet or raise. **Stab %** is how often they bet once that player has checked, or when nobody raised.
   - **Usual bet, % of pot** puts their bets and raises on the nearest size on your menu. A player set to 75 shoves only when all-in is the nearest size.
   - A model saved before these boxes has one number for lead and stab and always uses the smallest or the largest size, until you edit it.
-  - **Fold vs bet %** is for the usual bet: about 60% of the pot on the flop, 55% on the turn and half on the river. They fold more to a bigger bet and less to a smaller one, [as players do](bet_sizes.md). An all-in counts as a bet half its size, a raise of their own bet as one about a quarter of its size. **Fold vs pot-size bet %** is a player's own number for big bets. Leave it empty for one who reacts like most. This goes for models you saved earlier too; a solve that has a model on it keeps what it was solved with.
+  - **Fold vs bet %** is for the usual bet: about 40% of the pot on the flop, 55% on the turn and half on the river. They fold more to a bigger bet and less to a smaller one, [as players do](bet_sizes.md). An all-in counts as a bet half its size, a raise of their own bet as one about a quarter of its size. **Fold vs pot-size bet %** is a player's own number for big bets. Leave it empty for one who reacts like most. This goes for models you saved earlier too; a solve that has a model on it keeps what it was solved with.
 - **Find best size** (Actions panel, at OOP's first flop decision or IP's after a check) searches for the best single bet size on the current board.
 
 ## Postflop Reports
