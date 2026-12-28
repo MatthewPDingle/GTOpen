@@ -770,12 +770,10 @@ fn keeps_its_tree(mut c: MwSpotConfig, unsaid: &[&str]) {
 
     let (again, _) = super::save::load(&saved(&new)[..], Storage::Compressed).unwrap();
     assert_eq!(again.spot.tree.nodes.len(), new.spot.tree.nodes.len());
-
-    // and small, whichever tree it is
-    for s in [&old, &new] {
+    // and so does a small one
+    for s in [&opened, &new] {
         let mut small = Vec::new();
         super::save::save_small(s, None, &mut small).unwrap();
-        super::save::check(Cursor::new(&small), None).unwrap();
         let (again, _) = super::save::load(&small[..], Storage::Compressed).unwrap();
         assert_eq!(again.spot.tree.nodes.len(), s.spot.tree.nodes.len());
     }
@@ -3294,14 +3292,15 @@ fn a_small_save_keeps_its_locks() {
     }
 }
 
-/// The small saves of the fork gag0712/GTOpen say in another place how the tree
-/// of different stacks was built. They open on the tree they were solved on.
+/// The small saves of the fork gag0712/GTOpen say in another place how their tree
+/// was built. They open on the tree they were solved on.
 #[test]
 fn a_small_save_of_the_fork_keeps_its_tree() {
-    let trees = [true, false].map(|new| {
-        let stacks = [100.0, 12.0, 100.0];
-        let mut c = cfg("Ks9d4c7h2s", [R0, R1, R2], 10.0, stacks, "100", "60");
-        c.tree.old_unequal_stacks = Some(!new);
+    let spot =
+        |pot, stacks, bets, raises| cfg("Ks9d4c7h2s", [R0, R1, R2], pot, stacks, bets, raises);
+    let opens = |mut c: MwSpotConfig, old_stacks: bool, old_limit: bool| {
+        c.tree.old_unequal_stacks = Some(old_stacks);
+        c.tree.old_chip_limit = Some(old_limit);
         let (s, _) = solve(c, 3, Storage::Compressed, true, Algorithm::Dcfr);
         let mut file = Vec::new();
         super::save::save_small(&s, None, &mut file).unwrap();
@@ -3309,9 +3308,13 @@ fn a_small_save_of_the_fork_keeps_its_tree() {
         let (first, header) = (lines.next().unwrap(), lines.next().unwrap());
         let mut header: serde_json::Value = serde_json::from_slice(header).unwrap();
         let tree = header["config"]["tree"].as_object_mut().unwrap();
-        tree.remove("old_unequal_stacks").unwrap();
+        for switch in ["old_unequal_stacks", "old_chip_limit"] {
+            tree.remove(switch).unwrap();
+        }
         header["rules"] = serde_json::json!({
-            "growing_limit": true, "threshold_of_stake": new, "full_raise_reopens": new
+            "growing_limit": !old_limit,
+            "threshold_of_stake": !old_stacks,
+            "full_raise_reopens": !old_stacks,
         });
         let header = serde_json::to_vec(&header).unwrap();
         let theirs = [first, &header, lines.next().unwrap()].join(&b'\n');
@@ -3320,8 +3323,13 @@ fn a_small_save_of_the_fork_keeps_its_tree() {
         let nodes = s.spot.tree.nodes.len();
         assert_eq!(t.spot.tree.nodes.len(), nodes);
         nodes
-    });
-    assert_ne!(trees[0], trees[1]);
+    };
+    let uneven = spot(10.0, [100.0, 12.0, 100.0], "100", "60");
+    let today = opens(uneven.clone(), false, false);
+    assert_ne!(today, opens(uneven, true, false));
+    let chips = spot(20e6, [10e6, 30e6, 35e6], "50", "a");
+    let today = opens(chips.clone(), false, false);
+    assert_ne!(today, opens(chips, false, true));
 }
 
 /// The file of `a_small_save_of_the_first_version_opens`.

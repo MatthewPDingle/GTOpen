@@ -37,7 +37,7 @@ const part = start => { const at = app.indexOf(start), end = app.indexOf('\n}', 
   const state = { builtFingerprint: 'this flop' };
   let written;
   const page = {
-    state, $: () => ({ value: 'a flop' }), sanitizeSaveName: s => s, savedSolves: [], spotPlayers: () => 2, writtenOver: () => undefined,
+    state, $: () => ({ value: 'a flop' }), sanitizeSaveName: s => s, savedSolves: [], writtenOver: () => null, spotPlayers: () => 2,
     api: { save: () => new Promise(done => { written = done; }) }, whileBusy: (button, words, work) => work(),
     clearError() {}, toast() {}, refreshSaves() {}, reportError: e => { throw e; },
   };

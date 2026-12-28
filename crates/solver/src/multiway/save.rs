@@ -135,12 +135,14 @@ pub struct MwSaveHeader {
     rules: Option<ForkRules>,
 }
 
-/// What the small saves of the fork gag0712/GTOpen say in place of
-/// `MwTreeConfig::old_unequal_stacks`: `true` for a tree built as today.
-/// (Its other rules changed together with this one.)
+/// What the small saves of the fork gag0712/GTOpen say in place of the switches
+/// for old saves in `MwTreeConfig`: `true` for a tree built as today. The first
+/// goes with `old_unequal_stacks`, the second with `old_chip_limit`.
 #[derive(Deserialize)]
 struct ForkRules {
     threshold_of_stake: bool,
+    #[serde(default)]
+    growing_limit: bool,
 }
 
 fn shape(spot: &MwSpot) -> [u64; 4] {
@@ -414,9 +416,12 @@ fn read_head(r: &mut impl BufRead) -> Result<(bool, MwSaveHeader), String> {
     let mut hdr: MwSaveHeader =
         serde_json::from_str(&line).map_err(|e| format!("bad save header: {e}"))?;
     // a save that does not say was built the old way (see the fields)
-    let old = (hdr.rules.as_ref()).is_none_or(|rules| !rules.threshold_of_stake);
-    hdr.config.tree.old_unequal_stacks.get_or_insert(old);
-    hdr.config.tree.old_chip_limit.get_or_insert(true);
+    let (old_stacks, old_limit) = match &hdr.rules {
+        Some(rules) => (!rules.threshold_of_stake, !rules.growing_limit),
+        None => (true, true),
+    };
+    hdr.config.tree.old_unequal_stacks.get_or_insert(old_stacks);
+    hdr.config.tree.old_chip_limit.get_or_insert(old_limit);
     Ok((small, hdr))
 }
 

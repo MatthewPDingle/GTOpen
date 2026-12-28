@@ -108,6 +108,8 @@ fn a_loaded_solve_plays_what_was_saved() {
                 most < 0.02 && mean < 1e-3,
                 "{board} {storage:?}: off by {most} at most, {mean} on average"
             );
+            // PRACTICE deals hands there as on the solve
+            assert!(s.can_deal_at(&[]).unwrap() && t.can_deal_at(&[]).unwrap());
         }
     }
 }
