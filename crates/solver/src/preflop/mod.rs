@@ -5933,6 +5933,7 @@ pub fn archetype_postflop(name: &str) -> crate::query::PostflopStats {
             PostflopStats {
                 cbet,
                 fold_to_bet,
+                fold_to_pot: None,
                 raise_bet,
                 // the one number older code read; kept between the two
                 donk: (lead + stab) / 2.0,

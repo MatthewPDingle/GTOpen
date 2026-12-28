@@ -3338,7 +3338,7 @@ const FIRST: &str = concat!(
     "/tests/fixtures/small_save_three_v1.bin"
 );
 
-/// A file written by the first version that had small saves (1.86.0). When
+/// A file written by the first version that had small saves (1.87.0). When
 /// this fails, people's saves no longer open: give the new kind a magic of its
 /// own and keep the old way of reading.
 #[test]

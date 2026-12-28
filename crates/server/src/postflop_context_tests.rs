@@ -54,6 +54,25 @@ fn legacy_browse_and_reports_do_not_invent_context() {
 }
 
 #[test]
+fn a_models_fold_to_a_pot_size_bet_reaches_browse_and_reports() {
+    let fold_to_pot = |stats: serde_json::Value| {
+        let mut request = serde_json::json!({ "player": 0, "stats": stats });
+        let browse: ProfileLocksRequest = serde_json::from_value(request.clone()).unwrap();
+        request["name"] = "fixture".into();
+        let villain: ReportVillain = serde_json::from_value(request).unwrap();
+        let saved = serde_json::to_value(&villain).unwrap();
+        let reloaded: ReportVillain = serde_json::from_value(saved).unwrap();
+        assert_eq!(browse.stats.fold_to_pot, reloaded.stats.fold_to_pot);
+        browse.stats.fold_to_pot
+    };
+    // a model from before the box has none, and gets none
+    assert_eq!(fold_to_pot(legacy_stats()), None);
+    let mut stats = legacy_stats();
+    stats["fold_to_pot"] = 70.5.into();
+    assert_eq!(fold_to_pot(stats), Some(70.5));
+}
+
+#[test]
 fn invalid_pot_context_is_rejected_instead_of_silently_dropped() {
     let request = serde_json::json!({
         "player": 0, "stats": legacy_stats(), "pot_type": "unknown"

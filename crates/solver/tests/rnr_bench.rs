@@ -15,6 +15,7 @@ fn station_folder() -> PostflopStats {
         contextual_betting: None,
         cbet: [75.0, 60.0, 50.0],
         fold_to_bet: [60.0, 60.0, 65.0],
+        fold_to_pot: None,
         raise_bet: 3.0,
         donk: 10.0,
         bet_size: "min".into(),

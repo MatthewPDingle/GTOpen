@@ -150,6 +150,7 @@ fn lifecycle() {
         contextual_betting: None,
         cbet: [80.0, 60.0, 40.0],
         fold_to_bet: [65.0, 60.0, 55.0],
+        fold_to_pot: None,
         raise_bet: 8.0,
         donk: 10.0,
         bet_size: "min".into(),
