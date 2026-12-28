@@ -2787,6 +2787,21 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
   #tip .mh-who .k.c3 { grid-template-columns: minmax(0, 1fr) repeat(2, min-content); }
   #tip .mh-who .k > b { white-space: normal; align-self: end; line-height: 1.3; }
 }
+/* the tip of SIZES: the user's range as a chart, each hand in the colours of
+   the sizes it bets, and its kinds of hand in words */
+#tip:has(.mh-szmap) { max-width: min(700px, calc(100% - 16px)); white-space: normal; }
+#tip .mh-szmap { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 16px; }
+#tip .mh-szmap .g { flex: none; display: grid; grid-template-columns: repeat(13, 24px); grid-auto-rows: 20px; gap: 1px; }
+#tip .mh-szmap .g i { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #1b1d1b; color: #fff; font: 500 8.5px var(--font-data); font-style: normal; letter-spacing: -.02em; }
+#tip .mh-szmap .g i.no { color: #5c5c5c; }
+#tip .mh-szmap .g i.ink { color: #000; }
+#tip .mh-szmap .g i.me { outline: 2px solid #fff; outline-offset: -2px; }
+#tip .mh-szmap .g i s { position: absolute; z-index: -1; top: 0; bottom: 0; }
+#tip .mh-szmap .ky { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 8px; margin-top: 8px; font-size: 11px; white-space: nowrap; }
+#tip .mh-szmap .ky u { display: inline-block; width: 9px; height: 9px; margin-right: 4px; border-radius: 2px; }
+#tip .mh-szmap .kd { display: grid; grid-template-columns: max-content max-content; gap: 2px 14px; white-space: nowrap; color: #b4b4b4; }
+#tip .mh-szmap .kd span:nth-child(odd) { color: var(--ink); }
+#tip .mh-szmap .kd .me { font-weight: 700; color: #fff; }
 #tip .mh-who .key { display: grid; gap: 1px; margin-top: 9px; font-size: 10.5px; line-height: 1.4; }
 #tip .mh-who .key i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 1px; background: #4a4f4b; }
 #tip .mh-who .key i.on { background: var(--c); }
@@ -2800,6 +2815,47 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-odds .bar i { border-radius: 2px; background: #6f7f92; }
 .mh-odds .bar.over i { background: #a9b8c9; }
 .mh-odds .bar u { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); border-radius: 1px; }
+/* SIZES, on the river: a column per size of bet, the check first. Tall, so
+   the WHY blocks share the column beside it. */
+.mh-whys .col { display: grid; gap: 10px; min-width: 0; }
+.mh-sizes { container-type: inline-size; }
+.mh-sizes .bh b { background: #8ccfc3; }
+.mh-sizes [data-tip] { cursor: help; }
+.sz { display: grid; grid-template-columns: minmax(96px, max-content) repeat(var(--n), minmax(0, 1fr)); gap: 4px 5px; align-items: center; padding: 9px 10px 10px; }
+.sz .l em { display: block; font-style: normal; color: var(--ink-dim); }
+.sz .l small { margin-left: 5px; font: 11px var(--font-data); color: var(--ink-dim); }
+.sz .l.dim { color: var(--ink-dim); }
+.sz .h { text-align: center; font: 600 12.5px/1.2 var(--font-body); color: var(--ink); white-space: nowrap; }
+.sz .h.best { color: #fff; }
+.sz .h small { display: block; font: 11px/16px var(--font-data); color: var(--ink-dim); }
+.sz .h.rare small { text-decoration: underline dotted; text-underline-offset: 3px; }
+.sz .h .yt { display: inline-block; padding: 1px 5px; border-radius: 3px; background: #e6e6e6; color: #111; font: 700 8.5px/12px var(--font-disp); letter-spacing: .1em; }
+.sz .ev { display: flex; flex-direction: column; justify-content: flex-end; height: 74px; }
+.sz .ev i { border-radius: 2px 2px 0 0; background: #55605a; }
+.sz .ev span { text-align: center; font: 600 12px/17px var(--font-data); font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.sz .ev.best i, .sz .pill.best { background: #35a562; }
+.sz .gap { text-align: center; font: 11px var(--font-data); font-variant-numeric: tabular-nums; color: var(--ink-dim); white-space: nowrap; }
+.sz .gap.best, .sz .pill.best { font: 700 9.5px var(--font-disp); letter-spacing: .1em; }
+.sz .gap.best { color: #5fd08d; }
+.sz .cap { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 14px; font: 700 9.5px/1.35 var(--font-disp); letter-spacing: .14em; color: var(--ink-dim); }
+.sz .cap .key { display: inline-flex; gap: 10px; font: 11px var(--font-body); letter-spacing: 0; }
+.sz .cap .key u { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 2px; }
+.sz .rp { position: relative; display: flex; height: 19px; border-radius: 2px; overflow: hidden; background: #0c0d0c; }
+.sz .rp.tot { height: 21px; }
+.sz .rp em { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 600 11px var(--font-data); font-variant-numeric: tabular-nums; color: #fff; }
+.sz .pill { height: 20px; border-radius: 3px; text-align: center; font: 600 11px/20px var(--font-data); font-variant-numeric: tabular-nums; background: #262b28; color: #b4b4b4; white-space: nowrap; }
+.sz .pill.best { line-height: 20px; color: #fff; }
+.sz-link { padding: 0; border: 0; border-bottom: 1px dotted #8ccfc3; background: none; font: 11px var(--font-body); color: #8ccfc3; cursor: help; }
+/* no room for the names beside the columns: each name over its row */
+@container (max-width: 459px) {
+  .sz { grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 3px; }
+  .sz .l { grid-column: 1 / -1; padding-top: 3px; }
+  .sz .l.top { display: none; }
+  .sz .l em { display: inline; margin-left: 6px; }
+  .sz .h { font-size: 11.5px; }
+  .sz .ev { height: 64px; }
+  .sz .ev span { font-size: 11px; }
+}
 .mh-say .ends { display: grid; grid-template-columns: repeat(4, auto); column-gap: 14px; row-gap: 6px; align-items: center; justify-content: start; margin-top: 6px; font-size: 12.5px; white-space: nowrap; }
 .mh-say .ends.runs { grid-template-columns: repeat(3, auto); }
 .mh-say .ends .a.me { font-weight: 700; }
