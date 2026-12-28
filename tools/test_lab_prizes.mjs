@@ -32,6 +32,7 @@ const icm = { payouts: [50, 30, 20], stack_off: 0.4 };
 const files = {
   'old tournament': { ...chips, icm, leaf_net_icm: 'v1' },
   'old cash game': chips,
+  'simple tournament': { ...chips, realization: 'balanced', leaf_net: undefined, icm },
   'with both': { ...chips, icm: { ...icm, stack_off_3p: 0.3 }, leaf_net_3p: 'v1' },
 };
 const built = [];
@@ -94,6 +95,10 @@ await stage('t2');
 assert.deepEqual(await build(), NEITHER, 'and with another stage, which does not bring the net either');
 await set(rate, '0.8');
 assert.deepEqual(await build(), NEITHER);
+
+// ----- one from before the nets: BUILD GAME starts a game with learned values -----
+await load('simple tournament');
+assert.deepEqual(await build(), BOTH, 'with the net and its rate, not the net alone');
 
 // ----- a scenario starts a new game -----
 await load('old tournament');

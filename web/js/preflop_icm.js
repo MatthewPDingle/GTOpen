@@ -100,7 +100,9 @@ export function icmFromConfig(cfg) {
   return {
     on: true, payouts: icm.payouts.join(', '), stage: '', edited: false,
     fieldCount: count ? String(count) : '', fieldStack: count ? String(+avg.toFixed(3)) : '',
-    stackOff: icm.stack_off === undefined ? '' : String(icm.stack_off), stackOff3: icm.stack_off_3p ?? null,
+    stackOff: icm.stack_off === undefined ? '' : String(icm.stack_off),
+    // a game from before the learned flop values is built again as a new one, with the net and its rate
+    stackOff3: icm.stack_off_3p ?? (cfg.realization === 'leafnet' ? null : undefined),
     ...bounties,
   };
 }

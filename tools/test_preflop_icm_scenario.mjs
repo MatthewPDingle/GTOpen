@@ -38,10 +38,12 @@ assert.deepEqual(rates({ stackOff: '0.4' }), [0.4, STACK_OFF_3P]);
 assert.deepEqual(rates({ stackOff: '0.8' }), [0.8, +(2 * STACK_OFF_3P).toFixed(4)]);
 assert.deepEqual(rates({ stackOff: '0' }), [0, 0], 'only the pot is at risk');
 // A loaded game keeps what it was built with: its own rate, or none.
-const loaded = icm => icmConfig(icmFromConfig({ icm: { payouts: [50, 30, 20], stack_off: 0.4, ...icm } }), 25, [], {}, true);
+const loaded = (icm, realization = 'leafnet') =>
+  icmConfig(icmFromConfig({ realization, icm: { payouts: [50, 30, 20], stack_off: 0.4, ...icm } }), 25, [], {}, true);
 assert.equal(loaded({ stack_off_3p: 0.3 }).stack_off_3p, 0.3);
 assert.equal(icmConfig(icmFromConfig({ icm: { payouts: [50, 30, 20], stack_off_3p: 0.3 } }), 25).stack_off_3p, 0.3, 'whatever a new game would get');
 assert.ok(!('stack_off_3p' in loaded({})), 'a game from before it is built again as it was');
+assert.equal(loaded({}, 'balanced').stack_off_3p, STACK_OFF_3P, 'one from before the nets is built as a new game, with both');
 assert.equal(icmConfig({ ...icmFromConfig({}), on: true, payouts: '50, 30' }, 25, [], {}, true).stack_off_3p, STACK_OFF_3P,
   'tournament payouts turned on in a loaded cash game are new');
 
