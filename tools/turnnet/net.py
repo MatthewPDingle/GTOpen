@@ -179,7 +179,7 @@ class TurnNet(nn.Module):
         self.more_rake = nn.Sequential(nn.LayerNorm(2 * d), nn.Linear(2 * d, 1)) if adds_up else None
         if adds_up:
             nn.init.zeros_(self.more_rake[1].weight)
-            nn.init.constant_(self.more_rake[1].bias, 0.35)                # about the average
+            nn.init.constant_(self.more_rake[1].bias, -0.6)                # about the average
         by_card = torch.zeros(52, HANDS)
         by_card[HIGH_T, torch.arange(HANDS)] = 1.0
         by_card[LOW_T, torch.arange(HANDS)] = 1.0
@@ -204,8 +204,10 @@ class TurnNet(nn.Module):
         kept, least = left_of_pot(x)
         range_ = (h * share[..., None]).sum(2).flatten(1)
         part = self.more_rake(range_)[:, 0].float()
-        if not self.training:                                              # free while it trains: one held to 0 to 1
-            part = part.clamp(0, 1)                                        # can get stuck at an end for good
+        # the slope keeps it learning far out, where a plain sigmoid is flat and gets stuck for good
+        part = torch.sigmoid(part) + 0.02 * part
+        if not self.training:
+            part = part.clamp(0, 1)
         both = kept - (kept - least) * part
         with torch.autocast(value.device.type, enabled=False):
             met = x.weight * meets(x.weight, self.by_card)
