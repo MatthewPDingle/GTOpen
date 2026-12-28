@@ -44,4 +44,27 @@ A tenth of the jobs is held out of every run. Half of those score a net while yo
 half is for `score --final`, once, on the net you settled on, because a net picked for its score looks better
 than it is.
 
+## The first net (28 December 2026)
+
+50,000 spots, 45,000 of them trained on. How far off it is on spots it never saw, in percent of the pot (root
+of the mean square, `train.py` says what the columns mean):
+
+| | a hand | a whole range |
+|---|---|---|
+| showdown equity alone, no net | 21.5 | 7.4 |
+| 1.4 million numbers (`--width 160 --blocks 4 --steps 26000`), `--final` | 2.0 | 0.38 |
+
+What more data brings, with a net of 0.4 million numbers and 13,000 steps each time (the spots to choose by):
+
+| trained on | a hand | a whole range |
+|---|---|---|
+| 8,000 spots | 2.38 | 0.50 |
+| 16,000 | 2.30 | 0.50 |
+| 32,000 | 2.23 | 0.45 |
+| 45,000 | 2.22 | 0.44 |
+
+On spots it trained on, the larger net is off by 1.76 a hand. So the net's size and the length of training
+count for as much as more spots of the same kind. Rates from 0.002 to 0.004 do equally well, batches of 8 to 32
+too. What these misses do to a flop solve is not known yet.
+
 Tests: `python tools/turnnet/test_turnnet.py`.
