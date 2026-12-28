@@ -1,6 +1,6 @@
 # Reports
 
-In short, the queue and time estimate, overlapped flops, turn cards, WHY, turn and river reports. Size comparisons are in [solving.md](solving.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+In short, as CSV, the queue and time estimate, overlapped flops, turn cards, WHY, turn and river reports. Size comparisons are in [solving.md](solving.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
 ## In short
 
@@ -25,6 +25,29 @@ pot-share comparisons even for old reports that stored them. Winner-take-all
 without cash bounties counts as chip EV. A size sweep keeps its internal
 scale for convergence and restores bb for display. Rebuild old reports to
 refresh stored EVs. See [Browse EV](postflop.md#browse-ev-with-payouts-or-a-side-game).
+
+## As CSV
+
+FLOPS AS CSV / HAND CLASSES AS CSV at the top right of an open report
+(`web/js/report_csv.js`, `paintCsv` in `reports.js`,
+`node tools/test_report_csv.mjs`): the flops on show at the ribbon's point as a
+file, a line per flop, or per player and kind of hand in the Hand classes view.
+Page only, from what the report stores, so old reports have it too. The button
+lies over the free end of a line that was there: nothing below moves for it.
+
+- The file says what the page says. Its first line is the page's own average
+  (`aggregate`, `poolClasses`), and a click saves what was painted last, not a
+  point that is still on its way.
+- "Weight %" is what a flop counts for in that line: its weight in the report,
+  times how often the hand gets to this point there.
+- An EV that is not in chips is named in its heading (`evMode`), and EQR is left
+  out then. The last columns say which report, which line and whose model.
+- What a report does not have is an empty field, not a 0.
+- No button in Compare, which shows two reports, or where the hand is over,
+  where a report keeps no numbers. Size comparisons and turn and river reports
+  have views of their own, without one.
+- People type names. `field` puts an apostrophe before text that a spreadsheet
+  would run as a formula.
 
 ## Queue and time estimate
 

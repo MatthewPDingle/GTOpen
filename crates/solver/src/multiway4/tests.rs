@@ -2,13 +2,13 @@ use super::*;
 use crate::{
     cards::*,
     evaluator::evaluate7,
+    exit::Exit,
     icm::{
         bounty::Bounties,
         postflop::{IcmPricer, PostflopIcm},
     },
     parse_sizes,
 };
-use solver::Exit;
 use tree::{Kind, Node};
 
 fn spot_config(board: &str, ranges: [&str; 4], bets: &str, raises: &str) -> Mw4SpotConfig {

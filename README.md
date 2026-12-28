@@ -147,6 +147,7 @@ Solve the setup across a 47, 95, 184 or 1,755 flop subset and read strategy, EV,
 - **Compare** puts two reports side by side at the same node, for example two size menus or two rake structures.
 - **Against a player model** runs the report against a player model, with the same trust dial.
 - **Find the best bet size** finds the best single size on each flop, marks the sizes the solves cannot separate, and shows the EV given up by always using one size.
+- **As CSV.** Save the flops or the hand classes at the node you are reading for a spreadsheet.
 - **Queue.** One report runs at a time. More can be added while it runs, and the form says about how long a new one will take.
 
 ![Postflop Reports, Why view: what the bets gain and cost by hand class over the 47 flops](docs/screenshots/reports-why.png)
@@ -201,6 +202,7 @@ The table is dealt, you act, and the solve's answer comes after you do: its mix 
 - **Close ones.** Deals only cards whose two best actions are nearly equal in EV.
 - **How it went.** The share played as the solve, the big blinds given up beside what the same hands cost at the table, and the misses, which can be dealt again on their own.
 - **What has no price.** An action the range takes less than 5% of the time after the flop has no trained line behind it. Choosing one counts as a miss with no cost shown, and the hand ends there.
+- **Read the player.** Needs no solve. You watch a stranger for 12, 25 or 60 hands at a live table and say which of [seven player types](docs/player_types.md) they are. The answer shows how likely each type is after exactly those hands, what gave the stranger away and what to do against them, and it prices a wrong read in bb/100.
 
 *Screenshots are from version 1.50 (December 2026). The hands in the My Hands pictures are made up.*
 

@@ -44,7 +44,7 @@ const view = path => {
 const ok = data => reply(200, data);
 const refused = (status, why) => ({ ok: false, status, headers: { get: () => 'text/plain' }, text: async () => why });
 function answer(path, body, expected) {
-  if (path === '/api/version') return ok({ version: '1', server_level: old ? 55 : 56 });
+  if (path === '/api/version') return ok({ version: '1', server_level: old ? 56 : 57 });
   if (path === 'status') {
     return ok(open ? { ...stamp(), state: open.state, iteration: open.iteration, published_iteration: open.iteration, hero: null, ...says() } : { session_id: 'none', revision: 0 });
   }
