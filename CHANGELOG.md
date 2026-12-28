@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.92.0 - 2026-12-29
+## 1.93.0 - 2026-12-29
 
 - Walk a line in Browse and in the Preflop Lab with the keys of Practice: F folds, C checks or calls, A goes all-in, R makes the one bet or raise there is, and 1, 2 and 3 choose among several. ← (or Backspace) goes back a decision, → goes forward again. In Browse each action shows its key, in the Preflop Lab the tip on it says so.
 - Browse: + and − put the next higher or lower card on the turn or the river and stay at the decision you are looking at, so one press shows how the play changes with the card. Whose hands you see and the action you picked stay too. This works with two, three and four players.
@@ -12,6 +12,8 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Browse: a double click on the arrow of an action could go two decisions on. It is one step now.
 - Browse: the FILTER tag on an action you picked no longer covers its name.
 - Refresh the page to get this. Thanks to gag0712, who built it (pull request 437).
+
+## 1.92.0 - 2026-12-29
 
 - Reports: take a report into a spreadsheet. FLOPS AS CSV, at the top right of an open report, saves a line for each flop: both players' equity, EV and EQR, and how often each action is taken. The first line is all the flops together, as on the page.
 - In the Hand classes view the button gives the hand classes instead: every kind of hand on each flop, for both players, with its share of the range, EV, equity and actions.
