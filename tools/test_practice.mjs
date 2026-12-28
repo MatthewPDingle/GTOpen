@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {
   leadTo, answered, graded, gradeOf, worstOf, buttonsOf, question, storyOf, plainOdds, solveHand, preflopHand, endingOf,
-  leakRound, mixRound, roundSum, roundRecord, spotWords, didThen, stepOf,
+  leakRound, mixRound, roundSum, roundRecord, spotWords, didThen, stepOf, drillTitle,
 } from '../web/js/practice_deck.js';
 import { leaksOf } from '../web/js/hand_leaks.js';
 import { replayFrames } from '../web/js/hand_replay.js';
@@ -180,5 +180,16 @@ assert.match(sum.pattern, /^All 3 of your misses were calls/);
 const rec = roundRecord({ id: 'a', at: 'x', kind: 'leak', title: 'T' }, sum);
 assert.deepEqual([rec.hands, rec.right, rec.lost, rec.was], [4, 1, 4.5, 6]);
 assert.equal(roundRecord({ id: 'a' }, roundSum([])).was, null);
+
+// ------------------------------------------------- a drill's name, from Browse --
+const at = (player, street, actions = [], chosen = null) => ({ kind: 'action', player, street, actions, chosen });
+const acts = [{ kind: 'check', label: 'Check' }, { kind: 'bet', label: 'Bet 5 (50%)' }, { kind: 'raise', label: 'Raise 12.5' }, { kind: 'bet', label: 'All-in 20' }];
+const names = ['BB', 'BTN'], drilled = (...h) => drillTitle(names, h);
+assert.equal(drilled(at(0, 0, acts)), 'BTN vs BB, first to act on the flop');
+assert.equal(drilled(at(0, 0, acts, 0), at(1, 0)), 'BTN vs BB, after a check');
+assert.equal(drilled(at(0, 0, acts, 1), at(1, 0)), 'BTN vs BB, facing a bet of 5 (50%)');
+assert.equal(drilled(at(0, 0, acts, 1), at(1, 0, acts, 2), at(0, 0)), 'BTN vs BB, facing a raise to 12.5');
+assert.equal(drilled(at(0, 0, acts, 3), at(1, 0)), 'BTN vs BB, facing an all-in');
+assert.equal(drilled(at(1, 0, acts, 0), { kind: 'card', card: '2c', street: 1 }, at(0, 1)), 'BTN vs BB, first to act on the turn', 'what was done on the flop is not faced on the turn');
 
 console.log('practice: ok');
