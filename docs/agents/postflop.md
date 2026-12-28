@@ -157,6 +157,17 @@ Where those hands leave no room, the model misses its percentage and
 target mix instead: on K72 rainbow a model folding 70% folded such hands in one
 river spot out of four.
 
+## Setup and the held spot
+
+RE-SOLVE goes on only while Setup describes the spot the server holds
+(`spotFingerprint` in app.js); else it builds anew and the solution, the locks
+and the trust level are gone. A held or saved spot can write the same thing
+another way, so whatever fills Setup from one passes `{ saved: true }` to the
+range editor, which then gives that text back until the range is edited. The
+raise cap of a two-player spot is kept the same way, since Setup has no field
+for it. Tests: `node tools/test_range_editor.mjs`,
+`node tools/test_open_in_browse.mjs`.
+
 ## Position names
 
 Position names of a two-player spot (BB, BTN; `web/js/positions.js`,

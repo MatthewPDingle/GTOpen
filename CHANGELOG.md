@@ -11,6 +11,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Two- and three-player spots give the same results as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull requests 379 and 389).
 
+## 1.78.2 - 2026-12-28
+
+- A loaded solve could say "SETUP changed" though nobody had touched it, and the button then built the spot anew: the solution, the locks and the player model were gone. It happened when a range held a hand at less than 0.05%, as ranges copied in from elsewhere can, and with solves saved by the command-line tool. Refreshing the page had the same effect. Now such a solve goes on with RE-SOLVE like any other, for two players and for three.
+- Loading a solve, or solving again, at the very moment WHY finishes its work no longer leaves WHY's copy of the old solve in memory.
+- Thanks to Atatapupu, who found both (pull request 385). The first one works after a refresh of the page, the second the next time GTOpen is restarted.
+
 ## 1.78.1 - 2026-12-28
 
 - With tournament payouts or a side game, folding now reads 0.00 after the flop, as it always has in a cash game. Every other EV says how much better or worse than folding it is. Before, the numbers were off by the same amount for every action: too high with payouts, by up to several bb near the final table, and too low in side games. A losing call could look like a winning one.

@@ -480,7 +480,7 @@ async function fillMultiwayForm(spot, { ranges = true } = {}) {
   syncSeatNames();
   if (ranges) {
     if (n === 4) await fillFourRanges(spot);
-    else for (let i = 0; i < n; i++) await editor.setRangeText(firstSlot(n) + i, spot.ranges[i] || '');
+    else for (let i = 0; i < n; i++) await editor.setRangeText(firstSlot(n) + i, (spot.ranges || [])[i] || '', { saved: true });
     if (setupPlayers === n) selectRangeTab(firstSlot(n));
   }
 }
@@ -522,9 +522,9 @@ async function applySpotToSetup(spot, { ranges = true } = {}) {
   }
   if (ranges) {
     editor.setPlayer(1);
-    await editor.setWeightsFromText(spot.range_ip || '');
+    await editor.setWeightsFromText(spot.range_ip || '', { saved: true });
     editor.setPlayer(0);
-    await editor.setWeightsFromText(spot.range_oop || '');
+    await editor.setWeightsFromText(spot.range_oop || '', { saved: true });
     selectRangeTab(0);
   }
   refreshSession();
@@ -546,19 +546,22 @@ const lastSpot4 = lastBuilt(4);
 // reload must solve what the user configured, not the demo — else demo
 // defaults so the app is usable immediately
 const rangesReady = editor.setWeightsFromText(lastSpot && lastSpot.range_oop ? lastSpot.range_oop :
-  '55-22,A8s-A2s,K9s-K6s,Q9s-Q6s,J9s-J7s,T8s+,97s+,86s+,75s+,64s+,54s,AJo-A8o,KTo-K9o,QTo+,JTo,T9o,98o'
+  '55-22,A8s-A2s,K9s-K6s,Q9s-Q6s,J9s-J7s,T8s+,97s+,86s+,75s+,64s+,54s,AJo-A8o,KTo-K9o,QTo+,JTo,T9o,98o',
+  { saved: !!lastSpot?.range_oop }
 ).then(() => {
   editor.setPlayer(1);
   document.querySelectorAll('.rtab').forEach(x =>
     x.classList.toggle('active', x.dataset.player === '1'));
   return editor.setWeightsFromText(lastSpot && lastSpot.range_ip ? lastSpot.range_ip :
-    '22+,A2s+,K6s+,Q8s+,J8s+,T8s+,97s+,87s,76s,65s,A8o+,KTo+,QTo+,JTo');
+    '22+,A2s+,K6s+,Q8s+,J8s+,T8s+,97s+,87s,76s,65s,A8o+,KTo+,QTo+,JTo',
+    { saved: !!lastSpot?.range_ip });
 }).then(() => {
   editor.setPlayer(0);
   document.querySelectorAll('.rtab').forEach(x =>
     x.classList.toggle('active', x.dataset.player === '0'));
-  return Promise.all(THREE_RANGES.map((range, i) =>
-    editor.setRangeText(THREE_SLOT + i, lastSpot3?.ranges[i] || range).catch(() => {})));
+  // the three-player ranges: the last-built ones, else the demo defaults
+  return Promise.all([0, 1, 2].map(i =>
+    editor.setRangeText(THREE_SLOT + i, lastSpot3?.ranges?.[i] || THREE_RANGES[i], { saved: !!lastSpot3?.ranges?.[i] }).catch(() => {})));
 }).then(() => {
   if (setupPlayers > 2 && editor.player < THREE_SLOT) selectRangeTab(firstSlot(setupPlayers));
   refreshSession();
@@ -762,7 +765,7 @@ function currentSpotRequest({ quiet = false } = {}) {
       ...sideGame,
     };
   }
-  return {
+  const request = {
     board: state.board.join(''),
     range_oop: editor.textFor(0),
     range_ip: editor.textFor(1),
@@ -780,6 +783,14 @@ function currentSpotRequest({ quiet = false } = {}) {
     // labels only (not part of the fingerprint below): BB, BTN, …
     ...(serverKeepsPositions && positionNames() ? { positions: positionNames() } : {}),
   };
+  // SETUP has no raise cap for two players. A spot that solve-cli saved can
+  // have another one: keep it for as long as nothing else was edited.
+  const cap = state.built && !isThreeWay(state.builtSpot) ? state.builtSpot?.max_raises : null;
+  if (cap != null && cap !== request.max_raises) {
+    const held = { ...request, max_raises: cap };
+    if (spotFingerprint(held) === state.builtFingerprint) return held;
+  }
+  return request;
 }
 
 /** Canonical fingerprint of a SpotRequest: fixed field order + normalized

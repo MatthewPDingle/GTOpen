@@ -548,6 +548,18 @@ fn a_damaged_trust_level_is_a_load_error() {
         let err = Solver::load(path).err().expect("load must fail");
         assert!(err.starts_with("bad header:"), "{field}: {err}");
     }
+    // the first line promises a level, and the header has none
+    let mut header: serde_json::Value = serde_json::from_slice(&good[10..end]).unwrap();
+    let fields = header.as_object_mut().unwrap();
+    assert!(fields.remove("trust").is_some() && fields.remove("free_villain").is_some());
+    let bad = [
+        &good[..10],
+        &serde_json::to_vec(&header).unwrap(),
+        &good[end..],
+    ];
+    std::fs::write(path, bad.concat()).unwrap();
+    let err = Solver::load(path).err().expect("load must fail");
+    assert!(err.contains("trust level of this save is missing"), "{err}");
     // cut off inside the free villain's arenas
     std::fs::write(path, &good[..good.len() - 4]).unwrap();
     assert!(Solver::load(path).is_err());
