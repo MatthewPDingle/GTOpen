@@ -1,3 +1,10 @@
+# The page tests cut functions out of the source by "\n", and sh does not run CRLF scripts.
+*.js text eol=lf
+*.mjs text eol=lf
+*.sh text eol=lf
+# Hand histories as the sites write them.
+tools/fixtures/** -text
+
 # These artifacts are identified by byte hashes; checkout must preserve them.
 cache/contextual/*.json -text
 cache/realization_fit.json -text
