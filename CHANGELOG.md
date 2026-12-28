@@ -2,6 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.79.2 - 2026-12-28
+
+- Three players: a save keeps its name in any alphabet. Letters outside a to z became dashes, so two Korean or Greek names of the same length were one save, and the second replaced the first without asking.
+- Three players in big tournament chips: with stacks of about ten million and more GTOpen could close when you built the spot, or a player who was all in was asked to raise once more by a tiny part of a chip. Such a spot is now the same as in smaller numbers. Saves from before open as they were.
+- A save, a Preflop Lab game or a report that was deleted while it was still in your list: opening it said "No such file or directory (os error 2)". It now says that it is not there any more, and the list lets go of it.
+- Preflop Lab: "Frozen (as solved)" on the seat that HERO is on holds that seat as the table was solved. It was held at HERO's best answer to the others instead, or refused right after you chose HERO. Where only HERO was solved, because every other seat follows a player model, it keeps what HERO plays.
+- Practice: a hand dealt before you opened another spot could go on in the new one. It now always says that another spot was opened.
+- SAVE asks before it replaces a save whose name differs only in upper and lower case, such as "BTN vs BB" and "btn vs bb": Windows and macOS keep the two as one file, and the first was gone without a question. This goes for solves, the Preflop Lab and reports; a session in My Hands gets a number.
+- The question before SAVE is there after a refresh of the page, the rest the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.79.1 - 2026-12-28
 
 - My Hands and Practice, ODDS: when you face a bet on the river or an all-in, no betting is left after your call, so EQR is under 100% only because of rake. The EQR line now says so ("40% equity × 97% after rake = 39% of the pot") and the tip on EQR says about how many bb of the pot the rake takes.
