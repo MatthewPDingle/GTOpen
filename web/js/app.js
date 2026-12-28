@@ -25,6 +25,7 @@ import { initVersion } from './version.js';
 import { initShare, SHARE_LEVEL } from './share.js';
 import { cleanName, cleanPositions, sidesText, tabLabel, withPositions } from './positions.js';
 import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
+import { openBrowse, HANDS_OFF } from './live_solve.js';
 
 const $ = id => document.getElementById(id);
 initTooltips();
@@ -1333,6 +1334,9 @@ async function startSolve() {
     state.solved = false;
     state.saved = false;
     toast('solving…');
+    solveTarget = +$('run-target').value;
+    browseOpener = { target: solveTarget };
+    lastTouch = 0; // the press on SOLVE is not somebody busy with the page
     startPolling();
   } catch (e) {
     reportError(e, startSolve);
@@ -1358,11 +1362,42 @@ let firstPoll = true;
 /** The last solve error put in the error bar (a three-player solve that
  *  could not run says so in its status). */
 let solveErrorShown = '';
+/** The aim of the solve started on this page (% of the pot); after a refresh
+ *  of the page nobody knows it, and the line in Browse leaves it out. */
+let solveTarget = null;
 
 // iterations/sec from successive status polls (client-side delta, so it
 // survives resumed solves where iteration is cumulative but elapsed resets);
 // lightly smoothed to keep the readout steady.
 let ipsPrev = null, ipsEma = null;
+
+// Browse opens by itself once per solve started here, when the solve is close
+// enough to read (live_solve.js): never from another tab, never off somebody
+// who is using this one.
+let browseOpener = null; // { target } until it has opened, or need not
+let lastTouch = 0, pointerDown = false;
+for (const ev of ['pointerdown', 'pointerup', 'pointercancel', 'keydown', 'input', 'wheel', 'touchmove']) {
+  window.addEventListener(ev, () => {
+    lastTouch = Date.now();
+    if (ev.startsWith('pointer')) pointerDown = ev === 'pointerdown';
+  }, { capture: true, passive: true });
+}
+function busyOnSetup() {
+  return pointerDown || Date.now() - lastTouch < HANDS_OFF || state.drift || state.building ||
+    /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+}
+function maybeOpenBrowse(st) {
+  if (!browseOpener) return;
+  const tab = document.querySelector('.tab.active')?.dataset.tab;
+  const what = openBrowse({ st, target: browseOpener.target, tab, busy: busyOnSetup() });
+  if (what === 'wait') return;
+  browseOpener = null;
+  if (what !== 'open') return;
+  showTab('browse');
+  window.scrollTo(0, 0); // SOLVE is far down the page on a phone
+  if (st.state === 'running') toast('close enough to browse \u2014 the solve goes on');
+}
+
 function updateIps(st) {
   const el = $('ips-now');
   if (!el) return;
@@ -1451,6 +1486,7 @@ async function pollStatus(epoch = statusPollEpoch) {
     state.builtSpot = st.spot_request;
   }
   state.running = st.state === 'running';
+  browser.followSolve(st, solveTarget); // before anything is read below: it counts as this accurate
   $('mem-info').textContent = st.tree ? detailLine(st.tree, st) : '';
   browser.seats = isMultiway(st.spot_request) ? cleanSeats(st.spot_request.seats, spotPlayers()) : null;
   renderFourResults($('four-results'), st, browser.seats);
@@ -1477,10 +1513,11 @@ async function pollStatus(epoch = statusPollEpoch) {
       state.solved = true;
       const measured = st.exploit_pct > 0 || st.history?.length ? `exploitability ${st.exploit_pct.toFixed(3)}% pot` : 'accuracy not measured yet';
       toast(`solve ${st.state} — ${measured}${st.fit_note ? ` · ${st.fit_note}` : ''}`);
-      if ($('view-browse').classList.contains('active')) browser.refresh();
+      if ($('view-browse').classList.contains('active')) browser.reread();
     }
     if (state.polling !== null) stopPolling(epoch);
   }
+  maybeOpenBrowse(st);
   // first poll after the page loads: the page opens on the Preflop Lab
   // unless this is a refresh (then the tab it was on) or a link to a Browse
   // node (start_tab.js). AFTER state.solved is settled above, so the tab
@@ -1755,6 +1792,7 @@ const trustDial = initTrust($('trust-panel'), {
     });
     state.solved = false;
     state.saved = false;
+    solveTarget = +$('run-target').value;
     toast('trust sweep: solving each level…');
     startPolling();
   },

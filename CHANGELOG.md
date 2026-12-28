@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.85.0 - 2026-12-28
+## 1.86.0 - 2026-12-28
 
 - Saved solves after the flop are 20 to 50 times smaller now, for two players and for three. A flop that took 1.2 GB takes 23 MB. A solve with a player model gets 3 to 5 times smaller, because the model's plays are kept in full.
 - A save holds how often each hand takes each action, to about a tenth of a percent. Everything works as soon as you open it: every street, EVs, EXPLOIT, WHY, reports, your locks, and a player model you trust only in part. A new player model plays on an opened save as it would on the solve itself.
@@ -12,6 +12,16 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Your old saves open as before and stay as they are. Open one and press SAVE to make it small. An older GTOpen cannot open the new files.
 - Four-player solves are saved as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.85.0 - 2026-12-28
+
+- After the flop, Browse now opens by itself as soon as a solve is close enough to read, at about 1.5% of the pot. The solve goes on to your target underneath and ends with the same result as before. This works for two and for three players, not for four yet.
+- It opens once per solve, and only from Setup/Solve Postflop. If you are on another tab, you stay there. If you are typing, have changed the setup or have just clicked or scrolled, it waits.
+- While the solve runs, a line over the grid says how accurate the numbers you see are, and that how often a hand bets can still change a lot. They refresh by themselves as the solve gets better. Your line, the hand you picked, your filters and your place on the page stay as they are.
+- With two players you can set locks meanwhile, and the solve starts again with them. WHY and the turn and river reports wait for the end of the solve and say so.
+- With a graphics card, the first numbers of a big flop now wait until they say something, and much better ones follow sooner. Before, the first ones could stay on screen for a long time.
+- Without a graphics card, Browse now answers while a two-player solve runs. Before, a decision could stay empty until the solve was over.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 405).
 
 ## 1.84.0 - 2026-12-28
 

@@ -61,6 +61,8 @@ mod multiway4_tests;
 mod preflop_preview_tests;
 
 #[cfg(test)]
+mod browse_live_tests;
+#[cfg(test)]
 mod postflop_context_tests;
 #[cfg(test)]
 mod preflop_lock_tests;
@@ -205,6 +207,28 @@ fn pf_solver_lock(
 fn pf_yield_to_waiters() {
     for _ in 0..200 {
         if PF_WAITERS.load(Ordering::SeqCst) == 0 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// The same handoff for the two-player postflop solver: Browse is open while
+/// its solve runs. Handlers lock through `browse_lock`; the CPU solve gives
+/// way to them between rounds (`yield_to_browse`). Without it one node of a
+/// flop being solved on the CPU was answered only when the solve ended.
+static BROWSE_WAITERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn browse_lock(m: &Mutex<Solver>) -> std::sync::MutexGuard<'_, Solver> {
+    BROWSE_WAITERS.fetch_add(1, Ordering::SeqCst);
+    let g = lock_unpoisoned(m);
+    BROWSE_WAITERS.fetch_sub(1, Ordering::SeqCst);
+    g
+}
+
+fn yield_to_browse() {
+    for _ in 0..200 {
+        if BROWSE_WAITERS.load(Ordering::SeqCst) == 0 {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
@@ -665,6 +689,12 @@ struct StatusInfo {
     solves: u32,
     exploit_chips: f64,
     exploit_pct: f64,
+    /// How accurate the strategies Browse reads are while a solve runs (% of
+    /// the pot, as last measured before they were copied for it). None until
+    /// this solve has some to show, and again once a lock or the trust level
+    /// changes: what is there then answers the game before.
+    #[serde(default)]
+    shown_pct: Option<f64>,
     elapsed_secs: f64,
     history: Vec<HistoryPoint>,
     tree: Option<TreeInfo>,
@@ -1375,7 +1405,8 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
     });
     let first_trust = sweep_levels.as_ref().map(|l| l[0]).or(req.trust);
 
-    {
+    // SOLVE once more goes on from the answer that is there
+    let goes_on = {
         let mut solver = lock_unpoisoned(&session.solver);
         // A loaded save can already select PCFR+ without prediction arenas.
         // Gate the effective algorithm even when the request omits it.
@@ -1454,7 +1485,8 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
         if let Some(t) = first_trust {
             solver.set_trust(Some(t)).map_err(bad_request)?;
         }
-    }
+        solver.iteration > 0 && !solver.locks_moved()
+    };
 
     session.stop.store(false, Ordering::Relaxed);
     state.discard_solve.store(false, Ordering::Relaxed);
@@ -1472,6 +1504,8 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
         status.gpu = false;
         status.gpu_note = String::new();
         status.error = String::new();
+        // what Browse reads until there is something newer
+        status.shown_pct = (goes_on && status.exploit_pct > 0.0).then_some(status.exploit_pct);
         status.history.clear();
         status.fit_note = String::new();
         if let Some(t) = first_trust {
@@ -1653,6 +1687,7 @@ fn finish_level(
     st.trust = Some(t);
     // each level converges from its own restart: a fresh chart per level
     st.history.clear();
+    st.shown_pct = None;
     true
 }
 
@@ -1687,6 +1722,7 @@ fn record_last_measurement(
     elapsed: f64,
 ) {
     let pct = exploit / pot * 100.0;
+    st.shown_pct = Some(pct);
     st.iteration = iteration;
     st.exploit_chips = exploit;
     st.exploit_pct = pct;
@@ -1757,6 +1793,7 @@ fn cpu_solve_loop(
             st.state = "stopped".to_string();
             break;
         }
+        yield_to_browse();
         let (it, epoch) = {
             let mut s = lock_unpoisoned(solver);
             if s.locks_moved() {
@@ -1774,7 +1811,9 @@ fn cpu_solve_loop(
             base = it - 1;
             plan.restart(base);
             level_start = std::time::Instant::now();
-            lock_unpoisoned(&app.status).history.clear();
+            let mut st = lock_unpoisoned(&app.status);
+            st.history.clear();
+            st.shown_pct = None;
         }
         let run_it = it.saturating_sub(base);
         if plan.due(it) || run_it >= req.max_iterations {
@@ -1790,6 +1829,7 @@ fn cpu_solve_loop(
             st.iteration = it;
             st.exploit_chips = e;
             st.exploit_pct = pct;
+            st.shown_pct = Some(pct);
             st.elapsed_secs = start.elapsed().as_secs_f64();
             st.history.push(HistoryPoint {
                 iteration: it,
@@ -1800,6 +1840,11 @@ fn cpu_solve_loop(
             if (pct <= req.target_exploit_pct && on_target) || run_it >= req.max_iterations {
                 drop(st);
                 let mut s = lock_unpoisoned(solver);
+                if s.locks_moved() || s.average_epoch != epoch {
+                    // a lock or the dial moved during this check: not in the
+                    // answer yet, so the solve is not over
+                    continue;
+                }
                 let readout = s.trust_readout().ok();
                 if finish_level(
                     &mut s,
@@ -1814,12 +1859,10 @@ fn cpu_solve_loop(
                     level_start = std::time::Instant::now();
                     continue;
                 }
-                let note = {
-                    let note = finish_fits(&mut s);
-                    s.ensure_symmetric();
-                    note
-                };
-                drop(s);
+                let note = finish_fits(&mut s);
+                s.ensure_symmetric();
+                // (the solver is held until it says so: the next lock finds a
+                // solve that is over)
                 let mut st = lock_unpoisoned(&app.status);
                 end_fits_status(&mut st, note);
                 st.state = "done".to_string();
@@ -2048,8 +2091,11 @@ fn gpu_solve_inner(
                 // averages: the budget and chart start again
                 base = gpu.iteration;
                 plan.restart(base);
+                copies = CopyPace::new();
                 level_start = std::time::Instant::now();
-                lock_unpoisoned(&app.status).history.clear();
+                let mut st = lock_unpoisoned(&app.status);
+                st.history.clear();
+                st.shown_pct = None;
                 restarted = true;
             } else if stopping {
                 // an accuracy measured in this very round is without the locks
@@ -2148,6 +2194,7 @@ fn gpu_solve_inner(
                 (e, finished, fits, note)
             };
             let pct = e / pot * 100.0;
+            copies.measured(pct);
             let mut st = lock_unpoisoned(&app.status);
             st.iteration = it;
             st.exploit_chips = e;
@@ -2163,6 +2210,7 @@ fn gpu_solve_inner(
             st.fits = fits;
             end_fits_status(&mut st, note);
             if finished {
+                st.shown_pct = Some(pct);
                 st.state = "done".to_string();
                 return Ok(());
             }
@@ -2170,7 +2218,8 @@ fn gpu_solve_inner(
             if run_it % QUEUED_ROUNDS == 0 {
                 gpu.synchronize()?;
             }
-            if copies.due() {
+            let mut copied = false;
+            if copies.due_to_read() {
                 // FULL sync, not strategy-only: keeps mid-solve browsing
                 // fresh, and leaves a coherent regret+strategy checkpoint
                 // for the CPU fallback (a strategy-only sync would strand
@@ -2179,8 +2228,12 @@ fn gpu_solve_inner(
                 gpu.synchronize()?;
                 let mut s = lock_unpoisoned(solver);
                 copies.copied(|| gpu.sync_to_cpu(&mut s))?;
+                copied = true;
             }
             let mut st = lock_unpoisoned(&app.status);
+            if copied {
+                st.shown_pct = st.history.last().map(|h| h.exploit_pct);
+            }
             st.iteration = it;
             st.elapsed_secs = start.elapsed().as_secs_f64();
         }
@@ -2289,7 +2342,7 @@ async fn get_node(
 ) -> Result<Json<NodeReply>, ApiError> {
     let (solver, solve) = practice::named_solve(&state)?;
     let view = tokio::task::spawn_blocking(move || {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = browse_lock(&solver);
         s.ensure_symmetric();
         Ok::<_, String>(NodeReply {
             view: s.node_view(&req.path)?,
@@ -3780,7 +3833,7 @@ async fn profile_locks(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (solver, lock_gen) = session_solver(&state)?;
     let (summary, history) = tokio::task::spawn_blocking(move || {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = browse_lock(&solver);
         let who = if req.player == 0 { "OOP" } else { "IP" };
         let label = match req.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
             Some(name) => format!("Profile locks · {who} = {name}"),
@@ -3809,7 +3862,7 @@ async fn profile_locks_clear(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (solver, lock_gen) = session_solver(&state)?;
     let (n, history) = tokio::task::spawn_blocking(move || {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = browse_lock(&solver);
         let n = s.record_lock_edit(|s| {
             Ok((s.clear_profile_locks(), "Clear profile locks".to_string()))
         })?;
@@ -3850,7 +3903,7 @@ async fn set_trust(
     }
     let (solver, lock_gen) = session_solver(&state)?;
     let villain = tokio::task::spawn_blocking(move || {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = browse_lock(&solver);
         s.set_trust(req.trust)?;
         Ok::<_, String>(s.read_villain())
     })
@@ -3861,19 +3914,23 @@ async fn set_trust(
     lock_gen.fetch_add(1, Ordering::Relaxed);
     let mut st = lock_unpoisoned(&state.status);
     st.trust = req.trust;
-    // the readout describes the old level until the next solve ends
+    // the readout describes the old level until the next solve ends, and so
+    // does the accuracy of what Browse reads until the next check
     st.trust_readout = None;
+    st.shown_pct = None;
     Ok(Json(
         serde_json::json!({"trust": req.trust, "villain": villain}),
     ))
 }
 
-/// Locks changed under the readout: it no longer describes the solve, and
-/// the last sweep curve no longer describes the read. (A plain solve keeps
-/// the curve: pick a level on it, then RE-SOLVE.)
+/// Locks changed under the readout: it no longer describes the solve, nor
+/// does the accuracy of what Browse reads, and the last sweep curve no longer
+/// describes the read. (A plain solve keeps the curve: pick a level on it,
+/// then RE-SOLVE.)
 fn clear_trust_readout(state: &AppState) {
     let mut st = lock_unpoisoned(&state.status);
     st.trust_readout = None;
+    st.shown_pct = None;
     if st.trust_sweep.as_ref().is_some_and(|w| !w.running) {
         st.trust_sweep = None;
     }
@@ -6478,7 +6535,7 @@ async fn exploit_view(
             .ok_or_else(|| bad_request("no spot built yet"))?
     };
     let view = tokio::task::spawn_blocking(move || {
-        let s = lock_unpoisoned(&solver);
+        let s = browse_lock(&solver);
         s.exploit_view(&req.path, req.exploiter as usize)
     })
     .await
@@ -6543,7 +6600,7 @@ async fn lock_node(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (solver, lock_gen) = session_solver(&state)?;
     let (frozen, history) = tokio::task::spawn_blocking(move || {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = browse_lock(&solver);
         let at = if req.label.is_empty() {
             s.path_description(&req.path)?
         } else {
@@ -6596,7 +6653,7 @@ async fn start_fit(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (solver, lock_gen) = session_solver(&state)?;
     let (frozen, fits, history) = tokio::task::spawn_blocking(move || {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = browse_lock(&solver);
         let at = if req.label.is_empty() {
             s.path_description(&req.path)?
         } else {
@@ -6645,7 +6702,7 @@ async fn cancel_fit(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (solver, lock_gen) = session_solver(&state)?;
     let (removed, fits) = tokio::task::spawn_blocking(move || {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = browse_lock(&solver);
         let removed = match &req.path {
             Some(p) => s.remove_fit(p)? as usize,
             None => s.clear_fits(),
@@ -6666,7 +6723,7 @@ async fn list_fits(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<solver::fit::FitView>>, ApiError> {
     let (solver, _) = session_solver(&state)?;
-    let fits = tokio::task::spawn_blocking(move || lock_unpoisoned(&solver).fits_view())
+    let fits = tokio::task::spawn_blocking(move || browse_lock(&solver).fits_view())
         .await
         .map_err(|e| bad_request(e.to_string()))?;
     Ok(Json(fits))
@@ -6678,7 +6735,7 @@ async fn unlock_node(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (solver, lock_gen) = session_solver(&state)?;
     let (removed, history) = tokio::task::spawn_blocking(move || {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = browse_lock(&solver);
         let label = format!("Unlock · {}", s.path_description(&req.path)?);
         let removed = s.record_lock_edit(|s| Ok((s.unlock_node(&req.path)?, label)))?;
         Ok::<_, String>((removed, s.lock_history()))
@@ -6697,7 +6754,7 @@ async fn lock_history(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<solver::LockHistoryView>, ApiError> {
     let (solver, _) = session_solver(&state)?;
-    let view = tokio::task::spawn_blocking(move || lock_unpoisoned(&solver).lock_history())
+    let view = tokio::task::spawn_blocking(move || browse_lock(&solver).lock_history())
         .await
         .map_err(|e| bad_request(e.to_string()))?;
     Ok(Json(view))
@@ -6711,7 +6768,7 @@ async fn lock_history_step(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (solver, lock_gen) = session_solver(&state)?;
     let (label, history) = tokio::task::spawn_blocking(move || {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = browse_lock(&solver);
         let label = if undo {
             s.undo_lock_edit()
         } else {
@@ -6752,7 +6809,7 @@ async fn list_locks_detail(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<solver::LocksView>, ApiError> {
     let (solver, _) = session_solver(&state)?;
-    let view = tokio::task::spawn_blocking(move || lock_unpoisoned(&solver).locks_view())
+    let view = tokio::task::spawn_blocking(move || browse_lock(&solver).locks_view())
         .await
         .map_err(|e| bad_request(e.to_string()))?;
     Ok(Json(view))
@@ -6764,7 +6821,7 @@ async fn clear_locks(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (solver, lock_gen) = session_solver(&state)?;
     let (removed, fits, history) = tokio::task::spawn_blocking(move || {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = browse_lock(&solver);
         let removed =
             s.record_lock_edit(|s| Ok((s.clear_all_locks(), "Clear all locks".to_string())))?;
         Ok::<_, String>((removed, s.fits_view(), s.lock_history()))
@@ -6789,7 +6846,7 @@ async fn list_locks(State(state): State<Arc<AppState>>) -> Result<Json<Vec<Strin
             .ok_or_else(|| bad_request("no spot built yet"))?
     };
     let locks = tokio::task::spawn_blocking(move || {
-        let s = lock_unpoisoned(&solver);
+        let s = browse_lock(&solver);
         s.list_locks()
     })
     .await
@@ -6809,7 +6866,7 @@ async fn runouts(
             .ok_or_else(|| bad_request("no spot built yet"))?
     };
     let report = tokio::task::spawn_blocking(move || {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = browse_lock(&solver);
         s.ensure_symmetric();
         s.runouts(&req.path)
     })
@@ -6909,7 +6966,7 @@ async fn set_positions(
     if let Some(solver) = solver {
         let pos = positions.clone();
         tokio::task::spawn_blocking(move || {
-            lock_unpoisoned(&solver).positions = pos;
+            browse_lock(&solver).positions = pos;
         })
         .await
         .map_err(|e| bad_request(e.to_string()))?;
@@ -6950,7 +7007,7 @@ async fn save_solve(
         )
     };
     tokio::task::spawn_blocking(move || {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = browse_lock(&solver);
         s.positions = positions;
         // the accuracy only while it is true of what is saved
         let measured = measured.filter(|m| m.0 == s.iteration && !s.locks_moved());

@@ -95,7 +95,7 @@ async fn with_solve<T: Send + 'static>(
         return Err(bad_request("Another spot was opened since then."));
     }
     tokio::task::spawn_blocking(move || {
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = browse_lock(&solver);
         if s.iteration == 0 {
             return Err("The open spot is not solved yet.".into());
         }
