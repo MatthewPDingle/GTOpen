@@ -22,8 +22,10 @@ assert.equal(trustChipLabel(1, { running: true, current: 2, levels: [1, 0.9, 0.8
   dial.toggle();
   dial.update({ trust_readout, spot_request: { starting_pot: 10, icm: { payouts: [50, 50] } } });
   assert.match(panel.innerHTML, /-0\.12.*ICM bb equivalents at 50%/);
-  dial.update({ trust_readout, spot_request: { starting_pot: 10, side_gains: [[1, -1], [-1, 1]] } });
-  assert.match(panel.innerHTML, /bb including the side game at 50%/);
+  for (const game of [{ side_gains: [[1, -1], [-1, 1]] }, { seven_deuce: { gain: 15, pay: 5 } }]) {
+    dial.update({ trust_readout, spot_request: { starting_pot: 10, ...game } });
+    assert.match(panel.innerHTML, /bb including the side game at 50%/);
+  }
   dial.update({ trust_readout, spot_request: { starting_pot: 10, icm: { payouts: [1] } } });
   assert.match(panel.innerHTML, /chips at 50%/);
   assert.doesNotMatch(panel.innerHTML, /ICM bb/);

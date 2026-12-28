@@ -7481,12 +7481,13 @@ mod report_summary_tests {
 
     #[test]
     fn report_root_uses_equity_realization_only_for_chip_ev() {
-        let read = |icm, side_gains| {
+        let read = |icm, side_gains, seven_deuce| {
             let menus = vec![json!({"bet": "", "raise": "", "donk": ""}); 3];
             let req: SpotRequest = serde_json::from_value(json!({
                 "board": "2c3d7h8sKh", "range_oop": "AsAd", "range_ip": "QhQc",
                 "starting_pot": 10., "effective_stack": 20.,
                 "oop": menus, "ip": menus, "icm": icm, "side_gains": side_gains,
+                "seven_deuce": seven_deuce,
             }))
             .unwrap();
             let spot = Spot::new(req.to_spot_config().unwrap()).unwrap();
@@ -7496,13 +7497,22 @@ mod report_summary_tests {
             assert_eq!(players[0]["eq"], 1.0);
             players[0].clone()
         };
-        let chips = read(json!(null), json!(null));
+        let chips = read(json!(null), json!(null), json!(null));
         assert!(chips["eqr"].as_f64().unwrap() > 0.0);
-        let wta = read(json!({"payouts": [100], "others": [30]}), json!(null));
+        let wta = read(
+            json!({"payouts": [100], "others": [30]}),
+            json!(null),
+            json!(null),
+        );
         assert_eq!(chips, wta);
         for p in [
-            read(json!({"payouts": [50, 50], "others": [30]}), json!(null)),
-            read(json!(null), json!([[3, -3], [-3, 3]])),
+            read(
+                json!({"payouts": [50, 50], "others": [30]}),
+                json!(null),
+                json!(null),
+            ),
+            read(json!(null), json!([[3, -3], [-3, 3]]), json!(null)),
+            read(json!(null), json!(null), json!({"gain": 15, "pay": 5})),
         ] {
             assert!(p["ev"].as_f64().unwrap() > 0.0);
             assert!(p["eqr"].is_null());

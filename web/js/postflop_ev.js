@@ -5,7 +5,7 @@ const SIDE = { label: 'Side game EV', units: 'bb including the side game', what:
 
 /** Null for chip EV, where a share of the chip pot and EQR have meaning. */
 export function evMode(spot) {
-  if (spot?.side_gains) return SIDE;
+  if (spot?.side_gains || spot?.seven_deuce) return SIDE;
   const icm = spot?.icm;
   if (!icm) return null;
   const b = icm.bounties;

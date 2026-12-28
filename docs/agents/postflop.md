@@ -27,8 +27,9 @@ winner's cards, so it is not a payoff table: call `Spot::fold_values` and
 `fold_cfv`/`showdown_cfv` directly, wherever a terminal's value for a hand is
 wanted, or the prize is lost there. On the card `GpuSolver::add_prize` runs
 after the terminal kernels of a sweep. WHY adds it pair by pair
-(`HandPrize::pair`). Every page path that fills Setup from a spot calls
-`postflopSide.set(spot)`. Tests: `crates/solver/tests/seven_deuce.rs`,
+(`HandPrize::pair`), and `Solver::display_ev` takes off what a fold pays the
+other player's 7-2 (`Spot::prize_given_up`), hand by hand. Every page path
+that fills Setup from a spot calls `postflopSide.set(spot)`. Tests: `crates/solver/tests/seven_deuce.rs`,
 `tests/reasons.rs`, `gpu_seven_deuce_matches_cpu` and
 `node tools/test_preflop_side_game.mjs`.
 
@@ -64,6 +65,9 @@ does (issue 347: the all-in threshold and short all-ins with different stacks).
 [Issue 346](https://github.com/MatthewPDingle/GTOpen/issues/346#issuecomment-8131983994)
 uses Fold = 0.00. Heads-up, `Solver::given_up` reads the loss for that
 player's contribution in constant time, including on check-only lines.
+Show an EV only through `Solver::display_ev`, which also counts the
+[seven-deuce](#seven-deuce) prize a fold gives away. On the page
+`evMode(spot)` must know every setting `TreeConfig::chip_ev` knows.
 With three players use the actual fold value per hand when available.
 Otherwise average the outcomes of each live opponent taking the pot now.
 See the [payoff and EQR rules](../technical_reference.md#postflop-icm).

@@ -599,8 +599,12 @@ impl Solver {
         }
         let (v, h) = (r.villain, 1 - r.villain);
         let cfg = &self.spot.tree.config;
-        let hero_loss = self.given_up(0, h);
-        let villain_br = self.root_value(v, &c.br_villain, denom) - self.given_up(0, v);
+        let loss = |p: usize| {
+            let prize = (self.spot).prize_given_up(p, &self.spot.weights[1 - p]);
+            self.given_up(0, p) + prize.map_or(0.0, |x| self.root_value(p, &x, denom))
+        };
+        let hero_loss = loss(h);
+        let villain_br = self.root_value(v, &c.br_villain, denom) - loss(v);
         Ok(TrustReadout {
             trust: r.trust as f64,
             hero: h,

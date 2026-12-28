@@ -293,24 +293,153 @@ fn saves_and_what_is_refused() {
     assert!(next(None).is_err());
 }
 
-/// The numbers Browse shows: the two ranges' EVs add up to the pot and what
-/// the folded players bring in.
+/// Range EV of what a view shows for one player.
+fn shown(hands: &[solver::query::HandView]) -> f64 {
+    let (mut sum, mut n) = (0.0, 0.0);
+    for h in hands.iter().filter(|h| h.reach > 0.0 && h.valid > 0.0) {
+        let m = h.reach as f64 * h.valid as f64;
+        sum += m * h.ev.unwrap() as f64;
+        n += m;
+    }
+    sum / n
+}
+
+/// How often the other player holds 7-2 beside a hand of player `p`.
+fn against_it(s: &Solver, reach: [&[f32]; 2], p: usize) -> f64 {
+    let (mut held, mut n) = (0.0, 0.0);
+    for (i, a) in s.spot.hands[p].iter().enumerate() {
+        for (j, b) in s.spot.hands[1 - p].iter().enumerate() {
+            if a.mask & b.mask == 0 {
+                let w = reach[p][i] as f64 * reach[1 - p][j] as f64;
+                n += w;
+                if b.c1.max(b.c2) / 4 == 5 && b.c1.min(b.c2) / 4 == 0 {
+                    held += w;
+                }
+            }
+        }
+    }
+    held / n
+}
+
+/// The numbers Browse shows count from giving up, which pays every 7-2 of the
+/// other player: the two ranges' EVs add up to the pot, what the folded
+/// players bring in, and that.
 #[test]
 fn a_decision_shows_values_with_the_prize_in_them() {
     let s = solved(spot("Kh9d5c3hAs", [OOP, IP], 0.0, Some(PRIZE)), 200);
     let v = s.node_view(&[PathStep::Action { index: 0 }]).unwrap();
+    let reach = [0, 1].map(|p: usize| -> Vec<f32> {
+        let hands = v.players[p].hands.iter();
+        hands.map(|h| h.reach).collect()
+    });
+    let reach = [&reach[0][..], &reach[1][..]];
     let total: f64 = (0..2)
-        .map(|p| {
-            let hands = v.players[p].hands.iter();
-            let (mut sum, mut n) = (0.0, 0.0);
-            for h in hands.filter(|h| h.reach > 0.0) {
-                let m = h.reach as f64 * h.valid as f64;
-                sum += m * h.ev.unwrap() as f64;
-                n += m;
-            }
-            sum / n
-        })
+        .map(|p| shown(&v.players[p].hands) - PRIZE.pay * against_it(&s, reach, p))
         .sum();
     // the pot, and what the folded players add when a 7-2 wins it
     assert!(total > 10.0 && total < 14.0, "{total}");
+}
+
+/// A fold hands the pot over, and the prize with it when the other player
+/// holds 7-2. That is what every EV is counted from, so a fold reads 0.
+#[test]
+fn a_fold_reads_zero() {
+    fn walk(s: &Solver, path: &mut Vec<PathStep>, folds: &mut usize) {
+        let v = s.node_view(path).unwrap();
+        if v.node_type != "action" {
+            return;
+        }
+        let p = v.player.unwrap() as usize;
+        if v.actions[0].kind == "fold" {
+            let best = s.exploit_view(path, p).unwrap();
+            for (h, b) in v.players[p].hands.iter().zip(&best.hands) {
+                let evs = [&h.evs, &b.evs].map(|e| e.as_ref().unwrap()[0]);
+                if h.valid > 0.0 {
+                    assert_eq!(evs, [Some(0.0); 2], "{} after {path:?}", h.combo);
+                    *folds += 1;
+                }
+            }
+        }
+        for index in 0..v.actions.len() {
+            path.push(PathStep::Action { index });
+            walk(s, path, folds);
+            path.pop();
+        }
+    }
+    let even = SevenDeucePrize { gain: 5.0, ..PRIZE };
+    for (prize, pot) in [(PRIZE, 10.0), (even, 10.0), (PRIZE, 7.3)] {
+        let mut c = spot("Kh9d5c3hAs", [OOP, IP], 0.05, Some(prize));
+        c.tree.starting_pot = pot;
+        let s = solved(c, 40);
+        let mut folds = 0;
+        walk(&s, &mut Vec::new(), &mut folds);
+        assert!(folds > 200, "{folds}");
+    }
+}
+
+/// Nobody can bet and QQ beats all of the other range: 6 JJ and 12 offsuit
+/// 7-2. It wins the pot of 10, and is spared the 5 bb a 7-2 would get.
+#[test]
+fn every_view_counts_from_the_same_loss() {
+    let quiet = |board: &str| {
+        let mut c = spot(board, ["QQ", "JJ,72o"], 0.0, Some(PRIZE));
+        for street in c.tree.oop.iter_mut().chain(&mut c.tree.ip) {
+            street.bet.clear();
+        }
+        c
+    };
+    let s = solved(quiet("Kh9d5c3hAs"), 1);
+    let want = [10.0 + 5.0 * 12.0 / 18.0, 0.0];
+    let v = s.node_view(&[]).unwrap();
+    let line = &s.report_lines()[""];
+    for p in 0..2 {
+        let best = s.exploit_view(&[], p).unwrap().avg_br_ev.unwrap() as f64;
+        for got in [shown(&v.players[p].hands), best, line.players[p].ev as f64] {
+            assert!((got - want[p]).abs() < 1e-4, "player {p}: {got}");
+        }
+        assert!(line.players[p].eq.is_some() && line.players[p].eqr.is_none());
+    }
+    assert!(s.realization_observations().is_err());
+
+    // the river cards, each beside the same view opened on that card
+    let s = solved(quiet("Kh9d5c3h"), 1);
+    let mut path = vec![PathStep::Action { index: 0 }; 2];
+    for row in s.runouts(&path).unwrap().rows {
+        path.push(PathStep::Card {
+            card: row.card.clone(),
+        });
+        let v = s.node_view(&path).unwrap();
+        for p in 0..2 {
+            let (got, want) = (row.ev[p].unwrap() as f64, shown(&v.players[p].hands));
+            assert!((got - want).abs() < 1e-4, "{}: {got} and {want}", row.card);
+        }
+        path.pop();
+    }
+}
+
+/// The trust readout is in Browse's units, and names no worst case: what one
+/// player makes is not what the other leaves of the pot.
+#[test]
+fn trust_reads_in_the_same_units() {
+    let mut s = solved(spot("Kh9d5c3hAs", [OOP, IP], 0.0, Some(PRIZE)), 60);
+    let folder = solver::query::PostflopStats {
+        contextual_betting: None,
+        cbet: [60.0, 55.0, 50.0],
+        fold_to_bet: [70.0, 70.0, 75.0],
+        raise_bet: 0.0,
+        donk: 30.0,
+        bet_size: "min".into(),
+        lead: None,
+        stab: None,
+        bet_pct: None,
+    };
+    s.lock_profile(1, &folder, None).unwrap();
+    s.set_trust(Some(1.0)).unwrap();
+    for _ in 0..40 {
+        s.iterate();
+    }
+    let r = s.trust_readout().unwrap();
+    let browse = shown(&s.node_view(&[]).unwrap().players[0].hands);
+    assert!((r.hero_ev_vs_read - browse).abs() < 1e-3, "{r:?}, {browse}");
+    assert_eq!(r.hero_worst_case_ev, None);
 }

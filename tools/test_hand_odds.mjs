@@ -73,7 +73,7 @@ const turn = (extra = {}) => ({
 // still had a nonzero offset. The pure chip benchmark is unchanged for WTA.
 {
   const h = hand(), m = moneyAt(h, 2), d = turn({ evs: [1.32, 1.2, 1.45] });
-  for (const spot of [{ icm: { payouts: [50, 50] } }, { side_gains: [[3, -3], [-3, 3]] }]) {
+  for (const spot of [{ icm: { payouts: [50, 50] } }, { side_gains: [[3, -3], [-3, 3]] }, { seven_deuce: { gain: 15, pay: 5 } }]) {
     const c = callOdds(d, m, spot);
     near(c.gain, -0.12);
     assert.equal(c.got, null);
@@ -293,7 +293,7 @@ const turn = (extra = {}) => ({
   near(m.call, 96.6); near(m.pot, 48.4 + 96.6); near(m.over, 106.4); assert.equal(m.players, 2); assert.equal(m.street, 0);
   const o = bareOdds(h, k, e);
   assert.equal(o.bare, true);
-  for (const spot of [{ icm: { payouts: [60, 40] } }, { side_gains: [[3, -3], [-3, 3]] }]) {
+  for (const spot of [{ icm: { payouts: [60, 40] } }, { side_gains: [[3, -3], [-3, 3]] }, { seven_deuce: { gain: 15, pay: 5 } }]) {
     const { rows } = bareOdds(h, k, e, spot);
     assert.deepEqual(rows.map(r => r.label), ['Chip odds', 'Equity', 'Chip MDF']);
     assert.ok(rows.every(r => r.mark == null && r.over == null));

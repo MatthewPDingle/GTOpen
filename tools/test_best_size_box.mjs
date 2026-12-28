@@ -53,6 +53,7 @@ for (const [extra, expected] of [
   [{ icm: { payouts: [1, 0, 0] } }, /52\.00%/],
   [{ icm: { payouts: [50, 50] } }, /ICM bb equivalents/],
   [{ side_gains: [[3, -3], [-3, 3]] }, /bb including the side game/],
+  [{ seven_deuce: { gain: 15, pay: 5 } }, /bb including the side game/],
 ]) {
   const special = { ...spot, ...extra };
   await find('33 75');

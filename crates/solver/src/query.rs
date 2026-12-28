@@ -356,6 +356,7 @@ pub struct Walk {
 impl Solver {
     /// What p ends with on giving up the pot, in the same units as the CFVs.
     /// The loss depends only on p's contribution, even when p cannot fold.
+    /// A seven-deuce prize comes on top, hand by hand: `Spot::prize_given_up`.
     pub(crate) fn given_up(&self, idx: u32, p: usize) -> f64 {
         let i = idx as usize;
         match &self.spot.icm {
@@ -366,15 +367,24 @@ impl Solver {
 
     /// Convert a CFV to EV over giving up. Match `fold_cfv`'s f32 rounding
     /// before subtracting so Fold is exactly +0 even for fractional ranges.
-    pub(crate) fn display_ev(&self, idx: u32, p: usize) -> impl Fn(f32, f64) -> f64 {
+    /// The result takes hand i's CFV for `reach_o`, i, and i's mass there.
+    pub(crate) fn display_ev(
+        &self,
+        idx: u32,
+        p: usize,
+        reach_o: &[f32],
+    ) -> impl Fn(f32, usize, f64) -> f64 {
         let loss = self.given_up(idx, p);
         let priced = self.spot.icm.is_some();
-        move |cfv, mass| {
-            if priced {
-                (cfv as f64 - (loss * mass) as f32 as f64) / mass
-            } else {
-                cfv as f64 / mass - loss
+        let prize = self.spot.prize_given_up(p, reach_o);
+        move |cfv, i, mass| match &prize {
+            // the pot's part in f32, as the terminal has it
+            Some(prize) => {
+                let pot = (loss as f32 as f64 * mass) as f32;
+                (cfv as f64 - (pot + prize[i]) as f64) / mass
             }
+            None if priced => (cfv as f64 - (loss * mass) as f32 as f64) / mass,
+            None => cfv as f64 / mass - loss,
         }
     }
 
@@ -608,7 +618,7 @@ impl Solver {
             let eq = self.equity(p, reach_o, walk.dealt);
 
             // EV via average-strategy traversal from this node.
-            let display = self.display_ev(walk.node_idx, p);
+            let display = self.display_ev(walk.node_idx, p, reach_o);
             let is_actor = node.kind == KIND_ACTION && node.player as usize == p;
             let (ev_total, evs_per_action, sigma) = if is_actor {
                 let na = node.num_children as usize;
@@ -620,7 +630,7 @@ impl Solver {
                     let cfv = self.traverse_avg(child, p, reach_o, walk.dealt);
                     for i in 0..nh {
                         if valid[i] > 1e-9 {
-                            let ev = display(cfv[i], valid[i]);
+                            let ev = display(cfv[i], i, valid[i]);
                             evs[i][a] = Some(ev as f32);
                             total[i] += sigma[a * nh + i] as f64 * ev;
                         }
@@ -640,7 +650,8 @@ impl Solver {
                 (
                     cfv.iter()
                         .zip(&valid)
-                        .map(|(&c, &v)| (v > 1e-9).then(|| display(c, v) as f32))
+                        .enumerate()
+                        .map(|(i, (&c, &v))| (v > 1e-9).then(|| display(c, i, v) as f32))
                         .collect(),
                     None,
                     None,
@@ -1043,8 +1054,9 @@ impl Solver {
         };
         let cur_cfv = self.traverse_avg(walk.node_idx, p, reach_o, walk.dealt);
 
-        let display = self.display_ev(walk.node_idx, p);
-        let ev_of = |cfv: f32, i: usize| (valid[i] > 1e-9).then(|| display(cfv, valid[i]) as f32);
+        let display = self.display_ev(walk.node_idx, p, reach_o);
+        let ev_of =
+            |cfv: f32, i: usize| (valid[i] > 1e-9).then(|| display(cfv, i, valid[i]) as f32);
 
         let hands: Vec<ExploitHandView> = (0..nh)
             .map(|i| {
@@ -1223,11 +1235,11 @@ impl Solver {
                     None
                 };
                 let cfv = self.traverse_avg(child_idx, p, &reach[1 - p], dealt2);
-                let display = self.display_ev(child_idx, p);
+                let display = self.display_ev(child_idx, p, &reach[1 - p]);
                 let (mut n, mut d) = (0f64, 0f64);
                 for i in 0..spot.hands[p].len() {
                     if valid[i] > 1e-9 && reach[p][i] > 0.0 {
-                        let ev = display(cfv[i], valid[i]);
+                        let ev = display(cfv[i], i, valid[i]);
                         let w = reach[p][i] as f64 * valid[i];
                         n += w * ev;
                         d += w;

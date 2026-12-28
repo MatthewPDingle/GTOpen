@@ -821,12 +821,12 @@ impl Solver {
                     };
                     for p in 0..2 {
                         let valid = self.valid_opp_sum(p, reach[1 - p]);
-                        let display = self.display_ev(node_idx, p);
+                        let display = self.display_ev(node_idx, p, reach[1 - p]);
                         let pa = &mut acc.players[p];
                         for i in 0..nh[p] {
                             if valid[i] > 1e-9 && reach[p][i] > 0.0 {
                                 let w = reach[p][i] as f64 * valid[i];
-                                let ev = display(cfv[p][i], valid[i]);
+                                let ev = display(cfv[p][i], i, valid[i]);
                                 pa.w += w;
                                 pa.wev += w * ev;
                             }
@@ -893,7 +893,7 @@ impl Solver {
                     };
                     for p in 0..2 {
                         let valid = self.valid_opp_sum(p, reach[1 - p]);
-                        let display = self.display_ev(node_idx, p);
+                        let display = self.display_ev(node_idx, p, reach[1 - p]);
                         let eq = if full {
                             Some(self.equity(p, reach[1 - p], dealt))
                         } else {
@@ -922,7 +922,7 @@ impl Solver {
                                 continue;
                             }
                             let w = reach[p][i] as f64 * valid[i];
-                            let ev = display(cfv[p][i], valid[i]);
+                            let ev = display(cfv[p][i], i, valid[i]);
                             let e = eq.as_ref().map(|v| v[i]).filter(|x| !x.is_nan());
                             pa.w += w;
                             pa.wev += w * ev;

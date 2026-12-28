@@ -110,6 +110,7 @@ for (const [pay, label] of [
   [{ icm: { payouts: [1, 0] } }, 'EQR'],
   [{ icm: { payouts: [50, 50] } }, 'ICM EV'],
   [{ side_gains: [[3, -3], [-3, 3]] }, 'Side game EV'],
+  [{ seven_deuce: { gain: 15, pay: 5 } }, 'Side game EV'],
 ]) {
   open = { ...SPOT, ...pay };
   const page = await report();
