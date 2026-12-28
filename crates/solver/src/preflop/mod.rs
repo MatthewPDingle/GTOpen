@@ -2271,6 +2271,8 @@ impl PreflopSolver {
                 self.set_hero(None)?;
             }
         }
+        let who: Vec<bool> = (0..self.n).map(|i| held.contains(&i)).collect();
+        self.settle_averages(&who);
         for &i in &held {
             if self.seat_profiles[i].is_some() {
                 self.pin_forced_nodes(i);
@@ -2450,6 +2452,7 @@ impl PreflopSolver {
                 }
                 self.hero_backup = Some(self.snapshot_seat(h, table_iter));
                 self.seat_frozen = (0..self.n).map(|i| i != h).collect();
+                self.settle_averages(&self.seat_frozen.clone());
                 self.hero = Some(h);
                 self.zero_seat_blocks(h);
                 self.iteration = 0;
@@ -2669,7 +2672,7 @@ impl PreflopSolver {
             None => {
                 let (_, reaches) = self.walk(path)?;
                 self.check_lock_source(node, &reaches)?;
-                self.average_strategy(node)
+                self.settled_average(node)
             }
         };
         self.set_point_lock(node as u32, sigma, Vec::new())

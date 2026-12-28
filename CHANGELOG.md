@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.89.1 - 2026-12-29
+
+- Preflop Lab, node locking: when you make a player play more hands and that player is held, because another seat is HERO or because you froze the seat, the extra hands no longer play at random later in the hand. They now play as the solve would play them. In an example with three players the button was made to open 80% while the big blind was HERO: facing a 3-bet, the button's extra hands used to 4-bet 62% of the time. Now 98% of them fold, and HERO's best answer changes with it.
+- The same goes for a decision you lock as solved, or where you lock some hands, before you widen an earlier one.
+- Taking a lock off a held player no longer makes that player play every hand alike, aces like 7-2 offsuit. This happened when the decision had been locked since the solve began.
+- If you have such a game with HERO on, turn HERO off and on again and solve once more. With a frozen seat, unfreeze it, solve, and freeze it again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.89.0 - 2026-12-28
 
 - Preflop Lab, tournaments: flops three players see are now valued by the net trained on solved three-player flops, as in cash games since 1.56.0. Until now a game with payouts counted them as checked down to the river, so weak offsuit hands looked too good there, and strong hands and small pairs not good enough. The prizes also took too much from every hand on such a flop, as if three players put their stacks in as often as two do. That now counts half as often.
