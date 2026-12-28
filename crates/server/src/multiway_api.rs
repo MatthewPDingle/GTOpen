@@ -1553,7 +1553,7 @@ async fn lock_redo() -> Result<Json<serde_json::Value>, ApiError> {
 
 /// The file of a save. Its name is made as with two players, which is also
 /// what the page goes by when it asks before a save is written over. Until
-/// 1.82.0 a letter outside a to z became a dash: a file from then is found by
+/// 1.83.0 a letter outside a to z became a dash: a file from then is found by
 /// the name it has in the list.
 fn save_path(name: &str) -> Result<std::path::PathBuf, String> {
     let clean = crate::clean_save_name(name);

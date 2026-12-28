@@ -56,7 +56,7 @@ pub struct MwTreeConfig {
     /// numbers still fit their tree. Equal stacks give the same tree both ways.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_unequal_stacks: Option<bool>,
-    /// The same kind of switch for what counts as no chips left. Until 1.82.0
+    /// The same kind of switch for what counts as no chips left. Until 1.83.0
     /// that was `EPS` whatever the amounts, and in stacks of millions some
     /// trees kept decisions about what rounding leaves of an all-in. Unset, the
     /// limit grows with the amounts (`MwTreeBuilder::eps`); `save::read_head`

@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.82.1 - 2026-12-28
+## 1.83.1 - 2026-12-28
 
 - Three players: a save keeps its name in any alphabet. Letters outside a to z became dashes, so two Korean or Greek names of the same length were one save, and the second replaced the first without asking.
 - Three players in big tournament chips: with stacks of about ten million and more GTOpen could close when you built the spot, or a player who was all in was asked to raise once more by a tiny part of a chip. Such a spot is now the same as in smaller numbers. Saves from before open as they were.
@@ -11,6 +11,13 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Practice: a hand dealt before you opened another spot could go on in the new one. It now always says that another spot was opened.
 - SAVE asks before it replaces a save whose name differs only in upper and lower case, such as "BTN vs BB" and "btn vs bb": Windows and macOS keep the two as one file, and the first was gone without a question. This goes for solves, the Preflop Lab and reports; a session in My Hands gets a number.
 - The question before SAVE is there after a refresh of the page, the rest the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found and repaired all six (pull request 402).
+
+## 1.83.0 - 2026-12-28
+
+- Setup: paste ranges from other tools as they are. The range box now also reads one weight for several hands, "[50]AA,KK[/50]" (GTO+, Flopzilla), a space after the colon, "KcQc: 0.56" (GTO Wizard), and a percent sign, "AKs:75%". PioSOLVER's "AA:0.5,AKs:1" and Equilab's "22+,A2s+,KTo+" worked already.
+- A number between square brackets is always a percentage: "[0.5]" is half a percent, "[50]" is half the time.
+- When a part of the text cannot be read, the message names it and your range stays as it was.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 410).
 
 ## 1.82.0 - 2026-12-28
 
