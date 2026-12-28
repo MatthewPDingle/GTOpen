@@ -125,7 +125,12 @@ Browse's EQR (`rangeStats`: EV ÷ (equity × pot), which is 0 for a hand that
 is indifferent between calling and folding): the hand review's is the one
 that answers "is my equity enough for these pot odds". After a river or
 all-in call nothing is left to come, so it is 100% less rake (the worker's
-test holds that). For a [payout or side-game solve](postflop.md#browse-ev-with-payouts-or-a-side-game)
+test holds that). The row says so there (Matt, 2026-12-28, of a 97% facing a
+river shove: "Keep it called EQR, just make the description clarify that in
+spots like these it's less than 100% due to rake"): with rake in the hand's
+spot and under 100% the sum reads "40% equity × 97% after rake = 39% of the
+pot", and the tip says no betting is left and about how many bb of the pot
+the rake takes ((1 − EQR) × the pot with the call in it). For a [payout or side-game solve](postflop.md#browse-ev-with-payouts-or-a-side-game)
 My Hands and Practice keep the call minus fold difference and the cards'
 equity. They omit EQR and the inferred fraction of the pot returned by
 calling. Chip odds, MDF and bluff thresholds stay labelled as chip figures
