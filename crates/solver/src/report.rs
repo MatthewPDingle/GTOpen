@@ -516,7 +516,7 @@ fn r4(x: f64) -> f32 {
     ((x * 1e4).round() / 1e4) as f32
 }
 
-fn finish(acc: LineAcc) -> LineSummary {
+fn finish(acc: LineAcc, chip_ev: bool) -> LineSummary {
     let players = if acc.kind == "action" || acc.kind == "chance" {
         acc.players
             .iter()
@@ -527,7 +527,9 @@ fn finish(acc: LineAcc) -> LineSummary {
                 } else {
                     None
                 };
-                let eqr = eq.filter(|&e| e > 0.02).map(|e| ev / (acc.pot * e));
+                let eqr = eq
+                    .filter(|&e| chip_ev && e > 0.02)
+                    .map(|e| ev / (acc.pot * e));
                 let cats = pa.cats.as_ref().map(|c| {
                     let conv = |v: &Vec<Acc1>| -> Vec<CatStat> {
                         v.iter()
@@ -633,7 +635,10 @@ impl Solver {
             &cache,
             &mut out,
         );
-        out.into_iter().map(|(k, v)| (k, finish(v))).collect()
+        let chip_ev = spot.tree.config.chip_ev();
+        out.into_iter()
+            .map(|(k, v)| (k, finish(v, chip_ev)))
+            .collect()
     }
 
     fn board_cats(&self, dealt: Dealt) -> BoardCats {
@@ -668,9 +673,9 @@ impl Solver {
     }
 
     /// Both players' counterfactual values below `node_idx` under the average
-    /// strategies (the `traverse_avg` convention: per-hand cfv normalized by
-    /// the opponent's valid mass gives the pot-share EV), recording summaries
-    /// on the way. Line keys: `a<i>` per action step, `c` per chance step.
+    /// strategies, recording summaries on the way. As in Browse, display EV
+    /// normalizes by valid mass and subtracts the value of giving up the pot.
+    /// Line keys use `a<i>` per action step and `c` per chance step.
     #[allow(clippy::too_many_arguments)]
     fn sweep(
         &self,
@@ -816,11 +821,12 @@ impl Solver {
                     };
                     for p in 0..2 {
                         let valid = self.valid_opp_sum(p, reach[1 - p]);
+                        let display = self.display_ev(node_idx, p, reach[1 - p]);
                         let pa = &mut acc.players[p];
                         for i in 0..nh[p] {
                             if valid[i] > 1e-9 && reach[p][i] > 0.0 {
                                 let w = reach[p][i] as f64 * valid[i];
-                                let ev = cfv[p][i] as f64 / valid[i] + node.put[p];
+                                let ev = display(cfv[p][i], i, valid[i]);
                                 pa.w += w;
                                 pa.wev += w * ev;
                             }
@@ -887,6 +893,7 @@ impl Solver {
                     };
                     for p in 0..2 {
                         let valid = self.valid_opp_sum(p, reach[1 - p]);
+                        let display = self.display_ev(node_idx, p, reach[1 - p]);
                         let eq = if full {
                             Some(self.equity(p, reach[1 - p], dealt))
                         } else {
@@ -915,7 +922,7 @@ impl Solver {
                                 continue;
                             }
                             let w = reach[p][i] as f64 * valid[i];
-                            let ev = cfv[p][i] as f64 / valid[i] + node.put[p];
+                            let ev = display(cfv[p][i], i, valid[i]);
                             let e = eq.as_ref().map(|v| v[i]).filter(|x| !x.is_nan());
                             pa.w += w;
                             pa.wev += w * ev;

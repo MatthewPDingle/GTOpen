@@ -49,6 +49,15 @@ pub struct PostflopIcm {
 }
 
 impl PostflopIcm {
+    /// With only a first prize and no cash bounties, EV is linear in chips.
+    pub fn winner_take_all(&self) -> bool {
+        self.payouts.iter().skip(1).all(|&x| x == 0.0)
+            && self
+                .bounties
+                .as_ref()
+                .is_none_or(|b| b.paid == 0.0 || b.seats.iter().all(|&x| x == 0.0))
+    }
+
     /// Players outside the hand, grouped by stack. Single players are kept
     /// as groups of one, which the grouped DP prices exactly.
     pub fn groups(&self) -> Vec<Group> {
@@ -312,6 +321,8 @@ impl IcmPricer {
 /// Heads-up per-player payoffs: `win[p][n]`, `lose[p][n]`, `tie[p][n]` replace
 /// a terminal's `t_win`, `t_lose`, `t_tie` for player p. At fold terminals
 /// `lose` is p's value when p folded and `win` when the opponent did.
+/// The otherwise unused `lose` slots hold the same give-up value at every
+/// other node, so Browse, WHY and the report sweep have a constant-time lookup.
 pub struct HuIcmPayoffs {
     pub win: [Vec<f32>; 2],
     pub lose: [Vec<f32>; 2],
@@ -368,8 +379,20 @@ impl HuIcmPayoffs {
                         lose[p][ni] = price(won_by(1 - p), true)[p];
                     }
                     // Equal puts: a split returns both to the reference.
+                    continue;
                 }
                 _ => {}
+            }
+            // Giving up transfers exactly p's contribution to the opponent.
+            // Reuse the terminal price cache, including on check-only lines.
+            for p in 0..2 {
+                if node.kind == KIND_TERM_FOLD && node.player as usize == p {
+                    continue;
+                }
+                let mut after = [reference[0], reference[1]];
+                after[p] -= put[p];
+                after[1 - p] += put[p];
+                lose[p][ni] = price(after, true)[p];
             }
         }
         HuIcmPayoffs {
@@ -388,11 +411,13 @@ impl HuIcmPayoffs {
         let zeros = || [vec![0f32; n], vec![0f32; n]];
         let (mut win, mut lose, mut tie) = (zeros(), zeros(), zeros());
         for (ni, node) in tree.nodes.iter().enumerate() {
+            for p in 0..2 {
+                lose[p][ni] = (gains[1 - p][p] - node.put[p]) as f32;
+            }
             match node.kind {
                 KIND_TERM_FOLD => {
                     let f = node.player as usize;
                     let w = 1 - f;
-                    lose[f][ni] = (node.t_lose + gains[w][f]) as f32;
                     win[w][ni] = (node.t_win + gains[w][w]) as f32;
                 }
                 KIND_TERM_SHOWDOWN => {

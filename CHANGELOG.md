@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.78.1 - 2026-12-28
+
+- With tournament payouts or a side game, folding now reads 0.00 after the flop, as it always has in a cash game. Every other EV says how much better or worse than folding it is. Before, the numbers were off by the same amount for every action: too high with payouts, by up to several bb near the final table, and too low in side games. A losing call could look like a winning one.
+- This covers Browse with two and three players, EXPLOIT, the runouts, the reports and the trust readout, for payouts, bounties, stand-up, squid and seven-deuce.
+- EQR and the share of the pot no longer show for these spots, there and in the ODDS of My Hands and Practice. Winning the pot is not worth the chips in it there, so they misled.
+- How to play is the same as before: the solves were right, so there is no need to solve a spot again. Reports made before keep their old EVs until you make them again.
+- Cash games without a side game show the same numbers as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found it and built it (issue 346, pull request 390).
+
 ## 1.78.0 - 2026-12-28
 
 - Seven-deuce after the flop, for two players. A flop you send to Setup/Solve Postflop from a seven-deuce game in the Preflop Lab is now solved with the prize: 7-2 bluffs far more often, and the other player calls a little more.

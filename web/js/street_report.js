@@ -274,6 +274,13 @@ export function poolPlayers(level, cards) {
 /** Equity realization: EV over (pot x equity). */
 export const eqr = (ev, eq, pot) => eq > 1e-9 && pot > 0 ? ev / (eq * pot) : null;
 
+/** EV over folding can be negative. Scale from the lowest value or zero to
+ *  the highest or zero, keeping the signed numbers on the labels. */
+export function evScale(values) {
+  const lo = Math.min(0, ...values), hi = Math.max(0, ...values);
+  return x => hi > lo ? (x - lo) / (hi - lo) : 0;
+}
+
 /** Row and column of a hand on the 13 x 13 grid (pairs on the diagonal,
  *  suited above it). */
 export function cellOf(c1, c2) {

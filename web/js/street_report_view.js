@@ -10,6 +10,7 @@
 // line, WHY, the rivers) need the same solve to be open still.
 
 import { api } from './api.js';
+import { evMode, evTip, NO_EQR } from './postflop_ev.js';
 import { RANKS, SUIT_GLYPH, cardFromString, cardToString, cardHtml, cardsHtml } from './cards.js';
 import { positionLabel } from './positions.js';
 import { classify } from './classify.js';
@@ -504,8 +505,14 @@ export function initStreetReports(el, ctx) {
   /** The attributes of a formatted tooltip that opens at the pointer. */
   const tipAttrs = tip => `data-tip="${esc(tip.text)}" data-tip-html="${esc(tip.html)}" data-tip-follow-pointer`;
   /** EV, equity and EQR of both seats as rows of a tooltip's table. */
-  const seatRows = (pp, pot) => [['EV', pp[0].ev.toFixed(2), pp[1].ev.toFixed(2)], ['Equity', pc(pp[0].eq), pc(pp[1].eq)],
-    ['EQR', ...[0, 1].map(k => { const x = SR.eqr(pp[k].ev, pp[k].eq, pot); return x == null ? '—' : pc(x); })]];
+  const eqr = (p, pot) => evMode(S.rep.spot) ? null : SR.eqr(p.ev, p.eq, pot);
+  const seatRows = (pp, pot) => {
+    const mode = evMode(S.rep.spot);
+    const rows = [[mode ? mode.label + ' (bb)' : 'EV', ...pp.map(p => p.ev.toFixed(2))],
+      ['Equity', ...pp.map(p => pc(p.eq))]];
+    if (!mode) rows.push(['EQR', ...pp.map(p => { const x = eqr(p, pot); return x == null ? '—' : pc(x); })]);
+    return rows;
+  };
   const groupOptions = () => [
     { group: 'Kinds of card', options: groupsBy('kind').map(g => [g.key, `${g.label} (${g.sub})`]) },
     { group: 'One rank', options: groupsBy('rank').map(g => [g.key, g.label]) },
@@ -619,11 +626,18 @@ export function initStreetReports(el, ctx) {
   // ---- Chart: one column per card, in groups by kind of card ----
   function renderChart(body, lvl) {
     const r = S.rep, colors = colorsOf(lvl), lead = SR.leadOf(lvl.actions), a = lvl.actor;
+    const mode = evMode(r.spot);
+    if (mode && S.show === 'eqr') S.show = 'ev';
+    const scale = values => {
+      if (mode && S.show === 'ev') return SR.evScale(values);
+      const max = Math.max(1e-9, ...values);
+      return v => v / max;
+    };
     const value = card => {
       const p = lvl.cards[card].p[a];
-      return S.show === 'ev' ? p.ev : S.show === 'eq' ? p.eq : SR.eqr(p.ev, p.eq, lvl.pot) ?? 0;
+      return S.show === 'ev' ? p.ev : S.show === 'eq' ? p.eq : eqr(p, lvl.pot) ?? 0;
     };
-    const max = S.show === 'strategy' ? 1 : Math.max(1e-9, ...r.cards.map(value));
+    const height = S.show === 'strategy' ? null : scale(r.cards.map(value));
     // EV, EQUITY and EQR bars are shaded as in Browse's EV view: red at the
     // lowest value among the bars shown, green at the highest
     const heatOf = vals => {
@@ -640,7 +654,8 @@ export function initStreetReports(el, ctx) {
     const what = S.show === 'strategy' ? lead.verb : S.show === 'ev' ? 'EV' : S.show === 'eq' ? 'equity' : 'EQR';
     const ctl = `<div class="sr-ctl"><span>Group by</span>` + seg('sr-by', BY_OPTIONS, S.by) +
       seg('sr-cols', [['card', 'EVERY CARD', 'One column per card, side by side in its group.'], ['group', 'TOTALS', 'One bar per group: all its cards added up.']], S.chartCols) + `<span>Show</span>` +
-      seg('sr-show', [['strategy', 'STRATEGY'], ['ev', 'EV'], ['eq', 'EQUITY'], ['eqr', 'EQR', 'Equity realization: EV over (pot × equity).']], S.show);
+      seg('sr-show', [['strategy', 'STRATEGY'], ['ev', mode ? mode.label + ' (bb)' : 'EV', evTip(mode)], ['eq', 'EQUITY'],
+        ...(mode ? [] : [['eqr', 'EQR', 'Equity realization: EV over (pot × equity).']])], S.show);
     const bindCtl = () => {
       bind('sr-by', k => { S.by = k; render(); });
       bind('sr-cols', k => { S.chartCols = k; render(); });
@@ -654,16 +669,16 @@ export function initStreetReports(el, ctx) {
       // totals: one bar per group, its cards added up
       const rows = groups.map(g => {
         const all = SR.pool(lvl, g.cards), pp = SR.poolPlayers(lvl, g.cards)[a];
-        const v = S.show === 'strategy' ? SR.leadShare(all.f, lead) : S.show === 'ev' ? pp.ev : S.show === 'eq' ? pp.eq : SR.eqr(pp.ev, pp.eq, lvl.pot) ?? 0;
+        const v = S.show === 'strategy' ? SR.leadShare(all.f, lead) : S.show === 'ev' ? pp.ev : S.show === 'eq' ? pp.eq : eqr(pp, lvl.pot) ?? 0;
         return { g, all, pp, v };
       });
-      const gmax = S.show === 'strategy' ? 1 : Math.max(1e-9, ...rows.map(x => x.v));
+      const groupHeight = scale(rows.map(x => x.v));
       const gheat = heatOf(rows.map(x => x.v));
       const cols = rows.map(({ g, all, pp, v }) => {
         const tip = groupTip(g, all, 'Click to see the hand grid for these cards.');
         const stack = S.show === 'strategy'
           ? all.f.map((x, k) => `<i style="height:${(100 * x).toFixed(1)}%;background:${colors[k]}"></i>`).join('')
-          : `<i style="height:${(100 * (1 - v / gmax)).toFixed(1)}%;background:none"></i><i style="height:${(100 * v / gmax).toFixed(1)}%;background:${gheat(v)}"></i>`;
+          : `<i style="height:${(100 * (1 - groupHeight(v))).toFixed(1)}%;background:none"></i><i style="height:${(100 * groupHeight(v)).toFixed(1)}%;background:${gheat(v)}"></i>`;
         return `<button type="button" class="sr-col" data-g="${g.key}" ${tipAttrs(tip)}><span class="sr-val">${fmt(v)}</span>` +
           `<span class="sr-stack">${stack}</span><span class="sr-lab"><b>${esc(S.by === 'rank' ? g.label : g.label.toUpperCase())}</b><small>${esc(S.by === 'kind' ? g.sub : S.by === 'rank' ? '' : g.sub)}</small></span></button>`;
       }).join('');
@@ -683,7 +698,7 @@ export function initStreetReports(el, ctx) {
       tracks.push(`repeat(${g.cards.length}, minmax(14px, 34px))`);
       const all = SR.pool(lvl, g.cards), pp = SR.poolPlayers(lvl, g.cards)[a];
       const number = S.show === 'strategy' ? pc(SR.leadShare(all.f, lead)) : S.show === 'ev' ? bb(pp.ev)
-        : S.show === 'eq' ? pc(pp.eq) : pc(SR.eqr(pp.ev, pp.eq, lvl.pot) ?? 0);
+        : S.show === 'eq' ? pc(pp.eq) : pc(eqr(pp, lvl.pot) ?? 0);
       const label = S.by === 'rank' ? g.label : g.label.toUpperCase();
       heads += `<div class="sr-gl" style="grid-column:${at} / span ${g.cards.length}" ${tipAttrs(groupTip(g, all))}><span>${esc(label)}</span>` +
         `<small>${tight ? '' : esc(what) + ' '}${number}</small></div>`;
@@ -693,7 +708,7 @@ export function initStreetReports(el, ctx) {
           rows: actRows(f), seats: seatRows(p, lvl.pot), note: 'Click to open this card in Browse.' });
         const stack = S.show === 'strategy'
           ? f.map((x, k) => `<i style="height:${(100 * x).toFixed(1)}%;background:${colors[k]}"></i>`).join('')
-          : `<i style="height:${(100 * (1 - value(card) / max)).toFixed(1)}%;background:none"></i><i style="height:${(100 * value(card) / max).toFixed(1)}%;background:${heat(value(card))}"></i>`;
+          : `<i style="height:${(100 * (1 - height(value(card)))).toFixed(1)}%;background:none"></i><i style="height:${(100 * height(value(card))).toFixed(1)}%;background:${heat(value(card))}"></i>`;
         cols += `<button type="button" class="sr-col" style="grid-column:${at++}" data-card="${card}" ${tipAttrs(ctip)}>` +
           (S.show === 'strategy' ? '' : `<span class="sr-val">${fmt(value(card))}</span>`) +
           `<span class="sr-stack">${stack}</span><span class="sr-lab">${cardHtml(card)}</span></button>`;
@@ -789,6 +804,9 @@ export function initStreetReports(el, ctx) {
         // kind of hand (a flush is one suit in four) every cell can fall
         // below that, so there the cut follows the fullest cell of the grid.
         const cut = pick ? Math.min(0.01, 0.05 * Math.max(...grid.flat().map(o => o.fill))) : 0.01;
+        const mode = evMode(r.spot);
+        const scale = mode && S.mode === 'ev'
+          ? SR.evScale(grid.flat().filter(o => o.w > 0 && o.fill >= cut).map(o => o.ev)) : null;
         for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) {
           const o = grid[i][j], full = SR.cellName(i, j), name = full;
           if (!(o.w > 0) || o.fill < cut) { cells += `<div class="sr-cell off${o.all >= 0.01 ? ' other' : ''}"><span>${name}</span></div>`; continue; }
@@ -809,9 +827,11 @@ export function initStreetReports(el, ctx) {
             cells += `<div class="sr-cell" ${lazy(tip, rich)}><div class="sr-fill" style="height:100%;background:${bg}"></div><span>${name}</span>` +
               (Math.abs(d) >= 0.15 ? `<em>${d > 0 ? '+' : '−'}${Math.round(100 * Math.abs(d))}</em>` : '') + `</div>`;
           } else {
-            const t = Math.max(0, Math.min(1, o.ev / (lvl.pot || 1)));
-            const rich = () => richTip({ title: full, sub: on, facts: [['EV', `${o.ev.toFixed(2)} bb`], ['Share of the pot', pc(o.ev / (lvl.pot || 1))]] });
-            cells += `<div class="sr-cell" ${lazy(`${full} · EV ${o.ev.toFixed(2)} bb (${pc(o.ev / (lvl.pot || 1))} of the pot)`, rich)}>` +
+            const t = scale ? scale(o.ev) : Math.max(0, Math.min(1, o.ev / (lvl.pot || 1)));
+            const share = scale ? null : pc(o.ev / (lvl.pot || 1));
+            const label = mode?.label || 'EV';
+            const rich = () => richTip({ title: full, sub: on, facts: [[label, `${o.ev.toFixed(2)} bb`], ...(share ? [['Share of the pot', share]] : [])] });
+            cells += `<div class="sr-cell" ${lazy(`${full} · ${label} ${o.ev.toFixed(2)} bb` + (share ? ` (${share} of the pot)` : ''), rich)}>` +
               `<div class="sr-fill" style="height:100%;background:hsl(${(t * 130).toFixed(0)} 60% 34%)"></div><span>${name}</span><em>${o.ev.toFixed(o.ev >= 10 ? 0 : 1)}</em></div>`;
           }
         }
@@ -820,7 +840,7 @@ export function initStreetReports(el, ctx) {
           : held ? `${esc(held.words)} ${lead.verbs} <b>${x}</b>` : `${lead.verb} <b>${x}</b>`;
         foot = a.w > 0 ? barHtml(a.f, colors, { h: 8 }) : '';
         num = !(a.w > 0) ? '—' : S.mode === 'ev' ? a.ev.toFixed(2) : x;
-        val = !(a.w > 0) ? -1 : S.mode === 'ev' ? a.ev : SR.leadShare(a.f, lead);
+        val = !(a.w > 0) ? (scale ? -Infinity : -1) : S.mode === 'ev' ? a.ev : SR.leadShare(a.f, lead);
       }
       // every grid is the same box whatever it shows: a title line, one line
       // with the number, the 13 by 13 grid across the full width, the bar
@@ -859,6 +879,7 @@ export function initStreetReports(el, ctx) {
       : S.mode === 'why' ? `<div class="sr-key">` + gainsKey({ told, river: board.length === 4 }).map(k => `<span><i style="background:${WHY_COLORS[k.part]}"></i>${esc(k.label)}: ${esc(k.note)}</span>`).join('') +
         `<span><i style="background:${WHY_REST}"></i>does not make this bet</span>` +
         (left ? `<span>${left} card${left === 1 ? '' : 's'} left out <button type="button" class="info-dot" data-tip-click data-tip="On those cards ${esc(pos(lvl.actor))} makes this bet (or the check) less than 5% of the time, so the solve has too little there to say why.">?</button></span>` : '') + `</div>`
+      : evMode(r.spot) ? `<div class="sr-key"><span>${evTip(evMode(r.spot))} Greener hands have higher EV in this grid.</span></div>`
       : `<div class="sr-key"><span>${esc(pos(lvl.actor))}'s EV of each hand in bb, pooled over the cards of the grid; greener is more of the pot</span></div>`;
     body.innerHTML = `<div class="sr-ctl"><span>One grid per</span>` + seg('sr-by', BY_OPTIONS, S.by) +
       seg('sr-gview', [['all', 'ALL GRIDS', 'Every grid at once, four to a row.'], ['one', 'ONE AT A TIME', 'A list with one row per group. Point at a row to see its grid beside the list; click to keep it.']], S.gridView) + `<span>Show</span>` +
@@ -1220,9 +1241,11 @@ export function initStreetReports(el, ctx) {
   // ---- Table: every card, both players ----
   function renderTable(body, lvl) {
     const r = S.rep, a = lvl.actor;
+    const mode = evMode(r.spot);
+    if (mode && S.sort.key.startsWith('eqr')) S.sort = { key: 'card', dir: 1 };
     const rows = r.cards.map(card => {
       const f = SR.pool(lvl, [card]).f, p = lvl.cards[card].p;
-      return { card, kind: SR.cardKind(r.board, card), f, p, eqr: [0, 1].map(i => SR.eqr(p[i].ev, p[i].eq, lvl.pot)) };
+      return { card, kind: SR.cardKind(r.board, card), f, p, eqr: p.map(x => eqr(x, lvl.pot)) };
     });
     const keyFn = {
       card: x => -(RANKS.indexOf(x.card[0]) * 4 + 'cdhs'.indexOf(x.card[1])), kind: x => SR.CARD_KINDS.findIndex(k => k[0] === x.kind),
@@ -1234,11 +1257,13 @@ export function initStreetReports(el, ctx) {
     const colors = colorsOf(lvl);
     body.innerHTML = `<div class="sr-tablewrap"><table class="sr-table"><tr>${th('card', 'CARD', '', 'l')}${th('kind', 'KIND', '', 'l')}<th class="l">${esc(pos(a))}'S PLAY</th>` +
       lvl.actions.map((x, k) => th('a' + k, x.label.toUpperCase())).join('') +
-      [0, 1].map(i => th('ev' + i, `${pos(i)} EV`) + th('eq' + i, 'EQUITY') + th('eqr' + i, 'EQR', 'Equity realization: EV over (pot × equity).')).join('') + `</tr>` +
+      [0, 1].map(i => th('ev' + i, `${pos(i)} ${mode?.label || 'EV'}`, evTip(mode)) + th('eq' + i, 'EQUITY') +
+        (mode ? '' : th('eqr' + i, 'EQR', 'Equity realization: EV over (pot × equity).'))).join('') + `</tr>` +
       rows.map(x => `<tr data-card="${x.card}"><td class="card">${cardHtml(x.card)}</td><td class="l dim">${esc(SR.kindTitle(x.kind))}</td><td class="bar">${barHtml(x.f, colors, { h: 10 })}</td>` +
         x.f.map(v => `<td>${pc(v)}</td>`).join('') +
-        [0, 1].map(i => `<td class="${i === a ? '' : 'dim'}">${x.p[i].ev.toFixed(2)}</td><td class="${i === a ? '' : 'dim'}">${pc(x.p[i].eq)}</td><td class="${i === a ? '' : 'dim'}">${x.eqr[i] == null ? '—' : pc(x.eqr[i])}</td>`).join('') + `</tr>`).join('') +
-      `</table></div><div class="sr-key"><span>Click a column to sort, a row to open that card in Browse.</span></div>`;
+        [0, 1].map(i => `<td class="${i === a ? '' : 'dim'}">${x.p[i].ev.toFixed(2)}</td><td class="${i === a ? '' : 'dim'}">${pc(x.p[i].eq)}</td>` +
+          (mode ? '' : `<td class="${i === a ? '' : 'dim'}">${x.eqr[i] == null ? '—' : pc(x.eqr[i])}</td>`)).join('') + `</tr>`).join('') +
+      `</table></div><div class="sr-key"><span>Click a column to sort, a row to open that card in Browse.${mode ? ' ' + NO_EQR : ''}</span></div>`;
     body.querySelectorAll('th[data-sort]').forEach(h => h.addEventListener('click', () => {
       S.sort = { key: h.dataset.sort, dir: S.sort.key === h.dataset.sort ? -S.sort.dir : (h.dataset.sort === 'card' || h.dataset.sort === 'kind' ? 1 : -1) };
       render();

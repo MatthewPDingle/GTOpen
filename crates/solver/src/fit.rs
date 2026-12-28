@@ -574,8 +574,10 @@ pub fn fit_least_loss_by(
 
 impl Solver {
     /// Per-hand action EVs at an action node owned by `p`, against the
-    /// current strategies (as the node view shows them), plus each hand's
-    /// card-removal-adjusted opponent mass. EVs are NaN where that mass is 0.
+    /// current strategies, plus each hand's card-removal-adjusted opponent
+    /// mass. Quick fit uses only differences between actions. Keep its original
+    /// common offset for bit stability, independent of Browse's fold baseline.
+    /// EVs are NaN where the mass is 0.
     pub(crate) fn action_evs(&self, walk: &Walk, p: usize) -> (Vec<f64>, Vec<f64>) {
         let spot = &*self.spot;
         let node = &spot.tree.nodes[walk.node_idx as usize];
