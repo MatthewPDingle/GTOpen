@@ -739,6 +739,54 @@ fn a_save_from_before_keeps_its_tree() {
     assert_eq!(again.spot.tree.nodes.len(), new.spot.tree.nodes.len());
 }
 
+/// Locks are stored by node number: a locked save with different stacks opens
+/// on the tree it was locked on, with each lock on its own decision.
+#[test]
+fn a_locked_save_with_different_stacks_keeps_its_locks() {
+    use crate::query::{LockMode, PathStep};
+    // the first player's answer to the second one's short all-in and a call
+    let line = [1, 2, 1].map(|index| PathStep::Action { index });
+    for old in [None, Some(true)] {
+        let mut c = cfg(
+            "Ks9d4c7h2s",
+            [R0, R1, R2],
+            10.0,
+            [100.0, 12.0, 100.0],
+            "100",
+            "60",
+        );
+        c.tree.old_unequal_stacks = old;
+        let (mut s, _) = solve(c, 3, Storage::Compressed, true, Algorithm::Dcfr);
+        s.lock_node(&[], LockMode::Freeze, "first".into()).unwrap();
+        s.lock_node(&line, LockMode::Freeze, "answer".into())
+            .unwrap();
+        s.ensure_symmetric();
+        let mut bytes = Vec::new();
+        super::save::save(&s, None, &mut bytes).unwrap();
+        let (mut opened, _) = super::save::load(&bytes[..], Storage::Compressed).unwrap();
+        assert_eq!(opened.locks.len(), 2);
+        for (node, kept) in &opened.locks {
+            // reading the text form may move the last digit
+            let near = |(a, b): (&f32, &f32)| (a - b).abs() < 1e-6;
+            assert!(kept.iter().zip(&s.locks[node]).all(near));
+            assert_eq!(kept.len(), s.locks[node].len());
+        }
+        // unlocking by the line itself finds both again
+        assert!(opened.unlock_node(&line).unwrap());
+        assert_eq!(opened.list_locks(), ["first"]);
+        let raises = if old.is_some() { 1 } else { 0 };
+        let node = |s: &MwSolver| {
+            let mut at = 0;
+            for i in [1, 2, 1] {
+                at = s.spot.tree.child(&s.spot.tree.nodes[at as usize], i);
+            }
+            s.spot.tree.nodes[at as usize].num_children
+        };
+        assert_eq!(node(&opened), 2 + raises);
+        assert_eq!(node(&s), 2 + raises);
+    }
+}
+
 #[test]
 fn save_load_rejects_trailing_bytes_and_enforces_node_limit() {
     let c = cfg("Ks9d4c7h2s", [R0, R1, R2], 30.0, [90.0; 3], "66", "a");
@@ -1736,4 +1784,901 @@ fn all_in_label_on_non_multiple_of_three_pots() {
             jam.label
         );
     }
+}
+
+#[test]
+fn mw_lock_modes_idempotence_and_fit_ev_loss_multi_depth() {
+    use super::query::{node_view, walk};
+    use crate::query::{HandEdit, LockMode, PathStep};
+
+    // Test across river (15 bb), turn (40 bb), and flop (100 bb).
+    let cases = [
+        ("river-15bb", "Ks9d4c7h2s", [15.0, 15.0, 15.0], "50", ""),
+        ("turn-40bb", "Ks9d4c7h", [40.0, 40.0, 40.0], "50", ""),
+        ("flop-100bb", "Ks9d4c", [100.0, 100.0, 100.0], "50", ""),
+    ];
+    for (name, board, stacks, bets, raises) in cases {
+        let c = cfg(
+            board,
+            ["AA,KK,QQ,AKs", "JJ,TT,99,AQs", "88,77,KQs,QJs"],
+            10.0,
+            stacks,
+            bets,
+            raises,
+        );
+        let (mut s, _) = solve(c, 30, Storage::Compressed, true, Algorithm::Dcfr);
+        s.ensure_symmetric();
+        let root_base = s.average_strategy(0);
+
+        // Freeze locks solved strategy exactly.
+        s.lock_node(&[], LockMode::Freeze, "freeze".into()).unwrap();
+        assert_eq!(s.average_strategy(0), root_base, "{name}: freeze mismatch");
+
+        // Range lock is idempotent (recomputes from solved_strategy_into, never compounds).
+        s.lock_node(
+            &[],
+            LockMode::Range {
+                freqs: vec![0.2, 0.8],
+            },
+            "r1".into(),
+        )
+        .unwrap();
+        s.lock_node(
+            &[],
+            LockMode::Range {
+                freqs: vec![0.75, 0.25],
+            },
+            "r2".into(),
+        )
+        .unwrap();
+        let r2 = s.average_strategy(0);
+        s.unlock_node(&[]).unwrap();
+        s.lock_node(
+            &[],
+            LockMode::Range {
+                freqs: vec![0.75, 0.25],
+            },
+            "r2-fresh".into(),
+        )
+        .unwrap();
+        let r2_fresh = s.average_strategy(0);
+        for (a, b) in r2.iter().zip(&r2_fresh) {
+            assert!((a - b).abs() < 1e-6, "{name}: Range lock compounded");
+        }
+
+        // Fit (least EV loss) hits target aggregate frequencies and never loses more EV than Range.
+        let target = [0.35f32, 0.65];
+        s.lock_node(
+            &[],
+            LockMode::Range {
+                freqs: target.to_vec(),
+            },
+            "range".into(),
+        )
+        .unwrap();
+        let range_ev = s.exploitability().0[0];
+        s.lock_node(
+            &[],
+            LockMode::Fit {
+                freqs: target.to_vec(),
+            },
+            "fit".into(),
+        )
+        .unwrap();
+        let fit_ev = s.exploitability().0[0];
+        let view = node_view(&s, &[]).unwrap();
+        assert!(view.locked, "{name}: root must show locked");
+        let nh = s.spot.hands[0].len();
+        let (_, reach, _) = walk(&s, &[]).unwrap();
+        let sig = s.average_strategy(0);
+        let mut tot = 0.0f64;
+        let mut bet = 0.0f64;
+        for i in 0..nh {
+            let r = reach[0][i] as f64;
+            tot += r;
+            bet += r * sig[nh + i] as f64;
+        }
+        assert!(
+            ((bet / tot) - target[1] as f64).abs() < 1e-3,
+            "{name}: Fit target miss {:.4} vs {}",
+            bet / tot,
+            target[1]
+        );
+        assert!(
+            fit_ev >= range_ev - 1e-3,
+            "{name}: Fit EV {fit_ev:.5} worse than Range EV {range_ev:.5}"
+        );
+
+        // Hands layers cleanly on top of current lock (preserving unedited hands).
+        let before = s.average_strategy(0);
+        let first_combo = view.players[0].hands[0].combo.clone();
+        s.lock_node(
+            &[],
+            LockMode::Hands {
+                edits: vec![HandEdit {
+                    combo: first_combo.clone(),
+                    freqs: vec![1.0, 0.0],
+                }],
+            },
+            "hand-edit".into(),
+        )
+        .unwrap();
+        let after = s.average_strategy(0);
+        assert!((after[0] - 1.0).abs() < 1e-6 && after[nh].abs() < 1e-6);
+        assert_eq!(after[1], before[1], "{name}: Hands clobbered neighbor hand");
+
+        // Non-action node refused.
+        if board.len() < 10 {
+            let chance_path = vec![
+                PathStep::Action { index: 0 },
+                PathStep::Action { index: 0 },
+                PathStep::Action { index: 0 },
+            ];
+            assert!(s
+                .lock_node(&chance_path, LockMode::Freeze, "bad".into())
+                .is_err());
+        }
+    }
+}
+
+#[test]
+fn mw_two_locked_players_chipev_and_icm() {
+    use crate::{
+        icm::postflop::PostflopIcm,
+        query::{HandEdit, LockMode, PathStep},
+    };
+
+    for with_icm in [false, true] {
+        let mut c = cfg(
+            "Ks9d4c7h2s",
+            ["AA,KK,QQ", "JJ,TT,99", "AKs,AQs,KQs"],
+            12.0,
+            [15.0, 40.0, 100.0],
+            "50",
+            "a",
+        );
+        if with_icm {
+            c.tree.icm = Some(PostflopIcm {
+                payouts: vec![50.0, 30.0, 20.0],
+                behind: None,
+                others: vec![50.0],
+                field_groups: vec![],
+                bounties: None,
+            });
+        }
+        let spot = Arc::new(MwSpot::new(c).unwrap());
+        let mut s = MwSolver::new(spot.clone(), Storage::Compressed);
+
+        // Lock P0 (BB) and P2 (BTN) at iteration 0
+        // with per-combo LockMode::Hands + freeze_own_line, leaving P1 (CO) free.
+        let p0_edits: Vec<HandEdit> = spot.hands[0]
+            .iter()
+            .map(|h| HandEdit {
+                combo: crate::cards::combo_to_string(h.c1, h.c2),
+                freqs: vec![1.0, 0.0],
+            })
+            .collect();
+        s.lock_node(&[], LockMode::Hands { edits: p0_edits }, "BB check".into())
+            .unwrap();
+
+        let p2_path = vec![PathStep::Action { index: 0 }, PathStep::Action { index: 0 }];
+        let p2_edits: Vec<HandEdit> = spot.hands[2]
+            .iter()
+            .enumerate()
+            .map(|(i, h)| HandEdit {
+                combo: crate::cards::combo_to_string(h.c1, h.c2),
+                freqs: if i % 2 == 0 {
+                    vec![0.0, 1.0]
+                } else {
+                    vec![1.0, 0.0]
+                },
+            })
+            .collect();
+        s.lock_node(
+            &p2_path,
+            LockMode::Hands { edits: p2_edits },
+            "BTN model".into(),
+        )
+        .unwrap();
+        s.freeze_own_line(&p2_path, "BTN model").unwrap();
+
+        let locked_p0 = s.locks[&0].clone();
+        let p2_idx = super::query::walk(&s, &p2_path).unwrap().0;
+        let locked_p2 = s.locks[&p2_idx].clone();
+
+        for _ in 0..200 {
+            s.iterate();
+        }
+        let (_, gaps) = s.exploitability();
+        let pot = spot.tree.config.starting_pot;
+        // Free player P1 converges to best response against the two locked players.
+        assert!(
+            gaps[1] / pot * 100.0 < 0.25,
+            "icm={with_icm}: free P1 gap {:.4}% too high",
+            gaps[1] / pot * 100.0
+        );
+        // Locked strategies remain bit-exact.
+        assert_eq!(s.average_strategy(0), locked_p0);
+        assert_eq!(s.average_strategy(p2_idx), locked_p2);
+    }
+}
+
+#[test]
+fn mw_lock_suit_isomorphism_mirrored_node_view_and_exploit_view() {
+    use super::query::{exploit_view, node_view};
+    use crate::query::{HandEdit, LockMode, PathStep};
+
+    // Two-tone flop Ks7h2h => d <-> c is a suit symmetry!
+    let c = cfg(
+        "Ks7h2h",
+        ["AA,KK,QQ,AQs,AJs", "JJ,TT,99,KQs", "88,77,QJs,JTs"],
+        10.0,
+        [20.0; 3],
+        "50",
+        "",
+    );
+    let spot = Arc::new(MwSpot::new(c).unwrap());
+    assert!(spot.suit_perms.len() >= 2, "expected d<->c symmetry");
+    let mut s = MwSolver::new(spot.clone(), Storage::Compressed);
+    for _ in 0..20 {
+        s.iterate();
+    }
+
+    // Asymmetric combo lock on symmetric board must be refused (names missing mirror).
+    let err = s
+        .lock_node(
+            &[],
+            LockMode::Hands {
+                edits: vec![HandEdit {
+                    combo: "AdJd".into(),
+                    freqs: vec![0.0, 1.0],
+                }],
+            },
+            "asym".into(),
+        )
+        .unwrap_err();
+    assert!(
+        err.contains("AcJc"),
+        "expected error naming missing mirror AcJc, got: {err}"
+    );
+
+    // Symmetric combo lock succeeds while keeping use_isomorphism == true!
+    s.lock_node(
+        &[],
+        LockMode::Hands {
+            edits: vec![
+                HandEdit {
+                    combo: "AdJd".into(),
+                    freqs: vec![0.0, 1.0],
+                },
+                HandEdit {
+                    combo: "AcJc".into(),
+                    freqs: vec![0.0, 1.0],
+                },
+            ],
+        },
+        "sym-root".into(),
+    )
+    .unwrap();
+    assert!(s.use_isomorphism);
+
+    // Lock a MIRRORED turn card (9d vs 9c; c=0, d=1, so 9c < 9d -> 9c is canonical, 9d is mirrored!).
+    let base_check = vec![
+        PathStep::Action { index: 0 },
+        PathStep::Action { index: 0 },
+        PathStep::Action { index: 0 },
+    ];
+    let mut path_9c = base_check.clone();
+    path_9c.push(PathStep::Card { card: "9c".into() });
+    let mut path_9d = base_check.clone();
+    path_9d.push(PathStep::Card { card: "9d".into() });
+
+    // Lock via the mirrored path `9d` to 100% bet.
+    s.lock_node(
+        &path_9d,
+        LockMode::Range {
+            freqs: vec![0.0, 1.0],
+        },
+        "turn-9d".into(),
+    )
+    .unwrap();
+    for _ in 0..10 {
+        s.iterate();
+    }
+    s.ensure_symmetric();
+
+    // BOTH 9c and 9d must show `locked: true` and 100% bet in `node_view`!
+    for (tag, p) in [("9c", &path_9c), ("9d", &path_9d)] {
+        let nv = node_view(&s, p).unwrap();
+        assert!(nv.locked, "{tag}: node_view must report locked=true");
+        for h in &nv.players[0].hands {
+            if let Some(st) = &h.strategy {
+                assert!(
+                    st[0].abs() < 1e-4 && (st[1] - 1.0).abs() < 1e-4,
+                    "{tag} {}: expected [0, 1], got {st:?}",
+                    h.combo
+                );
+            }
+        }
+        // `exploit_view` on BOTH canonical and mirrored branch must report locked=true
+        // and constrain P0 (br_strategy == [0, 1]).
+        let ev = exploit_view(&s, p, 0).unwrap();
+        assert!(ev.locked, "{tag}: exploit_view must report locked=true");
+        for h in &ev.hands {
+            if let Some(st) = &h.br_strategy {
+                assert!(
+                    st[0].abs() < 1e-4 && (st[1] - 1.0).abs() < 1e-4,
+                    "{tag} {} br_strategy: expected [0, 1], got {st:?}",
+                    h.combo
+                );
+            }
+        }
+    }
+
+    // Disabling isomorphism allows asymmetric per-combo locks.
+    let mut s_no_iso = MwSolver::new(spot, Storage::F32);
+    s_no_iso.use_isomorphism = false;
+    s_no_iso
+        .lock_node(
+            &[],
+            LockMode::Hands {
+                edits: vec![HandEdit {
+                    combo: "AdJd".into(),
+                    freqs: vec![0.0, 1.0],
+                }],
+            },
+            "asym-ok".into(),
+        )
+        .unwrap();
+    for _ in 0..15 {
+        s_no_iso.iterate();
+    }
+    assert!(s_no_iso.exploitability().1.iter().all(|g| g.is_finite()));
+}
+
+#[test]
+fn mw_lock_history_freeze_line_and_restart_after_locks() {
+    use crate::query::{LockMode, PathStep};
+
+    let c = cfg(
+        "Ks9d4c7h2s",
+        ["AA,KK,QQ", "JJ,TT,99", "AKs,AQs,KQs"],
+        10.0,
+        [30.0; 3],
+        "50",
+        "a",
+    );
+    let (mut s, _) = solve(c, 50, Storage::Compressed, true, Algorithm::Dcfr);
+
+    // P0 checks (0), P1 bets (1), P2 calls (1), P0 acts again -> path length 3.
+    let p0_facing = vec![
+        PathStep::Action { index: 0 },
+        PathStep::Action { index: 1 },
+        PathStep::Action { index: 1 },
+    ];
+    let frozen = s
+        .record_lock_edit(|s| {
+            s.lock_node(
+                &p0_facing,
+                LockMode::Range {
+                    freqs: vec![0.0, 1.0, 0.0],
+                },
+                "P0 call".into(),
+            )?;
+            let f = s.freeze_own_line(&p0_facing, "P0 call")?;
+            Ok((f, "edit 1".into()))
+        })
+        .unwrap();
+    assert_eq!(frozen, 1, "P0 root decision should be frozen");
+    assert_eq!(s.locks.len(), 2);
+    let lv = s.locks_view();
+    assert_eq!(lv.locks.len(), 2);
+    assert_eq!(lv.locks[0].kind, "kept");
+    assert_eq!(lv.locks[1].kind, "manual");
+
+    // Failed edit must roll back completely without polluting locks or undo stack.
+    assert!(s
+        .record_lock_edit(|s| {
+            s.lock_node(&[], LockMode::Freeze, "tmp".into())?;
+            Err::<((), String), String>("boom".into())
+        })
+        .is_err());
+    assert_eq!(s.locks.len(), 2);
+    assert_eq!(s.lock_history().undo.len(), 1);
+
+    // Undo removes both the lock and its frozen ancestor in one step; Redo brings them back.
+    assert_eq!(s.undo_lock_edit().unwrap().as_deref(), Some("edit 1"));
+    assert!(s.locks.is_empty());
+    assert_eq!(s.redo_lock_edit().unwrap().as_deref(), Some("edit 1"));
+    assert_eq!(s.locks.len(), 2);
+
+    // Restart after locks scales averages and rewinds iteration to WARM_CLOCK,
+    // keeping locks_moved=true until the first adapted iteration completes.
+    assert!(s.locks_moved());
+    assert!(s.restart_after_locks(50));
+    assert_eq!(s.iteration, crate::warm::WARM_CLOCK);
+    assert!(s.locks_moved());
+    s.iterate();
+    assert!(!s.locks_moved());
+    for _ in 0..79 {
+        s.iterate();
+    }
+    let (_, gaps) = s.exploitability();
+    assert!(gaps.iter().all(|g| g.is_finite() && *g < 0.2));
+}
+
+#[test]
+fn mw_save_load_gtomw4_roundtrip_and_corrupt_lock_rejection() {
+    use super::save;
+    use crate::query::LockMode;
+
+    // Unlocked save keeps GTOMW1 magic (backwards compatible).
+    let c = cfg(
+        "Ks7h2h",
+        ["AA,KK,QQ", "JJ,TT,99", "AKs,AQs,KQs"],
+        10.0,
+        [20.0; 3],
+        "50",
+        "",
+    );
+    let (mut s, _) = solve(c, 15, Storage::Compressed, true, Algorithm::Dcfr);
+    s.ensure_symmetric();
+    let mut plain = Vec::new();
+    save::save(&s, Some(1.2), &mut plain).unwrap();
+    assert!(plain.starts_with(b"GTOMW1\n"));
+
+    // Locked save emits GTOMW4, strips stale exploitability while locks_moved=true,
+    // and roundtrips locks, labels, and flags cleanly.
+    s.lock_node(
+        &[],
+        LockMode::Range {
+            freqs: vec![0.8, 0.2],
+        },
+        "root-80-20".into(),
+    )
+    .unwrap();
+    s.ensure_symmetric();
+    let before_ex = s.exploitability();
+    let mut locked_bytes = Vec::new();
+    save::save(&s, Some(0.5), &mut locked_bytes).unwrap();
+    assert!(locked_bytes.starts_with(b"GTOMW4\n"));
+    let peeked = save::peek(locked_bytes.as_slice()).unwrap();
+    assert_eq!(peeked.locks.len(), 1);
+    assert!(
+        peeked.exploit_pct_pot.is_none(),
+        "save() must strip stale exploitability when locks_moved=true"
+    );
+    assert!(
+        save::lock_bytes(&peeked) >= 64,
+        "lock_bytes includes entry overhead"
+    );
+    let summary = save::peek_summary(locked_bytes.as_slice()).unwrap();
+    assert!(summary.effective_exploit_pct().is_none());
+
+    let (mut loaded, hdr) = save::load(locked_bytes.as_slice(), Storage::Compressed).unwrap();
+    assert!(hdr.exploit_pct_pot.is_none());
+    assert_eq!(loaded.locks, s.locks);
+    assert_eq!(loaded.lock_labels, s.lock_labels);
+    assert!(loaded.locks_moved());
+    loaded.ensure_symmetric();
+    let after_ex = loaded.exploitability();
+    for p in 0..NP {
+        assert!((before_ex.0[p] - after_ex.0[p]).abs() < 1e-4);
+        assert!((before_ex.1[p] - after_ex.1[p]).abs() < 1e-4);
+    }
+
+    // After accepting locks (locks_moved=false), save preserves exploitability.
+    loaded.accept_locks();
+    let mut clean_bytes = Vec::new();
+    save::save(&loaded, Some(0.42), &mut clean_bytes).unwrap();
+    let clean_sum = save::peek_summary(clean_bytes.as_slice()).unwrap();
+    assert_eq!(clean_sum.effective_exploit_pct(), Some(0.42));
+
+    // Corrupt lock cases rejected by BOTH validate_locks and load.
+    let spot = &*s.spot;
+    let na = spot.tree.nodes[0].num_children as usize;
+    let nh = spot.hands[0].len();
+    assert!(save::validate_locks(spot, &[(999_999, vec![1.0; na * nh])], true).is_err());
+    assert!(save::validate_locks(spot, &[(0, vec![1.0; na * nh - 1])], true).is_err());
+    assert!(save::validate_locks(spot, &[(0, vec![f32::NAN; na * nh])], true).is_err());
+    assert!(save::validate_locks(spot, &[(0, vec![0.0; na * nh])], true).is_err());
+    // Duplicate node key.
+    let valid_sig = s.locks[&0].clone();
+    assert!(save::validate_locks(
+        spot,
+        &[(0, valid_sig.clone()), (0, valid_sig.clone())],
+        true
+    )
+    .is_err());
+    // Orphan lock_label.
+    assert!(save::validate_lock_labels(spot, &[], &[(0, "orphan".into())]).is_err());
+    // Non-canonical mirrored turn node rejected when use_isomorphism = true.
+    let base_check = [
+        crate::query::PathStep::Action { index: 0 },
+        crate::query::PathStep::Action { index: 0 },
+        crate::query::PathStep::Action { index: 0 },
+        crate::query::PathStep::Card { card: "9d".into() },
+    ];
+    let mirrored_idx = super::query::walk(&s, &base_check).unwrap().0;
+    let m_node = &spot.tree.nodes[mirrored_idx as usize];
+    let m_na = m_node.num_children as usize;
+    let m_nh = spot.hands[m_node.player as usize].len();
+    let mut uniform = vec![0.0f32; m_na * m_nh];
+    uniform[..m_nh].fill(1.0);
+    assert!(
+        save::validate_locks(spot, &[(mirrored_idx, uniform.clone())], true).is_err(),
+        "mirrored node lock must fail validation with use_isomorphism=true"
+    );
+    assert!(
+        save::validate_locks(spot, &[(mirrored_idx, uniform)], false).is_ok(),
+        "mirrored node lock allowed with use_isomorphism=false"
+    );
+
+    // Real corrupt `.gtomw` files rejected end-to-end by BOTH `check` and `load_with_limit`.
+    let tmp_dir = std::env::temp_dir();
+    let check_corrupt = |tag: &str, bad_hdr: serde_json::Value| {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b"GTOMW4\n");
+        raw.extend_from_slice(bad_hdr.to_string().as_bytes());
+        raw.push(b'\n');
+        let arena_bytes = 8 * spot.tree.data_size.iter().sum::<u64>() as usize;
+        raw.resize(raw.len() + arena_bytes, 0u8);
+        let p = tmp_dir.join(format!("mw_corrupt_{tag}_{}.gtomw", std::process::id()));
+        std::fs::write(&p, &raw).unwrap();
+        let f = std::fs::File::open(&p).unwrap();
+        assert!(
+            save::check(&f, None).is_err(),
+            "{tag}: save::check should fail"
+        );
+        assert!(
+            save::load_with_limit(raw.as_slice(), Storage::Compressed, None).is_err(),
+            "{tag}: save::load_with_limit should fail"
+        );
+        let _ = std::fs::remove_file(&p);
+    };
+    let base_hdr = serde_json::to_value(&hdr).unwrap();
+    // Frequency > 1.0 (e.g. [1.0009, 0.0]) rejected.
+    let mut over_one = vec![0.0f32; na * nh];
+    over_one[..nh].fill(1.0009);
+    let mut h1 = base_hdr.clone();
+    h1["locks"] = serde_json::json!([[0, over_one]]);
+    h1["lock_labels"] = serde_json::json!([[0, "bad"]]);
+    check_corrupt("freq_gt_1", h1);
+
+    // Mirrored non-canonical node with use_isomorphism = true rejected by check + load.
+    let mut m_sig = vec![0.0f32; m_na * m_nh];
+    m_sig[..m_nh].fill(1.0);
+    let mut h2 = base_hdr.clone();
+    h2["use_isomorphism"] = serde_json::json!(true);
+    h2["locks"] = serde_json::json!([[mirrored_idx, m_sig]]);
+    h2["lock_labels"] = serde_json::json!([[mirrored_idx, "mirrored"]]);
+    check_corrupt("mirrored_node", h2);
+}
+
+#[test]
+fn mw_lock_audit_regressions_subgroup_hands_mirrored_node_view_and_br_tie() {
+    use super::{
+        query::{exploit_view, node_view},
+        save,
+    };
+    use crate::query::{HandEdit, LockMode, PathStep};
+
+    // 1. Approximate weights that broke 1e-6 transitivity must produce a closed
+    //    symmetry group (no non-closed suit_perms).
+    let c_sub = cfg(
+        "Ks7s2s",
+        ["Ac9c:0.25,Ad9d:0.25000075,Ah9h:0.2500015,As9s", "QQ", "TT"],
+        10.0,
+        [20.0; 3],
+        "50",
+        "",
+    );
+    let sp_sub = MwSpot::new(c_sub).unwrap();
+    assert_eq!(sp_sub.suit_perms.len(), 1, "group must be closed");
+
+    // 2. adopt_from_gpu rejects mismatched spots in release (no memory UB).
+    let sp_a = Arc::new(
+        MwSpot::new(cfg(
+            "Ks9d4c7h2s",
+            ["AA", "KK", "QQ"],
+            10.0,
+            [20.0; 3],
+            "50",
+            "",
+        ))
+        .unwrap(),
+    );
+    let sp_b = Arc::new(
+        MwSpot::new(cfg(
+            "Ks9d4c7h2s",
+            ["AA,JJ", "KK", "QQ"],
+            10.0,
+            [20.0; 3],
+            "50",
+            "",
+        ))
+        .unwrap(),
+    );
+    let mut sa = MwSolver::new(sp_a, Storage::Compressed);
+    let sb = MwSolver::new(sp_b, Storage::Compressed);
+    assert!(sa.adopt_from_gpu(sb).is_err());
+
+    // 3. Hands rejects empty edits, dealt-card-blocked combos, and duplicate combos.
+    let c_turn = cfg(
+        "Ks7h2h",
+        ["AA,KK,QQ,Ad9d,Ac9c,AsJs", "JJ,TT", "99,88"],
+        10.0,
+        [20.0; 3],
+        "50",
+        "",
+    );
+    let sp_turn = Arc::new(MwSpot::new(c_turn).unwrap());
+    let mut st = MwSolver::new(sp_turn.clone(), Storage::Compressed);
+    assert!(st
+        .lock_node(&[], LockMode::Hands { edits: vec![] }, "empty".into())
+        .is_err());
+    assert!(st
+        .lock_node(
+            &[],
+            LockMode::Hands {
+                edits: vec![
+                    HandEdit {
+                        combo: "AsJs".into(),
+                        freqs: vec![1.0, 0.0]
+                    },
+                    HandEdit {
+                        combo: "JsAs".into(),
+                        freqs: vec![0.0, 1.0]
+                    },
+                ],
+            },
+            "dup".into(),
+        )
+        .is_err());
+    let turn_9d = [
+        PathStep::Action { index: 0 },
+        PathStep::Action { index: 0 },
+        PathStep::Action { index: 0 },
+        PathStep::Card { card: "9d".into() },
+    ];
+    assert!(st
+        .lock_node(
+            &turn_9d,
+            LockMode::Hands {
+                edits: vec![HandEdit {
+                    combo: "Ad9d".into(),
+                    freqs: vec![1.0, 0.0]
+                }],
+            },
+            "blocked".into(),
+        )
+        .is_err());
+
+    // 4. Mirrored node_view under Storage::Compressed reads exact canonical f32
+    //    lock ([1e-6, 0.999999]) without U16 quantization collapsing 1e-6 -> 0.
+    st.lock_node(
+        &turn_9d,
+        LockMode::Range {
+            freqs: vec![1e-6, 1.0 - 1e-6],
+        },
+        "tiny-check".into(),
+    )
+    .unwrap();
+    st.ensure_symmetric();
+    let nv_9d = node_view(&st, &turn_9d).unwrap();
+    assert!(nv_9d.locked);
+    for h in &nv_9d.players[0].hands {
+        if let Some(strat) = &h.strategy {
+            assert!(
+                strat[0] > 5e-7 && strat[0] < 2e-6,
+                "mirrored node_view quantized tiny lock to {:?}",
+                strat
+            );
+        }
+    }
+
+    // Non-uniform hand frequencies on mirrored branch `9d` vs canonical `9c`
+    // verify exact inverse hand permutation (wrong index permutation fails).
+    let c_perm = cfg(
+        "Ks7h2h",
+        ["AcJd,AdJc", "QQ", "TT"],
+        10.0,
+        [20.0; 3],
+        "50",
+        "",
+    );
+    let sp_perm = Arc::new(MwSpot::new(c_perm).unwrap());
+    let mut s_perm = MwSolver::new(sp_perm.clone(), Storage::Compressed);
+    s_perm
+        .lock_node(
+            &turn_9d,
+            LockMode::Hands {
+                edits: vec![
+                    HandEdit {
+                        combo: "AcJd".into(),
+                        freqs: vec![0.9, 0.1],
+                    },
+                    HandEdit {
+                        combo: "AdJc".into(),
+                        freqs: vec![0.2, 0.8],
+                    },
+                ],
+            },
+            "perm-9d".into(),
+        )
+        .unwrap();
+    let turn_9c = [
+        PathStep::Action { index: 0 },
+        PathStep::Action { index: 0 },
+        PathStep::Action { index: 0 },
+        PathStep::Card { card: "9c".into() },
+    ];
+    let nv_9d_p = node_view(&s_perm, &turn_9d).unwrap();
+    let nv_9c_p = node_view(&s_perm, &turn_9c).unwrap();
+    let ev_9d_p = exploit_view(&s_perm, &turn_9d, 0).unwrap();
+    let ev_9c_p = exploit_view(&s_perm, &turn_9c, 0).unwrap();
+    let find_nv = |nv: &super::query::MwNodeView, combo: &str| {
+        nv.players[0]
+            .hands
+            .iter()
+            .find(|h| h.combo == combo)
+            .unwrap()
+            .strategy
+            .as_ref()
+            .unwrap()[0]
+    };
+    let find_ev = |ev: &crate::query::ExploitView, combo: &str| {
+        ev.hands
+            .iter()
+            .find(|h| h.combo == combo)
+            .unwrap()
+            .br_strategy
+            .as_ref()
+            .unwrap()[0]
+    };
+    assert!((find_nv(&nv_9d_p, "AcJd") - 0.9).abs() < 1e-4);
+    assert!((find_nv(&nv_9d_p, "AdJc") - 0.2).abs() < 1e-4);
+    assert!((find_nv(&nv_9c_p, "AdJc") - 0.9).abs() < 1e-4);
+    assert!((find_nv(&nv_9c_p, "AcJd") - 0.2).abs() < 1e-4);
+    assert!((find_ev(&ev_9d_p, "AcJd") - 0.9).abs() < 1e-4);
+    assert!((find_ev(&ev_9d_p, "AdJc") - 0.2).abs() < 1e-4);
+    assert!((find_ev(&ev_9c_p, "AdJc") - 0.9).abs() < 1e-4);
+    assert!((find_ev(&ev_9c_p, "AcJd") - 0.2).abs() < 1e-4);
+
+    // 7. locks_view fallback excludes board-blocked combos when reach is zero.
+    let c_dead = cfg(
+        "Ks7h2h",
+        ["Ac9c,Ad9d", "QQ", "TT"],
+        10.0,
+        [20.0; 3],
+        "50",
+        "",
+    );
+    let sp_dead = Arc::new(MwSpot::new(c_dead).unwrap());
+    let mut s_dead = MwSolver::new(sp_dead.clone(), Storage::F32);
+    // Lock root to 100% bet so the check-check-check -> 9c line has zero reach.
+    s_dead
+        .lock_node(
+            &[],
+            LockMode::Range {
+                freqs: vec![0.0, 1.0],
+            },
+            "root-bet".into(),
+        )
+        .unwrap();
+    // On canonical turn 9c, Ac9c is blocked by 9c; Ad9d is live (100% check).
+    s_dead
+        .lock_node(
+            &turn_9c,
+            LockMode::Hands {
+                edits: vec![HandEdit {
+                    combo: "Ad9d".into(),
+                    freqs: vec![1.0, 0.0],
+                }],
+            },
+            "dead-check".into(),
+        )
+        .unwrap();
+    let lv = s_dead.locks_view();
+    let turn_lock = lv.locks.iter().find(|l| l.label == "dead-check").unwrap();
+    assert!(
+        (turn_lock.freqs[0] - 1.0).abs() < 1e-5,
+        "blocked Ac9c must not dilute fallback locks_view freq: {:?}",
+        turn_lock.freqs
+    );
+
+    // 8. adopt_from_gpu clears lock_history if use_isomorphism flips even when
+    //    both lock maps are empty (undo/redo entries belong to old symmetry mode).
+    let mut host = MwSolver::new(sp_perm.clone(), Storage::Compressed);
+    host.record_lock_edit(|s| {
+        s.lock_node(
+            &turn_9d,
+            LockMode::Range {
+                freqs: vec![0.0, 1.0],
+            },
+            "t9d".into(),
+        )?;
+        Ok(((), "lock 9d".into()))
+    })
+    .unwrap();
+    host.undo_lock_edit().unwrap();
+    assert!(host.locks.is_empty());
+    assert_eq!(host.lock_history().redo.len(), 1);
+    let mut fresh_no_iso = MwSolver::new(sp_perm, Storage::Compressed);
+    fresh_no_iso.use_isomorphism = false;
+    host.adopt_from_gpu(fresh_no_iso).unwrap();
+    assert!(
+        host.lock_history().redo.is_empty(),
+        "isomorphism flip must invalidate stale redo history"
+    );
+
+    // 5. Inherited asymmetric strategy (as from CompactU8Sqrt stochastic rounding)
+    //    is symmetrized by Hands before saving, so GTOMW4 roundtrips cleanly.
+    let c_sym = cfg(
+        "Ks7h2h9s3h",
+        ["AcJc:0.25,AdJd:0.25,AsJs", "QQ", "TT"],
+        10.0,
+        [20.0; 3],
+        "50",
+        "",
+    );
+    let sp_sym = Arc::new(MwSpot::new(c_sym).unwrap());
+    let mut s_sym = MwSolver::new(sp_sym.clone(), Storage::F32);
+    // Inject 0.004 rounding drift between AcJc and AdJd into root strat arena.
+    let nh0 = sp_sym.hands[0].len();
+    let mut drifted = vec![0.5f32; 2 * nh0];
+    drifted[0] = 0.500;
+    drifted[nh0] = 0.500;
+    drifted[1] = 0.504;
+    drifted[nh0 + 1] = 0.496;
+    unsafe { s_sym.strat[0].write_f32(0, 0, 2 * nh0, &drifted) };
+    s_sym
+        .lock_node(
+            &[],
+            LockMode::Hands {
+                edits: vec![HandEdit {
+                    combo: "AsJs".into(),
+                    freqs: vec![0.0, 1.0],
+                }],
+            },
+            "edit-asjs".into(),
+        )
+        .unwrap();
+    let mut buf = Vec::new();
+    save::save(&s_sym, None, &mut buf).unwrap();
+    let (loaded_sym, _) = save::load_with_limit(buf.as_slice(), Storage::Compressed, None).unwrap();
+    assert_eq!(loaded_sym.locks.len(), 1);
+    assert!(!loaded_sym.list_locks().is_empty());
+
+    // 6. exploit_view normalizes EV before tie-breaking: a 1e-8 opponent jam
+    //    must still show pure Call (not 50% Fold / 50% Call) for AsAh vs KsKh.
+    let c_br = cfg(
+        "2c3d7h8s9d",
+        ["QcQd", "AsAh", "KsKh"],
+        30.0,
+        [15.0; 3],
+        "a",
+        "",
+    );
+    let sp_br = Arc::new(MwSpot::new(c_br).unwrap());
+    let mut s_br = MwSolver::new(sp_br, Storage::F32);
+    s_br.lock_node(
+        &[],
+        LockMode::Range {
+            freqs: vec![1.0 - 1e-8, 1e-8],
+        },
+        "tiny-jam".into(),
+    )
+    .unwrap();
+    let ex = exploit_view(&s_br, &[PathStep::Action { index: 1 }], 1).unwrap();
+    let br = ex.hands[0].br_strategy.as_ref().unwrap();
+    assert!(
+        br[0] < 1e-4 && (br[1] - 1.0).abs() < 1e-4,
+        "AsAh facing 1e-8 jam must be pure Call, got {br:?}"
+    );
+
+    // 7. iterate() clears locks_moved.
+    assert!(s_br.locks_moved());
+    s_br.iterate();
+    assert!(!s_br.locks_moved());
 }

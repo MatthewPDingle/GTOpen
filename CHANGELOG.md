@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.76.0 - 2026-12-28
+
+- Node locking for three players after the flop. The NODE LOCKING box in Browse Postflop now works in three-player spots as it does with two: type how often a player takes each action, or click hands in the grid and lock only those. Then EXPLOIT shows how each of the other two should answer, and RE-SOLVE lets everybody adjust.
+- Scale, Least EV loss, LOCK AS SOLVED, "also keep the earlier decision", Undo and Redo, and the list of locks are all there. Least exploitable is for two players only for now, and so are Find best size, WHY and the reports.
+- It works on the graphics card and on the processor, in cash games and with tournament payouts. Saving a three-player solve keeps its locks. A save that holds locks does not open in an older GTOpen.
+- Solving again after a lock goes on from the last answer, so it usually takes less time than a new solve.
+- Three-player spots without locks give the same results as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 376).
+
 ## 1.75.1 - 2026-12-28
 
 - Preflop Lab, on the graphics card: tournament games and side games where everyone has the same stack check their accuracy faster. On a small NVIDIA card (a T4) a check of an eight-player bubble game at 20 bb takes 9 seconds instead of 13, and the solve holds about 1.2 GB less of the card's memory. Rounds take about as long as before.

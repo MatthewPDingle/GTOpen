@@ -490,9 +490,11 @@ fn suit_symmetries(
                         for h in &hands[p] {
                             let k = combo_index(permute_card(h.c1, &pm), permute_card(h.c2, &pm));
                             let j = combo_hand[p][k];
-                            if j == NO_HAND
-                                || (hands[p][j as usize].weight - h.weight).abs() >= 1e-6
-                            {
+                            // Exact weight equality guarantees suit_perms is
+                            // closed under composition (a mathematical subgroup
+                            // of S4), which canonicalization and symmetrization
+                            // require.
+                            if j == NO_HAND || hands[p][j as usize].weight != h.weight {
                                 ok = false;
                                 break 'p;
                             }
