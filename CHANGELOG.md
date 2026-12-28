@@ -2,12 +2,30 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.91.0 - 2026-12-29
+## 1.92.0 - 2026-12-29
 
 - Setup: open a tree from PioSOLVER. Copy the tree's settings in PioSOLVER and paste them into the range box, or pick "PioSOLVER tree…", the last entry of the list beside the range tabs, which also opens a .txt file. Ranges, board, pot, stacks, rake, all-in threshold and bet sizes are filled in, for two players. Tournament payouts or a side game of the spot before are switched off.
 - A link under the ranges says what is not the same in GTOpen: a size it does not have ("2e" for example), a rule not to 3-bet, lines taken out by hand.
 - A new bet size, "a300": all-in, but only where that is at most 300% of the pot. PioSOLVER's trees have such a limit, and it is handy on its own: no shove for ten times the pot. Any number works, with two, three and four players. A solve with such a size is not sent by Share solves, and a save of it needs this version or a newer one.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 435).
+
+## 1.91.1 - 2026-12-29
+
+- Three players after the flop, solved on the processor (without an NVIDIA graphics card, or a spot too big for it): STOP ends the solve at once, also on a big flop. It used to finish the round and then measure the accuracy, which could take minutes there. Now it leaves the round where it is and measures the accuracy only if ten seconds are enough for it. Otherwise the line under SOLVE says which round the accuracy is from, as with a card: "stopped · iter 57 · 1.32% at iter 50".
+- Another spot built or loaded during such a solve no longer waits for the round either.
+- SOLVE goes on from where it was stopped. STOP before the first round is over leaves the spot built and not solved.
+- The round count now moves with every round of such a solve. It used to stand still between two accuracy checks.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 434).
+
+## 1.91.0 - 2026-12-29
+
+- Practice has a fourth choice, READ THE PLAYER, and it needs no solve. You watch a stranger for 12, 25 or 60 hands at a live table and say which of seven types they are: nit, tight-passive, TAG, fish, LAG, whale or maniac.
+- You see what you would see at the table: how many hands they folded at once, where they limped, called, raised or 3-bet, what they did when they were raised, how they bet and folded after the flop, and the cards they had to show.
+- The answer says how likely each type is after exactly these hands, what gave the stranger away, with numbers, and what to do against them.
+- You are judged by what the hands say, not by luck. A type that fits the hands about as well is no mistake. A real mix-up has a price in bb/100, and the ones with a nit or a maniac cost the most.
+- After ten players you see how many you read right, what your reads cost and which types you mix up. The round stays in the list under "Lately".
+- The strangers play like the Preflop Lab's "Data" player types, which were measured on real players, and fold more to a big bet than to a small one, as those do in a solve. Only the maniac raises more and limps less than the one there, whose limps are counted too high.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 431).
 
 ## 1.90.0 - 2026-12-29
 

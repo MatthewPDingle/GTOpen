@@ -24,6 +24,18 @@ export function rootBettingEvidence(evidence) {
 // query.rs: docs/bet_sizes.md.
 export const USUAL_BET = [0.4, 0.55, 0.5];
 const SIZE_SENSE = 1;
+/** A raise of the player's own bet counts as a bet this much smaller, and so does an all-in. */
+export const RAISE_COUNTS = 0.27;
+export const ALL_IN_COUNTS = 0.5;
+
+/** What a player does on street `st` against a bet that counts as `size` times
+ *  the pot, in shares of 1; `fold` and `raise` are theirs for the usual bet. As
+ *  `fold_at` and `raise_at` in query.rs, for who minds the size like most. */
+export function answerTo(size, st, fold, raise) {
+  if (fold <= 0 || fold >= 1) return { fold, raise: Math.min(raise, 1 - fold) };
+  const odds = fold / (1 - fold) * (size / USUAL_BET[st]) ** SIZE_SENSE, stay = 1 / (1 + odds);
+  return { fold: 1 - stay, raise: Math.min(raise / (1 - fold), 1) * stay };
+}
 
 /** How often a player with these numbers folds to a bet the size of the pot,
  *  in percent, the average over the streets. That box left empty: `sense` is
