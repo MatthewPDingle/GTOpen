@@ -11,6 +11,23 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - A three-way solve is less exact than a two-player one, so trust the big mistakes and take small losses as close calls. WHY is not there for these hands yet, and flops with four or more players are still checked before the flop only.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
+## 1.80.3 - 2026-12-28
+
+- Solving on the processor is faster on Macs with Apple silicon and on other processors with one thread per core: GTOpen now uses every core there. It used to run on half of them. On an M1 Max (10 cores) 40 rounds of a flop took 31 to 32 seconds instead of 47, with the same result.
+- Processors with two threads per core, such as most Ryzen desktops, use one thread per core as before.
+- Needs GTOpen restarted.
+
+## 1.80.2 - 2026-12-28
+
+- Turn and river reports: a report of the same cards no longer takes the place of one from another spot. Until now a report made after you locked a play, or in a 3-bet pot on the same flop, silently replaced the one you had. Only the same spot solved the same way still does.
+- Such a report says what it was read from: the pot is named in the library and over the report, with "locked play" or "player model" beside it when you had settled one of the two. Point at the word to see which play or which model.
+- Refresh the page to get this.
+
+## 1.80.1 - 2026-12-28
+
+- Setup: SOLVE solves two-player spots again. Since 1.79.0 it built the tree and then did nothing, the line at the top stayed at "not built", and a report could not be started from an open spot.
+- Refresh the page to get it.
+
 ## 1.80.0 - 2026-12-28
 
 - My Hands: on the river, wherever you could bet, the opened hand has a new block, SIZES. It compares a check, 25, 50, 75, 100 and 150% of the pot, all-in and your own bet, and shows:
