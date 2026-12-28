@@ -15,6 +15,7 @@
 
 import { inTheMix, lossOf, counted, NOISE_BB } from './hand_check.js';
 import { factsOf, contexts, leakKey } from './hand_leaks.js';
+import { mdfOf, moneyAt } from './hand_odds.js';
 import { replayFrames, rankWords } from './hand_replay.js';
 import { told, num, timeline } from './hand_words.js';
 import { placeOf } from './hand_sizes.js';
@@ -197,10 +198,9 @@ export function plainOdds(lead, d) {
   const pct = x => `${Math.round(x * 100)}%`;
   if (call > 0.005) {
     const out = [`Pot odds ${pct(call / (pot + call))}: ${num(call)} to call ÷ ${num(pot + call)}, the pot after your call.`];
-    if (d.street !== 'pre' && f.live.filter(Boolean).length === 2) {
-      const bet = Math.min(top, cap) - f.put[me], before = pot - bet;
-      if (before > 0) out.push(`MDF ${pct(before / (before + bet))}: how much of your range has to go on.`);
-    }
+    // as ODDS has it after the answer: a raise counts whole, and a bet into two players has none
+    const asked = answered(lead, d, 0), m = mdfOf(d, moneyAt(asked, timeline(asked).length - 1));
+    if (m) out.push(`MDF ${pct(m.mdf)}: how much of your range has to go on.`);
     return out;
   }
   if (d.street === 'pre') return [];
