@@ -30,7 +30,8 @@ tree's nearest raise, and at each decision of the user it reads the solve's
 mix for the hand class and `POST /api/preflop/action-evs {path}`
 (`PreflopSolver::action_values`: bb per action and class, the seat's best
 reply afterwards against the others' solved play; a fold is minus what the
-seat has in). AFTER THE FLOP, two players only, the page builds one job per
+seat has in). AFTER THE FLOP (two players here; for three see "Three players on
+the flop" below; four and more are not checked) the page builds one job per
 hand (`flopJob`: the two ranges of `/api/preflop/export` at the line's end,
 the real pot and stacks, the report menus with every real bet size put in
 place of the nearest one, real raises as `N.NNx`) and `POST /api/hands/run
@@ -89,8 +90,55 @@ another program may make room). CHECK THE REST carries the number of hands
 it is for, and beside it how many of them were left out as too big (Pan,
 2026-12-11: "It's unclear to me how many of My Hands I can Check The Rest
 for"). Pan's overnight check once crawled on the processor for hours
-after a driver crash; that is what GPU only is for. Not built yet:
-three players on the flop.
+after a driver crash; that is what GPU only is for.
+
+## Three players on the flop
+
+Matt, 2026-12-28, of a 3-bet pot that three players saw: "Is it feasible to
+include 3 way flop hands when checking My Hands?", and of the options "Yup
+1&2": they join the normal check after the others, and each such hand has a
+button that solves it alone. Page `web/js/hand_three.js` (pure,
+`node tools/test_hand_three.mjs`), server `crates/server/src/hands_three.rs`
+(a module of `hands.rs`; `cargo test -p server hands`), reading a solve
+`crates/solver/src/multiway/played.rs` (`cargo test -p solver --lib
+multiway::played`), server level 50 (`THREE_LEVEL`).
+
+- THE JOB has `three` in place of `spot`: `{spot, menus}` with the three-player
+  spot of `/api/multiway` (ranges from `/api/preflop/export3`) and a ladder of
+  bet menus, the widest first (`THREE_MENUS`, the real sizes put into each). The
+  WORKER picks the menu (`choose`): the widest whose work fits a few minutes
+  and the memory there is, counted with `MwSpot::measure` without building
+  anything. Which one it took is the result's `menu`. A flop too big at the
+  narrowest is "too big for the GPU", as with two.
+- TIME on the RTX 5090: about 0.6 ns a round for every entry the solve goes
+  through (`MwSize::swept`), 40 to 60 rounds. `CARD_WORK` is set for about a
+  minute and a half. It stops at 0.5% of the pot (`TARGET`), and a play the
+  solve hardly makes is solved on for at most 60 rounds (`ASIDE_MOST`; what it
+  earns stood still after 30 to 50). With 4 billion entries, 0.3% and no such
+  limit, small pots with deep stacks took four to eight minutes. Six real hands
+  (28 Dec 2026) then took 37 s to 3 min 40, 114 s on average, and graded the
+  played actions the same. The results are saved after every flop of three.
+- ORDER: flops of three come after all flops of two, in both orders
+  (`solve_order`): they take many times as long, and a stopped check then has
+  the most hands done.
+- THE CHOICE "include 3-way flops" stands beside GPU only (`readOpts().three`,
+  on unless the tick is taken away). The jobs are built and kept either way, so
+  the button CHECK THIS FLOP (`threeButton`, `solveOne`) works without asking
+  the Preflop Lab again. A session checked before this has no such jobs:
+  `addThree` builds them from the game open in the Lab, which has to be the
+  session's own (`isGameOf`), and says so when it is not. `rowsOf` takes the
+  choice as its fourth argument; `waits` marks a hand CHECK THE REST would solve.
+- WHAT IS READ is as with two: the mix, what each action is worth to the user's
+  two cards (their best reply afterwards against the others' solved play), the
+  loss, the equity against BOTH ranges and how often both fold to a bet.
+  `players` on a decision is how many were still in; two-player results have no
+  such field. The accuracy asked for is 0.3% of the pot, but a solve of three has
+  no guarantee that it is an equilibrium: the "?" beside THE SOLVE WITH
+  (`THREE_TIP`) says to trust the big mistakes and not the small ones.
+- NOT BUILT: WHY (it splits a bet against one opponent), which hands a line
+  means, SHARE SOLVES, and four players or more.
+- OPEN IN BROWSE fills the three-player Setup (`browseThree`): one list of
+  sizes a street for all three, no wider than the menu the check used.
 
 ## Live hands, typed in
 

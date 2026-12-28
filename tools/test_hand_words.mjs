@@ -283,17 +283,17 @@ assert.equal(timeline(byId('9003')).length, 1);
   assert.equal(daysText(['2026-12-10 09:00', '2026-03-03 10:00', '']), '3 Mar to 10 Dec 2026');
   assert.equal(daysText(['2025-12-30', '2026-01-02']), '30 Dec 2025 to 2 Jan 2026');
   // how the flops are solved: quickest first unless the file's order was picked
-  assert.deepEqual(readOpts(null), { order: 'quickest', gpuOnly: false });
-  assert.deepEqual(readOpts('{"order":"file","gpuOnly":true}'), { order: 'file', gpuOnly: true });
-  assert.deepEqual(readOpts('{"order":"biggest","gpuOnly":"yes"}'), { order: 'quickest', gpuOnly: false });
-  assert.deepEqual(readOpts('not json'), { order: 'quickest', gpuOnly: false });
+  assert.deepEqual(readOpts(null), { order: 'quickest', gpuOnly: false, three: true });
+  assert.deepEqual(readOpts('{"order":"file","gpuOnly":true,"three":false}'), { order: 'file', gpuOnly: true, three: false });
+  assert.deepEqual(readOpts('{"order":"biggest","gpuOnly":"yes"}'), { order: 'quickest', gpuOnly: false, three: true });
+  assert.deepEqual(readOpts('not json'), { order: 'quickest', gpuOnly: false, three: true });
   // the folded blocks of an opened hand: open unless the user folded them
   assert.deepEqual(readFold(null), { odds: false, why: false, sizes: false });
   assert.deepEqual(readFold('{"odds":true}'), { odds: true, why: false, sizes: false });
   assert.deepEqual(readFold('{"odds":"yes","why":true,"more":1}'), { odds: false, why: true, sizes: false });
   assert.deepEqual(readFold('{"sizes":true}'), { odds: false, why: false, sizes: true });
   assert.deepEqual(readFold('not json'), { odds: false, why: false, sizes: false });
-  assert.deepEqual(readOpts('null'), { order: 'quickest', gpuOnly: false });
+  assert.deepEqual(readOpts('null'), { order: 'quickest', gpuOnly: false, three: true });
   // the time left: by the flops' sizes when the server sized them up, else by their number
   assert.equal(secondsLeft({ done: 0, total: 10, seconds: 0 }), null);
   assert.equal(secondsLeft({ done: 5, total: 10, seconds: 100 }), 100);

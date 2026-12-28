@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.81.0 - 2026-12-28
+## 1.82.0 - 2026-12-28
 
 - After the flop, Browse now opens by itself as soon as a solve is close enough to read, at about 1.5% of the pot. The solve goes on to your target underneath and ends with the same result as before. This works for two and for three players, not for four yet.
 - It opens once per solve, and only from Setup/Solve Postflop. If you are on another tab, you stay there. If you are typing, have changed the setup or have just clicked or scrolled, it waits.
@@ -11,6 +11,22 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - With a graphics card, the first numbers of a big flop now wait until they say something, and much better ones follow sooner. Before, the first ones could stay on screen for a long time.
 - Without a graphics card, Browse now answers while a two-player solve runs. Before, a decision could stay empty until the solve was over.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.81.0 - 2026-12-28
+
+- My Hands checks flops that three players saw. Each one gets its own solve with the three ranges that reach it, the real pot and stacks and the bet sizes really used, and your decisions after the flop are graded: the solve's play with your cards, what you lost, and ODDS.
+- These flops come after all the two-player ones, because they take longer: about one to four minutes each on an RTX 5090. Each one is saved when it is done, so you can stop at any time. Beside CHECK you can untick "include 3-way flops" to leave them out. Each such hand also has its own button, CHECK THIS FLOP, that solves just that one.
+- For a session you checked before, open the same Preflop Lab game and press CHECK THE REST, or the button on one hand.
+- ODDS with three players in: your equity is against both other players, a bluff has to make both of them fold, and there is no MDF. OPEN IN BROWSE works for these hands too.
+- A three-way solve is less exact than a two-player one, so trust the big mistakes and take small losses as close calls. WHY is not there for these hands yet, and flops with four or more players are still checked before the flop only.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.80.4 - 2026-12-28
+
+- Preflop Lab: the measured player types from HandHQ ("Data · Nit", "Data · TAG" and so on) called far too often when someone had raised and another player had called in front of them. They were using the number of players who had already limped in. A nit went on with 59% of all hands there and now does with 9%, a TAG with 16% instead of 53%, a loose-passive fish with 29% instead of 61%. All 19 types were measured again over the same 8 million hands.
+- The types from CoinPoker and Ignition were right and stay as they are.
+- A player model you made from one of these types, and a seat you already gave one, keep the old numbers. Pick the type again and solve again, or change "fold vs squeeze %" yourself: 91 for a nit, 84 for a TAG, 71 for a loose-passive fish.
+- Refresh the page to get this.
 
 ## 1.80.3 - 2026-12-28
 

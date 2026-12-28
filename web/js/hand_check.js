@@ -6,7 +6,8 @@
 //    Lab (`walkPreflop`, with `io.node(path)` and `io.evs(path)`);
 //  - a hand that sees a flop with two players becomes a job for the server's
 //    hands worker (`flopJob`): the two ranges that reach the flop, the real
-//    pot and stacks, and the bet sizes really used put on the menus.
+//    pot and stacks, and the bet sizes really used put on the menus. One with
+//    three players: `threeJob` (hand_three.js).
 // A decision is `{ street, actions, freqs, mine, chosen, evs, loss, ... }`
 // before and after the flop alike; `street` is 'pre' or 0 / 1 / 2.
 //
@@ -359,7 +360,7 @@ export const DEFAULT_MENU = {
   oop: { bet: ['33', '75', '75'], raise: ['60', '60', '60'], donk: ['', '', ''] },
   ip: { bet: ['33 75', '75', '75'], raise: ['60', '60', '60'], donk: ['', '', ''] },
 };
-const DEFAULT_ALLIN = 67;
+export const DEFAULT_ALLIN = 67;
 
 // OPEN IN BROWSE builds a hand's flop with more to study than the check's
 // own menus hold: a small bet, a big one and an overbet on every street, and
@@ -407,8 +408,14 @@ export function atTheFlop(hand) {
   return { pot, behind, live, players: live.map((l, i) => (l ? i : -1)).filter(i => i >= 0) };
 }
 
-// A size list with the menu size nearest to `pct` swapped for it.
-function withSize(list, pct) {
+/** The hand's seats in the order they act after the flop: the blinds first. */
+export function flopOrder(hand) {
+  const blinds = hand.n === 2 ? [1, 0] : [hand.n - 2, hand.n - 1];
+  return [...blinds, ...hand.seats.map((_, i) => i).filter(i => !blinds.includes(i))];
+}
+
+/** A size list with the menu size nearest to `pct` swapped for it. */
+export function withSize(list, pct) {
   const sizes = String(list || '').split(/[\s,;]+/).filter(Boolean);
   const want = String(Math.max(1, Math.round(pct)));
   const nums = sizes.map((s, i) => [parseFloat(s), i]).filter(([v, i]) => Number.isFinite(v) && !/x$/i.test(sizes[i]));
@@ -447,10 +454,7 @@ function handTree(hand, menu, wide) {
   const flop = atTheFlop(hand);
   if (flop.players.length !== 2) return { skip: `${flop.players.length} players saw the flop` };
   if (!flop.players.includes(hand.hero)) return { skip: 'you had folded' };
-  // first to act after the flop: the blinds, then the seats in order
-  const blinds = hand.n === 2 ? [1, 0] : [hand.n - 2, hand.n - 1];
-  const order = [...blinds, ...hand.seats.map((_, i) => i).filter(i => !blinds.includes(i))];
-  const [first, last] = order.filter(i => flop.live[i]);
+  const [first, last] = flopOrder(hand).filter(i => flop.live[i]);
   const seat = [first, last];
   const who = p => seat.indexOf(p);
   const stack = Math.min(flop.behind[first], flop.behind[last]);
@@ -601,44 +605,46 @@ export function flopJob(hand, exp, { held = [], offset = 0, menu = DEFAULT_MENU,
       add_allin: false,
       oop: sizes[0],
       ip: sizes[1],
-      ...(exp.icm ? { icm: handIcm(exp.icm, hand, tree, offset, game) } : {}),
+      ...(exp.icm ? { icm: handIcm(exp.icm, hand, flop, [first, last], offset, game) } : {}),
       ...(exp.side_gains ? { side_gains: exp.side_gains } : {}),
       positions: [hand.seats[first].pos, hand.seats[last].pos],
     },
   };
 }
 
-// The game's payouts with the hand's own stacks and bounties. The export has
-// the game's: they price another hand's prizes, and the server refuses a flop
-// played deeper than they are. Seats the hand did not have keep the game's, as
-// before the flop, and the other tables stay as the game has them. The two
-// players' stacks are rounded as `effective_stack` is: the shorter one may not
-// be under it, and must have nothing left after an all-in, or their bounty
-// would not be paid.
-function handIcm(icm, hand, { flop, first, last }, offset, game) {
+/** The game's payouts with the hand's own stacks and bounties, for the players
+ *  `seats` on the flop, first to act first. The export has the game's: they
+ *  price another hand's prizes, and the server refuses a flop played deeper
+ *  than they are. Seats the hand did not have keep the game's, as before the
+ *  flop, and the other tables stay as the game has them. The stacks of two
+ *  players (`behind`; three players' are the spot's own) are rounded as
+ *  `effective_stack` is: the shorter one may not be under it, and must have
+ *  nothing left after an all-in, or their bounty would not be paid. */
+export function handIcm(icm, hand, flop, seats, offset, game) {
   const near = x => Math.round(x * 1e3) / 1e3;
-  const folded = hand.seats.map((_, i) => i).filter(i => i !== first && i !== last).map(i => near(flop.behind[i]));
+  const folded = hand.seats.map((_, i) => i).filter(i => !seats.includes(i)).map(i => near(flop.behind[i]));
   const absent = Array.from({ length: offset }, (_, i) => gameStack(game, i));
   const out = {
     ...icm,
-    behind: [first, last].map(i => round(flop.behind[i])),
+    behind: seats.map(i => round(flop.behind[i])),
     others: [...absent, ...folded, ...(game?.icm?.field || [])].filter(x => x > 1e-9),
   };
+  if (seats.length > 2) delete out.behind;
   if (icm.bounties && game?.icm?.bounties) {
-    const heads = headsOf(hand, game, offset), two = [first, last].map(i => i + offset);
+    const heads = headsOf(hand, game, offset), theirs = seats.map(i => i + offset);
     out.bounties = {
       ...icm.bounties,
-      seats: two.map(i => heads[i]),
-      elsewhere: heads.reduce((a, b, i) => (two.includes(i) ? a : a + b), game.icm.bounties.elsewhere || 0),
+      seats: theirs.map(i => heads[i]),
+      elsewhere: heads.reduce((a, b, i) => (theirs.includes(i) ? a : a + b), game.icm.bounties.elsewhere || 0),
     };
   }
   return out;
 }
 
-const round = x => Math.round(x * 1e4) / 1e4;
+export const round = x => Math.round(x * 1e4) / 1e4;
 
-// What player `w` had put in after the flop before street `st`.
-function stackSpent(flop, seat, w, hand, st) {
+/** What player `w` had put in after the flop before street `st`. */
+export function stackSpent(flop, seat, w, hand, st) {
   let spent = 0;
   const streets = [hand.flop, hand.turn, hand.river];
   for (let s = 0; s < st; s++) {
@@ -726,8 +732,9 @@ export function handScore(hand, pre, flop, skip) {
   else if (flop?.ok && flop.cut) {
     const c = flop.cut;
     tag = `checked to the ${STREET_NAME[c.street].toLowerCase()}`;
+    // (with three players on the flop the worker says which one it was)
     why = c.who === 'other'
-      ? `The other player's ${String(c.action || 'play').toLowerCase()} is one the solve hardly makes here (${Math.round((c.freq || 0) * 100)}% of the time), so nothing after it is solved.`
+      ? `${c.pos ? `${c.pos}'s` : "The other player's"} ${String(c.action || 'play').toLowerCase()} is one the solve hardly makes here (${Math.round((c.freq || 0) * 100)}% of the time), so nothing after it is solved.`
       : `The hand leaves the solved tree ${streetWord(c.street)}: ${c.why}.`;
   } else if (skip && hand.board.length >= 3) { tag = 'preflop only'; why = skip; }
   return { id: hand.id, lost, worst, decisions, tag, why, cut, waiting: false };

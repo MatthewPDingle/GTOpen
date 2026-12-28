@@ -188,59 +188,129 @@ impl Mirrors {
     }
 }
 
+/// How big a spot is, known before it is built (`MwSpot::measure`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MwSize {
+    pub nodes: u64,
+    /// Actions x hands over the decisions: a solve keeps two numbers for each.
+    pub entries: u64,
+    /// The entries a round goes through: suits that only mirror another one
+    /// on this board are left out.
+    pub swept: u64,
+}
+
+/// The board and every player's hands on it, as a spot holds them.
+#[allow(clippy::type_complexity)]
+fn board_and_hands(
+    config: &MwSpotConfig,
+) -> Result<(Vec<Card>, u64, [Vec<HandInfo>; NP], [Vec<u16>; NP]), String> {
+    let board = parse_cards(&config.board)?;
+    if !(3..=5).contains(&board.len()) {
+        return Err("board must have 3 to 5 cards".into());
+    }
+    let board_mask = board.iter().fold(0u64, |m, &c| m | card_mask(c));
+    let mut hands: [Vec<HandInfo>; NP] = Default::default();
+    for p in 0..NP {
+        let range = Range::parse(&config.ranges[p])?;
+        for (idx, &w) in range.weights.iter().enumerate() {
+            if w <= 0.0 {
+                continue;
+            }
+            let (c1, c2) = combo_from_index(idx);
+            let mask = card_mask(c1) | card_mask(c2);
+            if mask & board_mask != 0 {
+                continue;
+            }
+            hands[p].push(HandInfo {
+                c1,
+                c2,
+                weight: w,
+                mask,
+            });
+        }
+        if hands[p].is_empty() {
+            return Err(format!(
+                "player {} range has no combos left after board removal",
+                p + 1
+            ));
+        }
+        if hands[p].len() >= NO_HAND as usize {
+            return Err("range too large".into());
+        }
+    }
+    let mut combo_hand: [Vec<u16>; NP] = Default::default();
+    for p in 0..NP {
+        combo_hand[p] = vec![NO_HAND; NUM_COMBOS];
+        for (i, h) in hands[p].iter().enumerate() {
+            let k = combo_index(h.c1, h.c2);
+            combo_hand[p][k] = i as u16;
+        }
+    }
+    Ok((board, board_mask, hands, combo_hand))
+}
+
 impl MwSpot {
     pub fn new(config: MwSpotConfig) -> Result<MwSpot, String> {
         MwSpot::new_with_limit(config, None)
+    }
+
+    /// The size of the spot `new` would build. It takes milliseconds where
+    /// building a wide one takes seconds and gigabytes, so a caller with
+    /// several bet menus to choose from can look at each. An error where the
+    /// board, a range or the betting is wrong, or where a single runout has
+    /// over `max_nodes` nodes.
+    pub fn measure(config: &MwSpotConfig, max_nodes: Option<usize>) -> Result<MwSize, String> {
+        let (board, board_mask, hands, combo_hand) = board_and_hands(config)?;
+        let root_street = (board.len() - 3) as u8;
+        let levels = MwTreeBuilder::measure(
+            &config.tree,
+            board_mask,
+            root_street,
+            std::array::from_fn(|p| hands[p].len()),
+            max_nodes,
+        )?;
+        // the runouts there are after 0, 1 and 2 cards, and those that stand
+        // for their mirror images
+        let perms = suit_symmetries(&board, &hands, &combo_hand).0;
+        let free: Vec<u8> = (0..52u8)
+            .filter(|&c| board_mask & card_mask(c) == 0)
+            .collect();
+        let first = |c: u8, perms: &[[u8; 4]]| perms.iter().all(|pm| permute_card(c, pm) >= c);
+        let n = free.len() as u64;
+        let all = [1, n, n * (n - 1)];
+        let mut own = [1u64, 0, 0];
+        for &turn in free.iter().filter(|&&c| first(c, &perms)) {
+            own[1] += 1;
+            let kept: Vec<[u8; 4]> = perms
+                .iter()
+                .filter(|pm| permute_card(turn, pm) == turn)
+                .copied()
+                .collect();
+            let rivers = free.iter().filter(|&&c| c != turn && first(c, &kept));
+            own[2] += rivers.count() as u64;
+        }
+        let mut size = MwSize {
+            nodes: 0,
+            entries: 0,
+            swept: 0,
+        };
+        for (k, (nodes, entries)) in levels.into_iter().enumerate() {
+            size.nodes += nodes * all[k];
+            size.entries += entries * all[k];
+            size.swept += entries * own[k];
+        }
+        Ok(size)
     }
 
     pub fn new_with_limit(
         config: MwSpotConfig,
         max_nodes: Option<usize>,
     ) -> Result<MwSpot, String> {
-        let board = parse_cards(&config.board)?;
-        if !(3..=5).contains(&board.len()) {
-            return Err("board must have 3 to 5 cards".into());
-        }
-        let board_mask = board.iter().fold(0u64, |m, &c| m | card_mask(c));
-        let mut hands: [Vec<HandInfo>; NP] = Default::default();
-        for p in 0..NP {
-            let range = Range::parse(&config.ranges[p])?;
-            for (idx, &w) in range.weights.iter().enumerate() {
-                if w <= 0.0 {
-                    continue;
-                }
-                let (c1, c2) = combo_from_index(idx);
-                let mask = card_mask(c1) | card_mask(c2);
-                if mask & board_mask != 0 {
-                    continue;
-                }
-                hands[p].push(HandInfo {
-                    c1,
-                    c2,
-                    weight: w,
-                    mask,
-                });
-            }
-            if hands[p].is_empty() {
-                return Err(format!(
-                    "player {} range has no combos left after board removal",
-                    p + 1
-                ));
-            }
-            if hands[p].len() >= NO_HAND as usize {
-                return Err("range too large".into());
-            }
-        }
-        let mut combo_hand: [Vec<u16>; NP] = Default::default();
-        let mut hand_combo: [Vec<u16>; NP] = Default::default();
-        for p in 0..NP {
-            combo_hand[p] = vec![NO_HAND; NUM_COMBOS];
-            for (i, h) in hands[p].iter().enumerate() {
-                let k = combo_index(h.c1, h.c2);
-                combo_hand[p][k] = i as u16;
-                hand_combo[p].push(k as u16);
-            }
-        }
+        let (board, board_mask, hands, combo_hand) = board_and_hands(&config)?;
+        let hand_combo: [Vec<u16>; NP] = std::array::from_fn(|p| {
+            let combo = |h: &HandInfo| combo_index(h.c1, h.c2) as u16;
+            hands[p].iter().map(combo).collect()
+        });
         let mut pair_combo = vec![u16::MAX; 52 * 52];
         for a in 0..52u8 {
             for b in 0..52u8 {

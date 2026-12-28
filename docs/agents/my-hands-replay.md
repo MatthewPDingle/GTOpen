@@ -152,14 +152,20 @@ that need neither show at once, and the button under the hand (it reads ODDS
 when the hand has its WHY already) runs the one job again as WHY's does.
 Colours: the bars are grey-blue on purpose; green, yellow and red mean a
 decision against the solve in this panel. Not before the flop (no equity is
-kept there) and two players only.
+kept there). WITH THREE PLAYERS IN there is no MDF, nor against a bet made into
+two of which one has folded since (`moneyAt(...).into`: the two defend together,
+so the sum says nothing about one range), the equity is against
+both ranges and the row names both, a bluff has to get two folds and
+`d.folds[a]` is how often both do, a hand with no pair counts as a bluff
+under a third of the equity, and EQR claims "no betting left" only on the
+river with nobody behind (`moneyAt(...).behind`).
 
 ODDS ON A DECISION THAT WAS NOT CHECKED (Matt, 2026-12-24, of a fold to an
 all-in the solve makes 0% of the time: "I still would have liked to see my
 odds here to make this all-in call"; `bareOdds` in `hand_odds.js`, server
 level 40, `CUT_EQ_LEVEL`). The price of a bet needs no solve, so every
 unchecked decision after the flop that faces one gets the block: pot odds
-always, MDF with two players in (the sum alone: there is no solve to set
+always, MDF against a bet into the user alone (the sum alone: there is no solve to set
 beside it). The equity is shown ONLY where the walk was cut at the very bet
 faced (`cut.who == "other"`; `rowsOf` puts the cut on the first unchecked
 entry of that street, `e.cut`): no solved range makes that bet, so the worker
