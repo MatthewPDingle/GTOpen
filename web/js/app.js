@@ -3,6 +3,7 @@
 import { api, toast, normalizeError, spotPlayers, isThreeWay, spotPlayerCount, isMultiway, hasFourPlayers } from './api.js';
 import { createFourSizing, fourDeadCards, fourTreeText, watchFourEstimate, renderFourResults } from './four_players.js';
 import { RangeEditor } from './range_editor.js';
+import { initRangeCopy } from './range_copy.js';
 import { Browser, cardChip } from './browse.js';
 import { RANKS, SUITS, SUIT_GLYPH, cardToString, weightsToText } from './cards.js';
 import { initTooltips } from './tooltip.js';
@@ -19,6 +20,7 @@ import { allinThresholdPercent, allinThresholdRequest } from './threshold.js';
 import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
 import { createPostflopSideGame, prizeLabel, sideFingerprint } from './postflop_side_game.js';
 import { initPixelGrids } from './pixel_grid.js';
+import { writtenOver } from './file_name.js';
 import { initVersion } from './version.js';
 import { initShare, SHARE_LEVEL } from './share.js';
 import { cleanName, cleanPositions, sidesText, tabLabel, withPositions } from './positions.js';
@@ -1572,13 +1574,15 @@ $('run-target').addEventListener('input', () => drawChart(chartHistory));
 let savedSolves = []; // [{ name, players }], for the list and the overwrite confirm
 async function refreshSaves() {
   try {
-    savedSolves = await api.saves();
-    const sel = $('load-select');
+    const now = await api.saves();
+    const sel = $('load-select'), picked = sel.value && savedSolves[+sel.value];
+    savedSolves = now;
     sel.innerHTML = '<option value="">saved solves…</option>';
     savedSolves.forEach((sv, i) => {
       const o = document.createElement('option');
       o.value = String(i);
       o.textContent = sv.players > 2 ? `${sv.name} · ${sv.players} players` : sv.name;
+      o.selected = !!picked && sv.name === picked.name && sv.players === picked.players;
       sel.appendChild(o);
     });
   } catch {}
@@ -1597,8 +1601,8 @@ async function saveSolve() {
   if (!name) return reportError(new Error('enter a save name (letters, digits, - _ . space)'));
   // Saves are separate by player count, so only a save of the
   // loaded spot's kind can be overwritten
-  if (savedSolves.some(sv => sv.name === name && sv.players === spotPlayers()) &&
-      !confirm(`"${name}" already exists — overwrite it?`)) return;
+  const there = writtenOver(savedSolves.filter(sv => sv.players === spotPlayers()).map(sv => sv.name), name);
+  if (there && !confirm(`"${there}" already exists — overwrite it?`)) return;
   try {
     await api.save(name);
     clearError();
@@ -1662,7 +1666,10 @@ async function loadSolve() {
     await pollStatus(); // also refreshes the memory line under SOLVE from the new session
     // gone to BROWSE before the save was open: the page still shows a decision of the solve that is gone
     if ($('view-browse').classList.contains('active')) browser.refresh();
-  } catch (e) { reportError(e, loadSolve); }
+  } catch (e) {
+    refreshSaves();   // the save may be gone: the list lets go of it
+    reportError(e, loadSolve);
+  }
 }
 $('btn-load').addEventListener('click', loadSolve);
 
@@ -1690,6 +1697,7 @@ const browser = new Browser({
 }, { onError: reportError, currentSpot: () => state.builtSpot });
 // expose for console debugging / tooling
 window.browser = browser;
+browser.onGrid = initRangeCopy($('copy-range'), () => browser.copyRanges());
 // the list of locks offers the solve button by its current name, and says so
 // when that button would rebuild the tree (and drop the locks)
 browser.solveInfo = () => ({
@@ -1775,8 +1783,7 @@ function syncViewMenu() {
   viewMenu.querySelectorAll('[data-orient]').forEach(b =>
     b.classList.toggle('sel', (b.dataset.orient === 'vertical') === browser.comboRows));
 }
-viewMenuBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
+viewMenuBtn.addEventListener('click', () => {
   const open = viewMenu.classList.toggle('hidden') === false;
   viewMenuBtn.classList.toggle('open', open);
   if (open) syncViewMenu();
@@ -1790,7 +1797,7 @@ viewMenu.querySelectorAll('.vm-item').forEach(b =>
     browser.renderMatrix();
   }));
 document.addEventListener('click', (e) => {
-  if (!viewMenu.classList.contains('hidden') && !e.target.closest('.view-menu-wrap')) {
+  if (!viewMenu.classList.contains('hidden') && !viewMenu.parentElement.contains(e.target)) {
     viewMenu.classList.add('hidden');
     viewMenuBtn.classList.remove('open');
   }
@@ -1825,7 +1832,7 @@ initPreflopLab({
     canonVariant: $('pfl-canon-variant'), canonDepth: $('pfl-canon-depth'),
     canonRakePct: $('pfl-canon-rakepct'), canonRakeCap: $('pfl-canon-rakecap'), canonNote: $('pfl-canon-note'),
     solveSetup: $('pfl-solve-setup'), solveSaved: $('pfl-solve-saved'), step5: $('pfl-step5'),
-    fillSeg: $('pfl-fillseg'), estimate: $('pfl-estimate'),
+    fillSeg: $('pfl-fillseg'), copyRange: $('pfl-copy-range'), estimate: $('pfl-estimate'),
     modelBox: $('pfl-model'), editor: $('pfl-editor'),
     hero: $('pfl-hero'), applyBtn: $('pfl-apply'), trust: $('pfl-trust'),
     savedSel: $('pfl-savedsel'), saveGame: $('pfl-savegame'),

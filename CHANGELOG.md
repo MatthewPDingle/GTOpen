@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.82.0 - 2026-12-28
+## 1.84.0 - 2026-12-28
 
 - Player models fold more to a big bet than to a small one after the flop. Until now one number per street stood for every bet, raise and all-in. A model that folds 45% to a flop bet now folds 40% to a third of the pot, 67% to a pot-size bet and 75% to an all-in of three times the pot.
 - So the answers to a model shove far less often. A model paid off a huge bet as often as a small one, and the best answer was to make huge bets.
@@ -12,6 +12,35 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - The measured types from HandHQ ("Data · Nit", "Data · TAG" and so on) have a lower number for the flop, because the flop bets they were counted on in 2009 were bigger. A player you made from one of them keeps the old number and folds too much on the flop: pick the type again.
 - The models you saved play differently too, from the next time you put one on a spot or run a report against it. A solve that has a model on it keeps it as it was, also after you load it.
 - Needs GTOpen restarted. Thanks to gag0712, who counted the hands and built this (pull request 412).
+
+## 1.83.2 - 2026-12-28
+
+- Two-player solves after the flop are about a fifth faster when they run on the processor: on a computer without an NVIDIA card, or for a spot that does not fit on the card. The results are the same to the last digit, and so are saved solves. Solves on a graphics card are as fast as before. Thanks to gag0712 (pull request 400).
+- Needs GTOpen restarted.
+
+## 1.83.1 - 2026-12-28
+
+- Three players: a save keeps its name in any alphabet. Letters outside a to z became dashes, so two Korean or Greek names of the same length were one save, and the second replaced the first without asking.
+- Three players in big tournament chips: with stacks of about ten million and more GTOpen could close when you built the spot, or a player who was all in was asked to raise once more by a tiny part of a chip. Such a spot is now the same as in smaller numbers. Saves from before open as they were.
+- A save, a Preflop Lab game or a report that was deleted while it was still in your list: opening it said "No such file or directory (os error 2)". It now says that it is not there any more, and the list lets go of it.
+- Preflop Lab: "Frozen (as solved)" on the seat that HERO is on holds that seat as the table was solved. It was held at HERO's best answer to the others instead, or refused right after you chose HERO. Where only HERO was solved, because every other seat follows a player model, it keeps what HERO plays.
+- Practice: a hand dealt before you opened another spot could go on in the new one. It now always says that another spot was opened.
+- SAVE asks before it replaces a save whose name differs only in upper and lower case, such as "BTN vs BB" and "btn vs bb": Windows and macOS keep the two as one file, and the first was gone without a question. This goes for solves, the Preflop Lab and reports; a session in My Hands gets a number.
+- The question before SAVE is there after a refresh of the page, the rest the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found and repaired all six (pull request 402).
+
+## 1.83.0 - 2026-12-28
+
+- Setup: paste ranges from other tools as they are. The range box now also reads one weight for several hands, "[50]AA,KK[/50]" (GTO+, Flopzilla), a space after the colon, "KcQc: 0.56" (GTO Wizard), and a percent sign, "AKs:75%". PioSOLVER's "AA:0.5,AKs:1" and Equilab's "22+,A2s+,KTo+" worked already.
+- A number between square brackets is always a percentage: "[0.5]" is half a percent, "[50]" is half the time.
+- When a part of the text cannot be read, the message names it and your range stays as it was.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 410).
+
+## 1.82.0 - 2026-12-28
+
+- Browse and the Preflop Lab: "copy range", above the hand grid, copies hands as text, in the way Setup's range box writes them (`AKs,AKo:0.537,KK:0.704`): every hand that gets to the decision on the screen, or the hands that take one of its actions.
+- For an action you choose what to copy. "range" is what is left of each hand after it, "strategy" how often a hand takes it: 55 that is opened 43% of the time and then calls 70% of the time is 0.3 in the calling range and 0.7 in the strategy.
+- In Browse your filters count, so you can copy only the flush draws that bet. In EXPLOIT it copies the best reply that the grid shows.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 415), and mainpok, who asked for it.
 
 ## 1.81.1 - 2026-12-28
 

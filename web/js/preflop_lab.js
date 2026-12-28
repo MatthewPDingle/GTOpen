@@ -6,6 +6,7 @@
 import { api } from './api.js';
 import { createPositionSizing, usesSituationalSizes } from './preflop_sizing.js';
 import { positionsFor, seatNameAt, straddleLabel } from './seat_names.js';
+import { writtenOver } from './file_name.js';
 import { unsupportedPreflopFeatures } from './version.js';
 import { createSeatStacks } from './preflop_stacks.js';
 import { createIcmControls } from './preflop_icm.js';
@@ -13,6 +14,7 @@ import { RARE_STEP, HOW_LABEL, frequencyText, frequencyDetail, lineStatus, lineN
 import { studyTarget, studyGuide, studyEditorHint } from './preflop_study.js';
 import { publishedIteration, publicationKey, publicationLabel, showsPublicationBanner, supportsEarlyPreview, earlyPreviewRequest } from './preflop_preview.js';
 import { cellInfo } from './cards.js';
+import { initRangeCopy, classEntries } from './range_copy.js';
 import { paintGridText } from './cell_text.js';
 import { actionText, formatPreflopView } from './preflop_actions.js';
 import { classAt, createPreflopLocks, discardMessage, lockStamp, LOCK_SERVER_LEVEL } from './preflop_locks.js';
@@ -178,6 +180,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     '<path d="M8 6.2v3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' +
     '<circle cx="8" cy="11.7" r=".85" fill="currentColor"/></svg>';
   els.nodeTitle.before(reachWarning);
+  let refreshCopyMenu = () => {}; // an open "copy range" menu follows the chart
   const nodeEvidence = document.createElement('div');
   nodeEvidence.id = 'pfl-node-evidence';
   nodeEvidence.className = 'hidden';
@@ -1284,8 +1287,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       // made elsewhere (other tab, earlier session) still gets a warning
       await refreshSavedGames();
       if (!current() || pendingChanges().length) return toast('Game changed. Save canceled.', true);
-      if (savedGameNames.includes(name) &&
-          !confirm(`"${name}" already exists — overwrite it?`)) return;
+      const there = writtenOver(savedGameNames, name);
+      if (there && !confirm(`"${there}" already exists — overwrite it?`)) return;
       // tendencies edited since the last apply live only client-side; the
       // save stores the SERVER's profiles — push them first (a postflop-only
       // re-send is free: set_table strips postflop from its reset comparison)
@@ -1318,7 +1321,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         await applyLoadedGame(name, out);
         progressSet(100, 'loaded \u2713');
         setTimeout(() => { if (!starting && !S.solveRunning) progressHide(); }, 1500);
-      } catch (e) { progressHide(); toast(e.message, true); }
+      } catch (e) { progressHide(); toast(e.message, true); refreshSavedGames(); }
     });
   });
 
@@ -3868,6 +3871,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   function hideGrid() {
     els.grid.classList.add('hidden');
     els.fillSeg.classList.add('hidden');
+    els.copyRange?.classList.add('hidden'); // nothing to copy without a chart
+    refreshCopyMenu();
     els.rangeSeg.innerHTML = '';
     els.legend.innerHTML = '';
     els.gridCap.innerHTML = '';
@@ -3950,8 +3955,30 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       }
     }
     paintGridText(els.grid);
+    els.copyRange?.classList.remove('hidden');
+    refreshCopyMenu();
   }
 
+
+  /** What "copy range" offers (range_copy.js): the hands on the chart and, at a
+   *  decision, those that take each action and how often a hand does. */
+  function copyRanges() {
+    const v = S.view, acts = v?.kind === 'action';
+    if (!v || els.grid.classList.contains('hidden')) return []; // no chart (yet)
+    const who = seatShown()(acts ? v.actor_pos : v.positions[S.rangeSeat]);
+    const reach = (acts ? v.reach : v.reaches_all?.[S.rangeSeat]) || [];
+    const chart = at => classEntries((i, j) => at((12 - i) * 13 + (12 - j)));
+    const part = share => chart(h => (reach[h] || 0) * share(h));
+    return [
+      { name: `all of ${who}'s hands here`, entries: part(() => 1) },
+      ...(acts ? v.actions : []).map((a, k) => ({
+        name: `${who}: ${actionText(a)}`,
+        entries: part(h => v.strategy[k * 169 + h]),
+        strategy: chart(h => (reach[h] >= 0.0005 ? v.strategy[k * 169 + h] : 0)),
+      })),
+    ];
+  }
+  if (els.copyRange) refreshCopyMenu = initRangeCopy(els.copyRange, copyRanges);
 
   function renderLegend(v, colors) {
     els.legend.innerHTML =
