@@ -353,6 +353,7 @@ async fn rejected_model_does_not_even_access_session_or_stop_path() {
         ending: Mutex::new(()),
         discard_solve: AtomicBool::new(false),
         session: Mutex::new(None),
+        opened: Default::default(),
         status: Mutex::new(StatusInfo {
             state: "preserved".into(),
             ..Default::default()

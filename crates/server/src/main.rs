@@ -217,6 +217,10 @@ fn pf_yield_to_waiters() {
 #[derive(Default)]
 struct AppState {
     session: Mutex<Option<Session>>,
+    /// How many two-player spots were opened, counted while `session` is held.
+    /// Practice names the open one by it: the place of a solve in memory would
+    /// not do, since the next solve often gets it.
+    opened: std::sync::atomic::AtomicU64,
     /// Held by whoever ends a postflop solve until it has ended: a new spot
     /// waits for that, as the solve still writes into the status they share.
     /// It can take many seconds (one more accuracy check), so it is not
@@ -2207,6 +2211,7 @@ fn install_session(state: &Arc<AppState>, session: Session, status: StatusInfo) 
     let _ending = lock_unpoisoned(&state.ending);
     let mut guard = without_solve(state);
     *guard = Some(session);
+    state.opened.fetch_add(1, Ordering::Relaxed);
     *lock_unpoisoned(&state.status) = status;
     // WHY's private copy belonged to the solve that is gone
     state.why.forget_aside();
@@ -7326,6 +7331,7 @@ async fn main() {
     init_rayon();
     let state = Arc::new(AppState {
         session: Mutex::new(None),
+        opened: Default::default(),
         ending: Mutex::new(()),
         discard_solve: AtomicBool::new(false),
         status: Mutex::new(StatusInfo {
