@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.79.2 - 2026-12-28
+
+- Preflop Lab: without an NVIDIA card a game with three or more players now solves several times as fast. On the Mac this was measured on, a round of a six-handed 100bb game with limps went from about 20 seconds to 3, and one of an eight-handed game with a straddle from 9 seconds to 1. The accuracy checks got faster by as much.
+- The results are the same as before: EVs differ by less than 0.0001 bb.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.79.1 - 2026-12-28
 
 - My Hands and Practice, ODDS: when you face a bet on the river or an all-in, no betting is left after your call, so EQR is under 100% only because of rake. The EQR line now says so ("40% equity × 97% after rake = 39% of the pot") and the tip on EQR says about how many bb of the pot the rake takes.

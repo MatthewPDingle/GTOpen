@@ -99,7 +99,7 @@ mod solver {
     use super::small;
     use crate::preflop::{
         equity::{EquityTable, NUM_CLASSES},
-        PreflopConfig, PreflopSolver, KIND_POT_SHARE,
+        reach_mass, PreflopConfig, PreflopSolver, KIND_POT_SHARE,
     };
 
     fn table() -> Arc<EquityTable> {
@@ -151,14 +151,14 @@ mod solver {
                     let opp: Vec<Vec<f32>> = (0..4)
                         .filter(|&q| q != p && nd.live & (1 << q) != 0)
                         .map(|q| {
-                            let m: f32 = r[q].iter().sum();
+                            let m = reach_mass(&r[q]);
                             r[q].iter().map(|x| x / m).collect()
                         })
                         .collect();
                     let shares = small().shares(&opp[0], &opp[1]);
                     let prob: f64 = (0..4)
                         .filter(|&q| q != p)
-                        .map(|q| r[q].iter().sum::<f32>() as f64)
+                        .map(|q| reach_mass(&r[q]) as f64)
                         .product();
                     let pot = nd.pot - s.rake_of(nd.pot);
                     for h in 0..NUM_CLASSES {
