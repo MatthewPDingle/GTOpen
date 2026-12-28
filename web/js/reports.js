@@ -116,10 +116,11 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     renderLibrary();
     paintEmptyState();
   }
-  /** Browse's TURN REPORT / RIVER REPORT button: build it from the open solve. */
-  async function buildStreetReport(path) {
+  /** Browse's TURN REPORT / RIVER REPORT button: build it from the open solve.
+   *  `unsolved`: the locks were changed after it. */
+  async function buildStreetReport(path, unsolved = false) {
     leaveOthers();
-    const building = street.build({ path });
+    const building = street.build({ path, unsolved });
     paintEmptyState();
     await building;
     if (street.name) store(LAST_KEY, street.name);

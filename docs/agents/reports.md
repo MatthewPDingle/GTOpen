@@ -110,10 +110,15 @@ needs the same solve to be open still (`sameSolve`: the spot, the iteration
 and what the user settled in it), else the page says so in one sentence. A
 report's key (`reportName`) is its line, its spot and what was settled
 (`settledOf`: the locks and the seats with a player model, from
-`/api/locks/list`): made again from the same it takes the old one's place, and
-the same cards in another pot or with play locked are a report of their own,
-with its pot and "locked play" or "player model" (`settledTags`) in the
-library and over the report. Rules worth keeping: every
+`/api/locks/list`, and the model's name from `/api/locks/history`): made again
+from the same it takes the old one's place, and the same cards in another pot,
+with play locked or against another model are a report of their own, with its
+pot and "locked play" or "player model" (`settledTags`) in the library and over
+the report. The key holds how each HAND plays at a lock (`playAt`), not the
+range's frequencies there: those follow how often each hand gets there, which
+moves while the solve runs on. A lost reply about the locks is an error, never
+"no locks", or a report of locked play would pass for GTO and take its place.
+Rules worth keeping: every
 card is exactly ONE kind (`cardKind`: pairs the board, flush, straight,
 overcard, high card T+, blank, in that order; the pair, flush and straight
 rules are `report_turns.js`'s and the test holds them together) so a grid per

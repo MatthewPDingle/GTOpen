@@ -1988,7 +1988,7 @@ const practice = initPractice({
   goTab: showTab,
 });
 // Browse's TURN REPORT / RIVER REPORT button at the card picker
-browser.onStreetReport = path => { showTab('reports'); reports.buildStreetReport(path); };
+browser.onStreetReport = path => { showTab('reports'); reports.buildStreetReport(path, browser.pendingLockEdits > 0); };
 
 // ---------------------------------------------------------------------------
 // State lines for controls this file does not drive

@@ -65,6 +65,8 @@ const routes = {
   '/api/practice/preflop': b => first(b.seat),
   '/api/version': () => ({ version: '1', server_level: 40 }),
   '/api/status': () => ({ state: 'done', iteration: 300, exploit_pct: 0.3, tree: {}, spot_request: open }),
+  '/api/locks/list': () => ({ locks: [], profile: [0, 0] }),
+  '/api/locks/history': () => ({ undo: [], redo: [] }),
   '/api/node': async b => { ask?.(b.path); await wait(slow); return node(b.path); },
   '/api/why': async b => {
     await wait(30);
