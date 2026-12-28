@@ -328,6 +328,7 @@ fn tournament_payouts_count_the_ante_in_the_big_blinds_stack() {
         field: vec![25.0],
         field_groups: vec![],
         stack_off: 1.0,
+        stack_off_3p: None,
         bounties: None,
     });
     let chip = {

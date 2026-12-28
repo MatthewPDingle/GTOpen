@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.89.0 - 2026-12-28
+
+- Preflop Lab, tournaments: flops three players see are now valued by the net trained on solved three-player flops, as in cash games since 1.56.0. Until now a game with payouts counted them as checked down to the river, so weak offsuit hands looked too good there, and strong hands and small pairs not good enough. The prizes also took too much from every hand on such a flop, as if three players put their stacks in as often as two do. That now counts half as often.
+- An example with four players, 40 bb and a 1 bb ante, after a button raise and a small blind call. At the start of a tournament the big blind never folded there, not even 7-2 offsuit. Now it folds 12% of its hands (7% in the same game without payouts), and the small blind calls the raise with 11% instead of 31%. At a final table the big blind folds 61% as before, but with other hands: A-6 and K-8 offsuit now fold, 6-4 and 5-3 suited now call.
+- Flops two players see and all-ins are valued as before. Saved games keep the values they were solved with, also when you build them again: pick a scenario for a game with the new ones. My Hands judges by the game that is open in the Preflop Lab. A tournament game saved with the new values cannot be opened by an older GTOpen.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 417).
+
 ## 1.88.0 - 2026-12-28
 
 - Setup: undo and redo for the range grid, with two new buttons beside "apply text" or with Ctrl+Z and Ctrl+Shift+Z (Cmd on a Mac). Until now a range that was gone after "clear" could not be had back.

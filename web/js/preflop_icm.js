@@ -2,6 +2,7 @@
 // pays the change in Malmuth–Harville prize equity, in bb equivalents.
 
 import { holdRakeBoxes, releaseRakeBoxes } from './icm_rake.js';
+import { NET_3P_PRIZES_LEVEL } from './preflop_leafnet.js';
 import {
   BOUNTY_KINDS, PRESET_START_BOUNTY, bountiesConfig, bountiesFromConfig, knockoutText, usualBounty,
 } from './preflop_bounties.js';
@@ -34,10 +35,21 @@ export const ICM_STAGES = [
 
 const parseList = text => String(text || '').split(/[\s,]+/).filter(Boolean).map(Number);
 
+/** How often a flop is played for the stacks (`stack_off`, the engine's own
+ *  default), and the rate for a flop three or more players see
+ *  (`stack_off_3p`), who all go all-in less often. Both were measured on
+ *  flops solved with payouts (docs/technical_reference.md, ICM payoffs). A new
+ *  game has the second one together with the three-player net or not at all:
+ *  alone it values the players who act first about 3% of the pot too high. */
+export const STACK_OFF = 0.4;
+export const STACK_OFF_3P = 0.2;
+
 /** The engine's `icm` object from the panel's fields, or null when off. With
  *  bounties it needs the table's `positions`, and `seatBounties` for the ones
- *  typed by hand. */
-export function icmConfig(state, tableStack, positions = [], seatBounties = {}) {
+ *  typed by hand. `three`: a new game gets a rate for three-player flops,
+ *  which moves with one typed for two. `state.stackOff3` is a loaded game's
+ *  own (null: it has none and keeps none). */
+export function icmConfig(state, tableStack, positions = [], seatBounties = {}, three = false) {
   if (!state.on) return null;
   const payouts = parseList(state.payouts);
   if (!payouts.length || payouts.some(p => !Number.isFinite(p) || p < 0)) {
@@ -49,10 +61,13 @@ export function icmConfig(state, tableStack, positions = [], seatBounties = {}) 
   if (count > 0 && !(stack > 0)) throw new Error('Other tables need a positive average stack.');
   const stackOff = String(state.stackOff ?? '').trim() ? Number(state.stackOff) : null;
   if (stackOff !== null && !(stackOff >= 0)) throw new Error('Stack-off rate must be 0 or more.');
+  const rate3 = state.stackOff3 !== undefined ? state.stackOff3
+    : three ? +((stackOff ?? STACK_OFF) * STACK_OFF_3P / STACK_OFF).toFixed(4) : null;
   const bounties = bountiesConfig(state, positions, seatBounties, count, payouts.length);
   return {
     payouts, ...(count > 0 ? { field_groups: [{ stack, count }] } : {}),
     ...(stackOff !== null ? { stack_off: stackOff } : {}),
+    ...(rate3 !== null ? { stack_off_3p: rate3 } : {}),
     ...(bounties ? { bounties } : {}),
   };
 }
@@ -86,6 +101,8 @@ export function icmFromConfig(cfg) {
     on: true, payouts: icm.payouts.join(', '), stage: '', edited: false,
     fieldCount: count ? String(count) : '', fieldStack: count ? String(+avg.toFixed(3)) : '',
     stackOff: icm.stack_off === undefined ? '' : String(icm.stack_off),
+    // a game from before the learned flop values is built again as a new one, with the net and its rate
+    stackOff3: icm.stack_off_3p ?? (cfg.realization === 'leafnet' ? null : undefined),
     ...bounties,
   };
 }
@@ -93,8 +110,9 @@ export function icmFromConfig(cfg) {
 const NO_BOUNTIES = { bounty: '', startBounty: '', avgBounty: '' };
 
 /** `seatStacks` (preflop_stacks.js) is the by-seat table, which holds the
- *  bounties typed for single players. */
-export function createIcmControls(els, positionsFor, changed, seatStacks = null) {
+ *  bounties typed for single players. `withNet3` says whether the game on the
+ *  form has the three-player net. */
+export function createIcmControls(els, positionsFor, changed, seatStacks = null, withNet3 = () => true) {
   let state = { on: false, payouts: '', fieldCount: '', fieldStack: '', stage: '', stackOff: '', edited: false,
     ...NO_BOUNTIES, rakePct: '', rakeCap: '' };
   // Simple by default. The on/off box is part of the scenario form itself,
@@ -170,7 +188,8 @@ export function createIcmControls(els, positionsFor, changed, seatStacks = null)
   stackOff.type = 'number'; stackOff.min = '0'; stackOff.step = '0.25'; stackOff.placeholder = '0.4';
   const offLabel = document.createElement('label');
   offLabel.dataset.tip = 'How often a pot that sees the flop ends up all-in, which happens more when stacks are short '
-    + 'next to the pot. Leave empty for the usual 0.4. At 0 only the pot is at risk.';
+    + 'next to the pot. Leave empty for the usual 0.4. At 0 only the pot is at risk. '
+    + 'A new game counts flops where three or more players have chips left at half of it: all of them going all-in is rarer.';
   offLabel.append('Stack-off rate ', stackOff);
   const startBounty = document.createElement('input');
   startBounty.type = 'number'; startBounty.min = '0'; startBounty.step = 'any';
@@ -282,6 +301,7 @@ export function createIcmControls(els, positionsFor, changed, seatStacks = null)
   stage.addEventListener('change', edit(() => {
     state.stage = stage.value;
     state.edited = false;
+    delete state.stackOff3; // another tournament, no longer the loaded game
     applyStage(stage.value);
     showCustom();
   }));
@@ -293,21 +313,27 @@ export function createIcmControls(els, positionsFor, changed, seatStacks = null)
   payouts.addEventListener('input', () => { state.payouts = payouts.value; presetEdited(); changed(); });
   fieldCount.addEventListener('input', () => { state.fieldCount = fieldCount.value; presetEdited(); changed(); });
   fieldStack.addEventListener('input', () => { state.fieldStack = fieldStack.value; changed(); });
-  stackOff.addEventListener('input', () => { state.stackOff = stackOff.value; presetEdited(); changed(); });
+  stackOff.addEventListener('input', () => {
+    state.stackOff = stackOff.value; delete state.stackOff3; presetEdited(); changed();
+  });
   els.players.addEventListener('change', () => {
     if (state.stage && !state.edited) { applyStage(state.stage); render(); }
   });
   els.stack.addEventListener('input', () => { fieldStack.placeholder = els.stack.value || 'Stack'; });
   render();
+  let three = false; // whether the running server knows `stack_off_3p`
   return {
+    // what the running server can do (GET /api/version; null: no reply)
+    server: info => { three = (info?.server_level ?? 0) >= NET_3P_PRIZES_LEVEL; },
     config: () => {
-      const icm = icmConfig(state, +els.stack.value || 100, positionsFor(+els.players.value), seatStacks?.bounties());
+      const icm = icmConfig(state, +els.stack.value || 100, positionsFor(+els.players.value), seatStacks?.bounties(),
+        three && withNet3());
       return icm ? { icm } : {};
     },
     scenario: () => (state.on ? icmScenario(state, state.rakePct, state.rakeCap) : {}),
     restore: value => {
       state = value?.icm ? { ...NO_BOUNTIES, ...value.icm, edited: !!value.icm.edited, rakePct: '', rakeCap: '' }
-        : { ...state, on: false };
+        : { ...state, on: false, stackOff3: undefined }; // (a loaded game's rate goes with that game)
       // a scenario stores the rake the user entered, never ICM's displayed 0
       if (value?.icm) {
         if (els.rakePct) els.rakePct.value = String(value.rakePct ?? els.rakePct.value ?? '');
