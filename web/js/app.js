@@ -3,7 +3,7 @@
 import { api, toast, normalizeError, spotPlayers, isThreeWay, spotPlayerCount, isMultiway, hasFourPlayers } from './api.js';
 import { createFourSizing, fourDeadCards, fourTreeText, watchFourEstimate, renderFourResults } from './four_players.js';
 import { RangeEditor } from './range_editor.js';
-import { initRangeCopy } from './range_copy.js';
+import { initRangeCopy, toRoom } from './range_copy.js';
 import { Browser, cardChip } from './browse.js';
 import { RANKS, SUITS, SUIT_GLYPH, cardToString, weightsToText } from './cards.js';
 import { initTooltips } from './tooltip.js';
@@ -1864,7 +1864,7 @@ function syncViewMenu() {
 viewMenuBtn.addEventListener('click', () => {
   const open = viewMenu.classList.toggle('hidden') === false;
   viewMenuBtn.classList.toggle('open', open);
-  if (open) syncViewMenu();
+  if (open) { syncViewMenu(); toRoom(viewMenu); }
 });
 viewMenu.querySelectorAll('.vm-item').forEach(b =>
   b.addEventListener('click', (e) => {

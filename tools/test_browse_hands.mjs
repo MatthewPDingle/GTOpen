@@ -1,6 +1,6 @@
 // The "how often" figure on the Browse tab's combo tiles (web/js/browse.js).
 import assert from 'node:assert/strict';
-import { Browser, freqPct } from '../web/js/browse.js';
+import { Browser, compactAction, freqPct, tileAction } from '../web/js/browse.js';
 
 assert.equal(freqPct(0.275), '27.5%');
 assert.equal(freqPct(0.012), '1.2%');
@@ -10,6 +10,14 @@ assert.equal(freqPct(0.9996), '100%');
 assert.equal(freqPct(0.998), '99.8%');
 assert.equal(freqPct(0), '0%', 'an action a best reply never takes');
 assert.equal(freqPct(undefined), '0%');
+
+// A narrow tile has room for a compact name: the page holds both.
+assert.equal(compactAction({ label: 'Bet 7.92 (33%)', kind: 'bet' }), 'Bet 33%');
+assert.equal(compactAction({ label: 'Raise 12 (62%)', kind: 'raise' }), 'Raise 12');
+assert.equal(compactAction({ label: 'All-in 97.5', kind: 'raise' }), 'All-in');
+assert.equal(tileAction({ label: 'Check', kind: 'check' }), 'Check');
+assert.equal(tileAction({ label: 'Bet 7.92 (33%)', kind: 'bet' }),
+  '<span class="lab-full">Bet 7.92 (33%)</span><span class="lab-short">Bet 33%</span>');
 
 // In the EV and EQ views a tile shows what the grid shows for that combo:
 // the cell's colour and its number, not the strategy rows.

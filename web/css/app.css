@@ -509,7 +509,7 @@ textarea {
 .deck-picker .pick.on.cbg-c { background: #36953f; }
 .deck-picker .pick.on.cbg-s { background: #45494f; }
 
-.deck-picker { display: grid; grid-template-columns: repeat(13, 1fr); gap: 2px; margin-top: 7px; }
+.deck-picker { display: grid; grid-template-columns: repeat(13, minmax(0, 1fr)); gap: 2px; margin-top: 7px; }
 .deck-picker .pick {
   font-family: var(--font-data); font-size: 14px; font-weight: 700;
   color: var(--ink); /* buttons don't inherit text color */
@@ -609,7 +609,8 @@ textarea {
 .hist-chip.taken { background: #3c3c3c; color: #fff; }
 .hist-cards { display: flex; gap: 3px; align-items: center; flex: 1; }
 
-.browse-modes { display: flex; gap: 10px; align-items: center; }
+/* it wraps: a window on half a screen, or a phone, has no room for all of it in one line */
+.browse-modes { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .seg-cap {
   font-family: var(--font-disp); font-size: 10px; font-weight: 700;
   letter-spacing: .14em; color: var(--ink-dim); margin-right: -4px;
@@ -647,7 +648,7 @@ textarea {
 .vm-item:disabled { background: none; color: var(--ink-dim); cursor: default; }
 /* the menu of "copy range": a range and its combos on each line */
 .copy-menu { white-space: nowrap; }
-.copy-menu.flip { right: auto; left: 0; }
+.view-menu.flip { right: auto; left: 0; }   /* where there is no room to the left */
 /* on the title's line in the Preflop Lab, no higher than the title */
 .pfl-nodehead .view-menu-btn { padding: 2px 9px; font-size: 10px; }
 .copy-menu .seg { margin: 4px 6px 2px; }
@@ -776,6 +777,10 @@ textarea {
 .why-pop .pr-net { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 5px; }
 .why-pop .pr-net .l { grid-column: 1; white-space: nowrap; color: var(--ink-dim); }
 .why-pop .pr-net .v { grid-column: 2; }
+@media (max-width: 480px) {   /* a phone: no room for the words beside the bar */
+  .why-row { grid-template-columns: 1fr 44px 92px; row-gap: 5px; }
+  .why-row .t { grid-column: 1 / -1; }
+}
 /* one line per combo: name, how often, gains bar, gains, costs, what is left */
 .why-pop .pc-list { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
 .why-pop .pc { display: grid; grid-template-columns: 62px 38px 1fr 44px 44px 76px; gap: 8px; align-items: center; padding: 2px 0; font: 11.5px var(--font-data); }
@@ -853,6 +858,14 @@ textarea {
 .htb-h.short .hand-line { font-size: 11px; line-height: 1.35; gap: 6px; }
 .hand-line.off { opacity: .6; }
 .hand-line .hl-lab { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lab-short { display: none; }
+/* three tiles in a row in a narrow panel (a window of 1,280 px) take the
+   compact names: "Bet 7.92 (33%)" needs a panel of 570 px */
+@media (max-width: 1500px) { #hands-content { container: hands / inline-size; } }
+@container hands (max-width: 569px) {
+  .hand-tiles.cols3 .lab-full { display: none; }
+  .hand-tiles.cols3 .lab-short { display: inline; }
+}
 .hand-line .hl-f { flex: none; min-width: 46px; text-align: right; font-weight: 600; }
 .hand-line .hl-ev { flex: none; min-width: 40px; text-align: right; font-weight: 400; opacity: .92; }
 .htb-h.short .hl-f { min-width: 36px; }
@@ -920,10 +933,14 @@ textarea {
 .rep-settings { color: var(--ink-faint); margin-bottom: 10px; }
 .rep-settings summary { cursor: pointer; font-size: 11px; }
 #rep-subtitle { padding: 8px 0; line-height: 1.6; }
-.rep-display { margin: 8px 0; width: max-content; max-width: 100%; }
+.rep-display { flex-wrap: wrap; margin: 8px 0; width: max-content; max-width: 100%; }
 .rep-display button { padding: 7px 14px; }
 #rep-controls { padding: 8px 0 10px; border-top: 1px solid var(--line); gap: 8px 16px; align-items: center; }
 .rep-order-controls, .rep-filter-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
+@media (max-width: 480px) {   /* a phone: Group by on a line of its own, Sort and its arrow below it */
+  .rep-order-controls { flex-wrap: wrap; }
+  .rep-order-controls > .rep-sort-label:has(#rep-group) { flex-basis: 100%; }
+}
 .rep-filter-controls { font-size: 11px; }
 .rep-filter-controls > span { white-space: nowrap; }
 #rep-tex { flex-wrap: nowrap; overflow-x: auto; min-width: 0; }
@@ -1102,13 +1119,15 @@ textarea {
 }
 @media (max-width: 1100px) {
   .reports-layout, .reports-layout.side-hidden { grid-template-columns: 1fr; }
-  .rep-sidebar { position: static; max-height: 350px; }
+  .rep-sidebar { position: relative; top: auto; max-height: none; }   /* not static: its ◂ is placed in it */
   .rep-rail { position: static; width: auto; flex-direction: row; justify-content: center; padding: 6px 0; }
   .rep-rail span { writing-mode: horizontal-tb; }
-  #rep-library { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  /* the list scrolls, not the panel: New report needs its whole height */
+  #rep-library { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; max-height: 230px; }
   #rep-viewer .combo-row { min-width: 630px; }
   .rep-section { overflow-x: auto; }
 }
+@media (max-width: 640px) { #rep-features .rep-feat-grid { grid-template-columns: minmax(0, 1fr); } }
 
 
 /* report controls row (Postflop Reports) */
@@ -1200,6 +1219,27 @@ textarea {
 #hand-pop .hth .hl-head .hl-ev { min-width: 26px; }
 #hand-pop .htb.flat { height: 30px; font-size: 10px; padding: 0 7px; }
 #hand-pop .hand-line.hv-main, #hand-pop .htb-h.short .hand-line.hv-main { font-size: 11px; gap: 10px; }
+@media (max-width: 480px) {
+  /* a phone: the tiles under the grid go two in a row, with the compact names */
+  .hand-tiles.cols3 { grid-template-columns: 1fr 1fr; }
+  .lab-full { display: none; }
+  .lab-short { display: inline; }
+  #hands-content .hand-line:not(.hv-main, .hl-head) { font-size: 11px; column-gap: 4px; }
+  #hands-content .hl-f { min-width: 36px; }
+  #hands-content .hl-ev { min-width: 30px; }
+  /* the popup has room for three in a row when they waste none (`fitTiles` in
+     tip_place.js puts two in a row when that is not enough) */
+  #hand-pop .hand-tiles.cols3 { grid-template-columns: 1fr 1fr 1fr; }
+  #hand-pop .hand-tiles.cols3 .hand-tile .hth { padding: 2px 3px; }
+  #hand-pop .hand-tiles.cols3 .hand-lines { padding: 1px 3px 2px; }
+  #hand-pop .hand-tiles.cols3 .htb-h.short .hand-line:not(.hv-main), #hand-pop .hand-tiles.cols3 .hth .hl-head { gap: 3px; }
+  #hand-pop .hand-tiles.cols3 .hth .hl-head { margin-left: 4px; }
+  #hand-pop .hand-tiles.cols3 .htb-h.short .hl-f { min-width: 30px; }
+  #hand-pop .hand-tiles.cols3 .htb-h.short .hl-ev, #hand-pop .hand-tiles.cols3 .hth .hl-head .hl-ev { min-width: 24px; }
+  /* WHY: the words of a reason under its number, not in a narrow column beside it */
+  #hand-pop .why-pop .pr { grid-template-columns: 96px 44px 1fr; row-gap: 1px; }
+  #hand-pop .why-pop .pr .w { grid-column: 1 / -1; }
+}
 
 .summary-row {
   display: flex; align-items: center; gap: 10px;
@@ -1234,7 +1274,7 @@ textarea {
 /* Filters tab */
 .filter-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .filter-suits {
-  display: flex; align-items: center; gap: 4px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
   font-size: 10px; letter-spacing: .08em; text-transform: uppercase;
   margin-bottom: 6px;
 }
@@ -1329,21 +1369,23 @@ textarea {
 #view-browse.players-4 #seg-player { max-width: 100%; flex-wrap: wrap; }
 #view-browse.players-4 #seg-player button { padding-inline: 9px; }
 #view-browse.players-4 .eqstat-head { flex-wrap: wrap; overflow-wrap: anywhere; }
-#view-browse.players-4 .browse-modes, #view-browse.players-4 .lock-head { flex-wrap: wrap; }
+#view-browse.players-4 .lock-head { flex-wrap: wrap; }
 #view-browse.players-4 .lb-chip { max-width: 100%; }
 #view-browse.players-4 .lb-go { overflow-wrap: anywhere; }
 @media (max-width: 1100px) {
-  #view-browse.players-4 .browse-grid { grid-template-columns: minmax(0, 1fr); }
-  #view-browse.players-4 .matrix-panel { min-width: 0; }
-  #view-browse.players-4 .matrix { grid-template-columns: repeat(13, minmax(0, 1fr)); }
+  /* 0, not auto: a hand grid fitted to a wide window would hold it open */
+  #view-browse .browse-grid { grid-template-columns: minmax(0, 1fr); }
+  #view-browse .matrix-panel { min-width: 0; }
+  #view-browse .matrix { grid-template-columns: repeat(13, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
-  #view-browse.players-4 .browse-top { gap: 7px; }
-  #view-browse.players-4 .browse-top.has-locks { position: relative; top: auto; }
-  #view-browse.players-4 .browse-modes { gap: 6px 10px; }
-  #view-browse.players-4 #seg-mode button { padding-inline: 10px; }
-  #view-browse.players-4 .cell .tag { font-size: clamp(9px, 2.6vw, 13px); padding: 1px 2px; }
-  #view-browse.players-4 .cell .sub { font-size: clamp(7px, 2.1vw, 11px); padding: 1px; }
+  #view-browse .browse-top { gap: 7px; }
+  #view-browse .browse-top.has-locks { position: relative; top: auto; }
+  #view-browse #seg-mode button { padding-inline: 10px; }
+  /* a cell is under 30 px on a phone: sizes that leave the name and the number each its own line */
+  :is(#view-browse, #range-matrix) .cell .tag { font-size: clamp(9px, 2.6vw, 13px); padding: 1px 2px; }
+  :is(#view-browse, #range-matrix) .cell .sub { font-size: clamp(7px, 2.1vw, 11px); padding: 1px; }
+  #view-browse .filter-cols { grid-template-columns: minmax(0, 1fr); }
   #view-browse.players-4 .eqchart-wrap { flex-direction: column; }
   #view-browse.players-4 #equity-chart { width: 100%; flex: none; height: 190px; }
   #view-browse.players-4 .eqchart-stats { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1368,6 +1410,19 @@ textarea {
 .bk-head:hover { background: var(--panel2); color: var(--ink); }
 .bk-head.sorted { color: var(--accent); }
 .bk-head i { width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+/* a long name takes two lines, so it stays whole and the sorted column keeps its arrow */
+@media (max-width: 1500px) { .bk-head { white-space: normal; } }
+@media (max-width: 480px) {
+  .bk-head { padding: 3px 2px; gap: 3px; }
+  .cmp.multi:not(.four) .cmp-head, .cmp.multi:not(.four) .cmp-row { gap: 0 6px; }
+}
+/* the narrowest phones: the bars stand under their numbers, as with four players,
+   and WHY's line for each combo has narrower columns */
+@media (max-width: 374px) {
+  .why-pop .pc { grid-template-columns: 50px 34px 1fr 42px 42px 66px; gap: 5px; }
+  .cmp.multi:not(.four) .cmp-row .cc { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .cmp.multi:not(.four) .cmp-row .cb { height: 4px; order: 2; }
+}
 .bk-card {
   display: flex; align-items: center; gap: 3px;
   font-family: var(--font-data); font-size: 12px; font-weight: 400;
@@ -1595,6 +1650,7 @@ button.lb-go:hover { background: var(--panel2); }
 @media (max-width: 980px) {
   #topbar { flex-wrap: wrap; height: auto; min-height: 46px; padding: 4px 12px; row-gap: 0; }
   #tabs { flex-wrap: wrap; }
+  #hdr-right { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
   .tab { white-space: nowrap; }
 }
 @media (max-width: 700px) {
@@ -1821,6 +1877,8 @@ button.lb-go:hover { background: var(--panel2); }
 #pfl-ribbon .hist-seg.forced .hist-head span, #pfl-ribbon .hist-seg.forced .hist-chip { opacity: .55; }
 #pfl-ribbon .hist-head .no-chart { color: #c9a45c; text-transform: none; }
 .pfl-source select { font-weight: 600; }
+/* the narrowest phones: a line of its own, so its words are whole */
+@media (max-width: 374px) { .pfl-source { flex-wrap: wrap; gap: 4px 14px; } .pfl-source select { min-width: 100%; } }
 #pfl-source-hint { font-size: 11px; line-height: 1.4; margin: -4px 0 6px; }
 @media (max-width: 1100px) { .pfl-layout { grid-template-columns: 1fr; } }
 
@@ -1964,7 +2022,7 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 .pfl-position-sizes th { text-align:left; padding:4px 3px; letter-spacing:0; }
 .pfl-position-sizes th:first-child { width:40px; }
 .pfl-position-sizes td { padding:2px 3px; }
-.pfl-position-sizes input { width:100%; min-width:0; box-sizing:border-box; padding:4px; font-size:11px; }
+.pfl-position-sizes input { width:100%; min-width:0; max-width:100%; box-sizing:border-box; padding:4px; font-size:11px; }
 /* Tournament payouts in the Preflop Lab (web/js/preflop_icm.js): an on/off box in the form itself,
    the stage when it is on, and the numbers behind a stage under an "Advanced" opener. */
 .pfl-icm { margin:8px 0; }
@@ -2051,6 +2109,10 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
   .setup-format { flex-wrap: wrap; }
   #view-setup.players-4 #panel-money .field-group:first-of-type { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #view-setup.players-4 #panel-money .field-group:first-of-type > label:first-of-type { grid-column: 1 / -1; }
+}
+@media (max-width: 480px) {
+  #view-setup #preset-select { flex: 1 1 150px; }   /* room for its words, else a line of its own */
+  #view-setup .sizes-table :is(th, td) { padding-inline: 3px; }
 }
 .solve-adv { margin-top: 8px; }
 .solve-adv > summary { cursor: pointer; font-size: 11px; color: var(--ink-faint); letter-spacing: .08em; text-transform: uppercase; }
@@ -2222,7 +2284,7 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 }
 /* Grids: every grid is the same size whatever it shows. Four to a row; a
    narrower window gets fewer on a row instead of smaller grids. */
-.sr-grids { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(max(330px, (100% - 54px) / 4), 1fr)); }
+.sr-grids { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(330px, (100% - 54px) / 4)), 1fr)); }
 .sr-gcard { min-width: 0; container-type: inline-size; }
 .sr-gt { display: flex; align-items: baseline; gap: 10px; margin-bottom: 3px; white-space: nowrap; overflow: hidden; }
 .sr-gt span { font: 600 11px var(--font-disp); letter-spacing: .12em; color: #fff; }
@@ -2402,7 +2464,7 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-tiles b { font: 500 17px var(--font-data); color: var(--ink); }
 .mh-tiles b em { font: 400 11px var(--font-body); color: var(--ink-dim); font-style: normal; margin-left: 5px; }
 
-.mh-opts { display: inline-flex; align-items: center; gap: 12px; }
+.mh-opts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .mh-opts .seg button { padding: 4px 9px; font-size: 10px; letter-spacing: .08em; }
 .mh-opts .chk { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--ink-dim); cursor: pointer; white-space: nowrap; }
 .mh-opts .chk input { width: auto; margin: 0; accent-color: var(--accent); }
@@ -3271,9 +3333,13 @@ button.lh-step:hover { border-color: var(--accent); }
   .mh-drop br { display: none; }
   #mh-sessions { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 2px 12px; }
   #mh-sessions::-webkit-scrollbar { display: none; }
-  .mh-lib { flex: 0 0 auto; min-width: 156px; max-width: 78%; margin: 0; padding: 9px 26px 9px 11px; border-radius: 10px; }
+  .mh-lib { flex: 0 0 auto; min-width: 156px; max-width: 78%; margin: 0; padding: 9px 32px 9px 11px; border-radius: 10px; }
   .mh-del { opacity: .7; width: 26px; height: 26px; }
   .mh-main { padding: 12px 12px 14px; overflow-x: visible; }
+  /* the progress of a check: the bar takes what STOP leaves, the words go under them */
+  .mh-prog.on { display: flex; flex-wrap: wrap; gap: 6px 9px; }
+  .mh-prog.on .mh-progbar { flex: 1 1 60px; width: auto; }
+  .mh-prog.on > span:last-child { flex: 1 0 100%; }
   .mh-short, .mh-tiles { border-radius: 10px; }
   .mh-tiles div { padding: 8px 9px; }
   .mh-tiles b { font-size: 16px; }
@@ -3521,4 +3587,5 @@ button.lh-step:hover { border-color: var(--accent); }
   .mh-say .acts .n { font-size: 11.5px; }
   .mh-say .acts > b { font-size: 9px; letter-spacing: 0; }
   .pr-go .btn.sm { letter-spacing: .03em; font-size: 10px; white-space: nowrap; }
+  .pr-box .f .seg button { letter-spacing: 0; padding: 0 2px; }
 }
