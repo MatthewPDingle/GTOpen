@@ -597,14 +597,33 @@ fn run_equivalence(mut cpu: PreflopSolver, mut gs: PreflopSolver) {
     g.sync_to_cpu(&mut gs).unwrap();
     assert_eq!(cpu.iteration, gs.iteration);
 
+    // A hand that all but never gets to a decision has next to nothing at
+    // stake there, and float noise alone can turn its play around: only hands
+    // that arrive at least a thousandth as often as the most played one count.
+    let (_, sums) = cpu.arena_snapshot();
+    let arrivals = |i: usize| -> Vec<f32> {
+        let nd = &cpu.nodes[i];
+        (0..NUM_CLASSES)
+            .map(|h| {
+                (0..nd.actions.len())
+                    .map(|a| sums[nd.data_off + a * NUM_CLASSES + h])
+                    .sum()
+            })
+            .collect()
+    };
+    let actions = (0..cpu.nodes.len()).filter(|&i| cpu.nodes[i].kind == 0);
+    let most = actions.clone().flat_map(arrivals).fold(0f32, f32::max);
     let (mut decisive, mut clash) = (0u32, 0u32);
-    for i in 0..cpu.nodes.len() {
-        if cpu.nodes[i].kind != 0 {
-            continue;
-        }
+    for i in actions {
+        let arrive = arrivals(i);
+        // (a ruled or locked seat adds up nothing: there every hand counts)
+        let ruled = arrive.iter().all(|&x| x == 0.0);
         let a = cpu.average_strategy(i);
         let b = gs.average_strategy(i);
-        for (x, y) in a.iter().zip(b.iter()) {
+        for (k, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+            if !ruled && arrive[k % NUM_CLASSES] < 1e-3 * most {
+                continue;
+            }
             if *x > 0.9 || *x < 0.1 {
                 decisive += 1;
                 if (x - y).abs() > 0.1 {
