@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SPLASH_ICM_TIP, createSplashBox, sameSplash, splashAmount, splashConfig, usesSplash } from '../web/js/preflop_splash.js';
+import { SPLASH_ICM_TIP, createSplashBox, splashAmount, splashConfig, usesSplash } from '../web/js/preflop_splash.js';
 
 // No splash builds the config it always did: no new key at all.
 assert.deepEqual(splashConfig('0'), {});
@@ -17,12 +17,6 @@ assert.equal(usesSplash({}), false);
 assert.equal(usesSplash(null), false);
 assert.equal(splashAmount('7'), 7);
 assert.equal(splashAmount(Infinity), 0);
-
-// Scenarios saved before the box existed have no `splash`: none.
-assert.equal(sameSplash({}, { splash: 0 }), true);
-assert.equal(sameSplash({ splash: 10 }, { splash: 10 }), true);
-assert.equal(sameSplash({}, { splash: 10 }), false);
-assert.equal(sameSplash({ splash: 5 }, { splash: 10 }), false);
 
 // The form's box, with a stand-in for the input and its label.
 function fakeInput(value, tip) {
@@ -78,6 +72,5 @@ assert.match(html, /Splash \(bb\) <input id="pfl-splash" type="number" value="0"
 const lab = readFileSync(new URL('../web/js/preflop_lab.js', import.meta.url), 'utf8');
 assert.ok(lab.includes('...splashBox.config()'));
 assert.ok(lab.includes('splash: splashBox.amount()'));
-assert.ok(lab.includes("k === 'splash' ? sameSplash(s, cur)"));
 assert.ok(readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8').includes("splash: $('pfl-splash')"));
-console.log('Splash amounts, tournament payouts, loaded games and older scenarios passed.');
+console.log('Splash amounts, tournament payouts and loaded games passed.');

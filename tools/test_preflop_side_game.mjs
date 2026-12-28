@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  sameSideGame, sideGameConfig, sideGameFromConfig, sideGameName, sideGameOf, sideWorth, sideWorthText, usesSevenDeuce,
+  sideGameConfig, sideGameFromConfig, sideGameName, sideGameOf, sideWorth, sideWorthText, usesSevenDeuce,
   usesSideGame,
 } from '../web/js/preflop_side_game.js';
 import { createPostflopSideGame, prizeLabel, sevenDeuceText, sideFingerprint } from '../web/js/postflop_side_game.js';
@@ -60,13 +60,6 @@ assert.equal(sideGameFromConfig({ positions: SIX }), null);
 const four = ['CO', 'BTN', 'SB', 'BB'];
 assert.deepEqual(sideGameConfig(standUp, four).side_game.standing, [true, true, true, false]);
 assert.equal(sideGameConfig({ kind: 'seat_prize', amount: 5, seat: 'UTG' }, four).side_game.seat, 2);
-
-// Scenarios saved before the list existed have no side game.
-assert.equal(sameSideGame({}, { sideGame: null }, SIX), true);
-assert.equal(sameSideGame({}, { sideGame: standUp }, SIX), false);
-assert.equal(sameSideGame({ sideGame: sevenDeuce }, { sideGame: { ...sevenDeuce, suited: true, everyone: true } }, SIX), true);
-assert.equal(sameSideGame({ sideGame: sevenDeuce }, { sideGame: { ...sevenDeuce, suited: false } }, SIX), false);
-assert.equal(sameSideGame({ sideGame: { ...standUp, amount: 2, seated: ['BB', 'HJ'] } }, { sideGame: standUp }, SIX), true);
 
 // What winning is worth: over the average of another player winning.
 const all = n => Array.from({ length: n }, (_, w) => Array.from({ length: n }, (_, p) => (w === p ? 1 : -1 / (n - 1))));

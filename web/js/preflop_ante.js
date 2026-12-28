@@ -31,10 +31,3 @@ export function anteOf(cfg) {
 
 /** Whether a game needs a GTOpen program that knows the big blind ante. */
 export const usesBbAnte = cfg => amountOf(cfg?.bb_ante) > 0;
-
-/** Whether a saved scenario's ante is the form's (`cur` is the form). */
-export function sameAnte(scenario, cur) {
-  const a = amountOf(scenario?.ante), b = amountOf(cur?.ante);
-  // with no ante there is nobody to pay it
-  return a === b && (a === 0 || anteBy(scenario?.anteBy) === anteBy(cur?.anteBy));
-}

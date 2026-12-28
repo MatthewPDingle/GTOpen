@@ -46,9 +46,13 @@ assert.match(chips[1].tip, /^Measured at iteration 600; the strategy shown is fr
 assert.match(statusChips(done, seats)[1].tip, /^Best-response gap/);
 // the screen is behind the solver only when a final copy failed: then it says so
 assert.deepEqual(labels({ ...stopped, published_iteration: 600 }, { ...seats, formEngine: 'gpu' }).slice(2), ['showing iter 600']);
-// a loaded game has no measured gap yet
-assert.deepEqual(labels({ state: 'stopped', iteration: 74, published_iteration: 74, accuracy_iteration: null, gaps: [], plan: gpuPlan },
-  { formEngine: 'gpu' }), ['stopped · iter 74']);
+// an opened game has no measured gap yet (an older server does not say that it was opened)
+const opened = { state: 'stopped', opened: true, iteration: 74, published_iteration: 74, accuracy_iteration: null, gaps: [], plan: gpuPlan };
+chips = statusChips(opened, { formEngine: 'gpu' });
+assert.deepEqual(chips.map(c => c.label), ['opened · iter 74']);
+assert.match(chips[0].tip, /^Opened from a save\./);
+assert.deepEqual(labels({ ...opened, opened: undefined }, { formEngine: 'gpu' }), ['stopped · iter 74']);
+assert.deepEqual(labels({ ...opened, locks_moved: true }, { formEngine: 'gpu' }), ['OLD SOLVE · iter 74']);
 
 // the engine chip stays after a solve only when it is not what the size line names
 assert.equal(engineChip(done, 'gpu'), null);
