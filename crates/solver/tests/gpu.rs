@@ -778,7 +778,8 @@ fn gpu_warm_start_is_a_head_start() {
 /// Locks that change under a running device solve (warm.rs,
 /// `restart_after_locks`): the device's averages keep saying what they said,
 /// count as `WARM_CLOCK` rounds from there on, and the new answer comes in
-/// fewer rounds than by outweighing the old one.
+/// fewer rounds than by outweighing the old one. (340 and 120 on the CPU, with
+/// the button always betting. Never betting changes less: 120 and 60 to 80.)
 #[test]
 fn gpu_lock_change_restarts_the_averages_in_place() {
     use solver::{warm::WARM_CLOCK, LockMode, PathStep, Storage};
@@ -816,8 +817,8 @@ fn gpu_lock_change_restarts_the_averages_in_place() {
             .collect::<Vec<f32>>()
     };
     let path = [PathStep::Action { index: 0 }];
-    let never_bets = LockMode::Range {
-        freqs: vec![1.0, 0.0],
+    let always_bets = LockMode::Range {
+        freqs: vec![0.0, 1.0],
     };
     let mut rounds = vec![];
     for restart in [false, true] {
@@ -828,7 +829,7 @@ fn gpu_lock_change_restarts_the_averages_in_place() {
         }
         gpu.sync_to_cpu(&mut host).unwrap();
         let before = play(&mut host);
-        host.lock_node(&path, never_bets.clone(), "x".into())
+        host.lock_node(&path, always_bets.clone(), "x".into())
             .unwrap();
         assert!(host.locks_moved());
         if restart {
