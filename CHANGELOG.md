@@ -2,6 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.90.0 - 2026-12-28
+
+- New bet size after the flop: `e`, for geometric. It bets the same share of the pot on every street that is left, so that the river bet is all-in. With 100 in the pot and 1,300 behind that is a pot-size bet three times: 100, 300 and 900.
+- Type it in any box under "Bet sizing", alone or beside other sizes ("33 e"), for bets, raises and donk bets. It works with two, three and four players. GTOpen works it out from the pot and the stacks at every decision, so you no longer have to do that for each stack depth.
+- `2e` does it over two streets, this one and the next. `e150` is `e` with a limit of 150% of the pot.
+- With 100 big blinds `e` is about 116% of the pot in a single-raised pot, 54% in a 3-bet pot and 30% in a 4-bet pot.
+- With three or four players it counts one call a street. When more players call, the next bet is a smaller share of the pot. With different stacks it counts what the deepest opponent can still call.
+- "Find best size", in Browse and in the reports, compares percentages. A letter in its box, such as "e" or "a", was left out without a word. Now GTOpen says that it needs numbers there.
+- Solves with this size are not shared with the data pool, which does not know it. An older GTOpen shows an error for a save that has it, and keeps the spot you have open.
+- Needs GTOpen restarted.
+
 ## 1.89.0 - 2026-12-28
 
 - Preflop Lab, tournaments: flops three players see are now valued by the net trained on solved three-player flops, as in cash games since 1.56.0. Until now a game with payouts counted them as checked down to the river, so weak offsuit hands looked too good there, and strong hands and small pairs not good enough. The prizes also took too much from every hand on such a flop, as if three players put their stacks in as often as two do. That now counts half as often.
