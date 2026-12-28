@@ -6815,13 +6815,19 @@ fn saves_dir() -> std::path::PathBuf {
     dir
 }
 
-fn sanitize_name(name: &str) -> Result<String, ApiError> {
+/// The name of a postflop save, for two players or for three, without the
+/// characters a file name cannot have. Letters are letters in any alphabet.
+fn clean_save_name(name: &str) -> String {
     let clean: String = name
         .chars()
         .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_' || *c == ' ' || *c == '.')
         .collect();
     // (dots stay: the page asks "overwrite it?" by this very name)
-    let clean = clean.trim().to_string();
+    clean.trim().to_string()
+}
+
+fn sanitize_name(name: &str) -> Result<String, ApiError> {
+    let clean = clean_save_name(name);
     if clean.is_empty() {
         return Err(bad_request("invalid save name"));
     }
