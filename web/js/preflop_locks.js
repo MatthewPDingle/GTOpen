@@ -3,6 +3,7 @@
 // only the picks, the numbers being typed, and the strip's before/after.
 import { cellInfo } from './cards.js';
 import { frequencyText, frequencyDetail } from './preflop_reach.js';
+import { pressed as pressedKey } from './line_keys.js';
 
 const CLASSES = 169;
 export const LOCK_SERVER_LEVEL = 43;
@@ -235,17 +236,22 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
 
   // The cells are reused across views. A press that began before a new
   // view arrived must not pick a hand in the new view on release.
-  grid.addEventListener('pointerdown', () => { pressed = drawn; });
+  grid.addEventListener('pointerdown', () => { pressed = drawn; grid.classList.remove('keys'); });
   grid.addEventListener('pointercancel', () => { pressed = undefined; });
   grid.addEventListener('click', e => {
     const at = e.detail && pressed !== undefined ? pressed : drawn;
     pressed = undefined;
     pick(at, cells.indexOf(e.target.closest('.cell')));
   });
+  // As in Browse: the ring round the hand the keyboard is on (class `keys`) says who has ← and →. After a
+  // click on a hand there is none, and they go along the line.
+  grid.addEventListener('keyup', e => { if (e.key === 'Tab') grid.classList.add('keys'); });
   grid.addEventListener('keydown', e => {
     const i = cells.indexOf(e.target);
     if (i < 0 || !live(drawn) || !canLock(drawn.view)) return;
     const move = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+    if (move?.[1] && !grid.classList.contains('keys')) return;
+    if (move || e.key === 'Enter' || e.key === ' ') grid.classList.add('keys');
     if (move) {
       e.preventDefault();
       const clamp = n => Math.max(0, Math.min(12, n));
@@ -263,9 +269,9 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
     if (!live(drawn) || !document.getElementById('view-preflop')?.classList.contains('active')
       || e.defaultPrevented || e.altKey || e.target.isContentEditable
       || e.target.closest?.('input, textarea, select, dialog, [role="dialog"]')) return;
-    const k = e.key.toLowerCase();
-    if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'y')) {
-      const redo = k === 'y' || e.shiftKey;
+    const k = pressedKey(e);
+    if ((e.ctrlKey || e.metaKey) && (k === 'Z' || k === 'Y')) {
+      const redo = k === 'Y' || e.shiftKey;
       if (redo ? !meta.can_redo : !meta.can_undo) return;
       e.preventDefault();
       edit(drawn, redo ? api.pfLockRedo : api.pfLockUndo);
@@ -273,9 +279,6 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
       resetDraft();
       paintPicks();
       editor(drawn);
-    } else if (e.key === 'Backspace' && drawn.path.length) {
-      e.preventDefault();
-      go(drawn.path.slice(0, -1));
     }
   });
 
