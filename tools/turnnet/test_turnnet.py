@@ -101,6 +101,24 @@ class Net(unittest.TestCase):
         self.assertLess((whole[1] - one[0]).abs().max(), 1e-4)
 
 
+    def test_the_pot_is_shared_out(self):
+        torch.manual_seed(1)
+        model = net.TurnNet(32, 1, 4, adds_up=True).eval()
+        data = made_up(["Kh7h2cTs", "9c9d4h3s", "AsKsQsJs"])
+        data["info"]["rake"][0] = 0
+        x = net.Spots(data, "cpu").batch(slice(None))
+        with torch.no_grad():
+            value = model(x).double()
+        # pair by pair: hands that share a card never meet
+        a, b = torch.as_tensor(HIGH), torch.as_tensor(LOW)
+        clash = (a[:, None] == a) | (a[:, None] == b) | (b[:, None] == a) | (b[:, None] == b)
+        for i, (most, least) in enumerate(((1, 1), (0.95, 0.9), (0.95, 0.9))):   # 5% of a pot of 10, 1 at most
+            both = x.weight[i, 0].double()[:, None] * x.weight[i, 1].double() * ~clash
+            total = (both * (value[i, 0][:, None] + value[i, 1])).sum() / both.sum()
+            self.assertLessEqual(total, most + 1e-5)
+            self.assertGreaterEqual(total, least - 1e-5)
+
+
 class Files(unittest.TestCase):
     def test_reads_what_the_generator_writes(self):
         data = made_up(["Kh7h2cTs", "9c9d4h3s"])
@@ -135,12 +153,13 @@ class Files(unittest.TestCase):
 
 class Training(unittest.TestCase):
     def test_a_growing_dataset_keeps_its_held_out_jobs(self):
-        info = np.zeros(60, INFO)
-        info["job"] = np.arange(60) // 2 + 100
-        train_at, test_at = train.split(info)
-        self.assertEqual(sorted(set(info["job"][test_at])), [109, 119, 129])
-        self.assertEqual(sorted(set(info["job"][:44][train.split(info[:44])[1]])), [109, 119])
-        self.assertFalse(set(train_at) & set(test_at))
+        info = np.zeros(120, INFO)
+        info["job"] = np.arange(120) // 2 + 100
+        jobs = lambda at: sorted(set(info["job"][at]))
+        train_at, choose_at, final_at = train.split(info)
+        self.assertEqual((jobs(choose_at), jobs(final_at)), ([109, 129, 149], [119, 139, 159]))
+        self.assertEqual(sorted([*train_at, *choose_at, *final_at]), list(range(120)))
+        self.assertEqual(jobs(train.split(info[:44])[1]), [109])
 
     def test_scores(self):
         spots_ = net.Spots(made_up(["Kh7h2cTs", "9c9d4h3s"]), "cpu")
@@ -158,7 +177,7 @@ class Training(unittest.TestCase):
     def test_a_stopped_run_carries_on(self):
         data = made_up(["Kh7h2cTs", "9c9d4h3s", "AsKsQsJs", "2c2d2hAs"])
         all_ = net.Spots(data, "cpu")
-        argv = dict(seed=0, width=16, blocks=1, looks=2, rate=1e-3, decay=0.0, batch=2, any=0.25, every=2)
+        argv = dict(seed=0, width=16, blocks=1, looks=2, rate=1e-3, decay=0.0, batch=2, any=0.25, range=1.0, adds_up=1, every=2)
         with tempfile.TemporaryDirectory() as d:
             o = type("O", (), dict(argv, out=d, steps=3, minutes=1e-9))
             for turns in range(1, 9):

@@ -4,14 +4,15 @@
     python tools/turnnet/train.py fetch   --out FOLDER [--jobs N]
     python tools/turnnet/train.py prepare --jobs FOLDER --out DATA [--spots N]
     python tools/turnnet/train.py fit     --data DATA --out RUN [--spots N] [--steps S] [--minutes M]
-    python tools/turnnet/train.py score   --data DATA RUN/net.pt ...
+    python tools/turnnet/train.py score   --data DATA [--final] RUN/net.pt ...
 
 fetch    The dataset's turn jobs from Hugging Face, oldest first.
 prepare  Job files into arrays (spots.py). Needs `cargo build --release -p solver --bin solve-cli`.
 fit      One net on the first N training spots. A tenth of the jobs (by number) is held out and never
-         trained on. Ends after S steps; when M minutes are up before that, it stops and the same command
-         carries on from RUN/last.pt.
-score    Nets against the held-out spots.
+         trained on; half of those score the net on the way. Ends after S steps; when M minutes are up before
+         that, it stops and the same command carries on from RUN/last.pt.
+score    Nets against the held-out spots: those for choosing between nets, or with --final the other half.
+         Choosing makes a net look better than it is, so look at --final once, for the net that was chosen.
 
 Scores are in percent of the pot at the start of the turn:
   hand    how far a hand's value is off, a range's hands by weight (root of the mean square)
@@ -73,19 +74,23 @@ def fetch(out, jobs=None):
 
 
 def split(info):
-    """(training spots, held-out spots). By job, because a job's spots come ten to a flop; the k-th job is
-    held out for k = 9, 19, ... in order of number, so a growing dataset keeps its split."""
-    jobs = np.unique(info["job"])
-    held = np.isin(info["job"], jobs[9::10])
-    return np.flatnonzero(~held), np.flatnonzero(held)
+    """(training spots, held-out spots to choose by, held-out spots for the final score). By job, because a
+    job's spots come ten to a flop, and by the job's own number, so a growing dataset keeps its split."""
+    last = info["job"] % 20
+    return np.flatnonzero(last % 10 != 9), np.flatnonzero(last == 9), np.flatnonzero(last == 19)
 
 
-def loss_of(guess, x, any_share):
-    """Mean over ranges of a distance that is square near 0 and straight far out."""
+def loss_of(guess, x, any_share, range_share=0.0):
+    """Mean over ranges of a distance that is square near 0 and straight far out; `range_share` adds the same
+    for the average of a whole range, which small misses that all lean one way move most."""
     miss = torch.nn.functional.smooth_l1_loss(guess, x.value, beta=0.25, reduction="none") * x.fits
     share = x.weight / x.weight.sum(2, keepdim=True).clamp_min(1e-9)
     even = x.fits / x.fits.sum(2, keepdim=True)
-    return ((share * (1 - any_share) + even * any_share) * miss).sum(2).mean()
+    loss = ((share * (1 - any_share) + even * any_share) * miss).sum(2).mean()
+    if range_share:
+        lean = (share * (guess - x.value)).sum(2)
+        loss = loss + range_share * torch.nn.functional.smooth_l1_loss(lean, torch.zeros_like(lean), beta=0.25)
+    return loss
 
 
 @torch.no_grad()
@@ -145,7 +150,7 @@ def fit(data, train, test, o, device):
     """Train one net; returns (summary of the held-out spots, finished)."""
     torch.manual_seed(o.seed)
     os.makedirs(o.out, exist_ok=True)
-    model = net_mod.TurnNet(o.width, o.blocks, o.looks).to(device)
+    model = net_mod.TurnNet(o.width, o.blocks, o.looks, bool(o.adds_up)).to(device)
     params = sum(p.numel() for p in model.parameters())
     mean = {k: v.detach().clone() for k, v in model.state_dict().items()}
     opt = torch.optim.AdamW(model.parameters(), lr=o.rate, weight_decay=o.decay, betas=(0.9, 0.98))
@@ -178,7 +183,7 @@ def fit(data, train, test, o, device):
         model.train()
         with torch.autocast(device.type, torch.float16, enabled=half):
             guess = model(x)
-        loss = loss_of(guess, x, o.any)
+        loss = loss_of(guess, x, o.any, o.range)
         opt.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
         scaler.unscale_(opt)
@@ -235,11 +240,14 @@ def main():
     ap.add_argument("--rate", type=float, default=2e-3)
     ap.add_argument("--decay", type=float, default=0.02)
     ap.add_argument("--any", type=float, default=0.25, help="how much of the loss looks at every hand alike")
+    ap.add_argument("--range", type=float, default=0.0, help="how much a whole range's average counts on top")
+    ap.add_argument("--adds-up", type=int, default=1, help="0: do not make both players' values add up to the pot")
     ap.add_argument("--width", type=int, default=96)
     ap.add_argument("--blocks", type=int, default=3)
     ap.add_argument("--looks", type=int, default=8)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--every", type=int, default=1000)
+    ap.add_argument("--final", action="store_true", help="score: the held-out spots no choice was made by")
     o = ap.parse_args()
     if o.what == "fetch":
         print(fetch(o.out, int(o.jobs) if o.jobs else None), "job files")
@@ -251,7 +259,8 @@ def main():
         return
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     data = spots_mod.load(o.data)
-    train_at, test_at = split(data["info"])
+    train_at, choose_at, final_at = split(data["info"])
+    test_at = final_at if o.final else choose_at
     test = net_mod.Spots(data, device, test_at)
     show("check-down", summary(measure(CHECK_DOWN, test, device), test.info), ("all", "random", "reached"))
     if o.what == "score":

@@ -8,8 +8,12 @@ hand is on this board and how it stands against the other range (`inputs`). In e
 - what the other range holds with each of its two cards, and its own range too: the hands that hold a card
   are averaged card by card. This is how a blocker counts.
 
-Out comes the hand's value less its showdown equity (less rake), as a share of the pot. Suits have no names
-in the inputs, only how many cards of a suit the board and the hand have, so swapping suits changes nothing.
+Out comes the hand's value less its showdown equity (less rake), as a share of the pot. What both players win
+together is the pot less the rake, so the net says only how much rake is still to come (nothing in a game
+without rake) and both players' values are moved by the same amount until they add up (`adds_up`).
+
+Suits have no names in the inputs, only how many cards of a suit the board and the hand have, so swapping
+suits changes nothing.
 """
 
 import numpy as np
@@ -166,12 +170,13 @@ HIGH_T, LOW_T = torch.as_tensor(HIGH), torch.as_tensor(LOW)
 
 
 class TurnNet(nn.Module):
-    def __init__(self, d=96, blocks=3, looks=8):
+    def __init__(self, d=96, blocks=3, looks=8, adds_up=False):
         super().__init__()
-        self.size = {"d": d, "blocks": blocks, "looks": looks}
+        self.size = {"d": d, "blocks": blocks, "looks": looks, "adds_up": adds_up}
         self.enter = nn.Sequential(nn.Linear(N_HAND + N_SPOT + STRENGTHS + 3, d), nn.GELU(), nn.Linear(d, d))
         self.blocks = nn.ModuleList(Block(d, looks) for _ in range(blocks))
         self.leave = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, d), nn.GELU(), nn.Linear(d, 1))
+        self.more_rake = nn.Linear(2 * d, 1) if adds_up else None
         by_card = torch.zeros(52, HANDS)
         by_card[HIGH_T, torch.arange(HANDS)] = 1.0
         by_card[LOW_T, torch.arange(HANDS)] = 1.0
@@ -190,11 +195,32 @@ class TurnNet(nn.Module):
         h = self.enter(rows)
         for block in self.blocks:
             h = block(h, share, self.by_card)
-        return self.leave(h)[..., 0].float() + check_down(x)
+        value = self.leave(h)[..., 0].float() + check_down(x)
+        if self.more_rake is None:
+            return value
+        kept, least = left_of_pot(x)
+        range_ = (h * share[..., None]).sum(2).flatten(1)
+        both = kept - (kept - least) * torch.sigmoid(self.more_rake(range_)[:, 0].float())
+        with torch.autocast(value.device.type, enabled=False):
+            met = x.weight * meets(x.weight, self.by_card)
+            met = met / met.sum(2, keepdim=True).clamp_min(1e-9)
+            return value + ((both - (met * value).sum((1, 2))) / 2)[:, None, None]
+
+
+def meets(weight, by_card):
+    """[n, 2, 1326]: how much of the other range each hand can meet, the hands that share a card left out."""
+    other = weight.flip(1)
+    held = torch.einsum("ck,npk->npc", by_card, other)                     # the other range's weight on each card
+    high, low = HIGH_T.to(weight.device), LOW_T.to(weight.device)
+    return (other.sum(2, keepdim=True) - held[:, :, high] - held[:, :, low] + other).clamp_min(0)
+
+
+def left_of_pot(x):
+    """What the pot leaves the players after rake: if no more money goes in, and if all of it does."""
+    pot, stack, rake, cap, _ = x.spot
+    return 1 - torch.minimum(rake * pot, cap) / pot, 1 - torch.minimum(rake * (pot + 2 * stack), cap) / pot
 
 
 def check_down(x):
     """Each hand's value if nobody bets again: its equity of the pot less the rake."""
-    pot, _, rake, cap, _ = x.spot
-    left = 1 - torch.minimum(rake * pot, cap) / pot
-    return x.strength[..., 0] * left[:, None, None]
+    return x.strength[..., 0] * left_of_pot(x)[0][:, None, None]
