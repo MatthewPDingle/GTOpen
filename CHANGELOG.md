@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.82.0 - 2026-12-28
+
+- Browse and the Preflop Lab: "copy range", above the hand grid, copies hands as text, in the way Setup's range box writes them (`AKs,AKo:0.537,KK:0.704`): every hand that gets to the decision on the screen, or the hands that take one of its actions.
+- For an action you choose what to copy. "range" is what is left of each hand after it, "strategy" how often a hand takes it: 55 that is opened 43% of the time and then calls 70% of the time is 0.3 in the calling range and 0.7 in the strategy.
+- Refresh the page to get this.
+
 ## 1.81.0 - 2026-12-28
 
 - My Hands checks flops that three players saw. Each one gets its own solve with the three ranges that reach it, the real pot and stacks and the bet sizes really used, and your decisions after the flop are graded: the solve's play with your cards, what you lost, and ODDS.
