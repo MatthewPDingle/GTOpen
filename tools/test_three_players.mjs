@@ -430,7 +430,7 @@ assert.deepEqual(await api.status(), replies['/api/mw/status']);
     // (treating fetch failure as null -> confirm, never silently []), and marks
     // state.saved = false on lock edit.
     const appSrc = await import('node:fs').then(fs => fs.readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8'));
-    assert.match(appSrc, /async function loadSolve\(\)[\s\S]{0,600}const locks = state\.built \? await api\.locks\(\)\.catch\(\(\) => null\)/);
+    assert.match(appSrc, /async function loadPicked\(\)[\s\S]{0,600}const locks = state\.built \? await api\.locks\(\)\.catch\(\(\) => null\)/);
     assert.match(appSrc, /locks === null[\s\S]{0,200}Could not check whether the current spot has node locks/);
     assert.match(appSrc, /browser\.onLockEdit\s*=\s*\(\)\s*=>\s*\{\s*state\.saved\s*=\s*false;/);
 

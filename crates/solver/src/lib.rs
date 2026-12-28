@@ -34,6 +34,7 @@ pub mod icm;
 pub mod lock_history;
 pub mod multiway;
 pub mod multiway4;
+mod pack;
 pub mod preflop;
 pub mod query;
 pub mod range;

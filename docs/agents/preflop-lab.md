@@ -83,7 +83,7 @@ game). Config shape (see `PreflopConfig` in
 - `realization`: new UI scenarios use "leafnet" with `leaf_net: "v4"`
   ("learned flop values", on by default since 2026-11): the balanced model
   plus a net's correction at heads-up flop leaves, trained on exact flop
-  solves. Since 1.56.0 a new game (one with tournament payouts since 1.81.1,
+  solves. Since 1.56.0 a new game (one with tournament payouts since 1.88.0,
   server level 55) also names
   `leaf_net_3p: "v1"`, the three-player leaf net (`preflop/leaf3.rs`,
   `tools/leafnet3`), which corrects the check-down value of flops three
