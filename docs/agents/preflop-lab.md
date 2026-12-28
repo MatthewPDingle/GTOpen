@@ -179,11 +179,12 @@ game). Config shape (see `PreflopConfig` in
   claim full multiway postflop solving or exact equity. Legacy saves retain
   `legacy_product`; RE-SOLVE preserves that model. Build a fresh game to change
   models. V2 saves require model metadata and are refused by old binaries.
-- `CoupledDeck::equities` looks wasteful (every class does the full sum, tied or
-  not), but its plain loops are quick. Working out each group of equal hands
-  once, with branches for ties and zeros, gave the same strategies and was
-  slower: a round of a six-max game on the processor 0.72 to 1.13 s, 2026-12-27
-  (#360). Time a six-max game before and after any change to it.
+- Nearly all of a preflop solve on the processor is spent in
+  `CoupledDeck::equities`. It goes through eight particles at a time and works
+  out each group of equal hands once, without branches. In the plain loops it
+  had before, groups with branches for ties and zeros gave the same strategies
+  and were slower: a round of a six-max game 0.72 to 1.13 s, 2026-12-27 (#360).
+  Time a six-max game before and after any change to it.
 
 ## Endpoints
 
