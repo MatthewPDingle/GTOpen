@@ -26,6 +26,7 @@ import { initShare, SHARE_LEVEL } from './share.js';
 import { cleanName, cleanPositions, sidesText, tabLabel, withPositions } from './positions.js';
 import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
 import { openBrowse, HANDS_OFF } from './live_solve.js';
+import { solveLeft, LEFT_TIP } from './time_left.js';
 
 const $ = id => document.getElementById(id);
 initTooltips();
@@ -1034,6 +1035,12 @@ function accuracyText(st) {
   return ` · ${st.exploit_pct.toFixed(2)}%${earlier ? ` at iter ${at.toLocaleString()}` : ''}`;
 }
 
+/** " · about 5 min left" (on one line), or nothing while nobody can say. */
+function andLeft(st) {
+  const left = solveLeft(st, state.stopping);
+  return left && ` · ${left.replaceAll(' ', '\u00a0')}`;
+}
+
 function engineToken(st) {
   if (!st?.tree) return '';
   if (st.gpu) return 'GPU · ';
@@ -1055,7 +1062,7 @@ function stripStateInfo() {
   const fits = st?.fits?.length ? ` · fitting ${st.fits.length}` : '';
   if (st?.state === 'running') {
     if (state.stopping) return { text: `stopping · iter ${iter.toLocaleString()}${pct}`, tone: 'live', target: 'solve', phase: 'stopping' };
-    return { text: `${engineToken(st)}iter ${iter.toLocaleString()}${pct}`, tone: 'live', target: 'solve', phase: 'running' };
+    return { text: `${engineToken(st)}iter ${iter.toLocaleString()}${pct}${andLeft(st)}`, tone: 'live', target: 'solve', phase: 'running' };
   }
   if (iter > 0) {
     const word = st?.state === 'stopped' ? 'stopped' : 'solved';
@@ -1094,7 +1101,7 @@ const RUN_TIPS = {
   loading: 'The save is being opened. It takes the place of what is open now.',
   drift: 'The setup on this page no longer matches the tree that was built. BUILD TREE or SOLVE builds it again from what is on the page now.',
   unbuilt: 'No tree yet. SOLVE builds one from the setup on this page, then solves it.',
-  running: 'The solve is running. The % compares what a perfect opponent could still gain with the starting pot in chips.',
+  running: 'The solve is running. The % compares what a perfect opponent could still gain with the starting pot in chips. The time left is a guess from how the solve has gone so far.',
   ended: 'How the last solve ended. The % compares what a perfect opponent could still gain with the starting pot in chips.',
   built: 'The tree is built. Press SOLVE to solve it.',
 };
@@ -1113,7 +1120,7 @@ function syncRunState() {
   else if (!state.built) { text = 'not built'; tone = 'warn'; tip = RUN_TIPS.unbuilt; }
   else if (running) {
     const pct = accuracyText(st);
-    text = `${state.stopping ? 'stopping · ' : engineToken(st)}iter ${st.iteration.toLocaleString()}${pct}`;
+    text = `${state.stopping ? 'stopping · ' : engineToken(st)}iter ${st.iteration.toLocaleString()}${pct}${andLeft(st)}`;
     tone = 'live'; tip = RUN_TIPS.running;
   } else if ((st?.iteration || 0) > 0) {
     const pct = accuracyText(st);
@@ -1480,7 +1487,12 @@ async function pollStatus(epoch = statusPollEpoch) {
     pill.classList.add('running');
     $('status-text').textContent = hands;
     pill.dataset.tip = 'My Hands is checking your hands: each flop you played is solved on its own, which keeps the GPU busy. Click to see how far it is, or to stop it.';
-  } else delete pill.dataset.tip;
+  } else {
+    // (the line itself has no room for it on a small window)
+    const left = solveLeft(st, state.stopping);
+    if (left) pill.dataset.tip = `${left[0].toUpperCase()}${left.slice(1)}. ${LEFT_TIP}`;
+    else delete pill.dataset.tip;
+  }
 
   $('iter-now').textContent = st.iteration;
   $('elapsed-now').textContent = `${Math.round(st.elapsed_secs)}s`;
