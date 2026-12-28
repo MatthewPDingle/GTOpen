@@ -56,7 +56,13 @@ solved strategy, worked out once against the whole range and held fixed
 no solved play after a check (the average is weighted by the hand's own
 reach), and valuing the check by it made every such bet look too good
 (audit of 2026-12-04, `why-audit` in the project files). So the gap equals
-the one `/api/node` shows only for hands that take both actions. The best
+the one `/api/node` shows only for hands that take both actions. Of cards that
+are alike by suit one is solved, and WHY on any of them is worked out there
+(`canonical_path_with_perm`): a lock sits only there, and on its twin the best
+reply would go past it. `perm` and `inv_perm` of the `ReasonsPlan` turn the
+hands, so the caller's `groups`, the hand it asks about and all it gets back
+are in the suits of the card on the screen
+(`canonical_reasons_plan_respects_locks_on_non_canonical_turn`). The best
 reply is right only where the other player's side of the line is solved: an
 action the range takes under 5% of the time (`PLAYED`; `ReasonsPlan::unsolved`)
 is a line nobody was trained on, and reasons read off it ARE WRONG, not just
