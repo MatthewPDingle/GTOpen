@@ -176,6 +176,30 @@ impl MwIcm {
         }
     }
 
+    /// Browse reference when p has no fold action. Give the entire current
+    /// pot to each live opponent in turn, with no more chips going in.
+    /// These are hypothetical transfers, not showdowns: even a bet that
+    /// hasn't been called yet is part of the pot p is giving up.
+    pub(super) fn given_up(&self, node: &MwNode, live: u8, p: usize) -> f64 {
+        let put = node.put.map(f64::from);
+        let lost_to = |w: usize| match &self.pricing {
+            Pricing::SideGame { gains, .. } => gains[w][p] - put[p],
+            Pricing::Prizes { pricer, reference } => {
+                let mut after: [f64; NP] = std::array::from_fn(|i| reference[i] - put[i]);
+                after[w] += put.iter().sum::<f64>();
+                pricer.value(&after, |_| 1 << w)[p]
+            }
+        };
+        let (q, r) = others(p);
+        if live & (1 << q) == 0 {
+            lost_to(r)
+        } else if live & (1 << r) == 0 {
+            lost_to(q)
+        } else {
+            (lost_to(q) + lost_to(r)) / 2.0
+        }
+    }
+
     /// Every player's value for given hand strengths (higher wins).
     pub fn values(&self, node: &MwNode, strength: [i32; NP], cache: &mut Priced) -> [f64; NP] {
         let (pricer, reference) = match &self.pricing {

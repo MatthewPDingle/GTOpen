@@ -71,28 +71,18 @@ fn groups(s: &Solver, opponent: usize) -> Vec<u16> {
 }
 
 /// What each of the player's hands earns by taking action `a` at `path`: with
-/// its best reply after it when the line is solved, else with its average
-/// play (the number Browse shows).
+/// its best reply after it when the line is solved (the number EXPLOIT
+/// shows), else with its average play (the number Browse shows). Both count
+/// from giving up the pot.
 fn action_evs(s: &Solver, path: &[PathStep], a: usize, solved: bool) -> Vec<Option<f32>> {
     let node = s.node_view(path).unwrap();
     let p = node.player.unwrap() as usize;
-    if !solved {
-        return node.players[p]
-            .hands
-            .iter()
-            .map(|h| h.evs.as_ref().and_then(|e| e[a]))
-            .collect();
+    let of = |evs: &Option<Vec<Option<f32>>>| evs.as_ref().and_then(|e| e[a]);
+    if solved {
+        let best = s.exploit_view(path, p).unwrap();
+        return best.hands.iter().map(|h| of(&h.evs)).collect();
     }
-    let walk = s.walk_path(path).unwrap();
-    let n = &s.spot.tree.nodes[walk.node_idx as usize];
-    let child = s.spot.tree.children[n.children_start as usize + a];
-    let cfv = s.traverse_br(child, p, &walk.reach[1 - p], walk.dealt);
-    node.players[p]
-        .hands
-        .iter()
-        .zip(cfv)
-        .map(|(h, c)| (h.valid > 1e-9).then(|| c / h.valid + n.put[p] as f32))
-        .collect()
+    node.players[p].hands.iter().map(|h| of(&h.evs)).collect()
 }
 
 /// Parts sum to the gain, and the gain is the gap between the two actions'

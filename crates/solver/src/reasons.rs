@@ -967,7 +967,7 @@ impl Solver {
             inv_perm: inv_perm_idx,
             reply_children,
             reply_kind,
-            given_up: self.given_up(node, p),
+            given_up: self.given_up(walk.node_idx, p),
             strong: [
                 strengths(&spot.hands[p], &board),
                 strengths(&spot.hands[o], &board),
@@ -1000,34 +1000,6 @@ impl Solver {
                     .collect()
             },
         })
-    }
-
-    /// What player `p` ends with when it folds at `node`, on the scale of the
-    /// terminals' payoffs.
-    fn given_up(&self, node: &crate::tree::Node, p: usize) -> f64 {
-        let spot = &*self.spot;
-        let put = node.put[p];
-        if spot.icm.is_none() {
-            return -put;
-        }
-        // with prizes to win a loss is priced by what has been put in, and
-        // some pot of the tree ends with the player losing just that
-        spot.tree
-            .nodes
-            .iter()
-            .enumerate()
-            .find(|(_, n)| {
-                (n.put[p] - put).abs() < 1e-9
-                    && (n.kind == crate::tree::KIND_TERM_SHOWDOWN
-                        || n.kind == crate::tree::KIND_TERM_FOLD && n.player as usize == p)
-            })
-            .map_or(-put, |(i, n)| {
-                if n.kind == crate::tree::KIND_TERM_SHOWDOWN {
-                    spot.showdown_payoffs(i as u32, n, p).1 as f64
-                } else {
-                    spot.fold_payoff(i as u32, n, p) as f64
-                }
-            })
     }
 
     /// Empty sums for `plan`, with room for the caller's `groups` labels (one

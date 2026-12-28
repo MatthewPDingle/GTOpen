@@ -79,12 +79,28 @@ pub fn class_label(k: usize) -> String {
 
 /// Reach of every player and the dealt cards after `path`.
 pub fn walk(s: &MwSolver, path: &[PathStep]) -> Result<(u32, [Vec<f32>; NP], Dealt), String> {
+    let w = walk_for_view(s, path)?;
+    Ok((w.idx, w.reach, w.dealt))
+}
+
+struct Walk {
+    idx: u32,
+    reach: [Vec<f32>; NP],
+    dealt: Dealt,
+    /// At a fold terminal include the winner's last opponent for the
+    /// hypothetical give-up. Earlier folds stay out.
+    ev_live: u8,
+}
+
+fn walk_for_view(s: &MwSolver, path: &[PathStep]) -> Result<Walk, String> {
+    let mut previous_live = 0;
     let spot = &*s.spot;
     let mut reach: [Vec<f32>; NP] = spot.weights.clone();
     let mut dealt = Dealt::default();
     let mut idx = 0u32;
     for (i, step) in path.iter().enumerate() {
         let node = &spot.tree.nodes[idx as usize];
+        previous_live = node.live;
         match (node.kind, step) {
             (KIND_ACTION, PathStep::Action { index: a }) => {
                 let na = node.num_children as usize;
@@ -124,7 +140,18 @@ pub fn walk(s: &MwSolver, path: &[PathStep]) -> Result<(u32, [Vec<f32>; NP], Dea
             }
         }
     }
-    Ok((idx, reach, dealt))
+    let node = &spot.tree.nodes[idx as usize];
+    let ev_live = if node.kind == KIND_TERM_FOLD {
+        previous_live
+    } else {
+        node.live
+    };
+    Ok(Walk {
+        idx,
+        reach,
+        dealt,
+        ev_live,
+    })
 }
 
 fn node_type(node: &MwNode) -> String {
@@ -283,6 +310,48 @@ pub(crate) fn ev_budget(s: &MwSolver, node: &MwNode) -> (bool, bool) {
     }
 }
 
+/// After p folds the other players can still play, and p's cards block
+/// different parts of their ranges. Use the already computed fold CFV for
+/// each hand. The average and best reply coincide once p is out.
+fn display_ev<'a>(
+    s: &MwSolver,
+    node: &MwNode,
+    live: u8,
+    p: usize,
+    mass: &'a [f32],
+    actions: &'a [Vec<f32>],
+) -> impl Fn(f32, usize) -> Option<f32> + 'a {
+    let fold = if s.spot.icm.is_some() && !actions.is_empty() {
+        s.spot
+            .tree
+            .node_actions(node)
+            .iter()
+            .position(|a| matches!(a, Action::Fold))
+            .map(|a| &actions[a])
+    } else {
+        None
+    };
+    // Winner-take-all needs neither hypothetical prize calculation.
+    let wta = s
+        .spot
+        .tree
+        .config
+        .icm
+        .as_ref()
+        .is_some_and(|x| x.winner_take_all());
+    let loss = match (&s.spot.icm, fold) {
+        (Some(pay), None) if !wta => pay.given_up(node, live, p),
+        _ => -(node.put[p] as f64),
+    };
+    move |cfv, i| {
+        let m = mass[i] as f64;
+        (m > 0.0).then(|| match fold {
+            Some(f) => ((cfv as f64 - f[i] as f64) / m) as f32,
+            None => (cfv as f64 / m - loss) as f32,
+        })
+    }
+}
+
 /// Summarize the node reached by `path` for the Browse page: every
 /// player's hands with reach, the card-removal mass (`valid`), showdown
 /// equity and EV; the player to act also gets the strategy and an EV per
@@ -296,7 +365,12 @@ pub fn node_view(s: &MwSolver, path: &[PathStep]) -> Result<MwNodeView, String> 
     let spot = &*s.spot;
     let (history, browsed_idx, browsed_dealt) = build_history(s, path)?;
     let (canon, perm) = s.canonical_path_with_perm(path);
-    let (idx, reach, dealt) = walk(s, &canon)?;
+    let Walk {
+        idx,
+        reach,
+        dealt,
+        ev_live,
+    } = walk_for_view(s, &canon)?;
     let perm_k = perm_index(spot, &perm)?;
     let node = &spot.tree.nodes[idx as usize];
     let browsed_node = &spot.tree.nodes[browsed_idx as usize];
@@ -333,9 +407,6 @@ pub fn node_view(s: &MwSolver, path: &[PathStep]) -> Result<MwNodeView, String> 
             }
         }
         let eq = showdown_equity(spot, node.live, dealt.as_slice(), p, rr, &mass);
-        let ev_of = |cfv: f32, i: usize| {
-            (mass[i] > 0.0).then(|| (cfv as f64 / mass[i] as f64 + put[p]) as f32)
-        };
         let mut ev: Vec<Option<f32>> = vec![None; nh];
         let mut evs: Option<Vec<Vec<Option<f32>>>> = None;
         let mut sigma: Option<Vec<f32>> = None;
@@ -344,8 +415,11 @@ pub fn node_view(s: &MwSolver, path: &[PathStep]) -> Result<MwNodeView, String> 
             if ev_actor {
                 let mut per = vec![vec![None; na]; nh];
                 let mut total = vec![0f64; nh];
-                for a in 0..na {
-                    let cfv = s.node_values(spot.tree.child(node, a), p, rr, dealt, false);
+                let values: Vec<_> = (0..na)
+                    .map(|a| s.node_values(spot.tree.child(node, a), p, rr, dealt, false))
+                    .collect();
+                let ev_of = display_ev(s, node, ev_live, p, &mass, &values);
+                for (a, cfv) in values.iter().enumerate() {
                     for i in 0..nh {
                         if let Some(e) = ev_of(cfv[i], i) {
                             per[i][a] = Some(e);
@@ -364,6 +438,7 @@ pub fn node_view(s: &MwSolver, path: &[PathStep]) -> Result<MwNodeView, String> 
         } else if live {
             if ev_others || node.kind == KIND_TERM_FOLD || node.kind == KIND_TERM_SHOWDOWN {
                 let cfv = s.node_values(idx, p, rr, dealt, false);
+                let ev_of = display_ev(s, node, ev_live, p, &mass, &[]);
                 for i in 0..nh {
                     ev[i] = ev_of(cfv[i], i);
                 }
@@ -429,7 +504,12 @@ pub fn exploit_view(s: &MwSolver, path: &[PathStep], p: usize) -> Result<Exploit
     }
     let spot = &*s.spot;
     let (canon, perm) = s.canonical_path_with_perm(path);
-    let (idx, reach, dealt) = walk(s, &canon)?;
+    let Walk {
+        idx,
+        reach,
+        dealt,
+        ev_live,
+    } = walk_for_view(s, &canon)?;
     let node = &spot.tree.nodes[idx as usize];
     let (ev_actor, ev_others) = ev_budget(s, node);
     if !(ev_actor && ev_others) {
@@ -476,9 +556,7 @@ pub fn exploit_view(s: &MwSolver, path: &[PathStep], p: usize) -> Result<Exploit
         s.node_values(idx, p, rr, dealt, true)
     };
     let cur_cfv = s.node_values(idx, p, rr, dealt, false);
-    let put = node.put[p] as f64;
-    let ev_of =
-        |cfv: f32, i: usize| (mass[i] > 0.0).then(|| (cfv as f64 / mass[i] as f64 + put) as f32);
+    let ev_of = display_ev(s, node, ev_live, p, &mass, &acfv);
 
     let hands: Vec<ExploitHandView> = (0..nh)
         .map(|i| {

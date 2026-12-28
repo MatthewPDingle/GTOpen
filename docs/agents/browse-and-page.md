@@ -14,7 +14,9 @@ each range by reach. Two players face each other across the row's name with
 bars growing out from the middle; three get a column each, and a folded
 player's column is empty. A bucket row is a filter row (`.cmp-row[data-key]`:
 point to preview, click to keep), and the numbers stay the whole ranges'
-whatever filters are on. Page only.
+whatever filters are on. For [payouts or side games](postflop.md#browse-ev-with-payouts-or-a-side-game),
+`web/js/postflop_ev.js` reads the built spot, even if SETUP has changed.
+Pass `null` for the pot to keep EV and equity without a pot-share bar or EQR.
 
 ## Hover tips on the hand grids
 

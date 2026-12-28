@@ -10,8 +10,8 @@ export const BUCKETS = Object.keys(EQA_LABELS);
 /** One range in four numbers. `hands` are the node's hands of one player
  *  (`reach`, `ev`, `eq`, and `valid` when the server sends it). EV and equity
  *  weight a hand by reach x valid, the card-removal-adjusted mass of the
- *  other range, so the players' EVs add up to the pot; combos are reach
- *  alone. A number that cannot be worked out is null. */
+ *  other range. Combos are reach alone. Pass a null pot for prizes or side
+ *  games, where EV cannot be read as a share of the chip pot. */
 export function rangeStats(hands, pot) {
   let combos = 0, ev = 0, evW = 0, eq = 0, eqW = 0;
   for (const h of hands || []) {
@@ -66,7 +66,7 @@ export function compareRows(players, pot) {
     return {
       key, vals,
       fill: vals.map(v => part(v, of)),
-      top: known.length > 1 && lead.length === 1 ? lead[0] : -1,
+      top: of != null && known.length > 1 && lead.length === 1 ? lead[0] : -1,
     };
   };
   const combos = col('combos').map((v, p) => (players[p] ? v : null));

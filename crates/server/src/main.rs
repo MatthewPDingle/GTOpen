@@ -4169,11 +4169,11 @@ fn delete_variants(path: &std::path::Path) {
 /// Per-player EV/EQ aggregates (weighted by reach x valid, the convention
 /// used everywhere else — per-hand EVs are normalized by the card-removal-
 /// adjusted opponent mass, so only the pair mass aggregates them back to a
-/// true range EV with EV_OOP + EV_IP = pot) + reach-weighted action
+/// true range EV) + reach-weighted action
 /// frequencies at a node.
 fn report_node_stats(
     view: &solver::query::NodeView,
-    pot: f64,
+    chip_ev: bool,
 ) -> (Vec<serde_json::Value>, Option<serde_json::Value>) {
     let mut players = Vec::new();
     for player in &view.players {
@@ -4191,7 +4191,7 @@ fn report_node_stats(
         } else {
             (0.0, 0.0)
         };
-        let eqr = if eq > 0.02 { ev / (pot * eq) } else { 0.0 };
+        let eqr = chip_ev.then(|| if eq > 0.02 { ev / (view.pot * eq) } else { 0.0 });
         players.push(serde_json::json!({"ev": ev, "eq": eq, "eqr": eqr}));
     }
     let strat = view.player.map(|actor| {
@@ -4964,7 +4964,7 @@ fn board_read(
     let t0 = std::time::Instant::now();
     solver.ensure_symmetric();
     let view = solver.node_view(&[]).map_err(BoardErr::Failed)?;
-    let pot = job.spot.starting_pot;
+    let chip_ev = solver.spot.tree.config.chip_ev();
     // SHARE SOLVES may give this flop's solve, as it is, to the pool (never
     // one against a villain: that is his play, not the solve of the spot)
     if let (Some(share), None) = (job.share, villain) {
@@ -4981,12 +4981,12 @@ fn board_read(
             },
         );
     }
-    let (players, root_strat) = report_node_stats(&view, pot);
+    let (players, root_strat) = report_node_stats(&view, chip_ev);
     // IP's response after a root check, when the root has one
     let mut vs_check = serde_json::Value::Null;
     if let Some(ci) = view.actions.iter().position(|a| a.kind == "check") {
         if let Ok(v2) = solver.node_view(&[solver::query::PathStep::Action { index: ci }]) {
-            let (_, st2) = report_node_stats(&v2, pot);
+            let (_, st2) = report_node_stats(&v2, chip_ev);
             if let Some(st2) = st2 {
                 vs_check = st2;
             }
@@ -7482,7 +7482,48 @@ async fn main() {
 
 #[cfg(test)]
 mod report_summary_tests {
-    use super::{report_summary, report_title};
+    use super::{report_node_stats, report_summary, report_title, Solver, Spot, SpotRequest};
+    use serde_json::json;
+
+    #[test]
+    fn report_root_uses_equity_realization_only_for_chip_ev() {
+        let read = |icm, side_gains, seven_deuce| {
+            let menus = vec![json!({"bet": "", "raise": "", "donk": ""}); 3];
+            let req: SpotRequest = serde_json::from_value(json!({
+                "board": "2c3d7h8sKh", "range_oop": "AsAd", "range_ip": "QhQc",
+                "starting_pot": 10., "effective_stack": 20.,
+                "oop": menus, "ip": menus, "icm": icm, "side_gains": side_gains,
+                "seven_deuce": seven_deuce,
+            }))
+            .unwrap();
+            let spot = Spot::new(req.to_spot_config().unwrap()).unwrap();
+            let chip_ev = spot.tree.config.chip_ev();
+            let view = Solver::new(spot.into()).node_view(&[]).unwrap();
+            let (players, _) = report_node_stats(&view, chip_ev);
+            assert_eq!(players[0]["eq"], 1.0);
+            players[0].clone()
+        };
+        let chips = read(json!(null), json!(null), json!(null));
+        assert!(chips["eqr"].as_f64().unwrap() > 0.0);
+        let wta = read(
+            json!({"payouts": [100], "others": [30]}),
+            json!(null),
+            json!(null),
+        );
+        assert_eq!(chips, wta);
+        for p in [
+            read(
+                json!({"payouts": [50, 50], "others": [30]}),
+                json!(null),
+                json!(null),
+            ),
+            read(json!(null), json!([[3, -3], [-3, 3]]), json!(null)),
+            read(json!(null), json!(null), json!({"gain": 15, "pay": 5})),
+        ] {
+            assert!(p["ev"].as_f64().unwrap() > 0.0);
+            assert!(p["eqr"].is_null());
+        }
+    }
 
     #[test]
     fn game_block_and_run_id_leave_a_readable_title() {

@@ -117,7 +117,7 @@ hand's own amounts. The amounts come from the played hand (`moneyAt`, off
 can call it), the values from the decision. Facing a bet: pot odds = call ÷
 (pot + call); equity = `d.eq`, the cards' showdown equity against the range
 the other player brings to the decision (`HandView::eq`, kept by the worker);
-EQR is defined so that the three close: the call is worth `got × (pot +
+with chip EV the call is worth `got × (pot +
 call) − call`, so `got = (EV call − EV fold + call) ÷ (pot + call)` and EQR =
 `got ÷ equity`, and the net row's "you get less you need" times the pot is
 exactly the gap between call and fold in the list above it. This is NOT
@@ -125,7 +125,13 @@ Browse's EQR (`rangeStats`: EV ÷ (equity × pot), which is 0 for a hand that
 is indifferent between calling and folding): the hand review's is the one
 that answers "is my equity enough for these pot odds". After a river or
 all-in call nothing is left to come, so it is 100% less rake (the worker's
-test holds that). MDF = pot before the bet ÷ (that pot + the bet), beside
+test holds that). For a [payout or side-game solve](postflop.md#browse-ev-with-payouts-or-a-side-game)
+My Hands and Practice keep the call minus fold difference and the cards'
+equity. They omit EQR and the inferred fraction of the pot returned by
+calling. Chip odds, MDF and bluff thresholds stay labelled as chip figures
+without a break-even marker, including when a bet ended the check.
+Read the spot that priced the hand, even in a saved check.
+MDF = pot before the bet ÷ (that pot + the bet), beside
 `1 − freqs[fold]`, what the solve continues of the user's RANGE. A bluff:
 for the user's own bet or raise, and for each one the solve makes with their
 cards (the best action, or 5% of the mix), when its WHY split against the

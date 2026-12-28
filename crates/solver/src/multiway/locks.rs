@@ -339,6 +339,8 @@ impl MwSolver {
                         *m = 0.0;
                     }
                 }
+                // Only action differences matter to the fit. Keep the original
+                // offset so changing the Browse baseline cannot change a lock.
                 let put_p = node.put[p] as f64;
                 let mut evs = vec![f64::NAN; na * nh];
                 for a in 0..na {

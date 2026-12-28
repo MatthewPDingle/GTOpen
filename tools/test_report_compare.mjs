@@ -17,7 +17,12 @@ const $ = id => document.getElementById(id);
 const BOARDS = ['AhKd2c', '7s6s5h', 'QdQh3c', 'Jc8d4s'];
 const size = { bet: '33,75', raise: '60' }, menu = [size, size, size];
 const spot = { board: 'AhKd2c', starting_pot: 6, effective_stack: 97, rake_pct: 0, rake_cap: 0, max_raises: 3, range_oop: 'AA', range_ip: 'KK', oop: menu, ip: menu, positions: ['BB', 'BTN'] };
-const spots = { A: spot, B: { ...spot, effective_stack: 60 } };
+const spots = {
+  A: spot, B: { ...spot, effective_stack: 60 },
+  C: { ...spot, starting_pot: 10, icm: { payouts: [1, 1] } },
+  D: { ...spot, starting_pot: 10, side_gains: [[3, -3], [-3, 3]] },
+  W: { ...spot, icm: { payouts: [1] } },
+};
 const bets = { kind: 'action', actor: 0, street: 0, pot: 6, actions: ['Check', 'Bet 2 (33%)'], kinds: ['check', 'bet'] };
 // at the first decision a report has each player's equity, at a later one of the turn or river it has not
 const equity = line => (line ? {} : { eq: 0.4, eqr: 1 });
@@ -71,6 +76,20 @@ for (const [view, text] of Object.entries(none)) {
 assert.match(none.overall, /BB equity — BB EQR —/);
 assert.match(none.table, /Equity: BB — · /);
 assert.doesNotMatch(none.both, /equity \d|EQR \d/, 'Compare: no line for a number that is not there');
+
+// A prize EV cannot be divided by the chip pot, even for an older report
+// that supplied an EQR, or subtracted from the EV of a cash report.
+for (const name of ['C', 'D']) {
+  await els.library.querySelectorAll('.report-item').find(r => r.dataset.name === name).click(); await wait(40);
+  const prizes = await all();
+  assert.match(prizes.overall, /BB equity 40\.0% BB EQR —/);
+  assert.match(prizes.table, /2\.00/);
+  assert.doesNotMatch(prizes.both, /EQR \d+%|EV % pot|BB EV \d|NaN/);
+  assert.match(prizes.both, /BB equity 40\.0%/);
+  assert.equal((prizes.both.match(/— —/g) || []).length, BOARDS.length, 'no chip EV or EQR deltas');
+}
+await els.library.querySelectorAll('.report-item').find(r => r.dataset.name === 'W').click(); await wait(40);
+assert.match((await all()).both, /EQR 100%/, 'winner-take-all restores chip EQR');
 
 assert.deepEqual(failed, []);
 assert.deepEqual(lost, []);

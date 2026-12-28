@@ -22,7 +22,7 @@ globalThis.fetch = async (url, opt = {}) => {
   return got ? reply(200, got) : reply(400, { error: 'not there any more' });
 };
 
-const { initBrowseBestSize } = await import('../web/js/best_size.js');
+const { initBrowseBestSize, initBestSizeView } = await import('../web/js/best_size.js');
 const el = document.body.appendChild(new El('div'));
 let spot = { board: 'AhKs2d', starting_pot: 20, effective_stack: 60, oop: [], ip: [], positions: ['BB', 'BTN'] };
 const box = initBrowseBestSize(el, { toast: text => told.push(text), currentSpot: () => JSON.parse(JSON.stringify(spot)), tree: () => `pot ${spot.starting_pot}`, posLabel: p => ['BB', 'BTN'][p], openInBrowse() {}, refreshReports() {}, openReport() {} });
@@ -31,7 +31,7 @@ const check = { type: 'action', index: 0 };
 const shown = () => words(el);
 const find = async sizes => { el.querySelector('#bsb-sizes').value = sizes; await el.querySelector('#bsb-run').click(); await until('it runs', () => /STOP/.test(shown())); };
 const saved = (name, best, more = {}) => {
-  files[name] = { name, complete: true, spot, sweep: { player: 0, sizes: [33, 75] }, flops: [{ board: 'AhKs2d', points: [33, 75].map(size => ({ size, ev_pct: size === best ? 52 : 47 })), verdict: { best, best_grid: best, band: [best, best], ties: [best] } }], ...more };
+  files[name] = { name, complete: true, spot, sweep: { player: 0, sizes: [33, 75] }, flops: [{ board: 'AhKs2d', points: [33, 75].map(size => ({ size, ev_pct: size === best ? 52 : 47, exploit_pct: 0.1 })), verdict: { best, best_ev_pct: 52, best_grid: best, band: [best, best], ties: [best] } }], ...more };
 };
 const NAME = 'Find best size AhKs2d BB';
 
@@ -43,6 +43,38 @@ saved(NAME, 33);
 status = { running: true, name: 'a long one', step: '', done: 0, total: 95 };
 await until('its own answer', () => /Best 33%/.test(shown()));
 assert.doesNotMatch(shown(), /STOP|starting/);
+
+// The wire scales EV to the solve target. Only chip EV is a pot share.
+// The box, saved report, detail row and curve all use the report's units.
+assert.match(shown(), /52\.00%/);
+const viewer = new El('div');
+const report = initBestSizeView(viewer, {});
+for (const [extra, expected] of [
+  [{ icm: { payouts: [1, 0, 0] } }, /52\.00%/],
+  [{ icm: { payouts: [50, 50] } }, /ICM bb equivalents/],
+  [{ side_gains: [[3, -3], [-3, 3]] }, /bb including the side game/],
+  [{ seven_deuce: { gain: 15, pay: 5 } }, /bb including the side game/],
+]) {
+  const special = { ...spot, ...extra };
+  await find('33 75');
+  saved(NAME, 33, { spot: special });
+  status = { running: false, name: NAME };
+  await until('priced answer', () => /Best 33%/.test(shown()));
+  assert.match(shown(), expected);
+  report.render(files[NAME]);
+  assert.match(words(viewer), expected);
+  if (!extra.icm || extra.icm.payouts[1] > 0) {
+    for (const html of [shown(), words(viewer)]) {
+      assert.match(html, /10\.40 bb/);
+      assert.doesNotMatch(html, /52\.00%|EV % pot|NaN/);
+    }
+    await viewer.querySelector('.bs-open').click();
+    assert.match(words(viewer), /10\.400 bb/);
+    assert.match(words(viewer), /−1\.000 bb/);
+    assert.match(words(viewer), /0\.100%/, 'exploitability keeps its own unit');
+    await viewer.querySelector('.bs-open').click();
+  }
+}
 
 // STOP is for its own run, whatever has begun since
 await find('33 75');
