@@ -19,6 +19,7 @@ import { evMode, evTip, NO_EQR } from './postflop_ev.js';
 import { icmFingerprint } from './postflop_icm.js';
 import { fmtNum, modelLabel, reportCardFacts, reportTimestamp } from './report_labels.js';
 import { MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER, EQA_LABELS } from './classify.js';
+import { writtenOver } from './file_name.js';
 import { RANKS, cardsOf, texOf, TEX } from './textures.js';
 import { positionLabel } from './positions.js';
 import { inShort } from './report_short.js';
@@ -888,8 +889,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const name = sanitizeReportName(els.name.value.trim() ||
       `report ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`);
     if (!name) return toast('give the report a name (letters, digits, - _ space)', true);
-    if (libraryNames.some(n => sanitizeReportName(n) === name) &&
-        !confirm(`"${name}" already exists — overwrite it?`)) return;
+    const there = writtenOver(libraryNames.map(sanitizeReportName), name);
+    if (there && !confirm(`"${there}" already exists — overwrite it?`)) return;
     body.name = name;
     try {
       let reply;
