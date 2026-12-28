@@ -226,6 +226,41 @@ impl Spot {
             }
         }
 
+        let num_hands = [hands[0].len(), hands[1].len()];
+        Spot::assemble(config, board, hands, strictness, |config, board| {
+            TreeBuilder::build_with_options(&config.tree, board, num_hands, max_nodes, strictness)
+        })
+    }
+
+    /// What comes after one decision of a spot, as a spot of its own (see
+    /// `resize.rs`). `hands` are those that get there, weighted by how often;
+    /// `config` is the whole spot's with the board as it lies at the decision
+    /// (its two range texts describe the root and are not read).
+    pub(crate) fn from_start(
+        config: SpotConfig,
+        board: Vec<Card>,
+        hands: [Vec<HandInfo>; 2],
+        start: &crate::tree::Start,
+        sizes: Option<&[crate::tree::BetSize]>,
+        max_nodes: Option<usize>,
+    ) -> Result<Spot, String> {
+        let num_hands = [hands[0].len(), hands[1].len()];
+        // the whole spot passed the checks when it was built, or was let through
+        let strictness = Strictness::LenientLoad;
+        Spot::assemble(config, board, hands, strictness, |config, board| {
+            TreeBuilder::build_from(&config.tree, start, sizes, board, num_hands, max_nodes)
+        })
+    }
+
+    /// The spot of these hands on the tree `build` makes.
+    fn assemble(
+        config: SpotConfig,
+        board: Vec<Card>,
+        hands: [Vec<HandInfo>; 2],
+        strictness: Strictness,
+        build: impl FnOnce(&SpotConfig, &[Card]) -> Result<Tree, String>,
+    ) -> Result<Spot, String> {
+        let board_mask = board.iter().fold(0u64, |m, &c| m | card_mask(c));
         // Ranges that pass the per-player checks can still be MUTUALLY
         // impossible: every OOP combo shares a card with every IP combo
         // (e.g. OOP=AsKs vs IP=AsQs — the As blocks the lot), so no deal
@@ -273,13 +308,7 @@ impl Spot {
             hands[1].iter().map(|h| h.weight).collect::<Vec<f32>>(),
         ];
 
-        let tree = TreeBuilder::build_with_options(
-            &config.tree,
-            &board,
-            [hands[0].len(), hands[1].len()],
-            max_nodes,
-            strictness,
-        )?;
+        let tree = build(&config, &board)?;
         let river = build_river_table(&board, board_mask, &hands);
 
         // Suit symmetry group: permutations fixing the board setwise (so paired
