@@ -46,4 +46,11 @@ globalThis.fetch = async () => reply(200, { weights: other });
 await ed.setWeightsFromText('AQs:0.5,AKs:0.5,AA:0.5');
 assert.equal(ed.textFor(0), 'AA:0.5,AKs:0.5,AQs:0.5');
 
+// an error under the box is about the text it was found in, and goes with it
+globalThis.fetch = async () => reply(400, 'no such hand');
+await ed.setWeightsFromText('A?');
+assert.equal(ed.errorEl.hidden, false);
+ed.setPlayer(1);
+assert.equal(ed.errorEl.hidden, true);
+
 console.log('range editor ok');

@@ -3,6 +3,7 @@
 import { api, toast, normalizeError, spotPlayers, isThreeWay, spotPlayerCount, isMultiway, hasFourPlayers } from './api.js';
 import { createFourSizing, fourDeadCards, fourTreeText, watchFourEstimate, renderFourResults } from './four_players.js';
 import { RangeEditor } from './range_editor.js';
+import { initRangeCopy } from './range_copy.js';
 import { Browser, cardChip } from './browse.js';
 import { RANKS, SUITS, SUIT_GLYPH, cardToString, weightsToText } from './cards.js';
 import { initTooltips } from './tooltip.js';
@@ -314,8 +315,8 @@ $('preset-select').addEventListener('change', async () => {
   if (!v.startsWith('pfl:')) return;
   const sp = pflSpots()[+v.slice(4)];
   if (!sp) return;
-  if (Array.isArray(sp.positions)) await applyExportedThreeWay(sp);
-  else await applyExportedSpot(sp);
+  const put = () => (Array.isArray(sp.positions) ? applyExportedThreeWay(sp) : applyExportedSpot(sp));
+  await put().catch(e => reportError(e, put));
 });
 
 /** Fingerprint of the SETUP fields a Preflop Lab export pins down (ranges,
@@ -324,6 +325,17 @@ $('preset-select').addEventListener('change', async () => {
 function preflopKey() {
   return JSON.stringify([editor.textFor(0), editor.textFor(1),
     +$('cfg-pot').value, +$('cfg-stack').value]);
+}
+
+/** The ranges of a spot into the editor, the first one into slot `first`. With
+ *  one that cannot be read it rejects and leaves all of them empty: the ones
+ *  of the spot before must not be solved under the new pot and board. */
+async function putRanges(first, texts, options) {
+  const read = await Promise.allSettled(texts.map((text, i) => editor.setRangeText(first + i, text || '', options)));
+  const failed = read.find(r => r.status === 'rejected');
+  if (!failed) return;
+  for (const i of texts.keys()) await editor.setRangeText(first + i, '');
+  throw failed.reason;
 }
 
 // A range's text as SETUP sends it (an export's own text is written
@@ -365,10 +377,7 @@ async function applyExportedSpot(ex) {
   if (ex.rake_cap != null) $('cfg-rakecap').value = ex.rake_cap;
   postflopIcm.set(ex.icm || null);
   postflopSide.set(ex);
-  editor.setPlayer(1);
-  await editor.setWeightsFromText(ex.range_ip);
-  editor.setPlayer(0);
-  await editor.setWeightsFromText(ex.range_oop);
+  await putRanges(0, [ex.range_oop, ex.range_ip]);
   let previewNote = $('setup-preflop-preview');
   if (!previewNote) {
     previewNote = document.createElement('div');
@@ -383,7 +392,7 @@ async function applyExportedSpot(ex) {
   // the positions from the lab: the range tabs read "BB · OOP" / "UTG · IP"
   // and Browse names the players by them
   setPositionFields([ex.oop_pos, ex.ip_pos]);
-  document.querySelectorAll('.rtab').forEach((x, i) => x.classList.toggle('active', i === 0));
+  selectRangeTab(0);
   showTab('setup');
   refreshSession();
 }
@@ -402,7 +411,7 @@ async function applyExportedThreeWay(ex) {
   if (ex.rake_cap != null) $('cfg-rakecap').value = ex.rake_cap;
   postflopIcm.set(ex.icm || null);
   postflopSide.set(ex);
-  for (let i = 0; i < 3; i++) await editor.setRangeText(THREE_SLOT + i, ex.ranges[i]);
+  await putRanges(THREE_SLOT, ex.ranges);
   syncSeatNames();
   selectRangeTab(THREE_SLOT);
   $('setup-preflop-preview')?.classList.add('hidden');
@@ -446,7 +455,7 @@ function fillFourRanges(spot) {
   const job = (async () => {
     try {
       await prev?.catch(() => {});
-      await Promise.all(raw.map((range, i) => editor.setRangeText(FOUR_SLOT + i, range)));
+      await putRanges(FOUR_SLOT, raw);
       restoredFour = raw.map((range, i) => ({ raw: range, text: editor.textFor(FOUR_SLOT + i) }));
     } catch (e) {
       if (fourRangesReady === job) fourRangesReady = null;
@@ -480,7 +489,7 @@ async function fillMultiwayForm(spot, { ranges = true } = {}) {
   syncSeatNames();
   if (ranges) {
     if (n === 4) await fillFourRanges(spot);
-    else for (let i = 0; i < n; i++) await editor.setRangeText(firstSlot(n) + i, (spot.ranges || [])[i] || '', { saved: true });
+    else await putRanges(firstSlot(n), Array.from({ length: n }, (_, i) => spot.ranges?.[i]), { saved: true });
     if (setupPlayers === n) selectRangeTab(firstSlot(n));
   }
 }
@@ -521,10 +530,7 @@ async function applySpotToSetup(spot, { ranges = true } = {}) {
     });
   }
   if (ranges) {
-    editor.setPlayer(1);
-    await editor.setWeightsFromText(spot.range_ip || '', { saved: true });
-    editor.setPlayer(0);
-    await editor.setWeightsFromText(spot.range_oop || '', { saved: true });
+    await putRanges(0, [spot.range_oop, spot.range_ip], { saved: true });
     selectRangeTab(0);
   }
   refreshSession();
@@ -1643,7 +1649,6 @@ async function loadSolve() {
       const st = await api.status();
       if (st && st.spot_request) {
         browser.setPositions(pick.players > 2 ? null : st.spot_request.positions);
-        await applySpotToSetup(st.spot_request);
         // a page refresh restores SETUP from this key: left on the last BUILT
         // spot, the refreshed page would call the loaded solve "SETUP changed"
         // and offer to rebuild it
@@ -1651,6 +1656,7 @@ async function loadSolve() {
           localStorage.setItem(pick.players > 2 ? `gtopen-last-spot-${pick.players}` : 'gtopen-last-spot',
             JSON.stringify(st.spot_request));
         } catch { /* storage full */ }
+        await applySpotToSetup(st.spot_request);
       }
     } catch (e) { reportError(e, null, 'SETUP not updated'); }
     toast('loaded — go to BROWSE');
@@ -1685,6 +1691,7 @@ const browser = new Browser({
 }, { onError: reportError, currentSpot: () => state.builtSpot });
 // expose for console debugging / tooling
 window.browser = browser;
+browser.onGrid = initRangeCopy($('copy-range'), () => browser.copyRanges());
 // the list of locks offers the solve button by its current name, and says so
 // when that button would rebuild the tree (and drop the locks)
 browser.solveInfo = () => ({
@@ -1770,8 +1777,7 @@ function syncViewMenu() {
   viewMenu.querySelectorAll('[data-orient]').forEach(b =>
     b.classList.toggle('sel', (b.dataset.orient === 'vertical') === browser.comboRows));
 }
-viewMenuBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
+viewMenuBtn.addEventListener('click', () => {
   const open = viewMenu.classList.toggle('hidden') === false;
   viewMenuBtn.classList.toggle('open', open);
   if (open) syncViewMenu();
@@ -1785,7 +1791,7 @@ viewMenu.querySelectorAll('.vm-item').forEach(b =>
     browser.renderMatrix();
   }));
 document.addEventListener('click', (e) => {
-  if (!viewMenu.classList.contains('hidden') && !e.target.closest('.view-menu-wrap')) {
+  if (!viewMenu.classList.contains('hidden') && !viewMenu.parentElement.contains(e.target)) {
     viewMenu.classList.add('hidden');
     viewMenuBtn.classList.remove('open');
   }
@@ -1820,7 +1826,7 @@ initPreflopLab({
     canonVariant: $('pfl-canon-variant'), canonDepth: $('pfl-canon-depth'),
     canonRakePct: $('pfl-canon-rakepct'), canonRakeCap: $('pfl-canon-rakecap'), canonNote: $('pfl-canon-note'),
     solveSetup: $('pfl-solve-setup'), solveSaved: $('pfl-solve-saved'), step5: $('pfl-step5'),
-    fillSeg: $('pfl-fillseg'), estimate: $('pfl-estimate'),
+    fillSeg: $('pfl-fillseg'), copyRange: $('pfl-copy-range'), estimate: $('pfl-estimate'),
     modelBox: $('pfl-model'), editor: $('pfl-editor'),
     hero: $('pfl-hero'), applyBtn: $('pfl-apply'), trust: $('pfl-trust'),
     savedSel: $('pfl-savedsel'), saveGame: $('pfl-savegame'),
@@ -1878,16 +1884,14 @@ async function applySpot(spot, board, { ranges = true } = {}) {
     });
   }
   if (!ranges) return;
-  editor.setPlayer(1);
-  await editor.setWeightsFromText(spot.range_ip);
-  editor.setPlayer(0);
-  await editor.setWeightsFromText(spot.range_oop);
+  await putRanges(0, [spot.range_oop, spot.range_ip]);
+  selectRangeTab(0);
 }
 
 /** Apply a report's spot + a chosen board into SETUP, then build and solve.
  *  `steps` is where Browse lands: action indices up to the first card. */
 async function openReportSpot(spot, board, steps = []) {
-  await applySpot(spot, board);
+  try { await applySpot(spot, board); } catch (e) { return reportError(e, () => openReportSpot(spot, board, steps)); }
   showTab('setup');
   refreshSession();
   toast(`report spot loaded on ${board} — building…`);
@@ -1907,7 +1911,11 @@ async function openReportSpot(spot, board, steps = []) {
  *  (`browseMenus`): the first one the machine has room for is kept, and with
  *  room for none the check's own sizes. `steps` are the hand's own steps to
  *  the decision, found again in the tree that was built (`browsePath`). */
-async function openHandSpot({ spot, board, menus = [], steps = [], player, cell }) {
+async function openHandSpot(hand) {
+  // what fails on the way is said: the click has nobody else to tell
+  try { await handSpot(hand); } catch (e) { reportError(e, () => openHandSpot(hand)); }
+}
+async function handSpot({ spot, board, menus = [], steps = [], player, cell }) {
   const tries = [...menus.map(m => ({ ...spot, ...m })), spot];
   showTab('setup');
   toast(`hand loaded on ${board} — building…`);

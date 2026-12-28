@@ -107,7 +107,12 @@ for the library and a big one with the numbers) and the library lists it
 before the server's reports. Everything read later (another level, WHY per
 card for KIND OF BET and Compare, the rivers of Barrel paths, the size sweep)
 needs the same solve to be open still (`sameSolve`: the spot, the iteration
-and what the user settled in it), else the page says so in one sentence. A
+and what the user settled in it), else the page says so in one sentence. A card
+opens in Browse while its spot is open, however long that was solved
+(`sameSpot`). Reading goes on while the user moves to another line, and `pathOf`
+means that line from then on: a loop that reads by it looks at `S.seq` before
+each read and stops (`node tools/test_page_solves.mjs`). A report is in the
+library from its first save on (`save`), not while it is still read. A
 report's key (`reportName`) is its line, its spot and what was settled
 (`settledOf`: the locks and the seats with a player model, from
 `/api/locks/list`, and the model's name from `/api/locks/history`): made again
@@ -136,7 +141,8 @@ apart. "Try sizes that are not in the solve" builds the street as a spot of
 its own (`streetSpot`: both ranges as their reach at the street's first
 decision, the pot and stack there, the same menus) and runs the ordinary
 size sweep on that one 4- or 5-card board, saved as "Best size <board>
-<seat>". Two players only. Layout rules Pan set
+<seat>, pot <pot>", with "(2)" after it where a report of another spot has that
+name (`freeName`). Two players only. Layout rules Pan set
 while testing: the Chart is ONE CSS grid with a track per card, so columns
 cannot overlap at any width; every hand grid is the same box in every view
 (`.sr-grids`, four to a row, never under 330 px, text in a line that cannot
