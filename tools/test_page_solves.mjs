@@ -1,5 +1,6 @@
-// A turn report (web/js/street_report_view.js) that is read while another spot is opened, run as it is against a small
-// server made up here: what one solve answered is never kept as another's.
+// A turn report (web/js/street_report_view.js) and a round of Practice (web/js/practice.js) while another spot is opened or
+// the user moves on, run as they are against a small server made up here: what was read for one solve or decision is never
+// kept or shown as another's.
 // node tools/test_page_solves.mjs
 import assert from 'node:assert/strict';
 import { El, reply, until, wait, words } from './mini_dom.mjs';
@@ -186,6 +187,196 @@ for (const [pay, label] of [
   await wait(400);
   slow = 0; ask = null;
   assert.equal(busy(), '');
+}
+
+const at = path => path.map(s => s.card || s.index).join(' ');
+/** Clicks on "Check", the other player's decision, as soon as `r` asks for a line that `wanted` picks. */
+const checkAt = (r, wanted) => { ask = path => { if (wanted(at(path))) { ask = null; r.here()[0].click(); } }; };
+
+// ----- READ THE RIVERS, and on to another decision while it reads: it stops there, and reads the rest later -----
+{
+  const r = await report(), press = () => r.el.querySelector('#sr-rivers').click(), again = () => [...new Set(r.river().match(/again \d+%/g))];
+  await r.tab('paths');
+  await r.here()[0].click(); await wait(60);   // all there is to read of the other decision is read before
+  await r.back();
+  let rivers = 0, late = 0;
+  slow = 2;
+  checkAt(r, line => line.split(' ').length > 5 && ++rivers === 10);
+  press();
+  await until('the user has gone on', () => rivers === 10);
+  ask = () => { late += 1; };
+  await wait(100);
+  ask = null; slow = 0;
+  assert.equal(late, 0, 'no river is asked for any more');
+  assert.equal(words(r.el.querySelector('#sr-busy')), '', 'and the page does not say that it reads');
+  await r.back();
+  assert.deepEqual(again(), [], 'no rivers of the other decision under this one');
+  await press();
+  await until('the rivers are read', () => !r.el.querySelector('#sr-rivers') && !r.el.querySelector('#sr-busy-here'));
+  assert.deepEqual(again(), ['again 90%']);
+}
+
+// ----- why hands bet, and on to another decision while it is worked out -----
+{
+  const r = await report();
+  await r.tab('grids');
+  whys.length = 0;
+  checkAt(r, line => line === '0 0 Ks');
+  r.el.querySelector('#sr-mode [data-k="why"]').click();
+  await until('the other decision is worked out', () => whys.filter(x => x === '0 0 5d 0').length);
+  await wait(100);
+  await r.back();
+  await until('the first one is worked out to its end', () => whys.includes('0 0 5d'));
+  assert.deepEqual(whys.slice().sort(), ['0 0 5d', '0 0 5d 0', '0 0 Ks', '0 0 Ks 0'], 'each card of each decision once, and none in place of another');
+}
+
+// ----- a card of a report is opened in Browse only while its own spot is open -----
+{
+  const r = await report(), press = async what => { await r.el.querySelector(what).click(); await wait(20); };
+  await r.tab('chart');
+  await press('.sr-col');
+  assert.deepEqual(r.sent.map(at), ['0 0 Ks']);
+  open = ELSE;
+  await press('.sr-col');
+  await r.tab('table');
+  await press('tr[data-card="5d"]');
+  assert.equal(r.sent.length, 1, 'the line of this report means nothing in the other spot');
+  assert.match(r.said.join(), /Another spot is open/);
+  open = { ...SPOT, positions: ['SB', 'CO'] };
+  await press('tr[data-card="5d"]');
+  assert.deepEqual(r.sent.map(at), ['0 0 Ks', '0 0 5d'], 'other names for the seats are the same spot');
+  open = SPOT;
+}
+
+// ----- the table, sorted by an action the next decision does not have -----
+{
+  raises = true;
+  const r = await report();
+  const table = () => r.el.querySelectorAll('.sr-table tr[data-card]').length;
+  await r.here()[1].click(); await wait(60);   // "Bet 5": fold, call or raise
+  await r.tab('table');
+  await r.el.querySelector('th[data-sort="a2"]').click(); await wait(20);
+  assert.equal(table(), 2);
+  await r.back();
+  await r.tab('table');
+  assert.equal(table(), 2, 'every card is still in it');
+  assert.match(words(r.el.querySelector('th.on')), /CARD/);
+  raises = false;
+}
+
+// ----- a report that is left while it is still being read is not in the list: it could not be opened -----
+{
+  const r = await report();
+  await until('the first one is kept', () => r.view.list().length);
+  r.view.close();
+  ask = path => { if (at(path) === '1 1 5d') { ask = null; r.view.close(); } };
+  await r.view.build({ path: [1, 1].map(act) });
+  assert.equal(ask, null);
+  await wait(400);
+  assert.ok(r.view.list().length);
+  for (const { name } of r.view.list()) assert.ok(await r.view.open(name), `${name} opens from the list`);
+}
+
+// ----- the best size on one card, after two ways to play the flop: a report each, and the same spot again replaces its own -----
+{
+  for (const line of [[0, 0], [1, 1], [0, 0]]) {
+    const r = await report(line);
+    await r.tab('sizes');
+    await r.el.querySelector('#sr-sweep').click();
+    await until('the sizes are solved', () => r.el.querySelector('#sr-sweep-open'));
+  }
+  assert.deepEqual([...library].map(([name, x]) => [name, x.spot.starting_pot]), [['Best size 7h2c2dKs BB, pot 10', 10], ['Best size 7h2c2dKs BB, pot 20', 20]]);
+}
+
+// ----- Practice, at the first hand of a round from the open solve -----
+const { initPractice } = await import('../web/js/practice.js');
+async function round() {
+  const el = new El('div'), said = [], shown = [];
+  document.body.append(el);
+  const app = initPractice({ el, toast: t => said.push(t), openInMyHands() {}, openLine: path => shown.push(at(path)), goTab() {} });
+  const button = what => el.querySelector(`[data-p="${what}"]`);
+  const r = {
+    el, said, shown, app, button, says: () => words(el),
+    press: async what => { await button(what).click(); await wait(20); },
+    /** Answers CHECK, or BET, which is the mistake here. */
+    answer: async word => { await el.querySelectorAll('[data-p="act"]').find(b => words(b).startsWith(word)).click(); },
+  };
+  dealt.length = asked.length = 0;
+  await app.show();
+  await until('the open solve is offered', () => button('deal'));
+  await r.press('deal');
+  await until('a hand is dealt', () => button('act'));
+  return r;
+}
+
+// ----- another spot is opened during a round: the round takes no hand of it -----
+{
+  const r = await round();
+  assert.match(r.says(), /BTN vs BB/);
+  await r.answer('CHECK');
+  await until('the next hand is dealt ahead, from the same spot', () => dealt.length === 2);
+  open = ELSE;
+  await r.app.show();
+  await r.press('go');
+  await r.answer('CHECK');
+  await until('the one after is asked for', () => dealt.length === 3);
+  await r.press('go');
+  assert.match(r.says(), /BTN vs BB.*Another spot was opened since this round began/);
+  assert.ok(!r.button('act'), 'no hand of the other spot under the title of this one');
+  await r.press('end');
+  await r.press('more');   // DEAL MORE is more of the same round
+  assert.match(r.says(), /BTN vs BB.*Another spot was opened/);
+  await r.press('end');
+  await until('the page for picking is back', () => r.button('deal'));
+  await r.press('deal');
+  assert.match(r.says(), /CO vs SB/);
+  assert.ok(r.button('act'));
+  open = SPOT;
+}
+
+// ----- the round is ended while a hand is being dealt: the missed ones are dealt again at once -----
+{
+  const r = await round();
+  await r.answer('BET');
+  // (a press just as the hand ends only shows how it ended)
+  await until('the next hand is on the table', async () => { await r.press('go'); return r.button('act'); });
+  slow = 1e6;   // the one after that never comes
+  await r.answer('CHECK');
+  await r.press('go');
+  assert.match(r.says(), /Dealing/);
+  await r.press('end');
+  await r.press('misses');
+  assert.doesNotMatch(r.says(), /Dealing/);
+  assert.ok(r.button('act'));
+  slow = 0;
+}
+
+// ----- TRY IT AGAIN before the solve answers: the first answer counts, so its WHY is asked for too -----
+{
+  const r = await round();
+  slow = 60;
+  r.answer('BET');
+  r.button('again').click();
+  r.answer('CHECK');
+  await until('both answers have their WHY', () => asked.length === 2);
+  assert.deepEqual([...asked].sort(), [0, 1]);
+  slow = 0;
+}
+
+// ----- SHOW IN BROWSE, only while the spot of the hand is open -----
+{
+  const r = await round();
+  await r.answer('BET');
+  await r.press('browse');
+  assert.deepEqual(r.shown, ['0']);
+  open = ELSE;
+  await r.press('browse');
+  assert.deepEqual(r.shown, ['0'], 'the line of this hand means nothing in the other spot');
+  assert.match(r.said.join(), /another spot/);
+  open = { ...SPOT, positions: ['SB', 'CO'] };
+  await r.press('browse');
+  assert.deepEqual(r.shown, ['0', '0'], 'other names for the seats are the same spot');
+  open = SPOT;
 }
 
 assert.deepEqual(other, []);

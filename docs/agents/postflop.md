@@ -168,8 +168,9 @@ and the trust level are gone. A held or saved spot can write the same thing
 another way, so whatever fills Setup from one passes `{ saved: true }` to the
 range editor, which then gives that text back until the range is edited. The
 raise cap of a two-player spot is kept the same way, since Setup has no field
-for it. Tests: `node tools/test_range_editor.mjs`,
-`node tools/test_open_in_browse.mjs`.
+for it. The ranges of a spot go in together (`putRanges`): with one that cannot be
+read Setup has none, not the ones of the spot before. Tests:
+`node tools/test_range_editor.mjs`, `node tools/test_open_in_browse.mjs`.
 
 ## Position names
 
