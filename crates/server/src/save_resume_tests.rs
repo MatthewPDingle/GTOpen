@@ -308,7 +308,10 @@ async fn save_and_load_child() {
     load("mine").await.unwrap();
     // (the header is text, and reading a number back can move its last digit)
     let (says, points) = shown();
-    assert!((says - pct).abs() < 1e-12 && points == 1, "{pct}% became {says}%");
+    assert!(
+        (says - pct).abs() < 1e-12 && points == 1,
+        "{pct}% became {says}%"
+    );
     let back = loaded();
     assert!(!Arc::ptr_eq(&back, &solver));
     let after = lock_unpoisoned(&back).exploitability();
@@ -343,9 +346,11 @@ async fn save_and_load_child() {
         }
         assert!(played > 10, "{played} hands");
     }
-    // saved again from there it is the same file
+    // saved again from there it is the same file, but for that digit in the
+    // header (its second line)
     save("again").await;
-    assert!(std::fs::read("saves/again.gto").unwrap() == small);
+    let play = |file: &[u8]| file.splitn(3, |&b| b == b'\n').nth(2).unwrap().to_vec();
+    assert!(play(&std::fs::read("saves/again.gto").unwrap()) == play(&small));
 
     // with a lock set since, the accuracy is not this game's any more
     let lock = solver::LockMode::Range {
