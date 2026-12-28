@@ -11,6 +11,7 @@ use solver::{
     first_pass::{FirstPass, MwFirstPass, Plan},
     gpu::{GpuReady, GpuSolver},
     multiway::{gpu::MwGpuSolver, MwSolver, MwSpot, MwSpotConfig, MwTreeConfig},
+    seven_deuce::SevenDeucePrize,
     tree::{parse_sizes, StreetSizing, TreeConfig},
     warm::WARM_CLOCK,
     Solver, Spot, SpotConfig, Storage,
@@ -57,21 +58,34 @@ fn two_player_rounds(s: &mut Solver, ready: Option<GpuReady>) -> (u32, f64) {
 #[test]
 fn a_first_pass_saves_rounds_with_two_players() {
     // a two-tone flop, a rainbow flop on compressed numbers, and a turn
-    // (whose rivers alone are grouped)
-    for (board, storage, turns) in [
-        ("Th9h2c", Storage::F32, 20),
-        ("Ks8d3c", Storage::Compressed, 20),
-        ("Ks8h3d2c", Storage::F32, 0),
+    // (whose rivers alone are grouped); then a flop with the seven-deuce prize
+    for (board, storage, turns, seven_deuce) in [
+        ("Th9h2c", Storage::F32, 20, None),
+        ("Ks8d3c", Storage::Compressed, 20, None),
+        ("Ks8h3d2c", Storage::F32, 0, None),
+        (
+            "Th9h2c",
+            Storage::F32,
+            20,
+            Some(SevenDeucePrize {
+                gain: 60.0,
+                pay: 60.0,
+                suited: true,
+            }),
+        ),
     ] {
+        let prize = seven_deuce.is_some();
+        let with_72 = |range: &str| format!("{range}{}", if prize { ",72s,72o" } else { "" });
         let config = SpotConfig {
             board: board.into(),
-            range_oop: "QQ-22,AKs-A9s,KQs-KTs,QJs,JTs,T9s,98s,87s,76s,AKo-AJo,KQo".into(),
-            range_ip: "AA-55,AKs-A2s,KQs-K9s,QJs,QTs,JTs,T9s,98s,AKo-ATo,KQo,KJo".into(),
+            range_oop: with_72("QQ-22,AKs-A9s,KQs-KTs,QJs,JTs,T9s,98s,87s,76s,AKo-AJo,KQo"),
+            range_ip: with_72("AA-55,AKs-A2s,KQs-K9s,QJs,QTs,JTs,T9s,98s,AKo-ATo,KQo,KJo"),
             tree: TreeConfig {
                 starting_pot: 60.0,
                 effective_stack: 600.0,
                 oop: [sizing("50", "60"), sizing("75", "60"), sizing("75", "60")],
                 ip: [sizing("50", "60"), sizing("75", "60"), sizing("75", "60")],
+                seven_deuce,
                 ..Default::default()
             },
         };
@@ -86,7 +100,7 @@ fn a_first_pass_saves_rounds_with_two_players() {
         let ready = first.hand_over(&mut s).unwrap();
         assert_eq!(s.iteration, WARM_CLOCK);
         let (warm, x_warm) = two_player_rounds(&mut s, Some(ready));
-        println!("{board}: {cold} rounds ({x_cold:.3}%), after a first pass {warm} ({x_warm:.3}%)");
+        println!("{board}, prize {prize}: {cold} rounds ({x_cold:.3}%), after a first pass {warm} ({x_warm:.3}%)");
         assert!(x_cold <= TARGET && x_warm <= TARGET);
         assert!(warm < cold, "{board}: {warm} rounds, {cold} without");
     }

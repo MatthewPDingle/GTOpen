@@ -1275,26 +1275,29 @@ impl Solver {
                 Side::Level => ng - 1,
                 _ => groups[j0] as usize,
             };
+            // folding to a 7-2 costs the seven-deuce prize as well
+            let given_up = plan.given_up
+                + (spot.prize.as_ref()).map_or(0.0, |z| z.pair(p, i, live as usize, 1 - p));
             // summed over the twins, and counted from folding here and now
             let ends = |v: &[Ends]| -> Ends {
                 let mut out = [[0f64; 2]; ENDS];
                 for &j in members {
                     for (o, e) in out.iter_mut().zip(&v[j as usize]) {
                         o[0] += e[0];
-                        o[1] += e[1] - plan.given_up * e[0];
+                        o[1] += e[1] - given_up * e[0];
                     }
                 }
                 out
             };
             let often = |e: &Ends| -> f64 { e.iter().map(|x| x[0]).sum() };
             let base = ends(base);
-            row.base += worth(&base) + plan.given_up * often(&base);
+            row.base += worth(&base) + given_up * often(&base);
             let first = detail.as_ref().map(|d| d.len());
             let mut afters = Vec::new();
             let mut gains = Vec::with_capacity(nr);
             for (k, after) in after.iter().enumerate() {
                 let end = ends(after);
-                row.target += worth(&end) + plan.given_up * often(&end);
+                row.target += worth(&end) + given_up * often(&end);
                 let sigma = plan.sigma_o[k * nh_o + j0] as f64;
                 let u = &mut units[unit(k, side, group)];
                 // A fold is one ending, the pot won here and now, so its gain

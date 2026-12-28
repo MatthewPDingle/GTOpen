@@ -252,9 +252,9 @@ export function createSideGame({ select, box, players }, positionsFor, changed) 
       tipped(el('label', { className: 'chk' }, suited, ' suited 7-2 counts too'), 'Clear it when only offsuit 7-2 wins the prize at your table.'),
       tipped(el('label', { className: 'pfl-wide' }, 'Who pays ', who),
         'Who pays when somebody wins with 7-2. "Only players who stay in" leaves out everyone who folded before the flop, so a hand that ends there pays nothing.'),
-      el('p', { className: 'pfl-side-worth' }, 'A flop you send on is solved without it. ', tipped(aboutDot('About the seven-deuce prize'),
+      el('p', { className: 'pfl-side-worth' }, 'A flop you send on counts it with two players, not with three. ', tipped(aboutDot('About the seven-deuce prize'),
         'The ranges before the flop count how often 7-2 wins the prize later in the hand, bluffs included. '
-        + 'Setup/Solve Postflop does not pay the prize. A split pot pays nobody, and the prize is not raked. The bb values the solve shows include it.')),
+        + 'Setup/Solve Postflop pays the prize too when two players see the flop. With three it does not. A split pot pays nobody, and the prize is not raked. The bb values the solve shows include it.')),
     ];
   }
 

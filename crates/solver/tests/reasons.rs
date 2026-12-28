@@ -25,7 +25,11 @@ fn solve(board: &str, iters: usize) -> Solver {
 
 /// `ip_turn_bets`: the turn bet sizes of the player in position.
 fn solve_sized(board: &str, iters: usize, ip_turn_bets: &str) -> Solver {
-    let spot = Spot::new(SpotConfig {
+    solve_config(config_sized(board, ip_turn_bets), iters)
+}
+
+fn config_sized(board: &str, ip_turn_bets: &str) -> SpotConfig {
+    SpotConfig {
         board: board.to_string(),
         range_oop: "QQ-66,AQs-A9s,KQs,KJs,QJs,JTs,T9s,98s,AQo,KQo".to_string(),
         range_ip: "AA-TT,AKs-ATs,KQs,KJs,QJs,JTs,76s,AKo,AQo".to_string(),
@@ -42,9 +46,11 @@ fn solve_sized(board: &str, iters: usize, ip_turn_bets: &str) -> Solver {
             ],
             ..Default::default()
         },
-    })
-    .unwrap();
-    let mut s = Solver::new(Arc::new(spot));
+    }
+}
+
+fn solve_config(config: SpotConfig, iters: usize) -> Solver {
+    let mut s = Solver::new(Arc::new(Spot::new(config).unwrap()));
     for _ in 0..iters {
         s.iterate();
     }
@@ -184,6 +190,28 @@ fn the_parts_add_up_to_the_ev_gap_on_a_board_with_no_symmetry() {
     assert_eq!(view.pieces, reaching);
     // OOP's own first decision too
     check_adds_up(&s, &[]);
+}
+
+/// The seven-deuce prize goes with the two hands, and the split counts it
+/// for each of them: betting against checking, and calling against folding,
+/// where a fold to a 7-2 pays as well.
+#[test]
+fn the_parts_add_up_with_a_seven_deuce_prize() {
+    let mut c = config_sized("Ks9d4c2h", "50");
+    c.range_oop += ",72o,72s,77";
+    c.range_ip += ",72o,A2s";
+    c.tree.seven_deuce = Some(solver::seven_deuce::SevenDeucePrize {
+        gain: 25.0,
+        pay: 5.0,
+        suited: true,
+    });
+    let s = solve_config(c, 200);
+    check_adds_up(&s, &[]);
+    check_the_ends(&s, &[], None, None);
+    check_against_the_plain_way(&s, &[]);
+    let bet = s.node_view(&[]).unwrap().actions.len() - 1;
+    check_two_add_up(&s, &[act(bet)], Some(0), Some(1));
+    check_adds_up(&s, &[act(0)]);
 }
 
 #[test]

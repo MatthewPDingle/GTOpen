@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    game::{fold_cfv, showdown_cfv, Dealt, Spot},
+    game::{Dealt, Spot},
     scratch::Buf,
     store::{Storage, Store},
     tree::{Node, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
@@ -788,31 +788,10 @@ impl Solver {
         let spot = &*self.spot;
         match node.kind {
             KIND_TERM_FOLD => {
-                let amount = spot.fold_payoff(node_idx, node, p);
-                fold_cfv(
-                    &spot.hands[p],
-                    &spot.hands[1 - p],
-                    reach_o,
-                    &spot.same_combo[p],
-                    amount,
-                    out,
-                );
+                spot.fold_values(node_idx, node, p, reach_o, out);
             }
             KIND_TERM_SHOWDOWN => {
-                let eval = spot.river.get(&dealt);
-                let (t_win, t_lose, t_tie) = spot.showdown_payoffs(node_idx, node, p);
-                showdown_cfv(
-                    eval,
-                    p,
-                    &spot.hands[p],
-                    &spot.hands[1 - p],
-                    reach_o,
-                    &spot.same_combo[p],
-                    t_win,
-                    t_lose,
-                    t_tie,
-                    out,
-                );
+                spot.showdown_values(node_idx, node, &dealt, p, reach_o, out);
             }
             KIND_CHANCE => {
                 self.chance_node(

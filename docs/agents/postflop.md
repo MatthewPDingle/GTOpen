@@ -18,6 +18,20 @@ web UI at :3737 drives all of it. `/api/stop` returns when the solve has ended;
 a stopped solve measures its exploitability once more, so `exploit_pct` and the
 last `history` point belong to the iteration it stopped at.
 
+## Seven-deuce
+
+`seven_deuce: {gain, pay, suited?}` in `/api/spot` and `TreeConfig` (two
+players only, not with `icm`; server level 46). The prize goes with the
+winner's cards, so it is not a payoff table: call `Spot::fold_values` and
+`Spot::showdown_values` (`crates/solver/src/seven_deuce.rs`), never
+`fold_cfv`/`showdown_cfv` directly, wherever a terminal's value for a hand is
+wanted, or the prize is lost there. On the card `GpuSolver::add_prize` runs
+after the terminal kernels of a sweep. WHY adds it pair by pair
+(`HandPrize::pair`). Every page path that fills Setup from a spot calls
+`postflopSide.set(spot)`. Tests: `crates/solver/tests/seven_deuce.rs`,
+`tests/reasons.rs`, `gpu_seven_deuce_matches_cpu` and
+`node tools/test_preflop_side_game.mjs`.
+
 ## Three players
 
 Three-player postflop (`crates/server/src/multiway_api.rs`, solver in

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     cards::{rank, suit, Card},
     cfr::Solver,
-    game::{fold_cfv, showdown_cfv, Dealt},
+    game::Dealt,
     tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
 
@@ -702,29 +702,9 @@ impl Solver {
                 let mut cfv = [vec![0f32; nh[0]], vec![0f32; nh[1]]];
                 for p in 0..2 {
                     if node.kind == KIND_TERM_FOLD {
-                        let amount = spot.fold_payoff(node_idx, node, p);
-                        fold_cfv(
-                            &spot.hands[p],
-                            &spot.hands[1 - p],
-                            reach[1 - p],
-                            &spot.same_combo[p],
-                            amount,
-                            &mut cfv[p],
-                        );
+                        spot.fold_values(node_idx, node, p, reach[1 - p], &mut cfv[p]);
                     } else {
-                        let (t_win, t_lose, t_tie) = spot.showdown_payoffs(node_idx, node, p);
-                        showdown_cfv(
-                            spot.river.get(&dealt),
-                            p,
-                            &spot.hands[p],
-                            &spot.hands[1 - p],
-                            reach[1 - p],
-                            &spot.same_combo[p],
-                            t_win,
-                            t_lose,
-                            t_tie,
-                            &mut cfv[p],
-                        );
+                        spot.showdown_values(node_idx, node, &dealt, p, reach[1 - p], &mut cfv[p]);
                     }
                 }
                 if record {

@@ -10,6 +10,7 @@ mod arena;
 #[cfg(feature = "preflop-research")]
 mod continuation;
 pub mod plan;
+mod seven_deuce;
 pub(crate) mod small;
 pub(crate) mod wddm;
 #[cfg(feature = "preflop-research")]
@@ -530,6 +531,8 @@ pub struct GpuSolver {
     f_down_chance: CudaFunction,
     f_up_fold: CudaFunction,
     f_up_show: CudaFunction,
+    /// The seven-deuce prize, on spots that have one.
+    prize: Option<seven_deuce::PrizeGpu>,
     f_up_chance: CudaFunction,
     f_up_action: CudaFunction,
     f_up_action_eval: CudaFunction,
@@ -1189,6 +1192,7 @@ impl GpuSolver {
             f_down_chance: reach_func("down_chance")?,
             f_up_fold: reach_func("up_fold")?,
             f_up_show: reach_func("up_show")?,
+            prize: seven_deuce::PrizeGpu::new(&ctx, &solver.spot, small_module.is_some())?,
             f_up_chance: func("up_chance")?,
             f_up_action: func("up_action")?,
             f_up_action_eval: func("up_action_eval")?,
@@ -1834,6 +1838,7 @@ impl GpuSolver {
                         .launch(Self::cfg(sp.count, nh_o as u32 * 4))
                         .map_err(e)?;
                 }
+                self.add_prize(a, sp, false)?;
                 prof_acc(st, prof, 3, t0)?;
             }
             let sp = ls.show;
@@ -1874,6 +1879,7 @@ impl GpuSolver {
                         .launch(Self::cfg(sp.count, show_shared))
                         .map_err(e)?;
                 }
+                self.add_prize(a, sp, true)?;
                 prof_acc(st, prof, 4, t0)?;
             }
             let sp = ls.chance;
@@ -4474,6 +4480,50 @@ mod tests {
                     let cpu = host.exploitability();
                     assert!((e - cpu).abs() <= 2e-4 * pot, "{label}: gpu {e} cpu {cpu}");
                 }
+            }
+        }
+    }
+
+    /// The seven-deuce prize in every layout: grouping changes no bit, and the
+    /// device's exploitability is the CPU's on the downloaded arenas.
+    #[test]
+    fn seven_deuce_in_every_layout() {
+        let start = || {
+            let mut config = scratch_solver("7s7h2d", 0.05).spot.config.clone();
+            config.range_oop += ",72o,72s:0.5";
+            config.range_ip += ",72o:0.6,72s";
+            config.tree.seven_deuce = Some(crate::seven_deuce::SevenDeucePrize {
+                gain: 15.0,
+                pay: 5.0,
+                suited: true,
+            });
+            let spot = Arc::new(Spot::new(config).unwrap());
+            Solver::with_storage(spot, crate::store::Storage::Compressed)
+        };
+        let s = start();
+        assert!(s.spot.prize.as_ref().unwrap().in_play());
+        let pot = s.spot.tree.config.starting_pot;
+        for small in std::iter::once(None).chain(RiverMode::ALL.map(Some)) {
+            let mut whole: Option<Vec<_>> = None;
+            for cards in [0, 1, 5] {
+                let o = HuGpuOptions {
+                    small,
+                    ..low_memory_options(None, Some(cards))
+                };
+                let label = format!("{small:?} {cards} cards");
+                let mut g = GpuSolver::with_options(&s, &o).expect("test requires CUDA");
+                for _ in 0..60 {
+                    g.iterate().unwrap();
+                }
+                let digests = arena_digests(&g);
+                assert_eq!(whole.get_or_insert(digests.clone()), &digests, "{label}");
+                let mut host = start();
+                let e = g.exploitability(&host).unwrap();
+                g.sync_to_cpu(&mut host).unwrap();
+                host.ensure_symmetric();
+                let cpu = host.exploitability();
+                println!("{label}: {:.4}% pot", e / pot * 100.0);
+                assert!((e - cpu).abs() <= 3e-4 * pot, "{label}: gpu {e} cpu {cpu}");
             }
         }
     }

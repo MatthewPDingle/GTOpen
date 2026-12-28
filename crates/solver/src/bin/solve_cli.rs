@@ -5,8 +5,9 @@
 //!
 //! `--save` writes a GTOpen save after the run (magic `GTOSOLVE2`, or
 //! `GTOSOLVE3` for an ICM tree and `GTOSOLVE4` for one with a side game,
-//! which older binaries refuse rather than continue as a chip-EV game; the
-//! app writes `GTOSOLVE5` for a solve with "trust the read" below 100%);
+//! which older binaries refuse rather than continue as a chip-EV game, and
+//! `GTOSOLVE6` for one with the seven-deuce prize; the app writes
+//! `GTOSOLVE5` for a solve with "trust the read" below 100%);
 //! `resume` continues one. On resume the
 //! iteration positional is a DELTA added to the save's iteration count
 //! (default 300, zero rejected). The save header carries the algorithm and the
