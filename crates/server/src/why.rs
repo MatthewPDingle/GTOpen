@@ -149,7 +149,7 @@ async fn why_split(
     Json(req): Json<WhyRequest>,
 ) -> Result<Arc<ReasonsView>, ApiError> {
     let (solver, lock_gen) = crate::session_solver(&state)?;
-    if lock_unpoisoned(&state.status).state == "running" {
+    if lock_unpoisoned(&state.status).busy() {
         return Err(conflict(
             "a solve is running: stop it or let it finish first",
         ));
@@ -204,9 +204,18 @@ fn run(
         }
     };
     let locks = lock_gen.load(Ordering::Relaxed);
-    let runs = lock_unpoisoned(&app.status).solves;
+    let runs = {
+        let st = lock_unpoisoned(&app.status);
+        if st.busy() {
+            return Err(conflict(MOVED));
+        }
+        st.solves
+    };
     let plan = {
         let mut s = browse_lock(solver);
+        if lock_gen.load(Ordering::Relaxed) != locks || lock_unpoisoned(&app.status).busy() {
+            return Err(conflict(MOVED));
+        }
         // the pieces lean on suit-symmetric strategies, as /api/node does
         s.ensure_symmetric();
         if let Some(rare) = s.rare_step(&req.path).map_err(bad_request)? {
@@ -225,13 +234,17 @@ fn run(
         iteration: plan.iteration,
         locks,
     };
-    if let Some((_, hit)) = lock_unpoisoned(&app.why.cache)
-        .iter()
-        .find(|(k, _)| k.same(&key))
     {
-        // A superseded worker does not clear progress on exit; this cache hit
-        // finishes without running the loop, so `guard` resets it on drop.
-        return Ok(hit.clone());
+        // A refinement or undo can change play without advancing iteration.
+        // Serialize both cache hits and publication with the strategy swap.
+        let _session = current_session(app, solver, locks, runs, &newest)?;
+        if let Some((_, hit)) = lock_unpoisoned(&app.why.cache)
+            .iter()
+            .find(|(k, _)| k.same(&key))
+        {
+            // `guard` resets progress even on a hit that skips the loop.
+            return Ok(hit.clone());
+        }
     }
     // Validate `req.groups` before `line_copy` so bad groups never pay for a
     // private solve; `copy` shares the same `Arc<Spot>`, so `acc` fits both.
@@ -322,6 +335,7 @@ fn run(
         result.show_as(&plan);
     }
     let result = Arc::new(result);
+    let _session = current_session(app, solver, locks, runs, &newest)?;
     let mut cache = lock_unpoisoned(&app.why.cache);
     // splits of spots that are gone, or of strategies that have moved, go first
     cache.retain(|(k, _)| {
@@ -367,6 +381,29 @@ impl Drop for Raise<'_> {
     }
 }
 
+// LOAD, RE-SOLVE, refinement and undo serialize changes under the session
+// lock. Recheck even for work too short for a watcher to have run.
+fn current_session<'a>(
+    app: &'a AppState,
+    solver: &Arc<Mutex<Solver>>,
+    locks: u64,
+    runs: u32,
+    newest: &dyn Fn() -> bool,
+) -> Result<std::sync::MutexGuard<'a, Option<crate::Session>>, ApiError> {
+    let session = lock_unpoisoned(&app.session);
+    if !newest() {
+        return Err(conflict(SUPERSEDED));
+    }
+    let same = session.as_ref().is_some_and(|s| {
+        Arc::ptr_eq(&s.solver, solver) && s.lock_gen.load(Ordering::Relaxed) == locks
+    });
+    let status = lock_unpoisoned(&app.status);
+    if !same || status.busy() || status.solves != runs {
+        return Err(conflict(MOVED));
+    }
+    Ok(session)
+}
+
 /// The private copy for `plan`'s decision: the kept one when it still fits,
 /// else a new one, solved on until it is as accurate as the session's solve.
 /// Ends early (409) when the request is replaced or the session's solve
@@ -386,7 +423,7 @@ fn line_copy(
 ) -> Result<Arc<Solver>, ApiError> {
     // A short solve can finish before the watcher gets its first timeslice.
     // Check synchronously too, including before caching an old session's copy.
-    let cancelled = || !newest() || moved() || lock_unpoisoned(&app.status).state == "running";
+    let cancelled = || !newest() || moved() || lock_unpoisoned(&app.status).busy();
     let conflict_reason = || conflict(if newest() { MOVED } else { SUPERSEDED });
     if cancelled() {
         return Err(conflict_reason());
@@ -394,24 +431,7 @@ fn line_copy(
     let actions = plan.unsolved();
     let from = Arc::downgrade(solver);
     let mut solved_to = lock_unpoisoned(&app.status).exploit_pct;
-    // LOAD and RE-SOLVE clear the private copy under the session lock.
-    // A fast worker can finish before its watcher ever runs. Check under
-    // that same lock when taking or publishing a copy so an old worker
-    // cannot evict the new session's copy or put the previous one back.
-    let current_session = || {
-        let session = lock_unpoisoned(&app.session);
-        if !newest() {
-            return Err(conflict(SUPERSEDED));
-        }
-        let same = session.as_ref().is_some_and(|s| {
-            Arc::ptr_eq(&s.solver, solver) && s.lock_gen.load(Ordering::Relaxed) == locks
-        });
-        let status = lock_unpoisoned(&app.status);
-        if !same || status.state == "running" || status.solves != runs {
-            return Err(conflict(MOVED));
-        }
-        Ok(session)
-    };
+    let current_session = || current_session(app, solver, locks, runs, newest);
     {
         let _session = current_session()?;
         let mut kept = lock_unpoisoned(&app.why.aside);

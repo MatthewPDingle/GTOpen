@@ -2,6 +2,24 @@
 
 The Compare tab, copying a range, undo in Setup's range grid, the keys that walk a line, the best size box, hover tips, text on the hand grids, screen sizes and the tab the page opens on. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
+## Solve further
+
+On server level 59 or newer, heads-up action and deal nodes below the root
+offer **Solve further** under the actions or card picker. The target starts
+at 0.05% of the pot at that node, with up to 500 extra rounds. The server
+chooses the engine. A shared suit decision changes together with its twins.
+Show the line, its own before and after percentages, the rounds and the
+elapsed time. The header's whole-spot accuracy goes blank on publication.
+
+`web/js/subgame.js` keeps the job independent of the Browse cursor. Stop
+and Undo refine still belong to that line after navigation. Stop discards
+the private result. On application and undo, refresh whichever node the
+user is viewing and restart the main status poll to retire older replies.
+Reset the panel on a session change. See [the API notes](postflop.md#solve-further-from-a-node).
+Run `node tools/test_subgame.mjs`, `node tools/test_browse_locks.mjs`,
+`node tools/test_open_in_browse.mjs` and `node tools/test_version.mjs`.
+Check both the deal and action views at 360px and on desktop.
+
 ## Compare tab
 
 Browse's COMPARE tab (`web/js/range_compare.js`, `renderComparePanel` in

@@ -503,8 +503,9 @@ same exploitability, before keeping any of them.
   reach the node stay fixed, so it is for comparing sizes and not an
   exploitability claim. On turns and rivers this can run by itself and
   show the best size, which is "Find best size" without the wait.
-- **Solve further from a node.** Carry on solving only below the node on
-  screen, to a tighter target, without touching the play above it.
+- **Solve further from a node.** Done for heads-up play in Browse. Refine
+  the line on screen to a tighter target with the earlier play held fixed.
+  [Undo, locks and suit equivalents](docs/agents/postflop.md#solve-further-from-a-node).
 - **One hand on every runout.** For a hand picked in the grid, a map of
   turn card by river card that shows its most common line on each
   runout, and a second view of how much it puts in.

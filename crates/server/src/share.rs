@@ -790,7 +790,7 @@ pub(crate) fn offer_hand(share: &ShareState, lab: &LabRef) {
 
 /// True while anything the user started wants the solver.
 fn busy(app: &AppState) -> bool {
-    if lock_unpoisoned(&app.status).state == "running" || lock_unpoisoned(&app.report).running {
+    if lock_unpoisoned(&app.status).busy() || lock_unpoisoned(&app.report).running {
         return true;
     }
     let lab = lock_unpoisoned(&app.preflop)
