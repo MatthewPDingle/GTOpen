@@ -482,8 +482,8 @@ same exploitability, before keeping any of them.
   showdown node. Check what `tree.rs` does today first.
 - **When averaging starts.** Start the strategy average late, or restart
   it once, and see whether a target is reached in fewer rounds.
-- **Browse before the solve is done.** Open Browse once a solve is within
-  about 1.5% of the pot and let it run on to its target underneath.
+- **Browse before the solve is done.** DONE 2026-12-28 for two and three
+  players (1.85.0, `web/js/live_solve.js`; docs/agents/browse-and-page.md).
 
 ### Study features
 

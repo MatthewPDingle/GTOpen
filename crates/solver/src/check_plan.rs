@@ -166,6 +166,11 @@ fn on_grid(grid: u32, from: u32, step: f64) -> u32 {
 pub struct CopyPace {
     last: Instant,
     wait: Duration,
+    /// The checks so far, and the gap the last one found (% of the pot).
+    checks: u32,
+    gap: Option<f64>,
+    /// The gap when the last copy was made.
+    shown: Option<f64>,
 }
 
 impl Default for CopyPace {
@@ -179,11 +184,18 @@ impl CopyPace {
     const LEAST: Duration = Duration::from_secs(1);
     /// Solving time for each second of copying.
     const SOLVING: u32 = 20;
+    /// Within this much of the pot the strategies say something.
+    const READABLE: f64 = 10.0;
+    /// Within this much the page opens Browse (`OPEN_AT` in `live_solve.js`).
+    const OPENS: f64 = 1.5;
 
     pub fn new() -> CopyPace {
         CopyPace {
             last: Instant::now(),
             wait: CopyPace::LEAST,
+            checks: 0,
+            gap: None,
+            shown: None,
         }
     }
 
@@ -191,8 +203,8 @@ impl CopyPace {
     #[doc(hidden)]
     pub fn waited() -> CopyPace {
         CopyPace {
-            last: Instant::now(),
             wait: Duration::ZERO,
+            ..CopyPace::new()
         }
     }
 
@@ -200,8 +212,30 @@ impl CopyPace {
         self.last.elapsed() >= self.wait
     }
 
+    /// A check after the flop found this gap, in % of the pot.
+    pub fn measured(&mut self, gap: f64) {
+        self.checks += 1;
+        self.gap = Some(gap);
+    }
+
+    /// `due` for a solve after the flop, whose checks are `measured`. A copy
+    /// of a big flop takes seconds and the next one waits twenty times as
+    /// long, so a first one made too early is all Browse has for minutes. The
+    /// first waits until it says something, and a later one comes sooner when
+    /// the solve got much better since, or good enough to open Browse.
+    pub fn due_to_read(&self) -> bool {
+        let Some(gap) = self.gap else { return false };
+        let since = self.last.elapsed();
+        let Some(was) = self.shown else {
+            return since >= CopyPace::LEAST && (gap <= CopyPace::READABLE || self.checks >= 3);
+        };
+        let better = was >= 4.0 * gap || (was > CopyPace::OPENS && gap <= CopyPace::OPENS);
+        since >= self.wait || (better && since >= CopyPace::LEAST.max(self.wait * 2 / 5))
+    }
+
     /// Make a copy, timing it. The card must have finished its queued rounds.
     pub fn copied<T>(&mut self, copy: impl FnOnce() -> T) -> T {
+        self.shown = self.gap;
         let t = Instant::now();
         let out = copy();
         self.wait = CopyPace::LEAST.max(t.elapsed() * CopyPace::SOLVING);
@@ -323,5 +357,55 @@ mod tests {
         pace.copied(|| std::thread::sleep(Duration::from_millis(100)));
         assert!(pace.wait >= Duration::from_secs(2) && !pace.due());
         assert!(CopyPace::waited().due());
+    }
+
+    #[test]
+    fn the_first_copy_after_the_flop_is_one_to_read() {
+        let ago = |s: u64| Instant::now() - Duration::from_secs(s);
+        let mut pace = CopyPace::new();
+        pace.last = ago(60);
+        assert!(!pace.due_to_read(), "nothing measured yet");
+        pace.measured(45.0);
+        assert!(!pace.due_to_read());
+        pace.measured(7.0);
+        assert!(pace.due_to_read());
+        // a small solve is there within the first second
+        pace.last = Instant::now();
+        assert!(!pace.due_to_read());
+
+        // a small pot between deep stacks stays far off for long
+        let mut deep = CopyPace::new();
+        deep.last = ago(2);
+        for gap in [160.0, 90.0] {
+            deep.measured(gap);
+            assert!(!deep.due_to_read());
+        }
+        deep.measured(60.0);
+        assert!(deep.due_to_read());
+    }
+
+    #[test]
+    fn a_much_better_solve_is_copied_sooner() {
+        let ago = |s: u64| Instant::now() - Duration::from_secs(s);
+        // a copy of six seconds at a gap of `was`: is one due `s` seconds later?
+        let due = |was: f64, gap: f64, s: u64| {
+            let mut pace = CopyPace::new();
+            pace.measured(was);
+            pace.copied(|| ());
+            (pace.wait, pace.last) = (Duration::from_secs(120), ago(s));
+            pace.measured(gap);
+            pace.due_to_read()
+        };
+        assert!(due(7.0, 6.9, 121) && !due(7.0, 6.9, 119));
+        // four times as near
+        assert!(due(8.0, 2.0, 49) && !due(8.0, 2.1, 49) && !due(8.0, 2.0, 47));
+        // near enough to open Browse, and only once
+        assert!(due(3.0, 1.5, 49) && !due(1.4, 1.0, 49));
+        // never twice within a second, however quick a copy is
+        let mut pace = CopyPace::new();
+        pace.measured(8.0);
+        pace.copied(|| ());
+        pace.measured(0.1);
+        assert!(!pace.due_to_read());
     }
 }
