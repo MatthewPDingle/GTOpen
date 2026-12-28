@@ -75,6 +75,13 @@ export function tileAction(act) {
     : `<span class="lab-full">${esc(act.label)}</span><span class="lab-short">${esc(compact)}</span>`;
 }
 
+/** WHY's word of a grid cell in as many letters as the cell has room for:
+ *  whole, else its short form, else none. Half a word says less than the colour. */
+export function cellWord(word, letters) {
+  const short = { 'eq. denial': 'denial', 'semi-bluff': 'semi', 'stops bluffs': 'stops' }[word];
+  return [word, short].find(w => w && w.length <= letters) || '';
+}
+
 /** Solves of the spot that have ended, from the server's status. The one that
  *  runs is left out: it takes in a lock set now. (A server from before
  *  `solves` never restarts its iteration count, so that count tells too.) */
@@ -279,6 +286,12 @@ export class Browser {
       });
     }
     window.addEventListener('resize', () => this.drawEquityChart());
+    // the words of WHY in the cells go by the room there is
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => {
+        if (this.view && this.effMode() === 'why' && this.whyRoom() !== this.whyLetters) this.renderMatrix();
+      }).observe(this.els.matrix);
+    }
     // keyboard: Backspace = step back one node, Escape = unpin
     document.addEventListener('keydown', e => {
       const browseActive = document.getElementById('view-browse')?.classList.contains('active');
@@ -1541,9 +1554,7 @@ export class Browser {
             <span class="at-pct">${(freq * 100).toFixed(1)}%</span>
             <span class="at-combos">${combos[k].toFixed(1)}<small>combos</small></span>
           </div>` +
-          (sel ? `<span class="at-badge" aria-hidden="true" style="position:absolute;top:4px;right:27px;` +
-            `font:9px/1 var(--font-disp);letter-spacing:.08em;background:#fff;color:#111;` +
-            `border-radius:2px;padding:2px 4px">${whyOn ? 'why' : 'filter'}</span>` : '');
+          (sel ? `<span class="at-badge" aria-hidden="true">${whyOn ? 'why' : 'filter'}</span>` : '');
         tile.addEventListener('click', () => {
           if (whyOn && !explains) return; // WHY explains bets and raises
           this.actionFilter = this.actionFilter === k ? null : k;
@@ -2559,6 +2570,14 @@ export class Browser {
     return { value: 'value', denial: 'eq. denial', stops: 'stops bluffs', bluff: 'bluff', semi: 'semi-bluff', block: 'block', chop: 'chop' }[type?.main] || '';
   }
 
+  /** The letters that a word has room for in a cell of a narrow window. */
+  whyRoom() {
+    const cell = this.cells?.[0], sub = cell?.querySelector?.('.sub');
+    if (!sub || !cell.clientWidth || !matchMedia('(max-width: 1500px)').matches) return Infinity;
+    const { fontSize, paddingLeft } = getComputedStyle(sub);
+    return Math.floor((cell.clientWidth - parseFloat(paddingLeft)) / (0.6 * parseFloat(fontSize)));
+  }
+
   /** "working out…" with a bar: under the grid and in the WHY tab. */
   whyProgressHtml() {
     const ask = this._whyAsk;
@@ -2967,6 +2986,7 @@ export class Browser {
     if (this.mode === 'why') this.ensureWhy();
     const whyOn = effMode === 'why' && this.whyReady();
     const whyAt = effMode === 'why' ? this.whyTarget() : -1;
+    const whyLetters = this.whyLetters = effMode === 'why' ? this.whyRoom() : 0;
     // a bet split into its reasons (grey until they are in), then the rest of the hand
     const whySegs = (story, f, dir) => {
       const size = x => `${dir}:${(Math.max(0, x) * 100).toFixed(2)}%`;
@@ -3171,7 +3191,7 @@ export class Browser {
           // the main reason, where the bar is big enough to carry the word
           // (the kind of bet it is, in a word that fits a cell)
           sub.textContent = story?.main && f >= 0.2 && intensity >= 0.18
-            ? this.whyCellWord(i, j, story, pv) : '';
+            ? cellWord(this.whyCellWord(i, j, story, pv), whyLetters) : '';
         } else if (effMode === 'strategy' && agg.strat && this.comboRows) {
           // one vertical column per combo (cell chopped vertically): column
           // height = its reach, split by that combo's action frequencies with

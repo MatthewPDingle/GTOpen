@@ -162,6 +162,38 @@ b { font-weight: inherit; }
 #solve-controls.hidden { display: none; }
 #btn-solve-top.hidden, #btn-stop-top.hidden { display: none; }
 .btn.sm { padding: 4px 12px; font-size: 11px; letter-spacing: .08em; }
+/* The right end holds the most when a solve button or STOP, a My Hands check,
+   SHARE SOLVES and the note to restart come together. Up to 1,270 px it takes
+   two short lines inside the bar's height, and the name leaves its tagline out
+   for them. A wider window does so only for the note to restart and for a check
+   beside a solve button; above 1,500 px it is one line. How much was shared goes
+   first: a third line would cut STOP off (tools/test_widths.mjs). */
+@media (min-width: 981px) and (max-width: 1500px) {
+  #hdr-right:has(.app-restart:not(.hidden)) #share-note,
+  #hdr-right:has(#solve-controls:not(.hidden)):has(#status-pill.hands) #share-note { display: none; }
+  #status-pill.hands .dot { flex: none; }
+  #status-pill.hands #status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (min-width: 981px) and (max-width: 1270px) {
+  .wordmark em { display: none; }
+  #hdr-right { flex-wrap: wrap; justify-content: flex-end; gap: 2px 8px; max-width: 332px; }
+  #status-pill { padding: 2px 11px; }
+  #solve-controls .btn { padding: 2px 8px; letter-spacing: .04em; }
+  /* the words of a check get a line of their own; beside the note to restart
+     there is none, and they are cut short (a click on them opens the check) */
+  #hdr-right:has(#solve-controls:not(.hidden)) #status-pill.hands { order: 1; }
+  #hdr-right:has(#solve-controls:not(.hidden)):has(.app-restart:not(.hidden)) #status-pill.hands { order: 0; max-width: 158px; }
+}
+@media (min-width: 1271px) and (max-width: 1410px) {
+  #hdr-right:has(.app-restart:not(.hidden)) { flex-wrap: wrap; justify-content: flex-end; gap: 2px 8px; max-width: 440px; }
+  #hdr-right:has(.app-restart:not(.hidden)) #status-pill { padding: 2px 11px; }
+  #hdr-right:has(.app-restart:not(.hidden)) .btn { padding: 2px 8px; letter-spacing: .04em; }
+}
+@media (min-width: 1271px) and (max-width: 1500px) {
+  #hdr-right:has(#solve-controls:not(.hidden)):has(#status-pill.hands) { flex-wrap: wrap; justify-content: flex-end; gap: 2px 8px; max-width: 440px; }
+  #hdr-right:has(#solve-controls:not(.hidden)) #status-pill.hands { max-width: 282px; padding: 2px 11px; }
+  #hdr-right:has(#status-pill.hands) .btn { padding: 2px 8px; letter-spacing: .04em; }
+}
 
 /* --------------------------- spot / session strip --------------------------- */
 /* One place for what is loaded, on every heads-up postflop screen. Values come
@@ -1503,6 +1535,20 @@ button.lb-go:hover { background: var(--panel2); }
   font-size: 15px; line-height: 16px; text-align: center;
 }
 .at-go:hover, .at-go:focus-visible { background: rgba(0,0,0,.6); outline: 1px solid #fff; }
+/* the marked tile says what for */
+.at-badge {
+  position: absolute; top: 4px; right: 27px; padding: 2px 4px; border-radius: 2px;
+  background: #fff; color: #111; font: 9px/1 var(--font-disp); letter-spacing: .08em;
+}
+/* a narrow tile: its name takes a second line before the arrow, the mark goes
+   under the arrow, off the size it hid, and "84.0%" leaves room for the combos */
+@media (max-width: 1500px) {
+  .act-tile { min-height: 67px; }
+  .at-foot { gap: 2px; margin-right: -4px; }
+  .at-pct { letter-spacing: -.03em; }
+  .at-label { padding-right: 14px; }
+  .at-badge { top: 23px; right: 4px; }
+}
 
 /* node-lock panel */
 .lock-panel { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
@@ -2535,6 +2581,19 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
   .mh-list th { letter-spacing: .1em; }
   .mh-list td.net, .mh-list th.net { padding-right: 9px; }
 }
+/* narrower still: a column's name takes a second line before the list sticks out */
+@media (max-width: 1360px) {
+  .mh-list:not(.mh-leaks) th { white-space: normal; vertical-align: bottom; }
+  .mh-list th button[data-sort] { text-align: inherit; }
+  .mh-list .mh-solve .mh-bar { width: 90px; }
+}
+/* an upright tablet: no date, as on a phone, and long words go on in a second line */
+@media (min-width: 761px) and (max-width: 980px) {
+  .mh-list:not(.mh-leaks) > thead th:nth-child(2), .mh-list:not(.mh-leaks) > tbody > tr.mh-row > td:nth-child(2) { display: none; }
+  .mh-list:not(.mh-leaks) > tbody > tr.mh-row > td:nth-child(8) { white-space: normal; min-width: 71px; }
+  .mh-list:not(.mh-leaks) .mh-solve { flex-wrap: wrap; gap: 3px 7px; }
+  .mh-list:not(.mh-leaks) .mh-solve .mh-bar-t { margin-left: 0; }
+}
 .mh-list .nw, .mh-open .nw { white-space: nowrap; }
 .mh-list .ok, .mh-open .ok { color: #5ca75f; }
 /* a small loss is yellow; :not(.btn) because a small button is .sm too and must keep its own text color */
@@ -3211,9 +3270,22 @@ button.lh-step:hover { border-color: var(--accent); }
 #tip .mh-tip > span:not(:nth-child(4n + 1)) { text-align: right; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
 #tip .mh-tip > span { white-space: nowrap; }
 #tip .mh-tip > span.me { font-weight: 600; }
-@media (max-width: 1100px) {
+/* the list of hands needs up to 960 px, so the sessions stand above it here,
+   in one row: many of them would push it far down */
+@media (max-width: 1260px) {
   .mh { grid-template-columns: minmax(0, 1fr); }
   .mh-side { position: static; max-height: none; }
+}
+@media (min-width: 761px) and (max-width: 1260px) {
+  .mh-side { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 0 10px; }
+  .mh-side > * { grid-column: 1 / -1; }
+  .mh-side > .mh-drop { grid-area: 2 / 1; padding: 8px; }
+  .mh-side > #mh-live-open { grid-area: 2 / 2; margin: 0; }
+  .mh-drop br { display: none; }
+  #mh-sessions { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+  .mh-lib { flex: 0 0 auto; min-width: 190px; max-width: 300px; margin: 0; }
+}
+@media (max-width: 1100px) {
   .mh-main { overflow-x: auto; }
   .mh-open .hd, .mh-open .st { grid-template-columns: 66px minmax(0, 1fr) 100px 200px 72px; }
   .mh-table { max-width: 560px; }
@@ -3439,6 +3511,8 @@ button.lh-step:hover { border-color: var(--accent); }
 .pr-box .lk .btn { width: 100%; padding: 4px 6px; }
 .pr-box .lks.all { max-height: 420px; overflow-y: auto; margin-right: -8px; padding-right: 8px; }
 .pr-list td.dim { color: var(--ink-dim); }
+/* the long column names take a second line before the table sticks out of the window */
+@media (max-width: 900px) { .pr-list th { white-space: normal; vertical-align: bottom; } }
 
 .pr-head { display: flex; align-items: flex-start; gap: 18px; padding-bottom: 10px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
 .pr-head .t { min-width: 0; }

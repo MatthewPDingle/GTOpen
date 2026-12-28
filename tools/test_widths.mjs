@@ -41,6 +41,15 @@ const PHONES = [320, 360, 390, 480], WIDE = [1501, 1600, 1920];
 assert.equal(says(761, '#topbar', 'flex-wrap'), 'wrap', 'the rules are read');
 assert.equal(says(1280, '#topbar', 'flex-wrap'), undefined, 'and their widths');
 
+// ---- the top bar: its right end takes two short lines where one does not fit ----
+only('#hdr-right', 'flex-wrap', 'wrap', [320, 980, 981, 1100, 1270], [1271, ...WIDE]);
+only('.wordmark em', 'display', 'none', [981, 1270], [1271, ...WIDE]);
+// the note to restart needs them up to 1,410 px, a check beside a solve button up to 1,500 px
+only('#hdr-right:has(.app-restart:not(.hidden))', 'flex-wrap', 'wrap', [1271, 1410], [1411, ...WIDE]);
+only('#hdr-right:has(#solve-controls:not(.hidden)):has(#status-pill.hands)', 'flex-wrap', 'wrap', [1271, 1500], WIDE);
+// two lines fit the bar's 46 px, three cut STOP off: what was shared goes first
+only('#hdr-right:has(.app-restart:not(.hidden)) #share-note', 'display', 'none', [981, 1500], WIDE);
+
 // ---- Browse ----
 // the row over the grid, HANDS OF to copy range, needs about 1,000 px in one line
 only('.browse-modes', 'flex-wrap', 'wrap', [320, 760, 761, 844, 960, 1440]);
@@ -68,6 +77,10 @@ only('.bk-head', 'white-space', 'normal', [390, 1180, 1500], WIDE);
 only('.hand-tiles.cols3', 'grid-template-columns', '1fr 1fr', PHONES, [481, ...WIDE]);
 only('.lab-full', 'display', 'none', PHONES, [481, ...WIDE]);
 only('.lab-short', 'display', 'none', [481, ...WIDE], PHONES);
+// an action's name goes on before the arrow, and the mark of a chosen action is off its size
+only('.at-badge', 'top', '23px', [390, 1500], WIDE);
+only('.at-foot', 'gap', '2px', [390, 1366, 1500], WIDE);
+
 // ---- Setup ----
 only('.deck-picker', 'grid-template-columns', 'repeat(13, minmax(0, 1fr))', [320, 1920]);
 only('#view-setup #preset-select', 'flex', '1 1 150px', PHONES, [481, ...WIDE]);
@@ -88,8 +101,12 @@ assert.match(says(320, '.sr-grids', 'grid-template-columns'), /minmax\(min\(100%
 only('.pfl-position-sizes input', 'max-width', '100%', [360]);
 
 // ---- My Hands and Practice ----
+// the sessions stand in a row above the list, which needs up to 960 px
+only('#mh-sessions', 'display', 'flex', [390, 761, 1260], [1261, ...WIDE]);
+only('.mh-list:not(.mh-leaks) th', 'white-space', 'normal', [981, 1360], [1361, ...WIDE]);
 only('.mh-opts', 'flex-wrap', 'wrap', [320, 390]);
 only('.mh-prog.on', 'flex-wrap', 'wrap', PHONES, [768, ...WIDE]);
+only('.pr-list th', 'white-space', 'normal', [761, 900], [901, ...WIDE]);
 // "CLOSE ONES" has 122 px beside its label on the narrowest phones, and no word there breaks
 only('.pr-box .f .seg button', 'letter-spacing', '0', [320, 374]);
 only('.pr-box .f .seg button', 'letter-spacing', '.05em', [375, 390, 760]);

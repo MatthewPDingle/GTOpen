@@ -1,6 +1,6 @@
 // The "how often" figure on the Browse tab's combo tiles (web/js/browse.js).
 import assert from 'node:assert/strict';
-import { Browser, compactAction, freqPct, tileAction } from '../web/js/browse.js';
+import { Browser, cellWord, compactAction, freqPct, tileAction } from '../web/js/browse.js';
 
 assert.equal(freqPct(0.275), '27.5%');
 assert.equal(freqPct(0.012), '1.2%');
@@ -18,6 +18,16 @@ assert.equal(compactAction({ label: 'All-in 97.5', kind: 'raise' }), 'All-in');
 assert.equal(tileAction({ label: 'Check', kind: 'check' }), 'Check');
 assert.equal(tileAction({ label: 'Bet 7.92 (33%)', kind: 'bet' }),
   '<span class="lab-full">Bet 7.92 (33%)</span><span class="lab-short">Bet 33%</span>');
+
+// WHY's word in a grid cell is whole, or its short form, or not there.
+assert.equal(cellWord('eq. denial', Infinity), 'eq. denial', 'a wide window has room for all');
+assert.equal(cellWord('eq. denial', 9), 'denial');
+assert.equal(cellWord('eq. denial', 5), '');
+assert.equal(cellWord('semi-bluff', 5), 'semi');
+assert.equal(cellWord('stops bluffs', 11), 'stops');
+assert.equal(cellWord('value', 5), 'value');
+assert.equal(cellWord('value', 4), '');
+assert.equal(cellWord('', 9), '');
 
 // In the EV and EQ views a tile shows what the grid shows for that combo:
 // the cell's colour and its number, not the strategy rows.
