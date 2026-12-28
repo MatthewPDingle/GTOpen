@@ -202,6 +202,16 @@ impl Spot {
         }
     }
 
+    /// What giving up the pot costs each hand of player `p` in the prize, in
+    /// counterfactual values for the other player's reach: the other player
+    /// then wins the pot, with 7-2 or without. `None` without a prize.
+    pub(crate) fn prize_given_up(&self, p: usize, reach_o: &[f32]) -> Option<Vec<f32>> {
+        let prize = self.prize.as_ref()?;
+        let mut out = vec![0f32; self.hands[p].len()];
+        self.prize_at_fold(prize, 1 - p, p, reach_o, &mut out);
+        Some(out)
+    }
+
     fn prize_at_fold(
         &self,
         prize: &HandPrize,

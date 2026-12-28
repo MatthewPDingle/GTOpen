@@ -6,10 +6,19 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 - Four players after the flop (beta). Setup/Solve Postflop has a 4 beside 2 and 3 under "Players": one range and one stack for each seat, side pots, rake, and tournament payouts with or without bounties.
 - It runs on the processor and is made for turns and rivers. A river takes seconds, a turn seconds to minutes. A flop needs far more memory and time, so keep it to short stacks and one bet size. Setup says how much memory the spot needs before you solve, and when it is too big for your computer.
-- Browse Postflop shows all four ranges with strategy, EV and equity, and EXPLOIT for each seat against the other three. NODE LOCKING works as it does with three players. Find best size, WHY, the reports and Practice stay as they are, without four players.
+- Browse Postflop shows all four ranges with strategy, EV and equity, and EXPLOIT for each seat against the other three. NODE LOCKING takes percentages for the whole range or single hands you pick. Find best size, WHY, the reports and Practice are not there for four players yet.
 - Saving a four-player solve keeps its locks. Such a save does not open in an older GTOpen.
 - Two- and three-player spots give the same results as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull requests 379 and 389).
+
+## 1.78.1 - 2026-12-28
+
+- With tournament payouts or a side game, folding now reads 0.00 after the flop, as it always has in a cash game. Every other EV says how much better or worse than folding it is. Before, the numbers were off by the same amount for every action: too high with payouts, by up to several bb near the final table, and too low in side games. A losing call could look like a winning one.
+- This covers Browse with two and three players, EXPLOIT, the runouts, the reports and the trust readout, for payouts, bounties, stand-up, squid and seven-deuce.
+- EQR and the share of the pot no longer show for these spots, there and in the ODDS of My Hands and Practice. Winning the pot is not worth the chips in it there, so they misled.
+- How to play is the same as before: the solves were right, so there is no need to solve a spot again. Reports made before keep their old EVs until you make them again.
+- Cash games without a side game show the same numbers as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who found it and built it (issue 346, pull request 390).
 
 ## 1.78.0 - 2026-12-28
 

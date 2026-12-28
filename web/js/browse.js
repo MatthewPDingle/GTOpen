@@ -13,6 +13,7 @@ import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, gainsKey,
          partLabel, betType, typeLabel, sortOfGroups, rangeBet, rangeBetText, MIXES } from './why.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
 import { rangeStats, compareRows } from './range_compare.js';
+import { evMode, evTip, NO_EQR } from './postflop_ev.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
 
@@ -120,7 +121,9 @@ export function freezeableAncestors(path, pathLabels, board, isLocked, isOwn = (
   return n;
 }
 
-/** Tooltips of the modes that name the opposition: [heads-up, multiway]. */
+const valueTip = browser => evTip(evMode(browser.currentSpot?.()), browser.np);
+
+/** Tooltips of the modes that name the opposition: [two players, more]. */
 const MODE_TIPS = {
   eq: [
     "Equity at showdown vs the opponent's current range if all betting stopped. Compare with EV to see which hands over/under-realize their equity.",
@@ -138,6 +141,7 @@ export class Browser {
     /** The app's persistent failure surface (app.js reportError); falls back to
      *  a toast when the browser is constructed on its own. */
     this.onError = hooks.onError || null;
+    this.currentSpot = hooks.currentSpot; // the open solve, even if SETUP has changed
     this.path = [];        // the node currently VIEWED (a prefix of `line`)
     this.line = [];        // the full navigated line (cursor can sit anywhere on it)
     this.lineHistory = null; // cached node history for the whole line (ribbon source)
@@ -1345,6 +1349,7 @@ export class Browser {
       // clicking a tile filters the grid to that action's range instead.
       const tiles = document.createElement('div');
       tiles.className = 'act-tiles';
+      const evHint = valueTip(this);
       this.view.actions.forEach((a, k) => {
         const freq = totalReach > 0 ? freqs[k] / totalReach : 0;
         const ev = evs[k].d > 1e-9 ? evs[k].n / evs[k].d : null;
@@ -1361,6 +1366,7 @@ export class Browser {
         tile.style.font = 'inherit';
         tile.style.textAlign = 'left';
         tile.dataset.tip = `${a.label}: average EV ${ev != null ? fmt(ev) : '—'}. ` +
+          (evHint ? evHint + ' ' : '') +
           (whyOn ? (explains ? 'Click to have WHY explain this one. ' : '')
             : 'Click to show only the hands that take it. ') + 'The arrow goes to what happens after it.';
         tile.innerHTML = `
@@ -1483,9 +1489,9 @@ export class Browser {
     el.appendChild(row);
   }
 
-  /** Three-way locks arrived at level 44, four-way locks at 47. */
+  /** Three-way locks arrived at level 44, four-way locks at 48. */
   threeWayLocksSupported() {
-    return !this.multiway || (this.serverLevel ?? 0) >= (this.np === 4 ? 47 : 44);
+    return !this.multiway || (this.serverLevel ?? 0) >= (this.np === 4 ? 48 : 44);
   }
 
   /** True when a click in the grid picks hands for the lock box: the grid
@@ -2622,6 +2628,8 @@ export class Browser {
       b.innerHTML = `<b>EXPLOIT</b> working out ${esc(this.posLabel(this.player))}'s best reply…`;
     } else {
       const e = this.exploit;
+      const tip = valueTip(this);
+      if (tip) b.dataset.tip = tip;
       const nm = esc(this.posLabel(e.exploiter));
       const other = esc(this.oppLabel(e.exploiter));
       const plays = this.oppCount(e.exploiter) > 1 ? 'they play' : `${other} plays`;
@@ -3459,7 +3467,7 @@ export class Browser {
       }
       const tip = isEq
         ? 'This hand\'s equity here: the colour and the number the grid shows in EQ.'
-        : 'What this hand is worth here, in the same units as the pot: the colour and the number the grid shows in EV.' +
+        : valueTip(this) || 'What this hand is worth here, in the same units as the pot: the colour and the number the grid shows in EV.' +
           (lines.length ? ' Under it, what each action is worth to this hand.' : '');
       // the top line's small note gives the other number, not the same one twice
       if (isEq) meta = h.ev != null ? `EV ${fmt(h.ev)}` : '';
@@ -3476,7 +3484,7 @@ export class Browser {
       // heads sit right above the numbers (in the popup: in the tile's top
       // line, which is just as close there).
       heads = `<span class="hl-f" data-tip="How often this hand takes each action.">how often</span>` +
-        `<span class="hl-ev" data-tip="What each action is worth to this hand, in the same units as the pot.">EV</span>`;
+        `<span class="hl-ev" data-tip="${valueTip(this) || 'What each action is worth to this hand, in the same units as the pot.'}">EV</span>`;
       const segs = [];
       const lines = [];
       const ev = k => (h.evs && h.evs[k] != null ? fmt(h.evs[k]) : '—');
@@ -3692,7 +3700,10 @@ export class Browser {
   renderEqStats() {
     const el = this.els.eqStats;
     if (!el) return;
-    const pot = this.view.pot;
+    const ev = valueTip(this);
+    const pot = ev ? null : this.view.pot;
+    const tip = ev ? `${ev} ${NO_EQR}`
+      : 'EQR = equity realization: EV as a fraction of (equity × pot). Under 100% this range under-realizes its equity.';
     const np = this.np;
     el.classList.toggle('multi', np > 2);
     el.innerHTML = this.everyPlayer().map(p => {
@@ -3701,7 +3712,7 @@ export class Browser {
       // Multiway: one row of numbers per player.
       if (np > 2) {
         const out = !this.isLive(p);
-        return `<div class="eqstat" data-tip="${out ? 'This player has folded.' : 'EQR = equity realization: EV as a fraction of (equity × pot). Under 100% this range under-realizes its equity.'}">
+        return `<div class="eqstat" data-tip="${out ? 'This player has folded.' : tip}">
         <div class="eqstat-head"><i style="background:${playerColor(p, np)}"></i>${esc(this.posLabel(p))}<small>${out ? 'folded' : r.toFixed(1) + ' combos'}</small></div>
         <div class="eqstat-grid">
           <span><label>EV</label><div>${avgEv != null ? fmt(avgEv) : '—'}</div></span>
@@ -3709,7 +3720,7 @@ export class Browser {
           <span><label>EQR</label><div>${eqr != null ? `${Math.round(eqr * 100)}%` : '—'}</div></span>
         </div></div>`;
       }
-      return `<div class="eqstat" data-tip="EQR = equity realization: EV as a fraction of (equity × pot). Under 100% this range under-realizes its equity.">
+      return `<div class="eqstat" data-tip="${tip}">
         <div class="eqstat-head"><i style="background:${EQ_COLORS[p]}"></i>${esc(this.posLabel(p))}</div>
         <div class="eqstat-grid">
           <span><label>EV</label><div>${avgEv != null ? fmt(avgEv) : '—'}</div></span>
@@ -3854,8 +3865,9 @@ export class Browser {
   renderComparePanel(content) {
     const np = this.np;
     const every = this.everyPlayer();
+    const ev = valueTip(this);
     const { top, buckets } = compareRows(
-      every.map(p => (this.isLive(p) ? this.view.players[p].hands : null)), this.view.pot);
+      every.map(p => (this.isLive(p) ? this.view.players[p].hands : null)), ev ? null : this.view.pot);
     const pct = (v, d = 1) => `${(v * 100).toFixed(d)}%`;
     const text = {
       combos: v => v.toFixed(1), ev: v => fmt(v), eq: v => pct(v), eqr: v => `${Math.round(v * 100)}%`,
@@ -3863,9 +3875,9 @@ export class Browser {
     const names = { combos: 'Combos', ev: 'EV', eq: 'Equity', eqr: 'EQR' };
     const tips = {
       combos: 'How many combos each range holds here.',
-      ev: 'What each range is worth here on average, in the same units as the pot. The bar is its share of the pot.',
+      ev: ev || 'What each range is worth here on average, in the same units as the pot. The bar is its share of the pot.',
       eq: 'How often each range wins at showdown if all betting stopped here.',
-      eqr: 'EQR = equity realization: EV as a fraction of (equity × pot). Under 100% a range under-realizes its equity.',
+      eqr: ev ? NO_EQR : 'EQR = equity realization: EV as a fraction of (equity × pot). Under 100% a range under-realizes its equity.',
     };
     const who = esc(this.posLabel(this.player)); // it goes into an attribute
     const bucketTip = `How much of each range has this much equity. Point at the row and the grid shows ${who}'s hands in it. Click to keep the filter on.`;
@@ -4076,12 +4088,19 @@ export class Browser {
     this.els.handsTabs?.querySelectorAll('.htab[data-v="why"]').forEach(b => {
       b.style.display = np > 2 ? 'none' : '';
     });
+    const tip = valueTip(this);
     this.els.segMode.querySelectorAll('button').forEach(b => {
       b.classList.toggle('active', b.dataset.v === this.mode);
       if (b.dataset.v === 'why') b.style.display = np > 2 ? 'none' : ''; // two players only
       // EQ and EXPLOIT say who the hands are up against
       const tips = MODE_TIPS[b.dataset.v];
       if (tips) b.dataset.tip = tips[np > 2 ? 1 : 0];
+      if (b.dataset.v === 'ev') {
+        b.dataset.chipTip ??= b.dataset.tip;
+        b.dataset.tip = tip ? tip + ' Colors rank the hands shown from lowest to highest EV.' : b.dataset.chipTip;
+      } else if (b.dataset.v === 'eq' && tip) {
+        b.dataset.tip = 'Showdown equity against the other live ranges if betting stopped here. It measures the cards alone.';
+      }
     });
     // the equity chart's tooltip names the opposition too
     const chart = this.els.eqCanvas?.closest('[data-tip]');

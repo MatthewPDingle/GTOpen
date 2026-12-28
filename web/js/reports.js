@@ -15,6 +15,8 @@
 // is never color-alone).
 
 import { api } from './api.js';
+import { evMode, evTip, NO_EQR } from './postflop_ev.js';
+import { icmFingerprint } from './postflop_icm.js';
 import { fmtNum, modelLabel, reportCardFacts, reportTimestamp } from './report_labels.js';
 import { MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER, EQA_LABELS } from './classify.js';
 import { RANKS, cardsOf, texOf, TEX } from './textures.js';
@@ -136,13 +138,20 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
 
   const activeSort = () => S.display === 'textures' ? S.textureSort : S.display === 'hands' ? S.handSort
     : S.display === 'compare' ? S.cmpSort : S.sort;
-  const sortOptions = () => S.display === 'compare'
+  function unavailableSort(key) {
+    const a = evMode(S.report?.spot);
+    const b = S.display === 'compare' && S.cmp?.report ? evMode(S.cmp.report.spot) : a;
+    if (/^d?eqr/.test(key) && (a || b)) return NO_EQR;
+    if (key === 'dev0' && a !== b) return 'These reports measure EV differently, so the EV difference is unavailable.';
+    return '';
+  }
+  const sortOptions = () => (S.display === 'compare'
     ? ['adbet|Largest bet / raise change', 'dbet|Bet / raise change', `dev0|${posName(0)} EV change`, `deqr0|${posName(0)} EQR change`, 'rank|Board rank']
     : S.display === 'textures'
     ? ['name|Texture', 'count|Flops', 'bet|Bet / raise %', `ev0|${posName(0)} EV`, `ev1|${posName(1)} EV`, `eq0|${posName(0)} equity`, `eqr0|${posName(0)} EQR`]
     : S.display === 'hands'
       ? ['class|Hand class', 'share|Range share', 'ev|EV', 'eq|Equity']
-      : ['rank|Board rank', 'bet|Bet / raise %', `ev0|${posName(0)} EV`, `ev1|${posName(1)} EV`, `eq0|${posName(0)} equity`, `eq1|${posName(1)} equity`, `eqr0|${posName(0)} EQR`, `eqr1|${posName(1)} EQR`];
+      : ['rank|Board rank', 'bet|Bet / raise %', `ev0|${posName(0)} EV`, `ev1|${posName(1)} EV`, `eq0|${posName(0)} equity`, `eq1|${posName(1)} equity`, `eqr0|${posName(0)} EQR`, `eqr1|${posName(1)} EQR`]).filter(x => !unavailableSort(x.split('|')[0]));
   function changeSort(key) {
     const sort = activeSort();
     sort.dir = sort.key === key ? -sort.dir : ['name', 'rank', 'class'].includes(key) ? -1 : 1;
@@ -150,6 +159,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     render();
   }
   function sortHeading(key, label, cls, style = '') {
+    const unavailable = unavailableSort(key);
+    if (unavailable) return `<span class="${cls}" data-tip="${unavailable}">${label}</span>`;
     const sort = activeSort(), selected = sort.key === key;
     const hint = key === 'bet' ? 'Sort by total bet and raise frequency' : `Sort by ${label}`;
     return `<button type="button" class="rep-column ${cls}${selected ? ' sorted' : ''}" data-sort="${key}" style="${style}" aria-label="${hint}${selected ? (sort.dir === -1 ? ', ascending' : ', descending') : ''}" data-tip="${hint}">${label}<span class="rep-sort-arrow" aria-hidden="true">${selected ? (sort.dir === -1 ? '↑' : '↓') : '↕'}</span></button>`;
@@ -195,7 +206,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   // a report keeps no equity where a card is still to come, nor deep in the turn and river
   const noEq = pl => pl.hasEq === false;
   const eqText = (pl, unit = '%') => noEq(pl) ? '—' : (100 * pl.eq).toFixed(1) + unit;
-  const eqrText = pl => noEq(pl) ? '—' : `${(100 * pl.eqr).toFixed(0)}%`;
+  const eqrText = pl => noEq(pl) || pl.eqr == null ? '—' : `${(100 * pl.eqr).toFixed(0)}%`;
   const metric = (row, key) => {
     const P = row.players;
     switch (key) {
@@ -213,7 +224,10 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
 
   function allRows() {
     if (!S.report) return [];
-    return S.mode === 'lines' ? S.rows : S.report.flops;
+    if (S.mode === 'lines') return S.rows;
+    if (!evMode(S.report.spot)) return S.report.flops;
+    // Legacy reports may have recorded the old chip ratio.
+    return S.report.flops.map(r => ({ ...r, players: r.players.map(p => ({ ...p, eqr: null })) }));
   }
   function visibleRows() {
     const rows = allRows().filter(r => texOf(r.board)[S.tex]);
@@ -253,13 +267,15 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
         P[p].w += w;
         P[p].ev += r.players[p].ev * w;
         P[p].eq += r.players[p].eq * w;
-        P[p].eqr += r.players[p].eqr * w;
+        if (r.players[p].eqr == null && w > 0) P[p].eqr = null;
+        else if (P[p].eqr != null && w > 0) P[p].eqr += r.players[p].eqr * w;
       }
     }
     return {
       strat: st0 ? { ...st0, freqs: sums.map(s => fw > 0 ? s / fw : 0) } : null,
       players: P.map((p, i) => ({ hasEq: rows.some(r => r.players[i].hasEq !== false),
-        ev: p.w > 0 ? p.ev / p.w : 0, eq: p.w > 0 ? p.eq / p.w : 0, eqr: p.w > 0 ? p.eqr / p.w : 0 })),
+        ev: p.w > 0 ? p.ev / p.w : 0, eq: p.w > 0 ? p.eq / p.w : 0,
+        eqr: p.eqr != null && p.w > 0 ? p.eqr / p.w : null })),
       n: rows.length,
     };
   }
@@ -554,17 +570,18 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     if (seq !== S.lineSeq) return; // superseded by a later click
     S.line = key;
     S.lineData = data;
-    S.rows = normalizeRows(data);
+    S.rows = normalizeRows(data, S.report.spot);
     if (S.selected && !S.rows.some(r => r.board === S.selected)) S.selected = null;
   }
 
   /** Per-flop rows of a lines payload in the shape every view renders. */
-  function normalizeRows(data) {
+  function normalizeRows(data, spot) {
+    const mode = evMode(spot);
     return data.rows.map(r => {
       const s = r.s;
       const players = [0, 1].map(p => {
         const ps = (s.players || [])[p] || { w: 0, ev: 0 };
-        return { ev: ps.ev, eq: ps.eq ?? 0, eqr: ps.eqr ?? 0, w: ps.w, cats: ps.cats || null, hasEq: ps.eq != null };
+        return { ev: ps.ev, eq: ps.eq ?? 0, eqr: mode ? null : ps.eqr ?? 0, w: ps.w, cats: ps.cats || null, hasEq: ps.eq != null };
       });
       const strat = s.kind === 'action' ? {
         actor: s.actor, actions: s.actions, kinds: s.kinds, freqs: s.freqs,
@@ -679,7 +696,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       const key = out.join(',');
       const data = error ? null : await cmpFetch(key);
       if (seq !== S.cmpSeq || c !== S.cmp) return;
-      Object.assign(c, { key: error ? null : key, matched, error, rows: data ? normalizeRows(data) : [], lineData: data });
+      Object.assign(c, { key: error ? null : key, matched, error, rows: data ? normalizeRows(data, c.report.spot) : [], lineData: data });
     } catch (e) {
       if (seq !== S.cmpSeq || c !== S.cmp) return;
       Object.assign(c, { key: null, matched, error: e.message, rows: [], lineData: null });
@@ -1099,6 +1116,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     document.querySelectorAll('#rep-display button').forEach(b => b.addEventListener('click', () => { S.display = b.dataset.display; render(); }));
     const groupedView = ['chart', 'table'].includes(S.display);
     const sort = activeSort();
+    if (unavailableSort(sort.key)) sort.key = S.display === 'textures' ? 'name' : 'rank';
     els.controls.innerHTML = nodeSeg + `<div class="rep-order-controls">` + (groupedView ?
       `<label class="rep-sort-label">Group by <select id="rep-group">` +
       `<option value="flops" ${S.grouping === 'flops' ? 'selected' : ''}>Individual flops</option>` +
@@ -1169,7 +1187,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       return { board: r.board, weight: r.weight, players: r.players, pot: 0,
         strat: st ? { ...st, actor: st.actor ?? (S.node === 'root' ? 0 : 1) } : null };
     });
-    const short = inShort(rows, { names: [posName(0), posName(1)] });
+    const short = inShort(rows, { names: [posName(0), posName(1)], chipEv: !evMode(S.report.spot) });
     shortEl.classList.toggle('hidden', !short);
     if (!short) { shortEl.innerHTML = ''; return; }
     // at a turn decision: on which turn cards the play changes most
@@ -1297,7 +1315,10 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       els.legend.innerHTML += `<span class="key"><i style="background:${colors[i]}"></i>${esc(st.actions[i])}</span>`;
     });
     if (S.mode === 'lines') {
-      els.legend.innerHTML += `<button type="button" class="info-dot" aria-label="How the numbers are pooled" data-tip-click data-tip="${esc(posName(st.actor))} is the player acting. Each flop counts by how often it comes, and each hand by how often it gets to this point. EV is in chips of the pot, so the two players' EVs add up to the pot.">?</button>`;
+      const mode = evMode(S.report.spot);
+      const units = mode ? `${evTip(mode)} ${NO_EQR}`
+        : "EV is in chips. Without rake the two players' EVs add up to the pot.";
+      els.legend.innerHTML += `<button type="button" class="info-dot" aria-label="How the numbers are pooled" data-tip-click data-tip="${esc(posName(st.actor))} is the player acting. Each flop counts by how often it comes, and each hand by how often it gets to this point. ${units}">?</button>`;
     }
   }
 
@@ -1612,6 +1633,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       }
       if (streets.length) out.push(`${side === 'ip' ? `${posName(1)} ` : ''}sizes ${streets.join(', ')}`);
     }
+    if (icmFingerprint(sa.icm) !== icmFingerprint(sb.icm)) out.push('tournament payouts or stacks');
     if ((sa.range_oop ?? '') !== (sb.range_oop ?? '')) out.push(`${posName(0)} range`);
     if ((sa.range_ip ?? '') !== (sb.range_ip ?? '')) out.push(`${posName(1)} range`);
     if ((a.target_pct ?? null) !== (b.target_pct ?? null))
@@ -1665,9 +1687,10 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   function compareBody(rowsA, c) {
     const byBoard = new Map(c.rows.map(r => [r.board, r]));
     const specA = S.report.spot, specB = c.report.spot;
-    // EV is pot-share chips; across different starting pots read it as % of
-    // the pot at this point instead, or every delta is mostly the pot change
-    const pctEv = specA.starting_pot !== specB.starting_pot;
+    // Only chip EV is a share of the pot. Never subtract chips from prizes.
+    const modeA = evMode(specA), modeB = evMode(specB);
+    const sameUnits = modeA === modeB;
+    const pctEv = !modeA && !modeB && specA.starting_pot !== specB.starting_pot;
     const scale = row => !pctEv ? row : {
       ...row, players: row.players.map(p => ({ ...p, ev: row.pot > 0 ? 100 * p.ev / row.pot : 0 })),
     };
@@ -1675,7 +1698,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const labelA = titleOf(S.report.name);
     const labelB = titleOf(c.report.name);
     const diffs = spotDifferences(S.report, c.report);
-    const evUnit = pctEv ? 'EV % pot' : 'EV';
+    const evUnit = pctEv ? 'EV % pot' : modeA ? `${modeA.label} (bb)` : 'EV';
     const fmtEv = x => pctEv ? `${x.toFixed(1)}%` : x.toFixed(2);
     // sign shown on the rounded value, so a tiny negative never reads "−0.0"
     const signed = (x, digits) => {
@@ -1718,7 +1741,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const eq = (agg, p, key) => noEq(agg.players[p]) ? null : agg.players[p][key];
     const metrics = [
       ['Bet / raise', aggrOf(aggA), aggrOf(aggB), x => `${(100 * x).toFixed(1)}%`, d => signed(100 * d, 1)],
-      [`${posName(0)} ${evUnit}`, aggA.players[0].ev, aggB.players[0].ev, fmtEv, d => signed(d, pctEv ? 1 : 2)],
+      [`${posName(0)} ${evUnit}`, sameUnits ? aggA.players[0].ev : null, aggB.players[0].ev, fmtEv, d => signed(d, pctEv ? 1 : 2)],
       [`${posName(0)} equity`, eq(aggA, 0, 'eq'), eq(aggB, 0, 'eq'), x => `${(100 * x).toFixed(1)}%`, d => signed(100 * d, 1)],
       [`${posName(0)} EQR`, eq(aggA, 0, 'eqr'), eq(aggB, 0, 'eqr'), x => `${(100 * x).toFixed(0)}%`, d => signed(100 * d, 0)],
       [`${posName(1)} EQR`, eq(aggA, 1, 'eqr'), eq(aggB, 1, 'eqr'), x => `${(100 * x).toFixed(0)}%`, d => signed(100 * d, 0)],
@@ -1736,7 +1759,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       return {
         a, b, board: a.board, act,
         dbet: act ? bb - ba : 0, adbet: act ? Math.abs(bb - ba) : 0,
-        dev0: b.players[0].ev - a.players[0].ev, deqr0: b.players[0].eqr - a.players[0].eqr,
+        dev0: sameUnits ? b.players[0].ev - a.players[0].ev : null,
+        deqr0: a.players[0].eqr == null || b.players[0].eqr == null ? null : b.players[0].eqr - a.players[0].eqr,
         rank: metric(a, 'rank'),
       };
     });
@@ -1766,12 +1790,15 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
           `<span class="cname mono rep-board">${boardTiles(r.board)}</span>` +
           `<span class="cbar" ${tooltipAttributes(ta)}>${cellBar(r.a)}</span><span class="cbar" ${tooltipAttributes(tb)}>${cellBar(r.b)}</span>` +
           deltaCell(r) +
-          `<span class="cnum">${signed(r.dev0, pctEv ? 1 : 2)}</span><span class="cnum">${noEq(r.a.players[0]) || noEq(r.b.players[0]) ? '—' : signed(100 * r.deqr0, 0)}</span></div>`;
+          `<span class="cnum">${r.dev0 == null ? '—' : signed(r.dev0, pctEv ? 1 : 2)}</span><span class="cnum">${r.deqr0 == null || noEq(r.a.players[0]) || noEq(r.b.players[0]) ? '—' : signed(100 * r.deqr0, 0)}</span></div>`;
       }).join('') +
       (rows.length > CAP ? `<div class="dim mono rep-cmp-more">showing ${CAP} of ${rows.length} flops — sort or filter to bring others up (the summary covers all ${rows.length})</div>` : '') +
       `</div>`;
+    const deltaTip = !sameUnits ? unavailableSort('dev0')
+      : modeA ? `${evTip(modeA)} EV changes can differ for each player.`
+      : `${esc(posName(1))}’s EV change mirrors ${esc(posName(0))}’s (the two share the pot), so only ${esc(posName(0))}’s is shown.`;
     return head + overall +
-      `<h3>BY FLOP <button type="button" class="info-dot" aria-label="What the deltas mean" data-tip="Δ = B − A. ${esc(posName(1))}’s EV change mirrors ${esc(posName(0))}’s (the two share the pot), so only ${esc(posName(0))}’s is shown.">?</button></h3>` + table;
+      `<h3>BY FLOP <button type="button" class="info-dot" aria-label="What the deltas mean" data-tip="Δ = B − A. ${deltaTip}">?</button></h3>` + table;
   }
 
   // ----- hand-category breakdown (lines mode, action nodes) -----

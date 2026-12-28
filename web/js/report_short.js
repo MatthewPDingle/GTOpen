@@ -61,7 +61,7 @@ function weighted(items, value, weight) {
  * cats}], pot}); flops with no strategy are skipped. `names`: the two
  * players' names. Returns null when no flop has a decision here.
  */
-export function inShort(rows, { names = ['OOP', 'IP'] } = {}) {
+export function inShort(rows, { names = ['OOP', 'IP'], chipEv = true } = {}) {
   const live = rows.filter(r => r.strat && r.strat.freqs?.length);
   if (live.length < 2) return null;
   const st0 = live[0].strat;
@@ -180,8 +180,8 @@ export function inShort(rows, { names = ['OOP', 'IP'] } = {}) {
     }
   }
 
-  // ----- where the money is -----
-  {
+  // Prizes and side games change what winning a pot is worth.
+  if (chipEv) {
     const share = set => weighted(set, r => (r.pot > 0 ? (r.players?.[actor]?.ev || 0) / r.pot : 0), wp);
     const e = same.every(r => r.pot > 0) ? extremes(share, 0.03) : null;
     if (e) {

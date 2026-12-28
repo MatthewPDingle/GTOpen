@@ -118,8 +118,9 @@ less than the player's own stack.
   only the branches that are swept.
 - **Trees**: per-street/per-player bet, raise and (OOP) donk sizes, all-in
   threshold conversion, raise caps, NL min-raise rules, rake (% + cap),
-  flop/turn/river root. EVs use the pot-share convention (EV OOP + EV IP =
-  pot).
+  flop/turn/river root. Browse measures EV from giving up the pot.
+  Unraked chip EVs add up to the pot. [Payouts and side games](#postflop-icm)
+  can change its value.
 - **Accuracy tests** (`cargo test -p solver --release`): hand evaluator vs an
   independent reference on 20k random deals; range parser round-trips; the
   clairvoyance game converges to its known closed-form solution (bet-ratio
@@ -166,8 +167,9 @@ never takes tells him he faces the free villain.
   the locked solve, the same at every trust level (`tests/rnr_bench.rs`).
 - **Readout** (`Solver::trust_readout`, `GpuSolver::trust_readout`): the
   hero's EV against the read and against the mixture, and the EV of a villain
-  who best-responds to the hero (profile locks off). In zero-sum games it
-  also gives the hero's worst-case EV, which is the pot minus that number.
+  who best-responds to the hero (profile locks off). With unraked chip EV,
+  including winner-take-all without cash bounties, it also gives the hero's
+  worst-case EV, which is the pot minus that number.
   While the dial is on, `exploitability` measures the trust game: the hero's
   best-response gain against the mixture plus p times the read villain's
   gain and (1 − p) times the free villain's gain, halved.
@@ -355,6 +357,7 @@ The prize depends on the winner's cards, so there is no `gains` table and the IC
 - **GPU.** `pf_seven_deuce` (`gpu/seven_deuce.cu`) runs after every kernel that prices chips and before the blockers rescale, one block per terminal with a prize. Like the other side games these always take the normal plan, on packed sample tables where those fit.
 - **After the flop, two players.** A flop export carries `seven_deuce: {gain, pay}` (and `suited: false` when suited 7-2 does not count): `gain` is what winning the pot alone with 7-2 brings, the folded players' share included when everyone pays, `pay` what the other player pays of it. `TreeConfig.seven_deuce` and `/api/spot` take the same object; the box on Setup/Solve Postflop leaves it out.
   - *Payoffs.* Folds and showdowns price the chips as in any cash spot, and `seven_deuce.rs` then adds the prize hand by hand: a 7-2 gains `gain` for every hand it wins the pot from, any hand loses `pay` to every 7-2 that wins the pot from it. A split pot pays nobody. Every place that prices a hand goes through it: CFR, best response, the values in Browse, exploit play, the reports and WHY.
+  - *In Browse* a fold is worth 0.00, as [in every spot](#postflop-icm). Giving up the pot gives the other player's 7-2 its prize too, so every hand's EV is measured from the chips it has put in plus `pay` times how often the other player holds 7-2 beside it. EQR is not shown.
   - *Accuracy.* The two values no longer add up to the pot, so the gap is each player's own best response against what it gets now, as with rake.
   - *GPU.* `seven_deuce_terminals` (`gpu/seven_deuce.cu`) runs after the kernels that price folds and showdowns. It is compiled only for a spot where a range holds 7-2. It adds up in a fixed order, so a solve repeats to the last digit.
   - *Limits.* Not with `icm`. A 7-2 spot is not shared with the pool, and a re-solve does not start from a solve with another prize.
@@ -407,7 +410,10 @@ So the cap belongs one raise above the last raise a study cares about. The form'
 
 Heads-up and 3-way postflop spots take the same payouts: `TreeConfig.icm` / `MwTreeConfig.icm` (and `icm` in `/api/spot` and `/api/mw/spot`) is `{"payouts": [50, 30, 20], "behind": [8, 21], "others": [15, 12, 30], "field_groups": [{"stack": 20, "count": 5}]}`. `others` and `field_groups` are every player still in who is not in the hand (folded players at the table and players at other tables). `behind` is heads-up only: each player's chips behind at the root (default: the effective stack for both). The shorter one must be the effective stack, because a player who is all in has nothing left, and a spot where both are deeper is refused; a difference in the sixth decimal counts as rounding. The deeper player's extra chips are never at risk but count for ICM. A saved solve from before this rule still opens. 3-way spots take each stack from `stacks`. A Preflop Lab flop export from an ICM game fills all of it in, and the Setup/Solve Postflop page has the same tick box for both kinds of spot, with the payout fields under it.
 
-- **Payoffs.** Every terminal pays each player the change in its Malmuth–Harville prize equity in bb equivalents, measured from the root with the pot split evenly between the players in the hand (a constant per player, so strategies do not depend on the split). Final stacks are exact: a fold or showdown settles the pot (side pots in 3-way) and adds it to what each player had behind. Winner-take-all payouts reproduce chip EV exactly. The game is general-sum, so exploitability compares each player's best response with its actual value, as with rake.
+- **Payoffs.** Every terminal pays each player the change in its Malmuth–Harville prize equity in bb equivalents, measured from the root with the pot split evenly between the players in the hand (a constant per player, so strategies do not depend on the split). Final stacks are exact: a fold or showdown settles the pot (side pots in 3-way) and adds it to what each player had behind. Winner-take-all payouts without cash bounties reproduce chip EV. The game is general-sum, so exploitability compares each player's best response with its actual value, as with rake.
+- **Browse EV with prizes or [side games](#side-games).** Fold is worth 0.00. Heads-up, subtract the value of losing what the player has put in so far, including their starting share of the pot. This also applies when the player can only check or bet. The payoff table caches that value in `lose` at every node. WHY, EXPLOIT, runouts, reports and the trust readout use the same reference.
+- **Three or four players in Browse.** Subtract each hand's own fold value when the player can fold. The cards in that hand can change how often each opponent wins after the fold. For a live player without that choice, give the whole current pot to each live opponent in turn and subtract the arithmetic mean of those outcomes. With one opponent left, use that opponent alone.
+- **Units.** EV is in bb equivalents for prizes and bb including side payments for a side game. Equity remains showdown equity. EQR and EV as a share of the chip pot are unavailable in both cases because winning can be worth a different amount. Winner-take-all without cash bounties keeps chip EV and EQR. The `realization` command and `Solver::realization_observations` require chip EV so a training file cannot contain ratios based on a mispriced pot. These display rules leave terminal payoffs, regrets, strategy fitting and exploitability unchanged.
 - **Heads-up.** Each player gets its own win, lose and tie value per terminal (`icm::postflop::HuIcmPayoffs`); the CPU evaluators and the GPU kernels read the traverser's values instead of the shared chip amounts.
 - **3-way.** The evaluator writes each terminal as a 3×3 table over how each opponent's hand compares with the traverser's, which fixes every player's chips but, under ICM, not every player's prize: when both opponents beat the traverser (or both lose to it while contesting a side pot it is not in), and when the traverser has folded and the other two show down, the prize also depends on which opponent wins. `multiway::icm` stores the table for one order and corrections for the other order and for a tie; `eval::order_masses` computes the exact reach of opponent hand pairs in each order (pairs above the traverser's hand, below it, or anywhere when it has folded) by inclusion-exclusion over the four cards of the hands involved, with strength-sorted running sums, and `mw_icm_order` (multiway/kernels.cu) does the same on the GPU after each showdown level. Tests check both against brute-force three-hand ICM.
 - **Bounties.** `icm.bounties` works as in the Preflop Lab ([Bounties](#bounties)), with `seats` for the players in the hand, first to act first. A two-player terminal gains the bounty in its win value (a split pays nothing, so ties are exact here). In a three-player one the taker is whoever wins the last pot the busted player was in, and because that depends on the order of the hands alone, the same tables hold it and the evaluators and kernels are unchanged. Who is out is all or nothing, for a bounty and for the order of two players who bust in the same hand (the one who started it with more chips finishes higher). Three-player pots add up in single precision, so there a player left with under a millionth of their own stack is out, with bounties or without. A fold never pays a bounty.
@@ -558,8 +564,10 @@ Three-player postflop spots use the same shapes under `/api/mw/`: `spot`,
 `node {path}`, `exploit {path, exploiter}`, `save|load {name}`, `saves`. The
 node reply has three `players` and `put`/`live` per seat; its per-hand `eq` is
 showdown equity against both other ranges, and it has no locks or runouts.
-The server holds one postflop spot at a time, so building or loading either
-kind drops the other.
+Four players: the same under `/api/mw4/`, on the CPU, plus `estimate` (the
+memory a spot needs) and the lock routes ([details](agents/postflop.md#four-players)).
+The server holds one postflop spot at a time, so building or loading one
+drops the other.
 
 Preflop lab: `POST /api/preflop/spot {config}`, `POST /api/preflop/solve`,
 `POST /api/preflop/stop`, `GET /api/preflop/status`,

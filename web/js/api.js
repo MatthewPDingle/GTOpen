@@ -124,9 +124,9 @@ function mwStatus(st) {
 
 export const api = {
   /** Which kind of spot the server holds right now (asked once, on page load). */
-  async detectSpot(level = 47) {
+  async detectSpot(level = 48) {
     // Another build may advertise the same level. Check the actual route too.
-    const four = level >= 47 ? await req('GET', postflop('status', 4)).catch(() => null) : null;
+    const four = level >= 48 ? await req('GET', postflop('status', 4)).catch(() => null) : null;
     fourSupported = !!four?.state || !!four?.tree;
     if (four?.tree) setSpotPlayers(4);
     else {

@@ -104,6 +104,28 @@ async function report(line = [0, 0]) {
   };
 }
 
+// The report remembers what the current pot is worth, even if a different
+// solve is opened while reading it. EQR needs chip EV on both the chart and table.
+for (const [pay, label] of [
+  [{ icm: { payouts: [1, 0] } }, 'EQR'],
+  [{ icm: { payouts: [50, 50] } }, 'ICM EV'],
+  [{ side_gains: [[3, -3], [-3, 3]] }, 'Side game EV'],
+  [{ seven_deuce: { gain: 15, pay: 5 } }, 'Side game EV'],
+]) {
+  open = { ...SPOT, ...pay };
+  const page = await report();
+  open = SPOT;
+  for (const tab of ['chart', 'table']) {
+    await page.tab(tab);
+    const body = words(page.el.querySelector('#sr-body'));
+    assert.ok(body.includes(label), `${tab} has ${label}: ${body}`);
+    const control = tab === 'chart' ? '#sr-show [data-k="eqr"]' : 'th[data-sort="eqr0"]';
+    assert.equal(!!page.el.querySelector(control), label === 'EQR', body);
+    if (tab === 'table' && label !== 'EQR') assert.match(body, /EQR is unavailable/);
+  }
+  page.view.close();
+}
+
 // ----- another spot is opened while a report is read: nothing of that one is in it -----
 {
   /** The other spot opens as soon as the page asks for a line that `wanted` picks. */

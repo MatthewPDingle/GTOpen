@@ -53,6 +53,8 @@ assert.match(text('hands'), /the 75% bet comes most from overpairs \(80%\)/);
 assert.match(text('hands'), /Checks come most from underpairs \(60%\)\./);
 assert.equal(by.hands.view, 'hands');
 // the money: EV as a share of the pot
+const prizes = inShort(rows, { chipEv: false });
+assert.deepEqual(prizes.lines.map(l => l.key), short.lines.filter(l => l.key !== 'ev').map(l => l.key));
 assert.match(text('ev'), /^BB does best on ace-high flops \(70% of the pot\) and worst on (low|connected) flops \(40%\)\.$/);
 // the flops furthest from the usual play, as flops to pick
 assert.equal(by.odd.parts.filter(p => p[0] === 'board').length, 3);

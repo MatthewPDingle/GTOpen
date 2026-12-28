@@ -126,18 +126,18 @@ try {
   assert.equal(spotPlayers(), 4);
   replies.set('/api/mw4/status', { tree: { nodes: 42 }, state: 'running', spot_request: spot });
   replies.set('/api/mw/status', { tree: { nodes: 7 }, state: 'done' });
-  assert.equal(await api.detectSpot(47), 4);
+  assert.equal(await api.detectSpot(48), 4);
   assert.ok(hasFourPlayers());
   calls.length = 0;
-  assert.equal(await api.detectSpot(46), 3);
+  assert.equal(await api.detectSpot(47), 3);
   assert.equal(hasFourPlayers(), false);
   assert.deepEqual(calls.map(c => c.url), ['/api/mw/status']);
   replies.set('/api/mw4/status', new ApiError(404, 'missing route'));
-  assert.equal(await api.detectSpot(47), 3, 'a level 47 server can still be missing the route');
+  assert.equal(await api.detectSpot(48), 3, 'a level 48 server can still be missing the route');
   assert.equal(hasFourPlayers(), false);
   replies.set('/api/mw4/status', { tree: null, state: 'idle' });
   replies.set('/api/mw/status', { tree: null, state: 'idle' });
-  assert.equal(await api.detectSpot(47), 2);
+  assert.equal(await api.detectSpot(48), 2);
   assert.ok(hasFourPlayers());
 } finally {
   globalThis.fetch = originalFetch;
@@ -255,7 +255,7 @@ try {
   why.dataset.v = 'why';
   segMode.replaceChildren(why);
   const browse = Object.assign(Object.create(Browser.prototype), {
-    seats, player: 3, mode: 'strategy', serverLevel: 47, filterCats: new Set(),
+    seats, player: 3, mode: 'strategy', serverLevel: 48, filterCats: new Set(),
     els: { segPlayer, segMode, eqStats },
   });
   assert.equal(browse.np, 4, 'four buttons even before first node');
@@ -291,7 +291,7 @@ try {
   assert.equal(browse.canPickHands(), true);
   browse.serverLevel = 46;
   assert.equal(browse.canPickHands(), false);
-  browse.serverLevel = 47;
+  browse.serverLevel = 48;
   browse.view.live[3] = false;
   assert.equal(browse.exploitUnavailable(), true);
   browse.view.live[3] = true;

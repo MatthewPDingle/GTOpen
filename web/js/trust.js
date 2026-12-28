@@ -18,6 +18,7 @@
 // closes it, so a RE-SOLVE or a sweep can be watched from it.
 
 import { api } from './api.js';
+import { evMode, evTip } from './postflop_ev.js';
 
 const esc = s => String(s).replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -53,12 +54,15 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep, anchor,
     sweep: null,      // status.trust_sweep
     running: false,
     pot: null,
+    mode: null,
     busy: false,
     stamp: '',        // last rendered status, to skip no-op repaints
     showTable: false, // the table's <details> (kept across repaints)
     open: false,      // the drop-down under the model's chip
     chipStamp: '',    // last chip state told to the page
   };
+  const units = () => S.mode?.units || 'chips';
+  const evText = x => S.mode && x != null ? (+x).toFixed(2) : chips(x);
 
   /** What the model's chip shows: the level (or the sweep's progress) and
    *  whether the box is open. Null while no player model is on. */
@@ -107,10 +111,10 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep, anchor,
   function readoutText() {
     const r = S.readout;
     if (!r) return S.running ? 'solving…' : 'RE-SOLVE to see what this level buys and costs';
-    const parts = [`EV vs the read <b>${chips(r.hero_ev_vs_read)}</b>`];
-    if (r.hero_worst_case_ev != null) parts.push(`worst case <b>${chips(r.hero_worst_case_ev)}</b>`);
-    else parts.push(`villain best response <b>${chips(r.villain_best_response_ev)}</b>`);
-    return `${parts.join(' · ')} <span class="dim">chips at ${pct(r.trust)}${S.pot ? `, pot ${chips(S.pot)}` : ''}</span>`;
+    const parts = [`EV vs the read <b>${evText(r.hero_ev_vs_read)}</b>`];
+    if (r.hero_worst_case_ev != null) parts.push(`worst case <b>${evText(r.hero_worst_case_ev)}</b>`);
+    else parts.push(`villain best response <b>${evText(r.villain_best_response_ev)}</b>`);
+    return `${parts.join(' · ')} <span class="dim" data-tip="${evTip(S.mode)}">${units()} at ${pct(r.trust)}${S.pot ? `, pot ${chips(S.pot)}` : ''}</span>`;
   }
 
   function render(force = false) {
@@ -126,7 +130,7 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep, anchor,
       return;
     }
     const ev = evidence?.() || null;
-    const stamp = JSON.stringify([v, S.trust, S.readout, S.sweep, S.running, S.busy, ev]);
+    const stamp = JSON.stringify([v, S.trust, S.readout, S.sweep, S.running, S.busy, S.mode, S.pot, ev]);
     if (!force && stamp === S.stamp) { place(); return; }
     S.stamp = stamp;
     panel.classList.remove('hidden');
@@ -176,7 +180,7 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep, anchor,
   }, true);
   window.addEventListener('resize', place);
 
-  /** The tradeoff curve: x = trust, y = chips; EV vs the read (solid)
+  /** The tradeoff curve: x = trust, y = EV against the read (solid)
    *  and the worst case (dashed). One y-axis: both are the hero's EV. */
   function chart() {
     const pts = [...S.sweep.points].sort((a, b) => a.trust - b.trust);
@@ -205,9 +209,9 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep, anchor,
     const sel = S.trust ?? 1;
     const marks = pts.map(p => {
       const on = Math.abs(p.trust - sel) < 1e-6;
-      const tip = `trust ${pct(p.trust)}: EV vs the read ${chips(p.hero_ev_vs_read)}` +
-        (worst(p) != null ? `, worst case ${chips(worst(p))}` : `, villain best response ${chips(p.villain_best_response_ev)}`) +
-        ` chips · ${p.iterations} iterations, ${p.seconds.toFixed(1)} s · click to use this level`;
+      const tip = `trust ${pct(p.trust)}: EV vs the read ${evText(p.hero_ev_vs_read)}` +
+        (worst(p) != null ? `, worst case ${evText(worst(p))}` : `, villain best response ${evText(p.villain_best_response_ev)}`) +
+        ` ${units()} · ${p.iterations} iterations, ${p.seconds.toFixed(1)} s · click to use this level`;
       const dots = [[p.hero_ev_vs_read, C_READ], [worst(p), C_WORST]]
         .filter(([v]) => v != null)
         .map(([v, c]) => `<circle cx="${x(p.trust)}" cy="${y(v)}" r="${on ? 5 : 4}" fill="${c}" class="tm"/>`).join('');
@@ -228,15 +232,15 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep, anchor,
     }
     const labels = lab.map(([ly, txt]) =>
       `<text x="${x(last.trust) + 8}" y="${ly + 3}" class="tdl">${txt}</text>`).join('');
-    const rows = pts.map(p => `<tr><td>${pct(p.trust)}</td><td>${chips(p.hero_ev_vs_read)}</td>` +
-      `<td>${worst(p) != null ? chips(worst(p)) : '—'}</td><td>${chips(p.villain_best_response_ev)}</td>` +
+    const rows = pts.map(p => `<tr><td>${pct(p.trust)}</td><td>${evText(p.hero_ev_vs_read)}</td>` +
+      `<td>${evText(worst(p))}</td><td>${evText(p.villain_best_response_ev)}</td>` +
       `<td>${p.iterations}</td></tr>`).join('');
     return `
       <div class="trust-chart">
         <div class="trust-legend">
           <span><i style="background:${C_READ}"></i>${esc(posLabel(1 - villain()))} EV vs the read</span>
           ${hasWorst ? `<span><i class="dash" style="border-color:${C_WORST}"></i>worst case (villain best responds)</span>` : ''}
-          <span class="dim">chips · x = trust in the read</span>
+          <span class="dim">${units()} · x = trust in the read</span>
         </div>
         <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img"
           aria-label="Trust sweep: hero EV against the read and worst case by trust level">
@@ -260,6 +264,7 @@ export function initTrust(panel, { toast, villain, posLabel, startSweep, anchor,
       S.sweep = st.trust_sweep || null;
       S.running = st.state === 'running';
       S.pot = st.spot_request?.starting_pot ?? S.pot;
+      if (st.spot_request) S.mode = evMode(st.spot_request);
       render();
     },
     /** The villain lock changed (Browse): show or hide the dial. */

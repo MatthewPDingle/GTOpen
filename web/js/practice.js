@@ -114,7 +114,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, goTab }) {
       const spot = st.spot_request;
       if (!st.tree || !spot) return none;
       const names = seatNames(spot.positions || ['OOP', 'IP']);
-      const out = { names, board: two(spot.board), stack: spot.effective_stack };
+      const out = { names, board: two(spot.board), stack: spot.effective_stack, spot };
       if (st.state === 'running') return { ...out, why: 'This spot is being solved. Practice can deal from it when it has stopped.', wait: true };
       if (!(st.iteration > 0)) return { ...out, why: 'This spot is not solved yet.', tab: 'setup', go: 'GO TO SETUP' };
       return out;
@@ -180,7 +180,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, goTab }) {
   async function dealSolve(form, names) {
     const deal = await api.practiceDeal({ seat: form.seat, street: Math.max(form.street, S.solve.board.length - 3), close: form.close });
     deal.positions = names;
-    return { src: 'solve', deal, was: null, turns: [{ lead: solveHand(deal, deal.history, deal.decision.board), d: deal.decision }], grade: '' };
+    return { src: 'solve', deal, spot: S.solve.spot, was: null, turns: [{ lead: solveHand(deal, deal.history, deal.decision.board), d: deal.decision }], grade: '' };
   }
   function startSolve() {
     const form = { ...S.form }, { names, board } = S.solve;
@@ -474,7 +474,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, goTab }) {
   function answerHtml(item, { g, hand }, { buttons, end = null }) {
     const frames = replayFrames(hand), f = frames.at(-1);
     const e = { ...timeline(hand).at(-1), d: g };
-    const p = panel.decision(hand, f, e, { what: esc(stepWords(hand, f)), fix: false });
+    const p = panel.decision(hand, f, e, { what: esc(stepWords(hand, f)), fix: false, spot: item.row?.job?.spot ?? item.spot });
     const over = end?.hand ? replayFrames(end.hand) : null;
     const wait = g.whyWait ? '<div class="dim pr-wait">Working out WHY…</div>' : '';
     const ending = end ? `<div class="pr-then">${esc(end.text)}${end.cards.length ? ` ${cards(end.cards)}${end.rank ? `, ${esc(end.rank)}` : ''}.` : ''}</div>` : '';

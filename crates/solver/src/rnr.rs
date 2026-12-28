@@ -66,8 +66,8 @@ pub struct Trust {
     pub villain: usize,
 }
 
-/// What a trust level buys and costs, in chips (pot-share EVs at the root,
-/// the Browse convention: EV_OOP + EV_IP = pot without rake).
+/// What a trust level buys and costs, relative to giving up the root pot,
+/// in the same units as Browse.
 #[derive(Debug, Clone, Serialize)]
 pub struct TrustReadout {
     pub trust: f64,
@@ -82,8 +82,8 @@ pub struct TrustReadout {
     /// hero's strategy makes. Compare with the trust = 0 solve to see how
     /// much exploitability the read costs.
     pub villain_best_response_ev: f64,
-    /// Hero EV against that best response. Zero-sum games only (no rake, no
-    /// ICM); `None` otherwise, where the two EVs need not add up to the pot.
+    /// Hero EV against that best response. Only available when the two
+    /// EVs add up to the pot (unraked chips, including winner-take-all).
     pub hero_worst_case_ev: Option<f64>,
     /// Convergence of the trust game in chips (what `Solver::run` targets).
     pub exploitability: f64,
@@ -598,20 +598,22 @@ impl Solver {
             return Err("empty ranges".into());
         }
         let (v, h) = (r.villain, 1 - r.villain);
-        let root = &self.spot.tree.nodes[0];
-        let villain_br = self.root_value(v, &c.br_villain, denom) + root.put[v];
+        let cfg = &self.spot.tree.config;
+        let loss = |p: usize| {
+            let prize = (self.spot).prize_given_up(p, &self.spot.weights[1 - p]);
+            self.given_up(0, p) + prize.map_or(0.0, |x| self.root_value(p, &x, denom))
+        };
+        let hero_loss = loss(h);
+        let villain_br = self.root_value(v, &c.br_villain, denom) - loss(v);
         Ok(TrustReadout {
             trust: r.trust as f64,
             hero: h,
             villain: v,
-            hero_ev_vs_read: self.root_value(h, &c.ev_hero_vs_read, denom) + root.put[h],
-            hero_ev_vs_mixture: self.root_value(h, &c.ev_hero, denom) + root.put[h],
+            hero_ev_vs_read: self.root_value(h, &c.ev_hero_vs_read, denom) - hero_loss,
+            hero_ev_vs_mixture: self.root_value(h, &c.ev_hero, denom) - hero_loss,
             villain_best_response_ev: villain_br,
-            hero_worst_case_ev: if self.spot.tree.config.general_sum() {
-                None
-            } else {
-                Some(root.put[0] + root.put[1] - villain_br)
-            },
+            hero_worst_case_ev: (cfg.chip_ev() && cfg.rake_pct == 0.0)
+                .then_some(cfg.starting_pot - villain_br),
             exploitability,
         })
     }

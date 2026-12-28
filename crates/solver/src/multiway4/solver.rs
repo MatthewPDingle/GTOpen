@@ -123,7 +123,7 @@ impl<'a> Exit<'a> {
         self.left.load(Ordering::Relaxed)
     }
 
-    fn now(&self) -> bool {
+    pub(super) fn now(&self) -> bool {
         if !self.left() && (self.quit)() {
             self.left.store(true, Ordering::Relaxed);
         }
