@@ -32,59 +32,49 @@ use std::sync::OnceLock;
 use super::{
     balanced_family,
     equity::{class_combos, class_parts, NUM_CLASSES},
-    PreflopSolver, KIND_POT_SHARE,
+    reach_mass, PreflopSolver, KIND_POT_SHARE,
 };
 
 /// 1326 two-card holdings in a full deck over the 1225 left after two cards
 /// are dealt.
 pub const DECK_SCALE: f64 = 1326.0 / 1225.0;
 
-/// How many of class `j`'s combos hold one specific card of rank `rank`.
-fn combos_with_card(j: usize, rank: u8) -> f64 {
-    let (hi, lo, suited) = class_parts(j);
-    if hi == lo {
-        if hi == rank {
-            3.0
-        } else {
-            0.0
-        }
-    } else if hi == rank || lo == rank {
-        if suited {
-            1.0
-        } else {
-            3.0
-        }
-    } else {
-        0.0
-    }
-}
-
 /// For every hero class `h`, the opponent's reach mass that is compatible
 /// with one combo of `h`, rescaled to the 50-card deck: `sum_j reach[j] *
 /// W[h][j]`. A full random range (`reach = class_prob`) gives exactly 1.
+///
+/// Classes lie in a 13 x 13 grid of ranks (equity.rs), and one card is in a
+/// quarter of what its rank's row holds and a quarter of its column: in 1 of
+/// 4 suited combos and in 3 of 12 offsuit ones. A pair is in both, and so in
+/// the 3 of its 6 combos it should be.
 pub fn conditioned_mass(reach: &[f32], out: &mut [f64; NUM_CLASSES]) {
+    let rows = reach[..NUM_CLASSES].as_chunks::<13>().0;
     let mut total = 0f64;
     let mut per_card = [0f64; 13];
-    for (j, &r) in reach.iter().enumerate().take(NUM_CLASSES) {
-        let r = r as f64;
-        if r == 0.0 {
-            continue;
+    for (rank, row) in rows.iter().enumerate() {
+        let mut sum = 0f64;
+        for (card, &r) in per_card.iter_mut().zip(row) {
+            sum += r as f64;
+            *card += 0.25 * r as f64;
         }
-        total += r;
-        let per_combo = r / class_combos(j) as f64;
-        let (hi, lo, _) = class_parts(j);
-        per_card[hi as usize] += per_combo * combos_with_card(j, hi);
-        if lo != hi {
-            per_card[lo as usize] += per_combo * combos_with_card(j, lo);
-        }
+        per_card[rank] += 0.25 * sum;
+        total += sum;
     }
-    for (h, o) in out.iter_mut().enumerate() {
-        let (hi, lo, _) = class_parts(h);
-        // Combos touching either hero card: those with card 1, plus those
-        // with card 2, less the one combo holding both (hero's own combo).
-        let own = reach[h] as f64 / class_combos(h) as f64;
-        let compatible = total - per_card[hi as usize] - per_card[lo as usize] + own;
-        *o = (DECK_SCALE * compatible).max(0.0);
+    for (rank, (row, out)) in rows.iter().zip(out.as_chunks_mut::<13>().0).enumerate() {
+        for column in 0..13 {
+            // Combos touching either hero card: those with card 1, plus those
+            // with card 2, less the one combo holding both (hero's own combo).
+            let per_class = if rank == column {
+                6.0
+            } else if rank > column {
+                4.0
+            } else {
+                12.0
+            };
+            let own = row[column] as f64 / per_class;
+            let compatible = total - per_card[rank] - per_card[column] + own;
+            out[column] = (DECK_SCALE * compatible).max(0.0);
+        }
     }
 }
 
@@ -105,7 +95,7 @@ pub(super) fn reach_chances(
         for (c, m) in chance.iter_mut().zip(&mass) {
             *c *= m;
         }
-        plain *= reach.iter().sum::<f32>() as f64;
+        plain *= reach_mass(reach) as f64;
     }
     plain
 }

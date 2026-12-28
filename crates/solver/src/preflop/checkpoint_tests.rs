@@ -221,6 +221,74 @@ fn paired_checkpoint_matches_full_roots_dense_sparse_and_learning() {
             });
     }
 }
+
+/// A folded seat's result is written down where it folds. Playing the rest of
+/// the hand out, terminal by terminal, comes to the same. In a seven-deuce game
+/// it still pays the prize to whoever wins it, so there it is played out.
+#[test]
+fn a_folded_seat_is_worth_the_same_played_out_to_the_end() {
+    fn played_out(s: &PreflopSolver, node: usize, p: usize, reaches: &[Vec<f32>]) -> Vec<f64> {
+        let nd = &s.nodes[node];
+        let mut sum = vec![0f64; NUM_CLASSES];
+        if nd.kind != KIND_ACTION {
+            let mut values = vec![0f32; NUM_CLASSES];
+            s.terminal_value(node, p, reaches, &mut values);
+            return values.iter().map(|&v| v as f64).collect();
+        }
+        let sigma = s.average_strategy(node);
+        for a in 0..nd.actions.len() {
+            let mut r = reaches.to_vec();
+            for h in 0..NUM_CLASSES {
+                r[nd.actor as usize][h] *= sigma[a * NUM_CLASSES + h];
+            }
+            let below = played_out(s, s.child(node, a), p, &r);
+            sum.iter_mut().zip(below).for_each(|(s, v)| *s += v);
+        }
+        sum
+    }
+    fn visit(s: &PreflopSolver, node: usize, reaches: &[Vec<f32>], checked: &mut usize) {
+        let nd = &s.nodes[node];
+        if nd.kind != KIND_ACTION {
+            return;
+        }
+        for p in (0..s.n).filter(|&p| nd.live & (1 << p) == 0) {
+            assert_eq!(s.settled(nd, p), s.cfg.side_game.is_none());
+            let full = played_out(s, node, p, reaches);
+            let short = s.traverse(node, p, &mut reaches.to_vec(), 1, PAR_DEPTH);
+            for (h, (a, b)) in short.iter().zip(&full).enumerate() {
+                assert!(
+                    (*a as f64 - b).abs() < 1e-5 * b.abs().max(1e-3),
+                    "node {node}, seat {p}, hand {h}: {a} vs {b}"
+                );
+                *checked += (*b != 0.0) as usize;
+            }
+        }
+        let sigma = s.average_strategy(node);
+        for a in 0..nd.actions.len() {
+            let mut r = reaches.to_vec();
+            for h in 0..NUM_CLASSES {
+                r[nd.actor as usize][h] *= sigma[a * NUM_CLASSES + h];
+            }
+            visit(s, s.child(node, a), &r, checked);
+        }
+    }
+    for (card_removal, prize) in [(false, false), (true, false), (true, true)] {
+        let mut cfg = fixture(4, false).cfg.clone();
+        cfg.card_removal = card_removal;
+        cfg.ante = 0.25;
+        cfg.side_game = prize.then_some(crate::side_game::SideGame::SevenDeuce {
+            amount: 5.0,
+            suited: true,
+            everyone: true,
+        });
+        let mut s = PreflopSolver::new(cfg, table()).unwrap();
+        seed(&mut s, true);
+        let mut checked = 0;
+        visit(&s, 0, &s.root_reaches(), &mut checked);
+        assert!(checked > 5_000, "{checked}");
+    }
+}
+
 #[test]
 fn paired_checkpoint_four_seat_coupled_roots_match() {
     let mut s = fixture(4, false);

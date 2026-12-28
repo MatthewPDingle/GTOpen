@@ -105,6 +105,41 @@ fn winner_take_all_reproduces_chip_ev() {
     }
 }
 
+/// A prize terminal starts from the chips' value and takes out what the seat
+/// has put in, so both must give the others' ranges the same weight, to the
+/// last digit: a bounty makes much of what they are apart.
+#[test]
+fn prizes_and_chips_weigh_the_others_alike() {
+    let game = cfg(serde_json::json!({
+        "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0],
+        "stack": 20.0, "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 1,
+        "realization": "raw"
+    }));
+    let chip = PreflopSolver::new(game.clone(), table()).unwrap();
+    let icm = PreflopSolver::new(with_icm(game, &[100.0], &[]), table()).unwrap();
+    // one hand, and of the others less than counts next to it
+    let mut range = vec![3e-8f32; NUM_CLASSES];
+    range[0] = 1.0;
+    let w = vec![range; 3];
+    let (mut a, mut b) = ([0f32; NUM_CLASSES], [0f32; NUM_CLASSES]);
+    let mut seen = 0;
+    for node in (0..chip.nodes.len()).filter(|&i| chip.nodes[i].kind == KIND_FOLD_WIN) {
+        for p in 0..3 {
+            chip.terminal_value(node, p, &w, &mut a);
+            icm.terminal_value(node, p, &w, &mut b);
+            let apart = (a[0] - b[0]).abs();
+            assert!(
+                apart <= 1e-6 * a[0].abs(),
+                "node {node} seat {p}: {} and {}",
+                a[0],
+                b[0]
+            );
+            seen += usize::from(a[0] != 0.0);
+        }
+    }
+    assert!(seen > 5, "{seen}");
+}
+
 /// With blockers, a heads-up terminal must pay a hand what a count over real
 /// cards gives: every opponent combo that shares no card with it, times the
 /// prize money of winning or losing the pot against that combo. A third
