@@ -137,9 +137,10 @@ pub struct Prices {
 }
 
 /// What a moved answer depends on: the situation, the size band of the
-/// profile, how the seat came in (`past`), the price, what the seats add
-/// (`by_seats`) and whether the raise is a 4-bet or more.
-type Case = (&'static str, Option<usize>, u64, u32, u32, bool);
+/// profile, how the seat came in (`past`) and by which locks (`locks_above`),
+/// the price, what the seats add (`by_seats`) and whether the raise is a 4-bet
+/// or more.
+type Case = (&'static str, Option<usize>, [u64; 2], u32, u32, bool);
 
 impl Prices {
     pub fn is_empty(&self) -> bool {
@@ -466,20 +467,48 @@ impl PreflopSolver {
             .collect();
         chips.sort_unstable();
         let raises = |a: &PAction| matches!(a.kind.as_str(), "raise" | "jam");
+        let offers = |kind: &str| nd.actions.iter().any(|a| a.kind == kind);
         let mut hash = DefaultHasher::new();
         (nd.past, raises(&nd.actions[action])).hash(&mut hash);
-        // (without a raise on offer the hands that would raise call)
-        (nd.bucket, nd.raises, nd.actions.iter().any(raises)).hash(&mut hash);
+        // (without a raise on offer the hands that would raise call, and without
+        // an all-in those that would go all-in raise)
+        (nd.bucket, nd.raises, offers("raise"), offers("jam")).hash(&mut hash);
         (nd.aggressor, chips).hash(&mut hash);
         let amounts = [put(seat), self.faced_to(node), self.plays_for(node), nd.pot];
         amounts.map(f64::to_bits).hash(&mut hash);
         hash.finish()
     }
 
+    /// The locks the seat to act at `node` went by on its way there, as one
+    /// number: what they say, and what it did. 0 = none.
+    fn locks_above(&self, node: usize) -> u64 {
+        let seat = self.nodes[node].actor;
+        let own = |&l: &u32| (l as usize) < node && self.nodes[l as usize].actor == seat;
+        if !self.point_locks.keys().any(own) {
+            return 0;
+        }
+        let (mut hash, mut any, mut at) = (DefaultHasher::new(), false, 0);
+        for a in self.path_to_node(node).expect("every node has a path") {
+            let lock = self.point_locks.get(&(at as u32));
+            if let Some(lock) = lock.filter(|_| self.nodes[at].actor == seat) {
+                any = true;
+                (a, lock.len()).hash(&mut hash);
+                lock.iter().for_each(|x| x.to_bits().hash(&mut hash));
+            }
+            at = self.child(at, a);
+        }
+        if any {
+            hash.finish()
+        } else {
+            0
+        }
+    }
+
     /// The combos of each hand class the seat to act at `node` still has when
     /// it plays by its model: those that did what it did at each of its
-    /// decisions on the way, at the price it had there. A decision the model
-    /// leaves to the solver takes nothing away.
+    /// decisions on the way, at the price it had there. A lock goes before the
+    /// model, as in play (`forced_sigma`), and a decision left to the solver
+    /// takes nothing away.
     fn range_at(&self, node: usize) -> Vec<f64> {
         let mut range: Vec<f64> = (0..NUM_CLASSES).map(|h| class_combos(h) as f64).collect();
         let mut at = 0;
@@ -487,11 +516,12 @@ impl PreflopSolver {
         for a in path {
             let nd = &self.nodes[at];
             let own = nd.actor == self.nodes[node].actor;
-            if let Some(sigma) = own.then(|| self.profile_sigma(at)).flatten() {
-                // (a raise to any size: the model raises the same hands to all)
-                let raises = |a: usize| matches!(nd.actions[a].kind.as_str(), "raise" | "jam");
+            if let Some(sigma) = own.then(|| self.forced_sigma(at)).flatten() {
+                // a model raises the same hands to every size, and those it puts
+                // all-in have nothing left to decide; a lock goes size by size
+                let locked = self.point_locks.contains_key(&(at as u32));
                 let alike: Vec<usize> = (0..nd.actions.len())
-                    .filter(|&b| nd.actions[b].kind != "fold" && raises(a) == raises(b))
+                    .filter(|&b| b == a || !locked && nd.actions[b].kind == nd.actions[a].kind)
                     .collect();
                 for (h, combos) in range.iter_mut().enumerate() {
                     let share: f32 = alike.iter().map(|b| sigma[b * NUM_CLASSES + h]).sum();
@@ -576,7 +606,7 @@ impl PreflopSolver {
         (
             law.key,
             band,
-            nd.past,
+            [nd.past, self.locks_above(node)],
             nd.price.to_bits(),
             (by_seats as f32).to_bits(),
             nd.raises > 2,
@@ -790,9 +820,9 @@ mod tests {
         assert!(p.raise.iter().all(|&r| (r - 0.4).abs() < 1e-6));
     }
 
-    /// A game with a model on every seat, in turn: numbers of a tracker, the same
-    /// with numbers of its own by size of the raise, and answers that were
-    /// measured by raiser, size, pot and stacks.
+    /// A game with a model on every seat, in turn: numbers of a tracker and some
+    /// hands painted all-in, numbers of its own by size of the raise, and answers
+    /// that were measured by raiser, size, pot and stacks.
     fn full_of_models(cfg: serde_json::Value) -> PreflopSolver {
         let mut cfg: PreflopConfig = serde_json::from_value(cfg).unwrap();
         cfg.realization = "raw".into();
@@ -810,6 +840,13 @@ mod tests {
                     stats.cont_vs_raise_bands = Some(vec![(3.5, 50.0), (999.0, 25.0)]);
                 }
                 let (mut p, _) = s.generate_profile(seat, &stats, "p").unwrap();
+                if seat % 3 == 0 {
+                    for b in p.buckets.iter_mut().flatten() {
+                        for h in (0..NUM_CLASSES).step_by(5) {
+                            b.jam[h] += std::mem::take(&mut b.raise[h]);
+                        }
+                    }
+                }
                 if seat % 3 == 2 {
                     let r = p.response.as_mut().unwrap();
                     let table = |k: usize| (k * 37 % 11) as f32 * 0.06 - 0.3;
@@ -826,11 +863,34 @@ mod tests {
         s
     }
 
+    /// Locks on some of the nodes: every hand does one thing there, and other
+    /// hands raise to every size.
+    fn lock_some(s: &mut PreflopSolver) {
+        for node in (0..s.nodes.len()).step_by(7) {
+            let na = s.nodes[node].actions.len();
+            if na == 0 {
+                continue;
+            }
+            let mut sigma = vec![0f32; na * NUM_CLASSES];
+            for h in 0..NUM_CLASSES {
+                sigma[(h * 31 + node) % na * NUM_CLASSES + h] = 1.0;
+            }
+            s.point_locks.insert(node as u32, sigma);
+        }
+    }
+
     /// An answer is worked out once for all the nodes with its key, for whichever
     /// of them is asked first. So the seat must have the same hands at all of
-    /// them, and play each as it would if nobody had asked before.
+    /// them, and play each as it would if nobody had asked before. With locks too.
     fn one_answer_fits_all(cfg: serde_json::Value) {
-        let (s, alone) = (full_of_models(cfg.clone()), full_of_models(cfg));
+        let (mut s, mut alone) = (full_of_models(cfg.clone()), full_of_models(cfg));
+        each_its_own_answer(&s, &alone);
+        lock_some(&mut s);
+        lock_some(&mut alone);
+        each_its_own_answer(&s, &alone);
+    }
+
+    fn each_its_own_answer(s: &PreflopSolver, alone: &PreflopSolver) {
         let line = |node: usize| {
             let path = s.path_to_node(node).unwrap();
             let steps = s.node_view(&path).unwrap().history;

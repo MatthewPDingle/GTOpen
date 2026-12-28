@@ -3,8 +3,8 @@
 use std::sync::{Arc, OnceLock};
 
 use solver::preflop::{
-    equity::{EquityTable, NUM_CLASSES},
-    HudStats, PreflopConfig, PreflopSolver, SeatProfile,
+    equity::{class_index, EquityTable, NUM_CLASSES},
+    BucketPolicy, HudStats, PreflopConfig, PreflopSolver, SeatProfile,
 };
 
 fn table() -> Arc<EquityTable> {
@@ -257,6 +257,63 @@ fn a_caller_folds_some_of_the_hands_he_called_with() {
         let (folds, _) = answer(&s, &line);
         assert!((folds - want).abs() < 0.01, "{line:?}: {folds} for {want}");
     }
+}
+
+/// Where a lock says what a seat did before, its model answers with the hands
+/// the lock left it, also after the lock is changed or gone.
+#[test]
+fn after_a_lock_the_hands_are_the_locks() {
+    let mut s = game(serde_json::json!({"raise_mults": [3.0, 4.0]}));
+    s.iterate();
+    let (profile, _) = s.generate_profile(1, &stats(), "p").unwrap();
+    put_on(&mut s, 1, profile);
+    // the small blind calls the button's raise and the big blind 3-bets
+    let line = ["3", "call", "12", "fold"];
+    let want = at(0.5, 22.0 * (price(&s, &line) - RERAISE.0) - 0.2);
+    let calls_with = |hand: &dyn Fn(usize) -> bool| BucketPolicy {
+        raise_multiples: Vec::new(),
+        raise_sizes: Vec::new(),
+        call: (0..NUM_CLASSES).map(|h| hand(h) as u8 as f32).collect(),
+        raise: vec![0.0; NUM_CLASSES],
+        jam: vec![0.0; NUM_CLASSES],
+        raise_size: "min".into(),
+    };
+    let pair = |h: usize| (0..13).any(|r| h == class_index(r, r, false));
+    let near = |s: &PreflopSolver, what: &str| {
+        let (folds, _) = answer(s, &line);
+        assert!((folds - want).abs() < 0.01, "{what}: {folds} for {want}");
+    };
+    near(&s, "no lock");
+    let at_the_call = path(&s, &["3"]);
+    for (what, policy) in [
+        ("every pair calls", calls_with(&pair)),
+        ("every hand but the pairs", calls_with(&|h| !pair(h))),
+    ] {
+        s.lock_point(&at_the_call, Some(policy)).unwrap();
+        near(&s, what);
+    }
+    s.unlock_point(&at_the_call).unwrap();
+    near(&s, "the lock is gone");
+}
+
+/// Hands painted all-in have nothing left to decide: the raise that is 3-bet
+/// was made with the others, and the share that folds is one of those.
+#[test]
+fn hands_that_go_all_in_are_not_3bet() {
+    let mut s = game(serde_json::json!({"add_allin": true}));
+    s.iterate();
+    let (mut profile, _) = s.generate_profile(0, &stats(), "p").unwrap();
+    let first_in = profile.buckets[0].as_mut().unwrap();
+    for r in 8..13 {
+        let h = class_index(r, r, false); // TT to AA
+        assert!(first_in.raise[h] > 0.99);
+        first_in.jam[h] = std::mem::take(&mut first_in.raise[h]);
+    }
+    put_on(&mut s, 0, profile);
+    let line = ["3", "fold", "9"];
+    let want = at(0.5, RERAISE.1 * (price(&s, &line) - RERAISE.0) + BUTTON);
+    let (folds, _) = answer(&s, &line);
+    assert!((folds - want).abs() < 0.01, "{folds} for {want}");
 }
 
 #[test]

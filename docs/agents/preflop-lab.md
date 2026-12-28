@@ -461,6 +461,8 @@ model through the line, every earlier decision at the price it had. Answers are
 kept by `PNode::past`, one number for all the model looked at on the way, so a
 new input of `profile_sigma` goes into `past` too (a test asks every node alone
 and after all others: `--lib preflop::price`).
+A lock on one of the seat's earlier decisions goes before the model there, and
+its key holds it too (`locks_above`).
 Hands painted in the editor are listed in `ProfileResponse.painted_hands` and
 stay as painted. Tests: `--test preflop_price`.
 
