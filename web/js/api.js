@@ -175,8 +175,12 @@ export const api = {
   whyProgress: () => req('GET', players === 3 ? '/api/mw/why/progress' : '/api/why/progress'),
   /** Solve on from a decision with other sizes, one solve per menu ("33 75"):
    *  { path, solve, menus, by_itself }. By itself only what takes a moment
-   *  starts. Two-player spots only. */
+   *  starts. `closer: true` for `menus`: the solve's own sizes, closer than it
+   *  plays there. Two-player spots only. */
   resize: ask => req('POST', '/api/resize', ask),
+  /** How close the solve plays a decision, { path, solve }: a status with
+   *  nothing solved. Hanging up ends the work. */
+  resizeLoaded: (ask, signal) => req('POST', '/api/resize/loaded', ask, { signal }),
   resizeStatus: () => req('GET', '/api/resize'),
   resizeStop: id => req('POST', '/api/resize/stop', { id }),
   /** A node of one of those solves, in the shape of `node`. */

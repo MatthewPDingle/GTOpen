@@ -1,14 +1,14 @@
-//! Other bet sizes at one decision (`solver::resize`): the branch is the same
+//! Solving on from one decision (`solver::resize`): the branch is the same
 //! game as the whole tree from there on, and solving it again with the sizes
 //! it already had gives the full solve's EV and play.
 use std::sync::Arc;
 
 use solver::{
     parse_sizes,
-    query::{LockMode, PostflopStats},
+    query::{HandEdit, LockMode, PostflopStats},
     resize::{Branch, Resized, Worth},
     tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
-    PathStep, Solver, Spot, SpotConfig, Storage,
+    PathStep, Solver, Spot, SpotConfig, Storage, StreetSizing,
 };
 
 fn act(index: usize) -> PathStep {
@@ -128,9 +128,24 @@ fn same_below(whole: &Spot, a: u32, part: &Spot, b: u32, seen: &mut usize) {
     }
 }
 
+/// The turn spot begun a street earlier, with sizes of the flop's own.
+fn from_the_flop(mut config: SpotConfig) -> SpotConfig {
+    config.board = "Ks8s4d".into();
+    config.range_oop = "QQ,JTs,AQs".into();
+    config.range_ip = "AA,KQs,76s".into();
+    let flop = |bet: &str, raise: &str| StreetSizing {
+        bet: parse_sizes(bet).unwrap(),
+        raise: parse_sizes(raise).unwrap(),
+        ..Default::default()
+    };
+    config.tree.oop[0] = flop("33", "50");
+    config.tree.ip[0] = flop("75", "2.5x");
+    config
+}
+
 #[test]
 fn the_branch_is_the_same_game_from_every_decision() {
-    for extra in [
+    let extras = [
         "",
         r#","add_allin":true,"rake_pct":0.05,"rake_cap":3.0"#,
         r#","max_raises":1,"allin_threshold":0.5"#,
@@ -139,11 +154,13 @@ fn the_branch_is_the_same_game_from_every_decision() {
         BOUNTIES,
         SIDE,
         SEVEN_DEUCE,
-    ] {
-        let mut s = Solver::new(Arc::new(Spot::new(config(extra)).unwrap()));
+    ];
+    let spots = extras.iter().map(|x| config(x));
+    for config in spots.chain(extras.iter().map(|x| from_the_flop(config(x)))) {
+        let mut s = Solver::new(Arc::new(Spot::new(config).unwrap()));
         s.iterate();
         s.ensure_symmetric();
-        // every decision of the turn, and of two rivers
+        // every decision of the first street, and of two cards on each later one
         let mut todo: Vec<Vec<PathStep>> = vec![vec![]];
         let (mut decisions, mut compared) = (0, 0);
         while let Some(path) = todo.pop() {
@@ -152,8 +169,9 @@ fn the_branch_is_the_same_game_from_every_decision() {
             let n = &tree.nodes[node as usize];
             let step = |st: PathStep| path.iter().cloned().chain([st]).collect::<Vec<_>>();
             if n.kind == KIND_CHANCE {
-                todo.push(step(card("Td")));
-                todo.push(step(card("As")));
+                let second = path.iter().any(|s| matches!(s, PathStep::Card { .. }));
+                let cards = if second { ["9h", "2s"] } else { ["Td", "As"] };
+                todo.extend(cards.map(|c| step(card(c))));
             }
             if n.kind != KIND_ACTION {
                 continue;
@@ -335,20 +353,36 @@ fn an_opened_save_compares_like_the_solve() {
 }
 
 /// Behind a step the solve hardly ever takes, its own play is rough. The gap
-/// measured there says so, and covers what a new solve makes of it. (The app
-/// refuses such a line.)
+/// measured there says so, a solve of its own gets far closer, and the gap
+/// covers what that makes of it.
 #[test]
-fn the_gap_covers_a_line_that_is_hardly_played() {
+fn a_line_that_is_hardly_played_is_solved_closer() {
     let s = solved(config(""), 0.02);
     let path = [act(0), act(0), card("Td")];
     assert!(s.rare_step(&path).unwrap().is_some());
-    let branch = Arc::new(s.branch_at(&path).unwrap());
+    let branch = Arc::new(s.closer_at(&path).unwrap());
     let r = again(&branch, None, 0.02);
     let (was, now) = (before(&s, &branch), r.worth().unwrap());
     assert!(was.gap > 5.0 * now.gap, "{was:?} {now:?}");
     for p in 0..2 {
         assert!((was.ev[p] - now.ev[p]).abs() <= 2.0 * (was.gap + now.gap));
     }
+}
+
+/// A step is looked at by how often it is taken, and one the user locked can
+/// be left out: its hands are the user's choice, however few.
+#[test]
+fn a_rare_step_can_be_the_users_own() {
+    let mut s = solved(config(""), 0.5);
+    let freqs = vec![0.996, 0.004];
+    s.lock_node(&[], LockMode::Range { freqs }, "OOP".into())
+        .unwrap();
+    let bet = [act(1)];
+    let share = s.rare_step(&bet).unwrap().unwrap().share;
+    assert!((share - 0.004).abs() < 1e-4, "{share}");
+    assert!(s.step_under(&bet, 0.003, true).unwrap().is_none());
+    assert!(s.step_under(&bet, 0.01, true).unwrap().is_some());
+    assert!(s.step_under(&bet, 0.01, false).unwrap().is_none());
 }
 
 #[test]
@@ -466,8 +500,229 @@ fn a_lock_from_here_on_is_refused_and_one_before_is_carried() {
     }
 }
 
+/// With its own sizes the solve's locks hold in the branch too: on the same
+/// decisions, for the same hands, and on both cards of a pair the solver
+/// takes for one (hearts and clubs can be swapped on this board).
+#[test]
+fn the_solves_own_locks_come_along() {
+    let board = "Ks8s4s2d".into();
+    let config = SpotConfig {
+        board,
+        ..config("")
+    };
+    let pot = config.tree.starting_pot;
+    let mut s = Solver::new(Arc::new(Spot::new(config).unwrap()));
+    let river = |c: &str| [act(0), act(0), card(c)];
+    let edits = [("AhQh", [1.0, 0.0]), ("AcQc", [0.0, 1.0])].map(|(combo, freqs)| HandEdit {
+        combo: combo.into(),
+        freqs: freqs.to_vec(),
+    });
+    let edits = edits.to_vec();
+    s.lock_node(&river("Th"), LockMode::Hands { edits }, "river".into())
+        .unwrap();
+    let facing = [act(0), act(2)];
+    let freqs = vec![0.7, 0.2, 0.1];
+    s.lock_node(&facing, LockMode::Range { freqs }, "facing".into())
+        .unwrap();
+    while s.exploitability() / pot * 100.0 > 0.02 {
+        for _ in 0..25 {
+            s.iterate();
+        }
+    }
+    s.ensure_symmetric();
+
+    // (the decision, a locked one from there)
+    let after = |path: &[PathStep], at: usize| path[at..].to_vec();
+    for (path, locked) in [
+        (vec![], river("Th").to_vec()),
+        (vec![], river("Tc").to_vec()),
+        (vec![], facing.to_vec()),
+        (vec![act(0)], after(&river("Th"), 1)),
+        (vec![act(0)], after(&river("Tc"), 1)),
+        (river("Th").to_vec(), vec![]),
+        (river("Tc").to_vec(), vec![]),
+    ] {
+        let branch = Arc::new(s.closer_at(&path).unwrap());
+        assert!(branch.lock_bytes() > 0);
+        let e = branch.takes(&parse_sizes("40").unwrap()).unwrap_err();
+        assert!(e.contains("no place to go"), "{e}");
+        let r = again(&branch, None, 0.02);
+        let whole: Vec<PathStep> = path.iter().chain(&locked).cloned().collect();
+        let (full, own) = (s.node_view(&whole).unwrap(), r.view(&locked).unwrap());
+        assert!(full.locked && own.locked, "{whole:?}");
+        let p = full.player.unwrap() as usize;
+        let on = match whole.last() {
+            Some(PathStep::Card { card }) => card.as_str(),
+            _ => "",
+        };
+        let mut seen = 0;
+        for h in &own.players[p].hands {
+            let was = full.players[p].hands.iter().find(|x| x.combo == h.combo);
+            let (is, was) = (h.strategy.as_ref(), was.unwrap().strategy.as_ref());
+            for (a, b) in is.unwrap().iter().zip(was.unwrap()) {
+                assert!(
+                    (a - b).abs() < 1e-5,
+                    "{whole:?} {}: {is:?} {was:?}",
+                    h.combo
+                );
+            }
+            // the hand named at the ten of hearts is its twin at the ten of clubs
+            let bets = match (h.combo.as_str(), on) {
+                ("AhQh", "Th") | ("AcQc", "Tc") => 0.0,
+                ("AhQh", "Tc") | ("AcQc", "Th") => 1.0,
+                _ => continue,
+            };
+            assert_eq!(is.unwrap()[1], bets, "{whole:?} {}", h.combo);
+            seen += 1;
+        }
+        assert_eq!(seen, if on.is_empty() { 0 } else { 2 });
+        // and the rest is the same game: it comes to the same, as closely as
+        // the solve plays it (the river after two checks is rarely seen)
+        let (was, now) = (before(&s, &branch), r.worth().unwrap());
+        for q in 0..2 {
+            let off = (was.ev[q] - now.ev[q]).abs();
+            assert!(
+                off <= 2.0 * (was.gap + now.gap),
+                "{path:?}: {was:?} {now:?}"
+            );
+        }
+        if path.len() < 2 {
+            assert!(was.gap < 0.001 * branch.pot, "{path:?}: {was:?}");
+        }
+    }
+    // how far the solve's own play is off does not depend on the twin
+    let [h, c] = ["Th", "Tc"].map(|c| before(&s, &s.closer_at(&river(c)).unwrap()).gap);
+    assert!((h - c).abs() < 1e-6 * pot, "{h} on Th, {c} on Tc");
+    // no lock on this line
+    assert_eq!(s.closer_at(&[act(1)]).unwrap().lock_bytes(), 0);
+}
+
+/// Against a player model everything the model does is locked, on the cards
+/// that are solved. On their twins the solve is as good.
+#[test]
+fn a_modelled_player_is_met_on_every_twin_card() {
+    let board = "Ks8s4s2d".into();
+    let mut s = Solver::new(Arc::new(
+        Spot::new(SpotConfig {
+            board,
+            ..config("")
+        })
+        .unwrap(),
+    ));
+    let stats: PostflopStats = serde_json::from_str(
+        r#"{"cbet":[80,60,40],"fold_to_bet":[65,60,55],"raise_bet":8,"donk":10}"#,
+    )
+    .unwrap();
+    // (the model bends what was solved)
+    (0..60).for_each(|_| s.iterate());
+    s.lock_profile(1, &stats, Some(1)).unwrap();
+    s.restart_after_locks(s.iteration);
+    (0..150).for_each(|_| s.iterate());
+    s.ensure_symmetric();
+    let gap = |c: &str| {
+        let branch = s.closer_at(&[act(1), act(1), card(c)]).unwrap();
+        before(&s, &branch).gap / branch.pot
+    };
+    let [h, c] = ["Th", "Tc"].map(gap);
+    assert!((h - c).abs() < 1e-6 && h < 0.005, "{h} on Th, {c} on Tc");
+}
+
+/// On a flop of one suit the other three can be swapped, so a lock two cards
+/// on stands for six pairs of cards. The branch has it on all of them, for the
+/// right hands, wherever it starts.
+#[test]
+fn a_lock_two_cards_on_is_on_every_card_it_stands_for() {
+    let mut config = from_the_flop(config(""));
+    config.board = "Ks8s4s".into();
+    let mut s = Solver::new(Arc::new(Spot::new(config).unwrap()));
+    s.iterate();
+    let river = |turn: &str, last: &str| {
+        let [t, r] = [turn, last].map(card);
+        vec![act(0), act(0), t, act(0), act(0), r]
+    };
+    // the ace-queen of the turn's suit always checks, that of the river's bets
+    let edits = [("AhQh", [1.0, 0.0]), ("AcQc", [0.0, 1.0])].map(|(combo, freqs)| HandEdit {
+        combo: combo.into(),
+        freqs: freqs.to_vec(),
+    });
+    let edits = edits.to_vec();
+    s.lock_node(
+        &river("Th", "9c"),
+        LockMode::Hands { edits },
+        "river".into(),
+    )
+    .unwrap();
+    s.iterate();
+    s.ensure_symmetric();
+    for turn in ["Th", "Tc", "Td"] {
+        for start in [vec![], vec![act(0)], vec![act(0), act(0), card(turn)]] {
+            let branch = Arc::new(s.closer_at(&start).unwrap());
+            let mut r = branch.solver(branch.spot(None, None).unwrap(), Storage::F32);
+            r.solver.iterate();
+            r.solver.ensure_symmetric();
+            for last in ["9h", "9c", "9d"] {
+                let path = river(turn, last);
+                let full = s.node_view(&path).unwrap();
+                let own = r.view(&path[start.len()..]).unwrap();
+                let suits = [&turn[1..], &last[1..]];
+                assert_eq!(own.locked, suits[0] != suits[1], "{path:?}");
+                assert_eq!(own.locked, full.locked, "{path:?}");
+                if !own.locked {
+                    continue;
+                }
+                for h in &own.players[0].hands {
+                    let was = full.players[0].hands.iter().find(|x| x.combo == h.combo);
+                    assert_eq!(h.strategy, was.unwrap().strategy, "{path:?} {}", h.combo);
+                }
+                for (suit, bets) in suits.iter().zip([0.0, 1.0]) {
+                    let combo = format!("A{suit}Q{suit}");
+                    let h = own.players[0].hands.iter().find(|x| x.combo == combo);
+                    assert_eq!(h.unwrap().strategy.as_ref().unwrap()[1], bets, "{path:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Ranges that get to the turn untouched can be alike in two suits which the
+/// solve tells apart: after 9c5s2s the 9d makes clubs and diamonds the same.
+/// A lock on one of two such rivers is still none on the other.
+#[test]
+fn a_lock_stays_on_its_own_card() {
+    let mut config = from_the_flop(config(""));
+    config.board = "9c5s2s".into();
+    config.tree.oop[0] = StreetSizing::default();
+    config.tree.ip[0] = StreetSizing::default();
+    let mut s = Solver::new(Arc::new(Spot::new(config).unwrap()));
+    s.iterate();
+    let turn = [act(0), act(0), card("9d")];
+    let alike = s.closer_at(&turn).unwrap().spot(None, None).unwrap();
+    assert_eq!(alike.suit_perms.len(), 2, "what this is about");
+    for on in ["3c", "3d"] {
+        let river = |last: &str| [&turn[..], &[act(0), act(0), card(last)]].concat();
+        let freqs = vec![0.1, 0.9];
+        s.clear_locks();
+        s.lock_node(&river(on), LockMode::Range { freqs }, "river".into())
+            .unwrap();
+        s.iterate();
+        s.ensure_symmetric();
+        let branch = Arc::new(s.closer_at(&turn).unwrap());
+        let mut r = branch.solver(branch.spot(None, None).unwrap(), Storage::F32);
+        r.solver.iterate();
+        r.solver.ensure_symmetric();
+        for last in ["3c", "3d"] {
+            let v = r.view(&river(last)[3..]).unwrap();
+            assert_eq!(v.locked, last == on, "{last}, locked on {on}");
+            let mut hands = v.players[0].hands.iter().filter(|h| h.valid > 0.0);
+            let held = hands.all(|h| (h.strategy.as_ref().unwrap()[1] - 0.9).abs() < 1e-5);
+            assert_eq!(held, last == on, "{last}, locked on {on}");
+        }
+    }
+}
+
 /// A model plays every decision of one player, and it was made for the sizes
-/// of the solve: nobody knows what it does against others.
+/// of the solve: nobody knows what it does against others. Closer has the same
+/// decisions, so the model comes along, unless it is mixed with better play.
 #[test]
 fn a_player_model_and_an_unfinished_lock_are_refused() {
     let mut s = solved(config(""), 0.5);
@@ -479,12 +734,16 @@ fn a_player_model_and_an_unfinished_lock_are_refused() {
     go_on(&mut s);
     // on the river IP can check behind a check: no decision comes after it
     let last = [act(0), act(0), card("Td"), act(0)];
-    for trust in [None, Some(0.5)] {
+    for trust in [None, Some(0.5), Some(1.0)] {
         s.set_trust(trust).unwrap();
         go_on(&mut s);
         for path in [&[][..], &[act(0)], &last] {
             let e = refused(&s, path);
             assert!(e.contains("player model"), "{trust:?} {path:?}: {e}");
+            match s.closer_at(path) {
+                Ok(b) => assert!(trust != Some(0.5) && b.lock_bytes() > 0),
+                Err(e) => assert!(trust == Some(0.5) && e.contains("Trust the read"), "{e}"),
+            }
         }
     }
     s.set_trust(None).unwrap();
@@ -494,8 +753,29 @@ fn a_player_model_and_an_unfinished_lock_are_refused() {
     s.add_fit(&[act(0)], &[0.5, 0.25, 0.25], "IP".into())
         .unwrap();
     go_on(&mut s);
-    let e = refused(&s, &[]);
-    assert!(e.contains("Least exploitable"), "{e}");
+    for no in [s.branch_at(&[]), s.closer_at(&[])] {
+        let e = no.err().unwrap();
+        assert!(e.contains("Least exploitable"), "{e}");
+    }
+}
+
+/// How close the solve plays is asked on every page that is read, so it is
+/// asked without copying the locks, and refused where solving closer is.
+#[test]
+fn a_look_takes_no_locks_along() {
+    let mut s = solved(config(""), 0.5);
+    let freqs = vec![0.5, 0.25, 0.25];
+    s.lock_node(&[act(0)], LockMode::Range { freqs }, "IP".into())
+        .unwrap();
+    for no in [s.look_at(&[]), s.closer_at(&[act(0)])] {
+        assert!(no.err().unwrap().contains("Solve again first"));
+    }
+    go_on(&mut s);
+    for (path, locked) in [(&[][..], true), (&[act(0)], true), (&[act(1)], false)] {
+        let (look, closer) = (s.look_at(path).unwrap(), s.closer_at(path).unwrap());
+        assert_eq!(before(&s, &look), before(&s, &closer));
+        assert_eq!((look.lock_bytes(), closer.lock_bytes() > 0), (0, locked));
+    }
 }
 
 #[test]

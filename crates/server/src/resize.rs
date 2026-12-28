@@ -1,6 +1,7 @@
-//! Browse's "other bet sizes" box: solve on from the decision on screen with
-//! other sizes for the player to act (`solver::resize`), one solve per menu
-//! asked for, and show any of them on the same page.
+//! Browse's "other bet sizes" box and "closer from here" above it: solve on
+//! from the decision on screen (`solver::resize`) and show the answer on the
+//! same page. With other sizes for the player to act that is one solve per
+//! menu asked for, closer is one solve with the sizes the solve has.
 //!
 //! The session's solver is only read, before the first solve: its strategies,
 //! locks and saves never change, however the work ends. Only the newest
@@ -13,7 +14,7 @@
 
 use std::{
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -24,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use solver::{
     check_plan::CheckPlan,
     query::{ActionView, PathStep},
-    resize::{Branch, Resized},
+    resize::{Branch, Resized, Worth},
     tree::{parse_sizes, BetSize},
     warm::WARM_CLOCK,
     NodeView, Solver,
@@ -35,12 +36,24 @@ use crate::{
     practice::named_solve,
     share,
     sweep::{warm_enabled, WARM_REACH},
-    why::{conflict, never_solved},
+    why::{conflict, leftover_hands, never_solved},
     ApiError, AppState,
 };
 
-/// Accuracy of every solve, % of the pot at the decision (as size sweeps).
+/// Accuracy of a solve with other sizes, % of the pot at the decision (as size
+/// sweeps).
 const TARGET: f64 = 0.15;
+/// Accuracy of a closer solve, or half of what the loaded play is off when
+/// that is less. Measured (before 1.86.1) at eight decisions of a flop and a
+/// turn: at 0.05% the range's shares are within 2 points of where they settle,
+/// at 0.15% within 6.
+const CLOSER: f64 = 0.05;
+/// An action that less of the range takes than this has leftovers behind it,
+/// not a range. Measured (before 1.86.1) on a flop solved to 0.27% and to 0.06%
+/// and a turn to 0.28% and to 0.02%: of the actions under 1% three in 32 were
+/// still taken about as often in the closer solve, of those from 2 to 5% 22 in
+/// 26.
+const LEFTOVERS: f32 = 0.01;
 const ROUNDS: u32 = 1000;
 /// Menus in one request, and sizes in one menu.
 const MENUS: usize = 8;
@@ -68,7 +81,7 @@ impl ResizeState {
         *lock_unpoisoned(&self.job) = Job::default();
     }
 
-    /// True while sizes are being compared.
+    /// True while a decision is solved on from.
     pub(crate) fn running(&self) -> bool {
         lock_unpoisoned(&self.job).status.running
     }
@@ -78,8 +91,8 @@ impl ResizeState {
         lock_unpoisoned(&self.job).status.running = true;
     }
 
-    /// The same for sizes somebody asked for. What the page starts by itself
-    /// does not count: it makes way for everything else.
+    /// The same for what somebody asked for. What the page starts by itself does
+    /// not count: it makes way for everything else.
     pub(crate) fn wanted(&self) -> bool {
         let job = lock_unpoisoned(&self.job);
         job.status.running && job.wanted
@@ -198,6 +211,8 @@ pub(crate) struct ResizeStatus {
     running: bool,
     /// How the solve stood it was read from (`standing`).
     state: String,
+    /// Solved with the loaded solve's own sizes: one menu, "".
+    closer: bool,
     /// The menus asked for, solved in this order; `rows` has the finished ones.
     menus: Vec<String>,
     /// Index of the menu that is being solved, and how close that solve is
@@ -212,6 +227,8 @@ pub(crate) struct ResizeStatus {
     ev: f64,
     gap: f64,
     own: Bets,
+    /// Said where the hands that get here cannot be relied on.
+    hands: String,
     rows: Vec<Row>,
     /// Index of the row with the highest EV.
     best: Option<usize>,
@@ -244,19 +261,24 @@ pub(crate) struct ResizeRequest {
     #[serde(default)]
     solve: Option<String>,
     /// One solve each: "75", or "33 75" for both sizes in one menu.
+    #[serde(default)]
     menus: Vec<String>,
+    /// Instead of `menus`: the solve's own sizes, closer.
+    #[serde(default)]
+    closer: bool,
     /// Asked for by the page itself, not by a click: only what takes a moment
     /// is started, and it makes way for whatever somebody asked for.
     #[serde(default)]
     by_itself: bool,
 }
 
-/// A name and the sizes it stands for.
-type Menu = (String, Vec<BetSize>);
+/// A name and the sizes it stands for; none: the solve's own.
+type Menu = (String, Option<Vec<BetSize>>);
 
+const RUNNING: &str = "A solve is running. This has to wait until it stops or finishes.";
 const TAKEN_OVER: &str = "Another window asked for something else, so this ended.";
 const REPLACED: &str = "Something else was asked for, or the solve has changed.";
-const GONE: &str = "These sizes are gone: the solve has changed, or others were compared since.";
+const GONE: &str = "This answer is gone: the solve has changed, or another was asked for since.";
 
 /// MB of memory a solve may take now, beside everything that is loaded.
 pub(crate) fn room_mb(in_use_mb: f64) -> f64 {
@@ -274,24 +296,27 @@ fn mb_of(solver: &Solver) -> f64 {
 
 /// Build one menu's tree if it fits in memory; it comes with the MB its solve
 /// will take.
-fn build(branch: &Branch, sizes: &[BetSize], room: f64) -> Result<(solver::Spot, f64), String> {
+fn build(
+    branch: &Branch,
+    sizes: Option<&[BetSize]>,
+    room: f64,
+) -> Result<(solver::Spot, f64), String> {
     let too_big = || {
         format!(
             "This needs more memory than is free now ({room:.0} MB). Try it on a later street, or with fewer sizes in Setup."
         )
     };
     let nodes = (room * 1e6 / crate::TREE_BYTES_PER_NODE) as usize;
-    let spot = branch
-        .spot(Some(sizes), Some(nodes.max(1000)))
-        .map_err(|e| {
-            if e.contains("max_nodes") {
-                too_big()
-            } else {
-                e
-            }
-        })?;
+    let spot = branch.spot(sizes, Some(nodes.max(1000))).map_err(|e| {
+        if e.contains("max_nodes") {
+            too_big()
+        } else {
+            e
+        }
+    })?;
     let storage = crate::storage_from_env();
-    let mb = (spot.arena_bytes_for(storage) + spot.tree_bytes()) as f64 / 1e6;
+    let bytes = spot.arena_bytes_for(storage) + spot.tree_bytes() + branch.lock_bytes();
+    let mb = bytes as f64 / 1e6;
     if mb > room {
         return Err(too_big());
     }
@@ -310,41 +335,179 @@ fn menus_of(asked: &[String]) -> Result<Vec<Menu>, String> {
             if sizes.is_empty() || sizes.len() > SIZES {
                 return Err(format!("One menu takes 1 to {SIZES} sizes."));
             }
-            Ok((text.trim().to_string(), sizes))
+            Ok((text.trim().to_string(), Some(sizes)))
         })
         .collect()
+}
+
+/// The open solve, and `path` in it. `solve` names the one it was read from.
+fn opened(
+    app: &AppState,
+    solve: Option<&String>,
+    path: Vec<PathStep>,
+) -> Result<(Arc<Mutex<Solver>>, From), ApiError> {
+    let (solver, name) = named_solve(app)?;
+    let stands = standing(app).filter(|_| solve.is_none_or(|s| *s == name));
+    let Some(state) = stands else {
+        return Err(conflict("Another spot was opened since then."));
+    };
+    if lock_unpoisoned(&app.status).state == "running" {
+        return Err(conflict(RUNNING));
+    }
+    Ok((solver, From { state, path }))
 }
 
 pub(crate) async fn start(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ResizeRequest>,
 ) -> Result<Json<ResizeStatus>, ApiError> {
-    let (solver, name) = named_solve(&state)?;
-    let stands = standing(&state).filter(|_| req.solve.as_ref().is_none_or(|s| *s == name));
-    let Some(stands) = stands else {
-        return Err(conflict("Another spot was opened since then."));
+    let (solver, from) = opened(&state, req.solve.as_ref(), req.path)?;
+    let menus = match req.closer {
+        false => menus_of(&req.menus).map_err(bad_request)?,
+        true if req.menus.is_empty() => vec![(String::new(), None)],
+        true => return Err(bad_request("Closer keeps the sizes of the solve.")),
     };
     if lock_unpoisoned(&state.status).busy() {
         return Err(conflict(
-            "A solve is running. Other bet sizes can be compared when it stops or finishes.",
+            "A solve is running. Other bet sizes and SOLVE CLOSER can wait until it stops or finishes.",
         ));
     }
-    let menus = menus_of(&req.menus).map_err(bad_request)?;
     if req.by_itself && share::busy(&state) {
         return Ok(Json(ResizeStatus::default()));
     }
     state.resize.end(None);
     let id = state.resize.ids.fetch_add(1, Ordering::SeqCst) + 1;
     state.resize.newest.store(id, Ordering::SeqCst);
-    let from = From {
-        state: stands,
-        path: req.path,
-    };
     let app = state.clone();
-    tokio::task::spawn_blocking(move || begin(&app, id, &solver, from, menus, !req.by_itself))
-        .await
-        .map_err(|e| bad_request(e.to_string()))?
-        .map(Json)
+    tokio::task::spawn_blocking(move || {
+        begin(&app, id, &solver, from, menus, req.closer, !req.by_itself)
+    })
+    .await
+    .map_err(|e| bad_request(e.to_string()))?
+    .map(Json)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LoadedRequest {
+    path: Vec<PathStep>,
+    /// As in `ResizeRequest`.
+    #[serde(default)]
+    solve: Option<String>,
+}
+
+/// How close the loaded solve plays a decision, asked for by the page itself: a
+/// status with nothing solved, empty (`pot` 0) beside other work. It ends when
+/// nobody waits for it: the page hung up, which drops this future.
+pub(crate) async fn loaded(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<LoadedRequest>,
+) -> Result<Json<ResizeStatus>, ApiError> {
+    struct HungUp(Arc<AtomicBool>);
+    impl Drop for HungUp {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    let (solver, from) = opened(&state, req.solve.as_ref(), req.path)?;
+    if share::busy(&state) {
+        return Ok(Json(ResizeStatus::default()));
+    }
+    let gone = Arc::new(AtomicBool::new(false));
+    let _hung_up = HungUp(gone.clone());
+    tokio::task::spawn_blocking(move || {
+        let read = read(&solver, &from, For::Look)?;
+        let going = || !gone.load(Ordering::Relaxed) && from.holds(&state);
+        let before = measure(&read.branch, &solver, &going)?;
+        Ok(Json(read.status(&from, &before)))
+    })
+    .await
+    .map_err(|e| bad_request(e.to_string()))?
+}
+
+/// What a decision is read out of the solve for.
+#[derive(Clone, Copy, PartialEq)]
+enum For {
+    Sizes,
+    Closer,
+    /// Only to say how close the solve plays it.
+    Look,
+}
+
+/// A decision read out of the open solve.
+struct Read {
+    branch: Arc<Branch>,
+    own: Bets,
+    /// `ResizeStatus::hands`.
+    hands: String,
+    /// MB the solve itself takes up.
+    held: f64,
+}
+
+impl Read {
+    /// The decision as the solve plays it, with nothing solved yet.
+    fn status(&self, from: &From, before: &Worth) -> ResizeStatus {
+        let b = &self.branch;
+        ResizeStatus {
+            state: from.state.clone(),
+            player: b.player,
+            pot: b.pot,
+            ev: before.ev[b.player as usize],
+            gap: before.gap,
+            own: self.own.clone(),
+            hands: self.hands.clone(),
+            ..Default::default()
+        }
+    }
+}
+
+/// Read the decision out of the session's solve. Other sizes are refused in a
+/// line that is hardly ever played, where closer is of most use.
+fn read(solver: &Mutex<Solver>, from: &From, what: For) -> Result<Read, ApiError> {
+    let path = &from.path;
+    let mut s = browse_lock(solver);
+    if s.iteration == 0 {
+        return Err(bad_request("Solve this spot first."));
+    }
+    s.ensure_symmetric();
+    let mut hands = String::new();
+    if what != For::Sizes {
+        let step = s.step_under(path, LEFTOVERS, false).map_err(bad_request)?;
+        hands = step.map_or(hands, |rare| leftover_hands(&s, &rare));
+    } else if let Some(rare) = s.rare_step(path).map_err(bad_request)? {
+        return Err(bad_request(never_solved(&s, &rare)));
+    }
+    let branch = match what {
+        For::Sizes => s.branch_at(path),
+        For::Closer => s.closer_at(path),
+        For::Look => s.look_at(path),
+    };
+    Ok(Read {
+        branch: Arc::new(branch.map_err(bad_request)?),
+        own: Bets::of(s.action_shares(path, &[]).map_err(bad_request)?),
+        hands,
+        held: mb_of(&s),
+    })
+}
+
+/// How the solve plays the decision, as long as `going` says so.
+fn measure(
+    branch: &Branch,
+    solver: &Mutex<Solver>,
+    going: &dyn Fn() -> bool,
+) -> Result<Worth, ApiError> {
+    let worth = branch.worth(|p, best| {
+        // a std mutex is not fair: step aside so a waiting Browse request gets it
+        std::thread::sleep(Duration::from_millis(2));
+        if !going() {
+            return Err(REPLACED.into());
+        }
+        branch.value(&browse_lock(solver), p, best)
+    });
+    worth.map_err(|e| match e == REPLACED {
+        true => conflict(REPLACED),
+        false => bad_request(e),
+    })
 }
 
 /// Read the decision out of the session's solve and start the work. Until it
@@ -355,61 +518,41 @@ fn begin(
     solver: &Mutex<Solver>,
     from: From,
     menus: Vec<Menu>,
+    closer: bool,
     wanted: bool,
 ) -> Result<ResizeStatus, ApiError> {
-    let (branch, own, held) = {
-        let mut s = browse_lock(solver);
-        if s.iteration == 0 {
-            return Err(bad_request("Solve this spot first."));
-        }
-        s.ensure_symmetric();
-        if let Some(rare) = s.rare_step(&from.path).map_err(bad_request)? {
-            return Err(bad_request(never_solved(&s, &rare)));
-        }
-        let branch = s.branch_at(&from.path).map_err(bad_request)?;
-        let own = Bets::of(s.action_shares(&from.path, &[]).map_err(bad_request)?);
-        (Arc::new(branch), own, mb_of(&s))
-    };
+    let what = if closer { For::Closer } else { For::Sizes };
+    let read = read(solver, &from, what)?;
     // a size that is no bet here is said before anything starts: the ones
     // after it would never be solved
-    for (_, sizes) in &menus {
-        branch.takes(sizes).map_err(bad_request)?;
+    for sizes in menus.iter().filter_map(|m| m.1.as_ref()) {
+        read.branch.takes(sizes).map_err(bad_request)?;
     }
     if wanted && app.resize.is_newest(id) {
         // the answers before this make room for it
         lock_unpoisoned(&app.resize.job).make_room();
     }
     // the first menu's tree says at once whether this can be done
-    let (spot, _) = build(&branch, &menus[0].1, room_mb(held)).map_err(bad_request)?;
+    let room = room_mb(read.held);
+    let (spot, _) = build(&read.branch, menus[0].1.as_deref(), room).map_err(bad_request)?;
     let work = spot.tree.data_size.iter().sum::<u64>();
     drop(spot);
     if !wanted && work > BY_ITSELF {
         return Ok(ResizeStatus::default());
     }
-    let before = branch.worth(|p, best| {
-        // a std mutex is not fair: step aside so a waiting Browse request gets it
-        std::thread::sleep(Duration::from_millis(2));
-        if !(app.resize.is_newest(id) && from.holds(app)) {
-            return Err(REPLACED.into());
-        }
-        branch.value(&browse_lock(solver), p, best)
-    });
-    let before = before.map_err(|e| match e == REPLACED {
-        true => conflict(REPLACED),
-        false => bad_request(e),
-    })?;
+    let newest = || app.resize.is_newest(id) && from.holds(app);
+    let before = measure(&read.branch, solver, &newest)?;
+    let target = match closer {
+        true => (before.gap / read.branch.pot * 100.0 / 2.0).clamp(0.01, CLOSER),
+        false => TARGET,
+    };
     let status = ResizeStatus {
         id,
         running: true,
-        state: from.state.clone(),
+        closer,
         menus: menus.iter().map(|m| m.0.clone()).collect(),
-        target_pct: TARGET,
-        player: branch.player,
-        pot: branch.pot,
-        ev: before.ev[branch.player as usize],
-        gap: before.gap,
-        own,
-        ..Default::default()
+        target_pct: target,
+        ..read.status(&from, &before)
     };
     {
         let mut job = lock_unpoisoned(&app.resize.job);
@@ -424,6 +567,7 @@ fn begin(
         };
     }
     let app = app.clone();
+    let Read { branch, held, .. } = read;
     std::thread::spawn(move || {
         let going = || loop {
             if !(app.resize.is_newest(id) && from.holds(&app)) {
@@ -438,7 +582,7 @@ fn begin(
             if wanted {
                 share::make_way(&app);
             }
-            run(&app.resize, id, &going, &branch, &menus, held)
+            run(&app.resize, id, &going, &branch, &menus, target, held)
         });
         let end = std::panic::catch_unwind(work)
             .unwrap_or_else(|p| Err(format!("This went wrong: {}", crate::panic_msg(p.as_ref()))));
@@ -453,14 +597,15 @@ fn begin(
     Ok(status)
 }
 
-/// Solve the menus one after the other, as long as `going` says so. `Ok` also
-/// when it was told to end.
+/// Solve the menus one after the other to `target`, as long as `going` says so.
+/// `Ok` also when it was told to end.
 fn run(
     state: &ResizeState,
     id: u64,
     going: &dyn Fn() -> bool,
     branch: &Arc<Branch>,
     menus: &[Menu],
+    target: f64,
     held: f64,
 ) -> Result<(), String> {
     let began = Instant::now();
@@ -468,7 +613,7 @@ fn run(
     let mut kept_mb = 0.0;
     for (at, (menu, sizes)) in menus.iter().enumerate() {
         let room = room_mb(held + kept_mb);
-        let (spot, mb) = build(branch, sizes, room)?;
+        let (spot, mb) = build(branch, sizes.as_deref(), room)?;
         let mut sub = branch.solver(spot, crate::storage_from_env());
         // two menus that come to the same bets (both all-in) are one row
         let actions = Bets::of(sub.plays()?).actions;
@@ -492,8 +637,8 @@ fn run(
         if known {
             continue;
         }
-        let size = match sizes[..] {
-            [BetSize::PotPct(x)] => Some(x),
+        let size = match sizes.as_deref() {
+            Some([BetSize::PotPct(x)]) => Some(*x),
             _ => None,
         };
         if let (Some(x), Some((y, near))) = (size, &last) {
@@ -511,7 +656,7 @@ fn run(
                 job.status.seconds = began.elapsed().as_secs_f64();
             });
         };
-        if !solve(&mut sub.solver, branch.pot, going, &watch) {
+        if !solve(&mut sub.solver, branch.pot, target, going, &watch) {
             if state.is_newest(id) {
                 state.forget(); // a lock changed, or a solve or a spot is new
             }
@@ -562,10 +707,16 @@ fn rank(status: &mut ResizeStatus) {
     }
 }
 
-/// Solve to `TARGET` of `pot`; false when `going` said to end.
-fn solve(solver: &mut Solver, pot: f64, going: &dyn Fn() -> bool, watch: &dyn Fn(f64)) -> bool {
+/// Solve to `target` % of `pot`; false when `going` said to end.
+fn solve(
+    solver: &mut Solver,
+    pot: f64,
+    target: f64,
+    going: &dyn Fn() -> bool,
+    watch: &dyn Fn(f64),
+) -> bool {
     let base = solver.iteration;
-    let mut plan = CheckPlan::postflop(base, TARGET);
+    let mut plan = CheckPlan::postflop(base, target);
     loop {
         if !going() {
             return false;
@@ -576,7 +727,7 @@ fn solve(solver: &mut Solver, pot: f64, going: &dyn Fn() -> bool, watch: &dyn Fn
             let pct = solver.exploitability() / pot * 100.0;
             plan.measured(it, pct);
             watch(pct);
-            if pct <= TARGET || it - base >= ROUNDS {
+            if pct <= target || it - base >= ROUNDS {
                 return true;
             }
         }
@@ -638,7 +789,7 @@ pub(crate) async fn node(
     let text = |p: &[PathStep]| serde_json::to_string(p).unwrap_or_default();
     if req.path.len() < from.len() || text(&req.path[..from.len()]) != text(&from) {
         return Err(bad_request(
-            "That is not after the decision these sizes are for.",
+            "That is not after the decision this was solved from.",
         ));
     }
     let view = tokio::task::spawn_blocking(move || sub.view(&req.path[from.len()..]))
@@ -708,6 +859,7 @@ mod tests {
             path,
             solve: None,
             menus: menus.iter().map(|m| m.to_string()).collect(),
+            closer: false,
             by_itself: false,
         }
     }
@@ -722,6 +874,18 @@ mod tests {
         menus: &[&str],
     ) -> Result<ResizeStatus, ApiError> {
         send(state, request(path, menus)).await
+    }
+
+    async fn closer(state: &Arc<AppState>, path: Vec<PathStep>) -> Result<ResizeStatus, ApiError> {
+        let mut req = request(path, &[]);
+        req.closer = true;
+        send(state, req).await
+    }
+
+    /// How close the loaded solve plays a decision.
+    async fn see(state: &Arc<AppState>, path: Vec<PathStep>) -> Result<ResizeStatus, ApiError> {
+        let req = LoadedRequest { path, solve: None };
+        loaded(State(state.clone()), Json(req)).await.map(|j| j.0)
     }
 
     /// What the page asks for without a click.
@@ -775,6 +939,74 @@ mod tests {
             .map(|p| s.node_view(p).unwrap())
             .collect();
         format!("{} {}", s.iteration, serde_json::to_string(&views).unwrap())
+    }
+
+    /// The solve has all but dropped OOP's bet by now.
+    #[tokio::test]
+    async fn a_rare_line_is_solved_closer_and_the_solve_stays() {
+        let (state, solver) = session(100);
+        let before = picture(&solver);
+        let bet = vec![act(1)];
+        let now = see(&state, bet.clone()).await.unwrap();
+        assert_eq!((now.id, now.running, now.rows.len()), (0, false, 0));
+        assert_eq!(now.state, stands(&state).await);
+        assert!(now.gap / now.pot > 0.005, "{now:?}");
+        let said = "OOP takes \"Bet 10 (50%)\" on the river ";
+        assert!(now.hands.starts_with(said), "{}", now.hands);
+        assert!(now.hands.contains("not reliable"), "{}", now.hands);
+        // no sizes are compared there
+        assert!(ask(&state, bet.clone(), &["50"]).await.is_err());
+        let first = closer(&state, bet.clone()).await.unwrap();
+        assert!(first.closer && first.running && first.target_pct <= CLOSER);
+        assert_eq!((first.gap, &first.hands), (now.gap, &now.hands));
+        assert!(state.resize.wanted(), "somebody pressed for it");
+        let st = ended(&state).await;
+        assert_eq!((st.error.as_str(), st.rows.len()), ("", 1));
+        assert!(st.rows[0].gap / st.pot * 100.0 <= st.target_pct + 1e-6);
+        // shown with the solve's own actions, here and further down
+        for path in [bet, vec![act(1), act(2)]] {
+            let own = show(&state, st.id, 0, path.clone()).await.unwrap();
+            let full = lock_unpoisoned(&solver).node_view(&path).unwrap();
+            let labels = |v: &NodeView| -> Vec<String> {
+                v.actions.iter().map(|a| a.label.clone()).collect()
+            };
+            assert_eq!(labels(&own), labels(&full));
+        }
+        assert!(before == picture(&solver));
+        // a line that is played has hands to go by
+        assert_eq!(see(&state, vec![act(0)]).await.unwrap().hands, "");
+    }
+
+    #[tokio::test]
+    async fn closer_keeps_the_solves_locks_until_one_changes() {
+        let (state, solver) = session(100);
+        let freqs = vec![0.75, 0.25];
+        lock_unpoisoned(&solver)
+            .lock_node(&[act(0)], LockMode::Range { freqs }, "IP".into())
+            .unwrap();
+        // the hands get there as they did without the lock
+        let e = closer(&state, vec![act(0)]).await.unwrap_err();
+        assert!(e.1.contains("Solve again first"), "{}", e.1);
+        for _ in 0..50 {
+            lock_unpoisoned(&solver).iterate();
+        }
+        let e = ask(&state, vec![act(0)], &["50"]).await.unwrap_err();
+        assert!(e.1.contains("locked"), "{}", e.1);
+        closer(&state, vec![act(0)]).await.unwrap();
+        let st = ended(&state).await;
+        assert_eq!(st.error, "");
+        let bets = st.rows[0].bets.freqs[0];
+        assert!((bets - 0.25).abs() < 1e-3, "{:?}", st.rows);
+        let v = show(&state, st.id, 0, vec![act(0)]).await.unwrap();
+        assert!(v.locked);
+        let gen = lock_unpoisoned(&state.session)
+            .as_ref()
+            .unwrap()
+            .lock_gen
+            .clone();
+        gen.fetch_add(1, Ordering::Relaxed);
+        let e = show(&state, st.id, 0, vec![act(0)]).await.unwrap_err();
+        assert_eq!(e.0, StatusCode::CONFLICT);
     }
 
     /// More menus than are solved before a test looks.
@@ -1002,11 +1234,17 @@ mod tests {
         assert!(e.1.contains("raises a bet"), "{}", e.1);
         assert_eq!(now(&state).await.id, 0);
         assert!(ask(&state, vec![act(7)], &["50"]).await.is_err());
+        assert!(see(&state, vec![act(7)]).await.is_err());
+        let mut both = request(vec![], &["50"]);
+        both.closer = true;
+        let e = said(send(&state, both).await);
+        assert!(e.1.contains("keeps the sizes"), "{}", e.1);
         // while the spot itself is being solved, or a line of it further
         lock_unpoisoned(&state.status).state = "running".into();
         let e = said(ask(&state, vec![], &["50"]).await);
         assert_eq!(e.0, StatusCode::CONFLICT);
         assert!(e.1.contains("A solve is running"));
+        assert_eq!(said(see(&state, vec![]).await).0, StatusCode::CONFLICT);
         lock_unpoisoned(&state.status).state = "done".into();
         lock_unpoisoned(&state.status).refining = true;
         let e = said(ask(&state, vec![], &["50"]).await);
@@ -1031,10 +1269,14 @@ mod tests {
         s.clear_locks();
         s.iterate();
         let branch = s.branch_at(&[]).unwrap();
-        let e = build(&branch, &parse_sizes("50").unwrap(), 0.0001)
-            .err()
-            .unwrap();
-        assert!(e.contains("more memory"), "{e}");
+        for sizes in [Some(&parse_sizes("50").unwrap()[..]), None] {
+            let e = build(&branch, sizes, 0.0001).err().unwrap();
+            assert!(e.contains("more memory"), "{e}");
+        }
+        drop(s);
+        // nobody waits for the answer any more
+        let e = measure(&branch, &solver, &|| false).unwrap_err();
+        assert_eq!(e.0, StatusCode::CONFLICT);
     }
 
     /// A flop is more than what starts without being asked for.
@@ -1055,7 +1297,9 @@ mod tests {
         let busy = |on: bool| lock_unpoisoned(&state.report).running = on;
         busy(true);
         assert_eq!(itself(&state, &["50"]).await.id, 0);
+        assert_eq!(see(&state, vec![]).await.unwrap().pot, 0.0);
         busy(false);
+        assert_eq!(see(&state, vec![]).await.unwrap().pot, 20.0);
         let st = itself(&state, &LONG).await;
         assert!(st.id > 0 && !state.resize.wanted());
         busy(true);

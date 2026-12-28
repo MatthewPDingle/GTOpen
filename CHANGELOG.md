@@ -2,6 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.114.0 - 2026-12-29
+
+- Browse now says how good the play on screen is. A solve works on a line as often as it is played. So after a bet it hardly ever makes, the play can be rough, even when the solve as a whole is close. Rest at a decision for a moment and "Closer from here", under "Find best size", says how far the play from there on is from perfect, in % of the pot.
+- SOLVE CLOSER solves on from that decision with the same bet sizes, until the play there is within about 0.05% of the pot of perfect play. SHOW puts it on the same page, with its hands and the streets after it. BACK TO THE SOLVE brings you back to where you were. On the turn and the river it takes seconds, on the flop it can take some minutes. It starts only when you press it. STOP ends it, and so does a step to another decision.
+- Both players keep the hands they bring to that decision in your solve. Behind a bet that is made less than 1% of the time those hands are leftovers, not a range. Solving closer cannot repair that, and the box says so: give the bet some weight in NODE LOCKING and solve again.
+- Your solve, your locks and your saves stay as they are. Locks from that decision on count in the closer solve too, and so does a player model, unless "Trust the read" is below 100%. After a lock change solve again first. It is for two players, and it waits while a solve runs.
+- WHY says "less than 0.1% of the time" about a bet that rare. It said "only 0.0%".
+- With a memory limit set by hand, a closer solve counts the locks it brings along too, so it stays under that limit.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.112.0 - 2026-12-29
 
 - WHY works with three players. Open a decision of a solved three-player spot in Browse and press WHY: it shows what a bet earns each hand more than a check, split by what the other two do after it. Both fold, one of them stays in and you play heads-up, or both stay in. With one opponent left it is folds or stays. Facing a bet, it compares the raise with the call.

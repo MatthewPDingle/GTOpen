@@ -227,7 +227,7 @@ impl Spot {
         }
 
         let num_hands = [hands[0].len(), hands[1].len()];
-        Spot::assemble(config, board, hands, strictness, |config, board| {
+        Spot::assemble(config, board, hands, None, strictness, |config, board| {
             TreeBuilder::build_with_options(&config.tree, board, num_hands, max_nodes, strictness)
         })
     }
@@ -235,11 +235,13 @@ impl Spot {
     /// What comes after one decision of a spot, as a spot of its own (see
     /// `resize.rs`). `hands` are those that get there, weighted by how often;
     /// `config` is the whole spot's with the board as it lies at the decision
-    /// (its two range texts describe the root and are not read).
+    /// (its two range texts describe the root and are not read). `swaps`, if
+    /// given, are the only suit swaps to look for.
     pub(crate) fn from_start(
         config: SpotConfig,
         board: Vec<Card>,
         hands: [Vec<HandInfo>; 2],
+        swaps: Option<&[[u8; 4]]>,
         start: &crate::tree::Start,
         sizes: Option<&[crate::tree::BetSize]>,
         max_nodes: Option<usize>,
@@ -247,7 +249,7 @@ impl Spot {
         let num_hands = [hands[0].len(), hands[1].len()];
         // the whole spot passed the checks when it was built, or was let through
         let strictness = Strictness::LenientLoad;
-        Spot::assemble(config, board, hands, strictness, |config, board| {
+        Spot::assemble(config, board, hands, swaps, strictness, |config, board| {
             TreeBuilder::build_from(&config.tree, start, sizes, board, num_hands, max_nodes)
         })
     }
@@ -257,6 +259,7 @@ impl Spot {
         config: SpotConfig,
         board: Vec<Card>,
         hands: [Vec<HandInfo>; 2],
+        swaps: Option<&[[u8; 4]]>,
         strictness: Strictness,
         build: impl FnOnce(&SpotConfig, &[Card]) -> Result<Tree, String>,
     ) -> Result<Spot, String> {
@@ -342,6 +345,9 @@ impl Spot {
             }
         }
         'perm: for pm in perm4 {
+            if swaps.is_some_and(|only| !only.contains(&pm)) {
+                continue;
+            }
             // board fixed setwise (each board card maps onto the board)
             for &c in &board {
                 if (board_mask & (1u64 << permute_card(c, &pm))) == 0 {

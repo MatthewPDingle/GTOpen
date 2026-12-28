@@ -2404,7 +2404,11 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
   .sg-summary:empty { display: none; }
   .sg-title + .info-dot { margin-right: auto; }
 }
-/* other bet sizes at a decision (resize.js) */
+/* closer from here and other bet sizes at a decision (resize.js) */
+.rz-closer { margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.rz-closer .bs-browse-head { min-height: 24px; margin-bottom: 0; }
+.rz-closer .bs-browse-head > :last-child:not(.info-dot) { margin-left: auto; }
+.rz-closer .rz-says { margin-top: 2px; }
 .rz-toggle { font: inherit; color: var(--ink); }
 .rz-box.open .lock-caret { transform: rotate(90deg); }
 .rz-box:not(.open) .bs-browse-head { margin-bottom: 0; }

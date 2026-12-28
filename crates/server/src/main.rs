@@ -282,7 +282,8 @@ struct AppState {
     report_queue: report_queue::ReportQueue,
     /// Browse's WHY view: the request being worked on and finished ones.
     why: why::WhyState,
-    /// Browse's "other bet sizes": the newest request and its solved menus.
+    /// Browse's "closer from here" and "other bet sizes": the newest request and
+    /// what was solved for it.
     resize: resize::ResizeState,
     /// My Hands: the run that checks played hands against their flop solves.
     hands: hands::HandsState,
@@ -7754,6 +7755,7 @@ async fn main() {
         .route("/api/why", post(why::why_view))
         .route("/api/why/progress", get(why::why_progress))
         .route("/api/resize", get(resize::status).post(resize::start))
+        .route("/api/resize/loaded", post(resize::loaded))
         .route("/api/resize/stop", post(resize::stop))
         .route("/api/resize/node", post(resize::node))
         .route("/api/lock", post(lock_node))

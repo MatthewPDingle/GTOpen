@@ -1,6 +1,7 @@
-// Browse's "other bet sizes" box (web/js/resize.js): what typed sizes mean,
-// what the comparison says, when it runs and what ends it, and the step to a
-// solved menu and back.
+// Browse's "other bet sizes" box and "closer from here" above it
+// (web/js/resize.js): what typed sizes mean, what the comparison and the closer
+// solve say, when they run and what ends them, and the step to a solved menu
+// and back.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -12,9 +13,9 @@ globalThis.document = {
   scrollingElement: {}, activeElement: null, hidden: false,
 };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
-const { readMenus, menuName, against, verdict, initResize, SIZES_LEVEL, USUAL } = await import('../web/js/resize.js');
+const { readMenus, menuName, against, verdict, closeness, closer, initResize, SIZES_LEVEL, CLOSER_LEVEL, USUAL } = await import('../web/js/resize.js');
 const { NEEDS_SERVER_LEVEL } = await import('../web/js/version.js');
-assert.ok(SIZES_LEVEL <= NEEDS_SERVER_LEVEL, 'the page asks for a server that can do it');
+assert.ok(SIZES_LEVEL < CLOSER_LEVEL && CLOSER_LEVEL <= NEEDS_SERVER_LEVEL, 'the page asks for a server that can do it');
 
 // one solve per word; a plus puts sizes in one menu
 assert.deepEqual(readMenus(USUAL), ['25', '33', '50', '75', '125']);
@@ -43,6 +44,17 @@ assert.match(verdict({ ...st, best: 0, rows: [st.rows[0]] }, 'BB'), /^33% is no 
 assert.match(verdict({ ...st, rows: [st.rows[0], { ...st.rows[1], same: ['a'] }] }, 'BB'), /^Best here: 75% \/ all-in, 0\.50 better/, 'two sizes, one bet');
 for (const s of [verdict(st, 'BB'), verdict(tied, 'BB')]) assert.doesNotMatch(s, /exploit/i);
 
+// closer: how far the play is from perfect, in % of the pot here
+const far = pct => closeness({ gap: pct, pot: 100 });
+assert.equal(far(8.27), 'The play here is rough: 8.3% of the pot from perfect play.');
+assert.equal(far(0.42), 'The play here is 0.42% of the pot from perfect play.');
+assert.equal(far(0.16), 'The play here is fine: 0.16% of the pot from perfect play.');
+assert.equal(far(0.001), 'The play here is fine: under 0.01% of the pot from perfect play.');
+const done = { pot: 200, ev: 41.9, gap: 16.6, closer: true, rows: [{ menu: '', ev: 52.39, gap: 0.09 }] };
+assert.equal(closer(done, 'BTN'), "Now 0.04% of the pot from perfect play, was 8.3%. BTN's EV here is 52.39, was 41.90.");
+// an EV the closer solve cannot tell from the old one is not news
+assert.equal(closer({ ...done, ev: 52.31 }, 'BTN'), 'Now 0.04% of the pot from perfect play, was 8.3%.');
+
 const act = (...i) => i.map(index => ({ type: 'action', index }));
 
 // ----- the box -----
@@ -69,18 +81,29 @@ const act = (...i) => i.map(index => ({ type: 'action', index }));
 
   // the server: one job, which it lets go of when the solve changes
   const none = { id: 0, running: false, rows: [], menus: [] };
-  const server = { job: none, state: 's/1/0', ids: 6, unasked: 'starts', refuse: null, sent: [], wait: 0 };
+  const server = { job: none, state: 's/1/0', ids: 6, unasked: 'starts', refuse: null, sent: [], wait: 0, rough: 16.6, busy: false };
   const row = (menu, ev, more) => ({ menu, same: [], actions: [`Bet ${menu}`], freqs: [0.4], ev, gap: 0.01, tie: false, kept: true, ...more });
   const change = more => { server.job = { ...server.job, ...more }; };
-  globalThis.fetch = async (url, { method, body }) => {
+  // how the solve plays a decision, once the box asks for that
+  const played = () => ({ pot: 200, ev: 41.9, gap: server.rough, hands: server.rough > 1 ? 'OOP <b>hardly</b> bets' : '' });
+  let looks = null; // the page's hold on the last look
+  let closes = false; // (an older server compares sizes only)
+  globalThis.fetch = async (url, { method, body, signal }) => {
     const ask = body ? JSON.parse(body) : null;
     if (method === 'POST') server.sent.push([url.replace('/api/resize', '') || '/', ask]);
+    if (url === '/api/resize/loaded') {
+      looks = signal;
+      if (server.wait) await new Promise(r => setTimeout(r, server.wait));
+      if (signal.aborted) throw new Error('hung up');
+      return { ok: true, json: async () => (server.busy ? { ...none, pot: 0 } : { ...none, ...played(), state: server.state }) };
+    }
     if (url === '/api/resize' && method === 'POST') {
       if (server.wait) await new Promise(r => setTimeout(r, server.wait));
       if (server.refuse) return { ok: false, status: 400, text: async () => server.refuse };
       if (ask.by_itself && server.unasked === 'nothing') return { ok: true, json: async () => none };
       server.job = { id: ++server.ids, running: true, state: server.state, menus: ask.menus, at: 0, exploit_pct: null, target_pct: 0.15,
-        pot: 20, ev: 10, gap: 0.01, own: { actions: ['Bet 13 (66%)'], freqs: [0.31] }, rows: [], best: null, error: '' };
+        pot: 20, ev: 10, gap: 0.01, own: { actions: ['Bet 13 (66%)'], freqs: [0.31] }, rows: [], best: null, error: '',
+        ...(closes && played()), ...(ask.closer && { closer: true, menus: [''], target_pct: 0.05 }) };
     } else if (url === '/api/resize/stop' && ask.id === server.job.id) change({ running: false, exploit_pct: null });
     const reply = server.job.state === server.state ? server.job : none;
     return { ok: true, json: async () => reply };
@@ -98,7 +121,7 @@ const act = (...i) => i.map(index => ({ type: 'action', index }));
         addEventListener(type, f) { this.on[type] = f; }, focus() { document.activeElement = this; }, setSelectionRange(...at) { this.cursor = at; } };
     },
     querySelectorAll() { return [...this.html.matchAll(/data-show="\d+"/g)].map(m => this.querySelector(`[${m[0]}]`)); } };
-  const text = () => (el.hidden ? '' : `${el.html} ${el.parts['#rz-run']?.innerHTML || ''}`.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim());
+  const text = () => (el.hidden ? '' : `${el.html} ${el.parts['#rz-run']?.innerHTML || ''} ${el.parts['#rz-near']?.textContent || ''}`.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim());
   const button = q => new RegExp(`<button[^>]*${q.startsWith('#') ? `id="${q.slice(1)}"` : q.slice(1, -1)}[^>]*>([^<]*)<`).exec(el.html);
   const label = q => (button(q) ? button(q)[1] + (/ disabled/.test(button(q)[0]) ? ' (off)' : '') : null);
   const press = q => { assert.ok(button(q) && !/off/.test(label(q)), `${q}: ${label(q)}`); el.querySelector(q).on.click(); };
@@ -107,7 +130,7 @@ const act = (...i) => i.map(index => ({ type: 'action', index }));
 
   const did = [];
   let running = false, onScreen = true;
-  const box = initResize(el, { posLabel: p => ['BB', 'BTN'][p], running: () => running, onScreen: () => onScreen,
+  const box = initResize(el, { posLabel: p => ['BB', 'BTN'][p], running: () => running, onScreen: () => onScreen, closes: () => closes,
     show: at => did.push(at), back: () => did.push('back'), reread: () => did.push('reread') });
   const hands = [{ reach: 1 }];
   const view = more => ({ node_type: 'action', street: 1, player: 1, solve: 's', state: server.state,
@@ -413,6 +436,233 @@ const act = (...i) => i.map(index => ({ type: 'action', index }));
   assert.deepEqual(sent().map(x => x[0]), ['/stop']);
   box.update(null, []);
   assert.equal(text(), '');
+
+  // ----- closer from here: a row above the box, folded or not -----
+  const near = '#rz-closer', fresh = unseen;
+  const begun = () => sent().filter(([url]) => url !== '/stop'); // (what ends is told twice)
+  const says = () => text().replace(/▸ Other bet sizes.*?\?/, ' ').replace(/\s+/g, ' ').trim();
+  const solved = more => change({ running: false, exploit_pct: null, rows: [{ menu: '', same: [], actions: [], freqs: [], ev: 52.39, gap: 0.09, tie: false, kept: true }], ...more });
+  await pass(400); // (the last work looks once more)
+  sent();
+  box.update(view(), at);
+  assert.equal(label(near), null, 'an older server cannot');
+  closes = true;
+  box.update(view(), []);
+  await pass(5000);
+  assert.deepEqual([label(near), sent()], [null, []], 'at the start of the spot it is the solve itself that goes on');
+  const line = fresh();
+  box.update(view(), line);
+  assert.equal(says(), 'Closer from here ? SOLVE CLOSER');
+  await pass(600);
+  assert.deepEqual(sent(), [], 'not before a rest');
+  await pass(100);
+  assert.deepEqual(sent(), [['/loaded', { path: line, solve: 's' }]]);
+  assert.equal(says(), 'Closer from here ? SOLVE CLOSER The play here is rough: 8.3% of the pot from perfect play. OOP &lt;b&gt;hardly&lt;/b&gt; bets');
+  // there and back: said at once, not measured again
+  box.update(view(), fresh());
+  box.update(view(), line);
+  assert.match(says(), /The play here is rough/);
+  await pass(5000);
+  assert.deepEqual(sent(), [], 'and no solve starts by itself');
+
+  // solved, stopped and shown with the one button
+  press(near);
+  assert.equal(label(near), 'STOP', 'at once, before the server has said a word');
+  await settle();
+  assert.deepEqual(sent(), [['/', { path: line, solve: 's', closer: true, by_itself: false }]]);
+  assert.match(says(), /Solving\.$/);
+  const pressed = el.querySelector(near);
+  change({ exploit_pct: 0.31 });
+  await pass(400);
+  assert.match(says(), /Solving: 0\.31% of the pot from perfect play, going to 0\.05%\.$/);
+  assert.equal(el.querySelector(near), pressed, 'only the line about it is written anew');
+  press(near);
+  await settle();
+  assert.deepEqual(sent(), [['/stop', { id: server.ids }]]);
+  assert.match(says(), /^Closer from here \? SOLVE CLOSER The play here is rough/);
+  press(near);
+  await settle();
+  solved();
+  await pass(400);
+  assert.equal(label(near), 'SHOW');
+  assert.match(says(), /Now 0\.04% of the pot from perfect play, was 8\.3%\. BTN's EV here is 52\.39, was 41\.90\./);
+  press(near);
+  await settle();
+  assert.deepEqual(did.splice(0), [{ id: server.ids, row: 0, i: 'closer', path: line, closer: true, name: 'The same sizes' }]);
+  box.showing('closer');
+  assert.equal(label(near), null);
+  assert.match(says(), /^Closer from here \? shown Now 0\.04%/);
+  box.showing('closer', true);
+  assert.equal(text(), '', 'further down that tree there is no box');
+  box.showing(0);
+  assert.equal(says(), '', 'nor a row beside other sizes: they are not how the solve plays');
+  box.showing(null);
+  assert.equal(label(near), 'SHOW');
+  sent();
+
+  // a step away and back loses nothing; what the server let go of since is
+  // solved again to be shown
+  box.update(view(), fresh());
+  assert.equal(label(near), 'SOLVE CLOSER');
+  box.update(view(), line);
+  assert.equal(label(near), 'SHOW');
+  server.job = { ...none, id: 900, state: server.state };
+  press(near);
+  await settle();
+  assert.deepEqual([sent().map(x => x[1].closer), label(near), did], [[true], 'STOP', []]);
+  solved();
+  await pass(400);
+  assert.deepEqual(did.splice(0).map(x => [x.id, x.i]), [[server.ids, 'closer']]);
+
+  // walking on ends what runs
+  const next = fresh();
+  box.update(view(), next);
+  press(near);
+  await settle();
+  sent();
+  box.update(view(), line);
+  await settle();
+  assert.deepEqual(sent(), [['/stop', { id: server.ids }]]);
+  box.update(view(), next);
+  assert.equal(label(near), 'SOLVE CLOSER');
+  // and hangs up on a look
+  server.wait = 300;
+  box.update(view(), fresh());
+  await pass(700);
+  assert.deepEqual([begun().length, looks.aborted], [1, false]);
+  box.update(view(), fresh());
+  assert.equal(looks.aborted, true);
+  await pass(300);
+  assert.doesNotMatch(says(), /The play here/, 'nor is its answer told here');
+  server.wait = 0;
+  // other work runs: no word, the button is there. Close play has none
+  server.busy = true;
+  box.update(view(), fresh());
+  await pass(700);
+  assert.equal(says(), 'Closer from here ? SOLVE CLOSER');
+  server.busy = false;
+  server.rough = 0.1; // of 200: 0.05%
+  box.update(view(), fresh());
+  await pass(700);
+  assert.equal(says(), 'Closer from here ? The play here is fine: 0.05% of the pot from perfect play.');
+  server.rough = 16.6;
+
+  // why it cannot be done is said here, also with the other box folded; how
+  // close the play is comes all the same
+  box.update(view(), fresh());
+  sent();
+  server.refuse = 'This needs more memory than is free now.';
+  press(near);
+  await settle();
+  assert.equal(says(), 'Closer from here ? SOLVE CLOSER This needs more memory than is free now.');
+  server.refuse = null;
+  await pass(5000);
+  assert.deepEqual(sent().map(x => x[0]), ['/', '/loaded']);
+  assert.match(says(), /The play here is rough: 8\.3% of the pot from perfect play\. This needs more memory/);
+  // so it does when STOP comes before the server has said a word
+  server.wait = 300;
+  box.update(view(), fresh());
+  press(near);
+  await settle();
+  press(near);
+  await pass(5000);
+  assert.deepEqual(sent().map(x => x[0]), ['/', '/stop', '/loaded']);
+  assert.match(says(), /^Closer from here \? SOLVE CLOSER The play here is rough/);
+  server.wait = 0;
+
+  // beside the open box: one thing is solved at a time
+  press('#rz-toggle');
+  // sizes typed during the rest wait for COMPARE, how close the play is does not
+  const [typed, seldom] = [fresh(), fresh()];
+  box.update(view(), typed);
+  await pass(600);
+  type('40');
+  await pass(600);
+  assert.deepEqual(sent(), []);
+  seen();
+  await pass(700);
+  assert.deepEqual(sent(), [['/loaded', { path: typed, solve: 's' }]]);
+  assert.match(says(), /The play here is rough/);
+  type('40 60');
+  await pass(5000);
+  assert.deepEqual(sent(), [], 'it is known');
+  // nor is it asked twice when they are typed while it is worked out
+  server.wait = 2000;
+  box.update(view({ street: 0 }), seldom);
+  await pass(700);
+  type('25 50');
+  await pass(5000);
+  assert.deepEqual([sent().map(x => x[0]), looks.aborted], [['/loaded'], false]);
+  server.wait = 0;
+  const turn = fresh();
+  box.update(view(), turn);
+  await pass(700);
+  assert.deepEqual(begun().map(x => x[0]), ['/'], 'sizes that start say how close it is, too');
+  assert.match(says(), /The play here is rough: 8\.3% of the pot/);
+  change({ rows: [row('25', 10.3)], best: 0, at: 1 });
+  await pass(400);
+  assert.deepEqual([label('#rz-go'), rows().length], ['STOP', 2]);
+  server.unasked = 'nothing';
+  box.update(view(), fresh());
+  await pass(700);
+  assert.deepEqual(begun().map(x => x[0]), ['/', '/loaded'], 'those that do not start leave it to be asked');
+  assert.equal(label(near), 'SOLVE CLOSER');
+  // pressed while sizes are compared: they end, those that are done stay
+  press('#rz-go');
+  await settle();
+  change({ rows: [row('25', 10.3)], best: 0, at: 1 });
+  await pass(400);
+  press(near);
+  await settle();
+  assert.deepEqual([label(near), label('#rz-go'), rows().length, label('[data-show="0"]')], ['STOP', 'COMPARE (off)', 2, 'SHOW (off)']);
+  sent();
+  el.querySelector('#rz-sizes').on.keydown({ key: 'Enter' });
+  press('#rz-toggle');
+  await settle();
+  assert.deepEqual([sent(), label(near)], [[], 'STOP'], 'folding the other box is no STOP for it');
+  solved();
+  await pass(400);
+  press('#rz-toggle');
+  await pass(5000);
+  assert.deepEqual([label(near), label('#rz-go'), begun()], ['SHOW', 'COMPARE', []]);
+  // nothing starts by itself where a closer answer is held
+  server.unasked = 'starts';
+  const held = fresh();
+  box.update(view(), held);
+  press(near);
+  await settle();
+  solved();
+  await pass(400);
+  sent();
+  box.update(view(), held);
+  await pass(5000);
+  assert.deepEqual(begun(), []);
+  press('#rz-toggle');
+
+  // a lock: what was solved with the old ones goes, and how close it was
+  server.state = 's/3/1';
+  box.update(view(), held);
+  assert.equal(says(), 'Closer from here ? SOLVE CLOSER');
+  await pass(700);
+  assert.deepEqual(sent().map(x => x[0]), ['/loaded']);
+  assert.match(says(), /The play here is rough/);
+  // the same while it is solved: the server ends it
+  press(near);
+  await settle();
+  server.state = 's/3/2';
+  box.update(view(), held);
+  assert.equal(label(near), 'STOP');
+  await pass(400);
+  assert.equal(says(), 'Closer from here ? SOLVE CLOSER The solve has changed, so this ended.');
+  // the solve is started again
+  running = true;
+  box.sync();
+  assert.equal(says(), 'Closer from here ? SOLVE CLOSER A solve is running. Solve closer when it stops or finishes.');
+  assert.equal(label(near), 'SOLVE CLOSER (off)');
+  running = false;
+  box.sync();
+  assert.equal(label(near), 'SOLVE CLOSER');
+  box.update(null, []);
   Object.assign(globalThis, { setTimeout: real.set, clearTimeout: real.clear });
 }
 
@@ -461,6 +711,9 @@ const { Browser } = await import('../web/js/browse.js');
   const note = name => { b.sizes = name && { name }; b.renderSizesNote(); return b.sizesNote.innerHTML.replace(/<[^>]*>/g, ' ').trim(); };
   assert.match(note('BB bets 75%'), /^OTHER SIZES +BB bets 75%, solved again from that decision with the ranges both players bring there\. +BACK TO THE SOLVE$/);
   assert.equal(b.sizesNote.style.display, 'flex');
+  b.sizes = { name: 'The same sizes', closer: true };
+  b.renderSizesNote();
+  assert.match(b.sizesNote.innerHTML.replace(/<[^>]*>/g, ' '), /CLOSER +The same sizes, solved closer from that decision with the ranges both players bring there\./);
   assert.equal(note(null), '');
   assert.equal(b.sizesNote.style.display, 'none');
 
@@ -552,22 +805,24 @@ const { Browser } = await import('../web/js/browse.js');
   const hooks = app.slice(app.indexOf('let comparesSizes = '), app.indexOf('// HANDS OF has a button per player'));
   const told = async (players, level, sizes, early = false) => {
     const out = {}, browser = { sizes, view: null, viewPath: act(0, 1) };
-    new Function('browser', 'spotPlayers', 'serverLevel', 'SIZES_LEVEL', 'browseBestSize', 'browseSizes', hooks)(browser, () => players,
-      Promise.resolve(level), SIZES_LEVEL, { update: v => { out.best = v; } }, { update: (v, path) => { out.box = v; out.path = path; }, showing: (...a) => { out.shown = a; } });
+    const can = new Function('browser', 'spotPlayers', 'serverLevel', 'SIZES_LEVEL', 'CLOSER_LEVEL', 'browseBestSize', 'browseSizes', `${hooks}\nreturn () => solvesCloser;`)(browser, () => players,
+      Promise.resolve(level), SIZES_LEVEL, CLOSER_LEVEL, { update: v => { out.best = v; } }, { update: (v, path) => { out.box = v; out.path = path; }, showing: (...a) => { out.shown = a; } });
     const read = () => { browser.view = 'view'; browser.onNodeChange('view', act(0, 1)); };
     if (early) read();
     await null;
     if (!early) read();
+    out.closes = can();
     return out;
   };
-  const [now, old] = [SIZES_LEVEL, SIZES_LEVEL - 1], path = act(0, 1);
-  assert.deepEqual(await told(2, now, null), { best: 'view', box: 'view', path, shown: [null, false] });
-  assert.deepEqual(await told(2, now, null, true), { best: 'view', box: 'view', path, shown: [null, false] }, 'read before the level was known');
+  const [now, old] = [CLOSER_LEVEL, SIZES_LEVEL - 1], path = act(0, 1), closes = true;
+  assert.deepEqual(await told(2, now, null), { best: 'view', box: 'view', path, shown: [null, false], closes });
+  assert.deepEqual(await told(2, now, null, true), { best: 'view', box: 'view', path, shown: [null, false], closes }, 'read before the level was known');
+  assert.deepEqual(await told(2, SIZES_LEVEL, null), { best: 'view', box: 'view', path, shown: [null, false], closes: false }, 'a server that compares sizes only');
   for (const n of [3, 4]) assert.equal((await told(n, now, null)).box, null, 'two players only');
   for (const early of [false, true]) assert.equal((await told(2, old, null, early)).box, null, 'an older server');
   // other sizes on the page: "find best size" is about the solve, and this box keeps its numbers
-  assert.deepEqual(await told(2, now, { i: 2, path: act(0, 1) }), { best: null, shown: [2, false] });
-  assert.deepEqual(await told(2, now, { i: 2, path: act(0) }), { best: null, shown: [2, true] });
+  assert.deepEqual(await told(2, now, { i: 2, path: act(0, 1) }), { best: null, shown: [2, false], closes });
+  assert.deepEqual(await told(2, now, { i: 2, path: act(0) }), { best: null, shown: [2, true], closes });
 
   // a card of a report and a hand of Practice are lines of the loaded solve:
   // they open there, whatever sizes were on the page
@@ -586,5 +841,5 @@ const { Browser } = await import('../web/js/browse.js');
   }
 }
 
-console.log('other bet sizes: ok');
+console.log('closer from here and other bet sizes: ok');
 process.exit(0); // a toast would keep it for five seconds

@@ -356,18 +356,42 @@ fn run(
     Ok(result)
 }
 
-/// Words for a decision that sits behind a step nobody was trained on.
-pub(crate) fn never_solved(solver: &Solver, rare: &RareStep) -> String {
+/// For a sentence about a rare step: who takes it, on which street, and how
+/// often.
+fn seldom(solver: &Solver, rare: &RareStep) -> (String, &'static str, String) {
     let who = match &solver.positions {
         Some(names) => names[rare.player as usize].clone(),
         None => ["OOP", "IP"][rare.player as usize].to_string(),
     };
     let street = ["flop", "turn", "river"][(rare.street as usize).min(2)];
+    let often = if rare.share < 0.001 {
+        "less than 0.1%".to_string()
+    } else {
+        format!("only {:.1}%", rare.share * 100.0)
+    };
+    (who, street, often)
+}
+
+/// Words for a decision that sits behind a step nobody was trained on.
+pub(crate) fn never_solved(solver: &Solver, rare: &RareStep) -> String {
+    let (who, street, often) = seldom(solver, rare);
     format!(
-        "Nothing after \"{}\" on the {street} is solved: {who} takes it only {:.1}% of the time. \
+        "Nothing after \"{}\" on the {street} is solved: {who} takes it {often} of the time. \
          To study this line, give that action some weight in NODE LOCKING on the {street} and solve again.",
-        rare.action,
-        rare.share * 100.0
+        rare.action
+    )
+}
+
+/// Words for solving on from such a decision: that makes the play right, not
+/// the hands that get there.
+pub(crate) fn leftover_hands(solver: &Solver, rare: &RareStep) -> String {
+    let (who, street, often) = seldom(solver, rare);
+    format!(
+        "{who} takes \"{}\" on the {street} {often} of the time, so the hands that get here are \
+         not reliable. Solving closer finds the right play for these hands, it does not change \
+         them. To study this line, give that action some weight in NODE LOCKING on the {street} \
+         and solve again.",
+        rare.action
     )
 }
 

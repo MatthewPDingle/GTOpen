@@ -192,7 +192,7 @@ export class Browser {
     this.seats = null;     // seat names of a multiway spot, in the order they act
     this.positions = null; // [first, last] position names of a two-player spot, else null
     this.view = null;
-    this.sizes = null;     // a decision solved again with other bet sizes is on screen (showSizes)
+    this.sizes = null;     // a decision solved again (other bet sizes, or closer) is on screen (showSizes)
     // a solve that is running (followSolve): its last status and its aim; how
     // accurate it was when what is on screen was read (`shown`), how many
     // solves had ended by then, when that was and how long it took; the last
@@ -492,7 +492,7 @@ export class Browser {
       this.liveNoteEl.className = 'stale-note live';
       this.liveNoteEl.style.display = 'none';
       this.els.matrix.before(this.liveNoteEl);
-      // and while other bet sizes than the solve's are shown (see showSizes)
+      // and while a decision solved again is shown (see showSizes)
       this.sizesNote = document.createElement('div');
       this.sizesNote.className = 'stale-note sizes';
       this.sizesNote.setAttribute('role', 'status');
@@ -1119,11 +1119,12 @@ export class Browser {
     else this.refresh({ still: true });
   }
 
-  // ----- other bet sizes at a decision (resize.js) -----
+  // ----- a decision solved on from (resize.js) -----
 
-  /** Show a decision solved again with other sizes, on this page: the line up
-   *  to it stays, and what comes after it is the new tree. `at`: { id, row,
-   *  path, name } of the solved menu. The loaded solve is untouched. */
+  /** Show a decision solved again with other sizes, or closer with its own, on
+   *  this page: the line up to it stays, and what comes after it is the new
+   *  tree. `at`: { id, row, path, name, closer } of the solved menu. The loaded
+   *  solve is untouched. */
   showSizes(at) {
     const { line, lineHistory } = this.sizes || this;
     this.sizes = { ...at, line, lineHistory };
@@ -1150,7 +1151,7 @@ export class Browser {
     this.refresh();
   }
 
-  /** Say above the grid that it shows other sizes, with the way back. */
+  /** Say above the grid what it shows in the solve's place, with the way back. */
   renderSizesNote() {
     const el = this.sizesNote;
     if (!el) return;
@@ -1158,8 +1159,9 @@ export class Browser {
     if (el._text === text) return;
     el._text = text;
     el.style.display = text ? 'flex' : 'none';
+    const [tag, how] = this.sizes?.closer ? ['CLOSER', 'closer'] : ['OTHER SIZES', 'again'];
     el.innerHTML = text
-      ? `<b class="sn-tag">OTHER SIZES</b><span>${esc(text)}, solved again from that decision with the ranges both players bring there.</span>` +
+      ? `<b class="sn-tag">${tag}</b><span>${esc(text)}, solved ${how} from that decision with the ranges both players bring there.</span>` +
         '<button type="button" class="btn sm">BACK TO THE SOLVE</button>' : '';
     el.querySelector('button')?.addEventListener('click', () => this.backToSolve());
   }
@@ -1339,7 +1341,7 @@ export class Browser {
     if (sizes) this.subgame?.hide(); // the line on screen is not one of the solve
     else this.subgame?.node(view, fetchPath, this.serverLevel, this.currentSpot?.());
     if (!still) this.onNodeChange?.(this.view, this.path); // e.g. Browse "find best size"
-    else this.onReread?.(this.view, this.path); // "other bet sizes": a solve may have ended
+    else this.onReread?.(this.view, this.path); // resize.js: a solve may have ended
     this.renderMatrix();
     this.renderLegend();
     this.renderHandsPanel();
@@ -1789,10 +1791,10 @@ export class Browser {
       el.appendChild(sumbar);
       this.renderDrill(el);
       if (this.multiway && !this.threeWayLocksSupported()) {
-        this.renderTwoOnly(el, ['Node locking', 'Find best size', 'Other bet sizes']);
+        this.renderTwoOnly(el, ['Node locking', 'Find best size', 'Closer from here', 'Other bet sizes']);
       } else if (!this.sizes) { // locks belong to the loaded solve
         this.renderLockControls(el, colors);
-        if (this.multiway) this.renderTwoOnly(el, ['Find best size', 'Other bet sizes']);
+        if (this.multiway) this.renderTwoOnly(el, ['Find best size', 'Closer from here', 'Other bet sizes']);
       }
     } else if (this.view.node_type === 'chance') {
       this.els.actionsTitle.textContent =

@@ -790,24 +790,7 @@ impl Solver {
                     // instead of indexing past the 2-slot buffer
                     Ok(_) if dealt.len as usize >= dealt.cards.len() => s.clone(),
                     Ok(c) => {
-                        // the card as CFR sees it on the canonical branch so far
-                        let cm = crate::cards::permute_card(c, &composed);
-                        let valid = self.spot.perms_fixing(&dealt);
-                        let mut rep = cm;
-                        let mut k_rep = None;
-                        for &k in &valid {
-                            let pc = crate::cards::permute_card(cm, &self.spot.suit_perms[k]);
-                            if pc < rep {
-                                rep = pc;
-                                k_rep = Some(k);
-                            }
-                        }
-                        if let Some(k) = k_rep {
-                            let pm = &self.spot.suit_perms[k];
-                            for s in composed.iter_mut() {
-                                *s = pm[*s as usize];
-                            }
-                        }
+                        let rep = self.canonical_card(c, &dealt, &mut composed);
                         dealt = dealt.push(rep);
                         PathStep::Card {
                             card: card_to_string(rep),
@@ -819,6 +802,31 @@ impl Solver {
             })
             .collect();
         (out, composed)
+    }
+
+    /// The card CFR deals for `card` of the browsed branch, on the canonical
+    /// branch with `dealt` out so far. `composed` maps the suits of the one
+    /// onto the other and takes this step in.
+    pub(crate) fn canonical_card(&self, card: u8, dealt: &Dealt, composed: &mut [u8; 4]) -> u8 {
+        if !self.use_isomorphism {
+            return card;
+        }
+        // the card as CFR sees it on the canonical branch so far
+        let cm = crate::cards::permute_card(card, composed);
+        let (mut rep, mut k_rep) = (cm, None);
+        for k in self.spot.perms_fixing(dealt) {
+            let pc = crate::cards::permute_card(cm, &self.spot.suit_perms[k]);
+            if pc < rep {
+                (rep, k_rep) = (pc, Some(k));
+            }
+        }
+        if let Some(k) = k_rep {
+            let pm = &self.spot.suit_perms[k];
+            for s in composed.iter_mut() {
+                *s = pm[*s as usize];
+            }
+        }
+        rep
     }
 
     /// Lock a node's strategy. Each mode recomputes the locked strategy from a

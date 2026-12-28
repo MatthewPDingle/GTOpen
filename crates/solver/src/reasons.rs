@@ -1517,6 +1517,18 @@ impl Solver {
     /// then sits in a line nobody was trained on, and nothing read there
     /// (strategies, EVs, reasons) is solved play.
     pub fn rare_step(&self, path: &[PathStep]) -> Result<Option<RareStep>, String> {
+        self.step_under(path, PLAYED, true)
+    }
+
+    /// The first step on the way to `path`'s decision that the acting range
+    /// takes less than `limit` of the time. Without `locked` a step the user
+    /// locked does not count.
+    pub fn step_under(
+        &self,
+        path: &[PathStep],
+        limit: f32,
+        locked: bool,
+    ) -> Result<Option<RareStep>, String> {
         let spot = &*self.spot;
         let canon = self.canonical_path(path);
         for (at, step) in canon.iter().enumerate() {
@@ -1538,7 +1550,12 @@ impl Solver {
                 takes += r * sigma[index * nh + i] as f64;
             }
             let share = if all > 0.0 { (takes / all) as f32 } else { 0.0 };
-            if share < PLAYED {
+            if share < limit {
+                // a lock sits on the branch of its suit group that is solved
+                let solved = self.walk_path(&self.canonical_path(&path[..at]))?;
+                if !locked && self.locks.contains_key(&solved.node_idx) {
+                    continue;
+                }
                 return Ok(Some(RareStep {
                     player: p as u8,
                     street: node.street,
