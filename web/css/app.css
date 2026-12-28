@@ -708,7 +708,9 @@ textarea {
 
 /* WHY: the reasons behind a bet (web/js/why.js). The reason word sits bottom
    left of a cell, under the bar it names. */
-.matrix.why .cell .sub { justify-content: flex-start; font-size: 10px; font-weight: 400; }
+/* words, not numbers: in the narrower font they fit a laptop's cells too */
+.matrix.why .cell .sub { justify-content: flex-start; padding: 2px 2px 2px 4px; font: 400 10px var(--font-body); }
+@media (max-width: 1400px) { .matrix.why .cell .sub { font-size: 9.5px; letter-spacing: -.015em; } }
 .legend .why-key { color: var(--ink-dim); }
 .legend .why-key b { color: var(--ink); font-weight: 400; }
 /* a decision where one of the two actions is hardly played: no reasons, a button that solves that line */
@@ -725,7 +727,8 @@ textarea {
 .why-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 2px 2px 8px; }
 .why-head b { font-family: var(--font-disp); font-size: 11px; letter-spacing: .14em; color: var(--ink); text-transform: uppercase; }
 .why-head span { font-family: var(--font-data); font-size: 10.5px; color: var(--ink-dim); }
-.why-head .info-dot { margin-left: 0; align-self: center; }
+.why-head .why-end { white-space: nowrap; }
+.why-head .info-dot { margin-left: 4px; vertical-align: middle; }
 .why-all { display: flex; height: 16px; border-radius: 3px; overflow: hidden; margin: 0 2px 4px; gap: 2px; }
 .why-all div {
   display: flex; align-items: center; justify-content: center; overflow: hidden;
