@@ -18,6 +18,7 @@ import { initRangeCopy, classEntries } from './range_copy.js';
 import { paintGridText } from './cell_text.js';
 import { actionText, formatPreflopView } from './preflop_actions.js';
 import { classAt, createPreflopLocks, discardMessage, lockStamp, LOCK_SERVER_LEVEL } from './preflop_locks.js';
+import { createEvGrid } from './preflop_ev_grid.js';
 import { blindSizes, blindPosts, smallBlindBb, unraisedWinner } from './preflop_blinds.js';
 import { createStraddle, preflopOrder, straddleConfig, straddleSeats } from './preflop_straddle.js';
 import { renderModelEvidence, renderEvidenceLink } from './model_evidence.js';
@@ -671,6 +672,13 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       startPolling();
     },
     solve: expected => solveTree(expected),
+  });
+  // the Strategy | EV switch above the grid: the EVs go over the painted strategy
+  const evGrid = createEvGrid({
+    seg: document.getElementById('pfl-valueseg'), note: document.getElementById('pfl-evnote'), grid: els.grid, legend: els.legend, cells: S.cells, api,
+    context: () => ({ level: serverLevel, charts: canon.on, running: S.solveRunning, cfg: JSON.parse(S.builtCfg || '{}') }),
+    repaint() { paintGrid(); renderLegend(S.view, S.colors); evGrid.show(S.view); },
+    resync: () => refresh(),
   });
 
   function resetGameControls(game) {
@@ -2063,6 +2071,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         continuation = detail;
       }
     }
+    evGrid.show(v);
     renderExportCard(continuation);
   }
 
@@ -2620,6 +2629,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const m = draft || S.model?.seats[i];
     if (!m) return;
     if (m.mode !== 'ruled' || !m.profile) return;
+    evGrid.leave(); // a range is painted over what the seat plays, not over EVs
     const editorMessage = message => { managerStatus.textContent = message; };
     S.editSeat = draft ? null : i;
     S.editBucket = 0;
@@ -3877,6 +3887,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     els.rangeSeg.innerHTML = '';
     els.legend.innerHTML = '';
     els.gridCap.innerHTML = '';
+    evGrid.show(null);
   }
 
   /** Repaint the persistent cells from the current view (Browse STRAT style:
