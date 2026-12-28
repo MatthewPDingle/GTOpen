@@ -159,6 +159,10 @@ struct Header {
     exploit_pct: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shape: Option<[u64; 3]>,
+    // Whether they come with how large each hand's regrets are. Small saves of
+    // the fork say it of groups of hands (`pack::Holds`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    regret_sizes: Option<bool>,
 }
 
 /// Nodes of the tree and numbers held for each player.
@@ -374,6 +378,7 @@ impl Solver {
             free_villain: None,
             exploit_pct,
             shape: Some(shape(&self.spot)),
+            regret_sizes: Some(true),
             ..self.header()
         };
         if let Some(r) = rnr {
@@ -425,6 +430,7 @@ impl Solver {
             free_villain: self.free_in_force().map(|f| f.villain),
             exploit_pct: None,
             shape: None,
+            regret_sizes: None,
         }
     }
 
@@ -549,9 +555,12 @@ impl Solver {
             solver.mark_sym_dirty();
         }
         if small {
-            let traces = has_traces(&magic);
+            let holds = pack::Holds {
+                traces: has_traces(&magic),
+                sizes: header.regret_sizes.unwrap_or(false),
+            };
             for play in Played::all(&solver) {
-                pack::read(&play, solver.algo, solver.iteration, traces, &mut r)?;
+                pack::read(&play, solver.algo, solver.iteration, holds, &mut r)?;
             }
             pack::at_end(&mut r)?;
             // it holds the branches the solver walks and no others

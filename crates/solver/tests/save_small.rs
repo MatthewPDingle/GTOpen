@@ -224,6 +224,38 @@ fn solving_goes_on_from_a_small_save() {
     }
 }
 
+/// Going on from an accurate solve must not undo it. With one regret size for
+/// all hands that play alike, as the fork's files have, the first of these got
+/// 1.3 times worse on the way, and other turns up to 5 times.
+#[test]
+fn going_on_from_an_accurate_save_does_not_make_it_worse() {
+    for board in ["KsQs2d7h", "8h7h3d2s", "Td9s6s4h"] {
+        let mut s = solved(board, 0, Storage::Compressed);
+        while pct(&s) > 0.05 {
+            for _ in 0..10 {
+                s.iterate();
+            }
+        }
+        let mut t = through_file(&s, &format!("accurate{board}"), Storage::Compressed);
+        let start = pct(&t);
+        let mut worst = start;
+        for _ in 0..20 {
+            for _ in 0..5 {
+                t.iterate();
+            }
+            worst = worst.max(pct(&t));
+        }
+        println!(
+            "{board}: {} rounds, {start}% of the pot, {worst}% at worst",
+            s.iteration
+        );
+        assert!(
+            worst < start * 1.2 && pct(&t) < start,
+            "{board}: {start}% of the pot became {worst}% on the way"
+        );
+    }
+}
+
 #[test]
 fn a_solve_that_never_ran_can_be_saved() {
     let mut s = solved("KsQs2d7h", 0, Storage::Compressed);

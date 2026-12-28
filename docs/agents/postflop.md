@@ -148,6 +148,10 @@ holds the whole solve.
   a 0 stays a 0. Files for three players go without it, and so do two-player
   files of the fork `gag0712/GTOpen`, which had this kind first. Those are
   opened and never written.
+- It also packs how large each hand's regrets are (`Street::sizes`; the header
+  says `regret_sizes`). One size for all hands that play alike, as in the fork's
+  files, looks as good from 0.3% of the pot, but an accurate solve then gets up
+  to 5 times worse before it gets better. Check a change here from 0.05% too.
 - The first line of a small save ends in a letter
   ([list](../technical_reference.md#save-lines)). Full saves go on counting.
 - With "trust the read" below 100% the play of the free villain (`rnr.rs`) is a

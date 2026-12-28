@@ -524,16 +524,19 @@ the algorithm inherited from a save.
 
 <a id="small-saves"></a>
 **Small saves.** For two and three players the app's SAVE writes another kind,
-20 to 50 times smaller, and `resume` and LOAD open both kinds. It holds how
+20 to 40 times smaller, and `resume` and LOAD open both kinds. It holds how
 often each hand takes each action, in steps of 1/960 (coarser for hands that
 hardly get to the decision), packed with an arithmetic coder, and only for the
 branches the solver walks (`crates/solver/src/pack.rs`). Strategy sums are
 worked out again from the play and the number of rounds; regrets start as the
-shares times the usual size of the regrets at the decision. A loaded solve plays
-what was saved to within 0.05 points on average, its exploitability is the same
-to within 0.005% of the pot, and going on from it takes about a tenth more
-rounds than going on from a full save (with a model at 60% trust 50 instead of
-40 and 55 instead of 35, on two turns). Saving a loaded solve again gives the
+shares times what each hand's regrets add up to, which is in the file to half an
+octave. A loaded solve plays what was saved to within 0.05 points on average, and
+its exploitability is the same to within 0.01% of the pot. Going on from it takes
+15 to 25% more rounds than going on from a full save (twelve turns, from 0.5, 0.2
+and 0.07% of the pot down to 0.4 times that), and it does not get worse on the
+way. EVs are the same to a few thousandths of the pot on lines that are played;
+where a player gets less than about once in 10,000 times they can be further off,
+as they follow from a range of rarest actions. Saving a loaded solve again gives the
 same file. Locks are kept to the last digit, as text in the header. A player
 model locks most decisions of its player, so with one the file is only 3 to 5
 times smaller. The header also has the accuracy the solve was measured at

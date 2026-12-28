@@ -3219,11 +3219,27 @@ fn a_small_save_of_the_fork_keeps_its_tree() {
     assert_ne!(trees[0], trees[1]);
 }
 
-/// Where the file of `a_small_save_of_the_first_version_opens` is kept.
+/// The file of `a_small_save_of_the_first_version_opens`.
 const FIRST: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/small_save_three_v2.bin"
+);
+/// The same solve as the fork gag0712/GTOpen wrote it, which had small saves
+/// first and one regret size for all hands that play alike.
+const FORK: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/small_save_three_v1.bin"
 );
+
+/// Opens `file` and sees that it plays as it says.
+fn opened_small_save(file: &[u8]) -> MwSolver {
+    let (s, hdr) = super::save::load(file, Storage::Compressed).unwrap();
+    assert_eq!((s.iteration, s.algo), (30, Algorithm::Dcfr));
+    let gap = s.exploitability().1.iter().sum::<f64>() / 3.0 / 30.0 * 100.0;
+    let was = hdr.exploit_pct_pot.unwrap();
+    assert!((gap - was).abs() < 0.02, "{gap}% of the pot, was {was}%");
+    s
+}
 
 /// A file written by the first version that had small saves (1.82.0). When
 /// this fails, people's saves no longer open: give the new kind a magic of its
@@ -3231,16 +3247,22 @@ const FIRST: &str = concat!(
 #[test]
 fn a_small_save_of_the_first_version_opens() {
     let file = std::fs::read(FIRST).unwrap();
-    let (s, hdr) = super::save::load(&file[..], Storage::Compressed).unwrap();
-    assert_eq!((s.iteration, s.algo), (30, Algorithm::Dcfr));
-    let gap = s.exploitability().1.iter().sum::<f64>() / 3.0 / 30.0 * 100.0;
-    let was = hdr.exploit_pct_pot.unwrap();
-    assert!((gap - was).abs() < 0.02, "{gap}% of the pot, was {was}%");
+    let s = opened_small_save(&file);
     // and is packed the same way again, behind the two lines
     let mut again = Vec::new();
     super::save::save_small(&s, None, &mut again).unwrap();
     let packed = |f: &[u8]| f.splitn(3, |b| *b == b'\n').nth(2).unwrap().to_vec();
     assert!(packed(&again) == packed(&file));
+}
+
+#[test]
+fn a_small_save_of_the_fork_opens() {
+    let s = opened_small_save(&std::fs::read(FORK).unwrap());
+    // and is saved again in the kind of today
+    let mut again = Vec::new();
+    super::save::save_small(&s, None, &mut again).unwrap();
+    super::save::check(Cursor::new(&again), None).unwrap();
+    super::save::load(&again[..], Storage::Compressed).unwrap();
 }
 
 #[test]
