@@ -1475,6 +1475,68 @@ fn hero_off_restores_explicit_frozen_seats() {
     );
 }
 
+/// A profile that calls with everything, everywhere.
+fn station() -> SeatProfile {
+    let call = || Some(flat_policy(1.0, 0.0));
+    SeatProfile {
+        buckets: (0..NUM_BUCKETS).map(|_| call()).collect(),
+        ..profile_with(BUCKET_UNOPENED, flat_policy(1.0, 0.0), "station")
+    }
+}
+
+/// Freezing the hero's own seat holds it as the table has it, as it was solved
+/// or as its profile plays. It used to be held at its best reply, and refused
+/// as unsolved right after HERO was set.
+#[test]
+fn the_heros_seat_is_frozen_as_the_table_solved_it() {
+    for profile in [None, Some(station())] {
+        for rounds in [0, 100] {
+            let what = format!("profile {}, {rounds} rounds of HERO", profile.is_some());
+            let mut s = legacy_solver(hu_limp_config(), table()).unwrap();
+            s.set_table(vec![false, false], vec![profile.clone(), None])
+                .unwrap();
+            (0..200).for_each(|_| s.iterate());
+            let solved = s.average_strategy(0);
+            s.set_hero(Some(0)).unwrap();
+            (0..rounds).for_each(|_| s.iterate());
+            s.set_table(vec![true, false], vec![None, None])
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!((s.hero, s.iteration), (None, 0), "{what}");
+            assert_eq!(s.seat_frozen, [true, false], "{what}");
+            let off = max_abs_diff(&s.average_strategy(0), &solved);
+            assert!(off < 1e-5, "{what}: off by {off}");
+        }
+    }
+}
+
+/// Where every other seat follows a profile, HERO needs no solve of the table
+/// before it, and the table then has no play for the hero's seat. Its best
+/// reply is held, the one strategy there is. A hero that has not been solved
+/// either is refused, and a refused table changes nothing.
+#[test]
+fn a_hero_the_table_never_solved_is_frozen_at_its_best_reply() {
+    let mut s = legacy_solver(hu_limp_config(), table()).unwrap();
+    s.set_table(vec![false, false], vec![None, Some(station())])
+        .unwrap();
+    s.set_hero(Some(0)).unwrap();
+    let before = s.arena_snapshot();
+    let err = s
+        .set_table(vec![true, false], vec![None, None])
+        .unwrap_err();
+    assert!(err.contains("solve first"), "{err}");
+    assert_eq!(s.hero, Some(0));
+    assert_eq!(s.seat_frozen, [false, true]);
+    assert!(s.seat_profiles[1].is_some());
+    assert!(s.arena_snapshot() == before);
+
+    (0..100).for_each(|_| s.iterate());
+    let solved = s.average_strategy(0);
+    s.set_table(vec![true, false], vec![None, None]).unwrap();
+    assert_eq!((s.hero, s.iteration), (None, 0));
+    assert_eq!(s.seat_frozen, [true, false]);
+    assert!(max_abs_diff(&s.average_strategy(0), &solved) < 1e-5);
+}
+
 /// REGRESSION: an explicitly frozen seat must be REFUSED as hero. Hero entry
 /// zeroes the hero's strategy sums ("converges fresh") and hero exit restores
 /// the pre-hero frozen flags, so pin BB -> set_hero(BB) -> hero off used to
