@@ -351,13 +351,10 @@ impl PreflopSolver {
             }
         }
         for (part, whole) in compact.seat_profiles.iter().zip(&self.seat_profiles) {
-            let of = |p: &'_ Option<SeatProfile>| {
-                p.as_ref()
-                    .and_then(|p| p.response.as_ref())
-                    .map(|r| &r.usual_prices)
-            };
-            if let (Some(part), Some(whole)) = (of(part), of(whole)) {
-                part.go_on_from(whole);
+            if let (Some(part), Some(whole)) = (part, whole) {
+                if let (Some(part), Some(whole)) = (&part.response, &whole.response) {
+                    part.usual_prices.go_on_from(&whole.usual_prices);
+                }
             }
         }
         for (local, &node) in original.iter().enumerate() {
