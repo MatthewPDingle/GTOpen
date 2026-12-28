@@ -4646,8 +4646,9 @@ fn six_max_dead_limps_do_not_swamp_btn_vs_3bet_range() {
 }
 
 /// A player who has put nothing in goes on a little more often once a raise
-/// was called, by a third at most. The shipped types once held the number of
-/// players who had called themselves: a nit went on with 59% of all hands.
+/// was called: up to 1.4 times as often in the measured types. The HandHQ
+/// types once held the number of players who had limped in: a nit went on with
+/// 59% of all hands.
 #[test]
 fn shipped_types_answer_a_called_raise_much_like_the_raise_alone() {
     let mut seen = 0;

@@ -16,8 +16,8 @@ Mapping (data field -> engine field):
                    limp-defence policy; limpers fold far less than cold seats)
   cont_vs_raise_bands = size bands from the cold fold rates: TO <= 3.5bb vs > 5bb
   cont_squeeze   = 100 - fold % COLD in a squeeze spot, as `squeeze` (who has
-                   called or limped himself folds far less, and the engine
-                   answers for him elsewhere)
+                   limped in himself folds far less, and the engine answers
+                   for him elsewhere)
   flatten        = naivete by type (not measurable from stats): fish 0.55-0.75,
                    regs 0.15-0.2, nits 0.3
   postflop.cbet[F,T,R]        = bet % with the initiative

@@ -229,7 +229,8 @@ the analysis (the 1.9 GB dataset lives in `T:\Dev\poker-data\phh\`,
 outside the repo).
 
 *Correction (2026-12-25).* "fold v squeeze" in the tables above is the fold of
-a player who had already called or limped himself. The engine asks for the
+a player who had already limped in (whoever called the raise itself only acts
+again after a re-raise, which counts as "v 3-bet"). The engine asks for the
 player who has put nothing in yet and faces a raise with callers in front, and
 the types were shipped with the other number, so a nit went on with 59% of all
 hands there. `report_phh.py` now gives both (`fold_vs_squeeze_cold`) and the

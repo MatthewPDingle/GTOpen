@@ -236,6 +236,46 @@ assert.equal(SR.sameSolve(rep, { spot_request: { board: 'As7h2d', positions: nul
 assert.equal(SR.sameSolve(rep, { spot_request: { board: 'As7h2d' }, iteration: 300 }), false);
 assert.equal(SR.sameSolve(rep, { spot_request: null, iteration: 290 }), false);
 
+// the same cards in another spot, or with play locked, are a report of their own
+{
+  const spot = { board: 'As7h2d', starting_pot: 6.5, positions: ['BB', 'BTN'] }, board = ['As', '7h', '2d'];
+  const lock = { path: [{ type: 'action', index: 0 }], line: ['Check'], player: 1, label: 'x', actions: ['Check', 'Bet 4.25 (65%)'], freqs: [0.1, 0.9] };
+  const list = { locks: [lock], profile: [0, 0] };
+  const locked = SR.settledOf(list), name = (s, x, plays, rates) => SR.reportName(board, path, 'turn', s, SR.settledKey(x, plays, rates));
+  assert.equal(SR.settledOf({ locks: [], profile: [0, 0] }), null);
+  assert.equal(SR.settledOf(null, 0.8), null, 'an older server has no list');
+  assert.equal(name(spot, null), name({ ...spot, positions: ['SB', 'CO'] }, null), 'the same spot again takes its place');
+  assert.ok(name(spot, null).startsWith('turn cards As7h2d a0,a1,a1 #'));
+  const other = SR.settledOf({ ...list, locks: [{ ...lock, freqs: [0.5, 0.5] }] });
+  const model = (n, trust = null) => SR.settledOf({ locks: [], profile: [0, 12] }, trust, { undo: [`Profile locks · IP = ${n}`, 'Profile locks · IP = Whale', 'Profile locks · OOP = Fish'] });
+  assert.equal(new Set([name(spot, null), name({ ...spot, starting_pot: 20 }, null), name(spot, locked), name(spot, other),
+    name(spot, model('Nit')), name(spot, model('Station')), name(spot, model('Nit', 0.8)), name(spot, model('Nit'), [], ['profile: turn stab 20%'])]).size, 8, 'one player model does not replace another');
+  assert.equal(name(spot, model('Nit')), name(spot, model('Nit', 1)), 'full trust is what an unset dial means');
+  assert.equal(name(spot, locked), name(spot, SR.settledOf(list, 0.8)), 'the dial says nothing about a lock');
+  // the range's own frequencies at a lock move while the solve runs on; how each hand plays there does not
+  const view = (reach, bet = 0.9) => ({ player: 1, players: [null, { hands: [{ combo: 'AhKh', reach, strategy: [1 - bet, bet] }] }] });
+  const moved = SR.settledOf({ ...list, locks: [{ ...lock, freqs: [0.13, 0.87] }] });
+  assert.equal(name(spot, locked, [SR.playAt(view(1))]), name(spot, moved, [SR.playAt(view(0.4))]), 'solved on: the same report again');
+  assert.notEqual(name(spot, locked, [SR.playAt(view(1))]), name(spot, locked, [SR.playAt(view(1, 0.8))]), 'one hand locked otherwise');
+  // what is read later has to come from the solve with the same play locked
+  const now = { spot_request: spot, iteration: 60 }, r = { spot, iteration: 60, settled: locked };
+  assert.equal(SR.sameSolve(r, now, SR.settledOf(list)), true);
+  assert.equal(SR.sameSolve(r, now, null), false); assert.equal(SR.sameSolve({ ...r, settled: null }, now, locked), false);
+  assert.equal(SR.sameSolve({ spot, iteration: 60 }, now, locked), true, 'a report from before says nothing about locks');
+  assert.equal(SR.sameSolve({ ...r, settled: model('Nit') }, now, model('Station')), false, 'another model');
+  assert.equal(SR.sameSolve({ ...r, settled: model('Nit') }, now, SR.settledOf({ locks: [], profile: [0, 12] })), true, 'a saved solve comes back without the name');
+  // and it says so
+  const pos = p => ['BB', 'BTN'][p], words = s => SR.settledTags(s, pos).map(t => t.word), tip = (s, i = 0) => SR.settledTags(s, pos)[i].tip;
+  assert.deepEqual(words(null), []); assert.deepEqual(words(locked), ['locked play']);
+  assert.equal(tip(locked), 'You locked play in this solve: BTN after Check (Check 10%, Bet 4.25 (65%) 90%). So the report shows the answer to that, not GTO.');
+  assert.match(tip({ ...locked, unsolved: true }), /90%\)\. It was not solved again after that, so all other play is still from before\.$/);
+  assert.equal(tip(model('Nit')), 'BTN plays the player model Nit in this solve, so the report shows play against that, not GTO.');
+  const four = SR.settledOf({ locks: [0, 1, 2, 3].map(() => ({ ...lock, line: [], actions: [], player: 0 })), profile: [3, 4] }, 0.8, { undo: ['Profile locks · OOP = Fish'] });
+  assert.deepEqual(words(four), ['player model', 'locked play']);
+  assert.match(tip(four), /^BB plays the player model Fish and BTN plays a player model in this solve, trusted 80%, /);
+  assert.match(tip(four, 1), /BB first to act; BB first to act; BB first to act; and 1 more\./);
+}
+
 // cards inside a name are written in their suit colours; plain words are left alone
 assert.equal(cardsHtml('Best size As7h2dQs BTN'),
   'Best size A<span class="suit-s">♠</span>7<span class="suit-h">♥</span>2<span class="suit-d">♦</span>Q<span class="suit-s">♠</span> BTN');

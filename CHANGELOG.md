@@ -2,11 +2,39 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.79.2 - 2026-12-28
+## 1.80.4 - 2026-12-28
 
-- Preflop Lab: the measured player types ("Data · Nit", "Data · TAG" and so on) called far too often when someone had raised and another player had called in front of them. They were using the number of players who had already called or limped themselves. A nit went on with 59% of all hands there and now does with 9%, a TAG with 16% instead of 53%, a loose-passive fish with 29% instead of 61%. All 19 types were measured again over the same 8 million hands.
+- Preflop Lab: the measured player types from HandHQ ("Data · Nit", "Data · TAG" and so on) called far too often when someone had raised and another player had called in front of them. They were using the number of players who had already limped in. A nit went on with 59% of all hands there and now does with 9%, a TAG with 16% instead of 53%, a loose-passive fish with 29% instead of 61%. All 19 types were measured again over the same 8 million hands.
 - The types from CoinPoker and Ignition were right and stay as they are.
-- A player model you made from one of these types keeps its old numbers. Make it again from the type, or change "fold vs squeeze %" yourself: 91 for a nit, 84 for a TAG, 71 for a loose-passive fish.
+- A player model you made from one of these types, and a seat you already gave one, keep the old numbers. Pick the type again and solve again, or change "fold vs squeeze %" yourself: 91 for a nit, 84 for a TAG, 71 for a loose-passive fish.
+- Refresh the page to get this.
+
+## 1.80.3 - 2026-12-28
+
+- Solving on the processor is faster on Macs with Apple silicon and on other processors with one thread per core: GTOpen now uses every core there. It used to run on half of them. On an M1 Max (10 cores) 40 rounds of a flop took 31 to 32 seconds instead of 47, with the same result.
+- Processors with two threads per core, such as most Ryzen desktops, use one thread per core as before.
+- Needs GTOpen restarted.
+
+## 1.80.2 - 2026-12-28
+
+- Turn and river reports: a report of the same cards no longer takes the place of one from another spot. Until now a report made after you locked a play, or in a 3-bet pot on the same flop, silently replaced the one you had. Only the same spot solved the same way still does.
+- Such a report says what it was read from: the pot is named in the library and over the report, with "locked play" or "player model" beside it when you had settled one of the two. Point at the word to see which play or which model.
+- Refresh the page to get this.
+
+## 1.80.1 - 2026-12-28
+
+- Setup: SOLVE solves two-player spots again. Since 1.79.0 it built the tree and then did nothing, the line at the top stayed at "not built", and a report could not be started from an open spot.
+- Refresh the page to get it.
+
+## 1.80.0 - 2026-12-28
+
+- My Hands: on the river, wherever you could bet, the opened hand has a new block, SIZES. It compares a check, 25, 50, 75, 100 and 150% of the pot, all-in and your own bet, and shows:
+  - how much more each size earns with your cards than a check, and what your choice gave up against the best one. Sizes that earn about the same all read BEST.
+  - what the other player folds, calls and raises against each size, by kind of hand.
+  - what each size earns as the one size of your whole range, and a chart of which of your hands like which size.
+- The list of mistakes counts as before: a size that earns less does not add to what a hand lost.
+- Hands you check from now on have it. A hand you checked before gets a SIZES button that solves its flop again.
+- Needs GTOpen restarted.
 
 ## 1.79.1 - 2026-12-28
 

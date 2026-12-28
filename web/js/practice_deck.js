@@ -17,6 +17,7 @@ import { inTheMix, lossOf, counted, NOISE_BB } from './hand_check.js';
 import { factsOf, contexts, leakKey } from './hand_leaks.js';
 import { replayFrames, rankWords } from './hand_replay.js';
 import { told, num, timeline } from './hand_words.js';
+import { placeOf } from './hand_sizes.js';
 import { RARE_STEP } from './preflop_reach.js';
 import { seatNames } from './seat_names.js';
 
@@ -89,6 +90,7 @@ export function graded(d, i) {
     rough: same && !!d.rough, aside: same && !!d.aside,
   };
   if (!same) delete out.why;
+  if (!same && d.sizes?.rows) out.sizes = { ...d.sizes, you: placeOf(d.sizes, d.actions[i]) };
   if (Array.isArray(d.whys)) out.whys = d.whys.filter(w => w.base === i || w.target === i);
   return out;
 }
