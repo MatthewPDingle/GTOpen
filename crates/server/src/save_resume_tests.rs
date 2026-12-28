@@ -331,7 +331,7 @@ async fn save_and_load_child() {
         let now = get_node(State(state.clone()), Json(NodeRequest { path })).await;
         let now = now.unwrap().0.view;
         let mut played = 0;
-        for (was, now) in was.players[0].hands.iter().zip(&now.view.players[0].hands) {
+        for (was, now) in was.players[0].hands.iter().zip(&now.players[0].hands) {
             assert_eq!(was.combo, now.combo);
             if let (Some(was), Some(now)) = (&was.strategy, &now.strategy) {
                 let near = was.iter().zip(now).all(|(a, b)| (a - b).abs() < 0.02);
