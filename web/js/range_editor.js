@@ -3,6 +3,7 @@
 import { cellInfo, cellCombos, comboIndex, weightsToText } from './cards.js';
 import { api } from './api.js';
 import { paintCellText } from './cell_text.js';
+import { pressed } from './line_keys.js';
 
 // the editor's orange (the middle of the gradient in app.css), for the text colour
 const FILL = { fillColor: '#ec8c29' };
@@ -100,11 +101,10 @@ export class RangeEditor {
     // only while the grid is on the page: Browse and the Preflop Lab have these keys for their locks
     document.addEventListener('keydown', e => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.defaultPrevented || !this.el.offsetParent) return;
-      // Korean or Russian letters turned on: the key itself says which one it is
-      const key = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : { KeyZ: 'z', KeyY: 'y' }[e.code];
-      if (key !== 'z' && key !== 'y') return;
+      const key = pressed(e);
+      if (key !== 'Z' && key !== 'Y') return;
       if (e.target.closest?.(`${TEXT_BOX}, [role="dialog"]`) || document.querySelector('dialog[open]')) return;
-      if (this.step(key === 'y' || e.shiftKey ? 'redo' : 'undo', true)) e.preventDefault();
+      if (this.step(key === 'Y' || e.shiftKey ? 'redo' : 'undo', true)) e.preventDefault();
     });
   }
 

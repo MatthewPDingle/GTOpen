@@ -21,6 +21,7 @@ use super::{
 };
 use crate::{
     cfr::{Algorithm, Discounts, RunOptions},
+    exit::Exit,
     scratch::Buf,
     store::{decode_i16, decode_u16, Storage, Store},
 };
@@ -101,34 +102,6 @@ fn decoded(store: &Store, b: Block) -> Buf {
 enum Pass {
     Train(Discounts),
     Measure,
-}
-
-/// Lets a long traversal be left before its end. Asked before every card
-/// that is dealt: a river has none and always runs to its end.
-pub(super) struct Exit<'a> {
-    quit: &'a (dyn Fn() -> bool + Sync),
-    /// Some branch was skipped, so what its ancestors add up is not whole.
-    left: AtomicBool,
-}
-
-impl<'a> Exit<'a> {
-    pub(super) fn when(quit: &'a (dyn Fn() -> bool + Sync)) -> Self {
-        Self {
-            quit,
-            left: AtomicBool::new(false),
-        }
-    }
-
-    pub(super) fn left(&self) -> bool {
-        self.left.load(Ordering::Relaxed)
-    }
-
-    pub(super) fn now(&self) -> bool {
-        if !self.left() && (self.quit)() {
-            self.left.store(true, Ordering::Relaxed);
-        }
-        self.left()
-    }
 }
 
 pub struct Mw4Solver {
