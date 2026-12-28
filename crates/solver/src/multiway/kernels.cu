@@ -1032,7 +1032,8 @@ extern "C" __global__ void mw_up_action_q(
 }
 
 // ---------------------------------------------------------------------------
-// ICM: opponents' order (multiway/icm.rs, eval.rs order_masses). Adds, for
+// ICM: opponents' order (multiway/icm.rs; the CPU's way is another one, see
+// side_in_order and all_in_order in eval.rs). Adds, for
 // each hand h of p, sum over intervals of dw * W + dt * T, where W / T are
 // the reach of disjoint opponent pairs (a of q, b of r) strictly inside the
 // interval with a stronger than / tied with b. Intervals: above h, below h

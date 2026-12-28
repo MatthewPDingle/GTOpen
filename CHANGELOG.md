@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.81.1 - 2026-12-28
+
+- Three players after the flop with tournament prizes solve several times faster on the processor. A round used to take six to thirteen times as long as for chips alone and now takes a third to a half longer. Cash games with a side game gain too, and the answers stay the same. Solves on a graphics card take as long as before.
+- Browse now shows EV and equity on the first street of such spots up to three times as big as before, the same limit as for chips.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.81.0 - 2026-12-28
 
 - My Hands checks flops that three players saw. Each one gets its own solve with the three ranges that reach it, the real pot and stacks and the bet sizes really used, and your decisions after the flop are graded: the solve's play with your cards, what you lost, and ODDS.
