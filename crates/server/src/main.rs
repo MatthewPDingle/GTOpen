@@ -1165,14 +1165,28 @@ fn mem_cap_is_manual() -> bool {
 /// Arena MB of the CURRENT session (0 when none) — validation now runs
 /// before the old session is dropped, so the dynamic memory cap gets this
 /// credited back (dropping the session frees it before the new arena is
-/// allocated). See `credit_mb`.
+/// allocated). See `credit_mb`. Less what the open Preflop Lab game takes,
+/// where the cap does not say so by itself (`lab_game_mb`).
 fn old_arena_credit_mb(state: &AppState) -> f64 {
     let old = lock_unpoisoned(&state.status)
         .tree
         .as_ref()
         .map(|t| t.arena_mb)
         .unwrap_or(0.0);
-    credit_mb(old)
+    credit_mb(old) - lab_game_mb(state)
+}
+
+/// What an open Preflop Lab game takes from the memory cap: it stays when a
+/// spot after the flop is replaced. Windows and Linux leave it out of the free
+/// memory. A Mac's cap counts all that GTOpen holds, so it is taken off here,
+/// as large as it gets once it is solved.
+fn lab_game_mb(state: &AppState) -> f64 {
+    if !cfg!(target_os = "macos") || mem_cap_is_manual() {
+        return 0.0;
+    }
+    let size = (lock_unpoisoned(&state.preflop).as_ref())
+        .and_then(|game| lock_unpoisoned(&game.status).size);
+    0.8 * size.map_or(0.0, |s| s.plan().ram_mb)
 }
 
 /// What the memory cap gains when an open spot of `arena_mb` makes room. A

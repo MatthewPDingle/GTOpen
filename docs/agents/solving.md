@@ -198,7 +198,9 @@ are added (`credit_mb`), since they go first. `mem_cap_beside_mb` is for memory
 on top of all that is open: a report, a size comparison, the check of My Hands,
 WHY's private copy, PCFR+'s third arena, a four-player save (read before the open
 spot goes). A new caller has to pick one of the two. `SOLVER_MEM_MB` stands in
-for both. The Preflop Lab takes 40% for its tables (`limit_arena_mb`).
+for both. The Preflop Lab takes 40% for its tables, and no more than 80% of what
+there is beside all that is open (`limit_arena_mb`, never under 2,000 MB for that):
+the open game stays until the new one is built.
 
 - LINUX AND WINDOWS say what is free, without what GTOpen holds, so there the
   two caps are the same number.
@@ -208,7 +210,8 @@ for both. The Preflop Lab takes 40% for its tables (`limit_arena_mb`).
   least five eighths of the machine unless they are wired or squeezed already.
   What GTOpen holds is in the number, so a Mac's credit is nothing
   (`gained_mb`). Counted twice, the next spot could be larger than the open one
-  by 80% of it.
+  by 80% of it. An open game of the Lab is in the number too, but it stays, so it
+  is taken off for a spot after the flop (`lab_game_mb`).
 - Not to be used on a Mac: the "inactive" pages as free memory (half of what a
   program has just written is among them), the purgeable ones on top of the
   inactive (they are among them), the resident size as what GTOpen holds (memory
