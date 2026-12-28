@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.90.0 - 2026-12-28
+## 1.92.0 - 2026-12-29
 
 - Walk a line in Browse and in the Preflop Lab with the keys of Practice: F folds, C checks or calls, A goes all-in, R makes the one bet or raise there is, and 1, 2 and 3 choose among several. ← (or Backspace) goes back a decision, → goes forward again. In Browse each action shows its key, in the Preflop Lab the tip on it says so.
 - Browse: + and − put the next higher or lower card on the turn or the river and stay at the decision you are looking at, so one press shows how the play changes with the card. Whose hands you see and the action you picked stay too. This works with two, three and four players.
@@ -11,7 +11,16 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - The keys also work while Korean, Russian, Greek or other letters are turned on, in Practice and for typing in a live hand too. They did nothing there.
 - Browse: a double click on the arrow of an action could go two decisions on. It is one step now.
 - Browse: the FILTER tag on an action you picked no longer covers its name.
-- Refresh the page to get this.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 437).
+
+## 1.90.0 - 2026-12-29
+
+- Preflop Lab: the grid can show what each hand makes, not only how it plays. Press EV above the grid. Green is better than folding, grey is a fold, red is worse than folding.
+- The numbers are in bb against folding, so a fold is 0, as in Browse. With payouts they are in ICM bb; there, and in side games, a big blind who can check for free has its EVs counted from the deal instead, and the line under the grid says so. Hover a hand to see what each action is worth and how often the hand takes it.
+- It works after a lock too, before you solve again: the EVs are for the ranges as they are now.
+- There are no EVs while a solve runs, on the ready-made charts, or with Trust the read under 100%. The page says why.
+- In a big game the first decision can take a few seconds, later ones are instant. Solving is as fast as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 454).
 
 ## 1.89.0 - 2026-12-28
 

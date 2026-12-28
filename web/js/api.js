@@ -180,8 +180,8 @@ export const api = {
   pfLockRedo: expected => pfEdit('locks/redo', expected),
   pfExport: path => req('POST', '/api/preflop/export', { path }),
   pfExport3: path => req('POST', '/api/preflop/export3', { path }),
-  // what each action is worth to each hand class (My Hands)
-  pfActionEvs: path => req('POST', '/api/preflop/action-evs', { path }),
+  // what each action is worth to each hand class (My Hands and Preflop Lab EV)
+  pfActionEvs: (path, opts) => req('POST', '/api/preflop/action-evs', opts ? { path, ...opts } : { path }),
   // My Hands: sessions of played hands and the worker that solves their flops
   handsList: () => req('GET', '/api/hands'),
   handsGet: (name, resultsOnly = false) => req('POST', '/api/hands/get', resultsOnly ? { name, results_only: true } : { name }),
