@@ -245,11 +245,16 @@ terminal evaluations instead of traversing the subtree twice); only seven-deuce
 games run a separate `avg` pass when `hands` are needed, and My Hands passes
 `"hands": false` at server level ≥ 56 so it skips `avg` altogether.
 
-- Both numbers count from the start of the hand, like `status.evs` and My Hands:
+- The grid counts from a fold, as Browse does (`foldEvs` in the page): a fold is 0,
+  green beats folding. Counted from the deal, four in five of the hands the big blind
+  rightly defends against a button raise were red. A seat that can only check loses what it has in when it
+  gives up; with prizes or a side game nobody has priced that, so there the grid stays
+  with the server's count and the line under it says so.
+- The server sends both numbers counted from the start of the hand, like `status.evs` and My Hands:
   in a game for chips a fold is worth exactly minus what the seat has in (0 with
   nothing in, -0.5 for the small blind, -1 for the big blind). Prizes and side
-  games also pay a folded seat by who wins, so there it is not. Browse and
-  `diagnostic_action_evs` count from a fold = 0 instead.
+  games also pay a folded seat by who wins, so there it is not. `diagnostic_action_evs`
+  counts from a fold = 0 instead.
 - `hand` (169) is the hand as the chart plays it, now and later: `traverse` mode 1
   from this decision. Over the first seat's range at the first decision it averages
   to that seat's EV as `evaluate` measures it. `status.evs` is measured just before

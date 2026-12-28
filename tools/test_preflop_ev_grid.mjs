@@ -6,7 +6,7 @@ import test from 'node:test';
 import { El, reply, until, wait, words } from './mini_dom.mjs';
 import { contrast, parseColor } from '../web/js/cell_text.js';
 import {
-  EV_SERVER_LEVEL, evBound, evColor, evExact, evLegend, evText, evTip, evUnit, foldEv, pathOf,
+  EV_SERVER_LEVEL, evBound, evColor, evExact, evLegend, evText, evTip, evUnit, foldEvs, pathOf,
 } from '../web/js/preflop_ev_grid.js';
 import { NEEDS_SERVER_LEVEL } from '../web/js/version.js';
 
@@ -71,24 +71,25 @@ const acts = [{ kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call 1.5 
 /** `na x 169` from one value (or function of the hand) per action. */
 const rows = (...each) => each.flatMap(v => Array.from({ length: 169 }, (_, h) => (typeof v === 'function' ? v(h) : v)));
 
-test('a fold has one price in a game for chips, and none that fits all hands with prizes', () => {
-  assert.equal(foldEv({ actions: acts }, rows(-1, 0.2, 0.4)), -1);
-  assert.equal(foldEv({ actions: acts }, rows(h => (h ? -1 : null), 0, 0)), -1, 'hands without a value do not count');
-  assert.equal(foldEv({ actions: acts }, rows(h => -1 + h / 1000, 0, 0)), null);
-  assert.equal(foldEv({ actions: acts }, rows(null, 0, 0)), null);
-  assert.equal(foldEv({ actions: acts.slice(1) }, rows(1, 2)), null, 'no fold to price');
+test('a fold is the grid\'s 0: each hand\'s own with prizes, what is in where a seat can only check', () => {
+  assert.deepEqual(foldEvs({ actions: acts }, rows(-1, 0.2, 0.4), 'bb'), Array(169).fill(-1));
+  const own = foldEvs({ actions: acts }, rows(h => -1 + h / 1000, 0, 0), 'ICM bb');
+  assert.deepEqual([own.length, own[0], own[168]], [169, -1, -0.832]);
+  const free = { actions: acts.slice(1), actor: 1, invested: [1, 1.25] };
+  assert.deepEqual(foldEvs(free, rows(1, 2), 'bb'), Array(169).fill(-1.25), 'the ante is in it');
+  assert.equal(foldEvs(free, rows(1, 2), 'ICM bb'), null, 'with prizes it goes by who wins');
+  assert.equal(foldEvs(free, rows(1, 2), 'bb incl. side game'), null);
 });
 
-test('the scale names its unit, its marks and what a fold costs', () => {
-  const html = evLegend(8, 'bb', -1);
+test('the scale names its unit, its marks and its 0', () => {
+  const html = evLegend(8, 'bb');
   assert.deepEqual([...html.matchAll(/<b style="left:(\d+)%">([^<]*)<\/b>/g)].map(m => [+m[1], m[2]]),
     [[0, '-8.0'], [25, '-2.0'], [50, '0'], [75, '+2.0'], [100, '+8.0']], 'a quarter of the end is half way out');
   assert.match(html, /linear-gradient\(90deg,hsl\(0 70% 50%\),.*hsl\(130 0% 24%\),.*hsl\(130 70% 50%\)\)/);
   assert.match(html, /<\/span>bb<\/span>/);
-  assert.match(html, /fold -1\.00/);
-  assert.match(html, /counted from the deal/);
-  assert.doesNotMatch(evLegend(8, 'ICM bb', null), /fold/);
-  assert.match(evLegend(8, 'ICM bb', null), /ICM bb/);
+  assert.match(html, /against folding: a fold is 0/);
+  assert.doesNotMatch(evLegend(8, 'ICM bb', false), /fold/);
+  assert.match(evLegend(8, 'ICM bb', false), /ICM bb.*counted from the deal/);
   assert.match(evLegend(0.5, 'bb'), />-0\.13</, 'a small scale has marks of two places');
   assert.doesNotMatch(evLegend(8, '<img src=x>'), /<img/);
 });
@@ -197,7 +198,7 @@ test('EV is asked for only when it is switched on, and painted over the strategy
   // a hand that is not here: no color, no number, and the words it has in the strategy view
   assert.deepEqual([look(DEUCES).bars, look(DEUCES).text, look(DEUCES).seen], ['', '', 0]);
   assert.match(look(DEUCES).tip, /almost never holds this here/);
-  assert.match(legend(), /-4\.0 -1\.0 0 \+1\.0 \+4\.0 bb fold 0\.00/);
+  assert.match(legend(), /-4\.0 -1\.0 0 \+1\.0 \+4\.0 bb · number = the hand's EV against folding/);
   assert.equal(note(), '');
 
   await strategy.click();
@@ -214,9 +215,10 @@ test('EV stays on along the line, asks for each decision once and leaves flops a
   await ev.click();
   await until('SB', () => look(AA).text === '+4.0');
   await chips(0)[1].click(); // SB raises
-  await until('BB', () => /BB to act/.test(els.nodeTitle.textContent) && look(5).text === '-1.0');
+  await until('BB', () => /BB to act/.test(els.nodeTitle.textContent) && look(5).text === '0.0' && look(AA).text === '+5.0');
   assert.deepEqual(asked, [[], [1]]);
-  assert.match(legend(), /fold -1\.00/);
+  assert.equal(look(KK).text, '+0.7', 'less than the blind is lost: better than a fold');
+  assert.match(look(AA).tip, /^AA: \+5\.00 bb\nFold: 0\.00 bb/);
   await chips(1)[1].click(); // and BB too: the flop
   await until('the flop', () => /^FLOP/.test(els.nodeTitle.textContent));
   assert.ok(seg.classList.contains('hidden'), 'a flop has a range, not a decision');
@@ -247,7 +249,7 @@ test('an answer that comes late is not painted on another decision, and only one
   assert.equal(look(5).text, '', 'SB\'s EVs are not BB\'s');
   assert.deepEqual(asked, [[], [1]]);
   hold[1]();
-  await until('BB\'s own', () => look(5).text === '-1.0');
+  await until('BB\'s own', () => look(5).text === '0.0' && look(AA).text === '+5.0');
   assert.equal(note(), '');
 
   // back to the strategy before the answer: it stays the strategy

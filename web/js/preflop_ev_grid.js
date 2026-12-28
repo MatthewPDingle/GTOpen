@@ -3,9 +3,10 @@
 //
 // The numbers come from POST /api/preflop/action-evs (preflop/ev_view.rs) and
 // are asked for only while EV is on, so walking the strategy costs nothing
-// extra. They count from the start of the hand, like the seats' EVs and like
-// My Hands: money already in the pot is in them, so in a game for chips a fold
-// is worth minus what the seat has put in, not 0.
+// extra. The server counts them from the start of the hand, like the seats' EVs
+// and like My Hands. The grid counts them from a fold here, as Browse does
+// after the flop: a fold is 0, above 0 beats folding, and the money already in
+// the pot is gone either way (`foldEvs`).
 //
 // `createEvGrid` draws over a grid the page has just painted with the strategy
 // (it keeps the bar heights and which hands are out of the range); the
@@ -77,27 +78,28 @@ export function evColor(ev, bound) {
 
 // ----- words -----
 
-/** What a fold costs here when it is the same for every hand, as in any game
- *  for chips; null when it depends on the hand, or there is no fold. */
-export function foldEv(view, evs) {
+/** What folding here is worth to each hand, in the server's count from the deal:
+ *  the grid's 0. A seat that can only check loses what it has in when it gives
+ *  up, in a game for chips. With prizes or a side game that also depends on who
+ *  wins the pot, which nobody has worked out where there is no fold: null, and
+ *  the EVs stay counted from the deal. */
+export function foldEvs(view, evs, unit) {
   const k = view.actions.findIndex(a => a.kind === 'fold');
-  const row = k < 0 ? [] : evs.slice(k * HANDS, (k + 1) * HANDS).filter(Number.isFinite);
-  if (!row.length) return null;
-  const low = Math.min(...row), high = Math.max(...row);
-  return high - low < 0.005 ? (low + high) / 2 : null;
+  if (k >= 0) return evs.slice(k * HANDS, (k + 1) * HANDS);
+  const put = view.invested?.[view.actor];
+  return unit === 'bb' && Number.isFinite(put) ? Array(HANDS).fill(-put) : null;
 }
 
 /** The scale under the grid: its colors, its marks and what they count. */
-export function evLegend(bound, unit, fold = null) {
+export function evLegend(bound, unit, fromFold = true) {
   const marks = [-1, -0.5, 0, 0.5, 1];
   const say = t => (t ? (bound < 1 ? evExact : evText)(evAt(t, bound)) : '0');
   const colors = Array.from({ length: 17 }, (_, i) => evColor(evAt(i / 8 - 1, bound), bound));
   return `<span class="key pfl-ev-key"><span class="pfl-ev-scale" role="img"
-      aria-label="Red loses, grey is 0, green wins. The ends are ${say(-1)} and ${say(1)} ${esc(unit)}.">
+      aria-label="${fromFold ? 'Red is worse than folding, grey is a fold, green is better' : 'Red loses, grey is 0, green wins'}. The ends are ${say(-1)} and ${say(1)} ${esc(unit)}.">
       <i style="background:linear-gradient(90deg,${colors.join(',')})"></i>${
       marks.map(t => `<b style="left:${(t + 1) * 50}%">${say(t)}</b>`).join('')}</span>${esc(unit)}</span>` +
-    (fold == null ? '' : `<span class="key"><i style="background:${evColor(fold, bound)}"></i>fold ${evExact(fold)}</span>`) +
-    `<span class="key dim">\u00b7 number = the hand's EV counted from the deal, with the blinds and antes it paid \u00b7 bar height = how much of the hand is still in the range</span>`;
+    `<span class="key dim">\u00b7 number = ${fromFold ? 'the hand\'s EV against folding: a fold is 0' : 'the hand\'s EV counted from the deal, with the blinds and antes it paid'} \u00b7 bar height = how much of the hand is still in the range</span>`;
 }
 
 /** A hand's tip: its EV, then how often it takes each action and what that is
@@ -166,8 +168,10 @@ export function createEvGrid({ seg, note, grid, legend, cells, api, context, rep
     const view = shown, key = keyOf(view), got = kept.get(key), { running, cfg } = context();
     // a hand the strategy view leaves out of the range stays as it is there
     const here = cells.map((cell, i) => (cell.classList.contains('empty') ? -1 : classAt(Math.floor(i / 13), i % 13)));
-    const evs = here.map(h => got?.hand[h]);
-    const bound = evBound(evs), unit = evUnit(cfg);
+    const unit = evUnit(cfg), folds = got && foldEvs(view, got.evs, unit);
+    const from = (ev, h) => (folds && Number.isFinite(ev) ? ev - folds[h] : ev);
+    const evs = here.map(h => from(got?.hand[h], h));
+    const bound = evBound(evs);
     cells.forEach((cell, i) => {
       const h = here[i], color = evColor(evs[i], bound), bars = cell.querySelector('.bars');
       bars.innerHTML = color ? `<div style="width:100%;background:${color}"></div>` : '';
@@ -176,13 +180,13 @@ export function createEvGrid({ seg, note, grid, legend, cells, api, context, rep
       if (h < 0 || !got || got.note) return;
       const each = row => view.actions.map((_, k) => row[k * HANDS + h]);
       const { tip, html } = evTip({ label: cell.querySelector('.tag').textContent, hand: evs[i], reach: view.reach[h],
-        actions: view.actions, freqs: each(view.strategy), evs: each(got.evs), unit });
+        actions: view.actions, freqs: each(view.strategy), evs: each(got.evs).map(ev => from(ev, h)), unit });
       cell.dataset.tip = tip;
       cell.dataset.tipHtml = html;
     });
     paintGridText(grid);
     const priced = evs.some(Number.isFinite), stuck = failed?.key === key;
-    legend.innerHTML = priced ? evLegend(bound, unit, foldEv(view, got.evs)) : '';
+    legend.innerHTML = priced ? evLegend(bound, unit, !!folds) : '';
     note.textContent = priced ? '' : got ? got.note || 'No EVs here: the other players almost never take this line.'
       : running ? 'EVs come when the solve stops.'
         : stuck ? failed.text : 'Working out the EVs\u2026';

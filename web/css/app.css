@@ -1821,7 +1821,7 @@ button.lb-go:hover { background: var(--panel2); }
 /* the EV view's color scale, with marks at its ends, its middle and a quarter
    of the way out in bb (the colors go by the square root) */
 #pfl-legend .pfl-ev-key { align-items: flex-start; flex-wrap: wrap; }
-.pfl-ev-scale { position: relative; flex: 0 0 auto; width: min(200px, calc(100% - 28px)); height: 27px; margin: 0 14px; }
+.pfl-ev-scale { position: relative; flex: 0 0 auto; width: 200px; max-width: calc(100% - 28px); height: 27px; margin: 0 14px; }
 #pfl-legend .pfl-ev-scale i { display: block; width: 100%; height: 12px; }
 .pfl-ev-scale b { position: absolute; top: 14px; transform: translateX(-50%); font-variant-numeric: tabular-nums; }
 #pfl-valueseg button { padding: 4px 12px; }
