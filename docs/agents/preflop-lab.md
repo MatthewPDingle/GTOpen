@@ -237,7 +237,9 @@ same number as the container rule in app.css). Narrower, it goes above the
 chart, so the chart never shrinks for it. Until the player folds or opens it,
 it is open beside the chart and folded above it. Their choice is kept in
 localStorage (`gtopen.pflLockOpen`). A pick in the chart never opens a folded
-box; its heading names the pick.
+box; its heading names the pick. A finger that picks a hand gets no tip over the
+chart but its numbers in the line under it
+([browse-and-page.md](browse-and-page.md#tips-and-a-finger)).
 
 In the solver tree, follow the strip to a decision. Leave the hands unpicked
 to set frequencies for the arriving range. Click cells or use arrows and

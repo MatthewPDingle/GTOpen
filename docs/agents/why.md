@@ -140,7 +140,9 @@ and a hand that mixes is told that balance sets how often it bets
 (`popFoot`). In a solved strategy no hand bets at a loss "for balance", so
 balance is never a part of the split. The reason word in a cell sits bottom
 left (`.matrix.why`), which `cell_text.js` reads from the style sheet
-(`remeasureGridText`). The reply is per combo and the page shows it per combo
+(`remeasureGridText`). In a window of up to 1,500 px it has a short form
+("denial", "semi", "stops") or is left out where the cell has no room
+(`cellWord`): half a word says less than the colour. The reply is per combo and the page shows it per combo
 too (the user's wish, 2026-12-04): the hover popup has the hand's combos
 together (`cellStory`, weighted by how often each bets), their total "bet −
 check" (`netOf`), and one line per combo (`comboStories`: bets, gains, costs,
