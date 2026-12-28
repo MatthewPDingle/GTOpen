@@ -799,7 +799,10 @@ fn busy(app: &AppState) -> bool {
     if lab.is_some_and(|st| lock_unpoisoned(&st).state == "running") {
         return true;
     }
-    hands::checking(app) || app.why.running() || multiway_api::running()
+    hands::checking(app)
+        || app.why.running()
+        || multiway_api::running()
+        || crate::multiway4_api::running()
 }
 
 enum Solved {

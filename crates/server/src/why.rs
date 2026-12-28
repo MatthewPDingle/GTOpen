@@ -382,6 +382,13 @@ fn line_copy(
     newest: &(dyn Fn() -> bool + Sync),
     set: &dyn Fn(WhyProgress),
 ) -> Result<Arc<Solver>, ApiError> {
+    // A short solve can finish before the watcher gets its first timeslice.
+    // Check synchronously too, including before caching an old session's copy.
+    let cancelled = || !newest() || moved() || lock_unpoisoned(&app.status).state == "running";
+    let conflict_reason = || conflict(if newest() { MOVED } else { SUPERSEDED });
+    if cancelled() {
+        return Err(conflict_reason());
+    }
     let actions = plan.unsolved();
     let from = Arc::downgrade(solver);
     {
@@ -435,8 +442,8 @@ fn line_copy(
         })
     };
     progress(0);
-    if !newest() {
-        return Err(conflict(SUPERSEDED));
+    if cancelled() {
+        return Err(conflict_reason());
     }
     app.share.stand_down();
     let (stop, over) = (AtomicBool::new(false), AtomicBool::new(false));
@@ -444,7 +451,7 @@ fn line_copy(
         // the solve only looks at the flag: something has to raise it
         sc.spawn(|| {
             while !over.load(Ordering::Relaxed) {
-                if !newest() || moved() || lock_unpoisoned(&app.status).state == "running" {
+                if cancelled() {
                     stop.store(true, Ordering::Relaxed);
                     return;
                 }
@@ -454,12 +461,9 @@ fn line_copy(
         let _over = Raise(&over);
         crate::report_solve_watch(&mut copy, rounds, target, &stop, &|it, _| progress(it));
     });
-    if stop.load(Ordering::Relaxed) {
-        if !newest() {
-            return Err(conflict(SUPERSEDED));
-        }
+    if stop.load(Ordering::Relaxed) || cancelled() {
         set(WhyProgress::default());
-        return Err(conflict(MOVED));
+        return Err(conflict_reason());
     }
     copy.ensure_symmetric();
     let copy = Arc::new(copy);

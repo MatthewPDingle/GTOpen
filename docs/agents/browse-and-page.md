@@ -11,8 +11,8 @@ equity, EQR) come from `rangeStats`, which the cards beside the equity graph
 use too, so the two cannot disagree; seven rows are the equity buckets of
 `EQA_LABELS` (`eqaKey` in `classify.js`, the FILTERS tab's rule), the share of
 each range by reach. Two players face each other across the row's name with
-bars growing out from the middle; three get a column each, and a folded
-player's column is empty. A bucket row is a filter row (`.cmp-row[data-key]`:
+bars growing out from the middle. With three or four, each player gets a
+column. A folded player's column is empty. A bucket row is a filter row (`.cmp-row[data-key]`:
 point to preview, click to keep), and the numbers stay the whole ranges'
 whatever filters are on. Page only.
 
