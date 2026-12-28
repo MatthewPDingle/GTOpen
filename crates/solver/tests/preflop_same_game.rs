@@ -1,7 +1,12 @@
 //! Games that could be set up before the straddle types were added must stay
 //! exactly the same games: the same tree, and the same numbers after the same
-//! number of CPU iterations. The fingerprints below were recorded on master
-//! 95e267aa7, before `PreflopConfig::straddle` existed.
+//! number of CPU iterations. The trees' fingerprints below were recorded on
+//! master 95e267aa7, before `PreflopConfig::straddle` existed.
+//!
+//! The solves' were recorded again on 2026-12-25: the CPU now adds up a pot
+//! of several players in 32-bit floats and another order (`CoupledDeck::
+//! equities`), which moves the last digits. That the numbers themselves
+//! stayed is checked against the plain 64-bit pass in `multiway.rs`.
 //!
 //! cargo test --release -p solver --test preflop_same_game
 //!
@@ -161,12 +166,12 @@ fn prints(cfg: serde_json::Value) -> (usize, u64, u64) {
 
 /// (nodes, tree fingerprint, fingerprint after the iterations) per game.
 const RECORDED: [(usize, u64, u64); 6] = [
-    (22, 0x3969b6a3b62a0013, 0x06acf88d7c5ed329), // heads-up 25 bb
-    (83092, 0x881fc40c0c8c7df2, 0xa4ec610e938cecc0), // 6 players 100 bb
-    (10331, 0xdba4b48afaa37bfb, 0x51f9a0b5148415f3), // 6 players, learned flop values
-    (130, 0x55f9f7cb30e214cd, 0xdeccc406ea2c900a), // 3 players, straddle on the button
-    (11566, 0x4e1cf53d0112ca02, 0x178c827f024cc5e3), // 6 players, UTG straddle, antes, stacks
-    (12362, 0x02acaedf2b9e707c, 0xf1f3604ab79ae379), // 8 players, UTG straddle, learned values
+    (22, 0x3969b6a3b62a0013, 0xdbe605e8020fbffe), // heads-up 25 bb
+    (83092, 0x881fc40c0c8c7df2, 0x66b8dd6f2b775af8), // 6 players 100 bb
+    (10331, 0xdba4b48afaa37bfb, 0x618c4975b2e8498a), // 6 players, learned flop values
+    (130, 0x55f9f7cb30e214cd, 0x2525e62f4b565b9c), // 3 players, straddle on the button
+    (11566, 0x4e1cf53d0112ca02, 0xa88cb40150ec50a2), // 6 players, UTG straddle, antes, stacks
+    (12362, 0x02acaedf2b9e707c, 0x0d2bf84175b63604), // 8 players, UTG straddle, learned values
 ];
 
 #[test]
