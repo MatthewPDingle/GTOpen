@@ -6,7 +6,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 - Practice one decision from Browse. DRILL HERE, under the actions, opens PRACTICE at the decision you are looking at: you play the player to act, get one hand after another there, and play each on to its end against the solve. Your answers are graded as in any other round.
 - The cards you get are the ones the solve brings to that decision, as often as it brings them. If "Your hands" in Practice is on CLOSE ONES, that counts here too.
-- The button shows for solved spots with two players, and not after an action the solve hardly ever takes: nobody has learned how to play on from there. It is not there either at a decision you locked or for a seat that plays a player model.
+- The button shows for solved spots with two players, and not after an action the solve hardly ever takes: nobody has learned how to play on from there. It is not there either at a decision you locked, for a seat that plays a player model, or after a lock change until you solve again.
 - Needs GTOpen restarted.
 
 ## 1.81.0 - 2026-12-28

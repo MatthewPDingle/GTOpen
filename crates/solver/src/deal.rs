@@ -223,10 +223,12 @@ impl Solver {
 
     /// True when the decision at `path` can be practiced: the solve gets there
     /// by actions the acting ranges take at least `PLAYED` of the time, there
-    /// is something to decide, and the user did not lock how it is played.
+    /// is something to decide, and the user did not lock how it is played. Not
+    /// while the solve is older than the locks: its play answers the game before.
     pub fn can_deal_at(&self, path: &[PathStep]) -> Result<bool, String> {
         let node = &self.spot.tree.nodes[self.walk_path(path)?.node_idx as usize];
         Ok(self.iteration > 0
+            && !self.locks_moved()
             && node.kind == KIND_ACTION
             && node.num_children > 1
             && !self.settled(path)?
@@ -248,6 +250,9 @@ impl Solver {
                 "you locked how this decision is played, so there is no answer to learn there"
                     .into(),
             );
+        }
+        if self.locks_moved() {
+            return Err("the locks changed since this was solved: solve again first".into());
         }
         if !self.can_deal_at(path)? {
             return Err("the solve hardly ever gets to this decision, so there is no play to practice there".into());
@@ -413,6 +418,13 @@ mod tests {
         };
         s.lock_node(&[], mode, String::new()).unwrap();
         s.ensure_symmetric();
+        let check = [PathStep::Action { index: 0 }];
+        // behind the lock the play is the one from before it until it is solved again
+        assert!(!s.can_deal_at(&check).unwrap());
+        let old = s.deal_at(&check, &mut rng).err().unwrap();
+        assert!(old.contains("solve again"), "{old}");
+        s.iterate();
+        s.ensure_symmetric();
         assert!(!s.can_deal_at(&[]).unwrap());
         let locked = s.deal_at(&[], &mut rng).err().unwrap();
         assert!(locked.contains("locked"), "{locked}");
@@ -420,7 +432,6 @@ mod tests {
             assert!(!s.deal_hand(0, 0, &mut rng).unwrap().path.is_empty());
         }
         // a player model on the last seat: only the other one has something to learn
-        let check = [PathStep::Action { index: 0 }];
         assert!(s.can_deal_at(&check).unwrap());
         let station = crate::query::PostflopStats {
             contextual_betting: None,
@@ -434,6 +445,7 @@ mod tests {
             bet_pct: None,
         };
         s.lock_profile(1, &station, Some(1)).unwrap();
+        s.iterate();
         s.ensure_symmetric();
         assert_eq!([0, 1].map(|p| s.plays_a_model(p)), [false, true]);
         assert!(!s.can_deal_at(&check).unwrap());

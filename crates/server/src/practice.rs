@@ -64,6 +64,15 @@ fn open_solve(state: &AppState) -> Result<Arc<Mutex<Solver>>, ApiError> {
     Ok(session_solver(state)?.0)
 }
 
+/// The name of a solve: a hand, and a decision Browse shows, belong to it.
+pub(crate) fn solve_name(solver: &Arc<Mutex<Solver>>, s: &Solver) -> String {
+    format!(
+        "{:x}-{}",
+        Arc::as_ptr(solver) as usize,
+        s.spot.tree.nodes.len()
+    )
+}
+
 /// Run `f` with the open solve locked, off the async threads. `f` also gets
 /// the name of this solve, which a deal hands to the page: a hand goes on only
 /// in the solve it was dealt from (`dealt_from`), since its steps mean
@@ -76,13 +85,9 @@ async fn with_solve<T: Send + 'static>(
     let solver = open_solve(state)?;
     tokio::task::spawn_blocking(move || {
         let mut s = lock_unpoisoned(&solver);
-        let name = format!(
-            "{:x}-{}",
-            Arc::as_ptr(&solver) as usize,
-            s.spot.tree.nodes.len()
-        );
+        let name = solve_name(&solver, &s);
         if dealt_from.is_some_and(|d| d != name) {
-            return Err("Another spot was opened since this hand was dealt.".into());
+            return Err("Another spot was opened since then.".into());
         }
         if s.iteration == 0 {
             return Err("The open spot is not solved yet.".into());
@@ -153,8 +158,8 @@ pub(crate) struct DealRequest {
     /// (Browse's DRILL HERE); `seat` and `street` then do not count.
     #[serde(default)]
     path: Option<Vec<PathStep>>,
-    /// The solve `path` was dealt from before: it means something else in
-    /// another one.
+    /// The solve `path` was read from (`solve` of `/api/node`): it means
+    /// something else in another one.
     #[serde(default)]
     solve: Option<String>,
 }

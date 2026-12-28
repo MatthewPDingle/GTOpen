@@ -2256,6 +2256,8 @@ struct NodeReply {
     view: solver::query::NodeView,
     /// PRACTICE can deal hands at this decision (`Solver::can_deal_at`).
     drill: bool,
+    /// The solve it was read from, for the drill.
+    solve: String,
 }
 
 async fn get_node(
@@ -2275,6 +2277,7 @@ async fn get_node(
         Ok::<_, String>(NodeReply {
             view: s.node_view(&req.path)?,
             drill: s.can_deal_at(&req.path)?,
+            solve: practice::solve_name(&solver, &s),
         })
     })
     .await

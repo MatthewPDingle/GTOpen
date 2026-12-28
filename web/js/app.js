@@ -1994,7 +1994,7 @@ const practice = initPractice({
 browser.onStreetReport = path => { showTab('reports'); reports.buildStreetReport(path, browser.pendingLockEdits > 0); };
 
 // Browse's DRILL HERE button at a decision
-browser.onDrill = (path, history) => practice.drill(path, history);
+browser.onDrill = (path, history, solve) => practice.drill(path, history, solve);
 
 // ---------------------------------------------------------------------------
 // State lines for controls this file does not drive

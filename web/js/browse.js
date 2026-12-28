@@ -1479,7 +1479,7 @@ export class Browser {
   }
 
   /** DRILL HERE: PRACTICE deals hands at this decision. Only where it can: the
-   *  server says so (`drill`: two players, solved, and a line the solve takes). */
+   *  server says so (`drill`: two players, solved with the locks as they are, and a line the solve takes). */
   renderDrill(el) {
     if (this.multiway || !this.view.drill || !this.onDrill || this.solveInfo?.().running) return;
     const b = document.createElement('button');
@@ -1487,8 +1487,8 @@ export class Browser {
     b.className = 'btn sm drill-here';
     b.textContent = 'DRILL HERE';
     b.dataset.tip = `Opens PRACTICE at this decision: you play ${this.posLabel(this.view.player)}, get one hand after another here, and play each to its end against the solve.`;
-    const path = this.path.slice(), { history } = this.view;
-    b.addEventListener('click', () => this.onDrill(path, history));
+    const path = this.path.slice(), { history, solve } = this.view;
+    b.addEventListener('click', () => this.onDrill(path, history, solve));
     el.appendChild(b);
   }
 
