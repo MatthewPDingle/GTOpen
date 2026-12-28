@@ -185,6 +185,7 @@ assert.deepEqual(await api.status(), replies['/api/mw/status']);
       lockNodeLabel: () => '',
       lockSummary: () => null,
       lockedCellsAt: () => new Set(),
+      live: {},
       ...over,
     });
 

@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.84.0 - 2026-12-28
+## 1.86.0 - 2026-12-28
 
 - Saved solves after the flop are 20 to 40 times smaller now, for two players and for three. A flop that took 2.7 GB takes about 120 MB. A solve with a player model gets 3 to 5 times smaller, because the model's plays are kept in full.
 - A save holds how often each hand takes each action, to about a tenth of a percent. Everything works as soon as you open it: every street, EVs, EXPLOIT, WHY, reports, your locks, and a player model you trust only in part. A new player model plays on an opened save as it would on the solve itself.
@@ -12,6 +12,29 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Your old saves open as before and stay as they are. Open one and press SAVE to make it small. An older GTOpen cannot open the new files.
 - Four-player solves are saved as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 414).
+
+## 1.85.1 - 2026-12-28
+
+- Preflop Lab: games with three or more players solve 3 to 10 times as fast on the processor, which is what GTOpen uses without an NVIDIA card. On a Mac with an M1 Max a round of a six-handed 100bb game with limps went from about 20 seconds to 3, and one of an eight-handed game with a straddle from 9 seconds to 1. On an Intel processor with four cores such games were about 5 times as fast, and games with three or four players 3 to 4 times. The accuracy checks got faster by as much.
+- The solves are as accurate as before, round for round. A hand that is a close call can come out mixed a little differently.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.85.0 - 2026-12-28
+
+- After the flop, Browse now opens by itself as soon as a solve is close enough to read, at about 1.5% of the pot. The solve goes on to your target underneath and ends with the same result as before. This works for two and for three players, not for four yet.
+- It opens once per solve, and only from Setup/Solve Postflop. If you are on another tab, you stay there. If you are typing, have changed the setup or have just clicked or scrolled, it waits.
+- While the solve runs, a line over the grid says how accurate the numbers you see are, and that how often a hand bets can still change a lot. They refresh by themselves as the solve gets better. Your line, the hand you picked, your filters and your place on the page stay as they are.
+- With two players you can set locks meanwhile, and the solve starts again with them. WHY and the turn and river reports wait for the end of the solve and say so.
+- With a graphics card, the first numbers of a big flop now wait until they say something, and much better ones follow sooner. Before, the first ones could stay on screen for a long time.
+- Without a graphics card, Browse now answers while a two-player solve runs. Before, a decision could stay empty until the solve was over.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 405).
+
+## 1.84.0 - 2026-12-28
+
+- Practice one decision from Browse. DRILL HERE, under the actions, opens PRACTICE at the decision you are looking at: you play the player to act, get one hand after another there, and play each on to its end against the solve. Your answers are graded as in any other round.
+- The cards you get are the ones the solve brings to that decision, as often as it brings them. If "Your hands" in Practice is on CLOSE ONES, that counts here too.
+- The button shows for solved spots with two players, and not after an action the solve hardly ever takes: nobody has learned how to play on from there. It is not there either at a decision you locked, for a seat that plays a player model, or after a lock change until you solve again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 411).
 
 ## 1.83.3 - 2026-12-28
 

@@ -482,8 +482,8 @@ same exploitability, before keeping any of them.
   showdown node. Check what `tree.rs` does today first.
 - **When averaging starts.** Start the strategy average late, or restart
   it once, and see whether a target is reached in fewer rounds.
-- **Browse before the solve is done.** Open Browse once a solve is within
-  about 1.5% of the pot and let it run on to its target underneath.
+- **Browse before the solve is done.** DONE 2026-12-28 for two and three
+  players (1.85.0, `web/js/live_solve.js`; docs/agents/browse-and-page.md).
 
 ### Study features
 
@@ -496,9 +496,6 @@ same exploitability, before keeping any of them.
   at the flop against the turn; and add a check that locks a solved
   preflop strategy into a larger game and reports what it gives up in
   bb/100.
-- **Practice from a Browse node.** The drill itself shipped in 1.60.0 as the
-  PRACTICE tab (your leaks, the open solve, preflop). Still open: a "Drill
-  here" button that starts it at the node Browse shows.
 - **Other bet sizes at a node, in place.** At any decision, re-solve the
   subtree with other sizes for the player to act and show the result on
   the same page, with one step back to the original. The ranges that

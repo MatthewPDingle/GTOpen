@@ -146,6 +146,10 @@ pub struct MwStatus {
     /// True when locks changed since the last completed solve step.
     pub locks_moved: bool,
     pub exploit_pct: f64,
+    /// How accurate the strategies Browse reads are while a solve runs (as in
+    /// the two-player status): None until this solve has some to show, and
+    /// again once the locks change.
+    pub shown_pct: Option<f64>,
     pub gaps: [f64; NP],
     pub evs: [f64; NP],
     pub elapsed_secs: f64,
@@ -512,6 +516,7 @@ fn install(
         solves: 0,
         locks_moved,
         exploit_pct: exploit.unwrap_or(0.0),
+        shown_pct: exploit,
         tree: Some(info),
         spot_request: Some(spot_request),
         ..Default::default()
@@ -676,6 +681,10 @@ async fn solve(
             st.gpu_note.clear();
             st.gpu = false;
             st.gpu_used_mb = 0.0;
+            // SOLVE once more goes on from the answer that is there, and Browse
+            // reads that until there is something newer
+            let goes_on = st.iteration > 0 && !st.locks_moved;
+            st.shown_pct = (goes_on && st.exploit_pct > 0.0).then_some(st.exploit_pct);
             st.history.clear();
         }
         let solver = sess.solver.clone();
@@ -767,6 +776,10 @@ fn record(
             0.0
         };
         st.gpu = gpu;
+        if !gpu {
+            // the processor solves on the very copy Browse reads
+            st.shown_pct = Some(pr.exploit_pct_pot);
+        }
         if st
             .history
             .last()
@@ -880,6 +893,15 @@ fn count(status: &Mutex<MwStatus>, sess_gen: u64, iteration: u32, elapsed: f64, 
         st.iteration = iteration;
         st.elapsed_secs = elapsed;
         st.iters_per_sec = (iteration - base) as f64 / elapsed.max(1e-9);
+    });
+}
+
+/// Browse reads the strategies just copied off the card: they are as good as
+/// the last accuracy check found.
+#[cfg(feature = "gpu")]
+fn shown(status: &Mutex<MwStatus>, sess_gen: u64) {
+    with_status_gen(status, sess_gen, |st| {
+        st.shown_pct = st.history.last().map(|h| h.exploit_pct);
     });
 }
 
@@ -1001,6 +1023,7 @@ fn run(
                                 let fresh = g.to_cpu()?;
                                 lock_unpoisoned(&solver).adopt_from_gpu(fresh)?;
                                 record(&status, sess_gen, &pr, base, true);
+                                shown(&status, sess_gen);
                                 with_status_gen(&status, sess_gen, |st| st.locks_moved = false);
                                 return Ok("done");
                             }
@@ -1014,6 +1037,7 @@ fn run(
                                         let fresh = g.to_cpu()?;
                                         lock_unpoisoned(&solver).adopt_from_gpu(fresh)?;
                                         record(&status, sess_gen, &pr, base, true);
+                                        shown(&status, sess_gen);
                                     }
                                     return Ok(if stopped() { "stopped" } else { "done" });
                                 }
@@ -1027,6 +1051,7 @@ fn run(
                                         st.iteration = g.iteration;
                                         st.history.clear();
                                         st.exploit_pct = 0.0;
+                                        st.shown_pct = None;
                                         st.gaps = [0.0; NP];
                                         st.evs = [0.0; NP];
                                     });
@@ -1084,13 +1109,15 @@ fn run(
                         if let Some(pr) = g.progress_until(elapsed(), Some(&quit))? {
                             measured = true;
                             plan.measured(g.iteration, pr.exploit_pct_pot);
+                            copies.measured(pr.exploit_pct_pot);
                             record(&status, sess_gen, &pr, base, true);
                             done = pr.exploit_pct_pot <= req.target_exploit_pct;
                         }
                     }
-                    if done || k >= req.max_iterations || copies.due() {
+                    if done || k >= req.max_iterations || copies.due_to_read() {
                         let fresh = copies.copied(|| g.to_cpu())?;
                         lock_unpoisoned(&solver).adopt_from_gpu(fresh)?;
+                        shown(&status, sess_gen);
                         synced = true;
                     }
                     if done {
@@ -1110,6 +1137,7 @@ fn run(
                         let fresh = g.to_cpu()?;
                         lock_unpoisoned(&solver).adopt_from_gpu(fresh)?;
                     }
+                    shown(&status, sess_gen);
                 }
                 return Ok(if done {
                     "done"
@@ -1177,6 +1205,7 @@ fn run(
                     if restarted {
                         st.history.clear();
                         st.exploit_pct = 0.0;
+                        st.shown_pct = None;
                         st.gaps = [0.0; NP];
                         st.evs = [0.0; NP];
                     }
@@ -1400,6 +1429,7 @@ fn sync_status_after_lock_edit(
     if moved_changed || s.locks_moved() {
         st.history.clear();
         st.exploit_pct = 0.0;
+        st.shown_pct = None;
         st.gaps = [0.0; NP];
         st.evs = [0.0; NP];
     }
@@ -2684,6 +2714,24 @@ mod lock_api_tests {
         .0;
         let _ = std::fs::remove_file(&path);
         assert_eq!(loaded_st.iteration, 25);
+        // SOLVE once more goes on from that answer: until something newer is
+        // measured (here at STOP) the status says how good that one is
+        assert!(loaded_st.exploit_pct > 0.0);
+        assert_eq!(loaded_st.shown_pct, Some(loaded_st.exploit_pct));
+        let _ = solve(
+            State(app.clone()),
+            Json(SolveRequest {
+                max_iterations: 100_000,
+                target_exploit_pct: 0.0,
+                check_every: Some(100_000),
+                engine: Some("cpu".into()),
+                algorithm: None,
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status().await.0.shown_pct, loaded_st.shown_pct);
+        let _ = stop().await;
         let Json(loaded_labels) = list_locks().await.unwrap();
         assert_eq!(loaded_labels.len(), 2);
 
@@ -2699,5 +2747,93 @@ mod lock_api_tests {
         assert_eq!(c["history"]["locked_nodes"], 0);
 
         drop_session();
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    use solver::{query::LockMode, tree::parse_sizes};
+
+    /// A turn solved on the processor, then once more, with locks set in
+    /// between or not and with somebody looking at the second solve or not:
+    /// the status and three decisions at the end, and how often it was looked at.
+    fn solved(look: bool, lock: bool) -> (MwStatus, Vec<String>, usize) {
+        let bets = parse_sizes("66").unwrap();
+        let spot = MwSpot::new(MwSpotConfig {
+            // spades and diamonds are alike here: a look fills the twin branches
+            board: "Kh9h5h2c".into(),
+            ranges: ["AA,KQs,QJs,99", "KK,QQ,AKs,JTs", "JJ-99,AQs,T9s"].map(String::from),
+            tree: MwTreeConfig::uniform(30.0, 45.0, &bets, &bets),
+            seats: None,
+        })
+        .unwrap();
+        let solver = Arc::new(Mutex::new(MwSolver::new(
+            Arc::new(spot),
+            Storage::Compressed,
+        )));
+        let status = Arc::new(Mutex::new(MwStatus::default()));
+        let solve = || {
+            let [stop, discard] = [(); 2].map(|_| Arc::new(AtomicBool::new(false)));
+            let (solver, status) = (solver.clone(), status.clone());
+            let req = SolveRequest {
+                max_iterations: 24, // (a lock restarts a solve of more than 20)
+                target_exploit_pct: 0.0,
+                check_every: None,
+                engine: None,
+                algorithm: None,
+            };
+            std::thread::spawn(move || run(solver, stop, discard, status, 0, req, "cpu".into()))
+        };
+        assert_eq!(solve().join().unwrap(), Ok("done"));
+
+        let river = |card: &str| {
+            let mut path = vec![PathStep::Action { index: 0 }; NP];
+            path.push(PathStep::Card { card: card.into() });
+            path
+        };
+        let paths = [vec![], river("3s"), river("3d")];
+        if lock {
+            let mut s = lock_unpoisoned(&solver);
+            for path in &paths[..2] {
+                let freqs = vec![0.25, 0.75];
+                s.lock_node(path, LockMode::Range { freqs }, "x".into())
+                    .unwrap();
+            }
+        }
+        let view = || {
+            let mut s = handler_lock(&solver);
+            s.ensure_symmetric();
+            let read = |path: &Vec<PathStep>| node_view(&s, path).unwrap();
+            (paths.iter().map(read))
+                .map(|view| serde_json::to_string(&view).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let again = solve();
+        let mut looks = 0;
+        while !again.is_finished() {
+            if look {
+                view();
+                looks += 1;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(again.join().unwrap(), Ok("done"));
+        let st = lock_unpoisoned(&status).clone();
+        (st, view(), looks)
+    }
+
+    #[test]
+    fn looking_at_a_running_solve_changes_nothing_in_it() {
+        for lock in [false, true] {
+            let (alone, untouched, _) = solved(false, lock);
+            let (watched, nodes, looks) = solved(true, lock);
+            assert!(looks > 1);
+            assert_eq!(nodes[0].contains(r#""locked":true"#), lock);
+            assert_eq!(watched.iteration, alone.iteration);
+            assert_eq!(watched.exploit_pct, alone.exploit_pct);
+            assert!(nodes == untouched, "the same solve to the last digit");
+            assert_eq!(watched.shown_pct, Some(watched.exploit_pct));
+        }
     }
 }

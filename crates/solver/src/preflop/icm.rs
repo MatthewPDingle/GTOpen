@@ -56,7 +56,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     equity::{TieTable, NUM_CLASSES},
-    removal, PNode, PreflopConfig, PreflopSolver, KIND_FOLD_WIN, KIND_POT_SHARE,
+    reach_mass, removal, PNode, PreflopConfig, PreflopSolver, KIND_FOLD_WIN, KIND_POT_SHARE,
 };
 pub use crate::icm::bounty::Bounties;
 use crate::{
@@ -821,7 +821,7 @@ impl<'a> LazyDists<'a> {
         if self.done & bit == 0 {
             self.done |= bit;
             if self.live & (1u32 << q) != 0 {
-                let s: f32 = self.reaches[q].iter().sum();
+                let s = reach_mass(&self.reaches[q]);
                 if s > 0.0 {
                     for (d, &r) in self.buf[q].iter_mut().zip(&self.reaches[q]) {
                         *d = r / s;

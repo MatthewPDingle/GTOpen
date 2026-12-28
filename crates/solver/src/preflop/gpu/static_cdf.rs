@@ -823,11 +823,8 @@ fn c24_four_sample_prefixes_and_hands() {
 
 #[cfg(all(test, feature = "preflop-research"))]
 fn table(kind: usize) -> CoupledDeck {
-    let mut d = CoupledDeck {
-        order: vec![0; SAMPLES * 169],
-        lower: vec![0; SAMPLES * 169],
-        upper: vec![0; SAMPLES * 169],
-    };
+    let zeros = || vec![0; SAMPLES * 169];
+    let mut d = CoupledDeck::with_tables(zeros(), zeros(), zeros());
     for s in 0..SAMPLES {
         let mut lo = 0;
         while lo < 169 {
