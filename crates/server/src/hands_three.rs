@@ -1,0 +1,797 @@
+//! My Hands: a flop that three players saw.
+//!
+//! The steps are those of a flop with two players (`hands.rs`): set it up,
+//! solve it, walk the hand through it. Two things differ.
+//!
+//! **The betting.** Three players make the same bet sizes into a game many
+//! times as big: in a wide single-raised pot the sizes a two-player flop is
+//! checked with would take a good card ten minutes. So the page sends several
+//! menus, the widest first, every one with the hand's own bets and raises on
+//! it, and `choose` takes the widest that is solved in a few minutes here. It
+//! measures the sizes before anything is built (`MwSpot::measure`).
+//!
+//! **What is kept.** The same decisions, without WHY (it is worked out for
+//! two players only), and nothing for SHARE SOLVES.
+
+use solver::multiway::{MwSize, MwSolver, MwSpot, MwSpotConfig, NP};
+
+use super::*;
+use crate::multiway_api::{shared_sizes, spot_config, MwSpotRequest, SizeRow};
+
+/// One hand with a flop of three.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Job3 {
+    pub(super) id: String,
+    three: Three,
+    /// The user's seat after the flop, 0 (first to act) to 2, as in the steps.
+    pub(super) hero: usize,
+    combo: String,
+    steps: Vec<Step>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Three {
+    /// Its own bet sizes are not read: they come from the menus.
+    spot: MwSpotRequest,
+    menus: Vec<Menu>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Menu {
+    /// Every player's sizes on the flop, the turn and the river.
+    sizes: [Vec<SizeRow>; NP],
+    max_raises: u8,
+}
+
+/// More menus than this is no menu to choose from.
+const MOST_MENUS: usize = 12;
+/// The most work (`MwSize::swept`) a wider menu may cost on a graphics card:
+/// about a minute and a half on a 5090.
+const CARD_WORK: u64 = 4_000_000_000;
+/// ... and what the narrowest menu may still cost.
+const CARD_MOST: u64 = 8_000_000_000;
+/// The same two on the processor: about two and twelve minutes on four cores.
+const CPU_WORK: u64 = 40_000_000;
+const CPU_MOST: u64 = 250_000_000;
+/// The betting of one runout may have this many nodes at most. A menu that
+/// has more is far past `CARD_MOST`.
+const RUNOUT_NODES: usize = 2_000_000;
+
+impl Menu {
+    fn config(&self, spot: &MwSpotRequest) -> Result<MwSpotConfig, String> {
+        let mut config = spot_config(spot)?;
+        for (sizing, rows) in config.tree.sizing.iter_mut().zip(&self.sizes) {
+            *sizing = shared_sizes(rows)?;
+        }
+        config.tree.max_raises = self.max_raises;
+        Ok(config)
+    }
+}
+
+/// Memory (MB) of a solve and its tree in the computer's own memory, with
+/// `bytes` for each action of each hand: 8 in full numbers, 4 in small ones.
+fn host_mb(size: &MwSize, bytes: f64) -> f64 {
+    (size.entries as f64 * bytes + size.nodes as f64 * 250.0) / 1e6
+}
+
+/// The menu a flop is solved with here.
+struct Choice {
+    /// Its place among the job's menus.
+    menu: usize,
+    config: MwSpotConfig,
+    size: MwSize,
+}
+
+/// The widest menu whose solve fits this computer: its memory, and a few
+/// minutes of its graphics card (`card_mb` free) or its processor. The
+/// narrowest when none does, if that is within reach at all.
+fn choose(three: &Three, cap_mb: f64, card_mb: Option<f64>) -> Result<Choice, String> {
+    let (wanted, most) = match card_mb {
+        // (held whole in 16-bit numbers, with what the card needs beside them)
+        Some(mb) => (CARD_WORK.min((mb * 1e6 / 4.6) as u64), CARD_MOST),
+        None => (CPU_WORK, CPU_MOST),
+    };
+    let mut narrowest: Option<Choice> = None;
+    for (menu, sizes) in three.menus.iter().enumerate() {
+        let config = sizes.config(&three.spot)?;
+        let size = match MwSpot::measure(&config, Some(RUNOUT_NODES)) {
+            Ok(size) => size,
+            Err(_) if menu + 1 < three.menus.len() => continue,
+            Err(why) => return Err(why),
+        };
+        let here = Choice { menu, config, size };
+        if size.swept <= wanted && host_mb(&size, 4.0) <= cap_mb {
+            return Ok(here);
+        }
+        if narrowest.as_ref().is_none_or(|n| size.swept < n.size.swept) {
+            narrowest = Some(here);
+        }
+    }
+    let least = narrowest.ok_or("no bet sizes were sent")?;
+    if least.size.swept > most {
+        return Err(match card_mb {
+            Some(_) => "Three players this deep are too much to solve, even with few bet sizes.",
+            None => "Three players this deep take a graphics card to solve.",
+        }
+        .into());
+    }
+    let need = host_mb(&least.size, 4.0);
+    if need > cap_mb {
+        return Err(format!(
+            "This flop needs about {:.0} GB of memory, and {:.0} GB are free for it.",
+            need / 1000.0,
+            cap_mb / 1000.0
+        ));
+    }
+    Ok(least)
+}
+
+impl Job3 {
+    /// What its solve costs, in the unit of a two-player flop's size (the
+    /// graphics card estimate, MB): a number of three players takes about ten
+    /// times as long as one of two. 0 for a flop that cannot be solved here.
+    pub(super) fn cost(&self, cap_mb: f64, card_mb: Option<f64>) -> f64 {
+        choose(&self.three, cap_mb, card_mb).map_or(0.0, |c| c.size.swept as f64 * 80.0 / 1e6)
+    }
+
+    pub(super) fn check(&self) -> Result<(), String> {
+        if self.hero >= NP {
+            return Err("hero must be 0, 1 or 2".into());
+        }
+        let menus = &self.three.menus;
+        if menus.is_empty() || menus.len() > MOST_MENUS {
+            return Err(format!("send 1 to {MOST_MENUS} menus of bet sizes"));
+        }
+        for menu in menus {
+            menu.config(&self.three.spot)?;
+        }
+        let spot = spot_config(&self.three.spot)?;
+        for range in &spot.ranges {
+            if Range::parse(range)?.weights.iter().all(|w| *w <= 0.0) {
+                return Err("a player's range is empty".into());
+            }
+        }
+        check_cards(&spot.board, &self.combo, &self.steps, NP)
+    }
+}
+
+/// A flop of three, ready to be solved or (`solved`) to be walked.
+pub(super) struct Flop3<'a> {
+    // before `_room`: the memory is free before the claim on it is
+    solver: MwSolver,
+    ready: Ready,
+    menu: usize,
+    needs: Needs,
+    seconds: f64,
+    solved: Option<(u32, f64, &'static str)>,
+    _room: Option<pipeline::Claim<'a>>,
+}
+
+/// What a solve asks of the computer.
+#[derive(Clone, Copy)]
+struct Needs {
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    swept: u64,
+    /// The least memory of the graphics card (MB) it can be solved in.
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    card_mb: f64,
+    /// There is memory here for the answer in full numbers.
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    full: bool,
+}
+
+/// The processor's part of the solve's start on the card, worked out ahead.
+#[derive(Default)]
+struct Ready {
+    #[cfg(feature = "gpu")]
+    card: Option<solver::multiway::gpu::MwGpuReady>,
+}
+
+pub(super) fn set_up<'a>(check: &Check<'a>, job: &Job3) -> Result<Flop3<'a>, JobErr> {
+    if check.stop.load(Ordering::Relaxed) {
+        return Err(JobErr::Stopped);
+    }
+    let card_mb = check
+        .batch
+        .map_or_else(batch_card_mb, |(_, card)| card.budget_mb());
+    let cap_mb = check.cap_mb;
+    let Choice { menu, config, size } =
+        choose(&job.three, cap_mb, card_mb).map_err(JobErr::Failed)?;
+    let in_full = host_mb(&size, 8.0);
+    let full = in_full <= cap_mb;
+    let room = check.batch.map(|(room, _)| {
+        let need = if full { in_full } else { host_mb(&size, 4.0) };
+        room.claim(need, cap_mb)
+    });
+    let spot = MwSpot::new(config).map_err(JobErr::Failed)?;
+    #[cfg(feature = "gpu")]
+    let least_mb = {
+        let algo = solver::Algorithm::Dcfr;
+        solver::multiway::gpu::estimate_with_small(&spot, algo).2 as f64 / 1e6
+    };
+    #[cfg(not(feature = "gpu"))]
+    let least_mb = 0.0;
+    // (untouched arenas cost nothing, in these numbers)
+    let solver = MwSolver::new(Arc::new(spot), Storage::Compressed);
+    let ready = Ready {
+        #[cfg(feature = "gpu")]
+        card: {
+            // a first pass works its own out
+            let plain = solver::first_pass::Plan::of_three(&solver, check.target).is_none();
+            let usable = card_mb.is_some() && plain;
+            usable
+                .then(|| solver::multiway::gpu::MwGpuReady::of(&solver.spot, true).ok())
+                .flatten()
+        },
+    };
+    Ok(Flop3 {
+        solver,
+        ready,
+        menu,
+        needs: Needs {
+            swept: size.swept,
+            card_mb: least_mb,
+            full,
+        },
+        seconds: 0.0,
+        solved: None,
+        _room: room,
+    })
+}
+
+pub(super) fn solve<'a>(check: &Check<'a>, mut flop: Flop3<'a>) -> Result<Flop3<'a>, JobErr> {
+    let t0 = std::time::Instant::now();
+    let ready = std::mem::take(&mut flop.ready);
+    let goal = Goal {
+        rounds: check.max_iterations,
+        target: check.target,
+    };
+    let done = solve_to(check, flop.needs, flop.solver, ready, goal)?;
+    Ok(Flop3 {
+        solver: done.solver,
+        ready: Ready::default(),
+        solved: Some((done.rounds, done.pct, done.engine)),
+        seconds: t0.elapsed().as_secs_f64(),
+        ..flop
+    })
+}
+
+/// When a solve is done: its accuracy (% of the pot), or this many rounds.
+#[derive(Clone, Copy)]
+struct Goal {
+    rounds: u32,
+    target: f64,
+}
+
+struct Done {
+    solver: MwSolver,
+    rounds: u32,
+    pct: f64,
+    engine: &'static str,
+}
+
+/// Solve on from where `solver` stands, on the graphics card if there is one.
+/// It takes the solver and gives back the solved one: in between, only the
+/// card holds the numbers, which are too many to have twice.
+fn solve_to(
+    check: &Check,
+    needs: Needs,
+    solver: MwSolver,
+    ready: Ready,
+    goal: Goal,
+) -> Result<Done, JobErr> {
+    #[cfg(not(feature = "gpu"))]
+    let _ = ready;
+    #[cfg(feature = "gpu")]
+    let solver = if gpu_enabled() {
+        let (spot, fresh) = (solver.spot.clone(), solver.iteration == 0);
+        let (why, left) = match on_card(check, needs, solver, ready, goal) {
+            OnCard::Done(done) => return Ok(done),
+            OnCard::Stopped => return Err(JobErr::Stopped),
+            OnCard::Failed(why, left) => (why, left),
+        };
+        if check.gpu_only {
+            return Err(card_verdict(needs.card_mb, card_mb(), &why));
+        }
+        if needs.swept > CPU_MOST {
+            return Err(JobErr::Failed(format!(
+                "The graphics card did not solve this flop, and three players this deep are too much for the processor ({why})."
+            )));
+        }
+        println!(
+            "hands: no GPU solve of {} ({why}); solving on CPU",
+            spot.config.board
+        );
+        match left {
+            Some(solver) => solver,
+            None if fresh => MwSolver::new(spot, Storage::Compressed),
+            None => {
+                return Err(JobErr::Failed(format!(
+                    "The graphics card stopped in the middle of this hand ({why})."
+                )))
+            }
+        }
+    } else {
+        solver
+    };
+    if check.gpu_only {
+        return Err(card_verdict(needs.card_mb, card_mb(), "it is switched off"));
+    }
+    on_processor(check, solver, goal)
+}
+
+fn on_processor(check: &Check, mut solver: MwSolver, goal: Goal) -> Result<Done, JobErr> {
+    let base = solver.iteration;
+    let mut plan = CheckPlan::postflop(base, goal.target);
+    loop {
+        if check.stop.load(Ordering::Relaxed) {
+            return Err(JobErr::Stopped);
+        }
+        solver.iterate();
+        let last = solver.iteration - base >= goal.rounds;
+        if plan.due(solver.iteration) || last {
+            let pct = solver.progress(0.0).exploit_pct_pot;
+            plan.measured(solver.iteration, pct);
+            if pct <= goal.target || last {
+                return Ok(Done {
+                    rounds: solver.iteration - base,
+                    solver,
+                    pct,
+                    engine: "cpu",
+                });
+            }
+        }
+    }
+}
+
+#[cfg(feature = "gpu")]
+enum OnCard {
+    Done(Done),
+    Stopped,
+    /// Why, and the solver as it was if it is still here.
+    Failed(String, Option<MwSolver>),
+}
+
+#[cfg(feature = "gpu")]
+fn on_card(check: &Check, needs: Needs, solver: MwSolver, ready: Ready, goal: Goal) -> OnCard {
+    use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
+    if let Err(why) = solver::gpu::ensure_nvrtc() {
+        return OnCard::Failed(why, Some(solver));
+    }
+    let stopped = || check.stop.load(Ordering::Relaxed);
+    let budget_bytes = gpu_manual_mb().map(|mb| mb.saturating_mul(1_000_000));
+    let (solver, ready) = match first_pass(check, &solver, goal.target, budget_bytes) {
+        Some((warm, ready)) => (warm, Some(ready)),
+        None => (solver, ready.card),
+    };
+    if stopped() {
+        return OnCard::Stopped;
+    }
+    let options = MwGpuOptions {
+        // the answer comes back in the card's numbers
+        storage: (!needs.full).then_some(Storage::Compressed),
+        budget_bytes,
+        small: SmallNumbers::ToFit,
+        ..Default::default()
+    };
+    let mut card = match MwGpuSolver::from_solver_ready(&solver, &options, ready) {
+        Ok(card) => card,
+        Err(why) => return OnCard::Failed(why, Some(solver)),
+    };
+    drop(solver);
+    let base = card.iteration;
+    let mut plan = CheckPlan::postflop(base, goal.target);
+    let mut run = || -> Result<Option<Done>, String> {
+        loop {
+            if !card.iterate_until(&stopped)? {
+                return Ok(None);
+            }
+            let last = card.iteration - base >= goal.rounds;
+            if !plan.due(card.iteration) && !last {
+                continue;
+            }
+            let Some(seen) = card.progress_until(0.0, Some(&stopped))? else {
+                return Ok(None);
+            };
+            let pct = seen.exploit_pct_pot;
+            plan.measured(card.iteration, pct);
+            if pct <= goal.target || last {
+                return Ok(Some(Done {
+                    solver: card.to_cpu()?,
+                    rounds: card.iteration - base,
+                    pct,
+                    engine: "gpu",
+                }));
+            }
+        }
+    };
+    match run() {
+        Ok(Some(done)) => OnCard::Done(done),
+        Ok(None) => OnCard::Stopped,
+        Err(why) => OnCard::Failed(why, None),
+    }
+}
+
+/// The quick first pass of a big flop (`solver::first_pass`), as every solve
+/// of three players starts with one. Without it the solve starts from nothing.
+#[cfg(feature = "gpu")]
+fn first_pass(
+    check: &Check,
+    solver: &MwSolver,
+    target: f64,
+    budget_bytes: Option<u64>,
+) -> Option<(MwSolver, solver::multiway::gpu::MwGpuReady)> {
+    use solver::first_pass::{MwFirstPass, Plan};
+    let plan = Plan::of_three(solver, target)?;
+    let mut pass = MwFirstPass::new(solver, plan, budget_bytes).ok()?;
+    while pass.round().ok()? {
+        if check.stop.load(Ordering::Relaxed) {
+            return None;
+        }
+    }
+    pass.hand_over().ok()
+}
+
+/// Last step: the hand walked through its solved flop, as `read_job` does.
+pub(super) fn read(check: &Check, job: &Job3, flop: Flop3) -> Result<serde_json::Value, JobErr> {
+    let Flop3 {
+        mut solver,
+        menu,
+        needs,
+        seconds,
+        solved,
+        _room,
+        ..
+    } = flop;
+    let (iterations, solved_to, engine) = solved.expect("solved before it is read");
+    let t0 = std::time::Instant::now();
+    let cards = solver::cards::parse_cards(&job.combo).map_err(JobErr::Failed)?;
+    let &[c1, c2] = &cards[..] else {
+        return Err(JobErr::Failed("your cards must be two cards".into()));
+    };
+    let want = (c1, c2);
+    let aside_goal = Goal {
+        rounds: iterations
+            .saturating_mul(2)
+            .clamp(ASIDE_ROUNDS.0, ASIDE_ROUNDS.1),
+        target: (solved_to * 0.5).clamp(ASIDE_TARGET.0, ASIDE_TARGET.1),
+    };
+    let (mut decisions, mut cut) = (Vec::new(), serde_json::Value::Null);
+    let mut aside_rounds = 0;
+    let mut path: Vec<PathStep> = Vec::new();
+    for step in &job.steps {
+        if check.stop.load(Ordering::Relaxed) {
+            return Err(JobErr::Stopped);
+        }
+        let (who, action, to) = match step {
+            Step::Card { card } => {
+                path.push(PathStep::Card { card: card.clone() });
+                continue;
+            }
+            Step::Action { who, action, to } => (*who, action.as_str(), *to),
+        };
+        // no such place, or nobody to act: the tree ended before the hand did
+        // (an all-in the menu rounded to)
+        let Ok(at) = solver.decision(&path, job.hero, want) else {
+            break;
+        };
+        let Some(player) = at.player else { break };
+        let picked = if player == who {
+            pick_action(&at.actions, action, to)
+        } else {
+            Err("the action does not fit the tree here".into())
+        };
+        let chosen = match picked {
+            Ok(a) => a,
+            Err(why) => {
+                cut = serde_json::json!({"street": at.street, "who": "tree", "why": why});
+                break;
+            }
+        };
+        let kind = at.actions[chosen].kind.as_str();
+        let unsolved = at.freqs[chosen] < PLAYED as f64;
+        let held = at.held.as_ref();
+        if who != job.hero {
+            if unsolved {
+                // as with two players: no range makes this play, so the user's
+                // answer to it has no check, only their equity before it
+                cut = serde_json::json!({
+                    "street": at.street, "who": "other", "seat": who,
+                    "action": at.actions[chosen].label, "freq": at.freqs[chosen],
+                    "eq": held.and_then(|h| h.eq),
+                });
+                break;
+            }
+            path.push(PathStep::Action { index: chosen });
+            continue;
+        }
+        let aside = unsolved && kind != "fold";
+        if aside {
+            solver
+                .play_sometimes(&path, chosen)
+                .map_err(JobErr::Failed)?;
+            // another hand's flop may be on the card: this one takes its turn
+            let solve_on = || solve_to(check, needs, solver, Ready::default(), aside_goal);
+            let done = match check.batch {
+                Some((_, card)) => card.alone(solve_on),
+                None => solve_on(),
+            }?;
+            (solver, aside_rounds) = (done.solver, aside_rounds + done.rounds);
+        }
+        let evs = solver
+            .action_evs(&path, who, want)
+            .map_err(JobErr::Failed)?;
+        // how often a bet wins the pot at once, where its answer is solved
+        let folds = (0..at.actions.len())
+            .map(|a| {
+                let bets = matches!(at.actions[a].kind.as_str(), "bet" | "raise");
+                if !bets || (a != chosen && at.freqs[a] < PLAYED as f64) {
+                    return Ok(None);
+                }
+                solver.all_fold(&path, a, who, want)
+            })
+            .collect::<Result<Vec<_>, String>>()
+            .map_err(JobErr::Failed)?;
+        decisions.push(serde_json::json!({
+            "street": at.street,
+            "board": at.board,
+            "pot": at.pot,
+            // how many are still in, the user among them
+            "players": at.live.iter().filter(|&&l| l).count(),
+            "actions": at.actions,
+            "freqs": at.freqs,
+            "mine": held.and_then(|h| h.strategy.clone()),
+            "held": held.map_or(0.0, |h| h.arrives),
+            "chosen": chosen,
+            "evs": evs,
+            "loss": loss_of(&evs, &at.freqs, &at.actions, chosen),
+            "aside": aside,
+            // no WHY for three players (not one that an old check lacks)
+            "whys": [],
+            "eq": held.and_then(|h| h.eq),
+            "folds": folds,
+            "path": path,
+        }));
+        if kind == "fold" {
+            break; // the other two play on without the user
+        }
+        path.push(PathStep::Action { index: chosen });
+    }
+    Ok(serde_json::json!({
+        "ok": true,
+        "players": NP,
+        "menu": menu,
+        "iterations": iterations,
+        "exploit_pct": solved_to,
+        "engine": engine,
+        "seconds": seconds + t0.elapsed().as_secs_f64(),
+        "aside_rounds": aside_rounds,
+        "decisions": decisions,
+        "cut": cut,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A small three-way pot: 12 in the middle, 14 behind.
+    fn hand(steps: serde_json::Value, hero: usize, combo: &str) -> serde_json::Value {
+        let sizes = |bet: &str, raise: &str| {
+            let row = serde_json::json!({"bet": bet, "raise": raise});
+            serde_json::json!(vec![vec![row; 3]; 3])
+        };
+        serde_json::json!({
+            "id": "h1", "hero": hero, "combo": combo, "steps": steps,
+            "three": {
+                "spot": {
+                    "board": "Ks7d2c",
+                    "ranges": ["AA,KQs,QJs,77", "KK,AKs,JTs,99", "AKo,QQ,T9s,22"],
+                    "starting_pot": 12.0, "stacks": [14.0, 14.0, 14.0], "sizes": [],
+                    "seats": ["SB", "BB", "BTN"],
+                },
+                "menus": [
+                    {"sizes": sizes("33 75", "60"), "max_raises": 2},
+                    {"sizes": sizes("75", ""), "max_raises": 1},
+                ],
+            },
+        })
+    }
+
+    fn job(steps: serde_json::Value, hero: usize, combo: &str) -> Job3 {
+        serde_json::from_value(hand(steps, hero, combo)).unwrap()
+    }
+
+    fn step(who: usize, action: &str, to: f64) -> serde_json::Value {
+        serde_json::json!({"kind": "action", "who": who, "action": action, "to": to})
+    }
+
+    /// The hand solved with its narrow menu, and read.
+    fn checked(job: &Job3) -> Result<serde_json::Value, JobErr> {
+        let mut job = job.clone();
+        job.three.menus.remove(0);
+        let (stop, share) = (AtomicBool::new(false), share::ShareState::default());
+        let check = Check {
+            stop: &stop,
+            max_iterations: 60,
+            target: 1.0,
+            cap_mb: 4000.0,
+            gpu_only: false,
+            share: &share,
+            batch: None,
+        };
+        let flop = solve(&check, set_up(&check, &job)?)?;
+        read(&check, &job, flop)
+    }
+
+    fn done(job: &Job3) -> serde_json::Value {
+        match checked(job) {
+            Ok(out) => out,
+            Err(JobErr::Failed(why)) => panic!("{why}"),
+            Err(_) => panic!("not checked"),
+        }
+    }
+
+    #[test]
+    fn every_decision_of_the_user_is_priced_in_a_pot_of_three() {
+        let steps = serde_json::json!([
+            step(0, "check", 0.0),
+            step(1, "bet", 9.0),
+            step(2, "fold", 0.0),
+            step(0, "call", 9.0),
+            {"kind": "card", "card": "3h"},
+            step(0, "check", 0.0),
+            step(1, "check", 0.0),
+            {"kind": "card", "card": "4h"},
+            step(0, "check", 0.0),
+        ]);
+        let out = done(&job(steps, 0, "KhQh"));
+        assert_eq!((&out["ok"], &out["players"]), (&true.into(), &3.into()));
+        let all = out["decisions"].as_array().unwrap();
+        assert!(!all.is_empty(), "{out}");
+        assert_eq!(all[0]["players"], 3);
+        assert_eq!(all[0]["pot"], 12.0);
+        for (i, d) in all.iter().enumerate() {
+            let n = d["actions"].as_array().unwrap().len();
+            for list in ["freqs", "mine", "evs", "folds"] {
+                assert_eq!(d[list].as_array().unwrap().len(), n, "{list} of {i}");
+            }
+            assert!(d["loss"].as_f64().unwrap() >= 0.0);
+            assert!((0.0..=1.0).contains(&d["eq"].as_f64().unwrap()));
+        }
+        // facing the bet, one player has folded: two are left
+        if let Some(d) = all.get(1) {
+            assert_eq!(d["players"], 2);
+            assert_eq!(d["actions"][0]["kind"], "fold");
+            assert_eq!(d["evs"][0], 0.0, "a fold is worth nothing");
+        }
+    }
+
+    /// The user folds the first bet they face: the rest of the hand is played
+    /// without them and nothing of it is read.
+    #[test]
+    fn a_hand_ends_where_the_user_folds() {
+        let mut spot = hand(
+            serde_json::json!([
+                step(0, "check", 0.0),
+                step(1, "bet", 9.0),
+                step(2, "fold", 0.0),
+                step(0, "call", 9.0),
+                {"kind": "card", "card": "3h"},
+                step(0, "check", 0.0),
+            ]),
+            2,
+            "QsJs",
+        );
+        // the second player has the hands that bet
+        spot["three"]["spot"]["ranges"] =
+            serde_json::json!(["KQs,KJs,QQ", "KK,77,AKs", "KQo,JJ,QJs"]);
+        let out = done(&serde_json::from_value(spot).unwrap());
+        let all = out["decisions"].as_array().unwrap();
+        assert_eq!((all.len(), &out["cut"]), (1, &serde_json::Value::Null));
+        assert_eq!(
+            (&all[0]["chosen"], &all[0]["players"]),
+            (&0.into(), &3.into())
+        );
+        assert_eq!(all[0]["loss"], 0.0, "queen high has nothing to call with");
+    }
+
+    /// Leading 75% into two players with this range is no solved play: it is
+    /// solved on for the user, and ends the check when another player does it.
+    #[test]
+    fn a_line_that_is_not_solved() {
+        let mut spot = hand(serde_json::json!([step(0, "bet", 9.0)]), 0, "QhJh");
+        // the first player has air only, so they never bet into two sets
+        spot["three"]["spot"]["ranges"] = serde_json::json!(["QJs,65s", "KK,77", "AA,22"]);
+        let own: Job3 = serde_json::from_value(spot.clone()).unwrap();
+        let out = done(&own);
+        let d = &out["decisions"][0];
+        let taken = d["freqs"][d["chosen"].as_u64().unwrap() as usize].as_f64();
+        assert!(taken.unwrap() < PLAYED as f64, "{d}");
+        assert_eq!(d["aside"], true);
+        assert!(out["aside_rounds"].as_u64().unwrap() > 0);
+        assert!(d["loss"].as_f64().unwrap() > 0.5, "{d}");
+
+        spot["hero"] = 2.into();
+        spot["combo"] = "AhAd".into();
+        let steps = [
+            step(0, "bet", 9.0),
+            step(1, "fold", 0.0),
+            step(2, "call", 9.0),
+        ];
+        spot["steps"] = serde_json::json!(steps);
+        let other: Job3 = serde_json::from_value(spot).unwrap();
+        let out = done(&other);
+        assert_eq!(out["decisions"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            (&out["cut"]["who"], &out["cut"]["seat"]),
+            (&"other".into(), &0.into())
+        );
+        assert!(out["cut"]["eq"].as_f64().unwrap() > 0.05, "{}", out["cut"]);
+    }
+
+    #[test]
+    fn the_widest_menu_that_fits_is_taken() {
+        let job = job(serde_json::json!([]), 0, "KhQh");
+        let sizes: Vec<MwSize> = job
+            .three
+            .menus
+            .iter()
+            .map(|m| MwSpot::measure(&m.config(&job.three.spot).unwrap(), None).unwrap())
+            .collect();
+        assert!(sizes[0].swept > sizes[1].swept);
+        let menu = |ram: f64, card: Option<f64>| choose(&job.three, ram, card).map(|c| c.menu);
+        assert_eq!(menu(4000.0, None), Ok(0));
+        assert_eq!(menu(4000.0, Some(20_000.0)), Ok(0));
+        // a card with room for the second one, and one with room for neither:
+        // it may still take that one in parts
+        let room = |k: usize| sizes[k].swept as f64 * 4.7 / 1e6;
+        assert_eq!(menu(4000.0, Some(room(1))), Ok(1));
+        assert_eq!(menu(4000.0, Some(room(1) / 3.0)), Ok(1));
+        // the computer's own memory
+        assert_eq!(menu(host_mb(&sizes[1], 4.0) + 0.1, None), Ok(1));
+        assert!(menu(host_mb(&sizes[1], 4.0) - 0.1, None)
+            .unwrap_err()
+            .contains("GB of memory"));
+        assert!(job.cost(4000.0, None) > 0.0);
+        assert_eq!(job.cost(0.0, None), 0.0);
+
+        // 400 bb deep with every hand: no menu here is for a processor
+        let mut deep = job.clone();
+        deep.three.spot = serde_json::from_value(serde_json::json!({
+            "board": "Ks7d2c", "ranges": ["22+,A2+,K2+,Q2+", "22+,A2+,K2+,Q2+", "22+,A2+,K2+,Q2+"],
+            "starting_pot": 6.0, "stacks": [400.0, 400.0, 400.0], "sizes": [],
+        }))
+        .unwrap();
+        let why = choose(&deep.three, 48_000.0, None).err().unwrap();
+        assert!(why.contains("graphics card"), "{why}");
+    }
+
+    #[test]
+    fn a_job_of_three_is_read_beside_those_of_two() {
+        let good = hand(serde_json::json!([step(2, "check", 0.0)]), 2, "AhKd");
+        let read = |v: &serde_json::Value| serde_json::from_value::<Job>(v.clone());
+        assert!(matches!(read(&good), Ok(Job::Three(_))));
+        assert!(read(&good).unwrap().check().is_ok());
+        let bad = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = good.clone();
+            change(&mut v);
+            read(&v).unwrap().check().unwrap_err()
+        };
+        assert!(bad(&|v| v["hero"] = 3.into()).contains("hero"));
+        assert!(bad(&|v| v["combo"] = "KsAd".into()).contains("overlap"));
+        assert!(bad(&|v| v["steps"][0]["who"] = 3.into()).contains("0 to 2"));
+        assert!(bad(&|v| v["three"]["menus"] = serde_json::json!([])).contains("menus"));
+        assert!(bad(&|v| v["three"]["spot"]["board"] = "Ks7d".into()).contains("three board"));
+        assert!(bad(&|v| v["three"]["menus"][0]["sizes"][1][0]["bet"] = "x".into()).len() > 10);
+        // what is wrong with one that cannot be read is said
+        let mut v = good.clone();
+        v["three"]["spot"]["stack"] = 4.into();
+        let why = read(&v).err().unwrap().to_string();
+        assert!(why.contains("unknown field `stack`"), "{why}");
+        assert!(read(&serde_json::json!({"id": "x"})).is_err());
+    }
+}

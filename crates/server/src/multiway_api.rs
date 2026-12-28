@@ -283,7 +283,7 @@ pub(crate) fn shared_sizes(sizes: &[SizeRow]) -> Result<[StreetSizing; 3], Strin
     Ok(streets)
 }
 
-fn spot_config(req: &MwSpotRequest) -> Result<MwSpotConfig, String> {
+pub(crate) fn spot_config(req: &MwSpotRequest) -> Result<MwSpotConfig, String> {
     if req.starting_pot.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
         || req
             .stacks

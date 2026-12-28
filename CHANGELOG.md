@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.80.0 - 2026-12-28
+
+- My Hands checks flops that three players saw. Each one gets its own solve with the three ranges that reach it, the real pot and stacks and the bet sizes really used, and your decisions after the flop are graded: the solve's play with your cards, what you lost, and ODDS.
+- These flops come after all the two-player ones, because they take longer. Beside CHECK you can untick "include 3-way flops" to leave them out. Each such hand also has its own button, CHECK THIS FLOP, that solves just that one.
+- For a session you checked before, open the same Preflop Lab game and press CHECK THE REST, or the button on one hand.
+- ODDS with three players in: your equity is against both other players, a bluff has to make both of them fold, and there is no MDF. OPEN IN BROWSE works for these hands too.
+- A three-way solve is less exact than a two-player one, so trust the big mistakes and take small losses as close calls. WHY is not there for these hands yet, and flops with four or more players are still checked before the flop only.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.79.1 - 2026-12-28
 
 - My Hands and Practice, ODDS: when you face a bet on the river or an all-in, no betting is left after your call, so EQR is under 100% only because of rake. The EQR line now says so ("40% equity × 97% after rake = 39% of the pot") and the tip on EQR says about how many bb of the pot the rake takes.

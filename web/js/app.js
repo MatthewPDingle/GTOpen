@@ -1913,7 +1913,10 @@ async function openHandSpot({ spot, board, menus = [], steps = [], player, cell 
   toast(`hand loaded on ${board} — building…`);
   let built = false;
   for (let i = 0; i < tries.length && !built; i++) {
-    await applySpot(tries[i], board, { ranges: i === 0 });
+    if (isMultiway(spot)) {
+      setSetupPlayers(spotPlayerCount(spot)); // a flop that three players saw
+      await fillMultiwayForm(tries[i], { ranges: i === 0 });
+    } else await applySpot(tries[i], board, { ranges: i === 0 });
     refreshSession();
     const last = i === tries.length - 1;
     // a wider tree the server refuses (not enough memory) is no error: the
