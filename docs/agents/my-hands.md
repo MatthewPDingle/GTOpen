@@ -115,8 +115,9 @@ multiway::played`), server level 50 (`THREE_LEVEL`).
   minute and a half. It stops at 0.5% of the pot (`TARGET`), and a play the
   solve hardly makes is solved on for at most 60 rounds (`ASIDE_MOST`; what it
   earns stood still after 30 to 50). With 4 billion entries, 0.3% and no such
-  limit, small pots with deep stacks took four to eight minutes. The results
-  are saved after every flop of three.
+  limit, small pots with deep stacks took four to eight minutes. Six real hands
+  (28 Dec 2026) then took 37 s to 3 min 40, 114 s on average, and graded the
+  played actions the same. The results are saved after every flop of three.
 - ORDER: flops of three come after all flops of two, in both orders
   (`solve_order`): they take many times as long, and a stopped check then has
   the most hands done.
