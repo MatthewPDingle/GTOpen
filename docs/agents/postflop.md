@@ -27,6 +27,39 @@ last `history` point belong to the iteration it stopped at. `/api/node` answers
 while a solve runs, and `shown_pct` in the status says how accurate what it
 reads is ([Browse while a solve runs](browse-and-page.md#browse-while-a-solve-runs)).
 
+## Bets the tree does not have
+
+`crates/solver/src/action_translation.rs` answers a bet or raise of any size
+from a solved two-player tree, by the pseudo-harmonic mapping (Ganzfried and
+Sandholm, 2013). Its module notes hold the formula and what the answer is made
+of. Do not round to the nearest size: on the river, with bets every 10% of the
+pot between 33 or 25 and 100 (144 spots), a best reply wins 2.06% of the pot off
+rounding and 0.35% off the mapping (arithmetic means).
+
+- `Solver::translated_node_view(path, amount)` gives the answer as `node_view`
+  does, with the raises in the table's amounts and the frequencies of rounding
+  beside it. `Solver::translated_action` says how the bet is read. On a plain
+  list of actions `translate_action` counts a check or call as a bet of 0 and
+  `translate_bet` knows bets only. Neither reads a bet as a fold.
+- Play both answers by their weights, or draw one of them (`Translation::draw`).
+  Always taking the likelier one loses as much as rounding.
+- After a translated bet the tree's pot is not the table's. Carry the size over,
+  not the chips: `solver.pot_before(&path)?.amount(size)`.
+- Who makes the bet is a guess, a mix of the ranges that bet the two sizes, and
+  the EVs are against that. Beside a solved game that has the bet, the EV of a
+  call is off by 5.9% of the pot on average between two sizes (8.0% when rounded)
+  and by 9.2% under the smallest (8.5%).
+- Over the largest size the answer is the one to that size and calls too much. A
+  size the solve hardly bets (`bet.freqs` under `reasons::PLAYED`) has no trained
+  answer.
+- Nothing in the app calls it yet. My Hands goes on taking the nearest size
+  (`pick_action` in `hands.rs`), since its page puts the hand's real sizes on the
+  tree before the solve.
+
+Tests: `cargo test --release -p solver --lib action_translation::` and
+`cargo test --release -p solver --test action_translation -- --nocapture`, which
+prints the numbers.
+
 ## Seven-deuce
 
 `seven_deuce: {gain, pay, suited?}` in `/api/spot` and `TreeConfig` (two
