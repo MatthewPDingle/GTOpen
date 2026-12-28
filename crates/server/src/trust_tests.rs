@@ -348,8 +348,13 @@ async fn a_loaded_solve_keeps_its_trust_level() {
     for (field, value) in [
         ("trust", serde_json::json!(2.0)),
         ("free_villain", serde_json::json!(0)),
+        ("trust", serde_json::Value::Null),
     ] {
         let mut header: serde_json::Value = serde_json::from_slice(&good[10..end]).unwrap();
+        if value.is_null() {
+            // without a level at all the file must not open at 100%
+            header["free_villain"] = serde_json::Value::Null;
+        }
         header[field] = value;
         let bad = [
             &good[..10],

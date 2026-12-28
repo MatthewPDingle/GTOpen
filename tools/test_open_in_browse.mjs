@@ -26,4 +26,26 @@ const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8');
   await loadSolve();
   assert.deepEqual(did, ['a flop', 'reset', 'SETUP', 'status', 'read again']);
 }
+// ----- a solve from solve-cli can have a raise cap that SETUP does not show: untouched, it is not an edit -----
+{
+  const from = app.indexOf('function currentSpotRequest('), to = app.indexOf('\n}\n', app.indexOf('function spotFingerprint(', from)) + 3;
+  assert.ok(from > 0 && to > from);
+  const state = { board: ['Ah', '2h', '3s'] };
+  const page = {
+    state, setupPlayers: 2, serverKeepsPositions: false,
+    postflopIcm: { request() {} }, postflopSide: { request() {} },
+    isThreeWay: () => false, collectSizes: () => [], editor: { textFor: i => (i ? 'KK' : 'AA') },
+    $: () => ({ value: '10', checked: true }), allinThresholdRequest: Number, allinThresholdPercent: Number,
+    icmFingerprint: () => null, sideFingerprint: () => null,
+  };
+  const [request, key] = new Function('page',
+    `with (page) { ${app.slice(from, to)}; return [currentSpotRequest, spotFingerprint]; }`)(page);
+  assert.equal(request().max_raises, 10);
+  Object.assign(state, { built: true, builtSpot: { ...request(), max_raises: 1 } });
+  state.builtFingerprint = key(state.builtSpot);
+  assert.equal(key(request()), state.builtFingerprint);
+  state.board.push('4s');
+  assert.notEqual(key(request()), state.builtFingerprint);
+  assert.equal(request().max_raises, 10, 'a new spot gets the usual cap');
+}
 console.log('open in browse: ok');

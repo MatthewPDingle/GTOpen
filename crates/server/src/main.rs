@@ -6986,8 +6986,14 @@ fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<PeekedSave, St
     solver::save::validate_lock_labels(&spot, &header.locks, &header.lock_labels)
         .map_err(|e| format!("bad lock_labels section: {e}"))?;
     let free_villain = header.free_villain;
-    solver::save::validate_trust(&spot, &header.lock_labels, header.trust, free_villain)
-        .map_err(|e| format!("bad header: {e}"))?;
+    solver::save::validate_trust(
+        &magic,
+        &spot,
+        &header.lock_labels,
+        header.trust,
+        free_villain,
+    )
+    .map_err(|e| format!("bad header: {e}"))?;
     // Four arena sections (regrets x2, strategy x2) and the free villain's two
     // if the file has him, each length-prefixed:
     // verify the recorded lengths and the total file size, so a truncated or
