@@ -13,6 +13,11 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Four-player solves are saved as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 414).
 
+## 1.86.1 - 2026-12-28
+
+- Postflop solves with two players get to the same accuracy in fewer rounds, on the graphics card and on the CPU. In single-raised pots with deep stacks it is about a fifth fewer on the turn and a little less on the flop. In 3-bet and 4-bet pots and with short stacks it is less than a tenth, and some spots take a little more. Rivers and spots with three or four players are as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 409).
+
 ## 1.86.0 - 2026-12-28
 
 - Player models fold more to a big bet than to a small one after the flop. Until now one number per street stood for every bet, raise and all-in. A model that folds 45% to a flop bet now folds 40% to a third of the pot, 67% to a pot-size bet and 75% to an all-in of three times the pot.

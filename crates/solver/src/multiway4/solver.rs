@@ -352,7 +352,7 @@ impl Mw4Solver {
             self.pred = None;
         }
         self.dirty = self.iso && self.spot.group.len() > 1;
-        let disc = Discounts::for_solve(self.algo, self.spot.board.len(), next);
+        let disc = Discounts::multiway(self.algo, self.spot.board.len(), next, 0);
         for p in 0..NP {
             // Average conditional on holding each hand. Its prior cancels
             // as well, leaving only this player's action probabilities.
