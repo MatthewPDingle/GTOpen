@@ -1427,18 +1427,22 @@ function maybeOpenBrowse(st) {
 function updateIps(st) {
   const el = $('ips-now');
   if (!el) return;
+  const text = rate => (rate >= 10 ? rate.toFixed(0) : rate.toFixed(1));
   if (st.state !== 'running') {
     ipsPrev = null; ipsEma = null;
-    // a finished solve keeps its last speed on show; a tree that has not been
-    // solved (just built or loaded) has none, so do not leave the old one up
+    // a tree that has not been solved (just built or loaded) has no speed, so
+    // do not leave the old one up
     if (!st.iteration || !(st.elapsed_secs > 0)) el.textContent = '—';
+    // the server's own count over the solve: a river is done before the page
+    // has looked twice, and a page that was opened later has not looked at all
+    else if (st.iters_per_sec > 0) el.textContent = text(st.iters_per_sec);
     return;
   }
   const now = performance.now();
   if (ipsPrev && st.iteration > ipsPrev.iter) {
     const inst = (st.iteration - ipsPrev.iter) / ((now - ipsPrev.t) / 1000);
     ipsEma = ipsEma == null ? inst : 0.7 * ipsEma + 0.3 * inst;
-    el.textContent = ipsEma >= 10 ? ipsEma.toFixed(0) : ipsEma.toFixed(1);
+    el.textContent = text(ipsEma);
   }
   if (!ipsPrev || st.iteration !== ipsPrev.iter) ipsPrev = { iter: st.iteration, t: now };
 }

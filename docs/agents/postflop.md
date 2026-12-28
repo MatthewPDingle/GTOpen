@@ -23,7 +23,10 @@ POST `/api/locks/clear` (one undoable edit), `/api/save`|`load`, `/api/runouts`,
 finished report at any node — `a<i>` per action, `c` per any-card step). The
 web UI at :3737 drives all of it. `/api/stop` returns when the solve has ended;
 a stopped solve measures its exploitability once more, so `exploit_pct` and the
-last `history` point belong to the iteration it stopped at. `/api/node` answers
+last `history` point belong to the iteration it stopped at. `iters_per_sec` is
+the speed of the solve that runs or ran last, without the rounds a save or a
+warm start brought along; SPEED shows it when the solve is over
+(`node tools/test_solve_speed.mjs`). `/api/node` answers
 while a solve runs, and `shown_pct` in the status says how accurate what it
 reads is ([Browse while a solve runs](browse-and-page.md#browse-while-a-solve-runs)).
 
