@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.83.3 - 2026-12-28
+
+- Three players after the flop with tournament prizes solve several times faster on the processor. A round used to take six to thirteen times as long as for chips alone and now takes a third to a half longer. Cash games with a side game gain too, and the answers stay the same. Solves on a graphics card take as long as before.
+- Browse opens such spots faster too, wherever they were solved, and shows EVs on the first street of spots up to three times as big as before, the same limit as for chips.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 401).
+
 ## 1.83.2 - 2026-12-28
 
 - Two-player solves after the flop are about a fifth faster when they run on the processor: on a computer without an NVIDIA card, or for a spot that does not fit on the card. The results are the same to the last digit, and so are saved solves. Solves on a graphics card are as fast as before. Thanks to gag0712 (pull request 400).
