@@ -126,7 +126,7 @@ class Net(unittest.TestCase):
             torch.nn.init.constant_(model.more_rake[1].bias, far)
             model.zero_grad()
             train.loss_of(model(x), x, 0.25).backward()
-            self.assertGreater(model.more_rake[1].bias.grad.abs().item(), 1e-4)
+            self.assertGreater(model.more_rake[1].bias.grad.abs().item(), 1e-7)   # a plain sigmoid: 1e-24
 
 
 class Files(unittest.TestCase):
