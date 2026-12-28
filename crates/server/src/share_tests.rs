@@ -850,6 +850,31 @@ fn a_finished_solve_is_shared_as_it_is() {
     let _ = std::fs::remove_dir_all(&share.dir);
 }
 
+/// The pool's own check knows no geometric size: a solve with one stays on
+/// this computer, however good it is.
+#[test]
+fn a_solve_with_a_geometric_size_is_not_shared() {
+    let share = ShareState::at(temp("own-geometric"), "http://127.0.0.1:9".into());
+    let s = situation();
+    share.keep(s.clone());
+    switched_on(&share);
+    let shared = |spot: &SpotRequest| {
+        let (solver, iterations, pct) = solved(spot);
+        assert!(pct <= fmt::OWN_MAX_EXPLOIT, "solved to {pct}%");
+        for source in ["postflop", "report"] {
+            offer_solved(&share, finished(&solver, iterations, pct, source, None));
+        }
+        inbox_solved(&share).len()
+    };
+    let plain = sized_spot(&s, "AsKd7c");
+    let mut geometric = plain.clone();
+    geometric.ip[1].bet = "50 e".into();
+    assert_eq!(shared(&geometric), 0);
+    // the same spot without it is
+    assert_eq!(shared(&plain), 2);
+    let _ = std::fs::remove_dir_all(&share.dir);
+}
+
 #[test]
 fn my_hands_shares_the_solve_of_the_flop_that_was_played() {
     let share = ShareState::at(temp("own-hands"), "http://127.0.0.1:9".into());

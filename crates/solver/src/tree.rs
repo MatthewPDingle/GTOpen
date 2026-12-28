@@ -18,9 +18,66 @@ pub enum BetSize {
     PrevMult(f64),
     /// All-in.
     AllIn,
+    /// The same share of the pot on each of this many streets, this one
+    /// counted (0: on every street that is left), so that a bet and a call on
+    /// each of them put the last chip in. The second number is the most it may
+    /// be, in % of the pot as in `PotPct`.
+    Geometric(u8, Option<f64>),
 }
 
-/// Parse a size list like "33 75" / "50, a" / "2.5x, 100".
+/// What a `BetSize::Geometric` bet or raise on `street` goes to. `high` is the
+/// bet it raises (0 for a bet), `pot` the pot once that is called, and
+/// `all_in` what everything the player can still bet goes to. It counts on one
+/// caller a street, so the pot grows by twice the bet each time.
+pub(crate) fn geometric_to(
+    streets: u8,
+    most: Option<f64>,
+    street: u8,
+    high: f64,
+    pot: f64,
+    all_in: f64,
+) -> f64 {
+    let streets = if streets == 0 { 3 - street } else { streets };
+    let to = if streets == 1 {
+        all_in // to the last chip, not a rounding error away from it
+    } else {
+        let growth = (1.0 + 2.0 * (all_in - high) / pot).powf(1.0 / f64::from(streets));
+        high + (growth - 1.0) / 2.0 * pot
+    };
+    most.map_or(to, |most| to.min(high + most / 100.0 * pot))
+}
+
+/// What is wrong with the two numbers of a geometric size, if anything.
+pub(crate) fn geometric_fault(streets: u8, most: Option<f64>) -> Option<String> {
+    if streets > 3 {
+        return Some(format!("a geometric size over {streets} streets"));
+    }
+    most.filter(|p| !p.is_finite() || *p <= 0.0)
+        .map(|p| format!("size {p} must be a positive finite number"))
+}
+
+/// "e", "2e" (over two streets), "e150" (at most 150% of the pot): the text
+/// before and after the letter.
+fn parse_geometric(streets: &str, most: &str) -> Option<BetSize> {
+    let streets = match streets {
+        "" => 0,
+        "1" | "2" | "3" => streets.parse().ok()?,
+        _ => return None,
+    };
+    // f64::from_str also takes "+5" and "1e2", which nobody means here
+    if !most.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let most = match most {
+        "" => None,
+        _ => Some(most.parse().ok()?),
+    };
+    geometric_fault(streets, most)
+        .is_none()
+        .then_some(BetSize::Geometric(streets, most))
+}
+
+/// Parse a size list like "33 75" / "50, a" / "2.5x, 100" / "e".
 pub fn parse_sizes(s: &str) -> Result<Vec<BetSize>, String> {
     let mut out = Vec::new();
     for tok in s.split([',', ' ', ';']) {
@@ -43,6 +100,13 @@ pub fn parse_sizes(s: &str) -> Result<Vec<BetSize>, String> {
                 ));
             }
             out.push(BetSize::PrevMult(m));
+        } else if let Some((streets, most)) = tok.split_once('e') {
+            out.push(parse_geometric(streets, most).ok_or_else(|| {
+                format!(
+                    "invalid size token {tok:?}: a geometric size is 'e', '2e' or '3e' \
+                     (over two or three streets) or 'e150' (at most 150% of the pot)"
+                )
+            })?);
         } else {
             let p: f64 = tok
                 .parse()
@@ -380,7 +444,8 @@ impl<'a> TreeBuilder<'a> {
                         let v = match size {
                             BetSize::PotPct(p) => *p,
                             BetSize::PrevMult(m) => *m,
-                            BetSize::AllIn => continue,
+                            BetSize::Geometric(_, Some(most)) => *most,
+                            BetSize::AllIn | BetSize::Geometric(_, None) => continue,
                         };
                         if !v.is_finite() {
                             let street_name = ["flop", "turn", "river"][street];
@@ -420,6 +485,7 @@ impl<'a> TreeBuilder<'a> {
                                 BetSize::PrevMult(m) if *m <= 1.0 => {
                                     Some(format!("raise multiple '{m}x' must be > 1"))
                                 }
+                                BetSize::Geometric(n, most) => geometric_fault(*n, *most),
                                 _ => None,
                             };
                             if let Some(msg) = bad {
@@ -551,6 +617,10 @@ impl<'a> TreeBuilder<'a> {
                         BetSize::PotPct(p) => st.street_bet[opp] + p / 100.0 * pot_after_call,
                         BetSize::PrevMult(m) => st.street_bet[opp] * m,
                         BetSize::AllIn => max_to,
+                        BetSize::Geometric(n, most) => {
+                            let high = st.street_bet[opp];
+                            geometric_to(*n, *most, st.street, high, pot_after_call, max_to)
+                        }
                     };
                     candidates.push(to);
                 }
@@ -596,6 +666,9 @@ impl<'a> TreeBuilder<'a> {
                         // arenas were sized against the dropped-size tree.
                         BetSize::PrevMult(_) => continue,
                         BetSize::AllIn => max_to,
+                        BetSize::Geometric(n, most) => {
+                            geometric_to(*n, *most, st.street, 0.0, pot, max_to)
+                        }
                     };
                     candidates.push(to);
                 }

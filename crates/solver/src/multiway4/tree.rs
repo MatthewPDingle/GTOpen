@@ -3,7 +3,7 @@
 
 use crate::{
     icm::postflop::PostflopIcm,
-    tree::{Action, BetSize, StreetSizing},
+    tree::{geometric_fault, geometric_to, Action, BetSize, StreetSizing},
 };
 use serde::{Deserialize, Serialize};
 
@@ -95,6 +95,7 @@ impl Mw4TreeConfig {
                         BetSize::PotPct(p) if p.is_finite() && *p > 0.0 => {}
                         BetSize::PrevMult(m) if raising && m.is_finite() && *m > 1.0 => {}
                         BetSize::AllIn => {}
+                        BetSize::Geometric(n, most) if geometric_fault(*n, *most).is_none() => {}
                         _ => return Err(format!("invalid bet or raise size {size:?}")),
                     }
                 }
@@ -307,6 +308,7 @@ impl Builder<'_> {
                 BetSize::PotPct(x) => hi + pot * (x / 100.0),
                 BetSize::PrevMult(x) => hi * x,
                 BetSize::AllIn => cap,
+                BetSize::Geometric(n, most) => geometric_to(n, most, st.street, hi, pot, cap),
             }
             .max(hi + st.increment);
             let to = if to + EPS >= (own * self.cfg.allin_threshold).min(cap) {

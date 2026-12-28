@@ -668,7 +668,7 @@ const SIZE_TIPS = {
   'IP bet': 'Sizes IP may bet when checked to (or betting first after a check-through).',
   'IP raise': 'Sizes IP may raise when facing a bet or donk: % of pot after a call, or a 2.5x multiple.',
   'Bet': 'Sizes any player may bet when no one has bet yet this street.',
-  'Raise': 'Sizes any player may raise when facing a bet: % of pot after a call, a 2.5x multiple, or a for all-in.',
+  'Raise': 'Sizes any player may raise when facing a bet: % of pot after a call, a 2.5x multiple, a for all-in or e for geometric.',
 };
 const DEFAULT_SIZES = {
   oop: { bet: ['33', '75', '75'], raise: ['60', '60', '60'], donk: ['', '', ''] },

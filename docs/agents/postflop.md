@@ -27,6 +27,31 @@ last `history` point belong to the iteration it stopped at. `/api/node` answers
 while a solve runs, and `shown_pct` in the status says how accurate what it
 reads is ([Browse while a solve runs](browse-and-page.md#browse-while-a-solve-runs)).
 
+## Bet sizes
+
+A size list (`parse_sizes`, `crates/solver/src/tree.rs`) reads the same with two,
+three and four players: `33` (% of the pot, a raise counted after the call),
+`2.5x` (raises only), `a` (all-in) and the geometric `e`, `2e`, `e150`
+(`BetSize::Geometric`: a number of streets, 0 for all that are left, and the most
+it may be in % of the pot). Its rule: a bet and one call on each of these streets
+are the same share of the pot every time and put the last chip in.
+`geometric_to` works it out for all three tree builders at each decision, from
+the pot and from what can still go in there (with different stacks, what the
+deepest opponent can call). It counts one caller a street with three and four
+players too, leaves the rake out, and with one street left gives the all-in
+amount itself, not a sum that comes close to it. `2e` stays two streets on the
+river.
+
+A save holds the size, not its chips, and builds its tree from it again. A change
+of what a size comes to therefore needs a switch, as under
+[Three players](#three-players). An older GTOpen that does not know a kind of
+size refuses the file (`unknown variant`) and keeps the open spot.
+
+The data pool knows no `e` (`tools/datagen/relay/space/check.py`), so
+`OwnTree::check` (`crates/solver/src/share.rs`) keeps such a solve here. Tests:
+`cargo test --release -p solver --test geometric_sizes` and
+`cargo test --release -p server --bins -- geometric`.
+
 ## Seven-deuce
 
 `seven_deuce: {gain, pay, suited?}` in `/api/spot` and `TreeConfig` (two

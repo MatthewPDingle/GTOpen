@@ -5,7 +5,12 @@ The details behind the [README](../README.md)'s tour: units, preflop sizes and v
 ## Units
 
 - **Preflop:** every amount is in big blinds, the blinds too. For $2/$5, enter a small blind of `0.4` and a big blind of `1`.
-- **Postflop bet sizes** are percentages of the pot. `33 75` offers two sizes, `a` means all-in, and `2.5x` means a raise multiple.
+- **Postflop bet sizes** are percentages of the pot. `33 75` offers two sizes, `a` means all-in, `2.5x` means a raise multiple, and `e` is the geometric size.
+- **The geometric size** `e` is the same share of the pot on every street that is left, so that a bet and a call on each of them put the last chip in. With 100 in the pot and 1,300 behind that is a pot-size bet three times: 100, 300 and 900. With 100 big blinds it is about 116% of the pot in a single-raised pot (5.5 in the pot, 97.5 behind), 54% in a 3-bet pot (22.5 and 89) and 30% in a 4-bet pot (48.5 and 76). GTOpen works it out again at every decision, so on the river it is the same as `a`, also after a check or after another size.
+  - `2e` does it over two streets, this one and the next, and `3e` over three. The number stays as it is on a later street: `2e` on the river is not all-in.
+  - `e150` is `e` with a limit of 150% of the pot. `2e150` works too. The all-in threshold still counts, as for every size: a bet that takes most of what is left becomes all-in.
+  - A raise is worked out from the pot after the call, as a percentage is.
+  - With three or four players it counts one call a street. When more players call, the pot is bigger and the next bet a smaller share of it. With different stacks it counts what the deepest opponent can still call, as `a` does.
 - **Preflop Lab action labels** read in bb: "Raise 4 bb", "Call 3 bb", "3-bet 11 bb (2.75x)". A raise shows the total it goes to, a call shows what you add.
 
 ## Preflop Lab
