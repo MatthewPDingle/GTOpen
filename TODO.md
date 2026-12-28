@@ -293,11 +293,12 @@ reports is in docs/technical_reference.md.
 Shipped as the `leafnet` realization, which every new Preflop Lab game uses:
 nets trained on exact flop solves price two-player flops from both ranges,
 the pot, the stack behind and the rake (`preflop/leafnet.rs`), a second net
-prices three-player flops in games without payouts (`preflop/leaf3.rs`) and
-a third corrects games with payouts (`preflop/leaf_icm.rs`). Shipped nets,
-checks and limits are in docs/technical_reference.md. Still open: three-player
-flops in games with payouts, and flops four or more players see, are priced
-as a check-down.
+prices three-player flops (`preflop/leaf3.rs`) and
+a third corrects two-player flops in games with payouts
+(`preflop/leaf_icm.rs`). Shipped nets, checks and limits are in
+docs/technical_reference.md. Still open: flops four or more players see are
+priced as a check-down, and no net has learned how payouts change the play of
+a three-player flop.
 
 ## 7. Flop reports — DONE 2026-07-09 (phases 1-3 shipped); AGGREGATED (any-node) REPORTS DONE 2026-09-06
 

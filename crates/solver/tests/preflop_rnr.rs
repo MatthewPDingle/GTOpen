@@ -209,6 +209,7 @@ fn side_pot_and_icm_games_still_solve_with_the_dial() {
         field: vec![],
         field_groups: vec![],
         stack_off: 1.0,
+        stack_off_3p: None,
         bounties: None,
     });
     for (label, cfg) in [("side pots", short), ("ICM", icm)] {

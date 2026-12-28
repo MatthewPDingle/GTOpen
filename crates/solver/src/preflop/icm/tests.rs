@@ -25,6 +25,7 @@ fn with_icm(mut c: PreflopConfig, payouts: &[f64], field: &[f64]) -> PreflopConf
         field: field.to_vec(),
         field_groups: vec![],
         stack_off: 1.0,
+        stack_off_3p: None,
         bounties: None,
     });
     c
@@ -254,6 +255,75 @@ fn stack_off_raises_the_price_of_flop_calls() {
     let short = break_even(8.0, 1.0).0;
     eprintln!("8bb stacks, stack-off 1: {short:.3}");
     eprintln!("BB flat break-even: chip {chip:.3}, pot lottery {plain:.3}, stack-off 0.5 {half:.3}, 1 {full:.3}");
+}
+
+/// A flop three players see goes all-in at its own rate when the game has
+/// one, and at the two-player rate in every game from before it.
+#[test]
+fn three_player_flops_have_their_own_stack_off_rate() {
+    let config = |three: Option<f64>| {
+        let mut c = with_icm(
+            cfg(serde_json::json!({
+                "positions": ["CO", "BTN", "SB", "BB"], "posts": [0.0, 0.0, 0.5, 1.0], "stack": 15.0,
+                "open_raises": [2.0], "raise_mults": [], "max_raises": 1, "limp": true,
+                "add_allin": false, "realization": "raw"
+            })),
+            &[50.0, 30.0, 20.0],
+            &[],
+        );
+        let icm = c.icm.as_mut().unwrap();
+        (icm.stack_off, icm.stack_off_3p) = (0.4, three);
+        c
+    };
+    for (three, rate) in [(None, 0.4), (Some(0.1), 0.1), (Some(0.0), 0.0)] {
+        let s = PreflopSolver::new(config(three), table()).unwrap();
+        let tables = s.icm.as_ref().unwrap();
+        let mut seen = [0; 5];
+        for (node, nd) in s.nodes.iter().enumerate() {
+            if nd.kind != KIND_POT_SHARE {
+                continue;
+            }
+            let players = nd.live.count_ones() as usize;
+            let k = if players > 2 { rate } else { 0.4 };
+            // (equal stacks: everybody has the same behind)
+            let q = nd.live.trailing_zeros() as usize;
+            let spr = s.cfg.left(q, nd.invested[q]) / nd.pot;
+            let got = tables.terms[tables.index[node] as usize].stack_off.as_ref();
+            let weight = got.map_or(0.0, |a| a.weight);
+            assert!(
+                (weight - k / (k + spr)).abs() < 1e-12,
+                "{players} players, {three:?}: {weight}"
+            );
+            seen[players] += 1;
+        }
+        assert!(seen[2] > 0 && seen[3] > 0 && seen[4] > 0, "{seen:?}");
+    }
+    // Somebody all in for less than the two who called: only those two can still
+    // go all in, and they do it at the rate of two.
+    let mut c = with_icm(
+        cfg(serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0], "stack": 20.0,
+            "stacks": [8.0, 20.0, 20.0], "open_raises": [2.0], "raise_mults": [], "max_raises": 1,
+            "limp": false, "add_allin": true, "realization": "raw"
+        })),
+        &[50.0, 30.0, 20.0],
+        &[],
+    );
+    let icm = c.icm.as_mut().unwrap();
+    (icm.stack_off, icm.stack_off_3p) = (0.4, Some(0.1));
+    let s = PreflopSolver::new(c, table()).unwrap();
+    let called = |nd: &PNode| nd.kind == KIND_POT_SHARE && nd.invested == [8.0; 3];
+    let node = s.nodes.iter().position(called).unwrap();
+    let tables = s.icm.as_ref().unwrap();
+    let got = tables.terms[tables.index[node] as usize].stack_off.as_ref();
+    assert!((got.unwrap().weight - 0.4 / (0.4 + 12.0 / 24.0)).abs() < 1e-12);
+    let wrong = PreflopSolver::new(config(Some(-0.1)), table())
+        .err()
+        .unwrap();
+    assert!(wrong.contains("stack_off_3p"), "{wrong}");
+    // a game without the rate is written as it always was
+    let text = serde_json::to_string(&config(None).icm).unwrap();
+    assert!(!text.contains("stack_off_3p"), "{text}");
 }
 
 /// With equal stacks at a three-handed final table, a folded seat gains a

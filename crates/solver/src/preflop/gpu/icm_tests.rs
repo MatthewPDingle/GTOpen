@@ -17,6 +17,7 @@ fn icm(mut c: PreflopConfig, payouts: &[f64], field: &[f64]) -> PreflopConfig {
         field: field.to_vec(),
         field_groups: vec![],
         stack_off: 1.0,
+        stack_off_3p: None,
         bounties: None,
     });
     c

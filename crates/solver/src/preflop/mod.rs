@@ -192,8 +192,9 @@ pub struct PreflopConfig {
     /// The three-player leaf net that prices a flop three players see
     /// (leaf3.rs), by its shipped name ("v1"): None is none, the check-down
     /// of every game built before that net shipped. Only under realization
-    /// "leafnet" and without tournament payouts. Kept in saves, so a loaded
-    /// game is priced as it was solved.
+    /// "leafnet". With tournament payouts its share of the pot is turned into
+    /// prize money as the check-down's is. Kept in saves, so a loaded game is
+    /// priced as it was solved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaf_net_3p: Option<String>,
     /// The payout net that corrects the leaf net's flops for tournament
@@ -4833,11 +4834,6 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
         if cfg.realization != "leafnet" {
             return Err(
                 "the three-player leaf net (leaf_net_3p) needs realization \"leafnet\"".into(),
-            );
-        }
-        if cfg.icm.is_some() {
-            return Err(
-                "the three-player leaf net (leaf_net_3p) does not price tournament payouts".into(),
             );
         }
     }

@@ -39,6 +39,7 @@ fn icm() -> PreflopConfig {
         field: vec![],
         field_groups: vec![],
         stack_off: 1.0,
+        stack_off_3p: None,
         bounties: None,
     });
     c
