@@ -507,6 +507,58 @@ for (const players of [2, 3, 4]) {
   assert.equal(at(), '0 0 9h 0');
 }
 assert.deepEqual(errors, []);
+tab.classList.remove('active');
+
+// ------------------- the pages that had keys before, with other letters on --
+{
+  // Practice: a decision of the open solve, check or bet
+  const { initPractice } = await import('../web/js/practice.js');
+  const el = document.getElementById('practice'), kept = [];
+  const decision = { street: 0, path: [], board: ['7s', '5d', '2c'], actions: FIRST, freqs: [0.5, 0.3, 0.2], evs: [10, 9, 8], pot: 60 };
+  const answers = {
+    version: { version: '1', server_level: 99 },
+    status: { tree: {}, state: 'done', iteration: 9, spot_request: { positions: ['BB', 'BTN'], board: '7s5d2c', effective_stack: 100 } },
+    'practice/deal': { solve: 1, hero: 0, cards: ['KsQs', 'AhJh'], stack: 100, start: 60, history: [{ kind: 'action', street: 0, player: 0, chosen: null, actions: FIRST }], decision },
+    'practice/act': { end: { kind: 'fold', who: 1, winner: 0 }, history: [] },
+  };
+  globalThis.fetch = async (url, opt = {}) => {
+    const what = String(url).replace(/^\/api\//, '');
+    if (opt.method === 'POST') kept.push([what, JSON.parse(opt.body)]);
+    return answers[what] ? reply(200, answers[what]) : reply(404, 'none');
+  };
+  setSpotPlayers(2);
+  el.closest('.view').classList.add('active');
+  const page = initPractice({ el, toast: text => assert.fail(text), openInMyHands() {}, openLine() {}, goTab() {} });
+  await page.drill([], answers['practice/deal'].history, 1);
+  await wait(20);
+  const answered = () => kept.filter(([what]) => what === 'practice/act').map(([, body]) => body.chosen);
+  await key('ㄹ', { code: 'KeyF' });
+  assert.deepEqual(answered(), [], 'nobody can fold here');
+  await key('ㅊ', { code: 'KeyC' });
+  assert.deepEqual(answered(), [0]);
+  el.closest('.view').classList.remove('active');
+}
+{
+  // a live hand: your cards by name, then a letter for what each player did
+  const { initLivePage } = await import('../web/js/live_page.js');
+  const { FIRST_GAME, newDraft, setHero } = await import('../web/js/live_hand.js');
+  const root = new El('section');
+  document.body.append(root);
+  localStorage.setItem('gtopen-live-hand', JSON.stringify({ d: setHero(newDraft(FIRST_GAME), 0), unit: '$', session: null, title: 'x' }));
+  initLivePage({ root, save() {}, sessions: () => [], status: () => ({ ok: true, text: '', html: '' }), dayText: x => x, close() {} }).open();
+  const draft = () => JSON.parse(localStorage.getItem('gtopen-live-hand')).d;
+  for (const [k, code] of [['л', 'KeyK'], ['ы', 'KeyS'], ['й', 'KeyQ'], ['ы', 'KeyS']]) await key(k, { code });
+  assert.deepEqual(draft().cards, ['Ks', 'Qs']);
+  await key('а', { code: 'KeyF' });
+  assert.deepEqual(draft().events.map(x => x.a), ['fold']);
+  // an amount starts with what the keyboard writes, as the box takes the rest of it
+  const amount = () => root.querySelector('[data-l="amount"] input').value;
+  await key('$', { code: 'Digit4', shiftKey: true });
+  await key('&', { code: 'Digit1' });
+  assert.equal(amount() || '', '');
+  await key('2', { code: 'Digit2' });
+  assert.equal(amount(), '2');
+}
 
 console.log('line keys: ok');
 process.exit(0);
