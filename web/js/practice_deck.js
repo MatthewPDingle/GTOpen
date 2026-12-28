@@ -24,11 +24,22 @@ import { seatNames } from './seat_names.js';
 
 /** Hands in a round. */
 export const ROUND = 20;
+/** A postflop solve that is further from done than this (% of the pot) gets a
+ *  tag: Setup calls 0.5% a quick look. */
+export const ROUGH_PCT = 1;
 /** After the flop an action counts as solved from this share of the range. */
 const PLAYED = 0.05;
 const playedOf = d => (d.street === 'pre' ? RARE_STEP : PLAYED);
 const STREETS = ['pre', 'flop', 'turn', 'river'];
 const KEY = { pre: 'pre', 0: 'flop', 1: 'turn', 2: 'river' };
+
+/** The tag of a postflop solve that is far from done ('' for one that is
+ *  close, or that was not measured). `pct`: what a perfect opponent could still
+ *  win from it, in % of the pot. */
+export function roughSolve(pct) {
+  if (!(pct > ROUGH_PCT)) return '';
+  return ` <span class="mh-tag warn" data-tip="This spot is only roughly solved: a perfect opponent could still win ${pct.toFixed(1)}% of the pot, and for study it should be 0.3% or less. So its answers are rough. Press RE-SOLVE in Setup with a target of 0.3% and let it run, then practice against it.">rough solve</span>`;
+}
 
 // --------------------------------------------------------------- the hand --
 

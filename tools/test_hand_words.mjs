@@ -390,4 +390,27 @@ assert.equal(timeline(byId('9003')).length, 1);
     assert.equal(endsText(30, ['a', 'b']), '30 hands in 2 sessions now show how they ended, at the last step of the replay. What was checked is kept.');
   }
 }
+// ----- a preflop game that is far from solved gets a tag -----
+{
+  const { gameGap, roughTag, ROUGH_GAP } = await import('../web/js/my_hands.js');
+  const rough = { publication: { gap_total: 1.0877 }, seats: [{ profile: null, frozen: false }] };
+  const seat = (buckets, more = {}) => ({ ...rough, seats: [...rough.seats, { profile: { name: 'whale', buckets, ...more }, frozen: false }] });
+  assert.equal(gameGap(rough), 1.0877);
+  assert.match(roughTag(1.0877), /could still gain 1\.1 bb a hand .*RE-SOLVE.*>rough solve</);
+  assert.match(roughTag(0.074), /could still gain 0\.07 bb/);
+  // Practice says what it means there
+  assert.match(roughTag(1, 'So its answers are rough.'), /less than 0\.005\. So its answers are rough\.">rough solve</);
+  // close enough, not measured, or no word about it: nothing is said
+  for (const gap of [ROUGH_GAP, 0.0049, 0, null, undefined]) assert.equal(roughTag(gap), '');
+  assert.equal(gameGap({ ...rough, publication: { gap_total: null } }), 0);
+  assert.equal(gameGap({ config: {} }), 0);
+  // a player model or a frozen seat is not in the sum, so it does not hide a rough solve
+  assert.equal(gameGap(seat([{}, {}, {}, {}, {}])), 1.0877);
+  assert.equal(gameGap(seat([null, {}, {}, {}, {}], { response: { adaptive_from: 0.25 } })), 1.0877);
+  // one that rules only some of its seat's play is, with what the seat gives away there
+  assert.equal(gameGap(seat([null, {}, {}, {}, {}])), 0);
+  const held = seat([null, {}, {}, {}, {}]);
+  held.seats[1].frozen = true;
+  assert.equal(gameGap(held), 1.0877);
+}
 console.log('hand words: ok');

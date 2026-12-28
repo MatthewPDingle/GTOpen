@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {
   leadTo, answered, graded, gradeOf, worstOf, buttonsOf, question, storyOf, plainOdds, solveHand, preflopHand, endingOf,
-  leakRound, mixRound, roundSum, roundRecord, spotWords, didThen, stepOf, drillTitle,
+  leakRound, mixRound, roundSum, roundRecord, spotWords, didThen, stepOf, drillTitle, roughSolve, ROUGH_PCT,
 } from '../web/js/practice_deck.js';
 import { leaksOf } from '../web/js/hand_leaks.js';
 import { replayFrames } from '../web/js/hand_replay.js';
@@ -191,5 +191,9 @@ assert.equal(drilled(at(0, 0, acts, 1), at(1, 0)), 'BTN vs BB, facing a bet of 5
 assert.equal(drilled(at(0, 0, acts, 1), at(1, 0, acts, 2), at(0, 0)), 'BTN vs BB, facing a raise to 12.5');
 assert.equal(drilled(at(0, 0, acts, 3), at(1, 0)), 'BTN vs BB, facing an all-in');
 assert.equal(drilled(at(1, 0, acts, 0), { kind: 'card', card: '2c', street: 1 }, at(0, 1)), 'BTN vs BB, first to act on the turn', 'what was done on the flop is not faced on the turn');
+
+// a solve that is far from done is marked before a hand is dealt from it
+assert.match(roughSolve(3.214), /could still win 3\.2% of the pot.*RE-SOLVE in Setup.*>rough solve</);
+for (const fine of [ROUGH_PCT, 0.29, 0, null, undefined]) assert.equal(roughSolve(fine), '');
 
 console.log('practice: ok');

@@ -30,12 +30,13 @@ function node(path) {
 }
 const db = new Map(), asked = [], failing = new Set();   // `failing`: paths whose next request does not get through
 let running = null, done = 0, ran = null, shares = false;
+let card = true, gap = 0.0049;   // can the program use a graphics card; how far the Lab's game is from solved
 let walked = () => {};   // told of every decision of the Lab that is asked for, which waits for what it returns
 let late = null;   // the results of a running check are on their way until this promise is kept
 let config = { positions: SEATS, stack: 100, posts: [0, 0, 0, 0, 0.5, 1], ante: 0 };
 const routes = {
   '/api/version': () => ({ version: '1', server_level: 99 }),
-  '/api/hands': () => ({ card: true, sessions: [...db].map(([name, s]) => ({ name, summary: s.doc.summary })) }),
+  '/api/hands': () => ({ card, sessions: [...db].map(([name, s]) => ({ name, summary: s.doc.summary })) }),
   '/api/hands/get': async b => {
     const { doc, results, notes = {} } = structuredClone(db.get(b.name));
     if (b.results_only) await late;
@@ -47,7 +48,7 @@ const routes = {
   '/api/hands/run': b => { running = b.name; ran = b; return { ok: true }; },
   '/api/hands/status': () => (running ? { running: true, name: running, done, total: 9, seconds: 0 } : { running: false }),
   '/api/share': () => ({ on: true, hands: true }),
-  '/api/preflop/session': () => ({ config, state: 'done', iteration: 500, seats: [] }),
+  '/api/preflop/session': () => ({ config, state: 'done', iteration: 500, seats: [], publication: { gap_total: gap } }),
   '/api/preflop/node': async b => { await walked(); await wait(0); return node(b.path || []); },
   '/api/preflop/action-evs': () => ({ evs: Array.from({ length: 3 * 169 }, (_, i) => Math.floor(i / 169)) }),
   '/api/preflop/export3': () => ({ ranges: ['AA,T9o', 'KK,T9o', 'QQ'], rake_pct: 5, rake_cap: 3 }),
@@ -463,6 +464,26 @@ const doneT = (ids, waiting = 0) => ({
   assert.deepEqual(ids(), ['while they are walked', 'while the flops are solved'], 'both are still there');
   assert.equal(saved('A').checked, A.length, 'and wait for their check');
   assert.ok(saved('A').lost > 0);
+}
+
+// ----- "GPU only" on a GTOpen that has no part for graphics cards: it would stop every check -----
+for (const has of [true, undefined, false]) {
+  db.clear(); asked.length = 0; ran = null;
+  localStorage.setItem('gtopen-hands-opts', '{"gpuOnly":true}');
+  card = has; gap = has ? 0.0049 : 0.8;
+  startA();
+  const pc = await page();
+  await pc.open('A');
+  await until('the game of the Lab', () => /Checks against/.test(pc.text()));
+  assert.equal(!!pc.els.main.querySelector('[data-act="gpuonly"]'), has !== false, 'an older program does not say, and keeps the box');
+  assert.equal(/rough solve/.test(pc.text()), !has, 'the game is far from solved');
+  pc.check();
+  await until('the flops are being solved', () => ran);
+  assert.equal(ran.gpu_only, has !== false);
+  solveAll('A');
+  await until('the check has ended', () => !pc.app.busy());
+  await wait(60);
+  assert.equal(db.get('A').doc.game.gap, gap, 'it is kept with what it was checked against');
 }
 
 console.log('hand run: ok');

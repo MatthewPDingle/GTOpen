@@ -2388,6 +2388,7 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-run { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; font-size: 11.5px; color: var(--ink-dim); min-height: 26px; }
 .mh-run .mh-game b { color: var(--ink); font-weight: 600; }
 .mh-run .warn { color: #e0b84a; }
+.mh-tag.warn { color: #e0b84a; border-color: currentColor; }
 .mh-run .mh-note { flex-basis: 100%; }
 .mh-prog { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); font-size: 12.5px; }
 .mh-prog b { font-weight: 600; }
