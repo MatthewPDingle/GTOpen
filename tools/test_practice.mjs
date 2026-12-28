@@ -193,7 +193,7 @@ assert.equal(drilled(at(0, 0, acts, 3), at(1, 0)), 'BTN vs BB, facing an all-in'
 assert.equal(drilled(at(1, 0, acts, 0), { kind: 'card', card: '2c', street: 1 }, at(0, 1)), 'BTN vs BB, first to act on the turn', 'what was done on the flop is not faced on the turn');
 
 // a solve that is far from done is marked before a hand is dealt from it
-assert.match(roughSolve(3.214), /could still win 3\.2% of the pot.*RE-SOLVE in Setup.*>rough solve</);
+assert.match(roughSolve(3.214), /could still win 3\.2% of the pot.*again in Setup.*>rough solve</);
 for (const fine of [ROUGH_PCT, 0.29, 0, null, undefined]) assert.equal(roughSolve(fine), '');
 
 console.log('practice: ok');

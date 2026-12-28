@@ -981,6 +981,7 @@ export class Browser {
     if (el._text === text) return;
     el._text = text;
     el.style.display = text ? 'flex' : 'none';
+    el.classList.toggle('live', !even); // no answer yet: the warning's yellow, not the green of a solve
     const tag = even ? 'NOT SOLVED' : { running: 'SOLVING', done: 'SOLVED' }[st?.state] || 'STOPPED';
     el.innerHTML = text ? `<b class="sn-tag">${tag}</b><span>${esc(text)}</span>` : '';
   }

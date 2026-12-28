@@ -38,7 +38,7 @@ const KEY = { pre: 'pre', 0: 'flop', 1: 'turn', 2: 'river' };
  *  win from it, in % of the pot. */
 export function roughSolve(pct) {
   if (!(pct > ROUGH_PCT)) return '';
-  return ` <span class="mh-tag warn" data-tip="This spot is only roughly solved: a perfect opponent could still win ${pct.toFixed(1)}% of the pot, and for study it should be 0.3% or less. So its answers are rough. Press RE-SOLVE in Setup with a target of 0.3% and let it run, then practice against it.">rough solve</span>`;
+  return ` <span class="mh-tag warn" data-tip="This spot is only roughly solved: a perfect opponent could still win ${pct.toFixed(1)}% of the pot, and for study it should be 0.3% or less. So its answers are rough. Solve this spot again in Setup with a target of 0.3%, then practice against it.">rough solve</span>`;
 }
 
 // --------------------------------------------------------------- the hand --
