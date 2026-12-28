@@ -15,7 +15,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Setup: when a range of the spot you open cannot be read, the page says so and leaves the ranges empty. The ones of the spot before stayed under the new pot and board. OPEN IN BROWSE from My Hands also says when something fails on the way, with a RETRY.
 - Reports: a double click on RUN REPORT runs one report, not two. A report without a name is named after the time on your own clock, not London's. Compare names a different all-in threshold or "add all-in" instead of calling the two spots the same.
 - Small ones: the table of a turn or river report is no longer empty after you sorted it by an action the next decision does not have, a report you left while it was still being read is not in the list, a hand that lost 6.35 bb reads −6.4 in My Hands' list too, and after OPEN IN BROWSE the range tab that is lit is the one on show.
-- Refresh the page to get this.
+- Refresh the page to get this. Thanks to gag0712, who found and repaired all of it (pull request 416).
 
 ## 1.81.0 - 2026-12-28
 

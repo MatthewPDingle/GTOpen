@@ -167,6 +167,14 @@ const doneT = (ids, waiting = 0) => ({
     await pc.open('A');
     assert.match(words(pc.els.sessions), /B 2 hands 250 bb per 100 lost ✕/);
   }
+  // the server hands a number back a hair off its last digit: the session is not written again each time it is opened
+  db.clear();
+  const near = doneB();
+  near.doc.summary = { checked: true, hands: 2, lost: 5.000000000000001, per100: 250, waiting: 0 };
+  db.set('B', near);
+  asked.length = 0;
+  await (await page()).open('B');
+  assert.ok(!asked.includes('/api/hands/save'));
   // a flop of three that is left is not solved because the user took "include 3-way flops" away
   db.clear();
   db.set('T', doneT(['t1'], 1));

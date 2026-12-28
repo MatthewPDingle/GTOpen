@@ -532,8 +532,9 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     refreshGame();
     // a check that ended while no page was open left its numbers out of the list
     // (what is left to solve is counted with the flops of three, whatever the choice is now)
+    // (the server may hand a number back a hair off its last digit: that alone is no reason to write)
     const was = S.doc?.summary, left = S.rows.filter(r => !r.flop && (r.job || r.of3)).length;
-    if (was?.checked && !S.run && (left < was.waiting || summaryOf(S.doc, S.rows).lost !== was.lost)) {
+    if (was?.checked && !S.run && (left < was.waiting || !(Math.abs(summaryOf(S.doc, S.rows).lost - was.lost) < 1e-6))) {
       const st = await api.handsStatus().catch(() => null);
       if (st && !st.running && S.name === name) await finish(name);
     }
